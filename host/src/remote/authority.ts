@@ -34,7 +34,11 @@ function checkTierOne(p: RemoteVoicePrincipal, kind: string, args: Record<string
       admitted(exact(args, []))
       break
     case 'read_report':
+    case 'read_agent':
       admitted(exact(args, ['id']) && identifier(args.id))
+      break
+    case 'think':
+      admitted(exact(args, ['request']) && bounded(args.request, 4096))
       break
     case 'search_memory':
       admitted(exact(args, ['query']) && bounded(args.query, 256))
@@ -65,9 +69,30 @@ export async function executeRemoteTool(
   let output: Record<string, unknown>
   try {
     switch (name) {
-      case 'list_agents':
-        output = { agents: (await gatherRemoteBrain(seat, p)).agents }
+      case 'list_agents': {
+        if (seat.listRemoteAgents) {
+          const items = await seat.listRemoteAgents(p)
+          output = { agents: items.slice(0, 32) }
+        } else {
+          output = { agents: (await gatherRemoteBrain(seat, p)).agents }
+        }
         break
+      }
+      case 'read_agent': {
+        admitted(seat.readRemoteAgent && typeof args.id === 'string')
+        const detail = await seat.readRemoteAgent(args.id, p)
+        admitted(detail)
+        output = { agent: detail }
+        break
+      }
+      case 'think': {
+        admitted(seat.askRemoteBrain && typeof args.request === 'string')
+        current()
+        const thought = await seat.askRemoteBrain(args.request, p, signal)
+        admitted(thought && bounded(thought.answer, 8192))
+        output = { answer: thought.answer }
+        break
+      }
       case 'list_action_items': {
         const list = await seat.listActionItems?.()
         output = {

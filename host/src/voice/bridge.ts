@@ -1,7 +1,13 @@
 import type { RawData, WebSocket } from 'ws'
 import { HOBKIN_ID, hobkinAgentId } from '#shared/protocol/hobkins.ts'
+import type { TeamsAgents } from '#shared/protocol/teams.ts'
 import { AgentVoice, AGENT_VOICE_TOOLS, agentVoiceInstruction } from './agent.ts'
-import { visibleMetadata } from '../remote/principal.ts'
+import {
+  displayLabel,
+  projectRemoteAgentRow,
+  visibleMetadata,
+  type RemoteAgentRow,
+} from '../remote/principal.ts'
 import { RemoteVoiceLeases, requireLivePrincipal, type LocalVoicePrincipal, type RemoteVoicePrincipal, type VoiceLease } from '../remote/leases.ts'
 import {
   isLocalVoiceChat, isVoiceName, voicePresetOf,
@@ -92,6 +98,7 @@ export interface ObservedHostSnapshot {
     state?: string
     origin?: string
     mode?: string
+    run?: string | null
     machine?: unknown
     subagentMachine?: unknown
     turns?: number
@@ -106,6 +113,133 @@ export interface ObservedHostSnapshot {
     scheduleId?: string
     project?: string
   }>
+  teamsAgents?: TeamsAgents
+}
+
+const ACTIVE_AGENT_STATES = new Set(['working', 'running', 'queued'])
+
+export function projectSnapshotAgents(
+  p: RemoteVoicePrincipal,
+  snapshot: ObservedHostSnapshot | null | undefined,
+): RemoteAgentRow[] {
+  if (!snapshot || !p.grants.includes('agents_read')) return []
+  const items: RemoteAgentRow[] = []
+  const seen = new Set<string>()
+  const runToHobkin = new Map<string, string>()
+
+  const hobkins = [...(snapshot.hobkins ?? [])].sort((a, b) => {
+    const aActive = ACTIVE_AGENT_STATES.has(a.state ?? '') ? 0 : 1
+    const bActive = ACTIVE_AGENT_STATES.has(b.state ?? '') ? 0 : 1
+    return aActive - bActive
+  })
+
+  for (const h of hobkins) {
+    if (items.length >= 32) break
+    if (!visibleMetadata(h) || !/^[a-f0-9]{8}$/.test(h.id)) continue
+    if (typeof h.run === 'string' && h.run) runToHobkin.set(h.run, h.id)
+    const runSubs = typeof h.run === 'string' && h.run ? snapshot.teamsAgents?.[h.run] : undefined
+    const activeSubs = runSubs?.filter((s) => s.state === 'running' || s.state === 'queued').length ?? 0
+    const activity =
+      activeSubs > 0
+        ? `${activeSubs} sub-agent${activeSubs === 1 ? '' : 's'} running`
+        : typeof h.turns === 'number' && h.turns > 0
+          ? `${h.turns} turn${h.turns === 1 ? '' : 's'}`
+          : undefined
+    const projected = projectRemoteAgentRow(p, {
+      id: h.id,
+      title: displayLabel(h.title, `Agent ${h.id.slice(0, 8)}`),
+      state: h.state ?? 'waiting',
+      kind: 'hobkin',
+      ...(activity ? { activity } : {}),
+    })
+    if (projected && !seen.has(projected.id)) {
+      seen.add(projected.id)
+      items.push(projected)
+    }
+    if (runSubs) {
+      for (const sub of runSubs) {
+        if (items.length >= 32) break
+        const subId = `${h.id}:${sub.key}`.slice(0, 64)
+        const subRow = projectRemoteAgentRow(p, {
+          id: subId,
+          title: sub.name,
+          state: sub.state,
+          kind: 'subagent',
+          parent_id: h.id,
+          source: sub.from,
+          activity: sub.progress ?? sub.phase ?? sub.summary ?? sub.task,
+        })
+        if (subRow && !seen.has(subRow.id)) {
+          seen.add(subRow.id)
+          items.push(subRow)
+        }
+      }
+    }
+  }
+
+  for (const r of snapshot.runs ?? []) {
+    if (items.length >= 32) break
+    if (!visibleMetadata(r) || runToHobkin.has(r.id)) continue
+    const state = r.state ?? r.status ?? 'running'
+    if (!ACTIVE_AGENT_STATES.has(state)) continue
+    const runRow = projectRemoteAgentRow(p, {
+      id: r.id,
+      title: r.title ?? r.kind ?? r.id,
+      state,
+      kind: 'run',
+      source: 'run',
+      ...(r.project ? { activity: r.project } : {}),
+    })
+    if (runRow && !seen.has(runRow.id)) {
+      seen.add(runRow.id)
+      items.push(runRow)
+    }
+    const runSubs = snapshot.teamsAgents?.[r.id]
+    if (runSubs) {
+      for (const sub of runSubs) {
+        if (items.length >= 32) break
+        const subId = `${r.id.slice(0, 20)}:${sub.key}`.slice(0, 64)
+        const subRow = projectRemoteAgentRow(p, {
+          id: subId,
+          title: sub.name,
+          state: sub.state,
+          kind: 'subagent',
+          parent_id: r.id,
+          source: sub.from,
+          activity: sub.progress ?? sub.phase ?? sub.summary ?? sub.task,
+        })
+        if (subRow && !seen.has(subRow.id)) {
+          seen.add(subRow.id)
+          items.push(subRow)
+        }
+      }
+    }
+  }
+
+  if (snapshot.teamsAgents) {
+    for (const [runId, list] of Object.entries(snapshot.teamsAgents)) {
+      if (items.length >= 32) break
+      if (runToHobkin.has(runId) || seen.has(runId)) continue
+      for (const sub of list) {
+        if (items.length >= 32) break
+        const subId = `${runId.slice(0, 20)}:${sub.key}`.slice(0, 64)
+        const subRow = projectRemoteAgentRow(p, {
+          id: subId,
+          title: sub.name,
+          state: sub.state,
+          kind: 'subagent',
+          source: sub.from,
+          activity: sub.progress ?? sub.phase ?? sub.summary ?? sub.task,
+        })
+        if (subRow && !seen.has(subRow.id)) {
+          seen.add(subRow.id)
+          items.push(subRow)
+        }
+      }
+    }
+  }
+
+  return items
 }
 
 export interface VoiceBridgeOptions {
@@ -263,6 +397,12 @@ export class VoiceBridge {
   private localReservation?: {lease:VoiceLease<LocalVoicePrincipal>;until:number;timer:ReturnType<typeof setTimeout>}
   private active: ActiveSession | null = null
   private remoteDirect?: import('../remote/ephemeral.ts').DirectVoiceSession
+  private remoteLive?: {
+    principal: RemoteVoicePrincipal
+    sendAgentsSnapshot: (agents: readonly RemoteAgentRow[]) => void
+    queueUpdate?: (row: Record<string, unknown>) => void
+    flushUpdates?: () => Promise<void>
+  }
   private remoteAgentStates = new Map<string,string>()
 
   constructor(options: VoiceBridgeOptions) {
@@ -293,35 +433,141 @@ export class VoiceBridge {
   async openRemote(channel: import('../remote/runtime.ts').SessionOptions, provider: ResolvedGeminiKey) {
     const { DirectVoiceSession } = await import('../remote/ephemeral.ts')
     const { RelayAudioSession } = await import('../remote/audio.ts')
-    const p = channel.lease.principal, current = () => requireLivePrincipal(p), seat = this.options.remoteSeat
+    const p = channel.lease.principal, current = () => requireLivePrincipal(p), baseSeat = this.options.remoteSeat
     current()
-    if (!seat) throw Error('Restricted voice seat unavailable')
-    const voice = this.settings?.readRaw().voice ?? VOICE_NAME_DEFAULT
+    if (!baseSeat) throw Error('Restricted voice seat unavailable')
+    const saved = this.settings?.readRaw()
+    const voice = saved?.voice ?? VOICE_NAME_DEFAULT
+    const thinking = saved?.thinking ?? VOICE_THINKING_DEFAULT
+    const personality = sanitizeVoicePersonality(saved?.personality)
     const model = resolveVoiceModelPath(VOICE_MODEL_DEFAULT, provider.model)
-    const brain = await gatherVoiceBrainSnapshot(seat, undefined, undefined, p)
+    const remoteChatHistory: Array<{ role: 'user' | 'assistant'; text: string }> = []
+    let remoteBrainPromise: Promise<VoiceBrainSession | null> | null = null
+    let remoteBrainSession: VoiceBrainSession | null = null
+    p.signal.addEventListener('abort', () => {
+      remoteChatHistory.length = 0
+      remoteBrainSession?.dispose()
+      remoteBrainSession = null
+      remoteBrainPromise = null
+    }, { once: true })
+
+    const brain = await gatherVoiceBrainSnapshot(baseSeat, undefined, undefined, p)
     current()
     const tools = voiceToolDeclarations(false, p).filter((t) =>
         channel.hasRestrictedExecutor || !['send_main_chat', 'start_scoped_agent'].includes(t.name)
       ),
       systemInstruction = buildVoiceSystemInstruction(undefined, brain, voice, undefined, { principal: p })
+
+    const ensureRemoteBrain = async (): Promise<VoiceBrainSession | null> => {
+      current()
+      if (!this.options.createBrain || !p.grants.includes('chat')) return null
+      if (!remoteBrainPromise) {
+        remoteBrainPromise = this.options
+          .createBrain({
+            thinking,
+            personality,
+            brain,
+            sessionState: {},
+            seat: sessionSeat,
+            emitEvent: () => {},
+            nativeBrowser: false,
+            remotePrincipal: p,
+            remoteHasRestrictedExecutor: channel.hasRestrictedExecutor === true,
+            remoteExecuteTool: (name, args, signal) =>
+              execute(p, name, args, signal ?? p.signal, /* insideBrain */ true),
+          })
+          .then((created) => {
+            if (p.signal.aborted) {
+              created?.dispose()
+              return null
+            }
+            remoteBrainSession = created
+            return created
+          })
+          .catch(() => {
+            remoteBrainPromise = null
+            return null
+          })
+      }
+      return remoteBrainPromise
+    }
+
+    const askRemoteCompanion = async (request: string, signal?: AbortSignal): Promise<{ answer: string }> => {
+      current()
+      if (!p.grants.includes('chat')) throw Error('Chat scope required')
+      const turnSignal = signal ? AbortSignal.any([p.signal, signal]) : p.signal
+      turnSignal.throwIfAborted()
+      const brainSession = await ensureRemoteBrain()
+      current()
+      turnSignal.throwIfAborted()
+      if (!brainSession) throw Error('Remote companion brain unavailable')
+      const recent = remoteChatHistory.slice(-8)
+      const out = await brainSession.ask({
+        request,
+        verbatimTurns: [{ role: 'user', text: request }],
+        recentHistory: recent,
+        signal: turnSignal,
+      })
+      current()
+      turnSignal.throwIfAborted()
+      const safeAnswer = redactSecret(out.answer).trim().slice(0, 8000)
+      if (!safeAnswer) throw Error('Empty companion answer')
+      remoteChatHistory.push({ role: 'user', text: request.slice(0, 512) })
+      remoteChatHistory.push({ role: 'assistant', text: safeAnswer.slice(0, 512) })
+      while (remoteChatHistory.length > 16) remoteChatHistory.shift()
+      return { answer: safeAnswer }
+    }
+
+    const sessionSeat: VoiceHostSeat = {
+      ...baseSeat,
+      readRemoteChat: async (principal) => {
+        requireLivePrincipal(principal)
+        const base = (await baseSeat.readRemoteChat?.(principal)) ?? []
+        return [...base, ...remoteChatHistory].slice(-8)
+      },
+      askRemoteBrain: async (request, principal, signal) => {
+        requireLivePrincipal(principal)
+        if (principal !== p) throw Error('Wrong principal')
+        return askRemoteCompanion(request, signal)
+      },
+    }
+
     const execute = async (
       principal: RemoteVoicePrincipal,
       name: string,
       args: Record<string, unknown>,
       signal: AbortSignal,
+      insideBrain = false,
     ) => {
       current()
       signal.throwIfAborted()
       if (principal !== p || !tools.some((t) => t.name === name)) throw Error('Tool not granted')
+      if (insideBrain && name === 'think') throw Error('Recursive think not admitted')
       if (['answer_action_item', 'send_main_chat', 'start_scoped_agent'].includes(name)) {
         if (!channel.requestApproval) throw Error('Restricted executor unavailable')
         return { approval_required: true, ...await channel.requestApproval(name, args, signal) }
       }
-      const result = await executeVoiceTool(seat, name, args, undefined, { principal: p, signal })
+      const result = await executeVoiceTool(sessionSeat, name, args, undefined, { principal: p, signal })
       current()
       signal.throwIfAborted()
       return result.output
     }
+
+    const pushInitialAgents = (sendAgentsSnapshot: (agents: readonly RemoteAgentRow[]) => void) => {
+      if (!p.grants.includes('agents_read') || !baseSeat.listRemoteAgents) return
+      void baseSeat
+        .listRemoteAgents(p)
+        .then((rows) => {
+          if (p.signal.aborted || !rows.length) return
+          try {
+            sendAgentsSnapshot(rows)
+          } catch {
+            /* Lease ended before initial snapshot */
+          }
+        })
+        .catch(() => {})
+    }
+
     if (channel.lease.mode === 'gemini_ephemeral') {
       if (provider.source === 'proxy' || provider.headers || provider.wsUrl || provider.authMode === 'bearer') {
         throw Error('Private provider')
@@ -340,15 +586,29 @@ export class VoiceBridge {
       })
       await direct.start()
       current()
+      const liveEntry = {
+        principal: p,
+        sendAgentsSnapshot: (rows: readonly RemoteAgentRow[]) => direct.sendAgentsSnapshot(rows),
+        queueUpdate: (row: Record<string, unknown>) => direct.queueUpdate(row),
+        flushUpdates: () => direct.flushUpdates(),
+      }
       this.remoteDirect = direct
+      this.remoteLive = liveEntry
       this.remoteAgentStates.clear()
       p.signal.addEventListener('abort', () => {
         if (this.remoteDirect === direct) {
           this.remoteDirect = undefined
+        }
+        if (this.remoteLive === liveEntry) {
+          this.remoteLive = undefined
           this.remoteAgentStates.clear()
         }
       }, { once: true })
-      return direct
+      return {
+        receiveBinary: (data: Uint8Array) => direct.receiveBinary(data),
+        askChat: (text: string, signal?: AbortSignal) => askRemoteCompanion(text, signal).then((r) => r.answer),
+        onLive: () => pushInitialAgents(liveEntry.sendAgentsSnapshot),
+      }
     }
     const { WebSocket: ProviderSocket } = await import('ws')
     current()
@@ -450,7 +710,23 @@ export class VoiceBridge {
     })
     await session.start()
     current()
-    return session
+    const liveEntry = {
+      principal: p,
+      sendAgentsSnapshot: (rows: readonly RemoteAgentRow[]) => session.sendAgentsSnapshot(rows),
+    }
+    this.remoteLive = liveEntry
+    this.remoteAgentStates.clear()
+    p.signal.addEventListener('abort', () => {
+      if (this.remoteLive === liveEntry) {
+        this.remoteLive = undefined
+        this.remoteAgentStates.clear()
+      }
+    }, { once: true })
+    return {
+      receiveBinary: (data: Uint8Array) => session.receiveBinary(data),
+      askChat: (text: string, signal?: AbortSignal) => askRemoteCompanion(text, signal).then((r) => r.answer),
+      onLive: () => pushInitialAgents(liveEntry.sendAgentsSnapshot),
+    }
   }
 
   /** True while a voice session is open, so the host auto-reloader does not cut off a live call. */
@@ -564,17 +840,37 @@ export class VoiceBridge {
    * and raw `snapshot.runs` never interrupt Voice Mode.
    */
   observeHostState(snapshot: ObservedHostSnapshot | null | undefined): void {
-    const direct=this.remoteDirect
-    if(direct && snapshot?.hobkins){
-      const latest=new Map<string,string>()
-      for(const row of snapshot.hobkins.slice(0,128)){
-        if(!visibleMetadata(row) || !row.state || !/^[a-f0-9]{8}$/.test(row.id))continue
-        latest.set(row.id,row.state)
-        if(this.remoteAgentStates.has(row.id) && this.remoteAgentStates.get(row.id)!==row.state) {
-          try{direct.queueUpdate({kind:'agent_status',id:row.id,title:`Agent ${row.id.slice(0,8)}`,state:row.state})}catch{/* stale grant */}
+    const remoteLive = this.remoteLive
+    if (remoteLive && snapshot) {
+      if (remoteLive.principal.grants.includes('agents_read')) {
+        try {
+          const projected = projectSnapshotAgents(remoteLive.principal, snapshot)
+          remoteLive.sendAgentsSnapshot(projected)
+        } catch {
+          /* stale grant or lease closed */
         }
       }
-      this.remoteAgentStates=latest;void direct.flushUpdates().catch(()=>{})
+      if (remoteLive.queueUpdate && snapshot.hobkins) {
+        const latest = new Map<string, string>()
+        for (const row of snapshot.hobkins.slice(0, 128)) {
+          if (!visibleMetadata(row) || !row.state || !/^[a-f0-9]{8}$/.test(row.id)) continue
+          latest.set(row.id, row.state)
+          if (this.remoteAgentStates.has(row.id) && this.remoteAgentStates.get(row.id) !== row.state) {
+            try {
+              remoteLive.queueUpdate({
+                kind: 'agent_status',
+                id: row.id,
+                title: displayLabel(row.title, `Agent ${row.id.slice(0, 8)}`),
+                state: row.state,
+              })
+            } catch {
+              /* stale grant */
+            }
+          }
+        }
+        this.remoteAgentStates = latest
+        void remoteLive.flushUpdates?.().catch(() => {})
+      }
     }
     const session = this.active
     if (!session || session.closed || session.failed || !snapshot) return

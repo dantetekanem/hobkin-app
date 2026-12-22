@@ -1,5 +1,6 @@
 import { SessionChannel, type SessionOptions } from './runtime.ts'
 import type { RemoteMode } from './leases.ts'
+import type { RemoteAgentRow } from './principal.ts'
 
 export function selectVoiceMode(
   offered: readonly string[],
@@ -41,6 +42,7 @@ export class RelayAudioSession {
   #buffer: Buffer[] = []
   #bytes = 0
   #limit: number
+  #lastAgentsJson: string | null = null
   constructor(o: AudioOptions) {
     if (o.lease.mode !== 'relay_audio' || (o.codec === 'aac_eld' && !o.nativeAac)) {
       throw Error('Invalid audio negotiation')
@@ -50,6 +52,7 @@ export class RelayAudioSession {
     this.#limit = Math.min(80 * 1024, Math.max(0, o.maxBufferedBytes ?? 64 * 1024))
     o.lease.principal.signal.addEventListener('abort', () => {
       this.#clear()
+      this.#lastAgentsJson = null
       this.#up?.close()
       this.#up = null
     }, { once: true })
@@ -66,6 +69,22 @@ export class RelayAudioSession {
     if (this.#up) throw Error('Audio already started')
     this.#up = this.#o.connectUpstream(this.#o.provider)
     this.#channel.grant({ audio_codec: this.#o.codec, audio_rate_in: 16000, audio_rate_out: 24000 })
+  }
+  sendAgentsSnapshot(agents: readonly RemoteAgentRow[]) {
+    this.#channel.check()
+    if (!this.#up || !this.#o.lease.principal.grants.includes('agents_read')) return
+    const fitted: RemoteAgentRow[] = []
+    let bytes = 128
+    for (const row of agents.slice(0, 32)) {
+      const itemBytes = Buffer.byteLength(JSON.stringify(row)) + 2
+      if (bytes + itemBytes > 12_000) break
+      fitted.push(row)
+      bytes += itemBytes
+    }
+    const serialized = JSON.stringify(fitted)
+    if (serialized === this.#lastAgentsJson) return
+    this.#lastAgentsJson = serialized
+    this.#channel.send({ type: 'agents_snapshot', lease_id: this.#o.lease.id, agents: fitted })
   }
   async receiveBinary(data: Uint8Array) {
     this.#channel.check()

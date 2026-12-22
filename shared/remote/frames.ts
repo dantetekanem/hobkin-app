@@ -89,6 +89,29 @@ function validateControl(plaintext: Buffer, direction: Direction, expectedSeq: n
     case 'chat_send': from('c2h'); uuid(m.message_id); check(text(m.text, 4096)); break
     case 'chat_event':
       from('h2c'); uuid(m.message_id); check(oneOf(m.status, 'accepted', 'reply', 'denied', 'error') && (m.text === undefined || text(m.text, 8192))); errorCode(); break
+    case 'agents_snapshot': {
+      from('h2c'); lease()
+      const states = ['working', 'waiting', 'running', 'queued', 'done', 'completed', 'failed', 'interrupted', 'idle', 'unknown']
+      const kinds = ['hobkin', 'subagent', 'run']
+      const sources = ['pi', 'claude', 'antigravity', 'teams', 'run']
+      const utf8 = (s: unknown, max: number): s is string => typeof s === 'string' && s.length > 0 && Buffer.byteLength(s) <= max
+      check(
+        Array.isArray(m.agents) &&
+          m.agents.length <= 32 &&
+          m.agents.every(
+            (a) =>
+              isObject(a) &&
+              utf8(a.id, 64) &&
+              utf8(a.title, 80) &&
+              oneOf(a.state, ...states) &&
+              oneOf(a.kind, ...kinds) &&
+              (a.parent_id === undefined || utf8(a.parent_id, 64)) &&
+              (a.activity === undefined || utf8(a.activity, 200)) &&
+              (a.source === undefined || oneOf(a.source, ...sources)),
+          ),
+      )
+      break
+    }
     default: throw new Error('Unknown remote control')
   }
 }

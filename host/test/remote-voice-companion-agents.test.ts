@@ -1,0 +1,436 @@
+import assert from 'node:assert/strict'
+import { EventEmitter, on, once } from 'node:events'
+import { test } from 'node:test'
+import { WebSocket, WebSocketServer } from 'ws'
+import v from '#shared/test/remote-e2ee-vectors.json'
+import { E2eeHandshake } from '#shared/remote/e2ee.ts'
+import { EpochCipher } from '#shared/remote/frames.ts'
+import { RemoteIdentity } from '../src/remote/identity.ts'
+import { RemoteOwnerControl } from '../src/remote/access.ts'
+import { bindRemoteVoice, OutboundRelay } from '../src/remote/relay.ts'
+import { RemoteVoiceLeases } from '../src/remote/leases.ts'
+import { displayLabel, safeRemoteActivity } from '../src/remote/principal.ts'
+import { VoiceBridge, projectSnapshotAgents } from '../src/voice/bridge.ts'
+import { GeminiKeyStore } from '../src/voice/credentials.ts'
+import { GeminiLiveClient } from '../src/voice/gemini-live.ts'
+import { createHostVoiceBrainFactory } from '../src/voice/brain.ts'
+import type { VoiceHostSeat } from '../src/voice/tools.ts'
+import { afterTest, temporaryDirectory } from './support.ts'
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+const p = v.pairing,
+  hostId = p.host_device_id,
+  phoneId = p.client_device_id
+
+function forwarded(data: Uint8Array, from: string) {
+  const b = Buffer.from(data)
+  Buffer.from(from.replaceAll('-', ''), 'hex').copy(b, 2)
+  return b
+}
+
+class FakeProvider extends EventEmitter {
+  readonly readyState = 1
+  sent: string[] = []
+  closed = false
+  send(s: string) {
+    this.sent.push(s)
+  }
+  close() {
+    this.closed = true
+  }
+}
+
+test('agents_snapshot validates strict schema, projects sub-agents safely without secrets, and dedupes unchanged snapshots', () => {
+  const leases = new RemoteVoiceLeases()
+  const { principal } = leases.acquireRemote(
+    { deviceId: phoneId, sessionId: v.handshake.session_id, epoch: 1, grants: ['voice', 'agents_read', 'chat'] },
+    'gemini_ephemeral',
+  )
+  const secret = 'SUPER_SECRET_TOKEN_XYZ_9999999'
+  const projected = projectSnapshotAgents(principal, {
+    hobkins: [
+      { id: 'a1b2c3d4', title: 'Fix Voice Mode: AirPods & iPhone', state: 'working', run: 'run-1', turns: 4 },
+      { id: 'deadbeef', title: 'Private taxes', state: 'working', private: true } as never,
+    ],
+    teamsAgents: {
+      'run-1': [
+        {
+          key: 'sub-1',
+          name: 'API Release Engineer',
+          task: 'Deploy relay',
+          state: 'running',
+          progress: `Building in /Users/leo/secret with ${secret}`,
+          from: 'antigravity',
+        },
+      ],
+    },
+    runs: [{ id: 'bg-1', title: 'Nightly check', status: 'running', kind: 'work', project: 'hobkin-app' }],
+  })
+  assert.equal(projected.length, 3)
+  assert.equal(projected[0]!.id, 'a1b2c3d4')
+  assert.equal(projected[0]!.title, 'Fix Voice Mode: AirPods & iPhone')
+  assert.equal(projected[1]!.kind, 'subagent')
+  assert.equal(projected[1]!.parent_id, 'a1b2c3d4')
+  assert.equal(projected[1]!.source, 'antigravity')
+  assert.ok(!JSON.stringify(projected).includes(secret))
+  assert.ok(!JSON.stringify(projected).includes('/Users/leo'))
+  assert.ok(!JSON.stringify(projected).includes('Private taxes'))
+  assert.equal(displayLabel('/Users/leo/foo', 'Agent'), 'Agent')
+  assert.equal(displayLabel('API Release Engineer', 'Agent'), 'API Release Engineer')
+  assert.ok(!safeRemoteActivity(`/Users/leo/key ${secret}`)?.includes(secret))
+
+  // Wire round-trip validation on EpochCipher
+  const keys = {
+    transcriptHash: Buffer.from(v.handshake.transcript_hash_hex, 'hex'),
+    c2hKey: Buffer.from(v.handshake.c2h_key_hex, 'hex'),
+    h2cKey: Buffer.from(v.handshake.h2c_key_hex, 'hex'),
+    c2hNoncePrefix: Buffer.from(v.handshake.c2h_nonce_prefix_hex, 'hex'),
+    h2cNoncePrefix: Buffer.from(v.handshake.h2c_nonce_prefix_hex, 'hex'),
+  }
+  const ids = { hostDeviceId: hostId, clientDeviceId: phoneId, sessionId: v.handshake.session_id, epoch: 1 }
+  const hostCipher = new EpochCipher({ ...ids, role: 'host', keys })
+  const clientCipher = new EpochCipher({ ...ids, role: 'client', keys })
+  const sealed = hostCipher.sealControl({
+    type: 'agents_snapshot',
+    lease_id: v.approval.lease_id,
+    agents: projected,
+  })
+  const opened = clientCipher.open(forwarded(sealed, hostId))
+  const parsed = JSON.parse(opened.plaintext.toString('utf8'))
+  assert.equal(parsed.type, 'agents_snapshot')
+  assert.equal(parsed.agents.length, 3)
+
+  // Reject wrong direction (c2h), invalid state, invalid kind, > 32 items
+  assert.throws(() =>
+    clientCipher.sealControl({ type: 'agents_snapshot', lease_id: v.approval.lease_id, agents: [] }),
+  )
+  assert.throws(() =>
+    hostCipher.sealControl({
+      type: 'agents_snapshot',
+      lease_id: v.approval.lease_id,
+      agents: [{ id: '1', title: 'Bad', state: 'hacked', kind: 'hobkin' }],
+    }),
+  )
+  assert.throws(() =>
+    hostCipher.sealControl({
+      type: 'agents_snapshot',
+      lease_id: v.approval.lease_id,
+      agents: Array.from({ length: 33 }, (_, i) => ({ id: `a${i}`, title: 'A', state: 'working', kind: 'hobkin' })),
+    }),
+  )
+})
+
+test('remote voice brain factory enforces zero local builtin/integration tools, no recursive think, and disposes on lease abort', async (t) => {
+  const dir = temporaryDirectory(t)
+  writeFileSync(join(dir, 'config.json'), JSON.stringify({ main: { model: 'fixture/model', effort: 'medium' } }))
+  const leases = new RemoteVoiceLeases()
+  const lease = leases.acquireRemote(
+    { deviceId: phoneId, sessionId: v.handshake.session_id, epoch: 1, grants: ['voice', 'agents_read', 'chat'] },
+    'gemini_ephemeral',
+  )
+  let capturedTools: string[] = []
+  let capturedSystemPrompt = ''
+  let disposed = false
+  let integrationTouched = false
+  const factory = createHostVoiceBrainFactory({
+    dataRoot: () => dir,
+    modelRuntime: async () => ({}) as never,
+    integrations: () => ({
+      tools: () => {
+        integrationTouched = true
+        return [{ name: 'gmail_send', description: 'send', parameters: {} }]
+      },
+      callTool: async () => ({ failed: true, text: 'denied' }),
+    }) as never,
+    piAi: async () => ({ getSupportedThinkingLevels: () => ['medium'] }),
+    pi: async () => ({
+      resolveCliModel: () => ({ model: { provider: 'fixture', id: 'model' } as never }),
+      getAgentDir: () => dir,
+      SettingsManager: { inMemory: () => ({}) },
+      SessionManager: { inMemory: () => ({}) },
+      DefaultResourceLoader: class {
+        constructor(opts: { systemPrompt?: string }) {
+          capturedSystemPrompt = opts.systemPrompt ?? ''
+        }
+      } as never,
+      createReadToolDefinition: () => {
+        throw Error('builtin read must not be created for remote brain')
+      },
+      createLsToolDefinition: () => {
+        throw Error('builtin ls must not be created for remote brain')
+      },
+      createGrepToolDefinition: () => {
+        throw Error('builtin grep must not be created for remote brain')
+      },
+      createFindToolDefinition: () => {
+        throw Error('builtin find must not be created for remote brain')
+      },
+      createBashToolDefinition: () => {
+        throw Error('builtin bash must not be created for remote brain')
+      },
+      createAgentSession: async (opts: { tools: string[] }) => {
+        capturedTools = opts.tools
+        return {
+          session: {
+            prompt: async () => {},
+            abort: async () => {},
+            dispose: () => {
+              disposed = true
+            },
+            messages: [],
+          },
+        }
+      },
+    }),
+  })
+  const session = await factory({
+    thinking: 'medium',
+    seat: {} as VoiceHostSeat,
+    sessionState: {},
+    emitEvent: () => {},
+    nativeBrowser: true,
+    remotePrincipal: lease.principal,
+    remoteHasRestrictedExecutor: false,
+    remoteExecuteTool: async () => ({ ok: true }),
+  })
+  assert.ok(session)
+  assert.equal(integrationTouched, false)
+  assert.ok(capturedTools.includes('list_agents'))
+  assert.ok(capturedTools.includes('read_agent'))
+  assert.ok(!capturedTools.includes('think'), 'must not allow recursive think inside remote brain')
+  for (const forbidden of ['bash', 'read', 'ls', 'grep', 'find', 'gmail_send', 'send_main_chat', 'start_scoped_agent']) {
+    assert.ok(!capturedTools.includes(forbidden), forbidden)
+  }
+  assert.ok(!capturedSystemPrompt.includes('FULL access'))
+  leases.release(lease)
+  assert.equal(disposed, true)
+})
+
+for (const mode of ['gemini_ephemeral', 'relay_audio'] as const) {
+  test(`live E2EE remote session (${mode}) delivers think replies, quiet chat replies, and live sub-agent snapshots`, async (t) => {
+    const vault = Buffer.from(
+      JSON.stringify({
+        version: 1,
+        ed: p.host_ed25519.priv_hex,
+        x: p.host_x25519.priv_hex,
+        registration: { hostDeviceId: hostId, apiBaseUrl: 'https://fixture.invalid' },
+        pins: [
+          {
+            deviceId: phoneId,
+            ed25519: p.client_ed25519.pub_hex,
+            x25519: p.client_x25519.pub_hex,
+            grants: p.capabilities,
+          },
+        ],
+        revoked: [],
+        pending: [],
+        disabled: false,
+      }),
+    )
+    const identity = await RemoteIdentity.open({
+      home: '/fixture',
+      protectedStore: { read: async () => vault, write: async () => assert.fail('unchanged') },
+    })
+    const deny = async () => {
+      throw Error('Local owner handler must not run')
+    }
+    const provider = new FakeProvider()
+    const brainCalls: string[] = []
+    const seat: VoiceHostSeat = {
+      dataRoot: () => '/fixture',
+      listHobkins: async () => [{ id: 'a1b2c3d4', title: 'iPhone Handoff', state: 'working' }],
+      listRemoteAgents: async () => [
+        { id: 'a1b2c3d4', title: 'iPhone Handoff', state: 'working', kind: 'hobkin', activity: '1 sub-agent running' },
+        {
+          id: 'a1b2c3d4:sub-1',
+          title: 'API Release Engineer',
+          state: 'running',
+          kind: 'subagent',
+          parent_id: 'a1b2c3d4',
+          source: 'antigravity',
+          activity: 'Running cargo test',
+        },
+      ],
+      readRemoteAgent: async (id) =>
+        id === 'a1b2c3d4'
+          ? { id, title: 'iPhone Handoff', state: 'working', kind: 'hobkin', latest_reply: 'Deploying relay now.' }
+          : null,
+      listRuns: () => [],
+      readHobkin: deny,
+      startHobkin: deny,
+      sayHobkin: deny,
+      endHobkin: deny,
+      sayRun: deny,
+      stopRun: deny,
+      openScreen() {
+        assert.fail()
+      },
+    }
+    const bridge = new VoiceBridge({
+      seat,
+      remoteSeat: seat,
+      keys: new GeminiKeyStore({ env: {}, readStoredOpRef: () => null, readStoredKey: () => 'fixture-key' }),
+      mintFetch: async () =>
+        mode === 'relay_audio' ? new Response(null, { status: 404 }) : Response.json({ name: 'auth_tokens/test-1' }),
+      createLiveClient: (opts) => new GeminiLiveClient({ ...opts, createSocket: () => provider }),
+      createBrain: async (opts) => {
+        assert.ok(opts.remotePrincipal, 'must pass remotePrincipal to brain factory')
+        return {
+          model: 'fixture/smart',
+          effort: 'medium',
+          ask: async (input) => {
+            brainCalls.push(input.request)
+            return {
+              answer: `Companion reply to: ${input.request}`,
+              model: 'fixture/smart',
+              effort: 'medium',
+              durationMs: 10,
+              toolCalls: 1,
+            }
+          },
+          dispose: () => {},
+        }
+      },
+    })
+    afterTest(t, () => bridge.close())
+    const owner = new RemoteOwnerControl({
+      identity,
+      leases: bridge.leases,
+      isCurrentHome: () => true,
+      invalidateSession() {},
+      onRegistered() {
+        assert.fail()
+      },
+      onKill: () => relay.close(),
+      relayState: () => (relay.ready ? 'online' : 'offline'),
+    })
+    const server = new WebSocketServer({ host: '127.0.0.1', port: 0 })
+    afterTest(t, () => {
+      for (const ws of server.clients) ws.terminate()
+      server.close()
+    })
+    await once(server, 'listening')
+    const addr = server.address()
+    assert.ok(addr && typeof addr !== 'string')
+    const remote = once(server, 'connection')
+    const relay = new OutboundRelay({
+      origin: 'https://fixture.invalid',
+      deviceId: hostId,
+      sign: identity.sign,
+      fetch: async () =>
+        Response.json({
+          ticket: 'ab'.repeat(32),
+          role: 'host',
+          target_host_device_id: null,
+          expires_at: new Date(Date.now() + 30_000).toISOString().slice(0, -1),
+        }),
+      dial: (_url, headers) => new WebSocket(`ws://127.0.0.1:${addr.port}`, { headers }),
+    })
+    afterTest(t, () => relay.close())
+    bindRemoteVoice(relay, owner, bridge, () => 'fixture-home-epoch')
+    await relay.start()
+    const [ws] = await remote
+    assert.ok(ws instanceof WebSocket)
+    const stream = on(ws, 'message', { signal: AbortSignal.timeout(4_000) })
+    const next = async () => {
+      const m = await stream.next()
+      assert.ok(!m.done)
+      return Buffer.from(m.value[0])
+    }
+    const client = new E2eeHandshake({
+      role: 'client',
+      deviceId: phoneId,
+      signingSeed: Buffer.from(p.client_ed25519.priv_hex, 'hex'),
+      staticPrivate: Buffer.from(p.client_x25519.priv_hex, 'hex'),
+      pin: { deviceId: hostId, ed25519: p.host_ed25519.pub_hex, x25519: p.host_x25519.pub_hex, grants: p.capabilities },
+    })
+    ws.send(JSON.stringify({ type: 'ready', role: 'host', device_id: hostId }))
+    ws.send(JSON.stringify({ ...client.initiate(['gemini_ephemeral', 'relay_audio']), from_device_id: phoneId }))
+    client.acceptAck({ ...JSON.parse((await next()).toString()), from_device_id: hostId })
+    const readControl = async () => JSON.parse(client.cipher.open(forwarded(await next(), hostId)).plaintext.toString())
+
+    const grant = await readControl()
+    assert.equal(grant.type, 'voice_grant')
+    assert.equal(grant.mode, mode)
+
+    // Initial non-empty agents_snapshot arrives automatically after voice_grant
+    const initialSnap = await readControl()
+    assert.equal(initialSnap.type, 'agents_snapshot')
+    assert.equal(initialSnap.agents.length, 2)
+    assert.equal(initialSnap.agents[1].parent_id, 'a1b2c3d4')
+
+    // Quiet chat round-trip: chat_send -> accepted -> reply
+    const msgId = '11111111-1111-4111-8111-111111111111'
+    ws.send(forwarded(client.cipher.sealControl({ type: 'chat_send', message_id: msgId, text: 'Status check?' }), phoneId))
+    const accepted = await readControl()
+    assert.equal(accepted.type, 'chat_event')
+    assert.equal(accepted.message_id, msgId)
+    assert.equal(accepted.status, 'accepted')
+    const reply = await readControl()
+    assert.equal(reply.type, 'chat_event')
+    assert.equal(reply.message_id, msgId)
+    assert.equal(reply.status, 'reply')
+    assert.equal(reply.text, 'Companion reply to: Status check?')
+
+    if (mode === 'gemini_ephemeral') {
+      // Voice think + read_agent tools
+      ws.send(
+        forwarded(
+          client.cipher.sealControl({
+            type: 'tool_call',
+            lease_id: grant.lease_id,
+            call_id: 'call-think',
+            name: 'think',
+            args: { request: 'What is API Release Engineer doing?' },
+          }),
+          phoneId,
+        ),
+      )
+      const thinkRes = await readControl()
+      assert.equal(thinkRes.type, 'tool_result')
+      assert.equal(thinkRes.status, 'ok')
+      assert.equal(thinkRes.result.answer, 'Companion reply to: What is API Release Engineer doing?')
+
+      ws.send(
+        forwarded(
+          client.cipher.sealControl({
+            type: 'tool_call',
+            lease_id: grant.lease_id,
+            call_id: 'call-read',
+            name: 'read_agent',
+            args: { id: 'a1b2c3d4' },
+          }),
+          phoneId,
+        ),
+      )
+      const readRes = await readControl()
+      assert.equal(readRes.type, 'tool_result')
+      assert.equal(readRes.status, 'ok')
+      assert.equal(readRes.result.agent.latest_reply, 'Deploying relay now.')
+    }
+
+    // Live observeHostState pushes updated sub-agent snapshot and deduplicates repeats
+    const snap = {
+      hobkins: [{ id: 'a1b2c3d4', title: 'iPhone Handoff', state: 'waiting', run: 'run-1' }],
+      teamsAgents: {
+        'run-1': [{ key: 'sub-1', name: 'API Release Engineer', task: 'Deploy', state: 'done' as const, progress: 'Live on prod', from: 'antigravity' as const }],
+      },
+    }
+    bridge.observeHostState(snap)
+    bridge.observeHostState(snap) // duplicate must be suppressed
+    const updatedSnap = await readControl()
+    assert.equal(updatedSnap.type, 'agents_snapshot')
+    assert.equal(updatedSnap.agents[1].state, 'done')
+    assert.equal(updatedSnap.agents[1].activity, 'Live on prod')
+
+    // Local takeover stops remote session cleanly
+    bridge.reserveLocal('window-A', grant.lease_id)
+    const closed = await readControl()
+    assert.equal(closed.type, 'session_close')
+    assert.equal(closed.reason, 'host_takeover')
+
+    await stream.return?.()
+    client.close()
+  })
+}

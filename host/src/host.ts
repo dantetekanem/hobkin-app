@@ -6,7 +6,8 @@ import { RemoteIdentity, type RemoteProtectedStore } from './remote/identity.ts'
 import { RemoteOwnerControl, remoteVoiceOwnerHttp } from './remote/access.ts'
 import { dictationHttp } from './voice/dictation.ts'
 import { appendScreenDictationContext } from './voice/screen-capture.ts'
-import { visibleMetadata } from './remote/principal.ts'
+import { displayLabel, safeRemoteActivity, visibleMetadata } from './remote/principal.ts'
+import { readProjects } from 'hobkin/src/cli/work/store.mjs'
 import { requireLivePrincipal, type RemoteVoicePrincipal } from './remote/leases.ts'
 import {workYoloSettingsHttp} from './work-yolo-settings-http.ts'
 import {workYoloReadinessHttp} from './work-yolo-readiness-http.ts'
@@ -78,7 +79,7 @@ import { setupWatcherHandlers } from './setup-watchers.ts'
 import { runCommand, Unavailable, type HostHandlers } from './commands.ts'
 import { IntegrationHost, type IntegrationModule } from './integration-host.ts'
 import { ReplyAudio } from './reply-audio.ts'
-import { VoiceBridge, type ObservedHostSnapshot } from './voice/bridge.ts'
+import { VoiceBridge, projectSnapshotAgents, type ObservedHostSnapshot } from './voice/bridge.ts'
 import { createHostVoiceBrainFactory } from './voice/brain.ts'
 import type { ObservedMainMessage } from './voice/companion.ts'
 import { voiceRecentChat, voiceRuns } from './voice/tools.ts'
@@ -443,7 +444,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       reviews.watch(toPrepare(now.work, pulls, { pulls: pullsOf(now.work?.yolo?.rules, now.work?.workload?.reviewPulls) }))
     }
     // Push background agent completions & questions into an active voice session (zero overhead when voice is closed).
-    if (voiceBridge?.isActive) voiceBridge.observeHostState(owner.snapshot as ObservedHostSnapshot)
+    if (voiceBridge?.isActive) voiceBridge.observeHostState((now.snapshot ?? owner.snapshot) as ObservedHostSnapshot)
   }
   const connected = () => [...(server?.sockets() ?? [])].some((socket) => socket.readyState === socket.OPEN)
 
@@ -2006,43 +2007,158 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       choices: ['done'],
     }
   }
+  const remoteProjectTarget = (slug: string) => {
+    const binding = preferenceBinding()
+    if (!binding || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(slug)) return null
+    try {
+      const project = readProjects(dataRootPath).find((p) => p.slug === slug && p.state === 'chosen' && p.path)
+      if (!project?.path) return null
+      const ref = createHash('sha256').update(JSON.stringify([binding.epoch, project.slug, project.path])).digest('hex')
+      return {
+        project,
+        target: {
+          id: project.slug,
+          revision: parseInt(ref.slice(0, 12), 16),
+          ref,
+          effect: 'start_scoped_agent',
+          destination: 'restricted_agent',
+        },
+      }
+    } catch {
+      return null
+    }
+  }
+  const remoteMainChatTarget = () => {
+    const binding = preferenceBinding()
+    if (!binding) return null
+    const ref = createHash('sha256').update(JSON.stringify([binding.epoch, 'main-chat'])).digest('hex')
+    return {
+      id: 'main-chat',
+      revision: parseInt(ref.slice(0, 12), 16),
+      ref,
+      effect: 'send_main_chat',
+      destination: 'restricted_main_chat',
+    }
+  }
+  const REMOTE_TIER3_PREAMBLE =
+    '[Remote iPhone request · Face ID signed] Safety boundary: Tier 3 actions (merges, pushes, deploys, non-recoverable deletes, spending money, external sends, settings/key changes, or standing rules) remain Mac-only and must NOT be executed without Leonardo on the Mac.\n\n'
   const nativeActions: RestrictedActionSeat = {
-    resolve: (id, kind) =>
-      kind === 'answer_action_item' ? nativeTarget(id) : options.remoteRestrictedActions?.resolve(id, kind) ?? null,
+    resolve: (id, kind) => {
+      if (kind === 'answer_action_item') return nativeTarget(id)
+      if (options.remoteRestrictedActions) return options.remoteRestrictedActions.resolve(id, kind)
+      if (kind === 'send_main_chat' && id === 'main-chat') return remoteMainChatTarget()
+      if (kind === 'start_scoped_agent') return remoteProjectTarget(id)?.target ?? null
+      return null
+    },
     propose: (name, args, p) => {
       requireLivePrincipal(p)
-      if (name !== 'answer_action_item') return options.remoteRestrictedActions?.propose(name, args, p) ?? null
-      const id = args.target_id
-      if (typeof id !== 'string' || args.answer !== 'done' || Object.keys(args).length !== 2) return null
-      const target = nativeTarget(id)
-      return target &&
-        {
+      if (name === 'answer_action_item') {
+        const id = args.target_id
+        if (typeof id !== 'string' || args.answer !== 'done' || Object.keys(args).length !== 2) return null
+        const target = nativeTarget(id)
+        return target && {
           kind: name,
           targetId: id,
           revision: target.revision,
           parameters: { answer: 'done' },
-          summary:
-            `Record local Action Item ${id} as done (revision ${target.revision}); no task will run. Reference ${target.ref}.`,
+          summary: `Record local Action Item ${id} as done (revision ${target.revision}); no task will run. Reference ${target.ref}.`,
         }
+      }
+      if (options.remoteRestrictedActions) return options.remoteRestrictedActions.propose(name, args, p)
+      if (name === 'send_main_chat') {
+        const prompt = args.prompt
+        if (
+          !p.grants.includes('chat') ||
+          !p.grants.includes('approvals') ||
+          typeof prompt !== 'string' ||
+          !prompt.trim() ||
+          Buffer.byteLength(prompt) > 4096 ||
+          Object.keys(args).length !== 1
+        ) return null
+        const target = remoteMainChatTarget()
+        return target && {
+          kind: name,
+          targetId: target.id,
+          revision: target.revision,
+          parameters: { prompt },
+          summary: `Send to Hobkin main-chat: ${prompt}`,
+        }
+      }
+      if (name === 'start_scoped_agent') {
+        const project = args.project, task = args.task
+        if (
+          !p.grants.includes('agents_read') ||
+          !p.grants.includes('approvals') ||
+          typeof project !== 'string' ||
+          typeof task !== 'string' ||
+          !task.trim() ||
+          Buffer.byteLength(task) > 4096 ||
+          Object.keys(args).length !== 2
+        ) return null
+        const resolved = remoteProjectTarget(project)
+        return resolved && {
+          kind: name,
+          targetId: resolved.target.id,
+          revision: resolved.target.revision,
+          parameters: { task },
+          summary: `Start scoped agent on ${resolved.target.id}: ${task}`,
+        }
+      }
+      return null
     },
     commit: async (intent, p, guard) => {
       guard()
       requireLivePrincipal(p)
-      if (intent.kind !== 'answer_action_item') {
-        if (!options.remoteRestrictedActions) throw Error('Restricted executor unavailable')
-        return options.remoteRestrictedActions.commit(intent, p, guard)
+      if (intent.kind === 'answer_action_item') {
+        const target = nativeTarget(intent.targetId)
+        if (
+          !target || !p.grants.includes('approvals') || intent.revision !== target.revision ||
+          intent.parameters.answer !== 'done' || !intent.summary.endsWith(`Reference ${target.ref}.`)
+        ) throw Error('Stale action item')
+        // No await between checking the durable row and the one permitted journal append.
+        guard()
+        requireLivePrincipal(p)
+        settleDecision(dataRootPath, target.id, 'Confirmed as already handled by signed device approval.')
+        void owner.app?.refresh().catch(() => {})
+        return
       }
-      const target = nativeTarget(intent.targetId)
-      if (
-        !target || !p.grants.includes('approvals') || intent.revision !== target.revision ||
-        intent.parameters.answer !== 'done' || !intent.summary.endsWith(`Reference ${target.ref}.`)
-      ) throw Error('Stale action item')
-      // No await between checking the durable row and the one permitted journal append.
-      guard()
-      requireLivePrincipal(p)
-      settleDecision(dataRootPath, target.id, 'Confirmed as already handled by signed device approval.')
-      void owner.app?.refresh().catch(() => {})
+      if (options.remoteRestrictedActions) return options.remoteRestrictedActions.commit(intent, p, guard)
+      if (intent.kind === 'send_main_chat') {
+        const target = remoteMainChatTarget()
+        const prompt = intent.parameters.prompt
+        if (
+          !target || !p.grants.includes('approvals') || !p.grants.includes('chat') ||
+          intent.targetId !== target.id || intent.revision !== target.revision || typeof prompt !== 'string'
+        ) throw Error('Stale main-chat target')
+        guard()
+        requireLivePrincipal(p)
+        await handlers['conversation.send']!({ text: REMOTE_TIER3_PREAMBLE + prompt })
+        return
+      }
+      if (intent.kind === 'start_scoped_agent') {
+        const resolved = remoteProjectTarget(intent.targetId)
+        const task = intent.parameters.task
+        if (
+          !resolved || !p.grants.includes('approvals') || !p.grants.includes('agents_read') ||
+          intent.revision !== resolved.target.revision || typeof task !== 'string'
+        ) throw Error('Stale project target')
+        guard()
+        requireLivePrincipal(p)
+        await handlers['hobkin.start']!({
+          cwd: resolved.project.path!,
+          title: displayLabel(task.slice(0, 60), `Remote task (${resolved.project.slug})`),
+          text: REMOTE_TIER3_PREAMBLE + task,
+          engine: { kind: 'tier', tier: 'mid' },
+        })
+        return
+      }
+      throw Error('Restricted executor unavailable')
     },
+  }
+  const mergedRemoteSnapshot = (): ObservedHostSnapshot | null => {
+    const raw = owner.snapshot
+    if (!raw) return null
+    return antigravitySubagents.merge(raw) as ObservedHostSnapshot
   }
   const remoteSeat = {
     // No paths, prompts, local tool set, memories, or transcripts are shared with a remote model.
@@ -2052,9 +2168,51 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     listHobkins: async () =>
       (owner.snapshot?.hobkins ?? []).filter((h) => visibleMetadata(h) && /^[a-f0-9]{8}$/.test(h.id)).map((h) => ({
         id: h.id,
-        title: `Agent ${h.id.slice(0, 8)}`,
+        title: displayLabel(h.title, `Agent ${h.id.slice(0, 8)}`),
         state: h.state,
       })),
+    listRemoteAgents: async (principal: RemoteVoicePrincipal) => {
+      requireLivePrincipal(principal)
+      return projectSnapshotAgents(principal, mergedRemoteSnapshot())
+    },
+    readRemoteAgent: async (id: string, principal: RemoteVoicePrincipal) => {
+      requireLivePrincipal(principal)
+      if (!principal.grants.includes('agents_read')) throw Error('Agents scope required')
+      const snap = mergedRemoteSnapshot()
+      const hobkinRow = (snap?.hobkins ?? []).find((h) => h.id === id && visibleMetadata(h))
+      if (hobkinRow) {
+        const subagents =
+          typeof hobkinRow.run === 'string' && hobkinRow.run
+            ? (snap?.teamsAgents?.[hobkinRow.run] ?? []).slice(0, 16).map((sub) => ({
+                name: displayLabel(sub.name, 'Subagent'),
+                state: sub.state,
+                source: sub.from,
+                ...(safeRemoteActivity(sub.progress ?? sub.phase ?? sub.summary)
+                  ? { activity: safeRemoteActivity(sub.progress ?? sub.phase ?? sub.summary) }
+                  : {}),
+              }))
+            : []
+        let latestReply: string | undefined
+        try {
+          const detail = await handlers['hobkin.read']!({ id: hobkinRow.id })
+          const lastTurn = [...detail.turns].reverse().find((t) => t.reply || t.error)
+          latestReply = safeRemoteActivity(lastTurn?.reply ?? lastTurn?.error ?? hobkinRow.last?.said, 600)
+        } catch {
+          latestReply = safeRemoteActivity(hobkinRow.last?.said, 600)
+        }
+        requireLivePrincipal(principal)
+        return {
+          id: hobkinRow.id,
+          title: displayLabel(hobkinRow.title, `Agent ${hobkinRow.id.slice(0, 8)}`),
+          state: hobkinRow.state ?? 'waiting',
+          kind: 'hobkin',
+          subagents,
+          ...(latestReply ? { latest_reply: latestReply } : {}),
+        }
+      }
+      const projected = projectSnapshotAgents(principal, snap).find((row) => row.id === id)
+      return projected ? { ...projected } : null
+    },
     listRuns: () => [],
     readHobkin: remoteUnavailable,
     startHobkin: remoteUnavailable,
@@ -2075,7 +2233,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       const items = listActionItems(dataRootPath).items.slice(0, 128).filter((row) => nativeTarget(row.id, precomputed))
         .map((row) => ({
           ...row,
-          title: 'Local Action Item',
+          title: displayLabel(row.title, 'Local Action Item'),
           from: 'Mac',
           question: 'Record this item as already handled?',
           choices: [{ value: 'done', label: 'Already handled' }],
@@ -2092,7 +2250,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       reports: (owner.snapshot?.reports ?? []).flatMap((r) =>
         typeof r === 'object' && r !== null && visibleMetadata(r) && 'id' in r && typeof r.id === 'string' &&
           /^(?:[a-f0-9]{8}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.test(r.id)
-          ? [{ id: r.id, title: 'Report', read: isSnapshotReportRead(r) }]
+          ? [{ id: r.id, title: displayLabel('title' in r ? r.title : undefined, 'Report'), read: isSnapshotReportRead(r) }]
           : []
       ),
       decisions: [],
@@ -2456,7 +2614,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       nativeActions,
       log,
       remoteSessionHistory,
-      !!options.remoteRestrictedActions,
+      true,
     )
     void relay.start().catch((error) => {
       if (registeredRelay !== relay) return

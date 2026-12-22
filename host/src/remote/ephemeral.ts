@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { RemoteVoicePrincipal } from './leases.ts'
-import { projectCompanionUpdate } from './principal.ts'
+import { projectCompanionUpdate, type RemoteAgentRow } from './principal.ts'
 import { objectValue, SessionChannel, type SessionOptions, tierOne } from './runtime.ts'
 
 const ORIGIN = 'https://generativelanguage.googleapis.com'
@@ -33,6 +33,7 @@ export class DirectVoiceSession {
   #running = new Map<string, AbortController>()
   #updates: string[] = []
   #quietSince: number | null = null
+  #lastAgentsJson: string | null = null
   constructor(o: DirectOptions) {
     if (o.lease.mode !== 'gemini_ephemeral') throw Error('Wrong lease mode')
     this.#o = { ...o, setup: structuredClone(o.setup) }
@@ -48,6 +49,7 @@ export class DirectVoiceSession {
       this.#running.clear()
       this.#used.clear()
       this.#updates = []
+      this.#lastAgentsJson = null
     }, { once: true })
   }
   async start() {
@@ -112,6 +114,22 @@ export class DirectVoiceSession {
       if (this.#updates.length >= 8) this.#updates.shift()
       this.#updates.push(JSON.stringify(safe).slice(0, 4096))
     }
+  }
+  sendAgentsSnapshot(agents: readonly RemoteAgentRow[]) {
+    this.#channel.check()
+    if (!this.#granted || !this.#o.lease.principal.grants.includes('agents_read')) return
+    const fitted: RemoteAgentRow[] = []
+    let bytes = 128
+    for (const row of agents.slice(0, 32)) {
+      const itemBytes = Buffer.byteLength(JSON.stringify(row)) + 2
+      if (bytes + itemBytes > 12_000) break
+      fitted.push(row)
+      bytes += itemBytes
+    }
+    const serialized = JSON.stringify(fitted)
+    if (serialized === this.#lastAgentsJson) return
+    this.#lastAgentsJson = serialized
+    this.#channel.send({ type: 'agents_snapshot', lease_id: this.#o.lease.id, agents: fitted })
   }
   async flushUpdates() {
     this.#channel.check()

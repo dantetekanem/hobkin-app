@@ -156,6 +156,9 @@ export interface VoiceHostSeat {
   /** Reads Hobkin's remembered facts about the user. */
   listMemories?: () => Promise<Array<{ name: string; kind: string; description: string; text?: string }>>
   /** These isolated adapters must fence the principal at access and return only data visible to this peer. */
+  listRemoteAgents?: (principal: RemoteVoicePrincipal) => Promise<readonly import('../remote/principal.ts').RemoteAgentRow[]>
+  readRemoteAgent?: (id: string, principal: RemoteVoicePrincipal) => Promise<Record<string, unknown> | null>
+  askRemoteBrain?: (request: string, principal: RemoteVoicePrincipal, signal?: AbortSignal) => Promise<{ answer: string }>
   readRemoteChat?: (principal: RemoteVoicePrincipal) => Promise<readonly { role: 'user' | 'assistant'; text: string }[]>
   searchRemoteMemory?: (query: string, principal: RemoteVoicePrincipal) => Promise<readonly { text: string }[]>
   saveRemoteNote?: (text: string, principal: RemoteVoicePrincipal) => Promise<{ saved: boolean }>

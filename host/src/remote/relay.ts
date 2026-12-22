@@ -430,21 +430,72 @@ export function bindRemoteVoice(
               if (!bridge.leases.isCurrent(lease)) throw Error('Inactive session')
               // A chat message is never an instruction to the unrestricted Mac conversation.
               if (msg.type === 'chat_send') {
-                try {
-                  await requestApproval('send_main_chat', { prompt: msg.text })
-                  return
-                } catch {
+                const messageId = typeof msg.message_id === 'string' ? msg.message_id : ''
+                const text = typeof msg.text === 'string' ? msg.text : ''
+                if (!messageId || !text || !lease.principal.grants.includes('chat')) {
                   guard()
                   send(
                     cipher.sealControl({
                       type: 'chat_event',
-                      message_id: msg.message_id,
+                      message_id: messageId,
                       status: 'denied',
-                      error_code: 'restricted_executor_unavailable',
+                      error_code: 'chat_scope_required',
                     }),
                   )
                   return
                 }
+                const media = row.media
+                if (!media?.askChat) {
+                  guard()
+                  send(
+                    cipher.sealControl({
+                      type: 'chat_event',
+                      message_id: messageId,
+                      status: 'denied',
+                      error_code: 'companion_unavailable',
+                    }),
+                  )
+                  return
+                }
+                guard()
+                send(
+                  cipher.sealControl({
+                    type: 'chat_event',
+                    message_id: messageId,
+                    status: 'accepted',
+                  }),
+                )
+                void media
+                  .askChat(text, lease.principal.signal)
+                  .then((replyText) => {
+                    if (lease.principal.signal.aborted) return
+                    guard()
+                    send(
+                      cipher.sealControl({
+                        type: 'chat_event',
+                        message_id: messageId,
+                        status: 'reply',
+                        text: replyText.slice(0, 8192),
+                      }),
+                    )
+                  })
+                  .catch(() => {
+                    if (lease.principal.signal.aborted) return
+                    try {
+                      guard()
+                      send(
+                        cipher.sealControl({
+                          type: 'chat_event',
+                          message_id: messageId,
+                          status: 'error',
+                          error_code: 'companion_unavailable',
+                        }),
+                      )
+                    } catch {
+                      /* lease already ended */
+                    }
+                  })
+                return
               }
               if (msg.type === 'approval_response') {
                 const result = await approvals.respond(lease.principal, msg)
@@ -469,6 +520,7 @@ export function bindRemoteVoice(
           first = null
           live = true
           sessions.add(info.sessionId)
+          row.media.onLive?.()
           return
         } catch (error) {
           // Private providers never see the Google minting route. If Google cannot constrain
