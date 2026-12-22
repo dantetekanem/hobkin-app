@@ -69,10 +69,10 @@ test('CLI parses only the protected family, exact full SHA and bounded flags', a
 test('isolated loopback denies forged approval and accepts only the bound operator receipt',async()=>{
   const home=mkdtempSync(join(tmpdir(),'review-operator-'))
   const localSeat={home,dataRoot:home,epoch:'local'}
-  let asked=0, admitted=0
+  let asked=0, admitted=0, approve=false
   const status={id,state:'failed',phase:null,head,stale:false,preparedAt:null,error:'placeholder',storyBy:null} satisfies ReviewStatus
   const reviews={operatorPreparation:async()=>({id,head,base,status,active:false,waiting:false,stale:false,generation:'old-run',current:()=>true}),operatorGeneration:()=> 'new-run',refresh:async()=>{admitted++;return {...status,phase:'queued'}}} as unknown as Reviews
-  const token='test-private-loopback-token', handle=reviewPreparationHttp(token,{capture:()=>localSeat,reviews,confirm:async()=>{asked++;return true},stack:async()=>{throw Error('no actual stack')}})
+  const token='test-private-loopback-token', handle=reviewPreparationHttp(token,{capture:()=>localSeat,reviews,confirm:async()=>{asked++;return approve},stack:async()=>{throw Error('no actual stack')}})
   const server=createServer((req,res)=>{if(!handle(req,res))res.writeHead(404).end()})
   await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve))
   try {
@@ -86,11 +86,19 @@ test('isolated loopback denies forged approval and accepts only the bound operat
     const wrongHome=await fetch(url,{method:'POST',headers:{...headers,'x-hobkin-home':'wrong'},body:JSON.stringify({id,op:'refresh',preview:false})});expect(wrongHome.status).toBe(409)
     const {parseReviewPrepareArgs,runReviewPrepare}=await import('../../packages/hobkin/src/cli/review-prepare-contract.mjs')
     const output={write:()=>{}}
-    const parsed=parseReviewPrepareArgs('reviews',['refresh',id,'--preview'])!
-    await expect(runReviewPrepare(home,parsed,{output,env:{HOBKIN_TURN:'a'.repeat(32)}})).rejects.toThrow('must use hobkin review')
-    expect((await runReviewPrepare(home,parsed,{output,env:{}})).status).toBe('preview')
+    const run=(words: string[], env: Record<string,string>) => runReviewPrepare(home,parseReviewPrepareArgs('reviews',words)!,{output,env})
+    const turn={HOBKIN_TURN:'a'.repeat(32)}
+    for(const words of [['refresh',id,'--preview'],...['prepare','stop','make-stack'].map(op=>[op,id,'--head',head])]) {
+      await expect(run(words,turn)).rejects.toThrow('must use hobkin review')
+    }
+    expect((await run(['refresh',id,'--preview'],{})).status).toBe('preview')
+    expect((await run(['refresh',id,'--head',head,'--preview'],turn)).status).toBe('preview')
+    await expect(run(['refresh',id,'--head',other],turn)).rejects.toThrow('not offered')
     expect(asked).toBe(0);expect(admitted).toBe(0)
-    const result=await runReviewPrepare(home,parseReviewPrepareArgs('reviews',['refresh',id])!,{output,env:{}})
-    expect(result).toMatchObject({status:'admitted',run:'new-run',head});expect(asked).toBe(1);expect(admitted).toBe(1)
+    await expect(run(['refresh',id,'--head',head],turn)).rejects.toThrow('cancelled')
+    expect(asked).toBe(1);expect(admitted).toBe(0)
+    approve=true
+    const result=await run(['refresh',id,'--head',head],turn)
+    expect(result).toMatchObject({status:'admitted',run:'new-run',head});expect(asked).toBe(2);expect(admitted).toBe(1)
   } finally {await new Promise<void>(resolve=>server.close(()=>resolve()));rmSync(home,{recursive:true,force:true})}
 })

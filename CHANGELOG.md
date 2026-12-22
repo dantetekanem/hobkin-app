@@ -4,6 +4,7 @@
 
 - Ask Voice Mode to mark all unread reports as read. It tells you how many it marked and whether any remain unread.
 - Ask Voice Mode to rebuild the open or a specific change review. Voice tells you whether the rebuild is queued, running, or needs another request because nothing changed.
+- Ask a durable Hobkin chat to rebuild a review at a specific commit. Confirm in the native prompt and the rebuild runs in the background without opening Work.
 
 ## 0.7.2 — 2026-12-19
 

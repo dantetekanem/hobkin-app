@@ -2,7 +2,7 @@ import { readFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { resolveDataRoot } from './migration/admission.mjs';
 
-export const REVIEW_PREPARE_HELP = '  reviews prepare|refresh|stop|make-stack ID [--head SHA] [--preview] [--json]  exact native review operation; independent human approval required';
+export const REVIEW_PREPARE_HELP = '  reviews prepare|refresh|stop|make-stack ID [--head SHA] [--preview] [--json]  exact native review operation; independent human approval required\n  reviews refresh ID --head SHA [--preview] [--json]  also available from a durable turn; runs in the background after native approval, without opening Work';
 const ops = ['prepare','refresh','stop','make-stack'];
 const sha = /^[a-f0-9]{40}$/;
 const id = /^(?:change:[a-z0-9][a-z0-9-]{0,63}:[A-Za-z0-9][A-Za-z0-9._-]{0,63}|pr:(?:[a-z][a-z0-9-]{0,31}:)?[a-z0-9][a-z0-9._-]{0,99}\/[a-z0-9][a-z0-9._-]{0,99}\/[1-9][0-9]{0,8})$/;
@@ -21,7 +21,11 @@ export function parseReviewPrepareArgs(command,args) {
   return {action,json};
 }
 export async function runReviewPrepare(root,{action,json},{output=process.stdout,env=process.env}={}) {
-  if(env.HOBKIN_TURN) throw Error('Review conversations must use hobkin review, not reviews mutation commands.');
+  // A pinned refresh can ask the existing native approval sheet directly. The host still checks the range and must
+  // receive a separate yes from the user. Other review actions from conversations stay on the scoped review command.
+  if (env.HOBKIN_TURN && (action.op !== 'refresh' || !sha.test(action.head ?? ''))) {
+    throw Error('Review conversations must use hobkin review for other actions. To request a background rebuild, use reviews refresh ID --head SHA.');
+  }
   const home=await realpath(root), dataRoot=resolveDataRoot(home);
   const {port,token}=JSON.parse(await readFile(join(home,'client','host.json'),'utf8'));
   if(!Number.isInteger(port)||port<1||port>65535||typeof token!=='string'||!/^[A-Za-z0-9._~+/-]+=*$/.test(token)) throw Error('Invalid live host address.');
