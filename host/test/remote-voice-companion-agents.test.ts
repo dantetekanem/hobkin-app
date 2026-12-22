@@ -688,3 +688,144 @@ test('hobkin-e2ee-v2 hybrid ML-KEM-1024 + X25519 handshake enforces PQ forward s
   badClient.close()
   badHost.close()
 })
+
+test('ownerFullRemoteAccess grants full Mac VoiceBrain (no remotePrincipal guard) and non-blocking think -> [BRAIN REPLY] in relay_audio', async (t) => {
+  const vault = Buffer.from(
+    JSON.stringify({
+      version: 1,
+      ed: p.host_ed25519.priv_hex,
+      x: p.host_x25519.priv_hex,
+      registration: { hostDeviceId: hostId, apiBaseUrl: 'https://fixture.invalid' },
+      pins: [
+        {
+          deviceId: phoneId,
+          ed25519: p.client_ed25519.pub_hex,
+          x25519: p.client_x25519.pub_hex,
+          grants: p.capabilities,
+        },
+      ],
+      revoked: [],
+      pending: [],
+      disabled: false,
+    }),
+  )
+  const identity = await RemoteIdentity.open({
+    home: '/fixture',
+    protectedStore: { read: async () => vault, write: async () => assert.fail('unchanged') },
+  })
+  const provider = new FakeProvider()
+  let receivedRemotePrincipal: unknown = 'unset'
+  let receivedSeat: unknown = null
+  const fullSeat: VoiceHostSeat = {
+    dataRoot: () => '/fixture',
+    listHobkins: async () => [{ id: 'a1b2c3d4', title: 'Full Mac Agent', state: 'working' }],
+    listRemoteAgents: async () => [{ id: 'main', title: 'Main Hobkin', state: 'waiting', kind: 'hobkin' }],
+    listRuns: () => [],
+    readHobkin: async () => ({ hobkin: { id: 'a1b2c3d4', title: 'Full Mac Agent', state: 'working', cwd: '/fixture', turns: 1 }, turns: [] }),
+    startHobkin: async () => ({ id: 'beefcafe' }),
+    sayHobkin: async () => ({ started: true }),
+    endHobkin: async () => ({}),
+    sayRun: async () => ({}),
+    stopRun: async () => ({}),
+    openScreen() {},
+  }
+  const bridge = new VoiceBridge({
+    seat: fullSeat,
+    remoteSeat: fullSeat,
+    ownerFullRemoteAccess: true,
+    keys: new GeminiKeyStore({ env: {}, readStoredOpRef: () => null, readStoredKey: () => 'fixture-key' }),
+    mintFetch: async () => new Response(null, { status: 400 }),
+    createLiveClient: (opts) => new GeminiLiveClient({ ...opts, createSocket: () => provider }),
+    createBrain: async (opts) => {
+      receivedRemotePrincipal = opts.remotePrincipal
+      receivedSeat = opts.seat
+      return {
+        model: 'fixture/full-mac',
+        effort: 'medium',
+        ask: async (input) => ({
+          answer: `Full Mac answer: ${input.request}`,
+          model: 'fixture/full-mac',
+          effort: 'medium',
+          durationMs: 5,
+          toolCalls: 1,
+        }),
+        dispose: () => {},
+      }
+    },
+  })
+  afterTest(t, () => bridge.close())
+  const owner = new RemoteOwnerControl({
+    identity,
+    leases: bridge.leases,
+    isCurrentHome: () => true,
+    invalidateSession() {},
+    onRegistered() {},
+    onKill: () => relay.close(),
+    relayState: () => (relay.ready ? 'online' : 'offline'),
+  })
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 })
+  afterTest(t, () => {
+    for (const ws of server.clients) ws.terminate()
+    server.close()
+  })
+  await once(server, 'listening')
+  const addr = server.address()
+  assert.ok(addr && typeof addr !== 'string')
+  const remote = once(server, 'connection')
+  const relay = new OutboundRelay({
+    origin: 'https://fixture.invalid',
+    deviceId: hostId,
+    sign: identity.sign,
+    fetch: async () =>
+      Response.json({
+        ticket: 'ab'.repeat(32),
+        role: 'host',
+        target_host_device_id: null,
+        expires_at: new Date(Date.now() + 30_000).toISOString().slice(0, -1),
+      }),
+    dial: (_url, headers) => new WebSocket(`ws://127.0.0.1:${addr.port}`, { headers }),
+  })
+  afterTest(t, () => relay.close())
+  bindRemoteVoice(relay, owner, bridge, () => 'fixture-home-epoch')
+  await relay.start()
+  const [ws] = await remote
+  const stream = on(ws, 'message', { signal: AbortSignal.timeout(4_000) })
+  const next = async () => {
+    const m = await stream.next()
+    assert.ok(!m.done)
+    return Buffer.from(m.value[0])
+  }
+  const client = new E2eeHandshake({
+    role: 'client',
+    deviceId: phoneId,
+    signingSeed: Buffer.from(p.client_ed25519.priv_hex, 'hex'),
+    staticPrivate: Buffer.from(p.client_x25519.priv_hex, 'hex'),
+    pin: { deviceId: hostId, ed25519: p.host_ed25519.pub_hex, x25519: p.host_x25519.pub_hex, grants: p.capabilities },
+  })
+  ws.send(JSON.stringify({ type: 'ready', role: 'host', device_id: hostId }))
+  ws.send(JSON.stringify({ ...(await client.initiatePQ(['relay_audio'])), from_device_id: phoneId }))
+  await client.acceptAckPQ({ ...JSON.parse((await next()).toString()), from_device_id: hostId })
+  const readControl = async () => JSON.parse(client.cipher.open(forwarded(await next(), hostId)).plaintext.toString())
+  const grant = await readControl()
+  assert.equal(grant.type, 'voice_grant')
+  assert.equal(grant.mode, 'relay_audio')
+
+  // Trigger Gemini Live setupComplete + non-blocking `think` tool call
+  provider.emit('message', JSON.stringify({ setupComplete: {} }))
+  provider.emit(
+    'message',
+    JSON.stringify({
+      toolCall: { functionCalls: [{ id: 'c1', name: 'think', args: { request: 'Check my calendar' } }] },
+    }),
+  )
+  for (let i = 0; i < 40 && !provider.sent.some((s) => s.includes('[BRAIN REPLY]')); i++) {
+    await new Promise((r) => setTimeout(r, 10))
+  }
+  assert.equal(receivedRemotePrincipal, undefined, 'must use full Mac brain without remotePrincipal guard')
+  assert.equal(receivedSeat, fullSeat, 'must pass full Mac seat')
+  assert.ok(provider.sent.some((s) => s.includes('"status":"thinking"')), 'think returns immediately')
+  assert.ok(provider.sent.some((s) => s.includes('Full Mac answer: Check my calendar')), 'sends [BRAIN REPLY]')
+
+  await stream.return?.()
+  client.close()
+})

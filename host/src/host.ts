@@ -2274,8 +2274,6 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       }
       const snap = mergedRemoteSnapshot()
       if (/^[a-f0-9]{8}$/.test(agentId)) {
-        const hobkinRow = (snap?.hobkins ?? []).find((h) => h.id === agentId && visibleMetadata(h))
-        if (!hobkinRow) throw Error('Agent not found')
         const said = await handlers['hobkin.say']!({
           id: agentId,
           text: trimmed,
@@ -2488,7 +2486,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
   }
 
   const voiceBridgeInstance = (voiceBridge = new VoiceBridge({
-    remoteSeat, log,
+    remoteSeat, ownerFullRemoteAccess: true, log,
     keys: voiceKeys,
     settings: voiceSettings,
     transcripts: voiceTranscripts,

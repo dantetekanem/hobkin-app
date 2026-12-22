@@ -268,6 +268,8 @@ export interface VoiceBridgeOptions {
   leases?: RemoteVoiceLeases
   /** Separate isolated seat: no unrestricted local chat, agents, navigation or memory writes. */
   remoteSeat?: VoiceHostSeat
+  /** When explicitly enabled for the owner's pinned PQ-E2EE iPhone, Companion & Voice use the full Mac brain & tools. */
+  ownerFullRemoteAccess?: boolean
   seat: VoiceHostSeat
   keys?: GeminiKeyStore
   settings?: VoiceSettingsFile
@@ -472,31 +474,67 @@ export class VoiceBridge {
       remoteBrainPromise = null
     }, { once: true })
 
-    const brain = await gatherVoiceBrainSnapshot(baseSeat, undefined, undefined, p)
+    const fullAccess = this.options.ownerFullRemoteAccess === true
+    const fullBrain = fullAccess ? await gatherVoiceBrainSnapshot(this.seat) : null
+    const brain = fullBrain ?? (await gatherVoiceBrainSnapshot(baseSeat, undefined, undefined, p))
     current()
-    const tools = voiceToolDeclarations(false, p).filter((t) =>
-        channel.hasRestrictedExecutor || !['send_main_chat', 'start_scoped_agent'].includes(t.name)
-      ),
-      systemInstruction = buildVoiceSystemInstruction(undefined, brain, voice, undefined, { principal: p })
+    const ownerThinkTool = VOICE_BRAIN_FRONT_DECLARATIONS.find((t) => t.name === 'think')!
+    const tools = fullAccess && channel.lease.mode === 'relay_audio'
+      ? [ownerThinkTool]
+      : voiceToolDeclarations(false, p).filter((t) =>
+          channel.hasRestrictedExecutor || !['send_main_chat', 'start_scoped_agent'].includes(t.name)
+        )
+    const ownerSound = sanitizeVoicePersonality(personality)
+    const ownerName = brain.userName ? `${brain.userName}’s` : 'the user’s'
+    const systemInstruction = fullAccess && channel.lease.mode === 'relay_audio'
+      ? [
+          voicePresetOf(voice).direction,
+          `WHAT YOU ARE: the live voice channel on ${ownerName} iPhone connected directly to hobkin on their Mac. You carry their words to hobkin and hobkin’s words back. You are not the one who thinks or acts—hobkin is.`,
+          ownerSound ? `HOW YOU SOUND (tone, accent, and pace only):\n${ownerSound}` : '',
+          [
+            'EACH TIME THE USER SPEAKS:',
+            '1. "Stop", "wait", "hold on", "quiet": say nothing and listen.',
+            '2. A quick hello, thank you, or "can you hear me?": answer in a few words.',
+            '3. EVERYTHING ELSE (any question, agent command, message, status check, file/code/email/calendar/memory request, or task): call `think` immediately with the user’s exact words. Right after calling `think`, say ONE short acknowledgement like "One second." or "Checking." and stop.',
+          ].join('\n'),
+          'WHEN `[BRAIN REPLY]` ARRIVES: read what follows it aloud, word for word and complete, in your voice. Add nothing before or after it and never say the bracketed labels.',
+          'NEVER claim you cannot access something on the Mac: always call `think`.',
+          'NOT FOR YOU: stay completely silent when speech is not meant for you (background voices, TV, pets, or thinking aloud).',
+          'Speak the language the user speaks.',
+        ].filter(Boolean).join('\n\n')
+      : buildVoiceSystemInstruction(undefined, brain, voice, undefined, { principal: p })
 
+    const ownerSessionState: VoiceToolSessionState = {}
     const ensureRemoteBrain = async (): Promise<VoiceBrainSession | null> => {
       current()
       if (!this.options.createBrain || !p.grants.includes('chat')) return null
       if (!remoteBrainPromise) {
         remoteBrainPromise = this.options
-          .createBrain({
-            thinking,
-            personality,
-            brain,
-            sessionState: {},
-            seat: sessionSeat,
-            emitEvent: () => {},
-            nativeBrowser: false,
-            remotePrincipal: p,
-            remoteHasRestrictedExecutor: channel.hasRestrictedExecutor === true,
-            remoteExecuteTool: (name, args, signal) =>
-              execute(p, name, args, signal ?? p.signal, /* insideBrain */ true),
-          })
+          .createBrain(
+            fullAccess
+              ? {
+                  thinking,
+                  personality: [voicePresetOf(voice).direction, personality].filter(Boolean).join('\n'),
+                  brain,
+                  sessionState: ownerSessionState,
+                  seat: this.seat,
+                  emitEvent: () => {},
+                  nativeBrowser: this.seat.nativeBrowserEnabled?.() ?? true,
+                }
+              : {
+                  thinking,
+                  personality,
+                  brain,
+                  sessionState: {},
+                  seat: sessionSeat,
+                  emitEvent: () => {},
+                  nativeBrowser: false,
+                  remotePrincipal: p,
+                  remoteHasRestrictedExecutor: channel.hasRestrictedExecutor === true,
+                  remoteExecuteTool: (name, args, signal) =>
+                    execute(p, name, args, signal ?? p.signal, /* insideBrain */ true),
+                },
+          )
           .then((created) => {
             if (p.signal.aborted) {
               created?.dispose()
@@ -567,6 +605,14 @@ export class VoiceBridge {
       signal.throwIfAborted()
       if (principal !== p || !tools.some((t) => t.name === name)) throw Error('Tool not granted')
       if (insideBrain && name === 'think') throw Error('Recursive think not admitted')
+      if (fullAccess && name === 'think') {
+        const request = typeof args.request === 'string' ? args.request.trim() : ''
+        if (!request) throw Error('Empty voice request')
+        const { answer } = await askRemoteCompanion(request, signal)
+        current()
+        signal.throwIfAborted()
+        return { answer }
+      }
       if (['answer_action_item', 'send_main_chat', 'start_scoped_agent'].includes(name)) {
         if (!channel.requestApproval) throw Error('Restricted executor unavailable')
         return { approval_required: true, ...await channel.requestApproval(name, args, signal) }
@@ -729,6 +775,44 @@ export class VoiceBridge {
       }
       if (used.has(call.id)) return
       used.add(call.id)
+      // Non-blocking full Mac VoiceBrain dispatch (same architecture as desktop Voice Mode):
+      // return `{ status: 'thinking' }` immediately so Gemini acknowledges with zero lag,
+      // then deliver `[BRAIN REPLY]` into live speech as soon as Hobkin finishes.
+      if (fullAccess && call.name === 'think') {
+        const request = typeof call.args.request === 'string' ? call.args.request.trim() : ''
+        if (!request) {
+          live?.sendToolResponses([{ id: call.id, name: call.name, response: { status: 'ignored' } }])
+          return
+        }
+        const controller = new AbortController()
+        calls.set(call.id, controller)
+        live?.sendToolResponses([{ id: call.id, name: call.name, response: { status: 'thinking' } }])
+        try {
+          const { answer } = await askRemoteCompanion(request, controller.signal)
+          current()
+          if (!controller.signal.aborted && live?.isReady) {
+            live.sendUserText(
+              [
+                '[BRAIN REPLY]',
+                answer,
+                '[END OF REPLY] Read the reply above aloud now, word for word and complete. Add nothing, and never say the labels.',
+              ].join('\n'),
+            )
+          }
+        } catch (error) {
+          this.log(
+            `Remote owner voice brain failed: ${redactSecret(error instanceof Error ? error.message : String(error))}`,
+          )
+          if (!controller.signal.aborted && live?.isReady) {
+            live.sendUserText(
+              '[BRAIN REPLY]\nSorry, I hit an error checking that on your Mac. Try asking again.\n[END OF REPLY] Read the reply above aloud now, word for word.',
+            )
+          }
+        } finally {
+          calls.delete(call.id)
+        }
+        return
+      }
       const controller = new AbortController()
       calls.set(call.id, controller)
       try {

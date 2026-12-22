@@ -209,13 +209,14 @@ export class OutboundRelay {
     if (frame.length < 64 || frame.length > 16384 || frame[0] !== 1 || ![1, 2].includes(frame[1]!)) {
       throw Error('Invalid relay frame')
     }
-    // Drop congested media (its seq is already spent). Reliable controls are never silently dropped.
-    if (frame[1] === 1 && this.#ready && (this.#socket?.bufferedAmount ?? 0) > 64 * 1024) return
+    // Drop congested media only past 1 MB (Gemini Live bursts 150-300 KB of 24kHz PCM16 at once).
+    // Reliable controls are never silently dropped.
+    if (frame[1] === 1 && this.#ready && (this.#socket?.bufferedAmount ?? 0) > 1024 * 1024) return
     this.#send(frame)
   }
   #send(data: string | Uint8Array) {
     const ws = this.#socket
-    if (!this.#ready || !ws || ws.readyState !== WebSocket.OPEN || ws.bufferedAmount > 64 * 1024) {
+    if (!this.#ready || !ws || ws.readyState !== WebSocket.OPEN || ws.bufferedAmount > 2 * 1024 * 1024) {
       this.close()
       throw Error('Relay unavailable')
     }
@@ -492,7 +493,8 @@ export function bindRemoteVoice(
                       }),
                     )
                   })
-                  .catch(() => {
+                  .catch((err) => {
+                    audit?.(`Remote voice: chat_send failed (${err instanceof Error ? err.message : String(err)})`)
                     if (lease.principal.signal.aborted) return
                     try {
                       guard()
@@ -747,7 +749,8 @@ export function bindRemoteVoice(
                       }),
                     )
                   })
-                  .catch(() => {
+                  .catch((err) => {
+                    audit?.(`Remote voice: agent_send(${agentId}) failed (${err instanceof Error ? err.message : String(err)})`)
                     if (lease.principal.signal.aborted) return
                     try {
                       guard()

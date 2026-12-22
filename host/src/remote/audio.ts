@@ -152,9 +152,9 @@ export class RelayAudioSession {
   }
   upstreamAudio(pcm: Uint8Array) {
     if (!this.#o.leases.isCurrent(this.#o.lease) || !this.#up || pcm.length % 2) return
-    for (let i = 0; i < pcm.length; i += 16320) {
+    for (let i = 0; i < pcm.length; i += 8192) {
       this.#channel.check()
-      const chunk = pcm.subarray(i, i + 16320),
+      const chunk = pcm.subarray(i, i + 8192),
         data = this.#o.codec === 'aac_eld' ? this.#o.nativeAac!.encode(chunk) : chunk
       this.#o.sendBinary(this.#o.cipher.seal(1, this.#o.codec === 'pcm16' ? 0x25 : 0x29, data))
     }
