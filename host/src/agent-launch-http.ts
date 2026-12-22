@@ -5,7 +5,7 @@ import { isAbsolute, join } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { launchProjectSource } from 'hobkin/src/cli/pool/launch-placement.mjs'
 import { checkArguments, type CommandArgs, type CommandResults } from '#shared/commands/registry.ts'
-import { poolTargetOf, POOL_CAPABILITIES, type PoolOverview, type PoolTarget } from '#shared/protocol/pool.ts'
+import { isNativeMacEngine, poolTargetOf, POOL_CAPABILITIES, type PoolOverview, type PoolTarget } from '#shared/protocol/pool.ts'
 import { UiSettingsFile } from './ui-settings-file.ts'
 
 export type AgentLaunchArgs = Omit<CommandArgs<'hobkin.start'>, 'mode' | 'discussGoal'>
@@ -108,7 +108,9 @@ export function agentLaunchHttp(token: string, seat: AgentLaunchSeat, inputTimeo
     const remote = Boolean(request.machine || request.subagentMachine)
     const resolved = await seat.resolveEngine(request.engine, Boolean(request.machine))
     if (!resolved || resolved.kind === 'tier' || !checkArguments('hobkin.start', { cwd: '~', engine: resolved }).ok) throw new LaunchRefusal('engine-unavailable')
-    if (request.engine.kind !== 'tier' && request.engine.kind !== resolved.kind || remote && resolved.kind !== 'pi') throw new LaunchRefusal('engine-unavailable')
+    const nativeMac = Boolean(request.machine && !request.subagentMachine && !request.workspace && request.engine.kind === 'antigravity'
+      && resolved.kind === 'antigravity' && isNativeMacEngine(resolved) && resolved.model === request.engine.model)
+    if (request.engine.kind !== 'tier' && request.engine.kind !== resolved.kind || remote && resolved.kind !== 'pi' && !nativeMac) throw new LaunchRefusal('engine-unavailable')
     // Tier redirects become an explicit launch engine, preserving the chosen tier, so the canonical handler checks the redirect.
     const routed = request.engine.kind === 'tier' && (resolved.kind === 'claude' || resolved.kind === 'antigravity')
     const engine = routed || request.engine.kind !== 'tier' ? resolved : request.engine
@@ -123,7 +125,7 @@ export function agentLaunchHttp(token: string, seat: AgentLaunchSeat, inputTimeo
       const canonicalTarget = canonical(target)
       const matches = pool.machines.filter(m => canonical(poolTargetOf(m)) === canonicalTarget)
       const machine = matches.length === 1 ? matches[0] : null
-      const capability = request.subagentMachine ? 'owned-subagent-v1' : request.workspace ? request.workspace.testing ? 'test-chat-v1' : 'workspace-chat-v1' : 'durable-chat-v1'
+      const capability = nativeMac ? 'native-mac-v1' : request.subagentMachine ? 'owned-subagent-v1' : request.workspace ? request.workspace.testing ? 'test-chat-v1' : 'workspace-chat-v1' : 'durable-chat-v1'
       if (!machine || machine.revoked || machine.reachable !== true || machine.free <= 0 || !machine.capabilities?.includes(capability) || grant === 'project' && !machine.eligible) throw Error('The selected worker is not eligible or available.')
       const pinned = seat.pinPlacement?.(binding, target)
       if (typeof pinned === 'string' && /^[a-f0-9]{64}$/.test(pinned)) placementPin = pinned
@@ -135,7 +137,7 @@ export function agentLaunchHttp(token: string, seat: AgentLaunchSeat, inputTimeo
       revision = source.revision
     }
     const args: AgentLaunchArgs = { ...request, engine, cwd: request.workspace?.source === 'empty' ? '~' : cwd, ...(routed && request.engine.kind === 'tier' ? { selectedTier: request.engine.tier } : {}) }
-    const transfer = !remote ? [] : [ ...(project ? ['Committed Git project files at the displayed revision (not uncommitted files)'] : []), ...(request.machine ? ['Chat messages and conversation context'] : ['Subagent task instructions and project context']), ...(request.workspace?.testing ? ['Permission to build and test in the named workspace'] : []) ]
+    const transfer = nativeMac ? ['Filtered committed source and your message to a native Mac. Gemini can run commands there. Files and evidence return for review only.'] : !remote ? [] : [ ...(project ? ['Committed Git project files at the displayed revision (not uncommitted files)'] : []), ...(request.machine ? ['Chat messages and conversation context'] : ['Subagent task instructions and project context']), ...(request.workspace?.testing ? ['Permission to build and test in the named workspace'] : []) ]
     const plan: AgentLaunchPlan = { cwd, engine: resolved, firstMessage: request.text === undefined ? 'wait' : 'send', ...(request.title ? { title: request.title } : {}), ...(request.machine ? { machine: request.machine } : {}), ...(request.subagentMachine ? { subagentMachine: request.subagentMachine } : {}), ...(request.workspace ? { workspace: request.workspace } : {}), ...(project ? { project, revision } : {}), grant, transfer }
     const version = createHmac('sha256', token).update(canonical({ binding, input, args, plan, ...(placementPin ? { placementPin } : {}) })).digest('hex')
     return { args, plan, version, placementPin }

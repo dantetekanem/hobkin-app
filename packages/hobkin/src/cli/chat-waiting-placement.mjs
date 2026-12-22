@@ -18,6 +18,13 @@ export function waitingPlacement(root, home, record, binding) {
   if (stat && !stat.isDirectory()) throw Error('Checkout unavailable.');
   const folder = path ? [path, stat.dev, stat.ino] : null;
   if (compute || workspaceGrant) {
+    if (compute?.nativeMac) {
+      checkChatGrant(root, record);
+      if (record.turns && (!engineSession || record.last?.status !== 'completed')) throw Error('Mac session unavailable.');
+      if (!record.turns && resolveRevision(compute.project, 'HEAD') !== compute.revision) throw Error('Mac checkout changed.');
+      return { identity: fingerprint([folder, compute, workspaceGrant, engineSession]), checkout: chatCheckoutIdentity(record),
+        worker: compute.machine, placement: { engine: 'antigravity', worker: compute.machine.name, project: compute.project, revision: compute.revision } };
+    }
     // Legacy ordinary worker chats have no sealed endpoint/project grant. Only the existing
     // worker composer can select them explicitly; do not infer permission from a pairing name.
     if (!compute?.machine?.endpointId || !compute.machine.projectId || !workspaceGrant || compute.subagentMachine

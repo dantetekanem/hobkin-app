@@ -9,9 +9,15 @@ import { mountView, passing, readViews, stillMotion } from './view-draws.ts'
 
 const target = { name: 'studio', workerId: '281062ff-8c17-4cb1-86b6-a0c778b403b1', pairedAt: '2026-12-03T00:00:00.000Z', pairingId: 'a'.repeat(64) }
 const machine = { ...target, eligible: true, revoked: false, free: 1, slots: 1, occupied: 0, reachable: true, capabilities: ['durable-chat-v1', 'workspace-chat-v1', 'test-chat-v1', 'owned-subagent-v1', 'ludicrous-packet-v1'] }
+const macTarget = { name: 'macbook', workerId: '0b0f4c55-6a0d-4a2e-9f5e-0f7f1f1f2a11', pairedAt: '2026-12-20T00:00:00.000Z', pairingId: 'c'.repeat(64) }
+const mac = { ...machine, ...macTarget, capabilities: ['native-mac-v1'] }
+/** What the pool reports. Every machine is allowed for a project and none for Home. */
+const pool = { machines: [machine] }
 const cwd = '/project', home = '/test-home'
 const state = { home, epoch: 1, link: 'open', models: null as { models: unknown[] } | null, snapshot: { work: { projects: [{ name: 'Project', slug: 'project', path: cwd }] } } }
 const launches: unknown[][] = []
+const remembered: unknown[][] = []
+const selectedEngines: unknown[] = []
 const openedChats: string[] = []
 const inventory: (string | undefined)[] = []
 let chooseFolder: ((value: string) => void) | undefined
@@ -20,7 +26,7 @@ const claudeCode = { status: { installed: true }, settings: { tiers: { max: { mo
 const claudeStore = { state: claudeCode as typeof claudeCode | null }
 const antigravityStore = { state: null as { status: { installed: boolean; models?: { id: string; name: string; efforts: readonly string[] }[] }; settings: Record<string, unknown> } | null }
 const sheet = { open: true, last, routes: null as { home: string; claude: { installed: boolean; tiers: typeof claudeCode.settings.tiers } } | null,
-  closeSheet() {}, remember() {}, selectEngine() {}, cacheRoutes() {} }
+  closeSheet() {}, remember(...args: unknown[]) { remembered.push(args) }, selectEngine(engine: unknown) { selectedEngines.push(engine) }, cacheRoutes() {} }
 const models = [{ id: 'openai/gpt', name: 'GPT', provider: 'OpenAI', efforts: ['medium'] }]
 let settingsRead = Promise.resolve()
 const command = async (...args: unknown[]) => {
@@ -60,7 +66,7 @@ readViews({
   'lib/host/pool.ts': { usePoolVisibility: (project?: string, enabled = true) => {
     if (!enabled) return { status: 'unavailable', snapshot: null }
     inventory.push(project)
-    return { status: 'live', snapshot: { machines: [{ ...machine, eligible: !!project }], jobs: [] } }
+    return { status: 'live', snapshot: { machines: pool.machines.map(row => ({ ...row, eligible: !!project })), jobs: [] } }
   } },
   'lib/host/index.ts': { useHost: selectStore(state), runCommand: command },
 })
@@ -250,6 +256,103 @@ test('subagents on a worker keep the conversation on This Mac in the chosen fold
   }
 })
 
+/** The sheet open on a project with these machines in the pool, and external compute on. */
+async function openWithPool(machines: typeof pool.machines, run: (view: Awaited<ReturnType<typeof mountView>>, parts: {
+  picker: () => Node; choose: (words: string) => Promise<void>; button: (words: string) => Node | undefined; offered: () => string[]
+}) => Promise<void>) {
+  pool.machines = machines
+  launches.length = remembered.length = selectedEngines.length = 0
+  const storage = new Map<string, string>()
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => { storage.set(key, value) } } })
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { activeElement: null } })
+  const view = await mountView(() => createElement(NewHobkin))
+  const picker = () => rows(view.container, 'SELECT')[0]!
+  try {
+    await view.change(() => chooseFolder!(cwd))
+    await view.change(() => checkbox(view.container, 'Use external compute').click())
+    await run(view, {
+      picker,
+      choose: words => view.change(() => picker().choose(picker().options.find(option => option.textContent === words)!.attributes.value!)),
+      button: words => rows(view.container, 'BUTTON').find(row => row.textContent === words),
+      offered: () => picker().options.map(option => option.textContent),
+    })
+  } finally {
+    pool.machines = [machine]
+    await view.unmount()
+    Reflect.deleteProperty(globalThis, 'localStorage')
+    Reflect.deleteProperty(globalThis, 'document')
+  }
+}
+const MAC_OPTION = 'macbook · Gemini 4 Neon High'
+const MAC_START = 'Start Antigravity on macbook'
+
+test('a native Mac is only ever an explicit choice, and starts on its own engine with no workspace from a Pi default', async () => {
+  await openWithPool([mac], async (view, { picker, choose, button }) => {
+    // Even alone in the pool it waits to be chosen.
+    expect(picker().options.map(option => option.textContent)).toEqual(['Choose a worker', MAC_OPTION])
+    expect(button('Choose a worker')?.attributes.disabled).toBeDefined()
+    await choose(MAC_OPTION)
+    expect(launches).toEqual([])
+    // Before Start: the engine, what is sent, what may run there, and that nothing is applied here.
+    for (const words of ['Gemini 4 Neon High', 'committed files of Project', 'your message', 'isolated folder', 'run commands and tests', 'review']) expect(view.container.textContent).toContain(words)
+    expect(JSON.parse(rows(view.container, 'FORM')[0]!.attributes['data-launch-hints']!)).toEqual({ form: 'chat', engine: 'antigravity', tier: 'unknown', folder: 'project', machine: 'named', subagents: 'local', workspace: 'absent', source: 'project', admission: 'not observed' })
+    await view.change(() => button(MAC_START)!.click())
+    expect(launches).toEqual([['hobkin.start', { cwd, engine: { kind: 'antigravity', model: 'gemini-4-neon-high' }, machine: macTarget }]])
+    // The local default stays Mid, and the Mac is not remembered as a destination.
+    expect(selectedEngines).toEqual([])
+    expect(remembered.map(args => args.slice(1))).toEqual([[cwd, { kind: 'tier', tier: 'mid' }, { kind: 'antigravity', model: 'gemini-4-neon-high' }]])
+    expect(lastCompute({ home, project: cwd, form: 'chat' })).toEqual({ machine: null, subagents: null })
+  })
+})
+
+test('a native Mac that stops matching disables Start instead of starting anywhere else, and another choice still works', async () => {
+  await openWithPool([machine, mac], async (view, { choose, button, offered }) => {
+    await choose(MAC_OPTION)
+    const again = async (machines: typeof pool.machines) => { pool.machines = machines; await view.change(() => chooseFolder!('~')); await view.change(() => chooseFolder!(cwd)) }
+    for (const change of [{ reachable: false }, { revoked: true }, { free: 0 }, { pairingId: 'd'.repeat(64) }, { capabilities: machine.capabilities }]) {
+      await again([machine, { ...mac, ...change }])
+      expect(button(MAC_START)?.attributes.disabled).toBeDefined()
+      await view.change(() => button(MAC_START)!.click())
+      expect(launches).toEqual([])
+    }
+    await again([machine])
+    expect(offered()).toContain('macbook · Unavailable (choose again)')
+    expect(button(MAC_START)?.attributes.disabled).toBeDefined()
+    await choose('studio')
+    await view.change(() => button('Start on studio')!.click())
+    expect(launches).toEqual([['hobkin.start', { cwd, engine: { kind: 'tier', tier: 'mid' }, machine: target, workspace: { name: 'project', source: 'project', testing: false } }]])
+  })
+})
+
+test('a native Mac takes no Home chat, and unchecking external compute returns to the local choice', async () => {
+  await openWithPool([mac], async (view, { picker, choose, button }) => {
+    await choose(MAC_OPTION)
+    await view.change(() => chooseFolder!('~'))
+    expect(button(MAC_START)?.attributes.disabled).toBeDefined()
+    expect(picker().options.find(option => option.attributes.value?.startsWith('mac:'))?.attributes.disabled).toBeDefined()
+    await view.change(() => chooseFolder!(cwd))
+    await view.change(() => checkbox(view.container, 'Use external compute').click())
+    // Checked again, it does not come back by itself.
+    await view.change(() => checkbox(view.container, 'Use external compute').click())
+    expect(button('Choose a worker')?.attributes.disabled).toBeDefined()
+    await view.change(() => checkbox(view.container, 'Use external compute').click())
+    await view.change(() => button('Start on This Mac')!.click())
+    expect(launches).toEqual([['hobkin.start', { cwd, engine: { kind: 'tier', tier: 'mid' } }]])
+  })
+})
+
+test('a Pi worker that loses the chosen ability is shown as unavailable, not as another option', async () => {
+  await openWithPool([machine], async (view, { choose, button, offered }) => {
+    await choose('studio · builds and tests')
+    pool.machines = [{ ...machine, capabilities: ['workspace-chat-v1'] }]
+    await view.change(() => rows(view.container, 'BUTTON').find(row => row.textContent.startsWith('High'))!.click())
+    expect(offered()).toEqual(['Choose a worker', 'studio · Unavailable (choose again)', 'studio'])
+    expect(button('Start on studio')?.attributes.disabled).toBeDefined()
+    await choose('studio')
+    expect(button('Start on studio')?.attributes.disabled).toBeUndefined()
+  })
+})
+
 test('changing from Home to a project starts Pi and Claude Code directly in the selected folder', async () => {
   const cases = [
     [{ kind: 'tier', tier: 'mid' }, 'Start on This Mac'],
@@ -369,6 +472,7 @@ test('Ludicrous planning stays local and Go alone authorizes packet workers for 
   const projects = [{ slug: 'project', name: 'Project', state: 'chosen', kind: 'code' } as WorkProject]
   const start = { slug: 'project', idea: 'A project', folder: { clean: true, reason: null } }
   let phase: LudicrousState = { machine: SAMPLE_LUDICROUS.machine, run: null }
+  pool.machines = [machine, mac]
   let redraw: (() => void) | undefined
   const view = await mountView(() => {
     const [, update] = useReducer(n => n + 1, 0)
@@ -378,6 +482,8 @@ test('Ludicrous planning stays local and Go alone authorizes packet workers for 
   try {
     const picker = rows(view.container, 'SELECT').find(row => row.options.some(option => option.textContent.includes('studio')))!
     expect(picker).toBeDefined()
+    // A native Mac runs one chat, never packets, so it is not listed as a worker that needs an update.
+    expect(picker.options.some(option => option.textContent.includes('macbook'))).toBe(false)
     await view.change(() => picker.choose(picker.options.find(option => option.textContent.includes('studio'))!.attributes.value!))
     const withHint = (node:Node): Node | undefined => node.attributes['data-launch-hints'] ? node : node.childNodes.map(withHint).find(Boolean)
     const ludicrousRoot = withHint(view.container)!
@@ -391,5 +497,8 @@ test('Ludicrous planning stays local and Go alone authorizes packet workers for 
     expect(approve.attributes.disabled).toBeUndefined()
     await view.change(() => approve.click())
     expect(launches[1]).toEqual(['work.ludicrous.go', { answers: {}, runId: 'run-1', workerMachine: target }])
-  } finally { await view.unmount() }
+  } finally {
+    pool.machines = [machine]
+    await view.unmount()
+  }
 })

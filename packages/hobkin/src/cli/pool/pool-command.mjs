@@ -1,4 +1,5 @@
 import { resolve } from 'node:path';
+import { addMac, macTargets, removeMac, targetOfMac } from '../native-mac/registry.mjs';
 import { runPoolCheck } from './check.mjs';
 import { refreshMachines, requestCancel, tickPool } from './coordinator.mjs';
 import { readJob, readJobs } from './jobs.mjs';
@@ -12,6 +13,8 @@ import { updateWorker } from './worker-install.mjs';
 
 const USAGE = `hobkin pool  manage paired workers on this Mac, as JSON
   list                                   paired machines and last-known availability, tools, slots used and free
+  mac-add <name> --ssh <user@host>       verify a trusted native Mac (Bun and Antigravity); explicit Gemini project launches only
+  mac-list | mac-remove <name>           list or forget native Mac targets without changing pooled workers
   pair [name] --ssh <destination> [--slots n]
                                          pair by address alone; the worker at ~/.local/bin/hobkin-worker makes the code over SSH
                                          its host is the name unless given; pairing saves it but does not select it for jobs
@@ -75,6 +78,19 @@ export async function runPoolCommand(root, args, { output = process.stdout, link
       return 0;
     case 'list':
       print(listMachines(root));
+      return 0;
+    case 'mac-add': {
+      if (words.length !== 3 || words[1] !== '--ssh') throw Error('Use mac-add <name> --ssh <user@hostname>.');
+      const { probeMac } = await import('../native-mac/ssh.mjs');
+      print(await addMac(root, words[0], words[2], probeMac));
+      return 0;
+    }
+    case 'mac-list':
+      if (words.length) throw Error('mac-list takes no arguments.');
+      print(macTargets(root).map(targetOfMac));
+      return 0;
+    case 'mac-remove':
+      print(removeMac(root, one(words, 'the native Mac name')));
       return 0;
     case 'pair': {
       const { flags, rest } = flagsOf(words, ['--ssh', '--local', '--code', '--slots', '--remote-command']);

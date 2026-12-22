@@ -27,8 +27,17 @@ export interface PoolWorkspace {
 
 export const POOL_CAPABILITIES = [
   'durable-chat-v1', 'owned-subagent-v1', 'ludicrous-packet-v1', 'workspace-chat-v1', 'test-chat-v1',
+  'native-mac-v1',
 ] as const
 export type PoolCapability = (typeof POOL_CAPABILITIES)[number]
+
+/** What a chat on a native Mac (`native-mac-v1`) runs on unless the launch names another Gemini model. */
+export const NATIVE_MAC_ENGINE = { kind: 'antigravity', model: 'gemini-4-neon-high' } as const
+
+/** Whether a native Mac can run this engine: Antigravity on a Gemini model named outright, never an account default. */
+export function isNativeMacEngine(engine: { kind: string; model?: unknown }): boolean {
+  return engine.kind === 'antigravity' && typeof engine.model === 'string' && /^gemini-[a-z0-9][a-z0-9._-]{0,120}$/.test(engine.model)
+}
 
 export interface PoolMachine {
   name: string

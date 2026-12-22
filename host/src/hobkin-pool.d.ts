@@ -1,3 +1,8 @@
+declare module 'hobkin/src/cli/native-mac/registry.mjs' {
+  export function macOverview(root: string): import('#shared/protocol/pool.ts').PoolMachine[]
+  export function addMac(root: string, name: string, address: string, probe: (address: string) => Promise<string>): Promise<import('#shared/protocol/pool.ts').PoolTarget>
+}
+
 declare module 'hobkin/src/cli/pool/machines.mjs' {
   type MachineLink = { kind: 'ssh'; destination: string; remoteCommand?: string } | { kind: 'local'; home: string }
   export interface PoolLink {

@@ -71,7 +71,7 @@ import {
 import { PI_PACKAGES } from '../setup/pi-packages.ts'
 import type { ProofRun } from '../protocol/proofs.ts'
 import type { LudicrousFolder, LudicrousState } from '../protocol/ludicrous.ts'
-import type { PoolDestination, PoolOverview, PoolWorkspace } from '../protocol/pool.ts'
+import { isNativeMacEngine, type PoolDestination, type PoolOverview, type PoolWorkspace } from '../protocol/pool.ts'
 import type { RoutineTemplatesList } from '../protocol/routine-templates.ts'
 import { METRICS_DAYS_MAX, type WorkMetrics } from '../protocol/metrics.ts'
 import type { ActivityEntry } from '../protocol/activity.ts'
@@ -1088,6 +1088,12 @@ export const COMMANDS = {
       if (workspace && !machine) return 'a worker workspace requires an external chat destination'
       if ((workspace as PoolWorkspace | undefined)?.source === 'empty' && cwd !== '~') return 'an empty worker workspace takes no Mac folder'
       if ((workspace as PoolWorkspace | undefined)?.source === 'project' && !(cwd as string).startsWith('/')) return 'a seeded worker workspace requires a full checkout path'
+      if (machine && kind === 'antigravity') {
+        // A native Mac (`native-mac-v1`) runs the whole chat on its own Antigravity. The host checks that this machine is one.
+        if (subagentMachine || workspace || mode || selectedTier !== undefined) return 'a native Mac chat takes no workspace, subagent worker, mode or selected tier'
+        if (!isNativeMacEngine(engine as { kind: string; model?: unknown })) return 'a native Mac chat requires an explicit Gemini model'
+        return (cwd as string).startsWith('/') ? null : 'a native Mac chat requires a full project folder path'
+      }
       if ((machine || subagentMachine) && (kind === 'claude' || kind === 'antigravity' || mode)) return 'external compute requires an ordinary Pi chat'
       if (machine && subagentMachine) return 'external subagents require a parent chat on This Mac'
       if (mode !== undefined && (kind === 'claude' || kind === 'antigravity')) return 'autoresearch runs on Pi, so its engine is a tier or a Pi model'

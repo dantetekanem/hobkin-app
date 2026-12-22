@@ -21,6 +21,7 @@ import { controlWait, MAX_MESSAGE_BYTES } from './runtime.mjs';
 import { durableLifecycleAgent, sameLifecycleAgent, staleLifecycle, bindingMatches, futureOnlyBinding } from './agent-lifecycle-runtime.mjs';
 import { admitChatTurn, chatGrant, chatJob, chatResult, checkChatGrant, checkChatStop, checkEmptyChatSource, checkProjectCheckout, checkRemoteWords, checkWorkspaceDispatch, stopChat, workspaceGrantOf } from './pool/chat.mjs';
 import { checkLaunchPlacement } from './pool/launch-placement.mjs';
+import { dispatchMac } from './native-mac/dispatch.mjs';
 import { fingerprint } from './pool/profile-wire.mjs';
 import { messagesBrief } from './wake.mjs';
 import { imagesProblem } from './paste-image.mjs';
@@ -470,6 +471,7 @@ export async function workspaceDispatch(root, job, onAllow) {
 export class Hobkins {
   // Each hobkin's turn in flight, settled once its record is updated.
   ending = new Map();
+  macTurns = new Map();
   sending = new Map();
   closing = new Set();
   // The records as this process last wrote them. Nothing else writes them, so the wake can read them without waiting.
@@ -620,7 +622,7 @@ export class Hobkins {
     const naming = namingWords(asked, checkedMode);
     const fields = {
       cwd: compute?.workspace?.source === 'empty' ? cwd : folder(cwd),
-      ...(compute?.workspace || (guard && compute?.machine) ? { workspaceGrant: workspaceGrantOf(this.root, cwd, compute) } : {}),
+      ...(compute?.workspace || compute?.nativeMac || (guard && compute?.machine) ? { workspaceGrant: workspaceGrantOf(this.root, cwd, compute) } : {}),
       engine: guard?.selectedTier === undefined ? runsOn : { ...runsOn, tier: guard.selectedTier },
       ...(compute ? { compute } : {}),
       ...(checkedMode ? { mode: checkedMode } : {}),
@@ -1438,7 +1440,7 @@ export class Hobkins {
       check?.(record);
       if (record.compute?.machine && run) {
         stopChat(this.root, record, state.runs[run]);
-        return { pending: true };
+        return { pending: true, run };
       }
       expireChildGrant(record);
       Object.assign(record, { state: 'ended', run: null, waiting: null, endedAt, lifecycleRevision: randomUUID() });
@@ -1446,7 +1448,10 @@ export class Hobkins {
       return { run, sessionFile, revision: record.lifecycleRevision };
     });
     const { sessionFile } = ended;
-    if (ended.pending) throw Error('Stop requested; this conversation stays open until its worker outcome is known.');
+    if (ended.pending) {
+      this.macTurns.get(ended.run)?.controller.abort();
+      throw Error('Stop requested; this conversation stays open until its worker outcome is known.');
+    }
     if (check) fence.reusable = false;
     const checkCleanup = () => {
       if (held && this.#heldTurns(id).some(turn => !held.has(turn))) throw Error('The conversation cleanup target changed.');
@@ -1995,13 +2000,26 @@ export class Hobkins {
   }
 
   async reconcileCompute() {
-    const remote = Object.values(this.records).filter(record => record.compute?.machine && record.run);
+    const remote = Object.values(this.records).filter(record => record.compute?.machine && record.run && !this.macTurns.has(record.run));
     if (!remote.length) return;
     const state = await (this.runtime.document?.() ?? this.runtime.state());
     for (const record of remote) {
       const run = state.runs[record.run];
       if (!run) continue;
       if (run.status !== 'running') { await this.finishTurn(record.id, run.id, run); continue; }
+      if (record.compute.nativeMac) {
+        if (this.macTurns.has(run.id) || this.runner.stopped || this.canDispatchWindowGrant?.() !== true) continue;
+        const controller = new AbortController();
+        const work = dispatchMac(this, record, run, controller).then(async result => {
+          if (this.runtime.closing || this.runner.stopped || this.canDispatchWindowGrant?.() !== true) return;
+          const ended = await this.runtime.finish(run.id, result);
+          if (ended) await this.finishTurn(record.id, run.id, ended);
+        }).finally(() => this.macTurns.delete(run.id));
+        this.macTurns.set(run.id, { controller, work });
+        // Retry only the stored receipt on the next reconciliation if the store failed to commit it.
+        void work.catch(() => {});
+        continue;
+      }
       let result;
       try {
         // Serialize the initial queue write against Stop. After a crash an existing (even archived) job wins;
@@ -2025,7 +2043,7 @@ export class Hobkins {
   }
 
   async stopOnCompute(id, runId, generation, check) {
-    return this.runtime.change(state => {
+    const result = await this.runtime.change(state => {
       const record = live(state, id);
       if (!record.compute?.machine || !runId || record.run !== runId || generation !== undefined && this.lifecycleAgent(record)?.generation !== generation) throw Error('That external turn is no longer working.');
       if (check) {
@@ -2035,15 +2053,19 @@ export class Hobkins {
       stopChat(this.root, record, state.runs[runId]);
       return { pending: true };
     });
+    this.macTurns.get(runId)?.controller.abort();
+    return result;
   }
 
   /** Resolves once every turn that has ended has its record updated. */
   idle() {
-    return Promise.all([...this.ending.values()]);
+    return Promise.all([...this.ending.values(), ...Array.from(this.macTurns.values(), turn => turn.work)]);
   }
 
   /** hobkin is closing, so every process kept for a hobkin's next turn closes. Resolves once they have exited. */
   closeKept() {
-    return Promise.all(Object.values(this.records).map(record => closeKept(record.sessionFile)));
+    for (const turn of this.macTurns.values()) turn.controller.abort();
+    return Promise.all([...Object.values(this.records).map(record => closeKept(record.sessionFile)),
+      ...Array.from(this.macTurns.values(), turn => turn.work.catch(() => {}))]);
   }
 }

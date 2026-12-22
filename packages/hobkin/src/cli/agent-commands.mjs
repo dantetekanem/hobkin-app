@@ -23,6 +23,7 @@ export const AGENT_COMMANDS_HELP = `  agents list [--kind main|durable|job] [--s
     [--workspace NAME --source empty|project --testing yes|no] [--title TITLE]
     (--wait | --first-message-file FILE|-)
   agents compute [--json]  discover currently eligible compute destinations
+  A native Mac uses --engine antigravity --model gemini-4-neon-high --machine NAME --subagents local --grant project, without --workspace.
   Only operations supported by the current live runtime are available. Agent mutations support --preview and --json. Applying a change requires separate native human approval.
   Use exact handles such as durable:a1b2c3d4, job:run-id or main:main, never a display name. All commands accept --home directory.
 `;
@@ -90,7 +91,8 @@ export function parseAgentCommands(args) {
     if (Boolean(tier) === Boolean(engine) || !machine || !subagents || !grant || Boolean(options.wait) === Boolean(options['first-message-file'])) invalid();
     if (tier && (model || effort) || engine === 'pi' && (!model || !model.includes('/') || !effort || effort === 'default') || engine && engine !== 'pi' && ['off','minimal'].includes(effort)) invalid();
     if (Boolean(workspace) !== Boolean(source) || Boolean(workspace) !== Boolean(testing) || workspace && machine === 'local' || machine !== 'local' && subagents !== 'local' || source === 'empty' && options.folder !== '~' || source === 'project' && options.folder === '~') invalid();
-    if ((machine !== 'local' || subagents !== 'local') && ['claude','antigravity'].includes(engine)) invalid();
+    const nativeMac = engine === 'antigravity' && machine !== 'local' && subagents === 'local' && !workspace && grant === 'project' && /^gemini-[a-z0-9][a-z0-9._-]{0,120}$/.test(model ?? '');
+    if ((machine !== 'local' || subagents !== 'local') && ['claude','antigravity'].includes(engine) && !nativeMac) invalid();
     action.engine = tier ? { kind: 'tier', tier } : { kind: engine, ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
     Object.assign(action, { machine, subagents, grant, ...(workspace ? { workspace: { name: workspace, source, testing: testing === 'yes' } } : {}), ...(title ? { title } : {}), ...(options['first-message-file'] ? { firstMessageFile: options['first-message-file'] } : {}) });
   }
@@ -200,7 +202,7 @@ function poolTarget(value, token) {
     || !safeText(pairingId, token, 64) || !/^[0-9a-f]{64}$/.test(pairingId)) return null;
   return { name, workerId, pairedAt, pairingId };
 }
-const poolCaps = ['durable-chat-v1', 'owned-subagent-v1', 'ludicrous-packet-v1', 'workspace-chat-v1', 'test-chat-v1'];
+const poolCaps = ['durable-chat-v1', 'owned-subagent-v1', 'ludicrous-packet-v1', 'workspace-chat-v1', 'test-chat-v1', 'native-mac-v1'];
 async function compute(ctx) {
   const body = launchResult(await ctx.request('/agents/compute'), 'available');
   if (!Array.isArray(body.machines) || body.machines.length > 128) badReceipt();
@@ -272,11 +274,12 @@ async function runNew(ctx, action, preview) {
     return row.target;
   }
   const payload = { cwd, engine, grant, ...(title ? { title } : {}), ...(workspace ? { workspace } : {}), ...(text ? { text } : {}) };
-  const machineTarget = select(machine, workspace ? workspace.testing ? 'test-chat-v1' : 'workspace-chat-v1' : 'durable-chat-v1');
+  const nativeMac = machine !== 'local' && engine.kind === 'antigravity';
+  const machineTarget = select(machine, nativeMac ? 'native-mac-v1' : workspace ? workspace.testing ? 'test-chat-v1' : 'workspace-chat-v1' : 'durable-chat-v1');
   const subagentMachine = select(subagents, 'owned-subagent-v1');
   if (machineTarget) payload.machine = machineTarget;
   if (subagentMachine) payload.subagentMachine = subagentMachine;
-  const expectedTransfers = [...(grant === 'project' ? [transfers[0]] : []), ...(machineTarget ? [transfers[1]] : subagentMachine ? [transfers[2]] : []), ...(workspace?.testing ? [transfers[3]] : [])];
+  const expectedTransfers = nativeMac ? ['Filtered committed source and your message to a native Mac. Gemini can run commands there. Files and evidence return for review only.'] : [...(grant === 'project' ? [transfers[0]] : []), ...(machineTarget ? [transfers[1]] : subagentMachine ? [transfers[2]] : []), ...(workspace?.testing ? [transfers[3]] : [])];
   const { version, plan, executionAvailable } = launchResult(await ctx.request('/agents/new/preview', payload), 'preview');
   if (typeof executionAvailable !== 'boolean' || !digest(version) || !plan || !safeText(plan.cwd, ctx.token, 2048) || !isAbsolute(plan.cwd) || (grant === 'project') !== (typeof plan.revision === 'string' && /^[a-f0-9]{40,64}$/.test(plan.revision)) || plan.firstMessage !== (text ? 'send' : 'wait')
     || !validPlanEngine(plan.engine, engine, ctx.token) || plan.grant !== grant || !sameTarget(plan.machine, machineTarget) || !sameTarget(plan.subagentMachine, subagentMachine)

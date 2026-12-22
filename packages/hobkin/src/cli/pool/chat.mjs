@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { bindMacTurn, checkMacGrant, checkMacTurn, macGrant } from '../native-mac/grant.mjs';
 import { realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative } from 'node:path';
@@ -50,9 +51,12 @@ function workspaceKind(workspace) {
   return workspace.testing ? TEST_CHAT : WORKSPACE_CHAT;
 }
 
-export function chatGrant(root, { cwd, machine, subagentMachine, mode, images, workspace }, binding, homePath = homedir(), seal = false) {
+export function chatGrant(root, { cwd, machine, subagentMachine, mode, images, workspace, engine }, binding, homePath = homedir(), seal = false) {
   if (!machine && !subagentMachine) throw Error('Choose a worker for this launch.');
   if (machine && subagentMachine) throw Error('An external chat cannot launch external subagents. Choose a local parent for external subagents.');
+  if (binding.harness === 'antigravity' && machine) {
+    return macGrant(root, { cwd, machine, subagentMachine, mode, images, workspace, engine }, launchProjectSource(root, homePath, cwd));
+  }
   if (binding.harness !== 'pi' || mode || images?.length) throw Error('External compute supports text-only Pi conversations, without Autoresearch.');
   const kind = workspaceKind(workspace);
   if (workspace && !machine) throw Error('A named worker workspace needs an external chat destination.');
@@ -72,7 +76,9 @@ export function chatGrant(root, { cwd, machine, subagentMachine, mode, images, w
     ...(subagentMachine ? { subagentMachine: checkTarget(root, subagentMachine, source.project, CHILD, seal) } : {}) };
 }
 
-export function checkChatGrant(root, { cwd, compute, workspaceGrant }, { grantVerified = false } = {}) {
+export function checkChatGrant(root, record, { grantVerified = false } = {}) {
+  const { cwd, compute, workspaceGrant } = record;
+  if (compute.nativeMac) return checkMacGrant(root, record);
   const { project, revision, machine, subagentMachine, relativeCwd, workspace, thread } = compute;
   if (!compute.coordinator || pairedCoordinatorId(root) !== compute.coordinator) throw Error('The coordinator for this compute grant changed.');
   const kind = workspaceKind(workspace);
@@ -112,6 +118,7 @@ export function admitChatTurn(state, record, asked, at, noteId, confirmedCheckou
     ...(record.workspaceGrant ? { workspaceGrant: record.workspaceGrant } : {}),
     ...(confirmedCheckout ? { chatCheckoutIdentity: confirmedCheckout } : {}),
     poolChatJob: chatTurnJobId(thread, threadTurn(record.compute, turn)), status: 'running', cost: null, startedAt: at };
+  if (record.compute.nativeMac) bindMacTurn(state, record, state.runs[record.run]);
 }
 
 function profileOf(compute, durableTurn) {
@@ -204,6 +211,11 @@ export function chatJob(root, record, run) {
 // Compare committed chat ownership and the persisted queue receipt before asking the native pool to cancel.
 // Never recreate a submitted job, redirect it to a replacement pairing, or ask twice.
 export function checkChatStop(root, record, run) {
+  if (record.compute.nativeMac) {
+    checkMacTurn(record, run, run.macTurn);
+    if (run.poolChatStopping || run.macSettling) throw Error('This Mac turn is already stopping or finished.');
+    return;
+  }
   checkChatGrant(root, record);
   if (!record.compute.machine || record.state !== 'working' || run?.status !== 'running' || run.id !== record.run
     || run.id !== turnRunId(record.id, record.turns) || run.hobkin?.id !== record.id || run.hobkin.turn !== record.turns
@@ -221,6 +233,11 @@ export function checkChatStop(root, record, run) {
 }
 
 export function stopChat(root, record, run) {
+  if (record.compute.nativeMac) {
+    checkChatStop(root, record, run);
+    run.poolChatStopping = true;
+    return;
+  }
   run.poolChatStopping = true;
   const job = chatJob(root, record, run);
   if (!isEnded(job)) requestCancel(root, job.id);

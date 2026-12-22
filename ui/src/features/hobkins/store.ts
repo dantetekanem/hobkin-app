@@ -3,6 +3,7 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { AntigravityTiers } from '#shared/tiers/antigravity.ts'
 import type { ClaudeTiers } from '#shared/tiers/claude-code.ts'
+import type { HobkinEngine } from '#shared/protocol/hobkins.ts'
 import type { AntigravityChoice, ClaudeChoice, EngineChoice } from './rules.ts'
 
 /** A hobkin this window started. It starts with no message, so its first turn begins on its page. */
@@ -59,8 +60,11 @@ interface NewHobkinState {
   /** Opens the sheet, carrying a prompt from the editor, or none. */
   openSheet: (prompt?: SheetPrompt) => void
   closeSheet: () => void
-  /** A hobkin was started with these choices, and the prompt the sheet carried went with it. */
-  remember: (started: StartedHobkin, cwd: string, engine: EngineChoice) => void
+  /**
+   * A hobkin was started with these choices, and the prompt the sheet carried went with it. `ranOn` is its engine when the
+   * destination fixed one, so its page shows the right companion without changing the next local start.
+   */
+  remember: (started: StartedHobkin, cwd: string, engine: EngineChoice, ranOn?: HobkinEngine) => void
 }
 
 /**
@@ -81,15 +85,16 @@ export const useNewHobkin = create<NewHobkinState>()(
       selectEngine: (engine) => { if (engine.kind !== 'autoresearch') set(({ last }) => ({ last: withEngine(last, engine) })) },
       openSheet: (prompt) => set({ open: true, prompt: prompt ?? null, prepared: null }),
       closeSheet: () => set({ open: false, prepared: null }),
-      remember: (started, cwd, engine) => {
+      remember: (started, cwd, engine, ranOn) => {
         get().prompt?.onStarted()
+        const { kind } = ranOn ?? engine
         set(({ last }) => ({
           started: {
             ...started,
-            onClaude: engine.kind === 'claude',
-            ...(engine.kind === 'antigravity' ? { onAntigravity: true as const } : {}),
+            onClaude: kind === 'claude',
+            ...(kind === 'antigravity' ? { onAntigravity: true as const } : {}),
           },
-          last: { ...withEngine(last, engine), cwd },
+          last: { ...(ranOn ? last : withEngine(last, engine)), cwd },
         }))
       },
     }),

@@ -13,6 +13,7 @@ import type { AgentLaunchSeat, AgentLaunchBinding, AgentLaunchPlan, AgentLaunchA
 import { launchPlacementPin } from 'hobkin/src/cli/pool/launch-placement.mjs'
 import { claudeChange } from '#shared/tiers/claude-code.ts'
 import { antigravityChange } from '#shared/tiers/antigravity.ts'
+import { isNativeMacEngine } from '#shared/protocol/pool.ts'
 import { isHobkinTurn } from '#shared/protocol/hobkins.ts'
 import type { RunSummary } from '#shared/protocol/snapshot.ts'
 
@@ -49,7 +50,7 @@ export function agentOperatorSeat(options: OperatorOptions, testConfirmation?: A
   const { owner, root, dataRoot } = options
   const confirm = testConfirmation ?? (options.native ? options.confirm : undefined)
   const chatConfirm = testChatConfirmation ?? (options.native ? (options.chatConfirm ?? options.confirm) : undefined)
-  const poolOverview = poolHandlers(() => dataRoot)['pool.overview']!
+  const poolOverview = poolHandlers(() => dataRoot, { live: options.native, real: options.native })['pool.overview']!
   const execution = () => {
     try {
       const directories = options.operatorHome.current(options.home(), dataRoot)
@@ -148,7 +149,8 @@ export function agentOperatorSeat(options: OperatorOptions, testConfirmation?: A
   }
   async function available(engine: LaunchEngine, remote: boolean): Promise<boolean> {
     if (engine.kind === 'pi') return remote || !await options.modelProblem(engine.model, engine.effort)
-    if (remote || engine.kind === 'tier') return false
+    if (remote) return isNativeMacEngine(engine)
+    if (engine.kind === 'tier') return false
     if (engine.kind === 'claude') return !await options.claudeMissing()
     if (!options.antigravityMissing || await options.antigravityMissing()) return false
     if (!engine.model || engine.model === 'default') return true

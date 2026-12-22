@@ -1,4 +1,5 @@
 import { listMachines, pairByAddress, pairMachine, removeMachine, setLine, type PoolLink } from 'hobkin/src/cli/pool/machines.mjs'
+import { macOverview } from 'hobkin/src/cli/native-mac/registry.mjs'
 import * as poolJobs from 'hobkin/src/cli/pool/jobs.mjs'
 import { updateWorker } from 'hobkin/src/cli/pool/worker-install.mjs'
 import { POOL_CAPABILITIES, type PoolOverview, type PoolJobState } from '#shared/protocol/pool.ts'
@@ -29,17 +30,17 @@ const isActive = (state: string): state is PoolJobState =>
   state === 'queued' || state === 'sending' || state === 'accepted' || state === 'running'
 
 /** Only the last known facts the window needs. Reading this never contacts a worker. Any machine not revoked takes any project. */
-function overview(root: string): PoolOverview {
+function overview(root: string, native: boolean): PoolOverview {
   let stored: StoredPoolJob[]
   try {
     stored = readStoredJobs(root)
   } catch {
     throw new Unavailable('Could not read the paired workers.')
   }
-  const machines = registeredMachines(root, stored).map(({ name, workerId, pairedAt, pairingId, facts, revokedAt, reachable, occupied, slots, free }) => ({
+  const machines: PoolOverview['machines'] = registeredMachines(root, stored).map(({ name, workerId, pairedAt, pairingId, facts, revokedAt, reachable, occupied, slots, free }) => ({
     name,
     ...(workerId && pairedAt && pairingId ? { workerId, pairedAt, pairingId } : {}),
-    ...(Array.isArray(facts?.capabilities) ? { capabilities: POOL_CAPABILITIES.filter(cap => (facts.capabilities as unknown[]).includes(cap)) } : {}),
+    ...(Array.isArray(facts?.capabilities) ? { capabilities: POOL_CAPABILITIES.filter(cap => cap !== 'native-mac-v1' && (facts.capabilities as unknown[]).includes(cap)) } : {}),
     eligible: !revokedAt,
     revoked: Boolean(revokedAt),
     reachable: reachable ?? null,
@@ -47,6 +48,14 @@ function overview(root: string): PoolOverview {
     slots,
     free,
   }))
+  if (native) {
+    try {
+      const paired = new Set(machines.map(m => m.name))
+      machines.push(...macOverview(root).filter(mac => !paired.has(mac.name)))
+    } catch {
+      throw new Unavailable('Could not read the native Mac destinations.')
+    }
+  }
   let cancels: Record<string, { requestedAt?: string }> | null = null
   const jobs: PoolOverview['jobs'] = []
   for (const job of stored) {
@@ -88,7 +97,7 @@ function destinations(root: string) {
     ...(line ? { line } : {}),
     revoked: Boolean(revokedAt),
     reachable: reachable ?? null,
-    ready: Array.isArray(facts?.capabilities) && POOL_CAPABILITIES.some(cap => (facts.capabilities as unknown[]).includes(cap)),
+    ready: Array.isArray(facts?.capabilities) && POOL_CAPABILITIES.some(cap => cap !== 'native-mac-v1' && (facts.capabilities as unknown[]).includes(cap)),
     version: typeof facts?.hobkin === 'string' ? facts.hobkin : null,
   }))
 }
@@ -110,7 +119,7 @@ export function poolHandlers(root: () => string, { live, real, link, update }: P
     return root()
   }
   return {
-    'pool.overview': () => overview(root()),
+    'pool.overview': () => overview(root(), Boolean(live && real)),
     'pool.destinations': () => ({ destinations: destinations(root()) }),
     'pool.pair': async ({ name, destination, code }) => {
       const home = writableRoot()

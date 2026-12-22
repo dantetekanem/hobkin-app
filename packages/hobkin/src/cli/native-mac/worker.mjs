@@ -1,0 +1,103 @@
+import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { MacAgentError, runMacAgent } from './agent.mjs';
+import { collectEvidence, digest, privateDirectory, readRegular } from './evidence.mjs';
+import { collectChanges, prepareSource } from './source.mjs';
+
+const limit = 192 * 1024 * 1024;
+const hex = /^[0-9a-f]{64}$/;
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const create = path => mkdirSync(path, { mode: 0o700 });
+const save = (file, data) => writeFileSync(file, data, { mode: 0o600, flag: 'wx' });
+function receipt(folder, turn) {
+  return JSON.parse(readRegular(join(folder, `turn-${turn}`, 'receipt.json'), 96 * 1024 * 1024));
+}
+
+async function handle(request, signal) {
+  const { v, thread, turn, key, revision, model, effort, relativeCwd, text, sessionId, op } = request;
+  if (v !== 1 || !uuid.test(thread) || !hex.test(key) || !Number.isSafeInteger(turn) || turn < 1 || !/^[a-f0-9]{40}$/.test(revision)) throw Error();
+  const base = join(homedir(), 'Hobkin-Lab'), folder = join(base, thread), attempt = join(folder, `turn-${turn}`);
+  const identity = { v, thread, turn, key, revision };
+  if (op === 'receipt') {
+    privateDirectory(base); privateDirectory(folder); privateDirectory(attempt);
+    const prior = receipt(folder, turn);
+    if (prior.key !== key) throw Error();
+    return prior;
+  }
+  if (op !== 'start' || typeof text !== 'string' || !text.trim() || text.length > 32768 || !/^gemini-[a-z0-9][a-z0-9._-]{0,120}$/.test(model)) throw Error();
+  mkdirSync(base, { recursive: true, mode: 0o700 });
+  privateDirectory(base);
+  if (turn === 1) create(folder);
+  privateDirectory(folder);
+  // The atomic claim precedes execution. A duplicate cannot overwrite a receipt or start the agent again.
+  create(attempt);
+  const directory = join(folder, 'project'), evidence = join(directory, '.hobkin-evidence');
+  const baseline = join(folder, 'source.json');
+  let reply, phase = 'preparation';
+  try {
+    signal.throwIfAborted();
+    let source;
+    if (turn === 1) {
+      if (sessionId || !request.source || request.source.revision !== revision) throw Error();
+      source = request.source;
+      save(baseline, JSON.stringify(source));
+      create(directory);
+      await prepareSource(directory, source);
+      create(join(directory, '.hobkin-scratch'));
+    } else {
+      const prior = receipt(folder, turn - 1);
+      if (!uuid.test(sessionId) || prior.sessionId !== sessionId || prior.revision !== revision || prior.status !== 'ok'
+        || prior.model !== model || prior.effort !== effort || prior.relativeCwd !== relativeCwd) throw Error();
+      const saved = readRegular(baseline, limit);
+      if (digest(saved) !== prior.sourceId) throw Error();
+      source = JSON.parse(saved);
+      privateDirectory(directory); privateDirectory(join(directory, '.hobkin-scratch'));
+    }
+    const sourceId = digest(JSON.stringify(source));
+    create(evidence);
+    signal.throwIfAborted();
+    phase = 'execution';
+    const result = await runMacAgent({ directory, relativeCwd, revision, model, effort, text, sessionId, signal });
+    signal.throwIfAborted();
+    phase = 'collection';
+    privateDirectory(folder); privateDirectory(directory); privateDirectory(attempt);
+    const files = collectEvidence(evidence);
+    renameSync(evidence, join(attempt, 'evidence'));
+    const changes = await collectChanges(directory, source);
+    signal.throwIfAborted();
+    reply = { ...identity, status: 'ok', ...result, model, effort, relativeCwd, sourceId, projection: source.sha256, omitted: source.omitted, changes, evidence: files };
+  } catch (error) {
+    const code = error instanceof MacAgentError ? error.code : null;
+    // Never acknowledge a stop if the owned agent group could still be running.
+    reply = { ...identity, status: signal.aborted && code !== 'cleanup' ? 'stopped' : 'failed', phase, code };
+  }
+  privateDirectory(attempt);
+  const encoded = JSON.stringify(reply);
+  if (Buffer.byteLength(encoded) > 95 * 1024 * 1024) throw Error();
+  save(join(attempt, 'receipt.json'), encoded);
+  return reply;
+}
+
+// One SSH connection, one bounded assignment. Keep stdin open to own cancellation, including SSH disconnect.
+const abort = new AbortController();
+const stop = () => abort.abort();
+process.on('SIGHUP', stop); process.on('SIGTERM', stop); process.on('SIGINT', stop);
+process.stdin.on('end', stop).on('error', stop);
+const chunks = [];
+let received = 0, started = false;
+process.stdin.on('data', chunk => {
+  if (started) return stop();
+  received += chunk.length;
+  if (received > limit + 1) process.exit(65);
+  const end = chunk.indexOf(10);
+  if (end < 0) { chunks.push(chunk); return; }
+  started = true;
+  if (end < chunk.length - 1) stop();
+  chunks.push(chunk.subarray(0, end));
+  const line = Buffer.concat(chunks).toString('utf8');
+  chunks.length = 0;
+  Promise.resolve().then(() => handle(JSON.parse(line), abort.signal)).then(reply => {
+    process.stdout.write(JSON.stringify(reply) + '\n', () => process.exit(0));
+  }).catch(() => process.exit(65));
+});

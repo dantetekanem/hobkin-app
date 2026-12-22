@@ -256,7 +256,7 @@ export function hobkinHandlers({ app, data, externalCompute = false, claudeMissi
         const missing = await claudeMissing()
         if (missing) throw new Unavailable(missing)
       }
-      if (engine.kind === 'antigravity') {
+      if (engine.kind === 'antigravity' && !machine) {
         const missing = antigravityMissing ? await antigravityMissing() : null
         if (missing) throw new Unavailable(missing)
       }

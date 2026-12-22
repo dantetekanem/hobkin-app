@@ -1,4 +1,6 @@
 import { realpathSync } from 'node:fs';
+import { macAt } from '../native-mac/registry.mjs';
+import { macBinding } from '../native-mac/grant.mjs';
 import { isAbsolute, relative } from 'node:path';
 import { storedJobs } from './jobs.mjs';
 import { pairedCoordinatorId, poolMachine } from './machines.mjs';
@@ -37,7 +39,7 @@ function pairedAtDestination(root, target) {
 
 /** Only for the trusted host's preview version. Neither the endpoint nor this private pin goes into discovery/command JSON. */
 export function launchPlacementPin(root, target) {
-  try { return pairedAtDestination(root, target)?.pin ?? null; } catch { return null; }
+  try { return macAt(root, target)?.pairingId ?? pairedAtDestination(root, target)?.pin ?? null; } catch { return null; }
 }
 
 /**
@@ -56,6 +58,14 @@ export function checkLaunchPlacement(root, home, args, compute, binding, guard) 
   const target = plan.machine ?? plan.subagentMachine;
   if (!target) {
     if (compute || plan.workspace || plan.grant !== 'none' || plan.project !== undefined || plan.revision !== undefined || guard.placementPin !== undefined) refuse();
+    return;
+  }
+  if (compute?.nativeMac) {
+    const mac = macAt(root, target);
+    const source = launchProjectSource(root, home, args.cwd);
+    if (!mac || guard.placementPin !== mac.pairingId || !plan.machine || plan.subagentMachine || plan.workspace || plan.grant !== 'project'
+      || plan.project !== source.project || plan.revision !== source.revision || !sameTarget(plan.machine, compute.machine)
+      || !same(macBinding(effective), compute.binding) || !Object.keys(source).every(key => source[key] === compute[key])) refuse();
     return;
   }
   if (!compute || binding.harness !== 'pi' || !same(binding, compute.binding) || !sameTarget(plan.machine, compute.machine)
