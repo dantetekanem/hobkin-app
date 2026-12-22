@@ -139,6 +139,31 @@ test('a worker opens its verified head in the current project mode without marki
   await assert.rejects(run(h.tip), /running/);
 });
 
+test('local dependency work and repairs never auto-publish, even when the project opens PRs', async t => {
+  const h = workspace(t);
+  const calls = fakeGhOnPath(t, h);
+  writeFileSync(join(h.root, 'runtime.lock'), '');
+  const { id } = fileItem(h.root, 'api', { key: 'dependency:bundler:rack:3.3', kind: 'security', title: 'Patch rack', brief: 'Resolve the advisory.' }, NOW);
+  for (const [mode, change] of [
+    ['published', { kind: 'update', key: 'update:rack:3.3' }],
+    ['draft', { kind: 'security', key: 'dependency:npm:motion:15' }],
+    ['published', { kind: 'pr-fix', key: 'ship:rebase', ships: id }],
+  ]) {
+    setProjectPrMode(h.root, 'api', mode);
+    updateItem(h.root, 'api', h.item.id, { ...change, state: 'doing' }, NOW);
+    writeOwnerView(h.root, { running: [{ slug: 'api', item: h.item.id, branch: BRANCH }] });
+    assert.deepEqual(await runWorkCommand(h.root, ['run-pr', 'api', h.item.id, h.tip]), { pr: null });
+    writeOwnerView(h.root, { running: [] });
+    updateItem(h.root, 'api', h.item.id, { state: 'branch' }, NOW);
+    assert.equal(await publishItem(h.root, 'api', h.item.id, { automatic: true, head: h.tip }), null);
+    assert.equal(itemOf(h).state, 'branch');
+    assert.equal(remoteTip(h), '');
+    assert.deepEqual(calls(), []);
+  }
+  await publishItem(h.root, 'api', h.item.id, { head: h.tip });
+  assert.equal(remoteTip(h), h.tip, 'explicit publication still works');
+});
+
 test('an explicit CLI draft request overrides published for this PR', async t => {
   const h = workspace(t);
   const calls = fakeGhOnPath(t, h);

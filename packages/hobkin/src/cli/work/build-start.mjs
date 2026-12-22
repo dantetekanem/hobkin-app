@@ -9,7 +9,7 @@ import { armOf, buildSetting } from './build-settings.mjs';
 import { hobkinCommand } from './chat.mjs';
 import { acceptanceCriteria } from './controls.mjs';
 import { readMachines } from './machines.mjs';
-import { landing, readItems } from './store.mjs';
+import { itemLanding, readItems } from './store.mjs';
 import { gitOrNothing, knownDefaultBranch } from './tree.mjs';
 
 /*
@@ -52,6 +52,7 @@ export async function startBuild(root, project, item, { run, startedAt, cwd }) {
   // Only a default branch that is known: a guess at it would be the run's own branch, which changes nothing from itself.
   const base = (await knownDefaultBranch(cwd).catch(() => '')) || null;
   const file = pulseFile(root, slug, run);
+  const items = readItems(root, slug);
 
   writePulseRecord(file, {
     version: 1,
@@ -68,8 +69,8 @@ export async function startBuild(root, project, item, { run, startedAt, cwd }) {
     skills: hobkinSkills(root).map(skill => basename(dirname(skill))),
     specs: ordinary && !proofWork && SPEC_KINDS.includes(item.kind) && existsSync(join(cwd, '_specs')),
     specOnBranch: (await changedOn(cwd, base)).some(path => fileKind(path) === 'spec'),
-    hosted: landing(project) !== 'off',
-    inflight: readItems(root, slug)
+    hosted: itemLanding(root, project, item, items) !== 'off',
+    inflight: items
       .filter(other => other.id !== item.id && other.branch && UNFINISHED.includes(other.state))
       .slice(-MOST_OTHERS)
       .map(({ id, title, branch }) => ({ id, title, branch })),

@@ -21,7 +21,7 @@ import { NEEDS_AN_OWNER, weighedRows } from './reads.mjs';
 import { riskComparison } from './risk-check.mjs';
 import { layerUnder } from './stacks.mjs';
 import {
-  answerAllowance, assertLevel, chooseProject, doableKinds, dropProject, fileItem, holdForLudicrous, isGoal, itemTree, lookEveryHours, movesFinishedWork, ownerView, paths, pickNext, pickNow, prFile, putBackInQueue, readItems, readMode, readProject, realFolder,
+  answerAllowance, assertLevel, chooseProject, doableKinds, dropProject, fileItem, holdForLudicrous, isGoal, itemLanding, itemTree, lookEveryHours, movesFinishedWork, ownerView, paths, pickNext, pickNow, prFile, putBackInQueue, readItems, readMode, readProject, realFolder,
   requestCancel, retryItem, runnableStates, setProjectLevel, setProjectPaused, setProjectPrMode, setProjectPriority, setTrust, skipInQueue, skipProject, slugOf, startWork, tokenLabel, updateItem, updateManyItems, writeDirections, writeMode,
 } from './store.mjs';
 import { BRANCH_PREFIX, branchComparison, currentBranch, defaultBranch, gitOrNothing, gitWithin, isMerged, landBranch, realPlace, retireTree, reviewBranchGap, startRepository, worktreeOn } from './tree.mjs';
@@ -752,7 +752,7 @@ export async function openPullRequest(root, reference, id, { open = url => run(b
 }
 
 const OPENED_PR = 'opened its PR';
-const publishesAutomatically = ({ prMode }) => prMode === 'published' || prMode === 'draft';
+const publishesAutomatically = (root, project, item) => ['published', 'draft'].includes(itemLanding(root, project, item));
 
 /**
  * A PR's body: its branch's description, or else its brief. Work that came from a GitHub issue says it fixes that issue, so GitHub closes the
@@ -784,8 +784,8 @@ async function openPullFor(repo, origin, branch, gh) {
  */
 export async function publishItem(root, reference, id, { head = null, draft = false, automatic = false, gh = ghWithin(MERGE_PR_TIMEOUT_MS), now = Date.now() } = {}) {
   const project = findProject(root, reference);
-  if (automatic && !publishesAutomatically(project)) return null;
   const item = findItem(root, project, id);
+  if (automatic && !publishesAutomatically(root, project, item)) return null;
   const { title, branch, state } = item;
   assertNotRunning(root, project, item);
   if (state === 'pr' && item.pr) return cardReply(project, item, OPENED_PR, named => `${named} has its PR open already.`);
@@ -801,7 +801,7 @@ export async function openRunPull(root, reference, id, head) {
   const item = findItem(root, project, id);
   const running = ownerView(root).running.some(run => run.slug === project.slug && run.item === item.id && run.branch === item.branch);
   if (!running || item.state !== 'doing' || !item.branch || !head) throw Error('Only a running item can open a PR for its tested commit.');
-  if (!publishesAutomatically(project)) return { pr: null };
+  if (!publishesAutomatically(root, project, item)) return { pr: null };
   const { url } = await pushAndOpen(root, project, item, head, project.prMode === 'draft', ghWithin(MERGE_PR_TIMEOUT_MS));
   return { pr: url };
 }

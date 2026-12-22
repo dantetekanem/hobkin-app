@@ -36,7 +36,7 @@ import { fileSafetyWork } from './safety.mjs';
 import { offerVerification } from './verification/background.mjs';
 import { readSignals } from './signals.mjs';
 import {
-  answerCancel, chosenProjects, currentRequest, declinedToday, DISCOVERY_EVERY_MS, followUsage, foldersLeft, hasWorkToShow, isGoal, issueMode, itemTree, landing, levels, nextDiscoveryAt, paths, pendingCancels,
+  answerCancel, chosenProjects, currentRequest, declinedToday, DISCOVERY_EVERY_MS, followUsage, foldersLeft, hasWorkToShow, isGoal, issueMode, itemLanding, itemTree, levels, nextDiscoveryAt, paths, pendingCancels,
   prFile, proposedProjects, readDiscovery, readItems, readMode, readModeFrozen, readProject, readProjects, readState, recordDiscovery, recordTokens, requestAllowance, roomToFill, runnableStates, takeHanded,
   nowPick, sessionError, sessionIdOf, sessionUsage, skipInQueue, tokenLabel, updateItem, workName, writeMode, writeOwnerView, writeState,
 } from './store.mjs';
@@ -968,7 +968,7 @@ export class WorkDirector {
           lane: 'do',
           place,
           item: { ...item, branch, prFile: description },
-          landing: landing(project),
+          landing: itemLanding(this.root, project, item),
           openPull: this.command(`run-pr ${slug} ${item.id} "$(git rev-parse HEAD)"`),
           ...described,
           // In the pulse arm only, so a classic build's request is what it was (097-build-pulse): what is already known of a commit's
