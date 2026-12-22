@@ -1281,12 +1281,24 @@ test('a run lands the way its project says, whatever its level, and stays a loca
   // At P2 its item would wait a day behind its study, and how work lands has nothing to do with that.
   setProjectPriority(h.root, 'billing', 'P0');
   setProjectPrMode(h.root, 'billing', 'published');
-  fileItem(h.root, 'billing', item);
-  fileItem(h.root, 'site', item);
+  const fix = { key: 'fix:rounding', kind: 'fix', title: 'Fix rounding', brief: 'Round totals once.' };
+  fileItem(h.root, 'billing', fix);
+  fileItem(h.root, 'site', fix);
   await h.ticks(8);
 
   const landingOf = slug => h.work(h.calls.find(call => call.purpose === 'work-do' && h.work(call).project.slug === slug)).landing;
   assert.deepEqual([landingOf('billing'), landingOf('site')], ['published', 'off']);
+});
+
+test('dependency updates are assigned a local landing even on a published project', async t => {
+  const h = fixture(t);
+  await readyToDo(h);
+  setProjectPrMode(h.root, 'api', 'published');
+  h.agent = endsOnABranch(h);
+  await h.tick();
+  const request = h.calls.find(call => call.purpose === 'work-do');
+  assert.equal(h.work(request).item.key, 'update:rack');
+  assert.equal(h.work(request).landing, 'off');
 });
 
 test('the limit on agents holds, and the more critical project goes first', async t => {

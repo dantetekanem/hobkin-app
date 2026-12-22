@@ -139,6 +139,42 @@ test('a worker opens its verified head in the current project mode without marki
   await assert.rejects(run(h.tip), /running/);
 });
 
+test('local dependency work and repairs never auto-publish, even when the project opens PRs', async t => {
+  const h = workspace(t);
+  const calls = fakeGhOnPath(t, h);
+  writeFileSync(join(h.root, 'runtime.lock'), '');
+  const { id } = fileItem(h.root, 'api', { key: 'dependency:bundler:rack:3.3', kind: 'security', title: 'Patch rack', brief: 'Resolve the advisory.' }, NOW);
+  for (const [mode, change] of [
+    ['published', { kind: 'update', key: 'update:rack:3.3' }],
+    ['draft', { kind: 'security', key: 'dependency:npm:motion:15' }],
+    ['published', { kind: 'security', key: 'advisory:GHSA-xxxx-yyyy-zzzz' }],
+    ['published', { kind: 'pr-fix', key: 'ship:rebase', ships: id }],
+  ]) {
+    setProjectPrMode(h.root, 'api', mode);
+    updateItem(h.root, 'api', h.item.id, { ...change, state: 'doing' }, NOW);
+    writeOwnerView(h.root, { running: [{ slug: 'api', item: h.item.id, branch: BRANCH }] });
+    assert.deepEqual(await runWorkCommand(h.root, ['run-pr', 'api', h.item.id, h.tip]), { pr: null });
+    writeOwnerView(h.root, { running: [] });
+    updateItem(h.root, 'api', h.item.id, { state: 'branch' }, NOW);
+    assert.equal(await publishItem(h.root, 'api', h.item.id, { automatic: true, head: h.tip }), null);
+    assert.equal(itemOf(h).state, 'branch');
+    assert.equal(remoteTip(h), '');
+    assert.deepEqual(calls(), []);
+  }
+  await publishItem(h.root, 'api', h.item.id, { head: h.tip });
+  assert.equal(remoteTip(h), h.tip, 'explicit publication still works');
+});
+
+test('a security fix unrelated to dependencies keeps the project publishing mode', async t => {
+  const h = workspace(t);
+  const { gh, calls } = fakeGh();
+  setProjectPrMode(h.root, 'api', 'draft');
+  updateItem(h.root, 'api', h.item.id, { kind: 'security', key: 'security:session-expiry' }, NOW);
+  await publishItem(h.root, 'api', h.item.id, { automatic: true, head: h.tip, gh });
+  assert.ok(calls.at(-1).args.includes('--draft'));
+  assert.equal(remoteTip(h), h.tip);
+});
+
 test('an explicit CLI draft request overrides published for this PR', async t => {
   const h = workspace(t);
   const calls = fakeGhOnPath(t, h);

@@ -944,6 +944,19 @@ export const setTrust = (root, pattern, on, now = Date.now()) => appendEvent(tru
 /** How a finished item leaves its branch. `off` opens no PR: the branch and its description are a local PR for the user to review. */
 export const landing = project => project.prMode ?? 'off';
 
+/** Local dependency checks produce local changes, including repairs to the same branch. Explicit publication is separate. */
+export function itemLanding(root, project, item, items) {
+  const mode = landing(project);
+  if (mode === 'off') return mode;
+  const original = item.ships ? (items ?? readItems(root, project.slug)).find(other => other.id === item.ships) : item;
+  if (!original) return 'off';
+  const { key = '', kind } = original;
+  // Earlier checks used update: and advisory:GHSA- before grouping dependencies by workspace.
+  if (key.startsWith('dependency:') || (kind === 'update' && key.startsWith('update:')) ||
+      (kind === 'security' && key.startsWith('advisory:GHSA-'))) return 'off';
+  return mode;
+}
+
 export const prFile = (root, slug, id) => join(paths(root, slug).prs, `${id}.md`);
 
 export const readState = (root, slug) => readKeptJson(paths(root, slug).state, {});

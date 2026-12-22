@@ -65,13 +65,17 @@ Answer one question. If you find nothing, report `Nothing new.` and file nothing
 
 | Lens | What to read and run |
 |---|---|
-| `security` | Dependabot, code and secret scanning alerts through `gh api`, `pnpm audit --json`, `bundle-audit check --update`, `brakeman`, secrets in git history, CI actions not pinned to a commit, the code that handles login and input. |
+| `security` | Local dependency checks below, code and secret scanning alerts through `gh api`, `brakeman`, secrets in git history, CI actions not pinned to a commit, the code that handles login and input. |
 | `bugs` | Open bug issues, failing tests, CI failures, error logs wherever the project keeps them, `FIXME`, `XXX` and `HACK` near recent changes. Run the test suite twice to catch flakes, then type checks and linters. |
-| `updates` | `pnpm outdated --format json`, `bundle outdated --parseable`, runtime end-of-life dates, `.ruby-version`, `.nvmrc`, `packageManager`, GitHub Action versions. Ignore a non-security release under 3 days old. |
+| `updates` | Local dependency checks below, runtime end-of-life dates, `.ruby-version`, `.nvmrc`, `packageManager`, GitHub Action versions. Ignore a non-security release under 3 days old. |
 | `chores` | Stale PRs, issues and branches, TODOs over a year old, lint and format drift, dead code and unused packages, CI upkeep, README commands that no longer run, docs that name code that no longer exists. |
 | `improvements` | Files that change most and attract the most fixes, slowest tests, slowest CI jobs, flaky tests. |
 | `features` | Roadmap and TODO files, README promises, requests in issues, half-built code on branches or behind flags, the direction of the user's recent commits, what neighbouring projects shipped. |
 | `trends` | Release notes of direct dependencies and of the neighbours in `projectNotes`, web search for the project's domain, framework upgrade guides, platform changes. |
+
+For dependency maintenance, use the project's own package manager locally. On a security look check the lockfiles with the available audit tools (for example `bundle-audit check --update`, `pnpm audit --json`, `bun audit` or `cargo audit`). On an updates look use the matching outdated command (`bundle outdated --parseable`, `pnpm outdated --format json`, `bun outdated` or `cargo outdated`) and check pinned actions. Run each check once per workspace, not once per package. Never enable Dependabot or rely on its PRs. Avoid sending private dependency names to public services.
+
+Group compatible bumps for one lockfile into a single local item, not a report or issue per package. Use `kind: update` or `kind: security` and a stable `dependency:<workspace>:<sorted-packages-and-target-versions>` key. Deduplicate against existing work. Include the affected versions, compatibility constraints and required checks. This maintenance stays local even on projects that open PRs; do not create GitHub issues for routine bumps. Follow the project's disclosure rules for actual vulnerabilities. Leave verified local changes to the existing YOLO mode rules without requesting separate bump approval.
 
 A scanner that is not installed is a gap to state in your report, never a clean result. Use what the project has or a one-off `pnpm dlx`, and install nothing globally.
 
@@ -185,10 +189,10 @@ Work mode moves in small steps. File small, finished, reviewable changes that ma
 Pipe one JSON object to `work.commands.item` for each thing worth doing:
 
 ```json
-{ "key": "advisory:GHSA-xxxx", "kind": "security", "title": "Fix the rack advisory", "brief": "...", "impact": "high", "effort": "small" }
+{ "key": "dependency:bundler-root:rack:3.3.1", "kind": "security", "title": "Fix the rack advisory", "brief": "...", "impact": "high", "effort": "small" }
 ```
 
-- `key` is stable, such as `advisory:GHSA-xxxx`, `update:rack:3.1`, `ci:main:nightly`, `issue:142` or `idea:csv-import`. A known key changes nothing, so filing twice is safe.
+- `key` is stable, such as `dependency:bundler-root:rack:3.3.1`, `ci:main:nightly`, `issue:142` or `idea:csv-import`. A known key changes nothing, so filing twice is safe.
 - `kind` is `security`, `fix`, `update`, `chore`, `improvement` or `feature`. Use `attention` for what must go first, such as a leaked secret: it sits at the top of the queue as P0, and an agent does it like any other item. Use `yours` for a step only a person can take, such as a setting on a provider's own screen: no agent runs it and it waits in the user's list.
 - `impact` is who notices: `high` when people using the project feel it or something is at risk, `medium` for a real but quiet gain, `low` for tidying.
 - `effort` is how soon it brings a benefit: `small` is one reviewable PR an agent finishes in a sitting, `medium` takes longer but is still one PR, and `large` should be rare, because large work is split first.
