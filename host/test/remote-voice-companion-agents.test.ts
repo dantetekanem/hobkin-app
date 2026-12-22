@@ -346,8 +346,8 @@ for (const mode of ['gemini_ephemeral', 'relay_audio'] as const) {
       pin: { deviceId: hostId, ed25519: p.host_ed25519.pub_hex, x25519: p.host_x25519.pub_hex, grants: p.capabilities },
     })
     ws.send(JSON.stringify({ type: 'ready', role: 'host', device_id: hostId }))
-    ws.send(JSON.stringify({ ...client.initiate(['gemini_ephemeral', 'relay_audio']), from_device_id: phoneId }))
-    client.acceptAck({ ...JSON.parse((await next()).toString()), from_device_id: hostId })
+    ws.send(JSON.stringify({ ...(await client.initiatePQ(['gemini_ephemeral', 'relay_audio'])), from_device_id: phoneId }))
+    await client.acceptAckPQ({ ...JSON.parse((await next()).toString()), from_device_id: hostId })
     const readControl = async () => JSON.parse(client.cipher.open(forwarded(await next(), hostId)).plaintext.toString())
 
     const grant = await readControl()
@@ -434,3 +434,94 @@ for (const mode of ['gemini_ephemeral', 'relay_audio'] as const) {
     client.close()
   })
 }
+
+test('hobkin-e2ee-v2 hybrid ML-KEM-1024 + X25519 handshake enforces PQ forward secrecy and rejects classical v1 downgrade or tampered ciphertext', async () => {
+  const client = new E2eeHandshake({
+    role: 'client',
+    deviceId: phoneId,
+    signingSeed: Buffer.from(p.client_ed25519.priv_hex, 'hex'),
+    staticPrivate: Buffer.from(p.client_x25519.priv_hex, 'hex'),
+    pin: { deviceId: hostId, ed25519: p.host_ed25519.pub_hex, x25519: p.host_x25519.pub_hex, grants: p.capabilities },
+  })
+  const host = new E2eeHandshake({
+    role: 'host',
+    deviceId: hostId,
+    signingSeed: Buffer.from(p.host_ed25519.priv_hex, 'hex'),
+    staticPrivate: Buffer.from(p.host_x25519.priv_hex, 'hex'),
+    pin: { deviceId: phoneId, ed25519: p.client_ed25519.pub_hex, x25519: p.client_x25519.pub_hex, grants: p.capabilities },
+  })
+
+  // Classical v1 hello MUST be rejected by inspectInitPQ / acceptInitPQ (zero silent downgrade)
+  const v1Client = new E2eeHandshake({
+    role: 'client',
+    deviceId: phoneId,
+    signingSeed: Buffer.from(p.client_ed25519.priv_hex, 'hex'),
+    staticPrivate: Buffer.from(p.client_x25519.priv_hex, 'hex'),
+    pin: { deviceId: hostId, ed25519: p.host_ed25519.pub_hex, x25519: p.host_x25519.pub_hex, grants: p.capabilities },
+  })
+  const v1Host = new E2eeHandshake({
+    role: 'host',
+    deviceId: hostId,
+    signingSeed: Buffer.from(p.host_ed25519.priv_hex, 'hex'),
+    staticPrivate: Buffer.from(p.host_x25519.priv_hex, 'hex'),
+    pin: { deviceId: phoneId, ed25519: p.client_ed25519.pub_hex, x25519: p.client_x25519.pub_hex, grants: p.capabilities },
+  })
+  const v1Init = { ...v1Client.initiate(['gemini_ephemeral']), from_device_id: phoneId }
+  assert.throws(() => v1Host.inspectInitPQ(v1Init))
+  await assert.rejects(v1Host.acceptInitPQ(v1Init, 'gemini_ephemeral', p.capabilities))
+
+  // Valid v2 Hybrid PQ handshake + round-trip E2EE frame
+  const init1 = { ...(await client.initiatePQ(['gemini_ephemeral', 'relay_audio'])), from_device_id: phoneId }
+  const ack1 = { ...(await host.acceptInitPQ(init1, 'gemini_ephemeral', p.capabilities)), from_device_id: hostId }
+  await client.acceptAckPQ(ack1)
+  assert.equal(host.negotiated.pqAlg, 'ml-kem-1024')
+  assert.equal(client.negotiated.pqAlg, 'ml-kem-1024')
+
+  const sealed = host.cipher.sealControl({
+    type: 'companion_update',
+    lease_id: v.approval.lease_id,
+    update_id: '22222222-2222-4222-8222-222222222222',
+    text: 'Quantum-resistant hello',
+  })
+  const opened = client.cipher.open(forwarded(sealed, hostId))
+  assert.equal(JSON.parse(opened.plaintext.toString('utf8')).text, 'Quantum-resistant hello')
+
+  // In-session PQ rekey rotates both X25519 and ML-KEM-1024 keys on epoch 2
+  const init2 = { ...(await client.initiateRekeyPQ()), from_device_id: phoneId }
+  const init1Payload = JSON.parse(Buffer.from(init1.ciphertext_b64, 'base64').toString('utf8'))
+  const init2Payload = JSON.parse(Buffer.from(init2.ciphertext_b64, 'base64').toString('utf8'))
+  assert.notEqual(init1Payload.client_pq_pub_b64, init2Payload.client_pq_pub_b64)
+  const ack2 = { ...(await host.acceptInitPQ(init2, 'gemini_ephemeral', p.capabilities)), from_device_id: hostId }
+  await client.acceptAckPQ(ack2)
+  assert.equal(host.negotiated.epoch, 2)
+  assert.equal(client.negotiated.epoch, 2)
+
+  // Tampered PQ ciphertext in ack MUST fail signature & close client
+  const badClient = new E2eeHandshake({
+    role: 'client',
+    deviceId: phoneId,
+    signingSeed: Buffer.from(p.client_ed25519.priv_hex, 'hex'),
+    staticPrivate: Buffer.from(p.client_x25519.priv_hex, 'hex'),
+    pin: { deviceId: hostId, ed25519: p.host_ed25519.pub_hex, x25519: p.host_x25519.pub_hex, grants: p.capabilities },
+  })
+  const badHost = new E2eeHandshake({
+    role: 'host',
+    deviceId: hostId,
+    signingSeed: Buffer.from(p.host_ed25519.priv_hex, 'hex'),
+    staticPrivate: Buffer.from(p.host_x25519.priv_hex, 'hex'),
+    pin: { deviceId: phoneId, ed25519: p.client_ed25519.pub_hex, x25519: p.client_x25519.pub_hex, grants: p.capabilities },
+  })
+  const badInit = { ...(await badClient.initiatePQ(['relay_audio'])), from_device_id: phoneId }
+  const goodAck = { ...(await badHost.acceptInitPQ(badInit, 'relay_audio', p.capabilities)), from_device_id: hostId }
+  const ackObj = JSON.parse(Buffer.from(goodAck.ciphertext_b64, 'base64').toString('utf8'))
+  const ctBytes = Buffer.from(ackObj.host_pq_ct_b64, 'base64')
+  ctBytes[0] ^= 0xff
+  ackObj.host_pq_ct_b64 = ctBytes.toString('base64')
+  const tamperedAck = { ...goodAck, ciphertext_b64: Buffer.from(JSON.stringify(ackObj)).toString('base64') }
+  await assert.rejects(badClient.acceptAckPQ(tamperedAck))
+
+  client.close()
+  host.close()
+  badClient.close()
+  badHost.close()
+})

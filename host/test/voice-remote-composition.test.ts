@@ -153,8 +153,8 @@ for (const fallback of [false, true]) {
       pin: { deviceId: hostId, ed25519: p.host_ed25519.pub_hex, x25519: p.host_x25519.pub_hex, grants: p.capabilities },
     })
     ws.send(JSON.stringify({ type: 'ready', role: 'host', device_id: hostId }))
-    ws.send(JSON.stringify({ ...client.initiate(['gemini_ephemeral', 'relay_audio']), from_device_id: phoneId }))
-    client.acceptAck({ ...JSON.parse((await next()).toString()), from_device_id: hostId })
+    ws.send(JSON.stringify({ ...(await client.initiatePQ(['gemini_ephemeral', 'relay_audio'])), from_device_id: phoneId }))
+    await client.acceptAckPQ({ ...JSON.parse((await next()).toString()), from_device_id: hostId })
     const control = async () => JSON.parse(client.cipher.open(forwarded(await next(), hostId)).plaintext.toString())
     const grant = await control()
     assert.equal(mints, 1)

@@ -285,7 +285,8 @@ export function bindRemoteVoice(
     const pin = owner.identity.pinFor(id)
     if (!pin) return
     const old = active, handshake = old?.handshake ?? owner.identity.createHostHandshake(pin)
-    const info = handshake.inspectInit(m)
+    // Mandate hobkin-e2ee-v2 hybrid post-quantum (X25519 + ML-KEM-1024); reject classical v1 downgrade.
+    const info = handshake.inspectInitPQ(m)
     if (!old && (sessions.has(info.sessionId) || sessions.size >= 4096)) throw Error('Stale session')
     if (!pulse) {
       lastWall = Date.now()
@@ -319,7 +320,8 @@ export function bindRemoteVoice(
       for (let attempt = 0; attempt < 2; attempt++) {
         check()
         const mode = selectVoiceMode(info.modePrefs, { kind, constrainedMint: !preferRelay, preferRelay })
-        const ack = h.acceptInit(m, mode, pin.grants), cipher = h.cipher
+        const ack = await h.acceptInitPQ(m, mode, pin.grants), cipher = h.cipher
+        check()
         if (old && active === old) {
           active = null
           if (bridge.leases.isCurrent(old.lease)) bridge.leases.release(old.lease)

@@ -7,7 +7,6 @@ import { RemoteOwnerControl, remoteVoiceOwnerHttp } from './remote/access.ts'
 import { dictationHttp } from './voice/dictation.ts'
 import { appendScreenDictationContext } from './voice/screen-capture.ts'
 import { displayLabel, safeRemoteActivity, visibleMetadata } from './remote/principal.ts'
-import { readProjects } from 'hobkin/src/cli/work/store.mjs'
 import { requireLivePrincipal, type RemoteVoicePrincipal } from './remote/leases.ts'
 import {workYoloSettingsHttp} from './work-yolo-settings-http.ts'
 import {workYoloReadinessHttp} from './work-yolo-readiness-http.ts'
@@ -2007,152 +2006,42 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       choices: ['done'],
     }
   }
-  const remoteProjectTarget = (slug: string) => {
-    const binding = preferenceBinding()
-    if (!binding || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(slug)) return null
-    try {
-      const project = readProjects(dataRootPath).find((p) => p.slug === slug && p.state === 'chosen' && p.path)
-      if (!project?.path) return null
-      const ref = createHash('sha256').update(JSON.stringify([binding.epoch, project.slug, project.path])).digest('hex')
-      return {
-        project,
-        target: {
-          id: project.slug,
-          revision: parseInt(ref.slice(0, 12), 16),
-          ref,
-          effect: 'start_scoped_agent',
-          destination: 'restricted_agent',
-        },
-      }
-    } catch {
-      return null
-    }
-  }
-  const remoteMainChatTarget = () => {
-    const binding = preferenceBinding()
-    if (!binding) return null
-    const ref = createHash('sha256').update(JSON.stringify([binding.epoch, 'main-chat'])).digest('hex')
-    return {
-      id: 'main-chat',
-      revision: parseInt(ref.slice(0, 12), 16),
-      ref,
-      effect: 'send_main_chat',
-      destination: 'restricted_main_chat',
-    }
-  }
-  const REMOTE_TIER3_PREAMBLE =
-    '[Remote iPhone request · Face ID signed] Safety boundary: Tier 3 actions (merges, pushes, deploys, non-recoverable deletes, spending money, external sends, settings/key changes, or standing rules) remain Mac-only and must NOT be executed without Leonardo on the Mac.\n\n'
   const nativeActions: RestrictedActionSeat = {
-    resolve: (id, kind) => {
-      if (kind === 'answer_action_item') return nativeTarget(id)
-      if (options.remoteRestrictedActions) return options.remoteRestrictedActions.resolve(id, kind)
-      if (kind === 'send_main_chat' && id === 'main-chat') return remoteMainChatTarget()
-      if (kind === 'start_scoped_agent') return remoteProjectTarget(id)?.target ?? null
-      return null
-    },
+    resolve: (id, kind) =>
+      kind === 'answer_action_item' ? nativeTarget(id) : options.remoteRestrictedActions?.resolve(id, kind) ?? null,
     propose: (name, args, p) => {
       requireLivePrincipal(p)
-      if (name === 'answer_action_item') {
-        const id = args.target_id
-        if (typeof id !== 'string' || args.answer !== 'done' || Object.keys(args).length !== 2) return null
-        const target = nativeTarget(id)
-        return target && {
+      if (name !== 'answer_action_item') return options.remoteRestrictedActions?.propose(name, args, p) ?? null
+      const id = args.target_id
+      if (typeof id !== 'string' || args.answer !== 'done' || Object.keys(args).length !== 2) return null
+      const target = nativeTarget(id)
+      return target &&
+        {
           kind: name,
           targetId: id,
           revision: target.revision,
           parameters: { answer: 'done' },
-          summary: `Record local Action Item ${id} as done (revision ${target.revision}); no task will run. Reference ${target.ref}.`,
+          summary:
+            `Record local Action Item ${id} as done (revision ${target.revision}); no task will run. Reference ${target.ref}.`,
         }
-      }
-      if (options.remoteRestrictedActions) return options.remoteRestrictedActions.propose(name, args, p)
-      if (name === 'send_main_chat') {
-        const prompt = args.prompt
-        if (
-          !p.grants.includes('chat') ||
-          !p.grants.includes('approvals') ||
-          typeof prompt !== 'string' ||
-          !prompt.trim() ||
-          Buffer.byteLength(prompt) > 4096 ||
-          Object.keys(args).length !== 1
-        ) return null
-        const target = remoteMainChatTarget()
-        return target && {
-          kind: name,
-          targetId: target.id,
-          revision: target.revision,
-          parameters: { prompt },
-          summary: `Send to Hobkin main-chat: ${prompt}`,
-        }
-      }
-      if (name === 'start_scoped_agent') {
-        const project = args.project, task = args.task
-        if (
-          !p.grants.includes('agents_read') ||
-          !p.grants.includes('approvals') ||
-          typeof project !== 'string' ||
-          typeof task !== 'string' ||
-          !task.trim() ||
-          Buffer.byteLength(task) > 4096 ||
-          Object.keys(args).length !== 2
-        ) return null
-        const resolved = remoteProjectTarget(project)
-        return resolved && {
-          kind: name,
-          targetId: resolved.target.id,
-          revision: resolved.target.revision,
-          parameters: { task },
-          summary: `Start scoped agent on ${resolved.target.id}: ${task}`,
-        }
-      }
-      return null
     },
     commit: async (intent, p, guard) => {
       guard()
       requireLivePrincipal(p)
-      if (intent.kind === 'answer_action_item') {
-        const target = nativeTarget(intent.targetId)
-        if (
-          !target || !p.grants.includes('approvals') || intent.revision !== target.revision ||
-          intent.parameters.answer !== 'done' || !intent.summary.endsWith(`Reference ${target.ref}.`)
-        ) throw Error('Stale action item')
-        // No await between checking the durable row and the one permitted journal append.
-        guard()
-        requireLivePrincipal(p)
-        settleDecision(dataRootPath, target.id, 'Confirmed as already handled by signed device approval.')
-        void owner.app?.refresh().catch(() => {})
-        return
+      if (intent.kind !== 'answer_action_item') {
+        if (!options.remoteRestrictedActions) throw Error('Restricted executor unavailable')
+        return options.remoteRestrictedActions.commit(intent, p, guard)
       }
-      if (options.remoteRestrictedActions) return options.remoteRestrictedActions.commit(intent, p, guard)
-      if (intent.kind === 'send_main_chat') {
-        const target = remoteMainChatTarget()
-        const prompt = intent.parameters.prompt
-        if (
-          !target || !p.grants.includes('approvals') || !p.grants.includes('chat') ||
-          intent.targetId !== target.id || intent.revision !== target.revision || typeof prompt !== 'string'
-        ) throw Error('Stale main-chat target')
-        guard()
-        requireLivePrincipal(p)
-        await handlers['conversation.send']!({ text: REMOTE_TIER3_PREAMBLE + prompt })
-        return
-      }
-      if (intent.kind === 'start_scoped_agent') {
-        const resolved = remoteProjectTarget(intent.targetId)
-        const task = intent.parameters.task
-        if (
-          !resolved || !p.grants.includes('approvals') || !p.grants.includes('agents_read') ||
-          intent.revision !== resolved.target.revision || typeof task !== 'string'
-        ) throw Error('Stale project target')
-        guard()
-        requireLivePrincipal(p)
-        await handlers['hobkin.start']!({
-          cwd: resolved.project.path!,
-          title: displayLabel(task.slice(0, 60), `Remote task (${resolved.project.slug})`),
-          text: REMOTE_TIER3_PREAMBLE + task,
-          engine: { kind: 'tier', tier: 'mid' },
-        })
-        return
-      }
-      throw Error('Restricted executor unavailable')
+      const target = nativeTarget(intent.targetId)
+      if (
+        !target || !p.grants.includes('approvals') || intent.revision !== target.revision ||
+        intent.parameters.answer !== 'done' || !intent.summary.endsWith(`Reference ${target.ref}.`)
+      ) throw Error('Stale action item')
+      // No await between checking the durable row and the one permitted journal append.
+      guard()
+      requireLivePrincipal(p)
+      settleDecision(dataRootPath, target.id, 'Confirmed as already handled by signed device approval.')
+      void owner.app?.refresh().catch(() => {})
     },
   }
   const mergedRemoteSnapshot = (): ObservedHostSnapshot | null => {
@@ -2614,7 +2503,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       nativeActions,
       log,
       remoteSessionHistory,
-      true,
+      !!options.remoteRestrictedActions,
     )
     void relay.start().catch((error) => {
       if (registeredRelay !== relay) return

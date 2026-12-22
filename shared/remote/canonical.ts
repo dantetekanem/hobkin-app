@@ -95,6 +95,46 @@ export function helloInit(value: unknown): HelloInit {
     client_static_x25519_hex: hex(value.client_static_x25519_hex, 32), mode_prefs: sortedModes(value.mode_prefs) }
 }
 
+export const PQ_ALG_ML_KEM_1024 = 'ml-kem-1024' as const
+export const ML_KEM_1024_PUB_BYTES = 1568
+export const ML_KEM_1024_CT_BYTES = 1568
+
+export function canonicalBase64(value: unknown, exactBytes: number): { b64: string; bytes: Buffer } {
+  check(typeof value === 'string' && value.length > 0 && value.length <= Math.ceil((exactBytes * 4) / 3) + 4)
+  const bytes = Buffer.from(value, 'base64')
+  check(bytes.length === exactBytes && bytes.toString('base64') === value)
+  return { b64: value, bytes }
+}
+
+export interface HelloInitV2 extends HelloInit {
+  pq_alg: typeof PQ_ALG_ML_KEM_1024
+  client_pq_pub_b64: string
+}
+
+export function helloInitV2(value: unknown): HelloInitV2 {
+  check(
+    isObject(value) &&
+      Object.keys(value).length === 12 &&
+      value.type === 'e2ee_hello_init' &&
+      value.pq_alg === PQ_ALG_ML_KEM_1024,
+  )
+  const pq = canonicalBase64(value.client_pq_pub_b64, ML_KEM_1024_PUB_BYTES)
+  return {
+    type: value.type,
+    pq_alg: PQ_ALG_ML_KEM_1024,
+    host_device_id: uuid(value.host_device_id),
+    client_device_id: uuid(value.client_device_id),
+    session_id: uuid(value.session_id),
+    epoch: epochNumber(value.epoch),
+    client_eph_pub_hex: hex(value.client_eph_pub_hex, 32),
+    client_nonce_hex: hex(value.client_nonce_hex, 16),
+    host_static_x25519_hex: hex(value.host_static_x25519_hex, 32),
+    client_static_x25519_hex: hex(value.client_static_x25519_hex, 32),
+    client_pq_pub_b64: pq.b64,
+    mode_prefs: sortedModes(value.mode_prefs),
+  }
+}
+
 export const lines = (...parts: (string | number)[]) => Buffer.from(parts.join('\n'), 'utf8')
 
 export function canonicalHelloInit(value: unknown): Buffer {
@@ -103,8 +143,31 @@ export function canonicalHelloInit(value: unknown): Buffer {
     i.client_eph_pub_hex, i.client_nonce_hex, i.host_static_x25519_hex, i.client_static_x25519_hex, i.mode_prefs.join(','))
 }
 
+export function canonicalHelloInitV2(value: unknown): Buffer {
+  const i = helloInitV2(value)
+  const pqPubHash = createHash('sha256').update(Buffer.from(i.client_pq_pub_b64, 'base64')).digest('hex')
+  return lines(
+    'hobkin-e2ee-hello-init-v2',
+    i.host_device_id,
+    i.client_device_id,
+    i.session_id,
+    i.epoch,
+    i.client_eph_pub_hex,
+    i.client_nonce_hex,
+    i.host_static_x25519_hex,
+    i.client_static_x25519_hex,
+    i.pq_alg,
+    pqPubHash,
+    i.mode_prefs.join(','),
+  )
+}
+
 export function canonicalHelloAck(transcriptHashHex: string, mode: string, grants: readonly string[]): Buffer {
   return lines('hobkin-e2ee-hello-ack-v1', hex(transcriptHashHex, 32), voiceMode(mode), sortedScopes(grants).join(','))
+}
+
+export function canonicalHelloAckV2(transcriptHashHex: string, mode: string, grants: readonly string[]): Buffer {
+  return lines('hobkin-e2ee-hello-ack-v2', hex(transcriptHashHex, 32), voiceMode(mode), sortedScopes(grants).join(','))
 }
 
 export function canonicalDeviceRequest(req: { deviceId: string; method: string; target: string; timestamp: string; nonce: string; idempotencyKey: string; body: Uint8Array }): Buffer {
