@@ -17,6 +17,32 @@ export function RemoteVoiceSection() {
     const timer = setTimeout(() => { setAttempt(null); setNote('Pairing expired. Open a new QR code to try again.') },Math.max(0,attempt.expiresAt-Date.now()))
     return () => clearTimeout(timer)
   },[attempt])
+  const parseClaim = (id: string, expiresAt: number, claim: Record<string, unknown>) => {
+    if (claim.id !== id || typeof claim.deviceId !== 'string' || typeof claim.deviceName !== 'string' || typeof claim.sasCode !== 'string' || !/^\d{3}-\d{3}$/.test(claim.sasCode) || Date.now() >= expiresAt) return null
+    if (!Array.isArray(claim.grants) || !claim.grants.length || !claim.grants.every(g => typeof g === 'string')) return null
+    return { deviceId: claim.deviceId, deviceName: claim.deviceName, sasCode: claim.sasCode, grants: claim.grants }
+  }
+  useEffect(() => {
+    if (!attempt || attempt.claim) return
+    let cancelled = false
+    const attemptId = attempt.id, expiresAt = attempt.expiresAt, generation = version.current
+    const poll = async () => {
+      if (cancelled || working.current || Date.now() >= expiresAt) return
+      try {
+        const result = await remoteOwner({ action: 'inspect', id: attemptId })
+        if (cancelled || generation !== version.current) return
+        const parsed = parseClaim(attemptId, expiresAt, result)
+        if (parsed) {
+          setNote('')
+          setAttempt(prev => (prev && prev.id === attemptId && !prev.claim ? { ...prev, claim: parsed } : prev))
+        }
+      } catch {
+        // Not claimed yet; keep waiting until scanned or expired.
+      }
+    }
+    const interval = setInterval(() => { void poll() }, 2000)
+    return () => { cancelled = true; clearInterval(interval) }
+  }, [attempt?.id, attempt?.claim, attempt?.expiresAt])
   async function act(body: Record<string, unknown>, done?: (result: Record<string,unknown>)=>void) {
     if (working.current) return
     const generation = version.current; working.current = true; setBusy(true); setNote('')
@@ -29,9 +55,9 @@ export function RemoteVoiceSection() {
     setAttempt({id:qr.id,expiresAt:qr.expiresAt,image:qr.image})
   })
   const inspect = () => attempt && void act({action:'inspect',id:attempt.id}, claim => {
-    if (claim.id !== attempt.id || typeof claim.deviceId !== 'string' || typeof claim.deviceName !== 'string' || typeof claim.sasCode !== 'string' || !/^\d{3}-\d{3}$/.test(claim.sasCode) || Date.now() >= attempt.expiresAt) throw Error('Invalid claim')
-    if (!Array.isArray(claim.grants) || !claim.grants.length || !claim.grants.every(g => typeof g === 'string')) throw Error('Invalid grants')
-    setAttempt({...attempt,claim:{deviceId:claim.deviceId,deviceName:claim.deviceName,sasCode:claim.sasCode,grants:claim.grants}})
+    const parsed = parseClaim(attempt.id, attempt.expiresAt, claim)
+    if (!parsed) throw Error('Invalid claim')
+    setAttempt({...attempt,claim:parsed})
   })
   const confirm = () => attempt?.claim && void act({action:'confirm',id:attempt.id,deviceId:attempt.claim.deviceId,sasCode:attempt.claim.sasCode,sasMatches:true},() => { setAttempt(null); setApprovals(false); setNote('Device paired.') })
   const cancel = () => { if (attempt) { void act({action:'cancel',id:attempt.id}); setAttempt(null) } }
