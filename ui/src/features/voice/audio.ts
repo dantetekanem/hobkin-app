@@ -1,4 +1,5 @@
 import { VOICE_INPUT_RATE, VOICE_OUTPUT_RATE } from '#shared/protocol/voice.ts'
+import { connectVoiceSpeaker, type VoiceSpeaker } from './speaker.ts'
 import { DUCKED_VOLUME, TalkOver } from './talk-over.ts'
 
 export interface AudioLevels {
@@ -138,6 +139,7 @@ export class VoiceAudioEngine {
   private micSource: MediaStreamAudioSourceNode | null = null
   private inputAnalyser: AnalyserNode | null = null
   private outputAnalyser: AnalyserNode | null = null
+  private speaker: VoiceSpeaker | null = null
   private outputGain: GainNode | null = null
   private burstGain: GainNode | null = null
   private workletNode: AudioWorkletNode | null = null
@@ -561,7 +563,7 @@ export class VoiceAudioEngine {
     outputAnalyser.smoothingTimeConstant = 0.72
     burstGain.connect(outputGain)
     outputGain.connect(outputAnalyser)
-    outputAnalyser.connect(context.destination)
+    this.speaker = connectVoiceSpeaker(context, outputAnalyser)
     this.burstGain = burstGain
     this.outputGain = outputGain
     this.outputAnalyser = outputAnalyser
@@ -569,6 +571,8 @@ export class VoiceAudioEngine {
 
   private teardownAudioGraph(): void {
     this.flushOutput()
+    this.speaker?.close()
+    this.speaker = null
     try {
       this.workletNode?.disconnect()
       this.fallbackNode?.disconnect()
@@ -672,10 +676,18 @@ export class VoiceAudioEngine {
         const context = new Ctor()
         this.context = context
         context.addEventListener('statechange', this.onContextStateChange)
-        this.setupOutputChain(context)
         this.stream = nextStream
         this.bindStreamTracks(nextStream)
-        await this.attachCaptureGraph(context, nextStream)
+        try {
+          this.setupOutputChain(context)
+          await this.attachCaptureGraph(context, nextStream)
+        } catch {
+          if (!this.closed) {
+            this.stop()
+            this.onMicEnded?.('Could not restore voice audio. Try starting Voice Mode again.')
+          }
+          return false
+        }
       } else {
         const context = this.context!
         try {
@@ -707,6 +719,8 @@ export class VoiceAudioEngine {
       this.onMicMutedChange?.(this.hardwareMuted)
       if (!this.paused) {
         await this.resumeContext(CONTEXT_RESUME_TIMEOUT_MS)
+        if (this.speaker) await this.speaker.ready
+        if (this.closed) return false
         this.armCaptureWatchdog()
       }
       return true
@@ -790,8 +804,7 @@ export class VoiceAudioEngine {
       throw new Error('Microphone access is unavailable in this window. Rebuild the Mac app to include microphone permission.')
     }
 
-    // Request the authorized raw input before building Web Audio nodes. Duplex sessions
-    // retain their existing setup order.
+    // Request the authorized raw input before building Web Audio nodes.
     const opening = this.rawRecording ? this.requestMicStream() : undefined
     let context: AudioContext
     let prepared: boolean | undefined
@@ -803,7 +816,7 @@ export class VoiceAudioEngine {
         this.resumeIfSuspended()
         prepared = false
         void this.loadCaptureWorklet(context).then(loaded => { prepared = loaded })
-      } else this.setupOutputChain(context)
+      }
     } catch (error) {
       void opening?.then(stream => this.detachAndStopStream(stream), () => {})
       this.stop()
@@ -824,6 +837,13 @@ export class VoiceAudioEngine {
 
     this.stream = stream
     this.bindStreamTracks(stream)
+    // Start the Mac media player only after microphone access has been granted.
+    try {
+      if (!this.rawRecording) this.setupOutputChain(context)
+    } catch (error) {
+      this.stop()
+      throw error
+    }
     this.bindDeviceChange()
     if (this.hasEndedTracks(stream)) {
       const recovered = await this.recoverMic('Microphone disconnected. Reconnect your microphone and try again.')
@@ -837,6 +857,7 @@ export class VoiceAudioEngine {
     // Resume AFTER getUserMedia succeeds: in macOS WKWebView, active mic capture unlocks
     // AudioContext even when Voice Mode was opened via a native shortcut IPC channel or reload.
     await this.resumeContext(CONTEXT_RESUME_TIMEOUT_MS)
+    if (this.speaker) await this.speaker.ready
     if (this.closed) return
     if (this.hardwareMuted) this.onMicMutedChange?.(true)
     if (!this.paused) this.armCaptureWatchdog()

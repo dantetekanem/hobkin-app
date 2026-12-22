@@ -78,7 +78,19 @@ class Gain {
     return prev.value
   }
 }
-const node = () => ({ connect() {}, disconnect() {}, gain: new Gain() })
+class GraphNode {
+  gain = new Gain()
+  outputs = new Set<GraphNode>()
+  connect = (dest: GraphNode) => this.outputs.add(dest)
+  disconnect = (dest?: GraphNode) => dest ? this.outputs.delete(dest) : this.outputs.clear()
+  levelAt(dest: GraphNode, time: number): number {
+    if (this === dest) return 1
+    let level = 0
+    for (const output of this.outputs) level += output.levelAt(dest, time)
+    return level * this.gain.at(time)
+  }
+}
+const node = () => new GraphNode()
 class Context extends EventTarget {
   static latest: Context
   static made: Context[] = []
@@ -98,15 +110,30 @@ class Context extends EventTarget {
   createAnalyser = node
   createMediaStreamSource = node
   createScriptProcessor() { return this.processor }
-  createBuffer(_channels: number, n: number, rate: number) { return { duration: n / rate, getChannelData: () => new Float32Array(n) } }
-  playback: { start: number; gain: Gain }[] = []
+  createBuffer(_channels: number, n: number, rate: number) {
+    const samples = new Float32Array(n)
+    return { duration: n / rate, rate, getChannelData: () => samples }
+  }
+  playback: { start: number; gain: Gain; sample: (dest: GraphNode, time: number) => number }[] = []
   createBufferSource() {
-    let gain: Gain
-    return {
-      connect(target: ReturnType<typeof node>) { gain = target.gain },
-      start: (start: number) => this.playback.push({ start, gain }),
-      stop() {},
+    let target: GraphNode
+    let end = Infinity
+    const source = {
+      buffer: null as ReturnType<Context['createBuffer']> | null,
+      connect(dest: GraphNode) { target = dest },
+      start: (start: number) => {
+        const buffer = source.buffer!
+        this.playback.push({ start, gain: target.gain, sample(dest, time) {
+          const index = Math.floor((time - start) * buffer.rate)
+          return time >= end ? 0 : (buffer.getChannelData()[index] ?? 0) * target.levelAt(dest, time)
+        } })
+      },
+      stop(time: number) { end = time },
     }
+    return source
+  }
+  sample(dest: GraphNode, time: number) {
+    return this.playback.reduce((sum, source) => sum + source.sample(dest, time), 0)
   }
   frame(level: number) {
     this.processor.onaudioprocess?.({ inputBuffer: { getChannelData: () => new Float32Array(640).fill(level) } })
@@ -265,6 +292,148 @@ test('voice fades at silence, not at each packet boundary, and restarts softly a
 
 /** hobkin talking at an ordinary level: 24 kHz PCM16 with a loudness of about 0.2. */
 const talking = (seconds: number) => new Int16Array(24_000 * seconds).fill(6554).buffer
+
+function macAudioFixture(play: () => Promise<void> = async () => {}) {
+  const fixture = audioFixture()
+  const players: Player[] = []
+  class Player extends EventTarget {
+    srcObject: unknown = null
+    plays = 0
+    paused = true
+    constructor() { super(); players.push(this) }
+    async play() { this.plays++; this.paused = false; await play() }
+    pause() { this.paused = true; this.dispatchEvent(new Event('pause')) }
+  }
+  class MacContext extends Context {
+    track = new Track()
+    speaker = Object.assign(node(), { stream: { getTracks: () => [this.track], getAudioTracks: () => [this.track] } })
+    createMediaStreamDestination() { return this.speaker }
+  }
+  const undo = [override(globalThis, 'window', Object.assign(new EventTarget(), { __TAURI_INTERNALS__: {} })),
+    override(globalThis, 'AudioContext', MacContext), override(globalThis, 'Audio', Player)]
+  return { players, context: () => { assert.ok(Context.latest instanceof MacContext); return Context.latest },
+    restore() { undo.reverse().forEach(reset => reset()); fixture.restore() } }
+}
+
+test('Mac voice carries acknowledgement, answer and next turn through a single media output when the context destination is silent', async () => {
+  const f = macAudioFixture()
+  const mic: ArrayBuffer[] = []
+  const audio = new VoiceAudioEngine({ onPcmChunk(chunk) { mic.push(chunk) } })
+  try {
+    await audio.start()
+    const ctx = f.context()
+    ctx.frame(0.1)
+    assert.equal(mic.length, 1)
+    const reply = (level: number) => {
+      // Model the one-sample lead-in seen on the wire, then two adjoining PCM packets.
+      audio.enqueuePcm24k(new Int16Array(1).buffer)
+      for (let i = 0; i < 2; ++i) audio.enqueuePcm24k(new Int16Array(2400).fill(level).buffer)
+      for (const offset of [0.09, 0.2]) {
+        const time = ctx.currentTime + offset
+        assert.equal(ctx.sample(ctx.speaker, time), level / 32768, 'nonzero post-gain sample reaches the media track')
+        assert.equal(ctx.sample(ctx.destination, time), 0, 'the same speech must not play twice')
+      }
+    }
+    reply(8192)
+    ctx.currentTime += 4
+    ctx.frame(0.02)
+    reply(-4096)
+    audio.flushOutput()
+    assert.equal(ctx.sample(ctx.speaker, ctx.currentTime + 0.1), 0, 'interruption clears the pending voice')
+    ctx.currentTime += 1
+    reply(16384)
+    assert.equal(f.players.length, 1)
+    const player = f.players[0]!
+    assert.equal(player.srcObject, ctx.speaker.stream)
+    assert.equal(player.plays, 1)
+    assert.equal(player.paused, false)
+    audio.stop()
+    assert.equal(player.srcObject, null)
+    assert.equal(player.paused, true)
+    assert.equal(ctx.track.stopped, 1)
+  } finally { audio.stop(); f.restore() }
+})
+
+test('Mac voice falls back once on play rejection or later media failure and ignores late events', async () => {
+  for (const reject of [true, false]) {
+    const f = macAudioFixture(async () => { if (reject) throw Error('Playback blocked') })
+    const audio = new VoiceAudioEngine({ onPcmChunk() {} })
+    try {
+      await audio.start()
+      const ctx = f.context(), player = f.players[0]!
+      assert.ok(player)
+      audio.enqueuePcm24k(talking(1))
+      if (!reject) assert.ok(ctx.sample(ctx.speaker, 0.1) > 0)
+      player.dispatchEvent(new Event('error'))
+      player.dispatchEvent(new Event('ended'))
+      assert.equal(ctx.sample(ctx.speaker, 0.2), 0)
+      assert.equal(ctx.sample(ctx.destination, 0.2), 6554 / 32768)
+      assert.equal(ctx.track.stopped, 1)
+      assert.equal(player.srcObject, null)
+      audio.stop()
+      player.dispatchEvent(new Event('error'))
+      assert.equal(ctx.sample(ctx.destination, 0.3), 0)
+    } finally { audio.stop(); f.restore() }
+  }
+})
+
+test('Mac voice releases the microphone when its output graph cannot be built', async () => {
+  const f = audioFixture()
+  const restore = override(globalThis, 'AudioContext', class extends Context {
+    createGain = () => { throw Error('Output unavailable') }
+  })
+  const audio = new VoiceAudioEngine({ onPcmChunk() {} })
+  try {
+    await assert.rejects(audio.start(), /Output unavailable/)
+    assert.equal(f.tracks[0]?.stopped, 1)
+    assert.equal(Context.latest.state, 'closed')
+  } finally { audio.stop(); restore(); f.restore() }
+})
+
+test('Mac voice does not strand the first acknowledgement if the player never starts', async () => {
+  const f = macAudioFixture(() => new Promise<void>(() => {}))
+  const audio = new VoiceAudioEngine({ onPcmChunk() {}, captureWatchdogMs: 0 })
+  const setTimer = globalThis.setTimeout
+  let deadline: (() => void) | undefined
+  const undo = override(globalThis, 'setTimeout', (callback: () => void, delay: number) => {
+    if (delay === 2000) deadline = callback
+    return setTimer(callback, delay)
+  })
+  try {
+    const opening = audio.start()
+    await new Promise<void>(done => setImmediate(done))
+    assert.ok(deadline)
+    deadline()
+    await opening
+    const ctx = f.context()
+    audio.enqueuePcm24k(talking(1))
+    assert.equal(ctx.sample(ctx.destination, 0.1), 6554 / 32768)
+    assert.equal(ctx.sample(ctx.speaker, 0.1), 0)
+    assert.equal(ctx.track.stopped, 1)
+  } finally { undo(); audio.stop(); f.restore() }
+})
+
+test('closing Mac voice while play is pending releases the route; raw note capture never opens a speaker', async () => {
+  let reject!: (err: Error) => void
+  const f = macAudioFixture(() => new Promise((_, fail) => { reject = fail }))
+  const audio = new VoiceAudioEngine({ onPcmChunk() {} })
+  const note = new VoiceAudioEngine({ rawRecording: true, onPcmChunk() {} })
+  try {
+    await note.start(); note.stop()
+    assert.equal(f.players.length, 0)
+    let ready = false
+    const opening = audio.start().then(() => { ready = true })
+    await new Promise<void>(done => setImmediate(done))
+    const ctx = f.context()
+    assert.equal(ready, false, 'do not accept the first acknowledgement before the speaker starts')
+    audio.stop()
+    await opening
+    reject(Error('late rejection'))
+    await new Promise<void>(done => setImmediate(done))
+    assert.equal(f.players[0]!.srcObject, null)
+    assert.equal(ctx.track.stopped, 1)
+  } finally { audio.stop(); note.stop(); f.restore() }
+})
 
 test('the user talks over hobkin at an ordinary level: its echo is held back, and the first words are not lost', async () => {
   const fixture = audioFixture()
