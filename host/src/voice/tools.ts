@@ -166,11 +166,16 @@ export interface VoiceHostSeat {
     agentId: string,
     text: string,
     principal: RemoteVoicePrincipal,
+    images?: readonly string[],
   ) => Promise<{ status: 'sent' | 'queued' }>
   startRemoteAgent?: (
-    args: { text: string; title?: string; cwd?: string },
+    args: { text: string; title?: string; cwd?: string; images?: readonly string[] },
     principal: RemoteVoicePrincipal,
   ) => Promise<{ agent_id: string; title: string }>
+  attachRemoteImage?: (
+    args: { agentId: string; name: string; mime: string; bytes: Buffer },
+    principal: RemoteVoicePrincipal,
+  ) => Promise<{ attachment_id: string }>
   askRemoteBrain?: (request: string, principal: RemoteVoicePrincipal, signal?: AbortSignal) => Promise<{ answer: string }>
   readRemoteChat?: (principal: RemoteVoicePrincipal) => Promise<readonly { role: 'user' | 'assistant'; text: string }[]>
   searchRemoteMemory?: (query: string, principal: RemoteVoicePrincipal) => Promise<readonly { text: string }[]>

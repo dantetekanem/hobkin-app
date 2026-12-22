@@ -54,7 +54,7 @@ export function frameNonce(prefix: Uint8Array, seq: bigint): Buffer {
 function validateControl(plaintext: Buffer, direction: Direction, expectedSeq: number) {
   const m = parseWireObject(plaintext)
   const text = (s: unknown, max = Infinity) => typeof s === 'string' && s.length > 0 && (max === Infinity || s.length <= max || [...s].length <= max)
-  const uint = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0
+  const uint = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0
   const utc = (s: unknown) => typeof s === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|\+00:00)$/.test(s) && Number.isFinite(Date.parse(s))
   const oneOf = (s: unknown, ...values: string[]) => typeof s === 'string' && values.includes(s)
   const lease = () => uuid(m.lease_id)
@@ -140,10 +140,22 @@ function validateControl(plaintext: Buffer, direction: Direction, expectedSeq: n
     case 'agent_send': {
       from('c2h'); lease(); uuid(m.message_id)
       const utf8 = (s: unknown, max: number): s is string => typeof s === 'string' && s.length > 0 && Buffer.byteLength(s) <= max
+      const imagesOk =
+        m.images === undefined ||
+        (Array.isArray(m.images) &&
+          m.images.length > 0 &&
+          m.images.length <= 4 &&
+          m.images.every((id) => utf8(id, 64)))
+      const hasImages = Array.isArray(m.images) && m.images.length > 0
+      const textOk =
+        typeof m.text === 'string' &&
+        Buffer.byteLength(m.text) <= 4096 &&
+        (hasImages || m.text.length > 0)
       check(
         utf8(m.agent_id, 64) &&
           /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/.test(m.agent_id) &&
-          utf8(m.text, 4096),
+          textOk &&
+          imagesOk,
       )
       break
     }
@@ -160,8 +172,20 @@ function validateControl(plaintext: Buffer, direction: Direction, expectedSeq: n
     case 'agent_start': {
       from('c2h'); lease(); uuid(m.request_id)
       const utf8 = (s: unknown, max: number): s is string => typeof s === 'string' && s.length > 0 && Buffer.byteLength(s) <= max
+      const imagesOk =
+        m.images === undefined ||
+        (Array.isArray(m.images) &&
+          m.images.length > 0 &&
+          m.images.length <= 4 &&
+          m.images.every((id) => utf8(id, 64)))
+      const hasImages = Array.isArray(m.images) && m.images.length > 0
+      const textOk =
+        typeof m.text === 'string' &&
+        Buffer.byteLength(m.text) <= 4096 &&
+        (hasImages || m.text.length > 0)
       check(
-        utf8(m.text, 4096) &&
+        textOk &&
+          imagesOk &&
           (m.title === undefined || utf8(m.title, 80)) &&
           (m.cwd === undefined || utf8(m.cwd, 256)),
       )
@@ -174,6 +198,36 @@ function validateControl(plaintext: Buffer, direction: Direction, expectedSeq: n
         oneOf(m.status, 'started', 'denied', 'error') &&
           (m.agent_id === undefined || utf8(m.agent_id, 64)) &&
           (m.title === undefined || utf8(m.title, 80)),
+      )
+      errorCode()
+      break
+    }
+    case 'attachment_chunk': {
+      from('c2h'); lease(); uuid(m.upload_id)
+      const utf8 = (s: unknown, max: number): s is string => typeof s === 'string' && s.length > 0 && Buffer.byteLength(s) <= max
+      check(
+        utf8(m.agent_id, 64) &&
+          /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/.test(m.agent_id) &&
+          uint(m.index) &&
+          uint(m.total) &&
+          m.total >= 1 &&
+          m.total <= 256 &&
+          m.index < m.total &&
+          oneOf(m.mime, 'image/jpeg', 'image/png', 'image/webp') &&
+          (m.name === undefined || utf8(m.name, 80)) &&
+          typeof m.data_b64 === 'string' &&
+          m.data_b64.length > 0 &&
+          m.data_b64.length <= 12_000 &&
+          /^[A-Za-z0-9+/=]+$/.test(m.data_b64),
+      )
+      break
+    }
+    case 'attachment_ack': {
+      from('h2c'); lease(); uuid(m.upload_id)
+      const utf8 = (s: unknown, max: number): s is string => typeof s === 'string' && s.length > 0 && Buffer.byteLength(s) <= max
+      check(
+        oneOf(m.status, 'ready', 'denied', 'error') &&
+          (m.attachment_id === undefined || utf8(m.attachment_id, 64)),
       )
       errorCode()
       break

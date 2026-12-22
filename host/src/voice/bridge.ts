@@ -598,12 +598,12 @@ export class VoiceBridge {
       return baseSeat.readRemoteConversationPreview(agentId, p)
     }
 
-    const sendToAgent = async (agentId: string, text: string) => {
+    const sendToAgent = async (agentId: string, text: string, images?: readonly string[]) => {
       current()
       if (!p.grants.includes('chat') || !p.grants.includes('agents_read') || !baseSeat.sendRemoteAgentMessage) {
         throw Error('Agent messaging unavailable')
       }
-      const receipt = await baseSeat.sendRemoteAgentMessage(agentId, text, p)
+      const receipt = await baseSeat.sendRemoteAgentMessage(agentId, text, p, images)
       current()
       const liveEntry = this.remoteLive
       if (liveEntry && liveEntry.principal === p) {
@@ -612,7 +612,7 @@ export class VoiceBridge {
       return receipt
     }
 
-    const startAgent = async (args: { text: string; title?: string; cwd?: string }) => {
+    const startAgent = async (args: { text: string; title?: string; cwd?: string; images?: readonly string[] }) => {
       current()
       if (!p.grants.includes('chat') || !p.grants.includes('agents_read') || !baseSeat.startRemoteAgent) {
         throw Error('Agent launch unavailable')
@@ -624,6 +624,14 @@ export class VoiceBridge {
         pushInitialAgents(liveEntry.sendAgentsSnapshot)
       }
       return started
+    }
+
+    const attachImage = async (args: { agentId: string; name: string; mime: string; bytes: Buffer }) => {
+      current()
+      if (!p.grants.includes('chat') || !p.grants.includes('agents_read') || !baseSeat.attachRemoteImage) {
+        throw Error('Image attachment unavailable')
+      }
+      return baseSeat.attachRemoteImage(args, p)
     }
 
     if (channel.lease.mode === 'gemini_ephemeral') {
@@ -668,6 +676,7 @@ export class VoiceBridge {
         readPreview,
         sendToAgent,
         startAgent,
+        attachImage,
         onLive: () => pushInitialAgents(liveEntry.sendAgentsSnapshot),
       }
     }
@@ -854,6 +863,7 @@ export class VoiceBridge {
       readPreview,
       sendToAgent,
       startAgent,
+      attachImage,
       onLive: () => pushInitialAgents(liveEntry.sendAgentsSnapshot),
     }
   }

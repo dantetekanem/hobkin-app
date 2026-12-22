@@ -2059,6 +2059,36 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     if (!raw) return null
     return antigravitySubagents.merge(raw) as ObservedHostSnapshot
   }
+  const remoteAttachmentOwners = new Map<string, { deviceId: string; agentId: string }>()
+  const verifyRemoteImageBytes = (bytes: Buffer, mime: string): boolean => {
+    if (bytes.length < 12 || bytes.length > 3 * 1024 * 1024) return false
+    if (mime === 'image/jpeg') return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff
+    if (mime === 'image/png') {
+      return bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
+    }
+    if (mime === 'image/webp') {
+      return bytes.subarray(0, 4).toString('ascii') === 'RIFF' && bytes.subarray(8, 12).toString('ascii') === 'WEBP'
+    }
+    return false
+  }
+  const consumeRemoteAttachments = (
+    ids: readonly string[] | undefined,
+    agentId: string,
+    principal: RemoteVoicePrincipal,
+  ): string[] => {
+    if (!ids?.length) return []
+    if (ids.length > 4) throw Error('Too many attachments')
+    const verified: string[] = []
+    for (const id of ids) {
+      const ownerRec = remoteAttachmentOwners.get(id)
+      if (!ownerRec || ownerRec.deviceId !== principal.deviceId || ownerRec.agentId !== agentId) {
+        throw Error('Attachment not owned by this device or conversation')
+      }
+      verified.push(id)
+    }
+    for (const id of verified) remoteAttachmentOwners.delete(id)
+    return verified
+  }
   const remoteSeat = {
     // No paths, prompts, local tool set, memories, or transcripts are shared with a remote model.
     dataRoot: () => {
@@ -2182,17 +2212,62 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
         turns: summary ? [{ role: 'assistant', text: summary }] : [],
       })
     },
-    sendRemoteAgentMessage: async (agentId: string, text: string, principal: RemoteVoicePrincipal) => {
+    attachRemoteImage: async (
+      args: { agentId: string; name: string; mime: string; bytes: Buffer },
+      principal: RemoteVoicePrincipal,
+    ) => {
+      requireLivePrincipal(principal)
+      if (!principal.grants.includes('chat') || !principal.grants.includes('agents_read')) {
+        throw Error('Agents attachment scope required')
+      }
+      if (!verifyRemoteImageBytes(args.bytes, args.mime)) {
+        throw Error('Invalid image payload')
+      }
+      const safeName = displayLabel(args.name, 'photo.jpg')
+      const targetAgent = args.agentId === 'main' ? undefined : args.agentId
+      const attached = await attachments.attach(hobkin(), limits(), {
+        name: safeName,
+        bytes: args.bytes,
+        ...(targetAgent ? { agent: targetAgent } : {}),
+      })
+      requireLivePrincipal(principal)
+      remoteAttachmentOwners.set(attached.id, { deviceId: principal.deviceId, agentId: args.agentId })
+      principal.signal.addEventListener(
+        'abort',
+        () => {
+          if (remoteAttachmentOwners.delete(attached.id)) {
+            try {
+              attachments.detach(hobkin(), attached.id)
+            } catch { /* already consumed or detached */ }
+          }
+        },
+        { once: true },
+      )
+      return { attachment_id: attached.id }
+    },
+    sendRemoteAgentMessage: async (
+      agentId: string,
+      text: string,
+      principal: RemoteVoicePrincipal,
+      images?: readonly string[],
+    ) => {
       requireLivePrincipal(principal)
       if (!principal.grants.includes('chat') || !principal.grants.includes('agents_read')) {
         throw Error('Agents messaging scope required')
       }
       const trimmed = text.trim()
-      if (!trimmed || Buffer.byteLength(trimmed) > 4096 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(trimmed)) {
+      if (Buffer.byteLength(trimmed) > 4096 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(trimmed)) {
+        throw Error('Invalid message')
+      }
+      const verifiedImages = consumeRemoteAttachments(images, agentId, principal)
+      if (!trimmed && verifiedImages.length === 0) {
         throw Error('Invalid message')
       }
       if (agentId === 'main') {
-        const sent = await handlers['conversation.send']!({ text: trimmed })
+        const sent = await handlers['conversation.send']!({
+          text: trimmed,
+          ...(verifiedImages.length ? { images: verifiedImages } : {}),
+        })
         requireLivePrincipal(principal)
         const queued = Boolean(sent && typeof sent === 'object' && 'queued' in sent && (sent as { queued?: unknown }).queued)
         return { status: queued ? ('queued' as const) : ('sent' as const) }
@@ -2201,21 +2276,29 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       if (/^[a-f0-9]{8}$/.test(agentId)) {
         const hobkinRow = (snap?.hobkins ?? []).find((h) => h.id === agentId && visibleMetadata(h))
         if (!hobkinRow) throw Error('Agent not found')
-        const said = await handlers['hobkin.say']!({ id: agentId, text: trimmed })
+        const said = await handlers['hobkin.say']!({
+          id: agentId,
+          text: trimmed,
+          ...(verifiedImages.length ? { images: verifiedImages } : {}),
+        })
         requireLivePrincipal(principal)
         const queued = Boolean(said && typeof said === 'object' && 'queued' in said && (said as { queued?: unknown }).queued)
         return { status: queued ? ('queued' as const) : ('sent' as const) }
       }
       const activeRun = (snap?.runs ?? []).find((r) => r.id === agentId && visibleMetadata(r))
       if (activeRun) {
-        await handlers['agent.say']!({ run: agentId, text: trimmed })
+        await handlers['agent.say']!({
+          run: agentId,
+          text: trimmed,
+          ...(verifiedImages.length ? { images: verifiedImages } : {}),
+        })
         requireLivePrincipal(principal)
         return { status: 'sent' as const }
       }
       throw Error('Agent not found')
     },
     startRemoteAgent: async (
-      args: { text: string; title?: string; cwd?: string },
+      args: { text: string; title?: string; cwd?: string; images?: readonly string[] },
       principal: RemoteVoicePrincipal,
     ) => {
       requireLivePrincipal(principal)
@@ -2223,7 +2306,11 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
         throw Error('Agents launch scope required')
       }
       const trimmed = args.text.trim()
-      if (!trimmed || Buffer.byteLength(trimmed) > 4096 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(trimmed)) {
+      if (Buffer.byteLength(trimmed) > 4096 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(trimmed)) {
+        throw Error('Invalid prompt')
+      }
+      const verifiedImages = consumeRemoteAttachments(args.images, 'new', principal)
+      if (!trimmed && verifiedImages.length === 0) {
         throw Error('Invalid prompt')
       }
       const homePath = homedir()
@@ -2263,6 +2350,23 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
         : overrides.antigravity[tier]
           ? ({ kind: 'antigravity', model: overrides.antigravity[tier].model, effort: overrides.antigravity[tier].effort } as const)
           : ({ kind: 'tier', tier } as const)
+      if (verifiedImages.length > 0) {
+        const started = await handlers['hobkin.start']!({
+          cwd: candidateCwd,
+          ...(rawTitle ? { title: rawTitle } : {}),
+          engine,
+        })
+        await handlers['hobkin.say']!({
+          id: started.id,
+          text: trimmed,
+          images: verifiedImages,
+        })
+        requireLivePrincipal(principal)
+        return {
+          agent_id: started.id,
+          title: rawTitle || displayLabel(trimmed.slice(0, 60) || 'Image chat', `Agent ${started.id.slice(0, 8)}`),
+        }
+      }
       const started = await handlers['hobkin.start']!({
         cwd: candidateCwd,
         text: trimmed,

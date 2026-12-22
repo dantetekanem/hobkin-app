@@ -340,6 +340,17 @@ export function bindRemoteVoice(
         }
         const row: Active = { deviceId: id, handshake: h, lease, provider, media: null }
         active = row
+        type PendingUpload = {
+          agentId: string
+          mime: string
+          name: string
+          total: number
+          chunks: Array<Buffer | null>
+          received: number
+          totalBytes: number
+        }
+        const pendingUploads = new Map<string, PendingUpload>()
+        lease.principal.signal.addEventListener('abort', () => pendingUploads.clear(), { once: true })
         bridge.leases.addFence(
           lease,
           () =>
@@ -546,14 +557,149 @@ export function bindRemoteVoice(
                   })
                 return
               }
+              if (msg.type === 'attachment_chunk') {
+                const uploadId = typeof msg.upload_id === 'string' ? msg.upload_id : ''
+                const agentId = typeof msg.agent_id === 'string' ? msg.agent_id : ''
+                const index = typeof msg.index === 'number' ? msg.index : -1
+                const total = typeof msg.total === 'number' ? msg.total : 0
+                const mime = typeof msg.mime === 'string' ? msg.mime : ''
+                const name = typeof msg.name === 'string' ? msg.name : 'photo.jpg'
+                const dataB64 = typeof msg.data_b64 === 'string' ? msg.data_b64 : ''
+                if (
+                  !uploadId ||
+                  !agentId ||
+                  index < 0 ||
+                  total < 1 ||
+                  total > 256 ||
+                  index >= total ||
+                  !dataB64 ||
+                  !lease.principal.grants.includes('chat') ||
+                  !lease.principal.grants.includes('agents_read')
+                ) {
+                  guard()
+                  send(
+                    cipher.sealControl({
+                      type: 'attachment_ack',
+                      lease_id: lease.id,
+                      upload_id: uploadId,
+                      status: 'denied',
+                      error_code: 'attachment_not_admitted',
+                    }),
+                  )
+                  return
+                }
+                const media = row.media
+                if (!media?.attachImage) {
+                  guard()
+                  send(
+                    cipher.sealControl({
+                      type: 'attachment_ack',
+                      lease_id: lease.id,
+                      upload_id: uploadId,
+                      status: 'denied',
+                      error_code: 'attachment_unavailable',
+                    }),
+                  )
+                  return
+                }
+                const chunkBuf = Buffer.from(dataB64, 'base64')
+                let entry = pendingUploads.get(uploadId)
+                if (!entry) {
+                  if (pendingUploads.size >= 4) {
+                    guard()
+                    send(
+                      cipher.sealControl({
+                        type: 'attachment_ack',
+                        lease_id: lease.id,
+                        upload_id: uploadId,
+                        status: 'error',
+                        error_code: 'too_many_uploads',
+                      }),
+                    )
+                    return
+                  }
+                  entry = {
+                    agentId,
+                    mime,
+                    name,
+                    total,
+                    chunks: new Array<Buffer | null>(total).fill(null),
+                    received: 0,
+                    totalBytes: 0,
+                  }
+                  pendingUploads.set(uploadId, entry)
+                }
+                if (
+                  entry.agentId !== agentId ||
+                  entry.mime !== mime ||
+                  entry.total !== total ||
+                  entry.chunks[index] !== null ||
+                  entry.totalBytes + chunkBuf.length > 3 * 1024 * 1024
+                ) {
+                  pendingUploads.delete(uploadId)
+                  guard()
+                  send(
+                    cipher.sealControl({
+                      type: 'attachment_ack',
+                      lease_id: lease.id,
+                      upload_id: uploadId,
+                      status: 'error',
+                      error_code: 'invalid_attachment_chunk',
+                    }),
+                  )
+                  return
+                }
+                entry.chunks[index] = chunkBuf
+                entry.received += 1
+                entry.totalBytes += chunkBuf.length
+                if (entry.received < entry.total) return
+                pendingUploads.delete(uploadId)
+                const assembled = Buffer.concat(entry.chunks as Buffer[])
+                void media
+                  .attachImage({ agentId: entry.agentId, name: entry.name, mime: entry.mime, bytes: assembled })
+                  .then((attached) => {
+                    if (lease.principal.signal.aborted) return
+                    guard()
+                    send(
+                      cipher.sealControl({
+                        type: 'attachment_ack',
+                        lease_id: lease.id,
+                        upload_id: uploadId,
+                        status: 'ready',
+                        attachment_id: attached.attachment_id,
+                      }),
+                    )
+                  })
+                  .catch(() => {
+                    if (lease.principal.signal.aborted) return
+                    try {
+                      guard()
+                      send(
+                        cipher.sealControl({
+                          type: 'attachment_ack',
+                          lease_id: lease.id,
+                          upload_id: uploadId,
+                          status: 'error',
+                          error_code: 'attachment_rejected',
+                        }),
+                      )
+                    } catch {
+                      /* lease already ended */
+                    }
+                  })
+                return
+              }
               if (msg.type === 'agent_send') {
                 const agentId = typeof msg.agent_id === 'string' ? msg.agent_id : ''
                 const messageId = typeof msg.message_id === 'string' ? msg.message_id : ''
                 const text = typeof msg.text === 'string' ? msg.text : ''
+                const images = Array.isArray(msg.images)
+                  ? msg.images.filter((id): id is string => typeof id === 'string' && id.length > 0)
+                  : undefined
                 if (
                   !agentId ||
                   !messageId ||
-                  !text ||
+                  (!text && (!images || images.length === 0)) ||
                   !lease.principal.grants.includes('chat') ||
                   !lease.principal.grants.includes('agents_read')
                 ) {
@@ -586,7 +732,7 @@ export function bindRemoteVoice(
                   return
                 }
                 void media
-                  .sendToAgent(agentId, text)
+                  .sendToAgent(agentId, text, images)
                   .then((receipt) => {
                     if (lease.principal.signal.aborted) return
                     guard()
@@ -626,9 +772,12 @@ export function bindRemoteVoice(
                 const text = typeof msg.text === 'string' ? msg.text : ''
                 const title = typeof msg.title === 'string' ? msg.title : undefined
                 const cwd = typeof msg.cwd === 'string' ? msg.cwd : undefined
+                const images = Array.isArray(msg.images)
+                  ? msg.images.filter((id): id is string => typeof id === 'string' && id.length > 0)
+                  : undefined
                 if (
                   !requestId ||
-                  !text ||
+                  (!text && (!images || images.length === 0)) ||
                   !lease.principal.grants.includes('chat') ||
                   !lease.principal.grants.includes('agents_read')
                 ) {
@@ -659,7 +808,12 @@ export function bindRemoteVoice(
                   return
                 }
                 void media
-                  .startAgent({ text, ...(title ? { title } : {}), ...(cwd ? { cwd } : {}) })
+                  .startAgent({
+                    text,
+                    ...(title ? { title } : {}),
+                    ...(cwd ? { cwd } : {}),
+                    ...(images?.length ? { images } : {}),
+                  })
                   .then((started) => {
                     if (lease.principal.signal.aborted) return
                     guard()

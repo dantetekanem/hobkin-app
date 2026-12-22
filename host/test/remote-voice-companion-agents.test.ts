@@ -242,8 +242,9 @@ for (const mode of ['gemini_ephemeral', 'relay_audio'] as const) {
     }
     const provider = new FakeProvider()
     const brainCalls: string[] = []
-    const sentToAgents: Array<{ agentId: string; text: string }> = []
-    const startedAgents: Array<{ text: string; title?: string; cwd?: string }> = []
+    const sentToAgents: Array<{ agentId: string; text: string; images?: readonly string[] }> = []
+    const startedAgents: Array<{ text: string; title?: string; cwd?: string; images?: readonly string[] }> = []
+    const attachedImages: Array<{ agentId: string; mime: string; bytes: number }> = []
     const seat: VoiceHostSeat = {
       dataRoot: () => '/fixture',
       listHobkins: async () => [{ id: 'a1b2c3d4', title: 'iPhone Handoff', state: 'working' }],
@@ -263,8 +264,12 @@ for (const mode of ['gemini_ephemeral', 'relay_audio'] as const) {
         id === 'a1b2c3d4'
           ? { id, title: 'iPhone Handoff', state: 'working', kind: 'hobkin', latest_reply: 'Deploying relay now.' }
           : null,
-      sendRemoteAgentMessage: async (agentId, text) => {
-        sentToAgents.push({ agentId, text })
+      attachRemoteImage: async ({ agentId, mime, bytes }) => {
+        attachedImages.push({ agentId, mime, bytes: bytes.length })
+        return { attachment_id: 'att-12345' }
+      },
+      sendRemoteAgentMessage: async (agentId, text, _p, images) => {
+        sentToAgents.push({ agentId, text, ...(images?.length ? { images } : {}) })
         return { status: agentId === 'main' ? 'queued' : 'sent' }
       },
       startRemoteAgent: async (args) => {
@@ -456,6 +461,51 @@ for (const mode of ['gemini_ephemeral', 'relay_audio'] as const) {
     assert.equal(previewRes.agent_id, 'a1b2c3d4')
     assert.ok(Array.isArray(previewRes.turns))
 
+    // Chunked E2EE image upload -> attachment_ack -> direct agent_send with images
+    const uploadId = '55555555-5555-4555-8555-555555555555'
+    const fakeJpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(100, 0x42)])
+    const part1 = fakeJpeg.subarray(0, 60).toString('base64')
+    const part2 = fakeJpeg.subarray(60).toString('base64')
+    ws.send(
+      forwarded(
+        client.cipher.sealControl({
+          type: 'attachment_chunk',
+          lease_id: grant.lease_id,
+          upload_id: uploadId,
+          agent_id: 'a1b2c3d4',
+          index: 0,
+          total: 2,
+          mime: 'image/jpeg',
+          name: 'screen.jpg',
+          data_b64: part1,
+        }),
+        phoneId,
+      ),
+    )
+    ws.send(
+      forwarded(
+        client.cipher.sealControl({
+          type: 'attachment_chunk',
+          lease_id: grant.lease_id,
+          upload_id: uploadId,
+          agent_id: 'a1b2c3d4',
+          index: 1,
+          total: 2,
+          mime: 'image/jpeg',
+          name: 'screen.jpg',
+          data_b64: part2,
+        }),
+        phoneId,
+      ),
+    )
+    let attAck = await readControl()
+    while (attAck.type === 'agents_snapshot') attAck = await readControl()
+    assert.equal(attAck.type, 'attachment_ack')
+    assert.equal(attAck.upload_id, uploadId)
+    assert.equal(attAck.status, 'ready')
+    assert.equal(attAck.attachment_id, 'att-12345')
+    assert.deepEqual(attachedImages, [{ agentId: 'a1b2c3d4', mime: 'image/jpeg', bytes: fakeJpeg.length }])
+
     // Direct agent messaging routes straight to the target agent (NOT Companion)
     const directMsgId = '33333333-3333-4333-8333-333333333333'
     const brainBeforeDirect = brainCalls.length
@@ -467,6 +517,7 @@ for (const mode of ['gemini_ephemeral', 'relay_audio'] as const) {
           agent_id: 'a1b2c3d4',
           message_id: directMsgId,
           text: 'Continue the iPhone simulator run',
+          images: ['att-12345'],
         }),
         phoneId,
       ),
@@ -478,7 +529,11 @@ for (const mode of ['gemini_ephemeral', 'relay_audio'] as const) {
     assert.equal(sendRes.message_id, directMsgId)
     assert.equal(sendRes.status, 'sent')
     assert.equal(sentToAgents.length, 1)
-    assert.deepEqual(sentToAgents[0], { agentId: 'a1b2c3d4', text: 'Continue the iPhone simulator run' })
+    assert.deepEqual(sentToAgents[0], {
+      agentId: 'a1b2c3d4',
+      text: 'Continue the iPhone simulator run',
+      images: ['att-12345'],
+    })
     assert.equal(brainCalls.length, brainBeforeDirect, 'direct agent_send must not go to Companion')
 
     // Starting a new agent from the remote returns started + agent_id & title
