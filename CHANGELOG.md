@@ -10,6 +10,7 @@
 - Give each tier several models, from any of your subscriptions. In Models, open a tier and choose Add a model. hobkin picks one for each job by what the work needs and what is left of each subscription, and Work runs, routines and reviews keep using the tier's first model.
 - Models no longer splits a tier into Reads and Writes.
 - Add the Subscriptions widget to Home to see what is left of Claude, OpenAI and Gemini, one line each: five hours on one half, seven days on the other. The colored part is what is left: green, orange under 50% and red under 20%. Or run `hobkin usage`. Run `hobkin tiers models` to see what hobkin chooses from.
+- Home stacks its half-width widgets in two columns, so a short one no longer leaves empty space beside a tall one.
 
 ## 0.7.2 — 2026-12-19
 

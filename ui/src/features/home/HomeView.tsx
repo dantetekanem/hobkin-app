@@ -1,5 +1,5 @@
 import { motion, type Variants } from 'motion/react'
-import { memo, useLayoutEffect, useRef, type ReactNode } from 'react'
+import { memo, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
 import type { BoardWidget } from 'hobkin/src/cli/widget-shapes.mjs'
 import type { WidgetsState } from '#shared/protocol/widgets.ts'
 import { Rise } from '@/app/Reveal.tsx'
@@ -9,6 +9,8 @@ import { cn } from '@/lib/utils.ts'
 import { ASK_FOR_WIDGET, askAboutBoard, SPAN } from './board.ts'
 import { dismiss } from './dismissals.ts'
 import { Needs, Problems, Projects, Today, Week, Yolo } from './Sections.tsx'
+import { Stack } from './Stack.tsx'
+import { bandsOf } from './stacks.ts'
 import { Stage, StatusChips } from './Stage.tsx'
 import type { HomeModel } from './types.ts'
 import { commitHome, controlKey, projectHome } from './window.ts'
@@ -63,9 +65,9 @@ function WidgetView({ widget, model, board, unavailable }: { widget: BoardWidget
  * A widget's place on the board. One that was there when Home arrived rides its entrance; one added later, by hobkin
  * while Home is open, fades in on its own, as a piece that waited for an entrance already over would stay hidden.
  */
-function Piece({ arrived, size, children }: { arrived: boolean; size: BoardWidget['size']; children: ReactNode }) {
-  const className = cn(CELL, SPAN[size])
-  const style = size.endsWith('%') ? { width: size } : undefined
+function Piece({ arrived, size, className: width = SPAN[size], order, children }: { arrived: boolean; size: BoardWidget['size']; className?: string; order?: number; children: ReactNode }) {
+  const className = cn(CELL, width)
+  const style = size.endsWith('%') ? { width: size } : order === undefined ? undefined : { order }
   if (arrived) return <Rise className={className} style={style}>{children}</Rise>
   return <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1, transition: tween.enter }} className={className} style={style}>{children}</motion.div>
 }
@@ -81,6 +83,8 @@ export const HomeView = memo(function HomeView({ model, board }: { model: HomeMo
   useLayoutEffect(() => root.current ? commitHome(root.current, projectHome(model, board)) : undefined, [model, board])
   const arrived = useRef<ReadonlySet<string> | null>(null)
   arrived.current ??= new Set(board.widgets.map((widget) => widget.id))
+  const bands = useMemo(() => bandsOf(board.widgets), [board.widgets])
+  const view = (widget: BoardWidget) => <div data-ui-home-widget={widget.id} className="contents"><WidgetView widget={widget} model={model} board={board} unavailable={unavailable} /></div>
   return (
     <div ref={root} data-ui-home-board className={`${SCREEN_SCROLLER} pb-14`}>
       <motion.div variants={pieces} className={`${SCREEN_COLUMN} @container flex flex-col gap-5`}>
@@ -90,11 +94,22 @@ export const HomeView = memo(function HomeView({ model, board }: { model: HomeMo
             <AskButton text={askAboutBoard(board.problem)} homeKey={controlKey("board-problem", "draft:unsent")} />
           </div>
         ) : null}
-        <div className="-mx-2 flex flex-wrap gap-y-4">
-          {board.widgets.map((widget) => (
-            <Piece key={widget.id} arrived={arrived.current!.has(widget.id)} size={widget.size}>
-              <div data-ui-home-widget={widget.id} className="contents"><WidgetView widget={widget} model={model} board={board} unavailable={unavailable} /></div>
-            </Piece>
+        <div className="-mx-2 flex flex-col gap-y-4">
+          {bands.map((band, index) => band.kind === 'row' ? (
+            <div key={index} className="flex flex-wrap gap-y-4">
+              {band.widgets.map((widget) => <Piece key={widget.id} arrived={arrived.current!.has(widget.id)} size={widget.size}>{view(widget)}</Piece>)}
+            </div>
+          ) : (
+            <Stack
+              key={index}
+              band={band}
+              ready={!unavailable}
+              parts={[model.upcoming, model.needs, model.yolo, model.problems, model.week, model.projects, board]}
+              // A card that changed column was drawn anew, after the entrance, so it fades in on its own.
+              piece={(widget, className, order, moved) => (
+                <Piece key={widget.id} arrived={!moved && arrived.current!.has(widget.id)} size={widget.size} className={className} order={order}>{view(widget)}</Piece>
+              )}
+            />
           ))}
         </div>
         {unavailable ? null : (

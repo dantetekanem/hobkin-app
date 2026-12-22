@@ -28,19 +28,19 @@ const model = homeModel({
   routines: [], agents: [], wins: null, integrations: null, dismissed: new Set(), thoughts: null,
 })
 const draw = (board: WidgetsState) => renderToStaticMarkup(createElement(HomeView, { model, board }))
-/** The size whose classes end a cell's classes. */
-const sizeOf = (cell: string) => Object.entries(SPAN).find(([, classes]) => classes && cell.endsWith(classes))?.[0] ?? 'unknown'
+/** The size whose classes end a cell's classes, or a half's: the whole width of its column. */
+const sizeOf = (cell: string, style: string) => (style.includes('order:') ? 'column' : Object.entries(SPAN).find(([, classes]) => classes && cell.endsWith(classes))?.[0] ?? 'unknown')
 
 /** Each section's marker in the order Home draws them, with the size of the cell it sits in. */
 function placed(markup: string): [string, string][] {
-  const cells = markup.matchAll(/<div class="([^"]*flex-none[^"]*)"[^>]*>(?:<div[^>]*>){0,2}<i data-section="(\w+)"/g)
-  return [...cells].map(([, cell, name]) => [name!, sizeOf(cell!)])
+  const cells = markup.matchAll(/<div class="([^"]*flex-none[^"]*)"([^>]*)>(?:<div[^>]*>){0,2}<i data-section="(\w+)"/g)
+  return [...cells].map(([, cell, style, name]) => [name!, sizeOf(cell!, style!)])
 }
 
 test("with no board Home is hobkin's own sections at their sizes", () => {
   assert.deepEqual(placed(draw(boardOf(null))), [
-    ['stage', 'full'], ['today', 'full'], ['needs', 'half'], ['yolo', 'half'], ['problems', 'half'], ['week', 'half'], ['projects', 'full'],
-  ])
+    ['stage', 'full'], ['today', 'full'], ['needs', 'column'], ['problems', 'column'], ['yolo', 'column'], ['week', 'column'], ['projects', 'full'],
+  ], 'the halves stack in two columns, the left one first')
   const markup = draw(boardOf(null))
   assert.match(markup, /data-section="chips"/, 'the chips ride under the stage')
   assert.match(markup, /Ask for a widget/, 'and the end of Home says how to have more')
