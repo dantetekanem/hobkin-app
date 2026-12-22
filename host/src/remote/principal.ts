@@ -122,7 +122,7 @@ export function displayLabel(label: unknown, fallback: string): string {
 }
 
 /** Scrubs and bounds short status/activity text for remote display; never exposes secrets or local paths. */
-export function safeRemoteActivity(raw: unknown, maxBytes = 196): string | undefined {
+export function safeRemoteActivity(raw: unknown, maxBytes = 480): string | undefined {
   if (typeof raw !== 'string') return undefined
   const cleaned = redactSecret(raw)
     .replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]+/g, ' ')

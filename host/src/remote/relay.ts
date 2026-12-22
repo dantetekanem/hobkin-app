@@ -263,7 +263,7 @@ export function bindRemoteVoice(
   let pulse: ReturnType<typeof setInterval> | undefined, lastWall = Date.now(), lastMonotonic = performance.now()
   const timely = () => {
     const wall = Date.now() - lastWall, mono = performance.now() - lastMonotonic
-    return wall >= 0 && wall < 4000 && mono >= 0 && mono < 4000 && Math.abs(wall - mono) < 1000
+    return wall >= 0 && wall < 15_000 && mono >= 0 && mono < 15_000 && Math.abs(wall - mono) < 3_000
   }
   const lose = () => {
     clearInterval(pulse)

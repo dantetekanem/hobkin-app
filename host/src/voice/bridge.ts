@@ -131,7 +131,7 @@ export function projectSnapshotAgents(
   const recentMain = [...(snapshot.messages ?? [])]
     .reverse()
     .find((m) => !m.cleared && !m.dismissed && (m.role === 'user' || m.role === 'assistant') && ((typeof m.content === 'string' && m.content.trim()) || (typeof m.text === 'string' && m.text.trim())))
-  const mainSnippet = safeRemoteActivity(recentMain?.content ?? recentMain?.text, 160)
+  const mainSnippet = safeRemoteActivity(recentMain?.content ?? recentMain?.text, 440)
   const mainRow = projectRemoteAgentRow(p, {
     id: 'main',
     title: 'Main Hobkin',
@@ -156,7 +156,7 @@ export function projectSnapshotAgents(
     if (typeof h.run === 'string' && h.run) runToHobkin.set(h.run, h.id)
     const runSubs = typeof h.run === 'string' && h.run ? snapshot.teamsAgents?.[h.run] : undefined
     const activeSubs = runSubs?.filter((s) => s.state === 'running' || s.state === 'queued').length ?? 0
-    const lastSnippet = safeRemoteActivity(h.last?.said, 140)
+    const lastSnippet = safeRemoteActivity(h.last?.said, 420)
     const activity =
       activeSubs > 0
         ? lastSnippet
@@ -641,9 +641,21 @@ export class VoiceBridge {
     const { WebSocket: ProviderSocket } = await import('ws')
     current()
     let live: GeminiLiveClient | null = null, providerSocket: WebSocket | null = null
+    let closedSession = false
     const used = new Set<string>(), calls = new Map<string, AbortController>()
     const end = () => {
       if (this.leases.isCurrent(channel.lease)) this.leases.release(channel.lease)
+    }
+    const resetUpstream = (which?: GeminiLiveClient | null) => {
+      if (which && live !== which) return
+      for (const c of calls.values()) c.abort()
+      calls.clear()
+      const currentClient = live
+      live = null
+      providerSocket = null
+      try {
+        currentClient?.close()
+      } catch { /* already closed */ }
     }
     const guarded = (work: () => void) => {
       try {
@@ -677,61 +689,74 @@ export class VoiceBridge {
         calls.delete(call.id)
       }
     }
+    const spawnUpstream = (): GeminiLiveClient => {
+      current()
+      let created: GeminiLiveClient | null = null
+      const client = this.createLiveClient({
+        ...provider,
+        model,
+        voice,
+        systemInstruction,
+        tools,
+        enableSessionResumption: false,
+        createSocket: (url, options) =>
+          providerSocket = new ProviderSocket(url, {
+            ...options,
+            perMessageDeflate: false,
+            maxPayload: 1024 * 1024,
+            handshakeTimeout: 10000,
+          }),
+        callbacks: {
+          onSetupComplete: () => guarded(() => session.upstreamReady()),
+          onAudio: (data) => guarded(() => session.upstreamAudio(data)),
+          onInterrupted: () => guarded(() => session.upstreamInterrupt()),
+          onInputTranscript: () => {},
+          onOutputTranscript: () => {},
+          onTurnComplete: () => {},
+          onToolCalls: (list) =>
+            guarded(() => {
+              for (const call of list) void dispatch(call).catch(end)
+            }),
+          onToolCallCancelled: (ids) =>
+            guarded(() => {
+              for (const id of ids) calls.get(id)?.abort()
+            }),
+          // Never tear down the Mac-to-iPhone E2EE link on upstream Gemini idle/timeout/goAway;
+          // reset cleanly so the next audio frame transparently reconnects upstream.
+          onError: () => resetUpstream(created),
+          onClose: () => resetUpstream(created),
+          onGoAway: () => resetUpstream(created),
+        },
+      })
+      created = client
+      live = client
+      return client
+    }
     const session: InstanceType<typeof RelayAudioSession> = new RelayAudioSession({
       ...channel,
       codec: 'pcm16',
       provider,
       connectUpstream: () => {
-        current()
-        const client = this.createLiveClient({
-          ...provider,
-          model,
-          voice,
-          systemInstruction,
-          tools,
-          enableSessionResumption: false,
-          createSocket: (url, options) =>
-            providerSocket = new ProviderSocket(url, {
-              ...options,
-              perMessageDeflate: false,
-              maxPayload: 1024 * 1024,
-              handshakeTimeout: 10000,
-            }),
-          callbacks: {
-            onSetupComplete: () => guarded(() => session.upstreamReady()),
-            onAudio: (data) => guarded(() => session.upstreamAudio(data)),
-            onInterrupted: () => guarded(() => session.upstreamInterrupt()),
-            onInputTranscript: () => {},
-            onOutputTranscript: () => {},
-            onTurnComplete: () => {},
-            onToolCalls: (list) =>
-              guarded(() => {
-                for (const call of list) void dispatch(call).catch(end)
-              }),
-            onToolCallCancelled: (ids) =>
-              guarded(() => {
-                for (const id of ids) calls.get(id)?.abort()
-              }),
-            onError: end,
-            onClose: end,
-            onGoAway: end,
-          },
-        })
-        live = client
+        spawnUpstream()
         return {
           get isReady() {
-            return client.isReady
+            return live?.isReady ?? false
+          },
+          wake: () => {
+            if (closedSession || p.signal.aborted || live) return
+            try {
+              spawnUpstream()
+            } catch { /* lease ended */ }
           },
           sendAudioPcm16: (data: Uint8Array) => {
-            if ((providerSocket?.bufferedAmount ?? 0) < 64 * 1024) client.sendAudioPcm16(data)
+            if (!live) return
+            if ((providerSocket?.bufferedAmount ?? 0) < 64 * 1024) live.sendAudioPcm16(data)
           },
-          interrupt: () => client.sendAudioStreamEnd(),
+          interrupt: () => live?.sendAudioStreamEnd(),
           close: () => {
-            for (const c of calls.values()) c.abort()
-            calls.clear()
+            closedSession = true
             used.clear()
-            client.close()
-            live = null
+            resetUpstream()
           },
         }
       },

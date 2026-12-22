@@ -24,6 +24,7 @@ export function negotiateAudioCodec(host: Codecs, phone: Codecs) {
 }
 interface AudioUpstream {
   readonly isReady: boolean
+  wake?: () => void
   sendAudioPcm16: (pcm: Uint8Array) => void
   interrupt: () => void
   close: () => void
@@ -111,6 +112,7 @@ export class RelayAudioSession {
       up.sendAudioPcm16(pcm)
       return
     }
+    up.wake?.()
     if (pcm.length > this.#limit) return
     while (this.#buffer.length && this.#bytes + pcm.length > this.#limit) this.#bytes -= this.#buffer.shift()!.length
     this.#buffer.push(Buffer.from(pcm))

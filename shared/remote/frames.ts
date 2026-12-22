@@ -106,7 +106,7 @@ function validateControl(plaintext: Buffer, direction: Direction, expectedSeq: n
               oneOf(a.state, ...states) &&
               oneOf(a.kind, ...kinds) &&
               (a.parent_id === undefined || utf8(a.parent_id, 64)) &&
-              (a.activity === undefined || utf8(a.activity, 200)) &&
+              (a.activity === undefined || utf8(a.activity, 512)) &&
               (a.source === undefined || oneOf(a.source, ...sources)),
           ),
       )

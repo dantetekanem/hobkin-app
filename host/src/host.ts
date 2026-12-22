@@ -451,7 +451,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       reviews.watch(toPrepare(now.work, pulls, { pulls: pullsOf(now.work?.yolo?.rules, now.work?.workload?.reviewPulls) }))
     }
     // Push background agent completions & questions into an active voice session (zero overhead when voice is closed).
-    if (voiceBridge?.isActive) voiceBridge.observeHostState((now.snapshot ?? owner.snapshot) as ObservedHostSnapshot)
+    if (voiceBridge?.isActive) voiceBridge.observeHostState(mergedRemoteSnapshot())
   }
   const connected = () => [...(server?.sockets() ?? [])].some((socket) => socket.readyState === socket.OPEN)
 
