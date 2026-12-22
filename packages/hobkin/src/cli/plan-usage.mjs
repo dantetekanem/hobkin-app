@@ -21,8 +21,9 @@ const DAY_MS = 24 * HOUR_MS;
 const KEPT_MS = 2 * MINUTE_MS;
 const READ_TIMEOUT_MS = 20000;
 const MAX_OUTPUT = 1024 * 1024;
-const LOW_PERCENT = 25;
-const EMPTY_PERCENT = 10;
+// Under half left is orange and under a fifth is red, as the user reads the widget.
+const LOW_PERCENT = 50;
+const EMPTY_PERCENT = 20;
 const WINDOW_NAMES = { '5h': '5 hours', '7d': '7 days' };
 const WINDOW_MS = { '5h': 5 * HOUR_MS, '7d': 7 * DAY_MS };
 
@@ -168,15 +169,13 @@ const evenUse = ({ id, resetAt }, now) => (resetAt ? Math.round(Math.min(1, Math
 
 function gaugeOf(window, now, timeZone) {
   const { leftPercent, resetAt } = window;
-  const tone = toneOf(leftPercent);
   const mark = evenUse(window, now);
   return {
     value: leftPercent,
     text: leftPercent < 1 ? '<1%' : `${leftPercent}%`,
     ...(resetAt ? { note: resetTime(resetAt, now, timeZone) } : {}),
     ...(mark === null ? {} : { mark }),
-    // Color is for what runs low. The rest is quiet.
-    ...(tone === 'ok' ? {} : { tone }),
+    tone: toneOf(leftPercent),
   };
 }
 

@@ -37,6 +37,10 @@
   --hb-warn-fg: #9a4a00;
   --hb-bad: #ff7a6e;
   --hb-bad-fg: #b3261e;
+  /* How full a bar is. Orange and red are further apart than the status colors, to be told at a glance on a thin line. */
+  --hb-gauge-ok: #2f9e68;
+  --hb-gauge-warn: #ec8a00;
+  --hb-gauge-bad: #cf2a27;
   --hb-sun-fg: #7a4e00;
 
   /* Graph. Periwinkle is the ridge hue of the site's hills. */
@@ -94,6 +98,9 @@
   --hb-warn-fg: #ff8a3d;
   --hb-bad: #ff7a6e;
   --hb-bad-fg: #ff7a6e;
+  --hb-gauge-ok: #4cc38a;
+  --hb-gauge-warn: #ffa42b;
+  --hb-gauge-bad: #ff4b4b;
   --hb-sun-fg: #ffc940;
 
   --hb-code: oklch(0.66 0.11 265);

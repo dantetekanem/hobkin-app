@@ -90,6 +90,9 @@
   --color-warn-fg: var(--hb-warn-fg);
   --color-bad: var(--hb-bad);
   --color-bad-fg: var(--hb-bad-fg);
+  --color-gauge-ok: var(--hb-gauge-ok);
+  --color-gauge-warn: var(--hb-gauge-warn);
+  --color-gauge-bad: var(--hb-gauge-bad);
   --color-code: var(--hb-code);
   --color-code-fg: var(--hb-code-fg);
   --color-code-bg: var(--hb-code-bg);

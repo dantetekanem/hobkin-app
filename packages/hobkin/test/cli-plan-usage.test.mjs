@@ -114,8 +114,8 @@ test('Home gets one line a subscription, its five hours beside its week, with a 
   assert.deepEqual(bodyOf(JSON.stringify(view)).rows.length, 4, 'the widget draws what the command prints');
   assert.deepEqual(view.columns, [{ label: '5 hours', text: 'left', note: 'resets' }, { label: '7 days', text: 'left', note: 'resets' }]);
   const [claude, openai, gemini] = view.rows;
-  assert.deepEqual(claude, { label: 'Claude', cells: [{ value: 93, text: '93%', note: 'in 4h', mark: 80 }, { value: 92, text: '92%', note: 'Wed 12:00', mark: 29 }] });
-  assert.deepEqual(openai, { label: 'OpenAI', cells: [null, { value: 65, text: '65%', note: 'Fri 12:00', mark: 57 }] });
+  assert.deepEqual(claude, { label: 'Claude', cells: [{ value: 93, text: '93%', note: 'in 4h', mark: 80, tone: 'ok' }, { value: 92, text: '92%', note: 'Wed 12:00', mark: 29, tone: 'ok' }] });
+  assert.deepEqual(openai, { label: 'OpenAI', cells: [null, { value: 65, text: '65%', note: 'Fri 12:00', mark: 57, tone: 'ok' }] });
   assert.deepEqual(gemini.cells[1], { value: 0, text: '<1%', note: 'in 1h', mark: 1, tone: 'bad' });
   assert.equal(view.note, 'OpenAI as of 11:52. A bar past its mark has room to spare.');
 
@@ -127,6 +127,11 @@ test('Home gets one line a subscription, its five hours beside its week, with a 
   assert.equal(blind.view, 'text');
   assert.match(formatPlans({ plans: [claudePlan(null, now)] }, now, 'UTC'), /Claude/);
   assert.match(formatPlans(reading, now, 'UTC'), /^Claude · 5 hours +93% left · resets in 4h\n/);
+});
+
+test('a bar on Home is green from half left, orange under it and red under a fifth', () => {
+  const toneAt = percent => planGauges({ plans: [claudePlan(claudeOutput([{ ...claudeLimits[1], percent: 100 - percent }]), now)] }, now, 'UTC').rows[0].cells[0].tone;
+  assert.deepEqual([100, 50, 49, 20, 19, 0].map(toneAt), ['ok', 'ok', 'warn', 'warn', 'bad', 'bad']);
 });
 
 test('Home leaves out Antigravity\'s other models until a tier spends them', async t => {

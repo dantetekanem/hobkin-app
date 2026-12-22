@@ -116,6 +116,10 @@ const gaugeWords = (gauge: Gauge, column: Gauges['columns'][number]) =>
   [[gauge.text ?? String(gauge.value), column.text], [gauge.note && column.note, gauge.note]]
     .map((words) => words.filter(Boolean).join(' ')).filter(Boolean).join(', ')
 
+/** A gauge's bar for each tone, and the number beside it. A number that is fine stays plain, so a low one stands out. */
+const GAUGE: Record<WidgetTone, string> = { ...DOT, ok: 'bg-gauge-ok', warn: 'bg-gauge-warn', bad: 'bg-gauge-bad' }
+const GAUGE_TEXT: Record<WidgetTone, string> = { ...TEXT, ok: '', bad: 'text-gauge-bad' }
+
 /** One bar with its mark: a line across it to compare its end with. */
 function GaugeBar({ gauge, label, words }: { gauge: Gauge; label: string; words: string }) {
   return (
@@ -128,7 +132,7 @@ function GaugeBar({ gauge, label, words }: { gauge: Gauge; label: string; words:
       aria-valuetext={words}
       className="relative h-1.5 min-w-0 flex-1 rounded-full bg-foreground/10"
     >
-      <span style={{ width: percentOf(gauge.value, gauge.max) }} className={cn('block h-full rounded-full transition-[width] duration-500', DOT[gauge.tone ?? 'quiet'])} />
+      <span style={{ width: percentOf(gauge.value, gauge.max) }} className={cn('block h-full rounded-full transition-[width] duration-500', GAUGE[gauge.tone ?? 'quiet'])} />
       {gauge.mark === undefined ? null : (
         <span style={{ left: percentOf(gauge.mark, gauge.max) }} className="absolute -inset-y-[3px] w-0.5 -translate-x-1/2 rounded-full bg-foreground ring-2 ring-surface" />
       )}
@@ -170,7 +174,7 @@ function GaugeTable({ columns, rows }: Pick<Gauges, 'columns' | 'rows'>) {
               return (
                 <span key={column.label} title={`${column.label}: ${words}`} className={half}>
                   <GaugeBar gauge={cell} label={`${row.label}, ${column.label}`} words={words} />
-                  {text(cell.text, cn('font-medium', toneText(cell.tone)))}
+                  {text(cell.text, cn('font-medium', cell.tone && GAUGE_TEXT[cell.tone]))}
                   {note(cell.note)}
                 </span>
               )
