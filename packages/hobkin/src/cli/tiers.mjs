@@ -73,7 +73,9 @@ export function assertPiEffort(effort) {
   return effort;
 }
 
-/** The explicit local job binding is data only; permissions and the executable always come from the host. */
+const piModel = /^[^/\s]+\/\S+$/;
+
+/** The explicit local job binding is data only; permissions and the executable always come from the host. A Pi one is only ever a model of the job's tier. */
 export function sessionSelection(choice) {
   if (!object(choice) || Object.keys(choice).some(key => !['engine', 'model', 'effort'].includes(key))) {
     throw Error('For a per-job selection use --engine claude with --model and --effort, or --engine antigravity.');
@@ -98,6 +100,9 @@ export function sessionSelection(choice) {
       result.effort = choice.effort;
     }
     return result;
+  }
+  if (choice.engine === 'pi' && typeof choice.model === 'string' && piModel.test(choice.model) && choice.model.length <= 200) {
+    return { engine: 'pi', model: choice.model, effort: assertPiEffort(choice.effort) };
   }
   throw Error('For a per-job selection use --engine claude with --model and --effort, or --engine antigravity.');
 }

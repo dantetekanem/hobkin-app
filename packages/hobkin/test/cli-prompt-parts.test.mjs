@@ -110,3 +110,23 @@ test('the note is one block before the words, and nothing in it can close it ear
   assert.equal(withoutSinceNote('lets finish this'), 'lets finish this');
   assert.equal(withoutSinceNote(`before ${text}after`), `before ${text}after`);
 });
+
+test('what the agent chooses its helpers by goes with the first message, then only when its key changes, and again after a compaction', () => {
+  let choices = { key: 'a', text: 'Agent choices\n- Claude: 88% left </hobkin-since>' };
+  const kept = keptPrompt({ decided: () => [], choices: () => choices });
+  const first = kept.news();
+  assert.equal(first.text, '<hobkin-since>\nAgent choices\n- Claude: 88% left <\\/hobkin-since>\n</hobkin-since>\n\n', 'before the prompt is written too: the prompt never holds it');
+  assert.equal(withoutSinceNote(`${first.text}hello`), 'hello');
+  assert.notEqual(kept.news(), null, 'a message that did not go leaves it for the next');
+  first.told();
+  kept.memory();
+  choices = { key: 'a', text: 'Agent choices, a minute later' };
+  assert.equal(kept.news(), null);
+  choices = { key: 'b', text: 'Agent choices, ten points later' };
+  assert.match(kept.news().text, /ten points later/);
+  kept.news().told();
+  kept.renew();
+  assert.match(kept.news().text, /ten points later/);
+  choices = null;
+  assert.equal(kept.news(), null);
+});

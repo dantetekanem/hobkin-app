@@ -155,6 +155,7 @@ export function parseArguments(args) {
       options.selection[flag.slice(2)] = values.shift();
     }
     else if (flag === '--tier' && options.command === 'session' && values[0] && !values[0].startsWith('-')) options.tier = values.shift();
+    else if (flag === '--replaces' && options.command === 'session' && values[0] && !values[0].startsWith('-')) options.replaces = values.shift();
     else if (flag === '--machine' && options.command === 'session' && values[0] && !values[0].startsWith('-')) options.machine = values.shift();
     else if (flag === '--needs' && options.command === 'session' && values[0] && !values[0].startsWith('-')) options.needs = values.shift().split(',').map(tool => tool.trim()).filter(Boolean);
     else if (flag === '--revision' && options.command === 'session' && values[0] && !values[0].startsWith('-')) options.revision = values.shift();
@@ -165,8 +166,11 @@ export function parseArguments(args) {
     else if (COMMANDS_WITH_WORDS.includes(options.command) && (!flag.startsWith('-') || (options.command === 'canvas' && flag === '-'))) options.args.push(flag);
     else throw Error(`Unknown or incomplete option: ${flag}`);
   }
-  if (options.command === 'session' && options.selection && options.selection.engine === undefined && options.selection.model === undefined && options.selection.effort !== undefined) {
-    options.effort = options.selection.effort;
+  // Without --engine, the model is one of the tier's by its short name, and the effort is for the tier's own.
+  if (options.command === 'session' && options.selection && options.selection.engine === undefined) {
+    const { model, effort } = options.selection;
+    if (model !== undefined) options.model = model;
+    if (effort !== undefined) options.effort = effort;
     delete options.selection;
   }
   return options;
@@ -549,7 +553,7 @@ export async function main(args = process.argv.slice(2), output = process.stdout
     // The tier decides the model that does the work, so it is never left to a default unless an explicit --engine is named.
     if (!options.tier && !options.selection?.engine) throw Error(TIER_NEEDED);
     const brief = await readBrief(dependencies.input ?? process.stdin);
-    const started = await startSession({ root: resolveDataRoot(options.root), title: options.title, cwd: options.cwd, brief, keep: options.keep, wake: options.wake, approved: options.approved, tier: options.tier, effort: options.effort, selection: options.selection, env: dependencies.env, machine: options.machine, needs: options.needs, revision: options.revision });
+    const started = await startSession({ root: resolveDataRoot(options.root), title: options.title, cwd: options.cwd, brief, keep: options.keep, wake: options.wake, approved: options.approved, tier: options.tier, model: options.model, replaces: options.replaces, effort: options.effort, selection: options.selection, env: dependencies.env, machine: options.machine, needs: options.needs, revision: options.revision });
     output.write(`${JSON.stringify(started, null, 2)}\n`);
     return 0;
   }
@@ -699,6 +703,11 @@ export async function main(args = process.argv.slice(2), output = process.stdout
     return 0;
   }
   if(options.command==='models'&&options.args[0]==='picker'){const parsed=parseUiDrive('models',options.args);output.write(parsed.help?UI_DRIVE_HELP:await runUiDrive(options.root,parsed));return 0;}
+  if (options.command === 'tiers' && options.args.length === 1 && options.args[0] === 'models') {
+    const { tierModelsNow } = await import('./agent-choices/index.mjs');
+    output.write(`${await tierModelsNow(resolveDataRoot(options.root))}\n`);
+    return 0;
+  }
   if (options.command === 'tiers' || options.command === 'models' && ['list','update','select','help','--help','-h'].includes(options.args[0])) {
     const { parseModelControl, runModelControl, MODEL_CONTROL_HELP } = await import('./model-controls.mjs');
     const helpTokens = ['--help','-h','help'];

@@ -4,6 +4,7 @@ import { delimiter, join } from 'node:path';
 import { atomicJson } from './config.mjs';
 import { readKeptJson } from './work/store.mjs';
 import { openWindows, readSubscription } from './work/usage.mjs';
+import { withSample } from './agent-choices/outlook.mjs';
 
 export const USAGE_HELP = `Usage: hobkin usage [--json | --widget] [--fresh]
 What is left of each subscription, in its five-hour and seven-day windows: Claude, OpenAI (which Pi signs in to) and Antigravity. Reading it spends no tokens.
@@ -105,21 +106,29 @@ function orLast(plan, kept, now) {
   return windows.length ? { ...plan, windows, at: last.at } : plan;
 }
 
+const fileOf = root => join(root, 'work', 'plan-usage.json');
+const withOpenai = (root, now, [claude, ...others]) => [claude, openaiPlan(readSubscription(root), now), ...others];
+
+/** What was last read, asking no program: every plan with its windows still open, and how much each had over the last hours. */
+export function lastPlans(root, now = Date.now()) {
+  const kept = readKeptJson(fileOf(root), null);
+  const plans = kept?.plans?.length ? withOpenai(root, now, kept.plans.map(plan => ({ ...plan, windows: openOf(plan, now) }))) : [];
+  return { at: kept?.at ?? null, plans, samples: list(kept?.samples) };
+}
+
 /** Every plan and what is left of it. The programs are asked at most every two minutes. The OpenAI reading Pi keeps is read each time. */
 export async function readPlans(root, { now = Date.now(), run = runProgram, fresh = false } = {}) {
-  const file = join(root, 'work', 'plan-usage.json');
-  const kept = readKeptJson(file, null);
-  const age = now - Date.parse(kept?.at);
-  const openai = openaiPlan(readSubscription(root), now);
-  const withOpenai = ([claude, ...others]) => [claude, openai, ...others];
-  if (!fresh && age >= 0 && age < KEPT_MS && kept.plans?.length) {
-    return { at: kept.at, plans: withOpenai(kept.plans.map(plan => ({ ...plan, windows: openOf(plan, now) }))) };
-  }
+  const last = lastPlans(root, now);
+  const age = now - Date.parse(last.at);
+  if (!fresh && age >= 0 && age < KEPT_MS && last.plans.length) return { at: last.at, plans: last.plans };
   const [claude, antigravity] = await Promise.all([run('claude', CLAUDE_ARGS), run('agy', ['usage', '--json'])]);
+  // Read again: another command may have asked while this one waited.
+  const kept = readKeptJson(fileOf(root), null);
   const asked = [claudePlan(claude, now), ...antigravityPlans(antigravity, now)].map(plan => orLast(plan, kept, now));
   const at = new Date(now).toISOString();
-  atomicJson(file, { at, plans: asked });
-  return { at, plans: withOpenai(asked) };
+  const plans = withOpenai(root, now, asked);
+  atomicJson(fileOf(root), { at, plans: asked, samples: withSample(list(kept?.samples), plans, now) });
+  return { at, plans };
 }
 
 const clock = (at, timeZone, options) => new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone, ...options }).format(at);

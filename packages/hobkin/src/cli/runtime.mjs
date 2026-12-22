@@ -130,9 +130,11 @@ function recordMainStop(root, run, actions) {
 
 export class HobkinRuntime {
   /** `pulses` (`pulse.mjs`), when given, is where the main turn's pulse is kept for whoever publishes it. */
-  constructor(root, config, { createMain = openPiSession, quotaNow = Date.now, onMainStartup, askQuestion, triggerSchedule, messageCheck, stopWorkload, actionItems, ownedAgent, ownedLifecycle, agentSchedules, memoryKeeper, integrations, editReport, metricsNow, pulses = null, stopWaitMs = STOP_WAIT_MS, unreadWaitMs = UNREAD_WAIT_MS, onChange = () => {}, onMainEvent = () => {} } = {}) {
+  constructor(root, config, { createMain = openPiSession, quotaNow = Date.now, onMainStartup, askQuestion, triggerSchedule, messageCheck, stopWorkload, actionItems, ownedAgent, ownedLifecycle, agentSchedules, memoryKeeper, agentChoices, integrations, editReport, metricsNow, pulses = null, stopWaitMs = STOP_WAIT_MS, unreadWaitMs = UNREAD_WAIT_MS, onChange = () => {}, onMainEvent = () => {} } = {}) {
     // What the main agent's memory tools reach, `{ recall, remember }` (057-shared-memory).
     this.memoryKeeper = memoryKeeper;
+    // What the main agent chooses its jobs' models by, as `{ key, text }` or null (`agent-choices/index.mjs`).
+    this.agentChoices = agentChoices;
     this.directory = root;
     this.config = config;
     this.createMain = createMain;
@@ -179,6 +181,7 @@ export class HobkinRuntime {
       claudeSessionPins: options?.claudeSessionPins,
       sessionEnginePins: options?.sessionEnginePins,
       sessionEffortOverrides: options?.sessionEffortOverrides ?? true,
+      teamsHome: options?.teamsHome,
       onCompromised: error => {
         runtime.fault = error;
         void runtime.close().catch(() => {});
@@ -420,6 +423,7 @@ export class HobkinRuntime {
       actionItems: this.actionItems,
       agentSchedules: this.agentSchedules,
       memoryKeeper: this.memoryKeeper,
+      agentChoices: this.agentChoices,
       ...(this.integrations ? { integrations: this.integrations } : {}),
       ownedAgent: this.ownedLifecycle ? (request, signal) => {
         const turn = this.mainTurn;

@@ -426,7 +426,7 @@ function within(promise, ms, message) {
 
 /** Starts the main chat as `<launcher> --mode rpc`; nothing is submitted, and a binding that differs is disposed. */
 export async function openRpcSession(
-  { root, config, file, expected, askQuestion, triggerSchedule, messageCheck, stopWorkload, actionItems, ownedAgent, agentSchedules, memoryKeeper, integrations, prompts, startup },
+  { root, config, file, expected, askQuestion, triggerSchedule, messageCheck, stopWorkload, actionItems, ownedAgent, agentSchedules, memoryKeeper, agentChoices, integrations, prompts, startup },
   { spawnProcess, signalProcess, startupTimeoutMs = 180000, graceMs, clientBridge, bootstrap, scriptedMain = false } = {},
 ) {
   scriptedMain = scriptedMain === true;
@@ -457,6 +457,7 @@ export async function openRpcSession(
       return tree ? { ...snap, index: snap.index ? `${snap.index}\n\n${tree}` : tree } : snap;
     },
     directions: () => readDirections(root),
+    choices: agentChoices,
   });
   const prompt = fingerprinted({
     memory: kept.memory,

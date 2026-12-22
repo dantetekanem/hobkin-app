@@ -6,12 +6,16 @@ import { taskClassIn } from './autonomy.mjs';
 import { loadConfig } from './config.mjs';
 import { injectedLessons } from './learning/store.mjs';
 import { recordSessionStart } from './session-log.mjs';
+import { namedTierModel } from './agent-choices/models.mjs';
 import { antigravityLevels, assertPiEffort, assertTier, claudeLevels, claudeModels, piLevels, sessionSelection, tierBinding } from './tiers.mjs';
 
 const MAX_TITLE_LENGTH = 20;
 // Two or three is a job. More than that is a batch the user should see as a list first, and 26 sessions once started from a guess.
 const MOST_SESSIONS_UNASKED = 3;
 const SESSION_WINDOW_MS = 30 * 60000;
+
+/** What `sessionName` makes, and so what a request or another command may name. */
+export const SESSION_NAME = /^hobkin-[a-z0-9-]{1,20}-[0-9a-f]{4}$/;
 
 const sessionName = title => {
   const words = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, MAX_TITLE_LENGTH).replace(/^-|-$/g, '');
@@ -80,6 +84,7 @@ function assertNotABurst(root, now) {
 
 export const PIN_HOST_NEEDED = 'This home needs a host with per-job Claude Code support. Activate the updated host before dispatching.';
 export const ENGINE_PIN_HOST_NEEDED = 'This home needs a host with Antigravity and durable engine pin support. Activate the updated host before dispatching.';
+export const TIER_MODEL_HOST_NEEDED = 'hobkin must be running to start a job on a model by name. If it is, restart it, or leave --model out to use the tier\'s own.';
 export const EFFORT_HOST_NEEDED = 'This home needs a host with per-job effort override support. Activate the updated host before dispatching.';
 
 /** Read-only check of host-owned external harness settings under client/ so Pi effort overrides reject external routes early. */
@@ -148,6 +153,14 @@ async function assertTierEffortSupported(root, tier, effort, keep, supportedEffo
   }
 }
 
+/** The tier's model an agent named. The tier's own one is the plain tier job, so it needs no pin. */
+function tierModel(root, tier, name) {
+  const home = readLiveHomeLock(join(root, 'runtime'))?.teamsHome;
+  if (!home) throw Error(TIER_MODEL_HOST_NEEDED);
+  const { engine, model, effort, own, name: short } = namedTierModel({ root, home, tier, name });
+  return { name: short, ...(own ? {} : { selection: sessionSelection({ engine, model, effort }) }) };
+}
+
 /** Read-only discovery for the same home the command would dispatch to. */
 export function sessionHelp(root) {
   const runtimeDir = join(root, 'runtime');
@@ -163,8 +176,10 @@ export function sessionHelp(root) {
   const enginePinStatus = holder?.sessionEnginePins === true
     ? 'This host supports Antigravity and durable (--keep) engine pins. CLI installation and account access are not verified here.'
     : ENGINE_PIN_HOST_NEEDED;
-  return `Usage: hobkin session [--tier fast|mid|high|max] [--effort ${piLevels.join('|')}] [--home directory] [--title name] [--cwd directory] [--approved] < brief.md
+  return `Usage: hobkin session [--tier fast|mid|high|max] [--model name] [--effort ${piLevels.join('|')}] [--home directory] [--title name] [--cwd directory] [--approved] < brief.md
   --effort  override only this local Pi job's effort (also with --keep; no --machine); uses the selected tier's Pi model without changing saved tiers, other agents or the current chat; unsupported levels fail without fallback
+  --model  one of the tier's models by its short name, as \`hobkin tiers models\` lists them with what is left of each subscription; the tier's first when left out (no --machine or --effort)
+  --replaces name  the earlier job this one does again because it did not do the work, so the next choice knows
   --wake  give the main chat a turn with the job's report
   --keep  start a durable conversation instead of a one-off job (no --wake); follows tier overrides (Antigravity / Claude Code) or explicit --engine
   --machine name|any [--needs tool,...] [--revision rev]  send a tier job to a paired worker
@@ -195,11 +210,12 @@ function requestJob(root, request) {
  * durable hobkin (`hobkins.mjs`) that waits for the user when a turn ends, and the command's `note` says so. `wake` gives the
  * main agent a turn as soon as the session ends, so it can carry on without checking for the report on a timer. `tier` names
  * the model the work needs (`tiers.mjs`); a session with none is ordinary work. `effort` overrides only this local Pi job's
- * thinking level using the selected tier's model without modifying persistent tiers. `machine` sends it to a machine in the
+ * thinking level using the selected tier's model without modifying persistent tiers. `model` is one of the tier's
+ * models by its short name (`agent-choices/models.mjs`), and `replaces` the earlier job this one does again. `machine` sends it to a machine in the
  * user's compute pool instead (`pool/sessions.mjs`, 085-compute-pool): a paired one by name, or `any`, with the tools
  * it `needs` there and, with `revision`, the checkout's code at that commit. Without it nothing here changes.
  */
-export async function startSession({ root, title = 'session', cwd = process.cwd(), brief, keep = false, wake = false, approved = false, tier, effort, selection, now = Date.now(), env = process.env, machine, needs, revision, supportedEfforts }) {
+export async function startSession({ root, title = 'session', cwd = process.cwd(), brief, keep = false, wake = false, approved = false, tier, model, replaces, effort, selection, now = Date.now(), env = process.env, machine, needs, revision, supportedEfforts }) {
   if (!brief.trim()) throw Error('A session needs a brief: pipe in what to do, what is known and what finished looks like.');
   if (tier !== undefined) assertTier(tier);
   if (keep && wake) throw Error('--wake is for work handed off to end with a report, and --keep is for a conversation the user carries on in, so leave one of them out.');
@@ -207,14 +223,18 @@ export async function startSession({ root, title = 'session', cwd = process.cwd(
   if (pooled && keep) throw Error('--keep starts a durable hobkin on this Mac, and --machine sends a session that ends with its report to another machine, so leave one of them out.');
   if (!pooled && (needs?.length || revision)) throw Error('--needs and --revision say what a session sent to another machine needs, so they go with --machine.');
   if (effort !== undefined && selection !== undefined) throw Error('Use either --effort for a local Pi tier job or --engine claude/antigravity.');
-  const pin = selection === undefined ? undefined : sessionSelection(selection);
+  if (selection?.engine === 'pi') throw Error('A job of its own engine is --engine claude or --engine antigravity. A model on Pi is one of its tier\'s: --tier with --model.');
+  if (model !== undefined && (tier === undefined || effort !== undefined || selection !== undefined || pooled)) throw Error('--model names one of the tier\'s models, so it goes with --tier and without --effort, --engine or --machine.');
+  if (replaces !== undefined && !SESSION_NAME.test(replaces)) throw Error('--replaces takes the name of an earlier job, as this command gave it.');
+  const chosen = model === undefined ? undefined : tierModel(root, tier, model);
+  const pin = chosen ? chosen.selection : selection === undefined ? undefined : sessionSelection(selection);
   const effortOverride = effort === undefined ? undefined : assertPiEffort(effort);
   if (pin && pooled) throw Error('A per-job engine is for local jobs or durable conversations only; it cannot go with --machine.');
   if (effortOverride && pooled) throw Error('--effort overrides the tier\'s effort for local Pi jobs only; it cannot go with --machine.');
   const runtimeDir = join(root, 'runtime');
   const holder = pin || effortOverride ? readLiveHomeLock(runtimeDir) : null;
   if (pin) {
-    const needsEnginePins = pin.engine === 'antigravity' || keep;
+    const needsEnginePins = pin.engine !== 'claude' || keep;
     if (needsEnginePins && holder?.sessionEnginePins !== true) throw Error(ENGINE_PIN_HOST_NEEDED);
     if (!needsEnginePins && !(holder && (holder.claudeSessionPins === true || holder.sessionEnginePins === true))) throw Error(PIN_HOST_NEEDED);
   }
@@ -235,9 +255,9 @@ export async function startSession({ root, title = 'session', cwd = process.cwd(
     name, title, cwd: folder, wake, ...(pin ? { selection: pin } : {}),
     ...(effortOverride ? { effort: effortOverride } : {}),
     ...(!keep && fromMain(root, env) ? { fromSidebar: true } : {}),
-    ...(keep ? { keep } : {}), ...(tier ? { tier } : {}),
+    ...(keep ? { keep } : {}), ...(tier ? { tier } : {}), ...(replaces ? { replaces } : {}),
   });
   const watch = "hobkin's agents list, where it shows within a second while hobkin runs";
-  const requested = effortOverride ? { requestedEffort: effortOverride } : {};
+  const requested = { ...(chosen ? { model: chosen.name } : {}), ...(effortOverride ? { requestedEffort: effortOverride } : {}) };
   return keep ? { name, watch, note: KEPT, ...requested } : { name, report, watch, ...requested };
 }

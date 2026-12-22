@@ -67,7 +67,7 @@ export async function closePiSession(session) {
 
 /** Pi owns the transcript format. Durable stores only its identity and dispatch receipts. */
 export async function openPiSession(
-  { root, config, saved, fresh = false, askQuestion, triggerSchedule, messageCheck, stopWorkload, actionItems, ownedAgent, agentSchedules, memoryKeeper, integrations, startup },
+  { root, config, saved, fresh = false, askQuestion, triggerSchedule, messageCheck, stopWorkload, actionItems, ownedAgent, agentSchedules, memoryKeeper, agentChoices, integrations, startup },
   dependencies = {},
 ) {
   startup?.signal.throwIfAborted();
@@ -100,6 +100,7 @@ export async function openPiSession(
       ownedAgent,
       agentSchedules,
       memoryKeeper,
+      agentChoices,
       integrations,
       prompts: mainPrompts(root, config).prompts,
     }, { ...dependencies, bootstrap });

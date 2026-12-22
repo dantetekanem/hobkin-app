@@ -193,9 +193,9 @@ declare module 'hobkin/src/cli/application.mjs' {
     resolveKeptEngine?: (input: {
       tier: string
       effort?: string
-      selection?: { engine: 'claude' | 'antigravity'; model?: string; effort?: string }
+      selection?: { engine: 'claude' | 'antigravity'; model?: string; effort?: string } | { engine: 'pi'; model: string; effort: string }
     }) => {
-      engine: { kind: 'tier'; tier: string; effort?: string } | { kind: 'claude' | 'antigravity'; model?: string; effort?: string }
+      engine: { kind: 'tier'; tier: string; effort?: string } | { kind: 'pi'; model: string; effort: string } | { kind: 'claude' | 'antigravity'; model?: string; effort?: string }
       selectedTier?: string
     }
     sessionDependencies?: unknown

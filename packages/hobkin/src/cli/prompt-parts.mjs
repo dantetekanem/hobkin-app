@@ -24,7 +24,7 @@ const directionsNews = text => (text.trim()
   ? ["The user's standing directions changed since your instructions were written. Follow them as they now read:", escaped(text.trim())]
   : ["The user's standing directions changed since your instructions were written, and they are now empty."]);
 
-function sinceNote({ decided, added, gone, remembered = [], forgotten = [], directions = null }) {
+function sinceNote({ decided = [], added = [], gone = [], remembered = [], forgotten = [], directions = null, choices = null }) {
   const parts = [
     ...(decided.length ? ['Since your instructions were written, the user decided:', ...decided.map(line)] : []),
     ...(added.length ? ['Memory now also holds:', ...added.map(line)] : []),
@@ -32,6 +32,7 @@ function sinceNote({ decided, added, gone, remembered = [], forgotten = [], dire
     ...(remembered.length ? ['Memories added or changed since:', ...noted(remembered)] : []),
     ...(forgotten.length ? ['Memories gone from your index:', ...noted(forgotten)] : []),
     ...(directions === null ? [] : directionsNews(directions)),
+    ...(choices === null ? [] : [escaped(choices)]),
   ];
   return `${OPENING}\n${parts.join('\n')}\n${CLOSING}\n\n`;
 }
@@ -64,15 +65,43 @@ function memoryNews(before, after) {
  * `memory` and `decided` read the two lists as they are now, `memories`, when given, hobkin's memories as an index and
  * its entries (057-shared-memory), and `directions`, when given, the user's directions as one text. The keeper hands out
  * each as last written into the prompt, and `news` says what the agent has not been told since.
+ *
+ * `choices`, when given, reads what the agent chooses its helpers by (`agent-choices/index.mjs`), as `{ key, text }` or
+ * null. It changes by the hour, so it is never in the prompt: the note holds it whole when its key is not the one last
+ * told, and again after the conversation was compacted, which may have dropped it.
  */
-export function keptPrompt({ memory = () => [], decided = () => [], memories, directions = () => '' }) {
+export function keptPrompt({ memory = () => [], decided = () => [], memories, directions = () => '', choices = () => null }) {
   // As the prompt holds them, and what the agent knows: that, plus the notes it has taken.
   let written = null;
   let told = null;
+  let toldChoices = null;
   const read = () => ({ memory: [...memory()], decided: [...decided()], memories: memoriesOf(memories), directions: directions() });
   const write = () => {
     if (!written) written = told = read();
     return written;
+  };
+  /** What the prompt's parts say now that the agent has not been told, or null when that is nothing. */
+  const changes = () => {
+    // Before the prompt is written there is nothing to be news against: it is about to hold everything.
+    if (!told) return null;
+    let now;
+    try {
+      now = read();
+    } catch {
+      return null;
+    }
+    const toldDecided = new Set(told.decided);
+    const toldMemory = new Set(told.memory);
+    const nowMemory = new Set(now.memory);
+    const fresh = {
+      decided: now.decided.filter(entry => !toldDecided.has(entry)),
+      added: now.memory.filter(item => !toldMemory.has(item)),
+      gone: told.memory.filter(item => !nowMemory.has(item)),
+      ...memoryNews(told.memories, now.memories),
+    };
+    const directionsNow = now.directions === told.directions ? null : now.directions;
+    if (directionsNow === null && !Object.values(fresh).some(lines => lines.length)) return null;
+    return { now, fresh: { ...fresh, directions: directionsNow } };
   };
   return {
     memory: () => [...write().memory],
@@ -81,31 +110,23 @@ export function keptPrompt({ memory = () => [], decided = () => [], memories, di
     directions: () => write().directions,
     /** The note for the next message, with `told` to call once the message was taken, or null when nothing is new. */
     news() {
-      // Before the prompt is written there is nothing to be news against: it is about to hold everything.
-      if (!told) return null;
-      let now;
-      try {
-        now = read();
-      } catch {
-        return null;
-      }
-      const toldDecided = new Set(told.decided);
-      const toldMemory = new Set(told.memory);
-      const nowMemory = new Set(now.memory);
-      const fresh = {
-        decided: now.decided.filter(entry => !toldDecided.has(entry)),
-        added: now.memory.filter(item => !toldMemory.has(item)),
-        gone: told.memory.filter(item => !nowMemory.has(item)),
-        ...memoryNews(told.memories, now.memories),
+      const since = changes();
+      const chosenBy = choices();
+      const freshChoices = chosenBy && chosenBy.key !== toldChoices ? chosenBy : null;
+      if (!since && !freshChoices) return null;
+      return {
+        text: sinceNote({ ...since?.fresh, choices: freshChoices?.text ?? null }),
+        told: () => {
+          if (since) told = since.now;
+          if (freshChoices) toldChoices = freshChoices.key;
+        },
       };
-      const directionsNow = now.directions === told.directions ? null : now.directions;
-      if (directionsNow === null && !Object.values(fresh).some(lines => lines.length)) return null;
-      return { text: sinceNote({ ...fresh, directions: directionsNow }), told: () => { told = now; } };
     },
     /** The prompt is written again on its next read, from the lists as they are then. */
     renew() {
       written = null;
       told = null;
+      toldChoices = null;
     },
   };
 }

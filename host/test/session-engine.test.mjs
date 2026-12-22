@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -383,5 +383,88 @@ test('kept sessions follow Antigravity tier overrides, honor explicit --engine a
   } finally {
     await app?.close();
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('each job runs on the model of its tier the agent named, whatever engine the tier itself is sent to, and the choice is kept', { timeout: 10_000 }, async () => {
+  const root = mkdtempSync(join(tmpdir(), 'hobkin-tier-models-'));
+  const teamsHome = mkdtempSync(join(tmpdir(), 'hobkin-tier-models-home-'));
+  let app;
+  const ran = [];
+  try {
+    const config = initialize(root, { cwd: root });
+    config.main.model = 'fixture/local';
+    config.tiers = { mid: { model: 'openai-codex/gpt-6.2-sol', effort: 'medium' } };
+    atomicJson(join(root, 'config.json'), config);
+    // The whole tier is sent to Claude Code, and the shared list adds one model on Pi and one on Antigravity CLI.
+    const claudeSettings = { ...CLAUDE_CODE_DEFAULTS, tiers: { mid: { model: 'sonnet', effort: 'medium' } } };
+    atomicJson(join(root, 'client', 'claude-code.json'), claudeSettings);
+    atomicJson(join(teamsHome, '.pi', 'agent', 'pi-extended-teams', 'settings.json'), {
+      tiers: { mid: [{ model: 'private/large', thinking: 'high' }, { harness: 'carbon' }] },
+      externalHarnesses: { carbon: { kind: 'agy', args: ['--model', 'gemini-4-carbon', '--effort', 'high'] } },
+    });
+    const finished = (request, model) => ({ id: request.id, harness: request.harness, status: 'completed', text: 'Useful: Done.', cost: null, model, sessionId: 's', freshSession: true, usage: { input: 5, output: 3 } });
+    const hooks = {
+      settings: () => claudeSettings,
+      findClaude: () => '/fixture/claude',
+      antigravity: { settings: () => ({ ...ANTIGRAVITY_DEFAULTS, tiers: {} }), findAgy: () => '/fixture/agy', directions: () => '' },
+    };
+    const routed = routeHarness({
+      ...hooks,
+      directions: () => '',
+      runFor: async id => Object.values((await app.runtime.state()).runs).find(run => run.harnessId === id),
+      pi: async request => {
+        if (request.env?.HOBKIN_CANVAS_RUN?.startsWith('session:')) ran.push(['pi', request.model, request.effort]);
+        return finished(request, request.model);
+      },
+      claude: async (request, _options, launch) => {
+        ran.push(['claude', launch.settings.model, launch.settings.effort]);
+        return finished(request, `claude-code/${launch.settings.model}`);
+      },
+      antigravity: { ...hooks.antigravity, run: async (request, _options, launch) => {
+        ran.push(['antigravity', launch.settings.model, launch.settings.effort]);
+        return finished(request, `antigravity/${launch.settings.model}`);
+      } },
+    });
+    app = await HobkinApplication.open(root, {
+      fetch: () => { throw Error('Fixture has no network'); },
+      createMain: fakePi(root).createMain, intervalMs: 60_000, claudeSessionPins: true, sessionEnginePins: true, teamsHome,
+      resolveKeptEngine: input => resolveKeptSessionEngine(hooks, input), runHarness: routed,
+    });
+    const job = async (...flags) => {
+      let json = '';
+      await main(['session', '--home', root, '--cwd', root, '--approved', '--tier', 'mid', '--title', 'Private name', ...flags], { write: s => { json += s; } },
+        { env: {}, input: Readable.from(['Check the fixture.']) });
+      await app.tickSessions();
+      return JSON.parse(json);
+    };
+
+    await job();
+    const large = await job('--model', 'large');
+    const carbon = await job('--model', 'carbon', '--replaces', large.name);
+    assert.deepEqual(ran, [['claude', 'sonnet', 'medium'], ['pi', 'private/large', 'high'], ['antigravity', 'gemini-4-carbon', 'high']]);
+    assert.equal(readFileSync(carbon.report, 'utf8'), 'Useful: Done.');
+
+    const kept = async (model, title) => {
+      await job('--keep', '--model', model, '--title', title);
+      await app.hobkins.idle();
+      return (await app.refresh()).hobkins.find(item => item.title === title).engine;
+    };
+    assert.deepEqual(await kept('large', 'Kept on Pi'), { kind: 'pi', model: 'private/large', effort: 'high' });
+
+    const folder = join(teamsHome, '.pi', 'agent', 'pi-extended-teams', 'choices');
+    const saved = readdirSync(folder).map(file => readFileSync(join(folder, file), 'utf8')).join('');
+    const rows = saved.trim().split('\n').map(line => JSON.parse(line));
+    assert.deepEqual(rows.map(row => [row.type, row.tier, row.model, row.ended]), [
+      ['job', 'mid', 'claude/sonnet', 'finished'], ['job', 'mid', 'private/large', 'finished'],
+      ['replaced', undefined, undefined, undefined], ['job', 'mid', 'agy/gemini-4-carbon', 'finished'],
+    ]);
+    assert.equal(rows[2].id, rows[1].id);
+    assert.doesNotMatch(saved, /private name|private-name|check the fixture/i, 'no title, folder or prompt is kept');
+    assert.equal(saved.includes(root), false);
+  } finally {
+    await app?.close();
+    rmSync(root, { recursive: true, force: true });
+    rmSync(teamsHome, { recursive: true, force: true });
   }
 });

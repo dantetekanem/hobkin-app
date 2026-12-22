@@ -197,11 +197,13 @@ function pinnedChoice(run: RunFacts | undefined):
 export interface KeptSessionEngineInput {
   tier: string
   effort?: string
-  selection?: { engine: 'claude' | 'antigravity'; model?: string; effort?: string }
+  /** The engine the command pinned, or the model of the tier it named: on Pi that one always has both. */
+  selection?: { engine: 'claude' | 'antigravity'; model?: string; effort?: string } | { engine: 'pi'; model: string; effort: string }
 }
 
 export type KeptSessionEngineResult =
   | { engine: { kind: 'tier'; tier: string; effort?: string } }
+  | { engine: { kind: 'pi'; model: string; effort: string } }
   | { engine: { kind: 'claude' | 'antigravity'; model?: string; effort?: string }; selectedTier?: TierId }
 
 /**
@@ -216,6 +218,8 @@ export function resolveKeptSessionEngine(
   { tier, effort, selection }: KeptSessionEngineInput,
 ): KeptSessionEngineResult {
   if (selection) {
+    // One of the tier's models on Pi, by name. A tier sent to another engine is about the tier's own model, not this one.
+    if (selection.engine === 'pi') return { engine: { kind: 'pi', model: selection.model, effort: selection.effort } }
     if (selection.engine === 'antigravity') {
       if (!hooks.antigravity || !hooks.antigravity.findAgy()) {
         throw Error('Antigravity CLI is not installed on this Mac. The durable conversation did not start.')
@@ -465,6 +469,8 @@ export function routeHarness(route: HarnessRoute): Harness {
     const purpose = request.purpose as string | undefined
     if (isUpkeep(purpose)) return route.pi(request, options)
     const run = await route.runFor(String(request.id), request.signal instanceof AbortSignal ? request.signal : undefined)
+    // The agent that started this job named one of the tier's models on Pi, so no tier or kind switch sends it elsewhere.
+    if (!pinned && request.harness === 'pi' && run?.session?.selection?.engine === 'pi') return route.pi(request, options)
     const pin = pinned ? pinnedChoice(run) : null
     const kind = kindOf(purpose, run)
     if (!kind) return route.pi(request, options)

@@ -6,14 +6,13 @@ import { readDirections } from './directions.mjs';
 import { MESSAGE_MAX, TITLE_MAX } from './hobkins.mjs';
 import { MAX_MESSAGE_BYTES } from './runtime.mjs';
 import { cutOffReport, endSessionJob, recordSessionEnd } from './session-log.mjs';
-import { ENGINE_PIN_HOST_NEEDED, PIN_HOST_NEEDED } from './session.mjs';
+import { ENGINE_PIN_HOST_NEEDED, PIN_HOST_NEEDED, SESSION_NAME } from './session.mjs';
 import { assertPiEffort, sessionSelection, tierNames } from './tiers.mjs';
 import { resumeNote, WAITING } from './run-waits.mjs';
 import { SCHEDULES_GONE } from './agent-schedules.mjs';
 import { readMemory } from './memory.mjs';
 import { keepsMemories, runIndex } from './memories.mjs';
-
-const NAME = /^hobkin-[a-z0-9-]{1,20}-[0-9a-f]{4}$/;
+import { runTokenCount } from './usage.mjs';
 
 /**
  * The sessions `hobkin session` asked for, each taken once. Only the name, title, folder, `--wake`, `--keep` and the
@@ -42,7 +41,7 @@ export function takeSessionRequests(root, capacity = Infinity, claudeSessionPins
     const { name, title, cwd, wake, tier } = request ?? {};
     const brief = join(handoffs, `${name}.md`);
     const expectedExtension = keepPin ? 'keep-pin' : pinned ? 'pin' : effortFile ? 'effort' : 'json';
-    if (!NAME.test(name ?? '') || file !== `${name}.${expectedExtension}` || typeof title !== 'string' || !isAbsolute(cwd ?? '')
+    if (!SESSION_NAME.test(name ?? '') || file !== `${name}.${expectedExtension}` || typeof title !== 'string' || !isAbsolute(cwd ?? '')
       || !existsSync(cwd) || !statSync(cwd).isDirectory() || !existsSync(brief)) return [];
     const report = join(handoffs, `${name}.report.md`);
     let selection;
@@ -55,7 +54,7 @@ export function takeSessionRequests(root, capacity = Infinity, claudeSessionPins
         } else {
           if (!pinned || request.keep || request.machine !== undefined || request.effort !== undefined) throw Error('Invalid local pinned session request.');
           selection = sessionSelection(request.selection);
-          if (selection.engine === 'antigravity') {
+          if (selection.engine !== 'claude') {
             if (!sessionEnginePins) throw Error(ENGINE_PIN_HOST_NEEDED);
           } else if (!claudeSessionPins && !sessionEnginePins) {
             throw Error(PIN_HOST_NEEDED);
@@ -84,6 +83,7 @@ export function takeSessionRequests(root, capacity = Infinity, claudeSessionPins
       ...(effort ? { effort } : {}),
       ...(request.fromSidebar === true ? { fromSidebar: true } : {}),
       ...(keep ? { keep } : {}), ...(tierNames.includes(tier) ? { tier } : {}),
+      ...(SESSION_NAME.test(request.replaces ?? '') ? { replaces: request.replaces } : {}),
     }];
   });
 }
@@ -118,11 +118,13 @@ export async function startKeptSession({ root, hobkins, tier, effort, resolveKep
       engine: resolved.engine,
       title: title.slice(0, TITLE_MAX),
     });
-    if (resolved.selectedTier && started?.id && typeof hobkins.change === 'function') {
+    // One of the tier's models by name, or a tier the settings send elsewhere: the row still says which tier the work was given.
+    const selectedTier = resolved.selectedTier ?? (selection ? session.tier : undefined);
+    if (selectedTier && started?.id && typeof hobkins.change === 'function') {
       try {
         await hobkins.change(records => {
           const saved = records[started.id]?.engine;
-          if (saved?.kind === 'claude' || saved?.kind === 'antigravity') saved.tier = resolved.selectedTier;
+          if (saved?.kind === 'claude' || saved?.kind === 'antigravity') saved.tier = selectedTier;
         });
       } catch {
         // The durable hobkin already started on the routed engine; missing tier metadata is non-fatal.
@@ -144,7 +146,7 @@ export async function startKeptSession({ root, hobkins, tier, effort, resolveKep
  * ended, so its end is left to the start that finishes it or to the user's Stop, and a start after a wait that was not
  * admitted, because the run had already ended, leaves the end to whoever ended it.
  */
-function runSessionJob({ root, runner }, request, session, { prompt, waits, resume = false }) {
+function runSessionJob({ root, runner, choices }, request, session, { prompt, waits, resume = false }) {
   const inbox = Promise.withResolvers();
   inbox.promise.catch(() => {});
   runner.inboxes.set(request.id, inbox);
@@ -185,6 +187,7 @@ function runSessionJob({ root, runner }, request, session, { prompt, waits, resu
 
   return work.then(run => {
     if (run?.status === WAITING || (resume && !admitted)) return;
+    choices?.ended(session, run, runTokenCount(run ?? {}) ?? null);
     endSessionJob(root, session, run);
   });
 }
@@ -198,7 +201,7 @@ function runSessionJob({ root, runner }, request, session, { prompt, waits, resu
  * run's do, read when it starts. Its record keeps what its end needs (`session`). Its agent is not offered
  * `hobkin_wait`: the user had run waits removed on 2026-11-24.
  */
-export function startSessionJob({ root, runner, model, effort, tier }, session) {
+export function startSessionJob({ root, runner, model, effort, tier, choices }, session) {
   const { name, title, cwd, brief, report, wake } = session;
   const request = {
     id: `session:${name}`,
@@ -206,7 +209,8 @@ export function startSessionJob({ root, runner, model, effort, tier }, session) 
     scheduleId: `session.${name}`,
     title,
     // The pin is launch intent, not a model or effort observed by the native adapter.
-    ...(session.selection ? { harness: session.selection.engine } : {
+    ...(session.selection?.engine === 'pi' ? { harness: 'pi', model: session.selection.model, effort: session.selection.effort }
+      : session.selection ? { harness: session.selection.engine } : {
       harness: 'pi',
       model,
       effort,
@@ -236,7 +240,8 @@ export function startSessionJob({ root, runner, model, effort, tier }, session) 
     return JSON.stringify({ task: `Read ${brief} and follow it.`, ...(tier ? { tier } : {}), directions: readDirections(root),
       ...(memory.length ? { memory } : {}), ...(memories ? { memories } : {}) });
   };
-  return runSessionJob({ root, runner }, request, session, { prompt });
+  choices?.started({ ...session, tier });
+  return runSessionJob({ root, runner, choices }, request, session, { prompt });
 }
 
 /**

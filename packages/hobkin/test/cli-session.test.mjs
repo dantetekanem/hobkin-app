@@ -154,7 +154,7 @@ test('unsupported or incomplete per-job choices fail before any brief or request
   const run = flags => main(['session', '--tier', 'high', '--home', root, ...flags], { write() {} }, { env: {}, input: Readable.from(['Go.']) });
   for (const [flags, reason] of [
     [['--engine', 'pi', ...pin.slice(2)], /engine.*claude/i],
-    [['--model', 'fable'], /--engine/], [pin.slice(0, 4), /--effort/],
+    [['--model', 'fable'], /hobkin must be running/], [pin.slice(0, 4), /--effort/],
     [['--engine', 'claude', '--model', 'other', '--effort', 'xhigh'], /model.*fable/],
     [[...pin.slice(0, 5), 'unsupported'], /effort.*xhigh/],
     [['--engine', 'antigravity', '--model', 'Bad Model!'], /lowercase Antigravity model slug/],
@@ -250,7 +250,7 @@ test('per-job Pi effort preflight rejects unsupported efforts, arbitrary models,
     [['--effort', 'off'], /google-ai-ultra\/gemini-4-neon.*does not support effort "off"/],
     [['--effort', 'high', '--keep', '--wake'], /--wake/],
     [['--effort', 'high', '--machine', 'any'], /--machine/],
-    [['--model', 'openai-codex/gpt-5', '--effort', 'high'], /--engine claude/],
+    [['--model', 'openai-codex/gpt-5', '--effort', 'high'], /--model names one of the tier's models/],
     [['--engine', 'pi', '--effort', 'high'], /--engine claude/],
     [['--engine', 'codex', '--effort', 'high'], /--engine claude/],
   ]) await assert.rejects(run(flags), reason);
@@ -355,4 +355,48 @@ test('antigravity and durable engine pins work without --tier, isolate .keep-pin
   assert.deepEqual(takenJob.map(({ name, keep, selection }) => ({ name, keep, selection })), [
     { name: jobAgy.name, keep: undefined, selection: { engine: 'antigravity', model: 'gemini-4-neon', effort: 'xhigh' } },
   ]);
+});
+
+test('a job names one of its tier\'s models, and the running hobkin gets exactly that one', async t => {
+  const root = dataFolder(t);
+  const home = dataFolder(t);
+  initialize(root, { cwd: root });
+  atomicJson(join(root, 'config.json'), { ...JSON.parse(readFileSync(join(root, 'config.json'), 'utf8')), tiers: { mid: { model: 'openai-codex/gpt-6.2-sol', effort: 'medium' } } });
+  atomicJson(join(home, '.pi', 'agent', 'pi-extended-teams', 'settings.json'), {
+    tiers: { mid: [{ harness: 'sonnet' }, { harness: 'carbon' }, { model: 'private/large', thinking: 'high' }] },
+    externalHarnesses: { sonnet: { kind: 'claude', args: ['--model', 'sonnet', '--effort', 'medium'] }, carbon: { kind: 'agy', args: ['--model', 'gemini-4-carbon', '--effort', 'high'] } },
+  });
+  const job = { root, cwd: root, brief: 'Go.', approved: true, tier: 'mid' };
+  await assert.rejects(startSession({ ...job, model: 'sonnet' }), /hobkin must be running/);
+
+  mkdirSync(join(root, 'runtime'), { recursive: true });
+  const release = await lockHome(join(root, 'runtime'), { claudeSessionPins: true, sessionEnginePins: true, teamsHome: home });
+  t.after(() => release());
+  const took = async options => {
+    const started = await startSession({ ...job, ...options });
+    const [taken] = takeSessionRequests(root, Infinity, true, true);
+    assert.equal(taken.name, started.name);
+    return { started, taken };
+  };
+  const { started, taken } = await took({ model: 'Sonnet', wake: true });
+  assert.equal(started.model, 'sonnet');
+  assert.deepEqual([taken.tier, taken.wake, taken.selection], ['mid', true, { engine: 'claude', model: 'sonnet', effort: 'medium' }]);
+  assert.deepEqual((await took({ model: 'carbon' })).taken.selection, { engine: 'antigravity', model: 'gemini-4-carbon', effort: 'high' });
+  assert.deepEqual((await took({ model: 'large' })).taken.selection, { engine: 'pi', model: 'private/large', effort: 'high' });
+  assert.deepEqual((await took({ model: 'large', keep: true })).taken.selection, { engine: 'pi', model: 'private/large', effort: 'high' });
+  assert.equal((await took({ model: 'sol' })).taken.selection, undefined, 'the tier\'s own model is the plain tier job');
+  assert.equal((await took({ replaces: started.name })).taken.replaces, started.name);
+
+  await assert.rejects(startSession({ ...job, model: 'opus' }), /The mid tier has no model named "opus"\. It has sol, sonnet, carbon, large\./);
+  await assert.rejects(startSession({ ...job, model: 'sonnet', effort: 'high' }), /--model names one of the tier's models/);
+  await assert.rejects(startSession({ ...job, model: 'sonnet', machine: 'any' }), /--model names one of the tier's models/);
+  await assert.rejects(startSession({ ...job, replaces: '../etc' }), /--replaces/);
+  await assert.rejects(startSession({ ...job, tier: undefined, selection: { engine: 'pi', model: 'a/b', effort: 'low' } }), /--engine claude or --engine antigravity/);
+  assert.deepEqual(takeSessionRequests(root), [], 'nothing refused was asked for');
+});
+
+test('without --engine, --model and --effort are the tier\'s', () => {
+  const chosen = parseArguments(['session', '--tier', 'mid', '--model', 'carbon', '--replaces', 'hobkin-a-0001']);
+  assert.deepEqual([chosen.tier, chosen.model, chosen.replaces, chosen.selection], ['mid', 'carbon', 'hobkin-a-0001', undefined]);
+  assert.deepEqual(parseArguments(['session', '--engine', 'claude', '--model', 'opus', '--effort', 'high']).selection, { engine: 'claude', model: 'opus', effort: 'high' });
 });

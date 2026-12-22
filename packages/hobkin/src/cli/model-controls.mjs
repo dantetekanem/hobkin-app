@@ -8,7 +8,7 @@ const EFFORTS = ['off','minimal','low','medium','high','xhigh','max'];
 const model = value => typeof value === 'string' && /^[\w.-]+\/[\w./:@+-]{1,220}$/.test(value);
 const version = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const exact = (value, fields) => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === fields.length && fields.every(k => Object.hasOwn(value,k));
-export const MODEL_CONTROL_HELP = `models list [--search TEXT] | update | select MODEL EFFORT --version HASH\n  tiers show | set fast|mid|high|max MODEL EFFORT --version HASH | follow TIER --version HASH\n  All writes require native confirmation; models list shows the host's last observed authenticated catalog, not an update. Tiers affect future jobs only. models report is outcome analytics.`;
+export const MODEL_CONTROL_HELP = `models list [--search TEXT] | update | select MODEL EFFORT --version HASH\n  tiers models  each tier's models by the short name hobkin session --model takes, what is left of each subscription now and what went wrong before\n  tiers show | set fast|mid|high|max MODEL EFFORT --version HASH | follow TIER --version HASH\n  All writes require native confirmation; models list shows the host's last observed authenticated catalog, not an update. Tiers affect future jobs only. models report is outcome analytics.`;
 export function validModelControlRequest(r) {
   switch (r?.kind) {
     case 'models.list': return exact(r,['kind']) || exact(r,['kind','search']) && typeof r.search === 'string' && r.search.length > 0 && r.search.length <= 100 && !/[\x00-\x1f\x7f]/.test(r.search);

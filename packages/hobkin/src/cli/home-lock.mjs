@@ -73,7 +73,7 @@ export function supportsSessionEffortOverrides(directory) {
 }
 
 /** Takes the lock on `directory` and returns its release, or fails with `LOCKED` while another process holds it. */
-export async function lockHome(directory, { onCompromised, claudeSessionPins = false, sessionEnginePins = false, sessionEffortOverrides = true }) {
+export async function lockHome(directory, { onCompromised, claudeSessionPins = false, sessionEnginePins = false, sessionEffortOverrides = true, teamsHome = null }) {
   const take = () => lockfile.lock(directory, { retries: 0, stale: STALE_MS, update: UPDATE_MS, onCompromised }).catch(error => {
     throw error.code === 'ELOCKED' ? Error(LOCKED) : error;
   });
@@ -96,6 +96,8 @@ export async function lockHome(directory, { onCompromised, claudeSessionPins = f
       ...(claudeSessionPins === true ? { claudeSessionPins } : {}),
       ...(sessionEnginePins === true ? { sessionEnginePins } : {}),
       ...(sessionEffortOverrides === true ? { sessionEffortOverrides } : {}),
+      // Whose pi-extended-teams settings list the models of each tier, so a command names the ones this host can start.
+      ...(teamsHome ? { teamsHome } : {}),
     })}\n`, { mode: 0o600 });
   } catch {
     // Without it, a holder that is killed keeps the home shut for the 5 minutes, as before.

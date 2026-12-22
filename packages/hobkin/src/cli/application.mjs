@@ -51,6 +51,7 @@ import { claimQuota, quotaView, quotaWaits, QUOTA_NOTICE, QUOTA_PROMPT, sameQuot
 import { externalChildrenForTurn } from './owned-agent-external.mjs';
 import { isTurnRunId } from './hobkin-ids.mjs';
 import { tierBinding } from './tiers.mjs';
+import { AgentChoices } from './agent-choices/index.mjs';
 import { TeamsTiers } from './teams-tiers.mjs';
 import { agentSchedulesBrief, failureKey, handOffBrief, isQuietScheduledRun, isWakeBrief, jobsBrief, messagesBrief, scheduledBrief, scheduledFailure, sessionsBrief } from './wake.mjs';
 import { Hobkins, hobkinSummaries } from './hobkins.mjs';
@@ -501,6 +502,8 @@ export class HobkinApplication {
     app.resolveKeptEngine = typeof resolveKeptEngine === 'function' ? resolveKeptEngine : null;
     app.runtime = await HobkinRuntime.open(root, app.config, {
       quotaNow: app.now,
+      teamsHome,
+      agentChoices: () => app.agentChoices?.note() ?? null,
       claudeSessionPins: app.claudeSessionPins,
       sessionEnginePins: app.sessionEnginePins,
       ownedLifecycle: ownedLifecycle ?? createOwnedLifecycle({
@@ -561,6 +564,8 @@ export class HobkinApplication {
         now,
       });
       // pi-extended-teams' tiers kept equal to hobkin's, in the home whose settings teams reads; only when one is named (`teams-tiers.mjs`).
+      // What the main chat chooses a job's model by, and what became of each choice (101-model-routing).
+      app.agentChoices = new AgentChoices({ root: app.runtime.directory, home: teamsHome, now: app.now });
       app.teamsTiers = teamsHome ? new TeamsTiers({ root: app.runtime.directory, home: teamsHome }) : null;
       app.ledger = UsageLedger.open(app.runtime.directory, app.config.initializedAt);
       app.telemetry = Telemetry.open(app.runtime.directory, app.now());
@@ -1355,6 +1360,8 @@ export class HobkinApplication {
     // What the user decided and how memory changed since the main agent's prompt was written goes with their words, so
     // the prompt itself can stay as it is and the conversation stays cached (`prompt-parts.mjs`). With no room it waits.
     const news = this.runtime.main?.promptNews?.() ?? null;
+    // Read again behind the message, for the next choice: asking the programs takes seconds.
+    void this.agentChoices?.refresh();
     const notes = `${opening}${fits ? learned : ''}${brief}`;
     const since = news && !waiting.since.has(news.text) && Buffer.byteLength(`${notes}${news.text}${message}`) <= MAX_MESSAGE_BYTES ? news.text : '';
     // Heard once the model reads it: at once for a message that starts its turn, and for one steered into a turn when Pi takes it in (014-continuity A10).
@@ -2408,9 +2415,10 @@ export class HobkinApplication {
       for (const session of requests) {
         const { model, effort: tierEffort, tier } = tierBinding(config, session.tier);
         const effort = session.effort ?? tierEffort;
+        if (session.keep && session.replaces) this.agentChoices?.redone(session.replaces);
         track(session.keep
           ? startKeptSession({ root, hobkins: this.hobkins, tier, ...(session.effort ? { effort: session.effort } : {}), resolveKeptEngine: this.resolveKeptEngine }, session)
-          : startSessionJob({ root, runner: this.runner, model, effort, tier }, session));
+          : startSessionJob({ root, runner: this.runner, model, effort, tier, choices: this.agentChoices }, session));
       }
       return [...this.sessionJobs];
     }).then(jobs => Promise.all(jobs));
