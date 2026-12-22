@@ -2,7 +2,7 @@ import { Type } from 'typebox';
 import { Check } from 'typebox/value';
 import { defineTool } from '@earendil-works/pi-coding-agent';
 import { carryOutAnswer } from './answer.mjs';
-import { isActionItem, markAlways, openDecisions, settleActionItemById } from './decisions.mjs';
+import { isActionItem, markAlways, openDecisions, settleActionItemById, settleWorkQuestions } from './decisions.mjs';
 import { runLearningCommand } from './learning/commands.mjs';
 import { dismissActionItems, listActionItems, restoreActionItems } from './pending-read.mjs';
 import { chooseProject, skipProject } from './work/store.mjs';
@@ -242,8 +242,14 @@ export async function runActionItemRequest(root, request, runtime = {}) {
       const reminders = listPendingReminders(runtime);
       return reminders.length ? { ...listed, reminders } : listed;
     }
-    case 'done':
-      return markItemsDone(root, uniqueIds(request), request.evidence, runtime);
+    case 'done': {
+      const ids = uniqueIds(request);
+      if (request.project === undefined) return markItemsDone(root, ids, request.evidence, runtime);
+      settleWorkQuestions(root, request.project, ids);
+      await runtime.refresh?.();
+      const results = ids.map(id => ({ ok: true, id, group: 'question', status: 'done' }));
+      return { ok: true, done: results.length, remaining: listActionItems(root).total, results };
+    }
     case 'drop':
       return dropItems(root, uniqueIds(request), runtime);
     case 'answer': {
@@ -338,6 +344,7 @@ export function createActionItemTool(root, handler) {
   const { parameters, refusal } = actionParameters({
     list: { includeDismissed: Type.Optional(Type.Boolean()) },
     done: {
+      project: Type.Optional(idSchema),
       id: Type.Optional(idSchema),
       ids: Type.Optional(idsSchema),
       evidence: Type.Optional(Type.String({ minLength: 1, maxLength: 500, pattern: '\\S' })),
@@ -372,6 +379,7 @@ export function createActionItemTool(root, handler) {
       'Full control over Action Items (to-dos, decisions/questions, project proposals, learning proposals) and pending Home reminders.',
       'Use list (optionally includeDismissed: true) to read current items with IDs, groups, titles, sources, details, offered choices, recommendations, and pending reminders.',
       'Only on explicit user request: use done (id or ids) to mark to-do items or reminders done (and settle handed-off items with optional evidence);',
+      'For Work questions only, use done with project (the exact listed slug) and explicit id or ids when the user asks to mark them handled. This closes the questions without selecting a choice, approving anything, or completing the linked work.',
       'drop (id or ids) to mark to-do items "Not doing it" so routines will not re-file them;',
       'answer (id plus value or typed, optional always: true to keep as a standing rule) to answer any decision, to-do, project proposal (take/skip), learning proposal (yes/later/no), or reminder, or hand a to-do to hobkin ("hobkin");',
       'dismiss (id or ids) or dismiss_all (optional includeReminders: true) to hide cards unanswered without approving or starting work;',

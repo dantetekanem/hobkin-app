@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readDismissedActionIds } from './action-dismissal.mjs';
 import { readEvents, recordEvent } from './events.mjs';
 import { readVersioned } from './file-version.mjs';
 import { isGuardedKind } from './outward.mjs';
@@ -387,6 +388,21 @@ export function fileActionItem(root, { title, detail, choices = ACTION_CHOICES, 
 /** Evidence settles it the way the user's word does, and what showed it is kept with the answer. */
 export function settleDecision(root, id, evidence, now = Date.now()) {
   append(root, { id, answer: 'done', evidence: shortReason(evidence), answeredAt: new Date(now).toISOString() });
+}
+
+/** Close the questions, not their Work items. Never dispatch a choice or grant approval. */
+export function settleWorkQuestions(root, project, ids, now = Date.now()) {
+  const hidden = new Set(readDismissedActionIds(root));
+  const eligible = new Set(waitingDecisions(root)
+    .filter(({ id, answerTo }) => answerTo?.kind === 'work' && answerTo.slug === project && answerTo.item && !hidden.has(id))
+    .map(({ id }) => id));
+  const targets = [...new Set(ids)];
+  if (!project || !targets.length || targets.some(id => !eligible.has(id))) {
+    throw Error('Every ID must be a visible Work question for the selected project. Nothing changed.');
+  }
+  const answeredAt = new Date(now).toISOString();
+  const evidence = 'Marked done at user request. No Work action was selected or approved.';
+  appendMany(root, targets.map(id => ({ id, answer: 'done', answeredAt, evidence })));
 }
 
 /** An obsolete offer stays in history without inventing a choice on the user's behalf. */

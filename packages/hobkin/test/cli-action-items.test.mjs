@@ -5,9 +5,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { buildContext } from '../src/cli/context.mjs';
-import { ACTION_CHOICES, answerDecision, fileActionItem, handDecision, openDecisions, runActionCommand, runDecideCommand } from '../src/cli/decisions.mjs';
+import { ACTION_CHOICES, answerDecision, fileActionItem, fileDecision, handDecision, openDecisions, recordedDecision, runActionCommand, runDecideCommand } from '../src/cli/decisions.mjs';
+import { createActionItemTool, runActionItemRequest } from '../src/cli/action-item-tool.mjs';
 import { pendingCard } from '../src/cli/pending.mjs';
-import { readActionDecisions, readPending } from '../src/cli/pending-read.mjs';
+import { dismissActionItems, readActionDecisions, readPending } from '../src/cli/pending-read.mjs';
 import { Telemetry } from '../src/cli/telemetry.mjs';
 import { runLearningCommand } from '../src/cli/learning/commands.mjs';
 import { Learner } from '../src/cli/learning/learner.mjs';
@@ -25,6 +26,45 @@ function home(t) {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   return root;
 }
+
+test('project Done closes only the named Work questions without choosing or dispatching anything', async t => {
+  const root = home(t);
+  const ask = (slug, item) => fileDecision(root, {
+    question: 'Publish the branch?', answerTo: { kind: 'work', slug, item },
+    choices: [{ value: 'publish', label: 'Publish' }, { value: 'local', label: 'Keep local' }],
+  }).id;
+  const first = ask('app', 'one');
+  const second = ask('app', 'two');
+  const other = ask('elsewhere', 'one');
+  const hidden = ask('app', 'hidden');
+  dismissActionItems(root, { id: hidden });
+  let refreshed = 0;
+  const tool = createActionItemTool(root, request => runActionItemRequest(root, request, {
+    answerDecision: () => assert.fail('Done must not send a Work answer'),
+    refresh: () => { refreshed++; },
+  }));
+  const list = async () => (await tool.execute('list', { action: 'list' })).details.items;
+  const batch = ids => tool.execute('close', { action: 'done', project: 'app', ids });
+  assert.equal((await list()).find(row => row.id === first).project, 'app');
+  const later = ask('app', 'later');
+  for (const invalid of [other, hidden, 'gone']) {
+    await assert.rejects(batch([first, invalid]), /visible Work question/);
+    assert.equal(recordedDecision(root, first).answer, undefined);
+  }
+  await assert.rejects(tool.execute('unscoped', { action: 'done', id: first }), /done.*choice/);
+  const { details } = await batch([first, second, first]);
+  assert.equal(details.done, 2);
+  assert.equal(refreshed, 1);
+  for (const id of [first, second]) {
+    const saved = recordedDecision(root, id);
+    assert.equal(saved.answer, 'done');
+    assert.match(saved.evidence, /no Work action/i);
+  }
+  await assert.rejects(batch([later, first]), /visible Work question/);
+  assert.deepEqual((await list()).map(row => row.id).sort(), [later, other].sort());
+  assert.equal(recordedDecision(root, hidden).answer, undefined);
+  assert.equal(refreshed, 1);
+});
 
 test('legacy work actions get context from the exact saved item without modifying the decision', t => {
   const root = home(t);

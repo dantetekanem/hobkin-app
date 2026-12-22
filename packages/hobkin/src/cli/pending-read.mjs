@@ -145,6 +145,7 @@ function listedDecision(decision) {
     why: decision.why ?? null,
     at: decision.at ?? null,
     answerKind: decision.answerTo?.kind ?? null,
+    ...(decision.answerTo?.kind === 'work' ? { project: decision.answerTo.slug } : {}),
     takesWords: true,
     canAlways: ruleCouldAnswer(decision),
     ...(decision.links?.length ? { links: decision.links } : {}),
