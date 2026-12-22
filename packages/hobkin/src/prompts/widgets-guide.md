@@ -60,6 +60,7 @@ Every `hobkin` command reads the home the widget runs in. These print JSON:
 | `hobkin pending` | What waits on the user: `total`, and `groups` with each `label` and `count` |
 | `hobkin reports` | Every report: `id`, `title`, `at`, `short`, `outcome`, and `read`: `unread`; `read`, opened; or `caught-up`, not opened but covered by a catch-up report. It takes a few seconds, so run it every few minutes at most. |
 | `hobkin wins --days 7` | Work merged and decisions made each day: `today`, `streak`, and `days` with `day`, `merged`, `decided` and `good` |
+| `hobkin usage --json` | What is left of each subscription, Claude, Codex and Antigravity, in its five-hour and seven-day windows. `hobkin usage --widget` prints it as meters. It spends no tokens. |
 | `hobkin work status` | Work mode: `on`, `paused`, `running`, `queued`, `tokens` (`today`, `thisHour`) and `next` |
 | `hobkin work running`, `hobkin work queue`, `hobkin work attention` | The agents at work, the queue, and what is left for the user |
 | `hobkin telemetry --days 7` | What happened in hobkin, counted |

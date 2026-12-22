@@ -1,0 +1,134 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { main } from '../src/cli/main.mjs';
+import { antigravityPlans, claudePlan, codexPlan, formatPlans, planMeters, readPlans } from '../src/cli/plan-usage.mjs';
+
+const MINUTE = 60000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+const now = Date.parse('2026-06-01T12:00:00Z');
+const iso = at => new Date(at).toISOString();
+
+const claudeOutput = limits => [
+  { type: 'system', subtype: 'init' },
+  { type: 'assistant', message: { content: [] }, usage_report: { rate_limits: limits === null ? null : { limits } } },
+  { type: 'result', subtype: 'success' },
+].map(line => JSON.stringify(line)).join('\n');
+const claudeLimits = [
+  { kind: 'session', group: 'session', percent: 7, resets_at: iso(now + 4 * HOUR), scope: null },
+  { kind: 'weekly_all', group: 'weekly', percent: 8, resets_at: iso(now + 2 * DAY), scope: null },
+  { kind: 'weekly_scoped', group: 'weekly', percent: 0, resets_at: iso(now + 2 * DAY), scope: { model: { display_name: 'Fable' } } },
+];
+const bucket = (window, remaining, resetAt) => ({ id: window, window, remaining_fraction: remaining, ...(resetAt ? { reset_time: iso(resetAt) } : {}) });
+const agyOutput = JSON.stringify({ status: 'SUCCESS', command: { name: 'usage', data: { groups: [
+  { name: 'Gemini Models', buckets: [bucket('weekly', 0.0064, now + HOUR), bucket('5h', 1, now + 5 * HOUR)] },
+  { name: 'Claude and GPT models', buckets: [bucket('weekly', 1), bucket('5h', 1)] },
+] } } });
+const codexReading = { at: iso(now - 8 * MINUTE), primary: { usedPercent: 35, windowMinutes: 10080, resetAt: now + 4 * DAY } };
+
+function home(t) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-plans-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'work'));
+  return root;
+}
+const saveCodex = root => writeFileSync(join(root, 'work', 'subscription.json'), JSON.stringify(codexReading));
+const windowsOf = plan => plan.windows.map(({ id, leftPercent }) => [id, leftPercent]);
+
+test('Claude says what is left of its five hours and its week, and names a week that covers one model', () => {
+  const plan = claudePlan(claudeOutput(claudeLimits), now);
+  assert.deepEqual(windowsOf(plan), [['5h', 93], ['7d', 92], ['7d:Fable', 100]]);
+  assert.equal(plan.windows[1].resetAt, now + 2 * DAY);
+  assert.equal(plan.problem, null);
+});
+
+test('an answer with no limits is a problem said in words, never a full plan', () => {
+  for (const output of [null, '', 'not json', claudeOutput(null), claudeOutput([])]) {
+    const plan = claudePlan(output, now);
+    assert.deepEqual(plan.windows, []);
+    assert.match(plan.problem, /Claude/);
+  }
+  for (const output of [null, '{', JSON.stringify({ status: 'ERROR' })]) {
+    const [gemini] = antigravityPlans(output, now);
+    assert.deepEqual(gemini.windows, []);
+    assert.match(gemini.problem, /Antigravity/);
+  }
+});
+
+test('Antigravity keeps Gemini apart from its other models, five hours first, and never rounds a sliver up', () => {
+  const [gemini, others] = antigravityPlans(agyOutput, now);
+  assert.deepEqual([gemini.id, others.id], ['gemini', 'antigravity-other']);
+  assert.deepEqual(windowsOf(gemini), [['5h', 100], ['7d', 0]]);
+  assert.deepEqual(windowsOf(others), [['5h', 100], ['7d', 100]]);
+  assert.equal(others.windows[0].resetAt, null);
+});
+
+test('Codex comes from the last reply a job saw, with its age, and only the windows its plan reports', () => {
+  const plan = codexPlan(codexReading, now);
+  assert.deepEqual(windowsOf(plan), [['7d', 65]]);
+  assert.equal(plan.at, codexReading.at);
+  assert.match(codexPlan(null, now).problem, /Codex/);
+  assert.match(codexPlan({ ...codexReading, primary: { ...codexReading.primary, resetAt: now - 1 } }, now).problem, /Codex/);
+});
+
+test('plans are read once for two minutes, side by side, and again when asked fresh', async t => {
+  const root = home(t);
+  saveCodex(root);
+  const calls = [];
+  const run = async file => { calls.push(file); return file === 'claude' ? claudeOutput(claudeLimits) : agyOutput; };
+
+  const first = await readPlans(root, { now, run });
+  assert.deepEqual(first.plans.map(plan => plan.id), ['claude', 'codex', 'gemini', 'antigravity-other']);
+  await readPlans(root, { now: now + MINUTE, run });
+  assert.deepEqual(calls.toSorted(), ['agy', 'claude']);
+  await readPlans(root, { now: now + 3 * MINUTE, run });
+  await readPlans(root, { now: now + 3 * MINUTE, run, fresh: true });
+  assert.equal(calls.length, 6);
+});
+
+test('a source that fails keeps its last numbers with their time, until their window resets', async t => {
+  const root = home(t);
+  await readPlans(root, { now, run: async file => (file === 'claude' ? claudeOutput(claudeLimits) : agyOutput) });
+
+  const later = await readPlans(root, { now: now + 10 * MINUTE, run: async () => null });
+  const claude = later.plans.find(plan => plan.id === 'claude');
+  assert.deepEqual(windowsOf(claude), [['5h', 93], ['7d', 92], ['7d:Fable', 100]]);
+  assert.equal(claude.at, iso(now));
+  assert.match(claude.problem, /Claude/);
+
+  const muchLater = await readPlans(root, { now: now + 5 * HOUR, run: async () => null });
+  assert.deepEqual(windowsOf(muchLater.plans.find(plan => plan.id === 'claude')), [['7d', 92], ['7d:Fable', 100]]);
+});
+
+test('Home gets one bar a window of what is left, low ones toned, and a plan it cannot read said under them', async t => {
+  const root = home(t);
+  saveCodex(root);
+  const reading = await readPlans(root, { now, run: async file => (file === 'claude' ? claudeOutput(claudeLimits) : agyOutput) });
+  const view = planMeters(reading, now, 'UTC');
+
+  assert.equal(view.view, 'meters');
+  assert.deepEqual(view.rows.map(row => [row.label, row.value, row.tone]), [
+    ['Claude · 5 hours', 93, 'ok'], ['Claude · 7 days', 92, 'ok'],
+    ['Codex · 7 days', 65, 'ok'],
+    ['Gemini · 5 hours', 100, 'ok'], ['Gemini · 7 days', 0, 'bad'],
+    ['Antigravity others · 5 hours', 100, 'ok'], ['Antigravity others · 7 days', 100, 'ok'],
+  ]);
+  assert.equal(view.rows[1].note, '92% left · resets Wed 12:00');
+  assert.equal(view.rows[4].note, 'under 1% left · resets in 1h');
+
+  const blind = planMeters({ plans: [claudePlan(null, now)] }, now, 'UTC');
+  assert.equal(blind.view, 'text');
+  assert.match(formatPlans({ plans: [claudePlan(null, now)] }, now, 'UTC'), /Claude/);
+});
+
+test('hobkin usage refuses a flag it does not know and explains itself', async t => {
+  const root = home(t);
+  let text = '';
+  const output = { write: chunk => { text += chunk; } };
+  assert.equal(await main(['usage', '--help', '--home', root], output), 0);
+  assert.match(text, /Usage: hobkin usage/);
+  await assert.rejects(main(['usage', '--nope', '--home', root], output), /Usage: hobkin usage/);
+});
