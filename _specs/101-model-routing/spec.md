@@ -54,7 +54,7 @@ This reverses one line of `092-model-pairing`, which left "choosing a model auto
 ### The screen
 
 - Each tier's card in the Models window lists the other models hobkin can pick. A row opens to its thinking levels and Remove, and Add a model opens the same list as the tier's own model.
-- Home keeps the Subscriptions widget, one line a subscription: five hours on the left half, seven days on the right. A bar is green from 50% left, orange under it and red under 20%. The colored part is what is left, so a full bar means nothing used yet. Antigravity also carries Claude and GPT models, in a separate pool. Home shows that pool only when a tier spends it, and `hobkin usage` always lists it.
+- Home keeps the Subscriptions widget, one line a subscription: five hours on the left half, seven days on the right. A bar is green from 50% left, orange under it and red under 20%. The colored part is what is left. Nothing is written under the bars, unless a subscription cannot be read and so has no line. `hobkin usage` says how old a number is. Antigravity also carries Claude and GPT models, in a separate pool. Home shows that pool only when a tier spends it, and `hobkin usage` always lists it.
 
 ## Out of scope
 
@@ -64,7 +64,7 @@ This reverses one line of `092-model-pairing`, which left "choosing a model auto
 
 ## Acceptance
 
-- A1. Home and `hobkin usage` show what is left of each subscription's windows and when each resets. Home gives each subscription one line, five hours on one half and seven days on the other. One that cannot be read says so, and one whose numbers are old says from when.
+- A1. Home and `hobkin usage` show what is left of each subscription's windows and when each resets. Home gives each subscription one line, five hours on one half and seven days on the other. One that cannot be read says so, and `hobkin usage` says from when a number is once it is old.
 - A2. `hobkin session --tier mid --model carbon` runs the job on that model, also when the tier's own model or the whole tier runs elsewhere. A name the tier has not got is refused with the ones it has.
 - A3. The main chat gets the note with a message when it changed, once, and again after its memory of the chat is shortened.
 - A4. With API keys alone the note names the models and says nothing of subscriptions.

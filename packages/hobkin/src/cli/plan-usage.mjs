@@ -176,14 +176,12 @@ function gaugeOf({ leftPercent, resetAt }, now, timeZone) {
 export function planGauges(reading, now, timeZone) {
   const plans = reading.plans.filter(plan => plan.windows.length);
   const columns = Object.keys(WINDOW_NAMES).filter(id => plans.some(plan => plan.windows.some(window => window.id === id)));
-  // A window with no column, such as a tighter week for one model, is said in words.
-  const others = plans.flatMap(plan => shownWindows(plan).filter(({ id }) => !columns.includes(id))
-    .map(window => `${plan.name}, ${windowLabel(window)}: ${leftAndReset(window, now, timeZone)}.`));
   const rows = plans.map(plan => ({ label: plan.name, cells: columns.map(id => {
     const window = plan.windows.find(window => window.id === id);
     return window ? gaugeOf(window, now, timeZone) : null;
   }) }));
-  const note = [...others, ...asides(reading, now, timeZone), ...(rows.length ? ['A full bar means nothing used yet.'] : [])].join(' ');
+  // The bars speak for themselves. Words come only for a plan that has no line, and `hobkin usage` says the rest.
+  const note = reading.plans.filter(plan => !plan.windows.length).map(plan => plan.problem).join(' ');
   if (!columns.length) return { view: 'text', text: note };
   return { view: 'gauges', columns: columns.map(id => ({ label: WINDOW_NAMES[id], text: 'left', note: 'resets' })), rows, ...(note ? { note } : {}) };
 }

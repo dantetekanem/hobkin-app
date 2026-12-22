@@ -117,11 +117,11 @@ test('Home gets one line a subscription, its five hours beside its week', async 
   assert.deepEqual(claude, { label: 'Claude', cells: [{ value: 93, text: '93%', note: 'in 4h', tone: 'ok' }, { value: 92, text: '92%', note: 'Wed 12:00', tone: 'ok' }] });
   assert.deepEqual(openai, { label: 'OpenAI', cells: [null, { value: 65, text: '65%', note: 'Fri 12:00', tone: 'ok' }] });
   assert.deepEqual(gemini.cells[1], { value: 0, text: '<1%', note: 'in 1h', tone: 'bad' });
-  assert.equal(view.note, 'OpenAI as of 11:52. A full bar means nothing used yet.');
+  assert.equal(view.note, undefined, 'the bars need no words under them');
 
   const tight = planGauges({ plans: [claudePlan(claudeOutput([claudeLimits[1], { ...claudeLimits[2], percent: 85 }]), now), claudePlan(null, now)] }, now, 'UTC');
   assert.deepEqual(tight.columns.map(({ label }) => label), ['7 days'], 'a window no subscription has takes no room');
-  assert.match(tight.note, /^Claude, Fable, 7 days: 15% left · resets Wed 12:00\. Claude Code did not say what is left\./);
+  assert.match(tight.note, /^Claude Code did not say what is left\./, 'only a plan with no line gets words');
 
   const blind = planGauges({ plans: [claudePlan(null, now)] }, now, 'UTC');
   assert.equal(blind.view, 'text');
