@@ -147,6 +147,7 @@ test('local dependency work and repairs never auto-publish, even when the projec
   for (const [mode, change] of [
     ['published', { kind: 'update', key: 'update:rack:3.3' }],
     ['draft', { kind: 'security', key: 'dependency:npm:motion:15' }],
+    ['published', { kind: 'security', key: 'advisory:GHSA-xxxx-yyyy-zzzz' }],
     ['published', { kind: 'pr-fix', key: 'ship:rebase', ships: id }],
   ]) {
     setProjectPrMode(h.root, 'api', mode);
@@ -162,6 +163,16 @@ test('local dependency work and repairs never auto-publish, even when the projec
   }
   await publishItem(h.root, 'api', h.item.id, { head: h.tip });
   assert.equal(remoteTip(h), h.tip, 'explicit publication still works');
+});
+
+test('a security fix unrelated to dependencies keeps the project publishing mode', async t => {
+  const h = workspace(t);
+  const { gh, calls } = fakeGh();
+  setProjectPrMode(h.root, 'api', 'draft');
+  updateItem(h.root, 'api', h.item.id, { kind: 'security', key: 'security:session-expiry' }, NOW);
+  await publishItem(h.root, 'api', h.item.id, { automatic: true, head: h.tip, gh });
+  assert.ok(calls.at(-1).args.includes('--draft'));
+  assert.equal(remoteTip(h), h.tip);
 });
 
 test('an explicit CLI draft request overrides published for this PR', async t => {

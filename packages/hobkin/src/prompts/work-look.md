@@ -189,10 +189,10 @@ Work mode moves in small steps. File small, finished, reviewable changes that ma
 Pipe one JSON object to `work.commands.item` for each thing worth doing:
 
 ```json
-{ "key": "advisory:GHSA-xxxx", "kind": "security", "title": "Fix the rack advisory", "brief": "...", "impact": "high", "effort": "small" }
+{ "key": "dependency:bundler-root:rack:3.3.1", "kind": "security", "title": "Fix the rack advisory", "brief": "...", "impact": "high", "effort": "small" }
 ```
 
-- `key` is stable, such as `advisory:GHSA-xxxx`, `update:rack:3.1`, `ci:main:nightly`, `issue:142` or `idea:csv-import`. A known key changes nothing, so filing twice is safe.
+- `key` is stable, such as `dependency:bundler-root:rack:3.3.1`, `ci:main:nightly`, `issue:142` or `idea:csv-import`. A known key changes nothing, so filing twice is safe.
 - `kind` is `security`, `fix`, `update`, `chore`, `improvement` or `feature`. Use `attention` for what must go first, such as a leaked secret: it sits at the top of the queue as P0, and an agent does it like any other item. Use `yours` for a step only a person can take, such as a setting on a provider's own screen: no agent runs it and it waits in the user's list.
 - `impact` is who notices: `high` when people using the project feel it or something is at risk, `medium` for a real but quiet gain, `low` for tidying.
 - `effort` is how soon it brings a benefit: `small` is one reviewable PR an agent finishes in a sitting, `medium` takes longer but is still one PR, and `large` should be rare, because large work is split first.

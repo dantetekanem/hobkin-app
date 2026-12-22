@@ -949,7 +949,11 @@ export function itemLanding(root, project, item, items) {
   const mode = landing(project);
   if (mode === 'off') return mode;
   const original = item.ships ? (items ?? readItems(root, project.slug)).find(other => other.id === item.ships) : item;
-  if (!original || original.key?.startsWith('dependency:') || (original.kind === 'update' && original.key?.startsWith('update:'))) return 'off';
+  if (!original) return 'off';
+  const { key = '', kind } = original;
+  // Earlier checks used update: and advisory:GHSA- before grouping dependencies by workspace.
+  if (key.startsWith('dependency:') || (kind === 'update' && key.startsWith('update:')) ||
+      (kind === 'security' && key.startsWith('advisory:GHSA-'))) return 'off';
   return mode;
 }
 
