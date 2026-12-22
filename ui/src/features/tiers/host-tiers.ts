@@ -1,11 +1,8 @@
-import { ANTIGRAVITY_LEVELS, type AntigravityModelOption, type AntigravityStatus } from '#shared/protocol/antigravity.ts'
-import { ANTIGRAVITY, ANTIGRAVITY_PREFIX, antigravityModelOf, antigravityTierName, type AntigravityTier, type AntigravityTiers } from '#shared/tiers/antigravity.ts'
-import { CLAUDE_LEVELS, claudeModelOf, claudeTierName, type ClaudeTiers } from '#shared/tiers/claude-code.ts'
+import type { AntigravityModelOption } from '#shared/protocol/antigravity.ts'
+import { antigravityTierName, type AntigravityTier, type AntigravityTiers } from '#shared/tiers/antigravity.ts'
+import { claudeTierName, type ClaudeTiers } from '#shared/tiers/claude-code.ts'
 import {
-  AGY_SLOT_MODEL_PATTERN,
-  AGY_SLOT_NEEDS_TEAMS,
   DEFAULT_REVIEW_TIERS,
-  type AgySlotCapability,
   REVIEW_ROLES,
   TIER_IDS,
   type Effort,
@@ -14,11 +11,6 @@ import {
   type ReviewTiers,
   type TierId,
   type TierSetting,
-  type SlotBinding,
-  type SlotReport,
-  type SlotReports,
-  type SlotRole,
-  clampEffort,
   type TiersChange,
   type TiersConfig,
 } from '#shared/tiers/tiers.ts'
@@ -45,7 +37,8 @@ export interface TiersView {
   follows: Record<TierId, Follows>
   /** What the checks run with, once hobkin has said. It says so only through a tier that follows them. */
   checks: Followed | null
-  slots?: SlotReports
+  /** The models each tier offers beside its own, on a host that keeps them (101-model-routing). */
+  offers?: HostTiers['models']
   slotCapabilities?: HostTiers['slotCapabilities']
 }
 
@@ -73,7 +66,7 @@ export function fromHost(host: HostTiers, shown: Pick<TiersView, 'config' | 'che
     if (whose === 'background') checks = { model, effort }
   }
   const lead = host.lead.model ? { model: host.lead.model, effort: host.lead.effort } : shown.config.lead
-  return { config: { lead, tiers }, review: { ...host.review }, follows, checks, slots: host.slots, slotCapabilities: host.slotCapabilities }
+  return { config: { lead, tiers }, review: { ...host.review }, follows, checks, offers: host.models, slotCapabilities: host.slotCapabilities }
 }
 
 const sameSetting = (a: TierSetting | null, b: TierSetting | null) => a === b || (a !== null && b !== null && a.model === b.model && a.effort === b.effort)
@@ -159,79 +152,4 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
 export function migrateSavedTiers(saved: unknown, fallback: TiersConfig): Pick<TiersView, 'config' | 'review'> {
   const config = isObject(saved) && isObject(saved.config) && isObject(saved.config.lead) && isObject(saved.config.tiers) ? (saved.config as unknown as TiersConfig) : fallback
   return { config, review: DEFAULT_REVIEW_TIERS }
-}
-
-export type SlotEdits = NonNullable<TiersChange['slots']>
-export const SLOT_ROLES = ['read', 'write'] as const
-export const SLOT_NEEDS = 'A pi-extended-teams release with the process transport; 2.8.1 only runs external profiles in Herdr.'
-
-/** Whole-tier choices can use the account default and fixed effort. A native Teams slot cannot. */
-export function agySlotChoices(capability: AgySlotCapability | undefined, status: (Pick<AntigravityStatus, 'installed' | 'signedIn'> & { models: readonly AntigravityModelOption[] }) | null): { models: ModelChoice[]; note?: string } {
-  if (!capability?.supported) return { models: [], note: capability?.needs ?? AGY_SLOT_NEEDS_TEAMS }
-  if (!status?.installed || status.signedIn !== true) return { models: [], note: 'A signed-in Antigravity CLI and its live model catalog are required.' }
-  const seen = new Set<string>()
-  const models: ModelChoice[] = []
-  for (const model of status.models) {
-    const efforts = ANTIGRAVITY_LEVELS.filter((level) => model.explicitEfforts?.includes(level))
-    if (!AGY_SLOT_MODEL_PATTERN.test(model.id) || !efforts.length || seen.has(model.id)) continue
-    seen.add(model.id)
-    models.push({ id: `${ANTIGRAVITY_PREFIX}${model.id}`, name: model.name || model.id, provider: ANTIGRAVITY, efforts })
-  }
-  return models.length ? { models } : { models, note: 'The live Antigravity catalog has no models with explicit effort levels.' }
-}
-
-/** Child defaults are Pi's tier binding, independently of the run's Claude Code override. Followed rows are
- * derived anew from the draft: editing a read changes an inherited write, but never an explicit write. */
-export function shownSlot(view: Pick<TiersView, 'config' | 'follows' | 'checks' | 'slots' | 'slotCapabilities'>, edits: SlotEdits, tier: TierId, role: SlotRole, savedConfig = view.config): SlotReport {
-  const saved = view.slots?.[tier][role]
-  const edit = edits[tier]?.[role]
-  const agy = view.slotCapabilities?.agy
-  const agyNeeds = agy?.supported === false ? agy.needs : AGY_SLOT_NEEDS_TEAMS
-  if (edit) {
-    if (edit.engine === 'pi' || edit.engine === 'agy' && agy?.supported) return { ...edit, follows: null, runs: true }
-    return { ...edit, follows: null, runs: false, needs: edit.engine === 'agy' ? agyNeeds : SLOT_NEEDS }
-  }
-  if (edit === undefined && saved?.follows === null) {
-    if (saved.engine === 'agy' && saved.runs && !agy?.supported) return { ...saved, runs: false, needs: agyNeeds }
-    return saved
-  }
-  if (role === 'write') {
-    const read = shownSlot(view, edits, tier, 'read', savedConfig)
-    // A native AGY or a user's external harness belongs only to its explicitly selected role.
-    if (read.follows === null && (read.engine === 'pi' || read.engine === 'claude')) {
-      if (saved?.follows === 'read' && saved.model === read.model && saved.effort === read.effort && saved.engine === read.engine) return saved
-      return { ...read, follows: 'read' }
-    }
-  }
-  const { model, effort } = shownTier(view, tier)
-  // Until the effective tier changes, the host knows the child model; the window may only have a cached lead.
-  const before = shownTier({ ...view, config: savedConfig }, tier)
-  if (saved?.follows === 'tier' && before.model === model && before.effort === effort) return saved
-  const status = saved?.engine === 'pi' && !saved.runs ? { runs: false as const, needs: saved.needs } : { runs: true as const }
-  return { engine: 'pi', model, effort, follows: 'tier', ...status }
-}
-
-export function slotModelId(slot: SlotReport): string | null {
-  if (!slot.model || slot.engine === 'external') return null
-  return slot.engine === 'agy' ? `${ANTIGRAVITY_PREFIX}${slot.model}` : slot.engine === 'claude' ? `claude-code/${slot.model}` : slot.model
-}
-
-export function slotName(slot: SlotReport, models: readonly ModelChoice[]): string {
-  if (slot.engine === 'external') return `profile ${slot.model ?? '(unnamed)'}${slot.kind ? ` (${slot.kind})` : ''}`
-  const id = slotModelId(slot)
-  const name = models.find((model) => model.id === id)?.name ?? slot.model ?? "Pi's default"
-  return slot.engine === 'agy' ? `${ANTIGRAVITY} · ${name}` : slot.engine === 'claude' ? `Claude Code · ${name}` : name
-}
-
-export function chooseSlot(model: ModelChoice, effort: Effort): { binding: SlotBinding; moved: Effort | null } {
-  const claude = claudeModelOf(model.id)
-  const level = clampEffort(model, effort)
-  if (model.provider === ANTIGRAVITY) {
-    const slug = antigravityModelOf(model.id)
-    const explicit = ANTIGRAVITY_LEVELS.find((candidate) => candidate === level && model.efforts.includes(candidate))
-    if (!slug || !AGY_SLOT_MODEL_PATTERN.test(slug) || !explicit) throw Error('Antigravity slots require a concrete model and supported explicit effort.')
-    return { binding: { engine: 'agy', model: slug, effort: explicit }, moved: explicit === effort ? null : effort }
-  }
-  const binding: SlotBinding = claude ? { engine: 'claude', model: claude, effort: CLAUDE_LEVELS.find((candidate) => candidate === level) ?? 'medium' } : { engine: 'pi', model: model.id, effort: level }
-  return { binding, moved: binding.effort === effort ? null : effort }
 }

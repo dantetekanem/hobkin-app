@@ -1,4 +1,5 @@
-import { TIER_IDS, resolveTier, type SlotReports, type ModelChoice, type TiersConfig } from '#shared/tiers/tiers.ts'
+import type { ModelChoice, TiersConfig } from '#shared/tiers/tiers.ts'
+import type { TierModels } from './tier-models.ts'
 
 /**
  * Sample models and tiers, so the lightbox can be used before the host supplies the real ones.
@@ -24,9 +25,10 @@ export const sampleTiers: TiersConfig = {
   },
 }
 
-/** Both roles follow their tier on the scripted home until the user picks a child binding. */
-export const sampleSlots = Object.fromEntries(TIER_IDS.map((tier) => {
-  const { model, effort } = resolveTier(sampleTiers, tier)
-  const inherited = { engine: 'pi', model, effort, follows: 'tier', runs: true } as const
-  return [tier, { read: inherited, write: inherited }]
-})) as SlotReports
+/** Other models hobkin may pick from, on the scripted home. */
+export const sampleOffers: TierModels = {
+  fast: [{ name: 'haiku', engine: 'pi', model: 'anthropic/claude-haiku-5-5', effort: 'low' }],
+  mid: [{ name: 'sonnet', engine: 'pi', model: 'anthropic/claude-sonnet-5-5', effort: 'medium' }],
+  high: [{ name: 'opus', engine: 'pi', model: 'anthropic/claude-opus-5-5', effort: 'high' }],
+  max: [],
+}

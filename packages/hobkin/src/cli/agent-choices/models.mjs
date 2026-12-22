@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { loadConfig } from '../config.mjs';
 import { readVersioned } from '../file-version.mjs';
 import { teamsSettingsFile } from '../teams-tiers.mjs';
-import { antigravityModelPattern, claudeLevels, claudeModels, piLevels, tierBinding } from '../tiers.mjs';
+import { antigravityModelPattern, claudeLevels, claudeModels, piLevels, tierBinding, tierNames } from '../tiers.mjs';
 
 /**
  * The models an agent may choose from in each tier. The tier's own model comes first and does the work when none is
@@ -70,7 +70,7 @@ export function bindingOf(entry, profiles) {
 }
 
 /** What a job runs on when it names only its tier: the provider the user gave that tier or all such jobs, or the tier's model on Pi. */
-function ownBinding(root, tier) {
+export function ownModel(root, tier) {
   const providers = [['antigravity', 'antigravity.json'], ['claude', 'claude-code.json']]
     .map(([engine, file]) => ({ engine, settings: readJson(join(root, 'client', file)) }));
   for (const { engine, settings } of providers) {
@@ -86,17 +86,17 @@ function ownBinding(root, tier) {
   return { engine: 'pi', model, effort };
 }
 
-const same = (a, b) => a.engine === b.engine && a.model === b.model && a.effort === b.effort;
+export const sameModel = (a, b) => a.engine === b.engine && a.model === b.model && a.effort === b.effort;
 
 /** `home` is the user's home that teams reads its settings from. Without one, as in a home made for a test, a tier has its own model alone. */
 export function tierModels({ root, home, tier }) {
-  const own = ownBinding(root, tier);
+  const own = ownModel(root, tier);
   const settings = home ? readJson(teamsSettingsFile(home)) : {};
   const profiles = isObject(settings.externalHarnesses) ? settings.externalHarnesses : {};
   const listed = Array.isArray(settings.tiers?.[tier]) ? settings.tiers[tier] : [];
   const models = [];
   const add = (binding, given, isOwn) => {
-    if (!binding || models.some(model => same(model, binding))) return;
+    if (!binding || models.some(model => sameModel(model, binding))) return;
     const id = idOf(binding);
     const taken = name => models.some(model => model.name === name);
     const full = id.slice(id.lastIndexOf('/') + 1).toLowerCase();
@@ -104,9 +104,15 @@ export function tierModels({ root, home, tier }) {
     const name = [short, full, `${full}-${binding.effort}`].find(candidate => !taken(candidate));
     if (name) models.push({ name, engine: binding.engine, model: binding.model, effort: binding.effort, id, subscription: subscriptionOf(id), own: isOwn });
   };
-  add(own, listed.find(entry => same(bindingOf(entry, profiles) ?? {}, own))?.name, true);
+  add(own, listed.find(entry => sameModel(bindingOf(entry, profiles) ?? {}, own))?.name, true);
   for (const entry of listed) add(bindingOf(entry, profiles), entry?.name, false);
   return models;
+}
+
+/** The models of each tier beside its own, for the window that edits them, or nothing without a home to keep them in. */
+export function offeredModels({ root, home }) {
+  if (!home) return undefined;
+  return Object.fromEntries(tierNames.map(tier => [tier, tierModels({ root, home, tier }).filter(({ own }) => !own).map(({ name, engine, model, effort }) => ({ name, engine, model, effort }))]));
 }
 
 export function namedTierModel({ root, home, tier, name }) {

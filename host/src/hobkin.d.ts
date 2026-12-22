@@ -610,6 +610,7 @@ declare module 'hobkin/src/cli/settings.mjs' {
     main: HostTiers['lead']
     tiers: HostTiers['tiers']
     review: HostTiers['review']
+    models?: HostTiers['models']
     slots: SlotReports
   }
 

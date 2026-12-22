@@ -6,7 +6,9 @@ import { getSupportedThinkingLevels } from '@earendil-works/pi-ai';
 import { loadConfig, updateConfig } from './config.mjs';
 import { cadences, efforts, loadSchedules, routinesFolder } from './schedules.mjs';
 import { resolveDataRoot } from './migration/admission.mjs';
-import { assertTier, reviewTiers, tierBinding, tierNames, validateReview, validateSlots } from './tiers.mjs';
+import { offeredModels } from './agent-choices/models.mjs';
+import { saveTierModels, tierListProblem } from './agent-choices/tier-lists.mjs';
+import { antigravityModelPattern, assertTier, claudeLevels, claudeModels, reviewTiers, tierBinding, tierNames, validateReview, validateSlots } from './tiers.mjs';
 import { readTeamsSettingsSnapshot, reconcileTeamsTiers, slotReports, teamsProjectionReports, teamsProjectionVersion, teamsSettingsFile, teamsTiers, teamsTiersOf } from './teams-tiers.mjs';
 
 // A tier is a scope of its own, by its name. `all` is the chat, the checks and the routines, as it always was.
@@ -186,12 +188,14 @@ export async function updateSettings(root, request, { modelRuntime, applyCurrent
   return { scope, persisted: { status: 'complete', settings: safeSnapshot(root, scope, scheduleId), completed }, activeRuntime, unchangedScopes: scopesFor(state.targets) };
 }
 /** The tiers as a settings window shows them: the chat's own model, every tier as it runs now, and the tier of each review role. */
-function tierSettings(config, teamsHome, writeProblem, agySupported, currentTeams) {
-  return { main: { model: config.main.model, effort: config.main.effort }, tiers: tiersOf(config), review: reviewTiers(config), slots: slotReports(config, teamsHome, writeProblem, agySupported, currentTeams) };
+function tierSettings(root, config, teamsHome, writeProblem, agySupported, currentTeams) {
+  const models = offeredModels({ root, home: teamsHome });
+  return { ...(models ? { models } : {}), main: { model: config.main.model, effort: config.main.effort }, tiers: tiersOf(config), review: reviewTiers(config), slots: slotReports(config, teamsHome, writeProblem, agySupported, currentTeams) };
 }
 
 export function readTiers(root, teamsHome, writeProblem, agySupported) {
-  return tierSettings(loadConfig(resolveDataRoot(root)), teamsHome, writeProblem, agySupported);
+  root = resolveDataRoot(root);
+  return tierSettings(root, loadConfig(root), teamsHome, writeProblem, agySupported);
 }
 
 /** The CLI compares the exact durable sources, not just a model label or an in-memory snapshot. */
@@ -201,7 +205,7 @@ export function readGuardedTiers(root, teamsHome, writeProblem, agySupported) {
   const beforeTeams = teamsProjectionVersion(teamsHome);
   const config = loadConfig(root);
   const currentTeams = teamsHome ? readTeamsSettingsSnapshot(teamsHome) : undefined;
-  const tiers = tierSettings(config, teamsHome, writeProblem, agySupported, currentTeams);
+  const tiers = tierSettings(root, config, teamsHome, writeProblem, agySupported, currentTeams);
   const projection = teamsProjectionReports(config, teamsHome, currentTeams);
   const afterConfig = fileVersion(join(root, 'config.json'));
   const afterTeams = teamsProjectionVersion(teamsHome);
@@ -210,13 +214,53 @@ export function readGuardedTiers(root, teamsHome, writeProblem, agySupported) {
   return { ...tiers, sourceVersion, teamsProjection: beforeTeams === null ? 'unavailable' : projection.status, projection: projection.slots };
 }
 
+const MOST_MODELS = 12;
+
+/** A model a tier offers beside its own, checked against what can run it now. */
+async function offeredModel(tier, binding, modelRuntime, agyCatalog) {
+  const { engine, model, effort } = binding ?? {};
+  if (engine === 'pi') {
+    const found = resolveModel(model, modelRuntime);
+    const levels = getSupportedThinkingLevels(found);
+    if (!levels.includes(effort)) throw Error(`The ${tier} tier cannot offer ${model} at ${effort}, which offers ${levels.join(', ')}.`);
+  } else if (engine === 'claude') {
+    if (!claudeModels.includes(model) || !claudeLevels.includes(effort)) throw Error(`The ${tier} tier cannot offer Claude Code's ${model} at ${effort}.`);
+  } else if (engine === 'antigravity') {
+    const known = antigravityModelPattern.test(model ?? '') && (await agyCatalog()).find(({ id }) => id === model);
+    if (!known || (effort !== 'default' && !known.explicitEfforts?.includes(effort))) throw Error(`The live Antigravity catalog does not offer ${model} at ${effort} for the ${tier} tier.`);
+  } else throw Error(`The ${tier} tier cannot offer a model on ${engine}.`);
+  return { engine, model, effort };
+}
+
+/** The models a change adds or keeps, each checked, except one the tier offers already: a catalog out of reach takes none away. */
+async function checkedModels(root, models, { modelRuntime, teamsHome, antigravityModels }) {
+  if (!teamsHome) throw Error('This home has no pi-extended-teams settings to keep the models of a tier in.');
+  const problem = tierListProblem(teamsHome);
+  if (problem) throw Error(`The models were not saved: the pi-extended-teams settings file ${problem}.`);
+  const now = offeredModels({ root, home: teamsHome });
+  let catalog;
+  const agyCatalog = async () => (catalog ??= await antigravityModels?.() ?? []);
+  const checked = {};
+  for (const [tier, bindings] of Object.entries(models)) {
+    assertTier(tier);
+    if (!Array.isArray(bindings) || bindings.length > MOST_MODELS) throw Error(`The ${tier} tier takes a list of at most ${MOST_MODELS} other models.`);
+    checked[tier] = [];
+    for (const binding of bindings) {
+      const kept = now[tier].find(({ engine, model, effort }) => engine === binding?.engine && model === binding.model && effort === binding.effort);
+      checked[tier].push(kept ? { engine: kept.engine, model: kept.model, effort: kept.effort } : await offeredModel(tier, binding, modelRuntime, agyCatalog));
+    }
+  }
+  return checked;
+}
+
 /**
  * Saves tiers and review tiers in one write, or nothing at all. `tiers` gives a tier a model and an effort of its own,
  * or null to let it follow again; `review` names the tier of a review role. Every model is checked against Pi's
  * catalog and credentials for Pi, Claude Code's aliases and levels, or Antigravity's native catalog before anything
- * is written. A child patch changes only its named roles; it never replaces the model a run uses.
+ * is written. A child patch changes only its named roles; it never replaces the model a run uses. `models` is the whole
+ * list of models a tier offers an agent beside its own, kept in pi-extended-teams' settings (`agent-choices/tier-lists.mjs`).
  */
-export async function updateTiers(root, { tiers = {}, review = {}, slots } = {}, { modelRuntime, teamsHome, guard, antigravityModels, agySupported } = {}) {
+export async function updateTiers(root, { tiers = {}, review = {}, slots, models } = {}, { modelRuntime, teamsHome, guard, antigravityModels, agySupported } = {}) {
   root = resolveDataRoot(root);
   const config = loadConfig(root);
   const own = { ...config.tiers };
@@ -263,6 +307,7 @@ export async function updateTiers(root, { tiers = {}, review = {}, slots } = {},
     if (!Object.keys(next.slots).length) delete next.slots;
   }
   if (!Object.keys(own).length) delete next.tiers;
+  const offered = models === undefined ? null : await checkedModels(root, models, { modelRuntime, teamsHome, antigravityModels });
   let projectionAtSave;
   updateConfig(root, current => {
     if (JSON.stringify(current) !== JSON.stringify(config)) throw Error(guard ? 'stale-teams-routing' : 'Hobkin configuration changed; read again before changing it.');
@@ -273,6 +318,9 @@ export async function updateTiers(root, { tiers = {}, review = {}, slots } = {},
     }
     return next;
   });
+  // After the configuration, since a list starts with the tier's own model.
+  const unsaved = offered && saveTierModels({ root, home: teamsHome, models: offered }).problem;
+  if (unsaved) throw Error(`The tiers are saved, but not their other models: the pi-extended-teams settings file ${unsaved}.`);
   // Separate authorities: the configuration is committed. Never silently overwrite a changed Teams projection.
   const projectionStale = guard && slots !== undefined && projectionAtSave !== teamsProjectionVersion(teamsHome);
   const result = !projectionStale && teamsHome && slots !== undefined ? reconcileTeamsTiers(root, teamsSettingsFile(teamsHome), teamsTiers(next), teamsTiers(config), rebound, guard ? projectionAtSave : undefined) : null;

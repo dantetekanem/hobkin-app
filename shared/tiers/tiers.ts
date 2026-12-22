@@ -2,8 +2,9 @@ import type { AntigravityLevel } from '../protocol/antigravity.ts'
 import type { ClaudeTier } from './claude-code.ts'
 
 /**
- * Model tiers for delegated work. hobkin names a tier when it starts an agent, never a model.
- * A tier is a model plus a thinking level. See _specs/017-model-tiers.
+ * Model tiers for delegated work. A tier has a model and a thinking level of its own, and may offer others, from any
+ * subscription: hobkin names the tier when it starts an agent, and may name one of its models. See _specs/017-model-tiers
+ * and _specs/101-model-routing.
  *
  * Pure rules only, shared by the host and the UI.
  */
@@ -41,6 +42,10 @@ export type SlotReport = {
 } & ({ runs: true } | { runs: false; needs: string })
 export type SlotReports = Record<TierId, Record<SlotRole, SlotReport>>
 
+/** A model a tier offers beside its own. `default` is the level Antigravity gives the model itself. */
+export type TierModel = ({ engine: 'pi' } & TierSetting) | ({ engine: 'claude' } & ClaudeTier) | { engine: 'antigravity'; model: string; effort: AntigravityLevel | 'default' }
+export const MOST_TIER_MODELS = 12
+
 export interface TiersConfig {
   /** Bindings of children only. resolveTier and jobs on a tier never consult them. */
   slots?: SlotPairs
@@ -77,14 +82,17 @@ export interface HostTiers {
   lead: { model: string | null; effort: Effort }
   tiers: Record<TierId, HostTier>
   review: ReviewTiers
+  /** The models each tier offers beside its own, by the short name an agent picks one with. Absent without a home to keep them in, and on hosts from before them. */
+  models?: Record<TierId, (TierModel & { name: string })[]>
   /** Absent on hosts from before child bindings. */
   slots?: SlotReports
   /** Capability of the selected Teams package, not a live execution or account check. */
   slotCapabilities?: { agy: AgySlotCapability }
 }
 
-/** What `tiers.apply` saves: a model and effort for a tier, null to let it follow again, and the tier of a review role. Whatever is left out stays. */
+/** What `tiers.apply` saves: a model and effort for a tier, null to let it follow again, every other model a tier offers, and the tier of a review role. Whatever is left out stays. */
 export interface TiersChange {
+  models?: Partial<Record<TierId, TierModel[]>>
   tiers?: Partial<Record<TierId, TierSetting | null>>
   review?: Partial<ReviewTiers>
   slots?: Partial<Record<TierId, Partial<Record<SlotRole, SlotBinding | null>>>>

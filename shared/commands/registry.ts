@@ -80,7 +80,7 @@ import type { OpenedReview, ReviewCode, ReviewCursor, ReviewList, ReviewMap, Rev
 import type { ReviewFileContents } from '../review/types.ts'
 import type { NoteTarget } from '../review/notes.ts'
 import type { FirstModels } from '../tiers/first-models.ts'
-import { AGY_SLOT_MODEL_PATTERN, EFFORTS, TIER_IDS, type HostTiers } from '../tiers/tiers.ts'
+import { AGY_SLOT_MODEL_PATTERN, EFFORTS, MOST_TIER_MODELS, TIER_IDS, type HostTiers } from '../tiers/tiers.ts'
 
 /**
  * Every action a person can take is a command here: a name, what it does, the shape of its arguments and where it runs.
@@ -196,6 +196,12 @@ const slotChange = Type.Optional(Type.Union([
   Type.Object({ engine: Type.Literal('claude'), model: oneOf(CLAUDE_MODELS), effort: oneOf(CLAUDE_LEVELS) }, { additionalProperties: false }),
   Type.Object({ engine: Type.Literal('agy'), model: Type.String({ pattern: AGY_SLOT_MODEL_PATTERN.source }), effort: oneOf(ANTIGRAVITY_LEVELS) }, { additionalProperties: false }),
 ]))
+/** A model a tier offers beside its own (`101-model-routing`). */
+const tierModel = Type.Union([
+  Type.Object({ engine: Type.Literal('pi'), model: Type.String({ pattern: '^[^/\\s]+/\\S+$', maxLength: 200 }), effort: oneOf(EFFORTS) }, { additionalProperties: false }),
+  Type.Object({ engine: Type.Literal('claude'), model: oneOf(CLAUDE_MODELS), effort: oneOf(CLAUDE_LEVELS) }, { additionalProperties: false }),
+  Type.Object({ engine: Type.Literal('antigravity'), model: Type.String({ pattern: ANTIGRAVITY_MODEL_PATTERN.source }), effort: oneOf([...ANTIGRAVITY_LEVELS, 'default']) }, { additionalProperties: false }),
+])
 const slotPair = Type.Object({ read: slotChange, write: slotChange }, { additionalProperties: false, minProperties: 1 })
 /** A durable hobkin by its id (`034-durable-hobkins`). */
 const hobkinId = Type.String({ pattern: '^[0-9a-f]{8}$' })
@@ -526,24 +532,25 @@ export const COMMANDS = {
   },
   'tiers.read': {
     description:
-      "Read hobkin's tiers for delegated work from its config.json: the main chat's model, each of fast, mid, high and max as it runs now (its own model and effort, or the setting it follows until it has one), the child read and write slots with whether each can run, and the tier each of a change review's two roles uses, Reviewer and Quick.",
+      "Read hobkin's tiers for delegated work from its config.json: the main chat's model, each of fast, mid, high and max as it runs now (its own model and effort, or the setting it follows until it has one), the other models each offers an agent, the child read and write slots with whether each can run, and the tier each of a change review's two roles uses, Reviewer and Quick.",
     runs: 'host',
     args: nothing,
     hobkin: true,
   },
   'tiers.apply': {
     description:
-      "Save hobkin's tiers in its config.json, in one write or not at all. `tiers` gives a tier a model and thinking level of its own, from the models Pi can use now, or null to let it follow again. `slots` sets a read or write child binding, or null to follow again. `review` names the tier of a change review's Reviewer or Quick. Whatever is left out stays as it is. The next delegated job and the next review use them.",
+      "Save hobkin's tiers in its config.json, in one write or not at all. `tiers` gives a tier a model and thinking level of its own, from the models Pi can use now, or null to let it follow again. `models` is the whole list of models a tier offers an agent beside its own, by engine (pi, claude or antigravity), model and level; pi-extended-teams uses the same lists. `slots` sets a read or write child binding, or null to follow again. `review` names the tier of a change review's Reviewer or Quick. Whatever is left out stays as it is. The next delegated job and the next review use them.",
     runs: 'host',
     args: Type.Object(
       {
         tiers: Type.Optional(Type.Object(Object.fromEntries(TIER_IDS.map((tier) => [tier, Type.Optional(Type.Union([Type.Null(), tierSetting]))])), { additionalProperties: false })),
+        models: Type.Optional(Type.Object(Object.fromEntries(TIER_IDS.map((tier) => [tier, Type.Optional(Type.Array(tierModel, { maxItems: MOST_TIER_MODELS }))])), { additionalProperties: false })),
         slots: Type.Optional(Type.Object(Object.fromEntries(TIER_IDS.map((tier) => [tier, Type.Optional(slotPair)])), { additionalProperties: false })),
         review: Type.Optional(Type.Object({ reviewer: Type.Optional(tierName), quick: Type.Optional(tierName) }, { additionalProperties: false })),
       },
       { additionalProperties: false },
     ),
-    rule: ({ tiers, review, slots }) => (Object.keys(slots ?? {}).length + Object.keys(tiers ?? {}).length + Object.keys(review ?? {}).length > 0 ? null : 'need a tier or a review tier to save, or a child slot'),
+    rule: ({ tiers, review, slots, models }) => ([tiers, review, slots, models].some((part) => Object.keys(part ?? {}).length > 0) ? null : 'need a tier or a review tier to save, the models of one, or a child slot'),
     outside: true,
   },
   'tiers.first': {

@@ -113,3 +113,13 @@ test('native Antigravity child schema requires a concrete slug and explicit Anti
     assert.equal(check({ ...binding, ...change }), false)
   }
 })
+
+test('the models a tier offers are named by engine, model and level, and a list has an end', () => {
+  const check = (models: unknown) => checkArguments('tiers.apply', { models }).ok
+  const model = { engine: 'claude', model: 'opus', effort: 'high' }
+  assert.equal(check({ mid: [model, { engine: 'antigravity', model: 'gemini-4-neon', effort: 'default' }, { engine: 'pi', model: 'private/large', effort: 'off' }], high: [] }), true)
+  for (const change of [{ engine: 'shell' }, { model: 'gpt-6' }, { effort: 'minimal' }, { command: 'rm' }]) assert.equal(check({ mid: [{ ...model, ...change }] }), false)
+  assert.equal(check({ huge: [model] }), false)
+  assert.equal(check({ mid: Array(13).fill(model) }), false)
+  assert.equal(check({}), false)
+})

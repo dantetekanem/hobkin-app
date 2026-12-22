@@ -31,7 +31,7 @@ const favoriteAt = (favorites, slot) => favorites[slot] ?? (legacySlot[slot] ? f
 
 // Keep provenance beside (not inside) profiles: teams rejects extra fields inside one.
 // A profile edited since we created it belongs to the user again.
-const owned = (name, profiles, managed) => typeof name === 'string' && Object.hasOwn(managed, name) && Object.hasOwn(profiles, name) && isDeepStrictEqual(managed[name], profiles[name]);
+export const ownedProfile = (name, profiles, managed) => typeof name === 'string' && Object.hasOwn(managed, name) && Object.hasOwn(profiles, name) && isDeepStrictEqual(managed[name], profiles[name]);
 
 /** `explicit` describes the saved binding, not whether the current settings change edited it. */
 export function teamsTiers(config) {
@@ -100,7 +100,7 @@ export function slotReports(config, teamsHome, writeProblem, agySupported = fals
     const favorite = favoriteAt(favoriteModels ?? {}, teamsTiersOf[name][role]);
     const issue = writeProblem ?? current.problem;
     let problem = issue ? `The teams settings file ${issue}.` : null;
-    if (favorite?.harness != null && !owned(favorite.harness, externalHarnesses, hobkinManagedProfiles)) {
+    if (favorite?.harness != null && !ownedProfile(favorite.harness, externalHarnesses, hobkinManagedProfiles)) {
       const profile = Object.hasOwn(externalHarnesses, favorite.harness) ? externalHarnesses[favorite.harness] : null;
       const kind = profile?.kind;
       binding = { engine: 'external', model: typeof favorite.harness === 'string' ? favorite.harness : null, effort: favorite.thinking ?? null, follows: null,
@@ -118,7 +118,7 @@ export function slotReports(config, teamsHome, writeProblem, agySupported = fals
 
 function agyProjectionMatches(favorite, model, thinking, profiles, managed) {
   const name = favorite?.harness;
-  return favorite?.model === undefined && favorite?.thinking === undefined && owned(name, profiles, managed)
+  return favorite?.model === undefined && favorite?.thinking === undefined && ownedProfile(name, profiles, managed)
     && isDeepStrictEqual(profiles[name], managedProfile({ kind: 'agy', model, thinking }));
 }
 
@@ -137,7 +137,7 @@ export function teamsProjectionReports(config, home, preReadCurrent) {
     const model = typeof favorite.model === 'string' ? favorite.model : null;
     const effort = typeof favorite.thinking === 'string' ? favorite.thinking : null;
     const want = wanted[slot];
-    const managed = profile && owned(profile, externalHarnesses, hobkinManagedProfiles);
+    const managed = profile && ownedProfile(profile, externalHarnesses, hobkinManagedProfiles);
     const matches = want.kind === 'agy'
       ? agyProjectionMatches(favorite, want.model, want.thinking, externalHarnesses, hobkinManagedProfiles)
       : want.harness ? Boolean(managed && isDeepStrictEqual(externalHarnesses[profile], managedProfile(want)))
@@ -150,7 +150,7 @@ export function teamsProjectionReports(config, home, preReadCurrent) {
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** The settings in `file`, and the file a link there points to, or the problem that leaves them alone. A missing file holds none yet. */
-function readTeamsSettings(file, slots) {
+export function readTeamsSettings(file, slots = []) {
   let target = file;
   let text;
   try {
@@ -172,6 +172,7 @@ function readTeamsSettings(file, slots) {
   if (!isObject(settings)) return { problem: 'does not hold a settings object' };
 
   if ('externalHarnesses' in settings && !isObject(settings.externalHarnesses)) return { problem: 'has externalHarnesses that is not an object' };
+  if ('tiers' in settings && !isObject(settings.tiers)) return { problem: 'has tiers that is not an object' };
   if ('hobkinManagedProfiles' in settings && !isObject(settings.hobkinManagedProfiles)) return { problem: 'has hobkinManagedProfiles that is not an object' };
   const favorites = settings.favoriteModels ?? {};
   if (!isObject(favorites)) return { problem: 'has favoriteModels that is not an object' };
@@ -192,7 +193,7 @@ export function writeTeamsTiers(file, wanted, previous = {}, rebound = new Set()
   const favoriteModels = { ...settings.favoriteModels };
   const profiles = { ...settings.externalHarnesses };
   const managed = { ...settings.hobkinManagedProfiles };
-  const claimed = name => owned(name, profiles, managed);
+  const claimed = name => ownedProfile(name, profiles, managed);
   let changed = false;
   for (const [slot, binding] of Object.entries(wanted)) {
     const { model, thinking, harness, kind } = binding;
@@ -217,7 +218,9 @@ export function writeTeamsTiers(file, wanted, previous = {}, rebound = new Set()
     } else delete next.harness;
     if (JSON.stringify(next) !== JSON.stringify(tier)) { favoriteModels[slot] = next; changed = true; }
   }
-  const used = new Set(Object.values(favoriteModels).map(tier => tier?.harness));
+  // A tier's list of models names profiles too (`agent-choices/tier-lists.mjs`).
+  const listed = isObject(settings.tiers) ? Object.values(settings.tiers).flat() : [];
+  const used = new Set([...Object.values(favoriteModels), ...listed].map(entry => entry?.harness));
   for (const name of Object.keys(managed)) {
     if (claimed(name) && used.has(name)) continue;
     if (claimed(name)) delete profiles[name];

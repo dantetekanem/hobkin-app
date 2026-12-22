@@ -52,6 +52,7 @@ import { externalChildrenForTurn } from './owned-agent-external.mjs';
 import { isTurnRunId } from './hobkin-ids.mjs';
 import { tierBinding } from './tiers.mjs';
 import { AgentChoices } from './agent-choices/index.mjs';
+import { TierLists } from './agent-choices/tier-lists.mjs';
 import { TeamsTiers } from './teams-tiers.mjs';
 import { agentSchedulesBrief, failureKey, handOffBrief, isQuietScheduledRun, isWakeBrief, jobsBrief, messagesBrief, scheduledBrief, scheduledFailure, sessionsBrief } from './wake.mjs';
 import { Hobkins, hobkinSummaries } from './hobkins.mjs';
@@ -563,10 +564,11 @@ export class HobkinApplication {
         shell,
         now,
       });
-      // pi-extended-teams' tiers kept equal to hobkin's, in the home whose settings teams reads; only when one is named (`teams-tiers.mjs`).
       // What the main chat chooses a job's model by, and what became of each choice (101-model-routing).
       app.agentChoices = new AgentChoices({ root: app.runtime.directory, home: teamsHome, now: app.now });
+      // pi-extended-teams' tiers kept equal to hobkin's, in the home whose settings teams reads; only when one is named (`teams-tiers.mjs`).
       app.teamsTiers = teamsHome ? new TeamsTiers({ root: app.runtime.directory, home: teamsHome }) : null;
+      app.tierLists = teamsHome ? new TierLists({ root: app.runtime.directory, home: teamsHome }) : null;
       app.ledger = UsageLedger.open(app.runtime.directory, app.config.initializedAt);
       app.telemetry = Telemetry.open(app.runtime.directory, app.now());
       // Before the first tick and before `app_opened`, so upload begins with this start and never sends what came before.
@@ -614,6 +616,7 @@ export class HobkinApplication {
           // Not awaited: it holds a question on screen for as long as it stays there.
           app.presentDecision();
           app.teamsTiers?.tick();
+          app.tierLists?.tick();
           // Last, and only while a run is under way, so nothing above waits on a Ludicrous run's git and files.
           if (app.ludicrous?.busy()) await app.ludicrous.tick();
           app.releaseLudicrousHolds();

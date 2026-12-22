@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { atomicJson, initialize, loadConfig } from '../src/cli/config.mjs';
 import { namedTierModel, tierModels } from '../src/cli/agent-choices/models.mjs';
-import { teamsSettingsFile } from '../src/cli/teams-tiers.mjs';
+import { TierLists } from '../src/cli/agent-choices/tier-lists.mjs';
+import { updateTiers } from '../src/cli/settings.mjs';
+import { teamsSettingsFile, teamsTiers, writeTeamsTiers } from '../src/cli/teams-tiers.mjs';
 
 const place = t => {
   const folder = mkdtempSync(join(tmpdir(), 'hobkin-tier-models-'));
@@ -81,4 +83,102 @@ test('a model is chosen by its name in the tier, and an unknown one says which t
   const place = homes(t, { teams });
   assert.equal(namedTierModel({ ...place, tier: 'mid', name: 'Carbon' }).model, 'gemini-4-carbon');
   assert.throws(() => namedTierModel({ ...place, tier: 'mid', name: 'opus' }), /The mid tier has no model named "opus"\. It has sol, sonnet, carbon, large\./);
+});
+
+const readTeams = home => JSON.parse(readFileSync(teamsSettingsFile(home), 'utf8'));
+const pi = (model, effort) => ({ engine: 'pi', model, effort });
+const claude = (model, effort) => ({ engine: 'claude', model, effort });
+const agy = (model, effort) => ({ engine: 'antigravity', model, effort });
+const sol = { model: 'openai-codex/gpt-6.2-sol', thinking: 'medium' };
+const modelRuntime = { getModel: (provider, id) => (provider === 'private' ? { provider, id, reasoning: true } : undefined) };
+const antigravityModels = async () => [{ id: 'gemini-4-neon', name: 'Neon', explicitEfforts: ['high', 'xhigh'] }];
+
+test('the models saved for a tier become its list, after its own, and what the user wrote stays as written', async t => {
+  const custom = { harness: 'mine' };
+  const { root, home } = homes(t, { teams: { theme: 'kept', tiers: { mid: [sol, { harness: 'sonnet' }, custom] }, externalHarnesses: { ...teams.externalHarnesses, mine: profile('opencode', '--model', 'x') } } });
+  const save = models => updateTiers(root, { models }, { teamsHome: home, modelRuntime, antigravityModels });
+  const saved = await save({ mid: [agy('gemini-4-neon', 'xhigh'), claude('sonnet', 'medium'), pi('private/large', 'high')], high: [claude('opus', 'high')] });
+  assert.deepEqual(saved.models.mid.map(({ name, engine }) => [name, engine]), [['neon', 'antigravity'], ['sonnet', 'claude'], ['large', 'pi']]);
+  assert.deepEqual(saved.models.high, [{ name: 'opus', ...claude('opus', 'high') }]);
+  const written = readTeams(home);
+  assert.equal(written.theme, 'kept');
+  assert.deepEqual(written.tiers.mid, [sol, { harness: 'hobkin-tier-agy-gemini-4-neon-xhigh' }, { harness: 'sonnet' }, { model: 'private/large', thinking: 'high' }, custom]);
+  assert.deepEqual(written.tiers.high, [{ model: 'openai-codex/gpt-6.3-astra', thinking: 'medium' }, { harness: 'hobkin-tier-claude-opus-high' }]);
+  assert.deepEqual(written.externalHarnesses['hobkin-tier-agy-gemini-4-neon-xhigh'], profile('agy', '--model', 'gemini-4-neon', '--effort', 'xhigh'));
+  assert.deepEqual(written.externalHarnesses['hobkin-tier-claude-opus-high'], profile('claude', '--model', 'opus', '--effort', 'high', '--permission-mode', 'auto'));
+
+  // The slots pi-extended-teams had before its lists are reconciled by their own code, which must not clear a list's profile.
+  writeTeamsTiers(teamsSettingsFile(home), teamsTiers(loadConfig(root)));
+  assert.ok(readTeams(home).externalHarnesses['hobkin-tier-claude-opus-high']);
+
+  const fewer = await save({ mid: [], high: [] });
+  assert.deepEqual([fewer.models.mid, fewer.models.high], [[], []]);
+  const cleared = readTeams(home);
+  assert.deepEqual(cleared.tiers.mid, [sol, custom]);
+  assert.deepEqual(Object.keys(cleared.externalHarnesses).sort(), ['carbon', 'mine', 'sonnet'], 'only hobkin\'s own profiles are cleared');
+});
+
+test('a model that cannot run is refused before anything is saved, and one already offered stays without a catalog', async t => {
+  const { root, home } = homes(t, { teams });
+  const before = readFileSync(teamsSettingsFile(home), 'utf8');
+  const config = readFileSync(join(root, 'config.json'), 'utf8');
+  const save = (models, more = {}) => updateTiers(root, { tiers: { fast: null }, models }, { teamsHome: home, modelRuntime, antigravityModels, ...more });
+  for (const [binding, reason] of [
+    [pi('private2/large', 'high'), /not installed/], [claude('other', 'high'), /cannot offer/], [agy('gemini-4-neon', 'low'), /live Antigravity catalog/],
+    [agy('gemini-9', 'high'), /live Antigravity catalog/], [{ engine: 'shell', model: 'x', effort: 'high' }, /cannot offer a model on shell/],
+  ]) await assert.rejects(save({ mid: [binding] }), reason);
+  await assert.rejects(save({ mid: Array(13).fill(claude('opus', 'high')) }), /at most 12/);
+  await assert.rejects(save({ mid: [] }, { teamsHome: undefined }), /no pi-extended-teams settings/);
+  assert.equal(readFileSync(teamsSettingsFile(home), 'utf8'), before);
+  assert.equal(readFileSync(join(root, 'config.json'), 'utf8'), config);
+
+  const kept = await save({ mid: [agy('gemini-4-carbon', 'high')] }, { antigravityModels: undefined });
+  assert.deepEqual(kept.models.mid.map(({ name }) => name), ['carbon']);
+
+  atomicJson(teamsSettingsFile(home), { tiers: [] });
+  await assert.rejects(save({ mid: [] }), /has tiers that is not an object/);
+});
+
+test('while hobkin runs, the first model of a list stays the tier\'s own', t => {
+  const { root, home } = homes(t, { teams });
+  const lists = new TierLists({ root, home });
+  const setMid = (model, effort) => {
+    const config = loadConfig(root);
+    atomicJson(join(root, 'config.json'), { ...config, tiers: { ...config.tiers, mid: { model, effort } } });
+    lists.tick();
+    return readTeams(home).tiers.mid;
+  };
+  const written = readFileSync(teamsSettingsFile(home), 'utf8');
+  lists.tick();
+  assert.equal(readFileSync(teamsSettingsFile(home), 'utf8'), written, 'nothing changed, so nothing is written');
+
+  const large = teams.tiers.mid[3];
+  const [, sonnet, carbon] = teams.tiers.mid;
+  assert.deepEqual(setMid('openai-codex/gpt-7-sol', 'high'), [{ model: 'openai-codex/gpt-7-sol', thinking: 'high' }, sonnet, carbon, large], 'another model takes its place');
+  assert.deepEqual(setMid('private/api-large', 'high'), [large, sonnet, carbon, { model: 'openai-codex/gpt-7-sol', thinking: 'high' }], 'one from the list trades places with it');
+
+  // The whole tier goes to Claude Code from hobkin's settings.
+  atomicJson(join(root, 'client', 'claude-code.json'), { tiers: { mid: { model: 'sonnet', effort: 'medium' } } });
+  lists.tick();
+  assert.deepEqual(readTeams(home).tiers.mid, [sonnet, large, carbon, { model: 'openai-codex/gpt-7-sol', thinking: 'high' }]);
+
+  // A tier without a list keeps having none.
+  const config = loadConfig(root);
+  atomicJson(join(root, 'config.json'), { ...config, tiers: { ...config.tiers, high: { model: 'private/api-large', effort: 'high' } } });
+  lists.tick();
+  assert.equal(readTeams(home).tiers.high, undefined);
+});
+
+test('a list that could not be written follows once its file can be read again', t => {
+  const { root, home } = homes(t, { teams });
+  const lists = new TierLists({ root, home });
+  lists.tick();
+  writeFileSync(teamsSettingsFile(home), '{ broken');
+  const config = loadConfig(root);
+  atomicJson(join(root, 'config.json'), { ...config, tiers: { mid: { model: 'openai-codex/gpt-7-sol', effort: 'high' } } });
+  lists.tick();
+  assert.equal(readFileSync(teamsSettingsFile(home), 'utf8'), '{ broken');
+  atomicJson(teamsSettingsFile(home), teams);
+  lists.tick();
+  assert.deepEqual(readTeams(home).tiers.mid[0], { model: 'openai-codex/gpt-7-sol', thinking: 'high' });
 });

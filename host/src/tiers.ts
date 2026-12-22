@@ -3,7 +3,7 @@
  * `config.json`, and the terminal app sees the same ones. A tier is a model and a thinking level; the two tiers a
  * change review uses, Reviewer and Quick, are kept with them.
  */
-import { AGY_SLOT_NEEDS_TEAMS, type HostTiers, type TiersChange } from '#shared/tiers/tiers.ts'
+import { AGY_SLOT_NEEDS_TEAMS, TIER_IDS, type HostTiers, type TiersChange } from '#shared/tiers/tiers.ts'
 import type { AntigravityModelOption } from '#shared/protocol/antigravity.ts'
 import type { GuardedTierSettings, TierSettings } from 'hobkin/src/cli/settings.mjs'
 
@@ -48,8 +48,12 @@ export async function applyHostTiers(root: string, change: TiersChange, modelRun
   const { updateTiers } = await import('hobkin/src/cli/settings.mjs')
   const capability = await slotCapabilities(teamsHome, options)
   const agySupported = capability?.agy.supported === true
-  if (!agySupported && Object.values(change.slots ?? {}).some(pair => Object.values(pair).some(binding => binding?.engine === 'agy'))) {
-    throw Error(AGY_SLOT_NEEDS_TEAMS)
+  if (!agySupported) {
+    const forSlot = Object.values(change.slots ?? {}).some(pair => Object.values(pair).some(binding => binding?.engine === 'agy'))
+    // One the list has already stays: only a new one needs the package.
+    const offered = change.models && (await readHostTiers(root, teamsHome, options)).models
+    const forTier = TIER_IDS.some(tier => change.models?.[tier]?.some(({ engine, model }) => engine === 'antigravity' && !offered?.[tier].some(known => known.engine === engine && known.model === model)))
+    if (forSlot || forTier) throw Error(AGY_SLOT_NEEDS_TEAMS)
   }
   const settings = { modelRuntime, teamsHome, agySupported, antigravityModels: options?.antigravityModels }
   if (guard) return asHost(await updateTiers(root, change, { ...settings, guard: current => guard.check(asHost(current, capability), guard.version) }), capability)
