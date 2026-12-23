@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { ActivityEntry } from '#shared/protocol/activity.ts'
 import type { TeamsAgent, TeamsAgents, TeamsMessage } from '#shared/protocol/teams.ts'
-import { normalizeAntigravityTool } from './stream.ts'
+import { formatAntigravityToolOutput, normalizeAntigravityTool } from './stream.ts'
 
 /**
  * Projects Antigravity CLI's native subagents (`invoke_subagent`, `swarm`) into Hobkin's existing
@@ -24,7 +24,7 @@ const MAX_SUMMARY_CHARS = 240
 const MAX_RUNS = 100
 const POLL_MS = 2000
 
-const UUID_PATTERN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -130,6 +130,11 @@ export function parseAntigravityTranscript(raw: string, parentConversationId?: s
     const at = Number.isFinite(createdAt) ? createdAt : undefined
 
     if (type === 'PLANNER_RESPONSE') {
+      // A resumed child can have an earlier final answer in the same tail.
+      done = false
+      failed = false
+      reportText = ''
+      endedAt = undefined
       const recModel = textOf(rec.model)
       if (recModel) model = recModel
 
@@ -167,10 +172,8 @@ export function parseAntigravityTranscript(raw: string, parentConversationId?: s
             messages.push({ by: 'agent', text: clip(msg, 2000), ...(at !== undefined ? { at } : {}) })
             if (messages.length > MAX_MESSAGES) messages.shift()
           }
-          if (!parentConversationId || recipient === parentConversationId) {
-            done = true
-            if (msg) reportText = msg
-            if (at !== undefined) endedAt = at
+          if (msg && (!parentConversationId || recipient === parentConversationId)) {
+            progress = clip(oneLine(msg), MAX_PROGRESS_CHARS)
           }
           continue
         }
@@ -187,10 +190,11 @@ export function parseAntigravityTranscript(raw: string, parentConversationId?: s
 
       if (calls.length === 0 && content && status === 'DONE') {
         done = true
-        if (!reportText) reportText = content
+        reportText = content
         if (at !== undefined) endedAt = at
       }
-      if (status === 'ERROR' || status === 'FAILED') {
+      if (status === 'ERROR' || status === 'FAILED' || status === 'CANCELLED') {
+        reportText = content
         failed = true
         done = true
         if (at !== undefined) endedAt = at
@@ -211,65 +215,100 @@ export function parseAntigravityTranscript(raw: string, parentConversationId?: s
   return { model, tokens, phase, progress, steps, messages, done, failed, reportText, endedAt }
 }
 
-/** Extracts `{ conversationId, transcriptPath }` from an `invoke_subagent` tool output string/object. */
+const TOOL_ERROR = Symbol('tool error')
+
+/** ACP can wrap either JSON or text in output/result, or put it in content instead. */
+function resultValue(value: unknown): unknown {
+  for (let depth = 0; depth < 5; depth++) {
+    if (typeof value === 'string') {
+      const text = value.trim()
+      try { value = JSON.parse(text) } catch { return text }
+    } else if (isRecord(value)) {
+      if (value.error || value.isError || value.success === false || value.ok === false ||
+          value.status === 'failed' || value.status === 'cancelled') return TOOL_ERROR
+      if (value.partial || value.truncated || value.nextPageToken || value.hasMore) return null
+      if (value.conversationId || value.conversation_id || value.logAbsoluteUri || value.log_absolute_uri || value.results || value.subagents) return value
+      if (value.output === undefined && value.result === undefined) return value
+      value = value.output ?? value.result
+    } else break
+  }
+  return value
+}
+
+function toolOutput(raw: unknown, content: unknown): unknown {
+  const result = resultValue(raw)
+  if (result === null && raw != null) return null
+  const metadataOnly = isRecord(result) && Object.keys(result).every(key => key === 'metadata' || key === '_meta')
+  if (result != null && result !== '' && !metadataOnly) return result
+  return resultValue(formatAntigravityToolOutput('', undefined, content, false).text)
+}
+
+/** Use a child identity, not an arbitrary UUID mentioned in a tool's prose. */
 export function extractSubagentOutput(
   rawOutput: unknown,
   brainDir: string,
 ): { conversationId: string | null; transcriptPath: string | null } {
-  const tryObject = (obj: Record<string, unknown>) => {
-    const conversationId = textOf(obj.conversationId) || textOf(obj.conversation_id) || null
-    const logUri = textOf(obj.logAbsoluteUri) || textOf(obj.log_absolute_uri)
-    let transcriptPath: string | null = null
-    if (logUri) {
-      try {
-        transcriptPath = logUri.startsWith('file://') ? fileURLToPath(logUri) : logUri
-      } catch {
-        transcriptPath = null
-      }
-    }
-    if (!transcriptPath && conversationId) {
-      transcriptPath = join(brainDir, conversationId, '.system_generated', 'logs', 'transcript.jsonl')
-    }
-    return { conversationId, transcriptPath }
-  }
-
-  if (isRecord(rawOutput)) {
-    const direct = tryObject(rawOutput)
-    if (direct.conversationId || direct.transcriptPath) return direct
-    if (typeof rawOutput.output === 'string') return extractSubagentOutput(rawOutput.output, brainDir)
-    if (typeof rawOutput.result === 'string') return extractSubagentOutput(rawOutput.result, brainDir)
-  }
-
-  if (typeof rawOutput === 'string') {
-    const trimmed = rawOutput.trim()
+  const output = resultValue(rawOutput)
+  const record = isRecord(output) ? output : {}
+  const text = textOf(output)
+  const uri = textOf(record.logAbsoluteUri ?? record.log_absolute_uri) || /file:\/\/[^\s"'}]+transcript\.jsonl/.exec(text)?.[0]
+  let id = textOf(record.conversationId ?? record.conversation_id) ||
+    /["']?conversation[ _]?id["']?\s*[:=]\s*["']?([\w-]+)/i.exec(text)?.[1] ||
+    (UUID_PATTERN.test(text) ? text : '')
+  if (!id && uri) {
     try {
-      const parsed: unknown = JSON.parse(trimmed)
-      if (isRecord(parsed)) return tryObject(parsed)
-    } catch {
-      // Fall through to regex extraction.
-    }
-    const uriMatch = /file:\/\/[^\s"'}]+transcript\.jsonl/.exec(trimmed)
-    const idMatch = /"conversationId"\s*:\s*"([^"]+)"/.exec(trimmed) ?? UUID_PATTERN.exec(trimmed)
-    const conversationId = idMatch?.[1] ?? idMatch?.[0] ?? null
-    let transcriptPath: string | null = null
-    if (uriMatch) {
-      try {
-        transcriptPath = fileURLToPath(uriMatch[0])
-      } catch {
-        transcriptPath = null
-      }
-    }
-    if (!transcriptPath && conversationId) {
-      transcriptPath = join(brainDir, conversationId, '.system_generated', 'logs', 'transcript.jsonl')
-    }
-    return { conversationId, transcriptPath }
+      const path = uri.startsWith('file://') ? fileURLToPath(uri) : uri
+      id = /\/([\w-]+)\/\.system_generated\/logs\/transcript\.jsonl$/.exec(path)?.[1] ?? ''
+    } catch { /* Malformed URI. */ }
   }
+  if (!/^[\w-]+$/.test(id)) return { conversationId: null, transcriptPath: null }
+  return { conversationId: id, transcriptPath: join(brainDir, id, '.system_generated', 'logs', 'transcript.jsonl') }
+}
 
-  return { conversationId: null, transcriptPath: null }
+interface HelperCall {
+  name: string
+  parent: string | null
+  args: Record<string, unknown>
+  targets: TrackedAgent[]
+}
+
+interface TrackedRun {
+  rows: Map<string, TrackedAgent>
+  // A null receipt consumes duplicate terminal deltas without retaining prompts or targets.
+  calls: Map<string, HelperCall | null>
+}
+
+const active = (row: TrackedAgent) => row.agent.state === 'running' || row.agent.state === 'queued'
+
+/** Return only rows the result actually covers, from the roster at request time. */
+function stoppedRows(call: HelperCall, output: unknown): TrackedAgent[] {
+  const { args, targets } = call
+  const action = textOf(args.Action ?? args.action)
+  const record = isRecord(output) ? output : {}
+  if (action === 'list' && call.name === 'manage_subagents') {
+    // Partial, malformed and filtered listings cannot prove an individual child disappeared.
+    const rows = Array.isArray(output) ? output : record.subagents
+    return Array.isArray(rows) && !rows.length && Object.keys(args).every(key => key === 'Action' || key === 'action') ? targets : []
+  }
+  if (action !== 'kill' && action !== 'kill_all') return []
+  const receipt = /^Successfully killed (\d+) subagent\(s\) and their descendants\.(?:\nKilled roles: [^\n]*)?$/.exec(textOf(output))
+  const count = receipt ? Number(receipt[1]) : undefined
+  const confirmed = count !== undefined ? count > 0 : record.success === true || record.ok === true
+  if (call.name === 'swarm') {
+    return confirmed ? targets.filter(row => row.agent.name === args.name) : []
+  }
+  if (action === 'kill_all' && output === 'No active subagents to kill.') return targets
+  if (!confirmed) return []
+  if (action === 'kill_all') return targets
+  const ids = args.ConversationIds ?? args.conversationIds ?? args.conversation_ids
+  if (!Array.isArray(ids) || !ids.every(id => typeof id === 'string' && id)) return []
+  const requested = new Set(ids)
+  if (count !== undefined && count !== requested.size) return []
+  return targets.filter(row => row.conversationId && requested.has(row.conversationId))
 }
 
 interface TrackedAgent {
-  runId: string
+  launched: boolean
   toolCallId: string
   parentSessionId: string | null
   conversationId: string | null
@@ -296,7 +335,7 @@ export class AntigravitySubagents {
   private readonly pollMs: number
   private readonly onChange?: () => void
   private readonly now: () => number
-  private readonly byRun = new Map<string, Map<string, TrackedAgent>>()
+  private readonly byRun = new Map<string, TrackedRun>()
   private timer: NodeJS.Timeout | null = null
   private version = 0
   private cached: { from: unknown; version: number; merged: TeamsAgents } | null = null
@@ -318,10 +357,10 @@ export class AntigravitySubagents {
     this.onChange?.()
   }
 
-  private ensureRun(runId: string): Map<string, TrackedAgent> {
+  private ensureRun(runId: string): TrackedRun {
     let map = this.byRun.get(runId)
     if (!map) {
-      map = new Map()
+      map = { rows: new Map(), calls: new Map() }
       this.byRun.set(runId, map)
       for (const oldest of this.byRun.keys()) {
         if (this.byRun.size <= MAX_RUNS) break
@@ -337,53 +376,85 @@ export class AntigravitySubagents {
     parentSessionId: string | null,
     update: {
       toolCallId: string
-      rawName: string
+      rawName?: string
+      title?: string
+      content?: unknown
       rawArgs?: Record<string, unknown>
       rawOutput?: unknown
       status?: string
     },
     onReport?: (event: Record<string, unknown>) => void,
   ): void {
-    const { toolCallId, rawName, rawArgs = {}, rawOutput, status } = update
+    const { toolCallId } = update
     if (!runId || !toolCallId) return
+    const prior = this.byRun.get(runId)?.calls.get(toolCallId)
+    if (prior === null || (prior && (prior.parent !== parentSessionId || (update.rawName && prior.name !== update.rawName)))) return
+    const name = prior?.name || update.rawName || update.title
+    if (name !== 'invoke_subagent' && name !== 'swarm' && name !== 'manage_subagents') return
 
-    if (rawName === 'invoke_subagent') {
-      this.observeInvokeSubagent(runId, parentSessionId, toolCallId, rawArgs, rawOutput, status, onReport)
-      return
+    const run = this.ensureRun(runId)
+    const args = { ...prior?.args, ...update.rawArgs }
+    const control = name === 'manage_subagents' || (name === 'swarm' && args.action !== 'add')
+    const call: HelperCall = {
+      name, parent: parentSessionId, args,
+      targets: prior?.targets ?? (control ? [...run.rows.values()].filter(row =>
+        row.parentSessionId === parentSessionId && active(row) && row.launched &&
+        (name === 'swarm') === (row.agent.group === 'swarm')) : []),
     }
-    if (rawName === 'swarm') {
-      this.observeSwarm(runId, parentSessionId, toolCallId, rawArgs, status, onReport)
+    const output = toolOutput(update.rawOutput, update.content)
+    const status = update.status === 'completed' && output === TOOL_ERROR ? 'failed' : update.status
+    const terminal = status === 'failed' || status === 'cancelled' || status === 'completed'
+    run.calls.set(toolCallId, terminal ? null : call)
+    if (name === 'invoke_subagent') {
+      const specs = Array.isArray(args.Subagents) ? args.Subagents.filter(isRecord) : []
+      const children = specs.length ? specs : [args]
+      const results = isRecord(output) ? output.results ?? output : output
+      const receipts = Array.isArray(results) ? results : [results]
+      let changed = false
+      for (const [index, spec] of children.entries()) {
+        // The first child keeps the provisional row even when args arrive in a later delta.
+        const key = index === 0 ? toolCallId : `${toolCallId}:${index}`
+        const receipt = receipts.length === children.length ? receipts[index] : undefined
+        if (this.observeInvokeSubagent(run.rows, parentSessionId, key, spec, receipt, status, onReport)) changed = true
+      }
+      if (changed) this.touch()
+    } else if (name === 'swarm' && args.action === 'add') {
+      this.observeSwarm(run.rows, parentSessionId, toolCallId, args, status, onReport)
+    } else if (status === 'completed') {
+      this.settle(stoppedRows(call, output))
     }
   }
 
   private observeInvokeSubagent(
-    runId: string,
+    runMap: Map<string, TrackedAgent>,
     parentSessionId: string | null,
     toolCallId: string,
     rawArgs: Record<string, unknown>,
     rawOutput: unknown,
     status: string | undefined,
     onReport?: (event: Record<string, unknown>) => void,
-  ): void {
-    const runMap = this.ensureRun(runId)
+  ): boolean {
     let tracked = runMap.get(toolCallId)
+    if (tracked && (!active(tracked) || tracked.parentSessionId !== parentSessionId)) return false
+    let changed = false
     const nowMs = this.now()
 
-    if (!tracked) {
+    if (!tracked || (!tracked.launched && tracked.agent.name === 'Subagent' && (rawArgs.Role || rawArgs.TypeName))) {
+      changed = true
       const role = textOf(rawArgs.Role).trim()
       const typeName = textOf(rawArgs.TypeName).trim()
       const prompt = clip(textOf(rawArgs.Prompt).trim(), MAX_TASK_CHARS)
       const model = textOf(rawArgs.Model).trim()
       const name = role || typeName || 'Subagent'
       tracked = {
-        runId,
+        launched: false,
         toolCallId,
         parentSessionId,
         conversationId: null,
         transcriptPath: null,
         lastStatKey: null,
         reported: false,
-        onReport,
+        onReport: tracked?.onReport ?? onReport,
         agent: {
           key: toolCallId,
           name,
@@ -392,123 +463,131 @@ export class AntigravitySubagents {
           ...(model && model !== 'inherit' ? { model } : {}),
           state: 'running',
           phase: 'starting',
-          startedAt: nowMs,
+          startedAt: tracked?.agent.startedAt ?? nowMs,
           from: 'antigravity',
           messages: prompt ? [{ by: 'run', text: prompt, at: nowMs }] : [],
         },
       }
       runMap.set(toolCallId, tracked)
-      this.touch()
     } else if (onReport && !tracked.onReport) {
       tracked.onReport = onReport
     }
 
     if (status === 'failed' || status === 'cancelled') {
-      if (tracked.agent.state === 'running' || tracked.agent.state === 'queued') {
-        tracked.agent = { ...tracked.agent, state: 'failed', endedAt: nowMs }
-        this.emitReport(tracked, false, typeof rawOutput === 'string' ? rawOutput : 'Subagent failed.')
-        this.touch()
-      }
-      return
+      tracked.agent = { ...tracked.agent, state: 'failed', endedAt: nowMs }
+      this.emitReport(tracked, false, textOf(rawOutput) || 'Subagent failed.')
+      return true
     }
 
-    if (rawOutput !== undefined) {
-      const { conversationId, transcriptPath } = extractSubagentOutput(rawOutput, this.brainDir)
-      if (conversationId && !tracked.conversationId) tracked.conversationId = conversationId
-      if (transcriptPath && !tracked.transcriptPath) tracked.transcriptPath = transcriptPath
-      if (tracked.transcriptPath) {
-        this.pollOne(tracked)
-        this.ensurePolling()
+    // The tool returns when the child starts. Only the child's own transcript can report success.
+    if (status === 'completed') tracked.launched = true
+    if (!tracked.transcriptPath && rawOutput) {
+      const child = extractSubagentOutput(rawOutput, this.brainDir)
+      if (child.conversationId && child.conversationId !== parentSessionId) {
+        tracked.conversationId = child.conversationId
+        tracked.transcriptPath = child.transcriptPath
+        tracked.launched = true
       }
     }
+    if (tracked.transcriptPath) {
+      if (this.pollOne(tracked)) changed = true
+      if (active(tracked)) this.ensurePolling()
+    }
+    return changed
   }
 
   private observeSwarm(
-    runId: string,
+    runMap: Map<string, TrackedAgent>,
     parentSessionId: string | null,
     toolCallId: string,
     rawArgs: Record<string, unknown>,
     status: string | undefined,
     onReport?: (event: Record<string, unknown>) => void,
   ): void {
-    const action = textOf(rawArgs.action)
-    const runMap = this.ensureRun(runId)
     const nowMs = this.now()
+    const failed = status === 'failed' || status === 'cancelled'
+    const baseName = textOf(rawArgs.name).trim() || 'worker'
+    const brief = clip(textOf(rawArgs.brief).trim(), MAX_TASK_CHARS)
+    const model = textOf(rawArgs.model).trim()
+    const tasks = Array.isArray(rawArgs.tasks) ? rawArgs.tasks.filter((t): t is string => typeof t === 'string') : null
+    const count = typeof rawArgs.n === 'number' && rawArgs.n > 1 ? Math.min(16, Math.floor(rawArgs.n)) : 1
+    const names = tasks && tasks.length > 0
+      ? tasks.map((_, i) => `${baseName}-${i + 1}`)
+      : count > 1
+        ? Array.from({ length: count }, (_, i) => `${baseName}-${i + 1}`)
+        : [baseName]
 
-    if (action === 'add') {
-      const baseName = textOf(rawArgs.name).trim() || 'worker'
-      const brief = clip(textOf(rawArgs.brief).trim(), MAX_TASK_CHARS)
-      const model = textOf(rawArgs.model).trim()
-      const tasks = Array.isArray(rawArgs.tasks) ? rawArgs.tasks.filter((t): t is string => typeof t === 'string') : null
-      const count = typeof rawArgs.n === 'number' && rawArgs.n > 1 ? Math.min(16, Math.floor(rawArgs.n)) : 1
-      const names = tasks && tasks.length > 0
-        ? tasks.map((_, i) => `${baseName}-${i + 1}`)
-        : count > 1
-          ? Array.from({ length: count }, (_, i) => `${baseName}-${i + 1}`)
-          : [baseName]
+    let changed = false
+    for (const [idx, workerName] of names.entries()) {
+      const key = `swarm:${workerName}`
+      const previous = runMap.get(key)
+      if (previous) {
+        if (previous.toolCallId === `${toolCallId}:${workerName}` && active(previous)) {
+          if (status === 'completed') previous.launched = true
+          if (failed) {
+            previous.agent = { ...previous.agent, state: 'failed', endedAt: nowMs }
+            changed = true
+          }
+        }
+        continue
+      }
+      const slice = tasks?.[idx]
+      const task = slice ? clip(`${slice}\n\n${brief}`.trim(), MAX_TASK_CHARS) : brief
+      runMap.set(key, {
+        launched: status === 'completed',
+        toolCallId: `${toolCallId}:${workerName}`,
+        parentSessionId,
+        conversationId: null,
+        transcriptPath: null,
+        lastStatKey: null,
+        reported: false,
+        onReport,
+        agent: {
+          key,
+          name: workerName,
+          task,
+          group: 'swarm',
+          ...(model ? { model } : {}),
+          state: failed ? 'failed' : 'running',
+          ...(failed ? { endedAt: nowMs } : {}),
+          startedAt: nowMs,
+          from: 'antigravity',
+          messages: task ? [{ by: 'run', text: task, at: nowMs }] : [],
+        },
+      })
+      changed = true
+    }
+    if (changed) this.touch()
+  }
 
-      let changed = false
-      for (const [idx, workerName] of names.entries()) {
-        const key = `swarm:${workerName}`
-        if (runMap.has(key)) continue
-        const slice = tasks?.[idx]
-        const task = slice ? clip(`${slice}\n\n${brief}`.trim(), MAX_TASK_CHARS) : brief
-        runMap.set(key, {
-          runId,
-          toolCallId: `${toolCallId}:${workerName}`,
-          parentSessionId,
-          conversationId: null,
-          transcriptPath: null,
-          lastStatKey: null,
-          reported: false,
-          onReport,
-          agent: {
-            key,
-            name: workerName,
-            task,
-            group: 'swarm',
-            ...(model ? { model } : {}),
-            state: status === 'failed' ? 'failed' : 'running',
-            startedAt: nowMs,
-            from: 'antigravity',
-            messages: task ? [{ by: 'run', text: task, at: nowMs }] : [],
-          },
-        })
-        changed = true
-      }
-      if (changed) this.touch()
-    } else if (action === 'kill') {
-      const name = textOf(rawArgs.name).trim()
-      const tracked = runMap.get(`swarm:${name}`)
-      if (tracked && (tracked.agent.state === 'running' || tracked.agent.state === 'queued')) {
-        tracked.agent = { ...tracked.agent, state: 'done', endedAt: nowMs }
-        this.touch()
-      }
+  /** Read any last report before retiring a stopped or unobserved child. Never invent success. */
+  private settle(rows: Iterable<TrackedAgent>): void {
+    let changed = false
+    for (const tracked of rows) {
+      if (!active(tracked)) continue
+      this.pollOne(tracked)
+      if (active(tracked)) tracked.agent = { ...tracked.agent, state: 'unknown', endedAt: this.now() }
+      changed = true
+    }
+    if (changed) {
+      this.touch()
+      this.stopPollingIfIdle()
     }
   }
 
-  /** Marks any still-running subagents of a finished run as settled (`done` after a final poll, or `unknown`). */
   finishRun(runId: string): void {
-    const runMap = this.byRun.get(runId)
-    if (!runMap) return
-    let changed = false
-    for (const tracked of runMap.values()) {
-      if (tracked.transcriptPath) this.pollOne(tracked)
-      if (tracked.agent.state === 'running' || tracked.agent.state === 'queued') {
-        tracked.agent = { ...tracked.agent, state: 'done', endedAt: tracked.agent.endedAt ?? this.now() }
-        changed = true
-      }
-    }
-    if (changed) this.touch()
-    this.stopPollingIfIdle()
+    const run = this.byRun.get(runId)
+    if (!run) return
+    run.calls.clear()
+    this.settle(run.rows.values())
   }
 
   /** Polls all active subagents with known transcript files. Exposed for deterministic unit tests. */
   pollNow(): void {
     let anyChanged = false
     for (const runMap of this.byRun.values()) {
-      for (const tracked of runMap.values()) {
-        if (tracked.agent.state !== 'running' && tracked.agent.state !== 'queued') continue
+      for (const tracked of runMap.rows.values()) {
+        if (!active(tracked)) continue
         if (this.pollOne(tracked)) anyChanged = true
       }
     }
@@ -534,7 +613,7 @@ export class AntigravitySubagents {
     const parsed = parseAntigravityTranscript(tail.text, tracked.parentSessionId)
     const prev = tracked.agent
     const nextState = parsed.failed ? 'failed' : parsed.done ? 'done' : prev.state
-    const initialMessages = prev.messages?.slice(0, 1) ?? []
+    const initialMessages = prev.messages?.filter(message => message.by === 'run') ?? []
     const combinedMessages = [...initialMessages, ...parsed.messages].slice(-MAX_MESSAGES)
 
     const next: TeamsAgent = {
@@ -586,8 +665,8 @@ export class AntigravitySubagents {
   private stopPollingIfIdle(): void {
     if (!this.timer) return
     for (const runMap of this.byRun.values()) {
-      for (const tracked of runMap.values()) {
-        if ((tracked.agent.state === 'running' || tracked.agent.state === 'queued') && tracked.transcriptPath) {
+      for (const tracked of runMap.rows.values()) {
+        if (active(tracked) && tracked.transcriptPath) {
           return
         }
       }
@@ -606,8 +685,8 @@ export class AntigravitySubagents {
 
     const merged: Record<string, readonly TeamsAgent[]> = existing ? { ...existing } : {}
     for (const [runId, runMap] of this.byRun.entries()) {
-      if (runMap.size === 0) continue
-      const ours = [...runMap.values()].map((t) => t.agent)
+      if (runMap.rows.size === 0) continue
+      const ours = [...runMap.rows.values()].map((t) => t.agent)
       merged[runId] = merged[runId]?.length ? [...merged[runId]!, ...ours] : ours
     }
     this.cached = { from: existing, version: this.version, merged }
@@ -617,7 +696,7 @@ export class AntigravitySubagents {
   /** Snapshot of tracked subagents for a single run (used in tests). */
   forRun(runId: string): TeamsAgent[] {
     const map = this.byRun.get(runId)
-    return map ? [...map.values()].map((t) => t.agent) : []
+    return map ? [...map.rows.values()].map((t) => t.agent) : []
   }
 
   close(): void {

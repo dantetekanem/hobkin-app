@@ -607,23 +607,18 @@ async function runTurn(
         reportBinding()
       }
 
-      if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
-        const rawName = textOf(update.name)
-        const toolCallId = textOf(update.toolCallId)
-        if ((rawName === 'invoke_subagent' || rawName === 'swarm') && toolCallId) {
-          setup.subagents?.observeTool(
-            runId,
-            sessionId,
-            {
-              toolCallId,
-              rawName,
-              rawArgs: isRecord(update.args) ? update.args : isRecord(update.rawInput) ? update.rawInput : undefined,
-              rawOutput: update.rawOutput,
-              status: textOf(update.status) || undefined,
-            },
-            (reportEvent) => emit([reportEvent]),
-          )
-        }
+      // ACP deltas may carry only the call ID. Don't admit replayed or foreign session events.
+      if (promptActive && sessionId && (!params.sessionId || params.sessionId === sessionId) &&
+          (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update')) {
+        setup.subagents?.observeTool(runId, sessionId, {
+          toolCallId: textOf(update.toolCallId),
+          rawName: textOf(update.name),
+          title: textOf(update.title),
+          rawArgs: isRecord(update.args) ? update.args : isRecord(update.rawInput) ? update.rawInput : undefined,
+          rawOutput: update.rawOutput,
+          content: update.content,
+          status: textOf(update.status),
+        }, (reportEvent) => emit([reportEvent]))
       }
 
       if (maintenanceText !== null && (update.sessionUpdate === 'agent_message_chunk' || update.sessionUpdate === 'agent_thought_chunk')) {

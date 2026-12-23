@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import type { TeamsAgents } from '#shared/protocol/teams.ts'
 import { AntigravitySubagents, parseAntigravityTranscript } from '../src/antigravity/subagents.ts'
 
-test('parseAntigravityTranscript extracts steps, model, tokens, progress, messages, and completion', () => {
+test('planner tool completion and messages to the parent are progress, not a final answer', () => {
   const raw = [
     JSON.stringify({
       type: 'PLANNER_RESPONSE',
@@ -36,11 +36,137 @@ test('parseAntigravityTranscript extracts steps, model, tokens, progress, messag
   const parsed = parseAntigravityTranscript(raw, 'parent-1')
   assert.equal(parsed.model, 'gemini-4-neon')
   assert.equal(parsed.tokens, 2000)
-  assert.equal(parsed.done, true)
+  assert.equal(parsed.done, false)
   assert.equal(parsed.failed, false)
-  assert.match(parsed.reportText, /Found all host routes cleanly/)
+  assert.equal(parsed.reportText, '')
   assert.ok(parsed.steps.some((step) => step.kind === 'tool' && step.name === 'read' && step.state === 'completed'))
   assert.ok(parsed.messages.some((msg) => msg.by === 'agent' && msg.text.includes('Found all host routes')))
+})
+
+test('the first and final transcript reads invalidate cached snapshots and publish exactly one terminal report', t => {
+  const brainDir = mkdtempSync(join(tmpdir(), 'hobkin-agy-cache-'))
+  t.after(() => rmSync(brainDir, { recursive: true, force: true }))
+  const logs = join(brainDir, 'child', '.system_generated', 'logs')
+  mkdirSync(logs, { recursive: true })
+  const write = (status: string, content: string) => writeFileSync(join(logs, 'transcript.jsonl'),
+    JSON.stringify({ type: 'PLANNER_RESPONSE', status, content }))
+  const base: { teamsAgents: TeamsAgents } = { teamsAgents: {} }
+  const snapshots: TeamsAgents[] = []
+  const reports: unknown[] = []
+  const tracker = new AntigravitySubagents({ brainDir, onChange: () => snapshots.push(tracker.merge(base).teamsAgents) })
+  t.after(() => tracker.close())
+  const call = { toolCallId: 'launch', rawName: 'invoke_subagent' }
+  tracker.observeTool('r', 'p', call, event => reports.push(event))
+  write('RUNNING', 'Reading files')
+  tracker.observeTool('r', 'p', { ...call, status: 'completed', rawOutput: { conversationId: 'child' } })
+  assert.equal(snapshots.at(-1)?.r[0].progress, 'Reading files')
+  assert.equal(snapshots.at(-1)?.r[0].state, 'running')
+  write('DONE', 'Files checked.')
+  tracker.finishRun('r')
+  assert.equal(snapshots.at(-1)?.r[0].state, 'done')
+  assert.equal(snapshots[0].r[0].state, 'running')
+  assert.equal(reports.length, 1)
+  assert.equal(snapshots.length, 3)
+})
+
+test('only confirmed native stops affect their own run, session and targets; late results cannot reopen rows', t => {
+  const tracker = new AntigravitySubagents({ brainDir: '/nonexistent', now: () => 42 })
+  t.after(() => tracker.close())
+  const launch = (run: string, id: string) => tracker.observeTool(run, 'p', {
+    toolCallId: id, rawName: 'invoke_subagent', status: 'completed', rawOutput: { conversationId: id },
+  })
+  for (const run of ['r', 'other']) for (const id of ['a', 'b']) launch(run, id)
+  const states = (run = 'r') => tracker.forRun(run).map(a => a.state)
+  const success = 'Successfully killed 1 subagent(s) and their descendants.\nKilled roles: worker'
+  for (const [id, status, rawOutput] of [
+    ['cancel', 'cancelled', success], ['fail', 'failed', success], ['error', 'completed', { error: 'not allowed' }],
+    ['ambiguous', 'completed', 'Request sent.'], ['partial', 'completed', 'Successfully killed 0 subagent(s) and their descendants.'],
+  ] as const) {
+    tracker.observeTool('r', 'p', { toolCallId: id, rawName: 'manage_subagents', rawArgs: { Action: 'kill_all' }, status, rawOutput })
+    assert.deepEqual(states(), ['running', 'running'])
+  }
+  tracker.observeTool('r', 'p', { toolCallId: 'k', rawName: 'manage_subagents', rawArgs: { Action: 'kill', ConversationIds: ['a'] } })
+  tracker.observeTool('r', 'other', { toolCallId: 'k', rawName: '', status: 'completed', rawOutput: success })
+  tracker.observeTool('other', 'p', { toolCallId: 'k', rawName: '', status: 'completed', rawOutput: success })
+  assert.deepEqual(states(), ['running', 'running'])
+  tracker.observeTool('r', 'p', { toolCallId: 'k', rawName: '', status: 'completed', rawOutput: { output: success } })
+  assert.deepEqual(states(), ['unknown', 'running'])
+  assert.equal(tracker.forRun('r')[0].endedAt, 42)
+  tracker.observeTool('r', 'p', { toolCallId: 'all', rawName: 'manage_subagents', rawArgs: { action: 'kill_all' }, status: 'in_progress' })
+  launch('r', 'later')
+  tracker.observeTool('r', 'p', { toolCallId: 'all', rawName: '', status: 'completed', rawOutput: success })
+  launch('r', 'a')
+  assert.deepEqual(states(), ['unknown', 'unknown', 'running'])
+  assert.deepEqual(states('other'), ['running', 'running'])
+})
+
+test('an explicit empty list retires 12 stale launches, not pending launches, swarm workers or later children', t => {
+  const tracker = new AntigravitySubagents({ brainDir: '/nonexistent' })
+  t.after(() => tracker.close())
+  for (let i = 0; i < 12; i++) tracker.observeTool('r', 'p', {
+    rawName: 'invoke_subagent', toolCallId: String(i), status: 'completed', rawOutput: i ? { conversationId: `child-${i}` } : undefined,
+  })
+  tracker.observeTool('r', 'p', { rawName: 'swarm', toolCallId: 'add', rawArgs: { action: 'add', name: 'worker' }, status: 'completed' })
+  tracker.observeTool('r', 'p', { rawName: 'invoke_subagent', toolCallId: 'pending' })
+  const list = { rawName: 'manage_subagents', rawArgs: { Action: 'list' }, status: 'completed' }
+  tracker.observeTool('r', 'p', { ...list, toolCallId: 'bad-list', rawOutput: 'not a list' })
+  assert.equal(tracker.forRun('r').filter(a => a.state === 'running').length, 14)
+  tracker.observeTool('r', 'p', { ...list, toolCallId: 'list', rawOutput: '[]' })
+  assert.deepEqual(tracker.forRun('r').filter(a => a.state === 'running').map(a => a.name), ['worker', 'Subagent'])
+  tracker.finishRun('r')
+  assert.ok(tracker.forRun('r').every(a => a.state === 'unknown'))
+})
+
+test('batched launches retain separate identities, including when arguments arrive after the title', t => {
+  const tracker = new AntigravitySubagents({ brainDir: '/nonexistent' })
+  t.after(() => tracker.close())
+  tracker.observeTool('r', 'p', { toolCallId: 'batch', title: 'invoke_subagent' })
+  tracker.observeTool('r', 'p', { toolCallId: 'batch', rawArgs: { Subagents: [{ Role: 'A' }, { Role: 'B' }] },
+    rawOutput: { results: [{ conversationId: 'first' }, { conversationId: 'second' }] }, status: 'completed' })
+  const kill = { rawName: 'manage_subagents', rawArgs: { Action: 'kill', ConversationIds: ['second'] }, status: 'completed' }
+  tracker.observeTool('r', 'p', { ...kill, toolCallId: 'bad', rawOutput: { success: false },
+    content: [{ type: 'text', text: 'Successfully killed 1 subagent(s) and their descendants.' }] })
+  assert.deepEqual(tracker.forRun('r').map(a => [a.name, a.state]), [['A', 'running'], ['B', 'running']])
+  tracker.observeTool('r', 'p', { ...kill, toolCallId: 'good', rawOutput: { success: true } })
+  assert.deepEqual(tracker.forRun('r').map(a => a.state), ['running', 'unknown'])
+})
+
+test('failed and cancelled launches publish once; completed tool results alone never produce a success report', t => {
+  const tracker = new AntigravitySubagents({ brainDir: '/nonexistent' })
+  t.after(() => tracker.close())
+  const reports: unknown[] = []
+  for (const id of ['failed', 'cancelled', 'completed']) {
+    tracker.observeTool('r', 'p', { rawName: 'invoke_subagent', toolCallId: id }, e => reports.push(e.ok))
+    tracker.observeTool('r', 'p', { toolCallId: id, status: id, rawOutput: 'Tool finished' })
+    tracker.observeTool('r', 'p', { toolCallId: id, status: 'failed' })
+  }
+  assert.deepEqual(tracker.forRun('r').map(a => a.state), ['failed', 'failed', 'running'])
+  assert.deepEqual(reports, [false, false])
+})
+
+test('native identity beats display output, and an explicit launch error cannot leave a ghost', t => {
+  const tracker = new AntigravitySubagents({ brainDir: '/nonexistent' })
+  t.after(() => tracker.close())
+  const launch = { rawName: 'invoke_subagent', status: 'completed' }
+  tracker.observeTool('r', 'p', { ...launch, toolCallId: 'a', rawOutput: { conversationId: 'child', output: 'Started' } })
+  tracker.observeTool('r', 'p', { ...launch, toolCallId: 'b', rawOutput: { error: 'Quota exhausted' } })
+  tracker.observeTool('r', 'p', { toolCallId: 'stop', rawName: 'manage_subagents', status: 'completed',
+    rawArgs: { Action: 'kill', ConversationIds: ['child'] }, rawOutput: { metadata: {} },
+    content: [{ type: 'text', text: 'Successfully killed 1 subagent(s) and their descendants.' }] })
+  assert.deepEqual(tracker.forRun('r').map(a => a.state), ['unknown', 'failed'])
+})
+
+test('swarm kill needs a successful result; admission alone does not end a worker', t => {
+  const tracker = new AntigravitySubagents()
+  t.after(() => tracker.close())
+  tracker.observeTool('r', 'p', { rawName: 'swarm', toolCallId: 'add', rawArgs: { action: 'add', name: 'w' }, status: 'completed' })
+  const kill = { rawName: 'swarm', toolCallId: 'kill', rawArgs: { action: 'kill', name: 'w' } }
+  tracker.observeTool('r', 'p', kill)
+  assert.equal(tracker.forRun('r')[0].state, 'running')
+  tracker.observeTool('r', 'p', { ...kill, status: 'failed' })
+  assert.equal(tracker.forRun('r')[0].state, 'running')
+  tracker.observeTool('r', 'p', { ...kill, toolCallId: 'retry', status: 'completed', rawOutput: { success: true } })
+  assert.equal(tracker.forRun('r')[0].state, 'unknown')
 })
 
 test('AntigravitySubagents tracks invoke_subagent and swarm, merges into snapshot.teamsAgents, and emits subagent_report', () => {
@@ -120,9 +246,10 @@ test('AntigravitySubagents tracks invoke_subagent and swarm, merges into snapsho
       toolCallId: 'tc-sw-2',
       rawName: 'swarm',
       rawArgs: { action: 'kill', name: 'tester' },
+      rawOutput: { success: true },
       status: 'completed',
     })
-    assert.ok(tracker.forRun('hobkin.abc.1').some((a) => a.name === 'tester' && a.state === 'done'))
+    assert.ok(tracker.forRun('hobkin.abc.1').some((a) => a.name === 'tester' && a.state === 'unknown'))
 
     // 4. Child transcript completes -> updates state to done and emits subagent_report once.
     writeFileSync(

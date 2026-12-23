@@ -9,6 +9,7 @@ import { atomicJson, initialize } from 'hobkin/src/cli/config.mjs'
 import { ANTIGRAVITY_DEFAULTS } from '#shared/protocol/antigravity.ts'
 import { KeptAcpSessions } from '../src/antigravity/acp-client.ts'
 import { AntigravityCommands } from '../src/antigravity/commands.ts'
+import { AntigravitySubagents } from '../src/antigravity/subagents.ts'
 import {
   matchesTranscriptUserInput,
   runAntigravityHarness,
@@ -168,6 +169,21 @@ rl.on('line', (line) => {
     }
     const text = (msg.params.prompt || []).map((b) => b.text || '').join(' ');
 
+    if (text === 'helper-activity') {
+      const update = (toolCallId, fields, owner = sessionId) => send({ method: 'session/update', params: {
+        sessionId: owner, update: { sessionUpdate: fields.name ? 'tool_call' : 'tool_call_update', toolCallId, ...fields },
+      } });
+      update('a', { name: 'invoke_subagent', rawInput: { Role: 'Inspector' } });
+      update('a', { status: 'completed', rawOutput: {}, content: [{ type: 'content', content: { type: 'text', text: '{"conversationId":"child"}' } }] });
+      update('b', { name: 'invoke_subagent', args: { Role: 'Writer' } });
+      update('b', { status: 'completed', rawOutput: { conversation_id: 'writer' } });
+      update('b', { status: 'failed' }, 'another-session');
+      update('stop', { name: 'manage_subagents', rawInput: { Action: 'kill', ConversationIds: ['writer'] } });
+      update('stop', { status: 'completed', content: [{ type: 'text', text: 'Successfully killed 1 subagent(s) and their descendants.' }] });
+      update('sw', { name: 'swarm', args: { action: 'add', name: 'scout' } });
+      update('sw', { status: 'failed' });
+      return send({ id: msg.id, result: { stopReason: 'end_turn' } });
+    }
     if (text === 'quota-error') return send({ id: msg.id, error: { code: -32603, message: 'Request failed', data: { status: 429, retryAfter: 12 } } });
     if (text === 'quota-warning' || text === 'quota-after-work') {
       if (text === 'quota-after-work') {
@@ -310,6 +326,28 @@ rl.on('line', (line) => {
   chmodSync(script, 0o755)
   return script
 }
+
+test('ACP nameless updates publish child reports and confirmed stops before the prompt ends', async t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'hobkin-agy-helpers-'))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  const logs = join(cwd, 'child', '.system_generated', 'logs')
+  mkdirSync(logs, { recursive: true })
+  writeFileSync(join(logs, 'transcript.jsonl'), JSON.stringify({ type: 'PLANNER_RESPONSE', status: 'DONE', content: 'All clear.' }))
+  const subagents = new AntigravitySubagents({ brainDir: cwd })
+  t.after(() => subagents.close())
+  const states: string[][] = []
+  const reports: unknown[] = []
+  const result = await runAntigravityHarness({ cwd, id: 'req', prompt: 'helper-activity', sessionFile: join(cwd, 'turn.jsonl') }, {
+    onEvent(event) {
+      if (event.type === 'tool_execution_end') states.push(subagents.forRun('run').map(a => a.state))
+      if (event.type === 'subagent_report') reports.push([event.name, event.ok, event.text])
+    },
+  }, { agy: makeFakeAgy(cwd, join(cwd, 'rpc.jsonl')), settings: ANTIGRAVITY_DEFAULTS, title: 'Test', directions: '',
+    ask: async () => null, brainDir: cwd, runId: 'run', subagents })
+  assert.equal(result.status, 'completed', result.error)
+  assert.deepEqual(states, [['done'], ['done', 'running'], ['done', 'unknown'], ['done', 'unknown', 'failed']])
+  assert.deepEqual(reports, [['Inspector', true, 'All clear.']])
+})
 
 test('Antigravity terminal quota warning and ACP failure carry reset time, but chat and failed resume do not', async t => {
   const cwd = mkdtempSync(join(tmpdir(), 'hobkin-agy-quota-'))
