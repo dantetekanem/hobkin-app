@@ -134,18 +134,30 @@ test('a bar on Home is green from half left, orange under it and red under a fif
   assert.deepEqual([100, 50, 49, 20, 19, 0].map(toneAt), ['ok', 'ok', 'warn', 'warn', 'bad', 'bad']);
 });
 
-test('Home leaves out Antigravity\'s other models until a tier spends them', async t => {
+test('Home names both Antigravity pools, each with its own numbers, whatever the tiers use', async t => {
   const root = home(t);
   initialize(root, { cwd: root });
   const at = Date.now();
-  writeFileSync(join(root, 'work', 'plan-usage.json'), JSON.stringify({ at: iso(at), plans: [claudePlan(claudeOutput([{ kind: 'session', percent: 7 }]), at), ...antigravityPlans(JSON.stringify({ status: 'SUCCESS', command: { data: { groups: [
-    { name: 'Gemini Models', buckets: [bucket('5h', 1)] }, { name: 'Claude and GPT models', buckets: [bucket('5h', 1)] },
-  ] } } }), at)] }));
-  const lines = async () => JSON.parse(await runUsageCommand(root, ['--widget'])).rows.map(({ label }) => label);
-  assert.deepEqual(await lines(), ['Claude', 'Gemini']);
-  mkdirSync(join(root, 'client'), { recursive: true });
-  writeFileSync(join(root, 'client', 'antigravity.json'), JSON.stringify({ tiers: { high: { model: 'claude-opus-5-5', effort: 'high' } } }));
-  assert.deepEqual(await lines(), ['Claude', 'Gemini', 'Antigravity others']);
+  const keep = groups => writeFileSync(join(root, 'work', 'plan-usage.json'), JSON.stringify({ at: iso(at), plans: [claudePlan(claudeOutput([{ kind: 'session', percent: 7 }]), at), ...antigravityPlans(JSON.stringify({ status: 'SUCCESS', command: { data: { groups } } }), at)] }));
+  const widget = async () => JSON.parse(await runUsageCommand(root, ['--widget']));
+  const gemini = { name: 'Gemini Models', buckets: [bucket('5h', 0.54, at + HOUR), bucket('weekly', 0.6)] };
+  keep([gemini, { name: 'Claude and GPT models', buckets: [bucket('5h', 1), bucket('weekly', 0.98)] }]);
+  const values = ({ label, cells }) => [label, ...cells.map(cell => cell?.value ?? null)];
+  assert.deepEqual((await widget()).rows.map(values), [['Claude', 93, null], ['Antigravity Gemini', 54, 60], ['Antigravity others', 100, 98]]);
+  assert.match(await runUsageCommand(root, []), /^Antigravity Gemini · 5 hours +54% left/m);
+  assert.deepEqual(JSON.parse(await runUsageCommand(root, ['--json'])).plans.map(({ id, name }) => [id, name]).slice(-2),
+    [['gemini', 'Gemini'], ['antigravity-other', 'Antigravity others']], 'programs that choose a model read the same names as before');
+
+  keep([gemini]);
+  const alone = await widget();
+  assert.deepEqual(alone.rows.map(({ label }) => label), ['Claude', 'Antigravity Gemini'], 'a pool with no numbers gets no made-up bar');
+  assert.match(alone.note, /Antigravity gave no limits for its other models\./);
+});
+
+test('Antigravity that cannot be read is said once, not once a pool', () => {
+  const blind = planGauges({ plans: antigravityPlans(null, now) }, now, 'UTC');
+  assert.equal(blind.text.match(/Antigravity did not say/g).length, 1);
+  assert.equal(formatPlans({ plans: antigravityPlans(null, now) }, now, 'UTC').match(/Antigravity did not say/g).length, 1);
 });
 
 test('hobkin usage refuses a flag it does not know and explains itself', async t => {

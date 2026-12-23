@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The Subscriptions widget on Home shows both Antigravity limits: Antigravity Gemini, which was labeled Gemini, and Antigravity others, for the Claude and GPT models it carries.
+
 ## 0.7.4 — 2026-12-23
 
 - See CPU and memory use, free disk space and, with iSMC, CPU temperature in the top-right corner. Hover for core counts and storage details. Turn the monitor off under Settings → Appearance to stop its checks.

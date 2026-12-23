@@ -4,15 +4,12 @@ import { delimiter, join } from 'node:path';
 import { atomicJson } from './config.mjs';
 import { readKeptJson } from './work/store.mjs';
 import { openWindows, readSubscription } from './work/usage.mjs';
-import { tierModels } from './agent-choices/models.mjs';
 import { withSample } from './agent-choices/outlook.mjs';
-import { readLiveHomeLock } from './home-lock.mjs';
-import { tierNames } from './tiers.mjs';
 
 export const USAGE_HELP = `Usage: hobkin usage [--json | --widget] [--fresh]
-What is left of each subscription, in its five-hour and seven-day windows: Claude, OpenAI (which Pi signs in to) and Antigravity. Reading it spends no tokens.
+What is left of each subscription, in its five-hour and seven-day windows: Claude, OpenAI (which Pi signs in to) and Antigravity's two pools, Gemini and its other models. Reading it spends no tokens.
   --json    the same as JSON, for programs that choose a model
-  --widget  one line a subscription, as a widget for Home, without a pool no tier spends
+  --widget  one line a subscription, as a widget for Home
   --fresh   read again now, instead of answers up to two minutes old`;
 
 const MINUTE_MS = 60000;
@@ -72,7 +69,7 @@ export function antigravityPlans(output, now) {
   const plan = (id, name, group) => planOf(id, name, list(group?.buckets).flatMap(bucket => {
     const window = { '5h': '5h', weekly: '7d', '7d': '7d' }[bucket.window];
     return window && Number.isFinite(bucket.remaining_fraction) ? [windowOf(window, bucket.remaining_fraction * 100, bucket.reset_time)] : [];
-  }), at, 'Antigravity did not say what is left. Check that agy is installed and signed in.');
+  }), at, groups.length ? `Antigravity gave no limits for ${id === 'gemini' ? 'Gemini' : 'its other models'}.` : 'Antigravity did not say what is left. Check that agy is installed and signed in.');
   const isGemini = group => /gemini/i.test(group.name ?? '');
   return [
     plan('gemini', 'Gemini', groups.find(isGemini)),
@@ -155,13 +152,17 @@ const shownWindows = ({ windows }) => {
   return windows.filter(window => !window.model || !week || window.leftPercent < week.leftPercent);
 };
 
+// The Gemini numbers are Antigravity's own, so people read that in the name. Programs keep the plan's plain name.
+const shownName = ({ id, name }) => (id === 'gemini' ? 'Antigravity Gemini' : name);
+
 const windowLabel = window => (window.model ? `${window.model}, 7 days` : WINDOW_NAMES[window.id] ?? window.id);
 
 // What the numbers do not say by themselves: a plan that could not be read, and one whose numbers are not from now.
-const asides = ({ plans }, now, timeZone) => plans.flatMap(plan => {
+// Antigravity's two pools fail together, so the same words are said once.
+const asides = ({ plans }, now, timeZone) => [...new Set(plans.flatMap(plan => {
   if (!plan.windows.length) return [plan.problem];
-  return now - Date.parse(plan.at) > KEPT_MS ? [`${plan.name} as of ${clock(Date.parse(plan.at), timeZone, now - Date.parse(plan.at) > DAY_MS / 2 ? { weekday: 'short' } : {})}.`] : [];
-});
+  return now - Date.parse(plan.at) > KEPT_MS ? [`${shownName(plan)} as of ${clock(Date.parse(plan.at), timeZone, now - Date.parse(plan.at) > DAY_MS / 2 ? { weekday: 'short' } : {})}.`] : [];
+}))];
 
 function gaugeOf({ leftPercent, resetAt }, now, timeZone) {
   return {
@@ -176,27 +177,20 @@ function gaugeOf({ leftPercent, resetAt }, now, timeZone) {
 export function planGauges(reading, now, timeZone) {
   const plans = reading.plans.filter(plan => plan.windows.length);
   const columns = Object.keys(WINDOW_NAMES).filter(id => plans.some(plan => plan.windows.some(window => window.id === id)));
-  const rows = plans.map(plan => ({ label: plan.name, cells: columns.map(id => {
+  const rows = plans.map(plan => ({ label: shownName(plan), cells: columns.map(id => {
     const window = plan.windows.find(window => window.id === id);
     return window ? gaugeOf(window, now, timeZone) : null;
   }) }));
   // The bars speak for themselves. Words come only for a plan that has no line, and `hobkin usage` says the rest.
-  const note = reading.plans.filter(plan => !plan.windows.length).map(plan => plan.problem).join(' ');
+  const note = [...new Set(reading.plans.filter(plan => !plan.windows.length).map(plan => plan.problem))].join(' ');
   if (!columns.length) return { view: 'text', text: note };
   return { view: 'gauges', columns: columns.map(id => ({ label: WINDOW_NAMES[id], text: 'left', note: 'resets' })), rows, ...(note ? { note } : {}) };
 }
 
 export function formatPlans(reading, now, timeZone) {
-  const rows = reading.plans.flatMap(plan => shownWindows(plan).map(window => [`${plan.name} · ${windowLabel(window)}`, leftAndReset(window, now, timeZone)]));
+  const rows = reading.plans.flatMap(plan => shownWindows(plan).map(window => [`${shownName(plan)} · ${windowLabel(window)}`, leftAndReset(window, now, timeZone)]));
   const width = Math.max(0, ...rows.map(([label]) => label.length));
   return `${[...rows.map(([label, words]) => `${label.padEnd(width)}  ${words}`), ...asides(reading, now, timeZone)].join('\n')}\n`;
-}
-
-/** Antigravity also carries other makers' models, in a pool of their own. Home shows it only when a tier spends it. */
-function forHome(root, { plans, ...reading }) {
-  const home = readLiveHomeLock(join(root, 'runtime'))?.teamsHome;
-  const spent = tierNames.some(tier => tierModels({ root, home, tier }).some(({ subscription }) => subscription === 'antigravity-other'));
-  return { ...reading, plans: plans.filter(({ id }) => spent || id !== 'antigravity-other') };
 }
 
 export async function runUsageCommand(root, args, { now = Date.now(), run } = {}) {
@@ -205,5 +199,5 @@ export async function runUsageCommand(root, args, { now = Date.now(), run } = {}
   if (flags.size !== args.length || args.some(flag => !['--json', '--widget', '--fresh'].includes(flag)) || flags.has('--json') && flags.has('--widget')) throw Error(USAGE_HELP);
   const reading = await readPlans(root, { now, run, fresh: flags.has('--fresh') });
   if (flags.has('--json')) return `${JSON.stringify(reading, null, 2)}\n`;
-  return flags.has('--widget') ? `${JSON.stringify(planGauges(forHome(root, reading), now))}\n` : formatPlans(reading, now);
+  return flags.has('--widget') ? `${JSON.stringify(planGauges(reading, now))}\n` : formatPlans(reading, now);
 }

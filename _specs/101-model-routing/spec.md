@@ -54,7 +54,7 @@ This reverses one line of `092-model-pairing`, which left "choosing a model auto
 ### The screen
 
 - Each tier's card in the Models window lists the other models hobkin can pick. A row opens to its thinking levels and Remove, and Add a model opens the same list as the tier's own model.
-- Home keeps the Subscriptions widget, one line a subscription: five hours on the left half, seven days on the right. A bar is green from 50% left, orange under it and red under 20%. The colored part is what is left. Nothing is written under the bars, unless a subscription cannot be read and so has no line. `hobkin usage` says how old a number is. Antigravity also carries Claude and GPT models, in a separate pool. Home shows that pool only when a tier spends it, and `hobkin usage` always lists it.
+- Home keeps the Subscriptions widget, one line a subscription: five hours on the left half, seven days on the right. A bar is green from 50% left, orange under it and red under 20%. The colored part is what is left. Nothing is written under the bars, unless a subscription cannot be read and so has no line. `hobkin usage` says how old a number is. Antigravity also carries Claude and GPT models, in a separate pool. Home and `hobkin usage` show both, as Antigravity Gemini and Antigravity others, whether or not a tier spends them (the user, 2026-12-23: "i want to see the gemini antigravity quota here too, in the dashboard"). A pool Antigravity gives no limits for gets no bar.
 
 ## Out of scope
 
@@ -74,7 +74,7 @@ This reverses one line of `092-model-pairing`, which left "choosing a model auto
 
 ## Proof
 
-- A1. `packages/hobkin/test/cli-plan-usage.test.mjs` › "Home gets one line a subscription, its five hours beside its week", › "a bar on Home is green from half left, orange under it and red under a fifth" and › "Home leaves out Antigravity's other models until a tier spends them"; `ui/test/home-board.test.ts` › "a gauges widget draws one line a row, with a bar and its words for each column"
+- A1. `packages/hobkin/test/cli-plan-usage.test.mjs` › "Home gets one line a subscription, its five hours beside its week", › "a bar on Home is green from half left, orange under it and red under a fifth" and › "Home names both Antigravity pools, each with its own numbers, whatever the tiers use"; `ui/test/home-board.test.ts` › "a gauges widget draws one line a row, with a bar and its words for each column"
 - A2. `host/test/session-engine.test.mjs` › "each job runs on the model of its tier the agent named, whatever engine the tier itself is sent to, and the choice is kept"; `packages/hobkin/test/cli-session.test.mjs` › "a job names one of its tier's models, and the running hobkin gets exactly that one"
 - A3. `packages/hobkin/test/cli-prompt-parts.test.mjs`
 - A4. `packages/hobkin/test/cli-agent-choices.test.mjs` › "an answer that pays by API key gets the models and no word on subscriptions, and nothing to choose is no note"
