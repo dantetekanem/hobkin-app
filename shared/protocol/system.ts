@@ -15,6 +15,8 @@ export interface SystemMetrics {
   cpuPercent: number | null
   /** Only requested by the window monitor. Null when this Mac has no readable CPU sensor. */
   cpuTemperatureC?: number | null
+  /** Measured RPM in fan order, only when at least one fan is above its idle range. */
+  fanSpeeds?: number[]
   cpu: {
     model: string
     /** Logical CPUs, as reported by the OS. */

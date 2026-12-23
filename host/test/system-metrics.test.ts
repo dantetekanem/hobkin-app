@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { activeCores, cpuPercent, parseCoreGroups, parseCpuTemperature, parseBattery, parseDf, parseSwap, parseVmStat, systemMetrics } from '../src/system-metrics.ts'
+import { activeCores, cpuPercent, parseCoreGroups, parseCooling, parseBattery, parseDf, parseSwap, parseVmStat, systemMetrics } from '../src/system-metrics.ts'
 import { checkArguments } from '#shared/commands/registry.ts'
 import { parseDu, usageFacts } from '../src/usage-facts.ts'
 import { temporaryDirectory } from './support.ts'
@@ -27,14 +27,29 @@ test('system.metrics accepts an optional sensor request, never a caller-provided
 })
 
 test('CPU temperature follows Herdr sensor precedence and never substitutes unrelated temperatures', () => {
-  const reading = (sensors: object) => parseCpuTemperature(JSON.stringify(sensors))
+  const reading = (Temperature: object) => parseCooling(JSON.stringify({ Temperature })).cpuTemperatureC
   assert.equal(reading({ other: { key: 'tcal', quantity: 39 }, renamed: { key: 'TCMb', quantity: 71.6 } }), 72)
   assert.equal(reading({ 'CPU Die Average': { quantity: 53 }, other: { key: 'tcal', quantity: 39 } }), 53)
   assert.equal(reading({ 'CPU Die Average': { quantity: 0 }, 'PMU tcal': { quantity: 43.2 } }), 43)
   for (const quantity of [0, -1, 151, '45', null]) {
     assert.equal(reading({ cpu: { key: 'TCMb', quantity }, battery: { quantity: 38 } }), null)
   }
-  assert.equal(parseCpuTemperature('unavailable'), null)
+  assert.deepEqual(parseCooling('unavailable'), { cpuTemperatureC: null, fanSpeeds: [] })
+})
+
+test('cooling uses measured RPM and each fan’s own minimum, ignoring target speed and idle variation', () => {
+  const read = (first: unknown, second: unknown) => parseCooling(JSON.stringify({
+    Temperature: { cpu: { key: 'TCMb', quantity: 81 } },
+    Fans: {
+      fan2: { key: 'F1Ac', quantity: second }, min2: { key: 'F1Mn', quantity: 1500 },
+      fan1: { key: 'F0Ac', quantity: first }, min1: { key: 'F0Mn', quantity: 1350 },
+      target: { key: 'F0Tg', quantity: 3100 }, missingMin: { key: 'F2Ac', quantity: 2900 },
+    },
+  }))
+  assert.deepEqual(read(1358, 1610), { cpuTemperatureC: 81, fanSpeeds: [] })
+  assert.deepEqual(read(1351, 2700).fanSpeeds, [1351, 2700])
+  assert.deepEqual(read('1700', null).fanSpeeds, [])
+  assert.deepEqual(read(2150, 0).fanSpeeds, [2150, 0])
 })
 
 test('cpu use is the busy share between two samples', () => {

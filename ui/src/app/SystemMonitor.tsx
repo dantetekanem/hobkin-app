@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Cpu, HardDrive, MemoryStick, Thermometer, type LucideIcon } from 'lucide-react'
+import { Cpu, Fan, HardDrive, MemoryStick, Thermometer, ThermometerSun, TriangleAlert, type LucideIcon } from 'lucide-react'
 import type { Pool, SystemMetrics } from '#shared/protocol/system.ts'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
 import { useSettings } from '@/features/settings/store.ts'
@@ -8,7 +8,7 @@ import { formatPercent } from '@/features/settings/nerd-stats-data.ts'
 import { subscribeClock } from '@/lib/clock.ts'
 import { runCommand, useHost } from '@/lib/host/index.ts'
 
-type Sample = Pick<SystemMetrics, 'cpuPercent' | 'memory' | 'disk' | 'cpuTemperatureC'> & Partial<Pick<SystemMetrics, 'cpu'>>
+type Sample = Pick<SystemMetrics, 'cpuPercent' | 'memory' | 'disk' | 'cpuTemperatureC' | 'fanSpeeds'> & Partial<Pick<SystemMetrics, 'cpu'>>
 
 /** Match Herdr's cadence. The window clock suspends out of sight and ticks immediately on return. */
 export function watchMonitor(
@@ -58,94 +58,131 @@ function LiveMonitor() {
   return <MonitorValues metrics={metrics} />
 }
 
-type Row = [label: string, value: string]
-const available = (pool: Pool) => Math.max(0, pool.totalBytes - pool.usedBytes)
-// Keep large drives in GB on hover, even when the compact strip has switched to TB.
-const detailBytes = (bytes: number) => bytes >= 1024 ** 4 ? `${Math.round(bytes / 1024 ** 3)} GB` : formatBytes(bytes)
-function capacity(pool: Pool | null, label: string): Row[] {
-  if (!pool || pool.totalBytes <= 0) return []
-  const free = available(pool)
-  const used = Math.round(100 * (pool.totalBytes - free) / pool.totalBytes)
-  return [
-    ['Used', `${detailBytes(pool.usedBytes)} · ${used}%`],
-    [label, `${detailBytes(free)} · ${100 - used}%`],
-    ['Total', detailBytes(pool.totalBytes)],
-  ]
+const integer = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
+const bytes = (value: number) => value >= 1024 ** 3
+  ? `${integer.format(value / 1024 ** 3)}GB`
+  : formatBytes(value).replace('.0 ', '').replace(' ', '')
+
+function capacity(pool: Pool | null | undefined, kind: 'Memory' | 'Disk') {
+  if (!pool || pool.totalBytes <= 0) return null
+  const used = Math.min(pool.totalBytes, Math.max(0, pool.usedBytes))
+  const percent = 100 * used / pool.totalBytes
+  return { total: pool.totalBytes, used, free: pool.totalBytes - used, percent: Math.round(percent), color: usageColor(percent, kind) }
 }
 
-/** Hovering never sends a command: the strip and all four cards describe the same sample. */
-export function monitorDetails(sample: Sample | null) {
-  const chip = sample?.cpu
-  const cpu: Row[] = []
-  if (chip) {
-    cpu.push(['Processor', chip.model])
-    if (chip.active != null) cpu.push(['Active cores', `${chip.active} of ${chip.cores}`])
-    else cpu.push(['Logical cores', String(chip.cores)])
-    if (sample.cpuPercent !== null) {
-      const load = (chip.cores * sample.cpuPercent / 100).toFixed(1)
-      cpu.push(['Equivalent load', `${load} full ${load === '1.0' ? 'core' : 'cores'}`])
-    }
-    for (const group of chip.groups ?? []) cpu.push([`${group.name} cores`, String(group.count)])
-  }
-  const temp = sample?.cpuTemperatureC
-  const temperature: Row[] = []
-  if (chip) temperature.push(['Processor', chip.model])
-  if (temp != null) temperature.push(['Temperature', `${temp}°C · ${Math.round(temp * 1.8 + 32)}°F`])
-  return { cpu, memory: capacity(sample?.memory ?? null, 'Available'), disk: capacity(sample?.disk ?? null, 'Free'), temperature }
+// Only the range above the threshold changes color. Its midpoint is orange, never pink.
+export function usageColor(percent: number | null, kind: 'CPU' | 'Memory' | 'Disk' = 'CPU') {
+  if (percent === null) return undefined
+  const start = kind === 'Disk' ? 80 : 50
+  if (percent <= start) return 'var(--meter-start)'
+  const progress = Math.round((Math.min(100, percent) - start) * 20000 / (100 - start)) / 100
+  return progress <= 100
+    ? `color-mix(in srgb, var(--meter-start), var(--meter-orange) ${progress}%)`
+    : `color-mix(in srgb, var(--meter-orange), var(--meter-end) ${progress - 100}%)`
 }
 
-type Tone = 'normal' | 'warn' | 'bad'
-function pressure(value: number | null, warn: number, bad: number): Tone {
-  if (value === null) return 'normal'
-  return value > bad ? 'bad' : value > warn ? 'warn' : 'normal'
-}
+const meterColors = '[--meter-start:var(--foreground)] [--meter-orange:#a34a00] [--meter-end:#c40b19] dark:[--meter-start:white] dark:[--meter-orange:#ff970f] dark:[--meter-end:#ff3020]'
 
-function Reading({ icon: Icon, label, value, tone, rows }: {
-  icon: LucideIcon; label: string; value: string; tone: Tone; rows: Row[]
-}) {
-  const color = tone === 'bad' ? 'text-bad-fg' : tone === 'warn' ? 'text-warn-fg' : 'text-muted-foreground'
+function CapacityRow({ label, pool }: { label: 'Memory' | 'Disk'; pool?: Pool | null }) {
+  const size = capacity(pool, label)
+  if (!size) return null
   return (
-    <Tooltip>
-      <TooltipTrigger aria-label={`${label}: ${value}`} render={<span tabIndex={0} />}
-        className={`no-drag inline-flex h-5 items-center gap-1 rounded-sm px-1 hover:bg-surface-2 focus-visible:bg-surface-2 ${color}`}>
-        <Icon aria-hidden className="size-3.5" />
-        {value}
-      </TooltipTrigger>
-      <TooltipContent side="bottom" align="end" className="w-64 flex-col items-stretch gap-0 p-0">
-        <div className="flex items-center justify-between px-3 py-2 font-heading text-[13px] font-medium">
-          <span>{label}</span><span className="tabular-nums">{value}</span>
+    <div>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+        <span><b className="text-[13px] font-medium">{label}</b> <span className="text-muted-foreground">· {bytes(size.total)}</span></span>
+        <span>{bytes(size.used)} <span className="text-muted-foreground">used</span> · {label === 'Disk'
+          ? <>{100 - size.percent}% <span className="text-muted-foreground">free</span></>
+          : <>{bytes(size.free)} <span className="text-muted-foreground">available</span></>}</span>
+      </div>
+      <div role="meter" aria-label={`${label} used`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={size.percent}
+        className="mt-1.5 h-[5px] overflow-hidden rounded-full bg-border">
+        <div className="h-full rounded-full" style={{ width: `${size.percent}%`, backgroundColor: size.color }} />
+      </div>
+    </div>
+  )
+}
+
+function heat(temp?: number | null) {
+  if (temp == null || temp < 80) return null
+  if (temp >= 95) return { label: 'Very hot', color: 'var(--meter-end)', icon: TriangleAlert }
+  if (temp >= 90) return {
+    label: 'Running hot', icon: TriangleAlert,
+    color: `color-mix(in srgb, var(--meter-orange), var(--meter-end) ${Math.round((temp - 89) * 100 / 6)}%)`,
+  }
+  return {
+    label: 'Running warm', icon: ThermometerSun,
+    color: `color-mix(in srgb, var(--meter-start), var(--meter-orange) ${(temp - 79) * 10}%)`,
+  }
+}
+
+/** One snapshot for both the strip and its hover card. Hover never starts a sensor read. */
+export function MonitorCard({ metrics }: { metrics: Sample | null }) {
+  if (!metrics) return <span className="px-4 py-3 text-muted-foreground">No current reading</span>
+  const chip = metrics.cpu
+  const load = chip && metrics.cpuPercent !== null ? Number((chip.cores * metrics.cpuPercent / 100).toFixed(1)) : null
+  const thermal = heat(metrics.cpuTemperatureC)
+  const fans = metrics.fanSpeeds ?? []
+  const rpm = fans.length ? integer.format(fans.reduce((sum, speed) => sum + speed, 0) / fans.length) : null
+  return (
+    <>
+      {chip && (
+        <div className="px-4 py-3">
+          <div className="flex items-baseline justify-between gap-2">
+            <b className="font-heading text-[15px] font-semibold tracking-tight">{chip.model}</b>
+            <span>{chip.active == null ? `${chip.cores} logical cores` : <>{chip.active} of {chip.cores} <span className="text-muted-foreground">cores active</span></>}</span>
+          </div>
+          <div className="mt-1 flex flex-wrap justify-between gap-x-2 text-muted-foreground">
+            <span>{chip.groups?.map(group => `${group.count} ${group.name}`).join(' · ')}</span>
+            {load !== null && <span>Load ≈ {load} full {load === 1 ? 'core' : 'cores'}</span>}
+          </div>
         </div>
-        {rows.length > 0 && (
-          <dl className="space-y-1.5 border-t border-border px-3 py-2">
-            {rows.map(([name, detail]) => (
-              <div key={name} className="flex items-baseline justify-between gap-3">
-                <dt className="text-muted-foreground">{name}</dt>
-                <dd className="text-right tabular-nums">{detail}</dd>
-              </div>
-            ))}
-          </dl>
-        )}
-      </TooltipContent>
-    </Tooltip>
+      )}
+      <div className="grid gap-3.5 border-t border-border px-4 py-3.5">
+        <CapacityRow label="Memory" pool={metrics.memory} />
+        <CapacityRow label="Disk" pool={metrics.disk} />
+      </div>
+      {(thermal || rpm !== null) && (
+        <div className="flex flex-wrap items-center justify-between gap-1 border-t border-border px-4 py-2.5">
+          {thermal && <span className="inline-flex items-center gap-1 font-medium motion-safe:transition-colors" style={{ color: thermal.color }}><thermal.icon aria-hidden size={15} />{thermal.label}</span>}
+          {rpm !== null && <span><span className="text-muted-foreground">{fans.length > 1 ? 'Fans' : 'Fan'} at </span>~{rpm} RPM</span>}
+        </div>
+      )}
+    </>
+  )
+}
+
+function Reading({ icon: Icon, label, value, color, className = '' }: {
+  icon: LucideIcon; label: string; value: string; color?: string; className?: string
+}) {
+  return (
+    <span role="img" aria-label={`${label}: ${value}`} className={`inline-flex items-center gap-1 ${className}`}
+      style={{ color }}>
+      <Icon aria-hidden size={15} />{value}
+    </span>
   )
 }
 
 export function MonitorValues({ metrics }: { metrics: Sample | null }) {
-  const cpu = metrics?.cpuPercent == null ? null : Math.round(metrics.cpuPercent)
-  const memory = metrics?.memory
-  const used = memory && memory.totalBytes > 0 ? Math.round(memory.usedBytes * 100 / memory.totalBytes) : null
-  const free = metrics?.disk ? available(metrics.disk) : null
-  const lowDisk = free !== null && free < 50 * 1024 ** 3
+  const cpu = metrics?.cpuPercent ?? null
+  const memory = capacity(metrics?.memory, 'Memory')
+  const disk = capacity(metrics?.disk, 'Disk')
   const temp = metrics?.cpuTemperatureC
-  const details = monitorDetails(metrics)
   return (
-    <div data-tauri-drag-region role="group" aria-label="System monitor"
-      className="select-none-chrome flex h-6 shrink-0 items-center justify-end gap-1 pr-4 pt-1 text-[12px] leading-none font-medium whitespace-nowrap tabular-nums">
-      <Reading icon={Cpu} label="CPU usage" value={formatPercent(cpu)} tone={pressure(cpu, 50, 80)} rows={details.cpu} />
-      <Reading icon={MemoryStick} label="Memory used" value={formatPercent(used)} tone={pressure(used, 70, 85)} rows={details.memory} />
-      <Reading icon={HardDrive} label="Disk free" value={free === null ? '—' : formatBytes(free)}
-        tone={!lowDisk ? 'normal' : free < 20 * 1024 ** 3 ? 'bad' : 'warn'} rows={details.disk} />
-      {temp != null && <Reading icon={Thermometer} label="CPU temperature" value={`${temp}°C`} tone={pressure(temp, 70, 85)} rows={details.temperature} />}
+    <div data-tauri-drag-region className="select-none-chrome flex shrink-0 justify-end pr-4 pt-4">
+      <Tooltip>
+        <TooltipTrigger render={<span tabIndex={0} role="group" aria-label="System monitor" />}
+          className={`${meterColors} no-drag inline-flex h-5 cursor-default items-center gap-3 rounded-sm px-1 text-[12px] leading-none font-medium whitespace-nowrap text-muted-foreground tabular-nums select-none`}>
+          <Reading icon={Cpu} label="CPU usage" value={formatPercent(cpu)} color={usageColor(cpu)} />
+          <Reading icon={MemoryStick} label="Memory used" value={formatPercent(memory?.percent ?? null)} color={memory?.color} />
+          <Reading icon={HardDrive} label="Disk free" value={disk ? bytes(disk.free) : '—'} color={disk?.color} />
+          {temp != null && <Reading icon={Thermometer} label="CPU temperature" value={`${temp}°C`} className="-ml-0.5 motion-safe:transition-colors" color={heat(temp)?.color ?? 'var(--meter-start)'} />}
+          {!!metrics?.fanSpeeds?.length && <Fan role="img" aria-label="Fans above idle" size={15} className="-ml-0.5" />}
+        </TooltipTrigger>
+        <TooltipContent side="bottom" align="end" sideOffset={10}
+          className={`${meterColors} w-[328px] max-w-[calc(100vw-32px)] cursor-default flex-col items-stretch gap-0 rounded-xl p-0 text-[12px] leading-snug tabular-nums select-none [&>[data-slot=tooltip-arrow]]:left-1/2! [&>[data-slot=tooltip-arrow]]:-translate-x-1/2`}>
+          <MonitorCard metrics={metrics} />
+        </TooltipContent>
+      </Tooltip>
     </div>
   )
 }
