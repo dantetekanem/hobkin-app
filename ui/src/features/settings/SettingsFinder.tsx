@@ -36,7 +36,7 @@ export function SettingsFinder({
     <div className="flex flex-wrap items-center gap-3">
       <div
         className={cn(
-          'relative flex h-10 min-w-[240px] flex-1 items-center gap-2.5 rounded-full border border-input bg-background px-3.5 transition-colors',
+          'relative flex h-10 min-w-0 flex-1 items-center gap-2.5 rounded-full border border-input bg-background px-3.5 transition-colors',
           'focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20',
         )}
       >

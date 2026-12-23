@@ -164,7 +164,7 @@ export function SettingsSidebar({
                                 <button
                                   type="button"
                                   onClick={() => onSelectBlock(category.id, block.label, sub.anchor)}
-                                  className="rounded-md px-1.5 py-0.5 text-left text-[11.5px] text-primary transition-colors hover:bg-tone-1/70"
+                                  className="rounded-md bg-primary/15 px-1.5 py-0.5 text-left text-[11.5px] font-medium text-foreground transition-colors hover:bg-primary/25"
                                 >
                                   {sub.label}
                                 </button>
