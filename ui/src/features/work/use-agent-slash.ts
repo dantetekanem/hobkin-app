@@ -35,7 +35,8 @@ export function useAgentSlash({ agent, text, setText, open, onRun }: AgentSlashO
   const [kept, setKept] = useState<{ text: string; state: SlashState }>({ text, state: closedSlash })
   const [ran, setRan] = useState(0)
   const listId = useId()
-  const commands = useMemo(() => agentCommands(pi), [pi])
+  const isDurable = Boolean(agent && 'hobkin' in agent)
+  const commands = useMemo(() => agentCommands(pi, { recap: isDurable }), [pi, isDurable])
   const state = kept.text === text ? kept.state : closedSlash
   const list = open ? slashList(text, commands, state) : null
 
@@ -150,6 +151,8 @@ interface PageSlashOptions extends Omit<AgentSlashOptions, 'onRun' | 'setText'> 
   onSent: (words: string, sent: { run: string; started: boolean }) => void
   /** Claude Code answered an info command by itself, such as /usage: the page shows its words (079-claude-code-commands). */
   onShown: (answer: CommandAnswer) => void
+  /** Durable hobkins show a two-line floating brief on `/recap`. */
+  onRecap?: (options: { fresh: boolean }) => void
 }
 
 /** What Claude Code or Antigravity said to an info command, for the page to show until the user closes it. */
@@ -165,7 +168,7 @@ export interface CommandAnswer {
  * the dock's pill has (`AgentSlashOver` draws both), and its session's commands run there, with what came
  * of each said under the box.
  */
-export function usePageSlash({ agentId, agent, text, setText, open, setProblem, setSaid, onSent, onShown }: PageSlashOptions) {
+export function usePageSlash({ agentId, agent, text, setText, open, setProblem, setSaid, onSent, onShown, onRecap }: PageSlashOptions) {
   // Where /model's choice sends a change, once it was opened, and whether it is open now.
   const [target, setTarget] = useState<ChangeTarget | null>(null)
   const [choosing, setChoosing] = useState(false)
@@ -201,6 +204,10 @@ export function usePageSlash({ agentId, agent, text, setText, open, setProblem, 
   const run = (asked: AgentSlashRun) => {
     setProblem(null)
     setSaid(null)
+    if (asked.kind === 'recap') {
+      onRecap?.({ fresh: asked.fresh })
+      return
+    }
     if (asked.kind === 'session') {
       void runListed(asked.name, asked.args)
       return

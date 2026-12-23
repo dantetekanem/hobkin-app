@@ -10,6 +10,7 @@ import { slashCommandIn, slashKey, type SlashKey, type SlashState } from '../cha
 
 const MODEL = '/model'
 const EFFORT = '/effort'
+const RECAP = '/recap'
 
 /** The window's own: /model opens the choice of tier or model the dock's pill has, and /effort takes a level after it. */
 const OWN: readonly SlashCommand[] = [
@@ -17,13 +18,22 @@ const OWN: readonly SlashCommand[] = [
   { name: EFFORT, description: 'set its thinking level, such as /effort high', source: 'hobkin', count: 0 },
 ]
 
-/** The window's own first, then the session's, leaving out one of the session's that takes the same name. */
-export function agentCommands(offered: readonly SlashCommand[]): SlashCommand[] {
-  return [...OWN, ...offered.filter(({ name }) => !OWN.some((own) => own.name === name))]
+/** Durable hobkins also offer a universal two-line brief across Pi, Claude Code, and Antigravity. */
+const RECAP_COMMAND: SlashCommand = {
+  name: RECAP,
+  description: 'show a two-line brief of what happened recently',
+  source: 'hobkin',
+  count: 0,
 }
 
-/** What a chosen command does: open the choice of tier or model, or run one its session offers there. */
-export type AgentSlashRun = { kind: 'model' } | { kind: 'session'; name: string; args: string }
+/** The window's own first, then the session's, leaving out one of the session's that takes the same name. */
+export function agentCommands(offered: readonly SlashCommand[], options?: { recap?: boolean }): SlashCommand[] {
+  const own = options?.recap ? [...OWN, RECAP_COMMAND] : OWN
+  return [...own, ...offered.filter(({ name }) => !own.some((item) => item.name === name))]
+}
+
+/** What a chosen command does: open the choice of tier or model, show a brief, or run one its session offers there. */
+export type AgentSlashRun = { kind: 'model' } | { kind: 'recap'; fresh: boolean } | { kind: 'session'; name: string; args: string }
 
 export interface AgentSlashKeyResult {
   state: SlashState
@@ -44,18 +54,24 @@ export function agentSlashKey(input: { text: string; commands: readonly SlashCom
   if (!run) return text === undefined ? { state } : { state, text }
   if (run.name === EFFORT) return { state, text: `${EFFORT} ` }
 
-  const chosen: AgentSlashRun = run.name === MODEL ? { kind: 'model' } : { kind: 'session', name: run.name, args: '' }
+  const chosen: AgentSlashRun =
+    run.name === MODEL
+      ? { kind: 'model' }
+      : run.name === RECAP
+        ? { kind: 'recap', fresh: false }
+        : { kind: 'session', name: run.name, args: '' }
   return { state, text: '', run: chosen }
 }
 
 /**
- * What a finished message does when it is a command: a bare /model opens the choice, and one its session offers runs with what
- * follows it. Null for anything else, a /model or /effort line with words after it included, which changes the agent
- * as it did before the list (`changeLine`).
+ * What a finished message does when it is a command: a bare /model opens the choice, /recap shows the two-line brief,
+ * and one its session offers runs with what follows it. Null for anything else, a /model or /effort line with words
+ * after it included, which changes the agent as it did before the list (`changeLine`).
  */
 export function agentSlashSent(text: string, commands: readonly SlashCommand[]): AgentSlashRun | null {
   const command = slashCommandIn(text.trim(), commands)
   if (!command || command.name === EFFORT) return null
   if (command.name === MODEL) return command.args ? null : { kind: 'model' }
+  if (command.name === RECAP) return { kind: 'recap', fresh: /^(?:fresh|refresh|again)$/i.test(command.args.trim()) }
   return { kind: 'session', ...command }
 }

@@ -15,7 +15,7 @@ import type { AutoresearchView } from '../protocol/autoresearch.ts'
 import { KEPT_ASKED_MAX, KEPT_ID_PATTERN, KEPT_NAME_MAX, THEME_SNAPSHOT_PATTERN, type KeptThemes } from '../protocol/theme-history.ts'
 import { AGENT_CANVAS_OWNER } from 'hobkin/src/cli/canvas-owner.mjs'
 import { DRAWING_MAX_BYTES, type CanvasContent, type CanvasSaved, type CanvasState } from '../protocol/canvas.ts'
-import { CHAT_EFFORTS, HOBKIN_ANTIGRAVITY_EFFORTS, HOBKIN_CLAUDE_EFFORTS, HOBKIN_MESSAGE_MAX, HOBKIN_MODES, HOBKIN_TELL_MAX, HOBKIN_TITLE_MAX, type HobkinAntigravityEffort, type HobkinConversation, type HobkinReach, type HobkinSummary, type KeptNote } from '../protocol/hobkins.ts'
+import { CHAT_EFFORTS, HOBKIN_ANTIGRAVITY_EFFORTS, HOBKIN_CLAUDE_EFFORTS, HOBKIN_MESSAGE_MAX, HOBKIN_MODES, HOBKIN_TELL_MAX, HOBKIN_TITLE_MAX, type HobkinAntigravityEffort, type HobkinBrief, type HobkinConversation, type HobkinReach, type HobkinSummary, type KeptNote } from '../protocol/hobkins.ts'
 import { CLAUDE_AGENT_KINDS, CLAUDE_EFFORTS, CLAUDE_MODELS, CLAUDE_PERMISSIONS, type ClaudeCodeState } from '../protocol/claude-code.ts'
 import { ANTIGRAVITY_AGENT_KINDS, ANTIGRAVITY_EFFORTS, ANTIGRAVITY_LEVELS, ANTIGRAVITY_MODEL_PATTERN, ANTIGRAVITY_PERMISSIONS, type AntigravityState } from '../protocol/antigravity.ts'
 import { CLAUDE_LEVELS } from '../tiers/claude-code.ts'
@@ -1092,7 +1092,7 @@ export const COMMANDS = {
         // A native Mac (`native-mac-v1`) runs the whole chat on its own Antigravity. The host checks that this machine is one.
         if (subagentMachine || workspace || mode || selectedTier !== undefined) return 'a native Mac chat takes no workspace, subagent worker, mode or selected tier'
         if (!isNativeMacEngine(engine as { kind: string; model?: unknown })) return 'a native Mac chat requires an explicit Gemini model'
-        return (cwd as string).startsWith('/') ? null : 'a native Mac chat requires a full project folder path'
+        return cwd === '~' || (cwd as string).startsWith('/') ? null : 'choose Home or a full project folder path for a native Mac chat'
       }
       if ((machine || subagentMachine) && (kind === 'claude' || kind === 'antigravity' || mode)) return 'external compute requires an ordinary Pi chat'
       if (machine && subagentMachine) return 'external subagents require a parent chat on This Mac'
@@ -1204,6 +1204,12 @@ export const COMMANDS = {
     description: "Read a durable hobkin's conversation: what it is, and each turn with what was asked, who asked it (`from`) and what it answered, oldest first.",
     runs: 'host',
     args: Type.Object({ id: hobkinId }, { additionalProperties: false }),
+    hobkin: true,
+  },
+  'hobkin.brief': {
+    description: "Read or generate a cached two-line brief of what happened most recently in a durable hobkin, on the fast tier without touching its session.",
+    runs: 'host',
+    args: Type.Object({ id: hobkinId, again: Type.Optional(Type.Boolean()) }, { additionalProperties: false }),
     hobkin: true,
   },
   'hobkin.image': {
@@ -2454,6 +2460,7 @@ export interface CommandResults {
   /** What it works on now, or from when, in words. */
   'hobkin.change': { message: string }
   'hobkin.read': HobkinConversation
+  'hobkin.brief': HobkinBrief | null
   'hobkin.image': StoredImage | null
   'autoresearch.read': AutoresearchView | null
   'hobkin.list': { hobkins: HobkinReach[] }

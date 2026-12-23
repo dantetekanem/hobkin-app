@@ -40,3 +40,24 @@ test('a sent message runs a Pi command with what follows it, a bare /model opens
   assert.equal(agentSlashSent('/nope', COMMANDS), null)
   assert.equal(agentSlashSent('please /review', COMMANDS), null)
 })
+
+test('durable hobkins expose universal /recap ahead of session commands and handle fresh refresh', () => {
+  const claudeRecap: SlashCommand = { name: '/recap', description: 'Claude recap', source: 'claude', count: 2 }
+  const durable = agentCommands([claudeRecap, ...PI], { recap: true })
+  assert.deepEqual(
+    durable.slice(0, 3).map(({ name, source }) => ({ name, source })),
+    [
+      { name: '/model', source: 'hobkin' },
+      { name: '/effort', source: 'hobkin' },
+      { name: '/recap', source: 'hobkin' },
+    ],
+  )
+  assert.equal(durable.filter(({ name }) => name === '/recap').length, 1, 'session /recap gives way to universal /recap')
+  assert.deepEqual(agentSlashKey({ text: '/rec', commands: durable, state: { selected: 0, closedFor: null } }, 'Enter'), {
+    state: closedSlash,
+    text: '',
+    run: { kind: 'recap', fresh: false },
+  })
+  assert.deepEqual(agentSlashSent('/recap', durable), { kind: 'recap', fresh: false })
+  assert.deepEqual(agentSlashSent('/recap fresh', durable), { kind: 'recap', fresh: true })
+})

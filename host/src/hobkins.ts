@@ -9,7 +9,7 @@ import { readProjects } from 'hobkin/src/cli/work/store.mjs'
 import type { DurableHobkins, HobkinCreation } from 'hobkin/src/cli/application.mjs'
 import type { CommandArgs, CommandName, CommandResults } from '#shared/commands/registry.ts'
 import type { AntigravityModelOption } from '#shared/protocol/antigravity.ts'
-import { isLocalPiChat, type HobkinAntigravityEffort } from '#shared/protocol/hobkins.ts'
+import { isLocalPiChat, type HobkinAntigravityEffort, type HobkinBrief } from '#shared/protocol/hobkins.ts'
 import { splitScreenDictationBlocks } from '#shared/protocol/screen-dictation.ts'
 import { appendScreenDictationContext } from './voice/screen-capture.ts'
 import type { ModelsState } from '#shared/protocol/models.ts'
@@ -56,6 +56,8 @@ export interface HobkinsSeat {
   home?: string
   /** The images attached to the messages being written. Without them a message can only be words. */
   images?: AgentImages
+  /** Reads or generates a cached two-line brief for a durable hobkin (`agent-briefs.ts`). */
+  brief?: (id: string, again?: boolean) => Promise<HobkinBrief | null>
 }
 
 type Names = Extract<CommandName, `hobkin.${string}`>
@@ -74,7 +76,7 @@ function catalogChoice(models: ModelsState | null, model: string | undefined) {
   return models?.models.find((choice) => `${choice.provider}/${choice.id}` === model)
 }
 
-export function hobkinHandlers({ app, data, externalCompute = false, claudeMissing, antigravityMissing, antigravityModels, onEnd, modelProblem, autoresearchMissing, tierOverrides, models, home = homedir(), images: attached }: HobkinsSeat): HobkinHandlers {
+export function hobkinHandlers({ app, data, externalCompute = false, claudeMissing, antigravityMissing, antigravityModels, onEnd, modelProblem, autoresearchMissing, tierOverrides, models, home = homedir(), images: attached, brief }: HobkinsSeat): HobkinHandlers {
   const durable = (): DurableHobkins => {
     const hobkins = app().hobkins
     if (!hobkins) throw new Unavailable(OLD_RUNTIME)
@@ -294,7 +296,8 @@ export function hobkinHandlers({ app, data, externalCompute = false, claudeMissi
           if (missing) throw new Unavailable(missing)
         }
       }
-      const options = { cwd: path, engine, ...(text === undefined ? {} : { text }), ...(title === undefined ? {} : { title }) }
+      // Preserve the explicit Home choice until native admission. Never infer it from a bad project path.
+      const options = { cwd: machine && engine.kind === 'antigravity' && cwd === '~' ? '~' : path, engine, ...(text === undefined ? {} : { text }), ...(title === undefined ? {} : { title }) }
       const started = await ask(all => {
         if (workspace && machine) return all.startWorkspaceOnCompute!({ ...options, machine, workspace })
         if (!machine && !subagentMachine) {
@@ -405,6 +408,7 @@ export function hobkinHandlers({ app, data, externalCompute = false, claudeMissi
       return ask((all) => all.pageShown!(id))
     },
     'hobkin.read': ({ id }) => ask((hobkins) => hobkins.read(id)),
+    'hobkin.brief': ({ id, again = false }) => (brief ? brief(id, again) : Promise.resolve(null)),
     'hobkin.image': ({ id, run, row, ordinal }) => ask(async (hobkins) => rasterImage(await hobkins.image?.(id, run, row, ordinal))),
     'hobkin.list': () => ask((hobkins) => {
       if (!hobkins.reach) throw new Unavailable(NO_MESSAGES)

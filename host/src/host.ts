@@ -43,6 +43,7 @@ import { guestChecks } from 'hobkin/src/cli/work/offline-mac.mjs'
 import type { RawData, WebSocket } from 'ws'
 import { CLOSE, PROTOCOL_VERSION, type ClientMessage, type HelloMessage, type HostMessage, type OwnerState } from '#shared/protocol/messages.ts'
 import type { ChatMessage, RunSummary, WireSnapshot } from '#shared/protocol/snapshot.ts'
+import type { HobkinSummary } from '#shared/protocol/hobkins.ts'
 import { canChatSignIn, latestChatAuthFailure } from '#shared/protocol/signin.ts'
 import { preOwnerSetupEpoch } from '#shared/protocol/setup-admission.ts'
 import { shownFacts } from '#shared/protocol/timings.ts'
@@ -109,6 +110,7 @@ import { SourceUpdaterRecord } from './source-updater-owner.ts'
 import { MergedPulls } from './merged-pulls.ts'
 import { History } from './history.ts'
 import { Titles, titleHobkins } from './titles.ts'
+import { AgentBriefs } from './agent-briefs.ts'
 import { fastTier, piModelRunner } from './review/agent.ts'
 import { mainImage } from './message-images.ts'
 import { readJobSession } from './job-session.ts'
@@ -433,6 +435,8 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
   const knownPulls = () => integrationHost?.pulls() ?? null
   let voiceBridge: VoiceBridge | null = null
   let syncRemoteOwner: (()=>void) | undefined
+  let agentBriefs: AgentBriefs | null = null
+  let lastPrewarmedHobkins: readonly HobkinSummary[] | undefined = undefined
   let lastWatchedWork: unknown = undefined
   let lastWatchedPulls: unknown = undefined
   let watchedOnce = false
@@ -454,6 +458,12 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     }
     // Push background agent completions & questions into an active voice session (zero overhead when voice is closed).
     if (voiceBridge?.isActive) voiceBridge.observeHostState(mergedRemoteSnapshot())
+    // Pre-warm cached two-line briefs for waiting, unseen durable hobkins only when the hobkins list changes.
+    const currentHobkins = now.snapshot?.hobkins
+    if (currentHobkins && currentHobkins !== lastPrewarmedHobkins) {
+      lastPrewarmedHobkins = currentHobkins
+      agentBriefs?.prewarm(currentHobkins, { focused: user.focused })
+    }
   }
   const connected = () => [...(server?.sockets() ?? [])].some((socket) => socket.readyState === socket.OPEN)
 
@@ -845,6 +855,16 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     onTitled: (key) => {
       if (key.startsWith('hobkin:')) titleHobkinsNow()
     },
+    log: (line, error) => log(`${line}${error ? ` ${error instanceof Error ? error.message : String(error)}` : ''}`),
+  })
+  agentBriefs = new AgentBriefs({
+    ask: ({ system, prompt, signal }) => fast({ pass: 'checker', system, prompt, signal }),
+    read: async (id) => {
+      const hobkins = hobkin().hobkins
+      if (!hobkins) throw new Unavailable('This hobkin does not have durable hobkins yet. Restart the app to load them.')
+      return hobkins.read(id)
+    },
+    file: () => join(resolveDataRoot(root), 'client', 'agent-briefs.json'),
     log: (line, error) => log(`${line}${error ? ` ${error instanceof Error ? error.message : String(error)}` : ''}`),
   })
   const history = new History(root, () => (owner.app?.runtime.main as { sessionFile?: string } | undefined)?.sessionFile, undefined, titles, () => owner.app?.runtime.state())
@@ -1372,6 +1392,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     data: () => hobkin().runtime.directory,
     externalCompute: live && real,
     images: imagesForAgents,
+    brief: (id, again) => (agentBriefs ? agentBriefs.brief(id, { again }) : Promise.resolve(null)),
     ...agentChoices,
     models: async () => (await signIn.refresh(), signIn.models ?? null),
     // An Autoresearch hobkin needs Pi to load pi-autoresearch in its folder (080-autoresearch).
@@ -2905,6 +2926,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       if (user.focused) user.seenAt = Date.now()
       // The user may have changed Pi's setup in a terminal while the window was away.
       if (back) lookAgain()
+      if (!user.focused && owner.snapshot?.hobkins) agentBriefs?.prewarm(owner.snapshot.hobkins, { focused: false })
     } else if (message?.type === 'watch') {
       // The jobs whose whole steps this window shows. A list that is not one is no message this host knows.
       const { jobs } = message as { jobs?: unknown }
@@ -3097,6 +3119,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
           user.focused = false
           startedEvidence = false
           mergedPulls?.invalidate()
+          if (owner.snapshot?.hobkins) agentBriefs?.prewarm(owner.snapshot.hobkins, { focused: false })
         }
       })
     },
@@ -3209,6 +3232,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
         clearInterval(hobkinTitles)
         clearInterval(reviewAsks)
         titles.close()
+        agentBriefs?.close()
         for (const socket of server.sockets()) socket.close(CLOSE.hostClosing, 'The host is closing')
         await customTheme.close()
         await owner.close()

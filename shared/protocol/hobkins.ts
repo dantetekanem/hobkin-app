@@ -82,6 +82,29 @@ export interface HobkinSummary {
   context?: AgentContext
 }
 
+/** A short two-line catch-up brief for a durable hobkin after going idle. */
+export interface HobkinBrief {
+  /** Identifies the settled state of the hobkin this brief summarizes. */
+  key: string
+  /** Plain 1–2 sentence brief, at most 200 characters, fitting cleanly in two lines. */
+  text: string
+  /** ISO timestamp when this brief was generated. */
+  at: string
+  /** True when served from local cache without asking the model again. */
+  cached: boolean
+}
+
+/**
+ * Deterministic key for a durable hobkin's latest settled turn, or null before any turn finishes.
+ * Uses the settled turn count (`turns - 1` while a newer turn is in flight) so an in-flight turn
+ * never busts the cache of the preceding settled turn.
+ */
+export function hobkinBriefKey(hobkin: Pick<HobkinSummary, 'id' | 'turns' | 'run' | 'last'> | null | undefined): string | null {
+  if (!hobkin?.last) return null
+  const settledTurn = hobkin.run ? Math.max(0, hobkin.turns - 1) : hobkin.turns
+  return `${hobkin.id}:${settledTurn}:${hobkin.last.status}:${hobkin.last.at}`
+}
+
 export function isLocalPiChat(hobkin: Pick<HobkinSummary, 'engine' | 'machine' | 'subagentMachine' | 'mode' | 'origin'>): boolean {
   return (hobkin.engine.kind === 'pi' || hobkin.engine.kind === 'tier') && !hobkin.machine && !hobkin.subagentMachine && !hobkin.mode && !hobkin.origin
 }

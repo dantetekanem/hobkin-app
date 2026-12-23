@@ -115,6 +115,8 @@ import { usePageSlash, type CommandAnswer } from '@/features/work/use-agent-slas
 import { CommandAnswerCard } from '@/features/work/CommandAnswer.tsx'
 import { AgentSlashOver } from '@/features/work/AgentSlashOver.tsx'
 import { DeliveryMark } from '@/features/work/DeliveryMark.tsx'
+import { RecentBrief } from './RecentBrief.tsx'
+import { useRecentBrief } from './recent-brief.ts'
 
 /**
  * Every agent's page, the one the frame opens for the agent screen (`034-durable-hobkins`, `021-agent-rendering`): a
@@ -907,6 +909,8 @@ function Talk({ id, showDictation, escapeReturnsToReview, split, sent, sending, 
   const [draft, setDraft] = useAgentDraft(agent)
   const local = useHost(host => Boolean(showDictation && localVoiceAgent(host, id)))
   const dictating = useDictating(agent)
+  const present = useIsPresent()
+  const previewing = useView((view) => Boolean(view.previewReturn || view.previewFrom))
   // A kept page, another pane or a keyboard preview isn't an opened conversation.
   const selected = useView(view => view.screen === 'agent' && view.openAgent === agent &&
     !view.previewReturn && !view.previewFrom && !view.spotlight && !view.veil)
@@ -935,6 +939,14 @@ function Talk({ id, showDictation, escapeReturnsToReview, split, sent, sending, 
   const canSend = !dictating && !audioBusy && connected && !busy && !unconfirmed && !(hobkin?.machine && working) && (text.length > 0 || audio.ready || images.attachments.length > 0 || screenCaptures.length > 0) && images.ready && text.length <= HOBKIN_MESSAGE_MAX
   const box = useRef<HTMLFormElement | null>(null)
   const input = useRef<HTMLTextAreaElement | null>(null)
+  const recentBrief = useRecentBrief({
+    id,
+    home,
+    hobkin,
+    connected,
+    active: present && !previewing && talkOpen(state),
+    onUnavailable: setSaid,
+  })
   // A message that starts with a slash lists what Pi offers this hobkin's own session, and /model its tier or model.
   const slash = usePageSlash({
     agentId: agent,
@@ -946,6 +958,7 @@ function Talk({ id, showDictation, escapeReturnsToReview, split, sent, sending, 
     setSaid,
     onSent: (words, sent) => onSent({ text: words, at: Date.now(), ...sent }),
     onShown: setAnswer,
+    onRecap: recentBrief.recap,
   })
   useLayoutEffect(() => {
     const node=input.current
@@ -1062,6 +1075,7 @@ function Talk({ id, showDictation, escapeReturnsToReview, split, sent, sending, 
     const waits = working && queue !== 'interrupt' ? (queue ?? 'steer') : undefined
     setBusy(true)
     setProblem(null)
+    recentBrief.notifySent()
     onSending({ text: quoted || (recording ? 'Audio note' : '') || (captures.length ? 'See the attached screen capture.' : ''), at, ...pictures, ...(waits ? { queue: waits } : {}) })
     if (words === undefined) setDraft('')
     try {
@@ -1127,6 +1141,7 @@ function Talk({ id, showDictation, escapeReturnsToReview, split, sent, sending, 
         </div>
       ) : null}
       {working ? <WorkingLine run={hobkin?.run ?? null} /> : null}
+      <RecentBrief id={id} visibility={recentBrief.visibility} text={recentBrief.text} onDismiss={recentBrief.dismiss} />
       <form
         ref={box}
         // Words selected on this page are commented on here (094-selection-comments).
