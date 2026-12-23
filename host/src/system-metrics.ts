@@ -149,9 +149,7 @@ async function memoryUsed(): Promise<number> {
 }
 
 /** The same sensor order as pi-system-monitor. Never substitute a battery, GPU or thermal headroom. */
-export function parseCpuTemperature(stdout: string): number | null {
-  let sensors: unknown
-  try { sensors = JSON.parse(stdout) } catch { return null }
+function cpuTemperature(sensors: unknown): number | null {
   if (!sensors || typeof sensors !== 'object' || Array.isArray(sensors)) return null
   const entries: [string, unknown][] = Object.entries(sensors)
   const byKey = (key: string) => entries.find(([, value]) =>
@@ -165,17 +163,54 @@ export function parseCpuTemperature(stdout: string): number | null {
   return null
 }
 
-let temperatureRead: Promise<number | null> | undefined
+/** Compare actual speeds to each fan's minimum, not the target or a single Mac-specific RPM. */
+function fanSpeeds(sensors: unknown): number[] {
+  if (!sensors || typeof sensors !== 'object') return []
+  const speeds = new Map<string, number>()
+  for (const sensor of Object.values(sensors) as unknown[]) {
+    if (!sensor || typeof sensor !== 'object' || !('key' in sensor) || !('quantity' in sensor)) continue
+    const { key, quantity } = sensor
+    if (typeof key === 'string' && /^F[0-9A-F](Ac|Mn)$/.test(key) &&
+        typeof quantity === 'number' && Number.isFinite(quantity) && quantity >= 0) {
+      speeds.set(key, Math.round(quantity))
+    }
+  }
+  const measured: number[] = []
+  let elevated = false
+  for (const key of [...speeds.keys()].sort()) {
+    if (!key.endsWith('Ac')) continue
+    const rpm = speeds.get(key)!
+    const minimum = speeds.get(key.slice(0, 2) + 'Mn')
+    if (minimum === undefined) continue
+    measured.push(rpm)
+    // Ignore small fluctuations even on fans that never stop spinning.
+    if (rpm - minimum >= Math.max(200, minimum * 0.15)) elevated = true
+  }
+  return elevated ? measured : []
+}
 
-function cpuTemperature(): Promise<number | null> {
-  if (process.platform !== 'darwin') return Promise.resolve(null)
-  if (temperatureRead) return temperatureRead
-  const command = ['/opt/homebrew/bin/iSMC', '/usr/local/bin/iSMC'].find(existsSync)
-  if (!command) return Promise.resolve(null)
-  temperatureRead = output(command, ['-o', 'json', 'temp'])
-    .then(parseCpuTemperature)
-    .finally(() => { temperatureRead = undefined })
-  return temperatureRead
+type Cooling = Required<Pick<SystemMetrics, 'cpuTemperatureC' | 'fanSpeeds'>>
+export function parseCooling(stdout: string): Cooling {
+  let data: unknown
+  try { data = JSON.parse(stdout) } catch { data = null }
+  if (!data || typeof data !== 'object') return { cpuTemperatureC: null, fanSpeeds: [] }
+  return {
+    cpuTemperatureC: 'Temperature' in data ? cpuTemperature(data.Temperature) : null,
+    fanSpeeds: 'Fans' in data ? fanSpeeds(data.Fans) : [],
+  }
+}
+
+let coolingRead: Promise<Cooling> | undefined
+
+function cooling(): Promise<Cooling> {
+  if (coolingRead) return coolingRead
+  const command = process.platform === 'darwin' && ['/opt/homebrew/bin/iSMC', '/usr/local/bin/iSMC'].find(existsSync)
+  if (!command) return Promise.resolve({ cpuTemperatureC: null, fanSpeeds: [] })
+  // iSMC provides both sensor groups in a single snapshot. Discard the unrelated groups here.
+  coolingRead = output(command, ['-o', 'json', 'all'])
+    .then(parseCooling)
+    .finally(() => { coolingRead = undefined })
+  return coolingRead
 }
 
 /** The previous reading, so the next call compares over the time between them rather than waiting. */
@@ -211,7 +246,7 @@ async function cpuNow() {
 export function systemMetrics(path: string, temperature = false): Promise<SystemMetrics> {
   const metrics = sharedMetrics(path)
   if (!temperature) return metrics
-  return Promise.all([metrics, cpuTemperature()]).then(([base, cpuTemperatureC]) => ({ ...base, cpuTemperatureC }))
+  return Promise.all([metrics, cooling()]).then(([base, sensors]) => ({ ...base, ...sensors }))
 }
 
 function sharedMetrics(path: string): Promise<SystemMetrics> {

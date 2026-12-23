@@ -3,37 +3,54 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { mountView, readViews } from './view-draws.ts'
 import { useSettings } from '../src/features/settings/store.ts'
 import * as host from '../src/lib/host/index.ts'
-import { SystemMonitor, MonitorValues, monitorDetails, watchMonitor } from '../src/app/SystemMonitor.tsx'
+import { SystemMonitor, MonitorValues, MonitorCard, usageColor, watchMonitor } from '../src/app/SystemMonitor.tsx'
 
-test('hover cards explain busy cores, equivalent load, and both sides of each capacity', () => {
-  const gb = 1024 ** 3
-  const cards = monitorDetails({
-    cpu: { model: 'Apple M5 Pro', arch: 'arm64', cores: 18, active: 12, groups: [{ name: 'Super', count: 6 }, { name: 'Performance', count: 12 }] },
-    cpuPercent: 25, memory: { usedBytes: 48 * gb, totalBytes: 64 * gb },
-    disk: { usedBytes: 1200 * gb, totalBytes: 2000 * gb }, cpuTemperatureC: 60,
-  })
-  expect(cards.cpu).toContainEqual(['Processor', 'Apple M5 Pro'])
-  expect(cards.cpu).toContainEqual(['Active cores', '12 of 18'])
-  expect(cards.cpu).toContainEqual(['Equivalent load', '4.5 full cores'])
-  expect(cards.cpu).toContainEqual(['Super cores', '6'])
-  expect(cards.cpu).toContainEqual(['Performance cores', '12'])
-  expect(cards.memory).toContainEqual(['Used', '48.0 GB · 75%'])
-  expect(cards.memory).toContainEqual(['Available', '16.0 GB · 25%'])
-  expect(cards.disk).toContainEqual(['Free', '800 GB · 40%'])
-  expect(cards.disk).toContainEqual(['Total', '2000 GB'])
-  expect(cards.temperature).toContainEqual(['Temperature', '60°C · 140°F'])
+const gb = 1024 ** 3
+const metrics = {
+  cpu: { model: 'Apple M5 Pro', arch: 'arm64', cores: 18, active: 12, groups: [{ name: 'Super', count: 6 }, { name: 'Performance', count: 12 }] },
+  cpuPercent: 25, memory: { usedBytes: 48 * gb, totalBytes: 64 * gb },
+  disk: { usedBytes: 1200 * gb, totalBytes: 2000 * gb }, cpuTemperatureC: 81, fanSpeeds: [2460, 2610],
+}
+
+test('usage gradually intensifies, with disk color based on used rather than free space', () => {
+  expect(usageColor(0)).toContain(' 0%)')
+  expect(usageColor(50)).toContain(' 25%)')
+  expect(usageColor(100)).toContain(' 100%)')
+  expect(usageColor(null)).toBeUndefined()
+  const strip = renderToStaticMarkup(<MonitorValues metrics={metrics} />)
+  expect(strip).toContain(usageColor(60)!)
 })
 
-test('the strip shows busy CPU, used memory, free disk and only a measured CPU temperature', () => {
-  const metrics = { cpuPercent: 25.5, memory: { usedBytes: 3, totalBytes: 4 },
-    disk: { usedBytes: 80 * 1024 ** 3, totalBytes: 100 * 1024 ** 3 }, cpuTemperatureC: 86 }
+test('all readings share one hover target and one keyboard stop', () => {
   const strip = renderToStaticMarkup(<MonitorValues metrics={metrics} />)
-  for (const label of ['CPU usage: 26%', 'Memory used: 75%', 'Disk free: 20.0 GB', 'CPU temperature: 86°C']) {
-    expect(strip).toContain(label)
+  expect(strip.match(/data-slot="tooltip-trigger"/g)).toHaveLength(1)
+  expect(strip.match(/tabindex="0"/gi)).toHaveLength(1)
+  for (const value of ['CPU usage: 25%', 'Memory used: 75%', 'Disk free: 800GB', 'CPU temperature: 81°C', 'Fans above idle']) {
+    expect(strip).toContain(value)
   }
+})
+
+test('one card summarizes load, rounded capacity, heat and fan speeds without repeating the chip', () => {
+  const card = renderToStaticMarkup(<MonitorCard metrics={metrics} />)
+  const words = card.replace(/<[^>]+>/g, '')
+  expect(words.match(/Apple M5 Pro/g)).toHaveLength(1)
+  for (const value of ['12 of 18 cores active', '6 Super · 12 Performance', 'Load ≈ 4.5 full cores',
+    '64GB', '48GB used', '16GB available', '2,000GB', '1,200GB used', '40% free', 'Running warm', '2,460 / 2,610 RPM']) {
+    expect(words).toContain(value)
+  }
+  expect(card).toContain('aria-valuenow="75"')
+  expect(card).toContain('aria-valuenow="60"')
+})
+
+test('hot, quiet, and missing readings are independent', () => {
+  const quiet = { ...metrics, fanSpeeds: [], cpuTemperatureC: 55 }
+  expect(renderToStaticMarkup(<MonitorValues metrics={quiet} />)).not.toContain('Fans above idle')
+  expect(renderToStaticMarkup(<MonitorCard metrics={quiet} />)).not.toContain('RPM')
+  expect(renderToStaticMarkup(<MonitorCard metrics={{ ...quiet, cpuTemperatureC: 96 }} />)).toContain('Running hot')
   const partial = renderToStaticMarkup(<MonitorValues metrics={{ ...metrics, disk: null, cpuTemperatureC: null }} />)
   expect(partial).toContain('Disk free: —')
   expect(partial).not.toContain('°C')
+  expect(partial).toContain('Fans above idle')
 })
 
 test('the setting mounts one monitor, hides it when off and reads again on re-enable', async () => {
