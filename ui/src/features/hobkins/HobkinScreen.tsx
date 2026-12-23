@@ -1141,7 +1141,7 @@ function Talk({ id, showDictation, escapeReturnsToReview, split, sent, sending, 
         </div>
       ) : null}
       {working ? <WorkingLine run={hobkin?.run ?? null} /> : null}
-      <RecentBrief id={id} visibility={recentBrief.visibility} text={recentBrief.text} onDismiss={recentBrief.dismiss} />
+      <RecentBrief id={id} visibility={recentBrief.visibility} brief={recentBrief.brief} onDismiss={recentBrief.dismiss} />
       <form
         ref={box}
         // Words selected on this page are commented on here (094-selection-comments).

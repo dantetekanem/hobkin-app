@@ -61,14 +61,14 @@ Init ==
   /\ manual = FALSE
   /\ inFlight = {}
 
-\* code: ui/src/features/hobkins/recent-brief.ts:302
+\* code: ui/src/features/hobkins/recent-brief.ts:364
 TurnSettled(k) ==
   /\ k \in Keys
   /\ settled' = k
   /\ working' = FALSE
   /\ UNCHANGED <<home, idle, vis, activeKey, hasText, token, dismissedKey, manual, inFlight>>
 
-\* code: ui/src/features/hobkins/recent-brief.ts:190
+\* code: ui/src/features/hobkins/recent-brief.ts:197
 TurnStarted ==
   /\ token < MaxToken
   /\ working' = TRUE
@@ -81,13 +81,13 @@ TurnStarted ==
   /\ idle' = FALSE
   /\ UNCHANGED <<home, settled, inFlight>>
 
-\* code: ui/src/features/hobkins/recent-brief.ts:60
+\* code: ui/src/features/hobkins/recent-brief.ts:63
 BecomeIdle ==
   /\ ~idle
   /\ idle' = TRUE
   /\ UNCHANGED <<home, settled, working, vis, activeKey, hasText, token, dismissedKey, manual, inFlight>>
 
-\* code: ui/src/features/hobkins/recent-brief.ts:76
+\* code: ui/src/features/hobkins/recent-brief.ts:79
 VisitOrReturn ==
   IF settled = None THEN
     /\ vis' = "hidden"
@@ -130,7 +130,7 @@ VisitOrReturn ==
     /\ inFlight' = inFlight \cup {<<<<home, token + 1>>, settled>>}
     /\ UNCHANGED <<home, settled, working>>
 
-\* code: ui/src/features/hobkins/recent-brief.ts:141
+\* code: ui/src/features/hobkins/recent-brief.ts:146
 ManualRecap ==
   /\ settled \in Keys
   /\ token < MaxToken
@@ -150,7 +150,7 @@ MatchesCurrent(req) ==
   /\ req[1][2] = token
   /\ req[2] = activeKey
 
-\* code: ui/src/features/hobkins/recent-brief.ts:165
+\* code: ui/src/features/hobkins/recent-brief.ts:171
 ResolveOk(req) ==
   /\ req \in inFlight
   /\ inFlight' = inFlight \ {req}
@@ -161,7 +161,7 @@ ResolveOk(req) ==
        UNCHANGED <<vis, hasText>>
   /\ UNCHANGED <<home, settled, working, idle, activeKey, token, dismissedKey, manual>>
 
-\* code: ui/src/features/hobkins/recent-brief.ts:170
+\* code: ui/src/features/hobkins/recent-brief.ts:176
 ResolveNull(req) ==
   /\ req \in inFlight
   /\ inFlight' = inFlight \ {req}
@@ -174,7 +174,7 @@ ResolveNull(req) ==
        UNCHANGED <<vis, activeKey, hasText, manual>>
   /\ UNCHANGED <<home, settled, working, idle, token, dismissedKey>>
 
-\* code: ui/src/features/hobkins/recent-brief.ts:177
+\* code: ui/src/features/hobkins/recent-brief.ts:183
 Dismiss ==
   /\ vis # "hidden"
   /\ token < MaxToken
@@ -187,7 +187,7 @@ Dismiss ==
   /\ idle' = FALSE
   /\ UNCHANGED <<home, settled, working, inFlight>>
 
-\* code: ui/src/features/hobkins/recent-brief.ts:261
+\* code: ui/src/features/hobkins/recent-brief.ts:296
 SwitchHome ==
   /\ home < LastHome
   /\ home' = home + 1

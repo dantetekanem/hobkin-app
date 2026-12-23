@@ -21,7 +21,9 @@ export interface AgentBriefSlot {
   visibility: BriefVisibility
   /** Settled turn key currently loading or displayed, or null while hidden. */
   activeKey: string | null
-  /** Plain two-line brief text when `visibility === 'shown'`, else null. */
+  /** Resolved structured brief when `visibility === 'shown'`, else null. */
+  brief: HobkinBrief | null
+  /** Plain fallback text when `visibility === 'shown'`, else null. */
   text: string | null
   /** Monotonic request token invalidated on dismiss, turn start, new request, or home switch. */
   token: number
@@ -48,6 +50,7 @@ export function initialBriefSlot(lastActiveAt: number | null = null): AgentBrief
   return {
     visibility: 'hidden',
     activeKey: null,
+    brief: null,
     text: null,
     token: 0,
     lastActiveAt,
@@ -86,6 +89,7 @@ export function onVisitOrReturn(
         ...slot,
         visibility: 'hidden',
         activeKey: null,
+        brief: null,
         text: null,
         lastActiveAt: now,
         manual: false,
@@ -110,7 +114,7 @@ export function onVisitOrReturn(
     // Active return inside the idle window: preserve an already-visible card for the same key, never re-open a dismissed one.
     if (slot.activeKey !== null && slot.activeKey !== key) {
       return {
-        slot: { ...slot, visibility: 'hidden', activeKey: null, text: null, token: slot.token + 1, lastActiveAt: now, manual: false },
+        slot: { ...slot, visibility: 'hidden', activeKey: null, brief: null, text: null, token: slot.token + 1, lastActiveAt: now, manual: false },
         fetch: null,
       }
     }
@@ -127,6 +131,7 @@ export function onVisitOrReturn(
     slot: {
       visibility: 'loading',
       activeKey: key,
+      brief: null,
       text: null,
       token,
       lastActiveAt: now,
@@ -151,6 +156,7 @@ export function onManualRecap(
     slot: {
       visibility: 'loading',
       activeKey: key,
+      brief: null,
       text: null,
       token,
       lastActiveAt: now,
@@ -164,13 +170,13 @@ export function onManualRecap(
 /** Applies an async `hobkin.brief` result iff its token and key still match the active loading state. */
 export function onBriefResolved(
   slot: AgentBriefSlot,
-  result: { key: string; token: number; text: string | null },
+  result: { key: string; token: number; brief: HobkinBrief | null },
 ): AgentBriefSlot {
   if (slot.visibility !== 'loading' || slot.token !== result.token || slot.activeKey !== result.key) return slot
-  if (!result.text) {
-    return { ...slot, visibility: 'hidden', activeKey: null, text: null, manual: false }
+  if (!result.brief || !result.brief.text || result.brief.key !== result.key) {
+    return { ...slot, visibility: 'hidden', activeKey: null, brief: null, text: null, manual: false }
   }
-  return { ...slot, visibility: 'shown', text: result.text }
+  return { ...slot, visibility: 'shown', brief: result.brief, text: result.brief.text }
 }
 
 /** User dismisses the floating brief (`×`). Increments token so any in-flight fetch is ignored. */
@@ -178,6 +184,7 @@ export function onBriefDismiss(slot: AgentBriefSlot, now: number): AgentBriefSlo
   return {
     visibility: 'hidden',
     activeKey: null,
+    brief: null,
     text: null,
     token: slot.token + 1,
     lastActiveAt: now,
@@ -191,6 +198,7 @@ export function onTurnStarted(slot: AgentBriefSlot, now: number): AgentBriefSlot
   return {
     visibility: 'hidden',
     activeKey: null,
+    brief: null,
     text: null,
     token: slot.token + 1,
     lastActiveAt: now,
@@ -274,7 +282,7 @@ interface RecentBriefStore {
     id: string,
     input: { key: string | null; fresh?: boolean; now?: number },
   ) => BriefFetchRequest | null
-  resolve: (home: string | null, id: string, result: { key: string; token: number; text: string | null }) => void
+  resolve: (home: string | null, id: string, result: { key: string; token: number; brief: HobkinBrief | null }) => void
   dismiss: (home: string | null, id: string, now?: number) => void
   turnStarted: (home: string | null, id: string, now?: number) => void
   heartbeat: (home: string | null, id: string, now?: number) => void
@@ -409,13 +417,13 @@ export function useRecentBrief({
         .then(
           (result: HobkinBrief | null) => {
             if (hostStore.getState().home !== home) return
-            const text = result && result.key === request.key ? result.text : null
-            useRecentBriefStore.getState().resolve(home, id, { key: request.key, token: request.token, text })
-            if (!text && isManual) onUnavailable?.('No fast-tier brief is available right now.')
+            const matched = result && result.key === request.key ? result : null
+            useRecentBriefStore.getState().resolve(home, id, { key: request.key, token: request.token, brief: matched })
+            if (!matched && isManual) onUnavailable?.('No fast-tier brief is available right now.')
           },
           () => {
             if (hostStore.getState().home !== home) return
-            useRecentBriefStore.getState().resolve(home, id, { key: request.key, token: request.token, text: null })
+            useRecentBriefStore.getState().resolve(home, id, { key: request.key, token: request.token, brief: null })
             if (isManual) onUnavailable?.('Could not generate a brief right now.')
           },
         )
@@ -527,6 +535,7 @@ export function useRecentBrief({
 
   return {
     visibility: slot.visibility,
+    brief: slot.brief,
     text: slot.text,
     dismiss,
     notifySent,

@@ -82,12 +82,20 @@ export interface HobkinSummary {
   context?: AgentContext
 }
 
-/** A short two-line catch-up brief for a durable hobkin after going idle. */
+/** A structured catch-up brief for a durable hobkin after going idle. */
 export interface HobkinBrief {
   /** Identifies the settled state of the hobkin this brief summarizes. */
   key: string
-  /** Plain 1–2 sentence brief, at most 200 characters, fitting cleanly in two lines. */
+  /** Plain fallback text combining the brief (always non-empty). */
   text: string
+  /** What this session is about overall, in one concise line. */
+  about?: string
+  /** Project or repo(s) this work belongs to, or null for general non-project chats. */
+  project?: string | null
+  /** Concrete summary of what has been done or found so far. */
+  done?: string
+  /** What is pending, waiting on the user, blocked, or interrupted — or null when nothing is pending. */
+  pending?: string | null
   /** ISO timestamp when this brief was generated. */
   at: string
   /** True when served from local cache without asking the model again. */

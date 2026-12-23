@@ -18,10 +18,10 @@ const OWN: readonly SlashCommand[] = [
   { name: EFFORT, description: 'set its thinking level, such as /effort high', source: 'hobkin', count: 0 },
 ]
 
-/** Durable hobkins also offer a universal two-line brief across Pi, Claude Code, and Antigravity. */
+/** Durable hobkins also offer a universal catch-up brief across Pi, Claude Code, and Antigravity. */
 const RECAP_COMMAND: SlashCommand = {
   name: RECAP,
-  description: 'show a two-line brief of what happened recently',
+  description: 'show a brief of what this session is about, what was done, and what is pending',
   source: 'hobkin',
   count: 0,
 }

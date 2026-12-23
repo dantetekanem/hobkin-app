@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import type { HobkinBrief } from '#shared/protocol/hobkins.ts'
 import {
   BRIEF_IDLE_MS,
   initialBriefSlot,
@@ -17,7 +18,19 @@ const MIN = 60_000
 const K1 = 'a1b2c3d4:1:completed:2026-12-22T17:00:00.000Z'
 const K2 = 'a1b2c3d4:2:interrupted:2026-12-22T17:20:00.000Z'
 
-test('idle return triggers loading once after >= 15 minutes and resolves into a shown two-line brief', () => {
+const makeBrief = (key: string, overrides: Partial<HobkinBrief> = {}): HobkinBrief => ({
+  key,
+  text: 'Auth fix passed tests. Ready to commit.',
+  project: 'hobkin-app',
+  about: 'Fixing login redirect loop',
+  done: 'Patched redirect handler and verified tests pass.',
+  pending: 'Ready for your approval to commit.',
+  at: '2026-12-22T17:05:00.000Z',
+  cached: true,
+  ...overrides,
+})
+
+test('idle return triggers loading once after >= 15 minutes and resolves into a shown structured brief', () => {
   const start = initialBriefSlot(T0)
   assert.equal(isIdleGap(start, T0, T0 + 14 * MIN), false)
   assert.equal(isIdleGap(start, T0, T0 + BRIEF_IDLE_MS), true)
@@ -34,10 +47,14 @@ test('idle return triggers loading once after >= 15 minutes and resolves into a 
   assert.equal(back.slot.visibility, 'loading')
   assert.equal(back.slot.activeKey, K1)
 
-  // Resolving with matching token and key shows the brief.
-  const shown = onBriefResolved(back.slot, { key: K1, token: 1, text: 'Auth fix passed tests. Ready to commit.' })
+  // Resolving with matching token and key shows the structured brief.
+  const brief = makeBrief(K1)
+  const shown = onBriefResolved(back.slot, { key: K1, token: 1, brief })
   assert.equal(shown.visibility, 'shown')
-  assert.equal(shown.text, 'Auth fix passed tests. Ready to commit.')
+  assert.equal(shown.brief?.project, 'hobkin-app')
+  assert.equal(shown.brief?.about, 'Fixing login redirect loop')
+  assert.equal(shown.brief?.pending, 'Ready for your approval to commit.')
+  assert.equal(shown.text, brief.text)
 
   // Heartbeat while reading keeps the brief visible without re-fetching.
   const active = onActiveHeartbeat(shown, T0 + 26 * MIN)
@@ -69,8 +86,9 @@ test('dismissing or starting a new turn hides immediately, invalidates in-flight
   assert.equal(dismissed.dismissedKey, K1)
 
   // Late response for token 1 is strictly ignored.
-  const afterLate = onBriefResolved(dismissed, { key: K1, token: 1, text: 'Stale response' })
+  const afterLate = onBriefResolved(dismissed, { key: K1, token: 1, brief: makeBrief(K1, { text: 'Stale response' }) })
   assert.equal(afterLate.visibility, 'hidden')
+  assert.equal(afterLate.brief, null)
   assert.equal(afterLate.text, null)
 
   // Quick return 3 minutes later stays hidden.
@@ -83,13 +101,14 @@ test('dismissing or starting a new turn hides immediately, invalidates in-flight
   assert.equal(nextBreak.fetch?.key, K1)
   assert.equal(nextBreak.slot.visibility, 'loading')
 
-  const shown = onBriefResolved(nextBreak.slot, { key: K1, token: nextBreak.fetch!.token, text: 'Still waiting on approval.' })
+  const shown = onBriefResolved(nextBreak.slot, { key: K1, token: nextBreak.fetch!.token, brief: makeBrief(K1, { pending: 'Still waiting on approval.' }) })
   assert.equal(shown.visibility, 'shown')
 
   // Sending a message / starting a new turn immediately clears the visible brief.
   const working = onTurnStarted(shown, T0 + 44 * MIN)
   assert.equal(working.visibility, 'hidden')
   assert.equal(working.activeKey, null)
+  assert.equal(working.brief, null)
   assert.equal(working.text, null)
 })
 
@@ -113,22 +132,22 @@ test('never shows automatically while working or before any turn settles, while 
   assert.equal(manual.slot.visibility, 'loading')
   assert.equal(manual.slot.manual, true)
 
-  const shown = onBriefResolved(manual.slot, { key: K1, token: manual.fetch!.token, text: 'Turn 1 summary.' })
+  const shown = onBriefResolved(manual.slot, { key: K1, token: manual.fetch!.token, brief: makeBrief(K1) })
   assert.equal(shown.visibility, 'shown')
 
   // Re-running /recap while already visible forces a fresh regeneration (`again: true`).
   const refresh = onManualRecap(shown, { key: K1, now: T0 + 62 * MIN })
   assert.equal(refresh.fetch?.again, true)
 
-  // Null/unavailable resolution returns cleanly to hidden.
-  const failed = onBriefResolved(refresh.slot, { key: K1, token: refresh.fetch!.token, text: null })
-  assert.equal(failed.visibility, 'hidden')
-  assert.equal(failed.text, null)
+  // Mismatched brief key or null resolution returns cleanly to hidden.
+  const mismatched = onBriefResolved(refresh.slot, { key: K1, token: refresh.fetch!.token, brief: makeBrief(K2) })
+  assert.equal(mismatched.visibility, 'hidden')
+  assert.equal(mismatched.brief, null)
 
   // Stale key mismatch during active return clears old brief cleanly.
   const shownOld = onBriefResolved(
-    onManualRecap(failed, { key: K1, now: T0 + 63 * MIN }).slot,
-    { key: K1, token: failed.token + 1, text: 'Old turn' },
+    onManualRecap(mismatched, { key: K1, now: T0 + 63 * MIN }).slot,
+    { key: K1, token: mismatched.token + 1, brief: makeBrief(K1) },
   )
   const switchedKey = onVisitOrReturn(shownOld, { key: K2, working: false, settledAtMs: T0 + 64 * MIN, now: T0 + 64 * MIN })
   assert.equal(switchedKey.slot.visibility, 'hidden')
