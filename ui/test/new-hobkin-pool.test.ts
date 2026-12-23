@@ -44,12 +44,14 @@ test('remote packet submission must bind the approved exact run and current work
   expect(packetComputeArgs(reading({ ...capable, capabilities: ['durable-chat-v1'] }), target, 'run-1', true)).toBeNull()
 })
 
-test('a native Mac launch needs its exact current pairing, a project grant and its own capability', () => {
+test('a native Mac needs its exact pairing and capability, and a project grant only for a selected checkout', () => {
   const mac: PoolMachine = { ...capable, capabilities: ['native-mac-v1'] }
   const args = (machine: PoolMachine, project: string | null = '/project') => nativeMacArgs(reading(machine), target, project, ' Fix the menu ')
   expect(args(mac)).toEqual({ cwd: '/project', engine: { kind: 'antigravity', model: 'gemini-4-neon-high' }, machine: target, text: 'Fix the menu' })
   expect(nativeMacArgs(reading(mac), target, '/project')).toEqual({ cwd: '/project', engine: { kind: 'antigravity', model: 'gemini-4-neon-high' }, machine: target })
-  expect(args(mac, null)).toBeNull()
+  expect(args({ ...mac, eligible: false }, null)).toEqual({ cwd: '~', engine: NATIVE_MAC_ENGINE, machine: target, text: 'Fix the menu' })
+  expect(args({ ...mac, eligible: false, reachable: false }, null)).toBeNull()
+  expect(args({ ...mac, capabilities: capable.capabilities }, null)).toBeNull()
   for (const change of [{ workerId: 'changed' }, { pairedAt: '2026-12-04T00:00:00.000Z' }, { pairingId: 'b'.repeat(64) }, { pairingId: undefined }, { eligible: false }, { revoked: true }, { reachable: null }, { reachable: false }, { free: 0 }, { capabilities: undefined }, { capabilities: capable.capabilities }]) {
     expect(args({ ...mac, ...change })).toBeNull()
   }

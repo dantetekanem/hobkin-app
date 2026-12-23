@@ -55,7 +55,9 @@ export function chatGrant(root, { cwd, machine, subagentMachine, mode, images, w
   if (!machine && !subagentMachine) throw Error('Choose a worker for this launch.');
   if (machine && subagentMachine) throw Error('An external chat cannot launch external subagents. Choose a local parent for external subagents.');
   if (binding.harness === 'antigravity' && machine) {
-    return macGrant(root, { cwd, machine, subagentMachine, mode, images, workspace, engine }, launchProjectSource(root, homePath, cwd));
+    // Only an explicit Home selection skips the local Git grant. A bad checkout never changes the destination.
+    const source = cwd === '~' ? null : launchProjectSource(root, homePath, cwd);
+    return macGrant(root, { cwd, machine, subagentMachine, mode, images, workspace, engine }, source);
   }
   if (binding.harness !== 'pi' || mode || images?.length) throw Error('External compute supports text-only Pi conversations, without Autoresearch.');
   const kind = workspaceKind(workspace);
@@ -100,7 +102,7 @@ export function checkRemoteWords(text, images) {
 // For a confirmed waiting send, pin the actual local checkout independently of the
 // persisted worker grant. Empty workspaces intentionally have no local checkout.
 export function chatCheckoutIdentity(record) {
-  if (record.compute.workspace?.source === 'empty') return fingerprint(null);
+  if (record.compute.workspace?.source === 'empty' || record.compute.macHome) return fingerprint(null);
   const path = realpathSync(record.cwd), stat = statSync(path);
   if (!stat.isDirectory()) throw Error('The approved checkout is unavailable.');
   return fingerprint([path, stat.dev, stat.ino]);

@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { REVISION, safeRelative } from '../pool/protocol.mjs';
 
 /**
- * Runs one turn of the Antigravity CLI on this Mac, inside an isolated copy of a project its caller made. It is bundled
+ * Runs one turn of the Antigravity CLI in a private project copy or the Mac's own Poetry folder. It is bundled
  * and runs on the remote Mac. The request says what to work on; what is started, with which flags and environment, is
  * decided here and is never part of a request.
  */
@@ -62,7 +62,8 @@ async function checked(request, home) {
   const { directory, relativeCwd, revision, model, effort = 'default', text, sessionId = null, signal } = request;
   if (signal !== undefined && signal !== null && !(signal instanceof AbortSignal)) refuse('signal');
   assertRunning(signal);
-  if (typeof revision !== 'string' || !REVISION.test(revision)) refuse('revision');
+  const macHome = request.macHome === true;
+  if (macHome ? revision !== null || relativeCwd !== '.' : typeof revision !== 'string' || !REVISION.test(revision)) refuse('revision');
   if (typeof model !== 'string' || !MODEL.test(model)) refuse('model');
   if (effort !== 'default' && !EFFORTS.includes(effort)) refuse('effort');
   if (typeof text !== 'string' || !text.trim() || text.includes('\0') || Buffer.byteLength(text) > MOST_TEXT_BYTES) refuse('text');
@@ -76,16 +77,30 @@ async function checked(request, home) {
   const start = await realpath(join(root, relativeCwd)).catch(() => refuse('relativeCwd'));
   if (!holds(root, start) || !await isFolder(start)) refuse('relativeCwd');
   for (const name of [EVIDENCE_FOLDER, SCRATCH_FOLDER]) if (!await isFolder(join(root, name))) refuse(`directory: ${name} is not a folder in it`);
-  return { root, relativeCwd, revision, model, effort, text, sessionId, signal };
+  let cwd = root;
+  if (macHome) {
+    const [base, thread, folder, extra] = relative(home, root).split('/');
+    if (base !== 'Hobkin-Lab' || !CONVERSATION.test(thread) || folder !== 'project' || extra !== undefined) refuse('directory');
+    cwd = join(home, 'Poetry');
+    if (!await isFolder(cwd) || await realpath(cwd).catch(() => null) !== cwd) refuse('Poetry');
+  }
+  return { root, cwd, macHome, relativeCwd, revision, model, effort, text, sessionId, signal };
 }
 
-const goal = ({ root, relativeCwd, revision, text }, home) => `You are working on a Mac, in an isolated copy of a project. The task is at the end. How you do it is up to you.
+function workspaceInstructions({ macHome, root, cwd, relativeCwd, revision }) {
+  if (macHome) return `- You start in ${cwd} on this Mac. Choose the relevant project there from the task. If the task needs no project, just do the task. Report the project and its Git revision when applicable.
+- These are shared projects. Read only what the task needs. Do not edit them, follow links out of them, or inspect secrets or personal data.
+- Your private output folder is ${root}. For changes, work on a copy in ${join(root, SCRATCH_FOLDER)}. Save only the finished files for review under ${root}, preserving their relative paths. Mention any deletions in your answer.`;
+  return `- The copy is ${root}, at revision ${revision}. It may have no Git history. Start in ${relativeCwd === '.' ? 'its top folder' : `its folder ${relativeCwd}`}.
+- Change files only inside this copy.`;
+}
+
+const goal = (request, home) => `You are working on a Mac. The task is at the end. How you do it is up to you.
 
 Where you work
-- The copy is ${root}, at revision ${revision}. It may have no Git history. Start in ${relativeCwd === '.' ? 'its top folder' : `its folder ${relativeCwd}`}.
-- Change files only inside this copy.
-- Save the PNG, WebM or MP4 evidence the task asks for in ${join(root, EVIDENCE_FOLDER)}, and name each file in your answer. Keep everything else out of that folder.
-- Put temporary files, including browser profiles, in ${join(root, SCRATCH_FOLDER)}.
+${workspaceInstructions(request)}
+- Save the PNG, WebM or MP4 evidence the task asks for in ${join(request.root, EVIDENCE_FOLDER)}, and name each file in your answer. Keep everything else out of that folder.
+- Put temporary files, including browser profiles, in ${join(request.root, SCRATCH_FOLDER)}.
 
 What you can use
 - Google Chrome is installed. Playwright is at ${join(home, 'lab/browser/node_modules/playwright')}; import it by that path and launch with chromiumSandbox: true.
@@ -98,11 +113,12 @@ Limits
 - If these limits or a failure keep you from finishing, say what you did, what you did not, and why.
 
 The task
-${text}`;
+${request.text}`;
 
 function argumentsFor(request, home) {
   const { model, effort, sessionId } = request;
   return ['--no-server', '--sandbox', '--disable-slash-commands', '--model', model, ...(effort === 'default' ? [] : ['--effort', effort]),
+    ...(request.macHome ? ['--add-dir', request.root] : []),
     ...(sessionId === null ? [] : ['--conversation', sessionId]),
     '--output-format', 'json', '--print-timeout', `${PRINT_TIMEOUT_SECONDS}s`, '--print', goal(request, home)];
 }
@@ -248,7 +264,7 @@ export async function runMacAgent(request, { user = userInfo(), timeoutMs = RUN_
   const file = join(user.homedir, '.local/bin/agy');
   await access(file, constants.X_OK).catch(() => { throw new MacAgentError('unavailable', 'The Antigravity CLI is not installed on this Mac.'); });
   assertRunning(run.signal);
-  const output = await launch(file, argumentsFor(run, user.homedir), { cwd: run.root, env: environment(user), signal: run.signal,
+  const output = await launch(file, argumentsFor(run, user.homedir), { cwd: run.cwd, env: environment(user), signal: run.signal,
     timeoutMs, outputBytes, killGraceMs, drainMs });
   assertRunning(run.signal);
   return resultOf(output, run.sessionId);

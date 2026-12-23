@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
 import { exchange, workerProgram } from '../src/cli/native-mac/ssh.mjs';
-import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -156,17 +156,16 @@ test('after sending, a requested stop needs an authenticated matching acknowledg
   }
 });
 
-test('bundled Mac worker: isolated source, same-session follow-up, committed receipt and no duplicate execution', async t => {
-  const { h, args, home } = await fixture(t, { durable: true });
+async function stubWorker(home, body) {
   const bin = join(home, '.local', 'bin');
   mkdirSync(bin, { recursive: true }); mkdirSync(join(home, 'Downloads'));
   const session = 'abababab-aaaa-bbbb-cccc-ddddeeeeffff';
   writeFileSync(join(bin, 'agy'), `#!${process.execPath}
 import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 const continued = process.argv.includes('--conversation');
 if (continued && !process.argv.includes('${session}')) process.exit(7);
-if (readFileSync('hello.txt', 'utf8') !== (continued ? 'change 1' : 'original')) process.exit(8);
-writeFileSync('hello.txt', continued ? 'change 2' : 'change 1');
+${body}
 console.log(JSON.stringify({status: 'SUCCESS', response:'Ran fixture', conversation_id:'${session}',duration_seconds:0.5,
  usage:{input_tokens:4,output_tokens:3,thinking_tokens:2,cache_read_tokens:1,total_tokens:8}}));`, { mode: 0o700 });
   const remote = createHash('sha256').update(JSON.stringify([hostname(), process.arch, process.getuid(), home])).digest('hex');
@@ -176,6 +175,15 @@ console.log(JSON.stringify({status: 'SUCCESS', response:'Ran fixture', conversat
     const guard = `if (require('node:os').userInfo().homedir !== ${JSON.stringify(home)} || require('node:os').homedir() !== ${JSON.stringify(home)}) process.exit(9);`;
     return exchange(spawn(process.execPath, ['-e', guard + code], { env: { PATH: '/usr/bin:/bin', HOME: home, USER: 'fixture' }, stdio: ['pipe', 'pipe', 'ignore'] }), remote, send, signal);
   }
+  return { execute, session };
+}
+
+test('bundled Mac worker: isolated source, same-session follow-up, committed receipt and no duplicate execution', async t => {
+  const { h, args, home } = await fixture(t, { durable: true });
+  const { execute, session } = await stubWorker(home, `
+if (readFileSync('hello.txt', 'utf8') !== (continued ? 'change 1' : 'original')) process.exit(8);
+writeFileSync('hello.txt', continued ? 'change 2' : 'change 1');
+`);
   let original;
   const { id, run } = await h.startOnCompute(args);
   let state = await h.runtime.state();
@@ -200,7 +208,113 @@ console.log(JSON.stringify({status: 'SUCCESS', response:'Ran fixture', conversat
   const second = await dispatchMac(h, state.hobkins[id], state.runs[next.run], new AbortController(), (_, write, signal) => execute(write, signal));
   assert.equal(second.status, 'completed', second.error);
   assert.equal(second.sessionId, first.sessionId);
-  assert.equal((await import('node:fs')).readFileSync(join(second.nativeMac.folder, 'changes/hello.txt'), 'utf8'), 'change 2');
+  assert.equal(readFileSync(join(second.nativeMac.folder, 'changes/hello.txt'), 'utf8'), 'change 2');
+});
+
+test('Home is an explicit native destination, not a fallback from a bad checkout or a project approval', async t => {
+  const { h, home, args, guard, target, state } = await fixture(t);
+  const request = { ...args, cwd: '~' };
+  const approved = { ...guard, plan: { engine, machine: target, cwd: home, grant: 'none', firstMessage: 'send' } };
+  await assert.rejects(h.startBound(request, guard));
+  await assert.rejects(h.startBound(args, approved));
+  await assert.rejects(h.startBound(request, { ...approved, plan: { ...approved.plan, revision: guard.plan.revision } }));
+  await assert.rejects(h.startOnCompute({ ...request, cwd: join(home, 'missing') }));
+  await assert.rejects(h.startOnCompute({ ...request, cwd: home }));
+  await assert.rejects(h.startOnCompute({ ...request, machine: { ...target, pairingId: 'c'.repeat(64) } }));
+  assert.equal(Object.keys(state.runs).length, 0);
+  const { id, run } = await h.startBound(request, approved);
+  assert.equal(state.hobkins[id].cwd, home);
+  assert.equal(state.hobkins[id].compute.macHome, true);
+  assert.equal(state.hobkins[id].compute.revision, null);
+  await assert.rejects(h.startOnCompute(args), /busy/);
+  const result = await dispatchMac(h, state.hobkins[id], state.runs[run], new AbortController(), async (_, write) => {
+    state.hobkins[id].compute.macHome = false;
+    await write(() => assert.fail('changed approval sent'));
+  });
+  assert.equal(result.status, 'failed');
+});
+
+test('Home on a Mac: no source, agent chooses from Poetry, only private outputs return, same session after recovery', async t => {
+  const { h, home, args, cwd } = await fixture(t, { durable: true });
+  const poetry = join(home, 'Poetry');
+  mkdirSync(join(poetry, 'right-project'), { recursive: true });
+  writeFileSync(join(poetry, 'right-project/original.txt'), 'shared');
+  writeFileSync(join(poetry, 'unrelated.txt'), 'not a result');
+  const { execute, session } = await stubWorker(home, `
+if (process.cwd() !== join(process.env.HOME, 'Poetry') || !process.argv.includes('--sandbox')) process.exit(10);
+const out = process.argv[process.argv.indexOf('--add-dir') + 1];
+if (!out.startsWith(join(process.env.HOME, 'Hobkin-Lab') + '/') || !process.argv.at(-1).includes(out)) process.exit(11);
+if (readFileSync('right-project/original.txt', 'utf8') !== 'shared') process.exit(12);
+if (continued && readFileSync(join(out, 'answer.txt'), 'utf8') !== 'selected') process.exit(13);
+writeFileSync(join(out, 'answer.txt'), continued ? 'again' : 'selected');
+writeFileSync(join(out, '.hobkin-scratch/temp.txt'), 'not for return');
+writeFileSync(join(out, '.env'), 'not for return');
+writeFileSync(join(out, '.hobkin-evidence/result.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+iVzcAAAAASUVORK5CYII=', 'base64'));
+`);
+  const { id } = await h.startOnCompute({ ...args, cwd: '~', text: undefined });
+  const send = h.bindChat(id);
+  assert.equal(JSON.parse(send.description).project, '~/Poetry');
+  const { run } = await send('Choose the right project', undefined, () => {});
+  const calls = [];
+  const transport = (_, write, signal) => execute(send => write(body => { calls.push(body); send(body); }), signal);
+  async function dispatch(run, via = transport) {
+    const state = await h.runtime.state();
+    assert.equal(state.hobkins[id].macProjection, undefined);
+    return dispatchMac(h, state.hobkins[id], state.runs[run], new AbortController(), via);
+  }
+  const result = await dispatch(run);
+  assert.equal(result.status, 'completed', result.error);
+  assert.equal(calls[0].macHome, true);
+  assert.equal(calls[0].revision, null);
+  assert.equal(Object.hasOwn(calls[0], 'source'), false);
+  assert.ok(!JSON.stringify(calls[0]).includes(cwd));
+  assert.equal(result.sessionId, session);
+  assert.match(result.text, /~\/Poetry/);
+  const folder = result.nativeMac.folder;
+  const saved = JSON.parse(readFileSync(join(folder, 'receipt.json')));
+  assert.equal(saved.revision, null);
+  assert.equal(saved.projection, null);
+  assert.deepEqual(saved.changes.map(x => x.path), ['answer.txt']);
+  assert.deepEqual(saved.evidence.map(x => x.name), ['result.png']);
+  assert.equal(existsSync(join(home, 'Hobkin-Lab', calls[0].thread, 'source.json')), false);
+  assert.deepEqual(readdirSync(poetry).sort(), ['right-project', 'unrelated.txt']);
+  await assert.rejects(execute(() => calls[0]));
+  const recovered = await dispatch(run);
+  assert.equal(calls[1].op, 'receipt');
+  assert.equal(recovered.status, 'completed', recovered.error);
+  assert.equal(recovered.sessionId, session);
+  await h.finishTurn(id, run, await h.runtime.finish(run, recovered));
+  const next = await h.sayOnCompute(id, { text: 'Again' }, args.machine);
+  const second = await dispatch(next.run);
+  assert.equal(second.status, 'completed', second.error);
+  assert.equal(second.sessionId, session);
+  assert.equal(readFileSync(join(second.nativeMac.folder, 'changes/answer.txt'), 'utf8'), 'again');
+  await h.finishTurn(id, next.run, await h.runtime.finish(next.run, second));
+  renameSync(poetry, join(home, 'old'));
+  mkdirSync(poetry);
+  const third = await h.sayOnCompute(id, { text: 'Check one more time' }, args.machine);
+  const refused = await dispatch(third.run);
+  assert.equal(refused.status, 'failed');
+  assert.match(refused.error, /preparation/);
+});
+
+test('the Mac refuses a missing or symlinked Poetry directory and mixed source grants before execution', async t => {
+  const { h, home, args, state, cwd } = await fixture(t);
+  const { execute } = await stubWorker(home, `writeFileSync(join(process.env.HOME, 'started'), 'not allowed');`);
+  const { id, run } = await h.startOnCompute({ ...args, cwd: '~' });
+  let frame;
+  const failed = await dispatchMac(h, state.hobkins[id], state.runs[run], new AbortController(),
+    (_, write, signal) => execute(send => write(body => { frame = body; send(body); }), signal));
+  assert.equal(failed.status, 'failed');
+  assert.match(failed.error, /preparation/);
+  symlinkSync(cwd, join(home, 'Poetry'));
+  const replaced = await execute(() => ({ ...frame, thread: randomUUID() }));
+  assert.equal(replaced.status, 'failed');
+  assert.equal(replaced.phase, 'preparation');
+  for (const change of [{ revision: 'a'.repeat(40) }, { macHome: undefined }, { source: {} }, { relativeCwd: 'right-project' }]) {
+    await assert.rejects(execute(() => ({ ...frame, ...change, thread: randomUUID() })));
+  }
+  assert.equal(existsSync(join(home, 'started')), false);
 });
 
 test('replaced target, changed approval or new HEAD is refused rather than sent elsewhere', async t => {

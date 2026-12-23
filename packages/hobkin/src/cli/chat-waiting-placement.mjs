@@ -12,8 +12,8 @@ export function waitingPlacement(root, home, record, binding) {
     if (binding.harness !== 'pi') throw Error('Unsupported engine.');
     return null;
   }
-  // An empty worker workspace is intentionally unrelated to a local folder.
-  const path = compute?.workspace?.source === 'empty' ? null : realpathSync(cwd);
+  // Neither an empty workspace nor the other Mac's Poetry folder has a local checkout.
+  const path = compute?.workspace?.source === 'empty' || compute?.macHome ? null : realpathSync(cwd);
   const stat = path && statSync(path);
   if (stat && !stat.isDirectory()) throw Error('Checkout unavailable.');
   const folder = path ? [path, stat.dev, stat.ino] : null;
@@ -21,7 +21,7 @@ export function waitingPlacement(root, home, record, binding) {
     if (compute?.nativeMac) {
       checkChatGrant(root, record);
       if (record.turns && (!engineSession || record.last?.status !== 'completed')) throw Error('Mac session unavailable.');
-      if (!record.turns && resolveRevision(compute.project, 'HEAD') !== compute.revision) throw Error('Mac checkout changed.');
+      if (!compute.macHome && !record.turns && resolveRevision(compute.project, 'HEAD') !== compute.revision) throw Error('Mac checkout changed.');
       return { identity: fingerprint([folder, compute, workspaceGrant, engineSession]), checkout: chatCheckoutIdentity(record),
         worker: compute.machine, placement: { engine: 'antigravity', worker: compute.machine.name, project: compute.project, revision: compute.revision } };
     }

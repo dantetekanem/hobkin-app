@@ -51,8 +51,8 @@ export function soleAvailableWorker(reading: PoolReading, allowed: boolean): Poo
 export const NATIVE_MAC_MODEL_NAME = 'Gemini 4 Neon High'
 const isNativeMac = (machine: PoolMachine) => machine.capabilities?.includes('native-mac-v1') === true
 
-/** A native Mac takes a project's committed files, so it needs a project folder as well as what any worker needs. */
-const whyNoNativeMac = (machine: PoolMachine, project: boolean) => whyUnavailable(machine, 'native-mac-v1', true, false) ?? (!project ? 'Needs a project folder' : machine.eligible ? null : 'Not allowed')
+/** Home starts in the other Mac's own workspace. Only an explicit checkout needs a source grant. */
+const whyNoNativeMac = (machine: PoolMachine, project: boolean) => whyUnavailable(machine, 'native-mac-v1', true, project)
 
 /** Why this exact native Mac cannot take the launch now, or null when it can. */
 export function nativeMacProblem(reading: PoolReading, target: PoolTarget, project: string | null): string | null {
@@ -63,9 +63,9 @@ export function nativeMacProblem(reading: PoolReading, target: PoolTarget, proje
 
 /** The whole launch on a native Mac, or null when it cannot start there. It never becomes a launch anywhere else. */
 export function nativeMacArgs(reading: PoolReading, target: PoolTarget, project: string | null, text?: string): CommandArgs<'hobkin.start'> | null {
-  if (project === null || nativeMacProblem(reading, target, project) !== null) return null
+  if (nativeMacProblem(reading, target, project) !== null) return null
   const words = text?.trim()
-  return { cwd: project, engine: { ...NATIVE_MAC_ENGINE }, machine: target, ...(words ? { text: words } : {}) }
+  return { cwd: project ?? '~', engine: { ...NATIVE_MAC_ENGINE }, machine: target, ...(words ? { text: words } : {}) }
 }
 
 /** A named folder can be usable before its worker has a verified test runner. */
@@ -157,7 +157,7 @@ export function NativeMacScope({ id, name, folder }: { id: string; name: string;
         <span className="block font-heading text-[14px] font-semibold tracking-[-0.01em] text-foreground">Antigravity · {NATIVE_MAC_MODEL_NAME}</span>
         Fixed for a chat on {name}. Your model for This Mac stays as it was.
       </p>
-      <p>{folder ? `Sends the committed files of ${folder}, filtered, and your message to an isolated folder on ${name}.` : `Choose a project folder. ${name} takes no chat from Home.`}</p>
+      <p>{folder ? `Sends the committed files of ${folder}, filtered, and your message to an isolated folder on ${name}.` : `The agent starts in ~/Poetry on ${name} and chooses the project there. No files from This Mac are sent.`}</p>
       <p>The agent may run commands and tests there. Its changes and evidence come back for your review. Nothing is applied to your folder.</p>
     </div>
   )

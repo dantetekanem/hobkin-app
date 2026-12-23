@@ -202,7 +202,30 @@ export async function collectChanges(directory, source) {
   const listed = rows(await git(root, [`--git-dir=${metadata}`, `--work-tree=${root}`, 'ls-files', '-z', '--cached', '--others',
     '--exclude-standard', '--exclude=/.hobkin-scratch/', '--exclude=/.hobkin-evidence/']));
   const initial = new Map(source.files.map(file => [file.path, file]));
-  const paths = new Set([...initial.keys(), ...listed.filter(safeSourcePath)]);
+  return changedFiles(root, new Set([...initial.keys(), ...listed.filter(safeSourcePath)]), initial);
+}
+
+// A Home turn has no checkout to diff. Only enumerate its private output directory, never the projects in Poetry.
+export function collectOutputs(directory) {
+  const root = workspace(directory);
+  const paths = [];
+  let remaining = MAX_PATHS;
+  function visit(parent) {
+    const entries = readdirSync(join(root, parent), { withFileTypes: true });
+    remaining -= entries.length;
+    requireValid(remaining >= 0, 'Too many native Mac output paths.');
+    for (const entry of entries) {
+      const path = join(parent, entry.name);
+      if (!safeSourcePath(path)) continue;
+      if (entry.isDirectory()) visit(path);
+      else if (entry.isFile()) paths.push(path);
+    }
+  }
+  visit('');
+  return changedFiles(root, paths, new Map());
+}
+
+function changedFiles(root, paths, initial) {
   const changes = [];
   let budget = MAX_SOURCE + MAX_RESULT;
   let encoded = 2;

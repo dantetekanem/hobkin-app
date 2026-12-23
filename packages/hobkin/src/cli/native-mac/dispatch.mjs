@@ -11,7 +11,7 @@ const unknown = 'The native Mac outcome is unconfirmed. Nothing was relaunched o
 export async function dispatchMac(owner, record, run, controller, transport = sendMac) {
   const { runtime, root } = owner;
   const { compute } = record;
-  const { thread, revision, relativeCwd, binding } = compute;
+  const { thread, revision, relativeCwd, binding, macHome } = compute;
   const { signal } = controller;
   const grant = () => !owner.runner.stopped && !runtime.closing && !runtime.fault && owner.canDispatchWindowGrant?.() === true;
   const submitted = Boolean(run.poolChatSubmitted);
@@ -24,16 +24,17 @@ export async function dispatchMac(owner, record, run, controller, transport = se
     checkMacGrant(root, agent);
     return active;
   }
-  const key = { v: 1, key: run.macTurn, thread, turn: record.turns, revision };
+  const key = { v: 1, key: run.macTurn, thread, turn: record.turns, revision, ...(macHome ? { macHome: true } : {}) };
   try {
     checkMacTurn(record, run, key.key);
     if (!submitted && run.poolChatStopping) return stopped;
     const mac = checkMacGrant(root, record);
     release = reserveMac(mac.pairingId);
-    const { captureSource } = await import('./source.mjs');
     const { deliver, checkReceipt } = await import('./delivery.mjs');
-    const source = !submitted && key.turn === 1 ? await captureSource(compute.project, revision) : undefined;
-    const request = { ...key, op: 'start', relativeCwd, source, model: binding.model, effort: binding.effort, text: run.hobkin.asked, sessionId: record.engineSession };
+    const source = !macHome && !submitted && key.turn === 1
+      ? await (await import('./source.mjs')).captureSource(compute.project, revision) : undefined;
+    const request = { ...key, op: 'start', relativeCwd, ...(source ? { source } : {}), model: binding.model, effort: binding.effort,
+      text: run.hobkin.asked, sessionId: record.engineSession };
     if (!submitted) {
       const claimed = await runtime.change(state => {
         const active = current(state);
@@ -51,7 +52,7 @@ export async function dispatchMac(owner, record, run, controller, transport = se
     const reply = await transport(mac, send => runtime.change(state => {
       const active = current(state);
       if (!active.poolChatSubmitted || signal.aborted || (!submitted && active.poolChatStopping)) throw Error();
-      if (!submitted && key.turn === 1 && resolveRevision(compute.project, 'HEAD') !== revision) throw Error();
+      if (source && resolveRevision(compute.project, 'HEAD') !== revision) throw Error();
       sending = true;
       send(submitted ? { ...key, op: 'receipt' } : request);
     }), signal);
@@ -62,7 +63,7 @@ export async function dispatchMac(owner, record, run, controller, transport = se
       if (!active.poolChatSubmitted) throw Error();
       active.macSettling = true;
       // The store's draft expires at commit. Copy the two manifest fields while the transaction is open.
-      return { stopping: Boolean(active.poolChatStopping), projection: { ...state.hobkins[record.id].macProjection } };
+      return { stopping: Boolean(active.poolChatStopping), projection: macHome ? null : { ...state.hobkins[record.id].macProjection } };
     });
     if (reply.status === 'stopped') return stopping ? stopped : failed('The Mac stopped before completing the assignment.');
     if (reply.status === 'failed' && reply.code === 'cleanup') return failed('The agent exited but process cleanup on the Mac is unconfirmed.');
@@ -75,6 +76,8 @@ export async function dispatchMac(owner, record, run, controller, transport = se
     return deliver(owner.home, mac, { ...request, projection }, reply);
   } catch {
     if (!submitted && !sending && signal.aborted && !owner.runner.stopped) return stopped;
-    return failed(submitted || sending ? unknown : 'Could not prepare or reach the selected Mac. Check the pairing and project revision. No local fallback.');
+    if (submitted || sending) return failed(unknown);
+    return failed(macHome ? 'Could not reach or verify the selected Mac. No local fallback.'
+      : 'Could not prepare or reach the selected Mac. Check the pairing and project revision. No local fallback.');
   } finally { release?.(); }
 }

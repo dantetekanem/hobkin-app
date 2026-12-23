@@ -22,7 +22,12 @@ test('native Gemini launch: authenticated discovery, explicit authorization, exa
     userHome: home, capture: () => ({ home, dataRoot, epoch: 'e' }), pool: () => pool({}), resolveEngine: engine => engine,
     pinPlacement: (_, target) => launchPlacementPin(dataRoot, target), canPinRemote: true,
     confirm: async prompt => { assert.match(prompt, /native Mac/); return consent },
-    start: args => { assert.deepEqual(args.machine, machine); started++; return { id: 'abcd1234', run: 'hobkin:abcd1234:1' } },
+    start: (args, _, plan) => {
+      assert.deepEqual(args.machine, machine)
+      assert.equal(args.cwd, plan.grant === 'none' ? '~' : cwd)
+      started++
+      return { id: 'abcd1234', run: 'hobkin:abcd1234:1' }
+    },
   })
   const server = createServer((req, res) => { if (!handler(req, res)) res.end() })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -51,11 +56,25 @@ test('native Gemini launch: authenticated discovery, explicit authorization, exa
   assert.equal(plan.firstMessage, 'wait')
   assert.equal(plan.executionAvailable, true)
   assert.equal(started, 0)
+  const homeArgs = args.map(value => value === cwd ? '~' : value === 'project' ? 'none' : value)
+  const homePlan = JSON.parse(await cli.runAgentCommands(home, homeArgs))
+  assert.equal(homePlan.status, 'preview')
+  assert.equal(homePlan.grant, 'none')
+  assert.equal(homePlan.revision, undefined)
+  assert.match(homePlan.transfers.join(' '), /~\/Poetry/)
+  const noFolder = (row: string[]) => row.filter((_, index) => index !== 1 && index !== 2)
+  assert.deepEqual(JSON.parse(await cli.runAgentCommands(home, noFolder(homeArgs))), homePlan)
+  await assert.rejects(async () => cli.runAgentCommands(home, noFolder(args)))
+  assert.equal(started, 0)
   const request = { machine, cwd, text: 'Run a test', engine: { kind: 'antigravity', model: 'gemini-4-neon-high' }, grant: 'project' }
   for (const diff of [{ grant: 'none' }, { engine: { kind: 'pi', model: 'test/pi', effort: 'low' } }, { engine: { kind: 'antigravity' } },
     { machine: { ...machine, pairingId: 'a'.repeat(64) } }, { workspace: { source: 'project', testing: true, name: 'project' } }]) {
     assert.notEqual((await call('new/preview', { ...request, ...diff })).status, 'preview')
   }
+  assert.notEqual((await call('new/preview', { ...request, cwd: '~' })).status, 'preview')
+  const fromHome = { ...request, cwd: '~', grant: 'none' }
+  const homePreview = await call('new/preview', fromHome)
+  assert.equal(homePreview.status, 'preview')
   const preview = await call('new/preview', request)
   assert.equal(preview.status, 'preview')
   const action = { ...request, version: preview.version }
@@ -64,4 +83,7 @@ test('native Gemini launch: authenticated discovery, explicit authorization, exa
   consent = true
   assert.equal((await call('new', action)).status, 'created')
   assert.equal(started, 1)
+  assert.notEqual((await call('new', { ...fromHome, version: preview.version })).status, 'created')
+  assert.equal((await call('new', { ...fromHome, version: homePreview.version })).status, 'created')
+  assert.equal(started, 2)
 })

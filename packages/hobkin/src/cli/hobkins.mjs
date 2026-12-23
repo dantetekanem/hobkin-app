@@ -609,7 +609,8 @@ export class Hobkins {
     if (args.engine?.effort === 'persistent') throw Error('Persistent requires a local Astra chat.');
     const compute = chatGrant(this.root, args, this.binding(engineOf(args.engine)), this.home, Boolean(guard));
     if (compute.machine) checkRemoteWords(args.text, args.images);
-    return this.#launch(args, compute, guard);
+    // Keep the usual absolute Home cwd for the local conversation; only the sealed scope chooses the remote cwd.
+    return this.#launch(compute.macHome ? { ...args, cwd: this.home } : args, compute, guard);
   }
 
   async #launch(args = {}, compute, guard, onCreated) {

@@ -18,16 +18,23 @@ function checkout(cwd) {
 }
 export function macGrant(root, args, source) {
   const mac = macAt(root, args.machine);
-  if (!mac || args.workspace !== undefined || args.mode || args.subagentMachine || args.images?.length || !/^[a-f0-9]{40}$/.test(source.revision)) {
-    throw Error('Choose a registered native Mac and a committed Git project.');
+  const home = args.cwd === '~';
+  if (!mac || args.workspace !== undefined || args.mode || args.subagentMachine || args.images?.length
+    || (home ? source !== null : !/^[a-f0-9]{40}$/.test(source?.revision))) {
+    throw Error('Choose a registered native Mac and either Home or a committed Git project.');
   }
-  return { nativeMac: true, ...source, thread: randomUUID(), binding: macBinding(args.engine), machine: targetOfMac(mac), checkout: checkout(args.cwd) };
+  const scope = home ? { macHome: true, project: '~/Poetry', revision: null, relativeCwd: '.', checkout: null }
+    : { ...source, checkout: checkout(args.cwd) };
+  return { nativeMac: true, ...scope, thread: randomUUID(), binding: macBinding(args.engine), machine: targetOfMac(mac) };
 }
 export function checkMacGrant(root, record) {
   const { compute, cwd, engine, workspaceGrant } = record;
   const mac = macAt(root, compute.machine);
   if (!mac || !UUID.test(compute.thread) || compute.subagentMachine || compute.workspace || record.mode
-    || compute.checkout !== checkout(cwd) || fingerprint(macBinding(engine)) !== fingerprint(compute.binding)
+    || (compute.macHome === true
+      ? compute.project !== '~/Poetry' || compute.revision !== null || compute.relativeCwd !== '.' || compute.checkout !== null
+      : compute.macHome !== undefined || !/^[a-f0-9]{40}$/.test(compute.revision) || compute.checkout !== checkout(cwd))
+    || fingerprint(macBinding(engine)) !== fingerprint(compute.binding)
     || workspaceGrant !== fingerprint({ root, cwd, compute })) throw Error('The native Mac, project or launch approval changed. Start a new conversation.');
   return mac;
 }

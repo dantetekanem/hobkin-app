@@ -62,10 +62,16 @@ export function checkLaunchPlacement(root, home, args, compute, binding, guard) 
   }
   if (compute?.nativeMac) {
     const mac = macAt(root, target);
-    const source = launchProjectSource(root, home, args.cwd);
-    if (!mac || guard.placementPin !== mac.pairingId || !plan.machine || plan.subagentMachine || plan.workspace || plan.grant !== 'project'
-      || plan.project !== source.project || plan.revision !== source.revision || !sameTarget(plan.machine, compute.machine)
-      || !same(macBinding(effective), compute.binding) || !Object.keys(source).every(key => source[key] === compute[key])) refuse();
+    if (!mac || guard.placementPin !== mac.pairingId || !plan.machine || plan.subagentMachine || plan.workspace
+      || !sameTarget(plan.machine, compute.machine) || !same(macBinding(effective), compute.binding)) refuse();
+    if (compute.macHome) {
+      if (args.cwd !== home || plan.grant !== 'none' || plan.project !== undefined || plan.revision !== undefined
+        || compute.project !== '~/Poetry' || compute.revision !== null || compute.relativeCwd !== '.' || compute.checkout !== null) refuse();
+    } else {
+      const source = launchProjectSource(root, home, args.cwd);
+      if (plan.grant !== 'project' || plan.project !== source.project || plan.revision !== source.revision
+        || !Object.keys(source).every(key => source[key] === compute[key])) refuse();
+    }
     return;
   }
   if (!compute || binding.harness !== 'pi' || !same(binding, compute.binding) || !sameTarget(plan.machine, compute.machine)

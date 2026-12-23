@@ -1,9 +1,9 @@
-import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { MacAgentError, runMacAgent } from './agent.mjs';
 import { collectEvidence, digest, privateDirectory, readRegular } from './evidence.mjs';
-import { collectChanges, prepareSource } from './source.mjs';
+import { collectChanges, collectOutputs, prepareSource } from './source.mjs';
 
 const limit = 192 * 1024 * 1024;
 const hex = /^[0-9a-f]{64}$/;
@@ -14,15 +14,26 @@ function receipt(folder, turn) {
   return JSON.parse(readRegular(join(folder, `turn-${turn}`, 'receipt.json'), 96 * 1024 * 1024));
 }
 
+// The peer, never the caller, supplies both paths. Bind follow-ups to the same folders without scanning Poetry.
+function poetryIdentity(directory) {
+  const poetry = join(homedir(), 'Poetry');
+  const root = lstatSync(poetry), output = lstatSync(directory);
+  if (!root.isDirectory() || root.uid !== process.getuid() || (root.mode & 0o022) || realpathSync(poetry) !== poetry) throw Error();
+  return digest(JSON.stringify([poetry, root.dev, root.ino, directory, output.dev, output.ino]));
+}
+
 async function handle(request, signal) {
-  const { v, thread, turn, key, revision, model, effort, relativeCwd, text, sessionId, op } = request;
-  if (v !== 1 || !uuid.test(thread) || !hex.test(key) || !Number.isSafeInteger(turn) || turn < 1 || !/^[a-f0-9]{40}$/.test(revision)) throw Error();
+  const { v, thread, turn, key, revision, macHome, model, effort, relativeCwd, text, sessionId, op } = request;
+  if (v !== 1 || !uuid.test(thread) || !hex.test(key) || !Number.isSafeInteger(turn) || turn < 1) throw Error();
+  if (macHome === true) {
+    if (revision !== null || request.source !== undefined || (op === 'start' && relativeCwd !== '.')) throw Error();
+  } else if (macHome !== undefined || typeof revision !== 'string' || !/^[a-f0-9]{40}$/.test(revision)) throw Error();
   const base = join(homedir(), 'Hobkin-Lab'), folder = join(base, thread), attempt = join(folder, `turn-${turn}`);
-  const identity = { v, thread, turn, key, revision };
+  const identity = { v, thread, turn, key, revision, ...(macHome ? { macHome } : {}) };
   if (op === 'receipt') {
     privateDirectory(base); privateDirectory(folder); privateDirectory(attempt);
     const prior = receipt(folder, turn);
-    if (prior.key !== key) throw Error();
+    if (prior.key !== key || prior.macHome !== macHome || prior.revision !== revision) throw Error();
     return prior;
   }
   if (op !== 'start' || typeof text !== 'string' || !text.trim() || text.length > 32768 || !/^gemini-[a-z0-9][a-z0-9._-]{0,120}$/.test(model)) throw Error();
@@ -37,36 +48,49 @@ async function handle(request, signal) {
   let reply, phase = 'preparation';
   try {
     signal.throwIfAborted();
-    let source;
+    let source, sourceId;
     if (turn === 1) {
-      if (sessionId || !request.source || request.source.revision !== revision) throw Error();
-      source = request.source;
-      save(baseline, JSON.stringify(source));
+      if (sessionId) throw Error();
       create(directory);
-      await prepareSource(directory, source);
+      if (macHome) {
+        sourceId = poetryIdentity(directory);
+      } else {
+        source = request.source;
+        if (!source || source.revision !== revision) throw Error();
+        const saved = JSON.stringify(source);
+        save(baseline, saved);
+        sourceId = digest(saved);
+        await prepareSource(directory, source);
+      }
       create(join(directory, '.hobkin-scratch'));
     } else {
       const prior = receipt(folder, turn - 1);
-      if (!uuid.test(sessionId) || prior.sessionId !== sessionId || prior.revision !== revision || prior.status !== 'ok'
-        || prior.model !== model || prior.effort !== effort || prior.relativeCwd !== relativeCwd) throw Error();
-      const saved = readRegular(baseline, limit);
-      if (digest(saved) !== prior.sourceId) throw Error();
-      source = JSON.parse(saved);
+      if (request.source !== undefined || !uuid.test(sessionId) || prior.sessionId !== sessionId || prior.revision !== revision
+        || prior.macHome !== macHome || prior.status !== 'ok' || prior.model !== model || prior.effort !== effort || prior.relativeCwd !== relativeCwd) throw Error();
       privateDirectory(directory); privateDirectory(join(directory, '.hobkin-scratch'));
+      sourceId = prior.sourceId;
+      if (macHome) {
+        if (poetryIdentity(directory) !== sourceId) throw Error();
+      } else {
+        const saved = readRegular(baseline, limit);
+        if (digest(saved) !== sourceId) throw Error();
+        source = JSON.parse(saved);
+      }
     }
-    const sourceId = digest(JSON.stringify(source));
     create(evidence);
     signal.throwIfAborted();
     phase = 'execution';
-    const result = await runMacAgent({ directory, relativeCwd, revision, model, effort, text, sessionId, signal });
+    const result = await runMacAgent({ directory, relativeCwd, revision, macHome, model, effort, text, sessionId, signal });
     signal.throwIfAborted();
     phase = 'collection';
     privateDirectory(folder); privateDirectory(directory); privateDirectory(attempt);
+    if (macHome && poetryIdentity(directory) !== sourceId) throw Error();
     const files = collectEvidence(evidence);
     renameSync(evidence, join(attempt, 'evidence'));
-    const changes = await collectChanges(directory, source);
+    const changes = macHome ? collectOutputs(directory) : await collectChanges(directory, source);
     signal.throwIfAborted();
-    reply = { ...identity, status: 'ok', ...result, model, effort, relativeCwd, sourceId, projection: source.sha256, omitted: source.omitted, changes, evidence: files };
+    reply = { ...identity, status: 'ok', ...result, model, effort, relativeCwd, sourceId, projection: macHome ? null : source.sha256,
+      omitted: macHome ? 0 : source.omitted, changes, evidence: files };
   } catch (error) {
     const code = error instanceof MacAgentError ? error.code : null;
     // Never acknowledge a stop if the owned agent group could still be running.

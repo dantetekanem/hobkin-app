@@ -23,7 +23,8 @@ export const AGENT_COMMANDS_HELP = `  agents list [--kind main|durable|job] [--s
     [--workspace NAME --source empty|project --testing yes|no] [--title TITLE]
     (--wait | --first-message-file FILE|-)
   agents compute [--json]  discover currently eligible compute destinations
-  A native Mac uses --engine antigravity --model gemini-4-neon-high --machine NAME --subagents local --grant project, without --workspace.
+  A native Mac uses --engine antigravity --model gemini-4-neon-high --machine NAME --subagents local, without --workspace.
+  For a native Mac, --grant none defaults to its own ~/Poetry (no --folder required). Use --folder ABS --grant project to send a committed project.
   Only operations supported by the current live runtime are available. Agent mutations support --preview and --json. Applying a change requires separate native human approval.
   Use exact handles such as durable:a1b2c3d4, job:run-id or main:main, never a display name. All commands accept --home directory.
 `;
@@ -83,16 +84,15 @@ export function parseAgentCommands(args) {
     else invalid();
   }
   if (op === 'new') {
-    if (!options.folder) invalid();
-    action.cwd = options.folder;
-  }
-  if (op === 'new') {
     const { tier, engine, model, effort, machine, subagents, grant, workspace, source, testing, title } = options;
     if (Boolean(tier) === Boolean(engine) || !machine || !subagents || !grant || Boolean(options.wait) === Boolean(options['first-message-file'])) invalid();
     if (tier && (model || effort) || engine === 'pi' && (!model || !model.includes('/') || !effort || effort === 'default') || engine && engine !== 'pi' && ['off','minimal'].includes(effort)) invalid();
     if (Boolean(workspace) !== Boolean(source) || Boolean(workspace) !== Boolean(testing) || workspace && machine === 'local' || machine !== 'local' && subagents !== 'local' || source === 'empty' && options.folder !== '~' || source === 'project' && options.folder === '~') invalid();
-    const nativeMac = engine === 'antigravity' && machine !== 'local' && subagents === 'local' && !workspace && grant === 'project' && /^gemini-[a-z0-9][a-z0-9._-]{0,120}$/.test(model ?? '');
+    const nativeMac = engine === 'antigravity' && machine !== 'local' && subagents === 'local' && !workspace && /^gemini-[a-z0-9][a-z0-9._-]{0,120}$/.test(model ?? '');
     if ((machine !== 'local' || subagents !== 'local') && ['claude','antigravity'].includes(engine) && !nativeMac) invalid();
+    if (!options.folder && !(nativeMac && grant === 'none')) invalid();
+    action.cwd = options.folder ?? '~';
+    if (nativeMac && grant !== (action.cwd === '~' ? 'none' : 'project')) invalid();
     action.engine = tier ? { kind: 'tier', tier } : { kind: engine, ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
     Object.assign(action, { machine, subagents, grant, ...(workspace ? { workspace: { name: workspace, source, testing: testing === 'yes' } } : {}), ...(title ? { title } : {}), ...(options['first-message-file'] ? { firstMessageFile: options['first-message-file'] } : {}) });
   }
@@ -265,7 +265,9 @@ async function runNew(ctx, action, preview) {
   const { cwd, engine, title, machine, subagents, workspace, grant, firstMessageFile } = action;
   const text = await firstMessage(firstMessageFile);
   const remote = machine !== 'local' || subagents !== 'local';
-  if (grant !== ((machine !== 'local' && workspace?.source !== 'empty' || subagents !== 'local') ? 'project' : 'none')) throw Error('Grant choice does not match the selected destinations and workspace source.');
+  const nativeMac = machine !== 'local' && engine.kind === 'antigravity';
+  const macHome = nativeMac && cwd === '~';
+  if (grant !== ((machine !== 'local' && workspace?.source !== 'empty' && !macHome || subagents !== 'local') ? 'project' : 'none')) throw Error('Grant choice does not match the selected destinations and workspace source.');
   const machines = remote ? (await compute(ctx)).machines : [];
   function select(name, capability) {
     if (name === 'local') return undefined;
@@ -274,12 +276,11 @@ async function runNew(ctx, action, preview) {
     return row.target;
   }
   const payload = { cwd, engine, grant, ...(title ? { title } : {}), ...(workspace ? { workspace } : {}), ...(text ? { text } : {}) };
-  const nativeMac = machine !== 'local' && engine.kind === 'antigravity';
   const machineTarget = select(machine, nativeMac ? 'native-mac-v1' : workspace ? workspace.testing ? 'test-chat-v1' : 'workspace-chat-v1' : 'durable-chat-v1');
   const subagentMachine = select(subagents, 'owned-subagent-v1');
   if (machineTarget) payload.machine = machineTarget;
   if (subagentMachine) payload.subagentMachine = subagentMachine;
-  const expectedTransfers = nativeMac ? ['Filtered committed source and your message to a native Mac. Gemini can run commands there. Files and evidence return for review only.'] : [...(grant === 'project' ? [transfers[0]] : []), ...(machineTarget ? [transfers[1]] : subagentMachine ? [transfers[2]] : []), ...(workspace?.testing ? [transfers[3]] : [])];
+  const expectedTransfers = nativeMac ? [macHome ? 'Only your message goes to the native Mac. Gemini starts in ~/Poetry there, chooses the project and can run commands. No local project files are sent.' : 'Filtered committed source and your message to a native Mac. Gemini can run commands there. Files and evidence return for review only.'] : [...(grant === 'project' ? [transfers[0]] : []), ...(machineTarget ? [transfers[1]] : subagentMachine ? [transfers[2]] : []), ...(workspace?.testing ? [transfers[3]] : [])];
   const { version, plan, executionAvailable } = launchResult(await ctx.request('/agents/new/preview', payload), 'preview');
   if (typeof executionAvailable !== 'boolean' || !digest(version) || !plan || !safeText(plan.cwd, ctx.token, 2048) || !isAbsolute(plan.cwd) || (grant === 'project') !== (typeof plan.revision === 'string' && /^[a-f0-9]{40,64}$/.test(plan.revision)) || plan.firstMessage !== (text ? 'send' : 'wait')
     || !validPlanEngine(plan.engine, engine, ctx.token) || plan.grant !== grant || !sameTarget(plan.machine, machineTarget) || !sameTarget(plan.subagentMachine, subagentMachine)

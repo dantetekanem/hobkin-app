@@ -48,6 +48,18 @@ test('private automatic return includes reviewed changes, exact revision, eviden
   assert.ok(!JSON.stringify(manifest).includes(request.text));
 });
 
+test('a Poetry result never claims a local revision, a project diff or a different kind of grant', t => {
+  const home = downloads(t);
+  const homeRequest = { ...request, macHome: true, revision: null, projection: null };
+  const ok = { ...success(), macHome: true, revision: null, projection: null, omitted: 0, changes: [] };
+  assert.equal(deliver(home, mac, homeRequest, ok).status, 'completed');
+  for (const diff of [{ macHome: undefined }, { revision: request.revision }, { projection: request.projection.sha256 },
+    { omitted: 1 }, { changes: success().changes }]) {
+    assert.throws(() => deliver(home, mac, homeRequest, { ...ok, ...diff }));
+  }
+  assert.throws(() => deliver(home, mac, request, { ...success(), macHome: true }));
+});
+
 test('stale, dangerous or corrupt return never publishes a partial delivery', t => {
   const home = downloads(t);
   for (const mutate of [r => r.key = 'b'.repeat(64), r => r.revision = 'a'.repeat(40), r => r.sessionId = 'other',

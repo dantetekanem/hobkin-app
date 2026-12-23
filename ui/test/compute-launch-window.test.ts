@@ -324,13 +324,24 @@ test('a native Mac that stops matching disables Start instead of starting anywhe
   })
 })
 
-test('a native Mac takes no Home chat, and unchecking external compute returns to the local choice', async () => {
-  await openWithPool([mac], async (view, { picker, choose, button }) => {
-    await choose(MAC_OPTION)
+test('from Home the user can pick a native Mac without sending a local project', async () => {
+  await openWithPool([mac], async (view, { choose, button, offered }) => {
     await view.change(() => chooseFolder!('~'))
-    expect(button(MAC_START)?.attributes.disabled).toBeDefined()
-    expect(picker().options.find(option => option.attributes.value?.startsWith('mac:'))?.attributes.disabled).toBeDefined()
-    await view.change(() => chooseFolder!(cwd))
+    expect(offered()).toContain(MAC_OPTION)
+    await choose(MAC_OPTION)
+    expect(view.container.textContent).toContain('~/Poetry')
+    expect(view.container.textContent).toContain('No files from This Mac')
+    expect(JSON.parse(rows(view.container, 'FORM')[0]!.attributes['data-launch-hints']!)).toMatchObject({
+      folder: 'home', engine: 'antigravity', machine: 'named', workspace: 'absent', source: 'none',
+    })
+    await view.change(() => button(MAC_START)!.click())
+    expect(launches).toEqual([['hobkin.start', { cwd: '~', engine: { kind: 'antigravity', model: 'gemini-4-neon-high' }, machine: macTarget }]])
+  })
+})
+
+test('unchecking external compute after choosing a native Mac returns to the local choice', async () => {
+  await openWithPool([mac], async (view, { choose, button }) => {
+    await choose(MAC_OPTION)
     await view.change(() => checkbox(view.container, 'Use external compute').click())
     // Checked again, it does not come back by itself.
     await view.change(() => checkbox(view.container, 'Use external compute').click())

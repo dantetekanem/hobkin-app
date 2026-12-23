@@ -34,7 +34,7 @@ When qmd is installed, the CLI suite tests it too. The tests use temporary priva
 
 An empty `trustedDependencies` list prevents install scripts from dependencies from running. Dependency preflight checks still run.
 
-## Run a project agent on another Mac
+## Run an agent on another Mac
 
 Use a dedicated, unprivileged login on a Mac you trust. It needs Git, `~/.local/bin/bun`, `~/.local/bin/agy` signed in there, and any tools the task requires. The coordinator uses direct, noninteractive SSH with a previously trusted host key. It does not forward an agent or use SSH aliases. Register the destination once:
 
@@ -43,18 +43,26 @@ hobkin pool mac-add lab --ssh user@lab.local
 hobkin agents compute --json
 ```
 
-In New Hobkin, select a Git project, enable external compute and choose the native Mac. Or preview the exact request before asking for desktop confirmation:
+In New Hobkin, enable **Use external compute** and choose the native Mac. The Folder choice controls where the agent works:
+
+- **Home** (no project selected): the agent starts in the other Mac's `~/Poetry` and chooses a project there if needed. The folder must exist, belong to the remote login and not be a link or writable by others. No local project files are sent. The agent can see that folder's projects. It is instructed to leave them untouched, work on private copies and save files for review separately. This is not a read-only mount.
+- **A project folder**: the first turn sends the brief and filtered committed files at the approved revision, not uncommitted work. A filter cannot recognize every secret. Select only repositories suitable for this Mac and its model provider.
+
+Preview either choice before asking for desktop confirmation:
 
 ```sh
+hobkin agents new --engine antigravity --model gemini-4-neon-high \
+  --machine lab --subagents local --grant none --wait --preview
+
 hobkin agents new --folder "$PWD" --engine antigravity --model gemini-4-neon-high \
   --machine lab --subagents local --grant project --first-message-file task.txt --preview
 ```
 
 Remove `--preview` to request the launch. Only the selected destination receives the assignment. It is not eligible for `--machine any`, Pi jobs or automatic failover. `hobkin pool mac-list` shows these registrations; `hobkin pool mac-remove lab` forgets one locally. Stop active work before removing a destination. The picker shows registration and slot availability, not a live SSH probe. Each assignment verifies the actual Mac before sending anything from the project.
 
-The first turn sends the brief and filtered committed files at the admitted revision, not uncommitted work. A filter cannot recognize every secret: select only repositories suitable for this Mac and its model provider. The agent runs under the remote login with the CLI sandbox in a private folder under `~/Hobkin-Lab`. This is workspace isolation, not a VM. Follow-ups keep the same workspace and remote conversation. The Mac retains the snapshot, workspace and receipts under `~/Hobkin-Lab` even after the conversation ends. The agent has a 20-minute turn limit. Disconnects may interrupt a turn. Recovery of a submitted turn requests its saved receipt, never a second execution.
+The agent runs under the remote login with the CLI sandbox. Each conversation gets a private folder under `~/Hobkin-Lab` for its working files and evidence. This is not a VM. Follow-ups keep the same workspace and remote conversation. The Mac retains the snapshot, workspace and receipts under `~/Hobkin-Lab` even after the conversation ends. The agent has a 20-minute turn limit. Disconnects may interrupt a turn. Recovery of a submitted turn requests its saved receipt, never a second execution.
 
-The reply gives the path of a private folder in Downloads. `receipt.json` records the findings, original commit, file hashes, deletions, omitted count, timing and tokens. `changes/` contains the changed file contents since the initial snapshot, not an applied patch. Ask the agent to save requested PNG, WebM or MP4 evidence in `.hobkin-evidence/` using simple filenames like `home-mobile.png`. It returns in `evidence/`. Unverified results do not update your checkout.
+The reply gives the path of a private folder in Downloads. `receipt.json` records findings, file hashes, timing and tokens. For a selected project, it also records the original commit, deletions and omitted count. `changes/` contains the changed files since the initial snapshot. From Home, it contains only the files saved for review in the private output folder, not a diff of `~/Poetry`. Neither mode applies changes locally. Ask the agent to save requested PNG, WebM or MP4 evidence in `.hobkin-evidence/` using simple filenames like `home-mobile.png`. It returns in `evidence/`. Unverified results do not update your checkout.
 
 ## Start Pi through a launcher
 
