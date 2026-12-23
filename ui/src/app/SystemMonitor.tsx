@@ -179,7 +179,7 @@ export function MonitorValues({ metrics }: { metrics: Sample | null }) {
           {!!metrics?.fanSpeeds?.length && <Fan role="img" aria-label="Fans above idle" size={15} className="-ml-0.5" />}
         </TooltipTrigger>
         <TooltipContent side="bottom" align="end" sideOffset={10}
-          className={`${meterColors} w-[328px] max-w-[calc(100vw-32px)] cursor-default flex-col items-stretch gap-0 rounded-xl p-0 text-[12px] leading-snug tabular-nums select-none [&>[data-slot=tooltip-arrow]]:left-1/2! [&>[data-slot=tooltip-arrow]]:-translate-x-1/2`}>
+          className={`${meterColors} w-[328px] max-w-[calc(100vw-32px)] cursor-default flex-col items-stretch gap-0 rounded-xl p-0 text-[12px] leading-snug tabular-nums select-none [&>[data-slot=tooltip-arrow]]:left-auto! [&>[data-slot=tooltip-arrow]]:right-[26px]!`}>
           <MonitorCard metrics={metrics} />
         </TooltipContent>
       </Tooltip>
