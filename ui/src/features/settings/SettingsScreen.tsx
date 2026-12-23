@@ -1,14 +1,16 @@
 import { X } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { antigravityTiersOf } from '#shared/tiers/antigravity.ts'
 import { claudeTiersOf } from '#shared/tiers/claude-code.ts'
 import { ANIMATION_IDLE, inSoundQuietHours } from '#shared/protocol/ui-settings.ts'
 import { TIER_IDS, TIER_INFO } from '#shared/tiers/tiers.ts'
 import { KEY_LIST } from '@/app/key-list.ts'
-import {registerShortcutSheet} from '@/app/shortcut-sheet-window.ts'
+import { overlayOpen } from '@/app/key-page.ts'
+import { registerShortcutSheet } from '@/app/shortcut-sheet-window.ts'
 import { Rise } from '@/app/Reveal.tsx'
-import { SCREEN_COLUMN, SCREEN_SCROLLER } from '@/app/screen-layout.ts'
+import { PAGE_SCROLLER, SCREEN_COLUMN } from '@/app/screen-layout.ts'
+import { useStill } from '@/app/still.ts'
 import { originOf, setThemeChoice, useTheme, useThemeChoice, type ThemeChoice } from '@/app/theme.ts'
 import { useStops } from '@/app/stops.ts'
 import { useView } from '@/app/view-store.ts'
@@ -21,6 +23,7 @@ import { Switch } from '@/components/ui/switch.tsx'
 import { effectiveTier, followsWords } from '@/features/tiers/host-tiers.ts'
 import { useModelChoices } from '@/features/tiers/models.ts'
 import { useTiers } from '@/features/tiers/store.ts'
+import { useHost, useModels } from '@/lib/host/hooks.ts'
 import { BackupTile } from './BackupTile.tsx'
 import { BrowserTile } from './BrowserTile.tsx'
 import { CatchUpTile } from './CatchUpTile.tsx'
@@ -38,6 +41,19 @@ import { useReadAntigravity } from './antigravity-store.ts'
 import { ClaudeCodeTile } from './ClaudeCodeTile.tsx'
 import { useReadClaudeCode } from './claude-code-store.ts'
 import { SubscriptionsTile } from './SubscriptionsTile.tsx'
+import { SettingsFinder } from './SettingsFinder.tsx'
+import { SettingsSidebar } from './SettingsSidebar.tsx'
+import { useSettingsNav } from './settings-nav-store.ts'
+import {
+  SETTINGS_CATEGORIES,
+  blockById,
+  categoryForLabel,
+  type SettingsBlockId,
+  type SettingsCategory,
+  type SettingsCategoryId,
+} from './settings-registry.ts'
+import { searchSettings, type SettingsSearchResult } from './settings-search.ts'
+import { useSettingsScrollSpy } from './use-scroll-spy.ts'
 import { spring } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import { useSettingsFileStatus } from './file-status.ts'
@@ -63,67 +79,383 @@ import { previewSound } from '../sound/index.ts'
 import { soundPreviewMessage } from './sound-preview.ts'
 
 /**
- * Settings, as hobkin's desk: each setting is a small living scene, and the scene is the control.
+ * Settings, organized by topic with a left category rail, live Finder, and continuous scrollable blocks.
+ * Non-matching blocks stay mounted (CSS-hidden) during search so async tiles never re-fetch and drafts never reset.
  * This file is the entry the frame mounts. Spec: 020-settings.
  */
 export function SettingsScreen() {
   const syncProblem = useSettingsFileStatus((state) => state.problem)
   const closeSettings = useView((view) => view.closeSettings)
+  const still = useStill()
   const root = useRef<HTMLDivElement | null>(null)
+  const scroller = useRef<HTMLDivElement | null>(null)
+  const finderInput = useRef<HTMLInputElement | null>(null)
+  const highlightTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+
+  const query = useSettingsNav((state) => state.query)
+  const activeCategory = useSettingsNav((state) => state.activeCategory)
+  const highlightedAnchor = useSettingsNav((state) => state.highlightedAnchor)
+  const pendingJump = useSettingsNav((state) => state.pendingJump)
+  const setQuery = useSettingsNav((state) => state.setQuery)
+  const clearQuery = useSettingsNav((state) => state.clearQuery)
+  const setActiveCategory = useSettingsNav((state) => state.setActiveCategory)
+  const setExpandHints = useSettingsNav((state) => state.setExpandHints)
+  const flashHighlight = useSettingsNav((state) => state.flashHighlight)
+  const consumeJump = useSettingsNav((state) => state.consumeJump)
+
+  // Already-hydrated store values indexed by Finder with zero extra host RPCs.
+  const tierConfig = useTiers((state) => state.config)
+  const { providers } = useModels()
+  const keptThemes = useHost((state) => state.themes)
+  const customPets = useSettings((state) => state.customPets)
+  const toolColors = useSettings((state) => state.toolColors)
+
+  const liveValues = useMemo(
+    () => ({
+      models: [
+        tierConfig.lead.model,
+        ...TIER_IDS.map((tier) => tierConfig.tiers[tier]?.model ?? ''),
+      ].filter(Boolean),
+      providers: providers.filter((p) => p.connected).map((p) => p.name),
+      themes: (keptThemes?.themes ?? []).map((t) => t.name).filter((name): name is string => Boolean(name)),
+      pets: customPets.map((p) => p.name),
+      toolColors: Object.keys(toolColors),
+    }),
+    [tierConfig, providers, keptThemes, customPets, toolColors],
+  )
+
+  const search = useMemo(() => searchSettings(query, liveValues), [query, liveValues])
+
+  useEffect(() => {
+    setExpandHints({ toolColors: search.expandToolColors, subscriptions: search.expandSubscriptions })
+  }, [search.expandToolColors, search.expandSubscriptions, setExpandHints])
+
+  useEffect(() => () => clearTimeout(highlightTimer.current), [])
+
+  const visibleCategories = useMemo<SettingsCategoryId[]>(
+    () => SETTINGS_CATEGORIES.filter((cat) => !search.active || search.categoryMatchCounts[cat.id] > 0).map((cat) => cat.id),
+    [search.active, search.categoryMatchCounts],
+  )
+
+  // Keep activeCategory valid when search narrows out the current one.
+  useEffect(() => {
+    if (visibleCategories.length > 0 && !visibleCategories.includes(activeCategory)) {
+      setActiveCategory(visibleCategories[0]!)
+    }
+  }, [visibleCategories, activeCategory, setActiveCategory])
+
+  const { lockFor } = useSettingsScrollSpy({
+    scrollerRef: scroller,
+    visibleCategories,
+    onActiveChange: setActiveCategory,
+  })
+
   useStops(root)
+
+  const triggerHighlight = useCallback(
+    (anchor: string) => {
+      clearTimeout(highlightTimer.current)
+      flashHighlight(anchor)
+      highlightTimer.current = setTimeout(() => flashHighlight(null), still ? 1200 : 1000)
+    },
+    [flashHighlight, still],
+  )
+
+  const scrollNodeIntoPane = useCallback(
+    (node: HTMLElement | null, align: 'top' | 'center' = 'top') => {
+      const pane = scroller.current
+      if (!pane || !node) return
+      const paneRect = pane.getBoundingClientRect()
+      const nodeRect = node.getBoundingClientRect()
+      const offset =
+        align === 'center'
+          ? nodeRect.top - paneRect.top - Math.max(0, (paneRect.height - nodeRect.height) / 2)
+          : nodeRect.top - paneRect.top - 12
+      const targetTop = Math.max(0, pane.scrollTop + offset)
+      if (typeof pane.scrollTo === 'function') pane.scrollTo({ top: targetTop, behavior: still ? 'auto' : 'smooth' })
+      else pane.scrollTop = targetTop
+    },
+    [still],
+  )
+
+  const handleSelectCategory = useCallback(
+    (category: SettingsCategoryId) => {
+      setActiveCategory(category)
+      lockFor(550)
+      const node = scroller.current?.querySelector<HTMLElement>(`[data-settings-category="${category}"]`) ?? null
+      scrollNodeIntoPane(node, 'top')
+    },
+    [lockFor, scrollNodeIntoPane, setActiveCategory],
+  )
+
+  const findBlockTarget = useCallback((label: string, subBlockAnchor?: string): HTMLElement | null => {
+    const pane = scroller.current
+    if (!pane) return null
+    if (subBlockAnchor) {
+      const bySub = pane.querySelector<HTMLElement>(`[data-settings-subblock="${CSS.escape(subBlockAnchor)}"]`)
+      if (bySub) return bySub
+      const bySubSection = pane.querySelector<HTMLElement>(`section[aria-label="${CSS.escape(subBlockAnchor)}"]`)
+      if (bySubSection) return bySubSection
+    }
+    return pane.querySelector<HTMLElement>(`section[aria-label="${CSS.escape(label)}"]`)
+  }, [])
+
+  const handleSelectBlock = useCallback(
+    (category: SettingsCategoryId, label: string, subBlockAnchor?: string) => {
+      setActiveCategory(category)
+      lockFor(550)
+      const target = findBlockTarget(label, subBlockAnchor)
+      scrollNodeIntoPane(target, 'top')
+      triggerHighlight(subBlockAnchor ?? label)
+    },
+    [findBlockTarget, lockFor, scrollNodeIntoPane, setActiveCategory, triggerHighlight],
+  )
+
+  const handleFocusContent = useCallback((category: SettingsCategoryId) => {
+    const region = scroller.current?.querySelector<HTMLElement>(`[data-settings-category="${category}"]`)
+    if (!region) return
+    const stop = [...region.querySelectorAll<HTMLElement>('[data-stop]')].find(
+      (node) => !node.hasAttribute('disabled') && !node.closest('[hidden], .hidden'),
+    )
+    stop?.focus({ preventScroll: true })
+  }, [])
+
+  const handleJumpToFirstMatch = useCallback(() => {
+    const firstId = search.orderedBlockIds[0]
+    if (!firstId) return
+    const block = blockById(firstId)
+    setActiveCategory(block.category)
+    lockFor(550)
+    const section = findBlockTarget(block.label)
+    if (!section) return
+    scrollNodeIntoPane(section, 'top')
+    triggerHighlight(block.label)
+    const stop = [...section.querySelectorAll<HTMLElement>('[data-stop]')].find(
+      (node) => !node.hasAttribute('disabled') && !node.closest('[hidden], .hidden'),
+    )
+    ;(stop ?? section).focus({ preventScroll: true })
+  }, [findBlockTarget, lockFor, scrollNodeIntoPane, search.orderedBlockIds, setActiveCategory, triggerHighlight])
+
+  // Honor external jump requests (e.g. VoiceOverlay "Open Settings" -> Voice mode).
+  useEffect(() => {
+    if (!pendingJump) return
+    const { label, subBlockAnchor, nonce } = pendingJump
+    const frame = requestAnimationFrame(() => {
+      setActiveCategory(categoryForLabel(label))
+      lockFor(550)
+      const target = findBlockTarget(label, subBlockAnchor)
+      scrollNodeIntoPane(target, 'center')
+      triggerHighlight(subBlockAnchor ?? label)
+      consumeJump(nonce)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [pendingJump, consumeJump, findBlockTarget, lockFor, scrollNodeIntoPane, setActiveCategory, triggerHighlight])
+
+  // Cmd+F and `/` focus Settings Finder without interfering with dialogs or text inputs.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (useView.getState().screen !== 'settings') return
+      if (useView.getState().spotlight || useView.getState().veil !== null || overlayOpen(document)) return
+      const isCmdF = (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f'
+      const activeEl = document.activeElement
+      const typing = Boolean(activeEl?.matches('input, textarea, select, [contenteditable="true"]'))
+      const isSlash = !event.metaKey && !event.ctrlKey && !event.altKey && event.key === '/' && !typing
+      if (!isCmdF && !isSlash) return
+      event.preventDefault()
+      event.stopPropagation()
+      finderInput.current?.focus({ preventScroll: true })
+      finderInput.current?.select()
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [])
+
+  const categoryVisible = (id: SettingsCategoryId) => !search.active || search.categoryMatchCounts[id] > 0
 
   return (
     <div
       ref={root}
       data-settings-root=""
       tabIndex={-1}
-      className={`${SCREEN_SCROLLER} pb-6`}
+      className="flex h-full flex-col pt-(--page-top) outline-none"
     >
-      <div className={`grid grid-cols-6 gap-3 @max-[820px]:grid-cols-2 ${SCREEN_COLUMN}`}>
-        <DayAndNight />
-        <AgentsAtOnce />
-        <Models />
-        <ExternalComputeTile />
-        <ReviewTile />
-        <IntegrationsTile />
-        <BrowserTile />
-        <Tile name="Personalization" value="Directions and memory" className="col-span-full">
-          <div className="grid gap-5 @min-[820px]:grid-cols-2">
-            <DirectionsSection />
-            <MemorySection />
-          </div>
-        </Tile>
-        <DreamTile />
-        <ShortReportsTile />
-        <CatchUpTile />
-        <SubscriptionsTile />
-        <Tile name="Agent providers" value="Where agents run" className="col-span-full">
-          <p className="text-[13px] text-muted-foreground">Choose where work, delegated jobs and routines run. The chat stays on Pi.</p>
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,21rem),1fr))] gap-3">
-            <ClaudeCodeTile />
-            <AntigravityTile />
-          </div>
-        </Tile>
-        <TypeTile />
-        <OpacityTile />
-        <DailyBudget />
-        <PetTile />
-        <MovementTile />
-        <SoundTile />
-        <VoiceTile />
-        <MessageRevealTile />
-        <WorkingVerbsTile />
-        <Keys />
-        <OpenBlocksTile />
-        <WhatLeaves />
-        <BackupTile />
-        <SetupAgainTile />
+      <div className={`shrink-0 px-6 pb-3 ${SCREEN_COLUMN}`}>
+        <SettingsFinder
+          inputRef={finderInput}
+          query={query}
+          totalMatchedBlocks={search.totalMatchedBlocks}
+          totalMatchedCategories={search.totalMatchedCategories}
+          onQueryChange={setQuery}
+          onClear={clearQuery}
+          onJumpToFirstMatch={handleJumpToFirstMatch}
+        />
       </div>
-      <NotificationsLine className="mx-auto mt-6 max-w-[60ch] text-center text-[13px] text-muted-foreground" />
-      {syncProblem && <p role="status" className="mx-auto mt-3 max-w-[60ch] text-center text-[13px] text-muted-foreground">
-        Could not sync preferences: {syncProblem}
-      </p>}
-      <AboutLine />
+
+      <div
+        className={`grid min-h-0 flex-1 grid-cols-[224px_minmax(0,1fr)] gap-6 px-6 @max-[860px]:grid-cols-1 @max-[860px]:grid-rows-[auto_minmax(0,1fr)] @max-[860px]:gap-3 ${SCREEN_COLUMN}`}
+      >
+        <SettingsSidebar
+          activeCategory={activeCategory}
+          search={search}
+          still={still}
+          onSelectCategory={handleSelectCategory}
+          onSelectBlock={handleSelectBlock}
+          onFocusContent={handleFocusContent}
+        />
+
+        <div
+          ref={scroller}
+          id="settings-content"
+          data-settings-scroller=""
+          className={`${PAGE_SCROLLER} scroll-quiet min-h-0 overflow-y-auto pr-1 pb-10`}
+        >
+          {search.active && search.totalMatchedBlocks === 0 ? (
+            <div
+              data-settings-empty=""
+              className="flex flex-col items-center justify-center gap-3 rounded-3xl bg-background px-6 py-14 text-center"
+            >
+              <p className="font-heading text-[18px] font-semibold">No settings match “{search.query}”</p>
+              <p className="max-w-[44ch] text-[13px] text-muted-foreground">
+                Try theme, models, microphone, backup, or shortcuts. Looking for a project, routine, or report? Press <Kbd>⌘K</Kbd>.
+              </p>
+              <Button type="button" variant="outline" size="sm" onClick={clearQuery}>
+                Clear search
+              </Button>
+            </div>
+          ) : null}
+
+          <div className="flex flex-col gap-8">
+            <SettingsCategoryRegion category={SETTINGS_CATEGORIES[0]!} visible={categoryVisible('appearance')}>
+              <SettingBlockSlot blockId="day-and-night" search={search} highlightedAnchor={highlightedAnchor}>
+                <DayAndNight />
+              </SettingBlockSlot>
+              <SettingBlockSlot blockId="type" search={search} highlightedAnchor={highlightedAnchor}>
+                <TypeTile />
+              </SettingBlockSlot>
+              <SettingBlockSlot blockId="background-opacity" search={search} highlightedAnchor={highlightedAnchor}>
+                <OpacityTile />
+              </SettingBlockSlot>
+              <SettingBlockSlot blockId="pet" search={search} highlightedAnchor={highlightedAnchor}>
+                <PetTile />
+              </SettingBlockSlot>
+              <SettingBlockSlot blockId="movement" search={search} highlightedAnchor={highlightedAnchor}>
+                <MovementTile />
+              </SettingBlockSlot>
+            </SettingsCategoryRegion>
+
+            <SettingsCategoryRegion category={SETTINGS_CATEGORIES[1]!} visible={categoryVisible('models')}>
+              <SettingBlockSlot blockId="models" search={search} highlightedAnchor={highlightedAnchor}>
+                <Models />
+              </SettingBlockSlot>
+              <SettingBlockSlot blockId="subscriptions" search={search} highlightedAnchor={highlightedAnchor}>
+                <SubscriptionsTile />
+              </SettingBlockSlot>
+              <SettingBlockSlot blockId="agent-providers" search={search} highlightedAnchor={highlightedAnchor}>
+                <Tile name="Agent providers" value="Where agents run" className="col-span-full">
+                  <p className="text-[13px] text-muted-foreground">Choose where work, delegated jobs and routines run. The chat stays on Pi.</p>
+                  <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,21rem),1fr))] gap-3">
+                    <ClaudeCodeTile />
+                    <AntigravityTile />
+                  </div>
+                </Tile>
+              </SettingBlockSlot>
+              <SettingBlockSlot blockId="daily-budget" search={search} highlightedAnchor={highlightedAnchor}>
+                <DailyBudget />
+              </SettingBlockSlot>
+            </SettingsCategoryRegion>
+
+            <SettingsCategoryRegion category={SETTINGS_CATEGORIES[2]!} visible={categoryVisible('agents')}>
+              <SettingBlockSlot blockId="agents-at-once" search={search} highlightedAnchor={highlightedAnchor}>
+                <AgentsAtOnce />
+              </SettingBlockSlot>
+              <SettingBlockSlot blockId="external-compute" search={search} highlightedAnchor={highlightedAnchor}>
+                <ExternalComputeTile />
+              </SettingBlockSlot>
+              <SettingBlockSlot blockId="browser" search={search} highlightedAnchor={highlightedAnchor}>
+                <BrowserTile />
+              </SettingBlockSlot>
+              <SettingBlockSlot blockId="integrations" search={search} highlightedAnchor={highlightedAnchor}>
+                <IntegrationsTile />
+              </SettingBlockSlot>
+            </SettingsCategoryRegion>
+
+            <SettingsCategoryRegion category={SETTINGS_CATEGORIES[3]!} visible={categoryVisible('personalization')}>
+              <SettingBlockSlot blockId="personalization" search={search} highlightedAnchor={highlightedAnchor}>
+                <Tile name="Personalization" value="Directions and memory" className="col-span-full">
+                  <div className="grid gap-5 @min-[820px]:grid-cols-2">
+                    <DirectionsSection />
+                    <MemorySection />
+                  </div>
+                </Tile>
+              </SettingBlockSlot>
+              <SettingBlockSlot blockId="dreaming" search={search} highlightedAnchor={highlightedAnchor}>
+                <DreamTile />
+              </SettingBlockSlot>
+            </SettingsCategoryRegion>
+
+            <SettingsCategoryRegion category={SETTINGS_CATEGORIES[4]!} visible={categoryVisible('reports')}>
+              <SettingBlockSlot blockId="reviews" search={search} highlightedAnchor={highlightedAnchor}>
+                <ReviewTile />
+              </SettingBlockSlot>
+              <div className="grid grid-cols-1 gap-3 @min-[960px]:grid-cols-2">
+                <SettingBlockSlot blockId="short-reports" search={search} highlightedAnchor={highlightedAnchor}>
+                  <ShortReportsTile />
+                </SettingBlockSlot>
+                <SettingBlockSlot blockId="catch-up" search={search} highlightedAnchor={highlightedAnchor}>
+                  <CatchUpTile />
+                </SettingBlockSlot>
+              </div>
+            </SettingsCategoryRegion>
+
+            <SettingsCategoryRegion category={SETTINGS_CATEGORIES[5]!} visible={categoryVisible('interface')}>
+              <div className="grid grid-cols-1 gap-3 @min-[960px]:grid-cols-2">
+                <SettingBlockSlot blockId="message-rendering" search={search} highlightedAnchor={highlightedAnchor}>
+                  <MessageRevealTile />
+                </SettingBlockSlot>
+                <SettingBlockSlot blockId="working-verbs" search={search} highlightedAnchor={highlightedAnchor}>
+                  <WorkingVerbsTile />
+                </SettingBlockSlot>
+              </div>
+              <SettingBlockSlot blockId="open-by-default" search={search} highlightedAnchor={highlightedAnchor}>
+                <OpenBlocksTile />
+              </SettingBlockSlot>
+              <SettingBlockSlot blockId="keys" search={search} highlightedAnchor={highlightedAnchor}>
+                <Keys />
+              </SettingBlockSlot>
+            </SettingsCategoryRegion>
+
+            <SettingsCategoryRegion category={SETTINGS_CATEGORIES[6]!} visible={categoryVisible('audio')}>
+              <SettingBlockSlot blockId="sound" search={search} highlightedAnchor={highlightedAnchor}>
+                <SoundTile />
+              </SettingBlockSlot>
+              <SettingBlockSlot blockId="voice-mode" search={search} highlightedAnchor={highlightedAnchor}>
+                <VoiceTile />
+              </SettingBlockSlot>
+            </SettingsCategoryRegion>
+
+            <SettingsCategoryRegion category={SETTINGS_CATEGORIES[7]!} visible={categoryVisible('system')}>
+              <SettingBlockSlot blockId="what-leaves" search={search} highlightedAnchor={highlightedAnchor}>
+                <WhatLeaves />
+              </SettingBlockSlot>
+              <SettingBlockSlot blockId="backup" search={search} highlightedAnchor={highlightedAnchor}>
+                <BackupTile />
+              </SettingBlockSlot>
+              <SettingBlockSlot blockId="setup" search={search} highlightedAnchor={highlightedAnchor}>
+                <SetupAgainTile />
+              </SettingBlockSlot>
+            </SettingsCategoryRegion>
+          </div>
+
+          <NotificationsLine className="mx-auto mt-6 max-w-[60ch] text-center text-[13px] text-muted-foreground" />
+          {syncProblem && (
+            <p role="status" className="mx-auto mt-3 max-w-[60ch] text-center text-[13px] text-muted-foreground">
+              Could not sync preferences: {syncProblem}
+            </p>
+          )}
+          <AboutLine />
+        </div>
+      </div>
+
       <section aria-label="Nerd stats" className="absolute top-5 right-16 z-10">
         <NerdStats />
       </section>
@@ -131,6 +463,79 @@ export function SettingsScreen() {
       <Button variant="ghost" size="icon" aria-label="Close settings" data-stop="" onClick={closeSettings} className="absolute top-5 right-5 z-10">
         <X />
       </Button>
+    </div>
+  )
+}
+
+function SettingsCategoryRegion({
+  category,
+  visible,
+  children,
+}: {
+  category: SettingsCategory
+  visible: boolean
+  children: ReactNode
+}) {
+  return (
+    <div
+      data-settings-category={category.id}
+      role="region"
+      aria-labelledby={`settings-cat-${category.id}`}
+      className={cn('flex scroll-mt-3 flex-col gap-3', !visible && 'hidden')}
+    >
+      <header className="flex flex-col gap-0.5 px-1">
+        <h2 id={`settings-cat-${category.id}`} className="font-heading text-[15px] font-semibold tracking-[-0.015em] text-foreground">
+          {category.label}
+        </h2>
+        <p className="text-[12.5px] text-muted-foreground">{category.subtitle}</p>
+      </header>
+      <div className="flex flex-col gap-3">{children}</div>
+    </div>
+  )
+}
+
+function SettingBlockSlot({
+  blockId,
+  search,
+  highlightedAnchor,
+  children,
+}: {
+  blockId: SettingsBlockId
+  search: SettingsSearchResult
+  highlightedAnchor: string | null
+  children: ReactNode
+}) {
+  const block = blockById(blockId)
+  const matched = !search.active || search.matchedBlockIds.has(blockId)
+  const reasons = search.active ? (search.matchedReasons.get(blockId) ?? []) : []
+  const highlighted =
+    highlightedAnchor !== null &&
+    (highlightedAnchor === block.label ||
+      (block.subBlocks?.some((sub) => sub.anchor === highlightedAnchor) ?? false))
+
+  return (
+    <div
+      data-settings-block={blockId}
+      className={cn(
+        'flex flex-col gap-1.5 rounded-3xl transition-shadow duration-300',
+        !matched && 'hidden',
+        highlighted && 'ring-2 ring-primary/50',
+      )}
+    >
+      {reasons.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-1.5 px-2 pt-0.5">
+          <span className="text-[11px] font-medium text-muted-foreground">Matches:</span>
+          {reasons.map((reason) => (
+            <span
+              key={reason}
+              className="rounded-full bg-primary/15 px-2 py-0.5 text-[11px] font-medium text-foreground"
+            >
+              {reason}
+            </span>
+          ))}
+        </div>
+      ) : null}
+      {children}
     </div>
   )
 }
@@ -277,12 +682,18 @@ function ToolColorSettings() {
   const setColor = useSettings(state => state.setToolColor)
   const resetColor = useSettings(state => state.resetToolColor)
   const resetAll = useSettings(state => state.resetToolColors)
+  const autoExpand = useSettingsNav((state) => state.expandToolColors)
+  const detailsRef = useRef<HTMLDetailsElement | null>(null)
   const [name, setName] = useState('')
   const key = toolColorKey(name)
   const names = Array.from(new Set([...Object.keys(TOOL_COLORS), ...Object.keys(colors)]))
 
+  useEffect(() => {
+    if (autoExpand && detailsRef.current) detailsRef.current.open = true
+  }, [autoExpand])
+
   return (
-    <details data-color-verbs-editor="" className="rounded-2xl bg-tone-1 px-3 py-2">
+    <details ref={detailsRef} data-color-verbs-editor="" data-settings-subblock="tool-colors" className="rounded-2xl bg-tone-1 px-3 py-2">
       <summary data-stop="" className="cursor-pointer text-[13px] font-medium">Tool name colors</summary>
       <p className="mt-2 text-[12px] text-muted-foreground">Choose how tool names appear in activity. Defaults follow the light or dark theme; your overrides stay across themes.</p>
       <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 @max-[520px]:grid-cols-1">

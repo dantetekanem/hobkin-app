@@ -7,6 +7,7 @@ import { useHost, useModels } from '@/lib/host/hooks.ts'
 import { useAntigravity, useReadAntigravity } from './antigravity-store.ts'
 import { useClaudeCode, useReadClaudeCode } from './claude-code-store.ts'
 import { Tile } from './SettingsScreen.tsx'
+import { useSettingsNav } from './settings-nav-store.ts'
 import { sameReadingHost, useCommittedReading } from './readings-owner.ts'
 import { observedPlan, type PiRoutes, type AvailabilityReading } from 'hobkin/src/cli/readings-settings-contract.mjs'
 import type { ProviderAccess } from '#shared/protocol/models.ts'
@@ -15,6 +16,8 @@ import { subscriptionRows, subscriptionsValue } from './subscriptions.ts'
 /** Every way Pi reaches a model provider, Claude Code, and Antigravity, with how each is connected. */
 export function SubscriptionsTile() {
   const [expanded, setExpanded] = useState(false)
+  const autoExpand = useSettingsNav((state) => state.expandSubscriptions)
+  const shown = expanded || autoExpand
   const { providers, sample } = useModels()
   const claude = useReadClaudeCode()
   const antigravity = useReadAntigravity()
@@ -40,18 +43,18 @@ export function SubscriptionsTile() {
           size="icon-sm"
           data-stop=""
           data-readings-subscriptions-toggle=""
-          aria-expanded={expanded}
+          aria-expanded={shown}
           aria-controls="subscriptions-details"
-          aria-label={`${expanded ? 'Hide' : 'Show'} subscription details`}
+          aria-label={`${shown ? 'Hide' : 'Show'} subscription details`}
           onClick={() => setExpanded((was) => !was)}
           className="text-muted-foreground"
         >
-          {expanded ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
+          {shown ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
         </Button>
       </span>
     } className="col-span-6 @max-[820px]:col-span-2">
       <div id="subscriptions-details">
-        {expanded ? (
+        {shown ? (
           <ul className="flex flex-col gap-1.5">
             {rows.map((row) => (
               <li key={row.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-2xl bg-surface px-4 py-2.5">

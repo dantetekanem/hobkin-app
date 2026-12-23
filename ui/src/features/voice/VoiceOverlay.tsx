@@ -14,6 +14,7 @@ import {
 } from '#shared/protocol/voice.ts'
 import { stillVariants, useStill } from '@/app/still.ts'
 import { useView } from '@/app/view-store.ts'
+import { useSettingsNav } from '@/features/settings/settings-nav-store.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { cn } from '@/lib/utils.ts'
 import { VoiceOrb } from './VoiceOrb.tsx'
@@ -604,7 +605,9 @@ export function VoiceOverlay({ topInset = false, mount, fallbackWidth }: VoiceOv
                       type="button"
                       onClick={() => {
                         end()
-                        useView.getState().openScreen('settings')
+                        useSettingsNav.getState().requestJump('Voice mode')
+                        const view = useView.getState()
+                        if (view.screen !== 'settings') view.toggleSettings()
                       }}
                       className="mt-2.5 rounded-full border border-border/70 bg-surface-2 px-3 py-1 text-[11px] font-medium text-foreground transition-colors hover:bg-surface"
                     >

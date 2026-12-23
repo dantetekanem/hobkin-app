@@ -29,6 +29,8 @@ import type { WorkProject } from '@/lib/host/index.ts'
 import { activeCanvasScreen, requestCanvasFocus } from './focus.ts'
 import { useRunningAgents, type RunningAgent } from './running-agents.ts'
 import { SETTINGS_SECTION_LABELS } from '@/features/settings/section-navigation.ts'
+import { useSettingsNav } from '@/features/settings/settings-nav-store.ts'
+import { spotlightKeywordsForLabel } from '@/features/settings/settings-registry.ts'
 import { screens, walkScreens, type ScreenId } from './screens.ts'
 import type { SpotlightEntry } from './spotlight-search.ts'
 import { isStill } from './still-rule.ts'
@@ -188,6 +190,7 @@ function goToScreen(id: ScreenId): void {
 
 /** A tile of Settings: the keyboard lands inside that exact tile, never on its neighbour. */
 function goToSetting(name: string): void {
+  useSettingsNav.getState().clearFilterIfNeeded(name)
   goToScreen('settings')
   landOn((screen) => {
     const tile = screen.querySelector<HTMLElement>(`section[aria-label="${CSS.escape(name)}"]`)
@@ -228,7 +231,7 @@ export const SETTING_TARGETS: SpotlightTarget[] = SETTINGS.map(name => ({
   kind: 'setting',
   title: name,
   detail: 'Settings',
-  keywords: SETTINGS_ALIASES.find(setting => setting.name === name)?.words,
+  keywords: spotlightKeywordsForLabel(name) ?? SETTINGS_ALIASES.find(setting => setting.name === name)?.words,
   mark: { icon: SlidersHorizontal },
   go: () => goToSetting(name),
 }))

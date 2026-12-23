@@ -7,6 +7,7 @@ import { hostStore } from '../../lib/host/client.ts'
 import { applyFileSettingsVersion, readFileSettingsLive } from './start-file-sync.ts'
 import { previewMountedSound } from './sound-preview.ts'
 import { focusMountedSettings, mountedSettingsTarget } from './section-navigation.ts'
+import { useSettingsNav } from './settings-nav-store.ts'
 
 let opening = false
 
@@ -57,6 +58,8 @@ async function openSettings(section: SettingsSection | undefined, signal: AbortS
       signal.addEventListener('abort', abort, { once: true })
       if (signal.aborted) { abort(); return }
       stopHost = hostStore.subscribe(schedule)
+      // Clear any active Finder filter so the target section is visible before focusing.
+      if (section) useSettingsNav.getState().clearFilterIfNeeded(section)
       // Use the overlay's opener, which retains the screen and trail under Settings.
       if (useView.getState().screen !== 'settings') useView.getState().toggleSettings()
       stopView = useView.subscribe(schedule)

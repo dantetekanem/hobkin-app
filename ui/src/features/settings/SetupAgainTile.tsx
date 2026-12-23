@@ -19,7 +19,7 @@ export function SetupAgainTile() {
 
   return (
     <Rise className="col-span-6 @max-[820px]:col-span-2">
-      <section aria-label="Setup" className="flex h-full items-center justify-between gap-4 rounded-3xl bg-background p-5">
+      <section aria-label="Setup" tabIndex={-1} data-part="card" className="flex h-full flex-wrap items-center justify-between gap-4 rounded-3xl bg-background p-5">
         <header>
           <h2 className="eyebrow">Setup</h2>
           <p className="mt-1 font-heading text-[20px] leading-tight font-semibold tracking-[-0.022em]">Meet hobkin again</p>

@@ -27,7 +27,7 @@ export function focusMountedSettings(page: Document, section?: SettingsSection):
   if (page.hidden || !page.hasFocus()) return false
   const target = mountedSettingsTarget(page, section)
   if (!target || !drawn(target)) return false
-  const scroller = target.closest<HTMLElement>('[data-settings-root]')
+  const scroller = target.closest<HTMLElement>('[data-settings-scroller]') ?? target.closest<HTMLElement>('[data-settings-root]')
   if (!scroller) return false
   if (section) {
     // Move the settings scroller only, never an ancestor that clips the animated canvas.

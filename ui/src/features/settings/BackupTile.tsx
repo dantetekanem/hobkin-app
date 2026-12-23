@@ -163,7 +163,7 @@ export function BackupTile() {
 
   return (
     <Rise className="col-span-6 @max-[820px]:col-span-2">
-      <section ref={tileRef} aria-label="Backup" tabIndex={-1} className="flex h-full flex-col gap-3 rounded-3xl bg-background p-5">
+      <section ref={tileRef} aria-label="Backup" tabIndex={-1} data-part="card" className="flex h-full flex-col gap-3 rounded-3xl bg-background p-5">
         <header>
           <h2 className="eyebrow">Backup</h2>
           <p className="mt-1 font-heading text-[20px] leading-tight font-semibold tracking-[-0.022em]">A zip of hobkin's own records</p>

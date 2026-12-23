@@ -155,7 +155,7 @@ export function VoiceTile() {
 
         <div className="grid grid-cols-2 gap-3 @max-[720px]:grid-cols-1">
           {/* Cell 1: Gemini API key */}
-          <div className="flex min-w-0 flex-col justify-between gap-2.5 rounded-2xl bg-surface p-4">
+          <div data-settings-subblock="voice-credentials" className="flex min-w-0 flex-col justify-between gap-2.5 rounded-2xl bg-surface p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label htmlFor="hobkin-settings-gemini-key" className="flex items-center gap-1.5 text-[13px] font-medium">
                 <KeyRound className="size-3.5 text-muted-foreground" aria-hidden="true" />
@@ -259,7 +259,7 @@ export function VoiceTile() {
           </div>
 
           {/* Cell 3: Companion intelligence */}
-          <div className="flex min-w-0 flex-col justify-between gap-2.5 rounded-2xl bg-surface p-4">
+          <div data-settings-subblock="voice-brain-persona" className="flex min-w-0 flex-col justify-between gap-2.5 rounded-2xl bg-surface p-4">
             <span className="text-[13px] font-medium">Companion brain</span>
             <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Voice companion brain level">
               {VOICE_THINKING_LEVELS.map((level) => (
@@ -324,7 +324,7 @@ export function VoiceTile() {
         <RemoteVoiceSection />
 
         {/* Full-width Dictation screen capture settings */}
-        <div className="flex min-w-0 flex-col gap-3 rounded-2xl bg-surface p-4">
+        <div data-settings-subblock="dictation-capture" className="flex min-w-0 flex-col gap-3 rounded-2xl bg-surface p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
               <Monitor className="size-3.5 text-muted-foreground" aria-hidden="true" />
@@ -393,7 +393,7 @@ export function VoiceTile() {
         </div>
 
         {/* Full-width Session transcripts toggle */}
-        <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-2xl bg-surface p-4">
+        <div data-settings-subblock="voice-transcripts" className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-2xl bg-surface p-4">
           <div className="flex min-w-0 flex-col gap-0.5">
             <span className="text-[13px] font-medium">Save session transcripts</span>
             <p className="text-[11.5px] text-muted-foreground">

@@ -16,7 +16,10 @@ export function useStops(root: RefObject<HTMLElement | null>): void {
 export function bindStops(element: HTMLElement | null): (() => void) | undefined {
   if (!element) return
   const screen = element.closest<HTMLElement>('[data-canvas-screen]')
-  const stops = () => [...element.querySelectorAll<HTMLElement>('[data-stop]')].filter((stop) => !stop.hasAttribute('disabled'))
+  const stops = () =>
+    [...element.querySelectorAll<HTMLElement>('[data-stop]')].filter(
+      (stop) => !stop.hasAttribute('disabled') && !(typeof stop.closest === 'function' && stop.closest('[hidden], .hidden')),
+    )
 
   // Arrival is transformed: focusing a control must not scroll the clipping canvas to chase it.
   const onScreenFocus = (event: FocusEvent) => {

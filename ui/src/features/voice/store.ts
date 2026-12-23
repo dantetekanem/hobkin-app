@@ -24,6 +24,7 @@ import { hobkinAgentId, hobkinOfAgent } from '#shared/protocol/hobkins.ts'
 import { shownGridNow, useGrids } from '@/app/grid-store.ts'
 import { remembered } from '@/app/location.ts'
 import { useView } from '@/app/view-store.ts'
+import { useSettingsNav } from '@/features/settings/settings-nav-store.ts'
 import { applyVoiceReviewCursor, readActiveReviewState, subscribeActiveReviewState } from '@/features/review/state/live-session.ts'
 import { discoverHost } from '@/lib/host/discover.ts'
 import { clearCachedHostAddress, confirmedHomeForAddress, getCachedHostAddress, getLiveHostAddress, hostStore, runCommand } from '@/lib/host/client.ts'
@@ -942,7 +943,9 @@ function createVoiceStore() {
       return
     }
     if (get().configLoaded && !get().enabled) {
-      useView.getState().openScreen('settings')
+      useSettingsNav.getState().requestJump('Voice mode')
+      const view = useView.getState()
+      if (view.screen !== 'settings') view.toggleSettings()
       return
     }
     void get().start()

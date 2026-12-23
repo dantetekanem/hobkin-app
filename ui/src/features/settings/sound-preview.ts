@@ -12,7 +12,7 @@ export async function previewMountedSound(page: Document, signal: AbortSignal): 
   const button = buttons[0]!
   if (button.disabled || !button.isConnected || !button.getClientRects().length || button.closest('[inert], [hidden], [aria-hidden="true"], [data-base-ui-inert]')) return
   const viewport = page.defaultView
-  const scroller = tile.closest<HTMLElement>('[data-settings-root]')
+  const scroller = tile.closest<HTMLElement>('[data-settings-scroller]') ?? tile.closest<HTMLElement>('[data-settings-root]')
   if (!scroller || !viewport) return
   for (let node: HTMLElement | null = button; node; node = node.parentElement) {
     const style = viewport.getComputedStyle(node)
