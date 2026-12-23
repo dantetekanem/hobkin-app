@@ -46,7 +46,7 @@ test('one card summarizes load, rounded capacity, heat and fan speeds without re
   const words = card.replace(/<[^>]+>/g, '')
   expect(words.match(/Apple M5 Pro/g)).toHaveLength(1)
   for (const value of ['12 of 18 cores active', '6 Super · 12 Performance', 'Load ≈ 4.5 full cores',
-    '64GB', '48GB used', '16GB available', '2,000GB', '1,200GB used', '40% free', 'Running warm', 'Fans · 2,535 RPM avg']) {
+    '64GB', '48GB used', '16GB available', '2,000GB', '1,200GB used', '40% free', 'Running warm', 'Fans at ~2,535 RPM']) {
     expect(words).toContain(value)
   }
   expect(card).toContain('aria-valuenow="75"')

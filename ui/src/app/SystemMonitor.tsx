@@ -144,7 +144,7 @@ export function MonitorCard({ metrics }: { metrics: Sample | null }) {
       {(thermal || rpm !== null) && (
         <div className="flex flex-wrap items-center justify-between gap-1 border-t border-border px-4 py-2.5">
           {thermal && <span className="inline-flex items-center gap-1 font-medium motion-safe:transition-colors" style={{ color: thermal.color }}><thermal.icon aria-hidden size={15} />{thermal.label}</span>}
-          {rpm !== null && <span><span className="text-muted-foreground">{fans.length > 1 ? 'Fans' : 'Fan'} · </span>{rpm} RPM{fans.length > 1 && ' avg'}</span>}
+          {rpm !== null && <span><span className="text-muted-foreground">{fans.length > 1 ? 'Fans' : 'Fan'} at </span>~{rpm} RPM</span>}
         </div>
       )}
     </>
