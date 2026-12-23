@@ -63,23 +63,28 @@ const bytes = (value: number) => value >= 1024 ** 3
   ? `${integer.format(value / 1024 ** 3)}GB`
   : formatBytes(value).replace('.0 ', '').replace(' ', '')
 
-function capacity(pool?: Pool | null) {
+function capacity(pool: Pool | null | undefined, kind: 'Memory' | 'Disk') {
   if (!pool || pool.totalBytes <= 0) return null
   const used = Math.min(pool.totalBytes, Math.max(0, pool.usedBytes))
-  return { total: pool.totalBytes, used, free: pool.totalBytes - used, percent: Math.round(100 * used / pool.totalBytes) }
+  const percent = 100 * used / pool.totalBytes
+  return { total: pool.totalBytes, used, free: pool.totalBytes - used, percent: Math.round(percent), color: usageColor(percent, kind) }
 }
 
-// Keep ordinary loads pale. The last quarter of capacity accounts for almost half the change to red.
-export function usageColor(percent: number | null) {
+// Only the range above the threshold changes color. Its midpoint is orange, never pink.
+export function usageColor(percent: number | null, kind: 'CPU' | 'Memory' | 'Disk' = 'CPU') {
   if (percent === null) return undefined
-  const intensity = Math.round(Math.min(100, Math.max(0, percent)) ** 2) / 100
-  return `color-mix(in srgb, var(--meter-start), var(--meter-end) ${intensity}%)`
+  const start = kind === 'Disk' ? 80 : 50
+  if (percent <= start) return 'var(--meter-start)'
+  const progress = Math.round((Math.min(100, percent) - start) * 20000 / (100 - start)) / 100
+  return progress <= 100
+    ? `color-mix(in srgb, var(--meter-start), var(--meter-orange) ${progress}%)`
+    : `color-mix(in srgb, var(--meter-orange), var(--meter-end) ${progress - 100}%)`
 }
 
-const meterColors = '[--meter-start:var(--foreground)] [--meter-end:#c40b19] dark:[--meter-start:white] dark:[--meter-end:#ff3939]'
+const meterColors = '[--meter-start:var(--foreground)] [--meter-orange:#a34a00] [--meter-end:#c40b19] dark:[--meter-start:white] dark:[--meter-orange:#ff970f] dark:[--meter-end:#ff3020]'
 
 function CapacityRow({ label, pool }: { label: 'Memory' | 'Disk'; pool?: Pool | null }) {
-  const size = capacity(pool)
+  const size = capacity(pool, label)
   if (!size) return null
   return (
     <div>
@@ -91,7 +96,7 @@ function CapacityRow({ label, pool }: { label: 'Memory' | 'Disk'; pool?: Pool | 
       </div>
       <div role="meter" aria-label={`${label} used`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={size.percent}
         className="mt-1.5 h-[5px] overflow-hidden rounded-full bg-border">
-        <div className="h-full rounded-full" style={{ width: `${size.percent}%`, backgroundColor: usageColor(size.percent) }} />
+        <div className="h-full rounded-full" style={{ width: `${size.percent}%`, backgroundColor: size.color }} />
       </div>
     </div>
   )
@@ -100,7 +105,7 @@ function CapacityRow({ label, pool }: { label: 'Memory' | 'Disk'; pool?: Pool | 
 function heat(temp?: number | null) {
   if (temp == null || temp <= 70) return null
   return temp > 85
-    ? { label: 'Running hot', color: 'text-bad-fg', icon: TriangleAlert }
+    ? { label: 'Running hot', color: 'text-bad-fg dark:text-[#ff4930]', icon: TriangleAlert }
     : { label: 'Running warm', color: 'text-warn-fg', icon: ThermometerSun }
 }
 
@@ -139,12 +144,12 @@ export function MonitorCard({ metrics }: { metrics: Sample | null }) {
   )
 }
 
-function Reading({ icon: Icon, label, value, percent, className = '' }: {
-  icon: LucideIcon; label: string; value: string; percent?: number | null; className?: string
+function Reading({ icon: Icon, label, value, color, className = '' }: {
+  icon: LucideIcon; label: string; value: string; color?: string; className?: string
 }) {
   return (
     <span role="img" aria-label={`${label}: ${value}`} className={`inline-flex items-center gap-1 ${className}`}
-      style={{ color: usageColor(percent ?? null) }}>
+      style={{ color }}>
       <Icon aria-hidden size={15} />{value}
     </span>
   )
@@ -152,17 +157,17 @@ function Reading({ icon: Icon, label, value, percent, className = '' }: {
 
 export function MonitorValues({ metrics }: { metrics: Sample | null }) {
   const cpu = metrics?.cpuPercent ?? null
-  const used = capacity(metrics?.memory)?.percent ?? null
-  const disk = capacity(metrics?.disk)
+  const memory = capacity(metrics?.memory, 'Memory')
+  const disk = capacity(metrics?.disk, 'Disk')
   const temp = metrics?.cpuTemperatureC
   return (
     <div data-tauri-drag-region className="select-none-chrome flex shrink-0 justify-end pr-4 pt-4">
       <Tooltip>
         <TooltipTrigger render={<span tabIndex={0} role="group" aria-label="System monitor" />}
           className={`${meterColors} no-drag inline-flex h-5 cursor-default items-center gap-3 rounded-sm px-1 text-[12px] leading-none font-medium whitespace-nowrap text-muted-foreground tabular-nums select-none`}>
-          <Reading icon={Cpu} label="CPU usage" value={formatPercent(cpu)} percent={cpu} />
-          <Reading icon={MemoryStick} label="Memory used" value={formatPercent(used)} percent={used} />
-          <Reading icon={HardDrive} label="Disk free" value={disk ? bytes(disk.free) : '—'} percent={disk?.percent} />
+          <Reading icon={Cpu} label="CPU usage" value={formatPercent(cpu)} color={usageColor(cpu)} />
+          <Reading icon={MemoryStick} label="Memory used" value={formatPercent(memory?.percent ?? null)} color={memory?.color} />
+          <Reading icon={HardDrive} label="Disk free" value={disk ? bytes(disk.free) : '—'} color={disk?.color} />
           {temp != null && <Reading icon={Thermometer} label="CPU temperature" value={`${temp}°C`} className={`-ml-0.5 ${heat(temp)?.color ?? ''}`} />}
           {!!metrics?.fanSpeeds?.length && <Fan role="img" aria-label="Fans above idle" size={15} className="-ml-0.5" />}
         </TooltipTrigger>

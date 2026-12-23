@@ -13,12 +13,23 @@ const metrics = {
 }
 
 test('usage gradually intensifies, with disk color based on used rather than free space', () => {
-  expect(usageColor(0)).toContain(' 0%)')
-  expect(usageColor(50)).toContain(' 25%)')
-  expect(usageColor(100)).toContain(' 100%)')
+  for (const percent of [0, 39, 49.9, 50]) expect(usageColor(percent)).toBe('var(--meter-start)')
+  expect(usageColor(50.1)).not.toBe(usageColor(50))
+  expect(usageColor(62.5)).toContain('var(--meter-orange) 50%)')
+  expect(usageColor(75)).toContain('var(--meter-orange) 100%)')
+  expect(usageColor(87.5)).toBe('color-mix(in srgb, var(--meter-orange), var(--meter-end) 50%)')
+  expect(usageColor(100)).toContain('var(--meter-end) 100%)')
   expect(usageColor(null)).toBeUndefined()
-  const strip = renderToStaticMarkup(<MonitorValues metrics={metrics} />)
-  expect(strip).toContain(usageColor(60)!)
+  for (const percent of [60, 79.9, 80]) expect(usageColor(percent, 'Disk')).toBe('var(--meter-start)')
+  expect(usageColor(80.1, 'Disk')).not.toBe(usageColor(80, 'Disk'))
+  expect(usageColor(90, 'Disk')).toContain('var(--meter-orange) 100%)')
+  expect(usageColor(100, 'Disk')).toContain('var(--meter-end) 100%)')
+  for (const percent of [80, 80.1, 95]) {
+    const sample = { ...metrics, cpuPercent: 100, memory: { usedBytes: 100, totalBytes: 100 }, disk: { usedBytes: percent, totalBytes: 100 } }
+    const color = usageColor(percent, 'Disk')!
+    expect(renderToStaticMarkup(<MonitorValues metrics={sample} />)).toContain(`color:${color}`)
+    expect(renderToStaticMarkup(<MonitorCard metrics={sample} />)).toContain(`background-color:${color}`)
+  }
 })
 
 test('all readings share one hover target and one keyboard stop', () => {
