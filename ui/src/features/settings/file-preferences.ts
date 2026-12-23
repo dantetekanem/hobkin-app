@@ -22,6 +22,7 @@ export function readFilePreferences(value: Record<string, unknown>) {
   return {
     movement: oneOf(value.movement, 'system', 'lively', 'still'),
     animationIdleSeconds: validAnimationIdleSeconds(value.animationIdleSeconds) ? value.animationIdleSeconds : ANIMATION_IDLE.initial,
+    systemMonitor: bool(value.systemMonitor, true),
     sound: bool(value.sound, false), soundStyle: oneOf(value.soundStyle, 'basic', 'lively'),
     soundQuietHours: readSoundQuietHours(value.soundQuietHours),
     dictationScreenCapture: readDictationScreenCapture(value.dictationScreenCapture),

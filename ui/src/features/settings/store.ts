@@ -34,6 +34,7 @@ interface MainChat {
 interface SettingsState extends BorderColors {
   movement: Movement
   animationIdleSeconds: number
+  systemMonitor: boolean
   /**
    * hobkin's little sounds as it talks and hops, and its chime for a notification (features/sound). Off until the user
    * turns it on. Settings saved before this was kept load with it off, as the store fills in what a saved state lacks.
@@ -110,6 +111,7 @@ interface SettingsState extends BorderColors {
 
   setMovement: (movement: Movement) => void
   setAnimationIdleSeconds: (seconds: number) => void
+  setSystemMonitor: (on: boolean) => void
   setSound: (on: boolean) => void
   setSoundStyle: (style: SoundStyle) => void
   setSoundQuietHours: (patch: Partial<SoundQuietHours>) => void
@@ -233,6 +235,7 @@ export const useSettings = create<SettingsState>()(
       setAnimationIdleSeconds: (animationIdleSeconds) => {
         if (validAnimationIdleSeconds(animationIdleSeconds)) set({ animationIdleSeconds })
       },
+      setSystemMonitor: (systemMonitor) => set({ systemMonitor }),
       setSound: (sound) => set({ sound }),
       setSoundStyle: (soundStyle) => set({ soundStyle }),
       setSoundQuietHours: (patch) => set((state) => ({ soundQuietHours: readSoundQuietHours({ ...state.soundQuietHours, ...patch }) })),

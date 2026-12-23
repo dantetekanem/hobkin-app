@@ -36,6 +36,7 @@ import { useKeptPlace } from './kept-place.ts'
 import { keepAgentPreview } from './keep-agent.ts'
 import { ScreenBoundary } from './ScreenBoundary.tsx'
 import { PAGE_TOP } from './screen-layout.ts'
+import { SystemMonitor } from './SystemMonitor.tsx'
 import { ScreenMenu } from './ScreenMenu.tsx'
 import { useStill } from './still.ts'
 import { partScreen, type PartScreen } from '@/integration/screens.ts'
@@ -254,7 +255,7 @@ export function Canvas() {
   const pane = (
     <motion.main
       data-active-canvas-screen={key}
-      className="@container pointer-events-auto relative min-w-0 flex-1"
+      className="@container pointer-events-auto relative flex min-w-0 flex-1 flex-col rounded-l-[26px] bg-surface shadow-float"
       // The canvas takes room from the chat by sliding its left edge over it. The chat itself does not move.
       initial={false}
       animate={{ marginLeft: DIVIDER_WIDTH - grow }}
@@ -264,56 +265,60 @@ export function Canvas() {
       // A click on an agent previewed from the agents list keeps it open, before the list lets the keyboard go.
       onPointerDownCapture={keepAgentPreview}
     >
-      {/* The empty top of the canvas, around the menu, is a title bar: it drags the window and a double-click zooms it.
-          It never starts a text selection, which the Mac window would paint as a band of the selection color. */}
-      {/* The empty top is a window-drag title bar, but it must not cover the top-right controls (Nerd stats, close,
-          Stop) that some screens place there, or it swallows their clicks. Leave that corner out of the drag region. */}
-      <motion.div
-        data-tauri-drag-region
-        className="select-none-chrome absolute top-0 right-80 z-10 h-14"
-        initial={false}
-        animate={{ left: dragLeft(shift, dragEdge, besideReview) }}
-        transition={growth}
-      />
-      {/* Keep the grip at the visible seam, above the panes, including when an agent's canvas covers the sidebar. */}
-      {multiColumnSplit ? (
-        <GridCanvasDivider columns={gridColumns} canvasWidth={sizes.canvasWidth} />
-      ) : grow === 0 || split ? (
-        <Divider style={{ right: split ? sizes.canvasWidth : '100%' }} />
-      ) : null}
-      {needsModel ? null : <ScreenMenu shift={shift} transition={growth} />}
-      {/* Every page starts at the same height under the menu and the trail, whatever the menu shows (screen-layout.ts). */}
-      {/* The right side itself: an agent's navigator opens over 95% of it (SubagentActivity.tsx). */}
-      <div data-canvas-surface className="relative grid h-full overflow-hidden rounded-l-[26px] bg-surface shadow-float" style={PAGE_START}>
-        {/* An agent's canvas in its split (single agent or grid), drawn before the screens. */}
-        <AnimatePresence initial={false}>
-          {split ? <CanvasPane key="split" split={split} width={sizes.canvasWidth} /> : null}
-        </AnimatePresence>
-        <AnimatePresence initial={false} custom={travelOf}>
-          <motion.section
-            key={section}
-            custom={travelOf}
-            variants={travel}
-            initial={motionOf.resumed ? false : 'enter'}
-            animate="center"
-            exit="exit"
-            tabIndex={-1}
-            data-canvas-screen={key}
-            // An agent's page narrows to the chat's place while a durable hobkin's canvas is open beside it.
-            style={section === 'agent' ? { marginRight: pageInset } : undefined}
-            className="relative col-start-1 row-start-1 min-h-0 min-w-0 overflow-hidden rounded-l-[26px] outline-none will-change-transform"
-          >
-            <ScreenBoundary of={key}>
-              <Suspense fallback={null}>
-                <ScreenContent screen={screen} variants={enteringAgent ? { enter: {}, center: { transition: agentEntry(still) } } : arrive} resumed={motionOf.resumed} integration={needsModel || NOT_WIRED.has(screen) ? undefined : integration}>
-                  {hasHost && !needsModel && NOT_WIRED.has(screen) ? <NotWiredYet screen={screen} /> : <View />}
-                </ScreenContent>
-              </Suspense>
-            </ScreenBoundary>
-          </motion.section>
-        </AnimatePresence>
-        {/* An agent dragged onto an agent's page: where letting go lands (091-agents-in-a-grid). */}
-        <AgentDragLayer />
+      {/* Keep the readings outside page transitions and clear of the menu and per-page controls. */}
+      <SystemMonitor />
+      <div className="relative min-h-0 flex-1">
+        {/* The empty top of the canvas, around the menu, is a title bar: it drags the window and a double-click zooms it.
+            It never starts a text selection, which the Mac window would paint as a band of the selection color. */}
+        {/* The empty top is a window-drag title bar, but it must not cover the top-right controls (Nerd stats, close,
+            Stop) that some screens place there, or it swallows their clicks. Leave that corner out of the drag region. */}
+        <motion.div
+          data-tauri-drag-region
+          className="select-none-chrome absolute top-0 right-80 z-10 h-14"
+          initial={false}
+          animate={{ left: dragLeft(shift, dragEdge, besideReview) }}
+          transition={growth}
+        />
+        {/* Keep the grip at the visible seam, above the panes, including when an agent's canvas covers the sidebar. */}
+        {multiColumnSplit ? (
+          <GridCanvasDivider columns={gridColumns} canvasWidth={sizes.canvasWidth} />
+        ) : grow === 0 || split ? (
+          <Divider style={{ right: split ? sizes.canvasWidth : '100%' }} />
+        ) : null}
+        {needsModel ? null : <ScreenMenu shift={shift} transition={growth} />}
+        {/* Every page starts at the same height under the menu and the trail, whatever the menu shows (screen-layout.ts). */}
+        {/* The right side itself: an agent's navigator opens over 95% of it (SubagentActivity.tsx). */}
+        <div data-canvas-surface className="relative grid h-full overflow-hidden rounded-l-[26px]" style={PAGE_START}>
+          {/* An agent's canvas in its split (single agent or grid), drawn before the screens. */}
+          <AnimatePresence initial={false}>
+            {split ? <CanvasPane key="split" split={split} width={sizes.canvasWidth} /> : null}
+          </AnimatePresence>
+          <AnimatePresence initial={false} custom={travelOf}>
+            <motion.section
+              key={section}
+              custom={travelOf}
+              variants={travel}
+              initial={motionOf.resumed ? false : 'enter'}
+              animate="center"
+              exit="exit"
+              tabIndex={-1}
+              data-canvas-screen={key}
+              // An agent's page narrows to the chat's place while a durable hobkin's canvas is open beside it.
+              style={section === 'agent' ? { marginRight: pageInset } : undefined}
+              className="relative col-start-1 row-start-1 min-h-0 min-w-0 overflow-hidden rounded-l-[26px] outline-none will-change-transform"
+            >
+              <ScreenBoundary of={key}>
+                <Suspense fallback={null}>
+                  <ScreenContent screen={screen} variants={enteringAgent ? { enter: {}, center: { transition: agentEntry(still) } } : arrive} resumed={motionOf.resumed} integration={needsModel || NOT_WIRED.has(screen) ? undefined : integration}>
+                    {hasHost && !needsModel && NOT_WIRED.has(screen) ? <NotWiredYet screen={screen} /> : <View />}
+                  </ScreenContent>
+                </Suspense>
+              </ScreenBoundary>
+            </motion.section>
+          </AnimatePresence>
+          {/* An agent dragged onto an agent's page: where letting go lands (091-agents-in-a-grid). */}
+          <AgentDragLayer />
+        </div>
       </div>
     </motion.main>
   )

@@ -2,9 +2,40 @@ import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { cpuPercent, parseBattery, parseDf, parseSwap, parseVmStat, systemMetrics } from '../src/system-metrics.ts'
+import { activeCores, cpuPercent, parseCoreGroups, parseCpuTemperature, parseBattery, parseDf, parseSwap, parseVmStat, systemMetrics } from '../src/system-metrics.ts'
+import { checkArguments } from '#shared/commands/registry.ts'
 import { parseDu, usageFacts } from '../src/usage-facts.ts'
 import { temporaryDirectory } from './support.ts'
+
+test('CPU detail counts cores with busy ticks, not an estimate based on average load', () => {
+  const zero = { idle: 0, total: 0 }
+  const after = [{ idle: 100, total: 100 }, { idle: 98, total: 100 }, { idle: 12, total: 100 }]
+  assert.equal(activeCores([zero, zero, zero], after), 2)
+  assert.equal(activeCores([zero], after), null)
+  assert.equal(activeCores([zero], [zero]), null)
+})
+
+test('the Mac reports core types by performance level rather than assumed CPU order', () => {
+  assert.deepEqual(parseCoreGroups('hw.perflevel0.name: Super\nhw.perflevel0.physicalcpu: 6\nhw.perflevel1.physicalcpu: 12\nhw.perflevel1.name: Performance\n'),
+    [{ name: 'Super', count: 6 }, { name: 'Performance', count: 12 }])
+  assert.deepEqual(parseCoreGroups('hw.perflevel0.physicalcpu: 8\nhw.perflevel1.name: Efficiency'), [])
+})
+
+test('system.metrics accepts an optional sensor request, never a caller-provided command', () => {
+  for (const args of [{}, { temperature: false }, { temperature: true }]) assert.equal(checkArguments('system.metrics', args).ok, true)
+  for (const args of [{ temperature: 1 }, { command: 'foo' }]) assert.equal(checkArguments('system.metrics', args).ok, false)
+})
+
+test('CPU temperature follows Herdr sensor precedence and never substitutes unrelated temperatures', () => {
+  const reading = (sensors: object) => parseCpuTemperature(JSON.stringify(sensors))
+  assert.equal(reading({ other: { key: 'tcal', quantity: 39 }, renamed: { key: 'TCMb', quantity: 71.6 } }), 72)
+  assert.equal(reading({ 'CPU Die Average': { quantity: 53 }, other: { key: 'tcal', quantity: 39 } }), 53)
+  assert.equal(reading({ 'CPU Die Average': { quantity: 0 }, 'PMU tcal': { quantity: 43.2 } }), 43)
+  for (const quantity of [0, -1, 151, '45', null]) {
+    assert.equal(reading({ cpu: { key: 'TCMb', quantity }, battery: { quantity: 38 } }), null)
+  }
+  assert.equal(parseCpuTemperature('unavailable'), null)
+})
 
 test('cpu use is the busy share between two samples', () => {
   assert.equal(cpuPercent({ idle: 100, total: 200 }, { idle: 150, total: 300 }), 50)
@@ -22,6 +53,17 @@ test('vm_stat counts active, wired and compressed pages', () => {
   const out = 'Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 5.\nPages active: 10.\nPages wired down: 20.\nPages occupied by compressor: 30.\n'
   assert.equal(parseVmStat(out), 60 * 16384)
   assert.equal(parseVmStat('x'), null)
+})
+
+test('monitor shares the machine read without adding sensor work or fields to ordinary requests', async () => {
+  const ordinary = systemMetrics(process.cwd())
+  const monitor = systemMetrics(process.cwd(), true)
+  assert.equal(systemMetrics(process.cwd()), ordinary)
+  const [base, extended] = await Promise.all([ordinary, monitor])
+  assert.equal(base.memory, extended.memory)
+  assert.equal(Object.hasOwn(base, 'cpuTemperatureC'), false)
+  const c = extended.cpuTemperatureC
+  assert.ok(c === null || (typeof c === 'number' && c > 0 && c <= 150))
 })
 
 test('the machine reading has real numbers', async () => {

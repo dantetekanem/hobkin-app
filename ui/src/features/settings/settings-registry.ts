@@ -44,6 +44,7 @@ export type SettingsBlockId =
   | 'background-opacity'
   | 'pet'
   | 'movement'
+  | 'system-monitor'
   | 'models'
   | 'subscriptions'
   | 'agent-providers'
@@ -141,6 +142,15 @@ export const SETTINGS_BLOCKS: readonly SettingsBlockMeta[] = [
     sectionKeys: ['movement'],
     summary: 'Animation intensity and idle rest timeout.',
     keywords: ['motion', 'animation', 'reduce motion', 'still', 'lively', 'idle', 'battery', 'power'],
+  },
+
+  {
+    id: 'system-monitor',
+    category: 'appearance',
+    label: 'System monitor',
+    sectionKeys: ['system-monitor'],
+    summary: 'Show this Mac’s readings in the top-right corner.',
+    keywords: ['cpu', 'memory', 'ram', 'disk', 'free space', 'storage', 'temperature', 'system monitor'],
   },
 
   // 2. Models & Providers

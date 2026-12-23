@@ -20,6 +20,22 @@ test('editable preferences contain choices, never appearance receipts, host stat
 })
 
 
+test('the window monitor starts on and keeps an explicit off across reloads', () => {
+  assert.equal(readFilePreferences({}).systemMonitor, true)
+  assert.equal(readFilePreferences({ systemMonitor: 'false' }).systemMonitor, true)
+  const original = useSettings.getState().systemMonitor
+  try {
+    for (const on of [false, true]) {
+      useSettings.getState().setSystemMonitor(on)
+      const saved = pickFilePreferences(useSettings.getState())
+      assert.equal(saved.systemMonitor, on)
+      assert.equal(readFilePreferences(saved).systemMonitor, on)
+    }
+  } finally {
+    useSettings.getState().setSystemMonitor(original)
+  }
+})
+
 test('animation idle delay defaults to 30 seconds, persists, and only accepts whole seconds from 1 to 300', () => {
   assert.equal(readFilePreferences({}).animationIdleSeconds, 30)
   for (const seconds of [1, 15, 30, 120, 300]) {

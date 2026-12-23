@@ -349,8 +349,8 @@ export const COMMANDS = {
     runs: 'host', args: nothing, hobkin: true,
   },
   'system.metrics': {
-    description: 'Read how busy the machine the host runs on is now: CPU use, memory used and disk space occupied. It only reads.',
-    runs: 'host', args: nothing,
+    description: 'Read how busy the machine the host runs on is now: CPU use, memory used and disk space occupied, and optionally CPU temperature. It only reads.',
+    runs: 'host', args: Type.Object({ temperature: Type.Optional(Type.Boolean()) }, { additionalProperties: false }),
   },
   'usage.facts': {
     description: "Read when hobkin was first set up and how many conversations it has had, from hobkin's own files. It only reads.",

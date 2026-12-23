@@ -341,6 +341,9 @@ export function SettingsScreen() {
               <SettingBlockSlot blockId="movement" search={search} highlightedAnchor={highlightedAnchor}>
                 <MovementTile />
               </SettingBlockSlot>
+              <SettingBlockSlot blockId="system-monitor" search={search} highlightedAnchor={highlightedAnchor}>
+                <SystemMonitorTile />
+              </SettingBlockSlot>
             </SettingsCategoryRegion>
 
             <SettingsCategoryRegion category={SETTINGS_CATEGORIES[1]!} visible={categoryVisible('models')}>
@@ -1193,8 +1196,22 @@ function WorkingVerbsTile() {
   )
 }
 
+function SystemMonitorTile() {
+  const on = useSettings(state => state.systemMonitor)
+  const set = useSettings(state => state.setSystemMonitor)
+  return (
+    <Tile name="System monitor" value={on ? 'On' : 'Off'}>
+      <p className="text-[12px] text-muted-foreground">
+        Show CPU and memory use, free disk space and, when available, CPU temperature in the top-right corner.
+        Hover for details. Turning this off stops the monitor’s background checks.
+      </p>
+      <Choice label="System monitor" value={on ? 'on' : 'off'} options={ON_OFF_CHOICES} onChoose={value => set(value === 'on')} />
+    </Tile>
+  )
+}
+
 const SOUND_STYLES = [{ value: 'basic', label: 'Basic' }, { value: 'lively', label: 'Lively' }] as const
-const SOUND_CHOICES: readonly { value: 'on' | 'off'; label: string }[] = [
+const ON_OFF_CHOICES: readonly { value: 'on' | 'off'; label: string }[] = [
   { value: 'on', label: 'On' },
   { value: 'off', label: 'Off' },
 ]
@@ -1215,7 +1232,7 @@ function SoundTile() {
       <section aria-label="Sound" tabIndex={-1} data-part="card" className="flex h-full flex-col gap-4 rounded-3xl bg-background p-5">
         <header className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="eyebrow">Sound</h2>
-          <Choice label="Sound" value={sound ? 'on' : 'off'} options={SOUND_CHOICES} onChoose={value => setSound(value === 'on')} />
+          <Choice label="Sound" value={sound ? 'on' : 'off'} options={ON_OFF_CHOICES} onChoose={value => setSound(value === 'on')} />
         </header>
         <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
           <div className="flex min-w-0 flex-col items-start gap-2">

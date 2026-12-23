@@ -1,6 +1,6 @@
 /** Only durable window choices cross this boundary, never a whole store, receipt, approval or credential. */
 export const MAIN_SETTINGS_KEYS = [
-  'movement', 'animationIdleSeconds', 'sound', 'soundStyle', 'soundQuietHours', 'dictationScreenCapture', 'messageReveal', 'typeFace', 'fontSize', 'pet', 'customPets',
+  'movement', 'animationIdleSeconds', 'systemMonitor', 'sound', 'soundStyle', 'soundQuietHours', 'dictationScreenCapture', 'messageReveal', 'typeFace', 'fontSize', 'pet', 'customPets',
   'agents', 'dailyTokens', 'usageEvents', 'feedback', 'screensOutOfMenu', 'backgroundOpacity',
   'openByDefault', 'reviewView', 'reviewGraphFlow', 'workingVerbs', 'toolColors',
 ] as const

@@ -1720,7 +1720,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     // Whether this host runs older code than what is on disk, and the way to load it: the host closes as it does on
     // a signal, and the app that started it starts another. Answered first, so the window hears it went.
     'system.internet': () => live ? internetReachable() : null,
-    'system.metrics': () => systemMetrics(root),
+    'system.metrics': ({ temperature }) => systemMetrics(root, temperature),
     // How integrations show an agent's finished reply, and a gloss's words as speech (093-reply-glosses).
     'replies.dress': ({ text, surface, role }) => loadedIntegrations.dress({ text, surface, role: role ?? 'assistant' }),
     'replies.say': ({ by, text, lang }) => loadedIntegrations.say(by, text, lang ?? null),

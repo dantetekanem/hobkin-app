@@ -13,7 +13,18 @@ export interface Battery {
 export interface SystemMetrics {
   /** Busy share of all cores, 0 to 100. */
   cpuPercent: number | null
-  cpu: { model: string; cores: number; arch: string }
+  /** Only requested by the window monitor. Null when this Mac has no readable CPU sensor. */
+  cpuTemperatureC?: number | null
+  cpu: {
+    model: string
+    /** Logical CPUs, as reported by the OS. */
+    cores: number
+    arch: string
+    /** Logical CPUs that recorded busy time in the sample. */
+    active?: number | null
+    /** Physical cores by type when macOS provides the breakdown. */
+    groups?: { name: string; count: number }[]
+  }
   /** The operating system, such as "macOS 15.1 (Darwin 24.1.0)". */
   os: string
   uptimeSeconds: number

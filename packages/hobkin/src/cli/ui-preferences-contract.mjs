@@ -12,6 +12,7 @@ const clock = initial => ({ type: 'time', default: initial, source: windowPrefer
 const entries = {
   movement: choice('system', 'system', 'lively', 'still'),
   animationIdleSeconds: integer(30, 1, 300),
+  systemMonitor: bool(true),
   messageReveal: choice('natural', 'natural', 'blocks'),
   typeFace: choice('space-grotesk', 'space-grotesk', 'inter', 'geist', 'dm-sans', 'figtree'),
   fontSize: choice('default', 'default', 'small', 'large', 'extra-large'),
@@ -98,7 +99,7 @@ export function parsePreference(key, input) {
   return isPreference(key, value) ? value : undefined;
 }
 
-const visualKeys = new Set(['movement', 'animationIdleSeconds', 'messageReveal', 'typeFace', 'fontSize', 'backgroundOpacity']);
+const visualKeys = new Set(['movement', 'animationIdleSeconds', 'systemMonitor', 'messageReveal', 'typeFace', 'fontSize', 'backgroundOpacity']);
 export const isVisualPreference = (key, value) => visualKeys.has(key) && isPreference(key, value);
 export const isPreferenceVersion = value => value === 'missing' || typeof value === 'string' && value.length === 64 && /^[a-f0-9]{64}$/.test(value);
 export function parseVisualPreference(key, input) {

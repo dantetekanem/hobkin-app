@@ -15,7 +15,7 @@ import { projectStructured, isStructuredChange } from './structured-preferences.
 // The package is distributed independently of shared/protocol/ui-settings.ts. The contract test
 // checks the entire durable-key list against that protocol, including keys we cannot safely project.
 export const WINDOW_SETTINGS_KEYS = Object.freeze([
-  'movement', 'animationIdleSeconds', 'sound', 'soundStyle', 'soundQuietHours', 'dictationScreenCapture', 'messageReveal', 'typeFace', 'fontSize', 'pet', 'customPets',
+  'movement', 'animationIdleSeconds', 'systemMonitor', 'sound', 'soundStyle', 'soundQuietHours', 'dictationScreenCapture', 'messageReveal', 'typeFace', 'fontSize', 'pet', 'customPets',
   'agents', 'dailyTokens', 'usageEvents', 'feedback', 'screensOutOfMenu', 'backgroundOpacity',
   'openByDefault', 'reviewView', 'reviewGraphFlow', 'workingVerbs', 'toolColors',
   'themeChoice', 'reviewOrder', 'conversationWidth', 'routines', 'reviewPanel', 'newHobkin', 'lastCompute',
