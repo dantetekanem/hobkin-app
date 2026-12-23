@@ -30,6 +30,7 @@ import { tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
+import { clearCodegenAssets, verifyCodegenAssets } from './codegen-assets.ts'
 import { BUILD_CHIPS, type Chip } from './feed.ts'
 import { describeSignature, signatureSummary } from './sign.ts'
 import { notarizationVerdict, notarytoolCredentials, releaseSigning, signatureProblems, type NotaryAuth, type ReleaseSigning } from './signing.ts'
@@ -229,9 +230,31 @@ const answers = (port: number) =>
     socket.on('error', () => done(false))
   })
 
+async function probeSetupWindow(port: number, token: string, home: string): Promise<string | null> {
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/ui/run`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+        'x-hobkin-home': encodeURIComponent(home),
+      },
+      body: JSON.stringify({ v: 1, action: { kind: 'setup-controls-window', op: 'status' } }),
+      signal: AbortSignal.timeout(3_000),
+    })
+    if (!response.ok) return null
+    const result = (await response.json()) as { ok?: boolean; view?: { screen?: string; setupControls?: { step?: string | null } } }
+    if (result.ok !== true || result.view?.screen !== 'setup') return null
+    return result.view.setupControls?.step ?? 'setup'
+  } catch {
+    return null
+  }
+}
+
 /**
- * Opens the built app on a throwaway HOME, hobkin home and Pi folder, and waits for the host it starts: on the Bun in
- * the app, listening on a port of its own. Then quits the app and waits for the host to go with it.
+ * Opens the built app on a throwaway HOME, hobkin home and Pi folder, and waits for both the host it starts (on the
+ * Bun in the app, listening on a port of its own) and the WebView window to load its assets and connect to the host.
+ * Then quits the app and waits for the host to go with it.
  */
 async function openApp(app: string): Promise<void> {
   console.log('\n== opening the app on a throwaway home')
@@ -244,14 +267,17 @@ async function openApp(app: string): Promise<void> {
     stdio: 'ignore',
   })
   const exited = new Promise<void>((done) => child.on('exit', () => done()))
-  let host: { pid: number; port: number } | null = null
+  let host: { pid: number; port: number; token: string } | null = null
+  let windowStep: string | null = null
   try {
     const deadline = Date.now() + OPEN_MS
     while (Date.now() < deadline && !host) {
       await delay(250)
       try {
-        const saved = JSON.parse(readFileSync(join(home, 'client', 'host.json'), 'utf8')) as { pid?: number; port?: number }
-        if (Number.isInteger(saved.pid) && Number.isInteger(saved.port) && (await answers(saved.port!))) host = { pid: saved.pid!, port: saved.port! }
+        const saved = JSON.parse(readFileSync(join(home, 'client', 'host.json'), 'utf8')) as { pid?: number; port?: number; token?: string }
+        if (Number.isInteger(saved.pid) && Number.isInteger(saved.port) && typeof saved.token === 'string' && saved.token && (await answers(saved.port!))) {
+          host = { pid: saved.pid!, port: saved.port!, token: saved.token }
+        }
       } catch {
         // Not written yet.
       }
@@ -260,6 +286,12 @@ async function openApp(app: string): Promise<void> {
     const command = spawnSync('ps', ['-o', 'command=', '-p', String(host.pid)], { encoding: 'utf8' }).stdout.trim()
     if (!command.startsWith(`${carried} host/src/main.ts`)) throw new Stop(`The app's host runs ${command}, not the Bun in the app.`)
     console.log(`  host pid ${host.pid} on port ${host.port}: ${command.replaceAll(app, '<app>').replaceAll(trial, '<trial>')}`)
+    while (Date.now() < deadline && !windowStep) {
+      windowStep = await probeSetupWindow(host.port, host.token, home)
+      if (!windowStep) await delay(250)
+    }
+    if (!windowStep) throw new Stop(`The app window never connected to its host within ${OPEN_MS / 1000} seconds (check embedded UI assets and window startup).`)
+    console.log(`  window connected cleanly (setup step: ${windowStep})`)
   } finally {
     child.kill('SIGTERM')
     await Promise.race([exited, delay(STOP_MS)])
@@ -330,9 +362,14 @@ async function build(args: readonly string[]): Promise<void> {
   step('stage', process.execPath, [join(scripts, 'stage.ts'), '--client', source, '--client-commit', commit, '--runtime', join(source, 'packages', 'hobkin'), '--runtime-commit', commit, '--chip', chip, '--bun', bun], plain)
   step('sign the staged Mach-O files', process.execPath, [join(scripts, 'sign.ts')], plain)
   step('check the stage runs alone', process.execPath, [join(scripts, 'check.ts')], plain)
-  // An earlier build's files are never taken for this one's.
+  // An earlier build's bundle or half-written compressed UI assets are never taken for this one's.
   rmSync(join(work, 'target', triple, 'release', 'bundle'), { recursive: true, force: true })
+  const cargoBuildDir = join(work, 'target', triple, 'release', 'build')
+  clearCodegenAssets(cargoBuildDir)
   step('tauri build', process.execPath, ['--bun', join(source, 'node_modules/@tauri-apps/cli/tauri.js'), 'build', '--config', 'scripts/package/tauri.release.conf.json', '--target', triple], { cwd: source, env: tauriEnvironment(signing, work) })
+  const codegenAssets = verifyCodegenAssets(cargoBuildDir)
+  if (codegenAssets.problems.length) throw new Stop(`Embedded UI assets failed integrity verification:\n- ${codegenAssets.problems.join('\n- ')}`)
+  console.log(`\n== embedded UI assets\n  verified ${codegenAssets.files} compressed assets`)
 
   const bundle = bundleOf(work, triple, chip)
   checkSignatures(bundle.app, signing.identity!)
