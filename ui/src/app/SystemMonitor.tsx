@@ -140,7 +140,7 @@ export function MonitorValues({ metrics }: { metrics: Sample | null }) {
   const details = monitorDetails(metrics)
   return (
     <div data-tauri-drag-region role="group" aria-label="System monitor"
-      className="select-none-chrome flex h-6 shrink-0 items-center justify-end gap-1 pr-4 pt-1 text-[12px] leading-none font-medium whitespace-nowrap tabular-nums">
+      className="select-none-chrome flex shrink-0 items-center justify-end gap-1 pr-4 pt-4 text-[12px] leading-none font-medium whitespace-nowrap tabular-nums">
       <Reading icon={Cpu} label="CPU usage" value={formatPercent(cpu)} tone={pressure(cpu, 50, 80)} rows={details.cpu} />
       <Reading icon={MemoryStick} label="Memory used" value={formatPercent(used)} tone={pressure(used, 70, 85)} rows={details.memory} />
       <Reading icon={HardDrive} label="Disk free" value={free === null ? '—' : formatBytes(free)}
