@@ -477,7 +477,8 @@ function wordsOf(id: BeatId, answers: Answers, facts: Facts): Omit<Beat, 'id'> {
         mood: 'thinking',
         lines: [
           'Perfect! Before we go on, I need something to think with.',
-          'I run on Pi, with a subscription or an API key you already have. I work with Claude too.',
+          'My main chat runs on Pi, using your ChatGPT subscription or an API key.',
+          'Other agents can also run on Claude Code or Antigravity once you turn them on in Settings.',
           'And I will not charge you a single cent for any of this.',
           'If you are signed in already, I will find it myself. If not, I will help you set it up.',
           'Ready?',

@@ -62,6 +62,9 @@ test('the account step has no Not now: the OpenAI sign-in, or an API key, and a 
   await view.change(() => presses['Use an API key']!())
   assert.deepEqual(keysDrawn.at(-1), ['apiKey'], "Connect a model's own keys, and only them")
 
+  await view.change(() => presses['Check again']!())
+  assert.deepEqual(sent.at(-1), { name: 'models.list', args: undefined }, 'Check again refreshes Pi providers from the host')
+
   await view.change(() => setProviders([codex, { ...key, connected: true }]))
   assert.equal(done, 1, 'a key that connects moves the story on')
   await view.unmount()

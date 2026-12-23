@@ -69,6 +69,8 @@ export interface HelloMessage {
   timings?: true
   /** This host takes `watch` (`WatchMessage`). A host from before says nothing and closes the socket on a message it does not know. */
   watch?: true
+  /** This host can serve local owner controls for remote voice (`POST /remote-voice/owner`). */
+  remoteVoice?: true
 }
 
 /**

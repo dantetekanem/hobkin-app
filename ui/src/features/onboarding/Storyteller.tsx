@@ -766,6 +766,7 @@ export function Storyteller() {
    */
   const usageChosen = (value: string) => {
     const upload = usageAnswer(value)
+    useSettings.getState().setUsageEvents(upload)
     answer({ usage: upload }, facts)
     void keepUsage(upload, (name, args) => runCommand(name, args)).then((trouble) => {
       if (trouble) sayTrouble(trouble)

@@ -29,6 +29,8 @@ export function ConnectPanel({ onDone, still }: ConnectPanelProps) {
   const provider = codexProvider(providers)
   // A command the host refused, such as a second sign-in while one is under way.
   const [refused, setRefused] = useState<string | null>(null)
+  const [checking, setChecking] = useState(false)
+  const [checkedNote, setCheckedNote] = useState<string | null>(null)
   const primary = useRef<HTMLButtonElement | null>(null)
   const signingIn = signIn.status === 'signing-in'
   // The keys are open from the start when Pi lists no OpenAI sign-in, since they are then the only way in.
@@ -37,7 +39,24 @@ export function ConnectPanel({ onDone, still }: ConnectPanelProps) {
 
   const run = (command: Promise<unknown>) => {
     setRefused(null)
+    setCheckedNote(null)
     command.catch((error: unknown) => setRefused(reasonOf(error)))
+  }
+
+  const checkAgain = async () => {
+    if (checking) return
+    setRefused(null)
+    setCheckedNote(null)
+    setChecking(true)
+    try {
+      const listed = await runCommand('models.list')
+      const newlyConnected = listed?.providers?.some((entry) => entry.connected && !connectedAtFirst.current.has(entry.id)) ?? false
+      if (!newlyConnected) setCheckedNote('Still no signed-in account found. Finish signing in, then check again.')
+    } catch (error: unknown) {
+      setRefused(reasonOf(error))
+    } finally {
+      setChecking(false)
+    }
   }
 
   // Connected now, and not when the panel opened: the sign-in went through, here or in a terminal.
@@ -76,6 +95,11 @@ export function ConnectPanel({ onDone, still }: ConnectPanelProps) {
           {refused}
         </p>
       ) : null}
+      {checkedNote ? (
+        <p role="status" className="rounded-xl bg-card px-3 py-1.5 text-center text-[13px] text-muted-foreground shadow-panel">
+          {checkedNote}
+        </p>
+      ) : null}
 
       {signingIn ? (
         <div className="tale-glassy tale-glass w-full rounded-3xl p-1">
@@ -95,11 +119,16 @@ export function ConnectPanel({ onDone, still }: ConnectPanelProps) {
           ) : (
             <p className="max-w-[46ch] rounded-2xl bg-card px-4 py-2.5 text-center text-[13px] leading-relaxed shadow-panel">Pi does not list the OpenAI sign-in here, so connect with an API key.</p>
           )}
-          {provider ? (
-            <Button data-setup-api-key-list-toggle variant="ghost" size="lg" className="px-3.5" aria-expanded={keys} onClick={() => setKeys((open) => !open)}>
-              {keys ? 'Hide the API keys' : 'Use an API key'}
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {provider ? (
+              <Button data-setup-api-key-list-toggle variant="ghost" size="lg" className="px-3.5" aria-expanded={keys} onClick={() => setKeys((open) => !open)}>
+                {keys ? 'Hide the API keys' : 'Use an API key'}
+              </Button>
+            ) : null}
+            <Button data-setup-check-again="" variant="ghost" size="lg" className="px-3.5" disabled={checking} onClick={() => void checkAgain()}>
+              {checking ? 'Checking…' : 'Check again'}
             </Button>
-          ) : null}
+          </div>
         </>
       )}
     </motion.section>

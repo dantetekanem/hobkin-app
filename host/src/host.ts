@@ -2820,11 +2820,9 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       }
     })
   }
+  const remoteVoiceEligible = Boolean(options.remoteProtectedStore || (desktop && live && real && process.platform === 'darwin'))
   syncRemoteOwner = () => {
-    if (
-      shutdown || storeFailed ||
-      !(options.remoteProtectedStore || (desktop && live && real && process.platform === 'darwin'))
-    ) return
+    if (shutdown || storeFailed || !remoteVoiceEligible) return
     const epoch = preferenceBinding()?.epoch ?? null
     if (epoch === remoteEpoch) return
     remoteEpoch = epoch
@@ -2886,6 +2884,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     reviewedScreens: loadedIntegrations.reviewedScreens(server!.port),
     timings: true,
     watch: true,
+    ...(remoteVoiceEligible ? { remoteVoice: true as const } : {}),
   })
 
   const receive = async (socket: WebSocket, data: RawData) => {

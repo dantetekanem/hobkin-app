@@ -9,6 +9,9 @@ export function RemoteVoiceSection() {
   const [origin,setOrigin] = useState('https://api.hobkin.dev'), [name,setName] = useState('My Mac'), [credentialType,setCredentialType] = useState('challengeToken')
   const secret = useRef<HTMLInputElement>(null), version = useRef(0), working = useRef(false)
   useEffect(() => {
+    void refreshRemoteState({ force: true })
+  }, [])
+  useEffect(() => {
     ++version.current; working.current = false; setBusy(false); setAttempt(null); setApprovals(false); setNote(''); if (secret.current) secret.current.value = ''
     return () => { ++version.current }
   },[current?.registration?.hostDeviceId, current?.enabled])
