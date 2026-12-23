@@ -1,7 +1,7 @@
 /**
  * Builds the Mac app for one chip from one commit, signed with a Developer ID, notarized and stapled:
  *
- *   bun scripts/package/build.ts --chip aarch64|x86_64 --commit <sha> [--work <folder, dist/build by default>]
+ *   bun scripts/package/build.ts --chip aarch64|x86_64 --commit <sha> [--work <folder, dist/build.noindex by default>]
  *
  * From the environment, never printed:
  *   APPLE_SIGNING_IDENTITY        "Developer ID Application: <name> (<team id>)", or - for an ad hoc proof run
@@ -44,6 +44,9 @@ const SECRET_VARS = ['TAURI_SIGNING_PRIVATE_KEY', 'TAURI_SIGNING_PRIVATE_KEY_PAS
 const OPEN_MS = 90_000
 const STOP_MS = 15_000
 
+/** Where builds work unless --work says otherwise. Spotlight skips a folder named .noindex, and would index every export's node_modules. */
+const WORK = join(REPO, 'dist', 'build.noindex')
+
 class Stop extends Error {}
 
 /** A path as the report shows it: from the repository when it is inside it. */
@@ -66,7 +69,7 @@ function step(label: string, command: string, args: readonly string[], options: 
   if (result.status !== 0) throw new Stop(`${label} failed with ${result.status}.`)
 }
 
-function buildArguments(args: readonly string[]): { chip: Chip; commit: string; work: string } {
+export function buildArguments(args: readonly string[]): { chip: Chip; commit: string; work: string } {
   const values = new Map<string, string>()
   for (let index = 0; index < args.length; index += 2) {
     const [flag, value] = [args[index]!, args[index + 1]]
@@ -78,7 +81,7 @@ function buildArguments(args: readonly string[]): { chip: Chip; commit: string; 
   const commit = values.get('--commit')
   if (!chip || !BUILD_CHIPS.includes(chip)) throw new Stop(`--chip is ${BUILD_CHIPS.join(' or ')}.\n${USAGE}`)
   if (!commit) throw new Stop(`--commit names the commit to build.\n${USAGE}`)
-  return { chip, commit, work: resolve(values.get('--work') ?? join(REPO, 'dist', 'build')) }
+  return { chip, commit, work: resolve(values.get('--work') ?? WORK) }
 }
 
 /** What must be in place before anything is built, so a missing credential never costs a whole build. */
