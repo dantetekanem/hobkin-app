@@ -53,11 +53,29 @@ test('one card summarizes load, rounded capacity, heat and fan speeds without re
   expect(card).toContain('aria-valuenow="60"')
 })
 
+test('temperature stays neutral below 80°C and uses the same warm, hot and very hot colors in both views', () => {
+  for (const [temp, label, color] of [
+    [72, '', 'var(--meter-start)'], [79, '', 'var(--meter-start)'],
+    [80, 'Running warm', 'var(--meter-orange) 10%'], [89, 'Running warm', 'var(--meter-orange) 100%'],
+    [90, 'Running hot', 'var(--meter-end) 17%'], [94, 'Running hot', 'var(--meter-end) 83%'],
+    [95, 'Very hot', 'var(--meter-end)'], [99, 'Very hot', 'var(--meter-end)'],
+  ] as const) {
+    const sample = { ...metrics, cpuTemperatureC: temp, fanSpeeds: [] }
+    const strip = renderToStaticMarkup(<MonitorValues metrics={sample} />)
+    const card = renderToStaticMarkup(<MonitorCard metrics={sample} />)
+    expect(strip.split(`CPU temperature: ${temp}°C`)[1]?.split('>')[0]).toContain(color)
+    if (label) {
+      expect(card).toContain(label)
+      expect(card).toContain(color)
+    } else expect(card).not.toMatch(/Running warm|Running hot|Very hot/)
+  }
+})
+
 test('hot, quiet, and missing readings are independent', () => {
   const quiet = { ...metrics, fanSpeeds: [], cpuTemperatureC: 55 }
   expect(renderToStaticMarkup(<MonitorValues metrics={quiet} />)).not.toContain('Fans above idle')
   expect(renderToStaticMarkup(<MonitorCard metrics={quiet} />)).not.toContain('RPM')
-  expect(renderToStaticMarkup(<MonitorCard metrics={{ ...quiet, cpuTemperatureC: 96 }} />)).toContain('Running hot')
+  expect(renderToStaticMarkup(<MonitorCard metrics={{ ...quiet, fanSpeeds: [2100] }} />)).toContain('2,100 RPM')
   const partial = renderToStaticMarkup(<MonitorValues metrics={{ ...metrics, disk: null, cpuTemperatureC: null }} />)
   expect(partial).toContain('Disk free: —')
   expect(partial).not.toContain('°C')

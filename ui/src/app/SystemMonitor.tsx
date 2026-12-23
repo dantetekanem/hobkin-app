@@ -103,10 +103,16 @@ function CapacityRow({ label, pool }: { label: 'Memory' | 'Disk'; pool?: Pool | 
 }
 
 function heat(temp?: number | null) {
-  if (temp == null || temp <= 70) return null
-  return temp > 85
-    ? { label: 'Running hot', color: 'text-bad-fg dark:text-[#ff4930]', icon: TriangleAlert }
-    : { label: 'Running warm', color: 'text-warn-fg', icon: ThermometerSun }
+  if (temp == null || temp < 80) return null
+  if (temp >= 95) return { label: 'Very hot', color: 'var(--meter-end)', icon: TriangleAlert }
+  if (temp >= 90) return {
+    label: 'Running hot', icon: TriangleAlert,
+    color: `color-mix(in srgb, var(--meter-orange), var(--meter-end) ${Math.round((temp - 89) * 100 / 6)}%)`,
+  }
+  return {
+    label: 'Running warm', icon: ThermometerSun,
+    color: `color-mix(in srgb, var(--meter-start), var(--meter-orange) ${(temp - 79) * 10}%)`,
+  }
 }
 
 /** One snapshot for both the strip and its hover card. Hover never starts a sensor read. */
@@ -136,7 +142,7 @@ export function MonitorCard({ metrics }: { metrics: Sample | null }) {
       </div>
       {(thermal || fans.length > 0) && (
         <div className="flex flex-wrap items-center justify-between gap-1 border-t border-border px-4 py-2.5">
-          {thermal && <span className={`inline-flex items-center gap-1 font-medium ${thermal.color}`}><thermal.icon aria-hidden size={15} />{thermal.label}</span>}
+          {thermal && <span className="inline-flex items-center gap-1 font-medium motion-safe:transition-colors" style={{ color: thermal.color }}><thermal.icon aria-hidden size={15} />{thermal.label}</span>}
           {fans.length > 0 && <span><span className="text-muted-foreground">Fans</span> {fans.map(speed => integer.format(speed)).join(' / ')} RPM</span>}
         </div>
       )}
@@ -168,7 +174,7 @@ export function MonitorValues({ metrics }: { metrics: Sample | null }) {
           <Reading icon={Cpu} label="CPU usage" value={formatPercent(cpu)} color={usageColor(cpu)} />
           <Reading icon={MemoryStick} label="Memory used" value={formatPercent(memory?.percent ?? null)} color={memory?.color} />
           <Reading icon={HardDrive} label="Disk free" value={disk ? bytes(disk.free) : '—'} color={disk?.color} />
-          {temp != null && <Reading icon={Thermometer} label="CPU temperature" value={`${temp}°C`} className={`-ml-0.5 ${heat(temp)?.color ?? ''}`} />}
+          {temp != null && <Reading icon={Thermometer} label="CPU temperature" value={`${temp}°C`} className="-ml-0.5 motion-safe:transition-colors" color={heat(temp)?.color ?? 'var(--meter-start)'} />}
           {!!metrics?.fanSpeeds?.length && <Fan role="img" aria-label="Fans above idle" size={15} className="-ml-0.5" />}
         </TooltipTrigger>
         <TooltipContent side="bottom" align="end" sideOffset={10}
