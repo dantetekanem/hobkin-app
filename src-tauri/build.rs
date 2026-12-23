@@ -14,6 +14,22 @@ fn main() {
         println!("cargo:rustc-link-lib=framework=CoreGraphics");
         println!("cargo:rustc-link-lib=framework=CoreFoundation");
         println!("cargo:rustc-link-lib=framework=AppKit");
+        if let Ok(output) = std::process::Command::new("clang")
+            .arg("--print-resource-dir")
+            .output()
+        {
+            if output.status.success() {
+                let darwin = std::path::PathBuf::from(
+                    String::from_utf8_lossy(&output.stdout).trim(),
+                )
+                .join("lib")
+                .join("darwin");
+                if darwin.join("libclang_rt.osx.a").is_file() {
+                    println!("cargo:rustc-link-search=native={}", darwin.display());
+                    println!("cargo:rustc-link-lib=static=clang_rt.osx");
+                }
+            }
+        }
     }
 
     tauri_build::build()

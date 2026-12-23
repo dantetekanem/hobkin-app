@@ -13,7 +13,7 @@
       "../dist/package/bun/": "bun/"
     },
     "macOS": {
-      "minimumSystemVersion": "13.5"
+      "minimumSystemVersion": "14.0"
     }
   },
   "plugins": {
