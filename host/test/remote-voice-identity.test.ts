@@ -53,3 +53,39 @@ test('isolates device keys and pins from credentials, backup, restore and revoke
   assert.equal(restarted.pinFor(p.client_device_id), null); assert.ok(restarted.isRevoked(p.client_device_id))
   await assert.rejects(RemoteIdentity.open({ home, protectedStore: { ...protectedStore, read: async () => { throw Error('locked') } } }))
 })
+
+test('wrapKeychainStore migrates legacy plaintext vault to AES-256-GCM ciphertext and fails closed when Keychain is locked', async () => {
+  const { wrapKeychainStore } = await import('../src/remote/identity.ts')
+  const raw = new Map<string, Uint8Array>()
+  const local = {
+    read: async (k: string) => raw.get(k)?.slice() ?? null,
+    write: async (k: string, bytes: Uint8Array, _p: unknown, prev?: Uint8Array | null) => {
+      const existing = raw.get(k) ?? null
+      if (existing) assert.ok(prev && Buffer.from(existing).equals(prev))
+      raw.set(k, bytes.slice())
+    },
+  }
+  const keyBytes = Buffer.alloc(32, 0x3c)
+  let unlocked = true
+  const wrappedStore = wrapKeychainStore(local, () => {
+    if (!unlocked) throw Error('Mac Keychain locked')
+    return Buffer.from(keyBytes)
+  })
+
+  // Seed a legacy unwrapped plaintext vault record
+  const legacyPlain = Buffer.from(JSON.stringify({ version: 1, secret: 'ed25519-seed-fixture' }))
+  raw.set('acct-1', legacyPlain)
+
+  // First read transparently encrypts the on-disk record in place without losing its contents
+  const migratedRead = await wrappedStore.read('acct-1')
+  assert.ok(migratedRead && Buffer.from(migratedRead).equals(legacyPlain))
+  const storedAfterRead = raw.get('acct-1')!
+  assert.ok(Buffer.from(storedAfterRead).subarray(0, 26).toString('utf8').startsWith('hobkin-keychain-wrapped-v1'))
+  assert.ok(!Buffer.from(storedAfterRead).includes('ed25519-seed-fixture'))
+
+  // Subsequent read decrypts cleanly when unlocked, and fails closed when Keychain is locked
+  const secondRead = await wrappedStore.read('acct-1')
+  assert.ok(secondRead && Buffer.from(secondRead).equals(legacyPlain))
+  unlocked = false
+  await assert.rejects(wrappedStore.read('acct-1'))
+})

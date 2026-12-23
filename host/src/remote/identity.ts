@@ -14,29 +14,49 @@ export interface RemoteProtectedStore {
 }
 
 // Keychain owns a random wrapping key; the CAS record below holds only authenticated ciphertext.
-// Security.framework's data-protection keychain is required to honor ThisDeviceOnly accessibility.
+// Prefers the Data Protection Keychain when entitled; falls back cleanly to the macOS login
+// Keychain (`WhenUnlockedThisDeviceOnly`, non-synchronizable) for unsigned/dev helpers when
+// Security.framework returns -34018 (errSecMissingEntitlement), instead of writing plaintext.
 // Neither the account bearer, a private key, nor a wrapping key is ever put in an argv or diagnostic.
 const KEYCHAIN = String.raw`ObjC.import('Foundation'); ObjC.import('Security');
 function run(args) {
-  const q = $.NSMutableDictionary.dictionary;
   const native = k => ObjC.castRefToObject($[k]);
-  q.setObjectForKey(native('kSecClassGenericPassword'), native('kSecClass'));
-  q.setObjectForKey($('dev.hobkin.remote-voice.v1'), native('kSecAttrService'));
-  q.setObjectForKey($(args[1]), native('kSecAttrAccount'));
-  q.setObjectForKey(native('kCFBooleanFalse'), native('kSecAttrSynchronizable'));
-  q.setObjectForKey(native('kCFBooleanTrue'), native('kSecUseDataProtectionKeychain'));
-  q.setObjectForKey(native('kSecUseAuthenticationUIFail'), native('kSecUseAuthenticationUI'));
+  const makeQuery = useDP => {
+    const q = $.NSMutableDictionary.dictionary;
+    q.setObjectForKey(native('kSecClassGenericPassword'), native('kSecClass'));
+    q.setObjectForKey($('dev.hobkin.remote-voice.v1'), native('kSecAttrService'));
+    q.setObjectForKey($(args[1]), native('kSecAttrAccount'));
+    q.setObjectForKey(native('kCFBooleanFalse'), native('kSecAttrSynchronizable'));
+    if(useDP) q.setObjectForKey(native('kCFBooleanTrue'), native('kSecUseDataProtectionKeychain'));
+    q.setObjectForKey(native('kSecUseAuthenticationUIFail'), native('kSecUseAuthenticationUI'));
+    return q;
+  };
   if(args[0] === 'create') {
     const data = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile;
     if(Number(data.length) !== 32) throw Error('Invalid wrapping key');
-    q.setObjectForKey(data, native('kSecValueData'));
-    q.setObjectForKey(native('kSecAttrAccessibleWhenUnlockedThisDeviceOnly'), native('kSecAttrAccessible'));
-    return 'status:' + $.SecItemAdd(q, null);
+    const add = useDP => {
+      const q = makeQuery(useDP);
+      q.setObjectForKey(data, native('kSecValueData'));
+      q.setObjectForKey(native('kSecAttrAccessibleWhenUnlockedThisDeviceOnly'), native('kSecAttrAccessible'));
+      return Number($.SecItemAdd(q, null));
+    };
+    let status = add(true);
+    if(status === -34018) status = add(false);
+    return 'status:' + status;
   }
-  q.setObjectForKey(native('kCFBooleanTrue'), native('kSecReturnData'));
-  const item = Ref(), status = $.SecItemCopyMatching(q, item);
-  if(Number(status) !== 0) return 'status:' + status;
-  return 'key:' + ObjC.unwrap(ObjC.castRefToObject(item[0]).base64EncodedStringWithOptions(0));
+  const read = useDP => {
+    const q = makeQuery(useDP);
+    q.setObjectForKey(native('kCFBooleanTrue'), native('kSecReturnData'));
+    const item = Ref(), status = Number($.SecItemCopyMatching(q, item));
+    return { status, item };
+  };
+  let res = read(true);
+  if(res.status === -34018 || res.status === -25300) {
+    const loginRes = read(false);
+    if(loginRes.status === 0 || res.status === -34018) res = loginRes;
+  }
+  if(res.status !== 0) return 'status:' + res.status;
+  return 'key:' + ObjC.unwrap(ObjC.castRefToObject(res.item[0]).base64EncodedStringWithOptions(0));
 }`
 function keychainWrapKey(account: string, creating: boolean): Buffer | null {
   const run = (op: string, key?: Buffer) => {
@@ -71,11 +91,20 @@ function keychainWrapKey(account: string, creating: boolean): Buffer | null {
   return key
 }
 const VAULT_HEADER = Buffer.from('hobkin-keychain-wrapped-v1\0')
-function keychainStore(local: RemoteProtectedStore): RemoteProtectedStore {
+export function wrapKeychainStore(
+  local: RemoteProtectedStore,
+  resolveKey: (account: string, creating: boolean) => Buffer | null = keychainWrapKey,
+): RemoteProtectedStore {
   const wrapped = (v: Uint8Array) => Buffer.from(v).subarray(0, VAULT_HEADER.length).equals(VAULT_HEADER)
+  const sealWithKey = (id: string, key: Buffer, plaintext: Uint8Array) => {
+    const nonce = randomBytes(12), gcm = createCipheriv('aes-256-gcm', key, nonce)
+    gcm.setAAD(Buffer.from(id))
+    const ct = Buffer.concat([gcm.update(plaintext), gcm.final()])
+    return Buffer.concat([VAULT_HEADER, nonce, gcm.getAuthTag(), ct])
+  }
   const decrypt = (id: string, bytes: Uint8Array) => {
     if (!wrapped(bytes)) return bytes // Existing non-backed-up, owner-only fallback record.
-    const raw = Buffer.from(bytes), key = keychainWrapKey(id, false)
+    const raw = Buffer.from(bytes), key = resolveKey(id, false)
     check(key && raw.length >= VAULT_HEADER.length + 28)
     try {
       const i = VAULT_HEADER.length, gcm = createDecipheriv('aes-256-gcm', key, raw.subarray(i, i + 12))
@@ -89,26 +118,42 @@ function keychainStore(local: RemoteProtectedStore): RemoteProtectedStore {
   return {
     read: async (id) => {
       const b = await local.read(id)
-      return b ? decrypt(id, b) : null
+      if (!b) return null
+      if (!wrapped(b)) {
+        // Transparently upgrade any pre-existing unwrapped record to Keychain-wrapped AES-256-GCM at rest.
+        let key: Buffer | null = null
+        try {
+          key = resolveKey(id, true)
+          if (key) {
+            await local.write(id, sealWithKey(id, key, b), protection, b)
+          }
+        } catch {
+          // Concurrent update or unavailable Keychain; still return verified plaintext without losing pairing.
+        } finally {
+          key?.fill(0)
+        }
+        return b
+      }
+      return decrypt(id, b)
     },
     write: async (id, bytes, policy, previous) => {
       const old = await local.read(id)
       check(old ? previous && Buffer.from(decrypt(id, old)).equals(previous) : previous == null)
-      const key = old && !wrapped(old) ? null : keychainWrapKey(id, !old)
+      const key = resolveKey(id, !old || !wrapped(old))
       if (!key) {
         await local.write(id, bytes, policy, old)
         return
       }
       try {
-        const nonce = randomBytes(12), gcm = createCipheriv('aes-256-gcm', key, nonce)
-        gcm.setAAD(Buffer.from(id))
-        const ct = Buffer.concat([gcm.update(bytes), gcm.final()])
-        await local.write(id, Buffer.concat([VAULT_HEADER, nonce, gcm.getAuthTag(), ct]), policy, old)
+        await local.write(id, sealWithKey(id, key, bytes), policy, old)
       } finally {
         key.fill(0)
       }
     },
   }
+}
+function keychainStore(local: RemoteProtectedStore): RemoteProtectedStore {
+  return wrapKeychainStore(local)
 }
 function privateDirectory(folder: string) {
   mkdirSync(folder, { mode: 0o700, recursive: true })
