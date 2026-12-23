@@ -122,6 +122,7 @@ export function MonitorCard({ metrics }: { metrics: Sample | null }) {
   const load = chip && metrics.cpuPercent !== null ? Number((chip.cores * metrics.cpuPercent / 100).toFixed(1)) : null
   const thermal = heat(metrics.cpuTemperatureC)
   const fans = metrics.fanSpeeds ?? []
+  const rpm = fans.length ? integer.format(fans.reduce((sum, speed) => sum + speed, 0) / fans.length) : null
   return (
     <>
       {chip && (
@@ -140,10 +141,10 @@ export function MonitorCard({ metrics }: { metrics: Sample | null }) {
         <CapacityRow label="Memory" pool={metrics.memory} />
         <CapacityRow label="Disk" pool={metrics.disk} />
       </div>
-      {(thermal || fans.length > 0) && (
+      {(thermal || rpm !== null) && (
         <div className="flex flex-wrap items-center justify-between gap-1 border-t border-border px-4 py-2.5">
           {thermal && <span className="inline-flex items-center gap-1 font-medium motion-safe:transition-colors" style={{ color: thermal.color }}><thermal.icon aria-hidden size={15} />{thermal.label}</span>}
-          {fans.length > 0 && <span><span className="text-muted-foreground">Fans</span> {fans.map(speed => integer.format(speed)).join(' / ')} RPM</span>}
+          {rpm !== null && <span><span className="text-muted-foreground">{fans.length > 1 ? 'Fans' : 'Fan'} · </span>{rpm} RPM{fans.length > 1 && ' avg'}</span>}
         </div>
       )}
     </>
