@@ -14,8 +14,8 @@ hobkin is in early release and runs on macOS 14 or newer (Apple Silicon and Inte
 
 ### Download for macOS
 
-- **Apple Silicon (M1–M4):** [hobkin-macos-arm-0.7.3.dmg](https://downloads.hobkin.dev/hobkin-macos-arm-0.7.3.dmg)
-- **Intel Mac:** [hobkin-macos-intel-0.7.3.dmg](https://downloads.hobkin.dev/hobkin-macos-intel-0.7.3.dmg)
+- **Apple Silicon (M1–M4):** [hobkin-macos-arm-0.7.4.dmg](https://downloads.hobkin.dev/hobkin-macos-arm-0.7.4.dmg)
+- **Intel Mac:** [hobkin-macos-intel-0.7.4.dmg](https://downloads.hobkin.dev/hobkin-macos-intel-0.7.4.dmg)
 
 Open the `.dmg`, drag **hobkin** into **Applications**, and launch it.
 
