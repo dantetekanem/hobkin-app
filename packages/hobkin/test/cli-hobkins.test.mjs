@@ -264,7 +264,10 @@ test('a message to a waiting hobkin starts a turn on the same conversation, and 
   second.options.onEvent({ type: 'message_end', message: { role: 'user', content: [{ type: 'text', text: second.heard[0] }] } });
   assert.deepEqual((await app.refresh()).steeringReceipts[`hobkin:${id}:2`]?.map(receipt => receipt.noteId), [noteId]);
   assert.equal(turns.calls.length, 2, 'no second turn starts while one runs');
-  await assert.rejects(app.hobkins.say(id, { text: 'x'.repeat(5000) }), /at most 4096/);
+  const longTranscript = `[Transcribed audio] ${'a'.repeat(10_000)}`;
+  assert.deepEqual(await app.hobkins.say(id, { text: longTranscript }), { started: false, queued: true, run: `hobkin:${id}:2` });
+  assert.equal(second.heard.at(-1), longTranscript);
+  await assert.rejects(app.hobkins.say(id, { text: 'x'.repeat(32769) }), /at most 32768 characters/);
 
   answer(second, 'Added orders_by_day.');
   await waitingNow(app, id);

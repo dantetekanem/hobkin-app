@@ -56,6 +56,8 @@ const formatters = new Map();
 const clocks = new Map();
 const instants = new Map();
 const MOST_KEPT = 4096;
+/** Longest steering/follow-up note accepted by default (`messageCheck`), matching `HOBKIN_MESSAGE_MAX`. */
+export const MESSAGE_CHECK_MAX = 32768;
 const keep = (kept, key, value) => {
   if (kept.size >= MOST_KEPT) kept.clear();
   kept.set(key, value);
@@ -910,7 +912,7 @@ export class HobkinRunner {
    * A check shows as running before Pi is ready for it, so a message sent that early waits. With no schedule named, lists what is running.
    * `images` are the pictures the user attached to the words, as Pi's image content, and go with them.
    */
-  async messageCheck({ scheduleId, runId, noteId, message, images, queue }, { durable = false, maxLength = 4096, bound } = {}) {
+  async messageCheck({ scheduleId, runId, noteId, message, images, queue }, { durable = false, maxLength = MESSAGE_CHECK_MAX, bound } = {}) {
     if (bound) bound.check();
     const takenAt = new Date(this.now()).getTime();
     const idleAtSend = noteId ? this.idle.get(runId) : undefined;

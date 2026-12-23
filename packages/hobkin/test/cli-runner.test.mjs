@@ -1465,7 +1465,7 @@ test("the user's notes stay on their run's record with their receipts, and what 
   assert.deepEqual(await runner.notesOf('gone'), []);
 });
 
-test('messageCheck keeps the default 4096 limit and honors a higher maxLength for framed internal messages', async t => {
+test('messageCheck accepts up to 32768 characters by default and honors a higher maxLength for framed internal messages', async t => {
   const runtime = new MemoryRuntime();
   const runner = new HobkinRunner({ runtime, root: '/unused', config, now: () => new Date(123) });
   const received = [];
@@ -1474,14 +1474,19 @@ test('messageCheck keeps the default 4096 limit and honors a higher maxLength fo
   const { work } = runner.startTracked({ id: 'run', scheduleId: 'hobkin.a1b2c3d4', hobkin: { id: 'a1b2c3d4', turn: 1 } }, () => finish.promise);
   t.after(async () => { finish.resolve({ status: 'completed' }); await work; });
 
-  const framed = `<hobkin-message>\n${JSON.stringify({ from: 'main', title: 'the main hobkin', text: '"'.repeat(4096) })}\n</hobkin-message>`;
-  await assert.rejects(
-    runner.messageCheck({ scheduleId: 'hobkin.a1b2c3d4', runId: 'run', message: framed }, { durable: true }),
-    /at most 4096 characters/,
-  );
+  const longTranscript = `[Transcribed audio] ${'a'.repeat(10_000)}`;
   assert.deepEqual(
-    await runner.messageCheck({ scheduleId: 'hobkin.a1b2c3d4', runId: 'run', message: framed }, { durable: true, maxLength: 32768 }),
+    await runner.messageCheck({ scheduleId: 'hobkin.a1b2c3d4', runId: 'run', message: longTranscript }, { durable: true }),
     { scheduleId: 'hobkin.a1b2c3d4', status: 'queued' },
   );
-  assert.deepEqual(received, [framed]);
+  const framed = `<hobkin-message>\n${JSON.stringify({ from: 'main', title: 'the main hobkin', text: 'x'.repeat(32769) })}\n</hobkin-message>`;
+  await assert.rejects(
+    runner.messageCheck({ scheduleId: 'hobkin.a1b2c3d4', runId: 'run', message: framed }, { durable: true }),
+    /at most 32768 characters/,
+  );
+  assert.deepEqual(
+    await runner.messageCheck({ scheduleId: 'hobkin.a1b2c3d4', runId: 'run', message: framed }, { durable: true, maxLength: 65536 }),
+    { scheduleId: 'hobkin.a1b2c3d4', status: 'queued' },
+  );
+  assert.deepEqual(received, [longTranscript, framed]);
 });

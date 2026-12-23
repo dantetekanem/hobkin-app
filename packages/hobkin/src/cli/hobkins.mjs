@@ -54,8 +54,6 @@ export const MESSAGE_MAX = 32768;
 export const TITLE_MAX = 120;
 const MADE_TITLE_MAX = 60;
 const SAID_MAX = 600;
-// A note to a running job is at most this long (`HobkinRunner.messageCheck`).
-const NOTE_MAX = 4096;
 // A turn that has just started is not admitted yet, so its run cannot take a message for a moment. This long is waited for it.
 const SAY_TRIES = 40;
 const SAY_RETRY_MS = 50;
@@ -975,7 +973,6 @@ export class Hobkins {
         return { started: true, queued: false, run: next.run };
       }
       if (bound) throw staleChat();
-      if (asked.length > NOTE_MAX) throw Error(`While it works, a message is at most ${NOTE_MAX} characters. Send the rest when it waits.`);
       try {
         const note = {
           scheduleId: turnSchedule(id),
@@ -985,7 +982,7 @@ export class Hobkins {
           ...pictures,
           ...(queue === undefined ? {} : { queue }),
         };
-        const { status, unsent } = await this.runner.messageCheck(note, { durable: true });
+        const { status, unsent } = await this.runner.messageCheck(note, { durable: true, maxLength: MAX_MESSAGE_BYTES });
         await this.change(hobkins => {
           if (hobkins[id]?.run === record.run) hobkins[id].count = randomUUID();
         });

@@ -4,6 +4,7 @@ import { defineTool } from '@earendil-works/pi-coding-agent';
 import { efforts, inRoutineWords } from './schedules.mjs';
 import { tierNames } from './tiers.mjs';
 import { actionParameters } from './action-parameters.mjs';
+import { MESSAGE_CHECK_MAX } from './runner.mjs';
 
 const settingsScope = Type.Union(['main', 'background', 'routines', 'all', ...tierNames].map(value => Type.Literal(value)));
 const settingsEffort = Type.Union([...new Set(Object.values(efforts).flat())].map(value => Type.Literal(value)));
@@ -61,7 +62,7 @@ export function createScheduleTool(triggerSchedule) {
 export function createCheckMessageTool(messageCheck) {
   const parameters = Type.Object({
     routineId,
-    message: Type.Optional(Type.String({ minLength: 1, maxLength: 4096 })),
+    message: Type.Optional(Type.String({ minLength: 1, maxLength: MESSAGE_CHECK_MAX })),
   }, { additionalProperties: false });
   return defineTool({
     name: 'message_check',

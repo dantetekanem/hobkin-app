@@ -1425,7 +1425,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       if (report !== undefined && !about) throw new Unavailable("That report is not in hobkin's list any more.")
       // A turn needs words, so a message of pictures alone gets hobkin's own.
       const baseWords = text?.trim() ? text : pictures.length ? owner.imageOnlyText : ''
-      const withCaptures = appendScreenDictationContext(baseWords, screenCaptures)
+      const withCaptures = appendScreenDictationContext(baseWords, screenCaptures, undefined, { maxChars: 65536, maxBytes: 65536 })
       const words = withCaptures.text.trim() ? withCaptures.text : null
       if (!words) throw Error('A message needs words, an image, or a screen capture.')
       // Pi's force submit: the running turn stops first, as a stop stops it, and the message starts a turn of its own.

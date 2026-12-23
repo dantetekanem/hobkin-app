@@ -1964,7 +1964,7 @@ export const COMMANDS = {
     runs: 'host',
     args: Type.Object({
       run: words(256),
-      text: Type.Optional(words(4096)),
+      text: Type.Optional(words(HOBKIN_MESSAGE_MAX)),
       images: Type.Optional(Type.Array(words(64), { maxItems: 16 })),
       noteId: Type.Optional(Type.String({ maxLength: 36, pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' })),
       queue: talkQueue,

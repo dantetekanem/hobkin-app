@@ -106,19 +106,39 @@ export function formatScreenCaptureBlock(capture: ResolvedScreenCapture): string
   ].join('\n')
 }
 
+export interface ScreenDictationBudget {
+  maxChars?: number
+  maxBytes?: number
+}
+
+function fitsBudget(text: string, budget?: ScreenDictationBudget): boolean {
+  if (!budget) return true
+  if (budget.maxChars !== undefined && text.length > budget.maxChars) return false
+  if (budget.maxBytes !== undefined && Buffer.byteLength(text, 'utf8') > budget.maxBytes) return false
+  return true
+}
+
 export function appendScreenDictationContext(
   words: string,
   captureIds: readonly string[] | undefined,
   baseTempDir = tmpdir(),
+  budget?: ScreenDictationBudget,
 ): { text: string; attachedCount: number } {
   if (!captureIds?.length) return { text: words, attachedCount: 0 }
   const resolved = resolveScreenCaptures(captureIds, baseTempDir)
   if (!resolved.length) return { text: words, attachedCount: 0 }
-  const blocks = resolved.map(formatScreenCaptureBlock).join('\n\n')
   const trimmed = words.trim()
   const base = trimmed || 'See the attached screen capture.'
+  const inlined = `${base}\n\n${resolved.map(formatScreenCaptureBlock).join('\n\n')}`
+  if (fitsBudget(inlined, budget)) {
+    return {
+      text: inlined,
+      attachedCount: resolved.length,
+    }
+  }
+  const compact = `${base}\n\n${resolved.map((capture) => formatScreenCaptureBlock({ ...capture, inlineText: null })).join('\n\n')}`
   return {
-    text: `${base}\n\n${blocks}`,
+    text: compact,
     attachedCount: resolved.length,
   }
 }

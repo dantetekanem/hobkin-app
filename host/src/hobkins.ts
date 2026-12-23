@@ -9,7 +9,7 @@ import { readProjects } from 'hobkin/src/cli/work/store.mjs'
 import type { DurableHobkins, HobkinCreation } from 'hobkin/src/cli/application.mjs'
 import type { CommandArgs, CommandName, CommandResults } from '#shared/commands/registry.ts'
 import type { AntigravityModelOption } from '#shared/protocol/antigravity.ts'
-import { isLocalPiChat, type HobkinAntigravityEffort, type HobkinBrief } from '#shared/protocol/hobkins.ts'
+import { HOBKIN_MESSAGE_MAX, isLocalPiChat, type HobkinAntigravityEffort, type HobkinBrief } from '#shared/protocol/hobkins.ts'
 import { splitScreenDictationBlocks } from '#shared/protocol/screen-dictation.ts'
 import { appendScreenDictationContext } from './voice/screen-capture.ts'
 import type { ModelsState } from '#shared/protocol/models.ts'
@@ -325,7 +325,7 @@ export function hobkinHandlers({ app, data, externalCompute = false, claudeMissi
       // The images attached for it go with the words, and a message of pictures alone gets hobkin's own words.
       const pictures = images.length ? { images: imageContents(attached, images) } : {}
       const baseWords = text?.trim() ? text : pictures.images ? attached?.wordsAlone() ?? '' : ''
-      const withCaptures = appendScreenDictationContext(baseWords, screenCaptures)
+      const withCaptures = appendScreenDictationContext(baseWords, screenCaptures, undefined, { maxChars: HOBKIN_MESSAGE_MAX, maxBytes: 65536 })
       const words = withCaptures.text
       if (!words.trim()) throw Error('A message needs words, an image, or a screen capture.')
       if (expectedWorker && (!externalCompute || !hobkins.sayOnCompute)) throw new Unavailable('This host cannot send this turn to the selected worker. Nothing was sent.')

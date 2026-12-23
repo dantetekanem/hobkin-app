@@ -606,6 +606,10 @@ test('a message to a running agent is queued as steering, and refused once it fi
   const patched = fakeAgents({ reachable: ['morning-recap', 'work.storefront.do'] })
   assert.equal((await runCommand(patched.handlers, 'agent.say', { run: 'work:storefront:do:1', text: 'Keep the old cart for one release.' })).ok, true)
   assert.deepEqual(patched.calls.at(-1), ['messageCheck', { scheduleId: 'work.storefront.do', runId: 'work:storefront:do:1', message: 'Keep the old cart for one release.', noteId: undefined }])
+  const longTranscript = `[Transcribed audio] ${'a'.repeat(10_000)}`
+  assert.equal((await runCommand(patched.handlers, 'agent.say', { run: 'work:storefront:do:1', text: longTranscript })).ok, true)
+  assert.deepEqual(patched.calls.at(-1), ['messageCheck', { scheduleId: 'work.storefront.do', runId: 'work:storefront:do:1', message: longTranscript, noteId: undefined }])
+  assert.equal((await runCommand(patched.handlers, 'agent.say', { run: 'work:storefront:do:1', text: 'x'.repeat(32_769) })).ok, false)
 
   // Once it has finished, the words go nowhere and the user is told.
   const calls = patched.calls.length
