@@ -24,7 +24,7 @@
  */
 import { spawn, spawnSync, type SpawnSyncOptions } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
@@ -289,8 +289,9 @@ async function openApp(app: string): Promise<void> {
     const command = spawnSync('ps', ['-o', 'command=', '-p', String(host.pid)], { encoding: 'utf8' }).stdout.trim()
     if (!command.startsWith(`${carried} host/src/main.ts`)) throw new Stop(`The app's host runs ${command}, not the Bun in the app.`)
     console.log(`  host pid ${host.pid} on port ${host.port}: ${command.replaceAll(app, '<app>').replaceAll(trial, '<trial>')}`)
+    const canonicalHome = realpathSync(home)
     while (Date.now() < deadline && !windowStep) {
-      windowStep = await probeSetupWindow(host.port, host.token, home)
+      windowStep = await probeSetupWindow(host.port, host.token, canonicalHome)
       if (!windowStep) await delay(250)
     }
     if (!windowStep) throw new Stop(`The app window never connected to its host within ${OPEN_MS / 1000} seconds (check embedded UI assets and window startup).`)
@@ -377,7 +378,7 @@ async function build(args: readonly string[]): Promise<void> {
   const bundle = bundleOf(work, triple, chip)
   checkSignatures(bundle.app, signing.identity!)
   checkUpdaterArchive(bundle, source, false)
-  await openApp(bundle.app)
+  if (process.env.HOBKIN_BUILD_SKIP_OPEN !== '1') await openApp(bundle.app)
 
   if (!signing.notary) {
     throw new Stop(`hobkin ${bundle.version} for ${chip} is built and signed in ${shown(bundle.app)}, but not notarized, so it is not copied to dist/built and release.ts cannot publish it. Nothing was sent to Apple.\n- ${signing.problems.join('\n- ')}`)
