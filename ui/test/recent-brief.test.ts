@@ -3,6 +3,8 @@ import { test } from 'node:test'
 import type { HobkinBrief } from '#shared/protocol/hobkins.ts'
 import {
   BRIEF_IDLE_MS,
+  BRIEF_PRESS_GRACE_MS,
+  closeOnClick,
   initialBriefSlot,
   isIdleGap,
   onActiveHeartbeat,
@@ -11,7 +13,10 @@ import {
   onManualRecap,
   onTurnStarted,
   onVisitOrReturn,
+  useRecentBrief,
+  useRecentBriefStore,
 } from '../src/features/hobkins/recent-brief.ts'
+import { mountView } from './view-draws.ts'
 
 const T0 = 1_700_000_000_000
 const MIN = 60_000
@@ -152,4 +157,100 @@ test('never shows automatically while working or before any turn settles, while 
   const switchedKey = onVisitOrReturn(shownOld, { key: K2, working: false, settledAtMs: T0 + 64 * MIN, now: T0 + 64 * MIN })
   assert.equal(switchedKey.slot.visibility, 'hidden')
   assert.equal(switchedKey.fetch, null)
+})
+
+/** A window that takes presses and clicks at the times a test names. */
+function pressable() {
+  const page = new EventTarget()
+  const send = (type: string, at: number) => {
+    const event = new Event(type)
+    Object.defineProperty(event, 'timeStamp', { value: at })
+    page.dispatchEvent(event)
+  }
+  return { page, press: (at: number) => send('pointerdown', at), click: (at: number) => send('click', at) }
+}
+
+test('a click anywhere closes the brief, but never the click that opened it', () => {
+  const { page, press, click } = pressable()
+  const shownAt = 1_000
+  let closed = 0
+  const stop = closeOnClick(page, shownAt, () => (closed += 1))
+
+  // The press began before the brief appeared, and its click lands long after: an idle return by clicking.
+  click(shownAt + 5_000)
+  assert.equal(closed, 0)
+
+  // The click that brings the window forward focuses it first, so the brief is up just before its press.
+  press(shownAt + BRIEF_PRESS_GRACE_MS - 1)
+  click(shownAt + BRIEF_PRESS_GRACE_MS + 400)
+  assert.equal(closed, 0)
+
+  // Pressing alone does nothing: the click must land first, so what was clicked still gets it.
+  press(shownAt + 2_000)
+  assert.equal(closed, 0)
+  click(shownAt + 2_050)
+  assert.equal(closed, 1)
+
+  // A click with no press of its own, as a key on a button makes, is not a click away.
+  click(shownAt + 3_000)
+  assert.equal(closed, 1)
+
+  stop()
+  press(shownAt + 4_000)
+  click(shownAt + 4_050)
+  assert.equal(closed, 1)
+})
+
+test('closing on every keystroke changes nothing once the brief is closed', () => {
+  const store = useRecentBriefStore.getState()
+  store.ensureHome('/home')
+  const request = store.manualRecap('/home', 'h1', { key: K1, now: T0 })!
+  store.resolve('/home', 'h1', { key: K1, token: request.token, brief: makeBrief(K1) })
+  assert.equal(useRecentBriefStore.getState().slots.h1?.visibility, 'shown')
+
+  store.dismiss('/home', 'h1', T0 + 1_000)
+  const { slots } = useRecentBriefStore.getState()
+  assert.equal(slots.h1?.visibility, 'hidden')
+
+  store.dismiss('/home', 'h1', T0 + 2_000)
+  assert.equal(useRecentBriefStore.getState().slots, slots)
+  store.dismiss('/home', 'never-opened', T0 + 2_000)
+  assert.equal(useRecentBriefStore.getState().slots, slots)
+})
+
+test('on the agent page a click in the window closes the open brief, and the next one waits for a press of its own', async () => {
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  const { page, press, click } = pressable()
+  Object.defineProperty(globalThis, 'window', { configurable: true, writable: true, value: page })
+  const store = useRecentBriefStore.getState()
+  const visibility = () => useRecentBriefStore.getState().slots.h1?.visibility
+  const open = () => {
+    const request = store.manualRecap('/home', 'h1', { key: K1 })!
+    store.resolve('/home', 'h1', { key: K1, token: request.token, brief: makeBrief(K1) })
+  }
+  const view = await mountView(() => {
+    useRecentBrief({ id: 'h1', home: '/home', hobkin: undefined, connected: true, active: true })
+    return null
+  })
+  try {
+    await view.change(open)
+    assert.equal(visibility(), 'shown')
+
+    const later = performance.now() + 1_000
+    await view.change(() => press(later))
+    assert.equal(visibility(), 'shown')
+
+    // Opened again between the press and its click: that click belongs to the brief before.
+    await view.change(open)
+    await view.change(() => click(later + 50))
+    assert.equal(visibility(), 'shown')
+
+    await view.change(() => press(later + 1_000))
+    await view.change(() => click(later + 1_050))
+    assert.equal(visibility(), 'hidden')
+  } finally {
+    await view.unmount()
+    if (before) Object.defineProperty(globalThis, 'window', before)
+    else Reflect.deleteProperty(globalThis, 'window')
+  }
 })

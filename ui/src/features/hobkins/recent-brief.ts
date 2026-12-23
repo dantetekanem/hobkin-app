@@ -5,6 +5,8 @@ import { hostStore, runCommand } from '@/lib/host/index.ts'
 
 /** How long an agent must sit untouched before returning to it surfaces the floating two-line brief. */
 export const BRIEF_IDLE_MS = 15 * 60_000
+/** A press this soon after the brief appears is the one that brought the user back to the window, not a click away. */
+export const BRIEF_PRESS_GRACE_MS = 250
 /** Minimum interval between user-activity timestamp refreshes while actively viewing an agent. */
 const ACTIVITY_THROTTLE_MS = 30_000
 const STORAGE_KEY = 'hobkin-agent-brief-activity-v1'
@@ -179,8 +181,12 @@ export function onBriefResolved(
   return { ...slot, visibility: 'shown', brief: result.brief, text: result.brief.text }
 }
 
-/** User dismisses the floating brief (`×`). Increments token so any in-flight fetch is ignored. */
+/**
+ * User closes the floating brief: `×`, a click anywhere, or typing in the message box. Increments token so any
+ * in-flight fetch is ignored. A hidden brief stays exactly as it is, so every keystroke may ask.
+ */
 export function onBriefDismiss(slot: AgentBriefSlot, now: number): AgentBriefSlot {
+  if (slot.visibility === 'hidden') return slot
   return {
     visibility: 'hidden',
     activeKey: null,
@@ -188,7 +194,7 @@ export function onBriefDismiss(slot: AgentBriefSlot, now: number): AgentBriefSlo
     text: null,
     token: slot.token + 1,
     lastActiveAt: now,
-    dismissedKey: slot.activeKey ?? slot.dismissedKey,
+    dismissedKey: slot.activeKey,
     manual: false,
   }
 }
@@ -210,6 +216,29 @@ export function onTurnStarted(slot: AgentBriefSlot, now: number): AgentBriefSlot
 /** Records user presence while actively viewing an agent without disturbing a visible brief. */
 export function onActiveHeartbeat(slot: AgentBriefSlot, now: number): AgentBriefSlot {
   return { ...slot, lastActiveAt: now }
+}
+
+/**
+ * Closes a brief shown at `shownAt` (`performance.now()`) on a click anywhere in `page`, the brief included.
+ * - Waits for the click, not the press: the brief leaving moves the conversation, and the click must land first.
+ * - Counts only a click whose press began after the brief was up, so the one that opened it never closes it.
+ */
+export function closeOnClick(page: EventTarget, shownAt: number, close: () => void): () => void {
+  let armed = false
+  const onPress = (event: Event) => {
+    armed = event.timeStamp - shownAt >= BRIEF_PRESS_GRACE_MS
+  }
+  const onClick = () => {
+    if (!armed) return
+    armed = false
+    close()
+  }
+  page.addEventListener('pointerdown', onPress, true)
+  page.addEventListener('click', onClick, true)
+  return () => {
+    page.removeEventListener('pointerdown', onPress, true)
+    page.removeEventListener('click', onClick, true)
+  }
 }
 
 // --- Persistent per-home activity timestamps ---
@@ -335,6 +364,7 @@ export const useRecentBriefStore = create<RecentBriefStore>()((set, get) => ({
   dismiss: (home, id, now = Date.now()) => {
     const current = get().slotOf(home, id)
     const next = onBriefDismiss(current, now)
+    if (next === current) return
     set((state) => ({
       home,
       slots: { ...(state.home === home ? state.slots : {}), [id]: next },
@@ -378,7 +408,8 @@ function windowFocused(): boolean {
  * - Evaluates idle return when the page becomes visible, when the window regains focus/visibility, or when the user
  *   interacts after sitting idle.
  * - Clears automatically when a new turn starts or the user sends a message.
- * - Exposes `recap()` for `/recap` and `dismiss()` for `×`.
+ * - Closes on a click anywhere in the window.
+ * - Exposes `recap()` for `/recap` and `dismiss()` for `×` and typing.
  */
 export function useRecentBrief({
   id,
@@ -516,6 +547,13 @@ export function useRecentBrief({
   const dismiss = useCallback(() => {
     useRecentBriefStore.getState().dismiss(home, id)
   }, [home, id])
+
+  // The token names one opening of the brief, so each opening waits for a press of its own.
+  const visible = slot.visibility !== 'hidden'
+  useEffect(() => {
+    if (!active || !visible || typeof window === 'undefined') return
+    return closeOnClick(window, performance.now(), dismiss)
+  }, [active, visible, slot.token, dismiss])
 
   const notifySent = useCallback(() => {
     useRecentBriefStore.getState().turnStarted(home, id)

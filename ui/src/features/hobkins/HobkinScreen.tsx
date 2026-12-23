@@ -1178,7 +1178,10 @@ function Talk({ id, showDictation, escapeReturnsToReview, split, sent, sending, 
             ref={input}
             {...slash.inputProps}
             value={draft}
-            onChange={(event) => setDraft(event.target.value)}
+            onChange={(event) => {
+              recentBrief.dismiss()
+              setDraft(event.target.value)
+            }}
             onPaste={images.onPaste}
             onKeyDown={(event) => {
               // While the list of commands is open its keys come first, then the keys every message box shares.
