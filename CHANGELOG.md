@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.7.4 — 2026-12-23
+
+- See CPU and memory use, free disk space and, with iSMC, CPU temperature in the top-right corner. Hover for core counts and storage details. Turn the monitor off under Settings → Appearance to stop its checks.
+- Find settings by category or search. The sidebar now highlights matching sections.
+- Fixed repeated retries when remote voice is unavailable and corrected how telemetry opt-out syncs.
+
+## 0.7.3 — 2026-12-22
+
+- Prepared macOS installers for Apple Silicon and Intel, with command-line tools for a fresh Mac.
 - Work mode groups compatible dependency updates and keeps them local even when a project normally opens pull requests. Eligible changes still follow the project’s YOLO mode rules.
 
 - Ask Voice Mode to mark all unread reports as read. It tells you how many it marked and whether any remain unread.
