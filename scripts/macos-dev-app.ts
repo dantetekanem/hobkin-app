@@ -15,7 +15,7 @@ function run(args: string[]): void {
 }
 
 export function stageMacDevApp(binary: string, output: string, tauri: string, identity = '-'): string {
-  const app = join(output, 'Hobkin Development.app')
+  const app = join(output, 'hobkin.app')
   const contents = join(app, 'Contents')
   const macOS = join(contents, 'MacOS')
   mkdirSync(macOS, { recursive: true })
@@ -27,8 +27,8 @@ export function stageMacDevApp(binary: string, output: string, tauri: string, id
     CFBundleIdentifier: identifier,
     CFBundleExecutable: executable,
     CFBundlePackageType: 'APPL',
-    CFBundleName: 'Hobkin (Development)',
-    CFBundleDisplayName: 'Hobkin (Development)',
+    CFBundleName: 'hobkin',
+    CFBundleDisplayName: 'hobkin',
   }
   for (const [key, value] of Object.entries(metadata)) {
     run(['/usr/bin/plutil', '-insert', key, '-string', value, plist])
