@@ -71,6 +71,29 @@ export function findAgenticSearch({ path = process.env.PATH ?? '', places = PLAC
   return null
 }
 
+function isNodeShebang(file: string): boolean {
+  try {
+    const firstLine = readFileSync(file, 'utf8').slice(0, 128).split('\n', 1)[0] ?? ''
+    return /^#!\s*\/usr\/bin\/env\s+(?:-S\s+)?node\b/.test(firstLine)
+  } catch {
+    return false
+  }
+}
+
+function hasNodeOnPath(path: string): boolean {
+  for (const folder of path.split(delimiter)) {
+    if (!folder) continue
+    try {
+      const candidate = join(folder, 'node')
+      accessSync(candidate, constants.X_OK)
+      if (statSync(candidate).isFile()) return true
+    } catch {
+      // Not here.
+    }
+  }
+  return false
+}
+
 /** agentic-search as a program of its own, never through a shell, stopped when it takes too long. */
 export function spawnScan({ file, timeoutMs = SCAN_TIMEOUT_MS }: { file?: string | null; timeoutMs?: number } = {}): ScanRun {
   return (args, options) =>
@@ -78,8 +101,11 @@ export function spawnScan({ file, timeoutMs = SCAN_TIMEOUT_MS }: { file?: string
       const program = file === undefined ? findAgenticSearch() : file
       if (!program) return resolve({ ok: false, reason: 'agentic-search is not installed.' })
       const limit = options?.timeoutMs ?? timeoutMs
+      const useBun = isNodeShebang(program) && !hasNodeOnPath(process.env.PATH ?? '')
+      const executable = useBun ? process.execPath : program
+      const spawnArgs = useBun ? [program, ...args] : [...args]
       // GIT_OPTIONAL_LOCKS: the scan only reads, so git never writes the index of a folder someone else is working in.
-      const child = spawn(program, [...args], { env: { ...process.env, NO_COLOR: '1', GIT_OPTIONAL_LOCKS: '0' }, stdio: ['ignore', 'pipe', 'pipe'] })
+      const child = spawn(executable, spawnArgs, { env: { ...process.env, NO_COLOR: '1', GIT_OPTIONAL_LOCKS: '0' }, stdio: ['ignore', 'pipe', 'pipe'] })
       const out: Buffer[] = []
       const err: Buffer[] = []
       let size = 0

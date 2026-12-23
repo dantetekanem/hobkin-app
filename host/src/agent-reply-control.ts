@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { WireSnapshot } from '#shared/protocol/snapshot.ts'
 import type { HobkinConversation } from '#shared/protocol/hobkins.ts'
 import { inspectTurnFiles } from './agent-activity-inspect.ts'
-import { replyRequestText } from '../../ui/src/features/hobkins/task-files.ts'
+import { replyRequestText } from '#shared/hobkins/reply-request.ts'
 
 interface Intent {owner:string;turn:number;label:string}
 export interface ReplySeat {

@@ -134,12 +134,13 @@ export function sensitiveOf(symbol: string, path: string, config: ReviewConfig =
 }
 
 const bundledPrompts = new Map<string, string>()
+const PROMPTS_DIR = new URL('../prompts/', import.meta.url)
 
 /** Lazily loads and caches a bundled prompt markdown asset from `packages/change-review/prompts/`. */
 export function loadPrompt(name: string): string {
   let content = bundledPrompts.get(name)
   if (content === undefined) {
-    content = readFileSync(new URL(`../prompts/${name}`, import.meta.url), 'utf8')
+    content = readFileSync(new URL(name, PROMPTS_DIR), 'utf8')
     bundledPrompts.set(name, content)
   }
   return content

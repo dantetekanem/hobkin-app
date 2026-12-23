@@ -1,6 +1,6 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { inspectReadiness, readinessHead, admitReadiness } from '../../packages/hobkin/src/cli/work/yolo-readiness-access.mjs'
+import { inspectReadiness, readinessHead, admitReadiness } from 'hobkin/src/cli/work/yolo-readiness-access.mjs'
 import type { WorkInspectSeat } from './work-inspect-http.ts'
 
 const sameSeat = (a: WorkInspectSeat,b: WorkInspectSeat|null) => b && a.home===b.home && a.epoch===b.epoch && a.dataRoot===b.dataRoot && a.app===b.app

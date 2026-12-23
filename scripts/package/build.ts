@@ -1,7 +1,7 @@
 /**
  * Builds the Mac app for one chip from one commit, signed with a Developer ID, notarized and stapled:
  *
- *   bun scripts/package/build.ts --chip aarch64 --commit <sha> [--work <folder, dist/build by default>]
+ *   bun scripts/package/build.ts --chip aarch64|x86_64 --commit <sha> [--work <folder, dist/build by default>]
  *
  * From the environment, never printed:
  *   APPLE_SIGNING_IDENTITY        "Developer ID Application: <name> (<team id>)", or - for an ad hoc proof run
@@ -37,7 +37,7 @@ import { isInside, machOFilesUnder } from './tree.ts'
 import { updaterSignatureProblems } from './updater-signature.ts'
 
 const REPO = resolve(import.meta.dirname, '..', '..')
-const USAGE = 'Usage: bun scripts/package/build.ts --chip aarch64 --commit <sha> [--work <folder>]'
+const USAGE = 'Usage: bun scripts/package/build.ts --chip aarch64|x86_64 --commit <sha> [--work <folder>]'
 const NOTARY_VARS = ['APPLE_API_KEY', 'APPLE_API_ISSUER', 'APPLE_API_KEY_PATH', 'APPLE_ID', 'APPLE_PASSWORD', 'APPLE_TEAM_ID']
 const SECRET_VARS = ['TAURI_SIGNING_PRIVATE_KEY', 'TAURI_SIGNING_PRIVATE_KEY_PASSWORD', 'APPLE_CERTIFICATE', 'APPLE_CERTIFICATE_PASSWORD']
 const OPEN_MS = 90_000

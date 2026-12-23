@@ -38,6 +38,7 @@ test('finds what a source file loads, and leaves out what type stripping erases'
     "const NOTE = readFileSync(new URL('./directions.md', import.meta.url), 'utf8')",
     "const help = import.meta.resolve('hobkin/src/prompts/help.md')",
     "const odd = new URL(`./${name}.md`, import.meta.url)",
+    "const jxa = 'ObjC.import(\"AppKit\"); ObjC.import(\"Security\")'",
     "export const words = 'this is not an import from here'",
   ].join('\n')
 
@@ -74,6 +75,7 @@ test('sorts a file a source names next to itself into code, data, a known folder
     path: 'ui/src/features/review/sample/',
     files: ['ui/src/features/review/sample/review.json', 'ui/src/features/review/sample/files.json'],
   })
+  assert.equal(classifyTarget('packages/change-review/prompts/').kind, 'folder')
   assert.equal(classifyTarget('ui/src/other/').kind, 'problem')
   assert.equal(classifyTarget('../outside.md').kind, 'problem')
   assert.equal(classifyTarget('node_modules/ws/index.js').kind, 'problem')

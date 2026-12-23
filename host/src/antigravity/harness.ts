@@ -1,7 +1,7 @@
 import type { ChildProcess, spawn } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, watch, type FSWatcher } from 'node:fs'
 import { homedir } from 'node:os'
-import { delimiter, dirname, join } from 'node:path'
+import { delimiter, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
 import type { ImageContent } from 'hobkin/src/cli/application.mjs'
@@ -126,7 +126,7 @@ export interface AntigravityHarnessResult {
 // agy can finish an ACP prompt normally with only this native notice. Do not classify ordinary replies by keyword.
 const QUOTA_WARNING = /^(?:\d\d?:\d\d:\d\d [AP]M\s+)?(?:⚠️?\s*)?(Individual quota reached\. Please upgrade your subscription to increase your limits\.(?: Resets in [\d dhms]+\.)?)$/i
 const MAX_ERROR = 2000
-const REPO_BIN_DIR = fileURLToPath(new URL('../../../node_modules/.bin', import.meta.url))
+const REPO_BIN_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'node_modules', '.bin')
 
 /**
  * Ensures the `hobkin` CLI binary and Bun runtime are resolvable from Antigravity's shell (`run_command`)
@@ -137,6 +137,8 @@ function withHobkinOnPath(env: NodeJS.ProcessEnv | undefined): NodeJS.ProcessEnv
   const base = env ?? process.env
   const parts = (base.PATH ?? '').split(delimiter).filter(Boolean)
   const extra: string[] = []
+  const clientBinDir = join(base.HOBKIN_HOME || join(homedir(), '.hobkin'), 'client', 'bin')
+  if (existsSync(join(clientBinDir, 'hobkin')) && !parts.includes(clientBinDir)) extra.push(clientBinDir)
   if (existsSync(join(REPO_BIN_DIR, 'hobkin')) && !parts.includes(REPO_BIN_DIR)) extra.push(REPO_BIN_DIR)
   const runtimeDir = dirname(process.execPath)
   if (runtimeDir && existsSync(join(runtimeDir, 'bun')) && !parts.includes(runtimeDir)) extra.push(runtimeDir)

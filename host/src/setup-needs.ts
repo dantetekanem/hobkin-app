@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { delimiter, dirname } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { askWith, ghState, gitState, type Ask, type Asked } from 'hobkin/src/cli/setup.mjs'
 import { ANTIGRAVITY_INSTALL_URL, type AntigravitySettings, type AntigravityStatus } from '#shared/protocol/antigravity.ts'
 import type { ClaudeCodeSettings, ClaudeCodeStatus } from '#shared/protocol/claude-code.ts'
@@ -78,23 +79,36 @@ export interface Presses {
 
 const NO_PRESSES: Presses = { install: () => false, signIn: () => false }
 
-/** gh and agentic-search are looked for where Change Review looks; the rest on the PATH, where the host runs them. */
+/** gh and agentic-search are looked for where Change Review looks; qmd also checks Bun's global bin; the rest on PATH. */
 function findDefault(name: string): string | null {
   if (name === 'gh') return findGh()
   if (name === 'agentic-search') return findAgenticSearch()
+  if (name === 'qmd') return findProgram(name, { places: [join(homedir(), '.bun', 'bin'), join(homedir(), '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin'] })
   return findProgram(name, { places: [] })
 }
 
-/** A program that is a Node script finds the Node beside it, or the host's own, on a short PATH. */
+function isNodeShebangScript(file: string): boolean {
+  try {
+    const firstLine = readFileSync(file, 'utf8').slice(0, 128).split('\n', 1)[0] ?? ''
+    return /^#!\s*\/usr\/bin\/env\s+(?:-S\s+)?node\b/.test(firstLine)
+  } catch {
+    return false
+  }
+}
+
+/** A program that is a JS script finds Node on PATH or falls back to the host's own Bun on a fresh Mac without Node. */
 function execDefault(file: string, args: readonly string[]): Promise<string> {
   const env = {
     ...process.env,
     PATH: [dirname(file), dirname(process.execPath), process.env.PATH ?? ''].join(delimiter),
   }
   const options = { timeout: PROGRAM_MS, maxBuffer: 1024 * 1024, encoding: 'utf8' as const, env }
+  const useBun = isNodeShebangScript(file) && findProgram('node', { path: env.PATH, places: [] }) === null
+  const command = useBun ? process.execPath : file
+  const commandArgs = useBun ? [file, ...args] : [...args]
 
   return new Promise((resolve, reject) => {
-    execFile(file, [...args], options, (error, stdout) => {
+    execFile(command, commandArgs, options, (error, stdout) => {
       if (error) reject(error)
       else resolve(stdout)
     })

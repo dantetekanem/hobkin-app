@@ -1,5 +1,5 @@
 import { alignRows, countChanges } from '#shared/review/diff.ts'
-import { diffOf, startView, unifiedRows, type Diff, type DiffItem, type FileSides } from '@/features/review/code/diff-rows.ts'
+import { diffOf, startView, unifiedRows, type Diff, type DiffItem, type FileSides } from '../review/code/diff-rows.ts'
 import type { Change } from './steps.ts'
 
 /** One place a file changed: its two sides, and how many lines it added and removed, as the change's row says them. */

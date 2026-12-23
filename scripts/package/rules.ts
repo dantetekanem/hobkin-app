@@ -26,7 +26,8 @@ export interface References {
 // characters. That keeps a match from running across ordinary code into a later string.
 const STATIC = /^[ \t]*(?:import|export)\s+(?!type\s)(?:[\w\s{},*$]*?\bfrom\s*)?(['"])([^'"\n]+)\1/gm
 // `typeof import('x')` is a type, which Bun's type stripping erases, so it loads nothing.
-const DYNAMIC = /(?<!typeof\s*)\bimport\(\s*(['"])([^'"\n]+)\1\s*\)/g
+// Property calls such as JXA `ObjC.import('AppKit')` are not JS dynamic imports.
+const DYNAMIC = /(?<!typeof\s*)(?<!\.)\bimport\(\s*(['"])([^'"\n]+)\1\s*\)/g
 const URL_CALL = /new URL\(\s*([^()]*?)\s*,\s*import\.meta\.url\s*\)/g
 const RESOLVE_CALL = /import\.meta\.resolve\(\s*([^()]*?)\s*\)/g
 const LITERAL = /^(['"])([^'"\n]+)\1$/
@@ -83,6 +84,8 @@ export function mapImport(specifier: string, imports: Readonly<Record<string, un
 export const FOLDER_READS: Readonly<Record<string, readonly string[]>> = {
   // host/src/review/sample-source.ts reads review.json and files.json from it.
   'ui/src/features/review/sample/': ['review.json', 'files.json'],
+  // packages/change-review/src/config.ts reads its bundled prompt templates from it.
+  'packages/change-review/prompts/': ['checker.md', 'independent.md', 'proof-coverage.md', 'review-large.md', 'review.md', 'scout.md', 'to-ten.md'],
 }
 
 /**

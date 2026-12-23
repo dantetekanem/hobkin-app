@@ -2,18 +2,18 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { BUILD_CHIPS, FEED, releaseCommand, releaseNames, releaseTag, REPOSITORY, repositoryFrom, shellLine, updateFeed } from '../../scripts/package/feed.ts'
 
-test('new builds and releases target Apple silicon only', () => {
-  assert.deepEqual(BUILD_CHIPS, ['aarch64'])
+test('new builds and releases target Apple silicon and Intel', () => {
+  assert.deepEqual(BUILD_CHIPS, ['aarch64', 'x86_64'])
 })
 
-test('a release is published under names that carry its version and, for Intel, its chip', () => {
-  assert.deepEqual(releaseNames('0.1.19', 'aarch64'), {
-    dmg: 'hobkin-alpha-0.1.19.dmg',
-    archive: 'hobkin-0.1.19-aarch64.app.tar.gz',
+test('a release is published under names that carry its chip and version', () => {
+  assert.deepEqual(releaseNames('0.7.3', 'aarch64'), {
+    dmg: 'hobkin-macos-arm-0.7.3.dmg',
+    archive: 'hobkin-0.7.3-aarch64.app.tar.gz',
   })
-  assert.deepEqual(releaseNames('0.1.19', 'x86_64'), {
-    dmg: 'hobkin-alpha-0.1.19-intel.dmg',
-    archive: 'hobkin-0.1.19-x86_64.app.tar.gz',
+  assert.deepEqual(releaseNames('0.7.3', 'x86_64'), {
+    dmg: 'hobkin-macos-intel-0.7.3.dmg',
+    archive: 'hobkin-0.7.3-x86_64.app.tar.gz',
   })
   assert.equal(FEED, 'latest.json')
 })
@@ -63,7 +63,7 @@ test('a version is released as tag v<version>, by a gh command that marks it the
     version: '0.2.2',
     commit: '3167f599',
     notesFile: 'dist/release/notes.md',
-    files: ['dist/release/hobkin-alpha-0.2.2.dmg', 'dist/release/latest.json'],
+    files: ['dist/release/hobkin-macos-arm-0.2.2.dmg', 'dist/release/latest.json'],
   })
 
   assert.deepEqual(command, [
@@ -73,7 +73,7 @@ test('a version is released as tag v<version>, by a gh command that marks it the
     '--title', 'hobkin 0.2.2',
     '--notes-file', 'dist/release/notes.md',
     '--latest',
-    'dist/release/hobkin-alpha-0.2.2.dmg', 'dist/release/latest.json',
+    'dist/release/hobkin-macos-arm-0.2.2.dmg', 'dist/release/latest.json',
   ])
   assert.equal(shellLine(command.slice(0, 10)), "gh release create v0.2.2 --repo someone/hobkin-client --target 3167f599 --title 'hobkin 0.2.2'")
   assert.equal(shellLine(['echo', "it's"]), `echo 'it'\\''s'`)

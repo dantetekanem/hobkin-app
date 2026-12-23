@@ -33,8 +33,8 @@ export type Chip = 'aarch64' | 'x86_64'
 
 export const CHIPS: readonly Chip[] = ['aarch64', 'x86_64']
 
-/** Intel packaging is paused; keep its format support for a future resumption. */
-export const BUILD_CHIPS: readonly Chip[] = ['aarch64']
+/** Chips built and published for macOS releases: Apple silicon and Intel. */
+export const BUILD_CHIPS: readonly Chip[] = ['aarch64', 'x86_64']
 
 /** A version is three numbers, as in package.json. It becomes part of a file name, so nothing else is taken. */
 function checked(version: string): string {
@@ -49,13 +49,14 @@ export const releaseTag = (version: string) => `v${checked(version)}`
 const assetUrl = (repository: string, version: string, file: string) => `https://github.com/${repository}/releases/download/${releaseTag(version)}/${file}`
 
 /**
- * The file names of one version for one chip. The Apple silicon DMG has the plain name, since most Macs take it, and
- * the Intel one says so. The archive is what an installed app downloads to update itself.
+ * The file names of one version for one chip. Each macOS DMG carries both its chip and version
+ * (`hobkin-macos-arm-<version>.dmg` / `hobkin-macos-intel-<version>.dmg`). The archive is what
+ * an installed app downloads to update itself.
  */
 export function releaseNames(version: string, chip: Chip): { dmg: string; archive: string } {
   const number = checked(version)
   return {
-    dmg: chip === 'x86_64' ? `hobkin-alpha-${number}-intel.dmg` : `hobkin-alpha-${number}.dmg`,
+    dmg: chip === 'x86_64' ? `hobkin-macos-intel-${number}.dmg` : `hobkin-macos-arm-${number}.dmg`,
     archive: `hobkin-${number}-${chip}.app.tar.gz`,
   }
 }

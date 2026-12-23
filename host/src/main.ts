@@ -18,6 +18,7 @@ import { openInBrowser } from './signin.ts'
 import { findGh, spawnGh } from './review/gh.ts'
 import { findClaude } from './claude-code/install.ts'
 import { addOwnGh, installGh } from './setup/gh.ts'
+import { ensureCliShims } from './setup/cli-shims.ts'
 import { installClaude, installCommandLineTools, installQmd } from './setup/programs.ts'
 import { ProgramSignIns } from './setup/sign-in.ts'
 import { stayAwake } from 'hobkin/src/cli/stay-awake.mjs'
@@ -72,8 +73,15 @@ async function main(args: readonly string[]): Promise<void> {
     console.log('The model is scripted: a message sent here gets a scripted reply, and both stay in the real conversation.')
   }
 
-  // Include a gh hobkin installed for itself, for Change Review and everything else hobkin starts.
-  if (options.live) addOwnGh(home.root)
+  // Include hobkin's own CLI shims and gh so packaged apps and agents work on a fresh Mac without global installs.
+  if (options.live) {
+    try {
+      ensureCliShims(home.root)
+    } catch {
+      // Non-fatal: continue starting host even if home is read-only.
+    }
+    addOwnGh(home.root)
+  }
 
   // A scripted sign-in has no page to approve on, so nothing is ever opened in the browser for it.
   // Only a live host, started on purpose, opens pages in the browser: a real provider's sign-in page.

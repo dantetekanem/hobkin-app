@@ -1,6 +1,6 @@
 {
   "name": "hobkin",
-  "version": "0.7.2",
+  "version": "0.7.3",
   "private": true,
   "license": "MIT",
   "packageManager": "bun@1.4.5",
@@ -10,7 +10,7 @@
   "bin": {
     "hobkin": "./src/cli/main.mjs"
   },
-  "repository": "https://github.com/dantetekanem/hobkin",
+  "repository": "https://github.com/dantetekanem/hobkin-app",
   "files": [
     "src",
     "README.md"

@@ -1,6 +1,6 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { applyYoloSettings, inspectYoloSettings, isYoloSettingsRequest, type YoloScope, type YoloSettingsRequest } from '../../packages/hobkin/src/cli/work/yolo-settings.mjs'
+import { applyYoloSettings, inspectYoloSettings, isYoloSettingsRequest, type YoloScope, type YoloSettingsRequest } from 'hobkin/src/cli/work/yolo-settings.mjs'
 import type { WorkInspectSeat } from './work-inspect-http.ts'
 
 const MAX_BODY = 24 * 1024

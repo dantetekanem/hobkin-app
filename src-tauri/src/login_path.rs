@@ -102,7 +102,7 @@ fn fallback() -> Vec<PathBuf> {
 fn usual_folders(home: Option<&Path>) -> Vec<PathBuf> {
     let mut folders = vec![PathBuf::from("/opt/homebrew/bin"), PathBuf::from("/usr/local/bin")];
     if let Some(home) = home {
-        folders.extend([".local/bin", "Library/pnpm", ".npm-global/bin"].map(|folder| home.join(folder)));
+        folders.extend([".bun/bin", ".local/bin", "Library/pnpm", ".npm-global/bin"].map(|folder| home.join(folder)));
     }
     folders
 }

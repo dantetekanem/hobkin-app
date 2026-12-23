@@ -10,7 +10,7 @@ import { arrangePulls, orderIssues, type PullUnit } from '../window/page-order.t
 import { pullSections, type PullEntry } from '../window/pull-reviews.ts'
 import { pageIn, projectTabs } from '../window/project-filter.ts'
 import { issueMenu, placeOnWork } from '../window/issue-work.ts'
-import { CLOSE_REASONS, closeWarning } from '../window/issue-close.ts'
+import { CLOSE_REASONS, closeWarning } from '../issue-close-rules.ts'
 
 export const GITHUB_CONTRIBUTIONS = ['github.pulls.v1', 'github.issues.v1'] as const
 export type GitHubContributionId = typeof GITHUB_CONTRIBUTIONS[number]

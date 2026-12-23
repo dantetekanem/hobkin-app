@@ -4,5 +4,11 @@
 <dict>
   <key>NSMicrophoneUsageDescription</key>
   <string>Hobkin uses your microphone only when you explicitly activate Voice Mode.</string>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>Hobkin captures screen context only when you explicitly start dictation screen capture.</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>Hobkin uses macOS automation to open the native folder picker and detect your default browser.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Hobkin and agents you run may connect to devices and development services on your local network.</string>
 </dict>
 </plist>
