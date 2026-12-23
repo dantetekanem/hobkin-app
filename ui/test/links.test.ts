@@ -41,6 +41,18 @@ test('markdown shows local paths as file links and keeps web links as they were'
   assert.equal((render('[see /Users/x/a.md](https://hobkin.dev)').match(/<a /g) ?? []).length, 1)
 })
 
+test('standalone file links keep spaces in folders and filenames without joining neighboring paths', () => {
+  const book = '/Users/x/Documents/Unreal Projects/Hushlings/SourceArt/books/birds_and_bees.jpg'
+  const cover = '~/Book Art/Final Covers/Blueberry Weather.PNG'
+  const notes = '/tmp/Project Demo/notes.md'
+  const html = render(`${book}\n${cover}\n\n\`${notes}\``)
+  assert.deepEqual([...html.matchAll(/data-file="([^"]+)"/g)].map(match => match[1]), [book, cover, notes])
+  assert.ok(html.includes(`>${book}</a>`))
+  assert.deepEqual(paths('/tmp/a.jpg and /tmp/b.jpg'), ['/tmp/a.jpg', '/tmp/b.jpg'])
+  assert.deepEqual(paths('/tmp/a.jpg or ~/b.jpg'), ['/tmp/a.jpg', '~/b.jpg'])
+  assert.deepEqual(paths('/tmp/a.jpg is ready.'), ['/tmp/a.jpg'])
+})
+
 test('a path inside emphasis is linked, and a tree with no path is left as it was', () => {
   assert.match(render('*see /tmp/x.md*'), /<em[^>]*>see <a [^>]*data-file="\/tmp\/x\.md"[^>]*>\/tmp\/x\.md<\/a><\/em>/)
   const words = [{ type: 'text', value: 'and/or 1/2 ' }, { type: 'inlineCode', value: 'src/app/main.ts' }]

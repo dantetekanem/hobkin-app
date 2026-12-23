@@ -9,9 +9,11 @@
  * a route in prose stay words. A path in a link's own destination needs none of this: any full path counts there.
  */
 const ROOT = String.raw`(?:~|\/(?:Users|Volumes|private|tmp|var|opt|etc|usr|home|Applications|Library|System|Developer))`
-// Try a whole HTML path first: on its own line (or alone in inline code) it may contain spaces.
+// A file with an extension can contain spaces on its own line or alone in inline code.
+// Don't cross a space before / or ~/, which starts a separate path.
+const SEGMENT = String.raw`[\w.@+%~-]+(?: +[\w.@+%-]+)*`
 const PATH = new RegExp(
-  String.raw`^${ROOT}(?:\/[\w.@+%~ -]+)+\.[hH][tT][mM][lL](?=[ \t]*$)|(?<![\w.:/@~-])${ROOT}(?:\/[\w.@+%~-]+)+`,
+  String.raw`^${ROOT}(?:\/${SEGMENT})+\.[a-zA-Z0-9]+(?=[ \t]*$)|(?<![\w.:/@~-])${ROOT}(?:\/[\w.@+%~-]+)+`,
   'gm',
 )
 
