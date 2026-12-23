@@ -178,6 +178,30 @@ console.log(JSON.stringify({status: 'SUCCESS', response:'Ran fixture', conversat
   return { execute, session };
 }
 
+test('the worker itself guards the Mac slot across lost connections and independent coordinators', async t => {
+  const { home } = await fixture(t);
+  const base = join(home, 'Hobkin-Lab'), slot = join(base, '.agent-slot');
+  mkdirSync(base, { mode: 0o700 });
+  mkdirSync(join(home, 'Poetry'));
+  const { execute } = await stubWorker(home, `
+const owner = readFileSync(join(process.env.HOME, 'Hobkin-Lab', '.agent-slot'), 'utf8');
+writeFileSync(join(process.env.HOME, 'ran'), owner);
+`);
+  const ask = () => ({ v: 1, thread: randomUUID(), turn: 1, key: peer, op: 'start', revision: null, macHome: true,
+    relativeCwd: '.', model: engine.model, effort: 'default', text: 'Check', sessionId: null });
+  writeFileSync(slot, 'another agent', { mode: 0o600 });
+  const refused = await execute(ask);
+  assert.equal(refused.status, 'failed');
+  assert.equal(refused.code, 'busy');
+  assert.equal(readFileSync(slot, 'utf8'), 'another agent');
+  assert.ok(!existsSync(join(home, 'ran')));
+  rmSync(slot);
+  const request = ask();
+  assert.equal((await execute(() => request)).status, 'ok');
+  assert.equal(readFileSync(join(home, 'ran'), 'utf8'), request.thread + ':1');
+  assert.ok(!existsSync(slot));
+});
+
 test('bundled Mac worker: isolated source, same-session follow-up, committed receipt and no duplicate execution', async t => {
   const { h, args, home } = await fixture(t, { durable: true });
   const { execute, session } = await stubWorker(home, `

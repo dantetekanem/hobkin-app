@@ -1,6 +1,5 @@
 import { useState, useSyncExternalStore } from 'react'
-import type { CommandArgs } from '#shared/commands/registry.ts'
-import { NATIVE_MAC_ENGINE, poolTargetOf, type PoolCapability, type PoolMachine, type PoolTarget, type PoolWorkspace } from '#shared/protocol/pool.ts'
+import { poolTargetOf, type PoolCapability, type PoolMachine, type PoolTarget, type PoolWorkspace } from '#shared/protocol/pool.ts'
 import { computeRevision, lastCompute, subscribeCompute, validWorkerFolder, type ComputeChoices, type ComputeScope } from './last-compute.ts'
 import type { PoolReading } from '@/lib/host/pool.ts'
 
@@ -47,26 +46,9 @@ export function soleAvailableWorker(reading: PoolReading, allowed: boolean): Poo
   return candidates.length === 1 ? poolTargetOf(candidates[0]) : null
 }
 
-/** What a native Mac runs, in the words the form shows. Its engine is fixed, whatever the form's own model is. */
-export const NATIVE_MAC_MODEL_NAME = 'Gemini 4 Neon High'
 const isNativeMac = (machine: PoolMachine) => machine.capabilities?.includes('native-mac-v1') === true
-
-/** Home starts in the other Mac's own workspace. Only an explicit checkout needs a source grant. */
-const whyNoNativeMac = (machine: PoolMachine, project: boolean) => whyUnavailable(machine, 'native-mac-v1', true, project)
-
-/** Why this exact native Mac cannot take the launch now, or null when it can. */
-export function nativeMacProblem(reading: PoolReading, target: PoolTarget, project: string | null): string | null {
-  if (reading.status !== 'live') return emptyMessage(reading.status)
-  const machine = reading.snapshot.machines.find(machine => same(machine, target))
-  return machine ? whyNoNativeMac(machine, project !== null) : 'Unavailable'
-}
-
-/** The whole launch on a native Mac, or null when it cannot start there. It never becomes a launch anywhere else. */
-export function nativeMacArgs(reading: PoolReading, target: PoolTarget, project: string | null, text?: string): CommandArgs<'hobkin.start'> | null {
-  if (nativeMacProblem(reading, target, project) !== null) return null
-  const words = text?.trim()
-  return { cwd: project ?? '~', engine: { ...NATIVE_MAC_ENGINE }, machine: target, ...(words ? { text: words } : {}) }
-}
+/** A native Mac with no Pi ability takes work only from agents, so the user is not offered it here. */
+const isNativeOnly = (machine: PoolMachine) => isNativeMac(machine) && machine.capabilities?.every(capability => capability === 'native-mac-v1') === true
 
 /** A named folder can be usable before its worker has a verified test runner. */
 export function hasTestRunner(reading: PoolReading, target: PoolTarget | null) {
@@ -100,13 +82,13 @@ export function workerWorkspace(project: string | null, testing: boolean): PoolW
   return { name: validWorkerFolder(name) ? name : 'workspace', source: 'project', testing }
 }
 
-/** Where a launch on external compute goes: the conversation on a worker, with or without builds and tests, subagents on one, or a native Mac. */
-export interface WorkerPick { machine: PoolTarget | null; subagents: PoolTarget | null; mac: PoolTarget | null; testing: boolean }
-const NO_PICK: WorkerPick = { machine: null, subagents: null, mac: null, testing: false }
+/** Where a launch on external compute goes: the conversation on a worker, with or without builds and tests, or subagents on one. */
+export interface WorkerPick { machine: PoolTarget | null; subagents: PoolTarget | null; testing: boolean }
+const NO_PICK: WorkerPick = { machine: null, subagents: null, testing: false }
 
 interface WorkerOption { value: string; words: string; why: string | null; pick: WorkerPick | null }
 
-/** Every choice one machine offers. A native Mac offers itself, and Pi only when it is also a Pi worker. */
+/** Every choice one machine offers. */
 function optionsOf(machine: PoolMachine, allowed: boolean, project: boolean): WorkerOption[] {
   const target = poolTargetOf(machine)
   const key = target ? valueOf(target) : `unsupported:${machine.name}`
@@ -114,8 +96,7 @@ function optionsOf(machine: PoolMachine, allowed: boolean, project: boolean): Wo
   const option = (kind: string, words: string, why: string | null, pick: Partial<WorkerPick>): WorkerOption =>
     ({ value: `${kind}:${key}`, words, why, pick: target ? { ...NO_PICK, ...pick } : null })
   return [
-    ...(isNativeMac(machine) ? [option('mac', `${machine.name} · ${NATIVE_MAC_MODEL_NAME}`, whyNoNativeMac(machine, project), { mac: target })] : []),
-    ...(!isNativeMac(machine) || has('workspace-chat-v1') ? [option('chat', machine.name, whyUnavailable(machine, 'workspace-chat-v1', allowed, project), { machine: target })] : []),
+    option('chat', machine.name, whyUnavailable(machine, 'workspace-chat-v1', allowed, project), { machine: target }),
     ...(has('test-chat-v1') ? [option('test', `${machine.name} · builds and tests`, whyUnavailable(machine, 'test-chat-v1', allowed, project), { machine: target, testing: true })] : []),
     ...(project && has('owned-subagent-v1') ? [option('sub', `This Mac · subagents on ${machine.name}`, whyUnavailable(machine, 'owned-subagent-v1', allowed), { subagents: target })] : []),
   ]
@@ -124,16 +105,16 @@ function optionsOf(machine: PoolMachine, allowed: boolean, project: boolean): Wo
 /**
  * The one choice of external compute, on the row of the box that turns it on, so turning it on adds no row: each machine
  * for the conversation, the same machine with builds and tests when it has a verified runner, and, with a project chosen,
- * subagents on it while the conversation stays on this Mac. A native Mac names the engine it runs. A machine that cannot
- * take the launch says why, and a choice the pool no longer offers stays shown as unavailable until another is made.
+ * subagents on it while the conversation stays on this Mac. A machine that cannot take the launch
+ * says why, and a choice the pool no longer offers stays shown as unavailable until another is made.
  */
 export function WorkerChoice({ reading, pick, allowed, project, onChoose }: {
   reading: PoolReading; pick: WorkerPick; allowed: boolean; project: boolean; onChoose: (pick: WorkerPick) => void
 }) {
   const machines = reading.snapshot?.machines ?? []
-  const options = machines.flatMap(machine => optionsOf(machine, allowed, project))
-  const chosen = pick.mac ?? pick.machine ?? pick.subagents
-  const kind = pick.mac ? 'mac' : pick.subagents ? 'sub' : pick.testing ? 'test' : 'chat'
+  const options = machines.filter(machine => !isNativeOnly(machine)).flatMap(machine => optionsOf(machine, allowed, project))
+  const chosen = pick.machine ?? pick.subagents
+  const kind = pick.subagents ? 'sub' : pick.testing ? 'test' : 'chat'
   const value = chosen ? `${kind}:${valueOf(chosen)}` : ''
   const missing = chosen && !options.some(option => option.value === value)
   const placeholder = reading.status !== 'live' ? emptyMessage(reading.status) : machines.length ? 'Choose a worker' : 'No machines yet. Add one in Settings.'
@@ -146,20 +127,6 @@ export function WorkerChoice({ reading, pick, allowed, project, onChoose }: {
       {missing ? <option disabled value={value}>{chosen.name} · Unavailable (choose again)</option> : null}
       {options.map(({ value, words, why }) => <option key={value} value={value} disabled={why !== null}>{why ? `${words} · ${why}` : words}</option>)}
     </select>
-  )
-}
-
-/** What a native Mac launch does, in place of the model list it does not use, so the user approves it before Start. */
-export function NativeMacScope({ id, name, folder }: { id: string; name: string; folder: string | null }) {
-  return (
-    <div id={id} className="flex min-w-0 flex-col gap-3 rounded-2xl bg-surface-2 px-3.5 py-3 text-[13px] leading-relaxed text-muted-foreground">
-      <p>
-        <span className="block font-heading text-[14px] font-semibold tracking-[-0.01em] text-foreground">Antigravity · {NATIVE_MAC_MODEL_NAME}</span>
-        Fixed for a chat on {name}. Your model for This Mac stays as it was.
-      </p>
-      <p>{folder ? `Sends the committed files of ${folder}, filtered, and your message to an isolated folder on ${name}.` : `The agent starts in ~/Poetry on ${name} and chooses the project there. No files from This Mac are sent.`}</p>
-      <p>The agent may run commands and tests there. Its changes and evidence come back for your review. Nothing is applied to your folder.</p>
-    </div>
   )
 }
 

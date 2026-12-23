@@ -767,7 +767,7 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
   // Pi's own waits wake it inside its process, which a living job keeps.
   const calledPiWait = () => assistant?.stopReason === 'toolUse' && [...calledLast].some(name => PI_WAIT_TOOLS.includes(name));
   const livesOn = () => untilDone && done === undefined && (assistant?.stopReason === 'stop' || calledPiWait());
-  const tools = { owned_agent: createOwnedAgentSessionTool((params, signal) => ownedScope.request(params, signal)) };
+  const tools = { owned_agent: createOwnedAgentSessionTool((params, signal, _ctx, callId) => ownedScope.request(params, signal, callId)) };
   // The run's own schedules (056-agent-schedules), which hobkin hands it as `{ make, manage, liveUntil }` when it keeps
   // them for this run's agent. Without them a call is refused in plain words.
   const scheduleTools = agentScheduleTools(schedules);

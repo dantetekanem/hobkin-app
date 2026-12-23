@@ -8,5 +8,5 @@ export const ownedParentExtension = fileURLToPath(import.meta.url);
 export default function ownedParent(pi) {
   const tool = createOwnedAgentSessionTool(async (params, signal, ctx, id) =>
     (await callBridge(ctx, { op: 'tool', name: 'owned_agent', id, params }, signal)).details);
-  pi.registerTool({ ...tool, description: 'Use this tool to delegate a task to the external worker selected for this turn. Give only the task-specific brief, never private context. Each helper is a leaf. List, inspect or cancel it by its owned ID; its result returns to this parent.' });
+  pi.registerTool({ ...tool, description: tool.description + ' Without machine, only the external worker already selected for this turn is allowed and a task-only brief is required.' });
 }

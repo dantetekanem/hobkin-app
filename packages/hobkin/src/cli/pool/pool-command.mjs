@@ -1,5 +1,5 @@
 import { resolve } from 'node:path';
-import { addMac, macTargets, removeMac, targetOfMac } from '../native-mac/registry.mjs';
+import { addMac, macDelegationId, macTargets, removeMac, setMacDelegation, targetOfMac } from '../native-mac/registry.mjs';
 import { runPoolCheck } from './check.mjs';
 import { refreshMachines, requestCancel, tickPool } from './coordinator.mjs';
 import { readJob, readJobs } from './jobs.mjs';
@@ -13,7 +13,8 @@ import { updateWorker } from './worker-install.mjs';
 
 const USAGE = `hobkin pool  manage paired workers on this Mac, as JSON
   list                                   paired machines and last-known availability, tools, slots used and free
-  mac-add <name> --ssh <user@host>       verify a trusted native Mac (Bun and Antigravity); explicit Gemini project launches only
+  mac-add <name> --ssh <user@host>       verify a trusted native Mac (Bun and Antigravity); delegation starts off
+  mac-delegate <name> on|off             enable or revoke local chat agents' task briefs to this Mac's ~/Poetry, without local files
   mac-list | mac-remove <name>           list or forget native Mac targets without changing pooled workers
   pair [name] --ssh <destination> [--slots n]
                                          pair by address alone; the worker at ~/.local/bin/hobkin-worker makes the code over SSH
@@ -87,7 +88,11 @@ export async function runPoolCommand(root, args, { output = process.stdout, link
     }
     case 'mac-list':
       if (words.length) throw Error('mac-list takes no arguments.');
-      print(macTargets(root).map(targetOfMac));
+      print(macTargets(root).map(mac => ({ ...targetOfMac(mac), delegation: Boolean(macDelegationId(root, mac)) })));
+      return 0;
+    case 'mac-delegate':
+      if (words.length !== 2 || !['on', 'off'].includes(words[1])) throw Error('Use mac-delegate <name> on|off.');
+      print(setMacDelegation(root, words[0], words[1] === 'on'));
       return 0;
     case 'mac-remove':
       print(removeMac(root, one(words, 'the native Mac name')));

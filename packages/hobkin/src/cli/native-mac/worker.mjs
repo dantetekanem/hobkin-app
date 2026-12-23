@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { MacAgentError, runMacAgent } from './agent.mjs';
@@ -80,7 +80,24 @@ async function handle(request, signal) {
     create(evidence);
     signal.throwIfAborted();
     phase = 'execution';
-    const result = await runMacAgent({ directory, relativeCwd, revision, macHome, model, effort, text, sessionId, signal });
+    // SSH can die before the owned process group does. A different coordinator or a restart must
+    // not borrow that slot. Never reclaim a stale claim by age or overwrite another turn's claim.
+    const slot = join(base, '.agent-slot'), owner = thread + ':' + turn;
+    try { save(slot, owner); } catch (error) {
+      if (error.code === 'EEXIST') throw new MacAgentError('busy', 'The Mac is still reserved.');
+      throw error;
+    }
+    let result, drained = false;
+    try {
+      result = await runMacAgent({ directory, relativeCwd, revision, macHome, model, effort, text, sessionId, signal });
+      drained = true;
+    } catch (error) {
+      drained = error instanceof MacAgentError && error.code !== 'cleanup';
+      if (!drained) throw new MacAgentError('cleanup');
+      throw error;
+    } finally {
+      if (drained && readRegular(slot, 80).toString() === owner) unlinkSync(slot);
+    }
     signal.throwIfAborted();
     phase = 'collection';
     privateDirectory(folder); privateDirectory(directory); privateDirectory(attempt);

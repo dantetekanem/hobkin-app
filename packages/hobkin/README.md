@@ -34,35 +34,25 @@ When qmd is installed, the CLI suite tests it too. The tests use temporary priva
 
 An empty `trustedDependencies` list prevents install scripts from dependencies from running. Dependency preflight checks still run.
 
-## Run an agent on another Mac
+## Delegate to another Mac from the current conversation
 
-Use a dedicated, unprivileged login on a Mac you trust. It needs Git, `~/.local/bin/bun`, `~/.local/bin/agy` signed in there, and any tools the task requires. The coordinator uses direct, noninteractive SSH with a previously trusted host key. It does not forward an agent or use SSH aliases. Register the destination once:
+A local Pi agent in the main chat or an existing durable chat can send a task to a trusted Mac. The helper reports back to that same agent. There is no new chat to manage. Routines, automatic wakes, remote chats and helpers do not receive this permission.
+
+For setup, use a dedicated, unprivileged login. The Mac needs Git, `~/.local/bin/bun`, `~/.local/bin/agy` signed in there, and any tools the task requires. Direct, noninteractive SSH uses a previously trusted host key. Registration does not enable delegation. Opt in separately for that exact pairing:
 
 ```sh
 hobkin pool mac-add lab --ssh user@lab.local
-hobkin agents compute --json
+hobkin pool mac-delegate lab on
+hobkin pool mac-list
 ```
 
-In New Hobkin, enable **Use external compute** and choose the native Mac. The Folder choice controls where the agent works:
+On the next user turn, the agent can use the `owned_agent` action `machines` to discover the Mac. To delegate, the agent calls `spawn` with a name, the exact machine name and a short, self-contained `brief`. Never include secrets, private context or source. The helper cannot delegate again. Its report returns automatically when the parent finishes its response. The parent can also inspect or cancel it by its owned ID.
 
-- **Home** (no project selected): the agent starts in the other Mac's `~/Poetry` and chooses a project there if needed. The folder must exist, belong to the remote login and not be a link or writable by others. No local project files are sent. The agent can see that folder's projects. It is instructed to leave them untouched, work on private copies and save files for review separately. This is not a read-only mount.
-- **A project folder**: the first turn sends the brief and filtered committed files at the approved revision, not uncommitted work. A filter cannot recognize every secret. Select only repositories suitable for this Mac and its model provider.
+Gemini runs from the remote login's `~/Poetry` and chooses the project there. That directory must belong to the remote login, not be a symlink and not be writable by others. No local checkout, chat history or project files are attached. The helper is instructed to leave shared projects untouched, work on a private copy and save outputs in its own folder under `~/Hobkin-Lab`. The CLI sandbox is not a VM or a read-only mount. A separate project transfer still needs its own approval.
 
-Preview either choice before asking for desktop confirmation:
+Each assignment gets at most 20 minutes. There is one active agent slot. Losing contact never triggers a replacement or a local run, and does not confirm a stop. If the worker dies without confirming cleanup, the Mac keeps its `~/Hobkin-Lab/.agent-slot` claim. Verify the recorded task and its processes on the Mac before clearing a stale claim. To revoke the grant, use `hobkin pool mac-delegate lab off`. Stop active work before removing a registration with `hobkin pool mac-remove lab`.
 
-```sh
-hobkin agents new --engine antigravity --model gemini-4-neon-high \
-  --machine lab --subagents local --grant none --wait --preview
-
-hobkin agents new --folder "$PWD" --engine antigravity --model gemini-4-neon-high \
-  --machine lab --subagents local --grant project --first-message-file task.txt --preview
-```
-
-Remove `--preview` to request the launch. Only the selected destination receives the assignment. It is not eligible for `--machine any`, Pi jobs or automatic failover. `hobkin pool mac-list` shows these registrations; `hobkin pool mac-remove lab` forgets one locally. Stop active work before removing a destination. The picker shows registration and slot availability, not a live SSH probe. Each assignment verifies the actual Mac before sending anything from the project.
-
-The agent runs under the remote login with the CLI sandbox. Each conversation gets a private folder under `~/Hobkin-Lab` for its working files and evidence. This is not a VM. Follow-ups keep the same workspace and remote conversation. The Mac retains the snapshot, workspace and receipts under `~/Hobkin-Lab` even after the conversation ends. The agent has a 20-minute turn limit. Disconnects may interrupt a turn. Recovery of a submitted turn requests its saved receipt, never a second execution.
-
-The reply gives the path of a private folder in Downloads. `receipt.json` records findings, file hashes, timing and tokens. For a selected project, it also records the original commit, deletions and omitted count. `changes/` contains the changed files since the initial snapshot. From Home, it contains only the files saved for review in the private output folder, not a diff of `~/Poetry`. Neither mode applies changes locally. Ask the agent to save requested PNG, WebM or MP4 evidence in `.hobkin-evidence/` using simple filenames like `home-mobile.png`. It returns in `evidence/`. Unverified results do not update your checkout.
+The report includes measured time, tokens and the path to a private Downloads folder. Its `receipt.json` records findings and hashes, `changes/` holds files for review (not a diff of Poetry), and `evidence/` holds PNG, WebM or MP4 files saved to `.hobkin-evidence/` on the Mac. Nothing is applied to the local checkout. The Mac retains the task directory and receipt.
 
 ## Start Pi through a launcher
 

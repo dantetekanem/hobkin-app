@@ -130,7 +130,7 @@ function recordMainStop(root, run, actions) {
 
 export class HobkinRuntime {
   /** `pulses` (`pulse.mjs`), when given, is where the main turn's pulse is kept for whoever publishes it. */
-  constructor(root, config, { createMain = openPiSession, quotaNow = Date.now, onMainStartup, askQuestion, triggerSchedule, messageCheck, stopWorkload, actionItems, ownedAgent, ownedLifecycle, agentSchedules, memoryKeeper, agentChoices, integrations, editReport, metricsNow, pulses = null, stopWaitMs = STOP_WAIT_MS, unreadWaitMs = UNREAD_WAIT_MS, onChange = () => {}, onMainEvent = () => {} } = {}) {
+  constructor(root, config, { createMain = openPiSession, quotaNow = Date.now, onMainStartup, askQuestion, triggerSchedule, messageCheck, stopWorkload, actionItems, ownedAgent, ownedLifecycle, macDelegation, agentSchedules, memoryKeeper, agentChoices, integrations, editReport, metricsNow, pulses = null, stopWaitMs = STOP_WAIT_MS, unreadWaitMs = UNREAD_WAIT_MS, onChange = () => {}, onMainEvent = () => {} } = {}) {
     // What the main agent's memory tools reach, `{ recall, remember }` (057-shared-memory).
     this.memoryKeeper = memoryKeeper;
     // What the main agent chooses its jobs' models by, as `{ key, text }` or null (`agent-choices/index.mjs`).
@@ -155,6 +155,7 @@ export class HobkinRuntime {
     // What the host's integrations offer the main conversation (065-integration-drops), handed on as it opens.
     this.integrations = integrations;
     this.ownedLifecycle = ownedLifecycle;
+    this.macDelegation = macDelegation;
     this.ownedActivity = new OwnedActivity();
     this.mainOwnedRoots = new Set();
     this.editReport = editReport;
@@ -425,10 +426,10 @@ export class HobkinRuntime {
       memoryKeeper: this.memoryKeeper,
       agentChoices: this.agentChoices,
       ...(this.integrations ? { integrations: this.integrations } : {}),
-      ownedAgent: this.ownedLifecycle ? (request, signal) => {
+      ownedAgent: this.ownedLifecycle ? (request, signal, _ctx, callId) => {
         const turn = this.mainTurn;
         if (!main || turn?.session !== main || !turn.owned || turn.preflight !== true || turn.stopping || this.resetting || this.closing) throw Error('No active admitted owned turn');
-        return turn.owned.request(request, signal);
+        return turn.owned.request(request, signal, callId);
       } : this.ownedAgent,
     });
     if (startup.signal.aborted || this.closing || this.fault) {
@@ -864,8 +865,13 @@ export class HobkinRuntime {
         finishedAt: new Date().toISOString(),
       });
       const active = this.active.get(id);
+      if (run.hobkin && active?.cleanup?.agents?.some(child => child.machine)) {
+        run.result.ownedChildren = copy(active.cleanup.agents);
+        run.result.ownedCleanupConfirmed = active.cleanup.confirmed;
+      }
       if (result.quota && (active?.controller.signal.aborted || active?.userStop || active?.cancelling || active?.forceRequested)) delete run.result.quota;
-      if (run.result.quota && (active?.pendingTools?.size || active?.cleanup?.confirmed === false)) run.result.quota.unsafe = true;
+      if (run.result.quota && (active?.pendingTools?.size || active?.cleanup?.confirmed === false
+        || run.result.ownedChildren?.some(child => child.machine))) run.result.quota.unsafe = true;
       if (run.kind === 'main' && this.mainTurn?.id === id && !this.mainTurn.stopping && state.main?.sessionId === run.sessionId) {
         armQuota(state.main, run, this.main);
       }
@@ -1404,7 +1410,8 @@ export class HobkinRuntime {
         // read the index of hobkin's shared memories, never a private one, and have no tool for more (057-shared-memory).
         // It is built for every turn, helpers or not, so it counts as no one's use.
         const memories = runIndex(this.directory, undefined, { by: null });
-        turn.owned = this.ownedLifecycle?.register({ id, allowHelpers: true, binding: {
+        const macs = origin.chat === true && !origin.quotaAttempt ? this.macDelegation?.forMain(this, turn, signal) : undefined;
+        turn.owned = this.ownedLifecycle?.register({ id, allowHelpers: true, macs, binding: {
           cwd: this.config.main.cwd, prompt: JSON.stringify({ task: text, directions: readDirections(this.directory), ...(memories ? { memories } : {}) }),
           model: `${session.model?.provider}/${session.model?.id}`, effort: session.thinkingLevel,
           role: 'read', parentRole: 'read', launcher: this.config.launcher,

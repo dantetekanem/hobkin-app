@@ -23,8 +23,6 @@ export const AGENT_COMMANDS_HELP = `  agents list [--kind main|durable|job] [--s
     [--workspace NAME --source empty|project --testing yes|no] [--title TITLE]
     (--wait | --first-message-file FILE|-)
   agents compute [--json]  discover currently eligible compute destinations
-  A native Mac uses --engine antigravity --model gemini-4-neon-high --machine NAME --subagents local, without --workspace.
-  For a native Mac, --grant none defaults to its own ~/Poetry (no --folder required). Use --folder ABS --grant project to send a committed project.
   Only operations supported by the current live runtime are available. Agent mutations support --preview and --json. Applying a change requires separate native human approval.
   Use exact handles such as durable:a1b2c3d4, job:run-id or main:main, never a display name. All commands accept --home directory.
 `;

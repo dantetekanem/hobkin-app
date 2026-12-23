@@ -2,7 +2,6 @@ import { Dialog } from '@base-ui/react/dialog'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { PERSISTENT_WARNING, hobkinAgentId, type ChatEffort } from '#shared/protocol/hobkins.ts'
-import { NATIVE_MAC_ENGINE, type PoolTarget } from '#shared/protocol/pool.ts'
 import { antigravityTiersOf, normalizeAntigravityModel } from '#shared/tiers/antigravity.ts'
 import { claudeTiersOf } from '#shared/tiers/claude-code.ts'
 import { TIER_IDS, type ModelChoice } from '#shared/tiers/tiers.ts'
@@ -24,7 +23,7 @@ import { usePoolVisibility } from '@/lib/host/pool.ts'
 import { runCommand, useHost } from '@/lib/host/index.ts'
 import { spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
-import { chatComputeArgs, destinationName, nativeMacArgs, nativeMacProblem, NativeMacScope, soleAvailableWorker, useComputeChoices, WorkerChoice, workerWorkspace } from './delegation-machines.tsx'
+import { chatComputeArgs, destinationName, soleAvailableWorker, useComputeChoices, WorkerChoice, workerWorkspace } from './delegation-machines.tsx'
 import { rememberCompute } from './last-compute.ts'
 import type { MountedLaunchHint } from 'hobkin/src/cli/launch-defaults-projection.mjs'
 import { introSeen, markIntroSeen } from './intro.ts'
@@ -309,32 +308,24 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
   const scope = { home, project: cwd === HOME_FOLDER ? null : cwd, form: 'chat' as const }
   const [external, setExternal] = useState(false)
   const [draft, setCompute] = useComputeChoices(scope)
-  // A native Mac runs the whole chat on its own engine. Only the user's own pick puts one here, for this sheet alone, and
-  // it stays picked while it cannot run, so Start stops instead of going to a worker or This Mac.
-  const [mac, setMac] = useState<PoolTarget | null>(null)
-  const macScopeId = useId()
-  const compute = external && !mac ? draft : { machine: null, subagents: null }
+  const compute = external ? draft : { machine: null, subagents: null }
   // A worker gets the chosen Folder: a project's committed files, or an empty workspace from Home.
   const workspace = workerWorkspace(scope.project, draft.workspace?.testing === true)
   const folderLabel = folders.find(folder => folder.cwd === cwd)?.label ?? cwd
   const reading = usePoolVisibility(scope.project ?? undefined, open && external)
   const allowed = !!engine && engine.kind !== 'claude' && engine.kind !== 'antigravity' && !autoresearch
   useEffect(() => {
-    if (!external || mac || draft.machine || draft.subagents) return
+    if (!external || draft.machine || draft.subagents) return
     const machine = soleAvailableWorker(reading, allowed)
     if (machine) setCompute({ ...draft, machine })
-  }, [external, mac, draft, reading, allowed, setCompute])
+  }, [external, draft, reading, allowed, setCompute])
   const args = startArgs({ cwd, choice, engine, text: prompt?.text })
   const computeArgs = chatComputeArgs(reading, compute, allowed && (!!compute.machine || !!scope.project), compute.machine ? workspace : undefined)
-  const destination = destinationName(mac ?? compute.machine)
+  const destination = destinationName(compute.machine)
   const childDestination = compute.subagents ? ` · authorize subagents on ${compute.subagents.name}` : ''
-  const needsWorker = external && !mac && !compute.machine && !compute.subagents
+  const needsWorker = external && !compute.machine && !compute.subagents
   const exact = !prepared || (prepared.cwd === cwd && prepared.home === home && prepared.epoch === epoch && choice.kind === 'autoresearch' && choice.tier === prepared.tier && !external)
-  const macProblem = mac && nativeMacProblem(reading, mac, scope.project)
-  // The form's own model, and whether this Mac can run it, do not matter to a native Mac.
-  const ownLaunch = !claudeMissing && !antigravityMissing && !chooseAgain && !needsWorker && args !== null && computeArgs !== null ? { ...args, ...computeArgs } : null
-  const launch = mac ? nativeMacArgs(reading, mac, scope.project, prompt?.text) : ownLaunch
-  const canStart = exact && connected && !awaitingFolder && !busy && launch !== null
+  const canStart = exact && connected && !awaitingFolder && !busy && !claudeMissing && !antigravityMissing && !chooseAgain && !needsWorker && args !== null && computeArgs !== null
   const customModels = offers.find((offer) => offer.kind === 'pi')?.models ?? []
   const antigravityOffer = offers.find((offer): offer is AntigravityOffer => offer.kind === 'antigravity')
   const autoresearchOffer = offers.find((offer): offer is AutoresearchOffer => offer.kind === 'autoresearch')
@@ -351,13 +342,13 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
   }, [canStart, first])
 
   const start = async () => {
-    if (!canStart || !launch) return
+    if (!canStart || !args || !computeArgs) return
     setBusy(true)
     setProblem(null)
     try {
-      const started = await runCommand('hobkin.start', { ...launch, ...(prepared?.project && prepared.pin ? { autoresearchProject: { project: prepared.project, pin: prepared.pin } } : {}) })
-      if (external && !mac) rememberCompute(scope, { ...compute, ...(compute.machine ? { workspace } : {}) })
-      remember(started, cwd, engine?.kind === 'pi' ? engine : choice, mac ? NATIVE_MAC_ENGINE : undefined)
+      const started = await runCommand('hobkin.start', { ...args, ...computeArgs, ...(prepared?.project && prepared.pin ? { autoresearchProject: { project: prepared.project, pin: prepared.pin } } : {}) })
+      if (external) rememberCompute(scope, { ...compute, ...(compute.machine ? { workspace } : {}) })
+      remember(started, cwd, engine?.kind === 'pi' ? engine : choice)
       onStarted(started.id)
     } catch (error) {
       // The host's own sentence, in place: a folder that is not there, an engine that cannot run, the most it keeps.
@@ -370,7 +361,6 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
     !exact ? 'The prepared Autoresearch target is no longer available. Close and prepare again.' :
     !connected ? 'hobkin is not connected, so nothing can start.' :
     awaitingFolder ? 'Reading the saved folder…' :
-    mac ? macProblem ? `${mac.name} cannot take this chat: ${macProblem.replace(/\.$/, '')}. Nothing will start elsewhere.` : `Runs only on ${mac.name}. If it cannot start there, nothing starts here instead.` :
     claudeMissing ? 'Claude Code is not installed.' :
     antigravityMissing ? 'Antigravity CLI is not installed.' :
     chooseAgain || !engine ? 'The last engine is unavailable. Choose another model or mode.' :
@@ -383,12 +373,12 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
   )
 
   const launchHint: MountedLaunchHint = {
-    form: 'chat', engine: mac ? NATIVE_MAC_ENGINE.kind : choice.kind, tier: !mac && 'tier' in choice ? choice.tier : 'unknown',
+    form: 'chat', engine: choice.kind, tier: 'tier' in choice ? choice.tier : 'unknown',
     folder: awaitingFolder ? 'unknown' : scope.project ? 'project' : 'home',
-    machine: mac || compute.machine ? 'named' : needsWorker ? 'unknown' : 'local',
+    machine: compute.machine ? 'named' : needsWorker ? 'unknown' : 'local',
     subagents: compute.subagents ? 'named' : needsWorker ? 'unknown' : 'local',
     workspace: compute.machine ? 'present' : needsWorker ? 'unknown' : 'absent',
-    source: compute.machine ? workspace.source : mac ? scope.project ? 'project' : 'none' : compute.subagents ? 'project' : needsWorker ? 'unknown' : 'none',
+    source: compute.machine ? workspace.source : compute.subagents ? 'project' : needsWorker ? 'unknown' : 'none',
     admission: 'not observed',
   }
   return (
@@ -405,7 +395,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
       onKeyDown={(event) => {
         if (event.defaultPrevented || event.nativeEvent.isComposing) return
         if (event.target === first.current || event.target === form.current) {
-          const next = prepared || mac ? null : choiceOnTab(event, choice, offers, lastPi.current)
+          const next = prepared ? null : choiceOnTab(event, choice, offers, lastPi.current)
           if (next) {
             event.preventDefault()
             setChosen(next)
@@ -464,8 +454,6 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
             <label className="flex shrink-0 cursor-pointer items-center gap-2 text-sm">
               <input type="checkbox" className="size-4 appearance-auto accent-primary" checked={external} disabled={!!prepared} onChange={event => {
                 setExternal(event.target.checked)
-                setMac(null)
-                setProblem(null)
                 if (event.target.checked && choice.kind === 'pi' && choice.effort === 'persistent') setChosen({ ...choice, effort: null })
                 if (!event.target.checked) setCompute({ ...draft, workspace: { ...workspace, testing: false } })
               }} />
@@ -473,21 +461,14 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
             </label>
             {external ? (
               <WorkerChoice reading={reading} allowed={allowed} project={!!scope.project}
-                pick={{ machine: compute.machine, subagents: compute.subagents, mac, testing: workspace.testing }}
-                onChoose={pick => {
-                  setMac(pick.mac)
-                  setProblem(null)
-                  if (!pick.mac) setCompute({ ...draft, machine: pick.machine, subagents: pick.subagents, workspace: { ...workspace, testing: pick.testing } })
-                }} />
+                pick={{ machine: compute.machine, subagents: compute.subagents, testing: workspace.testing }}
+                onChoose={pick => setCompute({ ...draft, machine: pick.machine, subagents: pick.subagents, workspace: { ...workspace, testing: pick.testing } })} />
             ) : null}
           </div>
         </div>
 
         <Field label="Model or mode">
-          {/* A native Mac's scope lies over the choices it does not use. They keep their place, so nothing in the sheet moves. */}
-          <div className="grid grid-cols-1">
-          <div className={cn('col-start-1 row-start-1 flex min-w-0 flex-col gap-1.5', mac && 'invisible')}>
-          <fieldset disabled={!!prepared || !!mac}>
+          <fieldset disabled={!!prepared}>
           <EngineGroup offers={offers} choice={choice} onPick={(offer) => setChosen(choiceForOffer(offer, choice, lastPi.current))} />
           <AnimatePresence initial={false}>
             {choice.kind === 'pi' ? <Custom key="custom" models={customModels} choice={choice} local={!external} onChoose={setChosen} /> : null}
@@ -509,9 +490,6 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
           {autoresearch && (
             <p className="mt-1 text-[13px] text-muted-foreground">{cwd === HOME_FOLDER ? 'Discuss what to optimize. Home is not an experiment; choose and approve a project separately.' : 'Starting here runs Autoresearch in the selected folder.'}</p>
           )}
-          </div>
-          {mac && <div className="col-start-1 row-start-1 min-w-0"><NativeMacScope id={macScopeId} name={mac.name} folder={scope.project ? folderLabel : null} /></div>}
-          </div>
         </Field>
       </div>
 
@@ -530,11 +508,10 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
           }}
           type="button"
           disabled={!canStart}
-          aria-describedby={mac ? macScopeId : undefined}
           data-autoresearch-start={prepared ? "true" : undefined}
           onClick={() => void start()}
         >
-          {needsWorker ? 'Choose a worker' : busy ? `Starting on ${destination}…` : `${mac ? 'Start Antigravity' : engine?.kind === 'claude' ? 'Start Claude Code' : engine?.kind === 'antigravity' ? 'Start Antigravity' : autoresearch ? 'Start Autoresearch' : 'Start'} on ${destination}${childDestination}`}
+          {needsWorker ? 'Choose a worker' : busy ? `Starting on ${destination}…` : `${engine?.kind === 'claude' ? 'Start Claude Code' : engine?.kind === 'antigravity' ? 'Start Antigravity' : autoresearch ? 'Start Autoresearch' : 'Start'} on ${destination}${childDestination}`}
         </Button>
       </footer>
     </form>

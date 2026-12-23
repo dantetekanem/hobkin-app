@@ -47,8 +47,33 @@ export async function addMac(root, name, destination, probe) {
   writeFileSync(file, JSON.stringify(entry), { mode: 0o600, flag: 'wx' });
   return targetOfMac(readMac(root, name));
 }
+// Pairing by itself authorizes no agent. Keep opt-in separate so changing it never invalidates saved chats.
+// A new opt-in has a new id: disabling and re-enabling cannot reactivate a queued child.
+const delegationFile = (root, name) => pathOf(root, name) + '.delegate';
+export function macDelegationId(root, target) {
+  try {
+    const file = delegationFile(root, target.name), stat = lstatSync(file);
+    if (!stat.isFile() || stat.uid !== process.getuid() || stat.mode & 0o077 || stat.size > 256) return null;
+    const grant = JSON.parse(readFileSync(file, 'utf8'));
+    return grant.pairingId === target.pairingId && UUID.test(grant.id) ? grant.id : null;
+  } catch { return null; }
+}
+function clearDelegation(root, name) {
+  try { unlinkSync(delegationFile(root, name)); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+}
+export function setMacDelegation(root, name, enabled) {
+  const target = readMac(root, name);
+  if (enabled === false) clearDelegation(root, name);
+  else if (enabled !== true || !macAt(root, target)) throw Error('Choose a currently registered native Mac.');
+  else if (!macDelegationId(root, target)) {
+    const grant = { pairingId: target.pairingId, id: randomUUID() };
+    writeFileSync(delegationFile(root, name), JSON.stringify(grant), { mode: 0o600, flag: 'wx' });
+  }
+  return { name, delegation: Boolean(macDelegationId(root, target)) };
+}
 export function removeMac(root, name) {
   readMac(root, name);
+  clearDelegation(root, name);
   unlinkSync(pathOf(root, name));
   return { removed: name };
 }

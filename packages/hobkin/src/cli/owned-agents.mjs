@@ -107,7 +107,7 @@ export function createOwnedAgents({ adapter, maxRunning = 4, maxQueued = 8, maxD
     activeCountByRoot.set(id, 0);
     return snapshot(get(id));
   }
-  function spawn(parentId, { name, allowHelpers = true, brief }) {
+  function spawn(parentId, { name, allowHelpers = true, brief, machine }) {
     const parent = get(parentId);
     if (parent.status !== 'running') throw Error('Parent is not active');
     if (!parent.allowHelpers) throw Error('Direction prohibits helpers');
@@ -116,7 +116,7 @@ export function createOwnedAgents({ adapter, maxRunning = 4, maxQueued = 8, maxD
     const rootChildren = childrenByRoot.get(parent.rootId);
     if (rootChildren.length >= maxDescendants) throw Error('Owned descendant limit exceeded');
     if (occupiedCount >= maxRunning && queuedNodes.size >= maxQueued) throw Error('Owned capacity exceeded');
-    const node = { id: randomUUID(), parentId, rootId: parent.rootId, depth: parent.depth + 1, name: name.trim(), allowHelpers, status: 'queued' };
+    const node = { id: randomUUID(), parentId, rootId: parent.rootId, depth: parent.depth + 1, name: name.trim(), ...(machine !== undefined ? { machine } : {}), allowHelpers, status: 'queued' };
     if (brief !== undefined) briefs.set(node.id, brief);
     nodes.set(node.id, node);
     rootChildren.push(node);

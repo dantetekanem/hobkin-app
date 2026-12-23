@@ -95,22 +95,22 @@ CleanupUnknown ==
   /\ worker' = "unknown" /\ receipt' = "bad"
   /\ UNCHANGED <<host, current, stop, sent, authorized, runs, scope, payload, inPoetry>>
 
-\* code: packages/hobkin/src/cli/native-mac/worker.mjs:97
+\* code: packages/hobkin/src/cli/native-mac/worker.mjs:114
 \* words: The worker saw the abort before spawn or drained the process group.
 WorkerStop ==
   /\ worker \in {"claimed","draining"}
   /\ worker' = "stopped" /\ receipt' = "stopped"
   /\ UNCHANGED <<host, current, stop, sent, authorized, runs, scope, payload, inPoetry>>
 
-\* code: packages/hobkin/src/cli/native-mac/worker.mjs:102
+\* code: packages/hobkin/src/cli/native-mac/worker.mjs:119
 \* words: Successful group cleanup and complete output leave a usable receipt.
 Good ==
   /\ worker = "draining"
   /\ worker' = "clean" /\ receipt' = "good"
   /\ UNCHANGED <<host, current, stop, sent, authorized, runs, scope, payload, inPoetry>>
 
-\* code: packages/hobkin/src/cli/native-mac/worker.mjs:97
-\* words: A missing file, bad return or incomplete answer cannot publish.
+\* code: packages/hobkin/src/cli/native-mac/worker.mjs:114
+\* words: A busy slot, missing file, bad return or incomplete answer cannot publish.
 Bad ==
   /\ worker \in {"draining","claimed"}
   /\ worker' = "failed" /\ receipt' = "bad"

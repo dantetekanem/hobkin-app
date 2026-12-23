@@ -16,8 +16,6 @@ const pool = { machines: [machine] }
 const cwd = '/project', home = '/test-home'
 const state = { home, epoch: 1, link: 'open', models: null as { models: unknown[] } | null, snapshot: { work: { projects: [{ name: 'Project', slug: 'project', path: cwd }] } } }
 const launches: unknown[][] = []
-const remembered: unknown[][] = []
-const selectedEngines: unknown[] = []
 const openedChats: string[] = []
 const inventory: (string | undefined)[] = []
 let chooseFolder: ((value: string) => void) | undefined
@@ -26,7 +24,7 @@ const claudeCode = { status: { installed: true }, settings: { tiers: { max: { mo
 const claudeStore = { state: claudeCode as typeof claudeCode | null }
 const antigravityStore = { state: null as { status: { installed: boolean; models?: { id: string; name: string; efforts: readonly string[] }[] }; settings: Record<string, unknown> } | null }
 const sheet = { open: true, last, routes: null as { home: string; claude: { installed: boolean; tiers: typeof claudeCode.settings.tiers } } | null,
-  closeSheet() {}, remember(...args: unknown[]) { remembered.push(args) }, selectEngine(engine: unknown) { selectedEngines.push(engine) }, cacheRoutes() {} }
+  closeSheet() {}, remember() {}, selectEngine() {}, cacheRoutes() {} }
 const models = [{ id: 'openai/gpt', name: 'GPT', provider: 'OpenAI', efforts: ['medium'] }]
 let settingsRead = Promise.resolve()
 const command = async (...args: unknown[]) => {
@@ -261,7 +259,7 @@ async function openWithPool(machines: typeof pool.machines, run: (view: Awaited<
   picker: () => Node; choose: (words: string) => Promise<void>; button: (words: string) => Node | undefined; offered: () => string[]
 }) => Promise<void>) {
   pool.machines = machines
-  launches.length = remembered.length = selectedEngines.length = 0
+  launches.length = 0
   const storage = new Map<string, string>()
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => { storage.set(key, value) } } })
   Object.defineProperty(globalThis, 'document', { configurable: true, value: { activeElement: null } })
@@ -283,72 +281,32 @@ async function openWithPool(machines: typeof pool.machines, run: (view: Awaited<
     Reflect.deleteProperty(globalThis, 'document')
   }
 }
-const MAC_OPTION = 'macbook · Gemini 4 Neon High'
-const MAC_START = 'Start Antigravity on macbook'
-
-test('a native Mac is only ever an explicit choice, and starts on its own engine with no workspace from a Pi default', async () => {
-  await openWithPool([mac], async (view, { picker, choose, button }) => {
-    // Even alone in the pool it waits to be chosen.
-    expect(picker().options.map(option => option.textContent)).toEqual(['Choose a worker', MAC_OPTION])
-    expect(button('Choose a worker')?.attributes.disabled).toBeDefined()
-    await choose(MAC_OPTION)
-    expect(launches).toEqual([])
-    // Before Start: the engine, what is sent, what may run there, and that nothing is applied here.
-    for (const words of ['Gemini 4 Neon High', 'committed files of Project', 'your message', 'isolated folder', 'run commands and tests', 'review']) expect(view.container.textContent).toContain(words)
-    expect(JSON.parse(rows(view.container, 'FORM')[0]!.attributes['data-launch-hints']!)).toEqual({ form: 'chat', engine: 'antigravity', tier: 'unknown', folder: 'project', machine: 'named', subagents: 'local', workspace: 'absent', source: 'project', admission: 'not observed' })
-    await view.change(() => button(MAC_START)!.click())
-    expect(launches).toEqual([['hobkin.start', { cwd, engine: { kind: 'antigravity', model: 'gemini-4-neon-high' }, machine: macTarget }]])
-    // The local default stays Mid, and the Mac is not remembered as a destination.
-    expect(selectedEngines).toEqual([])
-    expect(remembered.map(args => args.slice(1))).toEqual([[cwd, { kind: 'tier', tier: 'mid' }, { kind: 'antigravity', model: 'gemini-4-neon-high' }]])
-    expect(lastCompute({ home, project: cwd, form: 'chat' })).toEqual({ machine: null, subagents: null })
-  })
-})
-
-test('a native Mac that stops matching disables Start instead of starting anywhere else, and another choice still works', async () => {
-  await openWithPool([machine, mac], async (view, { choose, button, offered }) => {
-    await choose(MAC_OPTION)
-    const again = async (machines: typeof pool.machines) => { pool.machines = machines; await view.change(() => chooseFolder!('~')); await view.change(() => chooseFolder!(cwd)) }
-    for (const change of [{ reachable: false }, { revoked: true }, { free: 0 }, { pairingId: 'd'.repeat(64) }, { capabilities: machine.capabilities }]) {
-      await again([machine, { ...mac, ...change }])
-      expect(button(MAC_START)?.attributes.disabled).toBeDefined()
-      await view.change(() => button(MAC_START)!.click())
-      expect(launches).toEqual([])
-    }
-    await again([machine])
-    expect(offered()).toContain('macbook · Unavailable (choose again)')
-    expect(button(MAC_START)?.attributes.disabled).toBeDefined()
-    await choose('studio')
-    await view.change(() => button('Start on studio')!.click())
-    expect(launches).toEqual([['hobkin.start', { cwd, engine: { kind: 'tier', tier: 'mid' }, machine: target, workspace: { name: 'project', source: 'project', testing: false } }]])
-  })
-})
-
-test('from Home the user can pick a native Mac without sending a local project', async () => {
-  await openWithPool([mac], async (view, { choose, button, offered }) => {
-    await view.change(() => chooseFolder!('~'))
-    expect(offered()).toContain(MAC_OPTION)
-    await choose(MAC_OPTION)
-    expect(view.container.textContent).toContain('~/Poetry')
-    expect(view.container.textContent).toContain('No files from This Mac')
-    expect(JSON.parse(rows(view.container, 'FORM')[0]!.attributes['data-launch-hints']!)).toMatchObject({
-      folder: 'home', engine: 'antigravity', machine: 'named', workspace: 'absent', source: 'none',
+test('a native-only machine is neither offered nor picked, so the sole Pi worker starts from a project and from Home', async () => {
+  const engine = { kind: 'tier', tier: 'mid' }
+  const studio = ['Choose a worker', 'studio', 'studio · builds and tests']
+  for (const [folder, options, workspace] of [
+    [cwd, [...studio, 'This Mac · subagents on studio'], { name: 'project', source: 'project', testing: false }],
+    ['~', studio, { name: 'workspace', source: 'empty', testing: false }],
+  ] as const) {
+    await openWithPool([mac, machine], async (view, { button, offered }) => {
+      await view.change(() => chooseFolder!(folder))
+      expect(offered()).toEqual([...options])
+      await view.change(() => button('Start on studio')!.click())
+      expect(launches).toEqual([['hobkin.start', { cwd: folder, engine, machine: target, workspace }]])
     })
-    await view.change(() => button(MAC_START)!.click())
-    expect(launches).toEqual([['hobkin.start', { cwd: '~', engine: { kind: 'antigravity', model: 'gemini-4-neon-high' }, machine: macTarget }]])
-  })
+  }
 })
 
-test('unchecking external compute after choosing a native Mac returns to the local choice', async () => {
-  await openWithPool([mac], async (view, { choose, button }) => {
-    await choose(MAC_OPTION)
-    await view.change(() => checkbox(view.container, 'Use external compute').click())
-    // Checked again, it does not come back by itself.
-    await view.change(() => checkbox(view.container, 'Use external compute').click())
-    expect(button('Choose a worker')?.attributes.disabled).toBeDefined()
+test('with only a native-only machine there is no worker to pick, and This Mac still starts', async () => {
+  await openWithPool([mac], async (view, { button, offered }) => {
+    for (const folder of [cwd, '~']) {
+      await view.change(() => chooseFolder!(folder))
+      expect(offered()).toEqual(['Choose a worker'])
+      expect(button('Choose a worker')?.attributes.disabled).toBeDefined()
+    }
     await view.change(() => checkbox(view.container, 'Use external compute').click())
     await view.change(() => button('Start on This Mac')!.click())
-    expect(launches).toEqual([['hobkin.start', { cwd, engine: { kind: 'tier', tier: 'mid' } }]])
+    expect(launches).toEqual([['hobkin.start', { cwd: '~', engine: { kind: 'tier', tier: 'mid' } }]])
   })
 })
 

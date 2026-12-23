@@ -49,6 +49,7 @@ import { scheduledText, scheduleWakeBlock, sameOwner, isDue, isLive } from './ag
 import { quotaSignal } from './quota-signal.mjs';
 import { claimQuota, quotaView, quotaWaits, QUOTA_NOTICE, QUOTA_PROMPT, sameQuotaContext } from './quota-resume.mjs';
 import { externalChildrenForTurn } from './owned-agent-external.mjs';
+import { createMacDelegation } from './native-mac/parent.mjs';
 import { isTurnRunId } from './hobkin-ids.mjs';
 import { tierBinding } from './tiers.mjs';
 import { AgentChoices } from './agent-choices/index.mjs';
@@ -507,6 +508,7 @@ export class HobkinApplication {
       agentChoices: () => app.agentChoices?.note() ?? null,
       claudeSessionPins: app.claudeSessionPins,
       sessionEnginePins: app.sessionEnginePins,
+      macDelegation: canDispatchWindowGrant && createMacDelegation(root, () => !app.runner?.stopped && canDispatchWindowGrant(app)),
       ownedLifecycle: ownedLifecycle ?? createOwnedLifecycle({
         onChange: () => app.requestRefresh(),
         onEvent: (identity, event) => {
@@ -718,7 +720,8 @@ export class HobkinApplication {
   ownedHarness(run) {
     const app = this, metricsRoot = app.runtime.directory;
     return async (request, options) => {
-      const { verifyWorkflow, ...runOptions } = options ?? {};
+      // Caller-supplied callbacks cannot grant the parent (or a helper) access to a run's private files.
+      const { verifyWorkflow, canWriteBookkeepingFile: _untrusted, ...runOptions } = options ?? {};
       // Only the running run of this harness is wanted, which the run index names as the whole document would.
       const { runs } = await (app.runtime.runIndex?.() ?? app.runtime.state());
       const admission = Object.values(runs).find(item => item.harnessId === request.id && item.status === 'running');
@@ -739,7 +742,9 @@ export class HobkinApplication {
       const scopeId = admission && (request.waits > 0 ? `${admission.id}:after-wait:${request.waits}` : admission.id);
       const binding = app.config.providerExtensions ? { ...request, providerExtensions: app.config.providerExtensions } : request;
       const external = admission && isTurnRunId(admission.id) ? await externalChildrenForTurn(app.runtime, admission.id, request) : undefined;
-      const ownedScope = admission && app.runtime.ownedLifecycle.register({ id: scopeId, allowHelpers: Boolean(external), external, binding, beforeSpawn: options?.beforeSpawn });
+      const macs = admission && !external ? await app.runtime.macDelegation?.forTurn(app.runtime, admission.id, request) : undefined;
+      const warmMac = !admission && request.warm && request.purpose === 'durable' && request.harness === 'pi' && app.runtime.macDelegation?.available();
+      const ownedScope = admission && app.runtime.ownedLifecycle.register({ id: scopeId, allowHelpers: Boolean(external), external, macs, binding, beforeSpawn: options?.beforeSpawn });
       // A session run and a durable hobkin's turn keep schedules for themselves (056-agent-schedules).
       const owner = admission && request.schedules === true ? scheduleOwnerOf(admission.id) : null;
       const schedules = owner ? app.scheduleHandler(owner, request.cwd, { waits: request.waits, lives: request.untilDone === true }) : undefined;
@@ -764,7 +769,9 @@ export class HobkinApplication {
       try {
         request.signal?.throwIfAborted();
         if (verifyWorkflow && !verifyWorkflow()) throw Error('Workflow handoff is stale before harness dispatch.');
-        return await run(external ? { ...started, ownedParent: true } : started, { ...runOptions, metricsRoot, ownedScope, canWriteBookkeepingFile, ...(schedules ? { schedules } : {}), ...(memories ? { memories } : {}), ...(integrations ? { integrations } : {}),
+        return await run(external || macs || warmMac ? { ...started, ownedParent: true } : started, {
+          ...runOptions, metricsRoot, ownedScope, ...(canWriteBookkeepingFile ? { canWriteBookkeepingFile } : {}),
+          ...(schedules ? { schedules } : {}), ...(memories ? { memories } : {}), ...(integrations ? { integrations } : {}),
           onControl: child => { if (admission) app.runtime.bindHarness(admission.id, request.id, child); },
           ...(admission ? { onBinding: observed => { void app.runtime.recordObservedBinding(admission.id, request.id, observed); } } : {}),
         });
