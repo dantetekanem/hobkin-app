@@ -6,13 +6,26 @@ Your coding agent waits for you. hobkin doesn't. It's a Mac app that runs on top
 
 You talk to hobkin on the left side of the window. The right side shows its work: the projects it's moving forward, the changes waiting for your review, the reports it wrote while you were away, and anything it wants to show you. One hobkin hands work to many agents, and you can watch each of them at work.
 
-hobkin runs on the [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) coding agent, and its helper agents can run on Claude Code too. Everything it keeps lives in one folder on your Mac, `~/.hobkin`.
+hobkin's main chat runs on the [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) coding agent using your OpenAI (ChatGPT) subscription or an API key. Its other agents (Work, delegated jobs, and routines) can also run on Claude Code or Antigravity once you turn them on in Settings. Everything it keeps lives in one folder on your Mac, `~/.hobkin`.
 
-hobkin is in early release and runs on macOS. Windows and Linux aren't supported yet.
+hobkin is in early release and runs on macOS 14 or newer (Apple Silicon and Intel). Windows and Linux aren't supported yet.
 
 ## Install
 
-You can let a coding agent such as Claude Code or Codex do the steps below. Paste this into it:
+### Download for macOS
+
+- **Apple Silicon (M1–M4):** [hobkin-macos-arm-0.7.3.dmg](https://downloads.hobkin.dev/hobkin-macos-arm-0.7.3.dmg)
+- **Intel Mac:** [hobkin-macos-intel-0.7.3.dmg](https://downloads.hobkin.dev/hobkin-macos-intel-0.7.3.dmg)
+
+Open the `.dmg`, drag **hobkin** into **Applications**, and launch it.
+
+**What you need:**
+- **Main chat (required):** an OpenAI (ChatGPT) subscription or an API key. Hobkin bundles Bun and Pi, so you don't need Node or a separate Pi install.
+- **Other agents (optional):** Claude Code (`claude`) or Antigravity (`agy`) CLI installed on your Mac. Turn either one on in **Settings › Models & Providers › Agent providers** to run Work, delegated jobs, or routines on it while the main chat stays on Pi.
+
+### Build from source
+
+You can also let a coding agent such as Claude Code or Codex build hobkin from source. Paste this into it:
 
 ```text
 Install hobkin from https://github.com/dantetekanem/hobkin-app on this Mac and start it.
@@ -93,7 +106,7 @@ Write to hobkin the way you'd write to a colleague. A small pet sits beside the 
 
 ### A hobkin of your own
 
-Press Command+N to start a hobkin of your own, one that you direct yourself. It keeps its whole conversation and is still there after a restart. Only you can end it. You can run it on one of your four model tiers, on Claude Code, or on any model Pi can reach. Choose Autoresearch to give it a goal and run [pi-autoresearch](https://github.com/davebcn87/pi-autoresearch)'s loop on a tier: it tries an idea, measures it, keeps what helps and reverts what doesn't, and its page shows the loop's dashboard as Pi does. Type `/` to use Pi's commands, such as switching the model in the middle of a conversation.
+Press Command+N to start a hobkin of your own, one that you direct yourself. It keeps its whole conversation and is still there after a restart. Only you can end it. You can run it on one of your four model tiers, on Claude Code, on Antigravity, or on any model Pi can reach. Choose Autoresearch to give it a goal and run [pi-autoresearch](https://github.com/davebcn87/pi-autoresearch)'s loop on a tier: it tries an idea, measures it, keeps what helps and reverts what doesn't, and its page shows the loop's dashboard as Pi does. Type `/` to use Pi's commands, such as switching the model in the middle of a conversation.
 
 Your hobkins can start helper agents, keep their own task lists, and set timers for themselves. Ask one to watch a pull request, and it sets a timer that wakes it only when the checks fail or finish. Each timer shows near the input with the time it fires next, and you can run it now, pause it or cancel it. As in other agent tools, you can stop an agent, let it keep going, or send it a message in the middle of its turn. Ctrl+Tab moves between agents.
 
@@ -137,7 +150,7 @@ The right side of the window is a canvas, for when a picture explains something 
 
 ### One memory for every agent
 
-hobkin remembers what matters about you and your work, and every agent it runs knows it: the chat, your own hobkins, Work runs and routines, on Pi and on Claude Code. One page lists everything it remembers and where each memory came from. There you can add a memory, correct one, or make hobkin forget one.
+hobkin remembers what matters about you and your work, and every agent it runs knows it: the chat, your own hobkins, Work runs and routines, on Pi, Claude Code, and Antigravity. One page lists everything it remembers and where each memory came from. There you can add a memory, correct one, or make hobkin forget one.
 
 ### Your models, your tools
 
