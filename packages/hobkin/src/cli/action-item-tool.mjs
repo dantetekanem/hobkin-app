@@ -2,7 +2,7 @@ import { Type } from 'typebox';
 import { Check } from 'typebox/value';
 import { defineTool } from '@earendil-works/pi-coding-agent';
 import { carryOutAnswer } from './answer.mjs';
-import { isActionItem, markAlways, openDecisions, settleActionItemById, settleWorkQuestions } from './decisions.mjs';
+import { findActionDecision, isActionItem, markAlways, openDecisions, settleActionItemById, settleWorkQuestions } from './decisions.mjs';
 import { runLearningCommand } from './learning/commands.mjs';
 import { dismissActionItems, listActionItems, restoreActionItems } from './pending-read.mjs';
 import { chooseProject, skipProject } from './work/store.mjs';
@@ -110,8 +110,11 @@ async function answerResolvedCard(root, id, card, { value, typed, always = false
     throw Error(`Action Item "${id}" is not currently open in Action Items.`);
   }
 
-  const decision = openDecisions(root).find(entry => entry.id === id);
-  if (!decision) throw Error(`Action Item "${id}" was already answered.`);
+  const decision = findActionDecision(root, id);
+  if (decision.evidenceReview) {
+    if (typed !== undefined || always) throw Error('Choose Retire or Retain for an evidence review.');
+    if (!runtime.answerDecision) throw Error('Evidence reviews must be answered through the desktop Action Items handler.');
+  }
 
   if (typed !== undefined) {
     const words = typed.trim();

@@ -144,7 +144,10 @@ function foldLog(root) {
     if (!line) continue;
     try {
       const event = JSON.parse(line);
-      byId.set(event.id, { ...byId.get(event.id), ...event });
+      const previous = byId.get(event.id);
+      // The first annotation wins even if two local invocations both saw an unannotated card.
+      if (previous?.reviewEvidence && event.reviewEvidence) continue;
+      byId.set(event.id, { ...previous, ...event });
     } catch {
       // A line cut short by a crash costs that line and nothing else.
     }
@@ -197,6 +200,81 @@ export function openDecisions(root) {
 
 /** What waits on the user: open, less what they handed to the main agent, which closes it once it is done. */
 export const waitingDecisions = root => openDecisions(root).filter(({ handedAt }) => !handedAt);
+
+const REVIEW_PREFIX = 'evidence-review:';
+const REVIEW_CHOICES = Object.freeze([
+  Object.freeze({ value: 'retire', label: 'Retire this card' }),
+  Object.freeze({ value: 'retain', label: 'Retain without changes' }),
+]);
+const reviewable = ({ handedAt, answerTo }) => Boolean(handedAt) && answerTo?.kind === 'action' && !answerTo.risk && !answerTo.yolo;
+const reviewRef = id => `${REVIEW_PREFIX}${id}`;
+export const isEvidenceReviewRef = id => id.startsWith(REVIEW_PREFIX);
+
+function evidenceCard(decision) {
+  const { reviewEvidence, retainedEvidence, id } = decision;
+  if (!reviewable(decision) || !reviewEvidence || retainedEvidence) return null;
+  return {
+    ...decision,
+    // A view reference, not a new filed card. Its receipt must not collide with the original handoff.
+    id: reviewRef(id),
+    changed: reviewEvidence,
+    choices: REVIEW_CHOICES,
+    recommended: null,
+    why: null,
+    deadline: null,
+    defaultsAt: null,
+    learn: null,
+    rule: null,
+    shown: true,
+    evidenceReview: true,
+  };
+}
+
+export const actionDecisions = root => openDecisions(root).flatMap(decision => {
+  if (!decision.handedAt) return [decision];
+  const card = evidenceCard(decision);
+  return card ? [card] : [];
+});
+
+function findEvidenceReview(root, ref) {
+  const decision = findOpenDecision(root, ref.slice(REVIEW_PREFIX.length));
+  const card = evidenceCard(decision);
+  if (!card || card.id !== ref) throw Error('That evidence review is no longer current.');
+  return { decision, card };
+}
+
+export function findActionDecision(root, id) {
+  return isEvidenceReviewRef(id) ? findEvidenceReview(root, id).card : findOpenDecision(root, id);
+}
+
+/** Recording later facts does not answer, refile, or dispatch the original action. */
+function annotateAction(root, id, evidence) {
+  if (typeof evidence !== 'string' || !evidence.trim() || evidence.trim().length > LONGEST_REASON || /[\x00-\x1f\x7f-\x9f]/.test(evidence.trim())) {
+    throw Error(`Evidence must be one line of up to ${LONGEST_REASON} characters.`);
+  }
+  const decision = findOpenDecision(root, id);
+  if (!reviewable(decision)) throw Error('Only an open handed-off action can receive an evidence review.');
+  const text = evidence.trim();
+  const current = decision.reviewEvidence;
+  if (current && current !== text) throw Error('This action already has later evidence.');
+  if (!current) {
+    append(root, { id, reviewEvidence: text });
+    if (recordedDecision(root, id).reviewEvidence !== text) throw Error('This action already has later evidence.');
+  }
+  return { ok: true, id, review: reviewRef(id), changed: !current };
+}
+
+/** Only dispositions are accepted; none go to the original asker. */
+export function chooseEvidenceReview(root, ref, value, now) {
+  const { decision, card } = findEvidenceReview(root, ref);
+  if (!card.choices.some(choice => choice.value === value)) throw Error('Choose Retire or Retain.');
+  if (value === 'retire') {
+    retireDecision(root, decision.id, card.changed, now);
+    return { ok: true, message: 'Retired the card without answering the original action.' };
+  }
+  append(root, { id: decision.id, retainedEvidence: true });
+  return { ok: true, message: 'Kept the original action open as handed off.' };
+}
 
 /** When hobkin last filed a decision of this kind, answered or not. A quiet between them that lives here survives a restart. */
 export function lastFiledAt(root, kind) {
@@ -423,8 +501,8 @@ export function findOpenDecision(root, id) {
   return decision;
 }
 
-export function findDecision(root, id, value) {
-  const decision = findOpenDecision(root, id);
+export function findDecision(root, id, value, { actionItem = false } = {}) {
+  const decision = actionItem ? findActionDecision(root, id) : findOpenDecision(root, id);
   const choice = decision.choices.find(entry => entry.value === value);
   if (!choice) throw Error(`That is not one of its choices: ${decision.choices.map(entry => entry.value).join(', ')}.`);
   return { decision, choice };
@@ -649,6 +727,7 @@ export async function runActionCommand(root, args, input, now = Date.now()) {
     throw Error('`caseKey` is a stable nonempty case-step identity, up to 256 plain characters.');
   }
   assertReports(reports);
+  if (args[0] === 'annotate' && args.length === 2) return annotateAction(root, args[1], evidence);
   if (args[0] === 'link' && args[1]) return linkReports(root, args[1], reports, evidence, now);
   if (args[0] === 'done' && args[1]) return settleById(root, args[1], done, now);
   const asker = filedBy(args);

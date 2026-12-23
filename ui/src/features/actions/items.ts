@@ -30,6 +30,8 @@ export interface ActionItem {
   why: string | null
   /** What changed since it was last asked. */
   changed: string | null
+  /** A review of a handed-off action, with only Retire and Retain as choices. */
+  evidenceReview?: true
   links?: { label: string; url: string }[]
   /** Explicit work context, absent for older or non-work decisions. */
   workContext?: WorkContext
@@ -248,7 +250,7 @@ export function tally(rows: readonly WaitingRow[]): Tally {
 export function answersOf(row: WaitingRow, sample: boolean): { choices: Choice[]; words: boolean } {
   if (row.opens || (!row.answers && !sample)) return { choices: [], words: false }
   const choices = row.question.choices
-  return { choices, words: row.answers ? row.answers.by === 'decision' : choices.length > 0 }
+  return { choices, words: !row.item?.evidenceReview && (row.answers ? row.answers.by === 'decision' : choices.length > 0) }
 }
 
 /**

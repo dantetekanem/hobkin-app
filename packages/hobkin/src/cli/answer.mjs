@@ -1,7 +1,7 @@
 import { acceptedActionDelivery } from './action-dismissal.mjs';
 import { noteForCheck } from './checks.mjs';
 import { CONFIRM_KIND } from './confirm-routine.mjs';
-import { answerDecision, decisionRow, findOpenDecision, handDecision, isActionItem, openDecisions } from './decisions.mjs';
+import { answerDecision, chooseEvidenceReview, decisionRow, findOpenDecision, handDecision, isActionItem, isEvidenceReviewRef, openDecisions } from './decisions.mjs';
 import { ROUTINE_ASKS } from './routine-care.mjs';
 import { recordEvent } from './events.mjs';
 import { handAnswer, remindTomorrow } from './inbox.mjs';
@@ -62,7 +62,11 @@ function holdWhileTheyAct(root, { answerTo }, now) {
  * asker hears first, in the words the answer came in, so an answer that cannot reach it stays open for another try. A merge that fails is the
  * same: it throws, and the reason goes back to where they answered. Their own words carry out nothing by themselves: whoever hears them acts.
  */
-export async function carryOutAnswer(root, id, { value = null, typed = null, deliverMain, onConfirmRoutine, recordDelivery } = {}, now = Date.now()) {
+export async function carryOutAnswer(root, id, { value = null, typed = null, deliverMain, onConfirmRoutine, recordDelivery, actionItem = false } = {}, now = Date.now()) {
+  if (actionItem && isEvidenceReviewRef(id)) {
+    if (typed !== null) throw Error('Choose Retire or Retain.');
+    return chooseEvidenceReview(root, id, value, now);
+  }
   const words = typed?.trim() || null;
   if (!value && !words) throw Error('Give one of its choices or their own words.');
   const decision = findOpenDecision(root, id);

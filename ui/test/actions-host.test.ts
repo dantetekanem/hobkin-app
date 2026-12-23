@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
 import { hostRows } from '../src/features/actions/host.ts'
+import { inspectActionRow } from '../src/features/actions/inspection.ts'
 import { emptyQueue } from '../src/features/questions/queue.ts'
 import { useQuestions } from '../src/features/questions/store.ts'
 import { useActionItems } from '../src/features/actions/store.ts'
@@ -34,6 +35,22 @@ test('host hello suppresses samples; snapshots replace decisions and empty stays
   assert.equal(rows()[0]?.question.why, 'It expires soon.')
   snapshot([])
   assert.deepEqual(rows(), [])
+})
+
+test('an evidence review shows the later fact and only the two disposition choices', () => {
+  const changed = 'The check completed without any qualifying matches.'
+  hello()
+  snapshot([{
+    ...decision, id: 'evidence-review:decision-1', changed, evidenceReview: true, recommended: null,
+    choices: [{ value: 'retire', label: 'Retire this card' }, { value: 'retain', label: 'Retain without changes' }],
+  }])
+  const [row] = rows()
+  assert.ok(row)
+  assert.equal(row.changed, changed)
+  const inspection = inspectActionRow(row)
+  assert.equal(inspection?.detail, changed)
+  assert.deepEqual(inspection?.choices.map(choice => choice.value), ['retire', 'retain'])
+  assert.equal(inspection?.typed, false)
 })
 
 test('updates and removals follow the host, disconnect retains real rows, a new home clears them', () => {

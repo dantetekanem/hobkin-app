@@ -91,7 +91,7 @@ import { stalled } from './checks.mjs';
 import { runBookkeepingTarget } from './run-bookkeeping.mjs';
 import { acceptedActionDelivery, DISMISSALS_FILE, actionSelection, actionSelectionNotices, beginActionSelection, finishActionSelection, readDismissedActionIds } from './action-dismissal.mjs';
 import { runActionItemRequest } from './action-item-tool.mjs';
-import { fileDecision, findDecision, findOpenDecision, markShown, openDecisions, QUESTION_WAIT_MS, tickDecisionDefaults } from './decisions.mjs';
+import { fileDecision, findActionDecision, findDecision, findOpenDecision, markShown, openDecisions, QUESTION_WAIT_MS, tickDecisionDefaults } from './decisions.mjs';
 import { isPresent } from './pending.mjs';
 import { Desk, deskEnabled } from './desk-queue.mjs';
 import { listActionItems, readActionDecisions, readPending, readPendingAndWaiting, readWaiting } from './pending-read.mjs';
@@ -2590,9 +2590,10 @@ export class HobkinApplication {
     const root = this.runtime.directory;
     const earlier = this.actionSelectionReply(id);
     if (earlier) return earlier;
-    const decision = findOpenDecision(root, id);
+    const decision = findActionDecision(root, id);
     if (readDismissedActionIds(root).includes(id)) throw Error('That Action Item was already removed.');
-    const choice = action === 'words' ? value.trim() : findDecision(root, id, value).choice.label;
+    if (decision.evidenceReview && action === 'words') throw Error('Choose Retire or Retain.');
+    const choice = action === 'words' ? value.trim() : findDecision(root, id, value, { actionItem: true }).choice.label;
     if (!choice) throw Error('Give one of its choices or your own words.');
     return this.runActionSelection({ id, title: decision.tldr, choice }, dispatch);
   }
@@ -2655,12 +2656,12 @@ export class HobkinApplication {
   /** The asker hears first; desktop selections keep their own durable fallback if it cannot hear. */
   async decide(id, value, actionItem = false) {
     const root = this.runtime.directory;
-    const { decision, choice } = findDecision(root, id, value);
+    const { decision, choice } = findDecision(root, id, value, { actionItem });
     const { answerTo } = decision;
     const deliverMain = actionItem ? this.deliverActionChoice.bind(this) : undefined;
     const onConfirmRoutine = (card, picked) => this.confirmRoutines?.answer(card, picked);
     let delivery;
-    const result = await carryOutAnswer(root, id, { value, deliverMain, onConfirmRoutine, ...(actionItem ? { recordDelivery: receipt => { delivery = receipt; } } : {}) }, this.now());
+    const result = await carryOutAnswer(root, id, { value, deliverMain, onConfirmRoutine, actionItem, ...(actionItem ? { recordDelivery: receipt => { delivery = receipt; } } : {}) }, this.now());
     if (result.ok === false) return result;
     // The desktop path awaited delivery before recording an answer; the older paths keep their original behavior.
     if (!actionItem && answerTo?.kind === 'chat') void this.tellMain(decision, choice.label).catch(() => {});

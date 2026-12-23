@@ -1,6 +1,6 @@
 import { readDismissedActionIds, readRestorableDismissedActionIds, recordActionDismissals, recordActionRestorations } from './action-dismissal.mjs';
 import { learningEnabled } from './config.mjs';
-import { isActionItem, openDecisions, ruleCouldAnswer, waitingDecisions } from './decisions.mjs';
+import { actionDecisions, isActionItem, openDecisions, ruleCouldAnswer } from './decisions.mjs';
 import { proposalQuestion } from './learning/lessons.mjs';
 import { learningState } from './learning/store.mjs';
 import { resolveDataRoot } from './migration/admission.mjs';
@@ -81,7 +81,7 @@ export function readPendingAndWaiting(requestedRoot, { now = Date.now() } = {}) 
   return { waiting: pendingCard(inputs), rows: waitingRows(inputs) };
 }
 
-const visibleDecisions = (root, hidden) => waitingDecisions(root).filter(({ id }) => !hidden.has(id));
+const visibleDecisions = (root, hidden) => actionDecisions(root).filter(({ id }) => !hidden.has(id));
 
 export function readActionDecisions(requestedRoot) {
   const root = resolveDataRoot(requestedRoot);
@@ -146,8 +146,8 @@ function listedDecision(decision) {
     at: decision.at ?? null,
     answerKind: decision.answerTo?.kind ?? null,
     ...(decision.answerTo?.kind === 'work' ? { project: decision.answerTo.slug } : {}),
-    takesWords: true,
-    canAlways: ruleCouldAnswer(decision),
+    takesWords: !decision.evidenceReview,
+    canAlways: !decision.evidenceReview && ruleCouldAnswer(decision),
     ...(decision.links?.length ? { links: decision.links } : {}),
     ...(decision.changed ? { changed: decision.changed } : {}),
   };
@@ -188,7 +188,7 @@ function listedLearningOffer(row, id) {
 }
 
 function collectActionItems(root, includeId) {
-  const items = waitingDecisions(root).filter(({ id }) => includeId(id)).map(listedDecision);
+  const items = actionDecisions(root).filter(({ id }) => includeId(id)).map(listedDecision);
   for (const row of attentionView(root)) {
     const id = projectOfferId(row);
     if (id && includeId(id)) items.push(listedProjectOffer(row, id));
@@ -223,7 +223,7 @@ export function listActionItems(requestedRoot, { includeDismissed = false } = {}
       if (isVisible) items.push(entry);
       if (isDismissed) dismissed.push(isVisible ? { ...entry } : entry);
     };
-    for (const decision of waitingDecisions(root)) {
+    for (const decision of actionDecisions(root)) {
       push(decision.id, () => listedDecision(decision));
     }
     for (const row of attentionView(root)) {

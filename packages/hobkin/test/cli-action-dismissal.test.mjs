@@ -5,10 +5,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { atomicJson, initialize, setLearning } from '../src/cli/config.mjs';
 import { HobkinApplication } from '../src/cli/application.mjs';
-import { DISMISSALS_FILE } from '../src/cli/action-dismissal.mjs';
+import { beginActionSelection, DISMISSALS_FILE, finishActionSelection } from '../src/cli/action-dismissal.mjs';
 import { readEvents } from '../src/cli/events.mjs';
 import { fakePi } from './helpers/pi-session.mjs';
-import { fileActionItem, fileDecision, handDecision, openDecisions } from '../src/cli/decisions.mjs';
+import { fileActionItem, fileDecision, handDecision, openDecisions, recordedDecision, runActionCommand } from '../src/cli/decisions.mjs';
 import { Learner } from '../src/cli/learning/learner.mjs';
 import { learningState, readActions, saveState } from '../src/cli/learning/store.mjs';
 import { dismissActionItems, listActionItems, readActionDecisions, readPending, readWaiting, restoreActionItems } from '../src/cli/pending-read.mjs';
@@ -195,6 +195,57 @@ test('an interrupted selection and a failed view write preserve one failure noti
     // A saved selection can never be restored as an unanswered dismissed card.
     assert.deepEqual(restoreActionItems(root, { all: true }), { restored: 0, remaining: 0 });
     assert.deepEqual(readActionDecisions(root), []);
+  } finally {
+    await app.close();
+  }
+});
+
+test('later evidence reviews an already handed-off action without replaying its original choice', async t => {
+  const root = home(t);
+  const config = initialize(root, { cwd: root });
+  config.main.model = 'fixture/local';
+  atomicJson(join(root, 'config.json'), config);
+  const app = await HobkinApplication.open(root, { createMain: fakePi(root).createMain, intervalMs: 3600000 });
+  try {
+    const fixture = title => fileActionItem(root, { title, from: 'Fixture', answerTo: { kind: 'action', id: 'paperwork' } }, NOW).id;
+    const note = 'The check finished and did not need a rerun.';
+    const annotate = (id, evidence = note) => runActionCommand(root, ['annotate', id], [JSON.stringify({ evidence })], NOW + 1);
+    const first = fixture('Review a check');
+    await assert.rejects(annotate(first), /handed-off/);
+    beginActionSelection(root, { id: first, title: 'Review a check', choice: 'Do it with hobkin' }, NOW);
+    handDecision(root, first, NOW);
+    finishActionSelection(root, first, 'completed');
+    const original = recordedDecision(root, first);
+    const second = fixture('Review another check');
+    handDecision(root, second, NOW);
+    const { review } = await annotate(first);
+    const { review: other } = await annotate(second);
+    assert.equal((await annotate(first)).review, review);
+    await assert.rejects(annotate(first, 'Different evidence while still pending.'), /already has/);
+    await app.refresh();
+    const projected = app.snapshot.decisions.find(row => row.id === review);
+    assert.equal(projected.changed, note);
+    assert.deepEqual(projected.choices.map(choice => choice.value), ['retire', 'retain']);
+    assert.equal(listActionItems(root).items.find(row => row.id === review).takesWords, false);
+    assert.equal(app.snapshot.decisions.some(row => row.id === first), false);
+    assert.deepEqual(recordedDecision(root, first).choices, original.choices);
+    await assert.rejects(app.handleActionItems({ action: 'answer', id: review, value: 'done' }), /not one of its choices/);
+    await assert.rejects(app.handleActionItems({ action: 'answer', id: review, typed: 'Do this' }), /Retire or Retain/);
+    assert.equal((await app.handleActionItems({ action: 'dismiss', id: review })).dismissed, 1);
+    assert.equal((await app.handleActionItems({ action: 'restore', id: review })).restored, 1);
+
+    assert.equal((await app.handleActionItems({ action: 'answer', id: review, value: 'retain' })).ok, true);
+    assert.equal(recordedDecision(root, first).answer, undefined);
+    assert.equal(recordedDecision(root, first).retiredAt, undefined);
+    assert.equal(recordedDecision(root, first).handedAt, original.handedAt);
+    assert.equal(app.snapshot.decisions.some(row => row.id === review), false);
+    assert.equal((await annotate(first)).changed, false);
+    await assert.rejects(annotate(first, 'A new check also completed.'), /already has/);
+    await assert.rejects(app.workAction('decide', review, 'retire', { actionItem: true }), /already|no longer/);
+    assert.equal((await app.handleActionItems({ action: 'answer', id: other, value: 'retire' })).ok, true);
+    assert.ok(recordedDecision(root, second).retiredAt);
+    assert.equal(recordedDecision(root, second).answer, undefined);
+    assert.equal(readEvents(root).some(event => event.type === 'decision_answered'), false);
   } finally {
     await app.close();
   }
