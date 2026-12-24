@@ -34,7 +34,6 @@ import { parseVoiceWindow, matchesVoiceWindow, matchesVoiceFocusView } from './v
 import { matchesBrowserChromeView, formatBrowserChrome } from './browser-chrome-contract.mjs';
 import { isRoutineExactAction, matchesRoutineExact } from './routine-exact-contract.mjs'
 import { isRoutineOutcomeAction, matchesRoutineOutcomeView } from './routine-outcome-contract.mjs';
-import { isBriefingAction, isBriefingView } from './report-briefing-contract.mjs';
 import { parseNativeWindow, matchesNativeWindow, WINDOW_HELP } from './native-window-contract.mjs';
 import { parseAlertsWindow, isAlertWindowView, matchesAlertWindowReceipt, ALERTS_HELP } from './alerts-window-contract.mjs';
 import { parseUpdateWindow, isUpdateWindowView, matchesUpdateWindowReceipt, UPDATE_HELP } from './update-window-contract.mjs';
@@ -132,7 +131,6 @@ ${CHAT_HELP}  open history [ID] | ui history-back  open a read-only earlier tran
   After a local-test guide is focused, open file PATH opens the displayed native guide in Hobkin; preview never starts the server.
   open report ID --saved-inspect | --saved-focus REF | --saved-toggle REF  inspect and navigate the already open saved branch
   open report ID [--part full|short | --saved-run | --back]  select the exact published report, its saved run, or return from that run
-  open reports --briefing  inspect the native Reports Briefing
   open reports --inspect | --unread | --clear-unread | --kind all|scheduled|done|catch-up | --category KEY | --clear-category | --title TEXT | --clear-title | --routine ID | --clear-routine | --more  browse native Reports; a category shows routines, --title also searches what each report found, and routine scope enters from the open Routine detail
   open report ID --inspect | --newer | --older | --close | --fold N | --discuss  inspect or interact with the exact current reader
   open report ID --delete | --undo  stage deletion of the current report reader or undo its latest pending delete before the eight-second deadline
@@ -311,7 +309,6 @@ export function parseUiDrive(command, args) {
     else if (['--all','--fewer','--return','--resume'].includes(flag) && action.detail?.kind === 'autoresearch-dashboard') action.detail.kind = `autoresearch-${flag === '--return' ? 'fewer' : flag.slice(2)}`;
     else if (flag === '--system' && action.kind === 'open-file' && !action.system) action.system = true;
     else if (flag === '--section' && action.kind === 'open' && action.screen === 'settings') action = { kind: 'open-settings', section: take(settingsSection, 'expected a reviewed Settings section') };
-    else if (flag === '--briefing' && action.kind === 'open' && action.screen === 'reports') action = {kind:'report-briefing'};
     else if (action.kind === 'open' && action.screen === 'reports' && ['--inspect','--unread','--clear-unread','--kind','--category','--title','--clear-category','--clear-title','--routine','--clear-routine','--more'].includes(flag)) {
       const op = flag === '--inspect' ? 'list' : flag.slice(2);
       action = {kind:'report-browse',op,...(['kind','category','title'].includes(op) ? {value:take(value => printable(value,1,256),'expected a Reports filter')} : op === 'routine' ? {id:take(value => printable(value,1,256),'expected an exact routine ID')} : {})};
@@ -474,10 +471,6 @@ function receipt(body, token, action) {
   if (isHistoryWindowAction(action)) {
     if (body.ok !== true || !matchesHistoryWindow(action, view) || JSON.stringify(view).includes(token)) invalid();
     return {ok:true, windowId:id(body.windowId), home:text(body.home), view};
-  }
-  if (isBriefingAction(action)) {
-    if (body.ok !== true || !isBriefingView(view) || JSON.stringify(view).includes(token)) invalid();
-    return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
   }
   if (isWorkflowTargetAction(action) || Object.hasOwn(view ?? {},'workflowTarget')) {
     const spotlight = action.kind === 'shell' && (action.op === 'menu-choose' || action.op === 'choose' && action.value === 'open');
@@ -967,7 +960,6 @@ async function runUiDriveRequest(root, { action, json }, fetchImpl) {
   if (view.question) lines.push(JSON.stringify(view.question,null,2));
   if (view.chat) { lines.push(`Composer: ${view.chat.target}`, JSON.stringify(view.chat)); if (view.chat.experiment) lines.push('Native Start experiment control prepared. Review and click it in Hobkin; no experiment was started.'); else if (['memory-see-in-window','memory-undo-in-window'].includes(view.chat.handoff)) lines.push('Human handoff: exact native memory See/Undo control focused; use it in Hobkin. Nothing opened and no memory changed.'); else if (view.chat.noEffect) lines.push('Native handoff only: this command did not send, stop, or dequeue anything.'); }
   if (view.history) lines.push(`History: ${view.history.id ?? 'list'}`);
-  if (view.reportBriefing) lines.push(JSON.stringify(view.reportBriefing,null,2));
   if (view.actionItems) {lines.push(JSON.stringify(view.actionItems,null,2));if(view.actionItems.handoff)lines.push('Human handoff: the exact native control is focused; no review, external link or decision was activated.');}
   if (view.workflowTarget) lines.push(JSON.stringify(view.workflowTarget,null,2),'Requires your click; no workflow ran or changed.');
   if (view.routineExact) lines.push(JSON.stringify(view.routineExact,null,2));

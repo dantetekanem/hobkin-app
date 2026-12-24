@@ -39,12 +39,14 @@ export type KeyAction =
   /** Puts the keyboard in the search. */
   | { do: 'find' }
   | { do: 'clear-title' }
+  | { do: 'next-unread' }
   | { do: 'reply' }
   | { do: 'delete' }
   | { do: 'undo' }
 
 /** The keys that act on the report that has the keyboard, in the list or open. */
 function onReport(key: string, { canUndo }: KeyContext): KeyAction | null {
+  if (key === 'n') return { do: 'next-unread' }
   if (key === 'r' || key === 'm') return { do: 'reply' }
   if (key === 'Backspace' || key === 'Delete') return { do: 'delete' }
   if (key === 'u' && canUndo) return { do: 'undo' }

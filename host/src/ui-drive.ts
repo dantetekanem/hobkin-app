@@ -32,7 +32,6 @@ import { isBrowserChromeAction, matchesBrowserChromeView } from 'hobkin/src/cli/
 import { isRoutineExactAction, matchesRoutineExact } from 'hobkin/src/cli/routine-exact-contract.mjs'
 import type { WorkflowObservations } from './workflows.ts'
 import { isRoutineOutcomeAction, matchesRoutineOutcomeView } from 'hobkin/src/cli/routine-outcome-contract.mjs'
-import { isBriefingAction, isBriefingView } from 'hobkin/src/cli/report-briefing-contract.mjs'
 import { isNativeWindowAction, matchesNativeWindow } from 'hobkin/src/cli/native-window-contract.mjs'
 import { isAlertWindowAction, isAlertWindowView, matchesAlertWindowReceipt } from '#shared/protocol/ui-drive-alerts.ts'
 import { isUpdateWindowAction, isUpdateWindowView, matchesUpdateWindowReceipt } from '#shared/protocol/ui-drive-update.ts'
@@ -307,7 +306,6 @@ export class UiDrive {
     if (action.kind === 'autoresearch-launch' && !isAutoresearchLaunch(action)) return uiDriveFailure('invalid')
     if (action.kind === 'chat-window' && !isChatWindowAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'history-window' && !isHistoryWindowAction(action)) return uiDriveFailure('invalid')
-    if (action.kind === 'report-briefing' && !isBriefingAction(action)) return uiDriveFailure('invalid')
     if (action.kind==='routine-exact' && !isRoutineExactAction(action)) return uiDriveFailure('invalid')
     if (action.kind==='workflow-target' && (!isWorkflowTargetAction(action) || action.spotlightRef !== undefined)) return uiDriveFailure('invalid')
     if (action.kind === 'routine-outcome' && !isRoutineOutcomeAction(action)) return uiDriveFailure('invalid')
@@ -671,12 +669,6 @@ export class UiDrive {
       return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})
     }
     if (Object.hasOwn(view,'workflowTarget')) return fail('invalid')
-    if (action.kind === 'report-briefing') {
-      if (!isBriefingView(view)) return fail('invalid')
-      if (view.revision < seat.revision) return fail('stale')
-      seat.revision = view.revision
-      return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})
-    }
     if (action.kind === 'routine-exact' || Object.hasOwn(view,'routineExact')) {
       if (!matchesRoutineExact(action,view)) return fail('invalid')
       if (view.revision < seat.revision) return fail('stale')
@@ -696,7 +688,6 @@ export class UiDrive {
       seat.revision = view.revision
       return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})
     }
-    if (Object.hasOwn(view,'reportBriefing')) return fail('invalid')
     if (Object.hasOwn(view,'routineWindow') || Object.hasOwn(view,'routineDefinition')) return fail('invalid')
     if (action.kind === 'report-browse') {
       if (!matchesBrowseReports(action, view)) return fail('invalid')

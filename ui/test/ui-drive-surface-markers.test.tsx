@@ -30,11 +30,13 @@ test('All and Unread have fixed keys and expose their real radio state, not coun
   }
 })
 
-test('the actual report reader exposes an initially collapsed full report control only with a short version', () => {
-  const report: Report = { id: 'report-1', title: 'Example', at: '2026-11-20', scheduleId: 'routine-1', body: 'Full report', outcome: 'completed' }
-  const render = (short?: string) => renderToStaticMarkup(createElement(Reader, { report: { ...report, short }, at: 1, of: 1, onStep() {}, onClose() {}, onReply() {} }))
+test('the actual report reader exposes an initially collapsed full report control only on long reports with a short version', () => {
+  const longBody = `Full report. ${'Detailed check results and verification evidence for this run. '.repeat(30)}`
+  const report: Report = { id: 'report-1', title: 'Example', at: '2026-11-20', scheduleId: 'routine-1', body: longBody, outcome: 'completed' }
+  const render = (over: Partial<Report> = {}) => renderToStaticMarkup(createElement(Reader, { report: { ...report, ...over }, onReply() {} }))
   assert.deepEqual(marked(render(), 'data-ui-drive-control'), [])
-  assert.deepEqual(marked(render('Short report'), 'data-ui-drive-control').map(tag => [attr(tag, 'data-ui-drive-control'), attr(tag, 'aria-expanded')]), [['report-full', 'false']])
+  assert.deepEqual(marked(render({ body: 'Brief report.', short: 'Short report' }), 'data-ui-drive-control'), [])
+  assert.deepEqual(marked(render({ short: 'Short report' }), 'data-ui-drive-control').map(tag => [attr(tag, 'data-ui-drive-control'), attr(tag, 'aria-expanded')]), [['report-full', 'false']])
 })
 
 test('a project only publishes a typed identity when its project page is known and live', () => {

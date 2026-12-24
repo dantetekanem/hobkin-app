@@ -9,6 +9,9 @@ import { runCommand } from '@/lib/host/index.ts'
 import { tween, spring } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import { useStill } from '@/features/reports/still.ts'
+import { CatchUpChip } from '../reports/CatchUpPress.tsx'
+import { catchUpOffered } from '../reports/briefing.ts'
+import { useReports } from '../reports/store.ts'
 import { clockTime } from '../reports/time.ts'
 import { controlKey, openKey } from './window.ts'
 import { openTarget } from './navigate.ts'
@@ -404,9 +407,10 @@ export function Stage({ model, unavailable, onDismiss }: { model: HomeModel; una
 
 /** The status chips under the stage, never over it: each goes where it names. */
 export function StatusChips({ header }: { header: HomeModel['header'] }) {
+  const catchUp = useReports((state) => catchUpOffered(state.inbox.reports, state.inbox.read))
   const chips = [...header.chips]
   if (header.line) chips.push({ tone: 'info', label: header.line, target: { to: 'screen', screen: 'reports' } })
-  if (!chips.length) return null
+  if (!chips.length && !catchUp) return null
   return (
     <ul aria-label="Home status" className="flex flex-wrap gap-2">
       {chips.map((chip, at) => (
@@ -421,6 +425,7 @@ export function StatusChips({ header }: { header: HomeModel['header'] }) {
           </button>
         </li>
       ))}
+      <CatchUpChip />
     </ul>
   )
 }

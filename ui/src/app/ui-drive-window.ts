@@ -40,7 +40,6 @@ import { openMountedGoal } from './project-goal-window.ts'
 import { openMountedProject } from './project-window.ts'
 import { focusVoiceSettings } from '@/features/settings/voice-settings-window.ts'
 import { mountedVoiceWindow } from '@/features/voice/window.ts'
-import { openMountedBriefing } from './report-briefing-window.ts'
 import { cleanReloadWindow, mountedNativeWindow, reloadSafeScreens } from './native-window.ts'
 import { mountedRoutineExact } from './routine-exact-window.ts'
 import { mountedRoutineWindow } from './routine-window.ts'
@@ -496,7 +495,6 @@ export function createMountedUiDrive(page: Document = document) {
       return receipt && { ...receipt, resume: resume ? 'focused' : null }
     },
     openHistory: mountedHistory(page, element => drawn(element)),
-    openBriefing: (before,mayAct) => openMountedBriefing(before,drawn,mayAct),
     openActions: mountedActionWindow(drawn),
     routineExact,
     openRoutineWindow: mountedRoutineWindow(drawn,reachable),

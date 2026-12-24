@@ -4,7 +4,7 @@ import { openMountedReport } from '../src/app/report-window.ts'
 import type { UiDriveObservation } from '../src/app/ui-drive.ts'
 import { useView } from '../src/app/view-store.ts'
 import { useReports } from '../src/features/reports/store.ts'
-import { commitReportPage } from '../src/features/reports/report-drive-binding.ts'
+import { commitReportPage, commitReportUndo } from '../src/features/reports/report-drive-binding.ts'
 import type { Report } from '../src/features/reports/report.ts'
 import { hostStore } from '../src/lib/host/client.ts'
 
@@ -129,5 +129,55 @@ test('same id replacement, covered reader, lost ownership, hidden full and manua
       assert.equal(open(f.observe()),false, invalid)
       assert.equal(open.receipt,undefined)
     } finally {f.close()}
+  }
+})
+
+test('delete steps through inline confirmation and succeeds even when the next report opens immediately',()=>{
+  const originalHost = hostStore.getState(), originalView = useView.getState()
+  const a: Report = {id:'a', title:'First', body:'One', outcome:'completed'}
+  const b: Report = {id:'b', title:'Second', body:'Two', outcome:'completed'}
+  const snapshot = {...originalHost.snapshot, connection:'connected' as const, reports:[a,b]}
+  hostStore.setState({link:'open',owner:{state:'live',limits:{images:0,imageBytes:0}},snapshotReady:false,home:'/fixture/report-window-del'})
+  hostStore.setState({snapshotReady:true,snapshot})
+  useView.setState({screen:'reports',trail:[]})
+  useReports.getState().open('a')
+  let confirming = false, shown: Report | null = a, releaseUndo = () => {}, releasePage = () => {}
+  const mark = (attributes:Record<string,string> = {}) => ({isConnected:true, getAttribute:(key:string)=>attributes[key]??null, closest:()=>null, matches:()=>false, scrollIntoView:()=>{}, querySelectorAll:(_selector:string):unknown[]=>[]})
+  const full = mark()
+  const undoButton = {...mark(), click: () => { const pending = useReports.getState().inbox.removed; if (pending) useReports.getState().undo(pending) }}
+  const askButton = {...mark(), click: () => { confirming = true }}
+  const confirmButton = {...mark(), click: () => {
+    confirming = false
+    useReports.getState().remove('a')
+    useReports.getState().open('b')
+    shown = b
+    const pending = useReports.getState().inbox.removed
+    if (pending) releaseUndo = commitReportUndo(undoButton as unknown as HTMLElement, pending)
+  }}
+  const article = {...mark(), querySelectorAll:(selector:string)=>selector==='[data-report-drive-part="full"]'?[full]:[]}
+  const readerPage = {...mark(),getAttribute:(key:string)=>key==='data-reader-page'?shown?.id??null:null,querySelectorAll:(selector:string)=>selector==='[data-report-drive-page]'?[article]:[]}
+  const reader = {...mark(),getAttribute:(key:string)=>key==='data-reader'?shown?.id??null:null,querySelectorAll:(selector:string)=>selector==='[data-reader-page]'?[readerPage]:selector==='button[data-report-drive-delete]'?(!confirming?[askButton]:[]):selector==='button[data-report-drive-delete-confirm]'?(confirming?[confirmButton]:[]):[]}
+  const root = {...mark(),querySelectorAll:(selector:string)=>selector==='[data-reader]'&&shown?[reader]:selector==='button[data-report-drive-undo]'&&useReports.getState().inbox.removed?[undoButton]:[]}
+  const owner = {...mark(),querySelectorAll:(selector:string)=>selector==='[data-report-drive-root]'?[root]:[]}
+  const page = {querySelectorAll:(selector:string)=>selector.includes('[data-active-canvas-screen="reports"]')?[owner]:[]} as unknown as Document
+  const observe = ():UiDriveObservation => ({screen:'reports',routeKey:'reports',owner,visible:true,focus:null,overlay:null,selection:shown?`reports:${shown.id}`:null,controls:[]})
+  const drawn = (node:Element|null|undefined):node is HTMLElement => !!node
+  releasePage = commitReportPage(article as unknown as HTMLElement, a, null)
+  try {
+    const del = openMountedReport({kind:'open-report',id:'a',navigation:'delete'}, observe(), page, drawn, ()=>true)!
+    assert.equal(del(observe()), false, 'first click asks inline confirmation')
+    assert.equal(confirming, true)
+    assert.equal(del(observe()), false, 'second click confirms and stages deletion')
+    assert.equal(del(observe()), true, 'observes pending-delete even with successor b open')
+    assert.equal(del.receipt?.id, 'a')
+    assert.equal(del.receipt?.part, 'pending-delete')
+
+    const undo = openMountedReport({kind:'open-report',id:'a',navigation:'undo'}, observe(), page, drawn, ()=>true)!
+    assert.equal(undo(observe()), false)
+    assert.equal(undo(observe()), true)
+    assert.deepEqual(undo.receipt, {id:'a', part:'undone'})
+  } finally {
+    releasePage(); releaseUndo()
+    hostStore.setState(originalHost,true); useView.setState(originalView,true)
   }
 })

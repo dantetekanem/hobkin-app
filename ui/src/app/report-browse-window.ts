@@ -109,13 +109,20 @@ export function openMountedReportBrowse(action: BrowseReportsAction, before: UiD
           break
         }
         case 'more': if (!list.remaining || !one(root,'[data-report-more]')) return 'unavailable'; drawnBefore = list.rows.length; list.more(); break
-        case 'close': if (!close || !present(close)) return 'unavailable'; expectedId = null; close.click(); break
+        case 'close':
+          if (close && present(close)) { expectedId = null; close.click() }
+          else if (list.close) { expectedId = null; list.close() }
+          else return 'unavailable'
+          break
         case 'newer': case 'older': {
+          const delta = action.op === 'newer' ? -1 : 1
           const button = action.op === 'newer' ? prev : next
-          const target = neighbor(list.filtered,action.id,action.op === 'newer' ? -1 : 1)
-          if (!button || !present(button) || !target || publishedReport(target.id) !== target) return 'unavailable'
+          const target = neighbor(list.filtered,action.id,delta)
+          if (!target || publishedReport(target.id) !== target) return 'unavailable'
           expectedId = target.id
-          button.click()
+          if (button && present(button)) button.click()
+          else if (list.step) list.step(delta)
+          else return 'unavailable'
           if (useReports.getState().openId !== expectedId) return 'unavailable'
           break
         }
@@ -149,7 +156,9 @@ export function openMountedReportBrowse(action: BrowseReportsAction, before: UiD
     const draft = useReportReply.getState().report
     const discussed = !!draft && draft.id === list.selected && (!draft.kind || draft.kind === 'report')
     if (action.op === 'discuss' && (!discussed || draft !== discussedDraft)) return 'unavailable'
+    const hasNewer = prev ? !prev.matches(':disabled') : Boolean(list.selected && neighbor(list.filtered, list.selected, -1))
+    const hasOlder = next ? !next.matches(':disabled') : Boolean(list.selected && neighbor(list.filtered, list.selected, 1))
     return { kind:list.kind, category:list.category, routine:list.routine, title:list.title, unread:list.unread, counts:list.counts, categories:list.categories, rows:list.rows, remaining:list.remaining, selected:list.selected,
-      reader: article ? { shortAvailable:!!shortOf(publishedReport(list.selected!)!), short:!!article.querySelector('[data-report-drive-part="short"]'), full:!!article.querySelector('[data-report-drive-part="full"]'), newer:!!prev && !prev.matches(':disabled'), older:!!next && !next.matches(':disabled'), discussed, folds:folds.map((f,i) => ({index:i+1,label:one(f,':scope > summary')?.textContent ?? '',open:f.open})) } : null }
+      reader: article ? { shortAvailable:!!shortOf(publishedReport(list.selected!)!), short:!!article.querySelector('[data-report-drive-part="short"]'), full:!!article.querySelector('[data-report-drive-part="full"]'), newer:hasNewer, older:hasOlder, discussed, folds:folds.map((f,i) => ({index:i+1,label:one(f,':scope > summary')?.textContent ?? '',open:f.open})) } : null }
   }
 }

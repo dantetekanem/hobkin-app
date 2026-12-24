@@ -191,8 +191,8 @@ function changeMountedDelete(action: OpenReportAction, before: UiDriveObservatio
   const selected = useReports.getState(), report = staging ? publishedReport(action.id) : undefined
   let pending = staging ? undefined : pendingReport(action.id)
   if (!origin || !clear(before) || !mayAct() || before.routeKey !== 'reports' || before.screen !== 'reports' || useView.getState().screen !== 'reports') return
-  if (staging ? !report || selected.openId !== action.id || before.selection !== `reports:${action.id}` : !pending || selected.openId !== null || before.selection !== null) return
-  let rootOwner: HTMLElement | undefined, restored: ReturnType<typeof publishedReport>, clicked = false, invalid = false
+  if (staging ? !report || selected.openId !== action.id || before.selection !== `reports:${action.id}` : !pending || selected.openId === action.id) return
+  let rootOwner: HTMLElement | undefined, restored: ReturnType<typeof publishedReport>, asked = false, clicked = false, invalid = false
   const current = () => {
     const host = source()
     return !!host && host.home === origin.home && host.owner === origin.owner && host.epoch === origin.epoch
@@ -211,10 +211,9 @@ function changeMountedDelete(action: OpenReportAction, before: UiDriveObservatio
     rootOwner = root
     if (root.querySelectorAll('[data-saved-run]').length) return false
     const state = useReports.getState()
-    if (state.selectionRevision !== selected.selectionRevision) { invalid = true; return false }
     const undo = pending && [...root.querySelectorAll<HTMLElement>('button[data-report-drive-undo]')].filter(node => committedReportUndo(node) === pending)
     if (clicked) {
-      if (state.openId !== null || observed.selection !== null || !pending) { invalid = true; return false }
+      if (state.openId === action.id || observed.selection === `reports:${action.id}` || !pending) { invalid = true; return false }
       if (staging) {
         if (pendingReport(action.id) !== pending) { invalid = true; return false }
         if (!undo || undo.length !== 1 || !control(undo[0])) return false
@@ -225,28 +224,43 @@ function changeMountedDelete(action: OpenReportAction, before: UiDriveObservatio
       }
       return true
     }
+    if (state.selectionRevision !== selected.selectionRevision) { invalid = true; return false }
     if (staging) {
-      if (state.selectionRevision !== selected.selectionRevision || state.openId !== action.id || observed.selection !== `reports:${action.id}` || publishedReport(action.id) !== report) { invalid = true; return false }
+      if (state.openId !== action.id || observed.selection !== `reports:${action.id}` || publishedReport(action.id) !== report) { invalid = true; return false }
       const reader = unique(root, '[data-reader]')
       if (!reader || !drawn(reader) || reader.getAttribute('data-reader') !== action.id) return false
       const readerPage = unique(reader, '[data-reader-page]')
       if (!readerPage || readerPage.getAttribute('data-reader-page') !== action.id) return false
       const article = unique(readerPage, '[data-report-drive-page]')
       if (!article || !exposed(article) || committedReportPage(article)?.report !== report) return false
+      if (asked) {
+        const confirm = unique(reader, 'button[data-report-drive-delete-confirm]')
+        if (!control(confirm) || !mayAct() || !current()) return false
+        confirm.click()
+        pending = pendingReport(action.id)
+        if (!pending) invalid = true
+        clicked = true
+        return false
+      }
       const button = unique(reader, 'button[data-report-drive-delete]')
       if (!control(button) || !mayAct() || !current()) return false
       button.click()
       pending = pendingReport(action.id)
-      if (!pending) invalid = true
+      if (pending) {
+        clicked = true
+      } else {
+        asked = true
+      }
+      return false
     } else {
-      if (!pending || pendingReport(action.id) !== pending || state.openId !== null || observed.selection !== null) { invalid = true; return false }
+      if (!pending || pendingReport(action.id) !== pending || state.openId === action.id) { invalid = true; return false }
       if (!undo || undo.length !== 1 || !control(undo[0]) || !mayAct() || !current() || pendingReport(action.id) !== pending) return false
       undo[0].click()
       restored = publishedReport(action.id)
       if (!restored) invalid = true
+      clicked = true
+      return false
     }
-    clicked = true
-    return false
   }
   return landing
 }

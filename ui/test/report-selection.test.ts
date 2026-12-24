@@ -29,6 +29,20 @@ test('a visit waits for readiness and the first eligible filtered report, then s
   stop()
 })
 
+test('a visit prefers the newest unread report, falling back to the newest when all are read', async () => {
+  const readLatest = { ready: true, inbox: createInbox([old, latest], ['new']), kind: 'all' as const, title: '', unreadOnly: false, kept: new Set<string>(), openId: null as string | null, selectionRevision: 0, open: (id: string) => { readLatest.openId = id } }
+  const stopUnread = visitReports(() => readLatest, () => () => {})
+  await Promise.resolve()
+  assert.equal(readLatest.openId, 'old', 'picks the newest unread report over a newer read one')
+  stopUnread()
+
+  const allRead = { ready: true, inbox: createInbox([old, latest], ['old', 'new']), kind: 'all' as const, title: '', unreadOnly: false, kept: new Set<string>(), openId: null as string | null, selectionRevision: 0, open: (id: string) => { allRead.openId = id } }
+  const stopFallback = visitReports(() => allRead, () => () => {})
+  await Promise.resolve()
+  assert.equal(allRead.openId, 'new', 'falls back to newest report when all are read')
+  stopFallback()
+})
+
 test('explicit close, selection, and unmount win over queued defaults', async () => {
   for (const choice of ['close', 'restored', 'retained', 'unmount']) {
     const state = { ready: true, inbox: createInbox([latest]), kind: 'all' as const, title: '', unreadOnly: false, kept: new Set<string>(), openId: null as string | null, selectionRevision: 0, open: (id: string) => { state.openId = id } }

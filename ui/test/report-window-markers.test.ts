@@ -5,13 +5,17 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { savedCodemode } from '../src/features/agent-activity/codemode.ts'
 import { SavedEntryStep } from '../src/features/reports/SavedRun.tsx'
 import { Reader } from '../src/features/reports/Reader.tsx'
+const LONG_BODY = `Private full account. ${'Detailed verification paragraph explaining every check that ran during this job. '.repeat(30)}`
 const props = {
   report:{id:'report-exact',title:'Same title',body:'Private full account.',outcome:'completed'},
-  at:1,of:1,onStep:()=>{},onClose:()=>{},onReply:()=>{},
+  onReply:()=>{},
 }
 
-test('the real reader marks only rendered report parts, and short is native first view',()=>{
-  const short = renderToStaticMarkup(createElement(Reader,{...props,report:{...props.report,short:'Private short account.'}}))
+test('the real reader marks only rendered report parts, and leads with short only on long non-critical reports',()=>{
+  const shortOnBrief = renderToStaticMarkup(createElement(Reader,{...props,report:{...props.report,short:'Private short account.'}}))
+  assert.match(shortOnBrief,/data-report-drive-part="full"/)
+  assert.doesNotMatch(shortOnBrief,/data-report-drive-part="short"|data-ui-drive-control="report-full"/)
+  const short = renderToStaticMarkup(createElement(Reader,{...props,report:{...props.report,body:LONG_BODY,short:'Private short account.'}}))
   assert.match(short,/data-reader="report-exact"/)
   assert.match(short,/data-report-drive-page="true"/)
   assert.match(short,/data-report-drive-part="short"/)

@@ -1,13 +1,15 @@
-import { ExternalLink } from 'lucide-react'
-import { createContext, memo, useContext, useMemo, type ComponentProps } from 'react'
+import { ChevronDown, ExternalLink } from 'lucide-react'
+import { createContext, memo, useContext, useMemo, useState, type ComponentProps } from 'react'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { cn } from '@/lib/utils.ts'
 import { CARD_ROW, LinkCard, cardName, onlyWebPictures, rehypeCardLines } from '../viewer/link-card.ts'
 import { localPathOf, rehypeCodePaths, remarkFilePaths } from '../viewer/paths.ts'
 import { bindNativeDestination } from '../viewer/native-link.ts'
 import { ShownFile } from '../viewer/shown-file.ts'
 import { keepSlackLinks } from '../viewer/slack-links.ts'
 import { foldsOf, type ReportPart } from './folds.ts'
+import { foldLabel } from './reader-model.ts'
 import { reportLinkOf } from './report-link.ts'
 import { extractFoldOnlyLinks, standaloneWebLinks, type ReportLinkItem } from './report-links.ts'
 import { reportTextBlocks } from './text-selection-binding.ts'
@@ -36,26 +38,24 @@ const PRE =
   'my-4 overflow-x-auto rounded-2xl bg-code-bg px-4 py-3 font-mono text-[13px] leading-[1.7] text-code-text [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-[13px]'
 
 const LINK = 'underline decoration-border-strong underline-offset-[3px] transition-colors duration-[160ms] ease-[ease] hover:decoration-foreground'
-const WEB_LINK = 'break-words text-primary underline decoration-primary/45 underline-offset-[3px] transition-colors duration-[160ms] ease-[ease] hover:decoration-primary'
-const LINK_CHIP =
-  'group inline-flex max-w-full items-center gap-2 rounded-xl border border-border bg-surface-2/40 px-3 py-1.5 text-[13px] leading-snug text-foreground no-underline transition-colors duration-[160ms] ease-[ease] hover:border-border-strong hover:bg-surface-2/80'
+const WEB_LINK = 'break-words text-foreground underline decoration-border-strong underline-offset-[3px] transition-colors duration-[160ms] ease-[ease] hover:decoration-foreground'
 
 const isWebHref = (href: string | undefined): href is string => typeof href === 'string' && /^https?:\/\//i.test(href)
 
-/** Clickable native link chips for standalone report URLs and links surfaced from folds or short views. */
+/** Plain inline underlined links for standalone report URLs and links surfaced from folds, with no boxes. */
 export function ReportLinkStrip({ links, className = '' }: { links: readonly ReportLinkItem[]; className?: string }) {
   if (links.length === 0) return null
   return (
-    <div data-report-link-strip="" className={`flex flex-wrap items-center gap-2 ${className}`.trim()}>
+    <div data-report-link-strip="" className={`flex flex-wrap items-baseline gap-x-4 gap-y-1.5 text-[15px] leading-snug ${className}`.trim()}>
       {links.map((item) => (
-        <a key={item.href} href={item.href} target="_blank" rel="noopener noreferrer" title={item.href} data-report-link-chip="" data-ui-native-address="" className={LINK_CHIP}>
-          <span className="min-w-0 truncate font-medium">{item.label}</span>
+        <a key={item.href} href={item.href} target="_blank" rel="noopener noreferrer" title={item.href} data-report-link-chip="" data-ui-native-address="" className="group inline-flex max-w-full items-baseline gap-1.5 text-foreground no-underline">
+          <span className="min-w-0 truncate underline decoration-border-strong underline-offset-[3px] transition-colors group-hover:decoration-foreground">{item.label}</span>
           {item.label !== item.host ? (
-            <span className="shrink-0 text-[12px] text-muted-foreground">{item.host}</span>
+            <span className="shrink-0 text-[13px] text-muted-foreground">{item.host}</span>
           ) : item.path ? (
-            <span className="min-w-0 truncate text-[12px] text-muted-foreground">{item.path}</span>
+            <span className="min-w-0 truncate text-[13px] text-muted-foreground">{item.path}</span>
           ) : null}
-          <ExternalLink className="size-3 shrink-0 text-muted-foreground transition-colors group-hover:text-foreground" aria-hidden="true" />
+          <ExternalLink className="size-3 shrink-0 self-center text-muted-foreground transition-colors group-hover:text-foreground" aria-hidden="true" />
         </a>
       ))}
     </div>
@@ -78,7 +78,7 @@ function Link({ node: _node, href, children, ...props }: ComponentProps<'a'> & {
       return (
         <a {...props} href={href} target="_blank" rel="noopener noreferrer" data-ui-native-address="" className={WEB_LINK}>
           {children}
-          <ExternalLink className="ml-0.5 inline size-3 shrink-0 align-[-0.12em] opacity-75" aria-hidden="true" />
+          <ExternalLink className="ml-0.5 inline size-3 shrink-0 align-[-0.12em] opacity-70" aria-hidden="true" />
         </a>
       )
     }
@@ -101,10 +101,10 @@ function Link({ node: _node, href, children, ...props }: ComponentProps<'a'> & {
   )
 }
 
-const PARAGRAPH = 'my-3 first:mt-0 last:mb-0'
+const PARAGRAPH = 'my-[15px] first:mt-0 last:mb-0'
 const components: Components = {
   // Pictures of web pages on lines of their own draw side by side as a row of cards (`link-card.ts`), and standalone
-  // web URLs on their own lines draw as clickable link chips rather than raw URL strings.
+  // web URLs on their own lines draw as clean clickable links rather than raw URL strings.
   p: ({ node, className: given, ...props }) => {
     if (onlyWebPictures(node)) return <div className={`mt-3 first:mt-0 ${CARD_ROW}`}>{props.children}</div>
     const links = standaloneWebLinks(node)
@@ -113,14 +113,14 @@ const components: Components = {
       if (element) { const revision = {}; reportTextBlocks.set(element, revision); return () => { if (reportTextBlocks.get(element) === revision) reportTextBlocks.delete(element) } }
     }} className={given ? `${given} ${PARAGRAPH}` : PARAGRAPH} />
   },
-  h1: styled('h1', 'mt-7 mb-2 font-heading text-[20px] leading-snug font-semibold first:mt-0'),
-  h2: styled('h2', 'mt-7 mb-2 font-heading text-[17px] leading-snug font-semibold first:mt-0'),
-  h3: styled('h3', 'mt-5 mb-1.5 font-heading text-[15px] leading-snug font-semibold first:mt-0'),
+  h1: styled('h1', 'mt-7 mb-2 font-heading text-[21px] leading-snug font-semibold first:mt-0'),
+  h2: styled('h2', 'mt-7 mb-2 font-heading text-[18px] leading-snug font-semibold first:mt-0'),
+  h3: styled('h3', 'mt-5 mb-1.5 font-heading text-[16px] leading-snug font-semibold first:mt-0'),
   h4: styled('h4', 'mt-5 mb-1.5 font-heading text-[15px] leading-snug font-medium first:mt-0'),
-  ul: styled('ul', 'my-3 list-disc pl-5 [&_ul]:my-1'),
-  ol: styled('ol', 'my-3 list-decimal pl-5 [&_ol]:my-1'),
+  ul: styled('ul', 'my-[15px] list-disc pl-5 [&_ul]:my-1'),
+  ol: styled('ol', 'my-[15px] list-decimal pl-5 [&_ol]:my-1'),
   li: styled('li', 'my-1 pl-1 marker:text-muted-foreground'),
-  blockquote: styled('blockquote', 'my-3 border-l-2 border-border-strong pl-3 text-muted-foreground'),
+  blockquote: styled('blockquote', 'my-[15px] border-l-2 border-border-strong pl-3.5 text-muted-foreground'),
   hr: styled('hr', 'my-6 border-border'),
   strong: styled('strong', 'font-semibold'),
   em: styled('em', 'italic'),
@@ -132,7 +132,7 @@ const components: Components = {
   // A wide table scrolls by itself and never widens the reader.
   table: ({ node: _node, ...props }) => (
     <div className="my-4 overflow-x-auto">
-      <table {...props} className="w-full border-collapse text-[14px]" />
+      <table {...props} className="w-full border-collapse text-[15px]" />
     </div>
   ),
   a: Link,
@@ -157,6 +157,35 @@ const rehypePlugins = [rehypeCodePaths, rehypeCardLines]
 /** What a fold's label may hold of Markdown: marks within a line. Anything else in it shows as its words. */
 const LABEL_MARKS = ['strong', 'em', 'del', 'code', 'a']
 
+/** Plain gold disclosure ("See more" / "See less" for Verification/Details), no box, body matches main text. */
+function ReportFold({ part }: { part: Extract<ReportPart, { kind: 'fold' }> }) {
+  const [open, setOpen] = useState(part.open)
+  const label = foldLabel(part.summary, open)
+  const isGeneric = label === 'See more' || label === 'See less'
+
+  return (
+    <details
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+      className="mt-[17px] first:mt-0"
+    >
+      <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-sm text-[15.5px] font-medium text-sun-fg transition-opacity hover:opacity-80 focus-visible:outline [&::-webkit-details-marker]:hidden">
+        {isGeneric ? (
+          <span>{label}</span>
+        ) : (
+          <ReactMarkdown remarkPlugins={plugins} rehypePlugins={rehypePlugins} components={components} urlTransform={keepReportLinks} allowedElements={LABEL_MARKS} unwrapDisallowed>
+            {part.summary}
+          </ReactMarkdown>
+        )}
+        <ChevronDown aria-hidden="true" className={cn('size-4 shrink-0 transition-transform duration-[160ms] ease-out', open && 'rotate-180')} />
+      </summary>
+      <div className="mt-3">
+        <Parts parts={part.parts} />
+      </div>
+    </details>
+  )
+}
+
 function Parts({ parts, foldLinks = [] }: { parts: readonly ReportPart[]; foldLinks?: readonly ReportLinkItem[] }) {
   const firstFold = foldLinks.length > 0 ? parts.findIndex((part) => part.kind === 'fold') : -1
   return (
@@ -167,18 +196,9 @@ function Parts({ parts, foldLinks = [] }: { parts: readonly ReportPart[]; foldLi
             {part.text}
           </ReactMarkdown>
         ) : (
-          <div key={index} className="my-4">
-            {index === firstFold ? <ReportLinkStrip links={foldLinks} className="mb-3" /> : null}
-            <details open={part.open} className="rounded-xl border border-border bg-surface-2/20 px-3.5 py-2.5 [&[open]>summary]:mb-2">
-              <summary className="cursor-pointer rounded-sm text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline">
-                <ReactMarkdown remarkPlugins={plugins} rehypePlugins={rehypePlugins} components={components} urlTransform={keepReportLinks} allowedElements={LABEL_MARKS} unwrapDisallowed>
-                  {part.summary}
-                </ReactMarkdown>
-              </summary>
-              <div className="mt-2">
-                <Parts parts={part.parts} />
-              </div>
-            </details>
+          <div key={index}>
+            {index === firstFold ? <ReportLinkStrip links={foldLinks} className="my-3" /> : null}
+            <ReportFold part={part} />
           </div>
         ),
       )}

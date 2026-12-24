@@ -72,12 +72,7 @@ test('the public command reads the mounted report rather than the title, request
   // report identity inspection, store selection, native dwell lifetime and socket are production code.
   const {commitReportPage} = await import('../src/features/reports/report-drive-binding.ts')
   const {commitReportList,reportCloseRow} = await import('../src/features/reports/report-browse-binding.ts')
-  const {filterOf,filterReports,newestFirst,categoriesOf,countKinds,summarize} = await import('../src/features/reports/inbox.ts')
-  const {commitBriefing}=await import('../src/features/reports/report-briefing-binding.ts')
-  const {briefingReceipt}=await import('../src/features/reports/briefing-receipt.ts')
-  const {sinceLastLook,needsAttention,outcomeWeek,catchUpOffered}=await import('../src/features/reports/briefing.ts')
-  const {watchFirstReport}=await import('../src/features/reports/store.ts')
-  let renderBriefing=true, releaseBriefing=()=>{}, briefingNode: Node|undefined
+  const {filterOf,filterReports,newestFirst,categoriesOf,countKinds} = await import('../src/features/reports/inbox.ts')
   const {useReportReply,replyToReport} = await import('../src/features/reports/reply.ts')
   const {shortOf} = await import('../src/features/reports/report.ts')
   type Node = ReturnType<typeof page.element>
@@ -128,7 +123,7 @@ test('the public command reads the mounted report rather than the title, request
   function commit() {
     const screen=useView.getState().screen
     if(page.mounted()!==screen) {
-      clearReader();releaseList();releaseBriefing();briefingNode=undefined;listRoot=undefined;drop(root);root=undefined
+      clearReader();releaseList();listRoot=undefined;drop(root);root=undefined
       page.mount(screen,screen==='routines'?'fixture-routine':undefined)
       if(screen==='routines') {
         const control=page.element({reportRoutineScope:'fixture-routine'})
@@ -160,12 +155,6 @@ test('the public command reads the mounted report rather than the title, request
     for(const row of visible)append(listRoot,{reportRow:row.id})
     if(list.length>visible.length)append(listRoot,{reportMore:''})
     releaseList=commitReportList(root as unknown as HTMLElement,{reports:state.inbox.reports,filtered:list,kind:state.kind,category:state.category,routine:state.routineId,title:state.title,unread:state.unreadOnly,counts,categories,rows:visible.map(row=>row.id),remaining:list.length-visible.length,selected:report?.id??null,chooseKind,chooseCategory,chooseTitle,more})
-    releaseBriefing();drop(briefingNode);briefingNode=undefined
-    if(!report&&renderBriefing) {
-      const now=Date.now(), read=state.inbox.read
-      briefingNode=append(root,{reportBriefing:''})
-      releaseBriefing=commitBriefing(briefingNode as unknown as HTMLElement,{list,read,receipt:briefingReceipt({summary:summarize(list,read),fresh:sinceLastLook(list,read,[]),sources:needsAttention(list,read),days:outcomeWeek(list,now),now,offered:catchUpOffered(list,read),actionItems:0,agents:[],held:[]})})
-    }
     page.changed()
     if((report?.id??null)===mountedReport) {
       if(report && article && mountedPublication!==report){releasePage();releasePage=commitReportPage(article as unknown as HTMLElement,report,shortOf(report));mountedPublication=report}
@@ -225,20 +214,6 @@ test('the public command reads the mounted report rather than the title, request
   const configBefore=readFileSync(join(home,'config.json'),'utf8')
   const messagesBefore=JSON.stringify(store.getState().messages)
   const reportsBefore=Object.fromEntries(readdirSync(join(home,'reports')).map(name=>[name,readFileSync(join(home,'reports',name),'utf8')]))
-  // A real public command must land on the mounted Briefing, not a reader or retained model.
-  const stopVisit=watchFirstReport({read:()=>useView.getState().screen,subscribe:changed=>useView.subscribe(changed)})
-  const beforeBriefingReads=new Set(useReports.getState().inbox.read)
-  const briefingResult=await run('open','reports','--briefing')
-  assert.equal(briefingResult.code,0,briefingResult.err)
-  const briefing=JSON.parse(briefingResult.out).view.reportBriefing
-  assert.equal(useReports.getState().openId,null)
-  assert.deepEqual(useReports.getState().inbox.read,beforeBriefingReads)
-  assert.ok(briefing.attention.some((row:{destination:{id:string}})=>row.destination.id===second))
-  assert.equal(briefing.days.length,7);assert.ok(briefing.days.every((day:{destination:unknown})=>day.destination===null))
-  assert.deepEqual(briefing.now[0].destination,{kind:'screen',id:'actions'})
-  renderBriefing=false;commit()
-  await failure(/timeout|not observed|unavailable/i,'open','reports','--briefing')
-  renderBriefing=true;commit();stopVisit()
   // Retained catch-up evidence is inspected on a separate isolated home (no host or model run).
   const requestHome=join(temp,'request-home');initialize(requestHome,{cwd:temp});mkdirSync(join(requestHome,'runtime'),{recursive:true})
   const status=(...args:string[])=>run('reports','catch-up','status','--home',requestHome,...args)

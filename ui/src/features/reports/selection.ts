@@ -7,15 +7,10 @@ interface Selection extends ListState {
   open: (id: string) => void
 }
 
-// The explicit Briefing route must suppress the default first-reader selection on entry.
-let briefingVisit = false
-export const preferBriefingVisit = () => { briefingVisit = true }
-
 /** One mounted Reports visit; explicit choices and restoration always take precedence. */
 export function visitReports(read: () => Selection, subscribe: (changed: () => void) => () => void): () => void {
   const revision = read().selectionRevision
-  let pending = read().openId === null && !briefingVisit
-  briefingVisit = false
+  let pending = read().openId === null
   let queued = false
   const changed = () => {
     if (!pending || queued) return
@@ -27,7 +22,8 @@ export function visitReports(read: () => Selection, subscribe: (changed: () => v
       const state = read()
       if (state.openId || state.selectionRevision !== revision) { pending = false; return }
       if (!state.ready) return
-      const first = filterReports(newestFirst(state.inbox.reports), filterOf(state))[0]
+      const listed = filterReports(newestFirst(state.inbox.reports), filterOf(state))
+      const first = listed.find((report) => !state.inbox.read.has(report.id)) ?? listed[0]
       if (!first) return
       pending = false
       state.open(first.id)

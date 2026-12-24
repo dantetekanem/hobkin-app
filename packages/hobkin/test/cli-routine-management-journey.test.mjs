@@ -41,14 +41,12 @@ test('public exact draft/delete handoffs and timing saves share one authenticate
   const actions = [];
   const status = {draft:'unsent',template:'unsent',repair:'unsent',delete:'confirmation-required',confirm:'human-handoff',cancel:'cancelled'};
   let forged = false, mixed = false;
-  const summary={label:'Fixture only',detail:'No runs',destination:null};
-  const reportBriefing={headline:'Fixture briefing',sinceLastLook:null,attention:[],attentionMore:0,days:Array.from({length:7},()=>summary),now:[summary],agentsMore:0,catchUpOffered:false};
   window.on('message',data=>{
     const request = JSON.parse(String(data));
     actions.push(request.action);
-    const { kind,op,id } = request.action;
+    const { op,id } = request.action;
     const routineDefinition={op,id:id??null,status:forged?'deleted':status[op]};
-    const receipt=kind==='report-briefing'?{...view,screen:'reports',reportBriefing,...(mixed?{routineDefinition:{op:'draft',id:null,status:'unsent'}}:{})}:{...view,routineDefinition,...(mixed?{reportBriefing}:{})};
+    const receipt={...view,routineDefinition,...(mixed?{reportBrowse:{kind:'all'}}:{})};
     window.send(JSON.stringify({type:'ui-receipt',id:request.id,ok:true,view:receipt}));
   });
   const runCli=(...args)=>new Promise((resolve,reject)=>{
@@ -56,10 +54,6 @@ test('public exact draft/delete handoffs and timing saves share one authenticate
     let stdout='',stderr='';child.stdout.on('data',c=>stdout+=c);child.stderr.on('data',c=>stderr+=c);child.on('error',reject);child.on('close',code=>resolve({code,stdout,stderr}));
   });
   const run=(...args)=>runCli('routines',...args);
-  const briefing=await runCli('open','reports','--briefing');
-  assert.equal(briefing.code,0,briefing.stderr);
-  assert.deepEqual(JSON.parse(briefing.stdout).view.reportBriefing,reportBriefing);
-  assert.deepEqual(actions.at(-1),{kind:'report-briefing'});
   const broken='broken:'+'a'.repeat(64);
   for(const [args,op,id] of [ [ ['draft'],'draft',null ], [ ['draft','--template','one-template'],'template','one-template' ], [ ['draft','--repair',broken],'repair',broken ], [ ['delete','fixture'],'delete','fixture' ], [ ['delete','fixture','--cancel'],'cancel','fixture' ], [ ['delete','fixture','--confirm'],'confirm','fixture' ] ]){
     const result=await run(...args);assert.equal(result.code,0,result.stderr);
@@ -70,10 +64,9 @@ test('public exact draft/delete handoffs and timing saves share one authenticate
   forged=true;
   assert.notEqual((await run('delete','fixture','--confirm')).code,0);
   assert.notEqual((await run('draft','--send')).code,0);
-  assert.equal(actions.length,8);
+  assert.equal(actions.length,7);
   forged=false; mixed=true;
   assert.notEqual((await run('draft')).code,0);
-  assert.notEqual((await runCli('open','reports','--briefing')).code,0);
   mixed=false;
   assert.equal(writes,0);
   const draft=await run('times','fixture','--at','08:00');

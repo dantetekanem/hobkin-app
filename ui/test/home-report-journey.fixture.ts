@@ -58,7 +58,7 @@ test('click the exact Home card, inspect the real committed saved run, and retur
   const board={...boardOf(null),widgets:boardOf(null).widgets.filter(w=>w.kind==='stage')}
   function Fixture(){
     const screen=useView(s=>s.screen), id=useReports(s=>s.openId), report=useReports(s=>s.inbox.reports.find(r=>r.id===id))
-    return createElement('div',{'data-ui-drive-content':screen,key:screen},screen==='home'?createElement(HomeView,{model,board}):report?createElement('div',{'data-report-drive-root':true},createElement(Reader,{report,at:1,of:2,onStep:()=>{},onClose:()=>useReports.getState().close(),onReply:()=>{throw Error('Unexpected reply')}})):null)
+    return createElement('div',{'data-ui-drive-content':screen,key:screen},screen==='home'?createElement(HomeView,{model,board}):report?createElement('div',{'data-report-drive-root':true},createElement(Reader,{report,onReply:()=>{throw Error('Unexpected reply')}})):null)
   }
   const mounted=await mountView(()=>createElement(Fixture),true)
   try {

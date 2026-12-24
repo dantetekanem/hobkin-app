@@ -1,29 +1,32 @@
-import { ChevronDown, ChevronLeft, ChevronRight, MessagesSquare, Trash, X } from 'lucide-react'
+import { ArrowRight, ChevronDown, MessagesSquare, Trash } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { slideVariants } from './slide.ts'
-import { SavedRun } from './SavedRun.tsx'
-import { watchReportRead } from './store.ts'
-import { commitReportPage } from './report-drive-binding.ts'
-import { useStill } from './still.ts'
 import { Button } from '@/components/ui/button.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
+import { useHost } from '@/lib/host/hooks.ts'
 import { cn } from '@/lib/utils.ts'
-import { kindOf, plainLine, readerParts, shortOf, sourceOf, type Report, type Triage, type TriageLevel } from './report.ts'
-import { extractReportLinks, extractWebLinks } from './report-links.ts'
-import { OpenReport, ReportLinkStrip, ReportMarkdown } from './ReportMarkdown.tsx'
+import { formatRunCost, formatRunDuration } from './how-it-ran.ts'
+import { readerHeadline, shouldLeadWithShort } from './reader-model.ts'
+import { commitReportPage } from './report-drive-binding.ts'
+import { plainLine, readerParts, shortOf, type Report, type Tone } from './report.ts'
+import { OpenReport, ReportMarkdown } from './ReportMarkdown.tsx'
+import { runFactsCache, type RunFacts } from './run-facts.ts'
+import { SavedRun } from './SavedRun.tsx'
+import { slideVariants } from './slide.ts'
+import { useStill } from './still.ts'
+import { useReports, watchReportRead } from './store.ts'
 import { clockTime, dayLabel, timeOf } from './time.ts'
-import { KIND_NAME, TONE_NAME, TONE_TEXT, kindIconOf } from './Tone.tsx'
+import { kindIconOf } from './Tone.tsx'
 
 interface ReaderProps {
   report: Report
   /** Which way the last move went: 1 to an older report, from the right, -1 to a newer one, from the left. */
   direction?: number
-  /** Its place in the list as it is filtered now, counted from 1. Zero when the filter hides it. */
-  at: number
-  of: number
-  onStep: (delta: 1 | -1) => void
-  onClose: () => void
+  /** Whether another unread report exists in the current list for Next unread (`n`). */
+  hasNextUnread?: boolean
+  /** Incremented by the parent when keyboard Backspace/Delete asks to confirm deletion. */
+  deleteAsk?: number
+  onNextUnread?: () => void
   onReply: () => void
   onDelete?: () => void
   /** Opens the report a link in this one names (069-report-catch-up). Keep it stable, so the report is not drawn again. */
@@ -31,27 +34,82 @@ interface ReaderProps {
 }
 
 /**
- * A report, open: a card in the strip beside the week (`slide.ts`). From the week, the whole card slides in. From
- * one report to another the box stays where it is, and only the report inside it slides, the same way and as fast,
- * clipped by the box. Nothing else moves on its own. The box holds the keyboard while it is open.
+ * A report, open: full-width plain text inside its card beside the list. One line at the top carries the source,
+ * timestamp, run facts and "How it ran" alongside Next unread, Discuss and Delete (which asks inline first, with
+ * Keep it under the pointer). No boxes, no "Critical"/"Useful" labels, no close button.
  */
-export function Reader({ report, direction = 0, at, of, onStep, onClose, onReply, onDelete, onOpenReport }: ReaderProps) {
+export function Reader({
+  report,
+  direction = 0,
+  hasNextUnread = false,
+  deleteAsk = 0,
+  onNextUnread,
+  onReply,
+  onDelete,
+  onOpenReport,
+}: ReaderProps) {
   const [saved, setSaved] = useState<string | null>(null)
-  useEffect(() => setSaved(null), [report.id])
+  const [confirmingDelete, setConfirmingDelete] = useState(false)
+  const sample = useReports((state) => state.sample)
+  const home = useHost((state) => state.home)
+  const epoch = useHost((state) => state.epoch)
+  const link = useHost((state) => state.link)
+  const [facts, setFacts] = useState<RunFacts | null>(() =>
+    !sample && home && link === 'open' ? runFactsCache.peek(home, epoch, report) : null,
+  )
+
+  useEffect(() => {
+    setSaved(null)
+    setConfirmingDelete(false)
+  }, [report.id])
+
+  useEffect(() => {
+    if (deleteAsk > 0 && onDelete) setConfirmingDelete(true)
+  }, [deleteAsk, onDelete])
+
   useEffect(() => watchReportRead(report.id), [report.id])
+
+  useEffect(() => {
+    if (sample || !home || link !== 'open') {
+      setFacts(null)
+      return
+    }
+    const cached = runFactsCache.peek(home, epoch, report)
+    setFacts(cached)
+    if (cached !== null) return
+    let cancelled = false
+    void runFactsCache.read(home, epoch, report).then((next) => {
+      if (!cancelled) setFacts(next)
+    })
+    return () => { cancelled = true }
+  }, [sample, home, epoch, link, report])
+
   const backToReport = () => {
     setSaved(null)
     requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-reader="${CSS.escape(report.id)}"]`)?.focus({ preventScroll: true }))
   }
+
   const still = useStill()
   const slides = useMemo(() => slideVariants(still), [still])
+  const { triage, markdown } = useMemo(() => readerParts(report), [report])
+  const heading = useMemo(() => readerHeadline(report, triage), [report, triage])
 
   return (
     <div
       data-reader={report.id}
       onKeyDownCapture={event => {
-        if (event.key === 'v' && !event.metaKey && !event.ctrlKey && !event.altKey && !(event.target as Element).closest('[data-saved-run]')) {
-          event.preventDefault(); event.stopPropagation(); setSaved(report.id)
+        if ((event.target as Element).closest('[data-saved-run]')) return
+        if (confirmingDelete && event.key === 'Escape' && !event.metaKey && !event.ctrlKey && !event.altKey) {
+          event.preventDefault()
+          event.stopPropagation()
+          setConfirmingDelete(false)
+          return
+        }
+        if (event.key === 'v' && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+          event.preventDefault()
+          event.stopPropagation()
+          setConfirmingDelete(false)
+          setSaved(report.id)
         }
       }}
       tabIndex={-1}
@@ -59,7 +117,6 @@ export function Reader({ report, direction = 0, at, of, onStep, onClose, onReply
       aria-label={report.title}
       className="pointer-events-auto absolute inset-0 overflow-hidden rounded-[28px] bg-background outline-none"
     >
-      {/* The first report rides in with the box, so it does not slide again inside it. */}
       <AnimatePresence initial={false} custom={direction}>
         <motion.div
           key={report.id}
@@ -69,178 +126,230 @@ export function Reader({ report, direction = 0, at, of, onStep, onClose, onReply
           initial="enter"
           animate="center"
           exit="exit"
-          className="scroll-quiet absolute inset-0 overflow-y-auto overscroll-contain px-8 pt-[72px] pb-14 @max-[800px]:px-6"
+          className="scroll-quiet absolute inset-0 overflow-y-auto overscroll-contain px-8 pt-5 pb-[30px] @max-[800px]:px-6"
         >
+          <TopBar
+            report={report}
+            tone={heading.tone}
+            facts={facts}
+            hasNextUnread={hasNextUnread}
+            confirmingDelete={confirmingDelete}
+            onOpenSaved={() => {
+              setConfirmingDelete(false)
+              setSaved(report.id)
+            }}
+            onNextUnread={onNextUnread}
+            onReply={onReply}
+            onAskDelete={onDelete ? () => setConfirmingDelete(true) : undefined}
+            onConfirmDelete={() => {
+              setConfirmingDelete(false)
+              onDelete?.()
+            }}
+            onCancelDelete={() => setConfirmingDelete(false)}
+          />
           <OpenReport value={onOpenReport ?? null}>
-            <Page report={report} />
+            <Page report={report} triage={triage} markdown={markdown} heading={heading} />
           </OpenReport>
-          <div className="mx-auto mt-6 max-w-[660px]"><Button variant="outline" size="sm" data-report-drive-saved-open onClick={() => setSaved(report.id)} title="View saved run (v)">View saved run <Kbd>v</Kbd></Button></div>
         </motion.div>
       </AnimatePresence>
-      <Toolbar reportId={report.id} at={at} of={of} onStep={onStep} onClose={onClose} onReply={onReply} onDelete={onDelete} />
-      {saved === report.id ? <SavedRun key={report.id} report={report} onBack={backToReport} /> : null}
+      {saved === report.id ? <SavedRun key={report.id} report={report} facts={facts} onBack={backToReport} onReply={onReply} /> : null}
     </div>
   )
 }
 
-function Toolbar({ reportId, at, of, onStep, onClose, onReply, onDelete }: Pick<ReaderProps, 'at' | 'of' | 'onStep' | 'onClose' | 'onReply' | 'onDelete'> & {reportId:string}) {
-  return (
-    // The buttons are for the mouse. The keys they name do the same from anywhere in the reader.
-    <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center gap-2 bg-linear-to-b from-background from-55% to-transparent px-4 pt-3.5 pb-6">
-      <div className="pointer-events-auto flex items-center gap-0.5">
-        <StepButton label="Newer report" keys="←" disabled={at <= 1} onClick={() => onStep(-1)}>
-          <ChevronLeft />
-        </StepButton>
-        <StepButton label="Older report" keys="→" disabled={at === 0 || at >= of} onClick={() => onStep(1)}>
-          <ChevronRight />
-        </StepButton>
-        {at > 0 ? (
-          <span className="ml-1.5 text-[12px] text-muted-foreground tabular-nums">
-            {at} of {of}
-          </span>
-        ) : null}
-      </div>
-      <div className="pointer-events-auto ml-auto flex items-center gap-1">
-        {/* Discuss, as on every action item: the report goes with the next message, and nothing is sent until the user sends. */}
-        <Button size="sm" tabIndex={-1} onClick={onReply} data-chat-context-kind="report" data-chat-context-id={reportId} title="Discuss with hobkin (r)">
-          <MessagesSquare aria-hidden="true" />
-          Discuss
-          <Kbd className="bg-primary-foreground/10 text-primary-foreground">r</Kbd>
-        </Button>
-        <Button variant="ghost" size="sm" tabIndex={-1} onClick={onDelete} disabled={!onDelete} data-report-drive-delete title={onDelete ? 'Delete (Backspace)' : 'Deleting reports is not connected yet'}>
-          <Trash aria-hidden="true" />
-          Delete
-          <Kbd>⌫</Kbd>
-        </Button>
-        <Button variant="ghost" size="icon-sm" tabIndex={-1} aria-label="Close the report" title="Close (esc)" onClick={onClose}>
-          <X aria-hidden="true" />
-        </Button>
-      </div>
-    </div>
-  )
-}
-
-function StepButton({ label, keys, disabled, onClick, children }: { label: string; keys: string; disabled: boolean; onClick: () => void; children: ReactNode }) {
-  return (
-    <Button variant="ghost" size="icon-sm" tabIndex={-1} aria-label={label} title={`${label} (${keys})`} disabled={disabled} onClick={onClick}>
-      {children}
-    </Button>
-  )
-}
-
-const OUTCOME_SAYS: Record<string, string> = {
-  completed: 'Finished',
-  findings: 'Finished',
-  no_change: 'Finished with no change',
-  failed: 'Failed',
-  incomplete: 'Stopped early',
-  interrupted: 'Interrupted',
-  cancelled: 'Cancelled',
-}
-
-function Page({ report }: { report: Report }) {
-  const { triage, markdown } = readerParts(report)
+function TopBar({
+  report,
+  tone,
+  facts,
+  hasNextUnread,
+  confirmingDelete,
+  onOpenSaved,
+  onNextUnread,
+  onReply,
+  onAskDelete,
+  onConfirmDelete,
+  onCancelDelete,
+}: {
+  report: Report
+  tone: Tone
+  facts: RunFacts | null
+  hasNextUnread: boolean
+  confirmingDelete: boolean
+  onOpenSaved: () => void
+  onNextUnread?: () => void
+  onReply: () => void
+  onAskDelete?: () => void
+  onConfirmDelete: () => void
+  onCancelDelete: () => void
+}) {
   const at = timeOf(report.at)
   const KindIcon = kindIconOf(report)
-  const kind = KIND_NAME[kindOf(report)]
-  const source = sourceOf(report)
-  // Chosen as the report opens. A short version that lands while it is open shows the next time, so nothing moves under the reader.
-  const [short, setShort] = useState(() => shortOf(report))
+  const metaParts = [
+    at === null ? null : `${dayLabel(at, Date.now())} ${clockTime(at)}`,
+    facts ? formatRunDuration(facts.seconds) : null,
+    facts?.usd !== null && facts?.usd !== undefined ? formatRunCost(facts.usd) : null,
+  ].filter((part): part is string => Boolean(part))
+
+  return (
+    <div className="flex min-h-8 items-center justify-between gap-4">
+      <div className="flex min-w-0 items-center gap-2 text-[13.5px] whitespace-nowrap text-muted-foreground">
+        {tone === 'critical' || tone === 'blocked' ? (
+          <span aria-hidden="true" className={cn('mr-0.5 size-[9px] shrink-0 rounded-full', tone === 'critical' ? 'bg-bad' : 'bg-warn')} />
+        ) : (
+          <KindIcon className="size-3.5 shrink-0" aria-hidden="true" />
+        )}
+        <span className="min-w-0 shrink truncate font-semibold text-foreground">{report.title}</span>
+        {metaParts.map((part, idx) => (
+          <span key={idx} className="inline-flex shrink-0 items-center gap-2">
+            <span aria-hidden="true" className="size-[3px] shrink-0 rounded-full bg-border-strong" />
+            <span className="tabular-nums">{part}</span>
+          </span>
+        ))}
+        <span aria-hidden="true" className="size-[3px] shrink-0 rounded-full bg-border-strong" />
+        <button
+          type="button"
+          tabIndex={-1}
+          data-report-drive-saved-open
+          onClick={onOpenSaved}
+          title="How it ran (v)"
+          className="shrink-0 text-foreground underline decoration-border-strong underline-offset-[3px] transition-colors hover:decoration-foreground"
+        >
+          How it ran
+        </button>
+      </div>
+
+      <div className="flex shrink-0 items-center gap-2">
+        {confirmingDelete ? (
+          <>
+            <span className="mr-1.5 text-[14px] font-semibold text-foreground">Delete this report?</span>
+            <Button
+              size="sm"
+              data-report-drive-delete-confirm
+              onClick={onConfirmDelete}
+              className="rounded-full bg-bad px-3.5 text-[#1b0f0e] hover:bg-bad/90"
+            >
+              Delete
+            </Button>
+            <Button variant="outline" size="sm" onClick={onCancelDelete} className="rounded-full">
+              Keep it
+              <Kbd>esc</Kbd>
+            </Button>
+          </>
+        ) : (
+          <>
+            {hasNextUnread && onNextUnread ? (
+              <Button variant="outline" size="sm" tabIndex={-1} onClick={onNextUnread} title="Next unread report (n)" className="rounded-full">
+                Next unread
+                <ArrowRight className="size-3.5" aria-hidden="true" />
+                <Kbd>n</Kbd>
+              </Button>
+            ) : null}
+            <Button size="sm" tabIndex={-1} onClick={onReply} data-chat-context-kind="report" data-chat-context-id={report.id} title="Discuss with hobkin (r)" className="rounded-full">
+              <MessagesSquare className="size-[15px]" aria-hidden="true" />
+              Discuss
+              <Kbd className="bg-primary-foreground/12 text-primary-foreground">r</Kbd>
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              tabIndex={-1}
+              aria-label="Delete report"
+              onClick={onAskDelete}
+              disabled={!onAskDelete}
+              data-report-drive-delete
+              title={onAskDelete ? 'Delete (Backspace)' : 'Deleting reports is not connected yet'}
+              className="size-8 rounded-full"
+            >
+              <Trash className="size-4" aria-hidden="true" />
+            </Button>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function Page({
+  report,
+  triage,
+  markdown,
+  heading,
+}: {
+  report: Report
+  triage: ReturnType<typeof readerParts>['triage']
+  markdown: string
+  heading: ReturnType<typeof readerHeadline>
+}) {
+  // Chosen as the report opens: short leads only on genuinely long, non-critical reports.
+  // An explicit CLI `--part short` request can still reopen any stored `report.short` via `reopenSavedShort`.
+  const [short, setShort] = useState(() => shouldLeadWithShort(report))
   const article = useRef<HTMLElement | null>(null)
   useLayoutEffect(() => {
     if (article.current) return commitReportPage(article.current, report, short, () => setShort(shortOf(report)))
   }, [report, short])
-  const shortLinks = useMemo(
-    () => (short && extractWebLinks(short, 1).length === 0 ? extractReportLinks(markdown) : []),
-    [short, markdown],
-  )
+
+  const tintStyle = heading.tone === 'critical'
+    ? { color: 'color-mix(in oklab, var(--hb-bad) 20%, var(--hb-text))' }
+    : heading.tone === 'blocked'
+      ? { color: 'color-mix(in oklab, var(--hb-warn) 20%, var(--hb-text))' }
+      : undefined
+
   const full = (
-    <div data-report-drive-part="full">
-      {triage ? <TriageBand triage={triage} /> : <OutcomeBand outcome={report.outcome} />}
-      {markdown ? (
-        <div className="mt-6 text-[15px] leading-relaxed">
-          <ReportMarkdown text={markdown} />
-        </div>
+    <div data-report-drive-part="full" className="mt-5 w-full text-[17px] leading-[1.62]">
+      {triage?.next ? (
+        <p className="my-[15px] first:mt-0 last:mb-0">
+          <strong className="font-semibold">Next:</strong> {plainLine(triage.next)}
+        </p>
       ) : null}
+      {heading.overflow ? <p className="my-[15px] first:mt-0 last:mb-0">{heading.overflow}</p> : null}
+      {heading.outcomeNote ? <p className="my-[15px] first:mt-0 last:mb-0">{heading.outcomeNote}</p> : null}
+      {markdown ? <ReportMarkdown text={markdown} /> : null}
     </div>
   )
 
   return (
-    <article ref={article} data-report-drive-page className="mx-auto max-w-[660px]">
-      <p className="eyebrow flex items-center gap-1.5">
-        <KindIcon className="size-3 shrink-0" aria-hidden="true" />
-        {source === kind ? kind : `${kind} · ${source}`}
-      </p>
-      <h2 className="mt-2 font-heading text-[26px] leading-[1.15] font-semibold tracking-[-0.022em] text-balance">{report.title}</h2>
-      <p className="mt-2 text-[13px] text-muted-foreground">
-        {at === null ? 'No time given' : `${dayLabel(at, Date.now())} at ${clockTime(at)}`} · {OUTCOME_SAYS[report.outcome] ?? report.outcome}
-      </p>
-      {short ? <ShortFirst short={short} links={shortLinks}>{full}</ShortFirst> : full}
+    <article ref={article} data-report-drive-page className="w-full min-w-0">
+      <h1
+        style={tintStyle}
+        className={cn(
+          'mt-7 font-heading font-semibold tracking-[-0.022em] text-balance',
+          heading.compact ? 'text-[23px] leading-[1.26]' : 'text-[29px] leading-[1.2]',
+        )}
+      >
+        {heading.headline}
+      </h1>
+      {short ? <ShortFirst short={short}>{full}</ShortFirst> : full}
     </article>
   )
 }
 
 /**
- * The short version hobkin wrote, read first as plain text, and the full report under it behind one control
- * (051-short-reports). How the run judged its report, Useful or Critical and its color, is in the full report only. The
- * full report opens below the control, so the control and all above it stay where they are.
+ * The short version hobkin wrote for a long report, read first as full-width plain text, with the full report
+ * underneath behind a plain gold "See more" / "See less" disclosure (no box).
  */
-function ShortFirst({ short, links, children }: { short: string; links: ReturnType<typeof extractReportLinks>; children: ReactNode }) {
+function ShortFirst({ short, children }: { short: string; children: ReactNode }) {
   const [open, setOpen] = useState(false)
   const fullId = useId()
 
   return (
     <>
-      <section data-report-drive-part="short" aria-label="The short version" className="mt-5 text-[16px] leading-relaxed">
+      <section data-report-drive-part="short" aria-label="The short version" className="mt-5 w-full text-[17px] leading-[1.62]">
         <ReportMarkdown text={short} />
       </section>
-      <Button variant="outline" size="sm" className="mt-4" data-ui-drive-control="report-full" aria-expanded={open} aria-controls={fullId} onClick={() => setOpen((was) => !was)}>
-        <ChevronDown aria-hidden="true" className={cn('transition-transform duration-[160ms] ease-out', open && 'rotate-180')} />
-        {open ? 'Hide the full report' : 'Show the full report'}
-      </Button>
+      <button
+        type="button"
+        data-ui-drive-control="report-full"
+        aria-expanded={open}
+        aria-controls={fullId}
+        onClick={() => setOpen((was) => !was)}
+        className="mt-[17px] inline-flex items-center gap-1.5 rounded-sm text-[15.5px] font-medium text-sun-fg transition-opacity hover:opacity-80 focus-visible:outline"
+      >
+        {open ? 'See less' : 'See more'}
+        <ChevronDown aria-hidden="true" className={cn('size-4 transition-transform duration-[160ms] ease-out', open && 'rotate-180')} />
+      </button>
       <div id={fullId}>
-        {open ? children : links.length > 0 ? <ReportLinkStrip links={links} className="mt-4" /> : null}
+        {open ? children : null}
       </div>
     </>
-  )
-}
-
-const BAND: Record<TriageLevel, string> = {
-  critical: 'bg-bad/12',
-  blocked: 'bg-warn/14',
-  useful: 'bg-ok/12',
-  nothing: 'bg-tone-1',
-}
-
-/** What the run said about its own report, as a verdict: how much it matters, what it found, and what to do next. */
-function TriageBand({ triage }: { triage: Triage }) {
-  return (
-    <section aria-label="What the run found" className={cn('mt-5 rounded-2xl px-4 py-3.5', BAND[triage.level])}>
-      <p className={cn('eyebrow', TONE_TEXT[triage.level])}>{TONE_NAME[triage.level]}</p>
-      {triage.message ? <p className="mt-1 font-heading text-[16px] leading-snug font-semibold tracking-[-0.01em]">{plainLine(triage.message)}</p> : null}
-      {triage.next ? (
-        <p className="mt-2 flex items-baseline gap-2 text-[14px] leading-snug">
-          <span className="eyebrow shrink-0">Next</span>
-          <span>{plainLine(triage.next)}</span>
-        </p>
-      ) : null}
-    </section>
-  )
-}
-
-const OUTCOME_BAND: Record<string, { tone: 'critical' | 'blocked'; says: string }> = {
-  failed: { tone: 'critical', says: 'The run failed. What it wrote before it stopped is below.' },
-  incomplete: { tone: 'blocked', says: 'The run stopped before it finished. What it did is below.' },
-  interrupted: { tone: 'blocked', says: 'The run was interrupted. What it did is below.' },
-}
-
-function OutcomeBand({ outcome }: { outcome: string }) {
-  const band = OUTCOME_BAND[outcome]
-  if (!band) return null
-  return (
-    <section aria-label="How the run ended" className={cn('mt-5 rounded-2xl px-4 py-3.5', BAND[band.tone])}>
-      <p className={cn('eyebrow', TONE_TEXT[band.tone])}>{OUTCOME_SAYS[outcome]}</p>
-      <p className="mt-1 text-[14px] leading-snug">{band.says}</p>
-    </section>
   )
 }

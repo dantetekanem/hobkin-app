@@ -30,7 +30,6 @@ import { isVoiceFocusView, isVoiceWindowAction, isVoiceWindowView, type VoiceWin
 import { isBrowserChromeAction, isBrowserChromeView, type BrowserChromeAction, type BrowserChromeReceipt } from 'hobkin/src/cli/browser-chrome-contract.mjs'
 import { isRoutineExactAction, isRoutineExactView, type RoutineExactAction, type RoutineExactReceipt } from 'hobkin/src/cli/routine-exact-contract.mjs'
 import { isRoutineOutcomeAction, matchesRoutineOutcomeView, type RoutineOutcomeAction, type RoutineOutcomeReceipt } from 'hobkin/src/cli/routine-outcome-contract.mjs'
-import { isBriefingAction, isBriefingView, type BriefingAction, type BriefingReceipt } from 'hobkin/src/cli/report-briefing-contract.mjs'
 import { isNativeWindowAction, isNativeWindowView, type NativeWindowAction, type NativeWindowReceipt } from 'hobkin/src/cli/native-window-contract.mjs'
 import { isAlertWindowAction, isAlertWindowView, type AlertWindowAction, type AlertWindowReceipt } from './ui-drive-alerts.ts'
 import { isUpdateWindowAction, isUpdateWindowView, type UpdateWindowAction, type UpdateWindowReceipt } from './ui-drive-update.ts'
@@ -92,7 +91,7 @@ export type UiDriveShellAction =
   | { kind: 'shell'; op: 'press'; ref: string; key: typeof UI_DRIVE_KEYS[number] }
   | { kind: 'shell'; op: 'scroll'; ref: string; direction: typeof UI_DRIVE_DIRECTIONS[number] }
   | { kind: 'shell'; op: 'drag'; from: string; to: string }
-export type UiDriveAction = ShortcutSheetAction | ModelPickerAction | SetupControlsAction | SetupMacAction | SetupSigninAction | SetupSuggestionsAction | SkillsDriveAction | ExtensionsDriveAction | MemoryDriveAction | MemoryNowDriveAction | {kind:'tiers-window'; op:'open'} | OpenYoloAction | ReviewDetailAction | ReviewJourneyAction | ReviewWorkspaceAction | PresentationAction | BackupWindowAction | ComputeRemoveAction | AgentNewAction | McpWindowAction | OpenProofAction | AutoresearchLaunch | SetupProjectAction | OpenProjectWindowAction | OpenGoalWindowAction | NativeWindowAction | AlertWindowAction | UpdateWindowAction | BriefingAction | HomeGuideAction | {kind:'home-show'} | {kind:'home-choose';ref:string} | { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction | OpenReportAction | BrowseReportsAction | WorkflowTargetAction | RoutineExactAction | RoutineOutcomeAction | RoutineWindowAction | RoutineDefinitionAction | OpenCollectionAction | LayoutAction | FileWindowAction | HistoryWindowAction | ChatWindowAction | CanvasToolbarAction | QuestionWindowAction | ActionWindowAction | VoiceWindowAction | VoiceSettingsFocusAction | BrowserChromeAction
+export type UiDriveAction = ShortcutSheetAction | ModelPickerAction | SetupControlsAction | SetupMacAction | SetupSigninAction | SetupSuggestionsAction | SkillsDriveAction | ExtensionsDriveAction | MemoryDriveAction | MemoryNowDriveAction | {kind:'tiers-window'; op:'open'} | OpenYoloAction | ReviewDetailAction | ReviewJourneyAction | ReviewWorkspaceAction | PresentationAction | BackupWindowAction | ComputeRemoveAction | AgentNewAction | McpWindowAction | OpenProofAction | AutoresearchLaunch | SetupProjectAction | OpenProjectWindowAction | OpenGoalWindowAction | NativeWindowAction | AlertWindowAction | UpdateWindowAction | HomeGuideAction | {kind:'home-show'} | {kind:'home-choose';ref:string} | { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction | OpenReportAction | BrowseReportsAction | WorkflowTargetAction | RoutineExactAction | RoutineOutcomeAction | RoutineWindowAction | RoutineDefinitionAction | OpenCollectionAction | LayoutAction | FileWindowAction | HistoryWindowAction | ChatWindowAction | CanvasToolbarAction | QuestionWindowAction | ActionWindowAction | VoiceWindowAction | VoiceSettingsFocusAction | BrowserChromeAction
 
 export function isUiDriveScreen(value: unknown): value is typeof screens[number] {
   return screens.some(screen => screen === value)
@@ -198,7 +197,6 @@ export interface UiDriveView {
   routineWindow?: RoutineWindowReceipt
   routineDefinition?: RoutineDefinitionReceipt
   reportBrowse?: BrowseReportsReceipt
-  reportBriefing?: BriefingReceipt
   collection?: CollectionDestination
   skillsDrive?: SkillsDriveReceipt
   extensionsDrive?: ExtensionsDriveReceipt
@@ -296,7 +294,6 @@ export function isUiDriveAction(value: unknown): value is UiDriveAction {
     case 'autoresearch-launch': return isAutoresearchLaunch(value)
     case 'chat-window': return isChatWindowAction(value)
     case 'history-window': return isHistoryWindowAction(value)
-    case 'report-briefing': return isBriefingAction(value)
     case 'workflow-target': return isWorkflowTargetAction(value)
     case 'routine-exact': return isRoutineExactAction(value)
     case 'routine-outcome': return isRoutineOutcomeAction(value)
@@ -484,7 +481,6 @@ export function isUiDriveView(value: unknown): value is UiDriveView {
   if (Object.hasOwn(value, 'autoresearchLaunch')) return isAutoresearchLaunchView(value)
   if (Object.hasOwn(value, 'chat')) return isChatWindowView(value)
   if (Object.hasOwn(value, 'history')) return isHistoryWindowView(value)
-  if (Object.hasOwn(value,'reportBriefing')) return isBriefingView(value)
   if (Object.hasOwn(value,'workflowTarget')) {
     const r=value.workflowTarget
     return record(r) && keys(value,'screen','revision','visible','focus','overlay','selection','overlayStack','workflowTarget') && Number.isSafeInteger(value.revision) && (value.revision as number)>=0 && value.focus===null && Array.isArray(value.overlayStack) && !value.overlayStack.length && matchesWorkflowTarget({kind:'workflow-target',...{id:r.id,operation:r.operation,enabled:r.enabled,presses:r.presses},...(r.spotlightRef !== undefined ? {spotlightRef:r.spotlightRef} : {}),epoch:'view',version:'0'.repeat(64)},value)

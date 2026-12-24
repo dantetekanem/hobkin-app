@@ -9,6 +9,7 @@ test('on a report, enter and left open it, toward the reader on the left, and th
   assert.deepEqual(reportsKey({ key: 'ArrowLeft' }, at('row')), { do: 'open' }, 'the list is on the right and the report opens on its left')
   assert.deepEqual(reportsKey({ key: 'r' }, at('row')), { do: 'reply' })
   assert.deepEqual(reportsKey({ key: 'm' }, at('row')), { do: 'reply' }, 'as in the terminal app')
+  assert.deepEqual(reportsKey({ key: 'n' }, at('row')), { do: 'next-unread' })
   assert.deepEqual(reportsKey({ key: 'Backspace' }, at('row')), { do: 'delete' })
   assert.deepEqual(reportsKey({ key: 'Delete' }, at('row')), { do: 'delete' })
   assert.deepEqual(reportsKey({ key: '/' }, at('row')), { do: 'find' })
@@ -49,6 +50,7 @@ test('in the reader, escape goes back, left and right or up and down step, and t
   assert.deepEqual(reportsKey({ key: 'End' }, at('reader')), { do: 'scroll', by: 'all', delta: 1 })
   assert.deepEqual(reportsKey({ key: 'Home' }, at('reader')), { do: 'scroll', by: 'all', delta: -1 })
 
+  assert.deepEqual(reportsKey({ key: 'n' }, at('reader')), { do: 'next-unread' })
   assert.deepEqual(reportsKey({ key: 'r' }, at('reader')), { do: 'reply' })
   assert.deepEqual(reportsKey({ key: 'Backspace' }, at('reader')), { do: 'delete' })
   assert.equal(reportsKey({ key: 'Enter' }, at('reader')), null, 'enter is left for a button that has the keyboard')

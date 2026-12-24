@@ -1,9 +1,9 @@
 import { AnimatePresence, motion } from 'motion/react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { commitReportList, reportCloseRow } from './report-browse-binding.ts'
 import { toast } from 'sonner'
 import { focusInput } from '@/app/keys.ts'
 import { Rise } from '@/app/Reveal.tsx'
+import { PAGE_SCROLLER, SCREEN_PANES } from '@/app/screen-layout.ts'
 import { useStops } from '@/app/stops.ts'
 import { useView } from '@/app/view-store.ts'
 import { useHost } from '@/lib/host/hooks.ts'
@@ -13,15 +13,14 @@ import { byDay, categoriesOf, countKinds, filterReports, isUnread, neighbor, new
 import { reportsKey, type Where } from './keys.ts'
 import { rowVariants, useArriving, type Leaving } from './list-motion.ts'
 import { NoticeLine, REPLY_LINE_MS, type Line } from './NoticeLine.tsx'
-import { Overview } from './Overview.tsx'
 import { PAGE, arrivesQuietly, drawnCount, needsMore, nextLimit, showing } from './paging.ts'
-import { slideVariants } from './slide.ts'
+import { nextUnreadReport } from './reader-model.ts'
 import { Reader } from './Reader.tsx'
 import { replyToReport } from './reply.ts'
+import { commitReportList, reportCloseRow } from './report-browse-binding.ts'
 import { DayHeading, ReportRow } from './ReportRow.tsx'
 import { useStill } from './still.ts'
 import { useReports, watchFirstReport } from './store.ts'
-import { PAGE_SCROLLER, SCREEN_PANES } from '@/app/screen-layout.ts'
 
 /** Where the keyboard is, as the screen's key map counts it. */
 function whereOf(target: Element): Where {
@@ -36,10 +35,8 @@ function whereOf(target: Element): Where {
 const SCROLL_GLIDE_MS = 350
 
 /**
- * Reports: what finished runs brought back, newest first: all of them or the unread ones, of one type and category,
- * or those a search finds. A report opens in a reader that grows out of its row, beside the list on a wide canvas and
- * over it on a narrow one. From there the report can go with the next message, or be deleted with a moment to undo.
- * This file is the entry the frame mounts. Spec: 012-reports-actions.
+ * Reports: one page with the open report filling the left and the list on the right. Opening Reports lands on the
+ * newest unread report. Delete asks inline first before staging an 8-second undoable deletion. Spec: 012-reports-actions.
  */
 export function ReportsScreen() {
   const root = useRef<HTMLDivElement | null>(null)
@@ -69,8 +66,8 @@ export function ReportsScreen() {
 
   // Which way the strip of cards last slid: 1 brings the next card from the right, -1 from the left, 0 not yet.
   const [direction, setDirection] = useState<0 | 1 | -1>(0)
-  const slides = useMemo(() => slideVariants(still), [still])
   const [leaving, setLeaving] = useState<Leaving>('filtered')
+  const [deleteAsk, setDeleteAsk] = useState(0)
   const [line, setLine] = useState<Line | null>(() =>
     inbox.removed ? { key: 0, kind: 'deleted', title: inbox.removed.report.title, until: inbox.removed.until, removed: inbox.removed } : null,
   )
@@ -85,7 +82,7 @@ export function ReportsScreen() {
     [ordered, category, routineId, title, unread],
   )
   const unreadIds = useMemo(() => list.filter(({ id }) => !inbox.read.has(id)).map(({ id }) => id), [list, inbox.read])
-  const now = Date.now()
+  const nextUnread = useMemo(() => nextUnreadReport(list, openId, inbox.read), [list, openId, inbox.read])
   const variants = useMemo(() => rowVariants(still), [still])
   const arriving = useArriving()
   let order = 0
@@ -196,15 +193,6 @@ export function ReportsScreen() {
     setTitle(next)
   }
 
-  useLayoutEffect(() => {
-    if (!root.current) return
-    return commitReportList(root.current, {
-      reports: inbox.reports, filtered: list, kind, category, routine: routineId, title, unread: unreadOnly, counts, categories: categories.length > 1 || category ? categories : [],
-      rows: drawn.map(report => report.id), remaining: rest, selected: openReport?.id ?? null,
-      chooseKind, chooseCategory, chooseTitle, more: loadMore,
-    })
-  })
-
   // The strip slides: a report comes in from the list's side, and another report from the side it lies on.
   const openFrom = (id: string, _from: HTMLElement | null) => {
     if (openId && openReport) {
@@ -225,15 +213,24 @@ export function ReportsScreen() {
     opening.current(id, null)
   }, [])
 
-  // Going back slides the other way: the week comes in from the left as the report leaves to the right.
   const closeReader = () => {
     if (!openId) return
-    // Its row comes into view, so the list shows where the report was.
     rowOf(openId)?.scrollIntoView({ block: 'nearest' })
     const id = openId
     setDirection(-1)
     close()
     focusLater(() => reportCloseRow(root.current, id))
+  }
+
+  const leaveReaderFocus = () => {
+    if (!openId) return
+    // On narrow viewports the reader covers the list, so Escape closes it; on wide viewports focus returns to its row.
+    if (root.current && root.current.clientWidth < 800) {
+      closeReader()
+      return
+    }
+    rowOf(openId)?.scrollIntoView({ block: 'nearest' })
+    focusLater(() => reportCloseRow(root.current, openId))
   }
 
   const step = (delta: 1 | -1) => {
@@ -248,6 +245,21 @@ export function ReportsScreen() {
     requestAnimationFrame(() => rowOf(next.id)?.scrollIntoView({ block: 'nearest', behavior: still ? 'auto' : 'smooth' }))
   }
 
+  const jumpNextUnread = () => {
+    if (!nextUnread) return
+    openFrom(nextUnread.id, rowOf(nextUnread.id))
+    requestAnimationFrame(() => rowOf(nextUnread.id)?.scrollIntoView({ block: 'nearest', behavior: still ? 'auto' : 'smooth' }))
+  }
+
+  useLayoutEffect(() => {
+    if (!root.current) return
+    return commitReportList(root.current, {
+      reports: inbox.reports, filtered: list, kind, category, routine: routineId, title, unread: unreadOnly, counts, categories: categories.length > 1 || category ? categories : [],
+      rows: drawn.map(report => report.id), remaining: rest, selected: openReport?.id ?? null,
+      chooseKind, chooseCategory, chooseTitle, more: loadMore, step, close: closeReader,
+    })
+  })
+
   const scrollReader = (by: 'page' | 'all', delta: 1 | -1) => {
     if (!openId) return
     const page = root.current?.querySelector<HTMLElement>(`[data-reader-page="${CSS.escape(openId)}"]`)
@@ -256,8 +268,8 @@ export function ReportsScreen() {
     // A key held down, or pressed again while the page is still gliding, goes on from where the last one was headed.
     const goal = scrollGoal.current
     const from = goal && goal.page === page && performance.now() - goal.at < SCROLL_GLIDE_MS ? goal.top : page.scrollTop
-    const step = page.clientHeight * 0.85
-    const top = by === 'all' ? (delta > 0 ? most : 0) : Math.max(0, Math.min(most, from + delta * step))
+    const stepPx = page.clientHeight * 0.85
+    const top = by === 'all' ? (delta > 0 ? most : 0) : Math.max(0, Math.min(most, from + delta * stepPx))
     scrollGoal.current = { page, top, at: performance.now() }
     page.scrollTo({ top, behavior: still ? 'auto' : 'smooth' })
   }
@@ -271,6 +283,14 @@ export function ReportsScreen() {
     focusInput()
   }
 
+  /** Keyboard Backspace/Delete always asks confirmation in the reader first rather than deleting immediately. */
+  const askDelete = (id: string) => {
+    if (!inbox.reports.some((entry) => entry.id === id)) return
+    if (openId !== id) open(id)
+    setDeleteAsk((n) => n + 1)
+    focusReader(id)
+  }
+
   const deleteReport = (id: string) => {
     const report = inbox.reports.find((entry) => entry.id === id)
     if (!report) return
@@ -279,7 +299,13 @@ export function ReportsScreen() {
     remove(id)
     const removed = useReports.getState().inbox.removed
     if (removed?.report.id === id) setLine({ key: lineKey.current++, kind: 'deleted', title: report.title, until: removed.until, removed })
-    focusLater(() => (after ? rowOf(after.id) : root.current?.querySelector<HTMLElement>('[data-read-filter] [data-stop]')))
+    if (after) {
+      setDirection(1)
+      open(after.id)
+      focusReader(after.id)
+    } else {
+      focusLater(() => root.current?.querySelector<HTMLElement>('[data-read-filter] [data-stop]'))
+    }
   }
 
   const undoDelete = (removed: NonNullable<Inbox['removed']>) => {
@@ -316,7 +342,7 @@ export function ReportsScreen() {
         if (list[0]) openFrom(list[0].id, rowOf(list[0].id))
         return
       case 'close':
-        return closeReader()
+        return leaveReaderFocus()
       case 'step':
         return step(action.delta)
       case 'scroll':
@@ -330,11 +356,13 @@ export function ReportsScreen() {
         return
       case 'clear-title':
         return chooseTitle('')
+      case 'next-unread':
+        return jumpNextUnread()
       case 'reply':
         if (subject) reply(subject)
         return
       case 'delete':
-        if (subject) deleteReport(subject)
+        if (subject) askDelete(subject)
         return
       case 'undo':
         if (line?.kind === 'deleted') undoDelete(line.removed)
@@ -344,39 +372,25 @@ export function ReportsScreen() {
 
   return (
     <div ref={root} data-report-drive-root data-ui-drive-selection={openReport?.id} data-ui-drive-entity-kind="report" data-ui-drive-entity-id={openReport?.id} className="relative h-full [contain:layout]" onKeyDownCapture={onKeyDownCapture}>
-      {/* The content on the left and the list on the right, read left to right, as on every screen with a list beside it. */}
+      {/* The open report fills the left and the list sits on the right. */}
       <div className={`h-full min-h-0 ${SCREEN_PANES}`}>
-        {/* The week, or the open report: cards side by side in one strip, which slides to show one or the other
-            (slide.ts). First in reading order: it is the largest piece, so it lands first. */}
         <div className="pointer-events-none relative col-start-1 row-start-1 min-h-0 overflow-hidden rounded-[28px] @max-[800px]:absolute @max-[800px]:inset-x-6 @max-[800px]:top-(--page-top) @max-[800px]:bottom-3 @max-[800px]:z-10">
-          <AnimatePresence custom={direction}>
-            {/* Two cards: the week and the reader. Moving between reports keeps the reader's card, and slides inside it. */}
-            <motion.div
-              key={openReport ? 'reader' : 'week'}
-              custom={direction}
-              variants={slides}
-              initial="enter"
-              animate="center"
-              exit="exit"
-              className="absolute inset-0"
-            >
-              {openReport ? (
-                <Reader
-                  report={openReport}
-                  direction={direction}
-                  at={openAt}
-                  of={list.length}
-                  onStep={step}
-                  onClose={closeReader}
-                  onReply={() => reply(openReport.id)}
-                  onDelete={() => deleteReport(openReport.id)}
-                  onOpenReport={openLinked}
-                />
-              ) : (
-                <Overview list={list} read={inbox.read} now={now} onOpen={openFrom} quiet={direction !== 0} />
-              )}
-            </motion.div>
-          </AnimatePresence>
+          {openReport ? (
+            <Reader
+              report={openReport}
+              direction={direction}
+              hasNextUnread={nextUnread !== null}
+              deleteAsk={deleteAsk}
+              onNextUnread={jumpNextUnread}
+              onReply={() => reply(openReport.id)}
+              onDelete={() => deleteReport(openReport.id)}
+              onOpenReport={openLinked}
+            />
+          ) : (
+            <div className="pointer-events-auto flex h-full items-center justify-center rounded-[28px] bg-background p-8 text-[15px] text-muted-foreground @max-[800px]:hidden">
+              {inbox.reports.length === 0 ? 'No reports yet.' : 'Select a report to read.'}
+            </div>
+          )}
         </div>
 
         <div className="relative col-start-2 row-start-1 flex min-h-0 flex-col @max-[800px]:col-start-1">

@@ -9,6 +9,8 @@ export type ReportListDraw = Omit<BrowseReportsReceipt, 'reader'> & {
   chooseCategory: (category: string | null) => void
   chooseTitle: (title: string) => void
   more: () => void
+  step?: (delta: 1 | -1) => void
+  close?: () => void
 }
 const listDraws = new WeakMap<HTMLElement, ReportListDraw>()
 export function commitReportList(node: HTMLElement, binding: ReportListDraw) {

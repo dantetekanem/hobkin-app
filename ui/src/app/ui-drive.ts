@@ -37,7 +37,6 @@ import type { mountedVoiceWindow } from '@/features/voice/window.ts'
 import { isRoutineExactAction, matchesRoutineExact } from 'hobkin/src/cli/routine-exact-contract.mjs'
 import { isRoutineOutcomeAction, matchesRoutineOutcomeView } from 'hobkin/src/cli/routine-outcome-contract.mjs'
 import { readRoutineOutcome, routineOutcomeSlot } from './routine-outcome.ts'
-import { isBriefingAction, isBriefingView, type BriefingReceipt } from 'hobkin/src/cli/report-briefing-contract.mjs'
 import { matchesNativeWindow, type NativeWindowAction, type NativeWindowReceipt } from 'hobkin/src/cli/native-window-contract.mjs'
 import { matchesAlertWindowReceipt, isAlertWindowView, type AlertWindowAction, type AlertWindowReceipt } from '#shared/protocol/ui-drive-alerts.ts'
 import { matchesUpdateWindowReceipt, isUpdateWindowView, type UpdateWindowAction, type UpdateWindowReceipt } from '#shared/protocol/ui-drive-update.ts'
@@ -150,7 +149,6 @@ interface WindowPort {
   openChat?(action: ChatWindowAction, before:UiDriveObservation, mayAct:()=>boolean): ((next:UiDriveObservation)=>ChatWindowReceipt|'pending'|'unavailable') | undefined
   readAutoresearch?(id: string, resume: boolean): AutoresearchReceipt | undefined
   openHistory?(action: HistoryWindowAction, before: UiDriveObservation, mayAct: () => boolean): ((next: UiDriveObservation) => 'pending'|'landed'|'unavailable') | undefined
-  openBriefing?(before:UiDriveObservation,mayAct:()=>boolean): ((next:UiDriveObservation)=>BriefingReceipt|'pending'|'unavailable')|undefined
   openRoutineWindow?(action:RoutineWindowAction,before:UiDriveObservation,mayAct:()=>boolean):((next:UiDriveObservation)=>RoutineWindowReceipt|'pending'|'unavailable')|undefined
   openRoutineDefinition?(action:RoutineDefinitionAction,before:UiDriveObservation,mayAct:()=>boolean):((next:UiDriveObservation)=>RoutineDefinitionReceipt|'pending'|'unavailable')|undefined
   workflowSpotlight?(before:UiDriveObservation,control:Control): {target:import('./workflow-target-window.ts').WorkflowSpotlightTarget;close():void}|undefined
@@ -1014,8 +1012,8 @@ export function createUiDrive(port: WindowPort) {
         return unavailable()
       }finally {watchReport=undefined;busy=false}
     }
-    if (action.kind === 'open-report' || action.kind === 'report-browse' || action.kind === 'report-briefing') {
-      if (!(action.kind === 'open-report' ? isUiDriveReportAction(action) && port.openReport : action.kind === 'report-briefing' ? isBriefingAction(action) && port.openBriefing : isBrowseReportsAction(action) && port.openReportBrowse) || !currentWindow(before) || protectedView(before) || before.surface) return unavailable()
+    if (action.kind === 'open-report' || action.kind === 'report-browse') {
+      if (!(action.kind === 'open-report' ? isUiDriveReportAction(action) && port.openReport : isBrowseReportsAction(action) && port.openReportBrowse) || !currentWindow(before) || protectedView(before) || before.surface) return unavailable()
       busy = true
       const routeAt = routeChanges, intentAt = port.takeover?.(), deadline = now() + 2500
       let owner = before.screen === 'reports' ? before.owner : null
@@ -1033,28 +1031,6 @@ export function createUiDrive(port: WindowPort) {
           before.routeKey !== 'reports' && routeChanges === routeAt + 1 && currentRoute() === 'reports')
       try {
         if (!mayAct()) return stale()
-        if (action.kind === 'report-briefing') {
-          const inspect=port.openBriefing?.(before,mayAct)
-          if (!inspect) return unavailable()
-          do {
-            const next=capture()
-            if (covered) return unavailable()
-            if (!mayAct() || currentRoute()!=='reports') return stale()
-            if (next.screen==='reports' && currentWindow(next)) {
-              const status=inspect(next)
-              if (!mayAct()) return stale()
-              if (status==='unavailable') return unavailable()
-              if (status!=='pending') {
-                const after=capture()
-                if (!mayAct() || !currentWindow(after) || after.owner!==next.owner || after.selection!==null) return stale()
-                const view:UiDriveView={screen:'reports',revision,visible:true,focus:null,overlay:null,selection:null,overlayStack:[],reportBriefing:status}
-                return isBriefingView(view) ? {ok:true,view} : unavailable()
-              }
-            }
-            await port.wait()
-          } while (now()<deadline)
-          return fail('timeout','The Reports Briefing was not observed in time.')
-        }
         if (action.kind === 'report-browse') {
           const browse = port.openReportBrowse?.(action,before,mayAct)
           if (!browse) return unavailable()
@@ -1085,8 +1061,10 @@ export function createUiDrive(port: WindowPort) {
           if (!mayAct() || currentRoute() !== 'reports') return stale()
           if (next.screen === 'reports' && currentWindow(next) && landing(next)) {
             const after = capture()
-            const selection = action.navigation === 'delete' || action.navigation === 'undo' ? null : `reports:${action.id}`
-            if (!mayAct() || !currentWindow(after) || after.owner !== next.owner || after.selection !== selection) return stale()
+            const selectionValid = action.navigation === 'delete' || action.navigation === 'undo'
+              ? after.selection !== `reports:${action.id}` && after.selection === next.selection
+              : after.selection === `reports:${action.id}`
+            if (!mayAct() || !currentWindow(after) || after.owner !== next.owner || !selectionValid) return stale()
             const report = landing.receipt
             if (!matchesReportReceipt(action, report)) return unavailable()
             return { ok: true, view: { screen: 'reports', revision, visible: true, focus: null, overlay: null, selection: null, overlayStack: [], report } }
