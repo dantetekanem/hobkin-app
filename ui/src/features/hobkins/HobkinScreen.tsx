@@ -976,6 +976,8 @@ function Talk({ id, showDictation, escapeReturnsToReview, split, sent, sending, 
     hobkin,
     connected,
     active: present && !previewing && talkOpen(state),
+    scope: box,
+    inPane: pane !== null,
     onUnavailable: setSaid,
   })
   // A message that starts with a slash lists what Pi offers this hobkin's own session, and /model its tier or model.

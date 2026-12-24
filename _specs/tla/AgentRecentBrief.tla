@@ -1,6 +1,6 @@
 ---- MODULE AgentRecentBrief ----
 \* models: ui/src/features/hobkins/recent-brief.ts
-\* words: Floating two-line catch-up brief lifecycle per durable hobkin across idle breaks, manual /recap, turn starts, closing by its button, typing or a click anywhere, home switches, and late async RPC responses.
+\* words: Floating two-line catch-up brief lifecycle per durable hobkin across idle breaks, manual /recap, turn starts, closing by its button, typing or a click inside its own pane (or window when alone), home switches, and late async RPC responses.
 EXTENDS Naturals, TLAPS
 
 CONSTANTS Keys, None, LastHome, MaxToken
@@ -200,14 +200,14 @@ Dismiss ==
   /\ armed' = FALSE
   /\ UNCHANGED <<home, settled, working, inFlight>>
 
-\* words: A press while the brief is open arms its click, unless it is the press that brought the user back.
-\* code: ui/src/features/hobkins/recent-brief.ts:228
+\* words: A press in this brief's click target while open arms its click, unless it is the press that brought the user back.
+\* code: ui/src/features/hobkins/recent-brief.ts:242
 Press ==
   /\ armed' \in (IF vis = "hidden" THEN {FALSE} ELSE BOOLEAN)
   /\ UNCHANGED <<home, settled, working, idle, vis, activeKey, hasText, token, dismissedKey, manual, inFlight>>
 
-\* words: A click anywhere closes the brief only when its press was armed.
-\* code: ui/src/features/hobkins/recent-brief.ts:231
+\* words: A click in this brief's click target closes the brief only when its press was armed.
+\* code: ui/src/features/hobkins/recent-brief.ts:245
 Click ==
   IF armed THEN Dismiss ELSE UNCHANGED vars
 

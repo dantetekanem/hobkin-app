@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, type RefObject } from 'react'
 import { create } from 'zustand'
 import { hobkinBriefKey, type HobkinBrief, type HobkinSummary } from '#shared/protocol/hobkins.ts'
 import { hostStore, runCommand } from '@/lib/host/index.ts'
@@ -219,11 +219,27 @@ export function onActiveHeartbeat(slot: AgentBriefSlot, now: number): AgentBrief
 }
 
 /**
- * Closes a brief shown at `shownAt` (`performance.now()`) on a click anywhere in `page`, the brief included.
+ * Where clicks close a brief: inside its own `[data-agent-pane]` when sharing a grid, so clicking in one brief or pane
+ * never closes another pane's brief; otherwise anywhere in `fallback` (the window). In a grid without a resolved pane
+ * element, returns null rather than falling back to the shared window.
+ */
+export function briefClickTarget(
+  anchor: Pick<Element, 'closest'> | null | undefined,
+  fallback: EventTarget,
+  inPane = false,
+): EventTarget | null {
+  const pane = anchor?.closest?.('[data-agent-pane]')
+  if (pane) return pane
+  return inPane ? null : fallback
+}
+
+/**
+ * Closes a brief shown at `shownAt` (`performance.now()`) on a click inside `scope` (the brief's pane in a grid,
+ * or the window when alone), the brief included.
  * - Waits for the click, not the press: the brief leaving moves the conversation, and the click must land first.
  * - Counts only a click whose press began after the brief was up, so the one that opened it never closes it.
  */
-export function closeOnClick(page: EventTarget, shownAt: number, close: () => void): () => void {
+export function closeOnClick(scope: EventTarget, shownAt: number, close: () => void): () => void {
   let armed = false
   const onPress = (event: Event) => {
     armed = event.timeStamp - shownAt >= BRIEF_PRESS_GRACE_MS
@@ -233,11 +249,11 @@ export function closeOnClick(page: EventTarget, shownAt: number, close: () => vo
     armed = false
     close()
   }
-  page.addEventListener('pointerdown', onPress, true)
-  page.addEventListener('click', onClick, true)
+  scope.addEventListener('pointerdown', onPress, true)
+  scope.addEventListener('click', onClick, true)
   return () => {
-    page.removeEventListener('pointerdown', onPress, true)
-    page.removeEventListener('click', onClick, true)
+    scope.removeEventListener('pointerdown', onPress, true)
+    scope.removeEventListener('click', onClick, true)
   }
 }
 
@@ -408,7 +424,7 @@ function windowFocused(): boolean {
  * - Evaluates idle return when the page becomes visible, when the window regains focus/visibility, or when the user
  *   interacts after sitting idle.
  * - Clears automatically when a new turn starts or the user sends a message.
- * - Closes on a click anywhere in the window.
+ * - Closes on a click inside this agent's pane when sharing a grid (or anywhere in the window when alone).
  * - Exposes `recap()` for `/recap` and `dismiss()` for `×` and typing.
  */
 export function useRecentBrief({
@@ -417,6 +433,8 @@ export function useRecentBrief({
   hobkin,
   connected,
   active,
+  scope,
+  inPane = false,
   onUnavailable,
 }: {
   id: string
@@ -425,6 +443,10 @@ export function useRecentBrief({
   connected: boolean
   /** True while this agent's page is mounted and shown (not hidden in kept-pages cache). */
   active: boolean
+  /** Element inside this agent's composer/pane used to scope click-to-close to its own grid pane. */
+  scope?: RefObject<Pick<Element, 'closest'> | null>
+  /** True while mounted inside a multi-agent grid pane (`usePane() !== null`). */
+  inPane?: boolean
   /** Called if an explicit `/recap` finds no settled turn or no fast model. */
   onUnavailable?: (message: string) => void
 }) {
@@ -549,11 +571,14 @@ export function useRecentBrief({
   }, [home, id])
 
   // The token names one opening of the brief, so each opening waits for a press of its own.
+  // In a multi-agent grid, listen only on this agent's own pane so clicking one brief never closes another's.
   const visible = slot.visibility !== 'hidden'
   useEffect(() => {
     if (!active || !visible || typeof window === 'undefined') return
-    return closeOnClick(window, performance.now(), dismiss)
-  }, [active, visible, slot.token, dismiss])
+    const target = briefClickTarget(scope?.current, window, inPane)
+    if (!target) return
+    return closeOnClick(target, performance.now(), dismiss)
+  }, [active, visible, slot.token, dismiss, scope, inPane])
 
   const notifySent = useCallback(() => {
     useRecentBriefStore.getState().turnStarted(home, id)

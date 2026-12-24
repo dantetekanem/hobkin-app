@@ -4,6 +4,7 @@ import type { HobkinBrief } from '#shared/protocol/hobkins.ts'
 import {
   BRIEF_IDLE_MS,
   BRIEF_PRESS_GRACE_MS,
+  briefClickTarget,
   closeOnClick,
   initialBriefSlot,
   isIdleGap,
@@ -248,6 +249,66 @@ test('on the agent page a click in the window closes the open brief, and the nex
     await view.change(() => press(later + 1_000))
     await view.change(() => click(later + 1_050))
     assert.equal(visibility(), 'hidden')
+  } finally {
+    await view.unmount()
+    if (before) Object.defineProperty(globalThis, 'window', before)
+    else Reflect.deleteProperty(globalThis, 'window')
+  }
+})
+
+test('in a multi-agent grid, clicking one brief closes only that pane’s brief and leaves other open briefs untouched', async () => {
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  const win = pressable()
+  const paneA = pressable()
+  const paneB = pressable()
+  const scopeA = { current: { closest: (selector: string) => (selector === '[data-agent-pane]' ? (paneA.page as unknown as Element) : null) } }
+  const scopeB = { current: { closest: (selector: string) => (selector === '[data-agent-pane]' ? (paneB.page as unknown as Element) : null) } }
+
+  assert.equal(briefClickTarget(scopeA.current, win.page, true), paneA.page)
+  assert.equal(briefClickTarget({ closest: () => null }, win.page, true), null, 'in a grid without a pane element, fail closed instead of listening on the shared window')
+  assert.equal(briefClickTarget({ closest: () => null }, win.page, false), win.page, 'standalone pages fall back to window')
+
+  Object.defineProperty(globalThis, 'window', { configurable: true, writable: true, value: win.page })
+  const store = useRecentBriefStore.getState()
+  const openBoth = () => {
+    const reqA = store.manualRecap('/home', 'h1', { key: K1 })!
+    store.resolve('/home', 'h1', { key: K1, token: reqA.token, brief: makeBrief(K1) })
+    const reqB = store.manualRecap('/home', 'h2', { key: K2 })!
+    store.resolve('/home', 'h2', { key: K2, token: reqB.token, brief: makeBrief(K2) })
+  }
+  const view = await mountView(() => {
+    useRecentBrief({ id: 'h1', home: '/home', hobkin: undefined, connected: true, active: true, scope: scopeA, inPane: true })
+    useRecentBrief({ id: 'h2', home: '/home', hobkin: undefined, connected: true, active: true, scope: scopeB, inPane: true })
+    return null
+  })
+  try {
+    await view.change(openBoth)
+    assert.equal(useRecentBriefStore.getState().slots.h1?.visibility, 'shown')
+    assert.equal(useRecentBriefStore.getState().slots.h2?.visibility, 'shown')
+
+    const later = performance.now() + 1_000
+    // Clicking outside both panes (e.g. sidebar / window) leaves both grid briefs open.
+    await view.change(() => {
+      win.press(later)
+      win.click(later + 50)
+    })
+    assert.equal(useRecentBriefStore.getState().slots.h1?.visibility, 'shown')
+    assert.equal(useRecentBriefStore.getState().slots.h2?.visibility, 'shown')
+
+    // Clicking inside pane A (its brief or pane) closes ONLY h1; h2 stays open.
+    await view.change(() => {
+      paneA.press(later + 200)
+      paneA.click(later + 250)
+    })
+    assert.equal(useRecentBriefStore.getState().slots.h1?.visibility, 'hidden')
+    assert.equal(useRecentBriefStore.getState().slots.h2?.visibility, 'shown')
+
+    // Clicking inside pane B then closes h2.
+    await view.change(() => {
+      paneB.press(later + 400)
+      paneB.click(later + 450)
+    })
+    assert.equal(useRecentBriefStore.getState().slots.h2?.visibility, 'hidden')
   } finally {
     await view.unmount()
     if (before) Object.defineProperty(globalThis, 'window', before)
