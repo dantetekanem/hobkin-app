@@ -139,6 +139,7 @@ function senderLabel(from) {
   if (!from || from.kind === 'user') return 'User';
   if (from.kind === 'main') return 'Main hobkin';
   if (from.kind === 'dream') return 'Dreaming';
+  if (from.kind === 'conference') return 'Conference Room';
   if (from.kind === 'schedule') return 'Schedule';
   return from.title ? `Hobkin (${from.title})` : 'Another hobkin';
 }
@@ -246,7 +247,14 @@ const senderId = from => (from.kind === 'main' ? 'main' : from.id);
 const senderTitle = from => (from.kind === 'main' ? MAIN_TITLE : from.title);
 
 /** What a turn that a message started is asked: the words, with who sent them. */
-const messageBlock = (from, text) => `<hobkin-message>\n${JSON.stringify({ from: senderId(from), title: senderTitle(from), text }).replaceAll('</', '<\\/')}\n</hobkin-message>`;
+let returnInstructions;
+function conferenceBlock(from, text) {
+  returnInstructions ??= readFileSync(new URL('./prompts/conference-return.md', import.meta.url), 'utf8');
+  const data = JSON.stringify({ room: from.id, decision: from.decision, volunteered: text }).replaceAll('<', '\\u003c');
+  return returnInstructions + '<conference-return>\n' + data + '\n</conference-return>';
+}
+
+const messageBlock = (from, text) => from.kind === 'conference' ? conferenceBlock(from, text) : `<hobkin-message>\n${JSON.stringify({ from: senderId(from), title: senderTitle(from), text }).replaceAll('</', '<\\/')}\n</hobkin-message>`;
 
 function folder(cwd) {
   if (typeof cwd !== 'string' || !isAbsolute(cwd) || !existsSync(cwd) || !statSync(cwd).isDirectory()) {
@@ -374,8 +382,10 @@ function turnOf(run) {
     n: run.hobkin.turn,
     run: run.id,
     asked: run.hobkin.asked,
-    // A turn that a message started says who sent it. Every other turn is the user's.
-    from: run.hobkin.from ?? { kind: 'user' },
+    // A return is a real turn but not a user request. Its decision belongs to the model context, not the timeline.
+    from: run.hobkin.from?.kind === 'conference'
+      ? { kind: 'conference', id: run.hobkin.from.id, title: 'Conference Room' }
+      : run.hobkin.from ?? { kind: 'user' },
     askedAt: run.startedAt,
     status,
     reply: status !== 'running' && run.result?.text?.trim() ? run.result.text : null,

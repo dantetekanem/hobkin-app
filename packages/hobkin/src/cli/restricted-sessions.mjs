@@ -33,7 +33,7 @@ export function enforceHold(row) {
 
 export function releaseHold(row, reason) {
   if (!row.readOnlyHold) return;
-  row.integrationReturn = [row.integrationReturn, `${row.readOnlyHold.source}: ${reason}`].filter(Boolean).join('\n').slice(-12000);
+  if (reason) row.integrationReturn = [row.integrationReturn, `${row.readOnlyHold.source}: ${reason}`].filter(Boolean).join('\n').slice(-12000);
   delete row.readOnlyHold;
 }
 
@@ -58,7 +58,8 @@ export class RestrictedSessions {
     }
   }
 
-  bind(source, lifetime) {
+  bind(source, lifetime, bundledExperiment = false) {
+    const returnLifetime = bundledExperiment === true && source === 'conference-room' ? lifetime : undefined;
     return {
       list: () => { lifetime.throwIfAborted(); return this.list(); },
       subscribe: listener => {
@@ -70,12 +71,12 @@ export class RestrictedSessions {
       },
       reserve: async (project, ids) => {
         lifetime.throwIfAborted();
-        const group = await this.reserve(source, project, ids);
+        const group = await this.reserve(source, project, ids, returnLifetime);
         const stop = () => group.release('Read-only work interrupted.').catch(() => {});
         if (lifetime.aborted) { await stop(); lifetime.throwIfAborted(); }
         lifetime.addEventListener('abort', stop, { once: true });
-        return { ...group, release: async outcome => {
-          await group.release(outcome);
+        return { ...group, release: async (outcome, followUp) => {
+          await group.release(outcome, followUp);
           lifetime.removeEventListener('abort', stop);
         } };
       },
@@ -87,7 +88,7 @@ export class RestrictedSessions {
     return Object.values(this.h.records).map(row => member(this.h, row, bindings)).filter(Boolean);
   }
 
-  async reserve(source, project, ids) {
+  async reserve(source, project, ids, returnLifetime) {
     if (!/^[a-z][a-z0-9-]{0,31}$/.test(source) || !ids.length || new Set(ids).size !== ids.length) throw Error('Invalid reservation.');
     const token = randomUUID();
     const { h, answer } = this;
@@ -138,11 +139,42 @@ export class RestrictedSessions {
         if (!result.text.trim()) throw Error('The private context could not be compacted.');
         item.context = result.text.slice(0, 2400);
       },
-      async release(reason) {
+      async release(reason, followUp) {
         stop.abort();
-        await h.change(rows => {
-          for (const id of seats.keys()) if (rows[id]?.readOnlyHold?.token === token) releaseHold(rows[id], reason);
+        const choices = returnLifetime && !returnLifetime.aborted && followUp
+          ? new Map(followUp.steps.map(choice => [choice.id, choice])) : null;
+        // Consume the exact hold and reserve the next turn in one write. There is no
+        // interval in which a second room, ordinary message or stale release can claim it.
+        const starts = await h.change(rows => {
+          const pending = [];
+          for (const id of seats.keys()) {
+            const row = rows[id];
+            if (row?.readOnlyHold?.token !== token) continue;
+            const choice = choices?.get(id);
+            const resume = choice && !returnLifetime.aborted && identity(row) === row.readOnlyHold.identity
+              && row.turns > 0 && row.count && row.last?.status === 'completed'
+              && available(h, { ...row, readOnlyHold: undefined });
+            releaseHold(row, resume ? null : reason);
+            if (!resume) continue;
+            // This is not a new user assignment. Keep the agent's folder, session and message budget.
+            row.state = 'working';
+            row.run = turnRunId(id, ++row.turns);
+            row.waiting = null;
+            pending.push(row);
+          }
+          return pending;
         });
+        // The read-only branch and every sibling hold are gone before the first real turn.
+        for (const row of starts) {
+          const { decision, step } = choices.get(row.id);
+          try {
+            returnLifetime.throwIfAborted();
+            if (h.runner.stopped) throw Error('Host is stopping.');
+            h.startTurn(row, 'Next step: ' + step, { kind: 'conference', id: followUp.room, decision });
+          } catch (error) {
+            await h.finishTurn(row.id, row.run, { status: 'failed', error: error.message });
+          }
+        }
       },
     };
   }

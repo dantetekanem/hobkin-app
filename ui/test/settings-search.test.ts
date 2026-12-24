@@ -4,13 +4,21 @@ import { SETTINGS_BLOCKS, SETTINGS_CATEGORIES } from '../src/features/settings/s
 import { searchSettings } from '../src/features/settings/settings-search.ts'
 import { useSettingsNav } from '../src/features/settings/settings-nav-store.ts'
 
-test('empty query shows all blocks across all 8 categories without auto-expanding disclosures', () => {
+test('empty query shows all blocks across all categories without auto-expanding disclosures', () => {
   const result = searchSettings('   ')
   assert.equal(result.active, false)
   assert.equal(result.totalMatchedBlocks, SETTINGS_BLOCKS.length)
   assert.equal(result.totalMatchedCategories, SETTINGS_CATEGORIES.length)
   assert.equal(result.expandToolColors, false)
   assert.equal(result.expandSubscriptions, false)
+})
+
+test('Finder locates Conference Room by name or Experimental category', () => {
+  for (const query of ['conference room', 'experimental']) {
+    const result = searchSettings(query)
+    assert.equal(result.orderedBlockIds[0], 'conference-room')
+    assert.equal(result.categoryMatchCounts.experimental, 1)
+  }
 })
 
 test('synonyms find the right blocks and sub-blocks across categories', () => {

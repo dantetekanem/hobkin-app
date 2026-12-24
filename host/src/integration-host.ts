@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url'
 import { Check, Errors } from 'typebox/value'
 import { checkIntegration, registerIntegration, unregisterIntegration } from '#shared/commands/registry.ts'
 import { REVIEWED_CONTROL_ROLES, type IntegrationManifest, type IntegrationScreen, type ReviewedControlDescriptor } from '#shared/integration/manifest.ts'
+import type { IntegrationCatalogEntry } from '#shared/protocol/messages.ts'
 import type { PullRequest } from '#shared/protocol/pulls.ts'
 import { cleanGlosses, MOST_GLOSSES, type Dressing, type Gloss, type Spoken } from '#shared/protocol/replies.ts'
 import { Unavailable, type CommandHooks } from './commands.ts'
@@ -100,6 +101,7 @@ function manifestProblem(manifest: unknown): string | null {
   const given = manifest as Partial<IntegrationManifest> | null
   if (!given || typeof given !== 'object') return 'integration.ts has no default export'
   for (const field of ['id', 'name', 'line'] as const) if (typeof given[field] !== 'string') return `its manifest has no ${field}`
+  if (given.experimental !== undefined && given.experimental !== true) return 'experimental must be true or omitted'
   if (!given.commands || typeof given.commands !== 'object') return 'its manifest has no commands'
   for (const [name, command] of Object.entries(given.commands)) {
     if (!command || typeof command.description !== 'string' || !command.args || (command.runs !== 'host' && command.runs !== 'view')) return `${name} is not a command definition`
@@ -122,8 +124,8 @@ function reviewedControlScreens(module: IntegrationModule): readonly Integration
     const agentActivity = screen.agentActivity === true
     if (agentActivity) {
       const read = module.manifest.commands[`${module.manifest.id}.agent-activity`]
-      if (!module.external || !module.window || read?.runs !== 'host' || read.privateWindow !== true || read.hobkin) {
-        throw Error('Agent activity requires a reviewed screen and a private window read command.')
+      if ((module.external && !module.window) || read?.runs !== 'host' || read.privateWindow !== true || read.hobkin) {
+        throw Error('Agent activity requires a bundled or reviewed screen and a private window read command.')
       }
     }
     const captured = { id, label, line, keywords: Object.freeze([...keywords]),
@@ -323,7 +325,7 @@ export class IntegrationHost {
   private readonly toolIndex = new Map<string, { running: Running; tool: AgentTool<any> }>()
   private readonly windowByPath = new Map<string, Running>()
   private hasToolCallListener = false
-  private cachedCatalog: { id: string; name: string; line: string; running: boolean }[] | null = null
+  private cachedCatalog: IntegrationCatalogEntry[] | null = null
   private cachedReviewedScreens: { port: number; value: (IntegrationScreen & { integration: string; url: string })[] } | null = null
   private cachedHandlers: Record<string, (args: never) => unknown> | null = null
   private cachedRepliesFacts: { version: string | null } = { version: null }
@@ -382,6 +384,7 @@ export class IntegrationHost {
         if (manifest.id !== folder) throw Error(`its manifest's id is "${manifest.id}", not its folder's name`)
         if (declaredOwners.has(folder)) host.ambiguousCollectionOwners.add(folder)
         declaredOwners.add(folder)
+        if (manifest.experimental && module.external) throw Error('Only bundled integrations can be experimental.')
         checkIntegration(manifest)
         if (host.installed.has(folder)) throw Error(`the app already has an integration named ${folder}`)
         for (const { id } of manifest.screens) if (screens.has(id)) throw Error(`${id} is a screen the app already has.`)
@@ -392,10 +395,12 @@ export class IntegrationHost {
           declaredScreens: Array.from(declared, ({ id }) => id),
           declaredCommands: Object.entries(manifest.commands).map(([id, { runs, args }]) => ({ id, runs, args: describeCommandArgs(args) })),
         }
+        if (manifest.experimental) host.pauses.requireOptIn(folder)
         const paused = host.pauses.has(folder)
         host.installed.set(folder, entry)
         try {
-          if (options.shouldStart ? options.shouldStart(folder, paused) : !paused) await host.activate(entry, false)
+          const start = options.shouldStart?.(folder, paused) ?? !paused
+          if (start && !(manifest.experimental && paused)) await host.activate(entry, false)
         } catch (error) {
           host.installed.delete(folder)
           host.rebuildIndexes()
@@ -410,9 +415,13 @@ export class IntegrationHost {
     return host
   }
 
-  catalog(): { id: string; name: string; line: string; running: boolean }[] {
+  catalog(): IntegrationCatalogEntry[] {
     if (this.cachedCatalog) return this.cachedCatalog
-    const catalog = [...this.installed.values()].map(({ manifest: { id, name, line }, active }) => ({ id, name, line, running: !!active }))
+    const catalog = [...this.installed.values()].map(({ manifest: { id, name, line, experimental, screens }, active, external }) => ({
+      id, name, line, running: !!active,
+      ...(experimental && { experimental }),
+      ...(!external && active && screens.some(screen => screen.agentActivity) && { agentActivity: true as const }),
+    }))
     this.cachedCatalog = catalog
     return catalog
   }
@@ -451,8 +460,10 @@ export class IntegrationHost {
       if (running) {
         await this.activate(entry, true, guard)
       } else if (entry.active) {
-        this.pauses.set(id, true)
         const { part, log, lifetime } = entry.active
+        const blocker = part.pauseBlocker?.()
+        if (blocker) throw new Unavailable(blocker)
+        this.pauses.set(id, true)
         delete entry.active
         this.rebuildIndexes()
         unregisterIntegration(entry.manifest)
@@ -494,9 +505,9 @@ export class IntegrationHost {
         hobkin: options.hobkin,
         restrictedAgents: () => {
           checkRunning()
-          const app: WorkApp & { hobkins?: { restricted?: { bind(source: string, lifetime: AbortSignal): RestrictedAgents } } } = options.hobkin()
+          const app: WorkApp & { hobkins?: { restricted?: { bind(source: string, lifetime: AbortSignal, bundledExperiment: boolean): RestrictedAgents } } } = options.hobkin()
           if (!options.live || !app.hobkins?.restricted) throw new Unavailable('Read-only agent sessions need a live local host.')
-          return app.hobkins.restricted.bind(id, lifetime.signal)
+          return app.hobkins.restricted.bind(id, lifetime.signal, !entry.external && manifest.experimental === true)
         },
         dataRoot: options.dataRoot,
         ...(options.openLocalFile ? { openLocalFile: options.openLocalFile } : {}),

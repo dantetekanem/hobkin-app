@@ -175,11 +175,12 @@ function emptyCounts(): Record<SettingsCategoryId, number> {
     interface: 0,
     audio: 0,
     system: 0,
+    experimental: 0,
   }
 }
 
 /**
- * Pure, deterministic Settings search across all 8 categories, 27 blocks, curated synonyms, sub-blocks,
+ * Pure, deterministic Settings search across categories, blocks, curated synonyms, sub-blocks,
  * and already-hydrated live values (zero extra RPCs).
  */
 export function searchSettings(query: string, live?: SettingsLiveValues): SettingsSearchResult {

@@ -9,7 +9,7 @@ import type { HobkinSummary } from '#shared/protocol/hobkins.ts'
 // Each renderer needs an isolated host store, DOM and motion stubs.
 const mode = process.env.HOBKIN_ACTIVITY_FIXTURE
 if (!mode) {
-  for (const renderer of ['ordinary', 'windowed']) test('live activity appears beside normal turns: ' + renderer, async () => {
+  for (const renderer of ['ordinary', 'windowed', 'bundled']) test('live activity appears beside normal turns: ' + renderer, async () => {
     const {stdout, stderr} = await promisify(execFile)(process.execPath, ['test', fileURLToPath(import.meta.url)], {
       env: { PATH: process.env.PATH, HOBKIN_ACTIVITY_FIXTURE: renderer },
     })
@@ -39,7 +39,8 @@ if (!mode) {
   const store = createStore(() => initialHostState)
   store.setState({home:'/fixture',link:'open',model:'live',snapshotReady:true,owner:{state:'live',limits:{images:4,imageBytes:1}},
     snapshot:{connection:'connected',hobkins:[hobkin]},slices:slices('initial'),
-    reviewedScreens:[{id:'studio',integration:'studio',label:'Studio',line:'Work',keywords:[],url:'http://127.0.0.1:1234',agentActivity:true}]})
+    integrationCatalog: mode === 'bundled' ? [{id:'studio',name:'Studio',line:'Work',running:true,experimental:true,agentActivity:true}] : null,
+    reviewedScreens: mode === 'bundled' ? [] : [{id:'studio',integration:'studio',label:'Studio',line:'Work',keywords:[],url:'http://127.0.0.1:1234',agentActivity:true}]})
   const calls: string[] = []
   const step = {key:'step',kind:'step',text:'Accepted invitation',title:'First day',at:Date.now()-1000}
   let late!: (answer: unknown) => void
@@ -96,7 +97,7 @@ if (!mode) {
     await change(() => store.setState({link:'lost'}))
     await change(() => store.setState({link:'open'}))
     assert.equal(shown().split('Published reply').length,2)
-    await change(() => store.setState({reviewedScreens:[]}))
+    await change(() => store.setState({reviewedScreens:[], integrationCatalog:[]}))
     assert.doesNotMatch(shown(), /Accepted invitation|Published reply/)
     assert.match(shown(), /Normal reply/)
     assert.ok(!calls.includes('hobkin.say'))

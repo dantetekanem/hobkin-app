@@ -1,4 +1,4 @@
-import type { ReviewedScreen } from '#shared/protocol/messages.ts'
+import type { IntegrationCatalogEntry, ReviewedScreen } from '#shared/protocol/messages.ts'
 
 export interface ActivityRow {
   kind: 'integration'
@@ -12,15 +12,17 @@ export interface ActivityRow {
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
 
 /** Revisions, never conversation text, travel in the public window state. */
-export function sourceKeys(id: string, screens: readonly Pick<ReviewedScreen, 'integration' | 'agentActivity'>[], slices: Record<string, unknown>) {
+export function sourceKeys(id: string, screens: readonly Pick<ReviewedScreen, 'integration' | 'agentActivity'>[],
+  slices: Record<string, unknown>, catalog?: readonly IntegrationCatalogEntry[] | null) {
   const sources = new Map<string, string>()
-  for (const { integration, agentActivity } of screens) {
-    if (agentActivity !== true) continue
+  function add(integration: string) {
     const part = slices[integration]
-    if (!record(part) || !record(part.agentActivity)) continue
+    if (!record(part) || !record(part.agentActivity)) return
     const revision = part.agentActivity[id]
     if (typeof revision === 'string' && revision && revision.length <= 160) sources.set(integration, revision)
   }
+  for (const screen of screens) if (screen.agentActivity === true) add(screen.integration)
+  for (const entry of catalog ?? []) if (entry.running && entry.agentActivity === true) add(entry.id)
   return [...sources]
 }
 

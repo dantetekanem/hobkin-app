@@ -34,8 +34,10 @@ function ScreenLink({ screen }: { screen: PartScreen }) {
 }
 
 /** Unlike a part's own card, this stays mounted when the part stops. */
-function RunningSwitch({ entry, home, connected }: { entry: IntegrationCatalogEntry; home: string | null; connected: boolean }) {
+export function RunningSwitch({ entry, home, className }: { entry: IntegrationCatalogEntry; home: string | null; className?: string }) {
+  const connected = useHost(ready)
   const { id, name, running } = entry
+  const status = entry.experimental === true ? (running ? 'On' : 'Off') : (running ? 'Running' : 'Paused')
   const sending = useRef(false)
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<{ entry: IntegrationCatalogEntry; message: string } | null>(null)
@@ -43,7 +45,8 @@ function RunningSwitch({ entry, home, connected }: { entry: IntegrationCatalogEn
     if (!connected || sending.current || next === running) return
     // The screen follows a paced mirror. Never act on a home or runtime state that has already changed.
     const current = hostStore.getState()
-    if (!ready(current) || current.home !== home || current.integrationCatalog?.find(row => row.id === id)?.running !== running) return
+    const runtime = current.integrationCatalog?.find(row => row.id === id)
+    if (!ready(current) || current.home !== home || runtime?.running !== running || runtime.experimental !== entry.experimental) return
     sending.current = true
     setBusy(true)
     setFailure(null)
@@ -57,9 +60,9 @@ function RunningSwitch({ entry, home, connected }: { entry: IntegrationCatalogEn
     }
   }
   return (
-    <div className="flex flex-col gap-2 px-5 pb-5">
+    <div className={className ?? 'flex flex-col gap-2'}>
       <label className="flex items-center justify-between gap-3 font-heading text-[13px] font-medium">
-        {busy ? 'Saving…' : running ? 'Running' : 'Paused'}
+        {busy ? 'Saving…' : status}
         <Switch data-key-stop="" aria-label={`Run ${name}`} checked={running} disabled={!connected} aria-disabled={!connected || busy} readOnly={busy} onCheckedChange={change} />
       </label>
       {!connected && <p className="text-[13px] text-muted-foreground">Connect to a running host to change this setting.</p>}
@@ -71,7 +74,6 @@ function RunningSwitch({ entry, home, connected }: { entry: IntegrationCatalogEn
 export function InstalledIntegrations({ still }: { still: boolean }) {
   const catalog = useHost(state => state.integrationCatalog)
   const home = useHost(state => state.home)
-  const connected = useHost(ready)
   useHost(state => state.reviewedScreens)
   const screens = partScreens()
   // Sample and older hosts have no runtime switch. Keep their bundled cards and any reviewed page links.
@@ -79,7 +81,7 @@ export function InstalledIntegrations({ still }: { still: boolean }) {
     ...windowParts().filter(part => part.card).map(part => part.manifest),
     ...screens.filter(screen => !windowPart(screen.integration)).map(screen => ({ id: screen.integration, name: screen.integration, line: '' })),
   ].filter((entry, at, all) => all.findIndex(other => other.id === entry.id) === at)
-  const entries = catalog ?? fallback()
+  const entries = catalog?.filter(entry => entry.experimental !== true || entry.running) ?? fallback()
   if (!entries.length) return null
   return (
     <Hero>
@@ -103,7 +105,7 @@ export function InstalledIntegrations({ still }: { still: boolean }) {
                   {links.map(screen => <ScreenLink key={screen.id} screen={screen} />)}
                 </div>
               )}
-              {runtime && <RunningSwitch entry={runtime} home={home} connected={connected} />}
+              {runtime && runtime.experimental !== true && <RunningSwitch entry={runtime} home={home} className="flex flex-col gap-2 px-5 pb-5" />}
             </section>
           )
         })}

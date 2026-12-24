@@ -43,5 +43,8 @@ export const integrationRunning = (catalog: IntegrationCatalog, id: string): boo
   catalog == null || catalog.some(entry => entry.id === id && entry.running)
 
 export function runningParts(catalog: IntegrationCatalog, parts = windowParts()): readonly WindowPart[] {
-  return catalog == null ? parts : parts.filter(part => integrationRunning(catalog, part.manifest.id))
+  // An older host may announce a reviewed integration of the same name. That is not a native opt-in.
+  return parts.filter(({ manifest }) => manifest.experimental
+    ? catalog?.some(entry => entry.id === manifest.id && entry.experimental === true && entry.running)
+    : integrationRunning(catalog, manifest.id))
 }

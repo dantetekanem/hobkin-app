@@ -27,6 +27,7 @@ import { useHost, useModels } from '@/lib/host/hooks.ts'
 import { BackupTile } from './BackupTile.tsx'
 import { BrowserTile } from './BrowserTile.tsx'
 import { CatchUpTile } from './CatchUpTile.tsx'
+import { ConferenceRoomTile } from './ConferenceRoomTile.tsx'
 import { DreamTile } from './DreamTile.tsx'
 import { DirectionsSection } from './DirectionsTile.tsx'
 import { ExternalComputeTile } from './ExternalComputeTile.tsx'
@@ -445,6 +446,12 @@ export function SettingsScreen() {
               </SettingBlockSlot>
               <SettingBlockSlot blockId="setup" search={search} highlightedAnchor={highlightedAnchor}>
                 <SetupAgainTile />
+              </SettingBlockSlot>
+            </SettingsCategoryRegion>
+
+            <SettingsCategoryRegion category={SETTINGS_CATEGORIES[8]!} visible={categoryVisible('experimental')}>
+              <SettingBlockSlot blockId="conference-room" search={search} highlightedAnchor={highlightedAnchor}>
+                <ConferenceRoomTile />
               </SettingBlockSlot>
             </SettingsCategoryRegion>
           </div>

@@ -1,15 +1,25 @@
 # Writing an integration
 
 An integration is one folder under `integrations/`. Two parts of the app load it: the
-host, the Node process that runs hobkin (`host/src/`), and the window, the app's React interface (`ui/src/`). Both
+host, the Bun process that runs hobkin (`host/src/`), and the window, the app's React interface (`ui/src/`). Both
 look in `integrations/` when they start and load what each folder offers. The app's core never imports an
 integration. Add a folder and the integration works. Remove it and the app runs without it, with nothing of it left
 on any screen.
 
-Two integrations ship with the app: `integrations/github/` and `integrations/browser/`. Read GitHub's alongside this
+GitHub and Browser ship enabled. Conference Room ships as an experiment. Read `integrations/github/` alongside this
 guide for real examples of commands, screens, a card, Home and the spotlight. For agent tools, hooks and workflows,
 see the test integration named in [Giving agents more to work with](#giving-agents-more-to-work-with). The spec
 behind all of this is `_specs/065-integration-drops/spec.md`.
+
+## Experimental integrations and Conference Room
+
+Only a bundled manifest may set `experimental: true`. The host discovers it but does not start it until the owner enables it in **Settings → Experimental** for this home. Neither an old reviewed registration, a menu pin, nor a saved archive counts as consent. The window needs a matching experimental catalog entry with `running: true` before publishing its commands or screen. Turning it off removes its handlers and tools immediately. A host part can veto a user pause via `pauseBlocker()`; this does not prevent shutdown.
+
+**Conference Room** uses `integrations/conference-room/rooms.sqlite` under the home data directory, including rooms created with the earlier reviewed version. The bundled folder reserves the id. No second installation or database copy is needed. Finish or explicitly stop an active meeting before disabling the feature. Reopening a room from history only reads the record.
+
+Invite 3–10 existing waiting agents from the room, or ask a chat with the invitation tool. The main chat picks up new tools when Hobkin reopens. Durable Pi chats pick them up on their next turn. A research folder is optional and never changes an agent’s own working folder. During discussion the temporary branches cannot edit projects or use normal chat tools. A screen can declare `agentActivity: true` to show an agent’s own work through its private window command; only revision stamps go into the shared slice.
+
+When all participants confirm completion, an agent may volunteer one step tied to an approved decision or choose to stop. Once the host releases the group, an eligible volunteer with a prior completed turn can resume in its original chat. The host attributes this turn to Conference Room, not to the user. The agent checks the proposed step against work the user already authorized. The decision grants no new permission. Cancellation, a failed vote, a stale callback and history replay cannot start a follow-up.
 
 ## Using a folder from another project
 

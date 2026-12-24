@@ -23,7 +23,7 @@ export function isIntegrationControlRequest(body: unknown): body is IntegrationC
 export interface IntegrationControlSeat {
   home: string
   epoch: string
-  catalog: readonly { id: string; running: boolean }[]
+  catalog: readonly { id: string; running: boolean; experimental?: true }[]
   impactSource?: {
     epoch: string
     details: readonly { id: string; declaredScreens: readonly string[]; workflowFolder: boolean }[]
@@ -87,6 +87,7 @@ export class IntegrationControl {
     if (signal.aborted) return controlFailure('cancelled')
     const entry = seat.catalog.find(row => row.id === id)
     if (!entry) return controlFailure('invalid')
+    if (entry.experimental) return controlFailure('forbidden') // Opt in or out from Settings only.
     const change = { id, running, previous: entry.running }
     const success: IntegrationControlResult = { ok: true, home, preview, ...change }
     if (preview) {

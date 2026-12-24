@@ -44,6 +44,10 @@ export type OwnerState = { startup?: { target: StartupTarget | null; receipt: St
 /** An admitted folder integration, including one the user has paused. Separate from Pi's MCP servers. */
 export interface IntegrationCatalogEntry {
   id: string
+  /** An opt-in bundled integration, shown in Settings even while off. */
+  experimental?: true
+  /** Only a running bundled part with a validated private activity read. */
+  agentActivity?: true
   name: string
   line: string
   running: boolean

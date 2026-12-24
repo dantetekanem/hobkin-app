@@ -1,6 +1,6 @@
 [package]
 name = "hobkin"
-version = "0.7.5"
+version = "0.7.6"
 description = "Your next level Harness."
 authors = ["Leonardo Pereira"]
 edition = "2021"

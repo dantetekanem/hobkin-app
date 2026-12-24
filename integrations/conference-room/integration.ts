@@ -1,0 +1,42 @@
+import { Type } from 'typebox'
+import type { IntegrationManifest } from '#shared/integration/manifest.ts'
+import { line, object } from './protocol.ts'
+
+export const minutes = Type.Integer({ minimum: 1, maximum: 525600 })
+const id = line(128)
+export const invitationFields = {
+  title: line(160), goal: line(2000),
+  invites: Type.Array(object({ id, role: line(120), agenda: line(1600) }), { minItems: 3, maxItems: 10 }),
+}
+const screen = {
+  id: 'conference-room', label: 'Conference Room', agentActivity: true,
+  line: 'Bring durable agents together to discuss a goal and decide what to do next.',
+  keywords: ['conference', 'meeting', 'debate', 'vote', 'notebook', 'decisions'],
+} as const
+
+// None of these commands are offered to an agent. Participants only return typed messages.
+export default {
+  id: 'conference-room', name: 'Conference Room', experimental: true, line: screen.line, screens: [screen],
+  commands: {
+    'conference-room.agent-activity': {
+      description: 'Read one participating agent’s activity for its own conversation.', runs: 'host', privateWindow: true,
+      args: object({ id: Type.String({ pattern: '^[a-f0-9]{8}$' }) }),
+    },
+    'conference-room.watch': {
+      description: 'Read the selected conference and wait for changes.', runs: 'host', privateWindow: true,
+      args: object({ room: Type.Optional(id), version: Type.Optional(line(200)) }),
+    },
+    'conference-room.create': {
+      description: 'Invite the selected local agents to a read-only discussion.', runs: 'host', privateWindow: true,
+      args: object({ ...invitationFields, project: Type.String({ maxLength: 4096 }), minutes, web: Type.Boolean() }),
+    },
+    'conference-room.control': {
+      description: 'Guide, defer, change the duration, approve an extension or confirm a stop.', runs: 'host', privateWindow: true,
+      args: object({ room: id, action: Type.Union([
+        object({ type: Type.Literal('cancel'), confirm: Type.Literal(true) }),
+        object({ type: Type.Literal('extend'), minutes }), object({ type: Type.Literal('time'), minutes }),
+        object({ type: Type.Literal('guide'), text: line(2000) }), object({ type: Type.Literal('defer'), motion: id }),
+      ]) }),
+    },
+  },
+} satisfies IntegrationManifest

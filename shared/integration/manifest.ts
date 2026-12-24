@@ -28,7 +28,7 @@ export interface IntegrationScreen {
   label: string
   /** Reviewed screen uses durable links and the current pet's still marks. */
   agentLinks?: true
-  /** The native conversation may read plain, display-only rows via the reviewed part's private <id>.agent-activity command.
+  /** The native conversation may read plain, display-only rows via the admitted part's private <id>.agent-activity command.
    * The public slice contains only agentActivity: { [durableId]: revision }, never the rows. */
   agentActivity?: true
   /** What it holds, in a line, for the spotlight. */
@@ -42,6 +42,8 @@ export interface IntegrationScreen {
 export interface IntegrationManifest {
   /** The folder's name. */
   id: string
+  /** Bundled only. The host starts this part only after an explicit choice in Settings → Experimental. */
+  experimental?: true
   name: string
   /** What it connects, in one line. */
   line: string

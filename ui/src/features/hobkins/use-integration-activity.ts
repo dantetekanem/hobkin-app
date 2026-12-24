@@ -13,7 +13,7 @@ interface Feed { scope: string; rows: readonly ActivityRow[] }
 /** No polling and no hobkin.read invalidation. Only the affected windows reread their own feed. */
 export function useIntegrationActivity(id: string) {
   const home = useHost(s => s.link === 'open' && s.snapshotReady ? s.home : null)
-  const sources = useHostEqual(s => sourceKeys(id, s.reviewedScreens ?? [], s.slices), same)
+  const sources = useHostEqual(s => sourceKeys(id, s.reviewedScreens ?? [], s.slices, s.integrationCatalog), same)
   const scope = JSON.stringify([home, id, sources.map(([name]) => name)])
   const [feed, setFeed] = useState<Feed | null>(null)
   useEffect(() => {

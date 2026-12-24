@@ -16,6 +16,14 @@ test('only an opted-in reviewed integration with a revision for this agent can c
   assert.deepEqual(sourceKeys(id, [{integration:'studio'}], slices), [])
   assert.deepEqual(sourceKeys(id, [], slices), [])
 })
+test('only active, host-authorized bundled activity reaches the agent, even with an old slice', () => {
+  const data = {studio:{agentActivity:{[id]:'rev'}}}
+  const published = { id:'studio', name:'Studio', line:'', running:true, agentActivity:true as const }
+  assert.deepEqual(sourceKeys(id, [], data, [published]), [['studio','rev']])
+  assert.deepEqual(sourceKeys(id, [], data, [{...published,running:false}]), [])
+  assert.deepEqual(sourceKeys(id, [], data, [{...published,agentActivity:undefined}]), [])
+  assert.deepEqual(sourceKeys('b1234567', [], data, [published]), [])
+})
 test('the durable timeline keeps normal turns in order and rejects foreign, duplicated or invalid rows', () => {
   const rows = activityRows('studio', id, feed)
   const existing = [{key:'user',at:2},{key:'end',at:10},{key:'later',at:20}]

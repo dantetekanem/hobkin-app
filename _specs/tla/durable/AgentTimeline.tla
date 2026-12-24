@@ -4,7 +4,7 @@
 \* words: A private timeline answer belongs to the visible agent and cannot replace a newer read after a switch or a reconnect.
 EXTENDS Naturals, TLAPS
 
-\* One integration, two possible scopes (home, agent, reviewed source set).
+\* One integration, two possible scopes (home, agent, active bundled and reviewed source set).
 \* Each activation of the React effect has a fresh closure, represented by an
 \* increasing generation. Retain one arbitrary earlier in-flight request.
 \* 'shown' is visible text, not the state object kept behind the scope check.
@@ -36,18 +36,18 @@ Revise == /\ scope # "off" /\ gen' = gen + 1
 Read == /\ scope # "off" /\ request # gen
         /\ origin' = scope /\ request' = gen
         /\ UNCHANGED <<scope, gen, shown, stamp, late, refused>>
-\* code: ui/src/features/hobkins/use-integration-activity.ts:25
+\* code: ui/src/features/hobkins/use-integration-activity.ts:27
 Receive == /\ request > 0 /\ request = gen
            /\ shown' = origin /\ stamp' = request /\ request' = 0
            /\ UNCHANGED <<scope, gen, origin, late, refused>>
-\* code: ui/src/integration/agent-activity.ts:28
+\* code: ui/src/integration/agent-activity.ts:31
 Reject == /\ request > 0 /\ request = gen
           /\ shown' = "off" /\ stamp' = 0 /\ request' = 0 /\ refused' = TRUE
           /\ UNCHANGED <<scope, gen, origin, late>>
-\* code: ui/src/features/hobkins/use-integration-activity.ts:27
+\* code: ui/src/features/hobkins/use-integration-activity.ts:29
 Discard == /\ request > 0 /\ request # gen /\ late' = TRUE /\ request' = 0
            /\ UNCHANGED <<scope, gen, origin, shown, stamp, refused>>
-\* code: ui/src/features/hobkins/use-integration-activity.ts:29
+\* code: ui/src/features/hobkins/use-integration-activity.ts:31
 Close == /\ scope # "off" /\ scope' = "off" /\ gen' = gen + 1
          /\ shown' = "off" /\ stamp' = 0
          /\ UNCHANGED <<request, origin, late, refused>>

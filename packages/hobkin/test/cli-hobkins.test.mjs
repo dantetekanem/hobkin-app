@@ -26,7 +26,8 @@ import { startSession } from '../src/cli/session.mjs';
 import { sessionsToTell } from '../src/cli/session-log.mjs';
 import { fakePi } from './helpers/pi-session.mjs';
 
-const SUMMARY_KEYS = ['createdAt', 'cwd', 'engine', 'id', 'last', 'run', 'state', 'title', 'turns', 'waiting'];
+// fakeTurns writes the session file, so these summaries include the measured size.
+const SUMMARY_KEYS = ['createdAt', 'cwd', 'engine', 'id', 'last', 'run', 'sessionBytes', 'state', 'title', 'turns', 'waiting'];
 
 function fixture(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-durable-')));
@@ -157,6 +158,32 @@ const parsedMessageBlock = raw => {
 
 /** The words of a turn a message started, and who it names as the sender. */
 const messageIn = call => parsedMessageBlock(call.request.prompt);
+
+test('conference handoff reuses the chat file without adding private decision fields to durable summaries', async t => {
+  const h = fixture(t);
+  const turns = fakeTurns();
+  const app = await h.openApp({ runHarness: turns.runHarness });
+  t.after(() => app.close());
+  const { id } = await app.hobkins.start({ text: 'Verify contrast.', cwd: h.folder, engine: { kind: 'pi', model: 'openai-codex/gpt-6.3-astra', effort: 'medium' } });
+  const first = await turns.nth(0);
+  answer(first, 'Initial measurement.');
+  await app.hobkins.ending.get(id);
+  const access = app.hobkins.restricted.bind('conference-room', new AbortController().signal, true);
+  const group = await access.reserve(h.folder, [id]);
+  const prior = await listed(app, id);
+  assert.deepEqual(Object.keys(prior).sort(), SUMMARY_KEYS);
+  await group.release('Owner report', {room:randomUUID(), steps:[{id, decision:'Check contrast on gray.', step:'Measure contrast.'}]});
+  const resumed = await turns.nth(1);
+  assert.equal(resumed.request.sessionFile, first.request.sessionFile);
+  assert.match(resumed.request.prompt, /Check contrast on gray/);
+  const active = await listed(app, id);
+  assert.equal(active.state, 'working');
+  assert.deepEqual(Object.keys(active).sort(), SUMMARY_KEYS);
+  assert.ok(active.sessionBytes > prior.sessionBytes);
+  answer(resumed, 'Measured.');
+  await app.hobkins.ending.get(id);
+  assert.deepEqual(Object.keys(await listed(app, id)).sort(), SUMMARY_KEYS);
+});
 
 test('a started hobkin runs its first turn and then waits', async t => {
   const h = fixture(t);

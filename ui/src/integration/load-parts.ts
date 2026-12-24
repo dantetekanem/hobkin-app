@@ -2,7 +2,7 @@ import { registerIntegration, unregisterIntegration } from '#shared/commands/reg
 import type { IntegrationManifest } from '#shared/integration/manifest.ts'
 import type { WindowPart } from './contract.ts'
 import { hostStore } from '../lib/host/client.ts'
-import { integrationRunning, setWindowParts, type IntegrationCatalog } from './registry.ts'
+import { runningParts, setWindowParts, type IntegrationCatalog } from './registry.ts'
 
 type Folders = Record<string, () => Promise<{ default?: unknown }>>
 
@@ -33,8 +33,7 @@ export async function loadWindowParts(folders: Folders, log: (message: string, e
   const register = (catalog: IntegrationCatalog) => {
     for (const manifest of slot.__hobkinRegisteredManifests ?? []) unregisterIntegration(manifest)
     const registered: IntegrationManifest[] = []
-    for (const { manifest } of parts) {
-      if (!integrationRunning(catalog, manifest.id)) continue
+    for (const { manifest } of runningParts(catalog, parts)) {
       try {
         registerIntegration(manifest)
         registered.push(manifest)

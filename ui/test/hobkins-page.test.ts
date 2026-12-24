@@ -267,6 +267,15 @@ test('a turn another hobkin began says who sent it and has no checks, and the us
   ])
 })
 
+test('a post-conference step is attributed to Conference Room, never to the user', () => {
+  const waiting: HobkinSummary = { ...summary, state: 'waiting', run: null, turns: 1 }
+  const next: HobkinTurn = { ...turn(1, 'completed', 'Verified.'), asked: 'Next step: check the light.',
+    from: {kind:'conference', id:'room', title:'Conference Room'} }
+  const rows = pageRows(pageTurns({hobkin:waiting, turns:[next]}, waiting, []), {sending:null, activity:null})
+  assert.deepEqual(rows.flatMap(row => row.kind === 'said' ? [[row.text, row.from, row.delivery]] : []),
+    [[next.asked, 'Conference Room', null]])
+})
+
 test("a turn a schedule began is one row named by its schedule, where its message was, and not a message from anyone", () => {
   const waiting: HobkinSummary = { ...summary, state: 'waiting', run: null, turns: 2 }
   const schedules = [{ id: 'sch-1', name: 'Watch CI for #412', note: 'Read the checks.', what: 'fired' }]

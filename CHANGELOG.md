@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.7.6 — 2026-12-24
+
+- Turn on Conference Room in Settings → Experimental to invite 3–10 waiting agents to a read-only discussion. Agents can join from Home or different projects. Follow the debate in the room or each agent’s contributions in its usual chat. Conference Room starts off and keeps your history when you turn it off.
+- Once everyone agrees the discussion is finished, each agent can pick up a step from an approved decision in its own chat, within the work you already authorized. Agents can also stop. Cancelling a conference never starts follow-up work.
+
 ## 0.7.5 — 2026-12-24
 
 - Reviewed integrations can invite agents from Home and different projects into the same read-only session. Open each agent’s usual chat to follow its progress and replies.

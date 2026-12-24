@@ -14,6 +14,37 @@ import { hostStore } from '../src/lib/host/client.ts'
 
 const row = (running: boolean) => [{ id: 'github', name: 'Forge', line: 'Tracks projects', running }, { id: 'studio', name: 'Studio', line: '', running: true }]
 
+test('experimental windows and commands require an opted-in host, after ordinary and reviewed integrations', async () => {
+  const before = hostStore.getState()
+  const trial = { ...fixturePart,
+    manifest: { ...fixturePart.manifest, id:'trial', experimental:true as const,
+      commands: { 'trial.refresh':fixturePart.manifest.commands['github.refresh']! },
+      screens: [{id:'trial',label:'Trial',line:'Opt in',keywords:[]}] },
+    screens:[{...fixturePart.screens![0]!,id:'trial'}],
+  }
+  const reviewed = { id:'notes', integration:'studio', label:'Notes', line:'', keywords:[], url:`http://127.0.0.1:1234/reviewed-window/${'a'.repeat(64)}#notes` }
+  const setting = (running:boolean) => ({ id:'trial', name:'Trial', line:'', running, experimental:true as const })
+  try {
+    hostStore.setState({integrationCatalog:null,reviewedScreens:[]})
+    await loadWindowParts({a: async()=>({default:trial}),b:async()=>({default:fixturePart})})
+    assert.deepEqual(partScreens().map(s=>s.id),['github'])
+    assert.equal(isCommand('trial.refresh'),false)
+    hostStore.setState({integrationCatalog:[...row(true),{...setting(true),experimental:undefined}],reviewedScreens:[reviewed]})
+    assert.equal(inMenu('trial'),false,'a legacy registration with the same id is not an opt-in')
+    for (const running of [false,true,false,true]) {
+      hostStore.setState({integrationCatalog:[...row(true),setting(running)]})
+      assert.equal(isCommand('trial.refresh'),running)
+      assert.equal(isScreen('trial'),running)
+      assert.equal(inMenu('trial'),running)
+      assert.equal(inMenu('trial',['trial']),false)
+      assert.deepEqual(partScreens().map(s=>s.id),running?['github','notes','trial']:['github','notes'])
+    }
+  } finally {
+    await loadWindowParts({})
+    hostStore.setState(before,true)
+  }
+})
+
 test('a live pause removes all contributions even with stale slices; resume restores them without pinning a hidden screen', async () => {
   const hadWindow = Object.hasOwn(globalThis, 'window')
   const before = hostStore.getState()

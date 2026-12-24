@@ -1,0 +1,28 @@
+import { useView } from '@/app/view-store.ts'
+import { runnerFor } from '@/integration/commands.ts'
+import { hostStore } from '@/lib/host/client.ts'
+import type { CreateRoom, OwnerAction, Screen } from './contract.ts'
+import manifest from './integration.ts'
+import { agentTarget, type Watch } from './window/model.ts'
+
+const run = runnerFor<{
+  'conference-room.watch': Screen
+  'conference-room.create': string
+  'conference-room.control': void
+}>()(manifest)
+
+// Native commands have no wire cancellation. The host bounds the wait; watchScreen discards late replies.
+export const watch: Watch = (room, version, signal) => {
+  signal.throwIfAborted()
+  return run('conference-room.watch', { room, version })
+}
+export const create = (input: CreateRoom) => run('conference-room.create', input)
+export const control = (room: string, action: OwnerAction) => run('conference-room.control', { room, action })
+
+export const currentScreen = () => useView.getState().screen === manifest.screens[0].id
+
+export function openAgent(id: string, event: MouseEvent) {
+  const active = event.isTrusted && navigator.userActivation?.isActive === true && currentScreen()
+  const target = agentTarget(id, hostStore.getState().snapshot.hobkins ?? [], active)
+  if (target) useView.getState().openAgentCanvas(target)
+}

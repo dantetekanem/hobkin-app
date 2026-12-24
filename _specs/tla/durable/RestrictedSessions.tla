@@ -6,6 +6,7 @@ EXTENDS Naturals, TLAPS
 
 \* Project one member of the atomically selected batch and one outstanding callback. Two distinct reservations suffice
 \* to expose token reuse; fresh tokens are abstracted to successive integers. A repeat consultation is a new hold.
+\* A volunteered follow-up atomically releases and claims ordinary work. ConferenceReturn checks that admission.
 \* Scope is the relationship between the current room and this chat. Home is never "same".
 VARIABLES mode, epoch, pending, released, bad, recovered, discarded, scope, imported
 vars == <<mode, epoch, pending, released, bad, recovered, discarded, scope, imported>>
@@ -13,33 +14,33 @@ Init == /\ mode = "idle" /\ epoch = 0 /\ pending = 0 /\ released = 0
         /\ bad = FALSE /\ recovered = FALSE /\ discarded = FALSE
         /\ scope = "none" /\ imported = FALSE
 
-\* code: packages/hobkin/src/cli/restricted-sessions.mjs:100
+\* code: packages/hobkin/src/cli/restricted-sessions.mjs:101
 Reserve == /\ mode = "idle" /\ epoch < 2 /\ mode' = "held" /\ epoch' = epoch + 1
            /\ scope' \in {"same", "other", "none"} /\ imported' = (scope' = "same")
            /\ UNCHANGED <<pending, released, bad, recovered, discarded>>
-\* code: packages/hobkin/src/cli/hobkins.mjs:534
+\* code: packages/hobkin/src/cli/hobkins.mjs:548
 Work == /\ mode = "idle" /\ mode' = "working" /\ bad' = (bad \/ released # epoch)
         /\ UNCHANGED <<epoch, pending, released, recovered, discarded, scope, imported>>
-\* code: packages/hobkin/src/cli/restricted-sessions.mjs:119
+\* code: packages/hobkin/src/cli/restricted-sessions.mjs:121
 Ask == /\ mode = "held" /\ pending = 0 /\ pending' = epoch
        /\ bad' = (bad \/ (imported /\ scope # "same"))
        /\ UNCHANGED <<mode, epoch, released, recovered, discarded, scope, imported>>
-\* code: packages/hobkin/src/cli/restricted-sessions.mjs:127
+\* code: packages/hobkin/src/cli/restricted-sessions.mjs:128
 Receive == /\ mode = "held" /\ pending = epoch /\ pending # 0 /\ pending' = 0
            /\ bad' = (bad \/ pending <= released)
            /\ UNCHANGED <<mode, epoch, released, recovered, discarded, scope, imported>>
-\* code: packages/hobkin/src/cli/restricted-sessions.mjs:142
+\* code: packages/hobkin/src/cli/restricted-sessions.mjs:143
 Revoke == /\ mode = "held" /\ mode' = "stopping"
           /\ UNCHANGED <<epoch, pending, released, bad, recovered, discarded, scope, imported>>
-\* code: packages/hobkin/src/cli/restricted-sessions.mjs:143
-Release == /\ mode = "stopping" /\ mode' = "idle" /\ released' = epoch
+\* code: packages/hobkin/src/cli/restricted-sessions.mjs:157
+Release == /\ mode = "stopping" /\ mode' \in {"idle", "working"} /\ released' = epoch
            /\ scope' = "none" /\ imported' = FALSE
            /\ UNCHANGED <<epoch, pending, bad, recovered, discarded>>
-\* code: packages/hobkin/src/cli/hobkins.mjs:549
+\* code: packages/hobkin/src/cli/hobkins.mjs:563
 Recover == /\ mode \in {"held", "stopping"} /\ mode' = "idle" /\ released' = epoch
            /\ scope' = "none" /\ imported' = FALSE
            /\ recovered' = TRUE /\ UNCHANGED <<epoch, pending, bad, discarded>>
-\* code: packages/hobkin/src/cli/restricted-sessions.mjs:126
+\* code: packages/hobkin/src/cli/restricted-sessions.mjs:127
 Drop == /\ pending # 0 /\ (mode # "held" \/ pending # epoch) /\ pending' = 0 /\ discarded' = TRUE
         /\ UNCHANGED <<mode, epoch, released, bad, recovered, scope, imported>>
 

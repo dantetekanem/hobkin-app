@@ -13,7 +13,8 @@ import {
 
 test('every SETTINGS_SECTION_LABELS key resolves to a unique block and valid category', () => {
   const categoryIds = new Set(SETTINGS_CATEGORIES.map((cat) => cat.id))
-  assert.equal(SETTINGS_CATEGORIES.length, 8)
+  assert.equal(SETTINGS_CATEGORIES.length, 9)
+  assert.ok(categoryIds.has('experimental'))
 
   const seenBlockIds = new Set<string>()
   const seenLabels = new Set<string>()
@@ -36,12 +37,14 @@ test('every SETTINGS_SECTION_LABELS key resolves to a unique block and valid cat
   assert.ok(blockForLabel('Setup'), 'Setup block is registered for Spotlight and Settings')
 })
 
-test('every category contains at least two organized blocks with zero orphans', () => {
+test('every category contains organized blocks with zero orphans', () => {
   let total = 0
   for (const cat of SETTINGS_CATEGORIES) {
     const blocks = blocksInCategory(cat.id)
-    assert.ok(blocks.length >= 2, `category "${cat.id}" should hold at least 2 blocks`)
+    const minimum = cat.id === 'experimental' ? 1 : 2
+    assert.ok(blocks.length >= minimum, `category "${cat.id}" should hold at least ${minimum} blocks`)
     total += blocks.length
   }
   assert.equal(total, SETTINGS_BLOCKS.length)
+  assert.equal(blockForLabel('Conference Room')?.category, 'experimental')
 })

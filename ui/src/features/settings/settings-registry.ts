@@ -9,6 +9,7 @@ export type SettingsCategoryId =
   | 'interface'
   | 'audio'
   | 'system'
+  | 'experimental'
 
 export type SettingsCategoryIcon =
   | 'palette'
@@ -19,6 +20,7 @@ export type SettingsCategoryIcon =
   | 'message-square'
   | 'audio-lines'
   | 'shield'
+  | 'flask-conical'
 
 export interface SettingsCategory {
   readonly id: SettingsCategoryId
@@ -67,6 +69,7 @@ export type SettingsBlockId =
   | 'what-leaves'
   | 'backup'
   | 'setup'
+  | 'conference-room'
 
 export interface SettingsBlockMeta {
   readonly id: SettingsBlockId
@@ -89,6 +92,7 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
   { id: 'interface', label: 'Chat & Interface', subtitle: 'Streaming, activity blocks, verbs, and shortcuts', icon: 'message-square' },
   { id: 'audio', label: 'Audio & Voice', subtitle: 'Sounds, quiet hours, Gemini Live, remote voice, and dictation', icon: 'audio-lines' },
   { id: 'system', label: 'Privacy & System', subtitle: 'Permissions, backups, setup, and diagnostics', icon: 'shield' },
+  { id: 'experimental', label: 'Experimental', subtitle: 'Try features that are still in development', icon: 'flask-conical' },
 ]
 
 export const SETTINGS_BLOCKS: readonly SettingsBlockMeta[] = [
@@ -425,6 +429,16 @@ export const SETTINGS_BLOCKS: readonly SettingsBlockMeta[] = [
     sectionKeys: [],
     summary: 'Take the guided tour, check what Hobkin needs on this Mac, or run setup again.',
     keywords: ['first run', 'walkthrough', 'tour', 'onboarding', 'check this mac', 'set up again', 'notifications', 'nerd stats', 'about', 'version', 'diagnostics'],
+  },
+
+  // 9. Experimental
+  {
+    id: 'conference-room',
+    category: 'experimental',
+    label: 'Conference Room',
+    sectionKeys: [],
+    summary: 'Let existing agents have read-only discussions from their chats.',
+    keywords: ['conference', 'agent discussion', 'read-only', 'opt in'],
   },
 ]
 

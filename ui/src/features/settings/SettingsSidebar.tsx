@@ -3,6 +3,7 @@ import {
   Bot,
   Cpu,
   FileText,
+  FlaskConical,
   MessageSquare,
   Palette,
   Shield,
@@ -30,6 +31,7 @@ const ICONS: Record<SettingsCategoryIcon, typeof Palette> = {
   'message-square': MessageSquare,
   'audio-lines': AudioLines,
   shield: Shield,
+  'flask-conical': FlaskConical,
 }
 
 interface SettingsSidebarProps {

@@ -7,7 +7,7 @@ import type { ReviewedControlDescriptor } from '#shared/integration/manifest.ts'
 import { reviewedControlsInvitation, type ReviewedControlReceipt, type ReviewedControlView } from '#shared/integration/reviewed-controls.ts'
 import { durableTarget, markFor } from './agent-links.ts'
 import { ReviewedFrameControls } from './reviewed-frame-controls.ts'
-import { integrationRunning, windowParts, type IntegrationCatalog } from './registry.ts'
+import { integrationRunning, runningParts, windowParts, type IntegrationCatalog } from './registry.ts'
 
 /** A screen an integration's part draws, with what its manifest says of it. */
 export interface PartScreen {
@@ -174,7 +174,8 @@ export function partScreens(): readonly PartScreen[] {
   const parts = windowParts()
   const { integrationCatalog: catalog, reviewedScreens: reviewed } = hostStore.getState()
   if (held?.parts === parts && held.reviewed === reviewed && held.catalog === catalog) return held.screens
-  const screens = parts.filter(part => integrationRunning(catalog, part.manifest.id)).flatMap((part) =>
+  const active = runningParts(catalog, parts)
+  const screens = active.flatMap((part) =>
     (part.screens ?? []).flatMap((drawn): PartScreen[] => {
       const named = part.manifest.screens.find(({ id }) => id === drawn.id)
       return named ? [{ integration: part.manifest.id, ...named, icon: drawn.icon, component: drawn.component }] : []
@@ -190,6 +191,9 @@ export function partScreens(): readonly PartScreen[] {
     frames.set(key, component)
     screens.push({ ...screen, icon: Puzzle, component, reviewedUrl: screen.url })
   }
+  // Opt-in features follow installed pages, preserving both groups' existing order.
+  const trials = new Set(active.filter(part => part.manifest.experimental).map(part => part.manifest.id))
+  if (trials.size) screens.sort((a, b) => Number(trials.has(a.integration)) - Number(trials.has(b.integration)))
   held = { parts, reviewed, catalog, frames, screens }
   return screens
 }

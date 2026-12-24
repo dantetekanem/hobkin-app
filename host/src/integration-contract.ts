@@ -177,7 +177,8 @@ export interface RestrictedGroup {
   members: RestrictedMember[]
   ask(id: string, system: string, prompt: string, signal: AbortSignal): Promise<{ text: string; model: string; effort: string }>
   compact(id: string, notes: string, signal: AbortSignal): Promise<void>
-  release(outcome: string): Promise<void>
+  /** Only a bundled, opted-in conference can return volunteered steps to the original chats. */
+  release(outcome: string, followUp?: { room: string; steps: { id: string; decision: string; step: string }[] }): Promise<void>
 }
 
 export interface RestrictedAgents {
@@ -248,6 +249,8 @@ export interface HostPart {
   handlers?: Readonly<Record<string, (args: never) => unknown>>
   /** Called once the host is serving. */
   start?(): void
+  /** A synchronous reason the user must finish an operation before disabling the part. Never blocks shutdown. */
+  pauseBlocker?(): string | undefined
   /** Called once as the host stops. */
   close?(): void
   /** Tools it gives hobkin's agents, run in the host. With none, and no hooks, no agent loads anything new. */
