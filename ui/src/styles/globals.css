@@ -29,17 +29,16 @@
   }
 }
 
-.monitor-fan,
 [data-slot="tooltip-trigger"]:is(:hover, :focus-visible, [data-popup-open]) .monitor-fan-on-hover {
   animation: monitor-fan-spin var(--fan-spin, 0.9s) linear infinite;
 }
 
-:root[data-motion='still'] :is(.context-spark::after, .monitor-fan, .monitor-fan-on-hover) {
+:root[data-motion='still'] :is(.context-spark::after, .monitor-fan-on-hover) {
   animation: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :root:not([data-motion='lively']) :is(.monitor-fan, .monitor-fan-on-hover) {
+  :root:not([data-motion='lively']) .monitor-fan-on-hover {
     animation: none;
   }
 }
@@ -504,7 +503,6 @@
   .world-current,
   .world-weather,
   .world-ripple,
-  .monitor-fan,
   .monitor-fan-on-hover,
   [class*='animate-spin'],
   [class*='animate-pulse'],

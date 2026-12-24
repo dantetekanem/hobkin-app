@@ -53,8 +53,6 @@ test('one card summarizes load, rounded capacity, heat and fan speeds without re
   expect(card).toContain('aria-valuenow="60"')
   expect(card.match(/data-meter-energy=""/g)).toHaveLength(2)
   expect(card.match(/class="context-spark/g)).toHaveLength(6)
-  expect(card).toContain('data-monitor-fan=""')
-  expect(card).toContain('class="lucide lucide-fan monitor-fan')
 })
 
 test('fan spin duration scales smoothly with RPM and zero-usage bars omit the energy edge', () => {
@@ -64,7 +62,6 @@ test('fan spin duration scales smoothly with RPM and zero-usage bars omit the en
   const empty = { ...metrics, memory: { usedBytes: 0, totalBytes: 64 * gb }, disk: { usedBytes: 0, totalBytes: 1000 * gb }, fanSpeeds: [] }
   const card = renderToStaticMarkup(<MonitorCard metrics={empty} />)
   expect(card).not.toContain('data-meter-energy')
-  expect(card).not.toContain('data-monitor-fan')
 })
 
 test('temperature stays neutral below 80°C and uses the same warm, hot and very hot colors in both views', () => {

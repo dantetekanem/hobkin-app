@@ -172,11 +172,8 @@ export function MonitorCard({ metrics }: { metrics: Sample | null }) {
       {(thermal || rpm !== null) && (
         <div className="flex flex-wrap items-center justify-between gap-1 border-t border-border px-4 py-2.5">
           {thermal && <span className="inline-flex items-center gap-1 font-medium motion-safe:transition-colors" style={{ color: thermal.color }}><thermal.icon aria-hidden size={15} />{thermal.label}</span>}
-          {rpm !== null && fanRpm !== null && (
-            <span className="inline-flex items-center gap-1.5">
-              <Fan aria-hidden size={14} data-monitor-fan="" className="monitor-fan shrink-0 text-muted-foreground" style={{ '--fan-spin': fanSpinDuration(fanRpm) } as CSSProperties} />
-              <span><span className="text-muted-foreground">{fans.length > 1 ? 'Fans' : 'Fan'} at </span>~{rpm} RPM</span>
-            </span>
+          {rpm !== null && (
+            <span><span className="text-muted-foreground">{fans.length > 1 ? 'Fans' : 'Fan'} at </span>~{rpm} RPM</span>
           )}
         </div>
       )}
