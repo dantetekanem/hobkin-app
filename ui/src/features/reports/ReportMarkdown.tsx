@@ -9,7 +9,7 @@ import { bindNativeDestination } from '../viewer/native-link.ts'
 import { ShownFile } from '../viewer/shown-file.ts'
 import { keepSlackLinks } from '../viewer/slack-links.ts'
 import { foldsOf, type ReportPart } from './folds.ts'
-import { foldLabel } from './reader-model.ts'
+import { foldLabel, foldStartsOpen } from './reader-model.ts'
 import { reportLinkOf } from './report-link.ts'
 import { extractFoldOnlyLinks, standaloneWebLinks, type ReportLinkItem } from './report-links.ts'
 import { reportTextBlocks } from './text-selection-binding.ts'
@@ -157,9 +157,9 @@ const rehypePlugins = [rehypeCodePaths, rehypeCardLines]
 /** What a fold's label may hold of Markdown: marks within a line. Anything else in it shows as its words. */
 const LABEL_MARKS = ['strong', 'em', 'del', 'code', 'a']
 
-/** Plain gold disclosure ("See more" / "See less" for Verification/Details), no box, body matches main text. */
+/** Plain gold disclosure ("See more" / "See less" for Verification/Details), no box; small folds start expanded. */
 function ReportFold({ part }: { part: Extract<ReportPart, { kind: 'fold' }> }) {
-  const [open, setOpen] = useState(part.open)
+  const [open, setOpen] = useState(() => foldStartsOpen(part))
   const label = foldLabel(part.summary, open)
   const isGeneric = label === 'See more' || label === 'See less'
 

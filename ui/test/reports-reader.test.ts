@@ -5,7 +5,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import type { SavedJobSession } from '#shared/commands/registry.ts'
 import type { Report } from '../src/features/reports/report.ts'
 import { readerParts } from '../src/features/reports/report.ts'
-import { foldLabel, nextUnreadReport, readerHeadline, shouldLeadWithShort } from '../src/features/reports/reader-model.ts'
+import { foldLabel, foldStartsOpen, nextUnreadReport, readerHeadline, shouldLeadWithShort } from '../src/features/reports/reader-model.ts'
+import { foldsOf } from '../src/features/reports/folds.ts'
 import { formatRunDuration, parseHowItRan } from '../src/features/reports/how-it-ran.ts'
 import { createRunFactsCache } from '../src/features/reports/run-facts.ts'
 import { ReportMarkdown } from '../src/features/reports/ReportMarkdown.tsx'
@@ -52,15 +53,17 @@ test('readerHeadline leads with the triage finding and splits or tightens very l
   assert.ok(failedRes.outcomeNote?.includes('failed'))
 })
 
-test('shouldLeadWithShort leads only on genuinely long non-critical reports', () => {
-  const longBody = `Useful: Summary finding.\n\n${'Detailed verification note about a check result. '.repeat(45)}`
+test('shouldLeadWithShort leads only on genuinely long visible non-critical reports', () => {
+  const longBody = `Useful: Summary finding.\n\n${'Detailed verification note about a check result. '.repeat(60)}`
+  const mediumWithFold = `Useful: Summary finding.\n\n${'Normal visible report paragraph text here. '.repeat(35)}\n\n<details><summary>Verification</summary>\n\n${'Long fold evidence line here. '.repeat(60)}\n\n</details>`
   const shortText = 'Summary finding with two key facts.'
 
   assert.equal(shouldLeadWithShort(report({ body: longBody, short: shortText })), shortText)
+  assert.equal(shouldLeadWithShort(report({ body: mediumWithFold, short: shortText })), null, 'words inside collapsed folds do not force short-first mode')
   assert.equal(shouldLeadWithShort(report({ body: 'Useful: Short report.\n\nJust two sentences here.', short: 'Short summary.' })), null)
   assert.equal(shouldLeadWithShort(report({ body: longBody, short: longBody.slice(0, Math.floor(longBody.length * 0.8)) })), null)
-  assert.equal(shouldLeadWithShort(report({ body: `Critical: Urgent failure.\n\n${'Extra detail line. '.repeat(80)}`, short: shortText })), null)
-  assert.equal(shouldLeadWithShort(report({ body: `Blocked: Needs login.\n\n${'Extra detail line. '.repeat(80)}`, short: shortText })), null)
+  assert.equal(shouldLeadWithShort(report({ body: `Critical: Urgent failure.\n\n${'Extra detail line. '.repeat(140)}`, short: shortText })), null)
+  assert.equal(shouldLeadWithShort(report({ body: `Blocked: Needs login.\n\n${'Extra detail line. '.repeat(140)}`, short: shortText })), null)
   assert.equal(shouldLeadWithShort(report({ body: longBody })), null)
 })
 
@@ -171,13 +174,36 @@ test('run facts cache coalesces concurrent requests, caches per home/epoch/routi
   assert.equal(calls, 2)
 })
 
-test('ReportMarkdown renders Verification folds as See more without boxed containers', () => {
-  const html = renderToStaticMarkup(createElement(ReportMarkdown, {
+test('foldStartsOpen expands small plain-text folds and keeps large, code, table, nested, or error folds collapsed', () => {
+  const foldOf = (md: string) => {
+    const part = foldsOf(md).find((p) => p.kind === 'fold')
+    assert.ok(part && part.kind === 'fold')
+    return part
+  }
+
+  assert.equal(foldStartsOpen(foldOf('<details><summary>Verification</summary>\n\nChecked every endpoint cleanly.\n\n</details>')), true)
+  assert.equal(foldStartsOpen(foldOf(`<details><summary>Verification</summary>\n\n${'Checked an extra verification item in detail. '.repeat(18)}\n\n</details>`)), false)
+  assert.equal(foldStartsOpen(foldOf('<details><summary>Error details</summary>\n\nShort error message.\n\n</details>')), false)
+  assert.equal(foldStartsOpen(foldOf('<details><summary>Verification</summary>\n\n```sh\necho ok\n```\n\n</details>')), false)
+  assert.equal(foldStartsOpen(foldOf('<details><summary>Verification</summary>\n\n| A | B |\n| - | - |\n| 1 | 2 |\n\n</details>')), false)
+  assert.equal(foldStartsOpen(foldOf('<details><summary>Outer</summary>\n\n<details><summary>Inner</summary>\n\nHi\n\n</details>\n\n</details>')), false)
+  assert.equal(foldStartsOpen(foldOf('<details open><summary>Error details</summary>\n\nExplicitly open.\n\n</details>')), true)
+})
+
+test('ReportMarkdown expands small Verification folds by default and collapses large ones without boxes', () => {
+  const smallHtml = renderToStaticMarkup(createElement(ReportMarkdown, {
     text: 'All checks passed.\n\n<details><summary>Verification</summary>\n\nChecked every endpoint.\n\n</details>',
   }))
-  assert.match(html, />See more</)
-  assert.doesNotMatch(html, />Verification</)
-  assert.doesNotMatch(html, /border-border bg-surface-2/)
+  assert.match(smallHtml, /<details open=""/)
+  assert.match(smallHtml, />See less</)
+  assert.doesNotMatch(smallHtml, />Verification</)
+  assert.doesNotMatch(smallHtml, /border-border bg-surface-2/)
+
+  const largeHtml = renderToStaticMarkup(createElement(ReportMarkdown, {
+    text: `All checks passed.\n\n<details><summary>Verification</summary>\n\n${'Verified one additional system check carefully. '.repeat(20)}\n\n</details>`,
+  }))
+  assert.doesNotMatch(largeHtml, /<details open=""/)
+  assert.match(largeHtml, />See more</)
 })
 
 test('Reader asks inline confirmation before deleting and Keep it cancels without deleting', async () => {

@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { savedCodemode } from '../src/features/agent-activity/codemode.ts'
 import { SavedEntryStep } from '../src/features/reports/SavedRun.tsx'
 import { Reader } from '../src/features/reports/Reader.tsx'
-const LONG_BODY = `Private full account. ${'Detailed verification paragraph explaining every check that ran during this job. '.repeat(30)}`
+const LONG_BODY = `Private full account. ${'Detailed verification paragraph explaining every check that ran during this job. '.repeat(40)}`
 const props = {
   report:{id:'report-exact',title:'Same title',body:'Private full account.',outcome:'completed'},
   onReply:()=>{},
