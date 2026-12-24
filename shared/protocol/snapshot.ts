@@ -116,6 +116,9 @@ export interface RunSummary {
   tier?: string
   cwd?: string
   startedAt?: string
+  finishedAt?: string
+  /** On-disk size of this run's session file in bytes, when available. */
+  sessionBytes?: number
   work?: { slug?: string; item?: string; lane?: string }
   /** The host sent this run to Claude Code (033-claude-code-agents), so the window draws a crab pal beside its face. A host from before sends none. */
   onClaudeCode?: true

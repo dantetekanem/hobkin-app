@@ -39,7 +39,7 @@ import { memoryHandler } from './memory-tools.mjs';
 import { answerMemoryRequest, MEMORY_REQUESTS } from './memory-command.mjs';
 import { answerRequest, takeRequests } from './hobkin-tell.mjs';
 import { reviewActionGuidance } from './review-command.mjs';
-import { contextField, lastContext, savedContext } from './context-meter.mjs';
+import { contextField, lastContext, savedContext, sessionFileBytes } from './context-meter.mjs';
 
 /**
  * Durable hobkins: the hobkins the user starts with Command+N in the window and talks to directly. Each is one record in
@@ -402,25 +402,29 @@ function expireChildGrant(record) {
 }
 
 /** A record as the window reads it (`HobkinSummary`). */
-const summaryOf = (record, runs) => ({
-  id: record.id,
-  title: record.title,
-  cwd: record.cwd,
-  engine: copy(record.engine),
-  ...(record.projectSessionTurn ? { projectSessionTurn: record.projectSessionTurn } : {}),
-  ...(record.mode ? { mode: record.mode } : {}),
-  ...(record.origin ? { origin: record.origin } : {}),
-  ...(record.compute?.machine ? { machine: targetOf(record.compute.machine) } : {}),
-  ...(record.compute?.subagentMachine ? { subagentMachine: targetOf(record.compute.subagentMachine) } : {}),
-  state: record.state,
-  turns: record.turns,
-  run: record.run,
-  last: record.last ? { status: record.last.status, said: record.last.said, at: record.last.at } : null,
-  waiting: record.waiting ? { since: record.waiting.since, seen: record.waiting.seen } : null,
-  createdAt: record.createdAt,
-  // How full its context was when its last turn ended (083-context-meter). The turn in flight's is in `contexts`.
-  ...contextField(savedContext(record.context, runs?.[turnRunId(record.id, record.turns - (record.run ? 1 : 0))]?.result?.cost, record.engineSession)),
-});
+const summaryOf = (record, runs, now) => {
+  const bytes = sessionFileBytes(record.sessionFile, `${record.turns}:${record.last?.at ?? ''}`, record.state === 'working', now);
+  return {
+    id: record.id,
+    title: record.title,
+    cwd: record.cwd,
+    engine: copy(record.engine),
+    ...(record.projectSessionTurn ? { projectSessionTurn: record.projectSessionTurn } : {}),
+    ...(record.mode ? { mode: record.mode } : {}),
+    ...(record.origin ? { origin: record.origin } : {}),
+    ...(record.compute?.machine ? { machine: targetOf(record.compute.machine) } : {}),
+    ...(record.compute?.subagentMachine ? { subagentMachine: targetOf(record.compute.subagentMachine) } : {}),
+    state: record.state,
+    turns: record.turns,
+    run: record.run,
+    last: record.last ? { status: record.last.status, said: record.last.said, at: record.last.at } : null,
+    waiting: record.waiting ? { since: record.waiting.since, seen: record.waiting.seen } : null,
+    createdAt: record.createdAt,
+    ...(bytes !== undefined ? { sessionBytes: bytes } : {}),
+    // How full its context was when its last turn ended (083-context-meter). The turn in flight's is in `contexts`.
+    ...contextField(savedContext(record.context, runs?.[turnRunId(record.id, record.turns - (record.run ? 1 : 0))]?.result?.cost, record.engineSession)),
+  };
+};
 
 function requireRoom(records) {
   if (Object.values(records).filter(record => record.state !== 'ended').length >= MOST_HOBKINS) {
@@ -442,11 +446,11 @@ function live(state, id) {
 }
 
 /** Every hobkin that is not ended, newest first. */
-export function hobkinSummaries(state) {
+export function hobkinSummaries(state, now = Date.now()) {
   return Object.values(state.hobkins ?? {})
     .filter(record => record.state !== 'ended')
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
-    .map(record => summaryOf(record, state.runs));
+    .map(record => summaryOf(record, state.runs, now));
 }
 
 // A standalone pool process cannot authorize a window grant. The runner stops before the store begins closing.

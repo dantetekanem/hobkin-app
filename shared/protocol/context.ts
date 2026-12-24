@@ -36,6 +36,68 @@ export function formatTokens(count: number): string {
   return compact.format(count).replace('K', 'k')
 }
 
+export interface ConversationMeta {
+  /** On-disk size of the conversation's session file in bytes, when available. */
+  bytes?: number
+  /** When the conversation started, as an ISO timestamp. */
+  startedAt?: string
+  /** When a finished run ended, as an ISO timestamp (omitted while ongoing). */
+  endedAt?: string
+}
+
+const KB = 1024
+const MB = KB * 1024
+const GB = MB * 1024
+
+/** Compact conversation size as shown in the context tooltip: e.g. `512B`, `48.2Kb`, `12.4Mb`, `1.2Gb`. */
+export function formatConversationSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return '0B'
+  if (bytes < KB) return `${Math.round(bytes)}B`
+  if (bytes < MB) {
+    const kb = bytes / KB
+    return `${kb >= 100 ? Math.round(kb) : kb.toFixed(1)}Kb`
+  }
+  if (bytes < GB) {
+    const mb = bytes / MB
+    return `${mb >= 100 ? Math.round(mb) : mb.toFixed(1)}Mb`
+  }
+  return `${(bytes / GB).toFixed(1)}Gb`
+}
+
+/** Elapsed conversation duration as shown in the context tooltip: e.g. `42s`, `17m`, `1h 17m`, `2d 3h`. */
+export function formatConversationDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return '0s'
+  const totalSeconds = Math.floor(ms / 1000)
+  if (totalSeconds < 60) return `${Math.max(1, totalSeconds)}s`
+  const totalMinutes = Math.floor(totalSeconds / 60)
+  if (totalMinutes < 60) return `${totalMinutes}m`
+  const totalHours = Math.floor(totalMinutes / 60)
+  if (totalHours < 24) {
+    const minutes = totalMinutes % 60
+    return minutes > 0 ? `${totalHours}h ${minutes}m` : `${totalHours}h`
+  }
+  const days = Math.floor(totalHours / 24)
+  const hours = totalHours % 24
+  return hours > 0 ? `${days}d ${hours}h` : `${days}d`
+}
+
+/** Combined size and duration line below the context bar: e.g. `"12.4Mb - 1h 17m"`. */
+export function conversationMetaLine(meta: ConversationMeta | null | undefined, now: number): string | null {
+  if (!meta) return null
+  const parts: string[] = []
+  if (typeof meta.bytes === 'number' && Number.isFinite(meta.bytes) && meta.bytes >= 0) {
+    parts.push(formatConversationSize(meta.bytes))
+  }
+  if (meta.startedAt) {
+    const start = Date.parse(meta.startedAt)
+    const end = meta.endedAt ? Date.parse(meta.endedAt) : now
+    if (Number.isFinite(start) && Number.isFinite(end)) {
+      parts.push(formatConversationDuration(Math.max(0, end - start)))
+    }
+  }
+  return parts.length ? parts.join(' - ') : null
+}
+
 /** The share of the window in percent, or null when the tokens or the window are unknown. */
 function shareOf({ tokens, window }: AgentContext): number | null {
   return tokens !== null && window !== null && window > 0 ? (tokens / window) * 100 : null

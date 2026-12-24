@@ -78,6 +78,8 @@ export interface HobkinSummary {
   /** Since when it waits, and whether the user has looked. Null while it works. */
   waiting: { since: string; seen: boolean } | null
   createdAt: string
+  /** On-disk size of this conversation's session file in bytes, when available. */
+  sessionBytes?: number
   /** How full its context was when its last turn ended (`083-context-meter`). The turn in flight's is in the snapshot's `contexts`. None before a turn ends with one, and from a runtime from before. */
   context?: AgentContext
 }

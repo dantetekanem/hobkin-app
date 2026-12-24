@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { compactionLimit, contextFill, contextMeter, contextsOf, currentContext, formatTokens, type AgentContext } from '#shared/protocol/context.ts'
+import { compactionLimit, contextFill, contextMeter, contextsOf, conversationMetaLine, currentContext, formatConversationDuration, formatConversationSize, formatTokens, type AgentContext } from '#shared/protocol/context.ts'
 
 const pi = (fields: Partial<AgentContext> = {}): AgentContext => ({ engine: 'pi', tokens: 122_944, window: 272_000, auto: true, ...fields })
 
@@ -72,4 +72,31 @@ test("an agent's page shows its turn's reading while one runs, and its last one 
   assert.deepEqual(currentContext(claude({}), claude({ window: 1_000_000, windowRemembered: true })), claude({ window: 1_000_000, windowRemembered: true }),
     'a remembered window it takes stays marked as remembered')
   assert.deepEqual(currentContext(claude({}), pi()), claude({}), "another engine's window is not this one's")
+})
+
+test('conversation size and elapsed duration format cleanly for the context tooltip', () => {
+  assert.equal(formatConversationSize(512), '512B')
+  assert.equal(formatConversationSize(48.2 * 1024), '48.2Kb')
+  assert.equal(formatConversationSize(12.4 * 1024 * 1024), '12.4Mb')
+  assert.equal(formatConversationSize(1.5 * 1024 * 1024 * 1024), '1.5Gb')
+
+  assert.equal(formatConversationDuration(0), '0s')
+  assert.equal(formatConversationDuration(42_000), '42s')
+  assert.equal(formatConversationDuration(17 * 60_000), '17m')
+  assert.equal(formatConversationDuration((60 + 17) * 60_000), '1h 17m')
+  assert.equal(formatConversationDuration(2 * 60 * 60_000), '2h')
+  assert.equal(formatConversationDuration((24 * 2 + 3) * 60 * 60_000), '2d 3h')
+
+  const now = Date.parse('2026-12-24T15:17:00.000Z')
+  assert.equal(
+    conversationMetaLine({ bytes: Math.round(12.4 * 1024 * 1024), startedAt: '2026-12-24T14:00:00.000Z' }, now),
+    '12.4Mb - 1h 17m',
+  )
+  assert.equal(
+    conversationMetaLine({ startedAt: '2026-12-24T14:00:00.000Z', endedAt: '2026-12-24T14:25:00.000Z' }, now),
+    '25m',
+  )
+  assert.equal(conversationMetaLine({ bytes: 2048 }, now), '2.0Kb')
+  assert.equal(conversationMetaLine({}, now), null)
+  assert.equal(conversationMetaLine(null, now), null)
 })

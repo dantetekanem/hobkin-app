@@ -94,8 +94,9 @@ export function RunPart({ agentId, split }: { agentId: string; split: boolean })
   const mood = finished ? 'idle' : (agent?.mood ?? 'idle')
   // How full its context is: live while it works, and as it was when it ended or went to wait (083-context-meter).
   const live = useHost((state) => contextsOf(state.snapshot)[agentId])
-  const last = useHost((state) => state.snapshot.runs?.find(({ id }) => id === agentId)?.context)
-  const context = currentContext(live, last)
+  const runRow = useHost((state) => state.snapshot.runs?.find(({ id }) => id === agentId))
+  const context = currentContext(live, runRow?.context)
+  const conversation = runRow ? { bytes: runRow.sessionBytes, startedAt: runRow.startedAt, endedAt: runRow.finishedAt } : null
 
   return (
     <PartFrame>
@@ -115,6 +116,7 @@ export function RunPart({ agentId, split }: { agentId: string; split: boolean })
         end={agent && !finished ? { ready: canEnd, why: RUN_END } : null}
         status={status}
         context={context}
+        conversation={conversation}
       />
       {agent ? <AgentLines agentId={agentId} hue={hue} className="mx-[var(--page-gutter,10%)]" /> : null}
       <Exchange agentId={agentId} split={split} hue={hue} question={question} waiting={waiting} idle={idle} />

@@ -506,6 +506,7 @@ function Header({ id, hobkin, state, mood, split }: { id: string; hobkin: Hobkin
       end={hobkin ? { ready: true, why: hobkin.machine && hobkin.run ? `Hobkin requests a stop on ${hobkin.machine.name}. The conversation stays open until the worker answers.` : HOBKIN_END } : null}
       status={status}
       context={context}
+      conversation={hobkin ? { bytes: hobkin.sessionBytes, startedAt: hobkin.createdAt } : null}
     />
   )
 }

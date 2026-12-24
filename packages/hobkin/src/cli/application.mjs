@@ -14,7 +14,7 @@ import { BackgroundJobs } from './background-jobs.mjs';
 import { HobkinRunner } from './runner.mjs';
 import { JobActivity, MOST_OUTPUT, MOST_STEPS } from './job-activity.mjs';
 import { createPulses, createPulseWire, feedPiEvent } from './pulse.mjs';
-import { CONTEXT_EVENT, contextField, createContexts, lastContext } from './context-meter.mjs';
+import { CONTEXT_EVENT, contextField, createContexts, lastContext, sessionFileBytes } from './context-meter.mjs';
 import { TeamsAgents } from './teams-agents.mjs';
 import { ClaudeAgents } from './claude-agents.mjs';
 import { CompatibilityDelivery } from './compatibility.mjs';
@@ -1154,6 +1154,13 @@ export class HobkinApplication {
           harnessId: run.harnessId,
           cwd: run.cwd ?? (run.kind === 'main' ? this.config.main.cwd : undefined),
           startedAt: run.startedAt,
+          ...(run.finishedAt ? { finishedAt: run.finishedAt } : {}),
+          ...(() => {
+            const bytes = run.harnessId
+              ? sessionFileBytes(join(this.runtime.directory, 'jobs', `${run.harnessId}.jsonl`), `${run.status}:${run.finishedAt ?? ''}`, run.status === 'running', this.now())
+              : undefined;
+            return bytes !== undefined ? { sessionBytes: bytes } : {};
+          })(),
           work: copyJson(run.work),
           stalled: stalled(run),
           stopReason: run.result?.stopReason,
@@ -1254,7 +1261,7 @@ export class HobkinApplication {
       memoryBytes: memoryBytes(this.runtime.directory),
       reportAttention: this.telemetry.attention(runs.filter(run => !run.hobkin), this.now(), this.ledger),
       work,
-      hobkins: hobkinSummaries(state),
+      hobkins: hobkinSummaries(state, this.now()),
       quotaWaits: quotaView(state, this.blockedQuotas),
       decisions: readActionDecisions(this.runtime.directory),
       waiting,

@@ -1,7 +1,8 @@
 import { Gauge } from 'lucide-react'
 import { useState } from 'react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
-import { compactionLimit, contextFill, contextMeter, formatTokens, type AgentContext, type ContextTone } from '#shared/protocol/context.ts'
+import { useNow } from '@/features/chat/use-now.ts'
+import { compactionLimit, contextFill, contextMeter, conversationMetaLine, formatTokens, type AgentContext, type ContextTone, type ConversationMeta } from '#shared/protocol/context.ts'
 import { cn } from '@/lib/utils.ts'
 
 const TONE: Record<ContextTone, string> = { plain: 'text-muted-foreground', warn: 'text-warn-fg', bad: 'text-bad-fg' }
@@ -41,16 +42,20 @@ function UsageBar({ fill, tone, limit }: { fill: number | null; tone: ContextTon
   )
 }
 
-export function ContextMeter({ context }: { context: AgentContext | null }) {
+export function ContextMeter({ context, conversation = null }: { context: AgentContext | null; conversation?: ConversationMeta | null }) {
+  const [open, setOpen] = useState(false)
   const meter = contextMeter(context)
+  // Tick only while the tooltip is actually open on an ongoing conversation, avoiding background re-renders.
+  const now = useNow(open && Boolean(conversation?.startedAt) && !conversation?.endedAt, 60_000)
   if (!context || !meter) return null
   const fill = contextFill(context)
   const limit = compactionLimit(context)
   const reading = fill !== null && context.tokens !== null && context.window !== null
     ? `${formatTokens(context.tokens)} / ${formatTokens(context.window)} tokens`
     : context.compacting ? 'Compacting…' : 'Context usage not yet available'
+  const metaLine = conversationMetaLine(conversation, now)
   return (
-    <Tooltip>
+    <Tooltip onOpenChange={setOpen}>
       <TooltipTrigger
         render={
           <span
@@ -74,6 +79,9 @@ export function ContextMeter({ context }: { context: AgentContext | null }) {
             {context.sessionCostUsd != null && <span><span className="sr-only">Estimated session cost: </span>~${context.sessionCostUsd.toFixed(2)}</span>}
           </span>
           <UsageBar fill={fill} tone={meter.tone} limit={limit} />
+          {metaLine ? (
+            <span className="text-[11.5px] text-muted-foreground whitespace-nowrap">{metaLine}</span>
+          ) : null}
           {limit !== null && <span className="sr-only">Auto-compaction threshold: {context.compactAt?.toLocaleString()} tokens.</span>}
         </span>
       </TooltipContent>

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CONTEXT_EVENT, contextReading, createContexts, lastContext, piCompactionSettings, piContextMeter, piReading } from '../src/cli/context-meter.mjs';
+import { CONTEXT_EVENT, clearSessionFileBytesCache, contextReading, createContexts, lastContext, piCompactionSettings, piContextMeter, piReading, sessionFileBytes } from '../src/cli/context-meter.mjs';
 
 const usage = (tokens, contextWindow = 272000) => ({ tokens, contextWindow, percent: tokens === null ? null : tokens / contextWindow * 100 });
 const settings = { enabled: true, reserveTokens: 16384, keepRecentTokens: 20000 };
@@ -170,4 +170,34 @@ test("a run's row keeps the last reading of its result, or of its wait", () => {
   assert.deepEqual(lastContext({ result: { ...result, cost: { ...cost, cumulative: false } } }), reading);
   assert.deepEqual(lastContext({ result: { ...result, sessionId: 'another' } }), reading);
   assert.equal(lastContext({}), null);
+});
+
+test('sessionFileBytes caches settled sizes until revision changes and throttles active stats to once per 5s', () => {
+  clearSessionFileBytesCache();
+  let calls = 0;
+  let size = 4096;
+  const stat = () => {
+    calls++;
+    return { size };
+  };
+
+  assert.equal(sessionFileBytes('/tmp/h1.jsonl', '1:t1', false, 1000, stat), 4096);
+  assert.equal(calls, 1);
+
+  // Settled entry does not re-stat even long after TTL while revision is unchanged.
+  size = 8192;
+  assert.equal(sessionFileBytes('/tmp/h1.jsonl', '1:t1', false, 999_000, stat), 4096);
+  assert.equal(calls, 1);
+
+  // Revision bump invalidates the cache immediately.
+  assert.equal(sessionFileBytes('/tmp/h1.jsonl', '2:t2', false, 999_000, stat), 8192);
+  assert.equal(calls, 2);
+
+  // Active entry reuses cache within 5s, then refreshes after 5s.
+  size = 12_288;
+  assert.equal(sessionFileBytes('/tmp/h1.jsonl', '2:t2', true, 1_000_000, stat), 8192);
+  assert.equal(calls, 2);
+  assert.equal(sessionFileBytes('/tmp/h1.jsonl', '2:t2', true, 1_005_000, stat), 12_288);
+  assert.equal(calls, 3);
+  clearSessionFileBytesCache();
 });

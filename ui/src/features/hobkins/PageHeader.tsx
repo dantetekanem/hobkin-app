@@ -1,7 +1,7 @@
 import { Globe, Presentation } from 'lucide-react'
 import { AnimatePresence, motion, useIsPresent } from 'motion/react'
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import type { AgentContext } from '#shared/protocol/context.ts'
+import type { AgentContext, ConversationMeta } from '#shared/protocol/context.ts'
 import { AgentModelLine } from '@/app/AgentModelChoice.tsx'
 import type { RunningAgent } from '@/app/running-agents.ts'
 import { AGENT_PAGE_TOP } from '@/app/screen-layout.ts'
@@ -82,6 +82,8 @@ interface PageHeaderProps {
   status?: string | null
   /** How full its context is, shown left of End (`083-context-meter`). Nothing shows without one. */
   context?: AgentContext | null
+  /** Conversation size and start/end time shown in the context tooltip. */
+  conversation?: ConversationMeta | null
   conversationControl?: ReactNode
 }
 
@@ -92,7 +94,7 @@ interface PageHeaderProps {
  * Its top leaves room for the floating menu above it. In the split the menu is over the canvas and the page is where the
  * chat is, so it leaves room for the window's own buttons and a drag strip instead.
  */
-export function PageHeader({ agentId, split, face, title, rename, agent, externalWorker, end, status = null, context = null, conversationControl }: PageHeaderProps) {
+export function PageHeader({ agentId, split, face, title, rename, agent, externalWorker, end, status = null, context = null, conversation = null, conversationControl }: PageHeaderProps) {
   const still = useStill()
   // A page sharing the screen starts its header where its place on it leaves room (`091-agents-in-a-grid`).
   const pane = usePane()
@@ -228,7 +230,7 @@ export function PageHeader({ agentId, split, face, title, rename, agent, externa
             <TooltipContent side="bottom">Running on {externalWorker}</TooltipContent>
           </Tooltip>
         )}
-        <ContextMeter context={context} />
+        <ContextMeter context={context} conversation={conversation} />
         {pane?.canvas ? (
           <button
             type="button"

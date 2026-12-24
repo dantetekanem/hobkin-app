@@ -1,3 +1,5 @@
+import { statSync } from 'node:fs';
+
 // How full an agent's context is (the client's `_specs/083-context-meter`), read the way Pi's footer reads it: the tokens
 // the conversation holds, the model's window, and whether the engine compacts by itself. Each engine's harness reads its
 // own and sends each reading among the run's events as a `hobkin_context` event. The application keeps the latest by run
@@ -172,6 +174,38 @@ export function lastContext(run) {
 
 /** `{ context }` for a row or a summary that has a reading, and nothing for one that has none. */
 export const contextField = context => (context ? { context } : {});
+
+const SESSION_SIZE_TTL_MS = 5_000;
+const SESSION_SIZE_MAX = 256;
+const sessionSizes = new Map();
+
+/**
+ * Cached on-disk byte size of a conversation's JSONL file so snapshot projection avoids repeated `statSync` calls.
+ * Settled entries reuse their cached size until `revision` changes; active ones re-stat at most once per 5 seconds.
+ */
+export function sessionFileBytes(file, revision, active, now = Date.now(), stat = path => statSync(path, { throwIfNoEntry: false })) {
+  if (typeof file !== 'string' || !file) return undefined;
+  const cached = sessionSizes.get(file);
+  if (cached && cached.revision === revision && (!active || now - cached.at < SESSION_SIZE_TTL_MS)) {
+    return cached.bytes;
+  }
+  let bytes;
+  try {
+    const size = stat(file)?.size;
+    if (Number.isSafeInteger(size) && size >= 0) bytes = size;
+  } catch {
+    bytes = undefined;
+  }
+  if (sessionSizes.has(file)) sessionSizes.delete(file);
+  sessionSizes.set(file, { bytes, revision, at: now });
+  if (sessionSizes.size > SESSION_SIZE_MAX) sessionSizes.delete(sessionSizes.keys().next().value);
+  return bytes;
+}
+
+/** Reset cached session file sizes (for tests). */
+export function clearSessionFileBytesCache() {
+  sessionSizes.clear();
+}
 
 /** The application's readings of working runs, by run id: the latest of each, until the run no longer runs. */
 export function createContexts() {
