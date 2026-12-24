@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { atomicJson } from '../config.mjs';
 import { readKeptJson } from './store.mjs';
 import { PROMPT_FACTS } from './usage-extension.mjs';
 
@@ -44,6 +45,31 @@ export function promptFactsIn(record) {
 
 /** The last reading a job saw, or `null` before any job has seen one. */
 export const readSubscription = root => readKeptJson(join(root, 'work', 'subscription.json'), null);
+
+const googleAiUltraFile = root => join(root, 'work', 'google-ai-ultra.json');
+
+/** Last observed Google AI Ultra third-party allowance status in Pi (`{ at, limited, resetAt? }`), or `null`. */
+export const readGoogleAiUltra = root => readKeptJson(googleAiUltraFile(root), null);
+
+const isGoogleAiUltraRun = run => run?.result?.handoff?.reason === 'google-ai-ultra-allowance'
+  || (run?.harness === 'pi' && typeof run?.model === 'string' && run.model.startsWith('google-ai-ultra/'));
+
+/** Records when a Pi Google AI Ultra run reaches its monthly allowance, and clears that mark once a later run succeeds. */
+export function recordGoogleAiUltra(root, run, now = Date.now()) {
+  if (!root || !isGoogleAiUltraRun(run)) return;
+  try {
+    if (run?.result?.handoff?.reason === 'google-ai-ultra-allowance') {
+      const resetAt = Number.isSafeInteger(run.result?.quota?.resetAt) && run.result.quota.resetAt > now ? run.result.quota.resetAt : null;
+      atomicJson(googleAiUltraFile(root), { at: new Date(now).toISOString(), limited: true, ...(resetAt ? { resetAt } : {}) });
+      return;
+    }
+    if (['completed', 'no_change', 'waiting'].includes(run?.status) && readGoogleAiUltra(root)?.limited === true) {
+      atomicJson(googleAiUltraFile(root), { at: new Date(now).toISOString(), limited: false });
+    }
+  } catch {
+    // A status mark is informational and never worth failing a run.
+  }
+}
 
 /** Windows that still say something about now. Without a reset time a reading only holds for a while. */
 export function openWindows(reading, now) {

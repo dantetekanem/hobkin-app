@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { initialize } from '../src/cli/config.mjs';
 import { main } from '../src/cli/main.mjs';
-import { antigravityPlans, claudePlan, openaiPlan, formatPlans, planGauges, readPlans, runUsageCommand } from '../src/cli/plan-usage.mjs';
+import { antigravityPlans, claudePlan, googleAiUltraStatus, hasGoogleAiUltraAuth, openaiPlan, formatPlans, planGauges, readPlans, runUsageCommand } from '../src/cli/plan-usage.mjs';
+import { readGoogleAiUltra, recordGoogleAiUltra } from '../src/cli/work/usage.mjs';
 import { bodyOf } from '../src/cli/widget-shapes.mjs';
 
 const MINUTE = 60000;
@@ -33,10 +34,18 @@ const openaiReading = { at: iso(now - 8 * MINUTE), primary: { usedPercent: 35, w
 
 function home(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-plans-')));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = join(root, 'pi-agent');
+  t.after(() => {
+    if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+    rmSync(root, { recursive: true, force: true });
+  });
   mkdirSync(join(root, 'work'));
+  mkdirSync(join(root, 'pi-agent'));
   return root;
 }
+const saveUltraAuth = (root, entry = { type: 'oauth', access: 'stub' }) => writeFileSync(join(root, 'pi-agent', 'auth.json'), JSON.stringify({ 'google-ai-ultra': entry }));
 const saveOpenai = root => writeFileSync(join(root, 'work', 'subscription.json'), JSON.stringify(openaiReading));
 const windowsOf = plan => plan.windows.map(({ id, leftPercent }) => [id, leftPercent]);
 
@@ -167,4 +176,70 @@ test('hobkin usage refuses a flag it does not know and explains itself', async t
   assert.equal(await main(['usage', '--help', '--home', root], output), 0);
   assert.match(text, /Usage: hobkin usage/);
   await assert.rejects(main(['usage', '--nope', '--home', root], output), /Usage: hobkin usage/);
+});
+
+test('Gemini in Pi shows a muted status row when Google AI Ultra is signed in, flips red when its monthly limit is reached, and clears on recovery', async t => {
+  const root = home(t);
+  saveOpenai(root);
+  const run = async file => (file === 'claude' ? claudeOutput(claudeLimits) : agyOutput);
+  assert.equal(hasGoogleAiUltraAuth(), false);
+  assert.equal(googleAiUltraStatus({ signedIn: false, state: null }, now), null);
+
+  // Non-OAuth entry (e.g. paid API key only) does not produce a Gemini in Pi subscription row.
+  writeFileSync(join(root, 'pi-agent', 'auth.json'), JSON.stringify({ google: { type: 'api_key', key: 'stub' } }));
+  assert.equal(hasGoogleAiUltraAuth(), false);
+
+  saveUltraAuth(root);
+  assert.equal(hasGoogleAiUltraAuth(), true);
+
+  const okReading = await readPlans(root, { now, run, fresh: true });
+  assert.deepEqual(okReading.plans.map(plan => plan.id), ['claude', 'openai', 'gemini', 'antigravity-other']);
+  assert.equal(okReading.unmetered.length, 1);
+  assert.equal(okReading.unmetered[0].state, 'ok');
+
+  const okWidget = planGauges(okReading, now, 'UTC');
+  assert.deepEqual(bodyOf(JSON.stringify(okWidget)).rows.at(-1), {
+    label: 'Gemini in Pi',
+    status: 'Limit not reached, status unknown',
+    tone: 'quiet',
+  });
+  assert.match(formatPlans(okReading, now, 'UTC'), /^Gemini in Pi +limit not reached, status unknown$/m);
+
+  // Reaching the monthly third-party allowance flips the row red with its reset date.
+  const resetAt = now + 14 * DAY;
+  recordGoogleAiUltra(root, {
+    harness: 'pi',
+    model: 'google-ai-ultra/gemini-4-neon',
+    status: 'failed',
+    result: { handoff: { target: 'antigravity', reason: 'google-ai-ultra-allowance' }, quota: { resetAt } },
+  }, now);
+  assert.deepEqual(readGoogleAiUltra(root), { at: iso(now), limited: true, resetAt });
+
+  const limitedReading = await readPlans(root, { now, run });
+  const limitedWidget = planGauges(limitedReading, now, 'UTC');
+  assert.deepEqual(bodyOf(JSON.stringify(limitedWidget)).rows.at(-1), {
+    label: 'Gemini in Pi',
+    status: 'Monthly limit reached · resets Jun 15',
+    tone: 'bad',
+  });
+  assert.match(formatPlans(limitedReading, now, 'UTC'), /^Gemini in Pi +monthly limit reached · resets Jun 15$/m);
+
+  // Once the reset time passes, the limit state expires automatically back to unknown/not reached.
+  const afterReset = await readPlans(root, { now: resetAt + MINUTE, run });
+  assert.equal(planGauges(afterReset, resetAt + MINUTE, 'UTC').rows.at(-1).tone, 'quiet');
+
+  // A subsequent successful Google AI Ultra run clears the recorded limit immediately.
+  recordGoogleAiUltra(root, { harness: 'pi', model: 'google-ai-ultra/gemini-4-neon', status: 'completed' }, now + HOUR);
+  assert.equal(readGoogleAiUltra(root).limited, false);
+  const recovered = await readPlans(root, { now: now + HOUR, run });
+  assert.deepEqual(planGauges(recovered, now + HOUR, 'UTC').rows.at(-1), {
+    label: 'Gemini in Pi',
+    status: 'Limit not reached, status unknown',
+    tone: 'quiet',
+  });
+
+  // When no metered subscription has bars, Gemini in Pi still renders cleanly as text.
+  const ultraOnly = planGauges({ plans: [claudePlan(null, now)], unmetered: okReading.unmetered }, now, 'UTC');
+  assert.equal(ultraOnly.view, 'text');
+  assert.match(ultraOnly.text, /^Gemini in Pi: Limit not reached, status unknown\nClaude Code/);
 });

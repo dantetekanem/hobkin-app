@@ -19,6 +19,10 @@ export type BoardWidget = OwnWidget | ClockWidget | ComputerWidget | CommandWidg
 /** One bar of a gauges row. `text` and `note` are the words after it. */
 export interface GaugeCell { value: number; max: number; text?: string; note?: string; tone?: WidgetTone }
 export interface GaugeColumn { label: string; text?: string; note?: string }
+/** A gauges row holds either one cell per column or a status line across the columns when no numeric reading exists. */
+export type GaugeRow =
+  | { label: string; cells: (GaugeCell | null)[] }
+  | { label: string; status: string; tone?: WidgetTone }
 interface Rows<View extends WidgetView, Row> { view: View; rows: Row[]; more?: number; note?: string }
 /** What a command widget draws: one of the views its output may ask for. */
 export type WidgetBody =
@@ -27,7 +31,7 @@ export type WidgetBody =
   | Rows<'facts', { label: string; value: string; tone?: WidgetTone }>
   | Rows<'list', { title: string; detail?: string; aside?: string; url?: string; tone?: WidgetTone }>
   | Rows<'meters', { label: string; value: number; max: number; note?: string; tone?: WidgetTone }>
-  | Rows<'gauges', { label: string; cells: (GaugeCell | null)[] }> & { columns: GaugeColumn[] }
+  | Rows<'gauges', GaugeRow> & { columns: GaugeColumn[] }
   | Rows<'bars', { label: string; value: number; note?: string }>
 
 export const OWN_KINDS: readonly OwnKind[]

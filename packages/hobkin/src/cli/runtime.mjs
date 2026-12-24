@@ -14,6 +14,7 @@ import { allCardActions, recordCardAction } from './work/card-actions.mjs';
 import { doingAfter } from './doing.mjs';
 import { stoppedLine } from './work/names.mjs';
 import { skipInQueue } from './work/store.mjs';
+import { recordGoogleAiUltra } from './work/usage.mjs';
 import { JobActivity, OwnedActivity } from './job-activity.mjs';
 import { closePiSession, openPiSession, withPiCancellation } from './pi-session.mjs';
 import { assertRuntimeAdmission } from './migration/admission.mjs';
@@ -877,6 +878,7 @@ export class HobkinRuntime {
       }
       return copy(run);
     });
+    if (finished) recordGoogleAiUltra(this.directory, finished);
     if (finished && finished.status !== WAITING) {
       recordUserStop(this.directory, finished);
       recordMainStop(this.directory, finished);

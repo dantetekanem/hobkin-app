@@ -252,6 +252,15 @@ const ROW = {
   },
   gauges: (row, where, columns) => {
     if (!printable(row.label)) throw Error(`${where} needs a label.`);
+    if (row.status !== undefined) {
+      if (row.cells !== undefined) throw Error(`${where} takes either cells or status, not both.`);
+      if (!printable(row.status)) throw Error(`${where} status is text.`);
+      return {
+        label: clip(row.label, LENGTH.aside),
+        status: clip(row.status, LENGTH.label),
+        ...toneOf(row.tone, where),
+      };
+    }
     if (!Array.isArray(row.cells) || row.cells.length !== columns) throw Error(`${where} needs cells, one for each of the ${columns} columns: a gauge, or null for none.`);
     return { label: clip(row.label, LENGTH.aside), cells: row.cells.map((cell, index) => gaugeOf(cell, `${where} cell ${index + 1}`)) };
   },

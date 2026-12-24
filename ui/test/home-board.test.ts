@@ -94,13 +94,18 @@ test('a gauges widget draws one line a row, with a bar and its words for each co
   const rows = [
     { label: 'Claude', cells: [{ value: 5, max: 100, text: '5%', note: 'in 40m', tone: 'bad' as const }, { value: 87, max: 100, text: '87%' }] },
     { label: 'OpenAI', cells: [null, { value: 62, max: 100 }] },
+    { label: 'Gemini in Pi', status: 'Limit not reached, status unknown', tone: 'quiet' as const },
+    { label: 'Other plan', status: 'Monthly limit reached', tone: 'bad' as const },
   ]
   const markup = renderToStaticMarkup(createElement(Body, { body: { view: 'gauges', columns, rows, note: 'OpenAI as of 12:30.' } }))
-  assert.equal(markup.match(/<li/g)?.length, 3, 'the heads and one line a row')
+  assert.equal(markup.match(/<li/g)?.length, 5, 'the heads and one line a row')
+  assert.equal(markup.match(/role="meter"/g)?.length, 3, 'status rows render no fake meter')
   assert.match(markup, /aria-label="Claude, 5 hours"[^>]*aria-valuetext="5% left, resets in 40m"/)
   assert.match(markup, /aria-label="Claude, 7 days"[^>]*aria-valuetext="87% left"/)
   assert.match(markup, /aria-label="OpenAI, 7 days"[^>]*aria-valuetext="62 left"/)
   assert.match(markup, /5 hours: none reported/)
+  assert.match(markup, /Gemini in Pi<\/span><span style="grid-column:2 \/ -1" title="Limit not reached, status unknown" class="[^"]*text-muted-foreground[^"]*">Limit not reached, status unknown<\/span>/)
+  assert.match(markup, /Other plan<\/span><span style="grid-column:2 \/ -1" title="Monthly limit reached" class="[^"]*text-gauge-bad[^"]*">Monthly limit reached<\/span>/)
   assert.match(markup, /OpenAI as of 12:30\./)
 })
 

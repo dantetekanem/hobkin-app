@@ -107,7 +107,8 @@ function Meters({ rows }: { rows: readonly MeterRow[] }) {
 }
 
 type Gauges = Extract<WidgetBody, { view: 'gauges' }>
-type Gauge = NonNullable<Gauges['rows'][number]['cells'][number]>
+type GaugeRow = Gauges['rows'][number]
+type Gauge = NonNullable<Extract<GaugeRow, { cells: unknown }>['cells'][number]>
 
 const percentOf = (value: number, max: number) => `${Math.max(0, Math.min(1, value / max)) * 100}%`
 
@@ -119,6 +120,8 @@ const gaugeWords = (gauge: Gauge, column: Gauges['columns'][number]) =>
 /** A gauge's bar for each tone, and the number beside it. A number that is fine stays plain, so a low one stands out. */
 const GAUGE: Record<WidgetTone, string> = { ...DOT, ok: 'bg-gauge-ok', warn: 'bg-gauge-warn', bad: 'bg-gauge-bad' }
 const GAUGE_TEXT: Record<WidgetTone, string> = { ...TEXT, ok: '', bad: 'text-gauge-bad' }
+/** A status row carries words instead of bars, so `quiet` stays muted rather than bright like a value. */
+const GAUGE_STATUS_TEXT: Record<WidgetTone, string> = { ...GAUGE_TEXT, quiet: 'text-muted-foreground' }
 
 /** One bar, filled from the left by its value. */
 function GaugeBar({ gauge, label, words }: { gauge: Gauge; label: string; words: string }) {
@@ -139,7 +142,7 @@ function GaugeBar({ gauge, label, words }: { gauge: Gauge; label: string; words:
 
 /** One line a row, with a bar for each column. The columns share the width evenly, and words line up under their heads. */
 function GaugeTable({ columns, rows }: Pick<Gauges, 'columns' | 'rows'>) {
-  const cells = rows.flatMap((row) => row.cells)
+  const cells = rows.flatMap((row) => ('cells' in row ? row.cells : []))
   const longest = (key: 'text' | 'note') => Math.max(0, ...columns.map((column) => column[key]?.length ?? 0), ...cells.map((cell) => cell?.[key]?.length ?? 0))
   const texts = longest('text')
   const notes = longest('note')
@@ -163,8 +166,16 @@ function GaugeTable({ columns, rows }: Pick<Gauges, 'columns' | 'rows'>) {
         </li>
         {rows.map((row, at) => (
           <li key={`${row.label}:${at}`} className={line}>
-            <span className="max-w-32 truncate font-medium">{row.label}</span>
-            {row.cells.map((cell, index) => {
+            <span className={cn('max-w-32 truncate font-medium', 'status' in row && (row.tone ?? 'quiet') === 'quiet' && 'text-muted-foreground')}>{row.label}</span>
+            {'status' in row ? (
+              <span
+                style={{ gridColumn: '2 / -1' }}
+                title={row.status}
+                className={cn('min-w-0 truncate', GAUGE_STATUS_TEXT[row.tone ?? 'quiet'])}
+              >
+                {row.status}
+              </span>
+            ) : row.cells.map((cell, index) => {
               const column = columns[index]!
               if (!cell) return <span key={column.label} title={`${column.label}: none reported`} className={cn(half, 'text-muted-foreground')}>–</span>
               const words = gaugeWords(cell, column)
