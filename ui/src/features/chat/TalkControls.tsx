@@ -18,7 +18,7 @@ export interface SendButtonProps {
   stopping: boolean
   onStop: () => void
   onDirectSend?: (event: MouseEvent<HTMLButtonElement>) => void
-  /** What the box's sending keys do (`composer-keys.ts`), for the list's entries: Enter steers, Alt+Enter follows up, Command+Enter or Control+Enter interrupts. */
+  /** What the box's sending keys do (`composer-keys.ts`), for the list's entries: Enter steers, Alt+Enter follows up, Control+Command+Enter interrupts. */
   onSendKey: (action: 'send' | 'follow-up' | 'interrupt') => void
   /** What the button sends to and stops, for a screen reader: "Send", "Stop hobkin", "Stop this agent". */
   sendLabel?: string
@@ -72,7 +72,7 @@ export function SendButton({ turnRunning, canSend, stopping, onStop, onSendKey, 
             <TurnEntry label="Stop" keys={<span className="flex gap-1"><Kbd>esc</Kbd><Kbd>esc</Kbd><Kbd>⌃C</Kbd></span>} onClick={onStop} />
             <TurnEntry label="Steer" keys={<Kbd>↵</Kbd>} disabled={!canSend} onClick={() => onSendKey('send')} />
             <TurnEntry label="Send after the turn" keys={<Kbd>⌥↵</Kbd>} disabled={!canSend} onClick={() => onSendKey('follow-up')} />
-            <TurnEntry label="Stop and send now" keys={<span className="flex gap-1"><Kbd>⌘↵</Kbd><Kbd>⌃↵</Kbd></span>} disabled={!canSend} onClick={() => onSendKey('interrupt')} />
+            <TurnEntry label="Stop and send now" keys={<Kbd>⌃⌘↵</Kbd>} disabled={!canSend} onClick={() => onSendKey('interrupt')} />
           </span>
         ) : (
           <>

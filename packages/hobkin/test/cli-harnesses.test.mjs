@@ -659,6 +659,19 @@ test('a running job interrupted with a message stops its turn and takes the mess
   assert.equal(result.text, 'Now: do this instead');
 });
 
+test('a Pi interrupt racing a normal agent_settled still runs the interrupting message instead of ending early', async t => {
+  // Turn 1 settles normally while abort is in flight; the interrupting message must still run and finish the run.
+  const program = workingPi(`if (cmd.message !== 'do this instead') { say('Old answer'); } else { say('New: ' + cmd.message); settled(); }`,
+    { queue: { steering: [], followUp: ['later'] }, abort: "send({ type: 'agent_settled', aborted: false }); reply();" });
+  let interrupted;
+
+  const result = await runHarness(request(t), { spawnProcess: fake(program), onReady: send => { interrupted = send('do this instead', undefined, 'interrupt'); } });
+
+  assert.deepEqual(await interrupted, { disposition: 'started', unsent: ['later'] });
+  assert.equal(result.status, 'completed');
+  assert.equal(result.text, 'New: do this instead');
+});
+
 test('images the user attached go to Pi with the first prompt and with a steer', async t => {
   const chart = { type: 'image', data: 'aW1hZ2U=', mimeType: 'image/png' };
   const photo = { type: 'image', data: 'cGhvdG8=', mimeType: 'image/jpeg' };

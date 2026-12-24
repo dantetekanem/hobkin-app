@@ -699,7 +699,8 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
   const extensionErrors = new Set();
   let takesMessages = false, joining = false;
   // While the user's message interrupts the turn under way (`interruptWith`).
-  let interrupting = false;
+  let interrupting = 0;
+  let settledDuringInterrupt = null;
   // A code Work item may recover once, in this session, if its first report came without any tool execution.
   let executedTool = false;
   let retriedUnstartedWork = false;
@@ -781,7 +782,7 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
     }
   };
   const finishOwned = async () => {
-    if (joining) return;
+    if (joining || interrupting > 0) return;
     joining = true;
     try {
       // Pi's own waits need its process to stay up, which a run here does not unless it lives until done, so the agent
@@ -790,6 +791,7 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
       const piWaits = stoppedOnCall && !untilDone && !toldPiWait ? [...calledLast].filter(name => PI_WAIT_TOOLS.includes(name)) : [];
       if (piWaits.length) {
         request.signal?.throwIfAborted();
+        if (interrupting > 0) return;
         toldPiWait = true;
         assistant = undefined;
         joining = false;
@@ -799,7 +801,7 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
       const finishedTurn = turns;
       const facts = assistant?.stopReason === 'stop' ? await ownedScope?.join() : undefined;
       request.signal?.throwIfAborted();
-      if (untilDone && finishedTurn !== turns) return;
+      if (interrupting > 0 || (untilDone && finishedTurn !== turns)) return;
       if (facts) { assistant = undefined; joining = false; await child.request('prompt', { message: facts }); }
       else if (workPromptOf(request) === 'work-do' && assistant?.stopReason === 'stop' && !executedTool) {
         if (retriedUnstartedWork) throw Error(`Work item ended twice without executing a tool. ${result.text}`);
@@ -810,6 +812,7 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
       } else if (continueWork && request.purpose === 'work-do' && assistant?.stopReason === 'stop') {
         const message = await continueWork(result.text);
         request.signal?.throwIfAborted();
+        if (interrupting > 0) return;
         if (message) {
           assistant = undefined;
           joining = false;
@@ -836,7 +839,7 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
   const finishUnlessOut = async () => {
     const asked = turns;
     const out = await agentsOut(state?.sessionId, { teamsDir }).catch(() => []);
-    if (asked !== turns) return;
+    if (asked !== turns || interrupting > 0) return;
     if (out.length) recheck = setTimeout(finishUnlessOut, teamsCheckMs);
     else void finishOwned();
   };
@@ -969,10 +972,10 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
     if (record.type === 'agent_settled') {
       // A stop the user's interrupting message made ends only the turn: the message starts the next one. A durable
       // turn's extension may stop its own run, which nobody here asked for.
-      if (record.aborted === true) {
-        if (interrupting) {
-          // The interrupting message starts the next run.
-        } else if (durable && !request.signal?.aborted) stoppedOnItsOwn();
+      if (interrupting > 0) {
+        settledDuringInterrupt = record.aborted === true ? 'aborted' : 'normal';
+      } else if (record.aborted === true) {
+        if (durable && !request.signal?.aborted) stoppedOnItsOwn();
         else child.fail(Object.assign(Error('Pi agent run was aborted.'), { interrupted: true }));
       } else if (!agents.size) void finishUnlessOut();
     }
@@ -1049,18 +1052,45 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
     // Pi's force submit for the user's message: what waits in Pi's queue comes back, the turn under way stops, and the
     // message starts the next turn on the same process at once. The run goes on.
     const interruptWith = async (message, images) => {
-      const queue = await child.request('clear_queue');
-      interrupting = true;
+      interrupting++;
+      settledDuringInterrupt = null;
+      clearTimeout(recheck);
+      let prompted = false;
       try {
+        const queue = await child.request('clear_queue');
         await child.request('abort');
+        // Clear any state recorded by the interrupted turn before the replacement starts.
+        assistant = undefined;
+        done = undefined;
+        waitAsked = undefined;
+        quietReceipt = undefined;
+        stoppedItself = false;
+        truncatedBatch = false;
+        const response = await child.request('prompt', { message, ...(images?.length ? { images } : {}) });
+        prompted = true;
+        if (response?.disposition === 'handled' && !agents.size && leadSettled && interrupting === 1) {
+          settledDuringInterrupt = 'normal';
+          prompted = false;
+        }
+        return { ...response, unsent: [...(queue?.steering ?? []), ...(queue?.followUp ?? [])] };
       } finally {
-        interrupting = false;
+        interrupting--;
+        if (!prompted && interrupting === 0 && settledDuringInterrupt) {
+          const kind = settledDuringInterrupt;
+          settledDuringInterrupt = null;
+          if (kind === 'aborted') {
+            if (durable && !request.signal?.aborted) stoppedOnItsOwn();
+            else child.fail(Object.assign(Error('Pi agent run was aborted.'), { interrupted: true }));
+          } else if (!agents.size) {
+            void finishUnlessOut();
+          }
+        } else if (prompted) {
+          settledDuringInterrupt = null;
+        }
       }
-      const response = await child.request('prompt', { message, ...(images?.length ? { images } : {}) });
-      return { ...response, unsent: [...(queue?.steering ?? []), ...(queue?.followUp ?? [])] };
     };
     // The user's message waits for the turn as Pi's keys queue it: `steer` (Enter), `follow-up` once the turn would end
-    // (Alt+Enter), or `interrupt`, which stops the turn for it (Control+Enter). `take-back` is Pi's Alt+Up: what waits in
+    // (Alt+Enter), or `interrupt`, which stops the turn for it (Control+Command+Enter). `take-back` is Pi's Alt+Up: what waits in
     // the queue comes out of it, as Pi held it. A plain steer would sit unread while the lead waits on its agents, so it
     // also starts a turn on an idle one.
     onReady(async (message, images, how = 'steer') => {

@@ -145,7 +145,11 @@ rl.on('line', (line) => {
     if (activeSteerable) {
       const prev = activeSteerable;
       activeSteerable = null;
-      send({ jsonrpc: '2.0', id: prev.id, result: { stopReason: 'cancelled', usage: { inputTokens: 300, outputTokens: 10 } } });
+      if (prev.rejectOnCancel) {
+        send({ jsonrpc: '2.0', id: prev.id, error: { code: -32800, message: 'Request cancelled' } });
+      } else {
+        send({ jsonrpc: '2.0', id: prev.id, result: { stopReason: 'cancelled', usage: { inputTokens: 300, outputTokens: 10 } } });
+      }
       return;
     }
     if (pendingCancel) {
@@ -236,7 +240,7 @@ rl.on('line', (line) => {
     }
 
     if (text.includes('WAIT_FOR_STEER')) {
-      activeSteerable = { id: msg.id };
+      activeSteerable = { id: msg.id, rejectOnCancel: text.includes('REJECT_ON_CANCEL') };
       send({
         jsonrpc: '2.0',
         method: 'session/update',
@@ -712,6 +716,46 @@ test('runAntigravityHarness follows concurrent steer prompts, emits delivery rec
       .filter((e) => e.type === 'message_end' && (e.message as { role?: string } | undefined)?.role === 'user')
       .map((e) => ((e.message as { content?: { text?: string }[] }).content?.[0]?.text ?? ''))
     assert.deepEqual(intReceipts, [interruptNote])
+
+    // Interrupt when agy rejects the cancelled session/prompt with JSON-RPC error -32800 while a tool is running:
+    // the cancelled tool closes cleanly and the replacement prompt runs to completion instead of failing the turn.
+    const rejectInterrupt = '[hobkin-note:66666666-6666-4666-8666-666666666666]\nRecover after cancel rejection.'
+    const rejectEvents: Record<string, unknown>[] = []
+    let rejectSend: SendFn | null = null
+    let rejectInterrupted = false
+    const res3 = await runAntigravityHarness(
+      {
+        id: 'steer-3',
+        cwd: dir,
+        prompt: 'WAIT_FOR_STEER REJECT_ON_CANCEL long work',
+        resume: res2.sessionId ?? undefined,
+        sessionFile,
+      },
+      {
+        onReady: (send) => {
+          rejectSend = send
+        },
+        onEvent: (ev) => {
+          rejectEvents.push(ev)
+          if (!rejectInterrupted && ev.type === 'tool_execution_start' && rejectSend) {
+            rejectInterrupted = true
+            void rejectSend(rejectInterrupt, undefined, 'interrupt')
+          }
+        },
+      },
+      {
+        agy: fakeAgy,
+        settings: { ...ANTIGRAVITY_DEFAULTS, model: 'gemini-4-neon', effort: 'high', permissions: 'all' },
+        title: 'Interrupt Reject Test',
+        directions: '',
+        ask: async () => null,
+        durable: true,
+        kept,
+      },
+    )
+    assert.equal(res3.status, 'completed')
+    assert.match(res3.text, /Recover after cancel rejection\./)
+    assert.ok(rejectEvents.some((e) => e.type === 'tool_execution_end' && e.toolCallId === 'tc-steer' && e.isError === true), 'abandoned tool call is closed on interrupt')
   } finally {
     kept.closeAll()
     rmSync(dir, { recursive: true, force: true })

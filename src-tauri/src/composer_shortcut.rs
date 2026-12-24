@@ -10,11 +10,17 @@ const SHIFT: usize = 1 << 17;
 const CONTROL: usize = 1 << 18;
 const COMMAND: usize = 1 << 20;
 const RETURN: u16 = 36;
+const KEYPAD_ENTER: u16 = 76;
 const A: u16 = 0;
 const X: u16 = 7;
 const V: u16 = 9;
 const W: u16 = 13;
 const E: u16 = 14;
+
+fn is_composer_return(code: u16, flags: usize) -> bool {
+    let masked = flags & MODIFIERS;
+    matches!(code, RETURN | KEYPAD_ENTER) && (masked == CONTROL || masked == (CONTROL | COMMAND))
+}
 
 fn is_agent_key(code: u16, flags: usize, same_window: bool) -> bool {
     matches!(code, X | W) && flags & MODIFIERS == CONTROL && same_window
@@ -88,6 +94,22 @@ mod tests {
     }
 
     #[test]
+    fn composer_return_accepts_control_and_control_command_enter() {
+        let ctrl_cmd = CONTROL | COMMAND;
+        for code in [RETURN, KEYPAD_ENTER] {
+            assert!(is_composer_return(code, CONTROL));
+            assert!(is_composer_return(code, CONTROL | (1 << 16)));
+            assert!(is_composer_return(code, ctrl_cmd));
+            assert!(is_composer_return(code, ctrl_cmd | (1 << 16)));
+            assert!(!is_composer_return(code, COMMAND));
+            assert!(!is_composer_return(code, ctrl_cmd | SHIFT));
+            assert!(!is_composer_return(code, ctrl_cmd | (1 << 19)));
+            assert!(!is_composer_return(code, CONTROL | SHIFT));
+        }
+        assert!(!is_composer_return(X, ctrl_cmd));
+    }
+
+    #[test]
     fn voice_toggle_requires_control_command_e_in_the_main_window() {
         assert!(is_voice_toggle_key(E, CONTROL | COMMAND, true));
         assert!(is_voice_toggle_key(E, CONTROL | COMMAND | (1 << 16), true)); // Caps Lock
@@ -99,9 +121,27 @@ mod tests {
     }
 }
 
+/// Returns whether `responder` is `view` itself or an `NSView` descendant of it.
+///
+/// # Safety
+/// Must run on the AppKit main thread with valid pointers (or null for `responder`).
+unsafe fn is_in_view(responder: *const AnyObject, view: &AnyObject) -> bool {
+    let Some(resp) = responder.as_ref() else {
+        return false;
+    };
+    if ptr::eq(resp, view) {
+        return true;
+    }
+    let Some(view_cls) = AnyClass::get(c"NSView") else {
+        return false;
+    };
+    let is_view: bool = msg_send![resp, isKindOfClass: view_cls];
+    is_view && msg_send![resp, isDescendantOf: view]
+}
+
 /// Wry's child webviews decline performKeyEquivalent:, including the main view when
-/// Tauri multi-webview support is enabled. Offer just Control-Return to WebKit first:
-/// the focused composer can preventDefault, or AppKit can show its usual context menu.
+/// Tauri multi-webview support is enabled. Offer Control-Return and Control-Command-Return
+/// to WebKit first: the focused composer can preventDefault, or AppKit handles the fallback.
 ///
 /// # Safety
 /// `view` must be the main WKWebView, on the main thread.
@@ -122,8 +162,9 @@ pub unsafe fn install(view: &AnyObject) {
             let voice_toggle = is_voice_toggle_key(code, flags, true);
             let audio_note = is_audio_note_key(code, flags, true);
             let dictation_screen = dictation_key_screen_capture(code, flags, true);
-            let control_chord = matches!(code, RETURN | X | W) && masked == CONTROL;
-            if !voice_toggle && !audio_note && dictation_screen.is_none() && !control_chord {
+            let composer_return = is_composer_return(code, flags);
+            let agent_chord = matches!(code, X | W) && masked == CONTROL;
+            if !voice_toggle && !audio_note && dictation_screen.is_none() && !composer_return && !agent_chord {
                 return event;
             }
             let Some(view) = view.load() else {
@@ -133,32 +174,32 @@ pub unsafe fn install(view: &AnyObject) {
             let Some(window) = window.as_ref() else {
                 return event;
             };
+            let main_window: *const AnyObject = msg_send![&*view, window];
+            if !ptr::eq(main_window, window) {
+                return event;
+            }
             if voice_toggle || audio_note || dictation_screen.is_some() {
-                let main_window: *const AnyObject = msg_send![&*view, window];
-                if ptr::eq(main_window, window) {
-                    let repeat: bool = msg_send![key, isARepeat];
-                    if let Some(screen_capture) = dictation_screen {
-                        let receiver = crate::AGENT_VOICE_KEY.lock().unwrap().clone();
-                        if let Some(receiver) = receiver {
-                            if repeat || receiver.send(screen_capture).is_ok() {
-                                return ptr::null_mut();
-                            }
+                let repeat: bool = msg_send![key, isARepeat];
+                if let Some(screen_capture) = dictation_screen {
+                    let receiver = crate::AGENT_VOICE_KEY.lock().unwrap().clone();
+                    if let Some(receiver) = receiver {
+                        if repeat || receiver.send(screen_capture).is_ok() {
+                            return ptr::null_mut();
                         }
-                    } else {
-                        let channel = if audio_note { &crate::AUDIO_NOTE_KEY } else { &crate::VOICE_TOGGLE_KEY };
-                        let receiver = channel.lock().unwrap().clone();
-                        if let Some(receiver) = receiver {
-                            if repeat || receiver.send(()).is_ok() {
-                                return ptr::null_mut();
-                            }
+                    }
+                } else {
+                    let channel = if audio_note { &crate::AUDIO_NOTE_KEY } else { &crate::VOICE_TOGGLE_KEY };
+                    let receiver = channel.lock().unwrap().clone();
+                    if let Some(receiver) = receiver {
+                        if repeat || receiver.send(()).is_ok() {
+                            return ptr::null_mut();
                         }
                     }
                 }
                 return event;
             }
-            if code != RETURN {
-                let main_window: *const AnyObject = msg_send![&*view, window];
-                if is_agent_key(code, flags, ptr::eq(main_window, window)) {
+            if agent_chord {
+                if is_agent_key(code, flags, true) {
                     let receiver = crate::AGENT_END_KEY.lock().unwrap().clone();
                     if let Some(receiver) = receiver {
                         let repeat: bool = msg_send![key, isARepeat];
@@ -171,7 +212,7 @@ pub unsafe fn install(view: &AnyObject) {
                 return event;
             }
             let responder: *const AnyObject = msg_send![window, firstResponder];
-            if !ptr::eq(responder, &*view) {
+            if !is_in_view(responder, &*view) {
                 return event;
             }
             let accepted: bool = msg_send![super(&*view, webkit), performKeyEquivalent: key];

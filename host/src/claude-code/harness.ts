@@ -623,7 +623,10 @@ async function runClaudeProcess(
 
   /** Claude took a message, which it names by the id the message went with. */
   const taken = (id: string) => {
-    if (!interrupting.delete(id) || interrupting.size) return
+    if (!interrupting.delete(id)) return
+    // Any earlier result belonged to the interrupted turn; clear it so a trailing idle event cannot close input.
+    resultSeen = false
+    if (interrupting.size) return
     if (untaken) clearTimeout(untaken)
     untaken = null
   }
@@ -745,9 +748,10 @@ async function runClaudeProcess(
         if (how === 'take-back') return { steering: [], followUp: [] }
 
         const said = userMessage(message ?? '', sessionId, images)
-        // Control+Enter: the turn under way stops for the message, which Claude takes next. Sent any other way, Claude
+        // Control+Command+Enter: the turn under way stops for the message, which Claude takes next. Sent any other way, Claude
         // takes a message only once its turn has ended, however long that is.
         if (how === 'interrupt') {
+          for (const controller of asking.values()) controller.abort()
           interrupting.add(said.uuid)
           write({ type: 'control_request', request_id: `hobkin-${randomUUID()}`, request: { subtype: 'interrupt' } })
         }

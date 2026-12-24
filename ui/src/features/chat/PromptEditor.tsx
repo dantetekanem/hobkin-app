@@ -50,7 +50,7 @@ const CHOICES = [
 /** The keys the top says. An agent's editor sends with its box's keys (`agentEditorEnter`), and Escape goes back to the box. */
 const CHAT_KEYS = [
   { keys: ['⌃↵'], does: 'send' },
-  { keys: ['⌘↵'], does: 'send now' },
+  { keys: ['⌃⌘↵'], does: 'send now' },
   { keys: ['⌃⇧↵'], does: 'durable agent' },
   { keys: ['↵'], does: 'new line' },
   { keys: ['esc'], does: 'keep or delete' },
@@ -58,7 +58,8 @@ const CHAT_KEYS = [
   { keys: ['⌃⌥P'], does: 'back' },
 ] as const
 const AGENT_KEYS = [
-  { keys: ['⌘↵', '⌃↵'], does: 'send now' },
+  { keys: ['⌃↵'], does: 'send' },
+  { keys: ['⌃⌘↵'], does: 'send now' },
   { keys: ['⌥↵'], does: 'after the turn' },
   { keys: ['⌃⇧↵'], does: 'durable agent' },
   { keys: ['↵'], does: 'new line' },
@@ -83,11 +84,11 @@ const NO_IMAGES: readonly Attachment[] = []
  * with the drafts beside it, where a draft set aside waits until it is opened, sent or deleted.
  *
  * Keys, as in pi-prompt: Control+Option+P opens it from every screen (the frame's map) and goes back with the text as it
- * is. Enter adds a line. Command+Enter stops a running turn and sends now in either editor. In the main chat's,
+ * is. Enter adds a line. Control+Command+Enter stops a running turn and sends now in either editor. In the main chat's,
  * Control+Enter sends without interrupting, Escape asks whether to keep the draft for later or delete it, and a second
  * Escape keeps it; Shift+Tab reaches the drafts, where Up and Down move and Enter opens one. In an agent's, Option+Enter
- * waits for the turn and Control+Enter also sends now; Escape goes back to the box. On the way out the keyboard goes
- * back to whatever had it before.
+ * waits for the turn and Control+Enter sends without interrupting; Escape goes back to the box. On the way out the
+ * keyboard goes back to whatever had it before.
  *
  * Shift+Control+Enter, or Send to a durable agent, opens the New hobkin sheet with the prompt as its first message. The
  * words leave the editor only once that hobkin has started; a sheet closed or refused leaves the draft as it was.

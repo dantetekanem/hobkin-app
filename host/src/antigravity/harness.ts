@@ -567,6 +567,7 @@ async function runTurn(
   let stopping = false
   let forced = false
   let promptActive = false
+  let inPromptLoop = false
   let transcriptWatch: TranscriptWatch | null = null
   let transcriptFile: string | null = null
   let onStreamUpdate: (kind: string) => void = () => {}
@@ -908,7 +909,8 @@ async function runTurn(
     try {
       onReady(async (message, images, how = 'steer', assertCurrent) => {
         assertCurrent?.()
-        if (!promptActive || stopping || forced || !client.alive || !sessionId) {
+        const accepting = how === 'steer' ? promptActive : (promptActive || inPromptLoop)
+        if (!accepting || stopping || forced || !client.alive || !sessionId) {
           throw Object.assign(Error('That check has finished.'), { notQueued: true })
         }
         if (how === 'take-back') {
@@ -925,13 +927,16 @@ async function runTurn(
           return { disposition: 'queued' as const }
         }
         if (how === 'interrupt') {
+          abortAllAsking()
           transcriptWatch?.poll()
           flushAdmittedSteers()
-          pendingSteers.length = 0
+          const droppedSteers = pendingSteers.splice(0).map((m) => m.text)
           transcriptWatch?.setFast(false)
-          const unsent = followUpQueue.splice(0).map((m) => m.text)
+          const droppedFollowUps = followUpQueue.splice(0).map((m) => m.text)
+          const superseded = interruptedWith ? [interruptedWith.text] : []
+          const unsent = [...superseded, ...droppedSteers, ...droppedFollowUps]
           interruptedWith = { text, images, emitReceipt: true }
-          client.notify('session/cancel', { sessionId })
+          if (promptActive || maintenanceText !== null) client.notify('session/cancel', { sessionId })
           return { disposition: 'queued' as const, ...(unsent.length ? { unsent } : {}) }
         }
         // Default (`steer`): sending a concurrent `session/prompt` over ACP queues the message inside `agy acp` for the
@@ -989,112 +994,152 @@ async function runTurn(
       emitReceipt: false,
     }
 
-    while (nextPrompt && !stopping && !forced) {
-      const current = nextPrompt
-      nextPrompt = null
-      const isCompact = COMPACT_PROMPT.test(current.text.trimStart())
+    inPromptLoop = true
+    try {
+      while (nextPrompt && !stopping && !forced) {
+        const current = nextPrompt
+        nextPrompt = null
+        const isCompact = COMPACT_PROMPT.test(current.text.trimStart())
 
-      const started = stream.beginPrompt(current.text, current.images, isCompact)
-      writeSession(started.lines)
-      emit(started.events)
-      if (stopping || forced) break
+        const started = stream.beginPrompt(current.text, current.images, isCompact)
+        writeSession(started.lines)
+        emit(started.events)
+        if (stopping || forced) break
 
-      const freshBytes = attachmentBytes(current.images)
-      if (freshBytes > INLINE_MEDIA_LIMIT) throw Error(INLINE_ATTACHMENTS_FULL)
-      if (setup.durable && !current.text.trimStart().startsWith('/')) {
-        const before = retainedInlineMedia(transcriptFile)
-        const blocked = tail.mediaBlock
-        if (before.bytes >= INLINE_MEDIA_LIMIT || (blocked && blocked.sessionId === sessionId && before.checkpoint <= blocked.checkpoint)) {
-          throw Error(MEDIA_HISTORY_FULL)
-        }
-        const estimate = before.bytes + freshBytes
-        const compact = before.bytes > 0 && estimate >= INLINE_MEDIA_CHECKPOINT_AT
-          && (setup.kept?.reserveMediaCheckpoint(sessionId!, before.checkpoint) ?? true)
-        if (compact) {
-          // Only between user prompts. Bare /compact pauses in agy; it does not replay the user request or run tools.
-          // Keep the actual prompt and its images out of maintenance, and do not start it on uncertainty.
-          maintenanceText = ''
-          emit(stream.beginCompacting())
-          try {
-            if (stopping || forced) break
-            const compacted = await client.send('session/prompt', { sessionId, prompt: buildPromptBlocks('/compact') }, 150_000)
-            if (stopping || forced) break
-            stream.recordUsage(compacted)
-            if (isInlineMediaError(maintenanceText)) throw Error(MEDIA_HISTORY_FULL)
-            const after = retainedInlineMedia(transcriptFile)
-            if (compacted.stopReason !== 'end_turn' || after.checkpoint <= before.checkpoint) {
-              throw Error('Antigravity did not confirm a media checkpoint. Your message was not sent to the provider. Try bare /compact once.')
-            }
-            if (after.bytes + freshBytes > INLINE_MEDIA_LIMIT) throw Error(MEDIA_HISTORY_FULL)
-          } finally {
-            maintenanceText = null
-            transcriptWatch.poll()
-            emit(stream.endCompacting())
+        const freshBytes = attachmentBytes(current.images)
+        if (freshBytes > INLINE_MEDIA_LIMIT) throw Error(INLINE_ATTACHMENTS_FULL)
+        if (setup.durable && !current.text.trimStart().startsWith('/')) {
+          const before = retainedInlineMedia(transcriptFile)
+          const blocked = tail.mediaBlock
+          if (before.bytes >= INLINE_MEDIA_LIMIT || (blocked && blocked.sessionId === sessionId && before.checkpoint <= blocked.checkpoint)) {
+            throw Error(MEDIA_HISTORY_FULL)
           }
-        } else if (estimate > INLINE_MEDIA_LIMIT) {
-          throw Error(MEDIA_HISTORY_FULL)
+          const estimate = before.bytes + freshBytes
+          const compact = before.bytes > 0 && estimate >= INLINE_MEDIA_CHECKPOINT_AT
+            && (setup.kept?.reserveMediaCheckpoint(sessionId!, before.checkpoint) ?? true)
+          if (compact) {
+            // Only between user prompts. Bare /compact pauses in agy; it does not replay the user request or run tools.
+            // Keep the actual prompt and its images out of maintenance, and do not start it on uncertainty.
+            maintenanceText = ''
+            emit(stream.beginCompacting())
+            try {
+              if (stopping || forced) break
+              let compacted: Record<string, unknown>
+              try {
+                compacted = await client.send('session/prompt', { sessionId, prompt: buildPromptBlocks('/compact') }, 150_000)
+              } catch (error) {
+                if (interruptedWith && !stopping && !forced && client.alive) {
+                  compacted = { stopReason: 'cancelled' }
+                } else {
+                  throw error
+                }
+              }
+              if (stopping || forced) break
+              if (interruptedWith) {
+                stream.recordUsage(compacted)
+                const cancelled = stream.cancelPrompt()
+                writeSession(cancelled.lines)
+                emit(cancelled.events)
+                const replacement = interruptedWith
+                interruptedWith = null
+                nextPrompt = replacement
+                continue
+              }
+              stream.recordUsage(compacted)
+              if (isInlineMediaError(maintenanceText)) throw Error(MEDIA_HISTORY_FULL)
+              const after = retainedInlineMedia(transcriptFile)
+              if (compacted.stopReason !== 'end_turn' || after.checkpoint <= before.checkpoint) {
+                throw Error('Antigravity did not confirm a media checkpoint. Your message was not sent to the provider. Try bare /compact once.')
+              }
+              if (after.bytes + freshBytes > INLINE_MEDIA_LIMIT) throw Error(MEDIA_HISTORY_FULL)
+            } finally {
+              maintenanceText = null
+              transcriptWatch.poll()
+              emit(stream.endCompacting())
+            }
+          } else if (estimate > INLINE_MEDIA_LIMIT) {
+            throw Error(MEDIA_HISTORY_FULL)
+          }
+        }
+        if (stopping || forced) break
+        if (interruptedWith) {
+          const cancelled = stream.cancelPrompt()
+          writeSession(cancelled.lines)
+          emit(cancelled.events)
+          const replacement = interruptedWith
+          interruptedWith = null
+          nextPrompt = replacement
+          continue
+        }
+
+        const wireText = current.recoveryText ?? current.text
+        basePromptsPending.push(steerMarker(wireText))
+        promptActive = true
+        timing.prompted()
+        let response: Record<string, unknown>
+        let finalCompact = isCompact
+        try {
+          if (current.recoveryText !== undefined) recoveryDispatched = true
+          const reply = client.send('session/prompt', { sessionId, prompt: buildPromptBlocks(wireText, current.images) }, 0).then((result) => {
+            if (current.emitReceipt && result.stopReason && result.stopReason !== 'cancelled') emit([userReceipt(current.text, current.images)])
+            return result
+          })
+          turn = new AcpPromptTurn({ reply, compact: isCompact }, (partial) => {
+            stream.recordUsage(partial)
+            if (isRecord(partial.usage)) timing.observeUsage(partial.usage, false)
+          })
+          const finished = await turn.finish()
+          response = finished.response
+          finalCompact = finished.compact
+        } catch (error) {
+          if (interruptedWith && !stopping && !forced && client.alive) {
+            response = { stopReason: 'cancelled' }
+          } else {
+            quota = quotaSignal(error)
+            throw error
+          }
+        } finally {
+          promptActive = false
+          turn = null
+        }
+
+        if (interruptedWith && !stopping && !forced) {
+          stream.recordUsage(response)
+          const cancelledUsage = isRecord(response.usage) ? response.usage : null
+          if (cancelledUsage) timing.observeUsage(cancelledUsage, false)
+          const cancelled = stream.cancelPrompt()
+          writeSession(cancelled.lines)
+          emit(cancelled.events)
+          const replacement = interruptedWith
+          interruptedWith = null
+          nextPrompt = replacement
+          continue
+        }
+
+        if (!stopping && !forced) {
+          transcriptWatch.poll()
+          if (textOf(response.stopReason) !== 'cancelled') flushAdmittedSteers(true)
+        }
+
+        const usage = isRecord(response.usage) ? response.usage : null
+        timing.observeUsage(usage, true)
+        const hasFollowUp = followUpQueue.length > 0 && !stopping && !forced
+        const finished = stream.finishPrompt(response, finalCompact, hasFollowUp)
+        writeSession(finished.lines)
+        emit(finished.events)
+
+        const warning = QUOTA_WARNING.exec(clean(stream.finalMessage).trim())?.[1]
+        if (response.stopReason !== 'cancelled' && (warning || response.error || response.stopReason === 'error')) {
+          quota = quotaSignal(warning ? { ...response, message: warning } : response)
+          if (quota) throw Error(warning || 'Antigravity reported a usage limit.')
+        }
+        if (isInlineMediaError(finished.text)) throw Error(MEDIA_HISTORY_FULL)
+        if (hasFollowUp) {
+          nextPrompt = followUpQueue.shift() ?? null
         }
       }
-      if (stopping || forced) break
-
-      const wireText = current.recoveryText ?? current.text
-      basePromptsPending.push(steerMarker(wireText))
-      promptActive = true
-      timing.prompted()
-      let response: Record<string, unknown>
-      let finalCompact = isCompact
-      try {
-        if (current.recoveryText !== undefined) recoveryDispatched = true
-        const reply = client.send('session/prompt', { sessionId, prompt: buildPromptBlocks(wireText, current.images) }, 0).then((result) => {
-          if (current.emitReceipt && result.stopReason && result.stopReason !== 'cancelled') emit([userReceipt(current.text, current.images)])
-          return result
-        })
-        turn = new AcpPromptTurn({ reply, compact: isCompact }, (partial) => {
-          stream.recordUsage(partial)
-          if (isRecord(partial.usage)) timing.observeUsage(partial.usage, false)
-        })
-        const finished = await turn.finish()
-        response = finished.response
-        finalCompact = finished.compact
-      } catch (error) {
-        quota = quotaSignal(error)
-        throw error
-      } finally {
-        promptActive = false
-        turn = null
-      }
-
-      if (interruptedWith && !stopping && !forced) {
-        stream.recordUsage(response)
-        const cancelledUsage = isRecord(response.usage) ? response.usage : null
-        if (cancelledUsage) timing.observeUsage(cancelledUsage, false)
-        const replacement = interruptedWith
-        interruptedWith = null
-        nextPrompt = replacement
-        continue
-      }
-
-      if (!stopping && !forced) {
-        transcriptWatch.poll()
-        if (textOf(response.stopReason) !== 'cancelled') flushAdmittedSteers(true)
-      }
-
-      const usage = isRecord(response.usage) ? response.usage : null
-      timing.observeUsage(usage, true)
-      const hasFollowUp = followUpQueue.length > 0 && !stopping && !forced
-      const finished = stream.finishPrompt(response, finalCompact, hasFollowUp)
-      writeSession(finished.lines)
-      emit(finished.events)
-
-      const warning = QUOTA_WARNING.exec(clean(stream.finalMessage).trim())?.[1]
-      if (response.stopReason !== 'cancelled' && (warning || response.error || response.stopReason === 'error')) {
-        quota = quotaSignal(warning ? { ...response, message: warning } : response)
-        if (quota) throw Error(warning || 'Antigravity reported a usage limit.')
-      }
-      if (isInlineMediaError(finished.text)) throw Error(MEDIA_HISTORY_FULL)
-      if (hasFollowUp) {
-        nextPrompt = followUpQueue.shift() ?? null
-      }
+    } finally {
+      inPromptLoop = false
     }
 
     if (!stopping && !forced) {

@@ -29,10 +29,10 @@ Interrupt == /\ inputOpen /\ ~pending /\ pending' = TRUE /\ result' = FALSE
 Queued == /\ inputOpen /\ result' = FALSE /\ history' = history \cup {"queued"}
           /\ UNCHANGED <<session, pending, timer, inputOpen>>
 
-\* code: host/src/claude-code/harness.ts:609
-\* words: The matching replay clears the outstanding interrupt and cancels its grace timer.
-Taken == /\ pending /\ pending' = FALSE /\ timer' = FALSE /\ history' = history \cup {"taken"}
-         /\ UNCHANGED <<session, result, inputOpen>>
+\* code: host/src/claude-code/harness.ts:625
+\* words: The matching replay clears the outstanding interrupt, cancels its grace timer, and clears any earlier result so a trailing idle event cannot close input.
+Taken == /\ pending /\ pending' = FALSE /\ timer' = FALSE /\ result' = FALSE /\ history' = history \cup {"taken"}
+         /\ UNCHANGED <<session, inputOpen>>
 
 \* code: host/src/claude-code/harness.ts:648
 \* words: The child reports a running session or one requiring an action.

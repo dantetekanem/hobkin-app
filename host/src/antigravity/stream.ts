@@ -572,6 +572,35 @@ export class AntigravityStream {
     }
   }
 
+  /** Closes open text and marks any unfinished tools cancelled when an interrupting message replaces the active prompt. */
+  cancelPrompt(): { events: PiEvent[]; lines: SessionLine[] } {
+    const events: PiEvent[] = []
+    const lines: SessionLine[] = []
+    this.closeOpenText(events)
+    for (const entry of this.tools.values()) {
+      if (entry.ended) continue
+      entry.ended = true
+      events.push({
+        type: 'tool_execution_end',
+        toolCallId: entry.id,
+        toolName: entry.name,
+        isError: true,
+        result: { content: [{ type: 'text', text: 'Cancelled.' }] },
+      })
+      this.pendingToolResults.push({
+        role: 'toolResult',
+        toolCallId: entry.id,
+        toolName: entry.name,
+        content: [{ type: 'text', text: 'Cancelled.' }],
+        isError: true,
+        timestamp: this.now().getTime(),
+      })
+    }
+    this.flushAssistantAndResults(lines)
+    this.tell(events)
+    return { events, lines }
+  }
+
   /** Called when `session/prompt` resolves with `{ stopReason, usage }`. */
   finishPrompt(
     result: Record<string, unknown>,

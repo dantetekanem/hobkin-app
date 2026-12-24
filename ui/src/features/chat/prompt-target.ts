@@ -114,19 +114,20 @@ export function promptPress({ chatOpen, agentOpen, typingTo }: { chatOpen: boole
 
 type EditorSendContext = Pick<ComposerKeyContext, 'turnRunning' | 'canSend'>
 
-/** Command+Enter uses the message box's force-send shortcut; Control+Enter still sends normally in this editor. */
+/** Control+Command+Enter uses the message box's force-send shortcut; Control+Enter and Command+Enter still send normally in this editor. */
 export function chatEditorEnter(press: EnterPress, context: EditorSendContext): PromptEnter | null {
-  return (press.meta ? editorSendKey(press, context) : null) ?? editorEnter(press)
+  return (press.ctrl && press.meta ? editorSendKey(press, context) : null) ?? editorEnter(press)
 }
 
-/** The agent's box shortcuts, except Enter adds a line and Shift+Control+Enter starts a durable hobkin. */
+/** The agent's box shortcuts, except Enter adds a line, Control+Enter or Command+Enter sends normally, and Shift+Control+Enter starts a durable hobkin. */
 export function agentEditorEnter(press: EnterPress, context: EditorSendContext): PromptEnter | null {
   if (editorEnter(press) === 'durable') return 'durable'
   if (!press.meta && !press.ctrl && !press.alt) return null
 
   const action = editorSendKey(press, context)
-  if (action !== null || !press.meta) return action
-  // Other Command chords still send normally.
+  if (action !== null) return action
+  if (!press.meta && !press.ctrl) return null
+  // Other Control or Command chords send normally.
   return context.canSend ? 'send' : 'nothing'
 }
 

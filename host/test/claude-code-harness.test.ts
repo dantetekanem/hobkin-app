@@ -384,6 +384,31 @@ test('a message sent to interrupt stops the turn under way and is what Claude ta
   assert.equal(ended.text, 'Did that instead.')
 })
 
+test('a trailing idle event after Claude replays an interrupting message does not close input prematurely', async (t) => {
+  const run = launch(t)
+  const state = (s: string) => ({ type: 'system', subtype: 'session_state_changed', session_id: RUN_ID, state: s })
+  await until(() => run.send(), 'the run to take messages')
+  run.fake.print(init(), state('running'))
+
+  await run.send()!('[hobkin-note:1111]\nSwitch course.', undefined, 'interrupt')
+  await until(() => run.fake.written.length === 3, 'the interrupt and replacement message on stdin')
+  const message = run.fake.written[2]!
+
+  // Interrupted turn emits its result while running, Claude replays the replacement message, then a trailing idle arrives.
+  run.fake.print(INTERRUPTED, interruptedTurn())
+  run.fake.print({ ...replay('[hobkin-note:1111]\nSwitch course.'), uuid: message.uuid })
+  run.fake.print(state('idle'))
+  await delay(30)
+  assert.equal(run.fake.inputClosed, false, 'trailing idle from the interrupted turn must not close input')
+
+  run.fake.print(state('running'), result('Switched course.'), state('idle'))
+  await until(() => run.fake.inputClosed, 'input closes once the replacement turn finishes and idles')
+  run.fake.exit(0)
+  const ended = await run.finished
+  assert.equal(ended.status, 'completed')
+  assert.equal(ended.text, 'Switched course.')
+})
+
 test('a message sent any other way does not stop the turn, and the first result still ends the taking of messages', async (t) => {
   const run = launch(t)
   await until(() => run.send(), 'the run to take messages')

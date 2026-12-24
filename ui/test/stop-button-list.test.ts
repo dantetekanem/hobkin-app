@@ -78,7 +78,8 @@ test('in the main chat Stop stops the turn, and each other entry sends the words
 
     await view.change(() => useChat.getState().change({ type: 'typed', text: 'Only weekdays' }))
     for (const label of [...SENDING, 'Stop']) await view.change(() => entry(view.container, label).click())
-    assert.deepEqual(calls, [['send'], ['send during', 'follow-up'], ['send during', 'interrupt'], ['stop']], 'Enter steers, Alt+Enter follows up, Control+Enter interrupts')
+    assert.deepEqual(calls, [['send'], ['send during', 'follow-up'], ['send during', 'interrupt'], ['stop']], 'Enter steers, Alt+Enter follows up, Control+Command+Enter interrupts')
+    assert.equal(entry(view.container, 'Stop and send now').childNodes[1]?.textContent, '⌃⌘↵')
   } finally {
     await view.unmount()
     useChat.setState(actions)
@@ -133,12 +134,12 @@ for (const [who, agent, run] of agents) {
     try {
       for (const label of SENDING) await page.change(() => entry(page.container, label).click())
       const clicked = typed.sent.splice(0)
-      for (const held of [{}, { altKey: true }, { ctrlKey: true }]) typed.press(held)
+      for (const held of [{}, { altKey: true }, { ctrlKey: true, metaKey: true }]) typed.press(held)
       assert.deepEqual(clicked, [[undefined, undefined], [undefined, 'follow-up'], [undefined, 'interrupt']])
-      assert.deepEqual(clicked, typed.sent, 'Steer is Enter, Send after the turn Alt+Enter, and Stop and send now Control+Enter')
+      assert.deepEqual(clicked, typed.sent, 'Steer is Enter, Send after the turn Alt+Enter, and Stop and send now Control+Command+Enter')
       typed.press({ metaKey: true })
-      assert.deepEqual(typed.sent.at(-1), [undefined, 'interrupt'], 'Command+Enter also sends through the interrupt path')
-      assert.equal(typed.sent.length, 4)
+      typed.press({ ctrlKey: true })
+      assert.equal(typed.sent.length, 3, 'bare Command+Enter and Control+Enter do not interrupt')
     } finally {
       await page.unmount()
     }

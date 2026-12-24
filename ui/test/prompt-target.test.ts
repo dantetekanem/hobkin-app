@@ -103,28 +103,30 @@ const press = (held: Partial<EnterPress>): EnterPress => ({ ctrl: false, meta: f
 const during = { turnRunning: true, canSend: true }
 const idle = { turnRunning: false, canSend: true }
 
-test('Command+Enter in the main prompt editor interrupts a turn and sends normally when idle', () => {
-  assert.equal(chatEditorEnter(press({ meta: true }), during), 'interrupt')
-  assert.equal(chatEditorEnter(press({ meta: true }), idle), 'send')
-  assert.equal(chatEditorEnter(press({ meta: true }), { ...during, canSend: false }), 'nothing')
+test('Control+Command+Enter in the main prompt editor interrupts a turn and sends normally when idle', () => {
+  assert.equal(chatEditorEnter(press({ ctrl: true, meta: true }), during), 'interrupt')
+  assert.equal(chatEditorEnter(press({ ctrl: true, meta: true }), idle), 'send')
+  assert.equal(chatEditorEnter(press({ ctrl: true, meta: true }), { ...during, canSend: false }), 'nothing')
   assert.equal(chatEditorEnter(press({ ctrl: true }), during), 'send', 'Control+Enter still steers')
+  assert.equal(chatEditorEnter(press({ meta: true }), during), 'send', 'Command+Enter sends normally')
   assert.equal(chatEditorEnter(press({ ctrl: true, shift: true }), during), 'durable')
   assert.equal(chatEditorEnter(press({ meta: true, shift: true }), during), 'send', 'Shift+Command+Enter still sends normally')
   assert.equal(chatEditorEnter(press({}), during), null, 'Enter adds a line')
 })
 
 test("the agent editor uses its box's send shortcuts, while Enter adds a line", () => {
-  assert.equal(agentEditorEnter(press({ meta: true }), during), 'interrupt')
-  assert.equal(agentEditorEnter(press({ meta: true }), idle), 'send')
-  assert.equal(agentEditorEnter(press({ meta: true }), { ...during, canSend: false }), 'nothing')
+  assert.equal(agentEditorEnter(press({ ctrl: true, meta: true }), during), 'interrupt')
+  assert.equal(agentEditorEnter(press({ ctrl: true, meta: true }), idle), 'send')
+  assert.equal(agentEditorEnter(press({ ctrl: true, meta: true }), { ...during, canSend: false }), 'nothing')
   assert.equal(agentEditorEnter(press({ alt: true }), during), 'follow-up')
-  assert.equal(agentEditorEnter(press({ ctrl: true }), during), 'interrupt')
+  assert.equal(agentEditorEnter(press({ ctrl: true }), during), 'send')
+  assert.equal(agentEditorEnter(press({ meta: true }), during), 'send')
   assert.equal(agentEditorEnter(press({ alt: true }), idle), 'send', 'with no turn running both send as Enter does')
   assert.equal(agentEditorEnter(press({ ctrl: true }), idle), 'send')
   assert.equal(agentEditorEnter(press({ ctrl: true, shift: true }), during), 'durable')
   assert.equal(agentEditorEnter(press({}), during), null, 'Enter adds a line')
   assert.equal(agentEditorEnter(press({ shift: true }), during), null)
-  assert.equal(agentEditorEnter(press({ ctrl: true }), { turnRunning: true, canSend: false }), 'nothing', 'the key is used, and nothing goes')
+  assert.equal(agentEditorEnter(press({ ctrl: true, meta: true }), { turnRunning: true, canSend: false }), 'nothing', 'the key is used, and nothing goes')
 })
 
 test("a box that goes away closes its own editor, and leaves another agent's open", () => {

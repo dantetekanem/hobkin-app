@@ -1,9 +1,9 @@
 /**
  * What the keys that send do in the message input, as Pi's terminal has them (`Composer.tsx` carries the answer out).
- * Enter sends, and during a turn steers it. Alt+Enter queues a follow-up the turn gets once it would end. Command+Enter
- * and Control+Enter stop the turn and send at once as a turn of their own. With no turn running, these shortcuts send a
- * ready draft as Enter does. Enter in an empty input continues a turn the user stopped. Alt+Up brings what waits for
- * the turn back into the input; with nothing waiting it keeps its Mac meaning.
+ * Enter sends, and during a turn steers it. Alt+Enter queues a follow-up the turn gets once it would end.
+ * Control+Command+Enter stops the turn and sends at once as a turn of its own. With no turn running, these shortcuts
+ * send a ready draft as Enter does. Enter in an empty input continues a turn the user stopped. Alt+Up brings what waits
+ * for the turn back into the input; with nothing waiting it keeps its Mac meaning.
  *
  * Shift+Enter adds a line, and Shift+Control+Enter is the prompt editor's.
  */
@@ -35,7 +35,7 @@ export type ComposerKeyAction = { do: 'send' | 'follow-up' | 'interrupt' | 'cont
 export function composerKey(press: ComposerKeyPress, context: ComposerKeyContext): ComposerKeyAction | null {
   if (press.shift) return null
   if (press.meta) {
-    if (press.key !== 'Enter' || press.ctrl || press.alt) return null
+    if (press.key !== 'Enter' || !press.ctrl || press.alt) return null
     return sendDuringTurn(context, 'interrupt')
   }
   const modifier = modifierOf(press)
@@ -49,7 +49,6 @@ export function composerKey(press: ComposerKeyPress, context: ComposerKeyContext
     case 'alt':
       return sendDuringTurn(context, 'follow-up')
     case 'ctrl':
-      return sendDuringTurn(context, 'interrupt')
     case 'both':
       return null
   }
