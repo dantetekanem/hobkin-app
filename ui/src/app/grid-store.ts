@@ -115,6 +115,22 @@ export function separateShown(): boolean {
   return openAgent !== null && separateAgent(openAgent)
 }
 
+/**
+ * Removes `agent` from whatever grid contains it, whether that grid is currently on screen or in the background
+ * (e.g. from the sidebar dock's right-click menu).
+ */
+export function separateFromGrid(agent: string): boolean {
+  if (separateAgent(agent, false)) return true
+  const { grids } = useGrids.getState()
+  if (!gridOf(grids, agent)) return false
+  const known = listKnown()
+  const listed = listedNow()
+  const apart = separate(grids, agent, (each) => !known || listed.has(each))
+  if (!apart) return false
+  useGrids.setState({ grids: apart.grids })
+  return true
+}
+
 /** Makes `agent`, a page of the grid on screen, the open agent, as a click or the keyboard in its page does. */
 export function openPane(agent: string): void {
   const view = useView.getState()

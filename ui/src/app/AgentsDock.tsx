@@ -1,9 +1,12 @@
+import { Menu as MenuPrimitive } from '@base-ui/react/menu'
+import { ArrowDown, ArrowUp, ArrowUpToLine, Square, Ungroup, X } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
-import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Hob } from '@/avatar/Hob.tsx'
 import { PalCrab, PalGemini } from '@/avatar/Pals.tsx'
 import { usePetChoice } from '@/avatar/use-pet.ts'
 import { AgentHood } from '@/components/Mark.tsx'
+import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
 import { FACE_COLUMN } from '@/features/chat/face-place.ts'
@@ -15,14 +18,18 @@ import { ChildCluster, ChildFaces } from '@/features/work/ChildAgents.tsx'
 import { agentEntry } from '@/features/work/agent-entry.ts'
 import { childrenSummary, helpersNow, HOBKIN_HUE } from '@/features/work/child-summary.ts'
 import { useMainChildren } from '@/features/work/children.ts'
+import { closeAgentsNow } from '@/features/work/end-agent.ts'
+import { endTarget } from '@/features/work/talk.ts'
+import { hostStore } from '@/lib/host/index.ts'
 import { cn } from '@/lib/utils.ts'
 import { usePoolVisibility } from '@/lib/host/pool.ts'
 import { DelegatedJobs } from './pool-jobs.tsx'
+import { moveDockUnit, unitPlacement, useDockOrder, type MoveDirection } from './dock-order.ts'
 import { centeredOn, dockHeight, followedAgent, headsOf, listHeight, moreOf, ROW, rowsInView, rowTop, stepped, type DockShape } from './dock-rows.ts'
 import { AgentModelPill } from './AgentModelChoice.tsx'
 import { useAgentDrag } from './agent-drag.ts'
 import { agentInputOf, focusInput, requestCanvasFocus } from './focus.ts'
-import { addPreviewToGrid, useGrids } from './grid-store.ts'
+import { addPreviewToGrid, separateFromGrid, useGrids } from './grid-store.ts'
 import { GridGlyph } from './GridGlyph.tsx'
 import { gridOf, inGrid, menuItems, namesOf, partnersIn, type Grid } from './grids.ts'
 import { agentControls, agentCounts, askAgent, atRest, othersCount, useAgentControl, useAgentWords, useRunningAgents, waitingRowWords, type RunningAgent } from './running-agents.ts'
@@ -71,7 +78,12 @@ export function AgentsDock() {
   // Agents sharing the screen (`091-agents-in-a-grid`): combined screens cluster together in their group, each is
   // marked with how their pages stand, its own lit, and while they show, all their rows are lit.
   const grids = useGrids((state) => state.grids)
-  const { durable, others, walk: agents } = useMemo(() => agentGroups(running, grids), [running, grids])
+  const order = useDockOrder((state) => state.order)
+  const { durable, others, walk: agents } = useMemo(() => agentGroups(running, grids, order), [running, grids, order])
+  const [contextMenu, setContextMenu] = useState<{ agentId: string; x: number; y: number } | null>(null)
+  const openContextMenu = useCallback((agentId: string, x: number, y: number) => {
+    setContextMenu({ agentId, x, y })
+  }, [])
   // The agents change with every step they take. What voice mode calls them by changes far less.
   const named = JSON.stringify(agents.map(({ id, title, durable }) => ({ id, title, state: durable?.state ?? 'working' })))
   useEffect(() => showRows('agent', JSON.parse(named)), [named])
@@ -223,9 +235,9 @@ export function AgentsDock() {
                   if (view.openAgent) view.openAgentCanvas(view.openAgent)
                   return
                 }
-                // The Stop confirmation, or an agent's model choice, takes the keyboard for a moment. The list keeps its place for the way back.
+                // The Stop confirmation, an agent's model choice, or its right-click menu takes the keyboard for a moment.
                 if (useAgentControl.getState().target) return
-                if (next instanceof Element && next.closest('[data-agent-model]')) return
+                if (next instanceof Element && (next.closest('[data-agent-model]') || next.closest('[data-agent-dock-menu]'))) return
                 // Leaving the list by any other road ends the preview, and the list drifts back to its top.
                 endAgentPreview()
                 list.current?.scrollTo({ top: 0, behavior: document.documentElement.dataset.motion === 'still' ? 'auto' : 'smooth' })
@@ -280,12 +292,21 @@ export function AgentsDock() {
                         list={list}
                         faceBeside={drawsPet}
                         openAgentCanvas={openAgentCanvas}
+                        onContextMenu={openContextMenu}
                       />
                     )
                   })}
                 </AnimatePresence>
               </div>
             </div>
+            <AgentDockContextMenu
+              menu={contextMenu}
+              onClose={() => setContextMenu(null)}
+              durable={durable}
+              others={others}
+              grids={grids}
+              onStop={stop}
+            />
           </>
         ) : null}
         <DelegatedJobs pool={pool} />
@@ -315,13 +336,14 @@ interface AgentRowProps {
   /** The face stands in the face's column, beside its box. With No Pet there is no such column, and it goes into the box. */
   faceBeside: boolean
   openAgentCanvas: (id: string) => void
+  onContextMenu: (agentId: string, x: number, y: number) => void
 }
 
 /**
  * One agent's row. It draws again only when its own agent, or whether it is selected, changes: every row with a
  * layout prop reads the page's layout for each draw, and the list draws for every agent's latest words.
  */
-const AgentRow = memo(function AgentRow({ agent, top, known, selected, beside = false, grid = null, gridAbove = false, gridBelow = false, partnerTitles = null, still, listId: id, list, faceBeside, openAgentCanvas }: AgentRowProps) {
+const AgentRow = memo(function AgentRow({ agent, top, known, selected, beside = false, grid = null, gridAbove = false, gridBelow = false, partnerTitles = null, still, listId: id, list, faceBeside, openAgentCanvas, onContextMenu }: AgentRowProps) {
   const asks = agent.asks
   // Dragged onto an agent's page, it joins it there (`091-agents-in-a-grid`).
   const drag = useAgentDrag(agent.id, 'list')
@@ -373,6 +395,11 @@ const AgentRow = memo(function AgentRow({ agent, top, known, selected, beside = 
       // The row keeps the keyboard where it is: a click must not blur the list and end a preview first.
       onMouseDown={(event) => event.preventDefault()}
       onPointerDown={drag.onPointerDown}
+      onContextMenu={(event) => {
+        event.preventDefault()
+        event.stopPropagation()
+        onContextMenu(agent.id, event.clientX, event.clientY)
+      }}
       // Clicking an agent puts the keyboard on it in the list (once the open has re-rendered), so Up walks
       // to the agent above it, instead of falling back to the message input and recalling the last message.
       onClick={() => {
@@ -546,6 +573,140 @@ const OthersHead = memo(function OthersHead({ still, top, count, needYou }: { st
     </GroupHead>
   )
 })
+
+/** Right-click context menu for an agent row (or its combined grid group) in the sidebar dock. */
+function AgentDockContextMenu({
+  menu,
+  onClose,
+  durable,
+  others,
+  grids,
+  onStop,
+}: {
+  menu: { agentId: string; x: number; y: number } | null
+  onClose: () => void
+  durable: readonly RunningAgent[]
+  others: readonly RunningAgent[]
+  grids: readonly Grid[]
+  onStop: (agent: RunningAgent) => void
+}) {
+  const agent = menu ? (durable.find((each) => each.id === menu.agentId) ?? others.find((each) => each.id === menu.agentId) ?? null) : null
+  const anchor = useMemo(
+    () =>
+      menu
+        ? {
+            getBoundingClientRect: () => DOMRect.fromRect({ x: menu.x, y: menu.y, width: 0, height: 0 }),
+          }
+        : null,
+    [menu],
+  )
+  const section = agent ? (agent.durable ? durable : others) : []
+  const sectionIds = useMemo(() => section.map((each) => each.id), [section])
+  const placement = agent ? unitPlacement(sectionIds, grids, agent.id) : null
+  const isGroup = placement?.isGroup ?? false
+  const hostState = menu ? hostStore.getState() : null
+  const canClose = agent !== null && hostState !== null && endTarget(hostState, agent.id) !== null
+  const closeableGroupIds =
+    isGroup && placement && hostState ? placement.ids.filter((id) => endTarget(hostState, id) !== null) : []
+  const canStop = agent !== null && (!agent.durable || Boolean(agent.durable.run))
+  const hasSecondary = canStop || canClose || closeableGroupIds.length >= 2
+
+  const move = (direction: MoveDirection) => {
+    if (!agent) return
+    moveDockUnit(sectionIds, grids, agent.id, direction)
+    onClose()
+  }
+
+  return (
+    <MenuPrimitive.Root
+      open={Boolean(menu && agent)}
+      onOpenChange={(next) => {
+        if (!next) onClose()
+      }}
+    >
+      <MenuPrimitive.Portal>
+        <MenuPrimitive.Positioner
+          anchor={anchor}
+          side="bottom"
+          align="start"
+          sideOffset={2}
+          className="isolate z-50 outline-none"
+        >
+          <MenuPrimitive.Popup
+            data-slot="dropdown-menu-content"
+            data-agent-dock-menu=""
+            data-ui-drive-overlay="menu"
+            className="z-50 min-w-44 origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-100 outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95"
+          >
+            {agent && placement ? (
+              <>
+                <DropdownMenuItem disabled={!placement.canMoveUp} onClick={() => move('up')}>
+                  <ArrowUp aria-hidden="true" />
+                  {isGroup ? 'Move group up' : 'Move up'}
+                </DropdownMenuItem>
+                <DropdownMenuItem disabled={!placement.canMoveDown} onClick={() => move('down')}>
+                  <ArrowDown aria-hidden="true" />
+                  {isGroup ? 'Move group down' : 'Move down'}
+                </DropdownMenuItem>
+                <DropdownMenuItem disabled={!placement.canMoveTop} onClick={() => move('top')}>
+                  <ArrowUpToLine aria-hidden="true" />
+                  {isGroup ? 'Move group to top' : 'Move to top'}
+                </DropdownMenuItem>
+                {isGroup ? (
+                  <DropdownMenuItem
+                    onClick={() => {
+                      separateFromGrid(agent.id)
+                      onClose()
+                    }}
+                  >
+                    <Ungroup aria-hidden="true" />
+                    Remove from group
+                  </DropdownMenuItem>
+                ) : null}
+                {hasSecondary ? <DropdownMenuSeparator /> : null}
+                {canStop ? (
+                  <DropdownMenuItem
+                    onClick={() => {
+                      onStop(agent)
+                      onClose()
+                    }}
+                  >
+                    <Square className="size-3.5" aria-hidden="true" />
+                    Stop turn
+                  </DropdownMenuItem>
+                ) : null}
+                {canClose ? (
+                  <DropdownMenuItem
+                    variant="destructive"
+                    onClick={() => {
+                      onClose()
+                      void closeAgentsNow([agent.id])
+                    }}
+                  >
+                    <X aria-hidden="true" />
+                    Close
+                  </DropdownMenuItem>
+                ) : null}
+                {closeableGroupIds.length >= 2 ? (
+                  <DropdownMenuItem
+                    variant="destructive"
+                    onClick={() => {
+                      onClose()
+                      void closeAgentsNow(closeableGroupIds)
+                    }}
+                  >
+                    <X aria-hidden="true" />
+                    Close group
+                  </DropdownMenuItem>
+                ) : null}
+              </>
+            ) : null}
+          </MenuPrimitive.Popup>
+        </MenuPrimitive.Positioner>
+      </MenuPrimitive.Portal>
+    </MenuPrimitive.Root>
+  )
+}
 
 /** Moves the keyboard into the agents list. The input calls this when Down is pressed in an empty message. */
 export function focusAgentsDock(): boolean {

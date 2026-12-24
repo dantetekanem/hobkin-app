@@ -76,6 +76,10 @@ async function endAgent(agentId: string, target: EndTarget): Promise<void> {
     return
   }
   if (useEnding.getState().agent === agentId) useEnding.setState({ agent: null, ending: 'no', problem: null })
+  leaveAfterEnd(agentId, next)
+}
+
+function leaveAfterEnd(agentId: string, next: string | null): void {
   // An agent sharing the screen leaves the others there (`091-agents-in-a-grid`).
   if (endInGrid(agentId)) return
   const view = useView.getState()
@@ -88,5 +92,31 @@ async function endAgent(agentId: string, target: EndTarget): Promise<void> {
   } else {
     view.closeAgentCanvas()
     focusInput()
+  }
+}
+
+/**
+ * Closes one agent (or every closeable agent in a group) directly from an explicit context-menu action,
+ * cleaning up its grid and moving away cleanly if it was open on screen.
+ */
+export async function closeAgentsNow(agentIds: readonly string[]): Promise<void> {
+  const closing = new Set(agentIds)
+  for (const agentId of agentIds) {
+    const state = hostStore.getState()
+    const target = endTarget(state, agentId)
+    if (!target) continue
+    const others = listedAgents(state.snapshot).map((agent) => agent.id).filter((id) => id === agentId || !closing.has(id))
+    const next = besideAgent(others, agentId, 1)
+    try {
+      if (target.kind === 'hobkin') await runCommand('hobkin.end', { id: target.id })
+      else {
+        const receipt = await runExecution(target.control, 'force')
+        if (receipt?.stop.status !== 'confirmed' || receipt.closure.status !== 'confirmed') continue
+      }
+      if (useEnding.getState().agent === agentId) useEnding.setState({ agent: null, ending: 'no', problem: null })
+      leaveAfterEnd(agentId, next)
+    } catch {
+      // Leave any agent that failed to close in the list rather than masking the error.
+    }
   }
 }

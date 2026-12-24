@@ -1,5 +1,6 @@
 import { hobkinAgentId, type HobkinEngine, type HobkinSummary } from '#shared/protocol/hobkins.ts'
 import type { RunSummary, WireSnapshot } from '#shared/protocol/snapshot.ts'
+import { orderAgents } from '../../app/dock-order.ts'
 import { menuItems, type Grid } from '../../app/grids.ts'
 import type { Tier } from '../../app/sample.ts'
 import { TIER_BY_EFFORT, agentFromRun, agentsFrom, doingOf, folderName, hueOf, isAgentRun, madeOnce, updateOf, waitNoteOf, type HostedAgent, type MadeLists } from '../../lib/host/frame.ts'
@@ -159,16 +160,27 @@ function clusterByGrids<Agent extends ListedAgent>(list: Agent[], grids: readonl
 
 /**
  * The agents list in its two groups: the durable hobkins, then the agents that come and go under their count.
- * When grids are given, screens combined on the canvas sit together inside their group in on-screen order.
+ * When a user order is given, each section follows it (with newly arrived agents first). When grids are given,
+ * screens combined on the canvas sit together inside their group in on-screen order.
  * `walk` is the order Up and Down go through them all, the durable hobkins first.
  */
-export function agentGroups<Agent extends ListedAgent>(agents: readonly Agent[], grids: readonly Grid[] = []): { durable: Agent[]; others: Agent[]; walk: Agent[] } {
+export function agentGroups<Agent extends ListedAgent>(
+  agents: readonly Agent[],
+  grids: readonly Grid[] = [],
+  order: readonly string[] = [],
+): { durable: Agent[]; others: Agent[]; walk: Agent[] } {
   const durable = clusterByGrids(
-    agents.filter((agent) => agent.durable),
+    orderAgents(
+      agents.filter((agent) => agent.durable),
+      order,
+    ),
     grids,
   )
   const others = clusterByGrids(
-    agents.filter((agent) => !agent.durable),
+    orderAgents(
+      agents.filter((agent) => !agent.durable),
+      order,
+    ),
     grids,
   )
   return { durable, others, walk: [...durable, ...others] }
