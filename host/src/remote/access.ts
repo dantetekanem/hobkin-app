@@ -26,7 +26,7 @@ export class RemoteAccess {
   }
   state() {
     const {registry,leases} = this.#o, lease = leases.active
-    const active = lease?.principal.kind === 'remote' && lease.mode !== 'local' ? { deviceId:lease.principal.deviceId, deviceName:registry.pinFor(lease.principal.deviceId)?.name || lease.principal.deviceId, mode:lease.mode, leaseId:lease.id } : null
+    const active = lease?.principal.kind === 'remote' && lease.mode !== 'local' ? { deviceId:lease.principal.deviceId, deviceName:registry.pinFor(lease.principal.deviceId)?.name || lease.principal.deviceId, mode:lease.mode, leaseId:lease.id, talking:leases.isTalking } : null
     return { active, enabled: !this.#off && !registry.isDisabled(), pendingRevocations: [...this.#pending] }
   }
   #fence(id: string) {

@@ -12,6 +12,7 @@ test('refuses silent takeover and isolates caller configuration, reload handles 
   const bridge = new VoiceBridge({ leases, seat: { home: '/fixture', dataRoot: () => '/fixture', listHobkins: async () => [], listRuns: () => [], readHobkin: unsupported, startHobkin: unsupported, sayHobkin: unsupported, endHobkin: unsupported, sayRun: unsupported, stopRun: unsupported, openScreen() {} } })
   const peer = { deviceId: v.pairing.client_device_id, sessionId: v.handshake.session_id, epoch: 1, grants: v.pairing.capabilities }
   const old = leases.acquireRemote(peer, 'relay_audio'); assert.ok(bridge.isActive)
+  leases.heard(old.principal) // In a call. A phone that only follows its messages gives way (`remote-voice-takeover.test.ts`).
   assert.throws(() => leases.acquireRemote({ ...peer, deviceId: v.pairing.pairing_id }, 'relay_audio'), /busy/i)
   const server = await listen({ port: 0, token: 'fixture-local', origins: ['http://127.0.0.1:5187'], dev: false, onConnection: socket => bridge.handleConnection(socket) })
   t.after(async () => { bridge.close(); await server.close() })

@@ -1756,7 +1756,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     'host.code': () => hostCode(startedAt),
     'host.restart': () => {
       if (replyAudio.busy) throw new Unavailable('Stop audio playback before restarting the host.')
-      if (voiceBridgeInstance.isActive || !speech.retire()) throw new Unavailable('Finish speaking or transcribing before restarting the host.')
+      if (voiceBridgeInstance.isTalking || !speech.retire()) throw new Unavailable('Finish speaking or transcribing before restarting the host.')
       setTimeout(() => process.kill(process.pid, 'SIGTERM'), 150).unref()
       return { ok: true as const }
     },
@@ -3263,7 +3263,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
   // waits unseen behind a host left running: only while nothing runs, only once the files have settled, and only when
   // the app keeps it, since the app then starts the next one. The window stays open and connects again.
   const busy = () => {
-    if (voiceBridgeInstance.isActive || replyAudio.busy) return true
+    if (voiceBridgeInstance.isTalking || replyAudio.busy) return true
     const snapshot = owner.snapshot
     if (checkingCheckout || !snapshot || snapshot.busy || user.typing) return true
     // Any run hobkin has going or waiting, whatever it is: an agent's work, a routine, a check.

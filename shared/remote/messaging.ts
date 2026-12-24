@@ -139,10 +139,18 @@ export interface ReportsMeta {
   readonly categories: readonly { readonly id: string; readonly label: string }[]
 }
 
+/** A report as the Mac's reader lays it out. */
 export interface ReportItem extends ReportHead {
+  /** What it found, for the top of the page. `compact` when that is one long sentence, to be set smaller. */
+  readonly headline: string
+  readonly compact?: boolean
   readonly body: string
+  /** There when the report is long, to be read before the rest. */
   readonly short?: string
   readonly next?: string
+  /** What of the finding did not fit the headline, and a word about a run that did not finish. */
+  readonly more?: string
+  readonly note?: string
 }
 
 export interface EngineChoices {

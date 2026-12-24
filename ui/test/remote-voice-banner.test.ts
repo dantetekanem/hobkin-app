@@ -112,3 +112,24 @@ test('RemoteVoiceBanner stops polling after repeated 503 responses instead of sp
     globalThis.clearTimeout = originalClearTimeout
   }
 })
+
+test('the bar shows during a call and not while the phone only follows its messages', async () => {
+  const originalFetch = globalThis.fetch
+  let talking = false
+  globalThis.fetch = (async () => Response.json({
+    active: { deviceId: 'd', deviceName: 'iPhone', mode: 'relay_audio', leaseId: 'l', talking }, enabled: true, registration: null, relay: 'online', pendingRevocations: [], devices: [],
+  })) as unknown as typeof fetch
+  try {
+    setHostState({ remoteVoice: true, link: 'open', epoch: 7 })
+    const view = await mountView(() => createElement(RemoteVoiceBanner))
+    await flush()
+    assert.equal(String(view.container.textContent).includes('Remote Active'), false)
+    talking = true
+    await refreshRemoteState()
+    await flush()
+    assert.equal(String(view.container.textContent).includes('Remote Active'), true)
+    await view.unmount()
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})

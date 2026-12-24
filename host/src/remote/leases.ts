@@ -33,7 +33,11 @@ export function requireLivePrincipal(principal: VoicePrincipal): void {
 }
 
 /** Object identity, not any value a tool can deserialize, confers authority. */
+/** A pause is not the end of a call: this long after the last sound the phone still counts as talking. */
+const TALK_LINGERS_MS = 5_000
+
 export class RemoteVoiceLeases {
+  #heardAt = 0
   #active: VoiceLease | null = null
   #cancel: AbortController | null = null
   #config: Readonly<{ voice?: string }> = {}
@@ -44,6 +48,18 @@ export class RemoteVoiceLeases {
   }
   get generation() {
     return this.#generation
+  }
+  /** Sound came from the phone, or went to it. */
+  heard(principal: VoicePrincipal) {
+    if (this.#active?.principal === principal) this.#heardAt = Date.now()
+  }
+  /**
+   * Whether the session is used to talk. The phone also keeps one open just to follow its messages. This Mac hears
+   * nothing of a call that goes straight to Gemini, so there the whole session counts.
+   */
+  get isTalking(): boolean {
+    const lease = this.#active
+    return !!lease && (lease.mode !== 'relay_audio' || Date.now() - this.#heardAt < TALK_LINGERS_MS)
   }
   acquireRemote(peer: RemotePeer, mode: RemoteMode): RemoteLease {
     if (this.#active) throw Error('Voice busy')
@@ -91,6 +107,7 @@ export class RemoteVoiceLeases {
   ): VoiceLease<P> {
     issued.set(principal, [])
     this.#generation++
+    this.#heardAt = 0
     this.#cancel = cancel
     return this.#active = Object.freeze({ id, mode, principal })
   }

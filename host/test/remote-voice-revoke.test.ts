@@ -20,7 +20,7 @@ test('shows the live lease and kills local authority even if API revoke is offli
     if (!online) throw Error('offline')
   } })
   const access = create(), lease = access.admit(peer, 'gemini_ephemeral')
-  assert.deepEqual(access.state().active, { deviceId: peer.deviceId, deviceName: 'Fixture phone', mode: 'gemini_ephemeral', leaseId: lease.id })
+  assert.deepEqual(access.state().active, { deviceId: peer.deviceId, deviceName: 'Fixture phone', mode: 'gemini_ephemeral', leaseId: lease.id, talking: true })
   await access.revoke(peer.deviceId)
   assert.equal(leases.isCurrent(lease), false); assert.deepEqual(invalidations, [peer.deviceId]); assert.equal(access.state().active, null)
   assert.deepEqual(access.state().pendingRevocations, [peer.deviceId]); assert.deepEqual(requests, [`/api/v1/devices/${peer.deviceId}`])

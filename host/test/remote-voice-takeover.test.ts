@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { EventEmitter } from 'node:events'
 import type { RemoteLease } from '../src/remote/leases.ts'
 import { eventually, fixtureMac, handshake, HOST, PHONE, type Hello } from './remote-relay.ts'
 
@@ -165,4 +166,27 @@ test('the Mac’s own voice session is not taken over by a hello', async (t) => 
   await mac.server.settled()
   await new Promise((done) => setTimeout(done, 50))
   assert.equal(mac.bridge.leases.active, own)
+})
+
+test('a phone that only follows its messages does not keep the user from talking on this Mac, and a call does', async (t) => {
+  const mac = await fixtureMac(t)
+  const { leases } = mac.bridge
+  const window = () => Object.assign(new EventEmitter(), { closed: 0, readyState: 1, send() {}, ping() {}, terminate() {}, close(code: number) { this.closed = code } })
+  leases.acquireRemote({ deviceId: PHONE, sessionId: '6f9619ff-8b86-4011-b42d-00cf4fc964ff', epoch: 1, grants: ['voice', 'agents_read'] }, 'relay_audio')
+  assert.equal(leases.isTalking, false)
+  leases.heard(leases.active!.principal)
+  assert.equal(leases.isTalking, true)
+  const during = window()
+  mac.bridge.handleConnection(during as never, 'window-A')
+  assert.equal(during.closed, 4009)
+  assert.equal(leases.active?.principal.kind, 'remote')
+
+  const now = Date.now
+  t.after(() => { Date.now = now })
+  Date.now = () => now() + 6_000
+  assert.equal(leases.isTalking, false)
+  const after = window()
+  mac.bridge.handleConnection(after as never, 'window-A')
+  assert.notEqual(after.closed, 4009)
+  assert.equal(leases.active?.principal.kind ?? 'local', 'local')
 })

@@ -216,3 +216,18 @@ test('the helpers of a private agent or job stay off the phone, like the agent i
   } as never)
   assert.deepEqual(rows.map(({ id }) => id), ['main'])
 })
+
+test('an open report leads the way the Mac’s reader does: with what it found, and with the short version only when it is long', async () => {
+  const short = 'Two need an answer.', long = 'word '.repeat(800)
+  const { items } = contents({
+    reports: [
+      report({ id: 'r:1', short }),
+      report({ id: 'r:2', short, body: `**Useful:** One is about a delivery.\n\n${long}` }),
+      report({ id: 'r:3', short: undefined, outcome: 'failed', body: 'It stopped.' }),
+    ],
+  } as never)
+  const [brief] = await items<ReportItem>('report/r:1'), [whole] = await items<ReportItem>('report/r:2'), [failed] = await items<ReportItem>('report/r:3')
+  assert.deepEqual([brief!.headline, brief!.short, brief!.next], ['One is about a delivery.', undefined, 'Answer the carpenter.'])
+  assert.equal(whole!.short, short)
+  assert.deepEqual([failed!.headline, failed!.note], ['Two emails', 'The run failed. What it wrote before it stopped is below.'])
+})

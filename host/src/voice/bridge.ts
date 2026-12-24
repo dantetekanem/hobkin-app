@@ -872,7 +872,11 @@ export class VoiceBridge {
           }),
         callbacks: {
           onSetupComplete: () => guarded(() => session.upstreamReady()),
-          onAudio: (data) => guarded(() => session.upstreamAudio(data)),
+          onAudio: (data) =>
+            guarded(() => {
+              this.leases.heard(p)
+              session.upstreamAudio(data)
+            }),
           onInterrupted: () =>
             guarded(() => {
               flushTranscript('Hobkin')
@@ -936,6 +940,7 @@ export class VoiceBridge {
             } catch { /* lease ended */ }
           },
           sendAudioPcm16: (data: Uint8Array) => {
+            this.leases.heard(p)
             if (!live) return
             if ((providerSocket?.bufferedAmount ?? 0) < 64 * 1024) live.sendAudioPcm16(data)
           },
@@ -975,9 +980,14 @@ export class VoiceBridge {
     }
   }
 
-  /** True while a voice session is open, so the host auto-reloader does not cut off a live call. */
+  /** True while a session is open: a call here or on the phone, or the phone following its messages. */
   get isActive(): boolean {
     return this.leases.active !== null
+  }
+
+  /** True while someone talks, so the host auto-reloader does not cut off a live call. */
+  get isTalking(): boolean {
+    return this.leases.isTalking
   }
 
   reserveLocal(caller: string, currentLeaseId: string): void {
@@ -1004,7 +1014,9 @@ export class VoiceBridge {
     let lease:VoiceLease<LocalVoicePrincipal>
     if(this.localReservation?.lease.principal.caller===caller){lease=this.localReservation.lease;clearTimeout(this.localReservation.timer);this.localReservation=undefined}
     else if(this.leases.active?.principal.kind==='local' && this.leases.active.principal.caller===caller){lease=this.leases.takeOverLocal(caller)}
-    else if(this.leases.active){socket.close(4009,'Voice busy');return}
+    else if(this.leases.isTalking){socket.close(4009,'Voice busy');return}
+    // The phone only follows its messages. That never keeps the user from talking on this Mac.
+    else if(this.leases.active)lease=this.leases.takeOverLocal(caller)
     else lease=this.leases.acquireLocal(caller)
     const session: ActiveSession = {
       socket, lease,

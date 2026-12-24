@@ -4,7 +4,8 @@ import type { ActivityEntry } from '#shared/protocol/activity.ts'
 import type { HobkinConversation, HobkinSummary, HobkinTurn } from '#shared/protocol/hobkins.ts'
 import type { ChatMessage } from '#shared/protocol/snapshot.ts'
 import { categoryLabel, compareCategories } from '#shared/reports/categories.ts'
-import { categoryOf, countsAsRead, isReport, kindOf, readerParts, shortOf, sourceOf, summaryOf, toneOf, triageOf, type Report } from '#shared/reports/report.ts'
+import { categoryOf, countsAsRead, isReport, kindOf, readerParts, sourceOf, summaryOf, toneOf, triageOf, type Report } from '#shared/reports/report.ts'
+import { readerHeadline, shouldLeadWithShort } from '#shared/reports/reader.ts'
 import { listNamed, type ChatItem, type LaunchItem, type ReportHead, type ReportItem } from '#shared/remote/messaging.ts'
 import { GONE, keyed, type ListContent } from './lists.ts'
 import { safeRemoteActivity, safeRemotePreviewText, visibleMetadata, type RemoteAgentRow } from './principal.ts'
@@ -267,9 +268,14 @@ export class RemoteContents {
     if (this.#whole?.said === said) return this.#whole.content
     const { triage, markdown } = readerParts(report)
     const body = remoteText(markdown)
-    const short = remoteText(shortOf(report))?.text
+    const { headline, overflow, compact, outcomeNote } = readerHeadline(report, triage)
+    const short = remoteText(shouldLeadWithShort(report))?.text
+    const more = remoteText(overflow)?.text
     const next = remoteText(triage?.next)?.text
-    const item: Omit<ReportItem, 'key'> = { ...headOf(report), body: body?.text ?? '', ...(short ? { short } : {}), ...(next ? { next } : {}) }
+    const item: Omit<ReportItem, 'key'> = {
+      ...headOf(report), headline: remoteText(headline)?.text ?? remoteLine(report.title, 'Report', 200), body: body?.text ?? '',
+      ...(compact ? { compact } : {}), ...(short ? { short } : {}), ...(next ? { next } : {}), ...(more ? { more } : {}), ...(outcomeNote ? { note: outcomeNote } : {}),
+    }
     const content: ListContent = { items: [keyed(item)], start: true }
     this.#whole = { said, content }
     return content

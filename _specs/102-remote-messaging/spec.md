@@ -3,7 +3,7 @@
   "id": "102-remote-messaging",
   "title": "The iPhone follows the Mac like a messaging app",
   "kind": "work",
-  "status": "doing",
+  "status": "done",
   "depends": ["096-remote-voice-bridge"],
   "updated": "2026-12-24"
 }
@@ -65,6 +65,7 @@ Mac to phone:
 
 ### Coming back
 - The phone starts a new session whenever its connection dropped, often before the Mac noticed. A hello that proves it comes from the paired phone, with a session id never used before, takes over from the session of that phone, which ends once. Any other hello, made up or repeated, changes nothing. It never takes over from another device or from the Mac's own voice session.
+- The phone's session is open to follow messages, and counts as a call only while sound goes through it, and for 5 seconds after. Only a call shows "Remote Active" over the window, keeps voice on the Mac away, and holds back a restart. Voice on the Mac takes over from a phone that is not in a call.
 
 ## Out of scope
 - Notifications while the app is closed. The relay has the pieces, and the Apple key and the sending side do not exist yet.
@@ -86,6 +87,7 @@ Mac to phone:
 - A11. For every order of changes, frames, acknowledgements, drops and restarts, the phone never shows what the Mac did not have, never goes back to an older copy, and no message has more effects than times the user sent it.
 - A12. A phone that comes back is let in at once. A hello that was made up or repeated leaves everything as it was.
 - A13. Without the agents grant, or once its session is over, the phone reads and marks nothing. What the Mac keeps private is not there for it, helpers of private agents included.
+- A14. A phone that only follows messages is not shown as a call and does not keep the user from talking on the Mac. During a call it is, and it does.
 
 ## Proof
 - A1. `host/test/remote-lists.test.ts` › "a chat opens with its newest messages whole, and a long one crosses in frames the relay takes"
@@ -101,6 +103,7 @@ Mac to phone:
 - A11. check: `hobkin proof check` holds and counts for `RemoteListSync`, `RemoteOutbox` and `RemoteSessionTakeover` in `_specs/tla/remote/`, and `tlapm --strict` proves every step.
 - A12. `host/test/remote-voice-takeover.test.ts` › "a phone that comes back with a new session is granted at once, and its old session ends once"; "a hello that does not hold leaves the live session as it was"
 - A13. `host/test/remote-messaging.test.ts` › "without the agents grant, or once its lease is over, the phone follows and marks nothing"; `host/test/remote-messages.test.ts` › "what the Mac keeps private, does not have, or is no list at all is not there for the phone"; "the helpers of a private agent or job stay off the phone, like the agent itself"
+- A14. `host/test/remote-voice-takeover.test.ts` › "a phone that only follows its messages does not keep the user from talking on this Mac, and a call does"; `ui/test/remote-voice-banner.test.ts` › "the bar shows during a call and not while the phone only follows its messages"
 
 ## Steps
 - [x] S1 (A11). The models and their proofs.

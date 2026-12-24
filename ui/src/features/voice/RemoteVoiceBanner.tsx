@@ -3,7 +3,7 @@ import { useVoice, voiceWindowCredential } from './store.ts'
 import { Button } from '@/components/ui/button.tsx'
 import { confirmedHomeForAddress, getLiveHostAddress, hostStore } from '@/lib/host/client.ts'
 
-interface Active { deviceId: string; deviceName: string; mode: 'gemini_ephemeral'|'relay_audio'; leaseId: string }
+interface Active { deviceId: string; deviceName: string; mode: 'gemini_ephemeral'|'relay_audio'; leaseId: string; talking?: boolean }
 interface State {
   active: Active | null; enabled: boolean; registration: {hostDeviceId: string; apiBaseUrl: string} | null
   relay: 'online'|'connecting'|'offline'; pendingRevocations: string[]; devices: {deviceId:string;name:string;grants:string[]}[]
@@ -83,7 +83,8 @@ export function RemoteVoiceBanner() {
   const [working,setWorking] = useState(false)
   useEffect(() => setError(''),[active?.leaseId])
   const banner = 'fixed right-4 top-12 z-50 flex max-w-[min(92vw,42rem)] flex-wrap items-center justify-between gap-3 rounded-xl border bg-background px-4 py-2 text-sm shadow-md'
-  if (!active) return current?.pendingRevocations.length ? <aside role="status" className={banner}>Access revoked on this Mac. Server revocation pending; retry in Remote voice settings.</aside> : null
+  // The phone is also connected just to follow its messages. That is nothing to show over the user's work.
+  if (!active || active.talking === false) return current?.pendingRevocations.length ? <aside role="status" className={banner}>Access revoked on this Mac. Server revocation pending; retry in Remote voice settings.</aside> : null
   const revoke = async () => {
     setWorking(true); setError('')
     try { await remoteOwner({action:'revoke',deviceId:active.deviceId}) } catch { setError('Could not verify revocation. Check Remote voice in Settings.') }
