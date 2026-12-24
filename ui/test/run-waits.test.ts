@@ -92,7 +92,7 @@ test('a host from before sends no waiting run, and the list says what it always 
   assert.deepEqual(ended.map(({ doing }) => doing), ['starting', 'completed'])
 })
 
-test('petRunningBadge counts only actively running hobkins and appears at four or more', () => {
+test('petRunningBadge counts all listed agents in the dock and appears at four or more', () => {
   assert.equal(RUNNING_BADGE_MIN, 4)
   const workingHobkin = (id: string) => ({
     id,
@@ -114,24 +114,28 @@ test('petRunningBadge counts only actively running hobkins and appears at four o
   })
   const idleRun = run('i1', { state: 'running', idle: true, idleSince: '2026-12-18T10:01:00.000Z' })
 
-  const threeActive = listedAgents({
+  const threeListed = listedAgents({
+    hobkins: [workingHobkin('h1'), waitingHobkin('w1')],
+    runs: [waiting],
+  })
+  assert.equal(activeAgentCount(threeListed), 1)
+  assert.equal(petRunningBadge(threeListed), null)
+
+  const sevenListed = listedAgents({
     hobkins: [workingHobkin('h1'), workingHobkin('h2'), waitingHobkin('w1'), waitingHobkin('w2')],
     runs: [run('r1'), waiting, idleRun],
   })
-  assert.equal(activeAgentCount(threeActive), 3)
-  assert.equal(petRunningBadge(threeActive), null)
+  assert.equal(activeAgentCount(sevenListed), 3)
+  assert.equal(petRunningBadge(sevenListed), 7)
 
-  const fourActive = listedAgents({
-    hobkins: [workingHobkin('h1'), workingHobkin('h2'), workingHobkin('h3'), waitingHobkin('w1')],
-    runs: [run('r1'), waiting, idleRun],
+  const tenListed = listedAgents({
+    hobkins: [
+      workingHobkin('h1'), workingHobkin('h2'), workingHobkin('h3'),
+      workingHobkin('h4'), workingHobkin('h5'), workingHobkin('h6'),
+      waitingHobkin('w1'), waitingHobkin('w2'), waitingHobkin('w3'),
+    ],
+    runs: [waiting],
   })
-  assert.equal(activeAgentCount(fourActive), 4)
-  assert.equal(petRunningBadge(fourActive), 4)
-
-  const fiveActive = listedAgents({
-    hobkins: [workingHobkin('h1'), workingHobkin('h2'), workingHobkin('h3'), workingHobkin('h4')],
-    runs: [run('r1'), waiting],
-  })
-  assert.equal(activeAgentCount(fiveActive), 5)
-  assert.equal(petRunningBadge(fiveActive), 5)
+  assert.equal(activeAgentCount(tenListed), 6)
+  assert.equal(petRunningBadge(tenListed), 10)
 })

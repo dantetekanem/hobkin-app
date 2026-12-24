@@ -46,7 +46,7 @@ function findBadge(root: { childNodes: any[]; attributes: Record<string, string>
   return null
 }
 
-test('ChatAvatar shows a running count badge near the pet only when 4 or more hobkins are running', async () => {
+test('ChatAvatar shows the total listed agents count badge near the pet when 4 or more agents are listed', async () => {
   const previousHost = hostStore.getState()
   const previousSettings = useSettings.getState()
   const setSnapshot = (snapshot: WireSnapshot) =>
@@ -54,9 +54,9 @@ test('ChatAvatar shows a running count badge near the pet only when 4 or more ho
 
   try {
     useSettings.setState({ pet: 'ears' })
-    // 3 running + 3 waiting = 6 listed, only 3 active -> no badge.
+    // 2 working + 1 waiting = 3 listed -> no badge below 4.
     setSnapshot({
-      hobkins: [workingHobkin('h1'), workingHobkin('h2'), workingHobkin('h3'), waitingHobkin('w1'), waitingHobkin('w2'), waitingHobkin('w3')],
+      hobkins: [workingHobkin('h1'), workingHobkin('h2'), waitingHobkin('w1')],
       runs: [],
     })
 
@@ -66,43 +66,47 @@ test('ChatAvatar shows a running count badge near the pet only when 4 or more ho
       assert.ok('data-hob-home' in pet.attributes)
       assert.ok('data-chat-pet' in pet.attributes)
       assert.ok('data-mood' in (pet.firstChild?.attributes ?? {}), 'Hob stays the first child of the pet button')
-      assert.equal(findBadge(pet), null, 'hidden when fewer than 4 are running')
+      assert.equal(findBadge(pet), null, 'hidden when fewer than 4 agents are listed')
       assert.equal(pet.attributes['aria-label'], 'hobkin')
 
-      // 4th active starts (3 working durable + 1 active run, plus waiting durable) -> shows 4.
+      // 3 working + 3 waiting = 6 listed -> shows 6 (counts waiting agents in the dock too).
       await view.change(() =>
         setSnapshot({
-          hobkins: [workingHobkin('h1'), workingHobkin('h2'), workingHobkin('h3'), waitingHobkin('w1')],
-          runs: [runningJob('r1')],
+          hobkins: [workingHobkin('h1'), workingHobkin('h2'), workingHobkin('h3'), waitingHobkin('w1'), waitingHobkin('w2'), waitingHobkin('w3')],
+          runs: [],
         }),
       )
-      const four = findBadge(pet)
-      assert.ok(four, 'shown when 4 are running')
-      assert.equal(four.attributes['data-running-hobkins-count'], '4')
-      assert.equal(four.textContent, '4')
-      assert.equal(pet.attributes['aria-label'], 'hobkin, 4 hobkins running')
+      const six = findBadge(pet)
+      assert.ok(six, 'shown when 4 or more agents are listed')
+      assert.equal(six.attributes['data-running-hobkins-count'], '6')
+      assert.equal(six.textContent, '6')
+      assert.equal(pet.attributes['aria-label'], 'hobkin, 6 agents')
       assert.ok('data-mood' in (pet.firstChild?.attributes ?? {}), 'Hob remains the first child')
 
-      // 5th active starts -> updates to 5.
+      // 6 working + 3 waiting + 1 running job = 10 listed -> updates to 10.
       await view.change(() =>
         setSnapshot({
-          hobkins: [workingHobkin('h1'), workingHobkin('h2'), workingHobkin('h3'), workingHobkin('h4')],
+          hobkins: [
+            workingHobkin('h1'), workingHobkin('h2'), workingHobkin('h3'),
+            workingHobkin('h4'), workingHobkin('h5'), workingHobkin('h6'),
+            waitingHobkin('w1'), waitingHobkin('w2'), waitingHobkin('w3'),
+          ],
           runs: [runningJob('r1')],
         }),
       )
-      const five = findBadge(pet)
-      assert.equal(five?.attributes['data-running-hobkins-count'], '5')
-      assert.equal(five?.textContent, '5')
+      const ten = findBadge(pet)
+      assert.equal(ten?.attributes['data-running-hobkins-count'], '10')
+      assert.equal(ten?.textContent, '10')
 
       // In No Pet mode, the pet-anchored badge is hidden too.
       await view.change(() => useSettings.setState({ pet: 'none' }))
       assert.equal(findBadge(pet), null)
 
-      // Back to pet mode and dropping to 3 active hides the badge again.
+      // Back to pet mode and dropping to 3 listed hides the badge again.
       await view.change(() => {
         useSettings.setState({ pet: 'ears' })
         setSnapshot({
-          hobkins: [workingHobkin('h1'), workingHobkin('h2'), workingHobkin('h3'), waitingHobkin('h4')],
+          hobkins: [workingHobkin('h1'), workingHobkin('h2'), waitingHobkin('h3')],
           runs: [],
         })
       })
