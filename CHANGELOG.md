@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+## 0.7.5 — 2026-12-24
+
+- Reviewed integrations can invite agents from Home and different projects into the same read-only session. Open each agent’s usual chat to follow its progress and replies.
 - Reports now opens directly on your newest unread report in a full-width plain-text reader with one top bar (source, time, duration, cost, How it ran, Next unread, Discuss, and Trash with inline delete confirmation). Boxes, "Useful"/"Critical" labels, the close button, and the separate Briefing screen are gone; "Verification" folds read "See more"/"See less"; short versions lead only on long reports; "How it ran" replaces the raw saved-run view with a clean step log; and "Catch me up" moved to Home.
 - In Reports, choose Unread to list only what you have not read. A report you read keeps its row until you leave. One menu now picks the type of report and another the category of a routine, and the search also looks at what each report found.
 - Change Review now reads all of the changed code: long functions, removed code, and lines outside functions, such as imports. It used to stop at 40 lines per function. If a change is too big to read whole, the review says what it left out.
