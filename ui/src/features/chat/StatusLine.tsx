@@ -2,9 +2,6 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useState } from 'react'
 import { holdStill, useStill } from '@/app/still.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
-import { ScheduleLine } from '@/features/schedules/ScheduleLine.tsx'
-import { useTurnRoom } from '@/features/schedules/use-turn-room.ts'
-import type { SchedulePlace } from '@/features/schedules/schedules.ts'
 import { useHost } from '@/lib/host/index.ts'
 import { tween } from '@/lib/motion.ts'
 import { useChat } from './chat-store.ts'
@@ -50,21 +47,17 @@ export function StatusLine({ reason, problem, said, turnRunning, typing, stopArm
   const busy = typing || turnRunning || stopArmed || line !== null
   const bubble = bubbleNow({ doing: working ? doing : null, typing: busy, line, userName, openedAt, now })
   const shownLine = bubble ? null : line
-  // Beside a schedule the row is shared: the stop keys keep their room, the schedules line takes what fits, and the
-  // bubble the rest (056).
-  const room = useTurnRoom({ crowded: bubble?.kind === 'doing' || stopArmed, doing: bubble?.kind === 'doing' ? bubble.text : '' })
 
   return (<>
     <DiscoveryCard key={home} home={home} quiet={!busy && !bubble} />
-    {/* The row's height is always there, so the input does not move when the bubble, a line or a schedule comes and goes.
-        The schedules line takes width at its right end only while a schedule exists. */}
-    <div ref={room.row} className="relative col-start-2 row-start-3 mb-1 flex h-6 items-center">
-      <div className="relative flex h-6 min-w-0 flex-1 items-center gap-2 pl-4" style={room.reserve}>
+    {/* The row's height is always there, so the input does not move when the bubble or a line comes and goes. */}
+    <div className="relative col-start-2 row-start-3 mb-1 flex h-6 items-center">
+      <div className="relative flex h-6 min-w-0 flex-1 items-center gap-2 pl-4">
         <SpeechBubble bubble={bubble} />
         {/* The bubble says what the turn does, so the row's right says only how to stop it: no second working line, time
             or tokens (the user, 2026-12-03: "this is duplicated. we dont need the second working and tokens here"). */}
         {bubble?.kind === 'doing' || stopArmed ? (
-          <span ref={room.keeps} className="ml-auto flex shrink-0 items-center gap-2 text-[12px] text-muted-foreground">
+          <span className="ml-auto flex shrink-0 items-center gap-2 text-[12px] text-muted-foreground">
             {/* One Escape never stops hobkin: the first asks, and this says how to go on. */}
             {stopArmed ? (
               <span role="status" className="flex items-center gap-1 text-foreground">
@@ -99,11 +92,6 @@ export function StatusLine({ reason, problem, said, turnRunning, typing, stopArm
           )}
         </AnimatePresence>
       </div>
-      {/* With no schedule it takes no room. While a turn runs it takes what the stop keys leave, before the bubble. */}
-      <ScheduleLine place={HOME} inRow={{ width: room.line }} />
     </div>
   </>)
 }
-
-/** The main chat lists every schedule in the home. */
-const HOME: SchedulePlace = { kind: 'main' }

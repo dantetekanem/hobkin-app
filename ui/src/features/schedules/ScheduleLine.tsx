@@ -1,4 +1,4 @@
-import { Check, ChevronUp, Pause, X } from 'lucide-react'
+import { Check, ChevronDown, Pause, X } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { useStore } from 'zustand'
@@ -63,17 +63,13 @@ function takesKey(element: HTMLElement): boolean {
 }
 
 /**
- * The main chat's schedules (`056-agent-schedules`), in one line in its status row above the input: with one, its name
- * and when it fires, "Watch CI in 1:42"; with more, how many and the next, "2 · Watch CI in 1:42"; while one runs its
- * command, that it runs. A press, Enter on it, or Control+Option+W opens every one above it, and the same again or
- * Escape closes it, with the keyboard back where it was. With none, nothing is drawn. An agent's page has its schedules
- * as a line under its header instead (`SchedulesLine.tsx`).
- *
- * The row gives it its width (`inRow`, `use-turn-room.ts`), none without a schedule. The row is positioned, and the
- * open list rises from its right end. The words fit the room: the name and the countdown, then the count and the
- * countdown, then the dot with the count, then the dot alone (`line-fit.ts`).
+ * The main chat's schedules (`056-agent-schedules`), in one bar at the top of the sidebar: with one, its name and when
+ * it fires, "Watch CI in 1:42"; with more, how many and the next, "2 · Watch CI in 1:42"; while one runs its command,
+ * that it runs. Only active schedules show here. A press, Enter on it, or Control+Option+W opens the list below it, and
+ * the same again or Escape closes it, with the keyboard back where it was. With no active schedule, nothing is drawn.
+ * An agent's page has its schedules as a line under its header instead (`SchedulesLine.tsx`).
  */
-export function ScheduleLine({ place, className, inRow }: { place: SchedulePlace; className?: string; inRow: { width: number } }) {
+export function ScheduleLine({ place, className, inRow }: { place: SchedulePlace; className?: string; inRow?: { width: number } }) {
   const schedules = useSchedules(place)
   return <ScheduleLineView schedules={schedules} place={place} className={className} inRow={inRow} />
 }
@@ -89,21 +85,31 @@ export function ScheduleLineView({
   schedules: readonly AgentSchedule[]
   place: SchedulePlace
   className?: string
-  /** The width the main chat's status row gives it. */
-  inRow: { width: number }
+  /** Optional explicit width override; otherwise measured from the top sidebar row. */
+  inRow?: { width: number }
   send?: ScheduleSend
 }) {
   const still = useStill()
   const key = placeKey(place)
-  const ordered = useMemo(() => orderSchedules(schedules), [schedules])
-  const any = ordered.length > 0
+  // The sidebar shows only active schedules: ended ones add noise and are omitted from both the pill and its list.
+  const live = useMemo(() => orderSchedules(schedules).filter(isLive), [schedules])
+  const any = live.length > 0
   const open = useScheduleList((state) => state.open === key) && any
   const root = useRef<HTMLDivElement>(null)
-  const lineWidth = inRow.width
-  // The row's height is what stays kept. With no schedule the line takes no width, so the row is what it was without
-  // one; with one it takes its room at the row's right end, where nothing was, and the bubble, anchored at its left, is
-  // cut sooner. Nothing that can be pressed moves.
-  const rootStyle = { width: any ? lineWidth : 0, marginLeft: any ? 8 : 0 }
+  const [measuredWidth, setMeasuredWidth] = useState(320)
+  useLayoutEffect(() => {
+    const node = root.current
+    if (!any || inRow || !node) return
+    const read = () => {
+      const width = Math.round(node.getBoundingClientRect().width)
+      if (width > 0) setMeasuredWidth(width)
+    }
+    read()
+    const sizes = new ResizeObserver(read)
+    sizes.observe(node)
+    return () => sizes.disconnect()
+  }, [any, inRow])
+  const lineWidth = inRow ? inRow.width : measuredWidth
   const bar = useRef<HTMLButtonElement>(null)
   // Where the keyboard was when the list opened, to go back to as it closes, and whether a key opened it.
   const keyboardWasAt = useRef<HTMLElement | null>(null)
@@ -157,25 +163,28 @@ export function ScheduleLineView({
     return () => document.removeEventListener('pointerdown', onDown, true)
   }, [open, key])
 
+  if (!any) return null
+
   return (
-    <div
-      ref={root}
-      data-schedule-line={any ? '' : undefined}
-      className={cn('flex min-w-0 shrink-0 items-center justify-end', className)}
-      style={rootStyle}
-      onKeyDown={(event) => {
-        if (scheduleListKey(pressOf(event), { open, inList: true }) !== 'close') return
-        event.preventDefault()
-        event.stopPropagation()
-        closeList()
-      }}
-    >
-      <AnimatePresence initial={false}>
-        {any ? <LineButton key="line" ref={bar} schedules={ordered} width={lineWidth} open={open} panelId={panelId} still={still} onToggle={() => (open ? closeList() : openList(false))} /> : null}
-      </AnimatePresence>
-      <AnimatePresence>
-        {open ? <SchedulePanel key="panel" id={panelId} schedules={ordered} main={place.kind === 'main'} still={still} takeKeyboard={openedByKey} send={send} /> : null}
-      </AnimatePresence>
+    <div className={cn('shrink-0 px-4 pt-0.5 pb-1.5', className)}>
+      <div
+        ref={root}
+        data-schedule-line=""
+        className="relative flex w-full min-w-0 items-center justify-end"
+        onKeyDown={(event) => {
+          if (scheduleListKey(pressOf(event), { open, inList: true }) !== 'close') return
+          event.preventDefault()
+          event.stopPropagation()
+          closeList()
+        }}
+      >
+        <AnimatePresence initial={false}>
+          <LineButton key="line" ref={bar} schedules={live} width={lineWidth} open={open} panelId={panelId} still={still} onToggle={() => (open ? closeList() : openList(false))} />
+        </AnimatePresence>
+        <AnimatePresence>
+          {open ? <SchedulePanel key="panel" id={panelId} schedules={live} main={place.kind === 'main'} still={still} takeKeyboard={openedByKey} send={send} /> : null}
+        </AnimatePresence>
+      </div>
     </div>
   )
 }
@@ -227,9 +236,9 @@ function LineButton({
       style={{ transformOrigin: '100% 50%', '--aa-glow': 'var(--hb-code)' } as CSSProperties}
       className={cn(
         // Its paddings, gaps, dot and arrow are the ones line-fit.ts counts.
-        'pressable aa-glow flex h-6 w-full min-w-0 items-center gap-1.5 overflow-hidden rounded-full bg-surface-2 px-2 text-[12px] outline-none focus-visible:[box-shadow:0_0_0_2px_var(--hb-focus)]',
+        'pressable aa-glow flex h-6 max-w-full min-w-0 items-center gap-1.5 overflow-hidden rounded-full bg-surface-2 px-2 text-[12px] outline-none focus-visible:[box-shadow:0_0_0_2px_var(--hb-focus)]',
         // At its narrowest only the dot is left, in the middle of a round button.
-        fit.form === 'dot' && 'justify-center px-0',
+        fit.form === 'dot' && 'size-6 justify-center px-0',
       )}
     >
       <Dot lead={line.lead} />
@@ -239,7 +248,7 @@ function LineButton({
         <LineWords line={line} name={fit.form === 'full' ? fit.name : null} />
       )}
       {fit.form === 'full' || (fit.form === 'compact' && fit.arrow) ? (
-        <ChevronUp className={cn('ml-auto size-3.5 shrink-0 text-muted-foreground transition-transform duration-[220ms] ease-[cubic-bezier(0.23,1,0.32,1)]', open && 'rotate-180')} aria-hidden="true" />
+        <ChevronDown className={cn('ml-auto size-3.5 shrink-0 text-muted-foreground transition-transform duration-[220ms] ease-[cubic-bezier(0.23,1,0.32,1)]', open && 'rotate-180')} aria-hidden="true" />
       ) : null}
     </motion.button>
   )
@@ -271,8 +280,8 @@ function Dot({ lead }: { lead: ScheduleLineWords['lead'] }) {
   return <span aria-hidden="true" className={cn('size-2 shrink-0 rounded-full', DOT[lead])} />
 }
 
-/** How tall the open list may be: from the row it rises from up to a little under the top of its side of the window. */
-function useRoomAbove(element: RefObject<HTMLElement | null>): number | undefined {
+/** How tall the open list may be: from the row it drops from down to a little above the bottom of its side of the window. */
+function useRoomBelow(element: RefObject<HTMLElement | null>): number | undefined {
   const [room, setRoom] = useState<number>()
   useLayoutEffect(() => {
     const node = element.current
@@ -280,9 +289,9 @@ function useRoomAbove(element: RefObject<HTMLElement | null>): number | undefine
     if (!node || !row) return
     const area = node.closest('[data-chat-side], [data-canvas-screen]')
     const measure = () => {
-      const areaTop = area?.getBoundingClientRect().top ?? 0
-      const rowTop = row.getBoundingClientRect().top
-      setRoom(Math.max(LEAST_ROOM, Math.round(rowTop - areaTop - LEAVE)))
+      const areaBottom = area?.getBoundingClientRect().bottom ?? window.innerHeight
+      const rowBottom = row.getBoundingClientRect().bottom
+      setRoom(Math.max(LEAST_ROOM, Math.round(areaBottom - rowBottom - LEAVE)))
     }
     measure()
     addEventListener('resize', measure)
@@ -292,12 +301,12 @@ function useRoomAbove(element: RefObject<HTMLElement | null>): number | undefine
 }
 
 /**
- * Every schedule, live ones first and then those that ended lately, above the line. It rises from the line's end and
- * spans its row. Opened by a key, it takes the keyboard, so Tab walks its controls and Escape gives it back.
+ * Active schedules in the sidebar, opening downward from the top schedule pill. Opened by a key, it takes the keyboard,
+ * so Tab walks its controls and Escape gives it back.
  */
 const SchedulePanel = memo(function SchedulePanel({ id, schedules, main, still, takeKeyboard, send }: { id: string; schedules: readonly AgentSchedule[]; main: boolean; still: boolean; takeKeyboard: boolean; send: ScheduleSend }) {
   const outer = useRef<HTMLDivElement>(null)
-  const room = useRoomAbove(outer)
+  const room = useRoomBelow(outer)
   useEffect(() => {
     if (takeKeyboard) outer.current?.focus({ preventScroll: true })
   }, [takeKeyboard])
@@ -309,11 +318,11 @@ const SchedulePanel = memo(function SchedulePanel({ id, schedules, main, still, 
       role="region"
       aria-label="Schedules"
       tabIndex={-1}
-      style={{ maxHeight: room, transformOrigin: '100% 100%' }}
-      initial={holdStill({ opacity: 0, transform: 'translateY(6px) scale(0.97)' }, still)}
+      style={{ maxHeight: room, transformOrigin: '100% 0%' }}
+      initial={holdStill({ opacity: 0, transform: 'translateY(-6px) scale(0.97)' }, still)}
       animate={holdStill({ opacity: 1, transform: 'translateY(0px) scale(1)', transition: { transform: spring.sheet, opacity: tween.enter } }, still)}
-      exit={holdStill({ opacity: 0, transform: 'translateY(4px) scale(0.97)', transition: tween.exit }, still)}
-      className="absolute right-0 bottom-full z-30 mb-2 flex w-[min(30rem,100%)] flex-col overflow-hidden rounded-[18px] border border-border bg-popover text-left text-popover-foreground shadow-panel outline-none"
+      exit={holdStill({ opacity: 0, transform: 'translateY(-4px) scale(0.97)', transition: tween.exit }, still)}
+      className="absolute top-full right-0 z-30 mt-2 flex w-[min(30rem,100%)] flex-col overflow-hidden rounded-[18px] border border-border bg-popover text-left text-popover-foreground shadow-panel outline-none"
     >
       <div className="flex shrink-0 items-center gap-2 px-4 pt-3 pb-1.5">
         <span className="text-[13px] font-medium">Schedules</span>
