@@ -1,6 +1,8 @@
 import { create } from 'zustand'
 import type { Report } from './report.ts'
 
+export { splitRoutineReference, withRoutineReference } from '#shared/reports/routine-reference.ts'
+
 /** The report a reply is about: enough to name it on the message and for the host to find it. */
 export interface ReplyTo {
   id: string
@@ -36,20 +38,7 @@ export function replyToReport(report: Report): void {
   useReportReply.getState().attach({ id: report.id, title: report.title })
 }
 
-/** Puts a routine on the next message. hobkin's `about` only knows reports, so it goes as a line of words (below). */
+/** Puts a routine on the next message. hobkin's `about` only knows reports, so it goes as a line of words (`withRoutineReference`). */
 export function replyToRoutine(routine: { id: string; title: string; file: string }): void {
   useReportReply.getState().attach({ id: routine.id, title: routine.title, kind: 'routine', file: routine.file })
-}
-
-const REFERENCE = /^About the routine “(.+?)” \((.+?)\):\n\n/
-
-/** The line that begins a routine reply, so hobkin's chat can read the routine's file: the text sent is this and the user's words. */
-export function withRoutineReference(reply: Pick<ReplyTo, 'title' | 'file'>, words: string): string {
-  return `About the routine “${reply.title}” (${reply.file}):\n\n${words}`
-}
-
-/** A message that begins with that line, shown as the words with "About <title>" above them. Other text is returned as it is. */
-export function splitRoutineReference(text: string): { about?: string; text: string } {
-  const match = REFERENCE.exec(text)
-  return match ? { about: match[1], text: text.slice(match[0].length) } : { text }
 }

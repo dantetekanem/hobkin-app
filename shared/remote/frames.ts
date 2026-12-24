@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv } from 'node:crypto'
 import { check, epochNumber, hex, isObject, parseWireObject, uuid, voiceMode, type PeerRole } from './canonical.ts'
+import { checkListControl, isRemoteEngine, isRemoteId, MESSAGE_BYTES } from './messaging.ts'
 
 export interface EpochIdentity { hostDeviceId: string; clientDeviceId: string; sessionId: string; epoch: number }
 export interface EpochKeys { transcriptHash: Uint8Array; c2hKey: Uint8Array; h2cKey: Uint8Array; c2hNoncePrefix: Uint8Array; h2cNoncePrefix: Uint8Array }
@@ -107,7 +108,12 @@ function validateControl(plaintext: Buffer, direction: Direction, expectedSeq: n
               oneOf(a.kind, ...kinds) &&
               (a.parent_id === undefined || utf8(a.parent_id, 64)) &&
               (a.activity === undefined || utf8(a.activity, 512)) &&
-              (a.source === undefined || oneOf(a.source, ...sources)),
+              (a.source === undefined || oneOf(a.source, ...sources)) &&
+              (a.at === undefined || uint(a.at)) &&
+              (a.since === undefined || uint(a.since)) &&
+              (a.unread === undefined || typeof a.unread === 'boolean') &&
+              (a.doing === undefined || utf8(a.doing, 80)) &&
+              (a.helpers === undefined || uint(a.helpers)),
           ),
       )
       break
@@ -149,13 +155,14 @@ function validateControl(plaintext: Buffer, direction: Direction, expectedSeq: n
       const hasImages = Array.isArray(m.images) && m.images.length > 0
       const textOk =
         typeof m.text === 'string' &&
-        Buffer.byteLength(m.text) <= 4096 &&
+        Buffer.byteLength(m.text) <= MESSAGE_BYTES &&
         (hasImages || m.text.length > 0)
       check(
         utf8(m.agent_id, 64) &&
           /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/.test(m.agent_id) &&
           textOk &&
-          imagesOk,
+          imagesOk &&
+          (m.report === undefined || (m.agent_id === 'main' && isRemoteId(m.report))),
       )
       break
     }
@@ -181,11 +188,13 @@ function validateControl(plaintext: Buffer, direction: Direction, expectedSeq: n
       const hasImages = Array.isArray(m.images) && m.images.length > 0
       const textOk =
         typeof m.text === 'string' &&
-        Buffer.byteLength(m.text) <= 4096 &&
-        (hasImages || m.text.length > 0)
+        Buffer.byteLength(m.text) <= MESSAGE_BYTES &&
+        // With an engine picked, the agent may wait for its first message.
+        (hasImages || m.text.length > 0 || m.engine !== undefined)
       check(
         textOk &&
           imagesOk &&
+          (m.engine === undefined || isRemoteEngine(m.engine)) &&
           (m.title === undefined || utf8(m.title, 80)) &&
           (m.cwd === undefined || (utf8(m.cwd, 256) && !/[\u0000-\u001f\u007f]/.test(m.cwd))),
       )
@@ -232,6 +241,8 @@ function validateControl(plaintext: Buffer, direction: Direction, expectedSeq: n
       errorCode()
       break
     }
+    case 'list_open': case 'list_close': case 'list_ack': case 'report_read': case 'chat_seen': from('c2h'); lease(); checkListControl(m); break
+    case 'list_data': from('h2c'); lease(); checkListControl(m); break
     default: throw new Error('Unknown remote control')
   }
 }

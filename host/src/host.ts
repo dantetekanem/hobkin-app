@@ -32,6 +32,13 @@ import { validTeamsSlotRequest, runTeamsSlotRequest } from 'hobkin/src/cli/teams
 import type { TierSetting } from '#shared/tiers/tiers.ts'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { homedir } from 'node:os'
+import { MESSAGE_BYTES, type RemoteEngine } from '#shared/remote/messaging.ts'
+import { choicesFromPi } from '#shared/tiers/from-pi.ts'
+import { fromHost } from '#shared/tiers/host-tiers.ts'
+import { phoneRows, RemoteContents } from './remote/contents.ts'
+import { launchItem, startFor, type LaunchSources } from './remote/launch.ts'
+import { Once } from './remote/once.ts'
+import type { PhoneSeat } from './remote/phone.ts'
 import { join, sep } from 'node:path'
 import { readProjects } from 'hobkin/src/cli/work/store.mjs'
 import { offlineVerifier } from 'hobkin/src/cli/work/offline-readiness.mjs'
@@ -2110,7 +2117,191 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     for (const id of verified) remoteAttachmentOwners.delete(id)
     return verified
   }
+  /** The phone's requests by the ids it gave them: each has its effect once, however often it arrives. */
+  const phoneRequests = new Once()
+  let launchRead: { at: number; sources: Promise<LaunchSources> } | null = null
+  const launchSources = (): Promise<LaunchSources> => {
+    if (launchRead && Date.now() - launchRead.at < 30_000) return launchRead.sources
+    const read = async (): Promise<LaunchSources> => {
+      const [tiers, claude, agy] = await Promise.all([owner.tiers(), lookUpClaude(), lookUpAntigravity()])
+      const kept = agentChoices.tierOverrides()
+      return {
+        tiers: fromHost(tiers, { config: { lead: { model: '', effort: 'medium' }, tiers: { fast: null, mid: null, high: null, max: null } }, checks: null }),
+        models: signIn.models ? choicesFromPi(signIn.models) : [],
+        claude: { isInstalled: claude.installed, settings: claudeCode.read(), tiers: kept.claude },
+        antigravity: { isInstalled: agy.installed, settings: antigravity.read(), tiers: kept.antigravity, models: agy.models ?? [] },
+        projects: (owner.snapshot as { work?: { projects?: readonly unknown[] } } | null)?.work?.projects ?? [],
+      }
+    }
+    const sources = read()
+    launchRead = { at: Date.now(), sources }
+    sources.catch(() => { launchRead = null })
+    return sources
+  }
+  const activityNow = (run: string) =>
+    (run === 'main' ? (owner.snapshot as { activity?: JobActivity[string] } | null)?.activity : jobActivityOf(owner.snapshot)?.[run]) ?? []
+  const phoneContents = new RemoteContents({
+    snapshot: mergedRemoteSnapshot,
+    mainThread: () => (owner.app?.runtime.main as { sessionId?: string } | null | undefined)?.sessionId,
+    activity: activityNow,
+    readHobkin: async (id) => handlers['hobkin.read']!({ id }),
+    readLaunch: async () => launchItem(await launchSources()),
+    changed: () => voiceBridge?.phoneListsChanged(),
+  })
+  const phoneSeat: PhoneSeat = {
+    read: (list) => phoneContents.read(list),
+    rows: (rows) => phoneRows(rows, mergedRemoteSnapshot(), activityNow),
+    markRead: async (ids) => {
+      const listed = phoneContents.listed(ids)
+      if (listed.length) await handlers['reports.readAll']!({ ids: listed })
+    },
+    seen: async (id) => {
+      if ((mergedRemoteSnapshot()?.hobkins ?? []).some((row) => row.id === id && visibleMetadata(row))) await handlers['hobkin.seen']!({ id })
+    },
+  }
+  /** One message of the phone, for the agent it named. The words go nowhere but to that agent. */
+  const sendFromPhone = async (
+    agentId: string,
+    text: string,
+    principal: RemoteVoicePrincipal,
+    images: readonly string[] | undefined,
+    messageId: string | undefined,
+    report: string | undefined,
+  ): Promise<'sent' | 'queued'> => {
+    const trimmed = text.trim()
+    if (Buffer.byteLength(trimmed) > MESSAGE_BYTES || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(trimmed)) {
+      throw Error('Invalid message')
+    }
+    const verifiedImages = consumeRemoteAttachments(images, agentId, principal)
+    if (!trimmed && verifiedImages.length === 0) {
+      throw Error('Invalid message')
+    }
+    if (report !== undefined && (agentId !== 'main' || !phoneContents.listed([report]).length)) throw Error('Unknown report')
+    if (messageId) phoneContents.sent.sending(agentId, messageId, trimmed, Date.now())
+    try {
+      if (agentId === 'main') {
+        const sent = await handlers['conversation.send']!({
+          text: trimmed,
+          ...(report === undefined ? {} : { report }),
+          ...(verifiedImages.length ? { images: verifiedImages } : {}),
+        })
+        const queued = Boolean(sent && typeof sent === 'object' && 'queued' in sent && (sent as { queued?: unknown }).queued)
+        return queued ? 'queued' : 'sent'
+      }
+      const snap = mergedRemoteSnapshot()
+      if (/^[a-f0-9]{8}$/.test(agentId)) {
+        // One that just started may not be in the snapshot yet, so hobkin itself says whether the phone may see it.
+        if (!visibleMetadata((await handlers['hobkin.read']!({ id: agentId })).hobkin)) throw Error('Agent not found')
+        const said = await handlers['hobkin.say']!({
+          id: agentId,
+          text: trimmed,
+          ...(verifiedImages.length ? { images: verifiedImages } : {}),
+        })
+        const queued = Boolean(said && typeof said === 'object' && 'queued' in said && (said as { queued?: unknown }).queued)
+        return queued ? 'queued' : 'sent'
+      }
+      const activeRun = (snap?.runs ?? []).find((r) => r.id === agentId && visibleMetadata(r))
+      if (activeRun) {
+        await handlers['agent.say']!({
+          run: agentId,
+          text: trimmed,
+          ...(verifiedImages.length ? { images: verifiedImages } : {}),
+        })
+        return 'sent'
+      }
+      throw Error('Agent not found')
+    } catch (error) {
+      if (messageId) phoneContents.sent.failed(messageId)
+      throw error
+    } finally {
+      phoneContents.touch(agentId)
+    }
+  }
+  /** Starts what the phone picked: an engine this Mac offers, or High for the app from before there was a choice. */
+  const startFromPhone = async (
+    args: { text: string; title?: string; cwd?: string; images?: readonly string[]; engine?: RemoteEngine },
+    principal: RemoteVoicePrincipal,
+  ): Promise<{ agent_id: string; title: string }> => {
+    const trimmed = args.text.trim()
+    if (Buffer.byteLength(trimmed) > MESSAGE_BYTES || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(trimmed)) {
+      throw Error('Invalid prompt')
+    }
+    const verifiedImages = consumeRemoteAttachments(args.images, 'new', principal)
+    if (!trimmed && verifiedImages.length === 0 && !args.engine) {
+      throw Error('Invalid prompt')
+    }
+    const rawTitle = args.title ? displayLabel(args.title, '') : ''
+    if (args.engine) {
+      const { text: words, ...start } = startFor(args.engine, args.cwd, trimmed, await launchSources())
+      const { id } = await handlers['hobkin.start']!({ ...start, ...(rawTitle ? { title: rawTitle } : {}), ...(words && !verifiedImages.length ? { text: words } : {}) })
+      if (verifiedImages.length) await handlers['hobkin.say']!({ id, text: trimmed, images: verifiedImages })
+      return { agent_id: id, title: rawTitle || displayLabel(trimmed.slice(0, 60), 'New agent') }
+    }
+    const homePath = homedir()
+    const homeReal = realpathSync(homePath)
+    let candidateCwd = homeReal
+    const rawCwd = args.cwd?.trim()
+    if (rawCwd) {
+      let resolvedInput = rawCwd
+      if (rawCwd === '~') {
+        resolvedInput = homePath
+      } else if (rawCwd.startsWith('~/')) {
+        resolvedInput = join(homePath, rawCwd.slice(2))
+      } else if (!rawCwd.startsWith('/')) {
+        let matchedProject: string | null = null
+        try {
+          const match = readProjects(dataRootPath).find(
+            (proj) => proj.state === 'chosen' && proj.path && proj.slug.toLowerCase() === rawCwd.toLowerCase(),
+          )
+          if (match?.path) matchedProject = match.path
+        } catch { /* ignore empty project store */ }
+        resolvedInput = matchedProject ?? join(homePath, rawCwd)
+      }
+      const real = realpathSync(resolvedInput)
+      if (real !== homeReal && !real.startsWith(`${homeReal}${sep}`)) {
+        throw Error('Folder must be inside home directory')
+      }
+      if (!statSync(real).isDirectory()) {
+        throw Error('Folder does not exist')
+      }
+      candidateCwd = real
+    }
+    const overrides = agentChoices.tierOverrides()
+    const tier: TierId = 'high'
+    const engine = overrides.claude[tier]
+      ? ({ kind: 'claude', model: overrides.claude[tier].model, effort: overrides.claude[tier].effort } as const)
+      : overrides.antigravity[tier]
+        ? ({ kind: 'antigravity', model: overrides.antigravity[tier].model, effort: overrides.antigravity[tier].effort } as const)
+        : ({ kind: 'tier', tier } as const)
+    if (verifiedImages.length > 0) {
+      const started = await handlers['hobkin.start']!({
+        cwd: candidateCwd,
+        ...(rawTitle ? { title: rawTitle } : {}),
+        engine,
+      })
+      await handlers['hobkin.say']!({
+        id: started.id,
+        text: trimmed,
+        images: verifiedImages,
+      })
+      return {
+        agent_id: started.id,
+        title: rawTitle || displayLabel(trimmed.slice(0, 60) || 'Image chat', `Agent ${started.id.slice(0, 8)}`),
+      }
+    }
+    const started = await handlers['hobkin.start']!({
+      cwd: candidateCwd,
+      text: trimmed,
+      ...(rawTitle ? { title: rawTitle } : {}),
+      engine,
+    })
+    return {
+      agent_id: started.id,
+      title: rawTitle || displayLabel(trimmed.slice(0, 60), `Agent ${started.id.slice(0, 8)}`),
+    }
+  }
   const remoteSeat = {
+    phone: phoneSeat,
     // No paths, prompts, local tool set, memories, or transcripts are shared with a remote model.
     dataRoot: () => {
       throw Error('Not exposed to remote voice')
@@ -2281,132 +2472,29 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       text: string,
       principal: RemoteVoicePrincipal,
       images?: readonly string[],
+      { messageId, report }: { messageId?: string; report?: string } = {},
     ) => {
       requireLivePrincipal(principal)
       if (!principal.grants.includes('chat') || !principal.grants.includes('agents_read')) {
         throw Error('Agents messaging scope required')
       }
-      const trimmed = text.trim()
-      if (Buffer.byteLength(trimmed) > 4096 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(trimmed)) {
-        throw Error('Invalid message')
-      }
-      const verifiedImages = consumeRemoteAttachments(images, agentId, principal)
-      if (!trimmed && verifiedImages.length === 0) {
-        throw Error('Invalid message')
-      }
-      if (agentId === 'main') {
-        const sent = await handlers['conversation.send']!({
-          text: trimmed,
-          ...(verifiedImages.length ? { images: verifiedImages } : {}),
-        })
-        requireLivePrincipal(principal)
-        const queued = Boolean(sent && typeof sent === 'object' && 'queued' in sent && (sent as { queued?: unknown }).queued)
-        return { status: queued ? ('queued' as const) : ('sent' as const) }
-      }
-      const snap = mergedRemoteSnapshot()
-      if (/^[a-f0-9]{8}$/.test(agentId)) {
-        const said = await handlers['hobkin.say']!({
-          id: agentId,
-          text: trimmed,
-          ...(verifiedImages.length ? { images: verifiedImages } : {}),
-        })
-        requireLivePrincipal(principal)
-        const queued = Boolean(said && typeof said === 'object' && 'queued' in said && (said as { queued?: unknown }).queued)
-        return { status: queued ? ('queued' as const) : ('sent' as const) }
-      }
-      const activeRun = (snap?.runs ?? []).find((r) => r.id === agentId && visibleMetadata(r))
-      if (activeRun) {
-        await handlers['agent.say']!({
-          run: agentId,
-          text: trimmed,
-          ...(verifiedImages.length ? { images: verifiedImages } : {}),
-        })
-        requireLivePrincipal(principal)
-        return { status: 'sent' as const }
-      }
-      throw Error('Agent not found')
+      const send = () => sendFromPhone(agentId, text, principal, images, messageId, report)
+      const status = await (messageId ? phoneRequests.run(principal.deviceId, messageId, send) : send())
+      requireLivePrincipal(principal)
+      return { status }
     },
     startRemoteAgent: async (
-      args: { text: string; title?: string; cwd?: string; images?: readonly string[] },
+      args: Parameters<typeof startFromPhone>[0] & { requestId?: string },
       principal: RemoteVoicePrincipal,
     ) => {
       requireLivePrincipal(principal)
       if (!principal.grants.includes('chat') || !principal.grants.includes('agents_read')) {
         throw Error('Agents launch scope required')
       }
-      const trimmed = args.text.trim()
-      if (Buffer.byteLength(trimmed) > 4096 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(trimmed)) {
-        throw Error('Invalid prompt')
-      }
-      const verifiedImages = consumeRemoteAttachments(args.images, 'new', principal)
-      if (!trimmed && verifiedImages.length === 0) {
-        throw Error('Invalid prompt')
-      }
-      const homePath = homedir()
-      const homeReal = realpathSync(homePath)
-      let candidateCwd = homeReal
-      const rawCwd = args.cwd?.trim()
-      if (rawCwd) {
-        let resolvedInput = rawCwd
-        if (rawCwd === '~') {
-          resolvedInput = homePath
-        } else if (rawCwd.startsWith('~/')) {
-          resolvedInput = join(homePath, rawCwd.slice(2))
-        } else if (!rawCwd.startsWith('/')) {
-          let matchedProject: string | null = null
-          try {
-            const match = readProjects(dataRootPath).find(
-              (proj) => proj.state === 'chosen' && proj.path && proj.slug.toLowerCase() === rawCwd.toLowerCase(),
-            )
-            if (match?.path) matchedProject = match.path
-          } catch { /* ignore empty project store */ }
-          resolvedInput = matchedProject ?? join(homePath, rawCwd)
-        }
-        const real = realpathSync(resolvedInput)
-        if (real !== homeReal && !real.startsWith(`${homeReal}${sep}`)) {
-          throw Error('Folder must be inside home directory')
-        }
-        if (!statSync(real).isDirectory()) {
-          throw Error('Folder does not exist')
-        }
-        candidateCwd = real
-      }
-      const rawTitle = args.title ? displayLabel(args.title, '') : ''
-      const overrides = agentChoices.tierOverrides()
-      const tier: TierId = 'high'
-      const engine = overrides.claude[tier]
-        ? ({ kind: 'claude', model: overrides.claude[tier].model, effort: overrides.claude[tier].effort } as const)
-        : overrides.antigravity[tier]
-          ? ({ kind: 'antigravity', model: overrides.antigravity[tier].model, effort: overrides.antigravity[tier].effort } as const)
-          : ({ kind: 'tier', tier } as const)
-      if (verifiedImages.length > 0) {
-        const started = await handlers['hobkin.start']!({
-          cwd: candidateCwd,
-          ...(rawTitle ? { title: rawTitle } : {}),
-          engine,
-        })
-        await handlers['hobkin.say']!({
-          id: started.id,
-          text: trimmed,
-          images: verifiedImages,
-        })
-        requireLivePrincipal(principal)
-        return {
-          agent_id: started.id,
-          title: rawTitle || displayLabel(trimmed.slice(0, 60) || 'Image chat', `Agent ${started.id.slice(0, 8)}`),
-        }
-      }
-      const started = await handlers['hobkin.start']!({
-        cwd: candidateCwd,
-        text: trimmed,
-        ...(rawTitle ? { title: rawTitle } : {}),
-        engine,
-      })
+      const start = () => startFromPhone(args, principal)
+      const started = await (args.requestId ? phoneRequests.run(principal.deviceId, args.requestId, start) : start())
       requireLivePrincipal(principal)
-      return {
-        agent_id: started.id,
-        title: rawTitle || displayLabel(trimmed.slice(0, 60), `Agent ${started.id.slice(0, 8)}`),
-      }
+      return started
     },
     listRuns: () => [],
     readHobkin: remoteUnavailable,

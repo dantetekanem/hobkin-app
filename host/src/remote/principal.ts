@@ -27,6 +27,14 @@ export interface RemoteAgentRow {
   readonly parent_id?: string
   readonly activity?: string
   readonly source?: RemoteAgentSource
+  /** For the phone's list alone (`phoneRows`): when it last had something, since when it works, both in milliseconds. */
+  readonly at?: number
+  readonly since?: number
+  readonly unread?: boolean
+  /** What it does now, in a few words. */
+  readonly doing?: string
+  /** How many sub-agents work for it. */
+  readonly helpers?: number
 }
 
 export interface RemoteChatTurn {

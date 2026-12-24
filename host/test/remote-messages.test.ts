@@ -1,0 +1,218 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import type { ActivityEntry } from '#shared/protocol/activity.ts'
+import type { HobkinTurn } from '#shared/protocol/hobkins.ts'
+import type { ChatItem, LaunchItem, ReportHead, ReportItem } from '#shared/remote/messaging.ts'
+import { fromHost } from '#shared/tiers/host-tiers.ts'
+import { phoneRows, RemoteContents, type PhoneSnapshot } from '../src/remote/contents.ts'
+import { launchItem, startFor, type LaunchSources } from '../src/remote/launch.ts'
+import { RemoteVoiceLeases } from '../src/remote/leases.ts'
+import { Once } from '../src/remote/once.ts'
+import type { RemoteAgentRow } from '../src/remote/principal.ts'
+import { projectSnapshotAgents } from '../src/voice/bridge.ts'
+
+const AT = '2026-12-24T12:00:00.000Z', MS = Date.parse(AT)
+const SECRET = `sk-ant-api03-${'a1B2c3D4'.repeat(8)}`, PATH = '/Users/someone/Private/taxes.pdf'
+const hobkin = (row: object) => ({ id: 'a1b2c3d4', title: 'Fix the relay', state: 'waiting', turns: 1, run: null, last: { status: 'completed', said: 'x', at: AT }, waiting: { since: AT, seen: false }, createdAt: AT, ...row })
+const report = (row: object) => ({ id: 'r:1', title: 'Two emails', at: AT, body: '**Useful:** One is about a delivery.\n**Next:** Answer the carpenter.\n\n# Emails\n\nAnswer them.', outcome: 'completed', category: 'communication', ...row })
+const turn = (row: Partial<HobkinTurn>): HobkinTurn => ({ n: 1, run: 'run-1', asked: 'Hello', askedAt: AT, status: 'completed', reply: 'Hi', error: null, endedAt: AT, ...row })
+
+function contents(snapshot: PhoneSnapshot, { turns = [] as HobkinTurn[], activity = {} as Record<string, ActivityEntry[]>, launch = sources() } = {}) {
+  const read: string[] = []
+  let changes = 0
+  const all = new RemoteContents({
+    snapshot: () => snapshot,
+    mainThread: () => 'session-1',
+    activity: (run) => activity[run] ?? [],
+    readHobkin: async (id) => (read.push(id), { hobkin: {} as never, turns }),
+    readLaunch: async () => launchItem(launch),
+    changed: () => void changes++,
+  })
+  const items = async <Item = ChatItem>(list: string): Promise<Item[]> => {
+    if (!all.read(list)) await new Promise((resolve) => setTimeout(resolve, 5))
+    return [...(all.read(list)?.items ?? [])] as unknown as Item[]
+  }
+  return { all, items, read, changes: () => changes }
+}
+
+const sources = (): LaunchSources => {
+  const tier = { model: 'openai/gpt-6', effort: 'high', follows: null }
+  const host = { lead: { model: 'openai/gpt-6', effort: 'high' }, tiers: { fast: tier, mid: tier, high: tier, max: tier }, review: {} } as never
+  return {
+    tiers: fromHost(host, { config: {} as never, checks: null }),
+    models: [],
+    claude: { isInstalled: true, settings: {} as never, tiers: {} },
+    antigravity: { isInstalled: true, settings: {} as never, tiers: {}, models: [{ id: 'gemini-pro', name: 'Gemini Pro', efforts: ['low', 'high'] }] as never },
+    projects: [{ slug: 'shop', name: 'Shop', path: '/Users/someone/Poetry/shop', state: 'chosen' }, { slug: 'old', name: 'Old', path: '/Users/someone/old', state: 'dropped' }],
+  }
+}
+
+test('a conversation holds every turn in order, with who said it', async () => {
+  const turns = [
+    turn({ notes: [{ noteId: 'n1', text: 'And hurry', at: MS + 2_000, queue: 'steer' }], earlierReplies: [{ text: 'On it', at: MS + 1_000 }] }),
+    turn({ n: 2, asked: 'The limit is 64.', from: { kind: 'hobkin', id: 'deadbeef', title: 'Read the server' }, reply: null, error: 'It ran out of quota' }),
+    turn({ n: 3, asked: '<hobkin-schedule>\n{"schedules":[{"name":"Watch CI"}]}\n</hobkin-schedule>', reply: 'CI passed' }),
+  ]
+  const { all, items } = contents({ hobkins: [hobkin({ turns: 3 })] }, { turns })
+  all.sent.sending('a1b2c3d4', '0F0E0D0C-0B0A-4908-8706-050403020100', ' Hello ', MS)
+  const chat = await items('chat/a1b2c3d4')
+  assert.deepEqual(chat.map(({ role, text }) => [role, text.split('\n')[0]!.slice(0, 40)]), [
+    ['user', 'Hello'], ['assistant', 'On it'], ['user', 'And hurry'], ['assistant', 'Hi'],
+    ['agent', 'The limit is 64.'], ['notice', 'It ran out of quota'], ['notice', chat[6]!.text], ['assistant', 'CI passed'],
+  ])
+  assert.match(chat[6]!.text, /^Woken by /)
+  assert.equal(chat[0]!.sent, '0f0e0d0c-0b0a-4908-8706-050403020100', 'the phone knows its own message')
+  assert.equal(chat[4]!.from, 'Read the server')
+  assert.equal(chat[5]!.tone, 'error')
+  assert.equal(new Set(chat.map(({ key }) => key)).size, 8)
+})
+
+test('what an agent says while it works shows by paragraph, and its answer takes the same place', async () => {
+  const activity = { 'run-2': [{ id: 'message:1:0', kind: 'assistant' as const, state: 'running' as const, text: 'First part.\n\nSecond pa' }] }
+  const { items } = contents({ hobkins: [hobkin({ state: 'working', turns: 2, run: 'run-2' })] }, { turns: [turn({}), turn({ n: 2, status: 'running', reply: null, endedAt: null })], activity })
+  const last = (await items('chat/a1b2c3d4')).at(-1)!
+  assert.deepEqual([last.id, last.text, last.live], ['t2:reply', 'First part.', true])
+})
+
+test('no secret and no local path crosses in any list', async () => {
+  const words = `Key ${SECRET} in ${PATH}`
+  const snapshot = {
+    messages: [{ id: 'm1', role: 'user', content: words, at: AT, about: words }, { id: 'm2', role: 'assistant', content: words }],
+    hobkins: [hobkin({ title: words })],
+    reports: [report({ title: words, body: `**Critical:** ${words}\n**Next:** ${words}\n\n${words}`, short: words })],
+  }
+  const turns = [turn({ asked: words, reply: words, error: words, from: { kind: 'hobkin', id: 'deadbeef', title: words }, notes: [{ noteId: 'n', text: words, at: MS, queue: 'steer' }] })]
+  const { all, items } = contents(snapshot, { turns })
+  for (const list of ['chat/main', 'chat/a1b2c3d4', 'reports', 'report/r:1', 'launch']) {
+    const held = await items(list)
+    assert.ok(held.length, list)
+    const crossed = JSON.stringify([held, all.read(list)!.meta])
+    assert.ok(!crossed.includes(SECRET.slice(13, 60)), `${list} holds a secret`)
+    assert.ok(!crossed.includes('/Users/'), `${list} holds a local path`)
+  }
+  const row: RemoteAgentRow = { id: 'a1b2c3d4', title: 'x', state: 'waiting', kind: 'hobkin' }
+  const [shown] = phoneRows([row], snapshot, () => [])
+  assert.ok(!shown!.title.includes(SECRET.slice(13, 40)) && !shown!.title.includes('/Users/'))
+})
+
+test('a secret at the very end of what is cut off does not come through in half', async () => {
+  const { items } = contents({ messages: [{ id: 'm1', role: 'assistant', content: 'é'.repeat(65_520) + SECRET }] })
+  const [message] = await items('chat/main')
+  assert.ok(Buffer.byteLength(message!.text) <= 128 * 1024)
+  assert.ok(!message!.text.includes('sk-ant'))
+})
+
+test('what the Mac keeps private, does not have, or is no list at all is not there for the phone', async () => {
+  const { all, read } = contents({
+    hobkins: [hobkin({ private: true }), hobkin({ id: 'deadbeef', origin: 'dream' })],
+    reports: [report({ private: true }), report({ id: 'r:2', visibility: 'local' })],
+    runs: [{ id: 'run-9', title: 'Taxes', state: 'running', sensitive: true }],
+  })
+  for (const list of ['chat/a1b2c3d4', 'chat/deadbeef', 'chat/run-9', 'chat/00000000', 'chat/../../etc/passwd', 'report/r:1', 'report/r:2', 'report/../.hobkin/config.json', '/etc/passwd', '']) {
+    assert.deepEqual(all.read(list), { items: [], start: true, gone: true }, list)
+  }
+  assert.deepEqual(all.read('reports')!.items, [])
+  assert.deepEqual(all.listed('all'), [])
+  assert.deepEqual(all.listed(['r:1', 'r:2', '../x']), [])
+  assert.deepEqual(read, [], 'nothing was opened for them')
+})
+
+test('reports reach the phone as the Mac lists them, oldest first, and open whole', async () => {
+  const { all, items } = contents({ reports: [report({}), report({ id: 'r:0', at: undefined, readState: 'read', outcome: 'failed', body: 'It broke.', category: 'code' })] })
+  const heads = await items<ReportHead>('reports')
+  assert.deepEqual(heads.map(({ id, at, read, tone, category }) => [id, at, read, tone, category]), [['r:0', 0, true, 'critical', 'code'], ['r:1', MS, false, 'useful', 'communication']])
+  assert.equal(all.read('reports')!.meta!.unread, 1)
+  const [whole] = await items<ReportItem>('report/r:1')
+  assert.match(whole!.body, /Answer them\./)
+  assert.equal(whole!.next, 'Answer the carpenter.')
+})
+
+test('an agent starts only on what this Mac offers, in a folder it knows', async () => {
+  const item = launchItem(sources()) as LaunchItem
+  assert.deepEqual(item.tiers.map(({ id }) => id), ['fast', 'mid', 'high', 'max'])
+  assert.deepEqual(item.folders, [{ id: '~', label: 'Home' }, { id: 'shop', label: 'Shop' }])
+  assert.deepEqual(startFor({ kind: 'tier', tier: 'fast' }, 'shop', '', sources()), { cwd: '/Users/someone/Poetry/shop', engine: { kind: 'tier', tier: 'fast' } })
+  assert.deepEqual(startFor({ kind: 'claude', model: 'opus', effort: 'high' }, undefined, 'Go', sources()), { cwd: '~', engine: { kind: 'claude', model: 'opus', effort: 'high' }, text: 'Go' })
+  for (const [engine, folder] of [
+    [{ kind: 'tier', tier: 'root' }, '~'],
+    [{ kind: 'claude', model: 'opus --dangerously-skip-permissions', effort: 'high' }, '~'],
+    [{ kind: 'claude', model: 'opus', effort: '; rm -rf ~' }, '~'],
+    [{ kind: 'antigravity', model: '$(id)', effort: 'high' }, '~'],
+    [{ kind: 'antigravity', model: 'gemini-pro', effort: 'max' }, '~'],
+    [{ kind: 'tier', tier: 'high' }, '/etc'],
+    [{ kind: 'tier', tier: 'high' }, '../../etc'],
+    [{ kind: 'tier', tier: 'high' }, '~/.ssh'],
+    [{ kind: 'tier', tier: 'high' }, 'old'],
+  ] as const) assert.throws(() => startFor(engine, folder, 'Go', sources()), /Unknown/, JSON.stringify([engine, folder]))
+  assert.throws(() => startFor({ kind: 'claude', model: 'opus', effort: 'high' }, '~', '', { ...sources(), claude: { ...sources().claude, isInstalled: false } }), /Unknown/)
+})
+
+test('a request of the phone has its effect once for each device and id', async () => {
+  const once = new Once()
+  let effects = 0
+  const act = async () => ++effects
+  const [first, again] = await Promise.all([once.run('phone', 'AB', act), once.run('phone', 'ab', act)])
+  assert.deepEqual([first, again, effects], [1, 1, 1])
+  assert.equal(await once.run('other phone', 'ab', act), 2)
+  await assert.rejects(once.run('phone', 'cd', async () => { effects++; throw Error('no') }))
+  await assert.rejects(once.run('phone', 'cd', act), /no/)
+  assert.equal(effects, 3)
+})
+
+test('the list says who works, on what and for whom, and what is unread', () => {
+  const row = (id: string, state: RemoteAgentRow['state'], more: Partial<RemoteAgentRow> = {}): RemoteAgentRow => ({ id, title: 'Short', state, kind: 'hobkin', ...more })
+  const long = 'A title that is longer than what one row of the list on the phone takes, so it ends early'
+  const rows = phoneRows(
+    [row('00000001', 'waiting'), row('00000002', 'waiting'), row('main', 'waiting'), row('00000003', 'working'), row('00000003:x', 'running', { kind: 'subagent', parent_id: '00000003' })],
+    {
+      hobkins: [hobkin({ id: '00000001', waiting: { since: AT, seen: true } }), hobkin({ id: '00000002', title: long }), hobkin({ id: '00000003', state: 'working', run: 'run-3', waiting: null })],
+      runs: [{ id: 'run-3', state: 'running', startedAt: AT }],
+      teamsAgents: { 'run-3': [{ state: 'running' }, { state: 'done' }] },
+    },
+    (run) => (run === 'run-3' ? [{ id: 'tool:1', kind: 'tool', name: 'bash', state: 'running' }] : []),
+  )
+  assert.deepEqual(rows.map(({ id }) => id), ['main', '00000003', '00000003:x', '00000002', '00000001'])
+  assert.deepEqual([rows[1]!.doing, rows[1]!.since, rows[1]!.helpers, rows[1]!.unread], ['Running a command', MS, 1, false])
+  assert.equal(rows[3]!.unread, true)
+  assert.ok(rows[3]!.title.startsWith('A title that is longer') && rows[3]!.title.endsWith('…'))
+  assert.equal('unread' in rows[0]!, false)
+})
+
+test('an agent that works or has something unread always gets a row, however many others there are', () => {
+  const { principal } = new RemoteVoiceLeases().acquireRemote(
+    { deviceId: '2c5ea4c0-4067-41e8-8b3f-0d2a6c1f7e11', sessionId: '6f9619ff-8b86-4011-b42d-00cf4fc964ff', epoch: 1, grants: ['voice', 'agents_read'] },
+    'gemini_ephemeral',
+  )
+  const agent = (n: number, more = {}) => ({
+    id: n.toString(16).padStart(8, '0'), title: `Agent ${n}`, state: 'waiting',
+    last: { status: 'done', said: 'Done', at: new Date(1_790_000_000_000 + n * 1_000).toISOString() }, waiting: { seen: true }, ...more,
+  })
+  const working = agent(50, { state: 'working', run: 'run-50' }), unread = agent(51, { waiting: { seen: false } })
+  const teamsAgents = { 'run-50': Array.from({ length: 40 }, (_, n) => ({ key: `s${n}`, name: `Helper ${n}`, state: 'running' })) }
+  const idsOf = (hobkins: unknown[], runs: unknown[] = []) => projectSnapshotAgents(principal, { hobkins, runs, teamsAgents } as never).map(({ id }) => id)
+
+  const many = idsOf([...Array.from({ length: 40 }, (_, n) => agent(n + 1)), unread, working], [{ id: 'job-1', title: 'A check', state: 'running' }])
+  assert.equal(many.length, 32)
+  assert.deepEqual(many.slice(0, 3), ['main', working.id, unread.id])
+  assert.ok(many.includes('job-1'))
+  // The newest of those that are done get what is left.
+  assert.ok(many.includes(agent(40).id) && !many.includes(agent(1).id))
+
+  const few = idsOf([working, unread])
+  assert.equal(few.length, 32)
+  assert.ok(few.includes(unread.id))
+})
+
+test('the helpers of a private agent or job stay off the phone, like the agent itself', () => {
+  const { principal } = new RemoteVoiceLeases().acquireRemote(
+    { deviceId: '2c5ea4c0-4067-41e8-8b3f-0d2a6c1f7e11', sessionId: '6f9619ff-8b86-4011-b42d-00cf4fc964ff', epoch: 1, grants: ['voice', 'agents_read'] },
+    'gemini_ephemeral',
+  )
+  const helper = [{ key: 's1', name: 'A helper', state: 'running', task: 'Read the letter' }]
+  const rows = projectSnapshotAgents(principal, {
+    hobkins: [{ id: 'a1b2c3d4', title: 'Taxes', state: 'working', run: 'run-1', private: true }],
+    runs: [{ id: 'job-1', title: 'A private job', state: 'running', private: true }],
+    teamsAgents: { 'run-1': helper, 'job-1': helper },
+  } as never)
+  assert.deepEqual(rows.map(({ id }) => id), ['main'])
+})

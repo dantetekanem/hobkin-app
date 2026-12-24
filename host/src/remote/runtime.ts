@@ -1,3 +1,5 @@
+import { MESSAGING } from '#shared/remote/messaging.ts'
+import { HOST_BOOT } from './phone.ts'
 import { tierOne } from './principal.ts'
 export { tierOne }
 import type { EpochCipher } from '#shared/remote/frames.ts'
@@ -87,6 +89,8 @@ export class SessionChannel extends Lifetime {
     this.send({
       ...fields,
       type: 'voice_grant',
+      features: [MESSAGING],
+      host_boot: HOST_BOOT,
       mode: this.lease.mode,
       lease_id: this.lease.id,
       lease_ttl_s: 30,

@@ -1,0 +1,109 @@
+---
+{
+  "id": "102-remote-messaging",
+  "title": "The iPhone follows the Mac like a messaging app",
+  "kind": "work",
+  "status": "doing",
+  "depends": ["096-remote-voice-bridge"],
+  "updated": "2026-12-24"
+}
+---
+# The iPhone follows the Mac like a messaging app
+
+## Outcome
+The paired iPhone keeps up with the Mac's conversations, reports and launch choices the way a messaging app does. It keeps what it has read, says what it already has, and gets only what is new. While the app is open a new message arrives by itself, whole, however long it is. A message sent from the phone reaches its agent once, even when the connection drops in the middle. A report can be read on the phone and talked over with hobkin, and a new agent starts there on the same choices as the New hobkin window.
+
+## Decisions
+
+### Advertised, so either side may be older
+- `voice_grant` gains `features: ["messaging-1"]` and `host_boot`, 16 lower-case hex characters that change each time the host process starts. An older phone ignores both. A newer phone uses the controls below only when `messaging-1` is there.
+- Every control from before stays as it is, for the app already on a phone. All of the controls below carry `lease_id`, need the `agents_read` scope (sending and starting also need `chat`), and live and die with the lease, like everything else in `096`.
+
+### A followed list
+One mechanism carries everything the phone keeps: `chat/<agent-id>` (`chat/main`, `chat/<8 hex>`, `chat/<run-id>`), `reports`, `report/<report-id>` and `launch`. A list is items, oldest first. Each item has an `id` that stays the same for its whole life and a `key`, the first 12 hex characters of the SHA-256 of its content, so a changed item has a new key under the same id.
+
+Phone to Mac:
+- `list_open {list, open, have, limit?}`: follow this list. `open` is a number the phone raises by one for each open in a session, one count over all lists, from 1. Only the newest open of a list is answered. `have` is the phone's checkpoint: the keys it holds, oldest first, written one after another with nothing between them (at most 1,000). `limit` (1 to 1,000) asks for at least that many of the newest items. Opening a list again starts it over.
+- `list_close {list}`: stop following it.
+- `list_ack {n}`: every list frame up to number `n` has arrived.
+- `report_read {ids}` (at most 64) or `report_read {all: true}`: mark them read on the Mac.
+- `chat_seen {agent_id}`: the user has looked at this agent.
+
+Mac to phone:
+- `list_data {list, open, n, part, parts, data}`: `n` counts list frames in the session from 1, over all lists. `part` counts from 0 to `parts` - 1. `data` is a slice of one patch's JSON text. The slices are cut so that a whole frame stays under the 16,320 bytes a frame can hold, never inside a surrogate pair. Parts of one patch are consecutive.
+- A patch: `{keep, order, items, start, thread?, meta?, gone?}`.
+  - The new window is the first `keep` keys of the last patch sent for this `open` (0 in its first), then the keys in `order`, joined as in `have`.
+  - `items` holds, with their `key`, exactly the window's items the phone does not have.
+  - `start` is true when the window's first item is the first there ever was. When false there may be older ones, and the phone keeps what it has from before the window. The main chat holds its last 100 messages, so `start` is false there once it is full.
+  - `thread` names the conversation the items belong to. It changes when the main chat is reset: the phone keeps the earlier messages above a divider.
+  - `meta` is what the list says about itself, sent when it changed.
+  - `gone` says the list is not there (an ended agent, a deleted report). The phone keeps its copy and says so.
+- The window runs from the oldest item the phone still has, or from the newest `limit` items (100 for a chat, 300 for reports), whichever is longer, never more than 1,000 items. A long first load goes newest first in patches of about 64 KB, each one complete by itself, so the last message shows at once.
+- An open is always answered with a patch, one without items when the phone has everything, so the phone knows it is up to date. After that the Mac sends a patch whenever the list changed. Changes within 400 ms go together, and nothing is sent when nothing the phone shows changed.
+- Pace: at most 8 list frames unacknowledged and 30 a second, so a long load can never fill the relay's queue of 64 frames or its 100 frames a second, which would drop the session.
+
+### Messages
+- A chat item is `{key, id, role, text, at?, images?, about?, from?, tone?, sent?, live?, cut?}`. `role` is `user`, `assistant`, `agent` (words from another hobkin, named in `from`) or `notice`. `at` is milliseconds. `about` is the title of the report it was about. `tone: "error"` marks a turn that failed. `sent` is the `message_id` of the phone's message it came from, lower case. `live` marks what the agent is saying in the turn still running; the final answer takes the same id. `cut` marks a text over 128 KB, which ends early.
+- The text is the whole message as the Mac shows it, with the Mac's redaction: secrets and local paths never leave the Mac.
+- `chat/main` is what the main chat holds now, without the empty steps between tool calls. A durable hobkin's chat is every turn: what was asked, what was added while it worked, its earlier replies, its answer or error. A background run's chat is what it has said so far.
+
+### Reports
+- `reports` items are heads: `{key, id, title, at, category, label, source, kind, tone, summary, read}`, with `meta` `{total, unread, categories: [{id, label}]}` in the Mac's order. The words and colors come from the same rules as the Mac's Reports screen, which move to `shared/reports` so both use them.
+- `report/<id>` has one item: a head's fields with `body`, and `short` and `next` when there are any.
+- Every report the Mac lists is there. The id filter that let only ids of 8 hex characters or UUIDs through hid all of them, from remote voice too.
+
+### Sending and starting
+- `agent_send` takes `report`, for `main` only: the whole report goes ahead of the words, as Discuss does on the Mac. Its text and `agent_start`'s may be 12,000 bytes.
+- The Mac remembers the last 512 message and request ids it took from each device while it runs. The same id again gets the same answer and has no second effect. Nothing is kept across a restart: `host_boot` tells the phone, which then asks the user before it sends again.
+- The answer to a send goes out before the list that shows the message, so the phone can tell its own message when it comes back.
+- `agent_start` takes `engine`: `{kind: "tier", tier}`, `{kind: "claude", model, effort}` or `{kind: "antigravity", model, effort}`, and may then have no text: the agent waits for its first message. A tier runs where the user sends that tier. An `engine` left out means High, as before.
+- `launch` has one item: `{key, id, tiers: [{id, label, detail}], claude?, antigravity?, folders: [{id, label}]}`. `claude` and `antigravity` are there when installed: `{models: [{id, label, efforts?}], efforts: [{id, label}], model, effort}`, starting on the settings of their tile. Folders are Home (`~`) and the projects hobkin knows, by name, never by path.
+
+### Agent rows
+- `agents_snapshot` rows may carry `at`, `since` (when its turn began), `unread`, `doing` (what it does now, in a few words) and `helpers` (how many sub-agents work for it). `unread` is left out for main: the phone tells that from its copy. Order: main, working, unread, then the newest. A title is cut with "…" when it is too long, never replaced. The voice model keeps getting the stricter labels.
+- An update holds 32 rows. When there are more, who works or has something unread comes before who is done, and sub-agents get the rows left over. Sub-agents of an agent or a job the phone may not see stay off it too.
+
+### Coming back
+- The phone starts a new session whenever its connection dropped, often before the Mac noticed. A hello that proves it comes from the paired phone, with a session id never used before, takes over from the session of that phone, which ends once. Any other hello, made up or repeated, changes nothing. It never takes over from another device or from the Mac's own voice session.
+
+## Out of scope
+- Notifications while the app is closed. The relay has the pieces, and the Apple key and the sending side do not exist yet.
+- Two phones at once, and a phone during a voice call on the Mac: one remote session, as in `096`.
+- Answering an agent's question sheet, stopping or ending an agent from the phone.
+- Images in messages on the phone. A message says how many it had.
+
+## Acceptance
+- A1. A phone that opens a chat gets its newest messages whole and in order, a 40 KB one included, in frames no longer than the relay takes.
+- A2. A phone that says what it has gets only the rest: no items when nothing changed.
+- A3. A message that arrives while a list is open is sent without being asked for. After `list_close`, or after the session ended, nothing more is sent.
+- A4. However much there is to send, at most 8 list frames wait for an acknowledgement and at most 30 go in a second, and the newest messages go first.
+- A5. A message whose id came before gets the same answer and reaches the agent once. Its text shows up in the list as the phone's own message.
+- A6. The phone gets every report the Mac lists, with the Mac's summary, category and tone, reads one whole, and marks it read on the Mac.
+- A7. A message about a report reaches the main chat with the whole report ahead of it.
+- A8. A new agent starts on the tier, or the Claude Code or Antigravity model and effort, that the phone picked, with no first message.
+- A9. No secret and no local path is in anything a list carries.
+- A10. The app from before these controls works as it did.
+- A11. For every order of changes, frames, acknowledgements, drops and restarts, the phone never shows what the Mac did not have, never goes back to an older copy, and no message has more effects than times the user sent it.
+- A12. A phone that comes back is let in at once. A hello that was made up or repeated leaves everything as it was.
+- A13. Without the agents grant, or once its session is over, the phone reads and marks nothing. What the Mac keeps private is not there for it, helpers of private agents included.
+
+## Proof
+- A1. `host/test/remote-lists.test.ts` › "a chat opens with its newest messages whole, and a long one crosses in frames the relay takes"
+- A2. `host/test/remote-lists.test.ts` › "a phone that says what it has gets only the rest"
+- A3. `host/test/remote-lists.test.ts` › "a change goes out by itself while the list is open, and not after"
+- A4. `host/test/remote-lists.test.ts` › "a long load keeps to eight frames unacknowledged and thirty a second, newest first"
+- A5. `host/test/remote-messages.test.ts` › "a request of the phone has its effect once for each device and id"
+- A6. `host/test/remote-messages.test.ts` › "reports reach the phone as the Mac lists them, oldest first, and open whole"
+- A7. `host/test/remote-messaging.test.ts` › "the phone reads, writes and marks over its session, and the answer to a message comes before the message itself"
+- A8. `host/test/remote-messages.test.ts` › "an agent starts only on what this Mac offers, in a folder it knows"
+- A9. `host/test/remote-messages.test.ts` › "no secret and no local path crosses in any list"
+- A10. `host/test/remote-voice-companion-agents.test.ts`
+- A11. check: `hobkin proof check` holds and counts for `RemoteListSync`, `RemoteOutbox` and `RemoteSessionTakeover` in `_specs/tla/remote/`, and `tlapm --strict` proves every step.
+- A12. `host/test/remote-voice-takeover.test.ts` › "a phone that comes back with a new session is granted at once, and its old session ends once"; "a hello that does not hold leaves the live session as it was"
+- A13. `host/test/remote-messaging.test.ts` › "without the agents grant, or once its lease is over, the phone follows and marks nothing"; `host/test/remote-messages.test.ts` › "what the Mac keeps private, does not have, or is no list at all is not there for the phone"; "the helpers of a private agent or job stay off the phone, like the agent itself"
+
+## Steps
+- [x] S1 (A11). The models and their proofs.
+- [x] S2 (A1, A2, A3, A4). The controls and the followed lists.
+- [x] S3 (A6, A9, A13). What a chat, a report and the launch choices hold.
+- [x] S4 (A5, A7, A8, A10, A12). Sending once, Discuss, and starting on a chosen engine.

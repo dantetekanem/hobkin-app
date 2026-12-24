@@ -1,5 +1,6 @@
+import { senderName } from '#shared/hobkins/sender.ts'
 import type { ActivityEntry } from '#shared/protocol/activity.ts'
-import type { HobkinConversation, HobkinSender, HobkinSummary, HobkinTurn } from '#shared/protocol/hobkins.ts'
+import type { HobkinConversation, HobkinSummary, HobkinTurn } from '#shared/protocol/hobkins.ts'
 import type { WireSnapshot } from '#shared/protocol/snapshot.ts'
 import { exchangeOf, pauseOf, type ExchangeItem, type Step } from '../agent-activity/steps.ts'
 import type { Attachment } from '../chat/draft.ts'
@@ -64,17 +65,6 @@ export interface ShownTurn extends Omit<HobkinTurn, 'notes'> {
   notes: readonly SentNote[]
   /** hobkin has begun it: a read has it, or the snapshot shows it in flight. Its message is taken in from then on. */
   begun: boolean
-}
-
-/**
- * Who began a turn, when it was not the user: the main hobkin, or another durable hobkin by its name (`hobkin tell`).
- * Null for the user, which a turn read from before messages between hobkins means too.
- */
-export function senderName(from: HobkinSender | undefined): string | null {
-  if (!from || from.kind === 'user') return null
-  if (from.kind === 'main') return 'the main hobkin'
-  if (from.kind === 'dream') return 'dreaming'
-  return from.title
 }
 
 /** The key of a message's row: when the user pressed Enter. The same on its way, once sent, and once read. */

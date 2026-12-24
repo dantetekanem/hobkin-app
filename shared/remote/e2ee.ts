@@ -407,15 +407,24 @@ export class E2eeHandshake {
       return { modePrefs: i.mode_prefs, epoch: i.epoch, sessionId: i.session_id }
     } catch (e) { this.close(); throw e }
   }
-  /** Authenticate mandatory hybrid PQ v2 offers (rejects classical v1 downgrade). */
-  inspectInitPQ(input: unknown): { modePrefs: readonly VoiceMode[]; epoch: number; sessionId: string } {
+  /** Whether an offer names the next epoch of this live session. It is not verified: this only says whose offer to check it as. */
+  isNextEpoch(input: unknown): boolean {
+    const live = this.#live?.session
+    if (!live) return false
     try {
-      const i = this.#verifiedInitPQ(input)
-      return { modePrefs: i.mode_prefs, epoch: i.epoch, sessionId: i.session_id }
-    } catch (e) {
-      this.close()
-      throw e
+      const { payload } = this.#unpack(input)
+      return payload.session_id === live.sessionId && payload.epoch === live.epoch + 1
+    } catch {
+      return false
     }
+  }
+  /**
+   * Authenticate mandatory hybrid PQ v2 offers (rejects classical v1 downgrade). An offer that does not hold leaves a
+   * live session as it was: anyone on the relay can send one.
+   */
+  inspectInitPQ(input: unknown): { modePrefs: readonly VoiceMode[]; epoch: number; sessionId: string } {
+    const i = this.#verifiedInitPQ(input)
+    return { modePrefs: i.mode_prefs, epoch: i.epoch, sessionId: i.session_id }
   }
   acceptInit(input: unknown, mode: string, grants: readonly string[]): PublicHello {
     try {

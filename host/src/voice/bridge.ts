@@ -104,6 +104,7 @@ export interface ObservedHostSnapshot {
     subagentMachine?: unknown
     turns?: number
     last?: { status?: string; said?: string; at?: string } | null
+    waiting?: { seen?: boolean } | null
   }>
   runs?: ReadonlyArray<{
     id: string
@@ -118,6 +119,8 @@ export interface ObservedHostSnapshot {
 }
 
 const ACTIVE_AGENT_STATES = new Set(['working', 'running', 'queued'])
+/** The most rows one update holds (`frames.ts`). */
+const AGENT_ROWS_MOST = 32
 
 export function projectSnapshotAgents(
   p: RemoteVoicePrincipal,
@@ -126,7 +129,6 @@ export function projectSnapshotAgents(
   if (!snapshot || !p.grants.includes('agents_read')) return []
   const items: RemoteAgentRow[] = []
   const seen = new Set<string>()
-  const runToHobkin = new Map<string, string>()
 
   const recentMain = [...(snapshot.messages ?? [])]
     .reverse()
@@ -144,16 +146,21 @@ export function projectSnapshotAgents(
     items.push(mainRow)
   }
 
-  const hobkins = [...(snapshot.hobkins ?? [])].sort((a, b) => {
-    const aActive = ACTIVE_AGENT_STATES.has(a.state ?? '') ? 0 : 1
-    const bActive = ACTIVE_AGENT_STATES.has(b.state ?? '') ? 0 : 1
-    return aActive - bActive
-  })
+  const hobkins = (snapshot.hobkins ?? []).filter((h) => visibleMetadata(h) && /^[a-f0-9]{8}$/.test(h.id))
+  const ofHobkin = new Set(hobkins.map((h) => h.run))
+  const runs = (snapshot.runs ?? []).filter(
+    (r) => visibleMetadata(r) && !ofHobkin.has(r.id) && ACTIVE_AGENT_STATES.has(r.state ?? r.status ?? 'running'),
+  )
+  // Not all may fit. Who works or has something unread comes before who is done, and sub-agents get the rows left over.
+  const rank = (h: (typeof hobkins)[number]) => (ACTIVE_AGENT_STATES.has(h.state ?? '') ? 0 : h.waiting?.seen === false ? 1 : 2)
+  const lastAt = (h: (typeof hobkins)[number]) => Date.parse(h.last?.at ?? '') || 0
+  hobkins.sort((a, b) => rank(a) - rank(b) || lastAt(b) - lastAt(a))
+  const wanted = [...hobkins.filter((h) => rank(h) < 2), ...runs, ...hobkins].map((row) => row.id)
+  const kept = new Set([...new Set(wanted)].slice(0, AGENT_ROWS_MOST - items.length))
+  let spare = AGENT_ROWS_MOST - items.length - kept.size
 
   for (const h of hobkins) {
-    if (items.length >= 32) break
-    if (!visibleMetadata(h) || !/^[a-f0-9]{8}$/.test(h.id)) continue
-    if (typeof h.run === 'string' && h.run) runToHobkin.set(h.run, h.id)
+    if (!kept.has(h.id)) continue
     const runSubs = typeof h.run === 'string' && h.run ? snapshot.teamsAgents?.[h.run] : undefined
     const activeSubs = runSubs?.filter((s) => s.state === 'running' || s.state === 'queued').length ?? 0
     const lastSnippet = safeRemoteActivity(h.last?.said, 420)
@@ -179,7 +186,7 @@ export function projectSnapshotAgents(
     }
     if (runSubs) {
       for (const sub of runSubs) {
-        if (items.length >= 32) break
+        if (spare <= 0) break
         const subId = `${h.id}:${sub.key}`.slice(0, 64)
         const subRow = projectRemoteAgentRow(p, {
           id: subId,
@@ -193,16 +200,15 @@ export function projectSnapshotAgents(
         if (subRow && !seen.has(subRow.id)) {
           seen.add(subRow.id)
           items.push(subRow)
+          spare--
         }
       }
     }
   }
 
-  for (const r of snapshot.runs ?? []) {
-    if (items.length >= 32) break
-    if (!visibleMetadata(r) || runToHobkin.has(r.id)) continue
+  for (const r of runs) {
+    if (!kept.has(r.id)) continue
     const state = r.state ?? r.status ?? 'running'
-    if (!ACTIVE_AGENT_STATES.has(state)) continue
     const runRow = projectRemoteAgentRow(p, {
       id: r.id,
       title: r.title ?? r.kind ?? r.id,
@@ -218,7 +224,7 @@ export function projectSnapshotAgents(
     const runSubs = snapshot.teamsAgents?.[r.id]
     if (runSubs) {
       for (const sub of runSubs) {
-        if (items.length >= 32) break
+        if (spare <= 0) break
         const subId = `${r.id.slice(0, 20)}:${sub.key}`.slice(0, 64)
         const subRow = projectRemoteAgentRow(p, {
           id: subId,
@@ -232,17 +238,21 @@ export function projectSnapshotAgents(
         if (subRow && !seen.has(subRow.id)) {
           seen.add(subRow.id)
           items.push(subRow)
+          spare--
         }
       }
     }
   }
 
   if (snapshot.teamsAgents) {
+    // Whose agent or job the phone may not see stays off it as well.
+    const hidden = new Set(
+      [...(snapshot.hobkins ?? []), ...(snapshot.runs ?? [])].flatMap((row) => (visibleMetadata(row) ? [] : [row.id, 'run' in row ? row.run : null])),
+    )
     for (const [runId, list] of Object.entries(snapshot.teamsAgents)) {
-      if (items.length >= 32) break
-      if (runToHobkin.has(runId) || seen.has(runId)) continue
+      if (ofHobkin.has(runId) || seen.has(runId) || hidden.has(runId)) continue
       for (const sub of list) {
-        if (items.length >= 32) break
+        if (spare <= 0) break
         const subId = `${runId.slice(0, 20)}:${sub.key}`.slice(0, 64)
         const subRow = projectRemoteAgentRow(p, {
           id: subId,
@@ -255,6 +265,7 @@ export function projectSnapshotAgents(
         if (subRow && !seen.has(subRow.id)) {
           seen.add(subRow.id)
           items.push(subRow)
+          spare--
         }
       }
     }
@@ -421,6 +432,8 @@ export class VoiceBridge {
   private active: ActiveSession | null = null
   private remoteDirect?: import('../remote/ephemeral.ts').DirectVoiceSession
   private remoteLive?: {
+    /** The lists the phone follows look at this Mac again. */
+    changed?: () => void
     principal: RemoteVoicePrincipal
     sendAgentsSnapshot: (agents: readonly RemoteAgentRow[]) => void
     queueUpdate?: (row: Record<string, unknown>) => void
@@ -623,6 +636,12 @@ export class VoiceBridge {
       return result.output
     }
 
+    const phone = p.grants.includes('agents_read') ? baseSeat.phone : undefined
+    /** Calls back whenever something on this Mac changed, for as long as this session lives. */
+    const onHostChange = (changed: () => void) => {
+      if (this.remoteLive?.principal === p) this.remoteLive.changed = changed
+    }
+
     const pushInitialAgents = (sendAgentsSnapshot: (agents: readonly RemoteAgentRow[]) => void) => {
       if (!p.grants.includes('agents_read') || !baseSeat.listRemoteAgents) return
       void baseSeat
@@ -630,7 +649,7 @@ export class VoiceBridge {
         .then((rows) => {
           if (p.signal.aborted || !rows.length) return
           try {
-            sendAgentsSnapshot(rows)
+            sendAgentsSnapshot(phone?.rows(rows) ?? rows)
           } catch {
             /* Lease ended before initial snapshot */
           }
@@ -644,12 +663,12 @@ export class VoiceBridge {
       return baseSeat.readRemoteConversationPreview(agentId, p)
     }
 
-    const sendToAgent = async (agentId: string, text: string, images?: readonly string[]) => {
+    const sendToAgent = async (agentId: string, text: string, images?: readonly string[], more?: { messageId?: string; report?: string }) => {
       current()
       if (!p.grants.includes('chat') || !p.grants.includes('agents_read') || !baseSeat.sendRemoteAgentMessage) {
         throw Error('Agent messaging unavailable')
       }
-      const receipt = await baseSeat.sendRemoteAgentMessage(agentId, text, p, images)
+      const receipt = await baseSeat.sendRemoteAgentMessage(agentId, text, p, images, more)
       current()
       const liveEntry = this.remoteLive
       if (liveEntry && liveEntry.principal === p) {
@@ -658,7 +677,7 @@ export class VoiceBridge {
       return receipt
     }
 
-    const startAgent = async (args: { text: string; title?: string; cwd?: string; images?: readonly string[] }) => {
+    const startAgent = async (args: Parameters<NonNullable<VoiceHostSeat['startRemoteAgent']>>[0]) => {
       current()
       if (!p.grants.includes('chat') || !p.grants.includes('agents_read') || !baseSeat.startRemoteAgent) {
         throw Error('Agent launch unavailable')
@@ -698,7 +717,7 @@ export class VoiceBridge {
       })
       await direct.start()
       current()
-      const liveEntry = {
+      const liveEntry: NonNullable<VoiceBridge['remoteLive']> = {
         principal: p,
         sendAgentsSnapshot: (rows: readonly RemoteAgentRow[]) => direct.sendAgentsSnapshot(rows),
         queueUpdate: (row: Record<string, unknown>) => direct.queueUpdate(row),
@@ -723,6 +742,8 @@ export class VoiceBridge {
         sendToAgent,
         startAgent,
         attachImage,
+        phone,
+        onHostChange,
         onLive: () => pushInitialAgents(liveEntry.sendAgentsSnapshot),
       }
     }
@@ -929,7 +950,7 @@ export class VoiceBridge {
     })
     await session.start()
     current()
-    const liveEntry = {
+    const liveEntry: NonNullable<VoiceBridge['remoteLive']> = {
       principal: p,
       sendAgentsSnapshot: (rows: readonly RemoteAgentRow[]) => session.sendAgentsSnapshot(rows),
     }
@@ -948,6 +969,8 @@ export class VoiceBridge {
       sendToAgent,
       startAgent,
       attachImage,
+      phone,
+      onHostChange,
       onLive: () => pushInitialAgents(liveEntry.sendAgentsSnapshot),
     }
   }
@@ -1056,6 +1079,11 @@ export class VoiceBridge {
     this.keys.clear()
   }
 
+  /** Something the phone's lists were waiting for has been read. */
+  phoneListsChanged(): void {
+    this.remoteLive?.changed?.()
+  }
+
   /**
    * Observes live Hobkin host state transitions while a voice session is open.
    * Only interactive durable hobkin agents finishing a live turn queue proactive updates
@@ -1064,11 +1092,12 @@ export class VoiceBridge {
    */
   observeHostState(snapshot: ObservedHostSnapshot | null | undefined): void {
     const remoteLive = this.remoteLive
+    remoteLive?.changed?.()
     if (remoteLive && snapshot) {
       if (remoteLive.principal.grants.includes('agents_read')) {
         try {
           const projected = projectSnapshotAgents(remoteLive.principal, snapshot)
-          remoteLive.sendAgentsSnapshot(projected)
+          remoteLive.sendAgentsSnapshot(this.options.remoteSeat?.phone?.rows(projected) ?? projected)
         } catch {
           /* stale grant or lease closed */
         }

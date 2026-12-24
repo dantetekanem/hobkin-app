@@ -1,3 +1,5 @@
+import { isRemoteEngine } from '#shared/remote/messaging.ts'
+import { phoneSession, type PhoneSession } from './phone.ts'
 import { randomBytes } from 'node:crypto'
 import { WebSocket } from 'ws'
 import { canonicalDeviceRequest, isObject, parseWireObject } from '#shared/remote/canonical.ts'
@@ -265,6 +267,7 @@ export function bindRemoteVoice(
     lease: RemoteLease
     provider: ResolvedGeminiKey
     media: Media | null
+    phone?: PhoneSession
   }
   let active: Active | null = null, opening: string | null = null, generation = 0, preferRelay = false
   let pulse: ReturnType<typeof setInterval> | undefined, lastWall = Date.now(), lastMonotonic = performance.now()
@@ -284,17 +287,39 @@ export function bindRemoteVoice(
       old.handshake.close()
     }
   }
-  const accept = async (m: Record<string, unknown>) => {
-    const id = m.from_device_id, epoch = homeEpoch()
-    if (
-      !epoch || typeof id !== 'string' || opening || active && active.deviceId !== id || !active && bridge.leases.active
-    ) return
+  /**
+   * What a hello opens, once it proved who sent it: the next epoch of the live session, or a new session of the same
+   * phone. Null for any other hello, which leaves whatever runs here as it was, since the relay can repeat or make up one.
+   */
+  const verified = (m: Record<string, unknown>) => {
+    const id = m.from_device_id
+    if (typeof id !== 'string' || (opening ?? active?.deviceId ?? id) !== id || !active && bridge.leases.active) return null
     const pin = owner.identity.pinFor(id)
-    if (!pin) return
-    const old = active, handshake = old?.handshake ?? owner.identity.createHostHandshake(pin)
-    // Mandate hobkin-e2ee-v2 hybrid post-quantum (X25519 + ML-KEM-1024); reject classical v1 downgrade.
-    const info = handshake.inspectInitPQ(m)
-    if (!old && (sessions.has(info.sessionId) || sessions.size >= 4096)) throw Error('Stale session')
+    if (!pin) return null
+    // The unverified payload only picks which handshake checks it.
+    const old = !opening && active?.handshake.isNextEpoch(m) ? active : null
+    try {
+      const handshake = old?.handshake ?? owner.identity.createHostHandshake(pin)
+      // Mandate hobkin-e2ee-v2 hybrid post-quantum (X25519 + ML-KEM-1024); reject classical v1 downgrade.
+      const info = handshake.inspectInitPQ(m)
+      return old || !sessions.has(info.sessionId) ? { id, pin, old, handshake, info } : null
+    } catch {
+      return null
+    }
+  }
+  const accept = async (m: Record<string, unknown>) => {
+    const epoch = homeEpoch(), hello = epoch ? verified(m) : null
+    if (!epoch || !hello) return
+    const { id, pin, old, handshake, info } = hello
+    if (!old) {
+      // The phone starts over, often before the Mac could notice that its last connection died. What it had here, live
+      // or still opening, is over for it already.
+      if (active) audit?.('Remote voice: a new session of the same phone took over')
+      lose()
+      // Used up from here on, also if it never gets to be live.
+      sessions.add(info.sessionId)
+      if (sessions.size > 4096) sessions.delete(sessions.values().next().value!)
+    }
     if (!pulse) {
       lastWall = Date.now()
       lastMonotonic = performance.now()
@@ -518,6 +543,7 @@ export function bindRemoteVoice(
                   })
                 return
               }
+              if (row.phone?.take(msg)) return
               if (msg.type === 'chat_preview_request') {
                 const agentId = typeof msg.agent_id === 'string' ? msg.agent_id : ''
                 if (!agentId || Buffer.byteLength(agentId) > 64 || !lease.principal.grants.includes('agents_read')) {
@@ -739,8 +765,10 @@ export function bindRemoteVoice(
                   )
                   return
                 }
+                // The answer leaves before the conversation that shows the message, so the phone knows its own.
+                const release = row.phone?.hold(agentId)
                 void media
-                  .sendToAgent(agentId, text, images)
+                  .sendToAgent(agentId, text, images, { messageId, ...(typeof msg.report === 'string' ? { report: msg.report } : {}) })
                   .then((receipt) => {
                     if (lease.principal.signal.aborted) return
                     guard()
@@ -774,6 +802,7 @@ export function bindRemoteVoice(
                       /* lease already ended */
                     }
                   })
+                  .finally(() => release?.())
                 return
               }
               if (msg.type === 'agent_start') {
@@ -786,7 +815,7 @@ export function bindRemoteVoice(
                   : undefined
                 if (
                   !requestId ||
-                  (!text && (!images || images.length === 0)) ||
+                  (!text && !msg.engine && (!images || images.length === 0)) ||
                   !lease.principal.grants.includes('chat') ||
                   !lease.principal.grants.includes('agents_read')
                 ) {
@@ -819,6 +848,8 @@ export function bindRemoteVoice(
                 void media
                   .startAgent({
                     text,
+                    requestId,
+                    ...(isRemoteEngine(msg.engine) ? { engine: msg.engine } : {}),
                     ...(title ? { title } : {}),
                     ...(cwd ? { cwd } : {}),
                     ...(images?.length ? { images } : {}),
@@ -879,7 +910,15 @@ export function bindRemoteVoice(
           relay.sendBinary(first)
           first = null
           live = true
-          sessions.add(info.sessionId)
+          row.phone = phoneSession({
+            lease, seat: row.media.phone,
+            send: (control) => {
+              guard()
+              send(cipher.sealControl(control))
+            },
+            failed: (what, error) => audit?.(`Remote phone: ${what} failed (${error instanceof Error ? error.message : String(error)})`),
+          })
+          row.media.onHostChange?.(row.phone.changed)
           row.media.onLive?.()
           return
         } catch (error) {
@@ -898,21 +937,21 @@ export function bindRemoteVoice(
           preferRelay = true
         }
       }
+    } catch {
+      h.close() // A newer hello may have taken over before this one was anyone's to close.
+      if (seq === generation) lose()
     } finally {
       if (seq === generation) opening = null
     }
   }
   relay.bind({
-    hello: (m) => {
-      const seq = generation
-      void accept(m).catch(() => {
-        if (seq === generation) lose()
-      })
-    },
+    hello: (m) => void accept(m),
     binary: (b) => {
       const row = active
       if (!row?.media || opening || !bridge.leases.isCurrent(row.lease)) return
-      if (Buffer.from(row.deviceId.replaceAll('-', ''), 'hex').compare(b.subarray(2, 18)) !== 0) return
+      // Another device's, or still on its way from a session this phone gave up.
+      const from = Buffer.from((row.deviceId + row.lease.principal.sessionId).replaceAll('-', ''), 'hex')
+      if (from.compare(b.subarray(2, 34)) !== 0) return
       void row.media.receiveBinary(b).catch(() => {
         if (active === row) lose()
       })

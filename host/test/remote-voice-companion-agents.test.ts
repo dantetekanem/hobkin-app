@@ -560,6 +560,7 @@ for (const mode of ['gemini_ephemeral', 'relay_audio'] as const) {
     assert.equal(startRes.title, 'Audit Relay Audio')
     assert.equal(startedAgents.length, 1)
     assert.deepEqual(startedAgents[0], {
+      requestId: '44444444-4444-4444-8444-444444444444',
       text: 'Check audio route switching',
       title: 'Audit Relay Audio',
       cwd: '~/Poetry/hobkin-ios',
