@@ -120,7 +120,7 @@ export const UI_DRIVE_TABS = [...screens, 'numbers'] as const
 export type UiDriveTab = typeof UI_DRIVE_TABS[number]
 export const UI_DRIVE_ENTITY_KINDS = [...UI_DRIVE_ID_TARGETS, 'action'] as const
 export type UiDriveEntityKind = typeof UI_DRIVE_ENTITY_KINDS[number]
-export const UI_DRIVE_OBSERVED_CONTROLS = ['reports-kind-all', 'reports-kind-scheduled', 'reports-kind-done', 'report-full'] as const
+export const UI_DRIVE_OBSERVED_CONTROLS = ['reports-show-all', 'reports-show-unread', 'report-full'] as const
 export type UiDriveObservedControl = typeof UI_DRIVE_OBSERVED_CONTROLS[number]
 export interface UiDriveControlState {
   id: UiDriveObservedControl

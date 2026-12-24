@@ -48,11 +48,11 @@ test('public CLI opens exact recorded digest and chooses its mounted category, n
       Object.assign(page.content().firstElementChild!.dataset,{uiDriveEntityKind:'digest',uiDriveEntityId:id})
       const category=row.digest!.items[0]!.category!
       const button=page.mark('category','button',{'data-digest-action':'category','data-digest-target':category})
-      Object.assign(button,{click:()=>{const reports=useReports.getState();reports.close();reports.setRoutine(null);reports.setKind('all');reports.setTitle('');reports.setCategory(category);useView.getState().openScreen('reports')}})
+      Object.assign(button,{click:()=>{useReports.getState().openForCategory(category);useView.getState().openScreen('reports')}})
     }else if(view.screen==='reports'&&before.screen!=='reports'){
       page.mount('reports');page.content().firstElementChild!.attrs.delete('data-ui-drive-selection')
       const root=page.mark('reports-root','region',{'data-report-drive-root':''}),s=useReports.getState()
-      commitReportList(root as unknown as HTMLElement,{reports:s.inbox.reports,filtered:[],kind:'all',category:s.category,routine:s.routineId,title:s.title,counts:{all:0,scheduled:0,done:0},categories:[],rows:[],remaining:0,selected:null,chooseTitle:()=>{},more:()=>{}})
+      commitReportList(root as unknown as HTMLElement,{reports:s.inbox.reports,filtered:[],kind:s.kind,category:s.category,routine:s.routineId,title:s.title,unread:s.unreadOnly,counts:{all:0,scheduled:0,done:0,'catch-up':0},categories:[],rows:[],remaining:0,selected:null,chooseKind:()=>{},chooseCategory:()=>{},chooseTitle:()=>{},more:()=>{}})
     }
   });afterTest(t,committed)
   const run=async(...args:string[])=>{const child=spawn(process.execPath,[cli,...args,'--json','--home',home],{cwd:home,env:{HOME:home,HOBKIN_HOME:home,PATH:process.env.PATH??''},stdio:['ignore','pipe','pipe']});const out:Buffer[]=[],err:Buffer[]=[];child.stdout.on('data',b=>out.push(b));child.stderr.on('data',b=>err.push(b));const [status]=await once(child,'close');return{status,out:Buffer.concat(out).toString(),err:Buffer.concat(err).toString()}}

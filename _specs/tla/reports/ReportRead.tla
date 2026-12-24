@@ -5,13 +5,13 @@ VARIABLE read
 Reports == {"a", "b"}
 \* words: Neither report has been read yet.
 Init == read = {}
-\* code: ui/src/features/reports/inbox.ts:91
+\* code: ui/src/features/reports/inbox.ts:132
 \* words: Opening an existing report adds its identity to the read set.
 Open == \E id \in Reports: read' = read \cup {id}
-\* code: ui/src/features/reports/inbox.ts:108
+\* code: ui/src/features/reports/inbox.ts:149
 \* words: Marking all listed reports read adds every listed identity to the read set.
 ReadAll == read' = read \cup Reports
-\* code: ui/src/features/reports/inbox.ts:92
+\* code: ui/src/features/reports/inbox.ts:133
 \* words: Opening an absent report does not change the read set.
 Absent == UNCHANGED read
 \* words: A reader opens reports, marks all read, or leaves the set unchanged.

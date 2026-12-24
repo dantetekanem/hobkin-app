@@ -12,26 +12,32 @@ const fixtures: Report[] = [
   { id: 'r4', title: 'Work fix', scheduleId: 'work.hobkin.do', category: 'work', at: '2026-12-06T07:00:00Z', body: 'Useful: Fixed tests.', outcome: 'completed' },
 ]
 
-test('reports filter cleanly by category, routineId, kind, and title together', () => {
-  assert.deepEqual(categoriesOf(fixtures), [
+test('categories list the fullest first, then in their usual order, and always the chosen one', () => {
+  const routines = [...fixtures.slice(0, 3), { ...fixtures[2]!, id: 'r5' }]
+  assert.deepEqual(categoriesOf(routines), [
+    { value: 'code', count: 2 },
     { value: 'communication', count: 1 },
     { value: 'finances', count: 1 },
-    { value: 'code', count: 1 },
-    { value: 'work', count: 1 },
   ])
+  assert.deepEqual(categoriesOf(routines, 'health').at(-1), { value: 'health', count: 0 }, 'the choice in force can always be seen')
+  assert.deepEqual(categoriesOf(routines, 'code'), categoriesOf(routines))
+})
 
-  assert.deepEqual(filterReports(fixtures, { kind: 'all', category: 'finances', title: '' }).map((r) => r.id), ['r2'])
-  assert.deepEqual(filterReports(fixtures, { kind: 'scheduled', category: 'code', title: '' }).map((r) => r.id), ['r3'])
-  assert.deepEqual(filterReports(fixtures, { kind: 'all', routineId: 'email-follow-ups', title: '' }).map((r) => r.id), ['r1'])
-  assert.deepEqual(filterReports(fixtures, { kind: 'done', category: 'finances', title: '' }), [])
+test('reports filter by category, routine, kind, and title together, and a category narrows routines only', () => {
+  const shown = (filter: Partial<Parameters<typeof filterReports>[1]>) => filterReports(fixtures, { kind: 'scheduled', title: '', ...filter }).map((r) => r.id)
+  assert.deepEqual(shown({ category: 'code' }), ['r3'])
+  assert.deepEqual(shown({ category: 'code', title: 'fincol' }), [])
+  assert.deepEqual(shown({ kind: 'all', routineId: 'email-follow-ups' }), ['r1'])
+  assert.deepEqual(shown({ kind: 'all', category: 'finances' }), ['r1', 'r2', 'r3', 'r4'])
+  assert.deepEqual(shown({ kind: 'done', category: 'finances' }), ['r4'])
 })
 
 test('openForRoutine sets routine filter, clears conflicting filters, and selects newest report from that routine', () => {
   useReports.setState({
     sample: false,
     inbox: { reports: fixtures, read: new Set(), removed: null },
-    kind: 'done',
-    category: 'work',
+    kind: 'scheduled',
+    category: 'code',
     title: 'stale',
     routineId: null,
     routineTitle: null,

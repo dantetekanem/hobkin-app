@@ -41,7 +41,7 @@ export const KIND_NAME: Record<ReportKind, string> = { scheduled: 'Routine', don
 
 const OUTCOME_WORD: Record<string, string> = { failed: 'Failed', incomplete: 'Stopped early', interrupted: 'Interrupted', cancelled: 'Cancelled' }
 
-/** The word a row puts before its summary, when the report needs it said: a problem, or a run that went wrong. */
+/** What makes a report stand out in the list: a problem it found, or a run that went wrong. */
 export function warningOf(report: Report): { word: string; tone: Tone } | null {
   const triage = triageOf(report)
   if (triage?.level === 'critical' || triage?.level === 'blocked') return { word: TONE_NAME[triage.level], tone: triage.level }
@@ -54,9 +54,28 @@ export function kindIconOf(report: Report): LucideIcon {
 }
 
 /**
- * A report's mark: its color is its tone, and it is filled while the report is unread. Reading it empties
- * the mark, the way a letter is opened. A report that found nothing new wears a smaller mark.
+ * A report's mark in the list: a gold ball while it is unread, and nothing once it is read. A report that needs the
+ * user has a red or orange ball instead, which reading empties to a ring. No word says so on screen, so a screen
+ * reader is told.
  */
+export function ReportMark({ warning, unread, className }: { warning: ReturnType<typeof warningOf>; unread: boolean; className?: string }) {
+  return (
+    <span className={cn('relative block size-[9px] shrink-0', className)}>
+      {warning ? <span aria-hidden="true" className={cn('absolute inset-0 rounded-full border-2', TONE_RING[warning.tone])} /> : null}
+      <span
+        aria-hidden="true"
+        className={cn(
+          'absolute inset-0 rounded-full transition-[opacity,transform] duration-[220ms] ease-out',
+          warning ? TONE_FILL[warning.tone] : 'bg-primary',
+          unread ? 'scale-100 opacity-100' : 'scale-50 opacity-0',
+        )}
+      />
+      <span className="sr-only">{[warning?.word, unread ? 'Unread' : null].filter(Boolean).join(', ')}</span>
+    </span>
+  )
+}
+
+/** A tone as a mark: filled while there is something unread to it. The Briefing draws it. */
 export function ToneMark({ tone, unread, className }: { tone: Tone; unread: boolean; className?: string }) {
   const small = tone === 'nothing'
   return (

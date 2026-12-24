@@ -8,8 +8,8 @@ import { useStops } from '@/app/stops.ts'
 import { useView } from '@/app/view-store.ts'
 import { useHost } from '@/lib/host/hooks.ts'
 import { tween } from '@/lib/motion.ts'
-import { CategoryChoice, KINDS, KindChoice, MarkAllRead, RoutineFilterBadge, TitleFilter } from './Controls.tsx'
-import { byDay, categoriesOf, filterReports, isUnread, neighbor, newestFirst, successor, type Inbox, type KindFilter } from './inbox.ts'
+import { CategoryChoice, KindChoice, MarkAllRead, ReadChoice, RoutineFilterBadge, TitleFilter } from './Controls.tsx'
+import { byDay, categoriesOf, countKinds, filterReports, isUnread, neighbor, newestFirst, successor, type Inbox, type KindFilter } from './inbox.ts'
 import { reportsKey, type Where } from './keys.ts'
 import { rowVariants, useArriving, type Leaving } from './list-motion.ts'
 import { NoticeLine, REPLY_LINE_MS, type Line } from './NoticeLine.tsx'
@@ -20,14 +20,14 @@ import { Reader } from './Reader.tsx'
 import { replyToReport } from './reply.ts'
 import { DayHeading, ReportRow } from './ReportRow.tsx'
 import { useStill } from './still.ts'
-import { unreadReportCount, useReports, watchFirstReport } from './store.ts'
+import { useReports, watchFirstReport } from './store.ts'
 import { PAGE_SCROLLER, SCREEN_PANES } from '@/app/screen-layout.ts'
 
 /** Where the keyboard is, as the screen's key map counts it. */
 function whereOf(target: Element): Where {
   if (target.closest('[data-reader]')) return 'reader'
   if (target.closest('[data-report-row]')) return 'row'
-  if (target.closest('[data-kind-filter]')) return 'kind'
+  if (target.closest('[data-read-filter]')) return 'show'
   if (target.closest('[data-title-filter]')) return 'title'
   return 'other'
 }
@@ -36,9 +36,9 @@ function whereOf(target: Element): Where {
 const SCROLL_GLIDE_MS = 350
 
 /**
- * Reports: what finished runs brought back, newest first, with hobkin's three filters and a title filter. A
- * report opens in a reader that grows out of its row, beside the list on a wide canvas and over it on a narrow
- * one. From there the report can go with the next message, or be deleted with a moment to undo.
+ * Reports: what finished runs brought back, newest first: all of them or the unread ones, of one type and category,
+ * or those a search finds. A report opens in a reader that grows out of its row, beside the list on a wide canvas and
+ * over it on a narrow one. From there the report can go with the next message, or be deleted with a moment to undo.
  * This file is the entry the frame mounts. Spec: 012-reports-actions.
  */
 export function ReportsScreen() {
@@ -56,11 +56,12 @@ export function ReportsScreen() {
   const routineId = useReports((state) => state.routineId)
   const routineTitle = useReports((state) => state.routineTitle)
   const title = useReports((state) => state.title)
+  const unreadOnly = useReports((state) => state.unreadOnly)
+  const kept = useReports((state) => state.kept)
   const openId = useReports((state) => state.openId)
-  const unread = useReports(unreadReportCount)
   const markingAllRead = useReports((state) => state.markingAllRead)
   const hostConnected = useHost((state) => state.link === 'open')
-  const { setKind, setCategory, setRoutine, setTitle, open, markRead, markAllRead, close, remove, undo } = useReports.getState()
+  const { setKind, setCategory, setRoutine, setTitle, setUnreadOnly, open, markRead, markAllRead, close, remove, undo } = useReports.getState()
   useEffect(() => watchFirstReport({
     read: () => useView.getState().screen,
     subscribe: (changed) => useView.subscribe(changed),
@@ -75,15 +76,15 @@ export function ReportsScreen() {
   )
 
   const ordered = useMemo(() => newestFirst(inbox.reports), [inbox.reports])
-  const list = useMemo(() => filterReports(ordered, { kind, category, routineId, title }), [ordered, kind, category, routineId, title])
-  const counts = useMemo(
-    () => Object.fromEntries(KINDS.map(({ value }) => [value, filterReports(ordered, { kind: value, category, routineId, title }).length])) as Record<KindFilter, number>,
-    [ordered, category, routineId, title],
-  )
+  // Nothing at all while every report shows, so reading one then does not filter the list again.
+  const unread = useMemo(() => (unreadOnly ? { read: inbox.read, kept } : null), [unreadOnly, inbox.read, kept])
+  const list = useMemo(() => filterReports(ordered, { kind, category, routineId, title, unread }), [ordered, kind, category, routineId, title, unread])
+  const counts = useMemo(() => countKinds(ordered, { kind, category, routineId, title, unread }), [ordered, kind, category, routineId, title, unread])
   const categories = useMemo(
-    () => categoriesOf(filterReports(ordered, { kind, routineId, title })),
-    [ordered, kind, routineId, title],
+    () => categoriesOf(filterReports(ordered, { kind: 'scheduled', routineId, title, unread }), category),
+    [ordered, category, routineId, title, unread],
   )
+  const unreadIds = useMemo(() => list.filter(({ id }) => !inbox.read.has(id)).map(({ id }) => id), [list, inbox.read])
   const now = Date.now()
   const variants = useMemo(() => rowVariants(still), [still])
   const arriving = useArriving()
@@ -179,6 +180,11 @@ export function ReportsScreen() {
     fromTheTop()
     setCategory(next)
   }
+  const chooseUnread = (next: boolean) => {
+    setLeaving('filtered')
+    fromTheTop()
+    setUnreadOnly(next)
+  }
   const clearRoutine = () => {
     setLeaving('filtered')
     fromTheTop()
@@ -191,11 +197,11 @@ export function ReportsScreen() {
   }
 
   useLayoutEffect(() => {
-    if (!root.current || kind === 'catch-up') return
+    if (!root.current) return
     return commitReportList(root.current, {
-      reports: inbox.reports, filtered: list, kind, category, routine: routineId, title, counts, categories: categories.length > 1 || category ? categories : [],
+      reports: inbox.reports, filtered: list, kind, category, routine: routineId, title, unread: unreadOnly, counts, categories: categories.length > 1 || category ? categories : [],
       rows: drawn.map(report => report.id), remaining: rest, selected: openReport?.id ?? null,
-      chooseTitle, more: loadMore,
+      chooseKind, chooseCategory, chooseTitle, more: loadMore,
     })
   })
 
@@ -273,7 +279,7 @@ export function ReportsScreen() {
     remove(id)
     const removed = useReports.getState().inbox.removed
     if (removed?.report.id === id) setLine({ key: lineKey.current++, kind: 'deleted', title: report.title, until: removed.until, removed })
-    focusLater(() => (after ? rowOf(after.id) : root.current?.querySelector<HTMLElement>('[data-kind-filter] [data-stop]')))
+    focusLater(() => (after ? rowOf(after.id) : root.current?.querySelector<HTMLElement>('[data-read-filter] [data-stop]')))
   }
 
   const undoDelete = (removed: NonNullable<Inbox['removed']>) => {
@@ -287,6 +293,8 @@ export function ReportsScreen() {
   const onKeyDownCapture = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.defaultPrevented || event.nativeEvent.isComposing || !(event.target instanceof Element)) return
     const target = event.target
+    // An open menu draws outside the screen and has its own keys.
+    if (!event.currentTarget.contains(target)) return
     // The saved transcript owns its local keys; frame shortcuts and Tab still follow the existing path.
     if (target.closest('[data-saved-run]')) return
     const where = whereOf(target)
@@ -313,12 +321,9 @@ export function ReportsScreen() {
         return step(action.delta)
       case 'scroll':
         return scrollReader(action.by, action.delta)
-      case 'kind': {
-        const at = KINDS.findIndex((option) => option.value === kind)
-        const next = KINDS[(at + action.delta + KINDS.length) % KINDS.length]!.value
-        root.current?.querySelector<HTMLElement>(`[data-kind="${next}"]`)?.focus()
-        return chooseKind(next)
-      }
+      case 'show':
+        root.current?.querySelector<HTMLElement>(`[data-show="${action.unread ? 'unread' : 'all'}"]`)?.focus()
+        return chooseUnread(action.unread)
       case 'find':
         titleField.current?.focus()
         titleField.current?.select()
@@ -375,19 +380,17 @@ export function ReportsScreen() {
         </div>
 
         <div className="relative col-start-2 row-start-1 flex min-h-0 flex-col @max-[800px]:col-start-1">
-          <Rise className="flex flex-col gap-2 px-1 pt-2 pb-3">
-            <KindChoice kind={kind} counts={counts} onChoose={chooseKind} />
-            <CategoryChoice category={category} options={categories} onChoose={chooseCategory} />
+          <Rise className="flex flex-col gap-2 px-1 pt-1 pb-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <ReadChoice unreadOnly={unreadOnly} unread={unreadIds.length} onChoose={chooseUnread} />
+              <MarkAllRead unread={unreadIds.length} busy={markingAllRead} disabled={!sample && !hostConnected} onMarkAll={() => void markAllRead(unreadIds)} />
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <KindChoice kind={kind} counts={counts} onChoose={chooseKind} />
+              {kind === 'scheduled' ? <CategoryChoice category={category} options={categories} onChoose={chooseCategory} /> : null}
+              <TitleFilter value={title} onChange={chooseTitle} field={titleField} />
+            </div>
             {routineId ? <RoutineFilterBadge label={routineTitle ?? routineId} onClear={clearRoutine} /> : null}
-            <TitleFilter value={title} onChange={chooseTitle} field={titleField} />
-            <MarkAllRead
-              unread={unread}
-              busy={markingAllRead}
-              disabled={!sample && !hostConnected}
-              onMarkAll={() => {
-                void markAllRead()
-              }}
-            />
           </Rise>
 
           <motion.div ref={scroller} layoutScroll className={`${PAGE_SCROLLER} scroll-quiet min-h-0 flex-1 overflow-y-auto overscroll-contain pb-20`}>
@@ -431,7 +434,7 @@ export function ReportsScreen() {
                   exit={{ opacity: 0, transition: tween.exit }}
                   className="px-3 py-8 text-center text-[14px] text-muted-foreground"
                 >
-                  {inbox.reports.length === 0 ? 'No reports yet.' : routineId ? 'No reports from this routine yet.' : title ? 'No report titles match. Esc clears the filter.' : category ? 'No reports in this category.' : 'No reports of this kind.'}
+                  {inbox.reports.length === 0 ? 'No reports yet.' : title ? 'No report matches. Esc clears the search.' : unreadOnly ? 'Nothing unread.' : routineId ? 'No reports from this routine yet.' : category ? 'No reports in this category.' : 'No reports of this type.'}
                 </motion.p>
               ) : null}
             </AnimatePresence>

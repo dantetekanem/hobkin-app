@@ -19,15 +19,15 @@ const scope = (nodes: HTMLElement[]) => ({querySelectorAll: () => nodes}) as unk
 
 test('observes reviewed presentation control states only, including disabled and mixed', () => {
   const controls = [
-    node({'data-ui-drive-control':'reports-kind-all', 'aria-checked':'mixed', role:'checkbox'}),
-    node({'data-ui-drive-control':'reports-kind-scheduled', disabled:'', type:'checkbox'}, {checked:true, indeterminate:false}),
-    node({'data-ui-drive-control':'reports-kind-done'}, {visible:false}),
+    node({'data-ui-drive-control':'reports-show-all', 'aria-checked':'mixed', role:'checkbox'}),
+    node({'data-ui-drive-control':'reports-show-unread', disabled:'', type:'checkbox'}, {checked:true, indeterminate:false}),
+    node({'data-ui-drive-control':'report-full'}, {visible:false}),
     node({'data-ui-drive-control':'report-full','aria-expanded':'true', role:'button',disabled:''}, {hit:false}),
     node({'data-ui-drive-control':'private-or-unreviewed', 'aria-checked':'true'}),
   ]
   expect(observedControls(scope(controls), drawn, reachable).states).toEqual([
-    {id:'reports-kind-all', enabled:true, checked:'mixed'},
-    {id:'reports-kind-scheduled', enabled:false, checked:true},
+    {id:'reports-show-all', enabled:true, checked:'mixed'},
+    {id:'reports-show-unread', enabled:false, checked:true},
   ])
 })
 

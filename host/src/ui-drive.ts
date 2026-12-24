@@ -155,7 +155,7 @@ function shellReceiptError(action: UiDriveShellAction, view: UiDriveView): UiDri
     case 'spotlight': return view.surface === 'spotlight' && view.controls ? undefined : 'stale'
     case 'search': return view.effect === action.op && view.surface === 'spotlight' && view.controls ? undefined : 'stale'
     case 'menu-choose': return view.effect === action.op && !view.overlay ? undefined : 'stale'
-    case 'choose': return view.effect === action.op && !view.overlay && (action.value === 'open' || view.screen === 'reports' && !view.surface && view.controlStates?.some(state=>state.enabled && (action.value==='select' ? state.id.startsWith('reports-kind-') && state.checked===true : state.id==='report-full' && state.expanded===(action.value==='expand')))) ? undefined : 'unavailable'
+    case 'choose': return view.effect === action.op && !view.overlay && (action.value === 'open' || view.screen === 'reports' && !view.surface && view.controlStates?.some(state=>state.enabled && (action.value==='select' ? state.id.startsWith('reports-show-') && state.checked===true : state.id==='report-full' && state.expanded===(action.value==='expand')))) ? undefined : 'unavailable'
     case 'type': return view.effect === action.op && view.surface === 'spotlight' && view.controls ? undefined : 'unavailable'
     case 'hover': return view.effect === action.op && (view.surface === 'spotlight' || view.surface==='context-menu') && view.controls ? undefined : 'unavailable'
     case 'scroll': return view.effect === action.op && (action.direction === 'up' || action.direction === 'down') && (view.surface === 'spotlight' || view.screen === 'review' && !view.overlay && !view.surface) && view.controls ? undefined : 'unavailable'

@@ -3,8 +3,8 @@
  * go in, and what the screen should do comes out. `ReportsScreen.tsx` reads the page and carries the answer out.
  *
  * Tab and the Command keys are the frame's (`app/key-map.ts`). Up and Down between controls are the walk
- * every screen shares (`app/stops.ts`). The rest follows hobkin's terminal app: Enter reads, `/` filters by
- * title, `r` replies, Escape steps back.
+ * every screen shares (`app/stops.ts`). The rest follows hobkin's terminal app: Enter reads, `/` searches,
+ * `r` replies, Escape steps back.
  */
 
 export interface KeyPress {
@@ -15,12 +15,12 @@ export interface KeyPress {
   shift?: boolean
 }
 
-/** Where the keyboard is: on the kind filter, in the title field, on a report in the list, or in the open report. */
-export type Where = 'kind' | 'title' | 'row' | 'reader' | 'other'
+/** Where the keyboard is: on All and Unread, in the search, on a report in the list, or in the open report. */
+export type Where = 'show' | 'title' | 'row' | 'reader' | 'other'
 
 export interface KeyContext {
   where: Where
-  /** True when the title filter holds no text. Escape clears it before it leaves the screen. */
+  /** True when the search holds no text. Escape clears it before it leaves the screen. */
   titleEmpty: boolean
   /** A deleted report can still be brought back. */
   canUndo: boolean
@@ -28,14 +28,15 @@ export interface KeyContext {
 
 export type KeyAction =
   | { do: 'open' }
-  /** From the title field: read the first report that matches. */
+  /** From the search: read the first report that matches. */
   | { do: 'open-first' }
   | { do: 'close' }
   /** To the next report (1) or the previous one (-1) without leaving the reader. */
   | { do: 'step'; delta: 1 | -1 }
   | { do: 'scroll'; by: 'page' | 'all'; delta: 1 | -1 }
-  | { do: 'kind'; delta: 1 | -1 }
-  /** Puts the keyboard in the title field. */
+  /** Lists only what is unread, or everything. */
+  | { do: 'show'; unread: boolean }
+  /** Puts the keyboard in the search. */
   | { do: 'find' }
   | { do: 'clear-title' }
   | { do: 'reply' }
@@ -74,15 +75,12 @@ export function reportsKey(press: KeyPress, context: KeyContext): KeyAction | nu
   const { key } = press
   // Escape walks one step back. With no filter to clear it is left for the frame, which takes the keyboard home.
   if (key === 'Escape') return context.titleEmpty ? null : { do: 'clear-title' }
-  // Everything else typed in the title field is text.
+  // Everything else typed in the search is text.
   if (context.where === 'title') return key === 'Enter' ? { do: 'open-first' } : null
   if (press.shift) return null
 
   if (key === '/') return { do: 'find' }
-  if (context.where === 'kind') {
-    if (key === 'ArrowRight') return { do: 'kind', delta: 1 }
-    if (key === 'ArrowLeft') return { do: 'kind', delta: -1 }
-  }
+  if (context.where === 'show' && (key === 'ArrowRight' || key === 'ArrowLeft')) return { do: 'show', unread: key === 'ArrowRight' }
   if (context.where === 'row') {
     // The list is on the right, so a report opens toward the reader on its left.
     if (key === 'Enter' || key === 'ArrowLeft') return { do: 'open' }

@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { PageTabStrip } from '../src/components/ui/page-tabs.tsx'
-import { KindChoice } from '../src/features/reports/Controls.tsx'
+import { ReadChoice } from '../src/features/reports/Controls.tsx'
 import { Reader } from '../src/features/reports/Reader.tsx'
 import type { Report } from '../src/features/reports/report.ts'
 import { ProjectView } from '../src/features/project/ProjectPage.tsx'
@@ -23,12 +23,10 @@ test('Work page tab observations track the real ARIA-selected tab and exclude un
   assert.doesNotMatch(renderToStaticMarkup(createElement(PageTabStrip, { id: 'work', value: 'secret-title', tabs: [{ value: 'secret-title', label: 'Private' }], label: 'Pages', still: true, onChoose() {} })), /data-ui-drive-tab=/)
 })
 
-test('report kind controls have fixed keys and expose their real radio state, not counts or labels', () => {
-  const kinds = ['all', 'scheduled', 'done'] as const
-  for (const kind of kinds) {
-    const html = renderToStaticMarkup(createElement(KindChoice, { kind, counts: { all: 14, scheduled: 8, done: 6, 'catch-up': 0 }, onChoose() {} }))
-    const observed = marked(html, 'data-ui-drive-control')
-    assert.deepEqual(observed.map(tag => [attr(tag, 'data-ui-drive-control'), attr(tag, 'aria-checked')]), kinds.map(key => [`reports-kind-${key}`, String(kind === key)]))
+test('All and Unread have fixed keys and expose their real radio state, not counts or labels', () => {
+  for (const unreadOnly of [false, true]) {
+    const observed = marked(renderToStaticMarkup(createElement(ReadChoice, { unreadOnly, unread: 14, onChoose() {} })), 'data-ui-drive-control')
+    assert.deepEqual(observed.map(tag => [attr(tag, 'data-ui-drive-control'), attr(tag, 'aria-checked')]), [['reports-show-all', String(!unreadOnly)], ['reports-show-unread', String(unreadOnly)]])
   }
 })
 

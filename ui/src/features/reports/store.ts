@@ -16,10 +16,22 @@ type ReportsScreenVisit = {
 }
 
 export const watchFirstReport = (screen?: ReportsScreenVisit) => {
-  const startVisit = () => visitReports(useReports.getState, useReports.subscribe)
+  const startVisit = () => {
+    // A new visit lists what is unread now, and still the report left open.
+    useReports.setState(({ kept, openId }) => (kept.size ? { kept: openId && kept.has(openId) ? new Set([openId]) : NONE } : {}))
+    return visitReports(useReports.getState, useReports.subscribe)
+  }
   if (!screen) return startVisit()
   return watchReportsVisits(screen.read, screen.subscribe, startVisit)
 }
+
+const NONE: ReadonlySet<string> = new Set()
+/** Under Unread, the open report is kept from the moment it is open and unread, so reading it never takes its row away. */
+function keeping(kept: ReadonlySet<string>, { unreadOnly, openId, inbox }: Pick<ReportsState, 'unreadOnly' | 'openId' | 'inbox'>): ReadonlySet<string> {
+  return unreadOnly && openId && isUnread(inbox, openId) && !kept.has(openId) ? new Set([...kept, openId]) : kept
+}
+/** No narrowing at all: how the list starts, and what a jump to one routine or category starts from. */
+const WHOLE = { kind: 'all', category: null, routineId: null, routineTitle: null, title: '', unreadOnly: false, kept: NONE } as const
 
 interface ReportsState {
   sample: boolean
@@ -33,24 +45,34 @@ interface ReportsState {
   routineId: string | null
   /** Human-readable routine label shown in the active routine filter badge. */
   routineTitle: string | null
-  /** The title filter's text. */
+  /** The search's text. */
   title: string
+  /** True while the list shows only what is unread. */
+  unreadOnly: boolean
+  /** The reports read since Unread was chosen, which stay listed while the user is there. Empty while every report shows. */
+  kept: ReadonlySet<string>
   /** The report open in the reader, if any. */
   openId: string | null
   /** True while a batch "Mark all as read" request is in flight. */
   markingAllRead: boolean
 
+  /** Chooses a type. Any type but routines drops the category, which narrows routines only. */
   setKind: (kind: KindFilter) => void
+  /** Chooses a category, and with it routines. */
   setCategory: (category: string | null) => void
+  /** Chooses Unread or All. Unread starts afresh each time: it keeps the open report only while that is unread. */
+  setUnreadOnly: (unreadOnly: boolean) => void
   setRoutine: (routineId: string | null, routineTitle?: string | null) => void
   openForRoutine: (routineId: string, routineTitle?: string) => void
+  /** Lists one category's reports and nothing else, with no report open. */
+  openForCategory: (category: string) => void
   setTitle: (title: string) => void
   /** Opens a report locally. Programmatic opens rely on reader dwell; explicit user clicks call `markRead`. */
   open: (id: string, completed?: Report) => void
   /** Records a report read immediately (on explicit user click/open), rolling back if the host refuses. */
   markRead: (id: string) => void
-  /** Marks every currently listed unread report read, rolling back any report the host refuses. */
-  markAllRead: () => Promise<void>
+  /** Marks these reports read, or every one, rolling back any report the host refuses. */
+  markAllRead: (ids?: readonly string[]) => Promise<void>
   close: () => void
   /** Takes a report off the list. It can be brought back until its undo line leaves. */
   remove: (id: string) => void
@@ -105,7 +127,8 @@ function rebuildInboxRead(): void {
   for (const report of rows) {
     if (countsAsRead(report) || pendingReads.has(report.id)) read.add(report.id)
   }
-  useReports.setState({ inbox: { ...current.inbox, read } })
+  const inbox = { ...current.inbox, read }
+  useReports.setState({ inbox, kept: keeping(current.kept, { ...current, inbox }) })
 }
 
 /** The mounted reader owns this lifetime, not its retained selection after leaving Reports. */
@@ -155,27 +178,22 @@ export const useReports = create<ReportsState>()((set, get) => ({
   ready: false,
   selectionRevision: 0,
   inbox: createInbox(withoutNothingNew(sampleReports), sampleRead),
-  kind: 'all',
-  category: null,
-  routineId: null,
-  routineTitle: null,
-  title: '',
+  ...WHOLE,
   openId: null,
   markingAllRead: false,
 
-  setKind: (kind) => set({ kind }),
-  setCategory: (category) => set({ category }),
+  setKind: (kind) => set(kind === 'scheduled' ? { kind } : { kind, category: null }),
+  setCategory: (category) => set(category === null ? { category } : { kind: 'scheduled', category }),
+  setUnreadOnly: (unreadOnly) => set((state) => ({ unreadOnly, kept: keeping(NONE, { ...state, unreadOnly }) })),
   setRoutine: (routineId, routineTitle = null) => set({ routineId, routineTitle }),
   openForRoutine: (routineId, routineTitle) => {
     const first = get().inbox.reports.find((report) => report.scheduleId === routineId)
-    set({
-      kind: 'all',
-      category: null,
-      routineId,
-      routineTitle: routineTitle ?? first?.title ?? routineId,
-      title: '',
-      openId: first?.id ?? null,
-    })
+    set({ ...WHOLE, routineId, routineTitle: routineTitle ?? first?.title ?? routineId, openId: first?.id ?? null })
+  },
+  openForCategory: (category) => {
+    get().close()
+    // Catch-ups are a type of their own, not a category of routines.
+    set(category === 'catch-up' ? { ...WHOLE, kind: category } : { ...WHOLE, kind: 'scheduled', category })
   },
   setTitle: (title) => set({ title }),
   open: (id, completed) => {
@@ -186,7 +204,12 @@ export const useReports = create<ReportsState>()((set, get) => ({
     }
     if (!inbox.reports.some((report) => report.id === id)) return
     // Programmatic/automatic selection (including the first-row visit) does not issue a read receipt.
-    set({ openId: id, inbox: get().sample ? openReport(inbox, id) : inbox, selectionRevision: get().selectionRevision + 1 })
+    set({
+      openId: id,
+      inbox: get().sample ? openReport(inbox, id) : inbox,
+      kept: keeping(get().kept, { ...get(), openId: id, inbox }),
+      selectionRevision: get().selectionRevision + 1,
+    })
   },
   markRead: (id) => {
     const { sample, inbox } = get()
@@ -217,11 +240,13 @@ export const useReports = create<ReportsState>()((set, get) => ({
       },
     )
   },
-  markAllRead: async () => {
+  markAllRead: async (ids) => {
     const { sample, inbox, markingAllRead } = get()
     if (markingAllRead) return
+    // The user asked for an empty list, so nothing read before stays in it.
+    const emptied = (next: Inbox) => set((state) => ({ inbox: next, kept: keeping(NONE, { ...state, inbox: next }) }))
     if (sample) {
-      set({ inbox: readAllReports(inbox) })
+      emptied(ids ? markReportsRead(inbox, ids) : readAllReports(inbox))
       return
     }
     const host = hostStore.getState()
@@ -230,14 +255,16 @@ export const useReports = create<ReportsState>()((set, get) => ({
       return
     }
     const listed = new Set(publishedRows(host).map((report) => report.id))
+    const asked = ids && new Set(ids)
     const targets = inbox.reports
-      .filter((report) => isUnread(inbox, report.id) && listed.has(report.id) && !pendingReads.has(report.id))
+      .filter(({ id }) => (!asked || asked.has(id)) && isUnread(inbox, id) && listed.has(id) && !pendingReads.has(id))
       .map((report) => report.id)
     if (!targets.length) return
     const gen = homeGeneration
     const token = ++readAttempt
     for (const id of targets) pendingReads.set(id, { token, settled: false })
-    set({ markingAllRead: true, inbox: markReportsRead(get().inbox, targets) })
+    set({ markingAllRead: true })
+    emptied(markReportsRead(get().inbox, targets))
     const settleIds = (ids: readonly string[]) => {
       if (homeGeneration !== gen) return
       const currentRows = new Map(publishedRows(hostStore.getState()).map((report) => [report.id, report]))
@@ -443,12 +470,14 @@ function syncReports(state: HostState, previous?: HostState): void {
   const inbox = sample ? createInbox(withoutNothingNew(sampleReports), sampleRead) : createInbox(reports, read)
   if (pending) inbox.removed = current.inbox.removed
   else clearTimeout(settling)
+  const openId = !changedHome && inbox.reports.some(({ id }) => id === current.openId) ? current.openId : null
   useReports.setState({
     sample,
     ready,
     inbox,
-    openId: !changedHome && inbox.reports.some(({ id }) => id === current.openId) ? current.openId : null,
-    ...(changedHome ? { kind: 'all', category: null, routineId: null, routineTitle: null, title: '', markingAllRead: false } : {}),
+    openId,
+    kept: keeping(current.kept, { ...current, openId, inbox }),
+    ...(changedHome ? { ...WHOLE, markingAllRead: false } : {}),
   })
 }
 

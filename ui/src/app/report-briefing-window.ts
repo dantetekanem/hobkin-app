@@ -1,6 +1,6 @@
 import type { BriefingReceipt } from 'hobkin/src/cli/report-briefing-contract.mjs'
 import { committedBriefing } from '@/features/reports/report-briefing-binding.ts'
-import { filterReports, newestFirst } from '@/features/reports/inbox.ts'
+import { filterOf, filterReports, newestFirst } from '@/features/reports/inbox.ts'
 import { preferBriefingVisit } from '@/features/reports/selection.ts'
 import { publishedReport, useReports } from '@/features/reports/store.ts'
 import { hostStore } from '@/lib/host/client.ts'
@@ -29,7 +29,7 @@ export function openMountedBriefing(before:UiDriveObservation, drawn:(element:El
     if (nodes.length!==1 || !drawn(nodes[0])) return 'pending'
     const binding=committedBriefing(nodes[0]!)
     if (!binding || binding.read!==state.inbox.read) return 'pending'
-    const list=filterReports(newestFirst(state.inbox.reports),state)
+    const list=filterReports(newestFirst(state.inbox.reports),filterOf(state))
     if (binding.list.length!==list.length || binding.list.some((report,i)=>report!==list[i] || publishedReport(report.id)!==report)) return 'pending'
     return binding.receipt
   }

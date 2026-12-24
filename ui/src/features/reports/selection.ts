@@ -1,8 +1,7 @@
-import { filterReports, newestFirst, type Inbox, type ReportFilter } from './inbox.ts'
+import { filterOf, filterReports, newestFirst, type ListState } from './inbox.ts'
 
-interface Selection extends ReportFilter {
+interface Selection extends ListState {
   ready: boolean
-  inbox: Inbox
   openId: string | null
   selectionRevision: number
   open: (id: string) => void
@@ -28,7 +27,7 @@ export function visitReports(read: () => Selection, subscribe: (changed: () => v
       const state = read()
       if (state.openId || state.selectionRevision !== revision) { pending = false; return }
       if (!state.ready) return
-      const first = filterReports(newestFirst(state.inbox.reports), state)[0]
+      const first = filterReports(newestFirst(state.inbox.reports), filterOf(state))[0]
       if (!first) return
       pending = false
       state.open(first.id)

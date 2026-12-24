@@ -1,9 +1,12 @@
 import type { BrowseReportsReceipt } from 'hobkin/src/cli/report-browse-contract.mjs'
+import type { KindFilter } from './inbox.ts'
 import type { Report } from './report.ts'
 
 export type ReportListDraw = Omit<BrowseReportsReceipt, 'reader'> & {
   reports: readonly Report[]
   filtered: readonly Report[]
+  chooseKind: (kind: KindFilter) => void
+  chooseCategory: (category: string | null) => void
   chooseTitle: (title: string) => void
   more: () => void
 }

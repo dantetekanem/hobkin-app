@@ -22,12 +22,7 @@ function openReport(id: string) {
 }
 
 function openCategoryReports(category: string) {
-  const reports = useReports.getState()
-  reports.close()
-  reports.setRoutine(null)
-  reports.setKind('all')
-  reports.setTitle('')
-  reports.setCategory(category)
+  useReports.getState().openForCategory(category)
   useView.getState().openScreen('reports')
   requestCanvasFocus()
 }

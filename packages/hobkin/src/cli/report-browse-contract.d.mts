@@ -1,13 +1,15 @@
+type ReportType = 'all'|'scheduled'|'done'|'catch-up';
 export type BrowseReportsAction = { kind:'report-browse' } & (
-  { op:'list'|'clear-category'|'clear-title'|'clear-routine'|'more' } |
-  { op:'kind'; value:'all'|'scheduled'|'done' } |
+  { op:'list'|'unread'|'clear-category'|'clear-title'|'clear-routine'|'clear-unread'|'more' } |
+  { op:'kind'; value:ReportType } |
   { op:'category'|'title'; value:string } |
   { op:'reader'|'newer'|'older'|'close'|'discuss'|'routine'; id:string } |
   { op:'fold'; id:string; fold:number }
 );
 export type BrowseReportsReceipt = {
-  kind:'all'|'scheduled'|'done'; category:string|null; routine:string|null; title:string;
-  counts:Record<'all'|'scheduled'|'done',number>; categories:{value:string;count:number}[];
+  /** A category narrows routines only, so it is null for every other type. */
+  kind:ReportType; category:string|null; routine:string|null; title:string; unread:boolean;
+  counts:Record<ReportType,number>; categories:{value:string;count:number}[];
   rows:string[]; remaining:number; selected:string|null;
   reader:null|{shortAvailable:boolean;short:boolean;full:boolean;newer:boolean;older:boolean;discussed:boolean;folds:{index:number;label:string;open:boolean}[]};
 };

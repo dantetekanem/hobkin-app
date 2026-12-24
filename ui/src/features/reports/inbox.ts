@@ -1,5 +1,5 @@
 import { compareCategories } from '#shared/reports/categories.ts'
-import { categoryOf, kindOf, toneOf, type Report, type ReportKind, type Tone } from './report.ts'
+import { categoryOf, kindOf, summaryOf, toneOf, type Report, type ReportKind, type Tone } from './report.ts'
 import { dayKey, dayLabel, timeOf } from './time.ts'
 
 /**
@@ -7,17 +7,33 @@ import { dayKey, dayLabel, timeOf } from './time.ts'
  * delete and its undo do. Pure, so the rules can be tested without a window. Spec: 012-reports-actions.
  */
 
-/** hobkin's three filters. */
+/** Everything, or one type of report. */
 export type KindFilter = 'all' | ReportKind
 
 export interface ReportFilter {
   kind: KindFilter
-  /** Narrows the list to reports in this routine/source category, or null for all categories. */
+  /** Narrows routines to one category. It counts only while the type is routines, or null for all categories. */
   category?: string | null
   /** Narrows the list to reports from one exact routine (`scheduleId`), or null for all routines. */
   routineId?: string | null
-  /** Narrows the list to titles that hold this text. */
+  /** Narrows the list to reports whose title or finding holds this text. */
   title: string
+  /**
+   * Narrows the list to unread reports, or null for all of them. `kept` are the reports opened since Unread was
+   * chosen: they stay listed once read, so a report never leaves the list while the user is reading it.
+   */
+  unread?: { read: ReadonlySet<string>; kept: ReadonlySet<string> } | null
+}
+
+/** What narrows the list, as the store holds it. */
+export interface ListState extends Omit<ReportFilter, 'unread'> {
+  inbox: Inbox
+  unreadOnly: boolean
+  kept: ReadonlySet<string>
+}
+
+export function filterOf({ kind, category, routineId, title, inbox, unreadOnly, kept }: ListState): ReportFilter {
+  return { kind, category, routineId, title, unread: unreadOnly ? { read: inbox.read, kept } : null }
 }
 
 /** How long a deleted report can still be brought back. hobkin is told only once this has passed, because its delete cannot be undone. */
@@ -44,26 +60,51 @@ export function newestFirst(reports: readonly Report[]): Report[] {
   return reports.toSorted((left, right) => (right.at ?? '').localeCompare(left.at ?? ''))
 }
 
-/** The reports matching kind, optional category, optional routineId, and title substring. */
-export function filterReports(reports: readonly Report[], { kind, category = null, routineId = null, title }: ReportFilter): Report[] {
+/** What a search reads of each report: its title and what it found. Kept, because finding it takes a look through the body. */
+const searchTexts = new WeakMap<Report, string>()
+
+function searchText(report: Report): string {
+  let text = searchTexts.get(report)
+  if (text === undefined) {
+    text = `${report.title}\n${summaryOf(report)}`.toLowerCase()
+    searchTexts.set(report, text)
+  }
+  return text
+}
+
+/** The reports that pass every filter, in the order given. */
+export function filterReports(reports: readonly Report[], { kind, category = null, routineId = null, title, unread = null }: ReportFilter): Report[] {
   const text = title.trim().toLowerCase()
+  const inCategory = kind === 'scheduled' ? category : null
   return reports.filter((report) =>
     (kind === 'all' || kindOf(report) === kind)
-    && (!category || categoryOf(report) === category)
+    && (!inCategory || categoryOf(report) === inCategory)
     && (!routineId || report.scheduleId === routineId)
-    && report.title.toLowerCase().includes(text),
+    && (!unread || !unread.read.has(report.id) || unread.kept.has(report.id))
+    && (!text || searchText(report).includes(text)),
   )
 }
 
-/** Distinct categories present in `reports` with their counts, ordered by canonical display order. */
-export function categoriesOf(reports: readonly Report[]): { value: string; count: number }[] {
-  const counts = new Map<string, number>()
+/** How many reports each type would list under the other filters, so a menu's number is what choosing it shows. */
+export function countKinds(reports: readonly Report[], filter: ReportFilter): Record<KindFilter, number> {
+  const counts: Record<KindFilter, number> = { all: 0, scheduled: 0, done: 0, 'catch-up': 0 }
+  for (const report of filterReports(reports, { ...filter, kind: 'all' })) {
+    const kind = kindOf(report)
+    counts.all += 1
+    if (kind !== 'scheduled' || !filter.category || categoryOf(report) === filter.category) counts[kind] += 1
+  }
+  return counts
+}
+
+/** The categories in `reports` with their counts, the fullest first. The chosen one is always there, even with nothing in it. */
+export function categoriesOf(reports: readonly Report[], chosen: string | null = null): { value: string; count: number }[] {
+  const counts = new Map<string, number>(chosen ? [[chosen, 0]] : [])
   for (const report of reports) {
     const slug = categoryOf(report)
     counts.set(slug, (counts.get(slug) ?? 0) + 1)
   }
   return [...counts.entries()]
-    .sort(([left], [right]) => compareCategories(left, right))
+    .sort(([left, some], [right, others]) => others - some || compareCategories(left, right))
     .map(([value, count]) => ({ value, count }))
 }
 

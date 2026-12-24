@@ -72,7 +72,7 @@ test('the public command reads the mounted report rather than the title, request
   // report identity inspection, store selection, native dwell lifetime and socket are production code.
   const {commitReportPage} = await import('../src/features/reports/report-drive-binding.ts')
   const {commitReportList,reportCloseRow} = await import('../src/features/reports/report-browse-binding.ts')
-  const {filterReports,newestFirst,categoriesOf,summarize} = await import('../src/features/reports/inbox.ts')
+  const {filterOf,filterReports,newestFirst,categoriesOf,countKinds,summarize} = await import('../src/features/reports/inbox.ts')
   const {commitBriefing}=await import('../src/features/reports/report-briefing-binding.ts')
   const {briefingReceipt}=await import('../src/features/reports/briefing-receipt.ts')
   const {sinceLastLook,needsAttention,outcomeWeek,catchUpOffered}=await import('../src/features/reports/briefing.ts')
@@ -145,22 +145,21 @@ test('the public command reads the mounted report rather than the title, request
     }
     const state=useReports.getState(), report=state.inbox.reports.find(row=>row.id===state.openId)
     releaseList();drop(listRoot);listRoot=append(root,{reportListFixture:''})
-    const ordered=newestFirst(state.inbox.reports), list=filterReports(ordered,state), visible=list.slice(0,limit), counts={all:filterReports(ordered,{...state,kind:'all'}).length,scheduled:filterReports(ordered,{...state,kind:'scheduled'}).length,done:filterReports(ordered,{...state,kind:'done'}).length}
-    const categories=categoriesOf(filterReports(ordered,{...state,category:null}))
-    const chooseKind=(kind:'all'|'scheduled'|'done')=>{limit=40;state.setKind(kind)}
+    const filter=filterOf(state), ordered=newestFirst(state.inbox.reports), list=filterReports(ordered,filter), visible=list.slice(0,limit), counts=countKinds(ordered,filter)
+    const categories=categoriesOf(filterReports(ordered,{...filter,kind:'scheduled',category:null}),state.category)
+    const chooseKind=(kind:'all'|'scheduled'|'done'|'catch-up')=>{limit=40;state.setKind(kind)}
     const chooseTitle=(title:string)=>{limit=40;state.setTitle(title)}
     const chooseCategory=(value:string|null)=>{limit=40;state.setCategory(value)}
     const clearRoutine=()=>{limit=40;state.setRoutine(null,null)}
     const more=()=>{limit+=40;queueMicrotask(commit)}
-    for(const kind of ['all','scheduled','done'] as const) Object.assign(append(listRoot,{kind}),{click:()=>chooseKind(kind)})
-    append(listRoot,{titleFilter:''})
-    for(const category of categories)Object.assign(append(listRoot,{category:category.value}),{click:()=>chooseCategory(category.value)})
-    if(state.category!==null){const control=append(listRoot,{});const match=control.matches;control.matches=selector=>selector==='[data-category-filter] button:not([data-category])'||match(selector);Object.assign(control,{click:()=>chooseCategory(null)})}
+    for(const show of ['all','unread'] as const) Object.assign(append(listRoot,{show}),{click:()=>{limit=40;state.setUnreadOnly(show==='unread')}})
+    append(listRoot,{reportMenu:'kind'});append(listRoot,{titleFilter:''})
+    if(state.kind==='scheduled')append(listRoot,{reportMenu:'category'})
     if(state.routineId){const control=append(listRoot,{});control.attrs.set('aria-label','Show reports from all routines');Object.assign(control,{click:clearRoutine})}
-    if(state.title){const control=append(listRoot,{});control.attrs.set('aria-label','Clear the filter');Object.assign(control,{click:()=>chooseTitle('')})}
+    if(state.title){const control=append(listRoot,{});control.attrs.set('aria-label','Clear the search');Object.assign(control,{click:()=>chooseTitle('')})}
     for(const row of visible)append(listRoot,{reportRow:row.id})
     if(list.length>visible.length)append(listRoot,{reportMore:''})
-    if(state.kind!=='catch-up')releaseList=commitReportList(root as unknown as HTMLElement,{reports:state.inbox.reports,filtered:list,kind:state.kind,category:state.category,routine:state.routineId,title:state.title,counts,categories,rows:visible.map(row=>row.id),remaining:list.length-visible.length,selected:report?.id??null,chooseTitle,more})
+    releaseList=commitReportList(root as unknown as HTMLElement,{reports:state.inbox.reports,filtered:list,kind:state.kind,category:state.category,routine:state.routineId,title:state.title,unread:state.unreadOnly,counts,categories,rows:visible.map(row=>row.id),remaining:list.length-visible.length,selected:report?.id??null,chooseKind,chooseCategory,chooseTitle,more})
     releaseBriefing();drop(briefingNode);briefingNode=undefined
     if(!report&&renderBriefing) {
       const now=Date.now(), read=state.inbox.read
@@ -273,18 +272,25 @@ test('the public command reads the mounted report rather than the title, request
   assert.equal(existsSync(queue),false)
   const browse=async(...args:string[]) => (await success('open','reports',...args)).view.reportBrowse
   let native=await browse('--inspect')
-  assert.deepEqual(native.counts,{all:45,scheduled:2,done:43});assert.equal(native.rows.length,40);assert.equal(native.remaining,5)
+  assert.deepEqual(native.counts,{all:45,scheduled:2,done:43,'catch-up':0});assert.equal(native.unread,false);assert.equal(native.rows.length,40);assert.equal(native.remaining,5)
   native=await browse('--more');assert.equal(native.rows.length,45);assert.equal(native.remaining,0)
   native=await browse('--kind','done');assert.equal(native.rows.length,40);assert.equal(native.remaining,3)
-  native=await browse('--kind','scheduled');assert.deepEqual(native.rows,[second,first]);assert.deepEqual(native.counts,{all:45,scheduled:2,done:43});assert.equal(native.remaining,0)
-  native=await browse('--title','does not match');assert.deepEqual(native.rows,[]);assert.deepEqual(native.counts,{all:0,scheduled:0,done:0})
+  native=await browse('--kind','scheduled');assert.deepEqual(native.rows,[second,first]);assert.deepEqual(native.counts,{all:45,scheduled:2,done:43,'catch-up':0});assert.equal(native.remaining,0)
+  native=await browse('--title','does not match');assert.deepEqual(native.rows,[]);assert.deepEqual(native.counts,{all:0,scheduled:0,done:0,'catch-up':0})
   native=await browse('--title','Same fixture');assert.deepEqual(native.rows,[second,first])
   await browse('--kind','all')
   await browse('--clear-title')
-  const scoped=await browse('--category','work');assert.deepEqual(scoped.counts,{all:43,scheduled:0,done:43});assert.equal(scoped.category,'work')
-  native=await browse('--clear-category');assert.equal(native.counts.all,45)
+  native=await browse('--kind','catch-up');assert.deepEqual(native.rows,[]);assert.equal(native.counts.all,45)
+  // A category narrows routines, so choosing one shows them, and a category no routine has cannot be chosen.
+  await failure(/unavailable/i,'open','reports','--category','work')
+  const scoped=await browse('--category','general');assert.equal(scoped.kind,'scheduled');assert.equal(scoped.category,'general');assert.deepEqual(scoped.rows,[second,first]);assert.deepEqual(scoped.counts,{all:45,scheduled:2,done:43,'catch-up':0})
+  native=await browse('--clear-category');assert.equal(native.kind,'scheduled');assert.equal(native.category,null)
+  await browse('--category','general')
+  native=await browse('--kind','all');assert.equal(native.category,null);assert.equal(native.rows.length,40)
+  native=await browse('--unread');assert.equal(native.unread,true);assert.deepEqual([native.rows.length,native.remaining],[40,5],'no fixture report was read')
+  native=await browse('--clear-unread');assert.equal(native.unread,false);assert.equal(native.counts.all,45)
   useView.getState().openScreen('routines');await Promise.resolve()
-  native=await browse('--routine','fixture-routine');assert.equal(native.routine,'fixture-routine');assert.deepEqual(native.rows,[second,first]);assert.deepEqual(native.counts,{all:2,scheduled:2,done:0})
+  native=await browse('--routine','fixture-routine');assert.equal(native.routine,'fixture-routine');assert.deepEqual(native.rows,[second,first]);assert.deepEqual(native.counts,{all:2,scheduled:2,done:0,'catch-up':0})
   await browse('--clear-routine');assert.equal((await browse('--inspect')).routine,null)
   // The native routine route opens its first report, so close before the no-dwell assertions.
   const scopedReader=useReports.getState().openId

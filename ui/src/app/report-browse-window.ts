@@ -55,7 +55,7 @@ export function openMountedReportBrowse(action: BrowseReportsAction, before: UiD
     rootOwner = root
     const list = committedReportList(root), state = useReports.getState()
     if (!acted && state.selectionRevision !== initialSelection && action.op !== 'routine') return 'unavailable'
-    if (!list || state.sample || list.reports !== state.inbox.reports || list.kind !== state.kind || list.category !== state.category || list.routine !== state.routineId || list.title !== state.title || list.selected !== state.openId || o.selection !== (list.selected ? `reports:${list.selected}` : null)) return 'pending'
+    if (!list || state.sample || list.reports !== state.inbox.reports || list.kind !== state.kind || list.category !== state.category || list.routine !== state.routineId || list.title !== state.title || list.unread !== state.unreadOnly || list.selected !== state.openId || o.selection !== (list.selected ? `reports:${list.selected}` : null)) return 'pending'
     if (list.reports.some(report => publishedReport(report.id) !== report)) return 'unavailable'
     const rows = [...root.querySelectorAll<HTMLElement>('[data-report-row]')].filter(exposed).map(n => n.dataset.reportRow)
     if (rows.length !== list.rows.length || rows.some((id,i) => id !== list.rows[i])) return 'pending'
@@ -75,31 +75,26 @@ export function openMountedReportBrowse(action: BrowseReportsAction, before: UiD
     if (!acted) {
       if (readerId && list.selected !== readerId) return 'unavailable'
       switch(action.op) {
-        case 'kind': {
-          const control = one(root,`button[data-kind="${action.value}"]`)
+        case 'unread': case 'clear-unread': {
+          const unread = action.op === 'unread', control = one(root,`button[data-show="${unread ? 'unread' : 'all'}"]`)
           if (!control || !present(control)) return 'unavailable'
-          if (list.kind !== action.value) control.click()
+          if (list.unread !== unread) control.click()
           break
         }
-        case 'category': {
-          if (!list.categories.some(c => c.value === action.value)) return 'unavailable'
-          const controls = [...root.querySelectorAll<HTMLElement>('button[data-category]')].filter(c => c.dataset.category === action.value)
-          if (controls.length !== 1 || !controls[0] || !present(controls[0])) return 'unavailable'
-          if (list.category !== action.value) controls[0].click()
-          break
-        }
+        // A type or a category waits in a menu. Its mounted pill admits the choice, which is then made as the menu makes it.
+        case 'kind': if (!present(one(root,'button[data-report-menu="kind"]'))) return 'unavailable'; if (list.kind !== action.value) list.chooseKind(action.value); break
+        case 'category': if (!present(one(root,'button[data-report-menu="kind"]')) || !list.categories.some(c => c.value === action.value)) return 'unavailable'; if (list.category !== action.value) list.chooseCategory(action.value); break
         case 'clear-category': {
           if (list.category !== null) {
-            const control = one(root,'[data-category-filter] button:not([data-category])')
-            if (!control || !present(control)) return 'unavailable'
-            control.click()
+            if (!present(one(root,'button[data-report-menu="category"]'))) return 'unavailable'
+            list.chooseCategory(null)
           }
           break
         }
         case 'title': if (!present(one(root,'input[data-title-filter]'))) return 'unavailable'; if (list.title !== action.value) list.chooseTitle(action.value); break
         case 'clear-title': {
           if (list.title !== '') {
-            const control = one(root,'button[aria-label="Clear the filter"]')
+            const control = one(root,'button[aria-label="Clear the search"]')
             if (!control || !present(control)) return 'unavailable'
             control.click()
           }
@@ -150,11 +145,11 @@ export function openMountedReportBrowse(action: BrowseReportsAction, before: UiD
       if (row && (row.dataset.reportRow !== (list.rows.includes(action.id) ? action.id : list.rows[0]) || document.activeElement !== row)) return 'pending'
     }
     if (expectedFold !== undefined && (action.op !== 'fold' || folds[action.fold-1]?.open !== expectedFold)) return 'pending'
-    if (action.op === 'kind' && list.kind !== action.value || action.op === 'category' && list.category !== action.value || action.op === 'title' && list.title !== action.value || action.op === 'clear-category' && list.category !== null || action.op === 'clear-title' && list.title !== '' || action.op === 'clear-routine' && list.routine !== null || action.op === 'routine' && list.routine !== action.id) return 'pending'
+    if (action.op === 'kind' && list.kind !== action.value || action.op === 'category' && list.category !== action.value || action.op === 'title' && list.title !== action.value || action.op === 'unread' && !list.unread || action.op === 'clear-unread' && list.unread || action.op === 'clear-category' && list.category !== null || action.op === 'clear-title' && list.title !== '' || action.op === 'clear-routine' && list.routine !== null || action.op === 'routine' && list.routine !== action.id) return 'pending'
     const draft = useReportReply.getState().report
     const discussed = !!draft && draft.id === list.selected && (!draft.kind || draft.kind === 'report')
     if (action.op === 'discuss' && (!discussed || draft !== discussedDraft)) return 'unavailable'
-    return { kind:list.kind, category:list.category, routine:list.routine, title:list.title, counts:list.counts, categories:list.categories, rows:list.rows, remaining:list.remaining, selected:list.selected,
+    return { kind:list.kind, category:list.category, routine:list.routine, title:list.title, unread:list.unread, counts:list.counts, categories:list.categories, rows:list.rows, remaining:list.remaining, selected:list.selected,
       reader: article ? { shortAvailable:!!shortOf(publishedReport(list.selected!)!), short:!!article.querySelector('[data-report-drive-part="short"]'), full:!!article.querySelector('[data-report-drive-part="full"]'), newer:!!prev && !prev.matches(':disabled'), older:!!next && !next.matches(':disabled'), discussed, folds:folds.map((f,i) => ({index:i+1,label:one(f,':scope > summary')?.textContent ?? '',open:f.open})) } : null }
   }
 }

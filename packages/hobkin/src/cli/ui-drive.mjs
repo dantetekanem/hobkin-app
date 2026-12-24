@@ -66,7 +66,7 @@ const targets = ['mind', 'world', 'spotlight', 'shortcuts', ...entityTargets];
 const overlays = ['setup', 'tour', 'voice', 'veil', 'dialog', 'menu', 'submenu', 'popover', 'select', 'spotlight', 'closing-spotlight', 'native-browser', 'detail', 'shortcuts', 'finder', 'question', 'detail-workload', 'detail-queue', 'detail-new-project', 'detail-discover', 'detail-decided'];
 const observedTabs = [...screens, 'numbers'];
 const entityKinds = [...entityTargets, 'action'];
-const observedControls = ['reports-kind-all', 'reports-kind-scheduled', 'reports-kind-done', 'report-full'];
+const observedControls = ['reports-show-all', 'reports-show-unread', 'report-full'];
 const panes = ['chat', 'dock', 'canvas', 'agent'];
 const keys = ['Escape', 'Enter', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown', 'Space'];
 const directions = ['up', 'down', 'left', 'right'];
@@ -133,7 +133,7 @@ ${CHAT_HELP}  open history [ID] | ui history-back  open a read-only earlier tran
   open report ID --saved-inspect | --saved-focus REF | --saved-toggle REF  inspect and navigate the already open saved branch
   open report ID [--part full|short | --saved-run | --back]  select the exact published report, its saved run, or return from that run
   open reports --briefing  inspect the native Reports Briefing
-  open reports --inspect | --kind all|scheduled|done | --category KEY | --title TEXT | --clear-category | --clear-title | --routine ID | --clear-routine | --more  browse native Reports; routine scope enters from the open Routine detail
+  open reports --inspect | --unread | --clear-unread | --kind all|scheduled|done|catch-up | --category KEY | --clear-category | --title TEXT | --clear-title | --routine ID | --clear-routine | --more  browse native Reports; a category shows routines, --title also searches what each report found, and routine scope enters from the open Routine detail
   open report ID --inspect | --newer | --older | --close | --fold N | --discuss  inspect or interact with the exact current reader
   open report ID --delete | --undo  stage deletion of the current report reader or undo its latest pending delete before the eight-second deadline
   open integration ID [--screen ID]  open an exact current integration screen (omit screen only when unambiguous)
@@ -312,7 +312,7 @@ export function parseUiDrive(command, args) {
     else if (flag === '--system' && action.kind === 'open-file' && !action.system) action.system = true;
     else if (flag === '--section' && action.kind === 'open' && action.screen === 'settings') action = { kind: 'open-settings', section: take(settingsSection, 'expected a reviewed Settings section') };
     else if (flag === '--briefing' && action.kind === 'open' && action.screen === 'reports') action = {kind:'report-briefing'};
-    else if (action.kind === 'open' && action.screen === 'reports' && ['--inspect','--kind','--category','--title','--clear-category','--clear-title','--routine','--clear-routine','--more'].includes(flag)) {
+    else if (action.kind === 'open' && action.screen === 'reports' && ['--inspect','--unread','--clear-unread','--kind','--category','--title','--clear-category','--clear-title','--routine','--clear-routine','--more'].includes(flag)) {
       const op = flag === '--inspect' ? 'list' : flag.slice(2);
       action = {kind:'report-browse',op,...(['kind','category','title'].includes(op) ? {value:take(value => printable(value,1,256),'expected a Reports filter')} : op === 'routine' ? {id:take(value => printable(value,1,256),'expected an exact routine ID')} : {})};
       if (!isBrowseReportsAction(action)) invalid('invalid Reports filter');
@@ -818,7 +818,7 @@ function acknowledgeShell(action, view) {
       break;
     }
     case 'back': case 'leave': case 'menu-choose': if (view.overlay !== null) invalid(); break;
-    case 'choose': if (view.overlay !== null || action.value !== 'open' && !(view.screen==='reports'&&!view.surface&&['select','expand','collapse'].includes(action.value)&&view.controlStates?.some(state=>state.enabled&&(action.value==='select'?state.id.startsWith('reports-kind-')&&state.checked===true:state.id==='report-full'&&state.expanded===(action.value==='expand'))))) invalid(); break;
+    case 'choose': if (view.overlay !== null || action.value !== 'open' && !(view.screen==='reports'&&!view.surface&&['select','expand','collapse'].includes(action.value)&&view.controlStates?.some(state=>state.enabled&&(action.value==='select'?state.id.startsWith('reports-show-')&&state.checked===true:state.id==='report-full'&&state.expanded===(action.value==='expand'))))) invalid(); break;
     case 'press': if (['Escape','Enter'].includes(action.key) ? view.overlay !== null : !(['ArrowUp','ArrowDown'].includes(action.key) && view.surface==='spotlight' && view.controls || ['PageUp','PageDown'].includes(action.key) && view.screen==='review' && !view.overlay && !view.surface&&view.controls)) invalid(); break;
     case 'scroll': if (!(view.surface === 'spotlight' || view.screen === 'review' && !view.overlay && !view.surface) || !view.controls || !['up', 'down'].includes(action.direction)) invalid(); break;
     case 'drag': if (view.screen !== 'agent' || view.overlay || view.surface || !view.controls) invalid(); break;

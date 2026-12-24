@@ -8,7 +8,7 @@ const latest = { ...old, id: 'new', at: '2026-11-02' }
 
 test('a visit waits for readiness and the first eligible filtered report, then selects once', async () => {
   let changed = () => {}
-  const state = { ready: false, inbox: createInbox([latest]), kind: 'scheduled' as const, title: 'recap', openId: null as string | null, selectionRevision: 0, open: (id: string) => { state.openId = id } }
+  const state = { ready: false, inbox: createInbox([latest]), kind: 'scheduled' as const, title: 'recap', unreadOnly: false, kept: new Set<string>(), openId: null as string | null, selectionRevision: 0, open: (id: string) => { state.openId = id } }
   const stop = visitReports(() => state, (listener) => { changed = listener; return () => { changed = () => {} } })
   await Promise.resolve()
   assert.equal(state.openId, null)
@@ -31,7 +31,7 @@ test('a visit waits for readiness and the first eligible filtered report, then s
 
 test('explicit close, selection, and unmount win over queued defaults', async () => {
   for (const choice of ['close', 'restored', 'retained', 'unmount']) {
-    const state = { ready: true, inbox: createInbox([latest]), kind: 'all' as const, title: '', openId: null as string | null, selectionRevision: 0, open: (id: string) => { state.openId = id } }
+    const state = { ready: true, inbox: createInbox([latest]), kind: 'all' as const, title: '', unreadOnly: false, kept: new Set<string>(), openId: null as string | null, selectionRevision: 0, open: (id: string) => { state.openId = id } }
     if (choice === 'retained') state.openId = 'existing'
     const stop = visitReports(() => state, () => () => {})
     if (choice === 'retained') state.openId = null

@@ -19,12 +19,12 @@ test('on a report, enter and left open it, toward the reader on the left, and th
   assert.equal(reportsKey({ key: 'x' }, at('row')), null)
 })
 
-test('left and right change which kind of report is shown', () => {
-  assert.deepEqual(reportsKey({ key: 'ArrowRight' }, at('kind')), { do: 'kind', delta: 1 })
-  assert.deepEqual(reportsKey({ key: 'ArrowLeft' }, at('kind')), { do: 'kind', delta: -1 })
-  assert.deepEqual(reportsKey({ key: '/' }, at('kind')), { do: 'find' })
-  assert.equal(reportsKey({ key: 'Enter' }, at('kind')), null, 'enter presses the choice itself')
-  assert.equal(reportsKey({ key: 'r' }, at('kind')), null, 'no report has the keyboard')
+test('right shows only what is unread, and left shows all', () => {
+  assert.deepEqual(reportsKey({ key: 'ArrowRight' }, at('show')), { do: 'show', unread: true })
+  assert.deepEqual(reportsKey({ key: 'ArrowLeft' }, at('show')), { do: 'show', unread: false })
+  assert.deepEqual(reportsKey({ key: '/' }, at('show')), { do: 'find' })
+  assert.equal(reportsKey({ key: 'Enter' }, at('show')), null, 'enter presses the choice itself')
+  assert.equal(reportsKey({ key: 'r' }, at('show')), null, 'no report has the keyboard')
 })
 
 test('the title field keeps its letters, and enter reads the first match', () => {
@@ -58,21 +58,21 @@ test('in the reader, escape goes back, left and right or up and down step, and t
 test('escape steps back once: out of the reader, then out of the title filter, then on to the frame', () => {
   assert.deepEqual(reportsKey({ key: 'Escape' }, at('reader', { titleEmpty: false })), { do: 'close' }, 'the reader first, and the filter stays')
 
-  for (const where of ['row', 'kind', 'title', 'other'] as const) {
+  for (const where of ['row', 'show', 'title', 'other'] as const) {
     assert.deepEqual(reportsKey({ key: 'Escape' }, at(where, { titleEmpty: false })), { do: 'clear-title' }, where)
     assert.equal(reportsKey({ key: 'Escape' }, at(where)), null, `${where}: with nothing to step back from, the frame takes the keyboard home`)
   }
 })
 
 test('undo is there only while its line shows', () => {
-  for (const where of ['row', 'kind', 'reader', 'other'] as const) {
+  for (const where of ['row', 'show', 'reader', 'other'] as const) {
     assert.deepEqual(reportsKey({ key: 'u' }, at(where, { canUndo: true })), { do: 'undo' }, where)
     assert.equal(reportsKey({ key: 'u' }, at(where)), null, where)
   }
 })
 
 test("a key held with command, control or option is not the screen's", () => {
-  for (const where of ['row', 'kind', 'title', 'reader', 'other'] as const) {
+  for (const where of ['row', 'show', 'title', 'reader', 'other'] as const) {
     assert.equal(reportsKey({ key: 'r', meta: true }, at(where)), null, 'Command+R')
     assert.equal(reportsKey({ key: 'Backspace', meta: true }, at(where)), null)
     assert.equal(reportsKey({ key: 'ArrowRight', alt: true }, at(where)), null)

@@ -350,7 +350,7 @@ test('shell effect receipts bind the actual operation, scoped post-effect state 
   observed.overlay='dialog';await check(false,'ui','choose','ref','select');
   observed.overlay=null;observed.screen='work';await check(false,'ui','choose','ref','select');
   observed.screen='reports';observed.effect='choose';await check(false,'ui','choose','ref','select');
-  observed.controlStates=[{id:'reports-kind-all',enabled:true,checked:true}];await check(true,'ui','choose','ref','select');
+  observed.controlStates=[{id:'reports-show-all',enabled:true,checked:true}];await check(true,'ui','choose','ref','select');
   observed = { ...view, trail: [{ screen: 'home', selection: null }] };
   await check(false, 'ui', 'forward');
   await check(false, 'ui', 'drag', 'ref', 'other');
@@ -373,14 +373,14 @@ test('shell effect receipts bind the actual operation, scoped post-effect state 
 });
 
 test('public richer reader projects static state and rejects nested covered rows', async t => {
-  let observed = { ...view, selectedTab: 'work', selectedEntity: { kind: 'report', id: 'fixture-id' }, overlayStack: [], controlStates: [{ id: 'reports-kind-all', enabled: true, checked: 'mixed', expanded: false }], focusedControl: 'reports-kind-all' };
+  let observed = { ...view, selectedTab: 'work', selectedEntity: { kind: 'report', id: 'fixture-id' }, overlayStack: [], controlStates: [{ id: 'reports-show-all', enabled: true, checked: 'mixed', expanded: false }], focusedControl: 'reports-show-all' };
   const { run } = fixture(t, (_req, _body, root) => Response.json({ ok: true, windowId: 'fixture-window', home: root, view: observed }));
   const json = await run('ui', 'state', '--json');
   assert.equal(json.status, 0, json.stderr);
   assert.deepEqual(JSON.parse(json.stdout).view, observed);
   const human = await run('ui', 'state');
   assert.equal(human.status, 0, human.stderr);
-  assert.match(human.stdout, /reports-kind-all.*mixed.*collapsed/i);
+  assert.match(human.stdout, /reports-show-all.*mixed.*collapsed/i);
   observed = { ...view, controls: [], overlay: 'dialog', overlayStack: ['spotlight', 'dialog', 'submenu'] };
   assert.match((await run('ui', 'state')).stdout, /spotlight.*dialog.*submenu/);
   const nested = { ...observed };
@@ -389,13 +389,13 @@ test('public richer reader projects static state and rejects nested covered rows
   assert.equal(hidden.status, 0, hidden.stderr);
   assert.deepEqual(JSON.parse(hidden.stdout).view, { screen: 'home', revision: 1, visible: false, focus: null, overlay: null, selection: null });
   for (const malformed of [
-    { ...nested, selectedTab: 'work' }, { ...nested, controlStates: [{ id: 'reports-kind-all', enabled: true }] },
+    { ...nested, selectedTab: 'work' }, { ...nested, controlStates: [{ id: 'reports-show-all', enabled: true }] },
     { ...nested, overlayStack: ['private'] }, { ...nested, controls: view.controls },
     { ...view, overlayStack: ['dialog'] },
-    { ...view, focusedControl: 'reports-kind-all' },
+    { ...view, focusedControl: 'reports-show-all' },
     { ...view, selectedEntity: { kind: 'report', id: token } },
     { ...view, controlStates: [{ id: 'private', enabled: true }] },
-    { ...view, controlStates: [{ id: 'reports-kind-all', enabled: true, checked: 'yes' }] },
+    { ...view, controlStates: [{ id: 'reports-show-all', enabled: true, checked: 'yes' }] },
   ]) {
     observed = malformed;
     const rejected = await run('ui', 'state', '--json');

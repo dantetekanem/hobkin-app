@@ -49,7 +49,7 @@ export function chooseDigest(before:UiDriveObservation, issued:Control, usable:U
     if (kind==='category') {
       const listRoot=root.querySelector('[data-report-drive-root]')
       const list=drawn(listRoot) && committedReportList(listRoot)
-      return after.screen==='reports' && after.selection===null && !!list && !useReports.getState().sample && list.reports===useReports.getState().inbox.reports && list.category===target && list.routine===null && list.kind==='all' && !list.title && !list.selected
+      return after.screen==='reports' && after.selection===null && !!list && !useReports.getState().sample && list.reports===useReports.getState().inbox.reports && (target==='catch-up' ? list.kind===target : list.kind==='scheduled' && list.category===target) && list.routine===null && !list.title && !list.unread && !list.selected
     }
     if (kind==='report') {
       const article=root.querySelector('[data-report-drive-page]')

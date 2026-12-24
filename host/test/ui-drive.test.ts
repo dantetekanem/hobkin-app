@@ -193,7 +193,7 @@ test('shell projections validate only reviewed visible surfaces and exact observ
   await run(select,{...selected,screen:'work'},'invalid')
   await run(select,{...selected,overlay:'dialog'},'invalid')
   await run(select,{...selected,effect:'choose'},'unavailable')
-  await run(select,{...selected,effect:'choose',controlStates:[{id:'reports-kind-all',enabled:true,checked:true}]})
+  await run(select,{...selected,effect:'choose',controlStates:[{id:'reports-show-all',enabled:true,checked:true}]})
   await run(shell('choose',{ref:'r1',value:'open'}),selected,'invalid')
   await run(shell('press', { ref: 'r1', key: 'Enter' }), { ...view, controls, effect: 'press' })
   await run(shell('press', { ref: 'r1', key: 'ArrowDown' }), { ...spotlight, effect: 'press' })
@@ -473,7 +473,7 @@ test('the scripted app host routes a CLI open to its opted-in regular window and
 test('richer observed state is closed; nested protected stacks never expose underlying rows', async t => {
   const f = await fixture(t)
   const socket = await f.window()
-  const rich = { ...view, selectedTab: 'reviews', selectedEntity: { kind: 'report', id: 'fixture-id' }, overlayStack: [], controlStates: [{ id: 'reports-kind-all', enabled: true, checked: 'mixed', expanded: false }], focusedControl: 'reports-kind-all' }
+  const rich = { ...view, selectedTab: 'reviews', selectedEntity: { kind: 'report', id: 'fixture-id' }, overlayStack: [], controlStates: [{ id: 'reports-show-all', enabled: true, checked: 'mixed', expanded: false }], focusedControl: 'reports-show-all' }
   const observe = async (observed: object) => {
     const next = requested(socket)
     const pending = f.post({ v: 1, action: { kind: 'state' } })
@@ -487,7 +487,7 @@ test('richer observed state is closed; nested protected stacks never expose unde
     { ...rich, selectedEntity: { kind: 'report', id: 'a/b' } },
     { ...rich, overlayStack: Array(17).fill('dialog') }, { ...rich, overlayStack: ['private'] },
     { ...rich, controlStates: [{ id: 'private', enabled: true }] },
-    { ...rich, controlStates: [{ id: 'reports-kind-all', enabled: true, checked: 'yes' }] },
+    { ...rich, controlStates: [{ id: 'reports-show-all', enabled: true, checked: 'yes' }] },
     { ...rich, controlStates: [...rich.controlStates, ...rich.controlStates] },
   ]) assert.equal(isUiDriveView(malformed), false, JSON.stringify(malformed))
   const nested = { ...view, overlay: 'dialog', overlayStack: ['spotlight', 'dialog', 'submenu'] }

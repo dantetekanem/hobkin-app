@@ -6,13 +6,13 @@ vars == <<listed, pending, settled>>
 Reports == {"a", "b"}
 \* words: No report is removed initially.
 Init == listed = Reports /\ pending = {} /\ settled = {}
-\* code: ui/src/features/reports/inbox.ts:75
+\* code: ui/src/features/reports/inbox.ts:154
 \* words: Removing a listed report settles the previous pending removal.
 Remove == \E id \in listed: /\ listed' = listed \ {id} /\ pending' = {id} /\ settled' = settled \cup pending
-\* code: ui/src/features/reports/inbox.ts:82
+\* code: ui/src/features/reports/inbox.ts:161
 \* words: Undo restores only the currently pending report.
 Undo == /\ pending # {} /\ listed' = listed \cup pending /\ pending' = {} /\ UNCHANGED settled
-\* code: ui/src/features/reports/inbox.ts:89
+\* code: ui/src/features/reports/inbox.ts:168
 \* words: Expiry settles the pending removal.
 Expire == /\ pending # {} /\ settled' = settled \cup pending /\ pending' = {} /\ UNCHANGED listed
 \* words: The local inbox can remove, undo or settle.

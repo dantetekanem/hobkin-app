@@ -12,7 +12,7 @@ Init == wire = {} /\ visible = {}
 \* code: host/src/state-sync.ts:95
 \* words: The host publishes a filtered inventory from any subset of the fixture reports.
 Publish == \E rows \in SUBSET Reports: /\ wire' = Project(rows) /\ UNCHANGED visible
-\* code: ui/src/features/reports/store.ts:175
+\* code: ui/src/features/reports/store.ts:441
 \* words: The reports screen filters the published inventory again.
 Display == visible' = Project(wire) /\ UNCHANGED wire
 \* words: Publication and display may happen independently.

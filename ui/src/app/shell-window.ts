@@ -222,7 +222,7 @@ export function mountedShell(page: Document, drawn: Drawn, reachable: (node: HTM
   function reportChoices(obs:UiDriveObservation):Control[] {
     if(obs.screen!=='reports'||!obs.owner||obs.overlay||obs.overlayStack?.length||obs.surface||useReports.getState().sample)return []
     const scope=obs.owner as HTMLElement
-    const labels={ 'reports-kind-all':'All reports (select)', 'reports-kind-scheduled':'Scheduled reports (select)', 'reports-kind-done':'Work done reports (select)', 'report-full':'Full report (expand or collapse)' } as const
+    const labels={ 'reports-show-all':'All reports (select)', 'reports-show-unread':'Unread reports (select)', 'report-full':'Full report (expand or collapse)' } as const
     return (obs.controlStates??[]).flatMap(state=>{
       const nodes=[...scope.querySelectorAll<HTMLElement>('[data-ui-drive-control]')].filter(node=>node.getAttribute('data-ui-drive-control')===state.id&&usable(node))
       if(nodes.length!==1||!state.enabled)return []
