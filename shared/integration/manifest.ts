@@ -28,6 +28,9 @@ export interface IntegrationScreen {
   label: string
   /** Reviewed screen uses durable links and the current pet's still marks. */
   agentLinks?: true
+  /** The native conversation may read plain, display-only rows via the reviewed part's private <id>.agent-activity command.
+   * The public slice contains only agentActivity: { [durableId]: revision }, never the rows. */
+  agentActivity?: true
   /** What it holds, in a line, for the spotlight. */
   line: string
   /** Other names it is found by in the spotlight. */

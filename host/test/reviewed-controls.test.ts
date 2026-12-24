@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { Type } from 'typebox'
 import type { IntegrationScreen, ReviewedControlDescriptor } from '#shared/integration/manifest.ts'
 import { IntegrationHost, type IntegrationModule } from '../src/integration-host.ts'
 import { ReviewedWindow } from '../src/reviewed-window.ts'
@@ -48,6 +49,25 @@ test('only explicitly reviewed descriptors accompany the matching running screen
   assert.deepEqual(host.reviewedScreens(123), [])
   await host.setRunning('fixture', true)
   assert.deepEqual(host.reviewedScreens(123).map(({ controls }) => controls), pages.map(({ controls }) => controls))
+})
+
+test('the native timeline reads only an explicitly reviewed, private activity command', async t => {
+  const { load, window } = fixture(t)
+  const screens = [{ ...screen('timeline'), agentActivity: true as const }]
+  const app = manifest(screens)
+  const command = { description: 'Agent activity', runs: 'host' as const, args: Type.Object({ id: Type.String() }) }
+  const part = async (privateWindow?: true) => load({ folder:'fixture', external:true, window,
+    manifest: { ...app, commands:{ 'fixture.agent-activity': { ...command, privateWindow } } },
+    host: () => ({ handlers: { 'fixture.agent-activity': () => ({ items: [] }) } }),
+  })
+  const unguarded = await part()
+  assert.deepEqual(unguarded.reviewedScreens(123), [])
+  await unguarded.close()
+  const guarded = await part(true)
+  t.after(() => guarded.close())
+  assert.equal(guarded.reviewedScreens(123)[0]?.agentActivity, true)
+  await guarded.setRunning('fixture', false)
+  assert.deepEqual(guarded.reviewedScreens(123), [])
 })
 
 test('same-label reviewed controls survive by distinct ids while duplicate ids are rejected', async t => {

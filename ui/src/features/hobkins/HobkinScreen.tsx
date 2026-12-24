@@ -1,3 +1,5 @@
+import { interleaveActivity, type ActivityRow } from '@/integration/agent-activity.ts'
+import { useIntegrationActivity } from './use-integration-activity.ts'
 import { agentSlashLenses } from '@/app/chat-window.ts'
 import { nativeEntryMatches } from '@/features/agent-activity/saved-authority.ts'
 import { AnimatePresence, motion, useIsPresent } from 'motion/react'
@@ -358,13 +360,14 @@ function Part({ id, split, prepared, sent, sending, recall, beside = false }: Pa
   const { read, turns, sending: shownSending } = useShownTurns(conversation, hobkin, sent, sending)
   // The live turn's steps: the one in flight, or the one just over until a read has its answer. The host keeps them.
   const liveRun = turns.find((turn) => turn.live)?.run ?? null
-  // The face reads only the mood the live turn's steps give it. The tasks line and the conversation read the steps themselves.
   const stepsMood = useStepsMood(liveRun)
-  const mood = hobkin?.state === 'working' ? stepsMood : 'idle'
+  const contributions = useIntegrationActivity(id)
+  const active = contributions.some(row => row.style === 'working')
+  const mood = hobkin?.state === 'working' ? stepsMood : active ? 'thinking' : 'idle'
 
   return (
     <PartFrame identity={hobkin && ownerEpoch ? { agent: hobkinAgentId(id), createdAt: hobkin.createdAt, epoch: ownerEpoch } : undefined}>
-      <Header id={id} hobkin={hobkin} state={state} mood={mood} split={split} />
+      <Header id={id} hobkin={hobkin} state={state} mood={mood} split={split} active={active} />
       {/* Its tasks, schedules and loaded skills from all the turns hobkin holds, in sight above the conversation, each
           opening over it: every agent's page has the same lines. Its agents are under its input (SubagentActivity). */}
       <AgentLines agentId={hobkinAgentId(id)} hue={hueOf(id)} className="mx-[var(--page-gutter,10%)]" />
@@ -373,6 +376,7 @@ function Part({ id, split, prepared, sent, sending, recall, beside = false }: Pa
         split={split}
         prepared={prepared}
         turns={turns}
+        contributions={contributions}
         cwd={hobkin?.cwd}
         sending={shownSending}
         problem={problem}
@@ -471,7 +475,8 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 const HOBKIN_END = 'Its turn stops and it leaves the list. Its conversation stays on disk.'
 
 /** The hobkin's header: its face, its name, renamed in place, and what it runs on. */
-function Header({ id, hobkin, state, mood, split }: { id: string; hobkin: HobkinSummary | undefined; state: PageState; mood: ReturnType<typeof doingOf>['mood']; split: boolean }) {
+function Header({ id, hobkin, state, mood, split, active }: { id: string; hobkin: HobkinSummary | undefined; state: PageState; mood: ReturnType<typeof doingOf>['mood']; split: boolean; active: boolean }) {
+  const working = active || hobkin?.state === 'working'
   const agent = useAgent(hobkinAgentId(id))
   const pal = usePalKind(id, hobkin)
   const warning = useNewHobkin((store) => store.started?.id === id ? store.started.warning : null)
@@ -494,9 +499,9 @@ function Header({ id, hobkin, state, mood, split }: { id: string; hobkin: Hobkin
       face={
         // On Claude Code or Antigravity the companion pal stands beside the face, and while it waits long they fall asleep together.
         pal ? (
-          <Pals pal={pal} id={id} hue={hueOf(id)} size={48} mood={mood} working={hobkin?.state === 'working'} restingSince={hobkin?.waiting ? Date.parse(hobkin.waiting.since) : undefined} />
+          <Pals pal={pal} id={id} hue={hueOf(id)} size={48} mood={mood} working={working} restingSince={!working && hobkin?.waiting ? Date.parse(hobkin.waiting.since) : undefined} />
         ) : (
-          <AgentHood hue={hueOf(id)} size={48} mood={mood} working={hobkin?.state === 'working'} />
+          <AgentHood hue={hueOf(id)} size={48} mood={mood} working={working} />
         )
       }
       title={title}
@@ -512,10 +517,10 @@ function Header({ id, hobkin, state, mood, split }: { id: string; hobkin: Hobkin
 }
 
 /** A row of the conversation, a run of its schedules, or the row that reads the live turn's older steps from its run's saved session. */
-type ShownRow = PageRow | RunsRow | { kind: 'older'; key: 'older' }
+type ShownRow = PageRow | ActivityRow | RunsRow | { kind: 'older'; key: 'older' }
 
 /** When a row happened, for the schedules' runs to stand among the rows (`withRuns`). Thinking is now, after every run. */
-function rowTime(row: PageRow): number | null {
+function rowTime(row: PageRow | ActivityRow): number | null {
   if (row.kind === 'thinking') return Infinity
   if (row.kind === 'step') return atOf(row.step) ?? null
   return row.at
@@ -530,6 +535,7 @@ interface ConversationProps {
   split: boolean
   /** It was made ready unseen: it draws first the turns that drew, kept with its page. */
   prepared: boolean
+  contributions: readonly ActivityRow[]
   turns: readonly ShownTurn[]
   cwd?: string
   /** The message on its way to the host now. */
@@ -552,7 +558,7 @@ const Conversation = memo(function Conversation(props: ConversationProps) {
   return windowedSteps() ? <WindowedConversation {...props} /> : <ConversationRows {...props} />
 })
 
-function ConversationRows({ id, split, prepared, turns, cwd, sending, problem, loading }: ConversationProps) {
+function ConversationRows({ id, split, prepared, turns, contributions, cwd, sending, problem, loading }: ConversationProps) {
   const still = useStill()
   const live = useHasHost()
   // A kept page opens again where the reader left it (`KeptPage`). Hiding runs this cleanup before the page is hidden.
@@ -586,9 +592,9 @@ function ConversationRows({ id, split, prepared, turns, cwd, sending, problem, l
   const drawTurns = useMemo(() => rowsForTurns(turns), [turns])
   const rows = useMemo(() => {
     const said = drawTurns({ sending, activity: liveTurnSteps(activity, cwd, older.steps), finished })
-    const page: readonly ShownRow[] = drawnRows(withRuns(said, runs, rowTime))
+    const page = drawnRows(withRuns(interleaveActivity(said, contributions, rowTime), runs, rowTime))
     return offersOlder && job ? withEarlier(page, (row) => row.kind === 'step' && row.key.startsWith(`${job}:`), OLDER_ROW) : page
-  }, [drawTurns, sending, activity, older.steps, cwd, offersOlder, job, runs, finished])
+  }, [drawTurns, sending, activity, older.steps, cwd, offersOlder, job, runs, finished, contributions])
   // A long conversation draws only its newest rows, with a row above them for the ones before (newest.ts). The step
   // being read stays where it was when older steps come.
   const newest = useNewest(id, rows, { pinned: scroll.pinned, scroller: scroll.scroller, matches: (row, run, id) => row.kind === 'step' && row.run === run && row.step.entries.some(entry => nativeEntryMatches(run, entry, id)) })
@@ -629,6 +635,8 @@ function ConversationRows({ id, split, prepared, turns, cwd, sending, problem, l
                   </StepJob.Provider>
                 ) : row.kind === 'answer' ? (
                   <Answer key={row.key} id={id} turn={row.turn} finished={finished} at={row.at} ask={dressable.has(row.key)} />
+                ) : row.kind === 'integration' ? (
+                  <IntegrationItem key={row.key} row={row} />
                 ) : row.kind === 'schedule' ? (
                   <ScheduleRunsItem key={row.key} row={row} />
                 ) : null,
@@ -651,6 +659,25 @@ function ConversationRows({ id, split, prepared, turns, cwd, sending, problem, l
   )
 }
 
+/** External text has no message id, reply actions, markup parser, gloss hooks or model turn. */
+function IntegrationItem({ row }: { row: ActivityRow }) {
+  const working = row.style === 'working'
+  return (
+    <li data-step="note" tabIndex={-1} className={cn('w-full min-w-0 text-left', STEP)}>
+      <Stamped at={row.at} line="note">
+        <div className="flex min-w-0 items-center gap-2 text-[12px] text-muted-foreground">
+          {working ? <span aria-hidden="true" className="aa-running size-1.5 shrink-0 rounded-full bg-current" /> : null}
+          <span className="truncate" title={row.title}>{row.title}</span>
+        </div>
+        <p role={working ? 'status' : undefined} className={cn('whitespace-pre-wrap [overflow-wrap:anywhere]',
+          row.style === 'reply' ? TRANSCRIPT_PROSE : 'text-[13px] leading-snug', row.style === 'step' && 'text-muted-foreground')}>
+          {row.text}
+        </p>
+      </Stamped>
+    </li>
+  )
+}
+
 const rowKey = (row: ShownRow) => row.key
 /**
  * How tall a row not drawn yet is guessed to be in a list `width` pixels wide: a message and an answer by their words, a
@@ -661,6 +688,7 @@ function rowHeight(row: ShownRow, width: number, fullWidth = false): number {
   if (row.kind === 'said') return bubbleHeight(row.text, width, fullWidth)
   if (row.kind === 'answer') return (row.turn.reply ? textHeight(row.turn.reply, rowTextWidth(width) * 0.92) : 0) + (whyOf(row.turn) ? 20 : 0) + (row.turn.antigravityHandoff ? 84 : 0)
   if (row.kind === 'step') return stepHeight(row.step, width)
+  if (row.kind === 'integration') return 22 + textHeight(row.text, rowTextWidth(width))
   return 36
 }
 /** Every row drawn is one the keyboard can stand on. */
@@ -677,7 +705,7 @@ const SPACING = { gap: 12, top: 8, bottom: 12 }
  * are read from its run's saved session by themselves as the place they go comes near the view, and asked again as the
  * feed lets steps go only while they are in view or near it.
  */
-function WindowedConversation({ id, split, prepared, turns, cwd, sending, problem, loading }: ConversationProps) {
+function WindowedConversation({ id, split, prepared, turns, contributions, cwd, sending, problem, loading }: ConversationProps) {
   const still = useStill()
   const live = useHasHost()
   const run = turns.find((turn) => turn.live)?.run ?? null
@@ -693,8 +721,8 @@ function WindowedConversation({ id, split, prepared, turns, cwd, sending, proble
   const drawTurns = useMemo(() => rowsForTurns(turns), [turns])
   const rows = useMemo(() => {
     const said = drawTurns({ sending, activity: liveTurnSteps(activity, cwd, older.steps), finished })
-    return drawnRows(withRuns(said, schedules, rowTime) as readonly ShownRow[])
-  }, [drawTurns, sending, activity, older.steps, cwd, schedules, finished])
+    return drawnRows(withRuns(interleaveActivity(said, contributions, rowTime), schedules, rowTime))
+  }, [drawTurns, sending, activity, older.steps, cwd, schedules, finished, contributions])
   const estimate = useCallback((row: ShownRow, width: number) => rowHeight(row, width, split), [split])
   const list = useWindowedList({ name: hobkinAgentId(id), rows, keyOf: rowKey, estimate, walkable: canStand, spacing: SPACING, activityIdentity: (row, run, id) => row.kind === 'step' && row.run === run && row.step.entries.some(entry => nativeEntryMatches(run, entry, id)) })
   const { scroll } = list
@@ -731,6 +759,8 @@ function WindowedConversation({ id, split, prepared, turns, cwd, sending, proble
         </StepJob.Provider>
       ) : row.kind === 'answer' ? (
         <Answer id={id} turn={row.turn} finished={finished} at={row.at} ask={dressable.has(row.key)} />
+      ) : row.kind === 'integration' ? (
+        <IntegrationItem row={row} />
       ) : row.kind === 'schedule' ? (
         <ScheduleRunsItem row={row} />
       ) : null,

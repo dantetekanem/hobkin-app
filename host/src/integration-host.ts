@@ -119,8 +119,16 @@ function reviewedControlScreens(module: IntegrationModule): readonly Integration
     seen.add(screen.id)
     const { id, label, line, keywords } = screen
     const controls = screen.controls
+    const agentActivity = screen.agentActivity === true
+    if (agentActivity) {
+      const read = module.manifest.commands[`${module.manifest.id}.agent-activity`]
+      if (!module.external || !module.window || read?.runs !== 'host' || read.privateWindow !== true || read.hobkin) {
+        throw Error('Agent activity requires a reviewed screen and a private window read command.')
+      }
+    }
     const captured = { id, label, line, keywords: Object.freeze([...keywords]),
       ...(screen.agentLinks === true ? { agentLinks: true as const } : {}),
+      ...(agentActivity ? { agentActivity: true as const } : {}),
     }
     if (controls === undefined) return Object.freeze(captured)
     if (!module.external || !module.window) throw Error('Control descriptors require a reviewed external screen asset.')
