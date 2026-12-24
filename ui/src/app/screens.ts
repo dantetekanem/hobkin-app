@@ -61,7 +61,10 @@ let held: { parts: readonly unknown[]; list: readonly ScreenDefinition[] } | nul
 export function screens(): readonly ScreenDefinition[] {
   const own = partScreens()
   if (held?.parts === own) return held.list
-  const list = [...BEFORE_INTEGRATIONS, ...own.map(({ id, label, icon, integration }) => ({ id, label, icon, integration })), ...AFTER_INTEGRATIONS] as const
+  const named = ({ id, label, icon, integration }: (typeof own)[number]) => ({ id, label, icon, integration })
+  const [home, ...core] = BEFORE_INTEGRATIONS
+  const list = [home, ...own.filter(s => s.placement === 'top').map(named), ...core,
+    ...own.filter(s => s.placement !== 'top').map(named), ...AFTER_INTEGRATIONS] as const
   held = { parts: own, list }
   return list
 }

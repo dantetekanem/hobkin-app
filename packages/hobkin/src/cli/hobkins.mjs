@@ -1,4 +1,5 @@
 import { staleChat } from './chat-send-native.mjs';
+import { RestrictedSessions, enforceHold, releaseHold, withIntegrationReturn } from './restricted-sessions.mjs';
 import { waitingPlacement } from './chat-waiting-placement.mjs';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
@@ -467,6 +468,7 @@ export async function workspaceDispatch(root, job, onAllow) {
 }
 
 export class Hobkins {
+  restricted = new RestrictedSessions(this);
   // Each hobkin's turn in flight, settled once its record is updated.
   ending = new Map();
   macTurns = new Map();
@@ -528,10 +530,14 @@ export class Hobkins {
       state.hobkins ??= {};
       const result = update(state.hobkins, state);
       // A manual turn, wake, handoff, engine change or end supersedes a quota wait atomically.
-      for (const record of Object.values(state.hobkins)) pruneAgentQuota(record);
+      for (const record of Object.values(state.hobkins)) {
+        enforceHold(record);
+        pruneAgentQuota(record);
+      }
       return { result: copy(result), records: copy(state.hobkins), mail: copy(state.hobkinMail ?? {}) };
     });
     Object.assign(this, { records, mail });
+    this.restricted.changed();
     return result;
   }
 
@@ -540,6 +546,7 @@ export class Hobkins {
     const at = this.at();
     await this.change((hobkins, state) => {
       for (const record of Object.values(hobkins)) {
+        releaseHold(record, 'The read-only session was interrupted by a restart. No work was authorized.');
         const run = state.runs[record.run];
         if (record.state !== 'working' || run?.status === 'running') continue;
         expireChildGrant(record);
@@ -1025,7 +1032,7 @@ export class Hobkins {
     if (record.state === 'waiting') {
       const next = await this.change(hobkins => {
         const current = hobkins[id];
-        if (current?.state !== 'waiting') return null;
+        if (current?.state !== 'waiting' || current.readOnlyHold) return null;
         Object.assign(current, { state: 'working', turns: current.turns + 1, run: turnRunId(id, current.turns + 1), waiting: null, count: randomUUID() });
         return current;
       });
@@ -1129,6 +1136,7 @@ export class Hobkins {
       ...(!from && (n === 1 || moving) && record.compute?.subagentMachine ? { subagentCompute: { ...record.compute.subagentMachine, project: record.compute.project, revision: record.compute.revision, relativeCwd: record.compute.relativeCwd } } : {}),
     };
     let experiment;
+    let includedReturn = false;
     const { work } = this.runner.startTracked(request, async signal => {
       const admitted = Date.now();
       // An end that came before this run was admitted had nothing to stop, so the turn stops itself.
@@ -1162,6 +1170,10 @@ export class Hobkins {
       news?.told();
       // This is a host-owned capability update, not text supplied by the user or the review. Old saved conversations still need it.
       if (!from && promptOverride === undefined && n > 1 && !words.startsWith('/')) words = reviewActionGuidance(this.root, record.id) + words;
+      if (record.integrationReturn && !moving && promptOverride === undefined && !from && !asked.startsWith('/')) {
+        words = withIntegrationReturn(words, record);
+        includedReturn = true;
+      }
       if (beforeFirstModel) {
         if (signal.aborted || this.records[record.id]?.run !== runId) throw Error('The approved first turn ended before dispatch.');
         beforeFirstModel(current, binding);
@@ -1199,7 +1211,7 @@ export class Hobkins {
     });
     const ended = work.then(async run => {
       if (this.readyRuns.get(runId) === inbox) this.readyRuns.delete(runId);
-      await this.finishTurn(record.id, runId, run);
+      await this.finishTurn(record.id, runId, run, includedReturn);
       if (!experiment || run?.status !== 'completed') return;
       const { proposal, cwd, revision } = experiment;
       try {
@@ -1227,13 +1239,14 @@ export class Hobkins {
   }
 
   /** The turn is over, so the hobkin waits, unseen, with how it ended. One the user ended stays ended. */
-  finishTurn(id, runId, run) {
+  finishTurn(id, runId, run, includedReturn = false) {
     const at = this.at();
     // hobkin stopping cuts the turn off, as a crash does, and the next start reads it the same way.
     const stopping = this.runner.stopped && cutOff(run);
     return this.change(hobkins => {
       const record = hobkins[id];
       if (record?.state !== 'working' || record.run !== runId) return;
+      if (includedReturn && run?.status === 'completed') delete record.integrationReturn;
       expireChildGrant(record);
       Object.assign(record, {
         state: 'waiting', run: null,
@@ -1825,7 +1838,7 @@ export class Hobkins {
         const next = await this.change((hobkins, state) => {
           const current = hobkins[to];
           const [mail] = Object.values(state.hobkinMail ?? {}).filter(item => item.to === to).sort((a, b) => a.n - b.n);
-          if (current?.state !== 'waiting' || current.compute || !mail || this.runner?.stopped) return null;
+          if (current?.state !== 'waiting' || current.readOnlyHold || current.compute || !mail || this.runner?.stopped) return null;
           delete state.hobkinMail[mail.id];
           // The turn holds the message's count, so what it sends follows from the same word of the user.
           Object.assign(current, { state: 'working', turns: current.turns + 1, run: turnRunId(to, current.turns + 1), waiting: null, count: mail.count });

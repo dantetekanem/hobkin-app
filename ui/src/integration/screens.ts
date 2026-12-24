@@ -5,6 +5,7 @@ import { hostStore } from '../lib/host/client.ts'
 import type { ReviewedScreen } from '#shared/protocol/messages.ts'
 import type { ReviewedControlDescriptor } from '#shared/integration/manifest.ts'
 import { reviewedControlsInvitation, type ReviewedControlReceipt, type ReviewedControlView } from '#shared/integration/reviewed-controls.ts'
+import { durableTarget, markFor } from './agent-links.ts'
 import { ReviewedFrameControls } from './reviewed-frame-controls.ts'
 import { integrationRunning, windowParts, type IntegrationCatalog } from './registry.ts'
 
@@ -20,6 +21,7 @@ export interface PartScreen {
   component: ComponentType
   /** Only a host-reviewed iframe (not a bundled component) has this URL. */
   reviewedUrl?: string
+  placement?: 'top'
   /** Static host-reviewed descriptors; bundled screens do not participate in the frame bridge. */
   controls?: readonly ReviewedControlDescriptor[]
 }
@@ -133,6 +135,22 @@ function ReviewedFrame({ screen }: { screen: ReviewedScreen }) {
     observer.observe(document.documentElement, { attributes: true, attributeFilter: appearanceAttributes })
     const listen = (event: MessageEvent) => {
       const own = frame.current?.contentWindow
+      if (own && screen.agentLinks && event.source === own && frame.current?.isConnected) {
+        const current = () => frame.current?.contentWindow === own && frame.current.isConnected && frame.current.getAttribute('src') === screen.url
+        const clicked = document.activeElement === frame.current && navigator.userActivation?.isActive === true
+        const target = durableTarget(event, own, clicked, hostStore.getState().snapshot.hobkins ?? [])
+        if (target) void import('../app/view-store.ts').then(({ useView }) => {
+          if (current() && useView.getState().screen === screen.id) useView.getState().openAgentCanvas(target)
+        })
+        if (event.data?.type === 'hobkin:agent-marks' && Array.isArray(event.data.ids) && event.data.ids.length <= 48 && event.ports[0]) {
+          const port = event.ports[0]
+          void import('../features/settings/store.ts').then(({ useSettings }) => {
+            if (!current()) return
+            const { pet, customPets } = useSettings.getState()
+            port.postMessage(event.data.ids.map((id: string) => markFor(id, pet, customPets)))
+          }).finally(() => port.close())
+        }
+      }
       const text = own ? askFromFrame(event, own) : null
       // Dynamic, because Widgets reaches back to this module through the chat and view stores.
       if (text) void import('../features/home/Widgets.tsx').then(({ askHobkin }) => askHobkin(text))
@@ -142,7 +160,7 @@ function ReviewedFrame({ screen }: { screen: ReviewedScreen }) {
       observer.disconnect()
       window.removeEventListener('message', listen)
     }
-  }, [])
+  }, [screen])
   return createElement('iframe', {
     ref: attach, onLoad: loaded, title: screen.label, src: screen.url, sandbox: 'allow-scripts',
     'data-ui-drive-reviewed-frame': '',
@@ -168,7 +186,7 @@ export function partScreens(): readonly PartScreen[] {
     if (!integrationRunning(catalog, screen.integration)) continue
     if (!/^http:\/\/127\.0\.0\.1:\d+\/reviewed-window\/[a-f0-9]{64}#/.test(screen.url) || screens.some(other => other.id === screen.id)) continue
     // Preserve the iframe and its document when another integration is paused or resumed.
-    const key = JSON.stringify([screen.integration, screen.id, screen.url, screen.label, screen.controls])
+    const key = JSON.stringify([screen.integration, screen.id, screen.url, screen.label, screen.controls, screen.agentLinks])
     const component = held?.frames.get(key) ?? (() => createElement(ReviewedFrame, { screen }))
     frames.set(key, component)
     screens.push({ ...screen, icon: Puzzle, component, reviewedUrl: screen.url })

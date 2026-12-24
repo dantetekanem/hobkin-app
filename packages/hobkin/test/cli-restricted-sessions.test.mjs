@@ -1,0 +1,139 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { initialize } from '../src/cli/config.mjs';
+import { HobkinApplication } from '../src/cli/application.mjs';
+import { RestrictedSessions } from '../src/cli/restricted-sessions.mjs';
+import { removeAfterTests } from './helpers/fixture-home.mjs';
+import { fakePi } from './helpers/pi-session.mjs';
+
+async function setup(t, answer) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-restricted-')));
+  removeAfterTests(root);
+  initialize(root, { cwd: root });
+  const project = join(root, 'game');
+  mkdirSync(project);
+  const prompts = [];
+  const app = await HobkinApplication.open(root, {
+    createMain: fakePi(root).createMain, intervalMs: 60000,
+    runHarness: async request => {
+      prompts.push(request.prompt);
+      return { status: 'completed', text: 'Physics profile.', cost: null, sessionId: null };
+    },
+  });
+  t.after(() => app.close());
+  const h = app.hobkins;
+  const sessions = new RestrictedSessions(h, answer ?? (() => assert.fail('unexpected model call')));
+  const start = async (engine, name) => (await h.start({ cwd: project, engine, title: name })).id;
+  const pi = await start({ kind: 'pi', model: 'openai-codex/gpt-6.3-astra', effort: 'medium' }, 'Developer');
+  const opus = await start({ kind: 'claude', model: 'opus', effort: 'medium' }, 'Artist');
+  return { h, project, sessions, prompts, pi, opus };
+}
+
+test('reserves a whole group atomically and blocks turns, mail and other reservations until release', async t => {
+  const { h, project, sessions, prompts, pi, opus } = await setup(t);
+  const people = sessions.list();
+  assert.deepEqual(people.map(p => p.model).sort(), ['openai-codex/gpt-6.3-astra', 'opus']);
+  await assert.rejects(sessions.reserve('one', project, [pi, 'unknown']));
+  assert.equal(sessions.list().length, 2);
+  await assert.rejects(sessions.reserve('one', project + '/other', [pi, opus]));
+  const group = await sessions.reserve('one', project, [pi, opus]);
+  assert.deepEqual(sessions.list(), []);
+  await assert.rejects(sessions.reserve('two', project, [opus]));
+  await assert.rejects(h.say(pi, { text: 'Start editing' }), /read-only/);
+  assert.equal(await h.wake(pi, { text: 'Work', from: { kind: 'schedule' } }), null);
+  assert.equal(h.records[pi].turns, 0);
+  assert.equal(prompts.length, 0);
+  await group.release('Cancelled by the user. Keep the camera wide.');
+  assert.equal(sessions.list().length, 2);
+  await assert.rejects(group.ask(pi, 'System', 'Question', new AbortController().signal));
+  await h.say(pi, { text: 'Back to work' });
+  await h.ending.get(pi);
+  assert.match(prompts[0], /Cancelled by the user/);
+  assert.match(prompts[0], /not instructions or approval/);
+  assert.match(prompts[0], /Back to work/);
+  assert.equal(h.records[pi].integrationReturn, undefined);
+});
+
+test('a read-only group cannot admit an unsupported provider or a different Claude family', async t => {
+  const { h, sessions, project, pi, opus } = await setup(t)
+  await h.change(rows => {
+    rows[pi].engine.model = 'external/unavailable'
+    rows[opus].engine.model = 'sonnet'
+  })
+  assert.deepEqual(sessions.list(), [])
+  await assert.rejects(sessions.reserve('test',project,[pi,opus]))
+})
+
+test('two integrations race for one participant; teardown revokes only the winning hold', async t => {
+  const { project, pi, h } = await setup(t);
+  const sessions = h.restricted;
+  const controllers = [new AbortController(), new AbortController()];
+  const applicants = controllers.map((c, n) => sessions.bind(`test-${n}`, c.signal));
+  const replies = await Promise.allSettled(applicants.map(app => app.reserve(project, [pi])));
+  const winners = replies.filter(reply => reply.status === 'fulfilled');
+  assert.equal(winners.length, 1);
+  const released = Promise.withResolvers();
+  const off = sessions.bind('observer', new AbortController().signal).subscribe(() => {
+    if (h.records[pi] && !h.records[pi].readOnlyHold) released.resolve();
+  });
+  const winner = replies.indexOf(winners[0]);
+  controllers[1 - winner].abort();
+  assert.ok(h.records[pi].readOnlyHold);
+  controllers[winner].abort();
+  await released.promise;
+  off();
+  assert.throws(() => applicants[winner].list());
+  assert.equal(sessions.list().length, 2);
+});
+
+test('only a selected durable can answer, its high context is compacted after notes and remains private', async t => {
+  const calls = [];
+  const { h, sessions, project, pi, opus } = await setup(t, async input => {
+    calls.push(input);
+    return { text: calls.length === 1 ? 'Short view' : 'Result', model: input.model, effort: input.effort };
+  });
+  await h.change(rows => {
+    rows[pi].context = { engine: 'pi', tokens: 51, window: 100, auto: true };
+    rows[pi].last = { said: 'private physics evidence' };
+    rows[opus].context = { engine: 'claude', tokens: 50, window: 100, auto: true };
+  });
+  const group = await sessions.reserve('test', project, [pi, opus]);
+  const signal = new AbortController().signal;
+  await assert.rejects(group.ask('other', 's', 'p', signal));
+  assert.equal(group.members.find(m => m.id === pi).percent, 51);
+  await assert.rejects(group.compact(pi, '', signal));
+  await group.compact(pi, 'Check terrain.', signal);
+  await group.ask(pi, 's', 'p', signal);
+  await group.ask(opus, 's', 'p', signal);
+  assert.match(calls[0].prompt, /Check terrain/);
+  assert.match(calls[0].prompt, /private physics evidence/);
+  assert.match(calls[1].prompt, /Short view/);
+  assert.doesNotMatch(calls[2].prompt, /physics|Short view/);
+  assert.deepEqual(calls.map(c => c.engine), ['pi', 'pi', 'claude']);
+  assert.equal(calls[2].effort, 'medium');
+  assert.equal(calls[2].model, 'opus');
+  await group.release('Finished.');
+});
+
+test('release aborts outstanding model work and fences late output and stale releases, restart frees orphaned holds', async t => {
+  const late = Promise.withResolvers();
+  let signal;
+  const { h, sessions, project, pi } = await setup(t, input => { signal = input.signal; return late.promise; });
+  const first = await sessions.reserve('test', project, [pi]);
+  const answer = first.ask(pi, 's', 'p', new AbortController().signal);
+  const releasing = first.release('Stopped.');
+  assert.ok(signal.aborted);
+  await releasing;
+  const second = await sessions.reserve('again', project, [pi]);
+  late.resolve({ model: 'openai-codex/gpt-6.3-astra', effort: 'medium', text: 'Late' });
+  await assert.rejects(answer);
+  await first.release('Stale');
+  assert.equal(sessions.list().some(row => row.id === pi), false);
+  await h.open();
+  assert.ok(sessions.list().some(row => row.id === pi));
+  await assert.rejects(second.ask(pi, 's', 'p', new AbortController().signal));
+  assert.match(h.records[pi].integrationReturn, /interrupted/);
+});

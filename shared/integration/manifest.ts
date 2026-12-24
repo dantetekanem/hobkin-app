@@ -26,6 +26,10 @@ export interface IntegrationScreen {
   /** Unique across the app, and never a core screen's id. */
   id: string
   label: string
+  /** Request the front of the first menu row, after Home. User visibility still wins. */
+  placement?: 'top'
+  /** Reviewed screen uses durable links and the current pet's still marks. */
+  agentLinks?: true
   /** What it holds, in a line, for the spotlight. */
   line: string
   /** Other names it is found by in the spotlight. */

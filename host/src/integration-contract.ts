@@ -162,6 +162,30 @@ export interface HostReviews {
   onChange?(listener: () => void): () => void
 }
 
+/** A local agent taking a temporary, tool-free branch of its current conversation. */
+export interface RestrictedMember {
+  id: string
+  name: string
+  project: string
+  engine: 'pi' | 'claude'
+  model: string
+  effort: string
+  percent: number
+}
+
+export interface RestrictedGroup {
+  members: RestrictedMember[]
+  ask(id: string, system: string, prompt: string, signal: AbortSignal): Promise<{ text: string; model: string; effort: string }>
+  compact(id: string, notes: string, signal: AbortSignal): Promise<void>
+  release(outcome: string): Promise<void>
+}
+
+export interface RestrictedAgents {
+  list(): RestrictedMember[]
+  subscribe(listener: () => void): () => void
+  reserve(project: string, ids: string[]): Promise<RestrictedGroup>
+}
+
 export interface HostContext {
   readonly reviews?: HostReviews
   /** The integration's id, its folder's name. */
@@ -179,6 +203,8 @@ export interface HostContext {
   connected(): boolean
   /** hobkin's application. Throws `Unavailable`, with the reason, while hobkin is not open in this host. */
   hobkin(): WorkApp
+  /** Local waiting agents only. A reservation forbids ordinary turns until released. */
+  restrictedAgents?(): RestrictedAgents
   /** The folder hobkin's home data is in. Throws `Unavailable` while hobkin is not open. */
   dataRoot(): string
   /** Serves a local file or folder over a keyed loopback Canvas URL for `owner`, keeping `file://` off remote pages. */

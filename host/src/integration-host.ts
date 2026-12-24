@@ -7,7 +7,7 @@ import { REVIEWED_CONTROL_ROLES, type IntegrationManifest, type IntegrationScree
 import type { PullRequest } from '#shared/protocol/pulls.ts'
 import { cleanGlosses, MOST_GLOSSES, type Dressing, type Gloss, type Spoken } from '#shared/protocol/replies.ts'
 import { Unavailable, type CommandHooks } from './commands.ts'
-import type { AgentTool, CommandCall, CommandDone, CommandSource, HookedCall, HostContext, HostPart, HostPartFactory, Merged, OperatorCollection, OperatorCollectionQuery, Reply, ToolCall, ToolHooks } from './integration-contract.ts'
+import type { AgentTool, CommandCall, CommandDone, CommandSource, HookedCall, HostContext, HostPart, HostPartFactory, Merged, OperatorCollection, OperatorCollectionQuery, Reply, RestrictedAgents, ToolCall, ToolHooks } from './integration-contract.ts'
 import { REPOSITORY_ROOT } from './home.ts'
 import { IntegrationPauses } from './integration-pauses.ts'
 import { collectionData, collectionFailure, collectionQuery, operatorCollections, qualifiedCollection, type CollectionReadResult } from './integration-collections.ts'
@@ -119,7 +119,10 @@ function reviewedControlScreens(module: IntegrationModule): readonly Integration
     seen.add(screen.id)
     const { id, label, line, keywords } = screen
     const controls = screen.controls
-    const captured = { id, label, line, keywords: Object.freeze([...keywords]) }
+    const captured = { id, label, line, keywords: Object.freeze([...keywords]),
+      ...(screen.placement === 'top' ? { placement: 'top' as const } : {}),
+      ...(screen.agentLinks === true ? { agentLinks: true as const } : {}),
+    }
     if (controls === undefined) return Object.freeze(captured)
     if (!module.external || !module.window) throw Error('Control descriptors require a reviewed external screen asset.')
     if (!Array.isArray(controls) || controls.length < 1 || controls.length > 24) throw Error('Invalid reviewed control descriptors.')
@@ -482,6 +485,12 @@ export class IntegrationHost {
         changed: () => { if (part && entry.active?.part === part && !lifetime.signal.aborted) options.changed() },
         connected: () => !lifetime.signal.aborted && options.connected(),
         hobkin: options.hobkin,
+        restrictedAgents: () => {
+          checkRunning()
+          const app: WorkApp & { hobkins?: { restricted?: { bind(source: string, lifetime: AbortSignal): RestrictedAgents } } } = options.hobkin()
+          if (!options.live || !app.hobkins?.restricted) throw new Unavailable('Read-only agent sessions need a live local host.')
+          return app.hobkins.restricted.bind(id, lifetime.signal)
+        },
         dataRoot: options.dataRoot,
         ...(options.openLocalFile ? { openLocalFile: options.openLocalFile } : {}),
         snapshotWork: options.snapshotWork,

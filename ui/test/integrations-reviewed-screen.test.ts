@@ -27,6 +27,28 @@ test('a reviewed external screen opens from Settings → Integrations', () => {
   assert.equal(useView.getState().screen, 'workbook')
 })
 
+test('a pinned reviewed screen follows Home, still honors hiding, and only its user click can open an exact durable', async () => {
+  const { screens, inMenu } = await import('../src/app/screens.ts')
+  const { durableTarget, markFor } = await import('../src/integration/agent-links.ts')
+  const screen = { integration: 'studio', id: 'review', label:'Review', line:'Study', keywords:[], placement:'top' as const, url:`http://127.0.0.1:5188/reviewed-window/${'c'.repeat(64)}#study` }
+  hostStore.setState({reviewedScreens:[{...screen,id:'study'}]})
+  assert.deepEqual(screens().slice(0,3).map(s => s.id), ['home','study','reports'])
+  assert.equal(inMenu('study', ['study']), false)
+  const own = {} as MessageEventSource
+  const data = {type:'hobkin:open-durable', id:'aaabbbcc'}
+  const rows = [{id:'aaabbbcc'}]
+  assert.equal(durableTarget({source:own,data}, own, true, rows), 'hobkin:aaabbbcc')
+  assert.equal(durableTarget({source:own,data}, own, false, rows), null)
+  assert.equal(durableTarget({source:null,data}, own, true, rows), null)
+  assert.equal(durableTarget({source:own,data}, own, true, []), null)
+  assert.equal(markFor('aaabbbcc','none',[]), undefined)
+  const ears = markFor('aaabbbcc','ears',[])
+  assert.ok(ears?.startsWith('data:image/svg+xml,'))
+  assert.notEqual(ears, markFor('aaabbbcd','ears',[]))
+  assert.notEqual(ears, markFor('aaabbbcc','sprout',[]))
+  hostStore.setState({reviewedScreens:[]})
+})
+
 test('a reviewed screen drafts in the composer only from its own frame, with a trimmed, capped hobkin:ask', async () => {
   const { askFromFrame } = await import('../src/integration/screens.ts')
   const own = {} as MessageEventSource
