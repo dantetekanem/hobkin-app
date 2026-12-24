@@ -1,12 +1,15 @@
-import { homedir } from 'node:os';
+import { homedir, userInfo } from 'node:os';
 
 const OPUS = 'claude-opus-5-6';
+// Claude Code 2.1.354 reports these bundled components even in --safe-mode with no tools.
+const SAFE_BUILTINS = new Set(['cc-plugin-agents-md', 'cc-plugin-privacy', 'cc-plugin-plugin-authoring',
+  'cc-plugin-flag-gate', 'cc-plugin-flag', 'cc-plugin-verbs']);
 
 // Keep the picker and the transport in sync. The physical catalog checks the exact model and thinking level at dispatch.
 export function supportsReadOnly({ engine, model, effort }) {
   if (!['low', 'medium', 'high', 'xhigh', 'max'].includes(effort)) return false;
   if (engine === 'claude') return model === OPUS || model === 'opus';
-  return engine === 'pi' && /^(?:google-ai-ultra|openai-codex)\/[\w.-]+$/.test(model);
+  return engine === 'pi' && /^(?:google|google-ai-ultra|openai-codex)\/[\w.-]+$/.test(model);
 }
 const TIMEOUT_MS = 120_000;
 const nonempty = value => typeof value === 'string' && value.trim().length > 0;
@@ -53,7 +56,9 @@ function claudeText(output, effort) {
   const assistants = records.filter(line => line.type === 'assistant');
   const results = records.filter(line => line.type === 'result');
   const [result] = results;
-  if (!Array.isArray(init.tools) || [init.tools, init.mcp_servers, init.plugins, init.skills].some(list => list?.length)
+  const plugins = init.plugins ?? [];
+  if (!Array.isArray(init.tools) || [init.tools, init.mcp_servers, init.skills].some(list => list?.length)
+    || !Array.isArray(plugins) || plugins.some(p => p?.path !== 'builtin' || !SAFE_BUILTINS.has(p.name))
     || !assistants.length || results.length !== 1 || result.subtype !== 'success' || result.is_error !== false
     || result.num_turns !== 1 || result.stop_reason !== 'end_turn') throw Error();
   // The alias and launch settings are not evidence of the model that answered.
@@ -70,6 +75,7 @@ async function claudeAnswer({ system, prompt, effort }, signal, spawn) {
   const init = { type: 'control_request', request_id: 'init', request: { subtype: 'initialize', systemPrompt: system } };
   const user = { type: 'user', message: { role: 'user', content: prompt }, parent_tool_use_id: null, session_id: '' };
   const home = homedir();
+  const { username } = userInfo(); // First-party sign-in looks up this account in the macOS keychain.
   const child = spawn({
     cmd: ['claude', '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--await-initialize',
       '--restricted', '--safe-mode', '--strict-mcp-config', '--disable-slash-commands', '--settings', '{"disableAllHooks":true}',
@@ -77,7 +83,7 @@ async function claudeAnswer({ system, prompt, effort }, signal, spawn) {
       '--max-turns', '1', '--model', OPUS, '--effort', effort],
     cwd: '/var/empty', // macOS system-owned empty folder, never the project or the caller's home.
     env: {
-      HOME: home, PATH: `${home}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin`,
+      HOME: home, USER: username, LOGNAME: username, PATH: `${home}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin`,
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
       CLAUDE_CODE_DISABLE_FILE_MENTIONS: '1', CLAUDE_CODE_DISABLE_ATTACHMENTS: '1',
       CLAUDE_CODE_NO_MODEL_FALLBACK: '1', CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK: '1',

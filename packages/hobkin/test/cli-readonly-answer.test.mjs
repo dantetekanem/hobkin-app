@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { userInfo } from 'node:os';
 import { readonlyAnswer } from '../src/cli/readonly-answer.mjs';
 
-const GEMINI = 'google-ai-ultra/gemini-4-neon';
+const GEMINI = 'google/gemini-4-neon';
+const ULTRA = 'google-ai-ultra/gemini-4-neon';
 const ASTRA = 'openai-codex/gpt-6.3-astra';
 const OPUS = 'claude-opus-5-6';
 const request = (overrides = {}) => ({
@@ -28,7 +30,7 @@ function pi(completeSimple, modelChanges) {
   };
 }
 
-for (const model of [GEMINI, ASTRA]) {
+for (const model of [GEMINI, ULTRA, ASTRA]) {
   test(`${model}: one authenticated physical Pi completion, no tools or agent`, async () => {
     const turn = request({ model });
     const calls = [];
@@ -133,6 +135,8 @@ test('Claude: Opus is pinned, project and tools disabled, prompt only on stdin, 
     assert.ok(maxBuffer > 0 && maxBuffer <= 4 * 1024 * 1024);
     assert.equal(env.CLAUDE_CODE_NO_MODEL_FALLBACK, '1');
     assert.equal(env.CLAUDE_CODE_DISABLE_FILE_MENTIONS, '1');
+    assert.equal(env.USER, userInfo().username);
+    assert.equal(env.LOGNAME, userInfo().username);
     assert.equal(env.ANTHROPIC_BASE_URL, undefined);
     assert.equal(env.ANTHROPIC_API_KEY, undefined);
     assert.doesNotMatch(cmd.join(' '), /private/);
@@ -140,6 +144,16 @@ test('Claude: Opus is pinned, project and tools disabled, prompt only on stdin, 
     assert.equal(init.request.systemPrompt, turn.system);
     assert.deepEqual(user.message, { role: 'user', content: turn.prompt });
   }
+});
+
+test('Claude accepts its safe-mode built-ins only, not installed plugins or impersonators', async () => {
+  const [init, assistant, result] = records();
+  const builtins = ['agents-md', 'privacy', 'plugin-authoring', 'flag-gate', 'flag', 'verbs']
+    .map(name => ({ name: `cc-plugin-${name}`, path: 'builtin' }));
+  const run = plugins => readonlyAnswer(claude(), { spawn: () => processResult(lines([{ ...init, plugins }, assistant, result])) });
+  assert.deepEqual(await run(builtins), answered(OPUS));
+  await assert.rejects(run([{ ...builtins[0], path: '/installed' }]), safeFailure);
+  await assert.rejects(run([{ name: 'unknown', path: 'builtin' }]), safeFailure);
 });
 
 test('Claude refuses ambiguous, failed, truncated, tool-enabled and substituted results, without leaking diagnostics', async () => {
