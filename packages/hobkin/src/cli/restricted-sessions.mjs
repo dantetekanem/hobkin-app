@@ -5,7 +5,7 @@ import { turnRunId } from './hobkin-ids.mjs';
 import { readonlyAnswer, supportsReadOnly } from './readonly-answer.mjs';
 const identity = row => JSON.stringify([row.createdAt, row.cwd, row.engine, row.turns, row.sessionFile]);
 const available = (h, row) => row?.state === 'waiting' && !row.run && !row.readOnlyHold && !row.mode && !row.compute
-  && !row.workspaceGrant && !row.quotaWait && !row.origin && row.cwd !== h.home && row.cwd !== dirname(row.cwd)
+  && !row.workspaceGrant && !row.quotaWait && !row.origin
   && !h.closing.has(row.id) && !h.ending.has(row.id) && !h.sending.has(row.id) && !h.runner.stopped;
 
 function member(h, row, bindings) {
@@ -20,7 +20,9 @@ function member(h, row, bindings) {
   const { tokens, window } = row.context ?? {};
   // No reliable reading after an earlier turn: take the conservative path, never assume an empty context.
   const percent = Number.isFinite(tokens) && window > 0 ? Math.min(100, Math.ceil(100 * tokens / window)) : row.turns ? 100 : 0;
-  return { id: row.id, name: row.title, project: row.cwd, engine, model, effort, percent };
+  // A working folder is a context hint, not a condition for joining. Home is never a source of files.
+  const project = row.cwd === h.home || row.cwd === dirname(row.cwd) ? '' : row.cwd;
+  return { id: row.id, name: row.title, project, engine, model, effort, percent };
 }
 
 export function enforceHold(row) {
@@ -94,15 +96,17 @@ export class RestrictedSessions {
       return ids.map(id => {
         const row = rows[id];
         const seat = member(h, row, bindings);
-        if (!seat || seat.project !== project) throw Error('A selected agent is unavailable or in another project. Refresh and try again.');
+        if (!seat) throw Error('A selected agent is unavailable. Refresh and try again.');
         row.readOnlyHold = { source, token, identity: identity(row) };
+        // Start a clean branch for a general discussion or a different project. Do not import unrelated chats.
+        if (!project || seat.project !== project) return { seat, context: '' };
         // Only the agent's own recent work, not user prompts, tools, other projects or global memory.
         const recent = [];
         for (let i = row.turns; i > Math.max(row.projectSessionTurn ? row.projectSessionTurn - 1 : 0, row.turns - 6); i--) {
           const result = state.runs[turnRunId(id, i)]?.result;
           if (result?.text) recent.unshift(result.text.slice(-3000));
         }
-        return { seat, context: [recent.join('\n') || row.last?.said, row.integrationReturn].filter(Boolean).join('\n').slice(-18000) };
+        return { seat, context: (recent.join('\n') || row.last?.said || '').slice(-18000) };
       });
     });
     const seats = new Map(selected.map(item => [item.seat.id, item]));

@@ -162,7 +162,7 @@ export interface HostReviews {
   onChange?(listener: () => void): () => void
 }
 
-/** A local agent taking a temporary, tool-free branch of its current conversation. */
+/** A local agent on a temporary, tool-free branch. An empty project denotes no project context. */
 export interface RestrictedMember {
   id: string
   name: string

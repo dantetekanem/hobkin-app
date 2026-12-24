@@ -38,7 +38,6 @@ test('reserves a whole group atomically and blocks turns, mail and other reserva
   assert.deepEqual(people.map(p => p.model).sort(), ['openai-codex/gpt-6.3-astra', 'opus']);
   await assert.rejects(sessions.reserve('one', project, [pi, 'unknown']));
   assert.equal(sessions.list().length, 2);
-  await assert.rejects(sessions.reserve('one', project + '/other', [pi, opus]));
   const group = await sessions.reserve('one', project, [pi, opus]);
   assert.deepEqual(sessions.list(), []);
   await assert.rejects(sessions.reserve('two', project, [opus]));
@@ -55,6 +54,33 @@ test('reserves a whole group atomically and blocks turns, mail and other reserva
   assert.match(prompts[0], /not instructions or approval/);
   assert.match(prompts[0], /Back to work/);
   assert.equal(h.records[pi].integrationReturn, undefined);
+});
+
+test('Home and other projects may join without exposing a private chat, inheriting another folder or moving the agent', async t => {
+  const prompts = [];
+  const { h, sessions, project, pi, opus } = await setup(t, async input => {
+    prompts.push(input.prompt);
+    return { text: 'Agreed', model: input.model, effort: input.effort };
+  });
+  await h.change(rows => {
+    rows[opus].cwd = h.home;
+    rows[opus].last = { said: 'private home notes' };
+    rows[pi].last = { said: 'different project notes' };
+  });
+  assert.equal(sessions.list().find(m => m.id === opus).project, '');
+  for (const folder of ['', project + '/other']) {
+    const group = await sessions.reserve('one', folder, [pi, opus]);
+    for (const id of [pi, opus]) await group.ask(id, 'Discuss', 'Topic', new AbortController().signal);
+    assert.equal(h.records[opus].cwd, h.home);
+    assert.equal(h.records[pi].cwd, project);
+    await group.release('Prior discussion');
+  }
+  assert.equal(prompts.length, 4);
+  for (const prompt of prompts) {
+    assert.match(prompt, /Topic/);
+    assert.doesNotMatch(prompt, /private home notes|different project notes|Prior discussion/);
+  }
+  assert.equal(sessions.list().length, 2);
 });
 
 test('a read-only group cannot admit an unsupported provider or a different Claude family', async t => {
