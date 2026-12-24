@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type CSSProperties } from 'react'
 import { Cpu, Fan, HardDrive, MemoryStick, Thermometer, ThermometerSun, TriangleAlert, type LucideIcon } from 'lucide-react'
 import type { Pool, SystemMetrics } from '#shared/protocol/system.ts'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
@@ -83,6 +83,17 @@ export function usageColor(percent: number | null, kind: 'CPU' | 'Memory' | 'Dis
 
 const meterColors = '[--meter-start:var(--foreground)] [--meter-orange:#a34a00] [--meter-end:#c40b19] dark:[--meter-start:white] dark:[--meter-orange:#ff970f] dark:[--meter-end:#ff3020]'
 
+function averageFanRpm(fanSpeeds?: readonly number[] | null): number | null {
+  if (!fanSpeeds?.length) return null
+  return fanSpeeds.reduce((sum, speed) => sum + speed, 0) / fanSpeeds.length
+}
+
+/** Spin duration scales inversely with RPM so higher fan speeds spin visibly faster while hovered. */
+export function fanSpinDuration(rpm: number): string {
+  const seconds = Math.max(0.45, Math.min(1.6, 2400 / Math.max(rpm, 1)))
+  return `${seconds.toFixed(2)}s`
+}
+
 function CapacityRow({ label, pool }: { label: 'Memory' | 'Disk'; pool?: Pool | null }) {
   const size = capacity(pool, label)
   if (!size) return null
@@ -95,8 +106,24 @@ function CapacityRow({ label, pool }: { label: 'Memory' | 'Disk'; pool?: Pool | 
           : <>{bytes(size.free)} <span className="text-muted-foreground">available</span></>}</span>
       </div>
       <div role="meter" aria-label={`${label} used`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={size.percent}
-        className="mt-1.5 h-[5px] overflow-hidden rounded-full bg-border">
-        <div className="h-full rounded-full" style={{ width: `${size.percent}%`, backgroundColor: size.color }} />
+        className="relative mt-2 h-2 w-full rounded-full bg-border">
+        <div className="absolute inset-0 overflow-hidden rounded-full">
+          <div className="h-full rounded-full motion-safe:transition-[width,background-color] motion-safe:duration-200 motion-safe:ease-out"
+            style={{ width: `${size.percent}%`, backgroundColor: size.color }} />
+        </div>
+        <span aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[repeating-linear-gradient(90deg,transparent_0_calc(10%_-_1px),var(--popover)_calc(10%_-_1px)_10%)]" />
+        {size.percent > 0 && (
+          <span
+            aria-hidden="true"
+            data-meter-energy=""
+            className="pointer-events-none absolute inset-y-px w-0.5 -translate-x-full rounded-full bg-white shadow-[0_0_3px_white,0_0_7px_var(--spark-glow)] [--spark-color:var(--meter-start)] dark:[--spark-color:white]"
+            style={{ left: `${size.percent}%`, '--spark-glow': size.color } as CSSProperties}
+          >
+            <i className="context-spark -rotate-[32deg]" />
+            <i className="context-spark rotate-[28deg] [--flight:720ms]" />
+            <i className="context-spark -rotate-[124deg] [--flight:890ms]" />
+          </span>
+        )}
       </div>
     </div>
   )
@@ -122,7 +149,8 @@ export function MonitorCard({ metrics }: { metrics: Sample | null }) {
   const load = chip && metrics.cpuPercent !== null ? Number((chip.cores * metrics.cpuPercent / 100).toFixed(1)) : null
   const thermal = heat(metrics.cpuTemperatureC)
   const fans = metrics.fanSpeeds ?? []
-  const rpm = fans.length ? integer.format(fans.reduce((sum, speed) => sum + speed, 0) / fans.length) : null
+  const fanRpm = averageFanRpm(fans)
+  const rpm = fanRpm !== null ? integer.format(fanRpm) : null
   return (
     <>
       {chip && (
@@ -144,7 +172,12 @@ export function MonitorCard({ metrics }: { metrics: Sample | null }) {
       {(thermal || rpm !== null) && (
         <div className="flex flex-wrap items-center justify-between gap-1 border-t border-border px-4 py-2.5">
           {thermal && <span className="inline-flex items-center gap-1 font-medium motion-safe:transition-colors" style={{ color: thermal.color }}><thermal.icon aria-hidden size={15} />{thermal.label}</span>}
-          {rpm !== null && <span><span className="text-muted-foreground">{fans.length > 1 ? 'Fans' : 'Fan'} at </span>~{rpm} RPM</span>}
+          {rpm !== null && fanRpm !== null && (
+            <span className="inline-flex items-center gap-1.5">
+              <Fan aria-hidden size={14} data-monitor-fan="" className="monitor-fan shrink-0 text-muted-foreground" style={{ '--fan-spin': fanSpinDuration(fanRpm) } as CSSProperties} />
+              <span><span className="text-muted-foreground">{fans.length > 1 ? 'Fans' : 'Fan'} at </span>~{rpm} RPM</span>
+            </span>
+          )}
         </div>
       )}
     </>
@@ -167,6 +200,7 @@ export function MonitorValues({ metrics }: { metrics: Sample | null }) {
   const memory = capacity(metrics?.memory, 'Memory')
   const disk = capacity(metrics?.disk, 'Disk')
   const temp = metrics?.cpuTemperatureC
+  const fanRpm = averageFanRpm(metrics?.fanSpeeds)
   return (
     <div data-tauri-drag-region className="select-none-chrome flex shrink-0 justify-end pr-4 pt-4">
       <Tooltip>
@@ -176,7 +210,7 @@ export function MonitorValues({ metrics }: { metrics: Sample | null }) {
           <Reading icon={MemoryStick} label="Memory used" value={formatPercent(memory?.percent ?? null)} color={memory?.color} />
           <Reading icon={HardDrive} label="Disk free" value={disk ? bytes(disk.free) : '—'} color={disk?.color} />
           {temp != null && <Reading icon={Thermometer} label="CPU temperature" value={`${temp}°C`} className="-ml-0.5 motion-safe:transition-colors" color={heat(temp)?.color ?? 'var(--meter-start)'} />}
-          {!!metrics?.fanSpeeds?.length && <Fan role="img" aria-label="Fans above idle" size={15} className="-ml-0.5" />}
+          {fanRpm !== null && <Fan role="img" aria-label="Fans above idle" size={15} className="monitor-fan-on-hover -ml-0.5" style={{ '--fan-spin': fanSpinDuration(fanRpm) } as CSSProperties} />}
         </TooltipTrigger>
         <TooltipContent side="bottom" align="end" sideOffset={10}
           className={`${meterColors} w-[328px] max-w-[calc(100vw-32px)] cursor-default flex-col items-stretch gap-0 rounded-xl p-0 text-[12px] leading-snug tabular-nums select-none [&>[data-slot=tooltip-arrow]]:left-auto! [&>[data-slot=tooltip-arrow]]:right-[26px]!`}>

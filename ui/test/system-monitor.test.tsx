@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { mountView, readViews } from './view-draws.ts'
 import { useSettings } from '../src/features/settings/store.ts'
 import * as host from '../src/lib/host/index.ts'
-import { SystemMonitor, MonitorValues, MonitorCard, usageColor, watchMonitor } from '../src/app/SystemMonitor.tsx'
+import { SystemMonitor, MonitorValues, MonitorCard, fanSpinDuration, usageColor, watchMonitor } from '../src/app/SystemMonitor.tsx'
 
 const gb = 1024 ** 3
 const metrics = {
@@ -51,6 +51,20 @@ test('one card summarizes load, rounded capacity, heat and fan speeds without re
   }
   expect(card).toContain('aria-valuenow="75"')
   expect(card).toContain('aria-valuenow="60"')
+  expect(card.match(/data-meter-energy=""/g)).toHaveLength(2)
+  expect(card.match(/class="context-spark/g)).toHaveLength(6)
+  expect(card).toContain('data-monitor-fan=""')
+  expect(card).toContain('class="lucide lucide-fan monitor-fan')
+})
+
+test('fan spin duration scales smoothly with RPM and zero-usage bars omit the energy edge', () => {
+  expect(fanSpinDuration(1200)).toBe('1.60s')
+  expect(fanSpinDuration(2713)).toBe('0.88s')
+  expect(fanSpinDuration(6000)).toBe('0.45s')
+  const empty = { ...metrics, memory: { usedBytes: 0, totalBytes: 64 * gb }, disk: { usedBytes: 0, totalBytes: 1000 * gb }, fanSpeeds: [] }
+  const card = renderToStaticMarkup(<MonitorCard metrics={empty} />)
+  expect(card).not.toContain('data-meter-energy')
+  expect(card).not.toContain('data-monitor-fan')
 })
 
 test('temperature stays neutral below 80°C and uses the same warm, hot and very hot colors in both views', () => {

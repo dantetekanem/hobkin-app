@@ -7,7 +7,7 @@
 @custom-variant dark (&:is(.dark *));
 @custom-variant no-pet (&:where([data-no-pet] *));
 
-/* Staggered filings from the context bar's live edge, only while its tooltip is visible. */
+/* Staggered filings from a meter bar's live edge, only while its tooltip is visible. */
 @media (prefers-reduced-motion: no-preference) {
   .context-spark {
     position: absolute;
@@ -22,11 +22,30 @@
     width: 3px;
     height: 1px;
     border-radius: 100%;
-    background: white;
-    box-shadow: 0 0 2px white;
+    background: var(--spark-color, white);
+    box-shadow: 0 0 2px var(--spark-glow, white);
     animation: context-spark-flight var(--flight, 570ms) linear infinite;
     animation-delay: calc(var(--flight, 570ms) * -0.7);
   }
+}
+
+.monitor-fan,
+[data-slot="tooltip-trigger"]:is(:hover, :focus-visible, [data-popup-open]) .monitor-fan-on-hover {
+  animation: monitor-fan-spin var(--fan-spin, 0.9s) linear infinite;
+}
+
+:root[data-motion='still'] :is(.context-spark::after, .monitor-fan, .monitor-fan-on-hover) {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion='lively']) :is(.monitor-fan, .monitor-fan-on-hover) {
+    animation: none;
+  }
+}
+
+@keyframes monitor-fan-spin {
+  to { transform: rotate(360deg); }
 }
 
 @keyframes context-spark-flight {
@@ -485,6 +504,8 @@
   .world-current,
   .world-weather,
   .world-ripple,
+  .monitor-fan,
+  .monitor-fan-on-hover,
   [class*='animate-spin'],
   [class*='animate-pulse'],
   [class*='animate-bounce'],
