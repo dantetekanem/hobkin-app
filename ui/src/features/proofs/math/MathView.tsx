@@ -122,23 +122,25 @@ export function MathView({ run, proofFirst = false, complete = true }: MathViewP
           ) : step !== null && hasBlocks ? (
             <p className="border-b border-border px-[18px] py-2 text-[12px] text-muted-foreground">No related definition location was recorded for this step.</p>
           ) : null}
-          <div ref={spec} className="scroll-quiet relative h-[664px] overflow-auto px-2 pt-2.5 pb-4">
-            {hasBlocks ? (
-              run.definitions.map((definition) => (
-                <Block
-                  key={definition.name}
-                  definition={definition}
-                  mode={mode}
-                  on={selected === definition.name}
-                  tag={tags.get(definition.name)}
-                  onPick={() => setChosen(selected === definition.name ? null : definition.name)}
-                />
-              ))
-            ) : (
-              <p className="px-3 py-2 text-[13px] text-muted-foreground">
-                {!complete ? 'Saved math detail is unavailable.' : parse?.state === 'failed' ? 'SANY could not parse the spec.' : parse?.state === 'done' ? 'No parsed definitions are available.' : 'The spec has not been parsed yet.'}
-              </p>
-            )}
+          <div ref={spec} className={cn('scroll-quiet relative h-[664px]', mode === 'math' ? 'overflow-auto' : 'overflow-x-hidden overflow-y-auto')}>
+            <div className={cn('px-2 pt-2.5 pb-4', hasBlocks && mode === 'math' && 'w-max min-w-full')}>
+              {hasBlocks ? (
+                run.definitions.map((definition) => (
+                  <Block
+                    key={definition.name}
+                    definition={definition}
+                    mode={mode}
+                    on={selected === definition.name}
+                    tag={tags.get(definition.name)}
+                    onPick={() => setChosen(selected === definition.name ? null : definition.name)}
+                  />
+                ))
+              ) : (
+                <p className="px-3 py-2 text-[13px] text-muted-foreground">
+                  {!complete ? 'Saved math detail is unavailable.' : parse?.state === 'failed' ? 'SANY could not parse the spec.' : parse?.state === 'done' ? 'No parsed definitions are available.' : 'The spec has not been parsed yet.'}
+                </p>
+              )}
+            </div>
           </div>
         </section>
 
@@ -193,7 +195,12 @@ function Block({ definition, mode, on, tag, onPick }: { definition: ProofDefinit
       )}
     >
       {mode !== 'words' ? (
-        <div className="pf-tla scroll-quiet flex min-w-0 flex-col overflow-x-auto text-[13.5px] leading-[1.75] whitespace-pre">
+        <div
+          className={cn(
+            'pf-tla flex flex-col text-[13.5px] leading-[1.75]',
+            mode === 'math' ? 'whitespace-pre' : 'min-w-0 overflow-x-clip whitespace-pre-wrap break-words',
+          )}
+        >
           {definition.lines.map((line, index) => (
             <span key={index} className="block">
               <TlaLine text={line} aligned />
