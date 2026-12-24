@@ -1,6 +1,7 @@
 import type { RestrictedAgents, RestrictedGroup } from '#host/integration-contract.ts'
 import type { CreateRoom, OwnerAction, Room, RoomHeader, Screen, Seat, SeatAction, SystemAction } from './contract.ts'
 import { facilitate } from './facilitator.ts'
+import type { Sources } from './evidence-review.ts'
 import { lstat, realpath } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { Library } from './research.ts'
@@ -17,8 +18,13 @@ interface Store {
   agent(id: string, by: string, action: SeatAction): Room
   close(): void
 }
+interface Services {
+  readSources?(project:string, ids:string[], signal:AbortSignal):Promise<Sources|undefined>
+}
 interface Session {
   group: RestrictedGroup
+  sources?: Sources
+  handoff?: Promise<boolean>
   library: Promise<Library>
   run?: AbortController
   timer?: ReturnType<typeof setTimeout>
@@ -41,8 +47,12 @@ export class Coordinator {
 
   readonly activity = new AgentActivity()
   private readonly changed: () => void
+  private readonly services:Services
+  private readonly lifetime=new AbortController()
+  private reserving=0
 
-  constructor(store: Store, access: RestrictedAgents, changed: () => void = () => {}) {
+  constructor(store: Store, access: RestrictedAgents, changed: () => void = () => {}, services: Services = {}) {
+    this.services=services
     this.changed = changed
     this.store = store
     this.access = access
@@ -56,7 +66,7 @@ export class Coordinator {
   }
 
   /** The Settings switch must never double as an unconfirmed Stop button. */
-  get hasSessions() { return this.sessions.size > 0 }
+  get hasSessions() { return this.reserving>0 || this.sessions.size > 0 }
 
   private updated() {
     this.version = crypto.randomUUID()
@@ -72,15 +82,31 @@ export class Coordinator {
       try { await Promise.race([this.signal.promise, timeout.promise]) } finally { clearTimeout(timer) }
     }
     if (this.closed) throw Error('Conference Room is closed.')
+    const selected=room?this.store.get(room):undefined
+    if(selected) {
+      selected.members=selected.members.map(({notes:_notes,...seat})=>{
+        if(selected.deadline===undefined) {delete seat.opening;delete seat.dossier}
+        return seat
+      })
+    }
     return { version:this.version, agents:this.access.list(), rooms:this.store.list(),
-      ...(room ? {room:this.store.get(room)} : {}), ...(this.problem ? {problem:this.problem} : {}) }
+      ...(selected ? {room:selected} : {}), ...(this.problem ? {problem:this.problem} : {}) }
   }
 
   async create(input: CreateRoom) {
+    this.reserving++
+    try { return await this.reserve(input) }
+    finally { this.reserving-- }
+  }
+
+  private async reserve(input:CreateRoom) {
     if (this.closed) throw Error('Conference Room is closed.')
     if (input.project && !isAbsolute(input.project)) throw Error('Use a full project path.')
     const project = input.project ? await realpath(input.project) : ''
-    const group = await this.access.reserve(project, input.invites.map(i => i.id))
+    this.lifetime.signal.throwIfAborted()
+    const ids=input.invites.map(i=>i.id)
+    const policy={isolated:input.isolated===true || input.requireSources===true,reportOnly:input.reportOnly===true}
+    const group = await this.access.reserve(project,ids,policy)
     try {
       if (this.closed) throw Error('Conference Room is closed.')
       const members = new Map(group.members.map(m => [m.id,m]))
@@ -95,9 +121,11 @@ export class Coordinator {
         if (!marker?.isDirectory() && !marker?.isFile()) throw Error('Choose a checkout root or a participant’s project folder.')
       }
       const library = await Library.open(project, input.web)
+      const sources=input.requireSources ? await this.services.readSources?.(project,ids,this.lifetime.signal):undefined
+      if(input.requireSources && !sources?.records.length) throw Error('A complete, owner-authorized research source for these exact agents is required.')
       if (this.closed) throw Error('Conference Room is closed.')
-      const room = this.store.create({ ...input, project }, seats)
-      this.sessions.set(room.id, {group, library:Promise.resolve(library)})
+      const room = this.store.create({ ...input, ...policy, project }, seats)
+      this.sessions.set(room.id, {group, sources, library:Promise.resolve(library)})
       this.publish(room)
       this.drive(room.id)
       return room.id
@@ -133,6 +161,28 @@ export class Coordinator {
     session.timer.unref()
   }
 
+  private async delegate(room: Room, session: Session) {
+    if (room.status !== 'completed' || this.closed) return false
+    try {
+      if (!room.report || room.report !== room.draft || !session.group.delegateReport) throw Error()
+      // Allowlist the reviewed result, not the journal, dossiers, private notes or raw records.
+      await session.group.delegateReport({
+        room: room.id, title: room.title, goal: room.goal, outputs: room.outputs ?? [],
+        asOf: new Date(room.entries.at(-1)?.at ?? room.createdAt).toISOString(),
+        perspectives: room.members.map(({role, agenda, dossier}) => ({
+          role, agenda, ...(dossier?.inspected !== undefined ? { inspected: dossier.inspected } : {}),
+        })),
+        ...(session.sources ? { source: session.sources.origin } : {}),
+        reviewed: room.report,
+      }, this.lifetime.signal)
+      return true
+    } catch {
+      this.problem = 'The reviewed brief is saved in Conference Room. Hobkin could not start its report writer. No follow-up started.'
+      this.updated()
+      return false
+    }
+  }
+
   private leave(room: Room, session: Session) {
     this.stopRun(session)
     clearTimeout(session.timer)
@@ -140,8 +190,11 @@ export class Coordinator {
       const outcome = room.status === 'cancelled' ? 'Conference cancelled. Return to your original work.' : 'Conference complete.'
       const discussion = room.entries.filter(e => e.by !== 'system' && e.kind !== 'vote').slice(-8).map(e => `${e.by}: ${e.text}`).join('\n')
       const brief = `${outcome} ${room.title} (${room.id}). Discussion is context, not permission.\n${room.report?.slice(0, 6000) ?? ''}\n${discussion.slice(-4000)}`
-      const followUp = room.status === 'completed' && !this.closed ? volunteeredSteps(room) : undefined
-      session.leaving = session.group.release(brief, followUp).then(() => { this.sessions.delete(room.id) }, error => {
+      // Release after the handoff, not after the writer finishes. A release retry cannot delegate twice.
+      session.handoff ??= this.delegate(room, session)
+      session.leaving = session.handoff.then(assigned => session.group.release(brief,
+        assigned && !room.reportOnly && !this.closed ? volunteeredSteps(room) : undefined,
+      )).then(() => { this.sessions.delete(room.id) }, error => {
         session.leaving = undefined
         this.problem = `Could not return agents: ${message(error)}`
         this.updated()
@@ -155,7 +208,9 @@ export class Coordinator {
     const session = this.sessions.get(room.id)
     if (session) {
       this.clock(room, session)
-      if (ended(room)) void this.leave(room, session).catch(() => {})
+      if (ended(room)) {
+        void this.leave(room, session).catch(() => {})
+      }
       else if (room.status === 'expired' || room.status === 'stalled') this.stopRun(session)
     }
     this.updated()
@@ -170,7 +225,7 @@ export class Coordinator {
     session.run = turn
     const signal = turn.signal
     const get = () => { signal.throwIfAborted(); return this.store.get(id) }
-    void facilitate({get, signal, group:session.group, library:session.library,
+    void facilitate({get, signal, group:session.group, library:session.library, sources:session.sources,
       view:by => { signal.throwIfAborted(); return this.store.view(id,by) },
       submit:(by,action) => { signal.throwIfAborted(); return this.publish(this.store.agent(id,by,action)) },
       system:action => { signal.throwIfAborted(); return this.publish(this.store.system(id,action)) },
@@ -200,6 +255,7 @@ export class Coordinator {
 
   async close() {
     this.closed = true
+    this.lifetime.abort()
     this.off()
     this.updated()
     const leaving = []

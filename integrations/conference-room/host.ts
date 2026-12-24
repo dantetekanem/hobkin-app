@@ -7,6 +7,7 @@ import { invitationFields, minutes } from './integration.ts'
 import { object } from './protocol.ts'
 import { Coordinator } from './coordinator.ts'
 import { Journal } from './journal.ts'
+import { readSources } from './sources.ts'
 
 const request = object({ ...invitationFields, project: Type.Optional(Type.String({ maxLength: 4096 })), minutes: Type.Optional(minutes) })
 
@@ -14,10 +15,10 @@ const request = object({ ...invitationFields, project: Type.Optional(Type.String
 export function invitation(list: () => Candidate[], create: (input: CreateRoom) => Promise<string>): AgentTool<typeof request> {
   return {
     name: 'invite',
-    description: 'Only when the user asks, invite 3–10 existing, waiting durable agents to discuss any topic. Agents may be in Home or different projects. Omit project for a discussion without files, or pass the absolute project folder the user wants them to research read-only. Use the exact durable:xxxxxxxx handles from hobkin agents list --kind durable, with an individual role and agenda for each. This sends invitations immediately. Never launch, interrupt or substitute an agent. Default 180 minutes, no web. The user watches and controls the room in Conference Room.',
+    description: 'Only when the user asks, invite 3–10 existing, waiting durable agents to discuss any topic. Agents may be in Home or different projects. Omit project for a discussion without files, or pass the absolute project folder the user wants them to research read-only. Use the exact durable:xxxxxxxx handles from hobkin agents list --kind durable, with an individual role and agenda for each. This sends invitations immediately. Never launch, interrupt or substitute an agent. Use outputs for separate requested deliverables. Set isolated for fresh research without earlier chats or notebooks, reportOnly to forbid post-work, requireSources only with a matching owner-supplied data grant. Default 180 minutes, no web. The user watches and controls the room in Conference Room.',
     agents: ['main', 'durable'],
     parameters: request,
-    async execute({ title, goal, invites: given, project = '', minutes = 180 }, run) {
+    async execute({ title, goal, invites: given, project = '', minutes = 180, ...policy }, run) {
       run.signal?.throwIfAborted()
       if (run.agent !== '#main' && !/^hobkin:[a-f0-9]{8}:[0-9]+$/.test(run.agent)) throw Error('Only a chat can invite agents.')
       const invites = given.map(({ id, role, agenda }) => ({ id: id.replace(/^durable:/, ''), role, agenda }))
@@ -28,7 +29,7 @@ export function invitation(list: () => Candidate[], create: (input: CreateRoom) 
         throw Error('Invite existing, waiting agents. No invitations were sent.')
       }
       // The host atomically rechecks every seat on reservation, including any new work since list().
-      const room = await create({ title, goal, invites, project, minutes, web: false })
+      const room = await create({ ...policy, title, goal, invites, project, minutes, web: false })
       return JSON.stringify({ room, invited: invites.length })
     },
   }
@@ -41,9 +42,12 @@ const host: HostPartFactory = context => {
     if (!coordinator) {
       const access = context.restrictedAgents?.()
       if (!access) throw Error('This build of Hobkin cannot reserve read-only agents.')
-      const folder = join(context.dataRoot(), 'integrations', context.id)
+      const root = context.dataRoot()
+      const folder = join(root, 'integrations', context.id)
       mkdirSync(folder, { recursive: true, mode: 0o700 })
-      coordinator = new Coordinator(new Journal(join(folder, 'rooms.sqlite')), access, context.changed)
+      coordinator = new Coordinator(new Journal(join(folder, 'rooms.sqlite')), access, context.changed, {
+        readSources:(project,ids,signal)=>readSources(root,project,ids,signal),
+      })
     }
     return coordinator
   }

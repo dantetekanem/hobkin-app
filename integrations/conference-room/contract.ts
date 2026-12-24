@@ -10,13 +10,30 @@ export interface Candidate {
   pet?: string
 }
 export interface Invite { id: string; role: string; agenda: string }
-export interface CreateRoom { title: string; goal: string; project: string; minutes: number; invites: Invite[]; web: boolean }
+export interface ResearchPolicy {
+  isolated?: boolean
+  reportOnly?: boolean
+  requireSources?: boolean
+  outputs?: string[]
+}
+export interface CreateRoom extends ResearchPolicy { title: string; goal: string; project: string; minutes: number; invites: Invite[]; web: boolean }
+export interface Concern { question: string; position: string; evidence: string[]; challenge: string; change: string }
+export interface Dossier { findings: string; concerns: Concern[]; inspected?: number }
+export interface Grouping { title: string; owner: string; concerns: string[] }
+export interface Topic extends Grouping {
+  id: string
+  status: 'open' | 'decided' | 'rejected' | 'resolved' | 'blocked' | 'deferred'
+  outcome?: string
+  evidence?: string[]
+}
+export interface Review { by: string; approved: boolean; text: string }
 export type Seat = Candidate & Invite
 export interface Member extends Seat {
   status: 'invited' | 'acknowledged' | 'preparing' | 'ready' | 'joined' | 'left' | 'declined'
   notes?: string
   compacted?: boolean
   opening?: string
+  dossier?: Dossier
 }
 export interface Entry {
   id: string
@@ -28,6 +45,8 @@ export interface Entry {
   text: string
   replyTo?: string
   motion?: string
+  topic?: string
+  objection?: boolean
   /** A volunteered step, not a command or proof of execution. Only on a final confirmation. */
   next?: string
 }
@@ -41,12 +60,20 @@ export interface Motion {
   rationale: string
   evidence: string[]
   challenger: string
+  topic?: string
   status: 'open' | 'voting' | 'approved' | 'rejected' | 'superseded' | 'withdrawn' | 'deferred'
   votes: Ballot[]
 }
 export type Classification = 'verified' | 'promising' | 'disputed' | 'dead-end'
 export interface Note { id: string; by: string; text: string; label: Classification; source: string; room: string }
-export interface Room {
+export interface Room extends ResearchPolicy {
+  /** Absent on historical archives. Only public agenda data survives preparation. */
+  topics?: Topic[]
+  extra?: { by: string; concern: Concern }[]
+  agendaChecks?: string[]
+  draft?: string
+  reviews?: Review[]
+  reporter?: string
   id: string
   revision: number
   title: string
@@ -69,9 +96,15 @@ export type SeatAction =
   | { type: 'ack' | 'compact' | 'join' }
   | { type: 'decline'; text: string }
   | { type: 'prepare'; notes: string }
-  | { type: 'ready'; opening: string }
-  | { type: 'say'; text: string; replyTo?: string; motion?: string }
-  | { type: 'propose'; text: string; rationale: string; evidence: string[]; parents?: string[] }
+  | { type: 'ready'; opening: string; dossier?: Dossier }
+  | { type: 'organize'; groups: Grouping[] }
+  | { type: 'agenda'; split: string[]; add: Concern[] }
+  | { type: 'raise'; concern: Concern }
+  | { type: 'observation'; topic: string; status: 'resolved' | 'blocked'; text: string; evidence: string[] }
+  | { type: 'draft'; summary: string; body: string }
+  | { type: 'review'; approved: boolean; text: string }
+  | { type: 'say'; text: string; replyTo?: string; motion?: string; topic?: string; objection?: boolean }
+  | { type: 'propose'; topic?: string; text: string; rationale: string; evidence: string[]; parents?: string[] }
   | { type: 'withdraw' | 'call'; motion: string }
   | { type: 'vote'; motion: string; yes: boolean; reason: string }
   | { type: 'note'; text: string; label: Exclude<Classification, 'verified'>; source: string }

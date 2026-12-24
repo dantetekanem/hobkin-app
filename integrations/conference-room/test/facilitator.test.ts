@@ -5,6 +5,8 @@ import { facilitate, type Floor } from '../facilitator.ts'
 import { Journal } from '../journal.ts'
 import { Library } from '../research.ts'
 
+const concern = {question:'Which cue?',position:'Light',evidence:['study'],challenge:'Cost?',change:'New data'}
+const dossier = {findings:'Study',concerns:[concern]}
 const agent: Member = { id: 'a', role: 'Story', name: 'Director', project: import.meta.dirname, engine: 'pi', model: 'a/b', effort: 'medium', percent: 51, agenda: 'Look at the camera.', status: 'invited' }
 function fixture() {
   const events: string[] = []
@@ -15,7 +17,7 @@ function fixture() {
   const group: RestrictedGroup = { members: [agent], release: async () => {}, compact: async () => { events.push('compact-context') },
     ask: async (_, _system, prompt) => {
       calls.push(prompt)
-      const content = calls.length === 1 ? {type:'ack', files:['protocol.test.ts'],focus:'test response'} : {type:'opening',notes:'private',text:'start',source:'protocol.test.ts:1'}
+      const content = calls.length === 1 ? {type:'ack', files:['protocol.test.ts'],focus:'test response'} : {type:'opening',notes:'private',text:'start',source:'protocol.test.ts:1',...dossier}
       return { text:JSON.stringify(content),model:'a/b',effort:'medium' }
     } }
   return { calls, events, logs, room, controller, group, ports: { get: () => room, view: () => room, submit: (_: string, action: SeatAction) => {
@@ -39,7 +41,7 @@ test('a participant reads project material independently and saves notes before 
 test('a guided invitation resumes without compacting or acknowledging a prepared seat again', async () => {
   const { room, ports, group, events } = fixture()
   room.members[0] = {...agent,status:'preparing',notes:'remember',compacted:true}
-  group.ask = async () => ({text:'{"type":"opening","notes":"existing","text":"position","source":"unverified"}',model:'a/b',effort:'medium'})
+  group.ask = async () => ({text:JSON.stringify({type:'opening',notes:'existing',text:'position',source:'unverified',...dossier}),model:'a/b',effort:'medium'})
   await expect(facilitate(ports)).rejects.toThrow()
   expect(events).toEqual(['ready','join'])
 })
@@ -58,10 +60,10 @@ test('neither a cancellation during an answer nor malformed output grants a new 
 })
 
 const motion = (text: string, parents: string[] = []) => ({type:'propose', text, rationale:`Because ${text}`, evidence:['uncertain'], parents})
-const answer = { type:'say', text:'Address the contrast before shipping.' }
+const answer = { type:'say', objection:false, text:'Address the contrast before shipping.' }
 const yes = { type:'vote', yes:true, reason:'Clear direction.' }
 const done = { type:'done', text:'Implementation checks can follow.' }
-const more = { type:'more', text:'Which fallback works without color?' }
+const more = {type:'raise',concern:{...concern,question:'Which fallback works without color?'}}
 
 function live(reply: (allowed: string[], id: string, room: Room, prompt: string) => object) {
   const store = new Journal(':memory:')
@@ -70,9 +72,11 @@ function live(reply: (allowed: string[], id: string, room: Room, prompt: string)
   for (const m of seats) {
     store.agent(id,m.id,{type:'ack'})
     store.agent(id,m.id,{type:'prepare',notes:`private-${m.id}`})
-    store.agent(id,m.id,{type:'ready',opening:'Use a visual cue.'})
+    store.agent(id,m.id,{type:'ready',opening:'Use a visual cue.',dossier})
   }
   for (const m of seats) store.agent(id,m.id,{type:'join'})
+  store.agent(id,'a',{type:'organize',groups:[{title:'Cue',owner:'a',concerns:['C1','C2','C3']}]})
+  for (const s of seats) store.agent(id,s.id,{type:'agenda',split:[],add:[]})
   const controller = new AbortController()
   const waits: number[] = []
   const floor: Floor = {
@@ -81,7 +85,9 @@ function live(reply: (allowed: string[], id: string, room: Room, prompt: string)
     pace:async ms => { waits.push(ms) },
     group:{members:seats, compact:async () => {}, release:async () => {}, ask:async (by,_system,prompt) => {
       const allowed = JSON.parse(prompt.split('Allowed: ').at(-1)!).map((shape: {type:string}) => shape.type)
-      const text = JSON.stringify(reply(allowed, by, store.get(id), prompt))
+      const data = allowed[0]==='draft'?{type:'draft',summary:'Our decision',body:'## Contrast\\n\\nUse the cue.'}:
+        allowed[0]==='review'?{type:'review',approved:true,text:'Checked.'}:reply(allowed,by,store.get(id),prompt)
+      const text = JSON.stringify(data)
       return {text, model:'a/b', effort:'medium'}
     }},
   }
@@ -95,7 +101,7 @@ test('a malformed first proposal gets a narrow repair, then the next joined chai
       drafts.push(id)
       if (id === 'a') {
         if (drafts.length === 2) {
-          expect(allowed).toEqual(['propose'])
+          expect(allowed).toEqual(['propose','observation'])
           expect(prompt).toContain('evidence')
           expect(prompt).toContain('duplicate')
           expect(prompt).not.toContain('private draft')
@@ -122,7 +128,7 @@ test('no fabricated decision and no repeated circuit if nobody supplies a valid 
   const calls:string[] = []
   const {floor,close} = live((_allowed,id) => { calls.push(id); return {type:'ack'} })
   try {
-    await expect(facilitate(floor)).rejects.toThrow(/No participant/)
+    await expect(facilitate(floor)).rejects.toThrow(/valid response/)
     expect(calls).toEqual(['a','a','b','b','c','c'])
     expect(floor.get().motions).toEqual([])
     expect(floor.get().done).toEqual([])
@@ -147,7 +153,7 @@ test('one amendment then a real vote, with activity visible before every provide
     const log = room.entries.at(-1)!
     observed.push([id, log.agent, log.working])
     expect(prompt).not.toContain('"kind":"log"')
-    if (allowed.includes('propose')) return motion(`Choice ${room.motions.length}`)
+    if (allowed.includes('propose') && room.motions.length<2) return motion(`Choice ${room.motions.length}`)
     if (allowed.includes('vote')) return id === 'c' ? {...yes,yes:false} : yes
     return allowed.includes('done') ? done : answer
   })
@@ -161,32 +167,22 @@ test('one amendment then a real vote, with activity visible before every provide
   } finally { close() }
 })
 
-test('a material question can be answered from notes without amending an approval; later cycles are paced', async () => {
-  let checks = 0, replies = 0
-  const {floor,waits,close} = live((allowed, id, room, prompt) => {
-    if (allowed.includes('done')) {
-      if (id === 'a' && ++checks < 7) return {...more,text:`${more.text} Case ${checks}`}
-      return done
-    }
-    if (allowed.includes('vote')) return yes
-    if (!room.motions.length) return motion('Use light')
-    if (room.motions[0].status === 'approved') {
-      expect(allowed).toContain('say')
-      expect(prompt).toContain(`${more.text} Case ${checks}`)
-      expect(prompt).toContain('"label":"disputed"')
-      replies++
+test('a newly raised question needs its own outcome, and an evidence gap stays visible in the report', async () => {
+  const {floor,close}=live((allowed,id,room,prompt)=>{
+    if(allowed[0]==='done') return id==='a'&&room.topics?.length===1?more:done
+    if(allowed[0]==='vote') return yes
+    if(!room.motions.length)return motion('Use light')
+    if(allowed[0]==='propose'){
+      expect(prompt).toContain(more.concern.question)
+      return {type:'observation',status:'blocked',text:'No accessible preview',evidence:['Manual inspection unavailable']}
     }
     return answer
   })
   try {
     await facilitate(floor)
-    expect(floor.get().status).toBe('completed')
-    expect(floor.get().motions).toHaveLength(1)
-    expect(replies).toBeGreaterThanOrEqual(6)
-    expect(waits.some(ms => ms > 0)).toBe(true)
-    const scheduled = floor.get().entries.filter(e => e.kind === 'log' && e.text.startsWith('Next follow-up'))
-    expect(scheduled).toHaveLength(waits.length)
-    expect(scheduled.every(e => e.agent && e.working === false)).toBe(true)
+    expect(floor.get().topics?.map(t=>t.status)).toEqual(['decided','blocked'])
+    expect(floor.get().report).toContain('Partial result')
+    expect(floor.get().report).toContain('No accessible preview')
   } finally { close() }
 })
 
@@ -212,13 +208,13 @@ test('a draft repeating an approval is repaired before publication, not counted 
     if (allowed.includes('done')) return id === 'a' && !drafts ? more : done
     if (allowed.includes('vote')) return yes
     if (!room.motions.length) return motion('Use light')
-    if (room.motions[0].status === 'approved' && !drafts++) return motion(' USE  LIGHT ', [room.motions[0].id])
+    if (allowed[0]==='propose') return !drafts++ ? motion(' USE  LIGHT ', [room.motions[0].id]):motion('Add a second cue')
     return answer
   })
   try {
     await facilitate(floor)
     expect(drafts).toBe(2)
-    expect(floor.get().motions).toHaveLength(1)
+    expect(floor.get().motions.map(m=>m.text)).toEqual(['Use light','Add a second cue'])
     expect(floor.get().status).toBe('completed')
   } finally { close() }
 })
@@ -247,8 +243,7 @@ test('cancellation during pacing and expiry while getting the room fence further
       if (fenced) throw Error('Unexpected provider dispatch')
       if (!room.motions.length) return motion('Use light')
       if (allowed.includes('vote')) return yes
-      if (allowed.includes('done')) return id === 'a' ? more : done
-      return answer
+      return {...answer,objection:id==='b'}
     })
     floor.pace = async () => {
       fenced = true

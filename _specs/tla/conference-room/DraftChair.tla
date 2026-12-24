@@ -1,35 +1,36 @@
 ---- MODULE DraftChair ----
 \* models: integrations/conference-room/facilitator.ts
 \* models: integrations/conference-room/protocol.ts
-\* words: Before the first motion, a joined agent can repair its own invalid draft once. Passing the floor never casts a ballot or changes the panel.
+\* models: integrations/conference-room/contributions.ts
+\* words: For each new subject, a joined agent can repair its own invalid draft once. Passing the floor never casts a ballot or changes the panel.
 EXTENDS Naturals, TLAPS
 CONSTANT N
 ASSUME Panel == N \in Nat /\ 3 <= N /\ N <= 10
 \* One live drive, after the join barrier. Positions are indices in the
 \* immutable member order; actor 0 means that no motion was published.
-\* A lookup or notebook contribution is a single optional detour. After
+\* Collapse the finite research and notebook sequence to one optional detour. After
 \* publication, Facilitator models discussion, amendments and voting.
 VARIABLES phase, chair, repaired, detour, author
 vars == <<phase, chair, repaired, detour, author>>
 Init == /\ phase = "draft" /\ chair = 1 /\ author = 0
         /\ repaired = FALSE /\ detour = FALSE
-\* code: integrations/conference-room/facilitator.ts:179
+\* code: integrations/conference-room/contributions.ts:203
 Lookup == /\ phase = "draft" /\ ~detour /\ ~repaired /\ detour' = TRUE
           /\ UNCHANGED <<phase, chair, repaired, author>>
-\* code: integrations/conference-room/facilitator.ts:118
+\* code: integrations/conference-room/contributions.ts:142
 Repair == /\ phase = "draft" /\ ~repaired /\ repaired' = TRUE
           /\ UNCHANGED <<phase, chair, detour, author>>
-\* code: integrations/conference-room/facilitator.ts:234
+\* code: integrations/conference-room/facilitator.ts:64
 Pass == /\ phase = "draft" /\ repaired /\ chair < N
         /\ chair' = chair + 1 /\ repaired' = FALSE /\ detour' = FALSE
         /\ UNCHANGED <<phase, author>>
-\* code: integrations/conference-room/facilitator.ts:237
+\* code: integrations/conference-room/facilitator.ts:66
 Exhaust == /\ phase = "draft" /\ repaired /\ chair = N /\ phase' = "blocked"
            /\ UNCHANGED <<chair, repaired, detour, author>>
-\* code: integrations/conference-room/facilitator.ts:230
+\* code: integrations/conference-room/facilitator.ts:114
 Publish == /\ phase = "draft" /\ phase' = "open" /\ author' = chair
            /\ UNCHANGED <<chair, repaired, detour>>
-\* code: integrations/conference-room/facilitator.ts:110
+\* code: integrations/conference-room/contributions.ts:134
 Interrupt == /\ phase = "draft" /\ phase' = "stopped"
              /\ UNCHANGED <<chair, repaired, detour, author>>
 Next == Lookup \/ Repair \/ Pass \/ Exhaust \/ Publish \/ Interrupt

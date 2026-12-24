@@ -23,90 +23,90 @@ TypeOK == /\ state \in {"inviting", "stalled", "live", "expired", "completed", "
           /\ motion \in {"none", "open", "amended", "voting"} /\ done \subseteq Seats
           /\ recovery \in {"none", "decline", "guide", "extend", "close"}
 
-\* code: integrations/conference-room/journal-domain.ts:44
+\* code: integrations/conference-room/journal-domain.ts:48
 Init == /\ state = "inviting" /\ ack = {} /\ prepared = {} /\ compacted = {}
         /\ ready = {} /\ joined = {} /\ motion = "none" /\ done = {} /\ recovery = "none"
 
-\* code: integrations/conference-room/journal-domain.ts:162
+\* code: integrations/conference-room/journal-domain.ts:181
 Ack(s) == /\ state = "inviting" /\ s \notin ack
           /\ ack' = ack \cup {s}
           /\ UNCHANGED <<state, prepared, compacted, ready, joined, motion, done, recovery>>
 
-\* code: integrations/conference-room/journal-domain.ts:172
+\* code: integrations/conference-room/journal-domain.ts:191
 Prepare(s) == /\ state = "inviting" /\ s \in ack /\ s \notin prepared
               /\ prepared' = prepared \cup {s}
               /\ UNCHANGED <<state, ack, compacted, ready, joined, motion, done, recovery>>
 
-\* code: integrations/conference-room/journal-domain.ts:176
+\* code: integrations/conference-room/journal-domain.ts:195
 Compact(s) == /\ state = "inviting" /\ s \in prepared \cap Heavy /\ s \notin compacted
               /\ compacted' = compacted \cup {s}
               /\ UNCHANGED <<state, ack, prepared, ready, joined, motion, done, recovery>>
 
-\* code: integrations/conference-room/journal-domain.ts:181
+\* code: integrations/conference-room/journal-domain.ts:205
 Ready(s) == /\ state = "inviting" /\ s \in prepared /\ s \notin ready
             /\ (s \notin Heavy \/ s \in compacted)
             /\ ready' = ready \cup {s}
             /\ UNCHANGED <<state, ack, prepared, compacted, joined, motion, done, recovery>>
 
-\* code: integrations/conference-room/journal-domain.ts:185
+\* code: integrations/conference-room/journal-domain.ts:209
 Join(s) == /\ state = "inviting" /\ ready = Seats /\ s \notin joined
            /\ joined' = joined \cup {s}
            /\ state' = IF joined' = Seats THEN "live" ELSE "inviting"
            /\ UNCHANGED <<ack, prepared, compacted, ready, motion, done, recovery>>
 
-\* code: integrations/conference-room/journal-domain.ts:166
+\* code: integrations/conference-room/journal-domain.ts:185
 Decline(s) == /\ state = "inviting" /\ s \notin joined
               /\ state' = "stalled" /\ recovery' = "decline"
               /\ ack' = ack \ {s} /\ prepared' = prepared \ {s} /\ ready' = ready \ {s}
               /\ UNCHANGED <<compacted, joined, motion, done>>
 
-\* code: integrations/conference-room/journal-domain.ts:146
+\* code: integrations/conference-room/journal-domain.ts:165
 Propose == /\ state = "live" /\ motion = "none"
            /\ motion' = "open" /\ done' = {}
            /\ UNCHANGED <<state, preparation, recovery>>
 
-\* code: integrations/conference-room/journal-domain.ts:145
+\* code: integrations/conference-room/journal-domain.ts:164
 Amend == /\ state = "live" /\ motion \in {"open", "amended"}
          /\ motion' = "amended" /\ done' = {}
          /\ UNCHANGED <<state, preparation, recovery>>
 
-\* code: integrations/conference-room/journal-domain.ts:215
+\* code: integrations/conference-room/journal-domain.ts:283
 Call == /\ state = "live" /\ motion \in {"open", "amended"}
         /\ motion' = "voting"
         /\ UNCHANGED <<state, preparation, done, recovery>>
 
 \* A decision, withdrawal, or deferral. While stalled only the owner can defer.
-\* code: integrations/conference-room/journal-domain.ts:295
+\* code: integrations/conference-room/journal-domain.ts:368
 CloseMotion == /\ state \in {"live", "stalled"} /\ motion # "none"
                /\ motion' = "none" /\ recovery' = "close"
                /\ UNCHANGED <<state, preparation, done>>
 
-\* code: integrations/conference-room/journal-domain.ts:243
+\* code: integrations/conference-room/journal-domain.ts:315
 Done(s) == /\ state = "live" /\ motion = "none" /\ s \notin done
            /\ done' = done \cup {s}
            /\ state' = IF done' = Seats THEN "completed" ELSE "live"
            /\ UNCHANGED <<preparation, motion, recovery>>
 
-\* code: integrations/conference-room/journal-domain.ts:317
+\* code: integrations/conference-room/journal-domain.ts:391
 Stall == /\ state \in {"live", "inviting", "stalled"}
          /\ state' = "stalled"
          /\ UNCHANGED <<preparation, motion, done, recovery>>
 
-\* code: integrations/conference-room/journal-domain.ts:290
+\* code: integrations/conference-room/journal-domain.ts:361
 Guide == /\ state = "stalled" /\ recovery' = "guide"
          /\ state' = IF joined = Seats THEN "live" ELSE "inviting"
          /\ UNCHANGED <<preparation, motion, done>>
 
-\* code: integrations/conference-room/journal-domain.ts:313
+\* code: integrations/conference-room/journal-domain.ts:387
 Expire == /\ state \in {"live", "stalled"} /\ joined = Seats
           /\ state' = "expired"
           /\ UNCHANGED <<preparation, motion, done, recovery>>
 
-\* code: integrations/conference-room/journal-domain.ts:273
+\* code: integrations/conference-room/journal-domain.ts:345
 Extend == /\ state = "expired" /\ recovery' = "extend" /\ state' = "live"
           /\ UNCHANGED <<preparation, motion, done>>
 
-\* code: integrations/conference-room/journal-domain.ts:263
+\* code: integrations/conference-room/journal-domain.ts:335
 Cancel == /\ state \notin {"completed", "cancelled"}
           /\ state' = "cancelled"
           /\ UNCHANGED <<preparation, motion, done, recovery>>

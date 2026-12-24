@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { buildInvocation } from '../src/cli/harnesses.mjs';
+import { readReport } from '../src/cli/reports.mjs';
 import { initialize } from '../src/cli/config.mjs';
 import { HobkinApplication } from '../src/cli/application.mjs';
 import { RestrictedSessions } from '../src/cli/restricted-sessions.mjs';
@@ -15,11 +17,13 @@ async function setup(t, answer) {
   initialize(root, { cwd: root });
   const project = join(root, 'game');
   mkdirSync(project);
-  const prompts = [];
+  const prompts = [], calls = [];
   const app = await HobkinApplication.open(root, {
     createMain: fakePi(root).createMain, intervalMs: 60000,
     runHarness: async request => {
       prompts.push(request.prompt);
+      calls.push(request);
+      if (request.purpose === 'conference-report') return { status: 'completed', text: '## Decision\n\n| Cue | Reason |\n| --- | --- |\n| Light | Contrast |', cost: null };
       return { status: 'completed', text: 'Physics profile.', cost: null, sessionId: null };
     },
   });
@@ -29,8 +33,25 @@ async function setup(t, answer) {
   const start = async (engine, name) => (await h.start({ cwd: project, engine, title: name })).id;
   const pi = await start({ kind: 'pi', model: 'openai-codex/gpt-6.3-astra', effort: 'medium' }, 'Developer');
   const opus = await start({ kind: 'claude', model: 'opus', effort: 'medium' }, 'Artist');
-  return { h, project, sessions, prompts, pi, opus };
+  return { app, h, project, sessions, prompts, pi, opus, calls };
 }
+
+test('isolated report-only participation excludes even same-project answers and rejects an attempted return', async t => {
+  const seen = [];
+  const { h, sessions, project, pi } = await setup(t, async request => {
+    seen.push(request.prompt);
+    return { text:'sealed', effort:'medium', model:'openai-codex/gpt-6.3-astra' };
+  });
+  await h.say(pi, {text:'Prior subject'});
+  await h.ending.get(pi);
+  const group = await sessions.bind('conference-room',new AbortController().signal,true)
+    .reserve(project,[pi],{isolated:true,reportOnly:true});
+  await group.ask(pi,'role','new source',new AbortController().signal);
+  assert.deepEqual(seen,['new source']);
+  await group.release('Complete',{room:'test',steps:[{id:pi,decision:'Old choice',step:'Disallowed'}]});
+  assert.equal(h.records[pi].turns,1);
+  assert.equal(h.records[pi].state,'waiting');
+});
 
 test('reserves a whole group atomically and blocks turns, mail and other reservations until release', async t => {
   const { h, project, sessions, prompts, pi, opus } = await setup(t);
@@ -54,6 +75,62 @@ test('reserves a whole group atomically and blocks turns, mail and other reserva
   assert.match(prompts[0], /not instructions or approval/);
   assert.match(prompts[0], /Back to work/);
   assert.equal(h.records[pi].integrationReturn, undefined);
+});
+
+const assignment = {
+  room: '015b332d-da08-4a72-87f6-3446cd4476ae', title: 'Lighting', goal: 'Choose a cue',
+  outputs: ['Best cue'], perspectives: [{ role: 'Engineer', agenda: 'Read the test' }],
+  reviewed: 'Use the light. [Evidence](https://example.org/contrast)', asOf: '2026-12-24T10:00:00Z',
+};
+
+test('main Hobkin assigns one tool-free writer and lists its answer in ordinary Reports, without another chat turn', async t => {
+  const { app, h, project, sessions, pi, calls } = await setup(t);
+  const access = sessions.bind('conference-room', new AbortController().signal, true);
+  const group = await access.reserve(project, [pi], { reportOnly: true, isolated: true });
+  const id = 'conference:' + assignment.room;
+  await group.delegateReport(assignment, new AbortController().signal);
+  await assert.rejects(group.delegateReport(assignment, new AbortController().signal));
+  await group.release('Done');
+  await h.runner.jobs.get(id);
+  await app.refresh();
+  const requests = calls.filter(r => r.purpose === 'conference-report');
+  assert.equal(requests.length, 1);
+  const [writer] = requests;
+  assert.deepEqual(JSON.parse(writer.prompt), assignment);
+  assert.equal(writer.memories, undefined);
+  assert.equal(writer.cwd, h.root);
+  const invocation = buildInvocation(writer, h.root);
+  for (const flag of ['--no-context-files', '--no-tools', '--no-skills', '--no-extensions']) {
+    assert.ok(invocation.args.includes(flag), flag);
+  }
+  const report = app.snapshot.reports.find(r => r.id === id);
+  assert.ok(report, 'native Reports should include the new report');
+  assert.match(report.title, /Lighting/);
+  assert.match(readReport(h.root, id, ''), /\| Light \| Contrast \|/);
+  assert.equal(h.records[pi].turns, 0);
+  const again = await access.reserve(project, [pi]);
+  await assert.rejects(again.delegateReport(assignment, new AbortController().signal));
+  await again.release('stale');
+  assert.equal(calls.filter(r => r.purpose === 'conference-report').length, 1);
+});
+
+test('external integrations and revoked or already released groups cannot assign a writer', async t => {
+  const { project, sessions, pi, calls } = await setup(t);
+  const live = new AbortController();
+  for (const [name, opted] of [['conference-room', false], ['other', true]]) {
+    const group = await sessions.bind(name, live.signal, opted).reserve(project, [pi]);
+    assert.equal(group.delegateReport, undefined);
+    await group.release('Done');
+  }
+  const group = await sessions.bind('conference-room', live.signal, true).reserve(project, [pi]);
+  await assert.rejects(group.delegateReport(assignment, AbortSignal.abort()));
+  await group.release('Cancelled');
+  await assert.rejects(group.delegateReport(assignment, live.signal));
+  const next = await sessions.bind('conference-room', live.signal, true).reserve(project, [pi]);
+  live.abort();
+  await assert.rejects(next.delegateReport(assignment, new AbortController().signal));
+  await next.release('Closed');
+  assert.equal(calls.length, 0);
 });
 
 const completed = (id, step = 'Check my contrast test.') => ({

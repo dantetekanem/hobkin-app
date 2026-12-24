@@ -1,12 +1,18 @@
 import { useLayoutEffect, useRef } from 'react'
 import type { Room } from '../contract.ts'
+import { hasAgenda, latestReviews } from './agenda.ts'
 import { Badge } from './Elements.tsx'
 import { clockTime, interruption, roomStatus, roomTone, shortDate } from './model.ts'
 
+/** A historical archive's whole report, or the audit under a new room's owner report. */
 export function Report({ room, person, labels, target }: {
   room: Room; person: (id: string) => string; labels: ReadonlyMap<string, string>; target?: { id: string }
 }) {
-  const issue = interruption(room)
+  const agenda = hasAgenda(room)
+  const issue = agenda ? undefined : interruption(room)
+  const reviews = agenda ? latestReviews(room) : []
+  // The report's own words appear above. Keep a different last draft with the record.
+  const draft = agenda && room.report && room.draft?.trim() !== room.report.trim() ? room.draft : undefined
   const audit = useRef<HTMLDetailsElement>(null)
   useLayoutEffect(() => {
     if (!target || !audit.current) return
@@ -17,21 +23,27 @@ export function Report({ room, person, labels, target }: {
   }, [target])
 
   return <div className="cr-inspector-section cr-report">
-    <div className="cr-inspector-title"><h2>Conference report</h2><Badge tone={roomTone(room.status)}>{roomStatus[room.status]}</Badge></div>
+    <div className="cr-inspector-title"><h2>{agenda ? 'Audit and history' : 'Conference report'}</h2>{!agenda && <Badge tone={roomTone(room.status)}>{roomStatus[room.status]}</Badge>}</div>
     {issue && <p role="status" className="cr-status-callout cr-prose">{issue.kind === 'decline' && `${person(issue.by)}: `}{issue.text}</p>}
     <h3>Goal</h3><p className="cr-prose">{room.goal}</p>
     <dl>
       <dt>Project</dt><dd>{room.project || 'Discussion only'}</dd>
       <dt>Web research</dt><dd>{room.web ? 'Allowed' : 'Not requested for this conference'}</dd>
+      {agenda && <><dt>Starting point</dt><dd>{room.isolated ? 'Fresh research, without earlier conversations or notes' : 'Agents kept their earlier context'}</dd>
+      <dt>Afterwards</dt><dd>{room.reportOnly ? 'Report only, no follow-up turns' : 'Agents may resume approved work'}</dd></>}
       <dt>Created</dt><dd>{shortDate.format(room.createdAt)} · {clockTime.format(room.createdAt)}</dd>
     </dl>
-    {room.report && <details><summary>Saved report</summary><p className="cr-prose">{room.report}</p></details>}
+    {!agenda && room.report && <details><summary>Saved report</summary><p className="cr-prose">{room.report}</p></details>}
+    {reviews.length > 0 && <details><summary>Report reviews · {reviews.length}</summary>
+      <ul>{reviews.map(review => <li key={review.by}><strong>{person(review.by)}</strong> <Badge tone={review.approved ? 'ok' : 'warn'}>{review.approved ? 'Approved' : 'Not approved'}</Badge><p className="cr-prose">{review.text}</p></li>)}</ul>
+    </details>}
+    {draft && <details><summary>Last draft</summary><p className="cr-prose">{draft}</p></details>}
     <details><summary>Agent details</summary>
       <ul>{room.members.map(member => <li key={member.id}>
         <strong>{member.name}</strong>
         <p className="cr-field-note">{member.engine === 'pi' ? 'Pi' : 'Claude Code'} · {member.model} {member.effort}{member.compacted && ' · Compacted'}</p>
         <p className="cr-prose">{member.agenda}</p>
-        {room.deadline !== undefined && member.notes && <p className="cr-prose">Preparation: {member.notes}</p>}
+        {!agenda && room.deadline !== undefined && member.notes && <p className="cr-prose">Preparation: {member.notes}</p>}
       </li>)}</ul>
     </details>
     <details ref={audit}><summary>Activity log · {room.entries.length}</summary>

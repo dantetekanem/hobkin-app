@@ -1,3 +1,4 @@
+import { allCovered, invalidateReview, raise, reconcile, recordResult, reviseAgenda, reviewedDraft, subject, unresolved, validateConcern } from './deliberation.ts'
 import { proposalLabels } from './contract.ts'
 import type {
   CreateRoom, Entry, Member, Motion, Note, OwnerAction, Room, Seat, SeatAction, SystemAction,
@@ -18,9 +19,12 @@ function duration(minutes: number, from: number) {
   return deadline
 }
 
-function entry(room: Room, at: number, by: string, kind: string, message: string, links?: Pick<Entry, 'motion' | 'replyTo' | 'agent' | 'working' | 'next'>) {
+function entry(room: Room, at: number, by: string, kind: string, message: string, links?: Pick<Entry, 'motion' | 'replyTo' | 'agent' | 'working' | 'next' | 'topic' | 'objection'>) {
   const item: Entry = { id: crypto.randomUUID(), at, by, kind, text: message }
   if (links?.motion !== undefined) item.motion = links.motion
+  const topic = links?.topic ?? (links?.motion && room.motions.find(m=>m.id===links.motion)?.topic)
+  if (topic) item.topic = topic
+  if (links?.objection !== undefined) item.objection = links.objection
   if (links?.replyTo !== undefined) item.replyTo = links.replyTo
   if (links?.agent !== undefined) item.agent = links.agent
   if (links?.working !== undefined) item.working = links.working
@@ -44,6 +48,8 @@ export function invite(input: CreateRoom, seats: Seat[], now: number, notebook: 
   const room: Room = {
     id: crypto.randomUUID(), revision: 0, title: text(input.title), project, goal: text(input.goal),
     web, minutes, createdAt: now, status: 'inviting', members, entries: [], motions: [], notebook, done: [],
+    isolated:input.isolated===true, reportOnly:input.reportOnly===true, requireSources:input.requireSources===true,
+    outputs:input.outputs?.map(text) ?? [], topics:[], reviews:[],
   }
   entry(room, now, 'user', 'create', room.goal)
   return room
@@ -60,7 +66,11 @@ export function redact(room: Room, by: string) {
   member(room, by)
   for (const m of room.members) {
     if (m.id !== by) delete m.notes
-    if (room.deadline === undefined && m.id !== by) delete m.opening
+  }
+  if (room.deadline === undefined) {
+    room.members = room.members.filter(m=>m.id===by)
+    room.notebook = []
+    room.entries = room.entries.filter(e=>e.by===by || e.by==='user')
   }
   for (const m of room.motions) {
     if (m.votes.length < room.members.length) m.votes = []
@@ -135,16 +145,25 @@ function propose(room: Room, by: string, action: Extract<SeatAction, { type: 'pr
   const last = repeats.at(-1)
   requireState(!last || previous.includes(last), 'Link the previous version')
 
+  const linked = previous.at(-1)
+  if (previous.some(m=>m.topic!==action.topic)) throw Error('A revision cannot change the subject.')
+  const prior = room.topics?.find(t=>t.id===action.topic)
+  if (prior?.status==='rejected' && linked?.status==='rejected' && !room.draft) {
+    prior.status='open'
+    delete prior.outcome
+    delete prior.evidence
+  }
+  const topic = subject(room,action.topic)
   const after = room.motions.at(-1)?.challenger ?? by
   const index = room.members.findIndex(m => m.id === after)
   const next = room.members[(index + 1) % room.members.length]
   const challenger = next.id === by ? room.members[(index + 2) % room.members.length].id : next.id
   const motion: Motion = { id: crypto.randomUUID(), version: 1 + Math.max(0, ...previous.map(m => m.version)),
-    parents, author: by, text: proposal, rationale, evidence, challenger, status: 'open', votes: [] }
+    topic:topic.id, parents, author: by, text: proposal, rationale, evidence, challenger, status: 'open', votes: [] }
   // One journal revision closes the old proposal and appends its replacement.
   if (current) current.status = 'superseded'
   room.motions.push(motion)
-  room.done = []
+  invalidateReview(room)
   return motion
 }
 
@@ -177,9 +196,14 @@ export function agentAction(room: Room, by: string, action: SeatAction, now: num
         return record('Host confirmed compaction')
       case 'ready':
         requireState(seat.status === 'preparing' && (seat.percent <= 50 || seat.compacted), 'Prepare and complete required compaction first')
+        const dossier = action.dossier
+        requireState(dossier?.concerns?.length && text(dossier.findings), 'Submit independent research and all concerns before joining.')
+        dossier.concerns.forEach(validateConcern)
+        if (room.requireSources) requireState(dossier.inspected && dossier.inspected>0, 'Complete the record review first.')
+        seat.dossier = dossier
         seat.opening = text(action.opening)
         seat.status = 'ready'
-        return record('Opening sealed')
+        return record('Independent findings and agenda sealed')
       case 'join':
         requireState(seat.status === 'ready' && room.members.every(m => m.status === 'ready' || m.status === 'joined'), 'Everyone must be ready')
         seat.status = 'joined'
@@ -192,12 +216,55 @@ export function agentAction(room: Room, by: string, action: SeatAction, now: num
     }
   }
   requireState(room.status === 'live' && seat.status === 'joined', 'Conference is not live')
+  if (room.draft) requireState(['review','draft','raise','done'].includes(action.type), 'Review the draft or raise a missing issue.')
   switch (action.type) {
+    case 'organize':
+      reconcile(room,action.groups)
+      return record('Proposed '+action.groups.length+' subjects from the independent agendas.')
+    case 'agenda':
+      reviseAgenda(room,by,action.split,action.add)
+      return record('Checked the agenda. Requested splits: '+action.split.length+' · Added concerns: '+action.add.length)
+    case 'raise':
+      raise(room,by,action.concern)
+      return entry(room,now,by,'raise',action.concern.question,{topic:room.topics?.at(-1)?.id})
+    case 'observation': {
+      const t=subject(room,action.topic)
+      requireState(!active(room) && ['resolved','blocked'].includes(action.status) && action.evidence.length, 'Record a source or the missing evidence.')
+      requireState(room.members.every(m=>room.entries.some(e=>e.kind==='say' && e.topic===t.id && e.by===m.id)), 'Discuss this finding before closing the subject.')
+      t.status=action.status
+      t.outcome=text(action.text)
+      t.evidence=action.evidence.map(text)
+      return entry(room,now,by,action.type,t.outcome,{topic:t.id})
+    }
+    case 'draft': {
+      requireState(!active(room) && (!room.draft || room.reviews?.some(r=>!r.approved)), 'Only a requested correction can replace a draft.')
+      requireState(!room.reporter || room.reporter===by, 'Only the rapporteur may correct this draft.')
+      room.draft=reviewedDraft(room,text(action.summary),text(action.body))
+      room.reporter=by
+      room.reviews=[]
+      room.done=[]
+      return record('Submitted a decision brief for independent review.')
+    }
+    case 'review': {
+      requireState(room.draft && room.reviews && !room.reviews.some(r=>r.by===by) && typeof action.approved==='boolean', 'Review the current draft only once.')
+      room.reviews.push({by,approved:action.approved,text:text(action.text)})
+      return record(text(action.text))
+    }
     case 'say': {
       const { motion, replyTo } = action
       if (motion !== undefined) requireState(room.motions.some(m => m.id === motion), 'Unknown proposal')
       if (replyTo !== undefined) requireState(room.entries.some(e => e.id === replyTo && visible(room, e)), 'Unknown reply target')
-      return record(text(action.text), motion, replyTo)
+      if (action.topic) subject(room,action.topic)
+      if (action.objection!==undefined) {
+        requireState(motion && target(room,motion).status==='open', 'A challenge must address the current wording.')
+        if (replyTo) {
+          const parent=room.entries.find(e=>e.id===replyTo)
+          requireState(parent?.motion===motion && parent.objection && parent.by===by &&
+            room.entries.some(e=>e.kind==='say' && e.motion===motion && e.by===target(room,motion).author && e.replyTo===replyTo),
+            'Only the objector can assess a direct answer to this objection.')
+        }
+      }
+      return entry(room,now,by,action.type,text(action.text),{motion,replyTo,topic:action.topic,objection:action.objection})
     }
     case 'propose': {
       const m = propose(room, by, action)
@@ -212,6 +279,7 @@ export function agentAction(room: Room, by: string, action: SeatAction, now: num
     case 'call': {
       const m = target(room, action.motion)
       requireState(m.status === 'open' && room.entries.some(e => e.kind === 'say' && e.by === m.challenger && e.motion === m.id), 'Require a challenge before voting')
+      requireState(by===m.author && !unresolved(room,m).length, 'Answer every objection and let its author respond before voting.')
       m.status = 'voting'
       return record('Voting opened', m.id)
     }
@@ -222,6 +290,7 @@ export function agentAction(room: Room, by: string, action: SeatAction, now: num
       m.votes.push({ by, yes: action.yes, reason })
       if (m.votes.length === room.members.length) {
         m.status = m.votes.filter(v => v.yes).length * 3 >= room.members.length * 2 ? 'approved' : 'rejected'
+        recordResult(room,m)
       }
       return record(`${action.yes ? 'Yes' : 'No'}: ${reason}`, m.id)
     }
@@ -231,6 +300,9 @@ export function agentAction(room: Room, by: string, action: SeatAction, now: num
       return record(text(action.text))
     case 'done': {
       requireState(!active(room) && !room.done.includes(by), 'Resolve proposals first; one confirmation per member')
+      requireState(allCovered(room) && room.draft && room.reviews?.length===room.members.length && room.reviews.every(r=>r.approved),
+        'Every subject must be accounted for and every agent must approve the same report.')
+      requireState(!room.reportOnly || !action.next, 'Report-only conferences cannot start work.')
       const conclusion = text(action.text)
       if (action.next) {
         const { decision, step } = action.next
@@ -243,7 +315,7 @@ export function agentAction(room: Room, by: string, action: SeatAction, now: num
       room.done.push(by)
       if (room.done.length === room.members.length) {
         room.status = 'completed'
-        room.report = report(room)
+        room.report = room.draft
       }
       return
     }
@@ -289,10 +361,12 @@ export function ownerAction(room: Room, action: OwnerAction, now: number) {
         room.status = room.deadline === undefined ? 'inviting' : 'live'
         for (const seat of room.members) if (seat.status === 'declined') seat.status = 'invited'
       }
+      if (room.draft) invalidateReview(room)
       return record(text(action.text))
     case 'defer': {
       const m = target(room, action.motion)
       m.status = 'deferred'
+      recordResult(room,m)
       return record('Deferred by owner', m.id)
     }
     default: throw new Error('Invalid owner action')

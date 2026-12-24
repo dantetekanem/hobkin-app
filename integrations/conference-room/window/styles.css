@@ -210,6 +210,51 @@
 .cr-app .cr-report details > p, .cr-app .cr-report li { padding-block: 7px; }
 .cr-app .cr-report li + li { border-top: 1px solid var(--hb-border); }
 .cr-app .cr-report li:focus { background: var(--hb-tone-2); }
+/* A new room's report leads the page: the wide column, set to be read. */
+.cr-app .cr-room-grid[data-lead='report'] { grid-template-columns: minmax(0, 1fr) minmax(280px, 34%); }
+.cr-app [data-lead='report'] .cr-owner { padding: clamp(14px, 2.4cqi, 28px); }
+.cr-app [data-lead='report'] :is(.cr-owner, .cr-owner + .cr-report) > * { max-width: 74ch; }
+.cr-app .cr-owner { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; overflow-wrap: anywhere; }
+.cr-app .cr-owner-prose { min-width: 0; font-size: 14px; line-height: 1.6; }
+/* A room stopped early saves plain lines, not Markdown. Keep their breaks. */
+.cr-app .cr-owner-prose p { white-space: pre-line; }
+.cr-app [data-lead='report'] .cr-owner-prose { font-size: 16px; }
+.cr-app .cr-owner h3, .cr-app .cr-topics h3 { font-size: 14px; }
+.cr-app .cr-owner-record { padding-top: 7px; border-top: 1px solid var(--hb-border); }
+.cr-app .cr-owner-record > section { display: grid; gap: 7px; margin-top: 14px; }
+.cr-app .cr-owner > details > summary { cursor: pointer; font-weight: 650; padding-block: 5px; }
+.cr-app .cr-owner + .cr-report { border-top: 1px solid var(--hb-border-strong); background: var(--hb-tone-2); }
+.cr-app .cr-record { display: grid; gap: 12px; }
+.cr-app .cr-record > li { display: grid; gap: 4px; }
+.cr-app .cr-record > li > strong { font-size: 12px; color: var(--hb-muted); }
+.cr-app .cr-sources { display: grid; gap: 4px; font-size: 12px; }
+
+.cr-app .cr-topics > h3 { margin-top: 18px; }
+.cr-app .cr-progress { display: block; appearance: none; width: 100%; height: 6px; margin-bottom: 10px; border: 0; border-radius: 999px; overflow: hidden; background: var(--hb-surface-2); }
+.cr-app .cr-progress::-webkit-progress-bar { background: var(--hb-surface-2); }
+.cr-app .cr-progress::-webkit-progress-value { background: var(--hb-accent); }
+.cr-app .cr-progress::-moz-progress-bar { background: var(--hb-accent); }
+.cr-app :is(.cr-topic-list, .cr-dossiers) { display: grid; gap: 8px; }
+.cr-app :is(.cr-topic, .cr-dossier) { border: 1px solid var(--hb-border); border-radius: 11px; background: var(--hb-tone-2); padding: 9px 10px; overflow-wrap: anywhere; }
+.cr-app .cr-topic { display: grid; gap: 5px; }
+.cr-app .cr-topic:focus { outline: 1px solid var(--hb-border-strong); outline-offset: -1px; }
+.cr-app .cr-topic-head { display: flex; justify-content: space-between; gap: 8px; }
+.cr-app .cr-topic-head .cr-badge { flex: none; }
+.cr-app :is(.cr-topic, .cr-dossier) h4 { font-size: 13px; font-weight: 670; line-height: 1.35; }
+.cr-app .cr-topic-links { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.cr-app :is(.cr-topic, .cr-dossier) summary { cursor: pointer; font-size: 12px; font-weight: 620; }
+.cr-app .cr-topic details { font-size: 12px; }
+.cr-app .cr-topic details ul { list-style: disc; padding-inline-start: 16px; margin-top: 4px; }
+.cr-app .cr-dossier-head { display: inline-flex; align-items: center; gap: 8px; max-width: calc(100% - 20px); vertical-align: middle; }
+.cr-app .cr-dossier > summary small { display: block; color: var(--hb-muted); font-weight: var(--weight-text); }
+.cr-app .cr-dossier[open] > summary { margin-bottom: 8px; }
+.cr-app .cr-dossiers + .cr-dossier { margin-top: 8px; }
+.cr-app .cr-dossier > ol > li { display: grid; gap: 5px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--hb-border); }
+.cr-app .cr-dossier dl { display: grid; gap: 1px; font-size: 12px; }
+.cr-app .cr-dossier dt { margin-top: 4px; color: var(--hb-muted); font-weight: 620; }
+.cr-app .cr-dossier dd { margin: 0; }
+.cr-app .cr-message .cr-message-topic { margin-block: 0 6px; }
+
 .cr-app .cr-dialog { margin: auto; width: min(390px, calc(100% - 30px)); padding: 18px; color: var(--hb-text); border: 1px solid var(--hb-border); background: var(--hb-surface); box-shadow: var(--hb-float); border-radius: 16px; }
 .cr-app .cr-dialog::backdrop { background: var(--hb-scrim); }
 .cr-app .cr-dialog h2 { margin-top: 7px; font-size: 19px; }
@@ -221,6 +266,7 @@
   .cr-app .cr-room-grid { display: flex; flex-direction: column; flex: none; }
   .cr-app .cr-chat-panel { min-height: 300px; height: 54vh; }
   .cr-app .cr-inspector-scroll { flex: auto; max-height: 54vh; }
+  .cr-app [data-lead='report'] .cr-inspector-scroll { max-height: none; }
   .cr-app .cr-room-date, .cr-app .cr-stop kbd { display: none; }
   .cr-app .cr-room-row { grid-template-columns: auto minmax(0, 1fr) auto auto; }
 }
