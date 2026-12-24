@@ -120,7 +120,7 @@ export function SavedRun({ report, facts, onBack, onReply }: { report: Report; f
         }
       }}
     >
-      <div className="flex items-center justify-between gap-4 px-8 pt-5 pb-3 @max-[800px]:px-6">
+      <div className="flex items-center justify-between gap-4 px-[47px] pt-[35px] pb-3 @max-[800px]:px-6">
         <Button variant="ghost" size="sm" data-report-drive-saved-back onClick={onBack} className="-ml-3 rounded-full text-[13px] font-medium">
           <ArrowLeft className="size-[15px]" aria-hidden="true" />
           Back to the report
@@ -135,7 +135,7 @@ export function SavedRun({ report, facts, onBack, onReply }: { report: Report; f
         ) : null}
       </div>
 
-      <div data-saved-scroll className="scroll-quiet min-h-0 flex-1 overflow-y-auto overscroll-contain px-8 pb-[30px] @max-[800px]:px-6">
+      <div data-saved-scroll className="scroll-quiet min-h-0 flex-1 overflow-y-auto overscroll-contain px-[47px] pb-[30px] @max-[800px]:px-6">
         <h1 className="mt-4 font-heading text-[29px] leading-[1.2] font-semibold tracking-[-0.022em]">How it ran</h1>
         <p className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13.5px] text-muted-foreground">
           {tone === 'critical' || tone === 'blocked' ? (

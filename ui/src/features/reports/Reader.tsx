@@ -126,7 +126,7 @@ export function Reader({
           initial="enter"
           animate="center"
           exit="exit"
-          className="scroll-quiet absolute inset-0 overflow-y-auto overscroll-contain px-8 pt-5 pb-[30px] @max-[800px]:px-6"
+          className="scroll-quiet absolute inset-0 overflow-y-auto overscroll-contain px-[47px] pt-[35px] pb-[30px] @max-[800px]:px-6"
         >
           <TopBar
             report={report}
