@@ -27,13 +27,22 @@ test('a reviewed external screen opens from Settings → Integrations', () => {
   assert.equal(useView.getState().screen, 'workbook')
 })
 
-test('a pinned reviewed screen follows Home, still honors hiding, and only its user click can open an exact durable', async () => {
+test('pinned reviewed screens follow Work in registration order, including during a window upgrade', async () => {
   const { screens, inMenu } = await import('../src/app/screens.ts')
+  const screen = (id: string) => ({ integration: id, id, label: id, line: id, keywords: [], url: `http://127.0.0.1:5188/reviewed-window/${'c'.repeat(64)}#${id}` })
+  // An already-running host may still send the old placement hint until its next restart.
+  const legacy = { ...screen('board'), placement: 'top' }
+  hostStore.setState({ reviewedScreens: [screen('study'), legacy] })
+  try {
+    const menu = screens().filter(s => inMenu(s.id)).map(s => s.id)
+    assert.deepEqual(menu.slice(-2), ['study', 'board'])
+    assert.ok(menu.indexOf('study') > menu.indexOf('work'))
+    assert.equal(inMenu('study', ['study']), false)
+  } finally { hostStore.setState({ reviewedScreens: [] }) }
+})
+
+test('only a user click in the active frame can open an exact durable', async () => {
   const { durableTarget, markFor } = await import('../src/integration/agent-links.ts')
-  const screen = { integration: 'studio', id: 'review', label:'Review', line:'Study', keywords:[], placement:'top' as const, url:`http://127.0.0.1:5188/reviewed-window/${'c'.repeat(64)}#study` }
-  hostStore.setState({reviewedScreens:[{...screen,id:'study'}]})
-  assert.deepEqual(screens().slice(0,3).map(s => s.id), ['home','study','reports'])
-  assert.equal(inMenu('study', ['study']), false)
   const own = {} as MessageEventSource
   const data = {type:'hobkin:open-durable', id:'aaabbbcc'}
   const rows = [{id:'aaabbbcc'}]
@@ -46,7 +55,6 @@ test('a pinned reviewed screen follows Home, still honors hiding, and only its u
   assert.ok(ears?.startsWith('data:image/svg+xml,'))
   assert.notEqual(ears, markFor('aaabbbcd','ears',[]))
   assert.notEqual(ears, markFor('aaabbbcc','sprout',[]))
-  hostStore.setState({reviewedScreens:[]})
 })
 
 test('a reviewed screen drafts in the composer only from its own frame, with a trimmed, capped hobkin:ask', async () => {

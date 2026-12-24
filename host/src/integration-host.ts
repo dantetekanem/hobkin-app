@@ -120,7 +120,6 @@ function reviewedControlScreens(module: IntegrationModule): readonly Integration
     const { id, label, line, keywords } = screen
     const controls = screen.controls
     const captured = { id, label, line, keywords: Object.freeze([...keywords]),
-      ...(screen.placement === 'top' ? { placement: 'top' as const } : {}),
       ...(screen.agentLinks === true ? { agentLinks: true as const } : {}),
     }
     if (controls === undefined) return Object.freeze(captured)

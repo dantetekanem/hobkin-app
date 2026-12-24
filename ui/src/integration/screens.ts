@@ -21,7 +21,6 @@ export interface PartScreen {
   component: ComponentType
   /** Only a host-reviewed iframe (not a bundled component) has this URL. */
   reviewedUrl?: string
-  placement?: 'top'
   /** Static host-reviewed descriptors; bundled screens do not participate in the frame bridge. */
   controls?: readonly ReviewedControlDescriptor[]
 }
