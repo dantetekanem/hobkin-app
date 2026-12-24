@@ -1296,6 +1296,37 @@ test('the review input includes unchanged callee return contracts and changed pa
   assert.ok(changedTest.code.some((line: { text: string }) => line.text.includes('toBe(result)')))
 })
 
+test('the Reviewer is sent every changed line: long new functions whole, removed code, and the lines no part holds', async (t) => {
+  const long = (name: string) => [`export function ${name}(log) {`, ...Array.from({ length: 60 }, (_, index) => `  log('${name} ${index}')`), '}']
+  const { repo, base, head, out, git } = repoOf(t,
+    { 'src/cart.js': "import { tax } from './tax.js'\n\nexport function gone() {\n  return tax(1)\n}\n\nexport function kept() {\n  return 1\n}\n" },
+    { 'src/cart.js': "import { vat } from './vat.js'\n\nexport function kept() {\n  return vat(1)\n}\n", 'src/steps.js': [`import { step } from './step.js'`, '', ...long('first'), '', ...long('second'), ''].join('\n') },
+  )
+  const scan = scanWith([
+    { id: 'n1', symbol: 'kept', kind: 'function', path: 'src/cart.js', startLine: 3, endLine: 5, changedLines: [4], status: 'modified', tests: [] },
+    { id: 'n2', symbol: 'gone', kind: 'function', path: 'src/cart.js', startLine: 3, endLine: 5, changedLines: [], removed: [{ oldStart: 3, lines: ['export function gone() {', '  return tax(1)', '}'] }], tests: [] },
+    { id: 'n3', symbol: 'first', kind: 'function', path: 'src/steps.js', startLine: 3, endLine: 64, changedLines: Array.from({ length: 62 }, (_, index) => index + 3), status: 'added', tests: [] },
+    { id: 'n4', symbol: 'second', kind: 'function', path: 'src/steps.js', startLine: 66, endLine: 127, changedLines: Array.from({ length: 62 }, (_, index) => index + 66), status: 'added', tests: [] },
+  ])
+  let data: any
+  const result = await reviewChange({ cwd: repo, base, head, out, scan: scanning(scan), proof: noTestsRan, ratingTries: 0, model: async ({ pass, prompt }) => {
+    if (pass !== 'review') return null
+    data = JSON.parse(prompt.slice(prompt.indexOf('\n') + 1))
+    return '{}'
+  } })
+
+  const codeOf = (id: string): string => data.nodes.find((node: { id: string }) => node.id === id).code
+  const isChange = (line: string) => /^[+-]\s*\S/.test(line) && !/^(\+\+\+|---) /.test(line)
+  const changed = git('diff', base, head).split('\n').filter(isChange)
+  assert.equal(changed.length, 132)
+  const sent = [...data.nodes.map((node: { code?: string }) => node.code ?? ''), ...data.other_code.map((other: { code: string }) => other.code)].join('\n').split('\n').filter(isChange)
+  assert.deepEqual(changed.filter((line) => !sent.includes(line)), [])
+  assert.match(codeOf('n2'), /^@@ -1,\d+ \+1,\d+ @@\n[^]*-export function gone\(\) \{\n-  return tax\(1\)\n-\}/, 'removed code is read at base')
+  assert.ok(codeOf('n4').includes("+  log('second 59')") && !codeOf('n4').includes("log('first 0')"), 'each part has its own lines')
+  assert.deepEqual(data.other_code.map((other: { path: string }) => other.path), ['src/cart.js', 'src/steps.js'])
+  assert.deepEqual([data.cut, result.problems.filter((problem) => problem.startsWith('Left out of what the Reviewer read'))], [[], []])
+})
+
 test('a rejected high claim cannot survive in the narrative or depress numerical safety', async (t) => {
   const { repo, base, head, out } = project(t)
   const result = await reviewChange({ cwd: repo, base, head, out, scan: scanning(scanOf()), proof: noTestsRan, ratingTries: 0, model: async ({ pass }) => pass === 'review' ? JSON.stringify({

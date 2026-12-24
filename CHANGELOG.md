@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Change Review now reads all of the changed code: long functions, removed code, and lines outside functions, such as imports. It used to stop at 40 lines per function. If a change is too big to read whole, the review says what it left out.
 - The Subscriptions widget on Home shows both Antigravity limits: Antigravity Gemini, which was labeled Gemini, and Antigravity others, for the Claude and GPT models it carries.
 
 ## 0.7.4 — 2026-12-23

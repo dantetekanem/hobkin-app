@@ -78,6 +78,7 @@ interface SentNode {
   runs: string[]
   callers?: unknown
   code?: string
+  source_excerpts?: Record<'base' | 'head', { line: number; text: string }>
 }
 interface Sent {
   nodes: SentNode[]
@@ -88,6 +89,7 @@ interface Sent {
   change: unknown
   files?: unknown
   skipped_diffs?: unknown
+  other_code?: { path: string; code: string }[]
 }
 
 /** The data part of a request: everything after its first line. */
@@ -185,12 +187,74 @@ describe('reviewRequest', () => {
     assert.match(sent(request.prompt).data.nodes[0]!.runs[0]!, /not run: the test runner found no test to run/)
   })
 
-  it('caps each excerpt at 40 lines and the prompt at its limit, cutting from the least severe node and saying what was cut', () => {
-    const long = Array.from({ length: 60 }, (_, index) => `+  line ${index + 1}`).join('\n')
-    const capped = reviewRequest({ triage, nodes, units, code: { ...code, n5: long } })
-    assert.equal(sent(capped.prompt).data.nodes.find((node) => node.id === 'n5')?.code?.split('\n').length, 40)
-    assert.deepEqual(capped.cut, ['code of n5: 60 lines, the first 40 sent'])
+  it('sends every changed line when there is room, the lines outside the parts too', () => {
+    const long = Array.from({ length: 400 }, (_, index) => `+  line ${index + 1}`).join('\n')
+    const otherCode = [{ path: PATH, code: '@@ -1,1 +1,2 @@\n+import { round } from "./money"\n class Totals' }]
+    const request = reviewRequest({ triage, nodes, units, code: { ...code, n5: long }, otherCode })
+    const { data } = sent(request.prompt)
+    assert.equal(data.nodes.find((node) => node.id === 'n5')?.code, long)
+    assert.deepEqual(data.other_code, otherCode)
+    assert.deepEqual(request.cut, [])
+    assert.equal('other_code' in sent(reviewRequest({ triage, nodes, units, code }).prompt).data, false)
+  })
 
+  it('cuts short a changed line only when it is longer than 1,000 characters, and says so', () => {
+    const lines = [`+${'a'.repeat(999)}`, `+${'b'.repeat(1_000)}`]
+    const request = reviewRequest({ triage, nodes, units, code: { ...code, n5: lines.join('\n') } })
+    assert.equal(sent(request.prompt).data.nodes.find((node) => node.id === 'n5')?.code, [lines[0], `${lines[1]!.slice(0, 1_000)}…`].join('\n'))
+    assert.deepEqual(request.cut, ['code of n5: lines over 1000 characters cut short'])
+  })
+
+  it('makes room for the changed lines with the unchanged text around them first, from the least severe node', () => {
+    const text = Array.from({ length: 60 }, (_, index) => `line ${index + 1}`).join('\n')
+    const candidate = { triage, nodes, units, code, source: () => text }
+    const full = reviewRequest(candidate)
+    assert.deepEqual(full.cut, [])
+    const excerpts = (prompt: string) => sent(prompt).data.nodes.flatMap((node) => (node.source_excerpts ? [node.id] : []))
+    const around = sent(full.prompt).data.nodes.find((node) => node.id === 'n5')?.source_excerpts?.head
+    assert.deepEqual([around?.line, around?.text.split('\n').length], [34, 27], 'up to 40 lines, here to the end of the file')
+
+    const tight = reviewRequest({ ...candidate, limit: full.prompt.length - 1 })
+    assert.deepEqual(tight.cut, ['the unchanged text around the changed lines of 1 part left out to fit the size limit'])
+    assert.deepEqual(excerpts(tight.prompt), ['x1', 'n1', 'n3', 'n5', 'n6', 'n8', 'n2'])
+
+    const bare = reviewRequest({ triage, nodes, units, code }).prompt.length
+    const tighter = reviewRequest({ ...candidate, limit: bare + 120 })
+    assert.ok(tighter.prompt.length <= bare + 120)
+    assert.deepEqual(tighter.cut, ['the unchanged text around the changed lines of 8 parts left out to fit the size limit'])
+    assert.deepEqual(sent(tighter.prompt).data.nodes.map((node) => node.code), sent(full.prompt).data.nodes.map((node) => node.code), 'no changed line is lost')
+  })
+
+  it('shows the text around a removed node from its own first line at base, and from the place it left at head', () => {
+    const numbered = (side: string) => Array.from({ length: 90 }, (_, index) => `${side} ${index + 1}`).join('\n')
+    const diffs = [{ path: PATH, hunks: [{ oldStart: 38, oldLines: 9, newStart: 12, newLines: 3, lines: [] }, { oldStart: 80, oldLines: 3, newStart: 40, newLines: 6, lines: [] }] }]
+    const x1 = sent(reviewRequest({ triage, nodes, units, code, diffs, source: (_, side) => numbered(side) }).prompt).data.nodes.find((node) => node.id === 'x1')!
+    assert.deepEqual([x1.source_excerpts?.base.line, x1.source_excerpts?.head.line], [41, 12])
+    assert.match(x1.source_excerpts!.base.text, /^base 41\n/)
+    assert.match(x1.source_excerpts!.head.text, /^head 12\n/)
+  })
+
+  it('then cuts long code to its first 40 lines before any node loses its code, the least severe first', () => {
+    const long = (name: string) => Array.from({ length: 60 }, (_, index) => `+  ${name} ${index + 1}`).join('\n')
+    const candidate = { triage, nodes, units, code: { ...code, n5: long('five'), n4: long('four') }, otherCode: [{ path: PATH, code: long('other') }] }
+    const full = reviewRequest(candidate).prompt.length
+    const lines = (prompt: string, id: string) => sent(prompt).data.nodes.find((node) => node.id === id)?.code?.split('\n').length
+
+    const tight = reviewRequest({ ...candidate, limit: full - 1 })
+    assert.deepEqual(tight.cut, [`changed lines outside the parts in ${PATH}: 60 lines, the first 40 sent`])
+    assert.deepEqual([sent(tight.prompt).data.other_code?.[0]?.code.split('\n').length, lines(tight.prompt, 'n4'), lines(tight.prompt, 'n5')], [40, 60, 60])
+
+    const tighter = reviewRequest({ ...candidate, limit: full - 300 })
+    assert.deepEqual(tighter.cut.slice(1), ['code of n4: 60 lines, the first 40 sent'])
+    assert.deepEqual([lines(tighter.prompt, 'n4'), lines(tighter.prompt, 'n5')], [40, 60])
+
+    const tightest = reviewRequest({ ...candidate, limit: full - 1_000 })
+    assert.deepEqual(tightest.cut.slice(1), ['code of n4: 60 lines, the first 40 sent', 'code of n5: 60 lines, the first 40 sent', `changed lines outside the parts in ${PATH} left out to fit the size limit`])
+    assert.ok(tightest.prompt.length <= full - 1_000)
+    assert.deepEqual([sent(tightest.prompt).data.other_code, lines(tightest.prompt, 'n4'), lines(tightest.prompt, 'n5')], [[], 40, 40])
+  })
+
+  it('keeps the prompt at its limit, cutting from the least severe node and saying what was cut', () => {
     const full = reviewRequest({ triage, nodes, units, code }).prompt.length
     const tight = reviewRequest({ triage, nodes, units, code, limit: full - 1 })
     assert.ok(tight.prompt.length <= full - 1)

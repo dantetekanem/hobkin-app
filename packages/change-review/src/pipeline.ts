@@ -12,6 +12,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { join, resolve } from 'node:path'
 import { deployAnswer, type DeployAnswer } from './answer.ts'
 import { blindActions, runBlindCheck } from './blind.ts'
+import { changedCode } from './changed-code.ts'
 import { independentRequest, reviewSuggestions } from './suggestions.ts'
 import { DEFAULT_CONFIG, entryKindOf, isLifecycleTestPath, isNotRequestPath, rx, type ReviewConfig } from './config.ts'
 import { changesCode, curate, type Layout, NOT_MAPPED, standsAloneIn } from './curate.ts'
@@ -434,17 +435,6 @@ async function diffParts({ triage, diffByPath, nodes, unparsedScanPaths, scanned
     })
   }
   return parts
-}
-
-/** The changed lines of one node, from the hunks that touch it, as a small diff. */
-function changedExcerpt(diffByPath: ReadonlyMap<string, FileDiff>, node: Pick<ReviewNode, 'path' | 'lines'>): string {
-  const file = diffByPath.get(node.path)
-  if (!file) return ''
-  const [start, end] = node.lines
-  return file.hunks
-    .filter((hunk) => hunk.newStart <= end && hunk.newStart + Math.max(hunk.newLines, 1) - 1 >= start)
-    .map((hunk) => hunk.lines.join('\n'))
-    .join('\n…\n')
 }
 
 /** The entry points a node sits under, by name, from its origins: the node itself with the kind the scan gave it. */
@@ -1201,7 +1191,7 @@ export async function changeReview(options: ReviewChangeOptions): Promise<Review
   const measuredNeeds = () => needsFacts({ nodes: applied.nodes, runs: proof.runs, files: meta.files, checks: modelChecks, monitoring: Boolean(options.monitoring?.length), specs: pairs.map(({ spec }) => spec), onlyUnread, ...(proof.passedInCi?.length ? { passedInCi: proof.passedInCi } : {}), ...(proofOnly && proofCoverage ? { proofCoverage } : {}) })
   if (!model) tracker.skip('risk-model', 'no model to ask: levels stay at their floors and the story is written from the facts')
   else {
-    const code = Object.fromEntries(nodes.map((node) => [node.id, changedExcerpt(diffByPath, node)]))
+    const { parts: code, rest: otherCode } = changedCode(diffs, nodes, mapped)
     const mappedIds = new Set(nodes.map((node) => node.id))
     const directCallees = new Set(scan.edges.filter((edge) => mappedIds.has(edge.from) && edge.relationship === 'calls').map((edge) => edge.to))
     const context: ContextEntry[] = Object.values(scan.nodes)
@@ -1238,7 +1228,7 @@ export async function changeReview(options: ReviewChangeOptions): Promise<Review
     // The author's own words go with it, from the description the review was read with (spec 086).
     const described = meta.description.body ? { description: meta.description.body } : {}
     const projectChecks = checkLessons(options.history?.() ?? [], head, applied.nodes)
-    const request = reviewRequest({ source, hostedChecks, ratingEvidence, triage, title: meta.description.title, projectChecks, ...described, files: meta.files, diffs, onlyUnread, nodes: applied.nodes, units: units.units, code, context, modelChecks, ...(propertyChecks.length ? { propertyChecks } : {}), ...(zones?.length ? { zones } : {}), ...(options.monitoring?.length ? { monitoring: options.monitoring } : {}), ...(large ? { large } : {}), ...(scouts ? { scouts } : {}) })
+    const request = reviewRequest({ source, hostedChecks, ratingEvidence, triage, title: meta.description.title, projectChecks, ...described, files: meta.files, diffs, onlyUnread, nodes: applied.nodes, units: units.units, code, otherCode, context, modelChecks, ...(propertyChecks.length ? { propertyChecks } : {}), ...(zones?.length ? { zones } : {}), ...(options.monitoring?.length ? { monitoring: options.monitoring } : {}), ...(large ? { large } : {}), ...(scouts ? { scouts } : {}) })
     problems.push(...request.cut.map((cut) => `Left out of what the Reviewer read: ${cut}`))
     const kindAdvice = proofOnly ? '\nThe separate committed coverage verification accepted this proof-only change. Classify it as state-machine, not feature or unclear; assess all scores, safety and missing proof independently.' : ''
     // Separate, empty sessions. Neither reviewer reads the other's answer. A failed second opinion is not a failed assessment.
