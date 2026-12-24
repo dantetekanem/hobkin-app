@@ -8,7 +8,7 @@ export function discussion(room: Room): Entry[] {
     if (e.kind === 'join' && room.deadline !== undefined) {
       const text = openings.get(e.by)
       if (text) spoken.push({ ...e, kind: 'opening', text })
-    } else if (['say', 'propose', 'done', 'guide', 'decline'].includes(e.kind)) {
+    } else if (['say', 'propose', 'done', 'guide', 'decline', 'observation', 'raise', 'review'].includes(e.kind)) {
       spoken.push(e)
     }
   }

@@ -177,6 +177,12 @@ export interface RestrictedGroup {
   members: RestrictedMember[]
   ask(id: string, system: string, prompt: string, signal: AbortSignal): Promise<{ text: string; model: string; effort: string }>
   compact(id: string, notes: string, signal: AbortSignal): Promise<void>
+  /** Only the bundled room may ask main Hobkin for a single, tool-free report job. Resolves at handoff. */
+  delegateReport?(brief: {
+    room: string; title: string; goal: string; outputs: string[]; asOf: string
+    perspectives: { role: string; agenda: string; inspected?: number }[]
+    source?: string; reviewed: string
+  }, signal: AbortSignal): Promise<void>
   /** Only a bundled, opted-in conference can return volunteered steps to the original chats. */
   release(outcome: string, followUp?: { room: string; steps: { id: string; decision: string; step: string }[] }): Promise<void>
 }
@@ -184,7 +190,7 @@ export interface RestrictedGroup {
 export interface RestrictedAgents {
   list(): RestrictedMember[]
   subscribe(listener: () => void): () => void
-  reserve(project: string, ids: string[]): Promise<RestrictedGroup>
+  reserve(project: string, ids: string[], policy?: { isolated?: boolean; reportOnly?: boolean }): Promise<RestrictedGroup>
 }
 
 export interface HostContext {

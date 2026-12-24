@@ -28,6 +28,15 @@ test('a sidebar or main chat invitation names existing durables and uses the sam
   expect(received[1].project).toBe('')
 })
 
+test('a chat can restrict its conference without granting remote access or tools', async () => {
+  const {tool, received}=fixture()
+  const constraints={isolated:true,reportOnly:true,requireSources:true,outputs:['Options','Development plan']}
+  expect(Check(tool.parameters,{...input,...constraints})).toBe(true)
+  expect(Check(tool.parameters,{...input,...constraints,ssh:'host'})).toBe(false)
+  await tool.execute({...input,...constraints},run)
+  expect(received[0]).toMatchObject(constraints)
+})
+
 test('a room may include Home and unrelated projects, with or without an explicit research folder', async () => {
   const { tool, received } = fixture([seats[0], { ...seats[1], project: '' }, { ...seats[2], project: '/other' }])
   const request = { ...input, project: '/another game' }

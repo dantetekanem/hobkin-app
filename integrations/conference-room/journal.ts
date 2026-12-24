@@ -67,11 +67,11 @@ export class Journal {
   create(input: CreateRoom, seats: Seat[]): Room {
     return this.#db.transaction(() => {
       // Copy only a room's original notes, never its inherited history.
-      const notebook = !input.project ? [] : this.#db.query<Note, [string]>(`
+      const notebook = !input.project || input.isolated ? [] : this.#db.query<Note, [string]>(`
         SELECT n.value ->> 'id' AS id, n.value ->> 'by' AS "by", n.value ->> 'label' AS label,
           n.value ->> 'text' AS text, n.value ->> 'source' AS source, r.id AS room
         FROM rooms r, json_each(r.state, '$.notebook') n
-        WHERE r.project = ? AND n.value ->> 'room' = r.id
+        WHERE r.project = ? AND coalesce(r.state ->> 'isolated', 0) = 0 AND n.value ->> 'room' = r.id
         ORDER BY r.createdAt, r.rowid, n.key`).all(input.project)
       return this.#save(invite(input, seats, this.#now(), notebook), input)
     }).immediate()

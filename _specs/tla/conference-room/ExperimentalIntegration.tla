@@ -43,14 +43,14 @@ Commit == /\ phase = "starting" /\ phase' = "on" /\ saved' = TRUE /\ visible' = 
 \* code: host/src/integration-host.ts:554
 Fail == /\ phase = "starting" /\ phase' = "failed"
         /\ UNCHANGED <<saved, visible, held, history, request, rejected>>
-\* code: integrations/conference-room/coordinator.ts:83
+\* code: integrations/conference-room/coordinator.ts:108
 Invite == /\ visible /\ request = "none" /\ request' = "fresh"
           /\ UNCHANGED <<phase, saved, visible, held, history, rejected>>
-\* code: integrations/conference-room/coordinator.ts:99
+\* code: integrations/conference-room/coordinator.ts:129
 Admit == /\ request = "fresh" /\ request' = "none"
          /\ held' = TRUE /\ history' = TRUE
          /\ UNCHANGED <<phase, saved, visible, rejected>>
-\* code: integrations/conference-room/coordinator.ts:144
+\* code: integrations/conference-room/coordinator.ts:173
 Release == /\ held /\ held' = FALSE
            /\ UNCHANGED <<phase, saved, visible, history, request, rejected>>
 
@@ -63,7 +63,7 @@ Disable == /\ visible /\ ~held /\ phase' = "off" /\ saved' = FALSE
 Shutdown == /\ phase # "down" /\ phase' = "down" /\ visible' = FALSE
             /\ held' = FALSE /\ Fence /\ UNCHANGED <<saved, history, rejected>>
 \* Re-enabling creates a different instance; the previous coordinator stays closed.
-\* code: integrations/conference-room/coordinator.ts:98
+\* code: integrations/conference-room/coordinator.ts:127
 Discard == /\ request = "stale" /\ request' = "none" /\ rejected' = TRUE
            /\ UNCHANGED <<phase, saved, visible, held, history>>
 

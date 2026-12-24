@@ -21,25 +21,25 @@ TypeOK == /\ phase \in {"open", "voting", "approved", "rejected", "withdrawn", "
           /\ linked \in BOOLEAN /\ nextVersion \in {0, 1, 2}
           /\ cast \subseteq Seats /\ yes \subseteq cast
 
-\* code: integrations/conference-room/journal-domain.ts:142
+\* code: integrations/conference-room/journal-domain.ts:161
 Init == /\ phase = "open" /\ challenged = FALSE
         /\ cast = {} /\ yes = {}
         /\ linked = FALSE /\ nextVersion = 0
 
-\* code: integrations/conference-room/journal-domain.ts:200
+\* code: integrations/conference-room/journal-domain.ts:267
 Challenge(s) == /\ phase = "open" /\ s = Challenger
                 /\ challenged' = TRUE
                 /\ UNCHANGED <<phase, cast, yes, lineage>>
 
-\* code: integrations/conference-room/journal-domain.ts:215
+\* code: integrations/conference-room/journal-domain.ts:283
 Call == /\ phase = "open" /\ challenged
         /\ phase' = "voting"
         /\ UNCHANGED <<challenged, cast, yes, lineage>>
 
-\* code: integrations/conference-room/journal-domain.ts:224
+\* code: integrations/conference-room/journal-domain.ts:292
 Passes(votes) == Cardinality(votes) * 3 >= Cardinality(Seats) * 2
 
-\* code: integrations/conference-room/journal-domain.ts:222
+\* code: integrations/conference-room/journal-domain.ts:290
 Vote(s, approval) ==
   /\ phase = "voting" /\ s \notin cast
   /\ cast' = cast \cup {s}
@@ -47,27 +47,27 @@ Vote(s, approval) ==
   /\ phase' = IF cast' # Seats THEN "voting" ELSE IF Passes(yes') THEN "approved" ELSE "rejected"
   /\ UNCHANGED <<challenged, lineage>>
 
-\* code: integrations/conference-room/journal-domain.ts:209
+\* code: integrations/conference-room/journal-domain.ts:276
 Withdraw(s) == /\ phase = "open" /\ s = Author
                /\ phase' = "withdrawn"
                /\ UNCHANGED <<challenged, cast, yes, lineage>>
 
-\* code: integrations/conference-room/journal-domain.ts:145
+\* code: integrations/conference-room/journal-domain.ts:164
 Supersede(s) == /\ phase = "open" /\ s = Author
                 /\ phase' = "superseded" /\ linked' = TRUE /\ nextVersion' = 2
                 /\ UNCHANGED <<challenged, cast, yes>>
 
-\* code: integrations/conference-room/journal-domain.ts:146
+\* code: integrations/conference-room/journal-domain.ts:165
 Revise == /\ phase \in {"withdrawn", "rejected"} /\ ~linked
           /\ linked' = TRUE /\ nextVersion' = 2
           /\ UNCHANGED record
 
-\* code: integrations/conference-room/journal-domain.ts:142
+\* code: integrations/conference-room/journal-domain.ts:161
 Independent == /\ phase \notin {"open", "voting"} /\ ~linked
                /\ linked' = FALSE /\ nextVersion' = 1
                /\ UNCHANGED record
 
-\* code: integrations/conference-room/journal-domain.ts:295
+\* code: integrations/conference-room/journal-domain.ts:368
 Defer == /\ phase \in {"open", "voting"}
          /\ phase' = "deferred"
          /\ UNCHANGED <<challenged, cast, yes, lineage>>
@@ -82,7 +82,7 @@ Next == \/ \E s \in Seats : Challenge(s)
         \/ Independent
 Spec == Init /\ [][Next]_vars
 
-\* code: integrations/conference-room/journal-domain.ts:66
+\* code: integrations/conference-room/journal-domain.ts:76
 Visible == IF cast = Seats THEN cast ELSE {}
 \* words: No seat can see a ballot until the entire panel has voted and a decision exists.
 Secret == Visible # {} => phase \in {"approved", "rejected"}

@@ -1,5 +1,5 @@
 import { HOBKIN_ID, hobkinAgentId } from '#shared/protocol/hobkins.ts'
-import type { Candidate, Invite, Room, RoomHeader, Screen } from '../contract.ts'
+import type { Candidate, Invite, Motion, Room, RoomHeader, Screen } from '../contract.ts'
 
 export type Watch = (room: string | undefined, version: string | undefined, signal: AbortSignal) => Promise<Screen>
 
@@ -28,6 +28,8 @@ export const roomStatus: Record<Room['status'], string> = {
 }
 export const isArchived = (status: Room['status']) => status === 'completed' || status === 'cancelled'
 export const roomTone = (status: Room['status']) => status === 'live' ? 'ok' : status === 'inviting' ? 'accent' : status === 'stalled' || status === 'expired' ? 'warn' : status === 'cancelled' ? 'bad' : 'quiet'
+
+export const motionTone = (status: Motion['status']) => status === 'approved' ? 'ok' : status === 'voting' ? 'accent' : status === 'rejected' ? 'bad' : 'quiet'
 
 export function matchRooms(rooms: readonly RoomHeader[], query: string) {
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean)

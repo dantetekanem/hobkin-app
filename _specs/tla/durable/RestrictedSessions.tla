@@ -14,25 +14,25 @@ Init == /\ mode = "idle" /\ epoch = 0 /\ pending = 0 /\ released = 0
         /\ bad = FALSE /\ recovered = FALSE /\ discarded = FALSE
         /\ scope = "none" /\ imported = FALSE
 
-\* code: packages/hobkin/src/cli/restricted-sessions.mjs:101
+\* code: packages/hobkin/src/cli/restricted-sessions.mjs:134
 Reserve == /\ mode = "idle" /\ epoch < 2 /\ mode' = "held" /\ epoch' = epoch + 1
            /\ scope' \in {"same", "other", "none"} /\ imported' = (scope' = "same")
            /\ UNCHANGED <<pending, released, bad, recovered, discarded>>
 \* code: packages/hobkin/src/cli/hobkins.mjs:548
 Work == /\ mode = "idle" /\ mode' = "working" /\ bad' = (bad \/ released # epoch)
         /\ UNCHANGED <<epoch, pending, released, recovered, discarded, scope, imported>>
-\* code: packages/hobkin/src/cli/restricted-sessions.mjs:121
+\* code: packages/hobkin/src/cli/restricted-sessions.mjs:154
 Ask == /\ mode = "held" /\ pending = 0 /\ pending' = epoch
        /\ bad' = (bad \/ (imported /\ scope # "same"))
        /\ UNCHANGED <<mode, epoch, released, recovered, discarded, scope, imported>>
-\* code: packages/hobkin/src/cli/restricted-sessions.mjs:128
+\* code: packages/hobkin/src/cli/restricted-sessions.mjs:161
 Receive == /\ mode = "held" /\ pending = epoch /\ pending # 0 /\ pending' = 0
            /\ bad' = (bad \/ pending <= released)
            /\ UNCHANGED <<mode, epoch, released, recovered, discarded, scope, imported>>
-\* code: packages/hobkin/src/cli/restricted-sessions.mjs:143
+\* code: packages/hobkin/src/cli/restricted-sessions.mjs:191
 Revoke == /\ mode = "held" /\ mode' = "stopping"
           /\ UNCHANGED <<epoch, pending, released, bad, recovered, discarded, scope, imported>>
-\* code: packages/hobkin/src/cli/restricted-sessions.mjs:157
+\* code: packages/hobkin/src/cli/restricted-sessions.mjs:205
 Release == /\ mode = "stopping" /\ mode' \in {"idle", "working"} /\ released' = epoch
            /\ scope' = "none" /\ imported' = FALSE
            /\ UNCHANGED <<epoch, pending, bad, recovered, discarded>>
@@ -40,7 +40,7 @@ Release == /\ mode = "stopping" /\ mode' \in {"idle", "working"} /\ released' = 
 Recover == /\ mode \in {"held", "stopping"} /\ mode' = "idle" /\ released' = epoch
            /\ scope' = "none" /\ imported' = FALSE
            /\ recovered' = TRUE /\ UNCHANGED <<epoch, pending, bad, discarded>>
-\* code: packages/hobkin/src/cli/restricted-sessions.mjs:127
+\* code: packages/hobkin/src/cli/restricted-sessions.mjs:160
 Drop == /\ pending # 0 /\ (mode # "held" \/ pending # epoch) /\ pending' = 0 /\ discarded' = TRUE
         /\ UNCHANGED <<mode, epoch, released, bad, recovered, scope, imported>>
 

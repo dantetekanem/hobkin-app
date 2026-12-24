@@ -2,21 +2,27 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState, type KeyboardE
 import { control, currentScreen, openAgent } from '../client.ts'
 import { proposalLabels, type Entry, type Motion, type OwnerAction, type Room } from '../contract.ts'
 import { discussion } from '../discussion.ts'
+import { hasAgenda, hasOwnerReport, topicProgress } from './agenda.ts'
+import { OwnerReport } from './OwnerReport.tsx'
 import { Report } from './Report.tsx'
-import { Avatar, Badge, ConfirmStop, Empty, Icon } from './Elements.tsx'
-import { clockTime, displayError, interruption, isArchived, isAtLiveEdge, maxDurationMinutes, roomStatus, roomTone, shortDate, stopShortcut, validMinutes, workingAgents } from './model.ts'
+import { Topics } from './Topics.tsx'
+import { Avatar, Badge, ConfirmStop, Empty, Icon, Reference } from './Elements.tsx'
+import { clockTime, displayError, interruption, isArchived, isAtLiveEdge, maxDurationMinutes, motionTone, roomStatus, roomTone, shortDate, stopShortcut, validMinutes, workingAgents } from './model.ts'
 
-type Side = 'participants' | 'proposals' | 'notebook' | 'report'
+type Side = 'participants' | 'topics' | 'proposals' | 'notebook' | 'report'
 type Target = { id: string }
 const sideTabs: { id: Side; label: string }[] = [
   { id: 'participants', label: 'Agents' }, { id: 'proposals', label: 'Proposals' }, { id: 'notebook', label: 'Notebook' }, { id: 'report', label: 'Report' },
 ]
+// A new room is about its report and topics. A historical archive keeps the tabs it had.
+const agendaTabs: typeof sideTabs = [
+  { id: 'report', label: 'Report' }, { id: 'participants', label: 'Agents' }, { id: 'topics', label: 'Topics' }, { id: 'proposals', label: 'Proposals' }, { id: 'notebook', label: 'Notebook' },
+]
 const named = (name: string) => name.replaceAll('-', ' ')
-const motionTone = (status: Motion['status']) => status === 'approved' ? 'ok' : status === 'voting' ? 'accent' : status === 'rejected' ? 'bad' : 'quiet'
 const dateTime = (time: number) => new Date(time).toISOString()
 
-function Conversation({ room, messages, labels, person, proposal, jumpRef }: {
-  room: Room; messages: Entry[]; labels: ReadonlyMap<string, string>; person: (id: string) => string; proposal: (id: string) => void; jumpRef: React.RefObject<((id: string) => void) | null>
+function Conversation({ room, messages, labels, person, proposal, topic, jumpRef }: {
+  room: Room; messages: Entry[]; labels: ReadonlyMap<string, string>; person: (id: string) => string; proposal: (id: string) => void; topic: (id: string) => void; jumpRef: React.RefObject<((id: string) => void) | null>
 }) {
   const scroller = useRef<HTMLDivElement>(null)
   const anchored = useRef(true)
@@ -58,14 +64,17 @@ function Conversation({ room, messages, labels, person, proposal, jumpRef }: {
     return () => { jumpRef.current = null }
   }, [jumpRef, jumpTo])
 
-  function message(entry: Entry) {
+  function message(entry: Entry, index: number) {
     const parent = entry.replyTo ? entries.get(entry.replyTo) : undefined
     const linked = entry.motion ? room.motions.find(motion => motion.id === entry.motion) : undefined
+    // Name the topic where the discussion moves to it, not on every message.
+    const about = entry.topic !== messages[index - 1]?.topic ? room.topics?.find(item => item.id === entry.topic) : undefined
     const author = person(entry.by)
     return <li key={entry.id} id={`cr-entry-${entry.id}`} className="cr-message" tabIndex={-1}>
       <Avatar name={author} id={members.get(entry.by)?.id}/>
       <div className="cr-message-main">
-        <div className="cr-message-meta"><strong>{author}</strong>{entry.kind !== 'say' && <span className="cr-message-kind">{named(entry.kind)}</span>}<time title={shortDate.format(entry.at)} dateTime={dateTime(entry.at)}>{clockTime.format(entry.at)}</time></div>
+        <div className="cr-message-meta"><strong>{author}</strong>{entry.kind !== 'say' ? <span className="cr-message-kind">{named(entry.kind)}</span> : entry.objection && <span className="cr-message-kind">Objection</span>}<time title={shortDate.format(entry.at)} dateTime={dateTime(entry.at)}>{clockTime.format(entry.at)}</time></div>
+        {about && <button type="button" className="cr-ref cr-message-topic" onClick={() => topic(about.id)}><Icon name="topics"/>{about.title}</button>}
         {parent && <div className="cr-thread"><Icon name="thread"/><button type="button" className="cr-link" onClick={() => jumpTo(parent.id)}><strong>Reply to {person(parent.by)}</strong><span>{parent.text}</span></button></div>}
         <p className="cr-prose">{entry.text}</p>
         {linked && <button type="button" className="cr-ref" onClick={() => proposal(linked.id)}><Icon name="proposal"/>{labels.get(linked.id)}<Badge tone={motionTone(linked.status)}>{linked.status}</Badge><Icon name="arrow"/></button>}
@@ -123,8 +132,8 @@ function Participants({ room, active, messages }: { room: Room; active: Readonly
   </div>
 }
 
-function Proposals({ room, labels, person, target, inspect, entry, canDefer, defer }: {
-  room: Room; labels: ReadonlyMap<string, string>; person: (id: string) => string; target?: Target; inspect: (id: string) => void; entry: (id: string) => void; canDefer: boolean; defer: (id: string) => void
+function Proposals({ room, labels, person, target, inspect, topic, entry, canDefer, defer }: {
+  room: Room; labels: ReadonlyMap<string, string>; person: (id: string) => string; target?: Target; inspect: (id: string) => void; topic: (id: string) => void; entry: (id: string) => void; canDefer: boolean; defer: (id: string) => void
 }) {
   useLayoutEffect(() => {
     if (!target) return
@@ -134,8 +143,7 @@ function Proposals({ room, labels, person, target, inspect, entry, canDefer, def
     node.querySelector('summary')?.focus({ preventScroll: true })
     node.scrollIntoView({ block: 'nearest' })
   }, [target])
-  const evidence = (reference: string) => room.entries.some(item => item.id === reference)
-    ? <button type="button" className="cr-link" onClick={() => entry(reference)}>{reference}</button> : reference
+  const about = (motion: Motion) => room.topics?.find(item => item.id === motion.topic)
   const parents = (motion: Motion) => room.motions.filter(parent => parent.status !== 'approved' && motion.parents.includes(parent.id))
   return <div className="cr-inspector-section"><div className="cr-inspector-title"><h2>Proposals</h2><span>{room.motions.length} on record</span></div>
     <p className="cr-inspector-note">Democracy determines direction. Evidence determines truth.</p>
@@ -144,8 +152,9 @@ function Proposals({ room, labels, person, target, inspect, entry, canDefer, def
       <div className="cr-motion-detail">
         <p className="cr-field-note">By {person(motion.author)}{motion.challenger && ` · Challenger: ${person(motion.challenger)}`}</p>
         <p className="cr-prose">{motion.rationale}</p>
+        {about(motion) && <button type="button" className="cr-ref" onClick={() => topic(about(motion)!.id)}>Topic: {about(motion)!.title} <Icon name="arrow"/></button>}
         {parents(motion).map(parent => <button type="button" key={parent.id} className="cr-ref" onClick={() => inspect(parent.id)}>Revises {labels.get(parent.id)} <Icon name="arrow"/></button>)}
-        {motion.evidence.length > 0 && <div className="cr-ref-list"><strong>Evidence</strong><ul>{motion.evidence.map((reference, index) => <li key={index}>{evidence(reference)}</li>)}</ul></div>}
+        {motion.evidence.length > 0 && <div className="cr-ref-list"><strong>Evidence</strong><ul>{motion.evidence.map((reference, index) => <li key={index}><Reference value={reference} entries={room.entries} open={entry}/></li>)}</ul></div>}
         <div className="cr-ballots"><h3>Votes <span>{motion.votes.filter(vote => vote.yes).length} yes · {motion.votes.filter(vote => !vote.yes).length} no</span></h3>{motion.votes.length > 0 && <ul>{motion.votes.map(vote => <li key={vote.by}><strong>{person(vote.by)}</strong><Badge tone={vote.yes ? 'ok' : 'bad'}>{vote.yes ? 'Yes' : 'No'}</Badge><p className="cr-prose">{vote.reason}</p></li>)}</ul>}</div>
         {(motion.status === 'open' || motion.status === 'voting') && <button className="cr-button cr-button--small" type="button" disabled={!canDefer} onClick={() => defer(motion.id)}>Defer proposal</button>}
       </div>
@@ -154,7 +163,6 @@ function Proposals({ room, labels, person, target, inspect, entry, canDefer, def
 }
 
 function Notebook({ room, person, entry }: { room: Room; person: (id: string) => string; entry: (id: string) => void }) {
-  const sources = new Set(room.entries.map(item => item.id))
   const current = room.notebook.filter(note => note.room === room.id).length
   return <div className="cr-inspector-section">
     <div className="cr-inspector-title"><h2>Notebook</h2><span>{current} in this room</span></div>
@@ -164,15 +172,17 @@ function Notebook({ room, person, entry }: { room: Room; person: (id: string) =>
         <span>{person(note.by)}{note.room !== room.id && ' · Earlier room'}</span>
       </div>
       <p className="cr-prose">{note.text}</p>
-      {note.source && <p className="cr-note-source">Source: {sources.has(note.source)
-        ? <button type="button" className="cr-link" title={note.source} onClick={() => entry(note.source)}>View entry <Icon name="arrow"/></button>
-        : note.source}</p>}
+      {note.source && <p className="cr-note-source">Source: <Reference value={note.source} entries={room.entries} open={entry}/></p>}
     </li>)}</ul> : <Empty icon="notebook" title="No evidence notes yet">The room’s findings and their sources will appear here.</Empty>}
   </div>
 }
 
 export function RoomView({ room, connected, back }: { room: Room; connected: boolean; back: () => void }) {
-  const [side, setSide] = useState<Side>(isArchived(room.status) ? 'report' : 'participants')
+  const agenda = hasAgenda(room)
+  const reported = hasOwnerReport(room)
+  // A room opened with its report reads report first. One that finishes in view waits for the user, so nothing moves under them.
+  const [lead, setLead] = useState(reported)
+  const [side, setSide] = useState<Side>(reported || isArchived(room.status) ? 'report' : 'participants')
   const [target, setTarget] = useState<Target>()
   const [seenNotes, setSeenNotes] = useState(room.notebook.length)
   const newNotes = side === 'notebook' ? 0 : room.notebook.length - seenNotes
@@ -196,6 +206,9 @@ export function RoomView({ room, connected, back }: { room: Room; connected: boo
   const names = useMemo(() => new Map(room.members.map(member => [member.id, member.name])), [room.members])
   const person = (id: string) => id === 'system' ? 'Conference Room' : id === 'user' ? 'You' : names.get(id) || id
   const inspect = (id: string) => select('proposals', id)
+  const topic = (id: string) => select('topics', id)
+  const tabs = agenda ? agendaTabs : sideTabs
+  const progress = topicProgress(room)
 
   const messages = useMemo(() => discussion(room), [room])
   const active = useMemo(() => workingAgents(room, connected), [room, connected])
@@ -232,9 +245,35 @@ export function RoomView({ room, connected, back }: { room: Room; connected: boo
 
   const root = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
-    // The history row or creation button that opened this room has just unmounted. Never steal focus from chat.
+    // The history row, creation button or report button the user pressed has just unmounted. Never steal focus from chat.
     if (document.activeElement === document.body && currentScreen()) root.current?.focus({ preventScroll: true })
-  }, [])
+  }, [lead])
+
+  const conversation = <section key="conversation" className="cr-panel cr-chat-panel" aria-labelledby="cr-chat-title">
+    <div className="cr-chat-head"><Icon name="chat"/><h2 id="cr-chat-title">Conversation</h2><span>{messages.length} {messages.length === 1 ? 'message' : 'messages'}</span></div>
+    <Conversation room={room} messages={messages} labels={labels} person={person} proposal={inspect} topic={topic} jumpRef={jump}/>
+    <Activity room={room} active={active} connected={connected}/>
+    {canGuide && <div className="cr-composer">
+      <label htmlFor="cr-guide">{room.status === 'stalled' ? 'Send guidance to resume' : 'Guide the discussion (optional)'}</label>
+      <div>
+        <textarea id="cr-guide" maxLength={2000} rows={2} value={guide} placeholder="Offer a clarification or redirect the room…" onChange={event => setGuide(event.currentTarget.value)} disabled={pending === 'guide'}/>
+        <button className="cr-button cr-button--primary" type="button" disabled={!enable || !guide.trim()} onClick={() => void act({ type: 'guide', text: guide.trim() })}><Icon name="send"/> {pending === 'guide' ? 'Sending…' : 'Send'}</button>
+      </div>
+    </div>}
+  </section>
+  const details = <aside key="details" className="cr-panel cr-inspector" aria-label="Conference details">
+    <nav className="cr-segments" aria-label="Conference details">{tabs.map(tab => <button type="button" aria-pressed={tab.id === side} key={tab.id} onClick={() => select(tab.id)}>
+      {tab.label}{tab.id === 'notebook' && <span aria-live="polite" aria-atomic="true" className="cr-count" data-new={newNotes > 0} title={newNotes > 0 ? `${newNotes} new` : undefined}>{room.notebook.length}</span>}{tab.id === 'topics' && progress.total > 0 && <span className="cr-count" title={`${progress.settled} of ${progress.total} settled`}>{progress.settled}/{progress.total}</span>}
+    </button>)}</nav>
+    <div key={side} className="cr-inspector-scroll scroll-quiet" tabIndex={0} role="region" aria-label={tabs.find(tab => tab.id === side)?.label}>
+      {side === 'participants' && <Participants room={room} active={active} messages={messages}/>}
+      {side === 'topics' && <Topics room={room} messages={messages} target={target} links={{ person, labels, proposal: inspect, topic, entry }}/>}
+      {side === 'proposals' && <Proposals room={room} labels={labels} person={person} target={target} inspect={inspect} topic={topic} entry={entry} canDefer={enable && (room.status === 'live' || room.status === 'stalled')} defer={motion => void act({ type: 'defer', motion })}/>}
+      {side === 'notebook' && <Notebook room={room} person={person} entry={entry}/>}
+      {side === 'report' && agenda && <OwnerReport room={room} person={person} labels={labels} proposal={inspect} topic={topic} entry={entry}/>}
+      {side === 'report' && <Report room={room} person={person} labels={labels} target={target}/>}
+    </div>
+  </aside>
 
   return <div className="cr-room cr-column scroll-quiet" ref={root} tabIndex={-1} onKeyDown={onKeyDown}>
     <header className="cr-room-header">
@@ -245,9 +284,12 @@ export function RoomView({ room, connected, back }: { room: Room; connected: boo
       </div>
       <div className="cr-room-facts">
         <span><Icon name="clock"/> {room.minutes} min {room.deadline && !isArchived(room.status) && !expired ? <>· ends <time dateTime={dateTime(room.deadline)}>{clockTime.format(room.deadline)}</time></> : null}</span>
+        {agenda && room.isolated && <span><Icon name="notebook"/> Fresh research</span>}
+        {agenda && room.reportOnly && <span><Icon name="proposal"/> Report only</span>}
         {isArchived(room.status) && <span><Icon name="archive"/> {shortDate.format(room.createdAt)} · Read only</span>}
         {issue && <button type="button" className="cr-link" onClick={() => select('report', issue.id)}>{room.status === 'cancelled' ? 'Cancellation details' : 'Why paused?'}</button>}
         {(canGuide || expired) && <button type="button" className="cr-link" disabled={!enable} aria-expanded={showTime} onClick={() => { if (showTime) setShowTime(false); else { setMinutes(expired ? '30' : String(room.minutes)); setShowTime(true) } }}>{expired ? 'Extend conference' : 'Change duration'}</button>}
+        {agenda && <span role="status">{reported && !lead && <button type="button" className="cr-link" onClick={() => { setLead(true); select('report') }}>Read the report</button>}</span>}
       </div>
       {expired && <p className="cr-status-callout">Time is up. Only you can extend the conference.</p>}
       {showTime && (canGuide || expired) && <div className="cr-time-editor">
@@ -257,31 +299,7 @@ export function RoomView({ room, connected, back }: { room: Room; connected: boo
       </div>}
       {error && <p className="cr-inline-alert" role="alert">{error}</p>}
     </header>
-    <div className="cr-room-grid">
-      <section className="cr-panel cr-chat-panel" aria-labelledby="cr-chat-title">
-        <div className="cr-chat-head"><Icon name="chat"/><h2 id="cr-chat-title">Conversation</h2><span>{messages.length} {messages.length === 1 ? 'message' : 'messages'}</span></div>
-        <Conversation room={room} messages={messages} labels={labels} person={person} proposal={inspect} jumpRef={jump}/>
-        <Activity room={room} active={active} connected={connected}/>
-        {canGuide && <div className="cr-composer">
-          <label htmlFor="cr-guide">{room.status === 'stalled' ? 'Send guidance to resume' : 'Guide the discussion (optional)'}</label>
-          <div>
-            <textarea id="cr-guide" maxLength={2000} rows={2} value={guide} placeholder="Offer a clarification or redirect the room…" onChange={event => setGuide(event.currentTarget.value)} disabled={pending === 'guide'}/>
-            <button className="cr-button cr-button--primary" type="button" disabled={!enable || !guide.trim()} onClick={() => void act({ type: 'guide', text: guide.trim() })}><Icon name="send"/> {pending === 'guide' ? 'Sending…' : 'Send'}</button>
-          </div>
-        </div>}
-      </section>
-      <aside className="cr-panel cr-inspector" aria-label="Conference details">
-        <nav className="cr-segments" aria-label="Conference details">{sideTabs.map(tab => <button type="button" aria-pressed={tab.id === side} key={tab.id} onClick={() => select(tab.id)}>
-          {tab.label}{tab.id === 'notebook' && <span aria-live="polite" aria-atomic="true" className="cr-count" data-new={newNotes > 0} title={newNotes > 0 ? `${newNotes} new` : undefined}>{room.notebook.length}</span>}
-        </button>)}</nav>
-        <div key={side} className="cr-inspector-scroll scroll-quiet" tabIndex={0} role="region" aria-label={sideTabs.find(tab => tab.id === side)?.label}>
-          {side === 'participants' && <Participants room={room} active={active} messages={messages}/>}
-          {side === 'proposals' && <Proposals room={room} labels={labels} person={person} target={target} inspect={inspect} entry={entry} canDefer={enable && (room.status === 'live' || room.status === 'stalled')} defer={motion => void act({ type: 'defer', motion })}/>}
-          {side === 'notebook' && <Notebook room={room} person={person} entry={entry}/>}
-          {side === 'report' && <Report room={room} person={person} labels={labels} target={target}/>}
-        </div>
-      </aside>
-    </div>
+    <div className="cr-room-grid" data-lead={lead ? 'report' : undefined}>{lead ? [details, conversation] : [conversation, details]}</div>
     {canStop && enable && <ConfirmStop dialog={dialog} title={room.title} confirm={() => void act({ type: 'cancel', confirm: true })}/>}
   </div>
 }

@@ -21,6 +21,15 @@ test('a participant can volunteer only one bounded next step for itself, or choo
   }
 })
 
+test('an opening without an independent agenda and an incomplete dossier cannot pass as preparation', () => {
+  const legacy = {type:'opening' as const,notes:'n',text:'t',source:'s'}
+  for (const data of [legacy, {...legacy,findings:'f',concerns:[]}]) expect(()=>decode(JSON.stringify(data),['opening'])).toThrow()
+  const concern = {question:'Eligibility?',position:'Hold',challenge:'Other route?',change:'Written terms',evidence:['record:12']}
+  const response = {...legacy,findings:'f',concerns:[concern]}
+  expect(decode(JSON.stringify(response),['opening'])).toEqual(response)
+  expect(()=>decode(JSON.stringify({...response,inspected:100}),['opening'])).toThrow()
+})
+
 test('opening requires private notes and an evidence reference; proposals can evolve', () => {
   const reply = {type:'propose' as const,text:'Try a wider shot',rationale:'The sign is out of frame',evidence:['camera:6'],parents:['one']}
   expect(decode(JSON.stringify(reply), ['propose'])).toEqual(reply)

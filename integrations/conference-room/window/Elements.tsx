@@ -1,13 +1,14 @@
-import { Archive, ArrowDown, ArrowLeft, ArrowRight, ArrowUpRight, Clock, CornerDownRight, FileText, Globe, MessageSquare, Notebook, Plus, Search, Send, Square, UsersRound } from 'lucide-react'
+import { Archive, ArrowDown, ArrowLeft, ArrowRight, ArrowUpRight, Clock, CornerDownRight, FileText, Globe, ListChecks, MessageSquare, Notebook, Plus, Search, Send, Square, UsersRound } from 'lucide-react'
 import { memo, type KeyboardEvent, type ReactNode } from 'react'
 import { HOBKIN_ID } from '#shared/protocol/hobkins.ts'
 import { AgentHood } from '@/components/Mark.tsx'
 import { hueOf } from '@/lib/host/frame.ts'
+import type { Entry } from '../contract.ts'
 
 const icons = {
   room: UsersRound, plus: Plus, back: ArrowLeft, arrow: ArrowRight, upRight: ArrowUpRight, down: ArrowDown,
   search: Search, users: UsersRound, chat: MessageSquare, proposal: FileText, notebook: Notebook, clock: Clock,
-  stop: Square, globe: Globe, archive: Archive, send: Send, thread: CornerDownRight,
+  stop: Square, topics: ListChecks, globe: Globe, archive: Archive, send: Send, thread: CornerDownRight,
 }
 
 export function Icon({ name, className }: { name: keyof typeof icons; className?: string }) {
@@ -21,6 +22,14 @@ export function Badge({ children, tone = 'quiet', dot = false }: { children: Rea
 
 export function Empty({ icon, title, children }: { icon: keyof typeof icons; title: string; children: ReactNode }) {
   return <div className="cr-empty"><span className="cr-emblem"><Icon name={icon}/></span><strong>{title}</strong><p>{children}</p></div>
+}
+
+/** A cited source: a message of this room, a web address, or a file and line as written. */
+export function Reference({ value, entries, open }: { value: string; entries: readonly Entry[]; open: (id: string) => void }) {
+  if (entries.some(entry => entry.id === value)) return <button type="button" className="cr-link" title={value} onClick={() => open(value)}>View entry <Icon name="arrow"/></button>
+  // Only a whole http(s) address becomes a link. The app opens it outside this window.
+  if (/^https?:\/\/\S+$/i.test(value) && URL.canParse(value)) return <a className="cr-link" href={value} target="_blank" rel="noopener noreferrer" data-ui-native-address="">{value}</a>
+  return value
 }
 
 export const Avatar = memo(function Avatar({ name, id, working = false, size = 24 }: { name: string; id?: string; working?: boolean; size?: number }) {

@@ -16,6 +16,8 @@ function input(team: Seat[] = seats.slice(0, 3)): CreateRoom {
   return { title: 'Design', goal: 'Pick a plan', project: 'conference', minutes: 180, web: false,
     invites: team.map(({ id, role, agenda }) => ({ id, role, agenda })) }
 }
+const question = {question:'Which plan?',position:'Plan A',challenge:'Time?',change:'New costs',evidence:['study']}
+const dossier = {findings:'study',concerns:[question]}
 const cleanup: (() => void)[] = []
 afterEach(() => { while (cleanup.length) cleanup.pop()?.() })
 function setup(size = 3, path = ':memory:') {
@@ -24,34 +26,42 @@ function setup(size = 3, path = ':memory:') {
   cleanup.push(() => j.close())
   const team = seats.slice(0, size)
   const { id } = j.create(input(team), team)
-  const send = (i: number, action: SeatAction) => j.agent(id, team[i].id, action)
+  const send = (i: number, action: SeatAction) => j.agent(id, team[i].id,
+    action.type==='propose'?{topic:'T1',...action}:action)
   function prepare(i: number) {
     send(i, { type: 'ack' })
     send(i, { type: 'prepare', notes: `private-${i}` })
     if (team[i].percent > 50) send(i, { type: 'compact' })
-    send(i, { type: 'ready', opening: `opening-${i}` })
+    send(i, { type: 'ready', opening: `opening-${i}`, dossier })
   }
   function live() {
     team.forEach((_, i) => prepare(i))
     team.forEach((_, i) => send(i, { type: 'join' }))
+    send(0,{type:'organize',groups:[{title:'Plan',owner:team[0].id,concerns:team.map((_,i)=>'C'+(i+1))}]})
+    team.forEach((_,i)=>send(i,{type:'agenda',split:[],add:[]}))
     return j.get(id)
+  }
+  function review() {
+    send(0,{type:'draft',summary:'Pick a plan', body:'## Choice\n\nKeep the current plan.'})
+    team.forEach((_,i)=>send(i,{type:'review',text:'Checked',approved:true}))
   }
   const proposal = { type: 'propose', text: 'Plan A', rationale: 'Lower cost', evidence: ['study'] } as const
   const propose = () => send(0, { ...proposal, evidence: [...proposal.evidence] }).motions.at(-1)!
   function call(motion: string, challenger: string) {
     j.agent(id, challenger, { type: 'say', text: 'Objection', motion })
-    send(0, { type: 'call', motion })
+    j.agent(id,j.get(id).motions.find(m=>m.id===motion)!.author, { type: 'call', motion })
   }
   const vote = (i: number, motion: string, yes: boolean) => send(i, { type: 'vote', motion, yes, reason: `reason-${i}` })
-  return { clock, j, team, id, send, prepare, live, propose, call, vote }
+  return { clock, j, team, id, send, prepare, live, propose, call, vote, review }
 }
 
 test('a next step must refer to an approved decision, not a failed vote or an arbitrary command', () => {
-  const {live, send, propose, call, vote} = setup()
+  const {live, send, propose, call, vote, review} = setup()
   live()
   const m = propose()
   call(m.id, m.challenger)
   for (let i = 0; i < 3; i++) vote(i, m.id, false)
+  review()
   assert.throws(() => send(1, {type:'done', text:'Done', next:{decision:1, step:'Start anyway.'}}), /approved/)
   assert.equal(send(1, {type:'done', text:'No action', next:null}).done.length, 1)
 })
@@ -87,7 +97,7 @@ test('preparation order, mandatory >50% compaction, independent opening, all joi
   send(1, { type: 'prepare', notes: 'private-1' })
   assert.throws(() => send(1, { type: 'ready', opening: 'no compact' }))
   send(1, { type: 'compact' })
-  send(1, { type: 'ready', opening: 'opening-1' })
+  send(1, { type: 'ready', opening: 'opening-1', dossier })
   assert.equal(j.get(id).members[0].notes, 'private-0')
   assert.doesNotMatch(JSON.stringify(j.view(id, seats[2].id)), /opening-0|private-0/)
   prepare(2)
@@ -159,7 +169,8 @@ test('an approval is final, even with fresh reasons; independent proposals resta
   assert.throws(() => send(0, { ...action, parents: [first.id] }), /approved/i)
   assert.throws(() => send(1, { ...action, text: ' PLAN  A ' }))
   assert.deepEqual(j.get(id), approved)
-  const next = send(1, action)
+  send(1,{type:'raise',concern:{...question,question:'Second plan?'}})
+  const next = send(1, {...action,topic:'T2'})
   assert.deepEqual(next.motions[0], approved.motions[0])
   assert.equal(next.motions[1].version, 1)
   assert.deepEqual(next.motions[1].parents, [])
@@ -248,21 +259,23 @@ test('system activity records validated agent attribution without leaking into s
   assert.doesNotMatch(j.owner(id, { type: 'cancel', confirm: true }).report ?? '', /sensitive lookup|private-0|reason-0/)
 })
 
-test('goal consensus resets on a new motion, cannot bypass discussion; retains the final report', () => {
-  const { j, id, send, live, propose, call, vote } = setup()
+test('goal consensus cannot bypass discussion or the report review; retains the exact result', () => {
+  const { j, id, send, live, propose, call, vote, review } = setup()
   live()
   const done = (i: number) => send(i, { type: 'done', text: `recommendation ${i}` })
-  done(2)
+  assert.throws(()=>done(2))
   const m = propose()
   assert.throws(() => done(1))
   call(m.id, m.challenger)
   for (let i = 0; i < 3; ++i) vote(i, m.id, false)
+  assert.throws(()=>done(0))
+  review()
   done(0); done(1)
   assert.throws(() => done(1))
   assert.equal(j.get(id).status, 'live')
   const final = done(2)
   assert.equal(final.status, 'completed')
-  for (const detail of ['Pick a plan', 'Plan A', 'Lower cost', 'reason-0', 'recommendation 1']) assert.ok(final.report?.includes(detail))
+  for (const detail of ['Pick a plan', 'Plan A', 'Lower cost', 'rejected']) assert.ok(final.report?.includes(detail))
   assert.throws(() => j.owner(id, { type: 'cancel', confirm: true }))
   assert.deepEqual(j.get(id), final)
 })

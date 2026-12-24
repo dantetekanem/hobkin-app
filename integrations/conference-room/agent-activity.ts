@@ -10,7 +10,7 @@ interface Line {
 
 const status: Readonly<Record<string, string>> = {
   ack: 'Accepted the invitation', prepare: 'Prepared my notes', compact: 'Condensed my notes',
-  ready: 'Ready to join', join: 'Joined the discussion', call: 'Called for a vote',
+  ready: 'Ready to join', organize:'Organized the proposed subjects', agenda:'Reviewed the agenda', draft:'Submitted the decision brief', join: 'Joined the discussion', call: 'Called for a vote',
   vote: 'Cast a private ballot', withdraw: 'Withdrew my proposal', note: 'Added a notebook entry',
 }
 const shared: Readonly<Record<string, string>> = {
@@ -74,7 +74,7 @@ export class AgentActivity {
         continue
       } else if (Object.hasOwn(shared, e.kind)) all(e, shared[e.kind])
       else if (Object.hasOwn(status, e.kind)) add(e.by, e, status[e.kind])
-      else if (['say', 'propose', 'done'].includes(e.kind)) add(e.by, e, e.text, 'reply')
+      else if (['say', 'propose', 'done', 'observation', 'raise', 'review'].includes(e.kind)) add(e.by, e, e.text, 'reply')
       // A draft is released at the last join, not its earlier authoring time or the end of the replay.
       if (e.kind === 'join' && room.deadline !== undefined && e === room.entries.findLast(item => item.kind === 'join')) {
         for (const m of room.members) if (m.opening) add(m.id, e, m.opening, 'reply', ':opening')

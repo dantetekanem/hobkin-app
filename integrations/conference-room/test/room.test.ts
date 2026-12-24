@@ -7,13 +7,14 @@ import type { CreateRoom, Seat } from '../contract.ts'
 import { Coordinator } from '../coordinator.ts'
 import { Journal } from '../journal.ts'
 
+const dossier={findings:'Visual cue',concerns:[{question:'Which cue?',position:'Light',evidence:['room.test.ts:1'],change:'A better test',challenge:'No contrast'}]}
 const project = import.meta.dirname
 const seats: Seat[] = ['director', 'dev', 'artist'].map(id => ({ id, project, engine: 'pi', model: 'test/model', effort: 'medium',
   name: id, role: id, percent: id === 'dev' ? 55 : 0, agenda: 'Check the evidence' }))
 const input: CreateRoom = { title: 'One decision', project, goal: 'Choose the cue', web: false, minutes: 5,
   invites: seats.map(({ id, role, agenda }) => ({ id, role, agenda })) }
 
-function session(approve = true, path = ':memory:') {
+function session(approve = true, path = ':memory:', reportOnly = false) {
   const store = new Journal(path)
   const released = Promise.withResolvers<string>()
   const returns: unknown[] = []
@@ -21,7 +22,9 @@ function session(approve = true, path = ':memory:') {
   const rest = Promise.withResolvers<void>()
   const openings: string[] = []
   const compacted: string[] = []
+  const assignments: Parameters<NonNullable<RestrictedGroup['delegateReport']>>[0][] = []
   const group: RestrictedGroup = {
+    delegateReport: async brief => { assignments.push(brief) },
     members: seats.map((seat, index) => ({ ...seat, project: [project, '', '/other'][index] })),
     release: async (text, followUp) => { returns.push(followUp); released.resolve(text) },
     compact: async (id, notes) => {
@@ -36,25 +39,29 @@ function session(approve = true, path = ':memory:') {
         expect(prompt).toContain('1: import')
         expect(prompt).not.toContain('independent view')
         openings.push(id)
-        return reply({ type: 'opening', notes: `prep by ${id}`, text: `independent view ${id}`, source: 'room.test.ts:1' })
+        return reply({ type: 'opening', notes: `prep by ${id}`, text: `independent view ${id}`, source: 'room.test.ts:1', ...dossier })
       }
       expect(openings).toHaveLength(3)
+      if (phase==='organize') return reply({type:'organize',groups:[{owner:'director',title:'Visual cue',concerns:['C1','C2','C3']}]})
+      if (phase==='agenda') return reply({type:'agenda',split:[],add:[]})
+      if (phase==='draft') return reply({type:'draft',summary:'A visual cue.', body:'## Contrast\n\nTest the lighting.'})
+      if (phase==='review') return reply({type:'review',text:'Checked my original concerns.',approved:true})
       if (phase === 'propose') return reply({ type: 'propose', text: 'Use the light.', rationale: 'Visible cue.', evidence: ['room.test.ts:1'] })
-      if (phase === 'say') return reply({ type: 'say', text: 'Check the contrast.' })
+      if (phase === 'say') return reply({ type: 'say', text: 'Check the contrast.',objection:false })
       if (phase === 'vote') {
         if (id === 'director') firstVote.resolve()
         else await Promise.race([rest.promise, new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), {once:true}))])
         return reply({ type: 'vote', yes: approve && id !== 'artist', reason: `ballot from ${id}` })
       }
       if (phase === 'done') {
-        const next = approve && id === 'dev' ? { decision: 1, step: 'Check the light contrast in my existing test.' } : null
+        const next = !reportOnly && approve && id === 'dev' ? { decision: 1, step: 'Check the light contrast in my existing test.' } : null
         return reply({ type: 'done', text: 'Test the contrast.', next })
       }
       throw Error('Unexpected phase')
     },
   }
   const access: RestrictedAgents = { list: () => seats, subscribe: () => () => {}, reserve: async () => group }
-  return { store, access, released, returns, firstVote, rest, compacted }
+  return { store, access, released, returns, firstVote, rest, compacted, group, assignments }
 }
 
 test('coordinator, real journal and research deliver one decision and retain a dissent', async () => {
@@ -74,7 +81,8 @@ test('coordinator, real journal and research deliver one decision and retain a d
     expect(compacted).toEqual(['dev'])
     expect(brief).toContain('artist (no)')
     expect(brief).not.toContain('prep by')
-    expect(room.report).toContain('Next in my chat: Check the light contrast')
+    expect(room.report).toContain('Test the lighting.')
+    expect(room.report).toBe(room.draft)
     expect(coordinator.activity.read('dev').items.some(e => e.text.includes('Next in my chat:'))).toBe(true)
     expect(coordinator.activity.read('artist').items.some(e => e.text.includes('Next in my chat:'))).toBe(false)
     expect(returns).toEqual([{room: id, steps: [{id: 'dev', decision: 'Use the light.', step: 'Check the light contrast in my existing test.'}]}])
@@ -83,6 +91,68 @@ test('coordinator, real journal and research deliver one decision and retain a d
     expect(returns).toHaveLength(1)
     expect(coordinator.activity.read('dev').items.some(e => e.text.includes('Next in my chat:'))).toBe(true)
   } finally { await coordinator.close(); rmSync(dir, {recursive:true}) }
+})
+
+test('one reporting agent gets the reviewed result, not the raw room, even for report-only; no replay', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'conference-report-'))
+  const path = join(dir, 'rooms.sqlite')
+  const { store, access, released, rest, returns, assignments } = session(true, path, true)
+  let coordinator = new Coordinator(store, access)
+  try {
+    rest.resolve()
+    const id = await coordinator.create({ ...input, reportOnly: true })
+    await released.promise
+    expect(assignments).toEqual([{
+      room: id, title: input.title, goal: input.goal, outputs: [],
+      perspectives: seats.map(({role,agenda}) => ({role,agenda})),
+      reviewed: store.get(id).report!, asOf: expect.any(String),
+    }])
+    expect(assignments[0].reviewed).toContain('Use the light.')
+    expect(assignments[0].reviewed).toContain('room.test.ts:1')
+    expect(assignments[0].reviewed).toContain('artist (no)')
+    expect(JSON.stringify(assignments)).not.toMatch(/prep by|ballot from director|independent view|\/other/)
+    expect(returns).toEqual([undefined])
+    await coordinator.close()
+    coordinator = new Coordinator(new Journal(path), access)
+    await coordinator.watch({ room: id })
+    expect(assignments).toHaveLength(1)
+  } finally { await coordinator.close(); rmSync(dir, {recursive:true}) }
+})
+
+test('a failed report handoff preserves the reviewed result and suppresses voluntary work',async()=>{
+  const {store,access,released,rest,returns,group}=session()
+  group.delegateReport = async () => { await Promise.resolve(); throw Error('private failure') }
+  const coordinator=new Coordinator(store,access)
+  try{
+    rest.resolve()
+    const id=await coordinator.create(input)
+    await released.promise
+    const snapshot=await coordinator.watch({room:id})
+    expect(snapshot.room?.report).toContain('A visual cue')
+    expect(snapshot.problem).toMatch(/could not start/)
+    expect(snapshot.problem).not.toContain('private failure')
+    expect(returns).toEqual([undefined])
+    expect(snapshot.room?.members.every(s=>!s.notes)).toBe(true)
+  }finally{await coordinator.close()}
+})
+
+test('requested database access fails closed without the exact source, with no fallback calls or abandoned reservation', async()=>{
+  const {store,access,released}=session()
+  let calls=0
+  const reserve=access.reserve
+  access.reserve=async (project,ids,policy)=>{
+    expect(policy).toEqual({isolated:true,reportOnly:true})
+    const g=await reserve(project,ids,policy)
+    g.ask=async()=>{calls++;throw Error('Unexpected')}
+    return g
+  }
+  const coordinator=new Coordinator(store,access,()=>{},{readSources:async()=>undefined})
+  try {
+    await expect(coordinator.create({...input,requireSources:true,reportOnly:true,isolated:true})).rejects.toThrow(/source/i)
+    await released.promise
+    expect(calls).toBe(0)
+    expect(store.list()).toEqual([])
+  } finally {await coordinator.close()}
 })
 
 test('a rejection can resolve the goal but does not assign a follow-up', async () => {
@@ -98,7 +168,7 @@ test('a rejection can resolve the goal but does not assign a follow-up', async (
 })
 
 test('stopping mid-vote preserves the owner ballot without returning it to other agents', async () => {
-  const { store, access, released, returns, firstVote } = session()
+  const { store, access, released, returns, firstVote, assignments } = session()
   const coordinator = new Coordinator(store, access)
   try {
     const id = await coordinator.create(input)
@@ -107,6 +177,7 @@ test('stopping mid-vote preserves the owner ballot without returning it to other
     while (!screen.room?.motions[0].votes.length) screen = await coordinator.watch({room:id,version:screen.version})
     await coordinator.control(id,{type:'cancel',confirm:true})
     expect(store.get(id).motions[0].votes).toHaveLength(1)
+    expect(assignments).toHaveLength(0)
     expect(store.view(id,'dev').motions[0].votes).toHaveLength(0)
     expect(await released.promise).not.toContain('ballot from director')
     expect(returns).toEqual([undefined])
@@ -121,7 +192,7 @@ test('recovering an overdue room leaves the archive readable and does not replay
     store.agent(id,seat.id,{type:'ack'})
     store.agent(id,seat.id,{type:'prepare',notes:'ready'})
     if (seat.percent > 50) store.agent(id,seat.id,{type:'compact'})
-    store.agent(id,seat.id,{type:'ready',opening:'view'})
+    store.agent(id,seat.id,{type:'ready',opening:'view',dossier})
   }
   for (const seat of seats) store.agent(id,seat.id,{type:'join'})
   now = 360_000
