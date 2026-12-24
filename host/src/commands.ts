@@ -33,6 +33,10 @@ export async function runCommand(handlers: HandlerSet, name: string, args: unkno
   const given = args ?? {}
   const check = checkArguments(name, given)
   if (!check.ok) return failed(check.code, check.message)
+  if (commandDefinition(name)?.privateWindow) {
+    if (hooks?.from !== 'window') return failed('unavailable', 'Only the window may request this operation.')
+    return perform(handlers, name, given, log)
+  }
   // The approval and its private task never enter integration hooks. Only the native window dispatches these.
   if (name === 'hobkin.start' && (given as CommandArgs<'hobkin.start'>).autoresearchProject && hooks?.from !== 'window') return failed('unavailable', 'Only the native window can start the prepared Autoresearch project.')
   if (name === 'hobkin.startExperiment' || name === 'hobkin.prepareExperiment' || name === 'hobkin.prepareAutoresearch') {

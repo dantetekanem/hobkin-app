@@ -93,6 +93,8 @@ export interface CommandDefinition {
   args: TSchema
   /** What the arguments must also satisfy that a schema cannot say. Returns what is wrong, as the end of "arguments ...", or null. */
   rule?: (args: Record<string, unknown>) => string | null
+  /** Window-only dispatch. Arguments and replies must not reach command hooks or workflows. */
+  privateWindow?: true
   /** hobkin may run it through its `client` tool. */
   hobkin?: true
   /** It changes something outside the app, such as Pi's setup, so it needs the user's yes in the window. */

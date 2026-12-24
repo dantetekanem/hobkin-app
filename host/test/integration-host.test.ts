@@ -62,6 +62,20 @@ test('an integration registers its commands and screens, and the registry checks
   assert.equal(!unknown.ok && unknown.code, 'unknown-command')
 })
 
+test('private screen commands require a window and never expose arguments or results to hooks', async () => {
+  const name = 'private-screen.read'
+  registerIntegration(manifest('private-screen', { commands: {
+    [name]: { description: 'Private data', args: nothing, runs: 'host', privateWindow: true },
+  } }))
+  let calls = 0
+  const handlers = { [name]: () => { calls++; return 'private' } }
+  const hooks = { before: async () => assert.fail('private request'), after: () => assert.fail('private response') }
+  assert.equal((await runCommand(handlers, name, {})).ok, false)
+  assert.equal((await runCommand(handlers, name, {}, { ...hooks, from: 'hobkin' })).ok, false)
+  assert.deepEqual(await runCommand(handlers, name, {}, { ...hooks, from: 'window' }), { ok: true, value: 'private' })
+  assert.equal(calls, 1)
+})
+
 test('registering is refused with the reason, and leaves nothing behind', () => {
   assert.throws(() => registerIntegration(manifest('Bad Id')), /not an integration id/)
   assert.throws(() => registerIntegration(manifest('reg-two', { commands: { 'other.ping': { description: 'x', runs: 'host', args: nothing } } })), /reg-two\.<something>/)
