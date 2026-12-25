@@ -1,4 +1,5 @@
 import { staleChat } from './chat-send-native.mjs';
+import { ConferenceBridge } from './conference-bridge.mjs';
 import { RestrictedSessions, enforceHold, releaseHold, withIntegrationReturn } from './restricted-sessions.mjs';
 import { waitingPlacement } from './chat-waiting-placement.mjs';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -384,7 +385,7 @@ function turnOf(run) {
     asked: run.hobkin.asked,
     // A return is a real turn but not a user request. Its decision belongs to the model context, not the timeline.
     from: run.hobkin.from?.kind === 'conference'
-      ? { kind: 'conference', id: run.hobkin.from.id, title: 'Conference Room' }
+      ? { kind: 'conference', id: run.hobkin.from.id, title: run.hobkin.from.title || 'Conference Room' }
       : run.hobkin.from ?? { kind: 'user' },
     askedAt: run.startedAt,
     status,
@@ -483,6 +484,7 @@ export async function workspaceDispatch(root, job, onAllow) {
 
 export class Hobkins {
   restricted = new RestrictedSessions(this);
+  conference = new ConferenceBridge(this);
   // Each hobkin's turn in flight, settled once its record is updated.
   ending = new Map();
   macTurns = new Map();
@@ -552,6 +554,7 @@ export class Hobkins {
     });
     Object.assign(this, { records, mail });
     this.restricted.changed();
+    this.conference.changed();
     return result;
   }
 

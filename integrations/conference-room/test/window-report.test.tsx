@@ -170,6 +170,31 @@ test('dossiers and topics stay sealed until everyone has joined', () => mounted(
   for (const words of ['Findings by', 'Objection to', 'Cost?', 'Budget', 'PRIVATE']) expect(text).not.toContain(words)
 }))
 
+test('a room where agents use tools shows openings, topics, votes and notes as they are posted, before everyone has joined', async () => {
+  const waiting = fixture({
+    tools: true, status: 'inviting', deadline: undefined, report: undefined, reviews: [], extra: undefined, motions: [], topics: [], isolated: false,
+    notebook: [{ id: 'n1', by: ids[1], text: 'The permit ends in May', label: 'promising', source: 'permit.pdf', room: 'room' }],
+    entries: [
+      { id: 'e1', at: 2, by: ids[0], kind: 'join', text: 'Ada opens now' }, { id: 'e2', at: 3, by: ids[1], kind: 'note', text: 'The permit ends in May' },
+      { id: 'e3', at: 4, by: 'system', agent: ids[1], working: true, kind: 'log', text: 'Join and open…' },
+    ],
+  })
+  waiting.members = waiting.members.map((member, i) => i ? { ...member, status: 'invited', dossier: undefined }
+    : { ...member, engine: 'antigravity', opening: 'Ada opens now', dossier: { findings: 'Ada opens now', concerns: [{ question: 'Cost?', position: '', evidence: [], challenge: '', change: '' }] } })
+  await mounted(() => <RoomView room={waiting} connected back={() => {}}/>, async page => {
+    expect(page.container.textContent).toContain('Ada opens now')
+    expect(page.container.textContent).toContain('The permit ends in May')
+    expect(page.container.textContent).toContain('1/3 joined')
+    await page.change(() => button(page, 'Topics').click())
+    for (const words of ['Openings and concerns', 'Cost?', 'Not joined yet', 'The Facilitator sets the topics']) expect(page.container.textContent).toContain(words)
+    for (const words of ['sealed', 'Position', 'Would change it']) expect(page.container.textContent).not.toContain(words)
+  })
+  const html = render({ ...waiting, status: 'live', entries: [...waiting.entries,
+    { id: 'e4', at: 5, by: 'facilitator', kind: 'agenda', text: '1. Budget · Ada' }, { id: 'e5', at: 6, by: ids[2], kind: 'vote', text: 'No: too costly' },
+    { id: 'e6', at: 7, by: 'system', kind: 'log', working: true, text: 'Weighing the objections' }] })
+  for (const words of ['1. Budget · Ada', 'No: too costly', 'Facilitator</strong> Weighing the objections…']) expect(html).toContain(words)
+})
+
 test('a report that arrives while the user watches waits for their press before it takes the lead', async () => {
   let room = fixture({ status: 'live', report: undefined })
   let draw = () => {}
@@ -189,7 +214,7 @@ test('a report that arrives while the user watches waits for their press before 
   })
 })
 
-test('the form offers fresh research and report only, and sends them only when chosen', async () => {
+test('the form asks for a brief and participants, and sends outcomes and report only when chosen', async () => {
   const agents: Candidate[] = ids.map((id, i) => ({ id, name: people[i]!, project: '', engine: 'pi', model: 'test', effort: 'low', percent: 0 }))
   const sent: CreateRoom[] = []
   await mounted(() => <CreateConference agents={agents} back={() => {}} connected submit={async input => { sent.push(input) }}/>, async page => {
@@ -215,20 +240,16 @@ test('the form offers fresh research and report only, and sends them only when c
     await page.change(() => button(page, 'Start conference').click())
     expect(sent).toHaveLength(1)
     expect(sent[0]).toMatchObject({ title: 'Release plan', web: false })
-    expect(sent[0]).not.toHaveProperty('isolated')
+    for (const words of ['Fresh research', 'Require database', 'Allow web access']) expect(page.container.textContent).not.toContain(words)
     expect(sent[0]).not.toHaveProperty('reportOnly')
-    await page.change(() => field('input', 'Fresh research').click())
+    expect(page.container.textContent).toContain('Nothing starts until you ask')
     await page.change(() => field('input', 'Report only').click())
-    expect(page.container.textContent).not.toContain('agents can resume work')
-    await page.change(() => button(page, 'Start conference').click())
-    expect(sent[1]).toMatchObject({ isolated: true, reportOnly: true })
-    expect(sent[1]).not.toHaveProperty('requireSources')
-    await page.change(() => field('input', 'Fresh research').click())
-    await page.change(() => field('input', 'Require database').click())
-    await write(field('input', 'Research folder'), '/project')
+    expect(page.container.textContent).toContain('no suggested follow-up work')
+    await write(field('input', 'Folder'), '/project')
     await write(field('textarea', 'Required outcomes'), 'First choice\n\n  Fallback plan  ')
     await page.change(() => button(page, 'Start conference').click())
-    expect(sent[2]).toMatchObject({isolated:true,reportOnly:true,requireSources:true,outputs:['First choice','Fallback plan']})
+    expect(Object.keys(sent[1]!).sort()).toEqual(['goal', 'invites', 'minutes', 'outputs', 'project', 'reportOnly', 'title', 'web'])
+    expect(sent[1]).toMatchObject({project:'/project',reportOnly:true,outputs:['First choice','Fallback plan']})
   })
 })
 

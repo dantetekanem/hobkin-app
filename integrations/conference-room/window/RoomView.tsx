@@ -7,7 +7,7 @@ import { OwnerReport } from './OwnerReport.tsx'
 import { Report } from './Report.tsx'
 import { Topics } from './Topics.tsx'
 import { Avatar, Badge, ConfirmStop, Empty, Icon, Reference } from './Elements.tsx'
-import { clockTime, displayError, interruption, isArchived, isAtLiveEdge, maxDurationMinutes, motionTone, roomStatus, roomTone, shortDate, stopShortcut, validMinutes, workingAgents } from './model.ts'
+import { clockTime, displayError, facilitating, interruption, isArchived, isAtLiveEdge, maxDurationMinutes, motionTone, roomStatus, roomTone, shortDate, stopShortcut, validMinutes, workingAgents } from './model.ts'
 
 type Side = 'participants' | 'topics' | 'proposals' | 'notebook' | 'report'
 type Target = { id: string }
@@ -88,7 +88,7 @@ function Conversation({ room, messages, labels, person, proposal, topic, jumpRef
       setAtLive(anchored.current)
     }}>
       {messages.length ? <ol className="cr-message-list">{messages.map(message)}</ol>
-        : room.status === 'inviting' ? <Empty icon="users" title="Waiting for openings">Agents prepare independently. Openings appear together once everyone joins.</Empty>
+        : room.status === 'inviting' ? <Empty icon="users" title="Waiting for openings">{room.tools ? 'Each opening appears here as soon as its agent joins.' : 'Agents prepare independently. Openings appear together once everyone joins.'}</Empty>
         : <Empty icon="chat" title="No messages">No messages were shared with the room.</Empty>}
     </div>
     {!atLive && <button type="button" className="cr-button cr-jump" onClick={follow}><Icon name="down"/> {isArchived(room.status) ? 'Jump to latest' : 'Jump to live'}</button>}
@@ -98,10 +98,12 @@ function Conversation({ room, messages, labels, person, proposal, topic, jumpRef
 function Activity({ room, active, connected }: { room: Room; active: ReadonlyMap<string, string>; connected: boolean }) {
   const { members } = room
   const latest = room.entries.at(-1)
+  const facilitator = facilitating(room, connected)
   const next = connected && !active.size && room.status === 'live' && latest?.kind === 'log' && latest.working === false
     ? members.find(member => member.id === latest.agent) : undefined
   return <div className="cr-activity" role="status">
     {next && <span><strong>{next.name}</strong> {latest?.text}</span>}
+    {facilitator && <span data-working="true"><strong>Facilitator</strong> {facilitator}…</span>}
     {members.map(member => active.has(member.id) && <span key={member.id} data-working="true">
       <Avatar id={member.id} name={member.name} working size={16}/><strong>{member.name}</strong> {active.get(member.id)}
     </span>)}
@@ -112,7 +114,7 @@ function Participants({ room, active, messages }: { room: Room; active: Readonly
   const ready = room.members.filter(m => m.status === 'joined' || m.status === 'ready').length
   const voting = room.motions.find(motion => motion.status === 'voting')
   return <div className="cr-inspector-section"><div className="cr-inspector-title"><h2>Agents</h2>
-    <span>{room.status === 'inviting' ? `${ready}/${room.members.length} ready` : active.size ? `${active.size} working` : `${room.members.length} seats`}</span></div>
+    <span>{room.status === 'inviting' ? `${ready}/${room.members.length} ${room.tools ? 'joined' : 'ready'}` : active.size ? `${active.size} working` : `${room.members.length} seats`}</span></div>
     <ul className="cr-member-list">{room.members.map(member => {
       const work = active.get(member.id)
       const voted = voting?.votes.some(vote => vote.by === member.id)
@@ -206,7 +208,7 @@ export function RoomView({ room, connected, back, requestDelete }: {
   const canGuide = room.status === 'inviting' || room.status === 'live' || room.status === 'stalled'
   const enable = connected && !pending
   const names = useMemo(() => new Map(room.members.map(member => [member.id, member.name])), [room.members])
-  const person = (id: string) => id === 'system' ? 'Conference Room' : id === 'user' ? 'You' : names.get(id) || id
+  const person = (id: string) => id === 'system' ? 'Conference Room' : id === 'facilitator' ? 'Facilitator' : id === 'user' ? 'You' : names.get(id) || id
   const inspect = (id: string) => select('proposals', id)
   const topic = (id: string) => select('topics', id)
   const tabs = agenda ? agendaTabs : sideTabs

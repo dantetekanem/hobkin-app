@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { ClaudeAgents } from 'hobkin/src/cli/claude-agents.mjs'
 import { JobActivity } from 'hobkin/src/cli/job-activity.mjs'
+// @ts-ignore The pulse has no declaration in hobkin.d.ts.
+import { createPulses, feedPiEvent } from 'hobkin/src/cli/pulse.mjs'
 import { AGENT_REPORT, type ActivityEntry } from '#shared/protocol/activity.ts'
 import { stepsOf } from '../../ui/src/features/agent-activity/steps.ts'
 import { activityLine } from '../../ui/src/features/teams/activity.ts'
@@ -494,4 +496,57 @@ test('a run that emits multiple successful results keeps each earlier reply with
 
   assert.deepEqual(stream.earlierReplies, [{ text: 'This was a kernel panic.', at: 1_700_000_053_000 }])
   assert.equal(stream.result?.result, 'Good. The update fixes it.')
+})
+
+const thinkingTokens = (total?: number, delta?: number) => ({
+  type: 'system', subtype: 'thinking_tokens', session_id: SESSION,
+  ...(total === undefined ? {} : { estimated_tokens: total }),
+  ...(delta === undefined ? {} : { estimated_tokens_delta: delta }),
+})
+const estimatesIn = (events: Record<string, unknown>[]) =>
+  events.flatMap((event) => {
+    const update = event.assistantMessageEvent as { type?: string; estimatedTokens?: number; delta?: string } | undefined
+    return event.type === 'message_update' && update?.estimatedTokens !== undefined ? [update] : []
+  })
+
+test('thinking token estimates become thinking updates without text, and start the run', () => {
+  const stream = new ClaudeStream({ cwd: '/work' })
+  stream.accept(init)
+  const { events, lines } = stream.accept(thinkingTokens(150, 150))
+  assert.deepEqual(events.map((event) => event.type), ['agent_start', 'message_update'])
+  assert.deepEqual(estimatesIn(events), [{ type: 'thinking_delta', estimatedTokens: 150 }])
+  assert.deepEqual(lines, [])
+  assert.deepEqual(estimatesIn(stream.accept(thinkingTokens(400, 250)).events).map((update) => update.estimatedTokens), [250])
+  assert.deepEqual(stream.accept(thinkingTokens()).events, [], 'a record with no count says nothing')
+})
+
+test('cumulative thinking counts give only their growth within a reply', () => {
+  const stream = new ClaudeStream({ cwd: '/work' })
+  const added = (...records: Record<string, unknown>[]) => records.flatMap((record) => estimatesIn(stream.accept(record).events).map((update) => update.estimatedTokens))
+  const reply = streamed({ type: 'message_start', message: { id: 'msg_1', model: MODEL, usage: usage(10, 1) } })
+  stream.accept(init)
+  assert.deepEqual(added(reply, thinkingTokens(100), thinkingTokens(100), thinkingTokens(250), thinkingTokens(300, 50), thinkingTokens(320, 0)), [100, 150, 50, 20])
+  assert.deepEqual(added(reply, thinkingTokens(80)), [80], 'a new reply counts from nothing')
+  assert.deepEqual(added({ type: 'result', subtype: 'success', is_error: false, result: '', session_id: SESSION }, thinkingTokens(60)), [60], 'as does a new run of work')
+})
+
+test('the pulse follows a long thought that streams no text', () => {
+  const stream = new ClaudeStream({ cwd: '/work' })
+  const pulses = createPulses()
+  const feed = (record: Record<string, unknown>, at: number) => {
+    for (const event of stream.accept(record).events) feedPiEvent(pulses, 'r', event, at)
+  }
+  feed(init, 0)
+  feed(replay('Think hard.'), 0)
+  feed(streamed({ type: 'message_start', message: { id: 'msg_1', model: MODEL, usage: usage(10, 1) } }), 10)
+  feed(streamed({ type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } }), 20)
+  feed(thinkingTokens(150, 150), 200_000)
+  feed(thinkingTokens(3400, 3250), 400_000)
+  const thinking = pulses.get('r')!
+  assert.deepEqual([thinking.phase, thinking.direction, thinking.lastTokenAt], ['thinking', 'down', 400_000])
+  const prompt = thinking.tokens - 3400
+  assert.equal(prompt, 3, 'the estimates add to what the prompt counted')
+  feed(streamed({ type: 'message_delta', delta: {}, usage: { output_tokens: 3600 } }), 401_000)
+  feed(streamed({ type: 'message_stop' }), 401_000)
+  assert.equal(pulses.get('r')!.tokens, prompt + 3600)
 })

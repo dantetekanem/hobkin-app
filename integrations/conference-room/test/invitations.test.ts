@@ -28,11 +28,11 @@ test('a sidebar or main chat invitation names existing durables and uses the sam
   expect(received[1].project).toBe('')
 })
 
-test('a chat can restrict its conference without granting remote access or tools', async () => {
+test('a chat can name deliverables and ask for a report only, but not bring back isolation or a data grant', async () => {
   const {tool, received}=fixture()
-  const constraints={isolated:true,reportOnly:true,requireSources:true,outputs:['Options','Development plan']}
+  const constraints={reportOnly:true,outputs:['Options','Development plan']}
   expect(Check(tool.parameters,{...input,...constraints})).toBe(true)
-  expect(Check(tool.parameters,{...input,...constraints,ssh:'host'})).toBe(false)
+  for (const old of [{isolated:true},{requireSources:true},{noResearch:true},{tools:false}]) expect(Check(tool.parameters,{...input,...constraints,...old})).toBe(false)
   await tool.execute({...input,...constraints},run)
   expect(received[0]).toMatchObject(constraints)
 })

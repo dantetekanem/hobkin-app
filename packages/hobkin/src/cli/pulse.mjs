@@ -82,10 +82,15 @@ export function createPulses() {
       });
     },
 
-    /** Thinking, text or a tool call arrives. A delta adds its estimate and moves the arrow down. */
-    arrive(key, now, { phase, delta } = {}) {
+    /**
+     * Thinking, text or a tool call arrives. It adds the provider's estimate of its tokens, else the delta's, and moves
+     * the arrow down. An estimate with no phase is thinking.
+     */
+    arrive(key, now, { phase, delta, estimatedTokens } = {}) {
       withRun(key, run => {
-        const added = estimateTokens(delta);
+        const estimated = Math.round(reportedCount(estimatedTokens));
+        const added = estimated || estimateTokens(delta);
+        if (estimated > 0) run.phase = 'thinking';
         if (added > 0) {
           run.messageTokens += added;
           markTokenActivity(run, now, 'down');
@@ -177,8 +182,8 @@ export function feedPiEvent(pulses, key, event, now, promptText) {
       break;
     case 'message_update': {
       if (!assistantUpdate(event)) break;
-      const { type, delta } = event.assistantMessageEvent ?? {};
-      pulses.arrive(key, now, { phase: phaseOfAssistantEvent(type), delta });
+      const { type, delta, estimatedTokens } = event.assistantMessageEvent ?? {};
+      pulses.arrive(key, now, { phase: phaseOfAssistantEvent(type), delta, estimatedTokens });
       break;
     }
     case 'message_end':

@@ -6,13 +6,13 @@ import host from '../host.ts'
 import manifest from '../integration.ts'
 import { Journal } from '../journal.ts'
 import { Coordinator } from '../coordinator.ts'
-import type { RestrictedAgents } from '#host/integration-contract.ts'
+import type { RestrictedAgents, RestrictedMember } from '#host/integration-contract.ts'
 import type { Room, Entry, Member } from '../contract.ts'
 import { AgentActivity } from '../agent-activity.ts'
 import { discussion } from '../discussion.ts'
 
 function fixture() {
-  const members: Member[] = ['artist','director','engineer'].map(id => ({
+  const members: (Member & RestrictedMember)[] = ['artist','director','engineer'].map(id => ({
     id, name: id, project: '', role: id, agenda: 'Review', model: 'example', effort: 'medium', engine: 'pi',
     status: 'joined', opening: 'opening by ' + id, notes: 'secret ' + id, percent: 0,
   }))
@@ -28,7 +28,7 @@ function fixture() {
   push('prepare','artist')
   push('ready','artist')
   push('join','artist')
-  return {room, push}
+  return {room, members, push}
 }
 
 test('the room shows released openings, replies and guidance, never preparation or audit entries', () => {
@@ -127,7 +127,7 @@ test('the first native window can read archived activity before anyone opens the
 
 test('committed updates wake open agent windows while a provider is working; history reopens without a new turn', async () => {
   const store = new Journal(':memory:')
-  const {room} = fixture()
+  const {room, members} = fixture()
   const invites = room.members.map(({id,role,agenda}) => ({id,role,agenda}))
   const input = {title:room.title,goal:room.goal,web:false,project:'',minutes:10,invites}
   const old = store.create(input, room.members)
@@ -135,8 +135,8 @@ test('committed updates wake open agent windows while a provider is working; his
   const waiting = Promise.withResolvers<void>()
   let asks = 0
   let published = 0
-  const access: RestrictedAgents = {list:()=>room.members,subscribe:()=>()=>{},reserve:async()=>({
-    members:room.members, release:async()=>{}, compact:async()=>{},
+  const access: RestrictedAgents = {list:()=>members,subscribe:()=>()=>{},reserve:async()=>({
+    members, release:async()=>{}, compact:async()=>{},
     ask:async (_id,_system,_prompt,signal) => {
       asks++
       waiting.resolve()

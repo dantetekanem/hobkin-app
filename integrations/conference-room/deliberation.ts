@@ -1,3 +1,4 @@
+import { counted } from './contract.ts'
 import type { Concern, Grouping, Motion, Room, Topic } from './contract.ts'
 
 /** Stable concern identifiers do not change when a group splits or a new issue arrives. */
@@ -105,10 +106,17 @@ export function reviewedDraft(room:Room, summary:string, body:string) {
   if (/<\/?(?:script|iframe|img|object|style|details|summary)\b|!\[|<!--|\]\(\s*(?:file:|javascript:|data:|\/|~)/i.test(summary+'\n'+body)) {
     throw Error('Use plain Markdown, with public http or https links only. No images, HTML or file links.')
   }
+  return written(room, summary, body)
+}
+
+/** A brief closed by the Facilitator. The decisions, ballots and sources under it come from the journal, not from the writer. */
+export const facilitatedReport = (room:Room, body:string) => written(room, '', body)
+
+function written(room:Room, summary:string, body:string) {
   const topics = room.topics!
   const partial = topics.some(t=>t.status==='blocked'||t.status==='deferred')
   const outcomes = topics.map(t=>'| '+[t.title,t.status,t.outcome!].map(cell).join(' | ')+' |')
-  const dissent = room.motions.filter(m=>m.votes.length===room.members.length).flatMap(m=>m.votes
+  const dissent = room.motions.filter(m=>counted(room,m)).flatMap(m=>m.votes
     .filter(v=>v.yes!==(m.status==='approved')).map(v=>{
       const author=room.members.find(s=>s.id===v.by)!
       return '- **'+author.name+' ('+(v.yes?'yes':'no')+') · '+m.topic+'**: '+v.reason

@@ -174,6 +174,8 @@ export class ClaudeStream {
   private open: { index: unknown; text: string } | null = null
   /** When the latest assistant text block began, in epoch ms, for stamping a superseded result's earlier reply. */
   private lastTextAt: number | null = null
+  /** The largest running count of thinking tokens Claude gave for the reply under way. */
+  private estimated = 0
   /** Receipts that arrived while a text block was open. Sent at once, they would split its words in two. */
   private held: PiEvent[] = []
   private reply: Reply | null = null
@@ -212,6 +214,7 @@ export class ClaudeStream {
     else if (record.type === 'assistant' && isRecord(record.message)) this.assistant(record.message, events, lines)
     else if (record.type === 'user' && isRecord(record.message)) this.user(record, events, lines)
     // Claude Code's status says `compacting` while it compacts, and another status once it has finished.
+    else if (record.type === 'system' && record.subtype === 'thinking_tokens') this.thinking(record, events)
     else if (record.type === 'system' && record.subtype === 'status') this.compacting = record.status === 'compacting'
     else if (record.type === 'system' && record.subtype === 'compact_boundary') {
       // What the context holds now is known again with the next reply.
@@ -232,6 +235,7 @@ export class ClaudeStream {
       this.result = record
       this.resultAt = this.lastTextAt ?? this.now().getTime()
       this.lastTextAt = null
+      this.estimated = 0
     }
     this.tell(events)
     return { events, lines }
@@ -297,6 +301,7 @@ export class ClaudeStream {
 
   private streamed(event: Record<string, unknown>, events: PiEvent[], lines: SessionLine[]): void {
     if (event.type === 'message_start') {
+      this.estimated = 0
       this.close(events)
       if (!this.asked) this.ask(events)
       if (isRecord(event.message)) this.meter(event.message, lines)
@@ -326,6 +331,19 @@ export class ClaudeStream {
       events.push(replyEnd(this.reply?.usage.output ?? 0))
       this.asked = false
     }
+  }
+
+  /**
+   * While it thinks out of sight, Claude Code may stream no thinking text, only an estimate of the thinking's tokens
+   * (`thinking_tokens`). It goes on as a thinking update with no text, so hobkin's pulse does not read the run as quiet.
+   * The estimate is what was added, else what the running count grew by.
+   */
+  private thinking(record: ClaudeRecord, events: PiEvent[]): void {
+    this.start(events)
+    const total = tokensOf(record.estimated_tokens)
+    const added = tokensOf(record.estimated_tokens_delta) || Math.max(0, total - this.estimated)
+    this.estimated = Math.max(this.estimated, total)
+    if (added) events.push({ type: 'message_update', assistantMessageEvent: { type: 'thinking_delta', estimatedTokens: added } })
   }
 
   private assistant(message: Record<string, unknown>, events: PiEvent[], lines: SessionLine[]): void {

@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef } from 'react'
 import type { Room } from '../contract.ts'
 import { hasAgenda, latestReviews } from './agenda.ts'
 import { Badge } from './Elements.tsx'
-import { clockTime, interruption, roomStatus, roomTone, shortDate } from './model.ts'
+import { clockTime, engineName, interruption, roomStatus, roomTone, shortDate } from './model.ts'
 
 /** A historical archive's whole report, or the audit under a new room's owner report. */
 export function Report({ room, person, labels, target }: {
@@ -28,9 +28,9 @@ export function Report({ room, person, labels, target }: {
     <h3>Goal</h3><p className="cr-prose">{room.goal}</p>
     <dl>
       <dt>Project</dt><dd>{room.project || 'Discussion only'}</dd>
-      <dt>Web research</dt><dd>{room.web ? 'Allowed' : 'Not requested for this conference'}</dd>
-      {agenda && <><dt>Starting point</dt><dd>{room.prepared ? 'Each agent brought its own completed research. Records were available for specific checks.' : room.isolated ? 'Fresh research, without earlier conversations or notes' : 'Agents kept their earlier context'}</dd>
-      <dt>Afterwards</dt><dd>{room.reportOnly ? 'Report only, no follow-up turns' : 'Agents may resume approved work'}</dd></>}
+      <dt>Web research</dt><dd>{room.tools ? 'As each agent normally has it' : room.web ? 'Allowed' : 'Not requested for this conference'}</dd>
+      {agenda && <><dt>Starting point</dt><dd>{room.tools ? 'Agents kept their chats, context and tools' : room.prepared ? 'Each agent brought its own completed research. Records were available for specific checks.' : room.isolated ? 'Fresh research, without earlier conversations or notes' : 'Agents kept their earlier context'}</dd>
+      <dt>Afterwards</dt><dd>{room.reportOnly ? 'Report only, no follow-up turns' : room.tools ? 'Nothing starts until you ask an agent to do it' : 'Agents may resume approved work'}</dd></>}
       <dt>Created</dt><dd>{shortDate.format(room.createdAt)} · {clockTime.format(room.createdAt)}</dd>
     </dl>
     {!agenda && room.report && <details><summary>Saved report</summary><p className="cr-prose">{room.report}</p></details>}
@@ -41,7 +41,7 @@ export function Report({ room, person, labels, target }: {
     <details><summary>Agent details</summary>
       <ul>{room.members.map(member => <li key={member.id}>
         <strong>{member.name}</strong>
-        <p className="cr-field-note">{member.engine === 'pi' ? 'Pi' : 'Claude Code'} · {member.model} {member.effort}{member.compacted && ' · Compacted'}</p>
+        <p className="cr-field-note">{engineName[member.engine]} · {member.model} {member.effort}{member.compacted && ' · Compacted'}</p>
         <p className="cr-prose">{member.agenda}</p>
         {!agenda && room.deadline !== undefined && member.notes && <p className="cr-prose">Preparation: {member.notes}</p>}
       </li>)}</ul>

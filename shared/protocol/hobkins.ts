@@ -124,7 +124,7 @@ export function isLocalPiChat(hobkin: Pick<HobkinSummary, 'engine' | 'machine' |
  * (`hobkin tell`). Words from either hobkin are an agent's, acting for the user, and the page must not show them as the user's.
  */
 export type HobkinSender = { kind: 'user' } | { kind: 'main' } | { kind: 'dream' }
-  | { kind: 'conference'; id: string; title: 'Conference Room' }
+  | { kind: 'conference'; id: string; title: string }
   | { kind: 'hobkin'; id: string; title: string }
 
 /** When a waiting Pi durable turn hit Google AI Ultra's third-party app allowance, Hobkin proposes handing off to Antigravity CLI. */

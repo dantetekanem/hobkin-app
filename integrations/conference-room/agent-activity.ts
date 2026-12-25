@@ -73,6 +73,10 @@ export class AgentActivity {
     for (const e of room.entries.slice(seen)) {
       if (e.kind === 'create') {
         for (const m of room.members) add(m.id, e, 'Invited as ' + m.role + ' · ' + m.agenda)
+      } else if (room.tools) {
+        // These agents speak in their own chats, where each call already shows. Add only what happens around them.
+        if (e.kind === 'observation') all(e, e.text)
+        else if (Object.hasOwn(shared, e.kind)) all(e, shared[e.kind])
       } else if (e.kind === 'log') {
         if (e.agent) {
           if (e.working !== undefined) add(e.agent, e, e.text, e.working ? 'working' : 'step')
@@ -97,7 +101,7 @@ export class AgentActivity {
       else if (Object.hasOwn(status, e.kind)) add(e.by, e, status[e.kind])
       else if (['say', 'propose', 'done', 'observation', 'raise', 'review'].includes(e.kind)) add(e.by, e, e.text, 'reply')
       // A draft is released at the last join, not its earlier authoring time or the end of the replay.
-      if (e.kind === 'join' && room.deadline !== undefined && e === room.entries.findLast(item => item.kind === 'join')) {
+      if (e.kind === 'join' && !room.tools && room.deadline !== undefined && e === room.entries.findLast(item => item.kind === 'join')) {
         for (const m of room.members) if (m.opening) add(m.id, e, m.opening, 'reply', ':opening')
       }
     }

@@ -1,16 +1,17 @@
 import type { Entry, Room } from './contract.ts'
 
+const spoken = ['say', 'propose', 'done', 'guide', 'decline', 'observation', 'raise', 'review']
+// Where agents use tools, the room also shows its agenda, notes and ballots as they come.
+const live = [...spoken, 'agenda', 'note', 'call', 'vote', 'close', 'report']
+
 /** The audit log is lossless. The conversation contains only words addressed to the room. */
 export function discussion(room: Room): Entry[] {
+  const { tools } = room
   const openings = new Map(room.members.map(m => [m.id, m.opening]))
-  const spoken: Entry[] = []
-  for (const e of room.entries) {
-    if (e.kind === 'join' && room.deadline !== undefined) {
-      const text = openings.get(e.by)
-      if (text) spoken.push({ ...e, kind: 'opening', text })
-    } else if (['say', 'propose', 'done', 'guide', 'decline', 'observation', 'raise', 'review'].includes(e.kind)) {
-      spoken.push(e)
-    }
-  }
-  return spoken
+  return room.entries.flatMap((e): Entry[] => {
+    if (e.kind !== 'join') return (tools ? live : spoken).includes(e.kind) ? [e] : []
+    // A tool room has no barrier: joining is the opening. A sealed one opens with its last seat.
+    const text = tools ? e.text : room.deadline === undefined ? undefined : openings.get(e.by)
+    return text ? [{ ...e, kind: 'opening', text }] : []
+  })
 }

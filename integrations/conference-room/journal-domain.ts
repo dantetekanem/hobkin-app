@@ -1,5 +1,5 @@
-import { allCovered, invalidateReview, raise, reconcile, recordResult, reviseAgenda, reviewedDraft, subject, unresolved, validateConcern } from './deliberation.ts'
-import { proposalLabels } from './contract.ts'
+import { allCovered, facilitatedReport, invalidateReview, raise, reconcile, recordResult, reviseAgenda, reviewedDraft, subject, unresolved, validateConcern } from './deliberation.ts'
+import { counted, proposalLabels } from './contract.ts'
 import type {
   CreateRoom, Entry, Member, Motion, Note, OwnerAction, Room, Seat, SeatAction, SystemAction,
 } from './contract.ts'
@@ -42,7 +42,7 @@ export function invite(input: CreateRoom, seats: Seat[], now: number, notebook: 
   requireState(new Set(invites.map(i => i.id)).size === seats.length, 'Duplicate invitation')
   const members = invites.map(({ id, role, agenda }): Member => {
     const seat = seats.find(s => s.id === id)
-    requireState(id === text(id) && id !== 'user' && id !== 'system' && seat !== undefined, 'Invalid agent')
+    requireState(id === text(id) && !['user', 'system', 'facilitator'].includes(id) && seat !== undefined, 'Invalid agent')
     requireState(Number.isFinite(seat.percent) && seat.percent >= 0, 'Missing context usage')
     return { id, project, name: seat.name, engine: seat.engine, model: seat.model, effort: seat.effort,
       percent: seat.percent, ...(seat.turns !== undefined && { turns: seat.turns }), ...(seat.pet && { pet: seat.pet }), role: text(role), agenda: text(agenda), status: 'invited' }
@@ -53,6 +53,7 @@ export function invite(input: CreateRoom, seats: Seat[], now: number, notebook: 
     isolated:input.isolated===true, reportOnly:input.reportOnly===true, requireSources:input.requireSources===true,
     ...(input.prepared ? { prepared:true } : {}),
     ...(input.noResearch ? { noResearch:true } : {}),
+    ...(input.tools ? { tools:true } : {}),
     outputs:input.outputs?.map(text) ?? [], topics:[], reviews:[],
   }
   entry(room, now, 'user', 'create', room.goal)
@@ -71,26 +72,26 @@ export function redact(room: Room, by: string) {
   for (const m of room.members) {
     if (m.id !== by) delete m.notes
   }
-  if (room.deadline === undefined) {
+  if (room.deadline === undefined && !room.tools) {
     room.members = room.members.filter(m=>m.id===by)
     room.notebook = []
     room.entries = room.entries.filter(e=>e.by===by || e.by==='user')
   }
   for (const m of room.motions) {
-    if (m.votes.length < room.members.length) m.votes = []
+    if (!counted(room, m)) m.votes = []
   }
   room.entries = room.entries.filter(e => visible(room, e))
   return room
 }
 
 function visible(room: Room, e: Entry) {
-  return e.kind !== 'log' && (e.kind !== 'vote' || room.motions.some(m => m.id === e.motion && m.votes.length === room.members.length))
+  return e.kind !== 'log' && (e.kind !== 'vote' || room.motions.some(m => m.id === e.motion && counted(room, m)))
 }
 
 function report(room: Room) {
   const labels = proposalLabels(room.motions)
   const summary = room.motions.map(m => {
-    const votes = m.votes.length === room.members.length
+    const votes = counted(room, m)
       ? m.votes.map(v => `${member(room, v.by).name} (${v.yes ? 'yes' : 'no'}): ${v.reason}`)
       : []
     return [`${labels.get(m.id)} · ${m.status} — ${m.text}`, `Rationale: ${m.rationale}`, ...m.evidence, ...votes].join('\n')
@@ -162,8 +163,10 @@ function propose(room: Room, by: string, action: Extract<SeatAction, { type: 'pr
   const index = room.members.findIndex(m => m.id === after)
   const next = room.members[(index + 1) % room.members.length]
   const challenger = next.id === by ? room.members[(index + 2) % room.members.length].id : next.id
-  const motion: Motion = { id: crypto.randomUUID(), version: 1 + Math.max(0, ...previous.map(m => m.version)),
-    topic:topic.id, parents, author: by, text: proposal, rationale, evidence, challenger, status: 'open', votes: [] }
+  // Agents quote a proposal back to a tool, so give it a short name. In these rooms every peer is a challenger.
+  const name = room.tools ? { id: 'P' + (room.motions.length + 1), challenger: '' } : { id: crypto.randomUUID(), challenger }
+  const motion: Motion = { ...name, version: 1 + Math.max(0, ...previous.map(m => m.version)),
+    topic:topic.id, parents, author: by, text: proposal, rationale, evidence, status: 'open', votes: [] }
   // One journal revision closes the old proposal and appends its replacement.
   if (current) current.status = 'superseded'
   room.motions.push(motion)
@@ -175,8 +178,82 @@ function note(room: Room, by: string, label: Note['label'], message: string, sou
   room.notebook.push({ id: crypto.randomUUID(), room: room.id, by, label, text: text(message), source: text(source) })
 }
 
+function count(room: Room, m: Motion) {
+  m.status = m.votes.filter(v => v.yes).length * 3 >= room.members.length * 2 ? 'approved' : 'rejected'
+  recordResult(room, m)
+}
+
+/** The one topic under discussion. The others wait, so a debate never runs on two at once. */
+export const currentTopic = (room: Room) => room.topics?.find(topic => topic.status === 'open')
+
+/** An agent's own tool call. It lands at once for everyone: no sealed preparation, chair or read-only seat. */
+function toolAction(room: Room, seat: Member, action: SeatAction, now: number) {
+  mutable(room)
+  const by = seat.id
+  requireState(room.status !== 'expired', 'Time is up. Only the user can extend this conference.')
+  const record = (message: string, links?: Parameters<typeof entry>[5]) => entry(room, now, by, action.type, message, links)
+  if (action.type === 'join') {
+    requireState(seat.status !== 'joined', 'You already joined this conference.')
+    const concerns = [...new Set((action.concerns ?? []).map(text))]
+    requireState(concerns.length <= 10, 'Bring at most 10 concerns.')
+    seat.opening = text(action.opening ?? '')
+    seat.dossier = { findings: seat.opening, concerns: concerns.map(question => ({ question, position: '', evidence: [], challenge: '', change: '' })) }
+    seat.status = 'joined'
+    // An agent the user talked around can walk in without a second invitation.
+    if (room.status === 'stalled' && !room.members.some(m => m.status === 'declined')) room.status = 'inviting'
+    if (room.members.every(m => m.status === 'joined')) {
+      room.status = 'live'
+      room.deadline = duration(room.minutes, now)
+    }
+    return record(seat.opening)
+  }
+  if (action.type === 'decline') {
+    requireState(seat.status === 'invited', 'You already answered this invitation.')
+    seat.status = 'declined'
+    return record(text(action.text))
+  }
+  requireState(room.status !== 'stalled', 'The conference is paused until the user sends guidance.')
+  requireState(seat.status === 'joined' || (action.type === 'note' && seat.status === 'invited'), 'Join the conference first.')
+  switch (action.type) {
+    case 'note':
+      requireState(['promising', 'disputed', 'dead-end'].includes(action.label), 'Unknown note label')
+      room.notebook.push({ id: crypto.randomUUID(), room: room.id, by, label: action.label, text: text(action.text), source: action.source.trim() })
+      return record(text(action.text))
+    case 'say': {
+      const { motion, replyTo, topic, objection } = action
+      if (motion !== undefined) requireState(room.motions.some(m => m.id === motion), 'Unknown proposal')
+      if (topic !== undefined) requireState(room.topics?.some(t => t.id === topic), 'Unknown topic')
+      if (replyTo !== undefined) requireState(room.entries.some(e => e.id === replyTo && visible(room, e)), 'Unknown reply target')
+      if (objection) requireState(motion && target(room, motion).status === 'open', 'An objection must name the open proposal, before its vote.')
+      return record(text(action.text), { motion, replyTo, topic, objection })
+    }
+  }
+  requireState(room.status === 'live', 'Wait until everyone has joined.')
+  switch (action.type) {
+    case 'propose': {
+      const current = currentTopic(room), standing = active(room), [revises] = action.parents ?? []
+      requireState(current && action.topic === current.id, current ? `The open topic is ${current.id}: ${current.title}` : 'No topic is open.')
+      // Only the wording on the table can change. Reviving a settled one would reopen its topic.
+      requireState(standing?.id === revises, standing ? `${standing.id} is on the table. Its author can revise it. Others can object to it.` : 'That proposal is settled.')
+      const m = propose(room, by, action)
+      return record(m.text, { motion: m.id })
+    }
+    case 'vote': {
+      const m = target(room, action.motion)
+      requireState(m.status === 'voting', 'Voting has not opened on this proposal.')
+      requireState(!m.votes.some(v => v.by === by), 'You already voted. A ballot is final.')
+      const reason = text(action.reason)
+      m.votes.push({ by, yes: action.yes, reason })
+      if (m.votes.length === room.members.length) count(room, m)
+      return record(`${action.yes ? 'Yes' : 'No'}: ${reason}`, { motion: m.id })
+    }
+    default: throw new Error('Invalid discussion action')
+  }
+}
+
 export function agentAction(room: Room, by: string, action: SeatAction, now: number) {
   const seat = member(room, by)
+  if (room.tools) return toolAction(room, seat, action, now)
   const record = (message: string, motion?: string, replyTo?: string) => entry(room, now, by, action.type, message, { motion, replyTo })
   if (room.status === 'inviting') {
     switch (action.type) {
@@ -293,10 +370,7 @@ export function agentAction(room: Room, by: string, action: SeatAction, now: num
       requireState(m.status === 'voting' && !m.votes.some(v => v.by === by) && typeof action.yes === 'boolean', 'Not voting or already voted')
       const reason = text(action.reason)
       m.votes.push({ by, yes: action.yes, reason })
-      if (m.votes.length === room.members.length) {
-        m.status = m.votes.filter(v => v.yes).length * 3 >= room.members.length * 2 ? 'approved' : 'rejected'
-        recordResult(room,m)
-      }
+      if (m.votes.length === room.members.length) count(room, m)
       return record(`${action.yes ? 'Yes' : 'No'}: ${reason}`, m.id)
     }
     case 'note':
@@ -405,6 +479,50 @@ export function systemAction(room: Room, action: SystemAction, now: number) {
     case 'verify':
       note(room, 'system', 'verified', action.text, action.source)
       return record(text(action.text))
+    default: return facilitatorAction(room, action, now)
+  }
+}
+
+/** Order, never opinion: topics, the floor, the count and the brief. A decision only ever comes from ballots. */
+function facilitatorAction(room: Room, action: SystemAction, now: number) {
+  requireState(room.tools && room.status === 'live', 'The Facilitator only runs a live conference.')
+  const record = (kind: string, message: string, links?: Parameters<typeof entry>[5]) => entry(room, now, 'facilitator', kind, text(message), links)
+  switch (action.type) {
+    case 'facilitator_organize': {
+      const { topics } = action
+      requireState(!room.topics?.length && topics.length >= 3 && topics.length <= 8, 'Set 3 to 8 topics, once.')
+      room.topics = topics.map(({ title, owner, summary, concerns }, i) =>
+        ({ id: 'T' + (i + 1), title: text(title), owner: member(room, owner).id, summary: text(summary), concerns, status: 'open' }))
+      room.agendaChecks = room.members.map(m => m.id)
+      return record('agenda', room.topics.map((t, i) => `${i + 1}. ${t.title} · ${member(room, t.owner).name}`).join('\n'))
+    }
+    case 'facilitator_note': return record('say', action.text, { topic: action.topic, motion: action.motion })
+    case 'facilitator_call_vote': {
+      const m = target(room, action.motion)
+      requireState(m.status === 'open', 'Voting already opened')
+      m.status = 'voting'
+      return record('call', action.text, { motion: m.id })
+    }
+    case 'facilitator_close_vote': {
+      const m = target(room, action.motion)
+      requireState(m.status === 'voting', 'Voting has not opened')
+      requireState(m.votes.length * 3 >= room.members.length * 2, `Only ${m.votes.length} of ${room.members.length} agents voted on ${m.id}.`)
+      count(room, m)
+      const absent = room.members.filter(s => !m.votes.some(v => v.by === s.id)).map(s => s.name)
+      return record('close', `Counted without a ballot from ${absent.join(', ')}.`, { motion: m.id })
+    }
+    case 'facilitator_block': {
+      requireState(!active(room), 'Settle the open proposal first')
+      const topic = subject(room, action.topic)
+      topic.status = 'blocked'
+      topic.outcome = text(action.text)
+      return record('observation', topic.outcome, { topic: topic.id })
+    }
+    case 'facilitator_report':
+      requireState(room.topics?.length && !currentTopic(room), 'Settle every topic before the brief.')
+      room.report = facilitatedReport(room, text(action.report))
+      room.status = 'completed'
+      return record('report', 'The decision brief is ready.')
     default: throw new Error('Invalid system action')
   }
 }

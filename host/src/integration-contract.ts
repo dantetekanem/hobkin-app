@@ -198,6 +198,58 @@ export interface RestrictedAgents {
   reserve(project: string, ids: string[], policy?: { isolated?: boolean; reportOnly?: boolean }): Promise<RestrictedGroup>
 }
 
+/** A live local durable agent eligible to participate in Conference Room without any read-only lock. */
+export interface ConferenceMember {
+  id: string
+  name: string
+  project: string
+  engine: 'pi' | 'claude' | 'antigravity'
+  model: string
+  effort: string
+  state: 'waiting' | 'working'
+  percent: number
+  turns: number
+}
+
+export interface ConferenceTurnRequest {
+  room: string
+  title: string
+  label: string
+  prompt: string
+  signal: AbortSignal
+}
+
+export interface ConferenceTurnResult {
+  status: 'completed' | 'failed' | 'interrupted'
+  text: string
+  error?: string
+}
+
+export interface ConferenceFacilitatorRequest {
+  system: string
+  prompt: string
+  signal: AbortSignal
+}
+
+export interface ConferenceReportBrief {
+  room: string
+  title: string
+  goal: string
+  outputs: string[]
+  asOf: string
+  perspectives: { role: string; agenda: string }[]
+  reviewed: string
+}
+
+/** Interactive durable agent bridge for bundled Conference Room: full tools intact, no read-only lock, plus high-tier facilitator helper. */
+export interface ConferenceAgents {
+  list(): ConferenceMember[]
+  subscribe(listener: () => void): () => void
+  send(id: string, request: ConferenceTurnRequest): Promise<ConferenceTurnResult>
+  facilitate(request: ConferenceFacilitatorRequest): Promise<{ text: string; model: string; effort: string }>
+  delegateReport(brief: ConferenceReportBrief, signal: AbortSignal): Promise<void>
+}
+
 export interface HostContext {
   readonly reviews?: HostReviews
   /** The integration's id, its folder's name. */
@@ -217,6 +269,8 @@ export interface HostContext {
   hobkin(): WorkApp
   /** Local waiting agents only. A reservation forbids ordinary turns until released. */
   restrictedAgents?(): RestrictedAgents
+  /** Only the bundled, opted-in Conference Room: ordinary turns of the user's local durable agents, which stay free. */
+  conferenceAgents?(): ConferenceAgents
   /** The folder hobkin's home data is in. Throws `Unavailable` while hobkin is not open. */
   dataRoot(): string
   /** Serves a local file or folder over a keyed loopback Canvas URL for `owner`, keeping `file://` off remote pages. */

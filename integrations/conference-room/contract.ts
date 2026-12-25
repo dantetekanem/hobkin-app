@@ -5,9 +5,11 @@ export interface Candidate {
   project: string
   model: string
   effort: string
-  engine: 'pi' | 'claude'
+  engine: 'pi' | 'claude' | 'antigravity'
   percent: number
   turns?: number
+  /** An agent busy in its own chat can still be invited. Its conference turn waits for that work. */
+  state?: 'waiting' | 'working'
   pet?: string
 }
 export interface Invite { id: string; role: string; agenda: string }
@@ -19,6 +21,8 @@ export interface ResearchPolicy {
   noResearch?: boolean
   /** Host-derived, never accepted from a participant or an invitation. */
   prepared?: boolean
+  /** Host-derived: agents keep their own chats and tools, and every contribution is one of their tool calls. */
+  tools?: boolean
   outputs?: string[]
 }
 export interface CreateRoom extends ResearchPolicy { title: string; goal: string; project: string; minutes: number; invites: Invite[]; web: boolean }
@@ -27,6 +31,8 @@ export interface Dossier { findings: string; concerns: Concern[]; inspected?: nu
 export interface Grouping { title: string; owner: string; concerns: string[] }
 export interface Topic extends Grouping {
   id: string
+  /** The Facilitator’s one line on what this topic has to decide. */
+  summary?: string
   status: 'open' | 'decided' | 'rejected' | 'resolved' | 'blocked' | 'deferred'
   outcome?: string
   evidence?: string[]
@@ -43,7 +49,7 @@ export interface Member extends Seat {
 export interface Entry {
   id: string
   at: number
-  by: string // durable id, 'system' or 'user'
+  by: string // durable id, 'system', 'facilitator' or 'user'
   agent?: string // member associated with a private system log, not its author
   working?: boolean
   kind: string
@@ -99,7 +105,9 @@ export interface Room extends ResearchPolicy {
 export type RoomHeader = Pick<Room, 'id' | 'title' | 'project' | 'status' | 'createdAt' | 'goal' | 'revision'>
 export interface DeleteRoom { room: string; revision: number; confirm: true }
 export type SeatAction =
-  | { type: 'ack' | 'compact' | 'join' }
+  | { type: 'ack' | 'compact' }
+  /** With an opening, the live acceptance of a room that uses tools. Without one, the last step of a sealed preparation. */
+  | { type: 'join'; opening?: string; concerns?: string[] }
   | { type: 'decline'; text: string }
   | { type: 'prepare'; notes: string }
   | { type: 'ready'; opening: string; dossier?: Dossier }
@@ -125,6 +133,14 @@ export type SystemAction =
   | { type: 'stall'; text: string }
   | { type: 'log'; text: string; agent?: string; working?: boolean }
   | { type: 'verify'; text: string; source: string }
+  /** The Facilitator keeps order in a room that uses tools. It never proposes, objects or votes. */
+  | { type: 'facilitator_organize'; topics: (Grouping & { summary: string })[] }
+  | { type: 'facilitator_note'; text: string; topic?: string; motion?: string }
+  | { type: 'facilitator_call_vote'; motion: string; text: string }
+  /** Counts the ballots in hand when an agent never cast one. A missing ballot is not a yes. */
+  | { type: 'facilitator_close_vote'; motion: string }
+  | { type: 'facilitator_block'; topic: string; text: string }
+  | { type: 'facilitator_report'; report: string }
 export interface Screen {
   version: string
   agents: Candidate[]
@@ -132,6 +148,10 @@ export interface Screen {
   room?: Room
   problem?: string
 }
+
+/** Ballots stay secret until the vote settles. A room that uses tools can settle one with a ballot missing. */
+export const counted = (room: Room, motion: Motion) => motion.votes.length === room.members.length ||
+  room.tools === true && (motion.status === 'approved' || motion.status === 'rejected')
 
 /** Derive labels without rewriting the archive. Legacy links to approvals start independent proposals. */
 export function proposalLabels(motions: readonly Motion[]) {

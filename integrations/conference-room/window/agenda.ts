@@ -5,8 +5,8 @@ type Tone = 'quiet' | 'ok' | 'warn' | 'bad' | 'accent'
 
 /** Historical archives have no topics at all. A new room has a list, even while it is empty. */
 export const hasAgenda = (room: Room) => room.topics !== undefined
-/** The clock starts when the last agent joins. A room stopped before then keeps its agendas sealed for good. */
-export const agendaRevealed = (room: Room) => hasAgenda(room) && room.deadline !== undefined
+/** Where agents use tools, each opening counts as soon as it is posted. A sealed room opens when its last agent joins, or never. */
+export const agendaRevealed = (room: Room) => hasAgenda(room) && (room.deadline !== undefined || room.tools === true && room.members.some(member => member.dossier))
 export const hasOwnerReport = (room: Room) => hasAgenda(room) && Boolean(room.report)
 
 export const topicStatus: Record<Topic['status'], string> = {
@@ -76,11 +76,11 @@ export function unresolved(room: Room): RecordItem[] {
   ]
 }
 
-/** What the adopted proposals and the topics cite, plus the passages the room verified itself. */
+/** What the adopted proposals and the topics cite, plus the passages the room verified itself or its agents pinned from a source. */
 export function sources(room: Room): string[] {
   return [...new Set([
     ...room.motions.filter(motion => motion.status === 'approved').flatMap(motion => motion.evidence),
     ...(room.topics ?? []).flatMap(topic => topic.evidence ?? []),
-    ...room.notebook.filter(note => note.room === room.id && note.label === 'verified').map(note => note.source),
+    ...room.notebook.filter(note => note.room === room.id && (note.label === 'verified' || room.tools && note.label === 'promising')).map(note => note.source),
   ].filter(Boolean))]
 }

@@ -255,3 +255,22 @@ test('the wire keeps each run on its own second', () => {
   assert.equal(shown.b.tokens, 1);
   assert.equal(shown.a.tokens, 0);
 });
+
+test("a thinking estimate without text counts its tokens, keeps the run from reading as quiet and is reconciled by the reply's count", () => {
+  const pulses = createPulses();
+  const feed = (event, now) => feedPiEvent(pulses, 'r', event, now);
+  const thought = (estimatedTokens, delta) => ({ type: 'message_update', assistantMessageEvent: { type: 'thinking_delta', estimatedTokens, ...(delta === undefined ? {} : { delta }) } });
+  feed({ type: 'agent_start' }, 0);
+  feed({ type: 'turn_start' }, 10);
+  feed(thought(150), 200_000);
+  assert.deepEqual(pulses.get('r'), { startedAt: 0, lastTokenAt: 200_000, phase: 'thinking', direction: 'down', tokens: 150 });
+  feed(thought(49.6, 'a'.repeat(400)), 201_000);
+  assert.equal(pulses.get('r').tokens, 200, 'the estimate takes the place of the text heuristic');
+  for (const unusable of [0, -5, NaN, Infinity, '9']) feed(thought(unusable), 300_000);
+  assert.equal(pulses.get('r').tokens, 200);
+  assert.equal(pulses.get('r').lastTokenAt, 201_000);
+  feed(thought(0, 'abcd'), 302_000);
+  assert.equal(pulses.get('r').tokens, 201, 'with no estimate the text counts as before');
+  feed({ type: 'turn_end', message: { role: 'assistant', usage: { output: 500 } } }, 303_000);
+  assert.equal(pulses.get('r').tokens, 500);
+});

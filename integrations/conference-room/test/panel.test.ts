@@ -1,10 +1,11 @@
 import { expect, test } from 'bun:test'
+import type { RestrictedMember } from '#host/integration-contract.ts'
 import type { Seat, Room } from '../contract.ts'
 import { facilitate, type Floor } from '../facilitator.ts'
 import { Library } from '../research.ts'
 import { Journal } from '../journal.ts'
 
-const seats: Seat[] = ['cost','nature','maps','training'].map(id=>({
+const seats: (Seat & RestrictedMember)[] = ['cost','nature','maps','training'].map(id=>({
   id, name:'agent-'+id, role:'private-role-'+id, agenda:'assignment-'+id, percent:0, project:'', engine:'claude', model:'opus', effort:'max',
 }))
 const source = {reference:'Résumé reference: practical experience',origin:'Owner-granted read-only DB',records:Array.from({length:106},(_,i)=>({
@@ -164,7 +165,7 @@ test('an incomplete record pass never leads to an opening, much less a joined se
 
 test('existing-context noResearch conference skips screening and look loops, uses one consistent system prompt, passes readable turn labels, and decides multiple topics with dissent', async () => {
   const store = new Journal(':memory:')
-  const readySeats: Seat[] = seats.map(s => ({ ...s, turns: 2 }))
+  const readySeats: (Seat & RestrictedMember)[] = seats.map(s => ({ ...s, turns: 2 }))
   const { id } = store.create({
     title: 'Maria career', goal: 'Pick best positions, resume updates, and career plan',
     outputs: ['Best positions', 'Resume updates', 'Career plan'],

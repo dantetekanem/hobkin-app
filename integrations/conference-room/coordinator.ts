@@ -1,8 +1,9 @@
-import type { RestrictedAgents, RestrictedGroup } from '#host/integration-contract.ts'
+import type { ConferenceAgents, RestrictedAgents, RestrictedGroup } from '#host/integration-contract.ts'
 import type { CreateRoom, DeleteRoom, OwnerAction, Room, RoomHeader, Screen, Seat, SeatAction, SystemAction } from './contract.ts'
 import { facilitate } from './facilitator.ts'
+import { moderate } from './moderator.ts'
 import type { Sources } from './evidence-review.ts'
-import { lstat, realpath } from 'node:fs/promises'
+import { lstat, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { Library } from './research.ts'
 import { AgentActivity } from './agent-activity.ts'
@@ -22,12 +23,17 @@ interface Store {
 interface Services {
   readSources?(project:string, ids:string[], signal:AbortSignal):Promise<Sources|undefined>
 }
+/** Agents in their own chats with all their tools, or the older seats held on read-only branches. */
+export type Access = { conference: ConferenceAgents } | RestrictedAgents
 interface Session {
-  group: RestrictedGroup
+  /** The held seats of a read-only room. A room that uses tools holds nobody. */
+  group?: RestrictedGroup
+  /** A stopped run of a tool room, until its last turn has let go of its agent. */
+  settling?: Promise<void>
   sources?: Sources
   preparedOpening?: RestrictedGroup['ask']
   handoff?: Promise<boolean>
-  library: Promise<Library>
+  library?: Promise<Library>
   run?: AbortController
   timer?: ReturnType<typeof setTimeout>
   deadline?: number
@@ -39,7 +45,9 @@ const message = (e: unknown) => e instanceof Error ? e.message.slice(0, 280) : '
 /** The desktop owns the only mutation channel. The journal, not model output, owns the room's state. */
 export class Coordinator {
   private store: Store
-  private access: RestrictedAgents
+  private access: ConferenceAgents | RestrictedAgents
+  private conference?: ConferenceAgents
+  private seats?: RestrictedAgents
   private off: () => void
   private sessions = new Map<string, Session>()
   private closed = false
@@ -53,22 +61,26 @@ export class Coordinator {
   private readonly lifetime=new AbortController()
   private reserving=0
 
-  constructor(store: Store, access: RestrictedAgents, changed: () => void = () => {}, services: Services = {}) {
+  constructor(store: Store, access: Access, changed: () => void = () => {}, services: Services = {}) {
     this.services=services
     this.changed = changed
     this.store = store
-    this.access = access
+    if ('conference' in access) this.access = this.conference = access.conference
+    else this.access = this.seats = access
     // Never replay a provider call after a crash. The durable host also drops its orphan reservations on open.
     for (const room of store.list()) if (!ended(room)) {
       // Cancellation is valid even if the clock expired while the app was closed.
       store.owner(room.id, {type:'cancel',confirm:true,restart:true})
     }
     store.replay?.(room => this.activity.accept(room))
-    this.off = access.subscribe(() => this.updated())
+    this.off = this.access.subscribe(() => this.updated())
   }
 
   /** The Settings switch must never double as an unconfirmed Stop button. */
   get hasSessions() { return this.reserving>0 || this.sessions.size > 0 }
+
+  /** The durable agents that can be invited now. */
+  candidates() { return this.access.list() }
 
   private updated() {
     this.version = crypto.randomUUID()
@@ -89,28 +101,49 @@ export class Coordinator {
     const selected = room && rooms.some(row => row.id === room) ? this.store.get(room) : undefined
     if(selected) {
       selected.members=selected.members.map(({notes:_notes,...seat})=>{
-        if(selected.deadline===undefined) {delete seat.opening;delete seat.dossier}
+        if(selected.deadline===undefined && !selected.tools) {delete seat.opening;delete seat.dossier}
         return seat
       })
     }
-    return { version:this.version, agents:this.access.list(), rooms,
+    return { version:this.version, agents:this.candidates(), rooms,
       ...(selected ? {room:selected} : {}), ...(this.problem ? {problem:this.problem.text} : {}) }
   }
 
   async create(input: CreateRoom) {
     this.reserving++
-    try { return await this.reserve(input) }
+    try { return await (this.conference ? this.invite(this.conference, input) : this.reserve(this.seats!, input)) }
     finally { this.reserving-- }
   }
 
-  private async reserve(input:CreateRoom) {
+  /** Nobody is reserved. An agent that is busy or being talked to answers its conference turn when it is free. */
+  private async invite(agents: ConferenceAgents, { title, goal, minutes, invites, outputs, reportOnly, project: folder }: CreateRoom) {
+    if (this.closed) throw Error('Conference Room is closed.')
+    if (folder && !isAbsolute(folder)) throw Error('Use a full project path.')
+    const project = folder ? await realpath(folder).catch(() => '') : ''
+    if (folder && !(project && (await stat(project)).isDirectory())) throw Error('That folder does not exist.')
+    if (this.closed) throw Error('Conference Room is closed.')
+    const known = new Map(agents.list().map(m => [m.id, m]))
+    const seats = invites.map(({ id, role, agenda }) => {
+      const agent = known.get(id)
+      if (!agent) throw Error('An invited agent is unavailable.')
+      return { ...agent, role, agenda }
+    })
+    // Each agent keeps its own web access. The room neither grants nor removes it.
+    const room = this.store.create({ title, goal, project, minutes, invites, outputs, reportOnly, web: true, tools: true }, seats)
+    this.sessions.set(room.id, {})
+    this.publish(room)
+    this.drive(room.id)
+    return room.id
+  }
+
+  private async reserve(access: RestrictedAgents, input:CreateRoom) {
     if (this.closed) throw Error('Conference Room is closed.')
     if (input.project && !isAbsolute(input.project)) throw Error('Use a full project path.')
     const project = input.project ? await realpath(input.project) : ''
     this.lifetime.signal.throwIfAborted()
     const ids=input.invites.map(i=>i.id)
     const policy={isolated:input.isolated===true || input.requireSources===true,reportOnly:input.reportOnly===true}
-    const group = await this.access.reserve(project,ids,policy)
+    const group = await access.reserve(project,ids,policy)
     try {
       if (this.closed) throw Error('Conference Room is closed.')
       const members = new Map(group.members.map(m => [m.id,m]))
@@ -175,7 +208,14 @@ export class Coordinator {
   private async delegate(room: Room, session: Session) {
     if (room.status !== 'completed' || this.closed) return false
     try {
-      if (!room.report || room.report !== room.draft || !session.group.delegateReport) throw Error()
+      if (!room.report) throw Error()
+      if (room.tools) {
+        const { id, title, goal, outputs = [], members, report: reviewed } = room
+        await this.conference!.delegateReport({ room: id, title, goal, outputs, reviewed,
+          asOf: new Date(room.entries.at(-1)!.at).toISOString(), perspectives: members.map(({ role, agenda }) => ({ role, agenda })) }, this.lifetime.signal)
+        return true
+      }
+      if (room.report !== room.draft || !session.group?.delegateReport) throw Error()
       // Allowlist the reviewed result, not the journal, dossiers, private notes or raw records.
       await session.group.delegateReport({
         room: room.id, title: room.title, goal: room.goal, outputs: room.outputs ?? [],
@@ -203,7 +243,7 @@ export class Coordinator {
       const brief = `${outcome} ${room.title} (${room.id}). Discussion is context, not permission.\n${room.report?.slice(0, 6000) ?? ''}\n${discussion.slice(-4000)}`
       // Release after the handoff, not after the writer finishes. A release retry cannot delegate twice.
       session.handoff ??= this.delegate(room, session)
-      session.leaving = session.handoff.then(assigned => session.group.release(brief,
+      session.leaving = session.handoff.then(assigned => session.group?.release(brief,
         assigned && !room.reportOnly && !this.closed ? volunteeredSteps(room) : undefined,
       )).then(() => { this.sessions.delete(room.id) }, error => {
         session.leaving = undefined
@@ -236,21 +276,44 @@ export class Coordinator {
     session.run = turn
     const signal = turn.signal
     const get = () => { signal.throwIfAborted(); return this.store.get(id) }
-    void facilitate({get, signal, group:session.group, library:session.library, sources:session.sources, preparedOpening:session.preparedOpening,
+    const system = (action: SystemAction) => { signal.throwIfAborted(); return this.publish(this.store.system(id,action)) }
+    let work: Promise<void>
+    if (session.group && session.library) work = facilitate({get, system, signal, group:session.group, library:session.library, sources:session.sources, preparedOpening:session.preparedOpening,
       view:by => { signal.throwIfAborted(); return this.store.view(id,by) },
       submit:(by,action) => { signal.throwIfAborted(); return this.publish(this.store.agent(id,by,action)) },
-      system:action => { signal.throwIfAborted(); return this.publish(this.store.system(id,action)) },
-    }).catch(error => {
+    })
+    else {
+      // Never start an agent's next turn while a stopped one is still letting go of it.
+      work = (session.settling ?? Promise.resolve()).then(() => moderate({ agents: this.conference!, signal, get, system }))
+      session.settling = work.catch(() => {})
+    }
+    void work.catch(error => {
       if (signal.aborted) return
       this.stopRun(session)
       const room = this.store.get(id)
       if (ended(room)) return
-      if (room.status === 'inviting') {
+      if (room.status === 'inviting' && !room.tools) {
         this.store.system(id,{type:'log',text:`Could not prepare the group: ${message(error)}`})
         this.publish(this.store.owner(id,{type:'cancel',confirm:true}))
       } else if (room.deadline && room.deadline <= Date.now()) this.publish(this.store.system(id,{type:'expire'}))
       else this.publish(this.store.system(id,{type:'stall',text:message(error)}))
     }).catch(error => { this.problem = { room:id, text:message(error) }; this.updated() })
+  }
+
+  /** A member's own tool call. The caller has proven which durable agent is speaking. */
+  act(id: string, by: string, action: SeatAction) {
+    if (this.closed) throw Error('Conference Room is closed.')
+    if (!this.store.get(id).tools) throw Error('Agents cannot use tools in this conference.')
+    const room = this.publish(this.store.agent(id, by, action))
+    // An agent that joins after declining can be the one a paused room was waiting for.
+    if (room.status === 'inviting' || room.status === 'live') this.drive(id)
+    return room
+  }
+
+  /** What one member may see of its room, finished ones included. */
+  read(id: string, by: string) {
+    if (this.closed) throw Error('Conference Room is closed.')
+    return this.store.view(id, by)
   }
 
   remove(request: DeleteRoom) {
@@ -270,7 +333,8 @@ export class Coordinator {
     const room = this.publish(this.store.owner(id,action))
     if (ended(room)) await this.leave(room, session)
     else if (room.status === 'live' || room.status === 'inviting') {
-      if (room.status === 'live' && (action.type === 'guide' || action.type === 'defer')) this.stopRun(session)
+      // In a tool room the next turn carries the guidance, so no agent loses the work it is doing.
+      if (room.status === 'live' && (action.type === 'defer' || (action.type === 'guide' && !room.tools))) this.stopRun(session)
       this.drive(id)
     }
   }

@@ -200,7 +200,7 @@ export function buildInvocation(request, root) {
     throw Error('Invalid harness request identity, cwd or bounded prompt.');
   }
   if (!warm) assertPromptBytes(request.prompt, maxPromptBytes, 'harness prompt');
-  if (request.purpose !== undefined && !['migration-repair', 'reflection', 'compatibility-check', 'humanizer', 'short-report', 'conference-report', 'catch-up', 'dream', 'dream-step', 'durable', 'voice-companion', ...workPurposes].includes(request.purpose)) {
+  if (request.purpose !== undefined && !['migration-repair', 'reflection', 'compatibility-check', 'humanizer', 'short-report', 'conference-report', 'conference-facilitator', 'catch-up', 'dream', 'dream-step', 'durable', 'voice-companion', ...workPurposes].includes(request.purpose)) {
     throw Error('Unsupported harness purpose.');
   }
   if (workPromptOf(request) === null) throw Error('Unsupported work prompt.');
@@ -225,7 +225,11 @@ export function buildInvocation(request, root) {
       ? applyBrowserPrompt(prompt('session-job'), 'session-job', nativeBrowser)
       : isWork || request.purpose === undefined
         ? build ?? applyBrowserPrompt(prompt('background'), 'background', nativeBrowser)
-        : companion ? request.directions ?? 'Perform a read-only lookup and give a concise spoken answer.' : prompt(request.purpose);
+        : companion ? request.directions ?? 'Perform a read-only lookup and give a concise spoken answer.'
+          // The facilitator has no prompt file: the room sends its directions with each request.
+          : request.purpose === 'conference-facilitator' && typeof request.directions === 'string' && request.directions.trim()
+            ? request.directions
+            : prompt(request.purpose);
   if (!isAbsolute(request.sessionFile ?? '')) throw Error('Pi requires an explicit job session file.');
   // The companion adds the home's skill picks without suppressing normal Pi/launcher skill discovery.
   const skills = noTools ? [] : skillArguments(root);

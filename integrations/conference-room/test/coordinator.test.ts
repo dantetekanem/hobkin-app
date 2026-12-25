@@ -2,14 +2,14 @@ import { expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { RestrictedAgents, RestrictedGroup } from '#host/integration-contract.ts'
-import type { Candidate, CreateRoom, Room, Seat, SystemAction, OwnerAction } from '../contract.ts'
+import type { RestrictedAgents, RestrictedGroup, RestrictedMember } from '#host/integration-contract.ts'
+import type { CreateRoom, Room, Seat, SystemAction, OwnerAction } from '../contract.ts'
 import { Coordinator } from '../coordinator.ts'
 
 const project = import.meta.dirname
-const agents: Candidate[] = ['aa','bb','cc'].map(id => ({id, name:id, project, model:'provider/model', effort:'medium', percent:0, engine:'pi'}))
+const agents: RestrictedMember[] = ['aa','bb','cc'].map(id => ({id, name:id, project, model:'provider/model', effort:'medium', percent:0, engine:'pi'}))
 const input: CreateRoom = {project, title:'Dialog', goal:'Assess a prototype.', minutes:180, web:false, invites:agents.map(a => ({id:a.id,role:a.id,agenda:'Review'}))}
-function setup(members: Candidate[] = agents) {
+function setup(members: RestrictedMember[] = agents) {
   let room: Room
   const released: string[] = []
   let submitted = 0

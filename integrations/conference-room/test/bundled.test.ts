@@ -3,13 +3,13 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { IntegrationHost } from '#host/integration-host.ts'
-import type { RestrictedAgents } from '#host/integration-contract.ts'
+import type { ConferenceAgents, ConferenceMember } from '#host/integration-contract.ts'
 import manifest from '../integration.ts'
 import host from '../host.ts'
-import type { Candidate, Screen } from '../contract.ts'
+import type { Screen } from '../contract.ts'
 
-const candidates: Candidate[] = ['a1111111','b2222222','c3333333'].map(id => ({
-  id, name:id, engine:'pi', model:'example', effort:'medium', project:'', percent:0,
+const candidates: ConferenceMember[] = ['a1111111','b2222222','c3333333'].map(id => ({
+  id, name:id, engine:'pi', model:'example', effort:'medium', project:'', percent:0, state:'waiting', turns:0,
 }))
 const call = {agent:'#main', id:'invitation'}
 const args = {title:'Opening', goal:'Discuss the opening', invites:candidates.map(({id})=>({id:'durable:'+id,role:id,agenda:'Review'}))}
@@ -17,25 +17,22 @@ const args = {title:'Opening', goal:'Discuss the opening', invites:candidates.ma
 test('the bundled switch gates invitations and native activity, protects a live meeting and keeps its history', async () => {
   const root = mkdtempSync(join(tmpdir(), 'bundled-room-'))
   const db = join(root,'integrations',manifest.id,'rooms.sqlite')
-  let reservations = 0, releases = 0
-  const access: RestrictedAgents = {
+  let turns = 0, stopped = 0
+  const access: ConferenceAgents = {
     list: () => candidates,
     subscribe: () => () => {},
-    reserve: async () => {
-      reservations++
-      return {
-        members: candidates, compact: async () => {}, release: async () => { releases++ },
-        ask: (_, _system, _prompt, signal) => new Promise((_, reject) =>
-          signal.addEventListener('abort', () => reject(signal.reason), {once:true})),
-      }
+    send: (_, { signal }) => {
+      turns++
+      return new Promise((_, reject) => signal.addEventListener('abort', () => { stopped++; reject(signal.reason) }, {once:true}))
     },
+    facilitate: async () => { throw Error('Nobody has joined') },
+    delegateReport: async () => { throw Error('There is no report') },
   }
   const load = () => IntegrationHost.load({
     live:true, integrations:[{folder:manifest.id, manifest, host}],
-    hobkin: () => ({hobkins:{restricted:{bind:(id: string, signal: AbortSignal, optedIn: boolean) => {
+    hobkin: () => ({hobkins:{conference:{bind:(id: string, signal: AbortSignal) => {
       expect(id).toBe('conference-room')
       expect(signal.aborted).toBe(false)
-      expect(optedIn).toBe(true)
       return access
     }}}}) as never,
     dataRoot:()=>root, snapshotWork:()=>undefined, connected:()=>true, changed() {},
@@ -52,19 +49,21 @@ test('the bundled switch gates invitations and native activity, protects a live 
     expect(existsSync(db)).toBe(false)
     await app.setRunning(manifest.id, true)
     expect(app.catalog()[0]?.agentActivity).toBe(true)
-    expect(runtime.tools().map(t=>[t.name,t.agents])).toEqual([[tool,['main','durable']]])
+    expect(runtime.tools().map(t=>[t.name,t.agents])).toEqual([[tool,['main','durable']],
+      ...['join','say','propose','vote','note','read'].map(name => ['conference_room_' + name, ['durable']])])
     const {room} = JSON.parse((await runtime.callTool(tool,args,call)).text)
     expect(room).toBeString()
-    expect(reservations).toBe(1)
+    await new Promise<void>(resolve => setImmediate(resolve))
+    expect(turns).toBe(3)
     await expect(app.setRunning(manifest.id,false)).rejects.toThrow(/stop|finish/i)
-    expect(releases).toBe(0)
+    expect(stopped).toBe(0)
     const erase = 'conference-room.delete'
     expect(manifest.commands[erase].privateWindow).toBe(true)
     expect((await runtime.callTool(erase, { room, confirm:true, revision:1 }, call)).failed).toBe(true)
     expect(() => app.handlers()[erase]({ room, confirm:true, revision:1 } as never)).toThrow(/finish|stop|release/i)
     expect((await watch()).rooms).toHaveLength(1)
     await app.handlers()['conference-room.control']({room,action:{type:'cancel',confirm:true}} as never)
-    expect(releases).toBe(1)
+    expect(stopped).toBe(3)
     const stale = app.handlers()['conference-room.watch']
     await app.setRunning(manifest.id,false)
     expect(runtime.tools()).toEqual([])
@@ -83,8 +82,7 @@ test('the bundled switch gates invitations and native activity, protects a live 
     await app.handlers()[erase]({ room, revision, confirm:true } as never)
     expect((await watch()).rooms).toEqual([])
     expect(app.handlers()['conference-room.agent-activity']({id:candidates[0].id} as never)).toEqual({id:candidates[0].id,items:[]})
-    expect(reservations).toBe(1)
-    expect(releases).toBe(1)
+    expect([turns, stopped]).toEqual([3, 3])
     await app.setRunning(manifest.id,false)
   } finally {
     app.close()

@@ -53,6 +53,8 @@ export function buildInvites(agents: readonly Candidate[], invites: readonly Inv
   return result
 }
 
+export const engineName: Record<Candidate['engine'], string> = { pi: 'Pi', claude: 'Claude Code', antigravity: 'Antigravity' }
+
 /** Keep the actual pause or cancellation reason accessible without replaying earlier failures. */
 export function interruption(room: Room) {
   if (room.status === 'stalled') return room.entries.findLast(item => item.kind === 'stall' || item.kind === 'decline')
@@ -73,16 +75,24 @@ export function workingAgents(room: Room, connected: boolean) {
   let joined = false
   for (const entry of room.entries) {
     if (entry.kind === 'join') joined = true
-    if (['stall', 'expire', 'cancel', 'decline', 'defer'].includes(entry.kind) || (entry.kind === 'guide' && joined)) {
+    if (['stall', 'expire', 'cancel', 'decline', 'defer'].includes(entry.kind) || (entry.kind === 'guide' && joined && !room.tools)) {
       active.clear()
     } else if (entry.kind === 'log' && entry.agent && members.has(entry.agent)) {
       if (entry.working === true) active.set(entry.agent, entry.text)
       if (entry.working === false) active.delete(entry.agent)
-    } else {
+    } else if (!room.tools) {
+      // An agent with tools goes on working after it speaks. Its turn says when it is over.
       active.delete(entry.by)
     }
   }
   return active
+}
+
+/** What the Facilitator is doing now. A pause or a deferred proposal ends it without a closing line. */
+export function facilitating(room: Room, connected: boolean) {
+  if (!connected || !room.tools || room.status !== 'live') return
+  const last = room.entries.findLast(entry => (entry.kind === 'log' && !entry.agent) || ['stall', 'expire', 'defer'].includes(entry.kind))
+  return last?.working ? last.text : undefined
 }
 
 export function isAtLiveEdge({ scrollTop, scrollHeight, clientHeight }: Pick<HTMLElement, 'scrollTop' | 'scrollHeight' | 'clientHeight'>) {

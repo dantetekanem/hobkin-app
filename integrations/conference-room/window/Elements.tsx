@@ -1,4 +1,4 @@
-import { Archive, ArrowDown, ArrowLeft, ArrowRight, ArrowUpRight, Clock, CornerDownRight, FileText, Globe, ListChecks, MessageSquare, Notebook, Plus, Search, Send, Square, Trash2, UsersRound } from 'lucide-react'
+import { Archive, ArrowDown, ArrowLeft, ArrowRight, ArrowUpRight, Clock, CornerDownRight, FileText, ListChecks, MessageSquare, Notebook, Plus, Search, Send, Square, Trash2, UsersRound } from 'lucide-react'
 import { memo, type KeyboardEvent, type ReactNode } from 'react'
 import { HOBKIN_ID } from '#shared/protocol/hobkins.ts'
 import { AgentHood } from '@/components/Mark.tsx'
@@ -8,7 +8,7 @@ import type { Entry } from '../contract.ts'
 const icons = {
   room: UsersRound, plus: Plus, back: ArrowLeft, arrow: ArrowRight, upRight: ArrowUpRight, down: ArrowDown,
   search: Search, users: UsersRound, chat: MessageSquare, proposal: FileText, notebook: Notebook, clock: Clock,
-  stop: Square, topics: ListChecks, globe: Globe, archive: Archive, trash: Trash2, send: Send, thread: CornerDownRight,
+  stop: Square, topics: ListChecks, archive: Archive, trash: Trash2, send: Send, thread: CornerDownRight,
 }
 
 export function Icon({ name, className }: { name: keyof typeof icons; className?: string }) {

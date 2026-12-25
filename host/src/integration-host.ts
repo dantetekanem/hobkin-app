@@ -8,7 +8,7 @@ import type { IntegrationCatalogEntry } from '#shared/protocol/messages.ts'
 import type { PullRequest } from '#shared/protocol/pulls.ts'
 import { cleanGlosses, MOST_GLOSSES, type Dressing, type Gloss, type Spoken } from '#shared/protocol/replies.ts'
 import { Unavailable, type CommandHooks } from './commands.ts'
-import type { AgentTool, CommandCall, CommandDone, CommandSource, HookedCall, HostContext, HostPart, HostPartFactory, Merged, OperatorCollection, OperatorCollectionQuery, Reply, RestrictedAgents, ToolCall, ToolHooks } from './integration-contract.ts'
+import type { AgentTool, CommandCall, CommandDone, CommandSource, ConferenceAgents, HookedCall, HostContext, HostPart, HostPartFactory, Merged, OperatorCollection, OperatorCollectionQuery, Reply, RestrictedAgents, ToolCall, ToolHooks } from './integration-contract.ts'
 import { REPOSITORY_ROOT } from './home.ts'
 import { IntegrationPauses } from './integration-pauses.ts'
 import { collectionData, collectionFailure, collectionQuery, operatorCollections, qualifiedCollection, type CollectionReadResult } from './integration-collections.ts'
@@ -514,6 +514,12 @@ export class IntegrationHost {
           if (!options.live || !app.hobkins?.restricted) throw new Unavailable('Read-only agent sessions need a live local host.')
           return app.hobkins.restricted.bind(id, lifetime.signal, !entry.external && manifest.experimental === true)
         },
+        ...(!entry.external && manifest.experimental === true && id === 'conference-room' ? { conferenceAgents: () => {
+          checkRunning()
+          const app: WorkApp & { hobkins?: { conference?: { bind(source: string, lifetime: AbortSignal): ConferenceAgents } } } = options.hobkin()
+          if (!options.live || !app.hobkins?.conference) throw new Unavailable('Conference Room needs a live local host.')
+          return app.hobkins.conference.bind(id, lifetime.signal)
+        } } : {}),
         dataRoot: options.dataRoot,
         ...(options.openLocalFile ? { openLocalFile: options.openLocalFile } : {}),
         snapshotWork: options.snapshotWork,
