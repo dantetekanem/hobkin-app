@@ -8,6 +8,7 @@ import { buildInvocation } from '../src/cli/harnesses.mjs';
 import { readReport } from '../src/cli/reports.mjs';
 import { initialize } from '../src/cli/config.mjs';
 import { HobkinApplication } from '../src/cli/application.mjs';
+import { readonlyAnswer } from '../src/cli/readonly-answer.mjs';
 import { RestrictedSessions } from '../src/cli/restricted-sessions.mjs';
 import { removeAfterTests } from './helpers/fixture-home.mjs';
 import { fakePi } from './helpers/pi-session.mjs';
@@ -360,6 +361,52 @@ test('only a selected durable can answer, its high context is compacted after no
   assert.equal(calls[2].effort, 'medium');
   assert.equal(calls[2].model, 'opus');
   await group.release('Finished.');
+});
+
+test('one ten-minute provider deadline for bundled conference replies; stop still wins and ordinary reads stay at two minutes', async t => {
+  const { h, project, opus } = await setup(t);
+  const attempts = [];
+  function spawn({ signal }) {
+    const exit = Promise.withResolvers();
+    attempts.push({ signal, finish: () => exit.resolve(0) });
+    const output = [
+      { type:'system', subtype:'init', tools:[] },
+      { type:'assistant', perTurnEffort:'medium', message:{ role:'assistant', model:'claude-opus-5-6', content:[{ type:'text', text:'Answer' }] } },
+      { type:'result', subtype:'success', is_error:false, num_turns:1, result:'Answer', stop_reason:'end_turn' },
+    ].map(row => JSON.stringify(row)).join('\n');
+    return { stdout: new Blob([output]).stream(), exited: exit.promise };
+  }
+  const sessions = new RestrictedSessions(h, (turn, options) => readonlyAnswer(turn, { ...options, spawn }));
+  for (const [bundled, outcome] of [[true, 'slow'], [true, 'timeout'], [true, 'stop'], [false, 'timeout']]) {
+    const access = sessions.bind('conference-room', new AbortController().signal, bundled);
+    const group = await access.reserve(project, [opus], { isolated:true, reportOnly:true });
+    const caller = new AbortController();
+    const timers = [];
+    const original = AbortSignal.timeout;
+    let work;
+    // Dispatch installs all deadlines synchronously; restore the clock before yielding.
+    try {
+      AbortSignal.timeout = ms => {
+        const timer = new AbortController();
+        timers.push({ ms, timer });
+        return timer.signal;
+      };
+      work = group.ask(opus, 'Discussion', 'Present findings', caller.signal);
+    } finally { AbortSignal.timeout = original; }
+    const attempt = attempts.at(-1);
+    const advance = elapsed => { for (const {ms,timer} of timers) if (ms <= elapsed) timer.abort(); };
+    advance(120_001);
+    assert.equal(attempt.signal.aborted, !bundled);
+    assert.deepEqual(timers.map(entry => entry.ms), [bundled ? 600_000 : 120_000]);
+    if (outcome === 'stop') caller.abort(Error('private'));
+    if (outcome === 'timeout') advance(600_000);
+    assert.equal(attempt.signal.aborted, outcome !== 'slow');
+    attempt.finish();
+    if (outcome === 'slow') assert.equal((await work).text, 'Answer');
+    else await assert.rejects(work, { name:outcome === 'stop' ? 'AbortError' : 'TimeoutError' });
+    await group.release('Finished');
+  }
+  assert.equal(attempts.length, 4);
 });
 
 test('release aborts outstanding model work and fences late output and stale releases, restart frees orphaned holds', async t => {

@@ -1,5 +1,6 @@
 ---- MODULE RestrictedSessions ----
 \* models: packages/hobkin/src/cli/restricted-sessions.mjs
+\* models: packages/hobkin/src/cli/readonly-answer.mjs
 \* models: packages/hobkin/src/cli/hobkins.mjs
 \* words: A durable may do ordinary work or answer without tools. A late reply never crosses a release or restart.
 EXTENDS Naturals, TLAPS
@@ -22,7 +23,7 @@ Reserve == /\ mode = "idle" /\ epoch < 2 /\ mode' = "held" /\ epoch' = epoch + 1
            /\ imported' = (scope' = "same" /\ policy' = "prior")
            /\ exact' \in BOOLEAN /\ bound' = FALSE
            /\ UNCHANGED <<pending, released, bad, recovered, discarded>>
-\* code: packages/hobkin/src/cli/restricted-sessions.mjs:173
+\* code: packages/hobkin/src/cli/restricted-sessions.mjs:178
 Bind == /\ mode = "held" /\ policy = "pinned" /\ scope = "same" /\ exact /\ ~bound
         /\ bound' = TRUE
         /\ UNCHANGED <<mode,epoch,pending,released,bad,recovered,discarded,scope,imported,policy,exact>>
@@ -34,14 +35,20 @@ Ask == /\ mode = "held" /\ pending = 0 /\ pending' = epoch
        /\ (policy = "pinned" => bound)
        /\ bad' = (bad \/ (imported /\ scope # "same") \/ (bound /\ (~exact \/ imported \/ scope # "same")))
        /\ UNCHANGED <<mode, epoch, released, recovered, discarded, scope, imported, policy, exact, bound>>
-\* code: packages/hobkin/src/cli/restricted-sessions.mjs:161
+\* code: packages/hobkin/src/cli/restricted-sessions.mjs:166
 Receive == /\ mode = "held" /\ pending = epoch /\ pending # 0 /\ pending' = 0
            /\ bad' = (bad \/ pending <= released)
            /\ UNCHANGED <<mode, epoch, released, recovered, discarded, scope, imported, policy, exact, bound>>
-\* code: packages/hobkin/src/cli/restricted-sessions.mjs:223
+\* A provider deadline can discard an outstanding reply without impersonating
+\* a release or accepting a late answer. The clock value is tested at dispatch.
+\* code: packages/hobkin/src/cli/readonly-answer.mjs:120
+ReplyTimeout == /\ mode = "held" /\ pending = epoch /\ pending # 0
+                /\ pending' = 0 /\ discarded' = TRUE
+                /\ UNCHANGED <<mode, epoch, released, bad, recovered, scope, imported, policy, exact, bound>>
+\* code: packages/hobkin/src/cli/restricted-sessions.mjs:228
 Revoke == /\ mode = "held" /\ mode' = "stopping"
           /\ UNCHANGED <<epoch, pending, released, bad, recovered, discarded, scope, imported, policy, exact, bound>>
-\* code: packages/hobkin/src/cli/restricted-sessions.mjs:235
+\* code: packages/hobkin/src/cli/restricted-sessions.mjs:240
 Release == /\ mode = "stopping" /\ mode' \in {"idle", "working"} /\ released' = epoch
            /\ (policy = "pinned" => mode' = "idle")
            /\ scope' = "none" /\ imported' = FALSE /\ bound' = FALSE /\ policy' = "clean" /\ exact' = FALSE
@@ -50,11 +57,11 @@ Release == /\ mode = "stopping" /\ mode' \in {"idle", "working"} /\ released' = 
 Recover == /\ mode \in {"held", "stopping"} /\ mode' = "idle" /\ released' = epoch
            /\ scope' = "none" /\ imported' = FALSE /\ bound' = FALSE /\ policy' = "clean" /\ exact' = FALSE
            /\ recovered' = TRUE /\ UNCHANGED <<epoch, pending, bad, discarded>>
-\* code: packages/hobkin/src/cli/restricted-sessions.mjs:160
+\* code: packages/hobkin/src/cli/restricted-sessions.mjs:165
 Drop == /\ pending # 0 /\ (mode # "held" \/ pending # epoch) /\ pending' = 0 /\ discarded' = TRUE
         /\ UNCHANGED <<mode, epoch, released, bad, recovered, scope, imported, policy, exact, bound>>
 
-Next == Reserve \/ Bind \/ Work \/ Ask \/ Receive \/ Revoke \/ Release \/ Recover \/ Drop
+Next == Reserve \/ Bind \/ Work \/ Ask \/ Receive \/ ReplyTimeout \/ Revoke \/ Release \/ Recover \/ Drop
 Spec == Init /\ [][Next]_vars
 TypeOK == /\ mode \in {"idle", "working", "held", "stopping"} /\ epoch \in 0..2 /\ pending \in 0..2
           /\ released \in 0..2 /\ bad \in BOOLEAN /\ recovered \in BOOLEAN /\ discarded \in BOOLEAN
@@ -79,6 +86,7 @@ THEOREM Safe == Spec => []Inv
   <2>8. Inv /\ Drop => Inv' BY SMT DEF Inv, TypeOK, Exclusive, Drop
   <2>9. Inv /\ UNCHANGED vars => Inv' BY DEF vars, Inv, Exclusive, TypeOK
   <2>10. Inv /\ Bind => Inv' BY SMT DEF Inv, TypeOK, Exclusive, Bind
-  <2>11. QED BY <2>1, <2>2, <2>3, <2>4, <2>5, <2>6, <2>7, <2>8, <2>9, <2>10 DEF Next
+  <2>11. Inv /\ ReplyTimeout => Inv' BY SMT DEF Inv, TypeOK, Exclusive, ReplyTimeout
+  <2>12. QED BY <2>1, <2>2, <2>3, <2>4, <2>5, <2>6, <2>7, <2>8, <2>9, <2>10, <2>11 DEF Next
 <1>3. QED BY <1>1, <1>2, PTL DEF Spec
 ====
