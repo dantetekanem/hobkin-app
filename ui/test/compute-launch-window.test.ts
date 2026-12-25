@@ -19,7 +19,11 @@ const launches: unknown[][] = []
 const openedChats: string[] = []
 const inventory: (string | undefined)[] = []
 let chooseFolder: ((value: string) => void) | undefined
-const last: { cwd: string; engine: import('../src/features/hobkins/rules.ts').EngineChoice } = { cwd, engine: { kind: 'tier', tier: 'mid' } }
+const last: {
+  cwd: string
+  engine: import('../src/features/hobkins/rules.ts').EngineChoice
+  pi?: import('../src/features/hobkins/rules.ts').CustomChoice
+} = { cwd, engine: { kind: 'tier', tier: 'mid' } }
 const claudeCode = { status: { installed: true }, settings: { tiers: { max: { model: 'opus', effort: 'max' } } } }
 const claudeStore = { state: claudeCode as typeof claudeCode | null }
 const antigravityStore = { state: null as { status: { installed: boolean; models?: { id: string; name: string; efforts: readonly string[] }[] }; settings: Record<string, unknown> } | null }
@@ -156,6 +160,33 @@ test('a remembered custom model can start before the list arrives, but not after
     last.engine = { kind: 'tier', tier: 'mid' }
     models.push(...known)
     state.models = null
+    Reflect.deleteProperty(globalThis, 'document')
+  }
+})
+
+test('switching back to Custom after another mode restores the last custom model and thinking level', async () => {
+  const original = models.splice(0, models.length,
+    { id: 'openai/gpt', name: 'GPT', provider: 'OpenAI', efforts: ['low', 'medium', 'high'] },
+    { id: 'google-ai-ultra/gemini-4-neon', name: 'Gemini Neon', provider: 'Google', efforts: ['low', 'medium', 'high', 'max'] },
+  )
+  last.engine = { kind: 'claude', model: 'opus', effort: 'high' }
+  last.pi = { model: 'google-ai-ultra/gemini-4-neon', effort: 'max' }
+  launches.length = 0
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { activeElement: null } })
+  const view = await mountView(() => createElement(NewHobkin))
+  try {
+    const customButton = rows(view.container, 'BUTTON').find(row => row.attributes.role === 'radio' && row.textContent.startsWith('Custom'))!
+    await view.change(() => customButton.click())
+    const startButton = rows(view.container, 'BUTTON').find(row => row.textContent === 'Start on This Mac')!
+    await view.change(() => startButton.click())
+    expect(launches).toEqual([
+      ['hobkin.start', { cwd, selectedTier: null, engine: { kind: 'pi', model: 'google-ai-ultra/gemini-4-neon', effort: 'max' } }],
+    ])
+  } finally {
+    delete last.pi
+    last.engine = { kind: 'tier', tier: 'mid' }
+    models.splice(0, models.length, ...original)
+    await view.unmount()
     Reflect.deleteProperty(globalThis, 'document')
   }
 })

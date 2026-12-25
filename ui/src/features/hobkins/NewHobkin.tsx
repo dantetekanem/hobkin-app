@@ -224,11 +224,22 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
   const selectEngine = useNewHobkin((state) => state.selectEngine)
   const [picked, setPicked] = useState<EngineChoice>()
   const wanted: EngineChoice | null = prepared ? { kind: 'autoresearch', tier: prepared.tier } : picked ?? last.engine
+  const savedPi = useMemo<Extract<EngineChoice, { kind: 'pi' }> | null>(
+    () =>
+      last.pi?.model
+        ? { kind: 'pi', model: last.pi.model, effort: last.pi.effort }
+        : last.engine?.kind === 'pi' && last.engine.model
+          ? last.engine
+          : null,
+    [last.pi, last.engine],
+  )
   const models = useMemo(() => {
-    if (hasModelList || modelChoices.length || wanted?.kind !== 'pi' || !wanted.model) return modelChoices
+    if (hasModelList || modelChoices.length) return modelChoices
+    const fallback = wanted?.kind === 'pi' && wanted.model ? wanted : savedPi
+    if (!fallback?.model) return modelChoices
     // The model list hasn't arrived after reload. Offer only the remembered model and effort; the host verifies both.
-    return [{ id: wanted.model, name: wanted.model, provider: wanted.model.split('/')[0]!, efforts: [wanted.effort === 'persistent' ? 'medium' : wanted.effort ?? 'medium'] }]
-  }, [hasModelList, modelChoices, wanted])
+    return [{ id: fallback.model, name: fallback.model, provider: fallback.model.split('/')[0]!, efforts: [fallback.effort === 'persistent' ? 'medium' : fallback.effort ?? 'medium'] }]
+  }, [hasModelList, modelChoices, wanted, savedPi])
   const claude = useClaudeCode((state) => state.state)
   const antigravity = useAntigravity((state) => state.state)
   const projects = useHost((state) => (state.snapshot.work as { projects?: unknown[] } | undefined)?.projects)
@@ -283,19 +294,21 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
   const cwd = chosenFolder(folders, wantedFolder)
   const awaitingFolder = useHost((state) => !state.snapshotReady) && !projects && !!wantedFolder && wantedFolder !== HOME_FOLDER
   const [busy, setBusy] = useState(false)
-  const resolveChoice = (next: EngineChoice | null) => shownChoice(next, offers, claudeStart(last.claude, claude?.settings),
-    antigravityStart(last.antigravity, antigravity?.settings, antigravity?.status.models ?? []))
+  const resolveChoice = (next: EngineChoice | null) =>
+    shownChoice(
+      next,
+      offers,
+      claudeStart(last.claude, claude?.settings),
+      antigravityStart(last.antigravity, antigravity?.settings, antigravity?.status.models ?? []),
+      savedPi,
+    )
   const choice = resolveChoice(wanted)
-  const lastPi = useRef<Extract<EngineChoice, { kind: 'pi' }> | null>(last.engine?.kind === 'pi' ? last.engine : null)
-  useEffect(() => {
-    if (choice.kind === 'pi' && choice.model) lastPi.current = choice
-  }, [choice])
+  const rememberedPi = choice.kind === 'pi' && choice.model ? choice : savedPi
   const setChosen = (next: EngineChoice) => {
     if (prepared) return
     const resolved = resolveChoice(next)
     const engine = engineOf(resolved, models, offers)
     const pick = engine?.kind === 'pi' ? engine : resolved
-    if (pick.kind === 'pi' && pick.model) lastPi.current = pick
     setPicked(pick)
     selectEngine(pick)
   }
@@ -395,7 +408,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
       onKeyDown={(event) => {
         if (event.defaultPrevented || event.nativeEvent.isComposing) return
         if (event.target === first.current || event.target === form.current) {
-          const next = prepared ? null : choiceOnTab(event, choice, offers, lastPi.current)
+          const next = prepared ? null : choiceOnTab(event, choice, offers, rememberedPi)
           if (next) {
             event.preventDefault()
             setChosen(next)
@@ -469,7 +482,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
 
         <Field label="Model or mode">
           <fieldset disabled={!!prepared}>
-          <EngineGroup offers={offers} choice={choice} onPick={(offer) => setChosen(choiceForOffer(offer, choice, lastPi.current))} />
+          <EngineGroup offers={offers} choice={choice} onPick={(offer) => setChosen(choiceForOffer(offer, choice, rememberedPi))} />
           <AnimatePresence initial={false}>
             {choice.kind === 'pi' ? <Custom key="custom" models={customModels} choice={choice} local={!external} onChoose={setChosen} /> : null}
             {choice.kind === 'claude' ? <ClaudeOptions key="claude" choice={choice} onChoose={setChosen} /> : null}

@@ -103,13 +103,30 @@ function withMemoryNote(message: ChatMessage): ChatMessage {
   return note ? { ...line, memory: note } : line
 }
 
+function timestampOf(at: string | number | undefined): number | null {
+  if (typeof at === 'number') return Number.isFinite(at) ? at : null
+  if (typeof at !== 'string' || !at) return null
+  const parsed = Date.parse(at)
+  return Number.isFinite(parsed) ? parsed : null
+}
+
+const isClearableNotice = (message: ChatMessage): boolean =>
+  message.role === 'notice' || message.role === 'system' || message.id.startsWith('notice:')
+
+function mergedClearedAt(snapshot: HobkinSnapshot | null, clearedAt: number | null): number | null {
+  const saved = timestampOf(snapshot?.presentation?.clearedAt)
+  if (saved === null) return clearedAt
+  if (clearedAt === null) return saved
+  return Math.max(saved, clearedAt)
+}
+
 /**
  * hobkin's snapshot as the UI gets it: its top-level keys, and the conversation without what the user cleared and
  * without messages that have nothing to read, such as a reply stopped before its first word. `schedules` gives the
  * routines' rows, and
  * `work` the work status's projects. A quiet line's note about a memory and the memories' stamp are read without trust.
  */
-function projectMessages(snapshot: HobkinSnapshot, cleared: ReadonlySet<string>): ChatMessage[] {
+function projectMessages(snapshot: HobkinSnapshot, cleared: ReadonlySet<string>, clearedAt: number | null = null): ChatMessage[] {
   const hiddenIds = snapshot.presentation?.hiddenMessageIds
   const hasHidden = (hiddenIds?.length ?? 0) > 0 || cleared.size > 0
   let hidden: ReadonlySet<string> | null = null
@@ -121,11 +138,16 @@ function projectMessages(snapshot: HobkinSnapshot, cleared: ReadonlySet<string>)
       hidden = merged
     }
   }
+  const cutoff = mergedClearedAt(snapshot, clearedAt)
   const raw = (snapshot.messages ?? []) as ChatMessage[]
   const messages: ChatMessage[] = []
   for (let i = 0; i < raw.length; i++) {
     const message = raw[i]!
     if (hidden?.has(message.id)) continue
+    if (cutoff !== null && isClearableNotice(message)) {
+      const at = timestampOf(message.at)
+      if (at !== null && at < cutoff) continue
+    }
     if (message.role === 'bashExecution') {
       const shell = shellFields(message)
       if (!shell) continue
@@ -143,6 +165,7 @@ function projectValues(
   schedules: (rows: unknown[]) => unknown[],
   work: (status: unknown) => unknown,
   memoriesStamp: (raw: unknown) => ReturnType<typeof readMemoriesStamp>,
+  clearedAt: number | null = null,
 ): WireSnapshot {
   const values: WireSnapshot = {}
   for (const key in snapshot) {
@@ -159,6 +182,8 @@ function projectValues(
     if (stamp === undefined) delete values.memoriesStamp
     else values.memoriesStamp = stamp
   }
+  const cutoff = mergedClearedAt(snapshot, clearedAt)
+  if (cutoff !== null) values.chatClearedAt = cutoff
   return values
 }
 
@@ -239,8 +264,10 @@ export class StateSync {
   private appearance: AppearanceRequest | null = null
   private themes: KeptThemes | null = null
   private readonly cleared = new Set<string>()
+  private clearedAt: number | null = null
+  private snapshotClearedAt: number | null = null
   private clearedVersion = 0
-  private lastMessages: { raw: unknown; hidden: unknown; clearedVersion: number; messages: ChatMessage[] } | null = null
+  private lastMessages: { raw: unknown; hidden: unknown; clearedAt: number | null; clearedVersion: number; messages: ChatMessage[] } | null = null
   private lastActivitySource: { jobActivity: unknown; mainActivity: unknown; merged: JobActivity } | null = null
   private lastMemoriesStamp: { raw: unknown; value: ReturnType<typeof readMemoriesStamp> } | null = null
   /** Each host fact's JSON as last compared, so the value held is never serialized again. */
@@ -280,16 +307,27 @@ export class StateSync {
     return this.messages.map(({ id }) => id)
   }
 
+  /** The latest `/clear` timestamp known to this host, in epoch milliseconds, or null when never cleared. */
+  clearedAtNow(): number | null {
+    if (this.snapshotClearedAt === null) return this.clearedAt
+    if (this.clearedAt === null) return this.snapshotClearedAt
+    return Math.max(this.clearedAt, this.snapshotClearedAt)
+  }
+
   /** Takes messages out of the conversation, as `/clear` does. The next update sends them away. */
-  hide(ids: readonly string[]): void {
-    let added = false
+  hide(ids: readonly string[], clearedAt?: number): void {
+    let changed = false
     for (const id of ids) {
       if (!this.cleared.has(id)) {
         this.cleared.add(id)
-        added = true
+        changed = true
       }
     }
-    if (added) this.clearedVersion += 1
+    if (typeof clearedAt === 'number' && Number.isFinite(clearedAt) && (this.clearedAt === null || clearedAt > this.clearedAt)) {
+      this.clearedAt = clearedAt
+      changed = true
+    }
+    if (changed) this.clearedVersion += 1
   }
 
   /** Every job's whole activity as last sent. */
@@ -383,12 +421,15 @@ export class StateSync {
     const now = this.now()
     const encodeAll = now - this.encodedAt >= FULL_ENCODING_MS
     if (encodeAll) this.encodedAt = now
+    const effectiveClearedAt = mergedClearedAt(snapshot, this.clearedAt)
+    this.snapshotClearedAt = timestampOf(snapshot?.presentation?.clearedAt)
     const values = snapshot
       ? projectValues(
           snapshot,
           (list) => this.rowsOf(list, encodeAll),
           (status) => this.workOf(status, encodeAll),
           (raw) => this.memoriesStampOf(raw, encodeAll),
+          effectiveClearedAt,
         )
       : {}
     let messages: ChatMessage[]
@@ -401,12 +442,12 @@ export class StateSync {
       const rawMessages = snapshot.messages
       const rawHidden = snapshot.presentation?.hiddenMessageIds
       const cached = this.lastMessages
-      if (!encodeAll && cached && cached.raw === rawMessages && cached.hidden === rawHidden && cached.clearedVersion === this.clearedVersion) {
+      if (!encodeAll && cached && cached.raw === rawMessages && cached.hidden === rawHidden && cached.clearedAt === effectiveClearedAt && cached.clearedVersion === this.clearedVersion) {
         messages = cached.messages
         messagesUnchanged = messages === this.messages
       } else {
-        messages = projectMessages(snapshot, this.cleared)
-        this.lastMessages = { raw: rawMessages, hidden: rawHidden, clearedVersion: this.clearedVersion, messages }
+        messages = projectMessages(snapshot, this.cleared, effectiveClearedAt)
+        this.lastMessages = { raw: rawMessages, hidden: rawHidden, clearedAt: effectiveClearedAt, clearedVersion: this.clearedVersion, messages }
       }
     }
     let reportEdit: StateMessage['reportEdit']

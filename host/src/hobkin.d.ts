@@ -87,7 +87,7 @@ declare module 'hobkin/src/cli/application.mjs' {
     hobkins?: HobkinSummary[]
     messages?: unknown[]
     reports?: unknown[]
-    presentation?: { hiddenMessageIds?: string[] }
+    presentation?: { hiddenMessageIds?: string[]; clearedAt?: string }
     stopControls?: { targets: StopControlTarget[] }
     savedAt?: string
     [key: string]: unknown
@@ -395,8 +395,13 @@ declare module 'hobkin/src/cli/checks.mjs' {
 }
 
 declare module 'hobkin/src/cli/view.mjs' {
+  export function readPresentationState(root: string): { version: 1; hiddenMessageIds: string[]; clearedAt?: string }
   /** Hides messages from the conversation for good, as `/clear` does. hobkin's own conversation keeps them. */
-  export function savePresentationState(root: string, messageIds: string[]): { version: 1; hiddenMessageIds: string[] }
+  export function savePresentationState(
+    root: string,
+    messageIds: string[],
+    options?: { clearedAt?: string | number },
+  ): { version: 1; hiddenMessageIds: string[]; clearedAt?: string }
 }
 
 declare module 'hobkin/src/cli/profile.mjs' {

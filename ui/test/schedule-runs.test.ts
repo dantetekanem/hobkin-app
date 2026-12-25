@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { AgentScheduleRunRecord, AgentScheduleRuns } from '#shared/protocol/schedules.ts'
-import { foldWords, placedRuns, runWords, runsKey, withRuns, type RunSchedule, type RunsRow } from '../src/features/schedules/runs.ts'
+import { useChat } from '../src/features/chat/chat-store.ts'
+import { filterClearedRuns, foldWords, placedRuns, runWords, runsKey, withRuns, type RunSchedule, type RunsRow } from '../src/features/schedules/runs.ts'
+import { hostStore } from '../src/lib/host/client.ts'
+import { initialHostState } from '../src/lib/host/state.ts'
 
 const T = Date.parse('2026-11-25T14:00:00Z')
 const MINUTE = 60000
@@ -90,4 +93,38 @@ test("the key a page reads the runs again by changes when one of its schedules r
   assert.notEqual(runsKey([{ ...list[0]!, runs: 4, last: { at: iso(T + MINUTE), outcome: 'pending' } }, list[1]!], page), key)
   assert.equal(runsKey([list[0]!, { ...list[1]!, runs: 2 }], page), key, "another agent's run reads nothing")
   assert.equal(runsKey([], { kind: 'main' }), runsKey([list[0]!], { kind: 'main' }), 'a page with none has one key')
+})
+
+test('filterClearedRuns drops schedule runs at or before chatClearedAt and preserves runs after', () => {
+  const placed = placedRuns([WATCH])
+  assert.equal(filterClearedRuns(placed, null), placed)
+  const cutoff = placed[1]!.at
+  assert.deepEqual(filterClearedRuns(placed, cutoff), [placed[2]!])
+  assert.deepEqual(filterClearedRuns(placed, placed[2]!.at), [])
+  assert.equal(filterClearedRuns(placed, placed[0]!.at - 1), placed, 'keeps the same array when nothing is hidden')
+})
+
+test('chatClearedAt in hostStore drops older local notices in useChat and keeps newer ones', (t) => {
+  const prevHost = hostStore.getState()
+  const prevLocal = useChat.getState().local
+  t.after(() => {
+    hostStore.setState(prevHost, true)
+    useChat.setState({ local: prevLocal })
+  })
+
+  const clearAt = T + 5 * MINUTE
+  hostStore.setState({ ...initialHostState, snapshot: {} }, true)
+  useChat.setState({
+    local: [
+      { id: 'local:completion:1', role: 'notice', content: 'Agent finished.', at: T + MINUTE },
+      { id: 'local:note:1', role: 'assistant', content: 'Help text', at: clearAt },
+      { id: 'local:completion:2', role: 'notice', content: 'Later agent finished.', at: clearAt + 1000 },
+    ],
+  })
+
+  hostStore.setState((state) => ({ ...state, snapshot: { ...state.snapshot, chatClearedAt: clearAt } }), true)
+  assert.deepEqual(
+    useChat.getState().local.map((entry) => entry.id),
+    ['local:completion:2'],
+  )
 })

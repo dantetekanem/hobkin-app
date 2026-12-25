@@ -213,3 +213,10 @@ export function foldWords(row: RunsRow, now: number): FoldWords {
 export function runsKey(list: readonly AgentSchedule[], place: SchedulePlace): string {
   return JSON.stringify(schedulesIn(list, place).map((schedule) => [schedule.id, schedule.runs ?? null, schedule.last?.at ?? null, schedule.state ?? null]))
 }
+
+/** Keeps only schedule runs that ended after `clearedAt`, preserving the input array reference when nothing is filtered. */
+export function filterClearedRuns(runs: readonly PlacedRun[], clearedAt: number | null): readonly PlacedRun[] {
+  if (clearedAt === null || !runs.length) return runs
+  const kept = runs.filter((run) => run.at > clearedAt)
+  return kept.length === runs.length ? runs : kept
+}

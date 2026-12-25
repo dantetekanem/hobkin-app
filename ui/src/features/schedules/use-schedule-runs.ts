@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { AgentSchedule } from '#shared/protocol/schedules.ts'
 import { hasHost } from '@/lib/host/frame.ts'
 import { runCommand, useHost } from '@/lib/host/index.ts'
-import { placedRuns, runsKey, type PlacedRun } from './runs.ts'
+import { filterClearedRuns, placedRuns, runsKey, type PlacedRun } from './runs.ts'
 import { placeKey, type SchedulePlace } from './schedules.ts'
 
 const NONE: readonly AgentSchedule[] = []
@@ -20,6 +20,7 @@ export function useScheduleRuns(place: SchedulePlace): readonly PlacedRun[] {
   const where = placeKey(place)
   const kind = place.kind
   const id = place.kind === 'main' ? undefined : place.id
+  const clearedAt = useHost((state) => (kind === 'main' ? (state.snapshot.chatClearedAt ?? null) : null))
   const [read, setRead] = useState<{ where: string; runs: readonly PlacedRun[] } | null>(null)
 
   useEffect(() => {
@@ -38,5 +39,6 @@ export function useScheduleRuns(place: SchedulePlace): readonly PlacedRun[] {
     }
   }, [key, where, kind, id])
 
-  return read?.where === where ? read.runs : NO_RUNS
+  const runs = read?.where === where ? read.runs : NO_RUNS
+  return useMemo(() => filterClearedRuns(runs, clearedAt), [runs, clearedAt])
 }

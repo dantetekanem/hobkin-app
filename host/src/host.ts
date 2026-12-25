@@ -1290,9 +1290,10 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     clear: async () => {
       const { savePresentationState } = await import('hobkin/src/cli/view.mjs')
       const ids = sync.shown()
-      // hobkin remembers them in the home, so they stay hidden after a restart and in the terminal app.
-      if (ids.length) savePresentationState(root, ids)
-      sync.hide(ids)
+      const clearedAt = Date.now()
+      // hobkin remembers cleared messages and the clear time in the home, so messages, notices and past schedule runs stay hidden after a restart.
+      savePresentationState(root, ids, { clearedAt: new Date(clearedAt).toISOString() })
+      sync.hide(ids, clearedAt)
       publish()
     },
     runs: () => (owner.snapshot?.runs ?? []) as RunSummary[],
@@ -1902,7 +1903,12 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     ...catchUpHandlers({ app: hobkin }),
     ...dreamHandlers({ app: hobkin }),
     ...folderPickHandlers({ pick: options.pickFolder ?? (async () => null) }),
-    ...scheduleHandlers({ operations: () => scheduleOperationsOf(hobkin()), schedules: () => agentSchedules.read(owner.snapshot), runs: () => scheduleRunsOf(hobkin()) }),
+    ...scheduleHandlers({
+      operations: () => scheduleOperationsOf(hobkin()),
+      schedules: () => agentSchedules.read(owner.snapshot),
+      runs: () => scheduleRunsOf(hobkin()),
+      mainClearedAt: () => sync.clearedAtNow(),
+    }),
     // What hobkin remembers for every agent, on the window's Memory page, through hobkin's own memory functions (057).
     ...memoryHandlers({ operations: () => memoryOperationsAt(owner.app?.runtime.directory ?? resolveDataRoot(root)) }),
     // Durable hobkins (034-durable-hobkins): hobkin's runtime keeps them, and the host checks only what it knows.

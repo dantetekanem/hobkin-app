@@ -424,3 +424,41 @@ test("an integration's slice is sent whole when it differs and with every reset,
   assert.equal('slices' in new StateSync(facts).full(), false, 'a host that runs none sends none')
   assert.equal(new StateSync(facts).update(facts), null)
 })
+
+test('StateSync hides pre-clear notices and exposes chatClearedAt across live clear and restart', () => {
+  const facts = { owner: { state: 'live', limits: { images: 1, imageBytes: 1 } } as const, signIn: { status: 'signed-in' } as const, models: null }
+  const tOld = Date.parse('2026-12-24T08:41:00.000Z')
+  const tClear = Date.parse('2026-12-24T19:55:00.000Z')
+  const tNew = Date.parse('2026-12-24T20:00:00.000Z')
+  const briefNotice: ChatMessage = { id: 'notice:brief:2026-12-24T06:00:00.000Z', role: 'notice', tone: 'useful', content: "It's been a while.", at: new Date(tOld).toISOString() }
+  const cacheNotice: ChatMessage = { id: 'notice:sess:cache-miss:1', role: 'notice', tone: 'quiet', content: 'Cache miss: 10,000 tokens re-billed.', at: new Date(tOld + 60_000).toISOString() }
+  const systemNotice: ChatMessage = { id: 'notice:folder:1', role: 'system', content: 'Off default branch.', at: new Date(tOld + 120_000).toISOString() }
+  const chatMsg: ChatMessage = { id: 'msg-1', role: 'user', content: 'old message', at: new Date(tClear - 1000).toISOString() }
+  const freshMsg: ChatMessage = { id: 'msg-2', role: 'user', content: 'after clear', at: new Date(tClear).toISOString() }
+  const freshNotice: ChatMessage = { id: 'notice:sess:cache-miss:2', role: 'notice', tone: 'quiet', content: 'Cache miss: 5,000 tokens re-billed.', at: new Date(tNew).toISOString() }
+
+  const sync = new StateSync(facts)
+  sync.update({ ...facts, snapshot: { messages: [chatMsg] } })
+  assert.deepEqual(sync.shown(), ['msg-1'])
+
+  // /clear hides shown messages and records clearedAt, even for notices that were not in the visible window yet.
+  sync.hide(sync.shown(), tClear)
+  assert.equal(sync.clearedAtNow(), tClear)
+  const afterClear = sync.update({ ...facts, snapshot: { messages: [briefNotice, cacheNotice, systemNotice, chatMsg, freshMsg, freshNotice] } })!
+  assert.equal(afterClear.set?.chatClearedAt, tClear)
+  assert.deepEqual(sync.shown(), ['msg-2', 'notice:sess:cache-miss:2'], 're-synthesized notices from before /clear stay hidden while same-ms user messages and newer notices stay visible')
+  assert.equal(sync.full().set?.chatClearedAt, tClear)
+
+  // After a restart, presentation.clearedAt restores the watermark in a fresh StateSync.
+  const restarted = new StateSync(facts)
+  restarted.update({
+    ...facts,
+    snapshot: {
+      presentation: { hiddenMessageIds: ['msg-1'], clearedAt: new Date(tClear).toISOString() },
+      messages: [briefNotice, cacheNotice, systemNotice, chatMsg, freshMsg, freshNotice],
+    },
+  })
+  assert.equal(restarted.clearedAtNow(), tClear)
+  assert.equal(restarted.full().set?.chatClearedAt, tClear)
+  assert.deepEqual(restarted.shown(), ['msg-2', 'notice:sess:cache-miss:2'])
+})

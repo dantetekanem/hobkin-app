@@ -145,6 +145,22 @@ const normalizeMessageIds = value => {
   }
   return [...new Set(value)];
 };
+const normalizeClearedAt = value => {
+  if (value === undefined) return undefined;
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw Error('Invalid saved presentation state.');
+    return new Date(value).toISOString();
+  }
+  if (typeof value !== 'string' || !value || value.length > 64 || !Number.isFinite(Date.parse(value))) {
+    throw Error('Invalid saved presentation state.');
+  }
+  return value;
+};
+const laterTimestamp = (left, right) => {
+  if (!left) return right;
+  if (!right) return left;
+  return Date.parse(right) >= Date.parse(left) ? right : left;
+};
 
 export function readPresentationState(requestedRoot) {
   const file = presentationPath(requestedRoot);
@@ -160,15 +176,17 @@ export function readPresentationState(requestedRoot) {
     throw Error('Invalid saved presentation state.');
   }
   if (saved?.version !== 1) throw Error('Unsupported saved presentation state.');
-  return { version: 1, hiddenMessageIds: normalizeMessageIds(saved.hiddenMessageIds) };
+  const clearedAt = normalizeClearedAt(saved.clearedAt);
+  return { version: 1, hiddenMessageIds: normalizeMessageIds(saved.hiddenMessageIds), ...(clearedAt ? { clearedAt } : {}) };
 }
 
-export function savePresentationState(requestedRoot, messageIds) {
+export function savePresentationState(requestedRoot, messageIds, options = {}) {
   if (!Array.isArray(messageIds)) throw Error('Presentation clear state requires message IDs.');
   const root = resolveDataRoot(requestedRoot);
   const previous = readPresentationState(root);
   const hiddenMessageIds = normalizeMessageIds([...previous.hiddenMessageIds, ...messageIds]);
-  const saved = { version: 1, hiddenMessageIds };
+  const clearedAt = laterTimestamp(previous.clearedAt, normalizeClearedAt(options?.clearedAt));
+  const saved = { version: 1, hiddenMessageIds, ...(clearedAt ? { clearedAt } : {}) };
   if (Buffer.byteLength(`${JSON.stringify(saved, null, 2)}\n`) > 1048576) {
     throw Error('Saved presentation state exceeds its byte limit.');
   }

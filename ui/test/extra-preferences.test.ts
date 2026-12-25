@@ -22,6 +22,40 @@ test('only live preference changes notify; neither local drafts nor arbitrary JS
     expect(extraPreferences.read()).toEqual({ themeChoice: 'dark', conversationWidth: 608, reviewOrder: 'easiest', routines: { view: 'week', groups: { daily: true } }, newHobkin: { cwd: '/project', engine: { kind: 'tier', tier: 'mid' } }, reviewPanel: { panelPinned: true, panelShare: null, splitDiff: false, reviewMode: 'story' }, lastCompute: [] })
     extraPreferences.apply({ themeChoice: 'custom', reviewOrder: 'bad', newHobkin: { cwd: {}, engine: { kind: 'autoresearch' } }, conversationWidth: -100000 })
     expect(extraPreferences.read()).toMatchObject({ themeChoice: 'system', reviewOrder: 'easiest', newHobkin: { cwd: null, engine: null }, conversationWidth: 360 })
+
+    // Remembered Custom (Pi) model and thinking survive ui-settings.json sync across restarts, without re-enabling Persistent.
+    extraPreferences.apply({
+      newHobkin: {
+        cwd: '/project',
+        engine: { kind: 'claude', model: 'opus', effort: 'high' },
+        claude: { model: 'opus', effort: 'high' },
+        pi: { model: 'google-ai-ultra/gemini-4-neon', effort: 'max', token: 'private' },
+      },
+    })
+    expect(useNewHobkin.getState().last).toEqual({
+      cwd: '/project',
+      engine: { kind: 'claude', model: 'opus', effort: 'high' },
+      claude: { model: 'opus', effort: 'high' },
+      pi: { model: 'google-ai-ultra/gemini-4-neon', effort: 'max' },
+    })
+    expect(extraPreferences.read().newHobkin).toEqual({
+      cwd: '/project',
+      engine: { kind: 'claude', model: 'opus', effort: 'high' },
+      claude: { model: 'opus', effort: 'high' },
+      pi: { model: 'google-ai-ultra/gemini-4-neon', effort: 'max' },
+    })
+    extraPreferences.apply({
+      newHobkin: {
+        cwd: '/project',
+        engine: { kind: 'pi', model: 'openai/gpt-6.3-astra', effort: 'persistent' },
+        pi: { model: 'openai/gpt-6.3-astra', effort: 'persistent' },
+      },
+    })
+    expect(useNewHobkin.getState().last).toEqual({
+      cwd: '/project',
+      engine: { kind: 'pi', model: 'openai/gpt-6.3-astra', effort: null },
+      pi: { model: 'openai/gpt-6.3-astra', effort: null },
+    })
   } finally { stop() }
 })
 

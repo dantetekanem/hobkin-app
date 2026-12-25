@@ -92,6 +92,18 @@ test('an Autoresearch launch never becomes the default, including after upgradin
   sheet.getState().remember({ id: 'persistent-chat' }, '/next', astra)
   await sheet.persist.rehydrate()
   assert.deepEqual(sheet.getState().last.engine, nextLaunch)
+
+  // A custom model and its thinking level stay remembered after switching to Claude or a tier and after a restart.
+  const custom = { kind: 'pi', model: 'openai/gpt-5', effort: 'high' } as const
+  sheet.getState().remember({ id: 'custom-chat' }, '/project', custom)
+  assert.deepEqual(sheet.getState().last.pi, { model: 'openai/gpt-5', effort: 'high' })
+  sheet.getState().remember({ id: 'claude-chat' }, '/project', claude)
+  assert.deepEqual(sheet.getState().last.engine, claude)
+  assert.deepEqual(sheet.getState().last.pi, { model: 'openai/gpt-5', effort: 'high' }, 'starting Claude keeps the last Custom model and thinking')
+  sheet.getState().selectEngine(high)
+  assert.deepEqual(sheet.getState().last.pi, { model: 'openai/gpt-5', effort: 'high' }, 'selecting a tier keeps the last Custom model and thinking')
+  await sheet.persist.rehydrate()
+  assert.deepEqual(sheet.getState().last.pi, { model: 'openai/gpt-5', effort: 'high' }, 'last Custom model and thinking survive restart')
 })
 
 test('Autoresearch starts normal Home chat without automatically starting an experiment', () => {

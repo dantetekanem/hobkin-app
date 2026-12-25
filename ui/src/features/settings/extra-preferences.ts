@@ -18,7 +18,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 /** Only the folder and ordinary engine that prefill the next launch. Never the prompt, job ID or execution grants. */
 function launchDefaults(value: unknown) {
-  const v = object(value), e = object(v.engine), c = object(v.claude), a = object(v.antigravity)
+  const v = object(value), e = object(v.engine), c = object(v.claude), a = object(v.antigravity), p = object(v.pi)
   const cwd = typeof v.cwd === 'string' && (v.cwd === '~' || v.cwd.startsWith('/')) && v.cwd.length <= 4096 && !v.cwd.includes('\0') ? v.cwd : null
   let engine: EngineChoice | null = null
   const tier = member(TIER_IDS, e.tier)
@@ -36,11 +36,14 @@ function launchDefaults(value: unknown) {
   const model = member(CLAUDE_MODELS, c.model), effort = member(HOBKIN_CLAUDE_EFFORTS, c.effort)
   const aModel = typeof a.model === 'string' && ANTIGRAVITY_MODEL_PATTERN.test(a.model) ? a.model : undefined
   const aEffort = member(HOBKIN_ANTIGRAVITY_EFFORTS, a.effort)
+  const piModel = typeof p.model === 'string' && p.model.length > 0 && p.model.length <= 512 ? p.model : undefined
+  const piEffort = member(EFFORTS, p.effort) ?? null
   return {
     cwd,
     engine,
     ...(model && effort ? { claude: { model, effort } } : {}),
     ...(aModel && aEffort ? { antigravity: { model: aModel, effort: aEffort } } : {}),
+    ...(piModel ? { pi: { model: piModel, effort: piEffort } } : {}),
   }
 }
 

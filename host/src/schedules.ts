@@ -64,6 +64,8 @@ export interface ScheduleSeat {
   schedules: () => readonly AgentSchedule[] | undefined
   /** The runtime's reader of an agent's schedule runs, or nothing from one that keeps none. Throws `Unavailable` while hobkin is not open. */
   runs?: () => ScheduleRunsReader | null | undefined
+  /** Epoch milliseconds of the latest `/clear` in the main chat: older main-chat schedule runs are hidden. */
+  mainClearedAt?: () => number | null
 }
 
 const NOT_AVAILABLE = 'Schedules are not available in this hobkin yet. Restart the app to load them.'
@@ -94,7 +96,7 @@ function answered(answer: unknown): { ok: true } {
 
 type ScheduleCommand = 'schedule.cancel' | 'schedule.pause' | 'schedule.run' | 'schedule.runs'
 
-export function scheduleHandlers({ operations, schedules, runs }: ScheduleSeat): Pick<HostHandlers, ScheduleCommand> {
+export function scheduleHandlers({ operations, schedules, runs, mainClearedAt }: ScheduleSeat): Pick<HostHandlers, ScheduleCommand> {
   /** The runtime's operations. hobkin not open says so; a runtime without them, or one that breaks reaching them, has none. */
   const available = (): ScheduleOperations => {
     let found: ScheduleOperations | null | undefined
@@ -126,8 +128,18 @@ export function scheduleHandlers({ operations, schedules, runs }: ScheduleSeat):
       const read = runs?.()
       if (!read) return { schedules: [] }
       const answer: unknown = await read(id === undefined ? { kind } : { kind, id })
-      const schedules = typeof answer === 'object' && answer !== null && 'schedules' in answer ? answer.schedules : undefined
-      return { schedules: readScheduleRuns(schedules) }
+      const rawSchedules = typeof answer === 'object' && answer !== null && 'schedules' in answer ? answer.schedules : undefined
+      const parsed = readScheduleRuns(rawSchedules)
+      const cutoff = kind === 'main' ? (mainClearedAt?.() ?? null) : null
+      if (cutoff === null) return { schedules: parsed }
+      const filtered = parsed.flatMap((schedule) => {
+        const kept = schedule.runs.filter((run) => {
+          const at = Date.parse(run.at)
+          return Number.isFinite(at) && at > cutoff
+        })
+        return kept.length ? [{ ...schedule, runs: kept }] : []
+      })
+      return { schedules: filtered }
     },
   }
 }

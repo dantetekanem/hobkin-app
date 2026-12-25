@@ -289,6 +289,17 @@ test('presentation clear state is private, unions across writes and hides messag
   // Clearing hides the messages and keeps them: both stay in the view, each under a hidden ID.
   assert.deepEqual(reopened.messages.map(message => message.content), ['Old answer', 'New answer']);
   assert.deepEqual(reopened.messages.filter(message => !reopened.presentation.hiddenMessageIds.includes(message.id)), []);
+
+  // clearedAt records a monotonic clear watermark and survives empty-ID clears and reopen.
+  const firstClear = '2026-12-24T19:55:00.000Z';
+  const earlierClear = '2026-12-24T19:00:00.000Z';
+  const laterClear = '2026-12-24T20:10:00.000Z';
+  assert.equal(savePresentationState(h.root, [], { clearedAt: firstClear }).clearedAt, firstClear);
+  assert.equal(savePresentationState(h.root, [], { clearedAt: earlierClear }).clearedAt, firstClear);
+  assert.equal(savePresentationState(h.root, [], { clearedAt: laterClear }).clearedAt, laterClear);
+  assert.equal(readPresentationState(h.root).clearedAt, laterClear);
+  assert.equal(readLocalView(h.root).presentation.clearedAt, laterClear);
+  assert.throws(() => savePresentationState(h.root, [], { clearedAt: 'not-a-date' }), /invalid/i);
 });
 
 test('saved reports retain real results from an older view format', t => {

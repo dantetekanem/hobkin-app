@@ -316,3 +316,57 @@ test('schedule.runs answers none from a runtime without runs, and checks whose r
   assert.equal(COMMANDS['schedule.runs'].runs, 'host')
   assert.equal('hobkin' in COMMANDS['schedule.runs'], false, 'only the window reads them')
 })
+
+test('schedule.runs hides pre-clear runs for main chat only and leaves durable hobkins untouched', async () => {
+  const app = {
+    agentScheduleRuns: () => ({
+      schedules: [
+        {
+          id: 'sch-old',
+          name: 'Old watch',
+          does: 'shell',
+          command: 'true',
+          runs: [
+            { at: '2026-11-25T14:00:00.000Z', outcome: 'passed', woke: false },
+            { at: '2026-11-25T14:05:00.000Z', outcome: 'passed', woke: true },
+          ],
+        },
+        {
+          id: 'sch-mixed',
+          name: 'Ongoing watch',
+          does: 'shell',
+          command: 'true',
+          runs: [
+            { at: '2026-11-25T14:05:00.000Z', outcome: 'pending', woke: false },
+            { at: '2026-11-25T14:10:00.000Z', outcome: 'passed', woke: true },
+          ],
+        },
+      ],
+    }),
+  }
+  const cutoff = Date.parse('2026-11-25T14:05:00.000Z')
+  const handlers = scheduleHandlers({
+    operations: () => null,
+    schedules: () => [],
+    runs: () => scheduleRunsOf(app),
+    mainClearedAt: () => cutoff,
+  })
+
+  const mainRes = await runCommand(handlers, 'schedule.runs', { kind: 'main' })
+  assert.ok(mainRes.ok)
+  assert.deepEqual((mainRes.value as { schedules: AgentScheduleRuns[] }).schedules, [
+    {
+      id: 'sch-mixed',
+      name: 'Ongoing watch',
+      does: 'shell',
+      command: 'true',
+      runs: [{ at: '2026-11-25T14:10:00.000Z', outcome: 'passed', woke: true }],
+    },
+  ])
+
+  // Durable hobkin pages are unaffected by main chat /clear.
+  const hobkinRes = await runCommand(handlers, 'schedule.runs', { kind: 'hobkin', id: 'a1b2c3d4' })
+  assert.ok(hobkinRes.ok)
+  assert.equal((hobkinRes.value as { schedules: AgentScheduleRuns[] }).schedules.length, 2)
+  assert.equal((hobkinRes.value as { schedules: AgentScheduleRuns[] }).schedules[0]!.runs.length, 2)
+})

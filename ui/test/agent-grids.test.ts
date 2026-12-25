@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import type { HobkinSummary } from '#shared/protocol/hobkins.ts'
+import { hostStore } from '../src/lib/host/client.ts'
+import { applyHostMessage, applyLink, initialHostState } from '../src/lib/host/state.ts'
+import { useGrids, watchGrids } from '../src/app/grid-store.ts'
+import { useView } from '../src/app/view-store.ts'
 import {
   afterEnd,
   cssOf,
@@ -350,4 +355,117 @@ test('the menu draws a grid as one item where its first agent stands', () => {
       ['f', ['d', 'b']],
     ]),
   )
+})
+
+const hobkinSummary = (id: string, engine: HobkinSummary['engine']): HobkinSummary => ({
+  id,
+  title: `Agent ${id}`,
+  cwd: '/tmp/project',
+  engine,
+  state: 'waiting',
+  turns: 1,
+  run: null,
+  last: { status: 'completed', said: 'Done.', at: '2026-12-24T20:00:00.000Z' },
+  waiting: { since: '2026-12-24T20:00:00.000Z', seen: true },
+  createdAt: '2026-12-24T19:00:00.000Z',
+})
+
+test('watchGrids keeps grouped Claude and other durable agents across restart until the live snapshot arrives', (t) => {
+  const prevHost = hostStore.getState()
+  const prevGrids = useGrids.getState().grids
+  const prevView = useView.getState()
+  let stop: (() => void) | null = null
+  t.after(() => {
+    stop?.()
+    hostStore.setState(prevHost, true)
+    useGrids.setState({ grids: prevGrids })
+    useView.setState(prevView, true)
+  })
+
+  const grouped = grid('row', [one('hobkin:1111aaaa'), one('hobkin:2222bbbb'), one('hobkin:3333cccc')])
+  const stale = sideBySide('hobkin:deadbeef', 'hobkin:cafebabe')
+  hostStore.setState({ ...initialHostState, link: 'connecting', home: null, snapshotReady: false }, true)
+  useView.setState({ screen: 'work', openAgent: null })
+  useGrids.setState({ grids: [grouped, stale] })
+
+  stop = watchGrids()
+  // While connecting (even before hello gives a home in a browser tab), saved grids must not be wiped against sample data.
+  assert.deepEqual(useGrids.getState().grids, [grouped, stale])
+
+  // Restart: host accepts the socket while HomeOwner is still opening and sends sync.full() with an empty snapshot.
+  hostStore.setState((state) => applyHostMessage(state, {
+    type: 'hello',
+    protocol: 1,
+    home: '/tmp/hobkin-home',
+    model: 'live',
+    owner: { state: 'opening' },
+    signIn: { status: 'signed-in' },
+    models: null,
+    viewState: null,
+  }), true)
+  hostStore.setState((state) => applyHostMessage(state, {
+    type: 'state',
+    rev: 0,
+    reset: true,
+    set: {},
+    messages: [{ op: 'reset', messages: [] }],
+    owner: { state: 'opening' },
+    signIn: { status: 'signed-in' },
+  }), true)
+  assert.deepEqual(useGrids.getState().grids, [grouped, stale], 'empty opening snapshot must not wipe saved grids')
+
+  // Restart lock contention: temporary failed owner state with empty snapshot also must not wipe saved grids.
+  hostStore.setState((state) => applyHostMessage(state, {
+    type: 'state',
+    rev: 1,
+    reset: true,
+    set: {},
+    owner: { state: 'failed', message: 'Another process holds this home.' },
+  }), true)
+  assert.deepEqual(useGrids.getState().grids, [grouped, stale], 'failed startup snapshot must not wipe saved grids')
+
+  // Live connected snapshot arrives with the grouped Custom and Claude Code durable hobkins; genuinely ended grids prune.
+  const hobkins: HobkinSummary[] = [
+    hobkinSummary('1111aaaa', { kind: 'pi', model: 'google-ai-ultra/gemini-4-neon', effort: 'high', tier: null }),
+    hobkinSummary('2222bbbb', { kind: 'claude', model: 'opus', effort: 'high' }),
+    hobkinSummary('3333cccc', { kind: 'claude', model: 'sonnet', effort: 'medium' }),
+  ]
+  hostStore.setState((state) => applyHostMessage(state, {
+    type: 'state',
+    rev: 2,
+    reset: true,
+    set: { connection: 'connected', hobkins, runs: [] },
+    owner: { state: 'live', limits: { images: 4, imageBytes: 5_000_000 } },
+  }), true)
+  assert.deepEqual(useGrids.getState().grids, [grouped], 'surviving grouped agents stay and ended grids prune once live')
+
+  // Subsequent host restart while window stays open: disconnect -> opening empty reset -> live connected again.
+  hostStore.setState((state) => applyLink(state, 'lost'), true)
+  hostStore.setState((state) => applyHostMessage(state, {
+    type: 'hello',
+    protocol: 1,
+    home: '/tmp/hobkin-home',
+    model: 'live',
+    owner: { state: 'opening' },
+    signIn: { status: 'signed-in' },
+    models: null,
+    viewState: null,
+  }), true)
+  hostStore.setState((state) => applyHostMessage(state, {
+    type: 'state',
+    rev: 0,
+    reset: true,
+    set: {},
+    owner: { state: 'opening' },
+  }), true)
+  assert.deepEqual(useGrids.getState().grids, [grouped], 'reconnect opening snapshot must not wipe grouped agents')
+
+  hostStore.setState((state) => applyHostMessage(state, {
+    type: 'state',
+    rev: 1,
+    reset: true,
+    set: { connection: 'connected', hobkins, runs: [] },
+    owner: { state: 'live', limits: { images: 4, imageBytes: 5_000_000 } },
+  }), true)
+  assert.deepEqual(useGrids.getState().grids, [grouped], 'grouped agents remain after host restart finishes')
 })

@@ -17,4 +17,13 @@ test("the window gets the runtime's schedules in the snapshot, and the host answ
   // hobkin's own application answers the runs of the main chat's schedules, which are none yet.
   const runs = await window.command('schedule.runs', { kind: 'main' })
   assert.deepEqual(runs, { type: 'result', id: runs.id, ok: true, value: { schedules: [] } })
+
+  // Running /clear publishes chatClearedAt even when no messages were visible, and persists it for restarts.
+  const beforeClear = Date.now()
+  await window.run('slash.run', { name: '/clear' })
+  const cleared = await window.until(
+    (seen) => typeof seen.snapshot.chatClearedAt === 'number' && seen.snapshot.chatClearedAt >= beforeClear,
+    'chatClearedAt published after /clear',
+  )
+  assert.equal(typeof cleared.snapshot.chatClearedAt, 'number')
 })

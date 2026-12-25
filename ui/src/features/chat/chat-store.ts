@@ -14,6 +14,7 @@ import { restoreQuotes, takeQuotes, withQuotes } from '@/features/selection/quot
 import { audioNoteState, confirmAudioNote, restoreAudioNote, takeAudioNote } from '@/features/voice/audio-note-state.ts'
 import { sendAudioMessage } from '@/features/voice/audio-message.ts'
 import { confirmSentScreenCaptures, restoreScreenCaptures, screenCapturesOf, takeScreenCaptures, useScreenCaptures } from '@/features/voice/screen-capture.ts'
+import { timeOf } from './conversation.ts'
 import { draftReducer, emptyDraft, storedDraft, type DraftAction, type DraftState } from './draft.ts'
 import { attachImages, forgetPreviews as forget, releaseImages } from './image-uploads.ts'
 import { emptyOutbox, settleOutbox, settleStored, type Outbox, type OutboxEntry } from './outbox.ts'
@@ -410,7 +411,12 @@ export const useChat = create<ChatState>()(
           ({ said, shown }) => {
             set(({ local }) => ({
               said: said ?? null,
-              local: shown ? [...local, { id: `local:note:${++notes}`, role: 'assistant', content: shown, at: Date.now() }] : local,
+              local:
+                name === '/clear'
+                  ? []
+                  : shown
+                    ? [...local, { id: `local:note:${++notes}`, role: 'assistant', content: shown, at: Date.now() }]
+                    : local,
             }))
             // Its count went up, which can change the order of the list.
             get().loadCommands()
@@ -462,3 +468,17 @@ const stopCommands = hostStore.subscribe((state, before) => {
   wasLive = live
 })
 import.meta.hot?.dispose(stopCommands)
+
+// A `/clear` (here or from another window) hides older client-only notices too.
+const stopLocalClear = hostStore.subscribe((state, before) => {
+  const clearedAt = state.snapshot.chatClearedAt
+  if (typeof clearedAt !== 'number' || clearedAt === before.snapshot.chatClearedAt) return
+  const { local } = useChat.getState()
+  if (!local.length) return
+  const kept = local.filter((entry) => {
+    const at = timeOf(entry.at)
+    return at !== null && at > clearedAt
+  })
+  if (kept.length !== local.length) useChat.setState({ local: kept })
+})
+import.meta.hot?.dispose(stopLocalClear)

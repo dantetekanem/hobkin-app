@@ -78,6 +78,12 @@ export interface AntigravityChoice {
   effort: HobkinAntigravityEffort
 }
 
+/** Custom (Pi) model and thinking level. */
+export interface CustomChoice {
+  model: string
+  effort: ChatEffort | null
+}
+
 /**
  * What runs it, as the form holds the choice: Custom may not have its model yet, and Claude Code / Antigravity just
  * chosen have their model and effort from their respective defaults until the user changes them.
@@ -122,6 +128,7 @@ export function antigravityModelChoices(models: readonly AntigravityModelOption[
 /** A model and effort as kept or read: a Claude choice, or the Claude Code tile's settings. Each is checked before use. */
 type KeptClaude = Partial<ClaudeChoice> | Partial<Pick<ClaudeCodeSettings, 'model' | 'effort'>>
 type KeptAntigravity = Partial<AntigravityChoice> | Partial<Pick<AntigravitySettings, 'model' | 'effort'>>
+type KeptCustom = { model?: string | null; effort?: ChatEffort | null }
 
 const oneOf = <Value extends string>(choices: readonly Value[], value: unknown): Value | undefined =>
   choices.includes(value as Value) ? (value as Value) : undefined
@@ -154,6 +161,22 @@ export function antigravityStart(
     effort = 'default'
   }
   return { model, effort }
+}
+
+/**
+ * Where Custom's model and thinking start: what the last Custom hobkin used while Pi still offers that model,
+ * keeping its thinking level (clamped to what the model supports, without silently re-enabling Persistent),
+ * else Pi's first model with the remembered thinking level (when non-persistent) or its default.
+ */
+export function customStart(
+  last: KeptCustom | null | undefined,
+  models: readonly ModelChoice[],
+): Extract<EngineChoice, { kind: 'pi' }> {
+  const model = (last?.model ? models.find(({ id }) => id === last.model) : undefined) ?? models[0]
+  if (!model) return { kind: 'pi', model: null, effort: null }
+  if (!last?.effort || last.effort === 'persistent') return { kind: 'pi', model: model.id, effort: null }
+  const effort = model.efforts.length ? clampEffort(model, last.effort) : 'off'
+  return { kind: 'pi', model: model.id, effort }
 }
 
 const CLAUDE_DEFAULTS: ClaudeChoice = { model: 'default', effort: 'default' }
@@ -241,12 +264,9 @@ export function choiceForOffer(
   if (offer.kind === 'antigravity') return current.kind === 'antigravity' ? current : { kind: 'antigravity' }
   // Autoresearch keeps its tier, or starts on the tier already chosen, else Mid.
   if (offer.kind === 'autoresearch') return current.kind === 'autoresearch' ? current : { kind: 'autoresearch', tier: current.kind === 'tier' ? current.tier : 'mid' }
-  // Custom keeps the model and thinking already chosen, or restores the session's non-persistent model, else Pi's first model.
+  // Custom keeps the model and thinking already chosen, or restores the last Custom model and thinking, else Pi's first model.
   if (current.kind === 'pi') return current
-  if (rememberedPi?.model && offer.models.some(({ id }) => id === rememberedPi.model)) {
-    return { kind: 'pi', model: rememberedPi.model, effort: rememberedPi.effort === 'persistent' ? null : rememberedPi.effort }
-  }
-  return { kind: 'pi', model: offer.models[0]?.id ?? null, effort: null }
+  return customStart(rememberedPi, offer.models)
 }
 
 /** Mid, where the form starts and where it falls back to. */
@@ -262,12 +282,17 @@ export function shownChoice(
   offers: readonly EngineOffer[],
   claude: ClaudeChoice = CLAUDE_DEFAULTS,
   antigravity: AntigravityChoice = ANTIGRAVITY_DEFAULTS,
+  pi?: KeptCustom | null,
 ): EngineChoice {
   if (!wanted || !offers.some((offer) => offer.kind === wanted.kind)) return MID
   if (wanted.kind === 'claude') return { kind: 'claude', ...claudeStart(wanted, claude) }
   if (wanted.kind === 'antigravity') {
     const agyOffer = offers.find((row): row is AntigravityOffer => row.kind === 'antigravity')
     return { kind: 'antigravity', ...antigravityStart(wanted, antigravity, agyOffer?.models ?? []) }
+  }
+  if (wanted.kind === 'pi' && !wanted.model) {
+    const piOffer = offers.find((row): row is CustomOffer => row.kind === 'pi')
+    return customStart(pi, piOffer?.models ?? [])
   }
   return wanted
 }

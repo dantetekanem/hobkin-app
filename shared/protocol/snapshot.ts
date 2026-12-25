@@ -334,6 +334,8 @@ export interface WireSnapshot {
   decisions?: unknown[]
   waiting?: Record<string, unknown> | null
   userName?: string | null
+  /** Epoch milliseconds of the latest `/clear` in the main chat, for hiding older schedule runs and notices. Missing when never cleared or on older hosts. */
+  chatClearedAt?: number
   /** The rest of hobkin's snapshot: reports, schedules, work, usage and more. */
   [key: string]: unknown
 }

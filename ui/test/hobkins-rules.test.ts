@@ -14,6 +14,8 @@ import {
   antigravityStart,
   chosenFolder,
   claudeStart,
+  customStart,
+  choiceForOffer,
   engineLabel,
   engineOf,
   engineOffers,
@@ -223,4 +225,27 @@ test('Persistent is an explicit Custom launch on an advertised model, not a fixe
   assert.equal(checkArguments('hobkin.change', { id: 'a1b2c3d4', effort: 'persistent' }).ok, true)
   assert.equal(checkArguments('agent.change', { run: 'work:1', effort: 'persistent' }).ok, false)
   assert.equal(checkArguments('models.select', { model: astra.id, effort: 'persistent' }).ok, false)
+})
+
+test('Custom starts on the last custom model and thinking level, clamping when needed and never re-enabling Persistent', () => {
+  const offers = engineOffers({ tiers, models, claudeInstalled: true })
+  const customOffer = offers.find((offer) => offer.kind === 'pi')!
+  const lastCustom = { model: 'openai/gpt-5', effort: 'high' } as const
+
+  assert.deepEqual(customStart(lastCustom, models), { kind: 'pi', model: 'openai/gpt-5', effort: 'high' })
+  assert.deepEqual(
+    choiceForOffer(customOffer, { kind: 'claude', model: 'opus', effort: 'max' }, { kind: 'pi', ...lastCustom }),
+    { kind: 'pi', model: 'openai/gpt-5', effort: 'high' },
+  )
+  assert.deepEqual(
+    shownChoice({ kind: 'pi', model: null, effort: null }, offers, undefined, undefined, lastCustom),
+    { kind: 'pi', model: 'openai/gpt-5', effort: 'high' },
+  )
+  // Clamps an unsupported effort on the remembered model to its nearest supported level.
+  assert.deepEqual(customStart({ model: 'openai/gpt-5-mini', effort: 'max' }, models), { kind: 'pi', model: 'openai/gpt-5-mini', effort: 'medium' })
+  assert.deepEqual(customStart({ model: 'local/plain', effort: 'high' }, models), { kind: 'pi', model: 'local/plain', effort: 'off' })
+  // Never silently re-enables Persistent, and falls back to the first model when the remembered one is gone.
+  assert.deepEqual(customStart({ model: 'openai/gpt-5', effort: 'persistent' }, models), { kind: 'pi', model: 'openai/gpt-5', effort: null })
+  assert.deepEqual(customStart({ model: 'gone/model', effort: 'high' }, models), { kind: 'pi', model: 'openai/gpt-5', effort: 'high' })
+  assert.deepEqual(customStart(null, models), { kind: 'pi', model: 'openai/gpt-5', effort: null })
 })

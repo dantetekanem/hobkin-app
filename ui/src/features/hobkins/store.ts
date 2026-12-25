@@ -3,7 +3,7 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { AntigravityTiers } from '#shared/tiers/antigravity.ts'
 import type { ClaudeTiers } from '#shared/tiers/claude-code.ts'
-import type { AntigravityChoice, ClaudeChoice, EngineChoice } from './rules.ts'
+import type { AntigravityChoice, ClaudeChoice, CustomChoice, EngineChoice } from './rules.ts'
 
 /** A hobkin this window started. It starts with no message, so its first turn begins on its page. */
 interface StartedHobkin {
@@ -25,14 +25,16 @@ interface LaunchRoutes {
   antigravity?: { installed: boolean; tiers: AntigravityTiers }
 }
 
-type LastChoice = { cwd: string | null; engine: EngineChoice | null; claude?: ClaudeChoice; antigravity?: AntigravityChoice }
+type LastChoice = { cwd: string | null; engine: EngineChoice | null; claude?: ClaudeChoice; antigravity?: AntigravityChoice; pi?: CustomChoice }
 
 function withEngine(last: LastChoice, engine: EngineChoice): LastChoice {
   if (engine.kind === 'autoresearch') return last
+  // ⌘N + Enter should not silently start another Persistent chat. Keep the model, not the opt-in.
+  const savedEngine = engine.kind === 'pi' && engine.effort === 'persistent' ? { ...engine, effort: null } : engine
   return {
     ...last,
-    // ⌘N + Enter should not silently start another Persistent chat. Keep the model, not the opt-in.
-    engine: engine.kind === 'pi' && engine.effort === 'persistent' ? { ...engine, effort: null } : engine,
+    engine: savedEngine,
+    ...(savedEngine.kind === 'pi' && savedEngine.model && { pi: { model: savedEngine.model, effort: savedEngine.effort } }),
     ...(engine.kind === 'claude' && engine.model && engine.effort && { claude: { model: engine.model, effort: engine.effort } }),
     ...(engine.kind === 'antigravity' && engine.model && engine.effort && { antigravity: { model: engine.model, effort: engine.effort } }),
   }

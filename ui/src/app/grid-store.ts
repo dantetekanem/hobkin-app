@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { hasHost } from '@/lib/host/frame.ts'
-import { hostStore } from '@/lib/host/index.ts'
+import { hostStore, type HostState } from '@/lib/host/index.ts'
 import { agentInputOf, requestCanvasFocus } from './focus.ts'
 import { afterEnd, gridOf, gridsFromPairs, inGrid, planAddAgent, pruneGrids, sameLayout, saneGrids, separate, type DropPlan, type Grid } from './grids.ts'
 import { runningAgents } from './running-agents.ts'
@@ -60,10 +60,14 @@ export function shownGridNow(): Grid | null {
   return screen === 'agent' ? gridOf(useGrids.getState().grids, openAgent) : null
 }
 
-/** Whether the agents list can say which agents are gone: the host has sent its agents, or there is no host. */
-function listKnown(): boolean {
-  const host = hostStore.getState()
-  return !hasHost(host) || host.snapshotReady
+/**
+ * Whether the agents list can say which agents are gone: in sample mode only after host discovery found no host,
+ * and with a host only once it is open, live, and has delivered a connected snapshot (never while connecting,
+ * opening, reconnecting, or failed with an empty placeholder snapshot).
+ */
+export function listKnown(host: Pick<HostState, 'home' | 'link' | 'snapshotReady' | 'owner' | 'snapshot'> = hostStore.getState()): boolean {
+  if (!hasHost(host)) return host.link === 'none'
+  return host.link === 'open' && host.snapshotReady && host.owner?.state === 'live' && host.snapshot.connection === 'connected'
 }
 
 const listedNow = (): ReadonlySet<string> => new Set(runningAgents().map((agent) => agent.id))
@@ -203,7 +207,14 @@ export function watchGrids(): () => void {
     prune(was !== null && was === now ? now : null)
   })
   const stopHost = hostStore.subscribe((host, before) => {
-    if (host.snapshot !== before.snapshot || host.snapshotReady !== before.snapshotReady) prune(shownGridNow())
+    if (
+      host.snapshot !== before.snapshot ||
+      host.snapshotReady !== before.snapshotReady ||
+      host.link !== before.link ||
+      host.owner !== before.owner
+    ) {
+      prune(shownGridNow())
+    }
   })
   prune(shownGridNow())
   return () => {
