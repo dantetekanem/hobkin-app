@@ -435,3 +435,54 @@ test('a stalled tool-mode room survives host close and restart without being can
   await currentPart.handlers!['conference-room.control']!({ room: roomId, action: { type: 'guide', text: 'Continue now.' } } as never)
   expect((await waitRoom(r => r.status === 'completed')).status).toBe('completed')
 })
+
+test('a completed tool room missing its after-report kicks off delegateReport once when the coordinator opens', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'conference-report-resume-'))
+  cleanup.push(() => rmSync(root, { recursive: true, force: true }))
+  const delegated: ConferenceReportBrief[] = []
+  let hasReport = false
+  const makeAgents = (): ConferenceAgents => ({
+    list: () => members, subscribe: () => () => {},
+    send: async () => ({ status: 'completed', text: 'Done.' }),
+    facilitate: async () => ({ model: 'high', effort: 'high', text: JSON.stringify(agenda) }),
+    delegateReport: async brief => { delegated.push(brief); hasReport = true },
+    hasReport: async () => hasReport,
+  })
+  // Seed one completed tool room in rooms.sqlite without a persisted report job.
+  const folder = join(root, 'integrations', 'conference-room')
+  const { mkdirSync } = await import('node:fs')
+  mkdirSync(folder, { recursive: true })
+  const j = new Journal(join(folder, 'rooms.sqlite'))
+  const seeded = j.create({ ...input, web: true, tools: true }, members.map((m, i) => ({ ...m, ...input.invites[i]! })))
+  for (const id of ids) j.agent(seeded.id, id, { type: 'join', opening: 'Ready ' + id, concerns: ['C ' + id] })
+  j.system(seeded.id, { type: 'facilitator_organize', topics: agenda.topics.map(({ covers, ...t }) => ({ ...t, concerns: covers })) })
+  for (const [idx, topic] of agenda.topics.entries()) {
+    const tid = `T${idx + 1}`, pid = `P${idx + 1}`
+    j.agent(seeded.id, topic.owner, { type: 'propose', topic: tid, text: `Adopt plan ${tid}`, rationale: 'Solid', evidence: [] })
+    j.system(seeded.id, { type: 'facilitator_call_vote', motion: pid, text: 'Vote' })
+    for (const id of ids) j.agent(seeded.id, id, { type: 'vote', motion: pid, yes: true, reason: 'Yes' })
+  }
+  j.system(seeded.id, { type: 'facilitator_report', report: 'All settled.' })
+  j.close()
+
+  const part1 = await host({
+    id: manifest.id, live: true, options: {}, changed() {}, connected: () => true, log() {}, hobkin: () => { throw Error('Not used') },
+    dataRoot: () => root, snapshotWork: () => undefined, startWorkflow: async () => { throw Error('Not used') }, conferenceAgents: makeAgents,
+  })
+  part1.state?.()
+  await new Promise(resolve => setTimeout(resolve, 25))
+  expect(delegated).toHaveLength(1)
+  expect(delegated[0]!.room).toBe(seeded.id)
+  expect(delegated[0]!.reviewed).toContain('Adopt plan T1')
+  await part1.close?.()
+
+  // Second boot sees hasReport === true and does NOT delegate again.
+  const part2 = await host({
+    id: manifest.id, live: true, options: {}, changed() {}, connected: () => true, log() {}, hobkin: () => { throw Error('Not used') },
+    dataRoot: () => root, snapshotWork: () => undefined, startWorkflow: async () => { throw Error('Not used') }, conferenceAgents: makeAgents,
+  })
+  part2.state?.()
+  await new Promise(resolve => setTimeout(resolve, 25))
+  expect(delegated).toHaveLength(1)
+  await part2.close?.()
+})
