@@ -657,3 +657,33 @@ declare module 'hobkin/src/cli/dream.mjs' {
   export function startDream(root: string, app: unknown, options?: { trigger?: 'manual' | 'scheduled'; mode?: DreamMode; days?: number | null }): DreamRunResult
   export function undoDream(root: string, dreamId?: string): DreamUndoResult
 }
+
+declare module 'hobkin/src/cli/plan-usage.mjs' {
+  export interface PlanUsageWindow {
+    id: string
+    leftPercent: number
+    resetAt: number | null
+    model?: string
+  }
+  export interface PlanUsagePlan {
+    id: string
+    name: string
+    at: string | null
+    windows: PlanUsageWindow[]
+    problem: string | null
+  }
+  export interface PlanUsageUnmetered {
+    id: string
+    name: string
+    state: 'ok' | 'limited'
+    resetAt: number | null
+    at: string | null
+  }
+  export interface PlanUsageReading {
+    at: string | null
+    plans: PlanUsagePlan[]
+    unmetered?: PlanUsageUnmetered[]
+  }
+  export function lastPlans(root: string, now?: number, options?: { agentDir?: string }): PlanUsageReading & { samples: unknown[] }
+  export function readPlans(root: string, options?: { now?: number; fresh?: boolean; agentDir?: string }): Promise<PlanUsageReading>
+}

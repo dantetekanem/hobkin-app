@@ -8,6 +8,15 @@ import { check, isObject } from './canonical.ts'
 
 /** In `voice_grant`'s `features` from a host that has the controls below. */
 export const MESSAGING = 'messaging-1'
+/** In `voice_grant`'s `features` from a host that serves authorized chat/report files over E2EE. */
+export const FILES_FEATURE = 'files-1'
+
+/** Maximum authorized file size transferable over E2EE (16 MiB). */
+export const MAX_REMOTE_FILE_BYTES = 16 * 1024 * 1024
+/** Raw bytes per E2EE file chunk (8 KiB -> 10,924 base64 chars, well inside FRAME_BYTES). */
+export const FILE_CHUNK_BYTES = 8_192
+/** Maximum chunks in one authorized file transfer. */
+export const FILE_MAX_CHUNKS = Math.ceil(MAX_REMOTE_FILE_BYTES / FILE_CHUNK_BYTES)
 
 /** The most a message to an agent may be, and an agent's first one, in UTF-8 bytes. */
 export const MESSAGE_BYTES = 12_000
@@ -30,11 +39,11 @@ const ID_MOST = 256
 export const isRemoteId = (value: unknown): value is string =>
   typeof value === 'string' && value.trim().length > 0 && value.length <= ID_MOST && !/[\u0000-\u001f\u007f]/.test(value)
 
-export type ListName = { kind: 'chat' | 'report'; id: string } | { kind: 'reports' | 'launch' }
+export type ListName = { kind: 'chat' | 'report'; id: string } | { kind: 'reports' | 'launch' | 'usage' }
 
-/** What a list's name says: `chat/<agent>`, `report/<report>`, `reports` or `launch`. Null for any other. */
+/** What a list's name says: `chat/<agent>`, `report/<report>`, `reports`, `launch` or `usage`. Null for any other. */
 export function listNamed(name: unknown): ListName | null {
-  if (name === 'reports' || name === 'launch') return { kind: name }
+  if (name === 'reports' || name === 'launch' || name === 'usage') return { kind: name }
   const [, kind, id] = typeof name === 'string' ? /^(chat|report)\/(.+)$/s.exec(name) ?? [] : []
   return isRemoteId(id) ? { kind: kind as 'chat' | 'report', id } : null
 }
@@ -55,11 +64,63 @@ export function keysIn(joined: string): string[] {
   return keys
 }
 
+/** Opaque 16-hex-char capability token minted by the Mac for one authorized file. */
+export const isFileId = (value: unknown): value is string =>
+  typeof value === 'string' && /^[0-9a-f]{16}$/.test(value)
+
+const isSha256Hex = (value: unknown): value is string =>
+  typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)
+
 /** The controls that follow a list, by who sends them. `frames.ts` checks each against these before anything reads it. */
 export const LIST_CONTROLS = {
   c2h: ['list_open', 'list_close', 'list_ack', 'report_read', 'chat_seen'],
   h2c: ['list_data'],
 } as const
+
+/** The controls that stream authorized files from Mac to phone over E2EE. */
+export const FILE_CONTROLS = {
+  c2h: ['file_request', 'file_cancel', 'file_ack'],
+  h2c: ['file_chunk', 'file_error'],
+} as const
+
+const FILE_ERROR_CODES = new Set(['not_found', 'denied', 'too_large', 'unavailable', 'cancelled'])
+
+/** Checks a file-transfer control's own fields. Throws on anything the contract does not have. */
+export function checkFileControl(m: Record<string, unknown>): void {
+  switch (m.type) {
+    case 'file_request':
+      check(isFileId(m.file_id))
+      break
+    case 'file_cancel':
+      break
+    case 'file_ack':
+      check(isCount(m.index) && m.index < FILE_MAX_CHUNKS)
+      break
+    case 'file_chunk':
+      check(
+        isFileId(m.file_id) &&
+          isCount(m.total, 1) &&
+          m.total <= FILE_MAX_CHUNKS &&
+          isCount(m.index) &&
+          m.index < m.total &&
+          isCount(m.bytes, 1) &&
+          m.bytes <= MAX_REMOTE_FILE_BYTES &&
+          isWord(m.mime, 128) &&
+          isWord(m.name, 160) &&
+          typeof m.data_b64 === 'string' &&
+          m.data_b64.length > 0 &&
+          m.data_b64.length <= 11_500 &&
+          /^[A-Za-z0-9+/=]+$/.test(m.data_b64) &&
+          (m.sha256 === undefined || isSha256Hex(m.sha256)),
+      )
+      break
+    case 'file_error':
+      check(isFileId(m.file_id) && typeof m.error_code === 'string' && FILE_ERROR_CODES.has(m.error_code))
+      break
+    default:
+      check(false)
+  }
+}
 
 /** Checks a list control's own fields. Throws on anything the contract does not have. */
 export function checkListControl(m: Record<string, unknown>): void {
@@ -98,6 +159,17 @@ export interface ListItem {
   readonly id: string
 }
 
+/** One authorized file referenced in a visible chat message or report. Never carries a Mac path. */
+export interface ChatFile {
+  /** Opaque 16-hex-char capability token minted by the Mac. */
+  readonly id: string
+  /** Display basename (never a directory path). */
+  readonly name: string
+  readonly mime: string
+  readonly bytes: number
+  readonly kind: 'image' | 'pdf' | 'file'
+}
+
 export interface ChatItem extends ListItem {
   /** `agent` is words from another hobkin, named in `from`. */
   readonly role: 'user' | 'assistant' | 'agent' | 'notice'
@@ -106,6 +178,8 @@ export interface ChatItem extends ListItem {
   readonly at?: number
   /** How many images it had. They stay on the Mac. */
   readonly images?: number
+  /** Authorized files referenced by this message (PDFs, inline images, documents). */
+  readonly files?: readonly ChatFile[]
   /** The title of the report it was about. */
   readonly about?: string
   readonly from?: string
@@ -115,7 +189,7 @@ export interface ChatItem extends ListItem {
   readonly sent?: string
   /** What the agent says in the turn still running. The final answer takes the same id. */
   readonly live?: true
-  /** The text was over 128 KB and ends early. */
+  /** The text was over the remote byte limit and ends early. */
   readonly cut?: true
 }
 
@@ -151,6 +225,7 @@ export interface ReportItem extends ReportHead {
   /** What of the finding did not fit the headline, and a word about a run that did not finish. */
   readonly more?: string
   readonly note?: string
+  readonly files?: readonly ChatFile[]
 }
 
 export interface EngineChoices {
@@ -168,6 +243,42 @@ export interface LaunchItem extends ListItem {
   readonly antigravity?: EngineChoices
   /** Home (`~`) and the projects hobkin knows, by name. Never a path. */
   readonly folders: readonly { readonly id: string; readonly label: string }[]
+}
+
+/** One remaining-quota window (e.g. `5h`, `7d`, or a tighter model window) of a logged-in subscription. */
+export interface UsageWindow {
+  readonly id: string
+  readonly leftPercent: number
+  /** Milliseconds since the epoch. */
+  readonly resetAt?: number
+  readonly model?: string
+}
+
+/** One logged-in subscription pool as shown on the Mac dashboard. Never carries account ids or credentials. */
+export interface UsagePlan {
+  readonly id: string
+  readonly name: string
+  /** Milliseconds since the epoch when this plan was read. */
+  readonly at?: number
+  readonly windows: readonly UsageWindow[]
+  readonly problem?: string
+}
+
+/** An unmetered subscription allowance (such as Gemini in Pi) whose limit is binary rather than a percent. */
+export interface UsageUnmetered {
+  readonly id: string
+  readonly name: string
+  readonly state: 'ok' | 'limited'
+  readonly resetAt?: number
+  readonly at?: number
+}
+
+/** Snapshot of logged subscription usage on the Mac, mirrored to iOS Settings. */
+export interface UsageItem extends ListItem {
+  /** Milliseconds since the epoch when the Mac last refreshed usage. */
+  readonly at?: number
+  readonly plans: readonly UsagePlan[]
+  readonly unmetered?: readonly UsageUnmetered[]
 }
 
 /** What brings the phone's copy of a list up to date. */

@@ -35,7 +35,8 @@ import { homedir } from 'node:os'
 import { MESSAGE_BYTES, type RemoteEngine } from '#shared/remote/messaging.ts'
 import { choicesFromPi } from '#shared/tiers/from-pi.ts'
 import { fromHost } from '#shared/tiers/host-tiers.ts'
-import { phoneRows, RemoteContents } from './remote/contents.ts'
+import { lastPlans as readLastPlans, readPlans as readPlanUsage } from 'hobkin/src/cli/plan-usage.mjs'
+import { phoneRows, RemoteContents, usageItemFromReading } from './remote/contents.ts'
 import { launchItem, startFor, type LaunchSources } from './remote/launch.ts'
 import { Once } from './remote/once.ts'
 import type { PhoneSeat } from './remote/phone.ts'
@@ -2152,11 +2153,26 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     activity: activityNow,
     readHobkin: async (id) => handlers['hobkin.read']!({ id }),
     readLaunch: async () => launchItem(await launchSources()),
+    lastUsage: () => {
+      if (!live) return null
+      try {
+        const reading = readLastPlans(owner.app?.runtime.directory ?? resolveDataRoot(root))
+        return reading.plans.length || reading.unmetered?.length ? usageItemFromReading(reading) : null
+      } catch {
+        return null
+      }
+    },
+    readUsage: async () => {
+      if (!live) return { id: 'usage', plans: [] }
+      const reading = await readPlanUsage(owner.app?.runtime.directory ?? resolveDataRoot(root))
+      return usageItemFromReading(reading)
+    },
     changed: () => voiceBridge?.phoneListsChanged(),
   })
   const phoneSeat: PhoneSeat = {
     read: (list) => phoneContents.read(list),
     rows: (rows) => phoneRows(rows, mergedRemoteSnapshot(), activityNow),
+    files: phoneContents.files,
     markRead: async (ids) => {
       const listed = phoneContents.listed(ids)
       if (listed.length) await handlers['reports.readAll']!({ ids: listed })
@@ -2201,6 +2217,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
         const said = await handlers['hobkin.say']!({
           id: agentId,
           text: trimmed,
+          ...(messageId ? { noteId: messageId.toLowerCase() } : {}),
           ...(verifiedImages.length ? { images: verifiedImages } : {}),
         })
         const queued = Boolean(said && typeof said === 'object' && 'queued' in said && (said as { queued?: unknown }).queued)

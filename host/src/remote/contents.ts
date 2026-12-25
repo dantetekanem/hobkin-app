@@ -6,7 +6,8 @@ import type { ChatMessage } from '#shared/protocol/snapshot.ts'
 import { categoryLabel, compareCategories } from '#shared/reports/categories.ts'
 import { categoryOf, countsAsRead, isReport, kindOf, readerParts, sourceOf, summaryOf, toneOf, triageOf, type Report } from '#shared/reports/report.ts'
 import { readerHeadline, shouldLeadWithShort } from '#shared/reports/reader.ts'
-import { listNamed, type ChatItem, type LaunchItem, type ReportHead, type ReportItem } from '#shared/remote/messaging.ts'
+import { listNamed, type ChatFile, type ChatItem, type LaunchItem, type ReportHead, type ReportItem, type UsageItem } from '#shared/remote/messaging.ts'
+import { RemoteFiles } from './files.ts'
 import { GONE, keyed, type ListContent } from './lists.ts'
 import { safeRemoteActivity, safeRemotePreviewText, visibleMetadata, type RemoteAgentRow } from './principal.ts'
 
@@ -29,34 +30,43 @@ export interface ContentsOptions {
   activity: (run: string | 'main') => readonly ActivityEntry[]
   readHobkin: (id: string) => Promise<HobkinConversation>
   readLaunch: () => Promise<Omit<LaunchItem, 'key'>>
+  /** Cached subscription usage read synchronously (without spawning CLIs) when available. */
+  lastUsage?: () => Omit<UsageItem, 'key'> | null
+  /** Refreshes subscription usage (cached up to 2 minutes by hobkin). */
+  readUsage?: () => Promise<Omit<UsageItem, 'key'>>
   /** Something that was still being read is there now. */
   changed: () => void
+  /** Authorized local file registry for chat/report downloads. */
+  files?: RemoteFiles
   now?: () => number
 }
 
 /** The most of one message or report that goes to the phone, in UTF-8 bytes. */
-const TEXT_MOST = 128 * 1024
+const TEXT_MOST = 512 * 1024
 /** The main chat keeps this many messages, so there may be older ones once it is full. */
 const MAIN_KEPT = 100
 /** While a turn runs, a note added to it on the Mac shows up only in another read. */
 const READ_AGAIN_MS = 5_000
 const LAUNCH_AGAIN_MS = 30_000
+const USAGE_AGAIN_MS = 60_000
 const SENT_MOST = 128
 
 type Said = Omit<ChatItem, 'key'>
 
 /**
- * Text as it may leave this Mac: without secrets and local paths, and not without end. Null when nothing is left. It is
- * cleaned whole and cut after that, since half a secret no longer looks like one.
+ * Text as it may leave this Mac: with authorized local file links turned into opaque tokens,
+ * without secrets or raw local paths, and bounded cleanly.
  */
-export function remoteText(raw: unknown): { text: string; cut?: true } | null {
-  const clean = safeRemotePreviewText(raw, Number.MAX_SAFE_INTEGER)
+export function remoteText(raw: unknown, files?: RemoteFiles): { text: string; cut?: true; files?: readonly ChatFile[] } | null {
+  const authorized = typeof raw === 'string' && files ? files.authorizeInText(raw) : { text: raw, files: [] as ChatFile[] }
+  const clean = safeRemotePreviewText(authorized.text, Number.MAX_SAFE_INTEGER)
   if (!clean) return null
+  const attached = authorized.files.length ? { files: authorized.files } : {}
   const bytes = Buffer.from(clean)
-  if (bytes.length <= TEXT_MOST) return { text: clean }
+  if (bytes.length <= TEXT_MOST) return { text: clean, ...attached }
   let end = TEXT_MOST
   while ((bytes[end]! & 0xc0) === 0x80) end--
-  return { text: bytes.toString('utf8', 0, end), cut: true }
+  return { text: bytes.toString('utf8', 0, end), cut: true, ...attached }
 }
 
 /** One line for a row or a title. Cut with "…" when it is long, and never replaced by another name. */
@@ -82,12 +92,15 @@ class PhoneMessages {
   failed(id: string): void {
     this.#waiting = this.#waiting.filter((row) => row.id !== id.toLowerCase())
   }
-  of(agent: string, item: string, raw: string, at: number | undefined, images: number | undefined): string | undefined {
+  of(agent: string, item: string, raw: string, at: number | undefined, images: number | undefined, noteId?: string): string | undefined {
     const place = `${agent}/${item}`
     const known = this.#became.get(place)
     if (known) return known
-    // Words are compared as they were typed. A message of pictures alone gets hobkin's own words.
-    const index = this.#waiting.findIndex((row) => row.agent === agent && (row.text ? row.text === raw.trim() : !!images) && (at === undefined || at >= row.at - 2_000))
+    // Prefer exact noteId match when available (mid-turn phone sends to working agents).
+    const wantedNote = noteId?.toLowerCase()
+    const index = wantedNote
+      ? this.#waiting.findIndex((row) => row.agent === agent && row.id === wantedNote)
+      : this.#waiting.findIndex((row) => row.agent === agent && (row.text ? row.text === raw.trim() : !!images) && (at === undefined || at >= row.at - 2_000))
     if (index < 0) return undefined
     const { id } = this.#waiting.splice(index, 1)[0]!
     this.#became.set(place, id)
@@ -99,6 +112,10 @@ class PhoneMessages {
 interface KeptChat {
   version?: string
   content?: ListContent
+  /** Highest turn number present in `content`, so live replies never appear before their turn's prompt. */
+  loadedTurns: number
+  /** Latest note timestamp on the current working turn, for causal live-reply ordering. */
+  currentTurnNotes: readonly { id: string; at: number }[]
   isLoading: boolean
   /** Each item with the words it was made of, so the same words are cleaned once. */
   made: Map<string, { raw: string; item: ChatItem | null }>
@@ -107,6 +124,7 @@ interface KeptChat {
 /** What each list the phone can follow holds: conversations, reports and the choices for a new agent. */
 export class RemoteContents {
   readonly sent = new PhoneMessages()
+  readonly files: RemoteFiles
   readonly #options: ContentsOptions
   readonly #now: () => number
   #main: KeptChat['made'] = new Map()
@@ -115,10 +133,13 @@ export class RemoteContents {
   #whole: { said: string; content: ListContent } | null = null
   #launch: { at: number; content: ListContent } | null = null
   #launchLoads = false
+  #usage: { at: number; content: ListContent } | null = null
+  #usageLoads = false
 
   constructor(options: ContentsOptions) {
     this.#options = options
     this.#now = options.now ?? Date.now
+    this.files = options.files ?? new RemoteFiles()
   }
 
   /** Undefined while it is still being read. Only what hobkin lists is ever looked up: an id is compared and never used as a path. */
@@ -126,7 +147,11 @@ export class RemoteContents {
     const name = listNamed(list)
     if (!name) return GONE
     const snapshot = this.#options.snapshot()
-    if (!('id' in name)) return name.kind === 'launch' ? this.#launchNow() : snapshot ? this.#reports(snapshot) : undefined
+    if (!('id' in name)) {
+      if (name.kind === 'launch') return this.#launchNow()
+      if (name.kind === 'usage') return this.#usageNow()
+      return snapshot ? this.#reports(snapshot) : undefined
+    }
     if (!snapshot) return undefined
     if (name.kind === 'report') return this.#report(snapshot, name.id)
     if (name.id === 'main') return this.#mainChat(snapshot)
@@ -176,32 +201,48 @@ export class RemoteContents {
 
   #hobkinChat(row: HobkinSummary): ListContent | undefined {
     let kept = this.#chats.get(row.id)
-    if (!kept) this.#chats.set(row.id, (kept = { isLoading: false, made: new Map() }))
+    if (!kept) this.#chats.set(row.id, (kept = { loadedTurns: 0, currentTurnNotes: [], isLoading: false, made: new Map() }))
     const isWorking = row.state === 'working'
     const version = JSON.stringify([row.turns, row.state, row.run, row.last?.at ?? null, isWorking ? Math.floor(this.#now() / READ_AGAIN_MS) : 0])
-    if (kept.version !== version && !kept.isLoading) this.#load(row.id, kept, version)
+    if (kept.version !== version && !kept.isLoading) this.#load(row.id, kept, version, isWorking ? row.turns : 0)
     const { content } = kept
     if (!content || !isWorking || !row.run) return content
-    const live = this.#live(row.run, `t${row.turns}:reply`)
-    return live && !content.items.some(({ id }) => id === live[0]!.id) ? { ...content, items: [...content.items, ...live] } : content
+    // Never emit a live reply before its prompting turn (`t${row.turns}:asked`) has loaded.
+    if (kept.loadedTurns < row.turns) return content
+    const replyId = `t${row.turns}:reply`
+    if (content.items.some(({ id }) => id === replyId)) return content
+    return this.#withLive(content, row.run, row.turns, kept.currentTurnNotes)
   }
 
-  #load(id: string, kept: KeptChat, version: string): void {
+  #load(id: string, kept: KeptChat, version: string, expectedWorkingTurn: number): void {
     kept.isLoading = true
+    let settled = true
     void this.#options
       .readHobkin(id)
       .then(({ turns }) => {
+        const sorted = [...turns].sort((left, right) => left.n - right.n)
         const before = kept.made
-        const items = [...turns].sort((left, right) => left.n - right.n).flatMap((turn) => this.#turn(id, before, turn))
+        const items = sorted.flatMap((turn) => this.#turn(id, before, turn))
         const isNow = new Set(items.map((item) => item.id))
         kept.made = new Map([...before].filter(([item]) => isNow.has(item)))
         kept.content = { items, start: true }
+        const maxTurn = sorted.at(-1)?.n ?? 0
+        kept.loadedTurns = maxTurn
+        const lastTurn = sorted.at(-1)
+        kept.currentTurnNotes = lastTurn && lastTurn.status === 'running'
+          ? (lastTurn.notes ?? []).map((note) => ({
+            id: `t${lastTurn.n}:${note.noteId}`,
+            at: notePlace(note),
+          })).sort((a, b) => a.at - b.at)
+          : []
+        // If a brand-new working turn has not landed in state.runs yet, retry immediately on the next tick.
+        if (expectedWorkingTurn > 0 && maxTurn < expectedWorkingTurn) settled = false
       })
       // It keeps what it had. Whether the hobkin is still there is for hobkin's own list to say.
       .catch(() => void (kept.content ??= { items: [], start: true }))
       .finally(() => {
         kept.isLoading = false
-        kept.version = version
+        kept.version = settled ? version : undefined
         this.#options.changed()
       })
   }
@@ -211,9 +252,19 @@ export class RemoteContents {
     const ended = moment(turn.endedAt)
     const sender = turn.from?.kind === 'main' ? 'Companion' : turn.from?.kind === 'hobkin' ? remoteLine(turn.from.title, 'Another agent') : undefined
     const between = [
-      ...(turn.notes ?? []).map((note) => ({ at: note.at, item: this.#item(made, agent, `${id}:${note.noteId}`, 'user', note.text, { at: moment(note.at), images: note.images }) })),
-      ...(turn.earlierReplies ?? []).map((reply, index) => ({ at: reply.at, item: this.#item(made, agent, `${id}:early:${index}`, 'assistant', reply.text, { at: moment(reply.at) }) })),
-    ].sort((left, right) => left.at - right.at)
+      ...(turn.earlierReplies ?? []).map((reply, index) => ({
+        at: reply.at,
+        rank: 0,
+        order: index,
+        item: this.#item(made, agent, `${id}:early:${index}`, 'assistant', reply.text, { at: moment(reply.at) }),
+      })),
+      ...(turn.notes ?? []).map((note, index) => ({
+        at: notePlace(note),
+        rank: 1,
+        order: index,
+        item: this.#item(made, agent, `${id}:${note.noteId}`, 'user', note.text, { at: moment(notePlace(note)), images: note.images }, note.noteId),
+      })),
+    ].sort((left, right) => left.at - right.at || left.rank - right.rank || left.order - right.order)
     return [
       this.#item(made, agent, `${id}:asked`, turn.from?.kind === 'dream' ? 'notice' : sender ? 'agent' : 'user', turn.asked, { at: moment(turn.askedAt), images: turn.images, from: sender }),
       ...between.map(({ item }) => item),
@@ -222,25 +273,64 @@ export class RemoteContents {
     ].filter((item): item is ChatItem => item !== null)
   }
 
-  #item(made: KeptChat['made'], agent: string, id: string, role: Said['role'], raw: unknown, more: Partial<Said>): ChatItem | null {
+  #item(made: KeptChat['made'], agent: string, id: string, role: Said['role'], raw: unknown, more: Partial<Said>, noteId?: string): ChatItem | null {
     const words = typeof raw === 'string' ? raw : ''
     const known = made.get(id)
     if (known?.raw === words) return known.item
     const said = role === 'user' ? senderIn(words) : null
-    const text = remoteText(said?.text ?? words)
-    const own = role === 'user' && !said ? this.sent.of(agent, id, words, more.at, more.images) : undefined
+    const text = remoteText(said?.text ?? words, this.files)
+    const own = role === 'user' && !said ? this.sent.of(agent, id, words, more.at, more.images, noteId) : undefined
     const content: Said = { id, role: said?.role ?? role, text: text?.text ?? '' }
-    for (const [name, value] of Object.entries({ ...more, from: said?.from ?? more.from, sent: own, cut: text?.cut })) if (value) Object.assign(content, { [name]: value })
+    for (const [name, value] of Object.entries({ ...more, from: said?.from ?? more.from, sent: own, cut: text?.cut, files: text?.files })) if (value) Object.assign(content, { [name]: value })
     const item = text || content.images ? keyed(content) : null
     made.set(id, { raw: words, item })
     return item
+  }
+
+  /**
+   * Interleaves live assistant activity for a working turn with any mid-turn notes in causal order:
+   * completed replies emitted before a queued/steered note stay before that note, while the active
+   * response after the last note takes `t${turn}:reply`.
+   */
+  #withLive(content: ListContent, run: string, turn: number, notes: readonly { id: string; at: number }[]): ListContent {
+    if (!notes.length) {
+      const live = this.#live(run, `t${turn}:reply`)
+      return live ? { ...content, items: [...content.items, ...live] } : content
+    }
+    const entries = this.#options.activity(run).filter((entry) => entry.kind === 'assistant' && Boolean(entry.text))
+    if (!entries.length) return content
+    const items = [...content.items]
+    const lastNoteAt = notes.at(-1)!.at
+    // Insert any completed assistant text that finished strictly before a mid-turn note right before that note.
+    let earlyIndex = 0
+    for (const entry of entries) {
+      if (entry.state === 'running' || entry.at === undefined || entry.at >= lastNoteAt) continue
+      const targetNote = notes.find((note) => entry.at! < note.at)
+      if (!targetNote) continue
+      const said = remoteText(entry.text, this.files)
+      if (!said) continue
+      const notePos = items.findIndex(({ id }) => id === targetNote.id)
+      if (notePos < 0) continue
+      const item = keyed({ id: `t${turn}:live-early:${earlyIndex++}`, role: 'assistant' as const, ...said, at: moment(entry.at) })
+      items.splice(notePos, 0, item)
+    }
+    // Only show the trailing reply after the last note if it is still running or started at/after the last note.
+    for (const entry of [...entries].reverse()) {
+      if (entry.state !== 'running' && entry.at !== undefined && entry.at < lastNoteAt) continue
+      const said = remoteText(entry.state === 'running' ? entry.text!.slice(0, Math.max(0, entry.text!.lastIndexOf('\n\n'))) : entry.text, this.files)
+      if (said) {
+        items.push(keyed({ id: `t${turn}:reply`, role: 'assistant' as const, ...said, live: true as const }))
+        break
+      }
+    }
+    return { ...content, items }
   }
 
   /** What an agent has said in the turn still running, as far as a paragraph is finished. */
   #live(run: string, id: string): ChatItem[] | null {
     for (const entry of [...this.#options.activity(run)].reverse()) {
       if (entry.kind !== 'assistant' || !entry.text) continue
-      const said = remoteText(entry.state === 'running' ? entry.text.slice(0, Math.max(0, entry.text.lastIndexOf('\n\n'))) : entry.text)
+      const said = remoteText(entry.state === 'running' ? entry.text.slice(0, Math.max(0, entry.text.lastIndexOf('\n\n'))) : entry.text, this.files)
       if (said) return [keyed({ id, role: 'assistant' as const, ...said, live: true as const })]
     }
     return null
@@ -267,14 +357,16 @@ export class RemoteContents {
     const said = JSON.stringify([id, report.readState, report.at, report.short, report.body.length])
     if (this.#whole?.said === said) return this.#whole.content
     const { triage, markdown } = readerParts(report)
-    const body = remoteText(markdown)
+    const body = remoteText(markdown, this.files)
     const { headline, overflow, compact, outcomeNote } = readerHeadline(report, triage)
-    const short = remoteText(shouldLeadWithShort(report))?.text
-    const more = remoteText(overflow)?.text
-    const next = remoteText(triage?.next)?.text
+    const short = remoteText(shouldLeadWithShort(report), this.files)
+    const more = remoteText(overflow, this.files)?.text
+    const next = remoteText(triage?.next, this.files)?.text
+    const combinedFiles = [...new Map([...(short?.files ?? []), ...(body?.files ?? [])].map((f) => [f.id, f])).values()]
     const item: Omit<ReportItem, 'key'> = {
       ...headOf(report), headline: remoteText(headline)?.text ?? remoteLine(report.title, 'Report', 200), body: body?.text ?? '',
-      ...(compact ? { compact } : {}), ...(short ? { short } : {}), ...(next ? { next } : {}), ...(more ? { more } : {}), ...(outcomeNote ? { note: outcomeNote } : {}),
+      ...(compact ? { compact } : {}), ...(short?.text ? { short: short.text } : {}), ...(next ? { next } : {}), ...(more ? { more } : {}), ...(outcomeNote ? { note: outcomeNote } : {}),
+      ...(combinedFiles.length ? { files: combinedFiles } : {}),
     }
     const content: ListContent = { items: [keyed(item)], start: true }
     this.#whole = { said, content }
@@ -297,7 +389,83 @@ export class RemoteContents {
     }
     return this.#launch?.content
   }
+
+  // Logged subscription usage
+
+  #usageNow(): ListContent | undefined {
+    if (!this.#options.readUsage && !this.#options.lastUsage) return GONE
+    if (!this.#usage && this.#options.lastUsage) {
+      const cached = this.#options.lastUsage()
+      if (cached) this.#usage = { at: 0, content: { items: [keyed(cached)], start: true } }
+    }
+    if (this.#options.readUsage && !this.#usageLoads && (!this.#usage || this.#now() - this.#usage.at > USAGE_AGAIN_MS)) {
+      this.#usageLoads = true
+      void this.#options
+        .readUsage()
+        .then((item) => { this.#usage = { at: this.#now(), content: { items: [keyed(item)], start: true } } })
+        .catch(() => { if (this.#usage) this.#usage.at = this.#now() })
+        .finally(() => {
+          this.#usageLoads = false
+          if (this.#usage) this.#options.changed()
+        })
+    }
+    return this.#usage?.content
+  }
 }
+
+/** Converts a `plan-usage.mjs` reading into a compact, secret-free `UsageItem` for iOS Settings. */
+export function usageItemFromReading(reading: {
+  at: string | null
+  plans: readonly {
+    id: string
+    name: string
+    at: string | null
+    windows: readonly { id: string; leftPercent: number; resetAt: number | null; model?: string }[]
+    problem: string | null
+  }[]
+  unmetered?: readonly { id: string; name: string; state: 'ok' | 'limited'; resetAt: number | null; at: string | null }[]
+}): Omit<UsageItem, 'key'> {
+  const at = moment(reading.at)
+  const plans = reading.plans.map((plan) => {
+    const week = plan.windows.find((w) => w.id === '7d')
+    const windows = plan.windows
+      .filter((w) => !w.model || !week || w.leftPercent < week.leftPercent)
+      .map((w) => ({
+        id: w.id,
+        leftPercent: Math.max(0, Math.min(100, Math.round(w.leftPercent))),
+        ...(w.resetAt && w.resetAt > 0 ? { resetAt: Math.round(w.resetAt) } : {}),
+        ...(w.model ? { model: w.model } : {}),
+      }))
+    const planAt = moment(plan.at)
+    return {
+      id: plan.id,
+      name: plan.id === 'gemini' ? 'Antigravity Gemini' : plan.name,
+      ...(planAt ? { at: planAt } : {}),
+      windows,
+      ...(!windows.length && plan.problem ? { problem: plan.problem } : {}),
+    }
+  })
+  const unmetered = (reading.unmetered ?? []).map((entry) => {
+    const entryAt = moment(entry.at)
+    return {
+      id: entry.id,
+      name: entry.name,
+      state: entry.state,
+      ...(entry.resetAt && entry.resetAt > 0 ? { resetAt: Math.round(entry.resetAt) } : {}),
+      ...(entryAt ? { at: entryAt } : {}),
+    }
+  })
+  return {
+    id: 'usage',
+    ...(at ? { at } : {}),
+    plans,
+    ...(unmetered.length ? { unmetered } : {}),
+  }
+}
+
+/** Matches desktop `steps.ts`: a queued note lands where the turn admitted it (`receivedAt`), not above replies that finished first. */
+const notePlace = (note: { at: number; queue?: string; receivedAt?: number }): number =>
+  note.queue !== undefined && note.receivedAt !== undefined ? note.receivedAt : note.at
 
 const reportsIn = (snapshot: PhoneSnapshot): Report[] => (snapshot.reports ?? []).filter((row): row is Report => isRow(row) && isReport(row))
 

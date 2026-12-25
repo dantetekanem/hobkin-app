@@ -2,9 +2,9 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { ActivityEntry } from '#shared/protocol/activity.ts'
 import type { HobkinTurn } from '#shared/protocol/hobkins.ts'
-import type { ChatItem, LaunchItem, ReportHead, ReportItem } from '#shared/remote/messaging.ts'
+import type { ChatItem, LaunchItem, ReportHead, ReportItem, UsageItem } from '#shared/remote/messaging.ts'
 import { fromHost } from '#shared/tiers/host-tiers.ts'
-import { phoneRows, RemoteContents, type PhoneSnapshot } from '../src/remote/contents.ts'
+import { phoneRows, RemoteContents, usageItemFromReading, type PhoneSnapshot } from '../src/remote/contents.ts'
 import { launchItem, startFor, type LaunchSources } from '../src/remote/launch.ts'
 import { RemoteVoiceLeases } from '../src/remote/leases.ts'
 import { Once } from '../src/remote/once.ts'
@@ -96,10 +96,70 @@ test('no secret and no local path crosses in any list', async () => {
 })
 
 test('a secret at the very end of what is cut off does not come through in half', async () => {
-  const { items } = contents({ messages: [{ id: 'm1', role: 'assistant', content: 'é'.repeat(65_520) + SECRET }] })
+  const { items } = contents({ messages: [{ id: 'm1', role: 'assistant', content: 'é'.repeat(262_142) + SECRET }] })
   const [message] = await items('chat/main')
-  assert.ok(Buffer.byteLength(message!.text) <= 128 * 1024)
+  assert.ok(Buffer.byteLength(message!.text) <= 512 * 1024)
+  assert.equal(message!.cut, true)
   assert.ok(!message!.text.includes('sk-ant'))
+})
+
+test('third-party replies never appear before their prompting message during streaming or history reload', async () => {
+  // 1. Streaming race: turn 2 is marked working and already has activity, while readHobkin still only returns turn 1.
+  let loadedTurns: HobkinTurn[] = [turn({ n: 1, asked: 'First question', reply: 'First answer' })]
+  const activity: Record<string, ActivityEntry[]> = {
+    'run-2': [{ id: 'message:1:0', kind: 'assistant', state: 'running', text: 'Second answer part.\n\nmore', at: MS + 5_000 }],
+  }
+  const all = new RemoteContents({
+    snapshot: () => ({ hobkins: [hobkin({ state: 'working', turns: 2, run: 'run-2' })] }),
+    mainThread: () => 'session-1',
+    activity: (run) => activity[run] ?? [],
+    readHobkin: async () => ({ hobkin: {} as never, turns: loadedTurns }),
+    readLaunch: async () => launchItem(sources()),
+    changed: () => {},
+  })
+  assert.equal(all.read('chat/a1b2c3d4'), undefined)
+  await new Promise((r) => setTimeout(r, 10))
+  const beforeTurn2 = all.read('chat/a1b2c3d4')!.items as readonly ChatItem[]
+  assert.deepEqual(beforeTurn2.map((m) => m.id), ['t1:asked', 't1:reply'], 'live reply for turn 2 is held until t2:asked loads')
+
+  // Wait for any in-flight retry to settle, then commit turn 2 to state.runs and verify it loads immediately.
+  await new Promise((r) => setTimeout(r, 10))
+  loadedTurns = [
+    turn({ n: 1, asked: 'First question', reply: 'First answer' }),
+    turn({ n: 2, run: 'run-2', asked: 'Second question', status: 'running', reply: null, endedAt: null }),
+  ]
+  all.read('chat/a1b2c3d4')
+  await new Promise((r) => setTimeout(r, 10))
+  const withTurn2 = all.read('chat/a1b2c3d4')!.items as readonly ChatItem[]
+  assert.deepEqual(withTurn2.map((m) => [m.id, m.role, m.text]), [
+    ['t1:asked', 'user', 'First question'],
+    ['t1:reply', 'assistant', 'First answer'],
+    ['t2:asked', 'user', 'Second question'],
+    ['t2:reply', 'assistant', 'Second answer part.'],
+  ])
+
+  // 2. Claude Code / Antigravity queued mid-turn note: typed while tools ran (at < reply1.at), admitted after reply1 (receivedAt > reply1.at).
+  const noteId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+  const queuedTurns = [
+    turn({
+      n: 1,
+      asked: 'Start audit',
+      notes: [{ noteId, text: 'Also check PDF export', at: MS + 500, receivedAt: MS + 2_000, queue: 'steer' }],
+      earlierReplies: [{ text: 'Initial audit complete.', at: MS + 1_000 }],
+      reply: 'PDF export checked too.',
+      endedAt: new Date(MS + 3_000).toISOString(),
+    }),
+  ]
+  const { all: queuedAll, items: queuedItems } = contents({ hobkins: [hobkin({ turns: 1 })] }, { turns: queuedTurns })
+  queuedAll.sent.sending('a1b2c3d4', noteId, 'Also check PDF export', MS + 500)
+  const history = await queuedItems('chat/a1b2c3d4')
+  assert.deepEqual(history.map((m) => [m.role, m.text]), [
+    ['user', 'Start audit'],
+    ['assistant', 'Initial audit complete.'],
+    ['user', 'Also check PDF export'],
+    ['assistant', 'PDF export checked too.'],
+  ])
+  assert.equal(history[2]!.sent, noteId, 'phone-sent mid-turn note matches its exact noteId')
 })
 
 test('what the Mac keeps private, does not have, or is no list at all is not there for the phone', async () => {
@@ -230,4 +290,47 @@ test('an open report leads the way the Mac’s reader does: with what it found, 
   assert.deepEqual([brief!.headline, brief!.short, brief!.next], ['One is about a delivery.', undefined, 'Answer the carpenter.'])
   assert.equal(whole!.short, short)
   assert.deepEqual([failed!.headline, failed!.note], ['Two emails', 'The run failed. What it wrote before it stopped is below.'])
+})
+
+test('usage list mirrors logged subscription usage immediately from cache and refreshes in the background', async () => {
+  let changes = 0
+  const cachedReading = usageItemFromReading({
+    at: AT,
+    plans: [
+      { id: 'claude', name: 'Claude', at: AT, windows: [{ id: '5h', leftPercent: 82, resetAt: MS + 3_600_000 }, { id: '7d', leftPercent: 64, resetAt: MS + 86_400_000 }], problem: null },
+      { id: 'gemini', name: 'Gemini', at: AT, windows: [{ id: '5h', leftPercent: 100, resetAt: MS + 3_600_000 }], problem: null },
+    ],
+    unmetered: [{ id: 'google-ai-ultra', name: 'Gemini in Pi', state: 'ok', resetAt: null, at: AT }],
+  })
+  const freshReading = usageItemFromReading({
+    at: '2026-12-24T12:05:00.000Z',
+    plans: [
+      { id: 'claude', name: 'Claude', at: '2026-12-24T12:05:00.000Z', windows: [{ id: '5h', leftPercent: 79, resetAt: MS + 3_600_000 }, { id: '7d', leftPercent: 64, resetAt: MS + 86_400_000 }, { id: '7d:Sonnet', leftPercent: 40, resetAt: MS + 86_400_000, model: 'Sonnet' }, { id: '7d:Opus', leftPercent: 80, resetAt: MS + 86_400_000, model: 'Opus' }], problem: null },
+      { id: 'gemini', name: 'Gemini', at: '2026-12-24T12:05:00.000Z', windows: [{ id: '5h', leftPercent: 95, resetAt: MS + 3_600_000 }], problem: null },
+    ],
+    unmetered: [{ id: 'google-ai-ultra', name: 'Gemini in Pi', state: 'limited', resetAt: MS + 86_400_000, at: '2026-12-24T12:05:00.000Z' }],
+  })
+  const all = new RemoteContents({
+    snapshot: () => ({}),
+    mainThread: () => 'session-1',
+    activity: () => [],
+    readHobkin: async () => ({ hobkin: {} as never, turns: [] }),
+    readLaunch: async () => launchItem(sources()),
+    lastUsage: () => cachedReading,
+    readUsage: async () => freshReading,
+    changed: () => void changes++,
+    now: () => MS + 5 * 60_000,
+  })
+  const initial = all.read('usage')
+  assert.ok(initial)
+  const initialUsage = initial.items[0] as UsageItem
+  assert.equal(initialUsage.plans[0]!.windows[0]!.leftPercent, 82)
+  assert.equal(initialUsage.plans[1]!.name, 'Antigravity Gemini')
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const updated = all.read('usage')
+  assert.ok(updated)
+  assert.ok(changes >= 1)
+  const freshUsage = updated.items[0] as UsageItem
+  assert.equal(freshUsage.plans[0]!.windows.map((w) => w.id).join(','), '5h,7d,7d:Sonnet')
+  assert.equal(freshUsage.unmetered?.[0]?.state, 'limited')
 })

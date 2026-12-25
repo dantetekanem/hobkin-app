@@ -161,3 +161,33 @@ test('usage_update closes open assistant text immediately so replies waiting on 
   assert.equal(finished.events.filter((e) => e.type === 'message_end').length, 0)
   assert.equal(finished.text, 'Started helper; will verify when it finishes.')
 })
+
+test('AntigravityStream preserves earlierReplies across mid-turn steer and follow-up prompts', () => {
+  let idSeq = 0
+  let tick = 1_766_600_000_000
+  const stream = new AntigravityStream({
+    cwd: '/repo',
+    newId: () => `id-${++idSeq}`,
+    now: () => new Date(tick),
+  })
+  stream.startSession('sess-3', 'gemini-4-neon', 1_000_000)
+  stream.beginPrompt('First prompt')
+  tick += 1_000
+  stream.acceptUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'First reply before steer.' } })
+  tick += 1_000
+  stream.recordUserMessage('Steered note')
+  tick += 1_000
+  stream.acceptUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Second reply after steer.' } })
+  stream.finishPrompt({ stopReason: 'end_turn', usage: { inputTokens: 10, outputTokens: 20 } }, false, true)
+  tick += 1_000
+  stream.beginPrompt('Queued follow-up')
+  tick += 1_000
+  stream.acceptUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Final reply.' } })
+  stream.finishPrompt({ stopReason: 'end_turn', usage: { inputTokens: 10, outputTokens: 20 } })
+
+  assert.deepEqual(stream.earlierReplies, [
+    { text: 'First reply before steer.', at: 1_766_600_001_000 },
+    { text: 'Second reply after steer.', at: 1_766_600_003_000 },
+  ])
+  assert.equal(stream.lastText, 'Final reply.')
+})

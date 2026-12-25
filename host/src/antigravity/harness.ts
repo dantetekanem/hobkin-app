@@ -9,6 +9,7 @@ import { recordEvent } from 'hobkin/src/cli/events.mjs'
 import { quotaSignal, type QuotaSignal } from 'hobkin/src/cli/quota-signal.mjs'
 import { ANTIGRAVITY_ACP_MODE, type AntigravitySettings } from '#shared/protocol/antigravity.ts'
 import type { AgentContext } from '#shared/protocol/context.ts'
+import type { EarlierReply } from '#shared/protocol/hobkins.ts'
 import { ANTIGRAVITY_PREFIX, normalizeAntigravityModel } from '#shared/tiers/antigravity.ts'
 import type { SendHow } from '../claude-code/harness.ts'
 import type { PiEvent, SessionLine } from '../claude-code/stream.ts'
@@ -118,6 +119,7 @@ export interface AntigravityHarnessResult {
   freshSession: true
   tokens?: number
   context?: AgentContext
+  earlierReplies?: EarlierReply[]
   error?: string
   quota?: QuotaSignal
   performance?: Omit<AntigravityTurnFacts, 'steps'>
@@ -1199,11 +1201,18 @@ async function runTurn(
   if (result.sessionId) result.tokens = stream.tokens
   if (stream.context) result.context = stream.context
 
+  const earlier = stream.earlierReplies
+    .map((entry) => ({ text: clean(entry.text), at: entry.at }))
+    .filter((entry) => entry.text.trim())
+
   if (stopping || forced) {
+    if (earlier.length) result.earlierReplies = earlier
     result.status = 'interrupted'
     result.error = 'Antigravity CLI was stopped before it finished.'
     return result
   }
+
+  if (earlier.length) result.earlierReplies = earlier
 
   if (turnError) {
     if (quota) result.quota = quota

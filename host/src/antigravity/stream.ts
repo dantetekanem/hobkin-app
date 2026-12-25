@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { ImageContent } from 'hobkin/src/cli/application.mjs'
 import type { AgentContext } from '#shared/protocol/context.ts'
+import type { EarlierReply } from '#shared/protocol/hobkins.ts'
 import type { PiEvent, SessionLine } from '../claude-code/stream.ts'
 
 /**
@@ -236,6 +237,8 @@ export class AntigravityStream {
   tokens = 0
   /** Latest final assistant text produced during this run. */
   lastText = ''
+  /** Completed replies emitted earlier in this run before a steer or follow-up produced a later reply. */
+  earlierReplies: EarlierReply[] = []
   /** Session title emitted via `session_info_update`, if any. */
   title: string | null = null
 
@@ -253,6 +256,7 @@ export class AntigravityStream {
 
   private working = false
   private openText: string | null = null
+  private lastTextAt: number | null = null
   private turnText = ''
   private readonly tools = new Map<string, PendingTool>()
   private assistantBlocks: Record<string, unknown>[] = []
@@ -337,8 +341,10 @@ export class AntigravityStream {
       events.push({ type: 'agent_start' })
     }
     this.closeOpenText(events)
+    this.keepEarlierReply()
     events.push({ type: 'turn_start' })
     this.turnText = ''
+    this.lastTextAt = null
     this.finishedTextSegments.length = 0
     if (isCompactCommand) {
       this.compacting = true
@@ -366,8 +372,10 @@ export class AntigravityStream {
     // ACP streams the answer before resolving its request. A late receipt must not close or erase that answer.
     if (!confirmedByReply) {
       this.closeOpenText(events)
+      this.keepEarlierReply()
       this.flushAssistantAndResults(lines)
       this.turnText = ''
+      this.lastTextAt = null
       this.finishedTextSegments.length = 0
     }
     if (isCompactCommand) {
@@ -460,6 +468,7 @@ export class AntigravityStream {
       this.ensureWorking(events)
       if (this.openText === null) {
         this.openText = ''
+        if (this.lastTextAt === null) this.lastTextAt = this.now().getTime()
         events.push(messageStart())
       }
       this.openText += delta
@@ -670,6 +679,12 @@ export class AntigravityStream {
       timestamp: this.now().getTime(),
     })
     return lines[0] ?? null
+  }
+
+  private keepEarlierReply(): void {
+    const earlier = this.finishedTextSegments.join('\n\n').trim() || this.turnText.trim()
+    if (!earlier) return
+    this.earlierReplies.push({ text: earlier, at: this.lastTextAt ?? this.now().getTime() })
   }
 
   private ensureWorking(events: PiEvent[]): void {

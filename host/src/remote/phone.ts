@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { chatList, type ListData } from '#shared/remote/messaging.ts'
 import type { RemoteLease } from './leases.ts'
+import { RemoteFileTransfers, type RemoteFiles } from './files.ts'
 import { RemoteLists, type ListContent } from './lists.ts'
 import type { RemoteAgentRow } from './principal.ts'
 
@@ -13,6 +14,8 @@ export interface PhoneSeat {
   rows: (rows: readonly RemoteAgentRow[]) => RemoteAgentRow[]
   markRead: (ids: readonly string[] | 'all') => Promise<void>
   seen: (agent: string) => Promise<void>
+  /** Authorized local file registry for E2EE downloads. */
+  files?: RemoteFiles
 }
 
 export interface PhoneSession {
@@ -35,12 +38,17 @@ export function phoneSession({ lease, seat, send, failed }: {
   const lists = seat && grants.includes('agents_read')
     ? new RemoteLists({ lease: lease.id, signal, send: (data: ListData) => send({ type: 'list_data', lease_id: lease.id, ...data }), read: (list) => seat.read(list) })
     : null
+  const transfers = seat?.files && grants.includes('agents_read')
+    ? new RemoteFileTransfers({ lease: lease.id, signal, files: seat.files, send })
+    : null
   const mark = (what: string, act: (from: PhoneSeat) => Promise<void>) => void act(seat!).catch((error: unknown) => failed(what, error))
 
   return {
     take(control) {
       switch (control.type) {
-        case 'list_open': case 'list_close': case 'list_ack': case 'report_read': case 'chat_seen': break
+        case 'list_open': case 'list_close': case 'list_ack': case 'report_read': case 'chat_seen':
+        case 'file_request': case 'file_cancel': case 'file_ack':
+          break
         default: return false
       }
       if (!lists || !isAllowed()) throw Error('Agents scope required')
@@ -49,7 +57,15 @@ export function phoneSession({ lease, seat, send, failed }: {
       else if (control.type === 'list_close') lists.close(control.list as string)
       else if (control.type === 'list_ack') lists.ack(control.n as number)
       else if (control.type === 'report_read') mark('report_read', (from) => from.markRead(control.all === true ? 'all' : (control.ids as string[])))
-      else mark('chat_seen', (from) => from.seen(control.agent_id as string))
+      else if (control.type === 'chat_seen') mark('chat_seen', (from) => from.seen(control.agent_id as string))
+      else if (control.type === 'file_request') {
+        if (!transfers) {
+          send({ type: 'file_error', lease_id: lease.id, transfer_id: control.transfer_id, file_id: control.file_id, error_code: 'unavailable' })
+        } else {
+          transfers.request(control.transfer_id as string, control.file_id as string)
+        }
+      } else if (control.type === 'file_cancel') transfers?.cancel(control.transfer_id as string)
+      else transfers?.ack(control.transfer_id as string, control.index as number)
       return true
     },
     changed: () => lists?.changed(),

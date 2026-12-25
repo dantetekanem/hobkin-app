@@ -36,7 +36,7 @@ test('the phone reads, writes and marks over its session, and the answer to a me
   const { phone, bridge } = await fixtureMac(t, { seat: mac.all })
   const session = await (await phone().call()).live()
   const grant = session.controls.find(({ type }) => type === 'voice_grant')!
-  assert.deepEqual(grant.features, ['messaging-1'])
+  assert.deepEqual(grant.features, ['messaging-1', 'files-1'])
   assert.match(String(grant.host_boot), /^[0-9a-f]{16}$/)
 
   await session.opened('chat/main')
