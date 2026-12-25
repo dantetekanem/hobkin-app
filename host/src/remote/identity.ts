@@ -4,8 +4,10 @@ import { closeSync, constants, lstatSync, mkdirSync, openSync, readFileSync, rea
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { isDeepStrictEqual } from 'node:util'
 import { check, ed25519PrivateKey, hex, isObject, parseWireObject, rawPublicKey, signEd25519, uuid, x25519PrivateKey } from '#shared/remote/canonical.ts'
 import { E2eeHandshake } from '#shared/remote/e2ee.ts'
+import { noticePhone, type NoticePhone } from '#shared/remote/notices.ts'
 
 const protection = Object.freeze({ deviceOnly: true, synchronizable: false, backedUp: false, ownerOnly: true } as const)
 export interface RemoteProtectedStore {
@@ -227,7 +229,10 @@ function sqliteStore(folder:string,machine:string):RemoteProtectedStore {
 export interface RemotePin { deviceId: string; name?: string; ed25519: string; x25519: string; grants: readonly string[] }
 export interface Registration { hostDeviceId: string; apiBaseUrl: string }
 export interface RegisterHostOptions { deviceName: string; apiBaseUrl?: string; accountBearer?: string; challengeToken?: string }
-interface Vault { version: 1; ed: string; x: string; registration: Registration | null; pins: RemotePin[]; revoked: string[]; pending: string[]; disabled: boolean }
+interface Vault { version: 1; ed: string; x: string; registration: Registration | null; pins: RemotePin[]; revoked: string[]; pending: string[]; disabled: boolean
+  /** The phone that takes this Mac's notifications: the last one that said so. Missing in a record from before them. */
+  notices?: { deviceId: string } & NoticePhone
+}
 export const DEFAULT_REMOTE_ORIGIN = 'https://api.hobkin.dev'
 export function apiOrigin(input: string): string {
   const url = new URL(input); check(!url.username && !url.password && !url.hash && !url.search && url.pathname === '/')
@@ -245,7 +250,9 @@ function readVault(bytes: Uint8Array): Vault {
   check(reg === null || (isObject(reg) && typeof reg.apiBaseUrl === 'string' && apiOrigin(reg.apiBaseUrl) === reg.apiBaseUrl && uuid(reg.hostDeviceId)))
   const pins = v.pins.map(verifiedPin), revoked = v.revoked.map(uuid), pending = v.pending.map(uuid)
   check(pins.every(pin => !revoked.includes(pin.deviceId)) && new Set(pins.map(pin => pin.deviceId)).size === pins.length && pending.every(id => revoked.includes(id)))
-  return { version: 1, ed: hex(v.ed,32), x: hex(v.x,32), registration: reg && {hostDeviceId: uuid(reg.hostDeviceId), apiBaseUrl: String(reg.apiBaseUrl)}, pins, revoked, pending, disabled: v.disabled }
+  const notices = isObject(v.notices) ? {deviceId: uuid(v.notices.deviceId), ...noticePhone(v.notices)} : undefined
+  check(!notices || pins.some(pin => pin.deviceId === notices.deviceId))
+  return { version: 1, ed: hex(v.ed,32), x: hex(v.x,32), registration: reg && {hostDeviceId: uuid(reg.hostDeviceId), apiBaseUrl: String(reg.apiBaseUrl)}, pins, revoked, pending, disabled: v.disabled, ...(notices ? {notices} : {}) }
 }
 
 export class RemoteIdentity {
@@ -302,13 +309,33 @@ export class RemoteIdentity {
   }
   revoke(id: string) { this.#fenced.add(uuid(id)); return this.#edit(v => {
     v.pins = v.pins.filter(p => p.deviceId !== id); if (!v.revoked.includes(id)) v.revoked.push(id); if (!v.pending.includes(id)) v.pending.push(id)
+    if (v.notices?.deviceId === id) delete v.notices
   }) }
   disable() { this.#killed = true; return this.#edit(v => {
     v.disabled = true
     for (const p of v.pins) { v.revoked.push(p.deviceId); v.pending.push(p.deviceId) }
-    v.pins = []
+    v.pins = []; delete v.notices
   }) }
   pendingRevocations() { return [...this.#v.pending] }
+  /** Where notifications go, or null while no paired phone that may read the agents takes any. */
+  get noticePhone(): NoticePhone | null {
+    const kept = this.#v.notices
+    if (!kept || !this.pinFor(kept.deviceId)?.grants.includes('agents_read')) return null
+    return noticePhone({...kept})
+  }
+  /** A phone says where it takes notifications, in every session, so nothing is written unless it changed. Null takes back its own word. */
+  async setNoticePhone(id: string, where: NoticePhone | null) {
+    const kept = this.#v.notices, isIts = kept?.deviceId === uuid(id)
+    if (where ? isIts && isDeepStrictEqual(noticePhone({...kept}), where) : !isIts) return
+    await this.#edit(v => {
+      if (where) { check(this.pinFor(id)); v.notices = {deviceId: id, ...noticePhone({...where})} }
+      else if (v.notices?.deviceId === id) delete v.notices
+    })
+  }
+  /** Apple does not know this name of a phone any more. A newer name stays. */
+  async dropNoticePhone(token: string) {
+    if (this.#v.notices?.token === token) await this.#edit(v => { if (v.notices?.token === token) delete v.notices })
+  }
   acknowledgeRevoke(id: string) { return this.#edit(v => { v.pending = v.pending.filter(value => value !== id) }) }
 
   async registerHost({ deviceName, apiBaseUrl = DEFAULT_REMOTE_ORIGIN, accountBearer, challengeToken }: RegisterHostOptions, current: () => boolean = () => true, allowLoopback = false) {

@@ -1,4 +1,5 @@
 import { FILES_FEATURE, MESSAGING } from '#shared/remote/messaging.ts'
+import { NOTICES_FEATURE } from '#shared/remote/notices.ts'
 import { HOST_BOOT } from './phone.ts'
 import { tierOne } from './principal.ts'
 export { tierOne }
@@ -22,6 +23,8 @@ export interface SessionOptions {
   sendBinary: (b: Uint8Array) => void
   now?: () => number
   hasRestrictedExecutor?: boolean
+  /** This Mac can send the phone notifications. */
+  notices?: boolean
   requestApproval?: (
     name: string,
     args: Record<string, unknown>,
@@ -89,7 +92,7 @@ export class SessionChannel extends Lifetime {
     this.send({
       ...fields,
       type: 'voice_grant',
-      features: [MESSAGING, FILES_FEATURE],
+      features: [MESSAGING, FILES_FEATURE, ...(this.transport.notices ? [NOTICES_FEATURE] : [])],
       host_boot: HOST_BOOT,
       mode: this.lease.mode,
       lease_id: this.lease.id,

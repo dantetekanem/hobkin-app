@@ -73,6 +73,7 @@ hobkin's desk puts a `level` on a line it lets through by itself and posts what 
 - The shell (`src-tauri/src/notices.rs`): `tauri-plugin-notification` sends, `notice_permission` asks the Mac, `notice_send` shows one notification, and a click emits `notice:open` with the key to the main window's webview. Both commands answer the main window's webview only.
 
 ## Out of scope
+- The user's iPhone: 104-phone-notifications. An agent addresses it itself, and only while the user is away from the Mac.
 - System notifications while the window is in front.
 - Replies typed into a notification, grouping and Dock badges.
 - Taking a notification back once its thing is answered: the plugin cannot remove one on a Mac.

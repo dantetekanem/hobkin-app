@@ -34,15 +34,18 @@ const isMacConsoleUnlocked = consoleText => {
 };
 
 /**
- * Pure parser for macOS `ioreg -n Root -d1` (console/screen-lock state) and `ioreg -c IOHIDSystem` (HID idle time).
- * Returns true only when the session is on console, unlocked, and had input within `idleLimitMs`.
+ * Pure parser for macOS `ioreg -n Root -d1` (console/screen-lock state) and `ioreg -c IOHIDSystem` (HID idle time):
+ * whether the session is on console and unlocked, and the milliseconds since its last input, null when it does not say.
  */
+export function macUse(consoleText, hidText) {
+  const idleMs = Number(String(hidText ?? '').match(/"HIDIdleTime"\s*=\s*(\d+)/)?.[1]) / 1e6;
+  return { isUnlocked: isMacConsoleUnlocked(consoleText), idleMs: Number.isFinite(idleMs) ? idleMs : null };
+}
+
+/** True only when the session is on console, unlocked, and had input within `idleLimitMs`. */
 export function parseMacUserActivity(consoleText, hidText, idleLimitMs = PRESENT_MS) {
-  if (!isMacConsoleUnlocked(consoleText)) return false;
-  const match = String(hidText ?? '').match(/"HIDIdleTime"\s*=\s*(\d+)/);
-  if (!match) return false;
-  const idleMs = Number(match[1]) / 1e6;
-  return Number.isFinite(idleMs) && idleMs < idleLimitMs;
+  const { isUnlocked, idleMs } = macUse(consoleText, hidText);
+  return isUnlocked && idleMs !== null && idleMs < idleLimitMs;
 }
 
 function createMacActivityProbe() {

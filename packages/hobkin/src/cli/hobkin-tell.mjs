@@ -6,7 +6,7 @@ import lockfile from 'proper-lockfile';
 
 /**
  * `hobkin tell`: how a durable hobkin messages the main hobkin or another durable hobkin (the client's
- * `_specs/034-durable-hobkins`). It runs in the turn's own shell, another process, so it hands the words to the running
+ * `_specs/034-durable-hobkins`), or the user's iPhone (`_specs/104-phone-notifications`). It runs in the turn's own shell, another process, so it hands the words to the running
  * hobkin as a file in its home and waits for the answer. Who sends is never typed: hobkin gives each turn's process a
  * token it holds for that turn alone, and names the sender from it (`Hobkins.takeTells`).
  */
@@ -35,7 +35,7 @@ const OUTSIDE = "Nothing was sent: hobkin tell works only inside a durable hobki
 const NOT_RUNNING = 'Nothing was sent: hobkin is not running.';
 const NO_ANSWER = 'Nothing was sent: hobkin did not take the message in time. Try once more.';
 const UNKNOWN = 'hobkin took the message but did not answer, so whether it was sent is not known.';
-export const USAGE = 'Usage: hobkin tell [main | <id>] [<words> | -]';
+export const USAGE = 'Usage: hobkin tell [main | <id> | phone] [<words> | -]';
 export const TOO_LONG = `Write a message of at most ${TELL_MAX} characters.`;
 
 /** A token for one turn. */
@@ -115,7 +115,7 @@ function takeBack(file) {
 }
 
 /**
- * `hobkin tell [main | <id>] [<words> | -]`. With a recipient it sends the words, or standard input for `-`. With none
+ * `hobkin tell [main | <id> | phone] [<words> | -]`. With a recipient it sends the words, or standard input for `-`. With none
  * it lists who the turn can reach. It answers with what the running hobkin said, and throws its refusal.
  */
 export async function runTellCommand(root, args, { env = process.env, input = process.stdin, waitMs = ANSWER_WAIT_MS } = {}) {

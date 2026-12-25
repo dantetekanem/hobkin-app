@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { chatList, type ListData } from '#shared/remote/messaging.ts'
+import { noticePhone, type NoticePhone } from '#shared/remote/notices.ts'
 import type { RemoteLease } from './leases.ts'
 import { RemoteFileTransfers, type RemoteFiles } from './files.ts'
 import { RemoteLists, type ListContent } from './lists.ts'
@@ -19,6 +20,8 @@ export interface PhoneSeat {
   runRoutine?: (id: string) => Promise<void>
   /** Authorized local file registry for E2EE downloads. */
   files?: RemoteFiles
+  /** Where this phone takes notifications from now on, null for nowhere. Missing while this Mac can send none. */
+  readonly notices?: (deviceId: string, where: NoticePhone | null) => Promise<void>
 }
 
 export interface PhoneSession {
@@ -36,7 +39,7 @@ export function phoneSession({ lease, seat, send, failed }: {
   send: (control: Record<string, unknown>) => void
   failed: (what: string, error: unknown) => void
 }): PhoneSession {
-  const { signal, grants } = lease.principal
+  const { signal, grants, deviceId } = lease.principal
   const isAllowed = () => !!seat && grants.includes('agents_read') && !signal.aborted
   const lists = seat && grants.includes('agents_read')
     ? new RemoteLists({ lease: lease.id, signal, send: (data: ListData) => send({ type: 'list_data', lease_id: lease.id, ...data }), read: (list) => seat.read(list) })
@@ -52,6 +55,7 @@ export function phoneSession({ lease, seat, send, failed }: {
         case 'list_open': case 'list_close': case 'list_ack': case 'report_read': case 'chat_seen':
         case 'action_answer': case 'routine_enable': case 'routine_run':
         case 'file_request': case 'file_cancel': case 'file_ack':
+        case 'notice_register': case 'notice_stop':
           break
         default: return false
       }
@@ -83,6 +87,8 @@ export function phoneSession({ lease, seat, send, failed }: {
           transfers.request(control.transfer_id as string, control.file_id as string)
         }
       } else if (control.type === 'file_cancel') transfers?.cancel(control.transfer_id as string)
+      else if (control.type === 'notice_register') mark('notice_register', async (from) => from.notices?.(deviceId, noticePhone(control)))
+      else if (control.type === 'notice_stop') mark('notice_stop', async (from) => from.notices?.(deviceId, null))
       else transfers?.ack(control.transfer_id as string, control.index as number)
       return true
     },

@@ -90,6 +90,7 @@ const MAIN_TITLE = 'the main hobkin';
 const TOO_MANY = 'Nothing was sent: what the user last said has already led to three messages between hobkins, which is the most. Say what you wanted to send in your answer to the user instead.';
 const NOT_A_TURN = "Nothing was sent: that is not a turn hobkin is running now. hobkin tell works only from a durable hobkin's own turn, while it runs.";
 const NO_SUCH = 'Nothing was sent: there is no hobkin with that id.';
+const NO_PHONE = 'Nothing was sent: no iPhone takes messages from this Mac now. Say it in your answer.';
 
 const copy = value => JSON.parse(JSON.stringify(value ?? null));
 const promptCache = new Map();
@@ -211,11 +212,12 @@ export { turnRunId };
 
 /**
  * What a durable hobkin is told each turn: its own directions with the rules for hobkin's memories, the canvas skill,
- * and its id for the canvas commands, Home's widgets (078-home-widgets), then the user's directions with the line that
- * names them, and the index of hobkin's memories when there are any (057-shared-memory).
+ * and its id for the canvas commands, Home's widgets (078-home-widgets), the user's iPhone while one takes messages
+ * (104-phone-notifications), then the user's directions with the line that names them, and the index of hobkin's
+ * memories when there are any (057-shared-memory).
  */
-export function durableDirections(id, { directions = '', memories = '', nativeBrowser = false } = {}) {
-  const own = `${applyBrowserPrompt(prompt('durable'), 'durable', nativeBrowser).trim()}\n\n${prompt('memories').trim()}\n\n${canvasSkill().trim()}\n\nYour id is ${id}. Pass \`--hobkin ${id}\` to every \`hobkin canvas\` command, so it uses your own canvas.\n\n${prompt('widgets').trim()}\n\n${prompt('pet').trim()}\n\n${presidentialBrief()}\n`;
+export function durableDirections(id, { directions = '', memories = '', nativeBrowser = false, phone = false } = {}) {
+  const own = `${applyBrowserPrompt(prompt('durable'), 'durable', nativeBrowser).trim()}\n\n${prompt('memories').trim()}\n\n${canvasSkill().trim()}\n\nYour id is ${id}. Pass \`--hobkin ${id}\` to every \`hobkin canvas\` command, so it uses your own canvas.\n\n${prompt('widgets').trim()}\n\n${prompt('pet').trim()}\n\n${phone ? `${prompt('phone').trim()}\n\n` : ''}${presidentialBrief()}\n`;
   return [own, ...[directions && directionsSection(directions.trim()), memories].filter(Boolean).map(part => `\n${part}\n`)].join('');
 }
 
@@ -517,10 +519,11 @@ export class Hobkins {
 
   /**
    * `config` gives hobkin's configuration as it was opened; a turn reads the tiers fresh and falls back to it. `warms`
-   * says the runner's harness takes a request to start a process ahead of its turn (`warm` below).
+   * says the runner's harness takes a request to start a process ahead of its turn (`warm` below). `phone` is the user's
+   * iPhone (104-phone-notifications): whether it takes messages now, and one agent's words for it.
    */
-  constructor({ runtime, runner, root, config, now = Date.now, warms = false, memoryKeeper, home = homedir(), autoresearchMissing = checkAutoresearch, canDispatchWindowGrant, claudeProjectsDir = defaultClaudeProjectsDir() }) {
-    Object.assign(this, { runtime, runner, root, config, now, warms, home, autoresearchMissing, canDispatchWindowGrant, claudeProjectsDir });
+  constructor({ runtime, runner, root, config, now = Date.now, warms = false, memoryKeeper, home = homedir(), autoresearchMissing = checkAutoresearch, canDispatchWindowGrant, claudeProjectsDir = defaultClaudeProjectsDir(), phone = null }) {
+    Object.assign(this, { runtime, runner, root, config, now, warms, home, autoresearchMissing, canDispatchWindowGrant, claudeProjectsDir, phone });
     // What a hobkin's memory tools reach, as that hobkin (057-shared-memory). hobkin's own posts its changes in Chat.
     this.memoryKeeper = memoryKeeper ?? (owner => memoryHandler(root, owner, { now: () => new Date(this.now()).getTime() }));
     // Each hobkin's index of memories as its process was first started with it while hobkin runs, and what it was told since.
@@ -922,6 +925,7 @@ export class Hobkins {
         directions: usersDirections(this.root),
         memories: this.keptMemories(record).memories(),
         nativeBrowser: nativeBrowserEnabled(this.root),
+        phone: this.phone?.ready() === true,
       }),
       // The token says who the process is, and the home is where `hobkin tell` reaches hobkin.
       env: { [TURN_TOKEN]: this.tokenOf(record.sessionFile), [TURN_HOME]: this.root },
@@ -2149,21 +2153,26 @@ export class Hobkins {
 
   /**
    * What `hobkin tell` asked from a turn's shell, each answered once. The sender is the turn its token names, never
-   * anything the request says about itself.
+   * anything the request says about itself. Words for the phone wait on Apple, and nothing else waits with them.
    */
   async takeTells() {
     for (const { id, request } of takeTellRequests(this.root)) {
-      let answer;
-      try {
-        answer = { ok: true, value: await this.fromTurn(request) };
-      } catch (error) {
-        answer = { ok: false, error: String(error?.message ?? error) };
-      }
-      try {
-        answerTell(this.root, id, answer);
-      } catch {
-        // The command then says hobkin did not answer.
-      }
+      const answered = this.#answerTell(id, request);
+      if (request?.to !== 'phone') await answered;
+    }
+  }
+
+  async #answerTell(id, request) {
+    let answer;
+    try {
+      answer = { ok: true, value: await this.fromTurn(request) };
+    } catch (error) {
+      answer = { ok: false, error: String(error?.message ?? error) };
+    }
+    try {
+      answerTell(this.root, id, answer);
+    } catch {
+      // The command then says hobkin did not answer.
     }
   }
 
@@ -2172,6 +2181,10 @@ export class Hobkins {
     const record = turn && this.records[turn.id];
     if (!record || record.state === 'ended') throw Error(NOT_A_TURN);
     if (request.to === undefined) return { hobkins: await this.reachFrom(turn.id) };
+    if (request.to === 'phone') {
+      if (!this.phone) throw Error(NO_PHONE);
+      return { to: 'phone', note: await this.phone.tell({ id: turn.id, title: record.title }, request.text) };
+    }
     // A record from before counts were kept has none, so its turn counts on its own.
     const count = record.count ?? `turn:${turn.run}`;
     const sent = await this.send({ kind: 'hobkin', id: turn.id, title: record.title }, [count], request.to, request.text);

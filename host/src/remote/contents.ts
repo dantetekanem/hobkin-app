@@ -75,7 +75,8 @@ export function remoteText(raw: unknown, files?: RemoteFiles): { text: string; c
 /** One line for a row or a title. Cut with "…" when it is long, and never replaced by another name. */
 export const remoteLine = (raw: unknown, fallback: string, most = 80): string => safeRemoteActivity(raw, most) ?? fallback
 
-const moment = (at: unknown): number | undefined => {
+/** A time as hobkin writes it, in milliseconds. */
+export const moment = (at: unknown): number | undefined => {
   const ms = typeof at === 'number' ? at : typeof at === 'string' ? Date.parse(at) : Number.NaN
   return Number.isFinite(ms) && ms > 0 ? Math.round(ms) : undefined
 }

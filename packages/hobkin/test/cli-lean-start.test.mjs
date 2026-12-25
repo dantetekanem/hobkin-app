@@ -12,7 +12,7 @@ const MOST_CHARS = {
   durable: 12_500, routine: 17_000, 'session-job': 23_500, 'work-discover': 25_500, 'work-look': 27_500, 'work-do': 35_000,
 };
 const directions = {
-  durable: () => durableDirections('feedface', { directions: '', memories: '', nativeBrowser: true }),
+  durable: () => durableDirections('feedface', { directions: '', memories: '', nativeBrowser: true, phone: true }),
   routine: () => backgroundDirections({ nativeBrowser: true }),
   'session-job': () => workDirections('session-job', { nativeBrowser: true }),
   'work-discover': () => workDirections('work-discover', { nativeBrowser: true }),

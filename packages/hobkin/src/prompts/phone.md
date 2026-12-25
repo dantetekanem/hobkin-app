@@ -1,0 +1,3 @@
+## The user's iPhone
+
+`hobkin tell phone 'The words.'` sends the user one notification, and a tap on it opens this conversation. Use it only when you cannot go on without them and it is urgent, when something is going wrong that they would want to stop now, or when they asked to be told there. Never for finished work, progress, a report or a question that can wait. It needs no other permission. Say what happened and what you need from them in at most 300 characters. hobkin sends it only while they are away from this Mac, and answers with what became of it. Put the same words in your answer, where they read the rest.

@@ -1170,6 +1170,43 @@ test('a turn cannot send as another hobkin, and nothing outside a running turn s
   assert.deepEqual(readdirSync(join(h.root, 'runtime', 'tell-requests')), [], 'nothing is left behind');
 });
 
+test("a durable hobkin's words for the phone go under its own name, and nobody else's wait for them", async t => {
+  const h = fixture(t);
+  const turns = fakeTurns();
+  const told = [];
+  const apple = Promise.withResolvers();
+  const phone = { ready: () => true, tell: async (from, text) => { told.push([from, text]); await apple.promise; return 'Apple has it.'; } };
+  const app = await h.openApp({ runHarness: turns.runHarness, phone });
+  t.after(() => app.close());
+  const deploy = await app.hobkins.start({ text: 'Deploy the site.', cwd: h.folder, engine: FAST, title: 'Deploy' });
+  const first = await turns.nth(0);
+  assert.match(first.request.directions, /hobkin tell phone/);
+  const notes = await app.hobkins.start({ text: 'Write the notes.', cwd: h.folder, engine: FAST, title: 'Notes' });
+  const env = { HOBKIN_TURN: tokenOf(first) };
+
+  const waiting = tell(app, h.root, env, ['phone', `From ${notes.id}: the deploy failed.`]);
+  await until(() => told.length);
+  assert.equal((await tell(app, h.root, { HOBKIN_TURN: tokenOf(await turns.nth(1)) }, [deploy.id, 'Are you done?'])).sent, true);
+  apple.resolve();
+  assert.deepEqual(await waiting, { to: 'phone', note: 'Apple has it.' });
+  assert.deepEqual(told, [[{ id: deploy.id, title: 'Deploy' }, `From ${notes.id}: the deploy failed.`]]);
+
+  phone.tell = async () => { throw Error('Nothing was sent: too many.'); };
+  await assert.rejects(tell(app, h.root, env, ['phone', 'Again.']), /^Error: Nothing was sent: too many\.$/);
+  await assert.rejects(tell(app, h.root, { HOBKIN_TURN: '0'.repeat(32) }, ['phone', 'Hello?']), /not a turn hobkin is running/);
+});
+
+test('without a phone that takes messages an agent neither reads about one nor reaches one', async t => {
+  const h = fixture(t);
+  const turns = fakeTurns();
+  const app = await h.openApp({ runHarness: turns.runHarness });
+  t.after(() => app.close());
+  await app.hobkins.start({ text: 'Deploy the site.', cwd: h.folder, engine: FAST });
+  const first = await turns.nth(0);
+  assert.doesNotMatch(first.request.directions, /hobkin tell phone/);
+  await assert.rejects(tell(app, h.root, { HOBKIN_TURN: tokenOf(first) }, ['phone', 'Hello?']), /no iPhone takes messages/);
+});
+
 test('a message to nobody, to an ended hobkin, to itself or past three waiting is refused', async t => {
   const h = fixture(t);
   const turns = fakeTurns({ midTurn: false });

@@ -21,6 +21,8 @@ import { addOwnGh, installGh } from './setup/gh.ts'
 import { ensureCliShims } from './setup/cli-shims.ts'
 import { installClaude, installCommandLineTools, installQmd } from './setup/programs.ts'
 import { ProgramSignIns } from './setup/sign-in.ts'
+import { ApplePush, readAppleKey } from './remote/apple-push.ts'
+import { readMacUse } from './remote/mac-use.ts'
 import { stayAwake } from 'hobkin/src/cli/stay-awake.mjs'
 
 const isFolder = (path: string) => {
@@ -123,6 +125,14 @@ async function main(args: readonly string[]): Promise<void> {
             qmd: () => installQmd(),
           },
           programSignIns: new ProgramSignIns({ find: (name) => (name === 'gh' ? findGh() : findClaude()) }),
+          // Only a live host reads the developer's key and talks to Apple (104-phone-notifications).
+          phoneNotices: {
+            apple: async () => {
+              const key = await readAppleKey()
+              return key && new ApplePush({ key })
+            },
+            use: readMacUse,
+          },
         }
       : {}),
     // A live host runs gh: Change Review reads pull requests through it, and only a live host posts a verdict the user

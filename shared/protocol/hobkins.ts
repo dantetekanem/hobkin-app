@@ -203,6 +203,8 @@ export const HOBKIN_MESSAGE_MAX = 32768
 export const HOBKIN_TITLE_MAX = 120
 /** The longest message one hobkin sends another (`hobkin.tell`), in characters: a note, not a document. */
 export const HOBKIN_TELL_MAX = 4096
+/** The longest message an agent sends the user's iPhone, in characters (104-phone-notifications). */
+export const PHONE_WORDS_MAX = 300
 
 /** A durable hobkin the main hobkin can message (`hobkin.list`). */
 export interface HobkinReach {

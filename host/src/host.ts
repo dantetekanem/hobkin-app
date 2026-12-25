@@ -36,10 +36,12 @@ import { MESSAGE_BYTES, type RemoteEngine } from '#shared/remote/messaging.ts'
 import { choicesFromPi } from '#shared/tiers/from-pi.ts'
 import { fromHost } from '#shared/tiers/host-tiers.ts'
 import { lastPlans as readLastPlans, readPlans as readPlanUsage } from 'hobkin/src/cli/plan-usage.mjs'
-import { phoneRows, RemoteContents, usageItemFromReading } from './remote/contents.ts'
+import { moment, phoneRows, RemoteContents, usageItemFromReading } from './remote/contents.ts'
 import { launchItem, startFor, type LaunchSources } from './remote/launch.ts'
 import { Once } from './remote/once.ts'
 import type { PhoneSeat } from './remote/phone.ts'
+import type { ApplePush } from './remote/apple-push.ts'
+import { PhoneNotices, type PhoneNoticesOptions } from './remote/notices.ts'
 import { join, sep } from 'node:path'
 import { readProjects } from 'hobkin/src/cli/work/store.mjs'
 import { offlineVerifier } from 'hobkin/src/cli/work/offline-readiness.mjs'
@@ -256,6 +258,11 @@ export interface HostOptions {
   remoteProtectedStore?: RemoteProtectedStore
   /** Optional provenance-enforcing executor. Never substitute the main owner tool or chat seat. */
   remoteRestrictedActions?: RestrictedActionSeat
+  /**
+   * The way to the user's iPhone through Apple, or null without the developer's key, and who is at this Mac
+   * (104-phone-notifications). Only the entry passes them, for a live host, and no phone is told anything without them.
+   */
+  phoneNotices?: { apple: () => Promise<Pick<ApplePush, 'send'> | null>; use: PhoneNoticesOptions['use'] }
   /** The root is the home the terminal app uses. */
   real?: boolean
   /** Serve the development UI in a plain browser. */
@@ -443,6 +450,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
   const knownPulls = () => integrationHost?.pulls() ?? null
   let voiceBridge: VoiceBridge | null = null
   let syncRemoteOwner: (()=>void) | undefined
+  let phoneNotices: PhoneNotices | null = null
   let agentBriefs: AgentBriefs | null = null
   let lastPrewarmedHobkins: readonly HobkinSummary[] | undefined = undefined
   let lastWatchedWork: unknown = undefined
@@ -605,6 +613,13 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       askQuestion: questions.ask,
       presence: () => ({ seenAt: user.seenAt, away: !user.focused || !connected(), occupied: user.typing || questions.current() !== null }),
       clipboard: attachments.clipboard,
+      phone: {
+        ready: () => phoneNotices?.isReady ?? false,
+        tell: async (from, words) => {
+          if (!phoneNotices) throw new Unavailable('Nothing was sent: hobkin is still starting. Say it in your answer.')
+          return phoneNotices.tell(from, words)
+        },
+      },
       reminders: {
         list: () => reminders().entries.filter((entry) => entry.status === 'pending-confirmation'),
         resolve: (id, status) => {
@@ -1914,6 +1929,8 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     ...memoryHandlers({ operations: () => memoryOperationsAt(owner.app?.runtime.directory ?? resolveDataRoot(root)) }),
     // Durable hobkins (034-durable-hobkins): hobkin's runtime keeps them, and the host checks only what it knows.
     ...durableHandlers,
+    // The main hobkin's words for the user's iPhone (104-phone-notifications).
+    'phone.tell': async ({ text }) => ({ note: await phoneNotices!.tell({ id: 'main', title: 'Companion' }, text) }),
     // The pi-autoresearch session in a durable hobkin's folder, for its page's dashboard (080-autoresearch).
     ...autoresearchHandlers({ app: hobkin, data: () => hobkin().runtime.directory }),
     // Action Items answered from the window, each through hobkin's own decision or learning action (012).
@@ -2179,7 +2196,12 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       const listed = phoneContents.listed(ids)
       if (listed.length) await handlers['reports.readAll']!({ ids: listed })
     },
+    get notices(): PhoneSeat['notices'] {
+      const identity = apple ? remoteOwner?.identity : undefined
+      return identity && ((deviceId, where) => identity.setNoticePhone(deviceId, where))
+    },
     seen: async (id) => {
+      phoneNotices?.read(id)
       if ((mergedRemoteSnapshot()?.hobkins ?? []).some((row) => row.id === id && visibleMetadata(row))) await handlers['hobkin.seen']!({ id })
     },
     answerAction: async ({ id, by, value, typed }) => {
@@ -2202,6 +2224,34 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       await handlers['routine.run']!({ id })
     },
   }
+  let apple: Pick<ApplePush, 'send'> | null | undefined = options.phoneNotices ? undefined : null
+  phoneNotices = new PhoneNotices({
+    file: () => join(owner.app?.runtime.directory ?? dataRootPath, 'client', 'phone-notices.json'),
+    // Talking to hobkin here is being here, with no hand on anything.
+    use: async () => (voiceBridge?.leases.active?.principal.kind === 'local' ? { isUnlocked: true, idleMs: 0 } : options.phoneNotices!.use()),
+    phone: () => {
+      if (apple === null || storeFailed) return null
+      if (!apple || !remoteOwner) return undefined
+      return remoteOwner.access.state().enabled ? remoteOwner.identity.noticePhone : null
+    },
+    seenSince: (agent) => {
+      const snapshot = mergedRemoteSnapshot()
+      if (agent === 'main') {
+        // The main conversation is always in the window, so a sign of the user from it is a look at it.
+        const at = moment((snapshot?.messages as readonly { role?: string; at?: unknown }[] | undefined)?.findLast(({ role }) => role === 'assistant')?.at)
+        return snapshot && !snapshot.busy && at !== undefined && user.seenAt >= at ? at : null
+      }
+      const waiting = snapshot?.hobkins?.find(({ id }) => id === agent)?.waiting
+      return waiting?.seen ? (moment(waiting.since) ?? null) : null
+    },
+    send: async (phone, notice) => apple!.send(phone, notice),
+    gone: async (phone) => remoteOwner?.identity.dropNoticePhone(phone.token),
+    log,
+  })
+  void options.phoneNotices?.apple().catch(() => null).then((way) => {
+    apple = way
+    void phoneNotices?.look()
+  })
   /** One message of the phone, for the agent it named. The words go nowhere but to that agent. */
   const sendFromPhone = async (
     agentId: string,
@@ -2258,6 +2308,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       if (messageId) phoneContents.sent.failed(messageId)
       throw error
     } finally {
+      phoneNotices?.read(agentId)
       phoneContents.touch(agentId)
     }
   }
@@ -2978,6 +3029,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       })
       remoteOwner = control
       launchRelay()
+      void phoneNotices?.look()
     }).catch(() => {
       storeFailed = true
       log('Remote device storage unavailable')
@@ -3049,12 +3101,16 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
         const facts = windowMessageFacts(message.name, message.args, outcome.value)
         if (facts) recordEvent(owner.app.runtime.directory, 'user_message_sent', facts)
       }
+      if (outcome.ok) {
+        if (message.name === 'conversation.send') phoneNotices?.read('main')
+        else if ((message.name === 'hobkin.say' || message.name === 'hobkin.end') && typeof args?.id === 'string') phoneNotices?.read(args.id)
+      }
       send(socket, { type: 'result', id: message.id, ...outcome })
     } else if (message?.type === 'presence') {
-      const back = message.focused === true && !user.focused
+      const back = message.focused === true && !user.focused, was = user.focused
       Object.assign(user, { focused: message.focused === true, typing: message.typing === true })
-      // A report from a focused window is the user being there.
-      if (user.focused) user.seenAt = Date.now()
+      // A report from a focused window is the user being there, and so is leaving it for another app.
+      if (user.focused || was) user.seenAt = Date.now()
       // The user may have changed Pi's setup in a terminal while the window was away.
       if (back) lookAgain()
       if (!user.focused && owner.snapshot?.hobkins) agentBriefs?.prewarm(owner.snapshot.hobkins, { focused: false })

@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv } from 'node:crypto'
 import { check, epochNumber, hex, isObject, parseWireObject, uuid, voiceMode, type PeerRole } from './canonical.ts'
 import { checkFileControl, checkListControl, isRemoteEngine, isRemoteId, MESSAGE_BYTES } from './messaging.ts'
+import { noticePhone } from './notices.ts'
 
 export interface EpochIdentity { hostDeviceId: string; clientDeviceId: string; sessionId: string; epoch: number }
 export interface EpochKeys { transcriptHash: Uint8Array; c2hKey: Uint8Array; h2cKey: Uint8Array; c2hNoncePrefix: Uint8Array; h2cNoncePrefix: Uint8Array }
@@ -247,6 +248,8 @@ function validateControl(plaintext: Buffer, direction: Direction, expectedSeq: n
     case 'list_data': from('h2c'); lease(); checkListControl(m); break
     case 'file_request': case 'file_cancel': case 'file_ack': from('c2h'); lease(); uuid(m.transfer_id); checkFileControl(m); break
     case 'file_chunk': case 'file_error': from('h2c'); lease(); uuid(m.transfer_id); checkFileControl(m); break
+    case 'notice_register': from('c2h'); lease(); noticePhone(m); break
+    case 'notice_stop': from('c2h'); lease(); break
     default: throw new Error('Unknown remote control')
   }
 }

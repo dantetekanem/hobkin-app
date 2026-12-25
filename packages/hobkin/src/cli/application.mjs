@@ -443,8 +443,12 @@ export class HobkinApplication {
    * `#main` for the main conversation and the run's id for any other. `workflowFolders()` gives each integration's
    * folder of workflows, `[{ id, folder, tools }]`, which run as routines do with only those tools (`workflows.mjs`).
    * Without it no agent is given anything new.
+   *
+   * `phone` is the user's iPhone (104-phone-notifications): `ready()`, whether it takes messages now, and
+   * `tell({ id, title }, words)`, one agent's words for it, answered with what became of them. Without it no agent
+   * hears of a phone.
    */
-  static async open(root, { createMain, onMainStartup, canDispatchWindowGrant, askQuestion, showDone, showRow, presence, runHarness, harnessWarms, claudeSessionPins = false, sessionEnginePins = false, resolveKeptEngine = null, ownedLifecycle, sessionDependencies, shell, now, intervalMs, signal, onChange = null, onAgentRequestFailure, memoryIndex = null, clipboard, fetch, integrations = null, teamsHome = null, reminders = null } = {}) {
+  static async open(root, { createMain, onMainStartup, canDispatchWindowGrant, askQuestion, showDone, showRow, presence, runHarness, harnessWarms, claudeSessionPins = false, sessionEnginePins = false, resolveKeptEngine = null, ownedLifecycle, sessionDependencies, shell, now, intervalMs, signal, onChange = null, onAgentRequestFailure, memoryIndex = null, clipboard, fetch, integrations = null, teamsHome = null, reminders = null, phone = null } = {}) {
     signal?.throwIfAborted();
     const app = new HobkinApplication();
     app.onChange = onChange;
@@ -629,7 +633,8 @@ export class HobkinApplication {
       app.hobkins = new Hobkins({ runtime: app.runtime, runner: app.runner, root: app.runtime.directory, config: () => app.config, now: app.now, warms,
         canDispatchWindowGrant: canDispatchWindowGrant && (() => canDispatchWindowGrant(app)),
         // What a durable hobkin's `hobkin memory` reaches in its turn, as that hobkin (057-shared-memory).
-        memoryKeeper: owner => app.memoryKeeper(owner) });
+        memoryKeeper: owner => app.memoryKeeper(owner),
+        phone });
       Object.assign(app, { askQuestion, showDone, showRow, presence });
       app.confirmRoutines = new ConfirmRoutines({
         root: app.runtime.directory,

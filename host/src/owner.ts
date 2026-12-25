@@ -43,8 +43,8 @@ export interface OwnerOptions {
   /** Each event of the main session, as Pi emitted it. */
   onSessionEvent: (event: PiSessionEvent) => void
   onAgentRequestFailure?: () => void
-  /** hobkin's other calls into its front end: questions, presence, what to show, reminders, and where images come from. */
-  frontEnd?: Pick<OpenOptions, 'askQuestion' | 'presence' | 'showDone' | 'showRow' | 'clipboard' | 'reminders'>
+  /** hobkin's other calls into its front end: questions, presence, what to show, reminders, the user's iPhone, and where images come from. */
+  frontEnd?: Pick<OpenOptions, 'askQuestion' | 'presence' | 'showDone' | 'showRow' | 'clipboard' | 'reminders' | 'phone'>
   /** What the integrations give agents (tools, hooks, workflows), read each time hobkin opens. Nothing when it gives none. */
   integrations?: () => object | null
   /** Tools the app adds to hobkin's main session, such as `client`. */

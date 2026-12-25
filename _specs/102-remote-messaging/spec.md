@@ -68,7 +68,7 @@ Mac to phone:
 - The phone's session is open to follow messages, and counts as a call only while sound goes through it, and for 5 seconds after. Only a call shows "Remote Active" over the window, keeps voice on the Mac away, and holds back a restart. Voice on the Mac takes over from a phone that is not in a call.
 
 ## Out of scope
-- Notifications while the app is closed. The relay has the pieces, and the Apple key and the sending side do not exist yet.
+- Notifications while the app is closed: 104-phone-notifications.
 - Two phones at once, and a phone during a voice call on the Mac: one remote session, as in `096`.
 - Answering an agent's question sheet, stopping or ending an agent from the phone.
 - Images in messages on the phone. A message says how many it had.

@@ -15,7 +15,7 @@ import type { AutoresearchView } from '../protocol/autoresearch.ts'
 import { KEPT_ASKED_MAX, KEPT_ID_PATTERN, KEPT_NAME_MAX, THEME_SNAPSHOT_PATTERN, type KeptThemes } from '../protocol/theme-history.ts'
 import { AGENT_CANVAS_OWNER } from 'hobkin/src/cli/canvas-owner.mjs'
 import { DRAWING_MAX_BYTES, type CanvasContent, type CanvasSaved, type CanvasState } from '../protocol/canvas.ts'
-import { CHAT_EFFORTS, HOBKIN_ANTIGRAVITY_EFFORTS, HOBKIN_CLAUDE_EFFORTS, HOBKIN_MESSAGE_MAX, HOBKIN_MODES, HOBKIN_TELL_MAX, HOBKIN_TITLE_MAX, type HobkinAntigravityEffort, type HobkinBrief, type HobkinConversation, type HobkinReach, type HobkinSummary, type KeptNote } from '../protocol/hobkins.ts'
+import { CHAT_EFFORTS, HOBKIN_ANTIGRAVITY_EFFORTS, HOBKIN_CLAUDE_EFFORTS, HOBKIN_MESSAGE_MAX, HOBKIN_MODES, HOBKIN_TELL_MAX, HOBKIN_TITLE_MAX, PHONE_WORDS_MAX, type HobkinAntigravityEffort, type HobkinBrief, type HobkinConversation, type HobkinReach, type HobkinSummary, type KeptNote } from '../protocol/hobkins.ts'
 import { CLAUDE_AGENT_KINDS, CLAUDE_EFFORTS, CLAUDE_MODELS, CLAUDE_PERMISSIONS, type ClaudeCodeState } from '../protocol/claude-code.ts'
 import { ANTIGRAVITY_AGENT_KINDS, ANTIGRAVITY_EFFORTS, ANTIGRAVITY_LEVELS, ANTIGRAVITY_MODEL_PATTERN, ANTIGRAVITY_PERMISSIONS, type AntigravityState } from '../protocol/antigravity.ts'
 import { CLAUDE_LEVELS } from '../tiers/claude-code.ts'
@@ -1236,6 +1236,14 @@ export const COMMANDS = {
       'Message a durable hobkin as the main hobkin, never as the user. While it waits the words start its next turn, shown there as from you; while it works they reach the turn in flight when its runner supports mid-turn messages, or wait and start the turn after it. A message needs no answer, and its answer, if it sends one, comes to you as a message. Each thing the user says allows at most three messages between hobkins in all.',
     runs: 'host',
     args: Type.Object({ id: hobkinId, text: words(HOBKIN_TELL_MAX) }, { additionalProperties: false }),
+    hobkin: true,
+  },
+  // What cannot wait until the user is back at the Mac (104-phone-notifications).
+  'phone.tell': {
+    description:
+      "Send the user one notification on their iPhone, which opens this conversation. Only when you cannot go on without them and it is urgent, when something is going wrong that they would want to stop now, or when they asked to be told there. Never for finished work, progress, a report or a question that can wait, and never for what a routine found unless the user lets that routine interrupt them. Say what happened and what you need from them in at most 300 characters. hobkin sends it only while they are away from this Mac, and answers with what became of it. Say the same in your reply.",
+    runs: 'host',
+    args: Type.Object({ text: words(PHONE_WORDS_MAX) }, { additionalProperties: false }),
     hobkin: true,
   },
   // Driving the window for the user: move it to a screen, open the spotlight, step back, or put words in the
@@ -2474,6 +2482,8 @@ export interface CommandResults {
   'hobkin.list': { hobkins: HobkinReach[] }
   /** `started`: the words began its next turn, which is `run`. `queued`: they reached the turn in flight (`run` names it) or wait for it to end (`run` is null). */
   'hobkin.tell': { started: boolean; queued: boolean; run: string | null }
+  /** What became of it, in words for the agent. */
+  'phone.tell': { note: string }
   'view.open': { ok: true }
   'view.spotlight': { ok: true }
   'view.back': { ok: true }

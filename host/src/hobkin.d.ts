@@ -203,6 +203,8 @@ declare module 'hobkin/src/cli/application.mjs' {
     showDone?: (row?: unknown) => void
     showRow?: (target: { tab: string; report?: unknown }) => void
     presence?: () => { seenAt: number; away: boolean; occupied: boolean }
+    /** The user's iPhone (104-phone-notifications): whether it takes messages now, and one agent's words for it, answered with what became of them. A runtime from before ignores it. */
+    phone?: { ready: () => boolean; tell: (from: { id: string; title: string }, words: string) => Promise<string> }
     onChange?: (snapshot: HobkinSnapshot) => void
     /** A live agent request ended in error, before its possible retry. No history or error content. */
     onAgentRequestFailure?: () => void
@@ -546,6 +548,21 @@ declare module 'hobkin/src/cli/learning/store.mjs' {
 
 declare module 'hobkin/src/cli/learning/commands.mjs' {
   export function runLearningCommand(root: string, args: ['clear', 'all']): { cleared: 'all' }
+}
+
+declare module 'hobkin/src/cli/confirm-routine.mjs' {
+  export interface MacUse {
+    isUnlocked: boolean
+    /** Milliseconds since the last key, click or movement, or null when the Mac does not say. */
+    idleMs: number | null
+  }
+  /** What `ioreg -n Root -d1` and `ioreg -c IOHIDSystem` say about who is at the Mac. */
+  export function macUse(consoleText: string, hidText: string): MacUse
+}
+
+declare module 'hobkin/src/cli/pending.mjs' {
+  /** How long after a sign of the user hobkin counts them as there. */
+  export const PRESENT_MS: number
 }
 
 declare module 'hobkin/src/cli/config.mjs' {

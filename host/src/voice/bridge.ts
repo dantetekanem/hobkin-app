@@ -104,7 +104,7 @@ export interface ObservedHostSnapshot {
     subagentMachine?: unknown
     turns?: number
     last?: { status?: string; said?: string; at?: string } | null
-    waiting?: { seen?: boolean } | null
+    waiting?: { since?: string; seen?: boolean } | null
   }>
   runs?: ReadonlyArray<{
     id: string
@@ -472,6 +472,7 @@ export class VoiceBridge {
     const p = channel.lease.principal, current = () => requireLivePrincipal(p), baseSeat = this.options.remoteSeat
     current()
     if (!baseSeat) throw Error('Restricted voice seat unavailable')
+    channel = { ...channel, notices: !!baseSeat.phone?.notices }
     const saved = this.settings?.readRaw()
     const voice = saved?.voice ?? VOICE_NAME_DEFAULT
     const thinking = saved?.thinking ?? VOICE_THINKING_DEFAULT

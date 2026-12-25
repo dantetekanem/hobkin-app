@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { carryOutAnswer } from '../src/cli/answer.mjs';
 import { openCheck } from '../src/cli/checks.mjs';
-import { CONFIRM_KIND, ConfirmRoutines, parseMacUserActivity, sanitizeCommandOutput } from '../src/cli/confirm-routine.mjs';
+import { CONFIRM_KIND, ConfirmRoutines, macUse, parseMacUserActivity, sanitizeCommandOutput } from '../src/cli/confirm-routine.mjs';
 import { openDecisions, tickDecisionDefaults } from '../src/cli/decisions.mjs';
 import { changeSchedule, parseSchedule } from '../src/cli/schedules.mjs';
 
@@ -83,6 +83,9 @@ test('parseMacUserActivity requires unlocked console session and recent HID inpu
   assert.equal(parseMacUserActivity(unlocked, staleHid, 120000), false);
   assert.equal(parseMacUserActivity(locked, freshHid, 120000), false);
   assert.equal(parseMacUserActivity('', freshHid, 120000), false);
+  assert.equal(parseMacUserActivity(unlocked, '', 120000), false);
+  assert.deepEqual(macUse(locked, staleHid), { isUnlocked: false, idleMs: 300000 });
+  assert.deepEqual(macUse(unlocked, ''), { isUnlocked: true, idleMs: null });
 });
 
 test('sanitizeCommandOutput strips ANSI escapes and control bytes', () => {
