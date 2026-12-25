@@ -36,6 +36,14 @@ export default {
       description: 'Permanently delete one confirmed, finished conference.', runs: 'host', privateWindow: true,
       args: object({ room: id, revision: Type.Integer({ minimum: 1 }), confirm: Type.Literal(true) }),
     },
+    'conference-room.approve-swarm': {
+      description: 'Restore the agents of one proposed swarm conference and open its room.', runs: 'host', privateWindow: true,
+      args: object({ proposal: id, confirm: Type.Literal(true) }),
+    },
+    'conference-room.dismiss-swarm': {
+      description: 'Discard one proposed swarm conference.', runs: 'host', privateWindow: true,
+      args: object({ proposal: id }),
+    },
     'conference-room.control': {
       description: 'Guide, defer, change the duration, approve an extension or confirm a stop.', runs: 'host', privateWindow: true,
       args: object({ room: id, action: Type.Union([

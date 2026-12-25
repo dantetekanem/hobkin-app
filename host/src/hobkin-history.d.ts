@@ -40,4 +40,6 @@ declare module 'hobkin/src/cli/reports.mjs' {
   /** Hides the reports from every inventory and removes their saved text. hobkin's own delete; it cannot be undone. */
   export function deleteReports(root: string, ids: readonly string[]): Set<string>
   export function deletedReportIds(root: string): Set<string>
+  /** Reads the saved full text of one report by run id, falling back to `fallback` if absent. */
+  export function readReport(root: string, id: string, fallback?: string): string
 }

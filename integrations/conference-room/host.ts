@@ -8,7 +8,8 @@ import { object } from './protocol.ts'
 import { Coordinator, type Access } from './coordinator.ts'
 import { Journal } from './journal.ts'
 import { readSources } from './sources.ts'
-import { participantTools } from './tools.ts'
+import { SwarmProposals } from './swarm-proposals.ts'
+import { participantTools, swarmTools } from './tools.ts'
 
 const request = object({ ...invitationFields, project: Type.Optional(Type.String({ maxLength: 4096 })), minutes: Type.Optional(minutes) })
 
@@ -52,6 +53,8 @@ const host: HostPartFactory = context => {
       mkdirSync(folder, { recursive: true, mode: 0o700 })
       coordinator = new Coordinator(new Journal(join(folder, 'rooms.sqlite')), agents, context.changed, {
         readSources:(project,ids,signal)=>readSources(root,project,ids,signal),
+        proposals: new SwarmProposals(join(folder, 'swarm-proposals.json')),
+        log: context.log,
       })
       coordinator.start()
     }
@@ -73,9 +76,11 @@ const host: HostPartFactory = context => {
       'conference-room.watch': (args: {room?:string;version?:string}) => current().watch(args),
       'conference-room.create': (args: CreateRoom) => current().create(args),
       'conference-room.delete': (request: DeleteRoom) => current().remove(request),
+      'conference-room.approve-swarm': ({proposal,confirm}: {proposal:string;confirm:true}) => current().approveSwarm(proposal,confirm),
+      'conference-room.dismiss-swarm': ({proposal}: {proposal:string}) => current().dismissSwarm(proposal),
       'conference-room.control': ({room,action}: {room:string;action:OwnerAction}) => current().control(room,action),
     },
-    tools: [invitation(() => current().candidates(), input => current().create(input)), ...participantTools(current)],
+    tools: [invitation(() => current().candidates(), input => current().create(input)), ...swarmTools(current), ...participantTools(current)],
     pauseBlocker: () => coordinator?.hasSessions ? 'Finish or stop the active conference before turning off Conference Room.' : undefined,
     async close() { await coordinator?.close() },
   }

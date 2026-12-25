@@ -1,11 +1,17 @@
-import { deleteReports } from 'hobkin/src/cli/reports.mjs'
+import { deleteReports, readReport } from 'hobkin/src/cli/reports.mjs'
 import { readShortReports, setShortReports } from 'hobkin/src/cli/short-reports.mjs'
 import { reportReadStates } from 'hobkin/src/cli/telemetry.mjs'
 import type { createClientTool } from './client-tool.ts'
 import { Unavailable, type HostHandlers } from './commands.ts'
+import { exportReportPdf } from './reports/export-pdf.ts'
 
 interface ReportRow {
   id: string
+  title?: string
+  body?: string
+  at?: string | number
+  kind?: string
+  scheduleId?: string
   readState?: unknown
   read?: unknown
 }
@@ -61,6 +67,30 @@ export function reportHandlers({ app }: { app: () => ReportApp }): HostHandlers 
       if (!isListed(current, id)) throw new Unavailable("That report is not in hobkin's list any more.")
       deleteReports(current.runtime.directory, [id])
       return { id, deleted: true }
+    },
+    'report.exportPdf': async ({ id, path }) => {
+      const current = app()
+      const row = listedReports(current).find(report => report.id === id)
+      if (!row) throw new Unavailable("That report is not in hobkin's list any more.")
+      const root = current.runtime.directory
+      const markdown = readReport(root, id, typeof row.body === 'string' ? row.body : '')
+      if (!markdown.trim()) throw new Unavailable('That report has no content to export.')
+      const kind = typeof row.kind === 'string' && row.kind.trim()
+        ? row.kind
+        : row.scheduleId === 'conference-room'
+          ? 'conference'
+          : row.scheduleId?.startsWith('session.')
+            ? 'session'
+            : 'report'
+      return exportReportPdf({
+        root,
+        id,
+        title: typeof row.title === 'string' && row.title.trim() ? row.title : 'Hobkin Report',
+        markdown,
+        at: row.at,
+        kind,
+        ...(path ? { outputPath: path } : {}),
+      })
     },
     'report.read': ({ id, dwellMs }) => {
       const current = app()

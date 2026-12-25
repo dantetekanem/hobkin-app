@@ -1,8 +1,9 @@
-import { ArrowRight, ChevronDown, MessagesSquare, Trash } from 'lucide-react'
+import { ArrowRight, ChevronDown, FileDown, MessagesSquare, Trash } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
+import { runCommand } from '@/lib/host/client.ts'
 import { useHost } from '@/lib/host/hooks.ts'
 import { cn } from '@/lib/utils.ts'
 import { formatRunCost, formatRunDuration } from './how-it-ran.ts'
@@ -17,6 +18,47 @@ import { useStill } from './still.ts'
 import { useReports, watchReportRead } from './store.ts'
 import { clockTime, dayLabel, timeOf } from './time.ts'
 import { kindIconOf } from './Tone.tsx'
+
+const SAVED_PDF_MS = 12_000
+
+type PdfExport = { status: 'idle' } | { status: 'exporting' } | { status: 'saved'; path: string } | { status: 'failed'; message: string }
+
+const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+/** The open report's PDF export. Moving to another report forgets it, and an answer that comes late is dropped. */
+function usePdfExport(reportId: string) {
+  const [pdf, setPdf] = useState<PdfExport>({ status: 'idle' })
+  const asked = useRef(0)
+
+  useEffect(() => {
+    asked.current += 1
+    setPdf({ status: 'idle' })
+  }, [reportId])
+
+  useEffect(() => {
+    if (pdf.status !== 'saved') return
+    const timer = setTimeout(() => setPdf({ status: 'idle' }), SAVED_PDF_MS)
+    return () => clearTimeout(timer)
+  }, [pdf])
+
+  const answer = (turn: number, next: PdfExport) => {
+    if (turn === asked.current) setPdf(next)
+  }
+  const failed = (turn: number) => (error: unknown) => answer(turn, { status: 'failed', message: reasonOf(error) })
+
+  return {
+    pdf,
+    start: () => {
+      const turn = ++asked.current
+      setPdf({ status: 'exporting' })
+      void runCommand('report.exportPdf', { id: reportId }).then(({ path }) => answer(turn, { status: 'saved', path }), failed(turn))
+    },
+    open: (path: string) => {
+      const turn = asked.current
+      void runCommand('file.open', { path }).catch(failed(turn))
+    },
+  }
+}
 
 interface ReaderProps {
   report: Report
@@ -35,8 +77,8 @@ interface ReaderProps {
 
 /**
  * A report, open: full-width plain text inside its card beside the list. One line at the top carries the source,
- * timestamp, run facts and "How it ran" alongside Next unread, Discuss and Delete (which asks inline first, with
- * Keep it under the pointer). No boxes, no "Critical"/"Useful" labels, no close button.
+ * timestamp, run facts and "How it ran" alongside Next unread, Export PDF, Discuss and Delete (which asks inline
+ * first, with Keep it under the pointer). No boxes, no "Critical"/"Useful" labels, no close button.
  */
 export function Reader({
   report,
@@ -62,6 +104,8 @@ export function Reader({
     setSaved(null)
     setConfirmingDelete(false)
   }, [report.id])
+
+  const pdfExport = usePdfExport(report.id)
 
   useEffect(() => {
     if (deleteAsk > 0 && onDelete) setConfirmingDelete(true)
@@ -140,6 +184,10 @@ export function Reader({
             }}
             onNextUnread={onNextUnread}
             onReply={onReply}
+            pdf={pdfExport.pdf}
+            canExport={!sample && link === 'open' && pdfExport.pdf.status !== 'exporting'}
+            onExportPdf={pdfExport.start}
+            onOpenPdf={pdfExport.open}
             onAskDelete={onDelete ? () => setConfirmingDelete(true) : undefined}
             onConfirmDelete={() => {
               setConfirmingDelete(false)
@@ -166,6 +214,10 @@ function TopBar({
   onOpenSaved,
   onNextUnread,
   onReply,
+  pdf,
+  canExport,
+  onExportPdf,
+  onOpenPdf,
   onAskDelete,
   onConfirmDelete,
   onCancelDelete,
@@ -178,6 +230,10 @@ function TopBar({
   onOpenSaved: () => void
   onNextUnread?: () => void
   onReply: () => void
+  pdf: PdfExport
+  canExport: boolean
+  onExportPdf: () => void
+  onOpenPdf: (path: string) => void
   onAskDelete?: () => void
   onConfirmDelete: () => void
   onCancelDelete: () => void
@@ -237,6 +293,18 @@ function TopBar({
           </>
         ) : (
           <>
+            {pdf.status === 'saved' ? (
+              <span role="status" className="mr-1 inline-flex items-center gap-2 rounded-full bg-muted py-0.5 pr-1 pl-3 text-[13px] whitespace-nowrap">
+                Saved PDF
+                <Button variant="outline" size="xs" tabIndex={-1} onClick={() => onOpenPdf(pdf.path)} title={pdf.path} className="rounded-full">
+                  Open
+                </Button>
+              </span>
+            ) : pdf.status === 'failed' ? (
+              <span role="alert" title={pdf.message} className="mr-1 max-w-[220px] truncate text-[13px] text-bad">
+                {pdf.message}
+              </span>
+            ) : null}
             {hasNextUnread && onNextUnread ? (
               <Button variant="outline" size="sm" tabIndex={-1} onClick={onNextUnread} title="Next unread report (n)" className="rounded-full">
                 Next unread
@@ -244,6 +312,14 @@ function TopBar({
                 <Kbd>n</Kbd>
               </Button>
             ) : null}
+            <Button variant="outline" size="sm" tabIndex={-1} onClick={onExportPdf} disabled={!canExport} title="Export report as PDF" className="rounded-full">
+              <FileDown className="size-[15px]" aria-hidden="true" />
+              {/* Both labels hold the same cell, so the button keeps its width while it works. */}
+              <span className="grid justify-items-center *:[grid-area:1/1]">
+                <span className={cn(pdf.status === 'exporting' && 'invisible')}>Export PDF</span>
+                <span className={cn(pdf.status !== 'exporting' && 'invisible')}>Exporting…</span>
+              </span>
+            </Button>
             <Button size="sm" tabIndex={-1} onClick={onReply} data-chat-context-kind="report" data-chat-context-id={report.id} title="Discuss with hobkin (r)" className="rounded-full">
               <MessagesSquare className="size-[15px]" aria-hidden="true" />
               Discuss

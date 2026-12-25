@@ -1,16 +1,19 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useHost } from '@/lib/host/hooks.ts'
-import { create, erase, watch } from '../client.ts'
-import type { DeleteRoom, RoomHeader, Screen } from '../contract.ts'
+import { approveSwarm, create, dismissSwarm, erase, watch } from '../client.ts'
+import type { DeleteRoom, RoomHeader, Screen, SwarmApproval } from '../contract.ts'
 import { Badge, Empty, Icon } from './Elements.tsx'
 import { CreateConference } from './CreateRoom.tsx'
 import { RoomView } from './RoomView.tsx'
+import { SwarmProposalCard } from './SwarmProposalCard.tsx'
 import { clockTime, displayError, isArchived, matchRooms, roomStatus, roomTone, shortDate, watchScreen, type Watch } from './model.ts'
 import './styles.css'
 
-function Library({ rooms, query, setQuery, open, start, connected, requestDelete }: {
+function Library({ rooms, query, setQuery, open, start, connected, requestDelete, children }: {
   rooms: RoomHeader[]; query: string; setQuery: (query: string) => void; open: (id: string) => void; start: () => void; connected: boolean
   requestDelete?: (room: RoomHeader) => void
+  /** What waits for the user, above the history. */
+  children?: ReactNode
 }) {
   const visible = matchRooms(rooms, query)
   function list(title: string, items: RoomHeader[]) {
@@ -35,6 +38,7 @@ function Library({ rooms, query, setQuery, open, start, connected, requestDelete
       <div><span className="cr-eyebrow"><i/> Shared workspace</span><h1>Conference Room</h1><p>Bring your agents together to examine evidence, debate proposals, and reach a decision.</p></div>
       <button className="cr-button cr-button--primary" type="button" onClick={start} disabled={!connected}><Icon name="plus"/> New conference</button>
     </header>
+    {children}
     <div className="cr-history-heading"><h2>Room history</h2><label className="cr-search"><Icon name="search"/><input type="search" placeholder="Search conferences…" aria-label="Search conferences" value={query} onChange={event => setQuery(event.currentTarget.value)}/></label></div>
     {visible.length ? <div className="cr-history">{list('In session', visible.filter(room => !isArchived(room.status)))}{list('Archive', visible.filter(room => isArchived(room.status)))}</div> : <div className="cr-panel">
       <Empty icon={query.trim() ? 'search' : 'room'} title={query.trim() ? 'No matching conferences' : 'No conferences yet'}>
@@ -52,6 +56,8 @@ export default function ConferenceRoom() {
 }
 
 type Erase = (request: DeleteRoom) => Promise<void>
+interface Swarm { approve: (proposal: string) => Promise<SwarmApproval>; dismiss: (proposal: string) => Promise<void> }
+const hostSwarm: Swarm = { approve: approveSwarm, dismiss: dismissSwarm }
 
 function ConfirmDelete({ target, erase, dismiss }: { target: RoomHeader; erase: Erase; dismiss: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -92,7 +98,7 @@ function ConfirmDelete({ target, erase, dismiss }: { target: RoomHeader; erase: 
   </dialog>
 }
 
-export function ConferencePage({ watch, erase }: { watch: Watch; erase: Erase }) {
+export function ConferencePage({ watch, erase, swarm = hostSwarm }: { watch: Watch; erase: Erase; swarm?: Swarm }) {
   const [target, setTarget] = useState<RoomHeader>()
   const [page, setPage] = useState<{ kind: 'library' } | { kind: 'create' } | { kind: 'room'; id: string }>({ kind: 'library' })
   const roomId = page.kind === 'room' ? page.id : undefined
@@ -116,13 +122,23 @@ export function ConferencePage({ watch, erase }: { watch: Watch; erase: Erase })
   const open = (id: string) => setPage({ kind: 'room', id })
   const online = current && !error
   const ready = online && !screen?.problem
+  const proposals = screen?.proposals ?? []
+  const proposer = (id: string) => id === 'main' ? 'the main chat' : screen?.agents.find(agent => agent.id === id)?.name ?? `agent ${id}`
+  async function approve(proposal: string) {
+    const { roomId } = await swarm.approve(proposal)
+    // Restoring takes a while. Do not pull the user out of another room they opened meanwhile.
+    setPage(old => old.kind === 'library' ? { kind: 'room', id: roomId } : old)
+  }
 
   return <div className="cr-app">
     {(error || (current && screen?.problem)) && <div className="cr-problem" role="alert"><span>{error ? `Connection interrupted. ${error}` : screen?.problem}</span>{error && <button className="cr-button cr-button--small" type="button" onClick={() => setAttempt(value => value + 1)}>Reconnect</button>}</div>}
-    {page.kind === 'library' ? screen ? <Library rooms={screen.rooms} requestDelete={online ? setTarget : undefined} query={query} setQuery={setQuery} open={open} start={() => setPage({ kind: 'create' })} connected={ready}/>
+    {page.kind === 'library' ? screen ? <Library rooms={screen.rooms} requestDelete={online ? setTarget : undefined} query={query} setQuery={setQuery} open={open} start={() => setPage({ kind: 'create' })} connected={ready}>
+        {proposals.length > 0 && <section className="cr-swarms" aria-label="Conference proposals">{proposals.map(proposal => <SwarmProposalCard key={proposal.id} proposal={proposal}
+          by={proposer(proposal.parentId)} connected={online} approve={() => approve(proposal.id)} dismiss={() => swarm.dismiss(proposal.id)}/>)}</section>}
+      </Library>
       : <div className="cr-loading" role="status">{error ? 'Room history is unavailable.' : 'Opening Conference Room…'}</div>
       : page.kind === 'create' ? <CreateConference agents={screen?.agents ?? []} back={back} connected={ready} submit={async input => open(await create(input))}/>
-      : room ? <RoomView key={room.id} room={room} back={back} connected={ready} requestDelete={online ? () => setTarget(room) : undefined}/>
+      : room ? <RoomView key={room.id} room={room} proposals={proposals.length} back={back} connected={ready} requestDelete={online ? () => setTarget(room) : undefined}/>
       : <div className="cr-column cr-shell-empty"><button className="cr-button cr-button--plain" type="button" onClick={back}><Icon name="back"/> Room history</button><div className="cr-loading" role="status">{error || current ? 'This conference is unavailable.' : 'Opening conference…'}</div></div>}
     {target && online && <ConfirmDelete key={'delete:' + target.id} target={target} erase={erase} dismiss={() => setTarget(old => old === target ? undefined : old)}/>}
   </div>

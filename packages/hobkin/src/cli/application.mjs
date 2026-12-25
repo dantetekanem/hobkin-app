@@ -474,6 +474,8 @@ export class HobkinApplication {
     app.teamsAgents = new TeamsAgents({
       now: app.now,
       onAgentRequestFailure,
+      // What each agent of a leading agent did, and its session, kept so a conference can bring it back (`swarm-restore.mjs`).
+      onSwarmAgent: agent => app.hobkins?.recordSwarmAgent(agent),
       onChange: () => app.requestRefresh(true),
       // On recovery a displayed run can already have a report. A teams lifecycle names its own dispatch rather than
       // joining the parent run or taking on any helper custody or cost.

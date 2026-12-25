@@ -3,7 +3,7 @@ import { ConferenceBridge } from './conference-bridge.mjs';
 import { RestrictedSessions, enforceHold, releaseHold, withIntegrationReturn } from './restricted-sessions.mjs';
 import { waitingPlacement } from './chat-waiting-placement.mjs';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -41,6 +41,7 @@ import { answerMemoryRequest, MEMORY_REQUESTS } from './memory-command.mjs';
 import { answerRequest, takeRequests } from './hobkin-tell.mjs';
 import { reviewActionGuidance } from './review-command.mjs';
 import { contextField, lastContext, savedContext, sessionFileBytes } from './context-meter.mjs';
+import { claudeSessionFile, copyPiSession, defaultClaudeProjectsDir, piSession, recordSwarmAgent } from './swarm-restore.mjs';
 
 /**
  * Durable hobkins: the hobkins the user starts with Command+N in the window and talks to directly. Each is one record in
@@ -443,6 +444,13 @@ function requireRoom(records) {
   }
 }
 
+/** Two hobkins must never write to one conversation, so what one was restored from is taken until it ends. */
+function requireFree(records, session, name) {
+  const taken = Object.values(records).find(record => record.state !== 'ended'
+    && (record.restoredFrom === session || `claude:${record.engineSession}` === session));
+  if (taken) throw Error(`${name} is already restored as ${taken.title}. End that hobkin first.`);
+}
+
 function sessionAvailable(record) {
   if (!record.turns) return true;
   if (record.compute?.machine || ['claude', 'antigravity'].includes(record.engine.kind)) return typeof record.engineSession === 'string' && !!record.engineSession.trim();
@@ -511,8 +519,8 @@ export class Hobkins {
    * `config` gives hobkin's configuration as it was opened; a turn reads the tiers fresh and falls back to it. `warms`
    * says the runner's harness takes a request to start a process ahead of its turn (`warm` below).
    */
-  constructor({ runtime, runner, root, config, now = Date.now, warms = false, memoryKeeper, home = homedir(), autoresearchMissing = checkAutoresearch, canDispatchWindowGrant }) {
-    Object.assign(this, { runtime, runner, root, config, now, warms, home, autoresearchMissing, canDispatchWindowGrant });
+  constructor({ runtime, runner, root, config, now = Date.now, warms = false, memoryKeeper, home = homedir(), autoresearchMissing = checkAutoresearch, canDispatchWindowGrant, claudeProjectsDir = defaultClaudeProjectsDir() }) {
+    Object.assign(this, { runtime, runner, root, config, now, warms, home, autoresearchMissing, canDispatchWindowGrant, claudeProjectsDir });
     // What a hobkin's memory tools reach, as that hobkin (057-shared-memory). hobkin's own posts its changes in Chat.
     this.memoryKeeper = memoryKeeper ?? (owner => memoryHandler(root, owner, { now: () => new Date(this.now()).getTime() }));
     // Each hobkin's index of memories as its process was first started with it while hobkin runs, and what it was told since.
@@ -693,6 +701,81 @@ export class Hobkins {
     // A bound create-and-wait enrolls a conversation only; unlike a window launch, it must not start a process.
     else if (!guard) this.warm(record);
     return { id: record.id, run: record.run };
+  }
+
+  /** Keeps what one agent of a leading agent did, and its session (`swarm-restore.mjs`). `TeamsAgents` says it as `onSwarmAgent`. */
+  recordSwarmAgent(agent) {
+    recordSwarmAgent(this.root, agent.parentId, agent, { claudeProjectsDir: this.claudeProjectsDir });
+  }
+
+  /** What a restored subagent starts as, checked against its real session on disk. It changes nothing. */
+  #restored({ name, cwd, engine, piSessionFile, claudeSessionId, summary } = {}) {
+    const title = named(name);
+    if (!title) throw Error('A restored agent needs its name.');
+    const runsOn = engineOf(engine);
+    const fields = { title, cwd: folder(cwd), engine: runsOn, said: clip(summary) || 'Restored from swarm work.' };
+    if (runsOn.kind === 'pi') {
+      const session = piSession(piSessionFile);
+      if (!session) throw Error(`The saved Pi session of ${title} is unavailable.`);
+      return { ...fields, piSessionFile, engineSession: null, restoredFrom: `pi:${session.id ?? piSessionFile}` };
+    }
+    if (runsOn.kind === 'claude') {
+      if (!claudeSessionFile(cwd, claudeSessionId, this.claudeProjectsDir)) throw Error(`The Claude Code session of ${title} is unavailable.`);
+      return { ...fields, engineSession: claudeSessionId, restoredFrom: `claude:${claudeSessionId}` };
+    }
+    throw Error('Only a Pi or Claude Code session can be restored.');
+  }
+
+  /** Throws unless every one of these could be restored now, all together. */
+  checkRestores(specs) {
+    this.starting();
+    const open = Object.values(this.records).filter(record => record.state !== 'ended').length;
+    if (open + specs.length > MOST_HOBKINS) throw Error(`There is room for ${Math.max(0, MOST_HOBKINS - open)} more hobkins, not ${specs.length}. End some first.`);
+    const sessions = new Set();
+    for (const spec of specs) {
+      const { restoredFrom, title } = this.#restored(spec);
+      requireFree(this.records, restoredFrom, title);
+      if (sessions.has(restoredFrom)) throw Error(`${title} shares one session with another agent chosen. Choose only one of them.`);
+      sessions.add(restoredFrom);
+    }
+  }
+
+  /**
+   * Opens the real session of an ended subagent as a durable hobkin that waits for its next message. Only the host calls
+   * it, with a session it verified. A Pi session is copied, so the one kept stays as it was; Claude Code resumes its own.
+   */
+  async restoreFromSubagent(spec) {
+    this.starting();
+    const { said, piSessionFile, restoredFrom, ...fields } = this.#restored(spec);
+    requireRoom(this.records);
+    requireFree(this.records, restoredFrom, fields.title);
+    let id, sessionFile;
+    do {
+      id = randomBytes(4).toString('hex');
+      sessionFile = join(this.root, 'hobkins', `${id}.jsonl`);
+    } while (this.records[id] || existsSync(sessionFile));
+    try {
+      if (piSessionFile) copyPiSession(piSessionFile, sessionFile);
+      const at = this.at();
+      await this.change(hobkins => {
+        this.starting();
+        requireRoom(hobkins);
+        requireFree(hobkins, restoredFrom, fields.title);
+        if (hobkins[id]) throw Error('That id was just taken. Try again.');
+        hobkins[id] = {
+          id, ...fields, titleBy: 'user', sessionFile, restoredFrom, createdAt: at,
+          // Its work so far counts as its first turn, so its next one goes on from the session.
+          turns: 1, run: null, state: 'waiting',
+          last: { status: 'completed', said, at },
+          waiting: { since: at, seen: false },
+          count: randomUUID(),
+        };
+      });
+    } catch (error) {
+      if (!this.records[id]) rmSync(sessionFile, { force: true });
+      throw error;
+    }
+    return { id, title: fields.title };
   }
 
   /** A window confirmation or a local Autoresearch handoff continues the latest completed user turn. */

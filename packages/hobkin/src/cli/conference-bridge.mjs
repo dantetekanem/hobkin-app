@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { turnRunId } from './hobkin-ids.mjs';
 import { assertPromptBytes, promptByteLimit } from './prompt-bounds.mjs';
+import { checkSwarmParent, listSwarmCandidates, resolveRestorableSwarm, restoredEngine } from './swarm-restore.mjs';
 
 const ROOM = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const BUSY_RETRY_MS = 50;
@@ -13,6 +14,8 @@ const STOP_SETTLE_MS = 5000;
 const FACILITATOR_MS = 300_000;
 const REPORT_MS = 600_000;
 const STOPPED = 'The conference turn was stopped.';
+const FEWEST_RESTORED = 3;
+const MOST_RESTORED = 10;
 
 /** Settles once `promise` does or `signal` aborts, whichever is first, and leaves no listener behind. */
 function settledOrAborted(promise, signal) {
@@ -87,6 +90,11 @@ export class ConferenceBridge {
         const state = await this.h.runtime.state();
         return Boolean(state.runs?.[`conference:${roomId}`]);
       },
+      listSwarm: async parentId => {
+        lifetime.throwIfAborted();
+        return listSwarmCandidates(this.h.root, checkSwarmParent(parentId), { claudeProjectsDir: this.h.claudeProjectsDir });
+      },
+      restoreSwarm: (parentId, keys, signal) => this.#restoreSwarm(parentId, keys, signal, lifetime),
     };
   }
 
@@ -167,6 +175,41 @@ export class ConferenceBridge {
     const interrupted = run?.status === 'interrupted';
     const error = run?.result?.error ?? run?.error ?? (interrupted ? STOPPED : 'The turn did not finish.');
     return { status: interrupted ? 'interrupted' : 'failed', text, error: String(error) };
+  }
+
+  /** Brings back the subagents an agent spawned, each on its own real session: all of them, or none. */
+  async #restoreSwarm(parentId, keys, signal, lifetime) {
+    const { h } = this;
+    const cancelled = signal ? AbortSignal.any([lifetime, signal]) : lifetime;
+    cancelled.throwIfAborted();
+    checkSwarmParent(parentId);
+    if (!Array.isArray(keys) || keys.length < FEWEST_RESTORED || keys.length > MOST_RESTORED) {
+      throw Error(`Choose ${FEWEST_RESTORED} to ${MOST_RESTORED} agents to restore.`);
+    }
+    const agents = resolveRestorableSwarm(h.root, parentId, keys, { claudeProjectsDir: h.claudeProjectsDir }).map(record => ({
+      key: record.key,
+      spec: {
+        name: record.name, cwd: record.cwd, engine: restoredEngine(record), summary: record.summary,
+        piSessionFile: record.piSessionFile, claudeSessionId: record.claudeSessionId,
+      },
+    }));
+    // Everything is checked before the first one is created.
+    h.checkRestores(agents.map(({ spec }) => spec));
+    const restored = [];
+    try {
+      for (const { key, spec } of agents) {
+        cancelled.throwIfAborted();
+        const { id, title } = await h.restoreFromSubagent(spec);
+        restored.push({ key, id, name: title });
+      }
+      cancelled.throwIfAborted();
+    } catch (error) {
+      const ended = await Promise.allSettled(restored.map(({ id }) => h.end(id)));
+      const left = restored.filter((_, index) => ended[index].status === 'rejected');
+      if (left.length) throw Error(`${error.message} These could not be ended again: ${left.map(({ name }) => name).join(', ')}.`, { cause: error });
+      throw error;
+    }
+    return restored;
   }
 
   /** One tool-free answer on the user's `high` tier. It is no agent's turn, so it shows in no chat. */

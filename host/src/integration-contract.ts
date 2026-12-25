@@ -241,6 +241,39 @@ export interface ConferenceReportBrief {
   reviewed: string
 }
 
+/** One subagent spawned by a leading agent, with verified session-restorability facts. */
+export interface SwarmCandidate {
+  /** Stable id for this subagent run (e.g. `${team}/${name}/${runId}`). */
+  key: string
+  /** Parent durable agent id (`a1b2c3d4`) or `main` that spawned it. */
+  parentId: string
+  name: string
+  role: string
+  cwd: string
+  engine: 'pi' | 'claude' | 'antigravity' | 'unknown'
+  model: string
+  effort: string
+  status: 'completed' | 'failed' | 'running' | 'unknown'
+  /** What the agent was asked and what it produced/changed. */
+  task: string
+  summary: string
+  changedPaths?: string[]
+  /** True ONLY when the subagent's real session file exists on disk and can be restored intact. */
+  restorable: boolean
+  /** Human-readable reason when restorable is false. */
+  unrestorableReason?: string
+  /** Opaque host-verified session pointer (never trusted from user/agent input). */
+  sessionKind?: 'pi' | 'claude'
+  completedAt?: number
+}
+
+export interface RestoredSwarmAgent {
+  key: string
+  /** Newly created durable agent id (8 hex chars, no `durable:` prefix). */
+  id: string
+  name: string
+}
+
 /** Interactive durable agent bridge for bundled Conference Room: full tools intact, no read-only lock, plus high-tier facilitator helper. */
 export interface ConferenceAgents {
   list(): ConferenceMember[]
@@ -249,6 +282,8 @@ export interface ConferenceAgents {
   facilitate(request: ConferenceFacilitatorRequest): Promise<{ text: string; model: string; effort: string }>
   delegateReport(brief: ConferenceReportBrief, signal: AbortSignal): Promise<void>
   hasReport?(roomId: string): Promise<boolean>
+  listSwarm?(parentId: string): Promise<SwarmCandidate[]>
+  restoreSwarm?(parentId: string, keys: readonly string[], signal: AbortSignal): Promise<RestoredSwarmAgent[]>
 }
 
 export interface HostContext {

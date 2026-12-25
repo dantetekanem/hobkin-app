@@ -50,6 +50,7 @@ test('the bundled switch gates invitations and native activity, protects a live 
     await app.setRunning(manifest.id, true)
     expect(app.catalog()[0]?.agentActivity).toBe(true)
     expect(runtime.tools().map(t=>[t.name,t.agents])).toEqual([[tool,['main','durable']],
+      ['conference_room_list_swarm',['main','durable']], ['conference_room_propose_swarm',['main','durable']],
       ...['join','say','propose','vote','note','read'].map(name => ['conference_room_' + name, ['durable']])])
     const {room} = JSON.parse((await runtime.callTool(tool,args,call)).text)
     expect(room).toBeString()

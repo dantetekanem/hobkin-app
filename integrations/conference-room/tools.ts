@@ -1,8 +1,9 @@
 import { Type, type TSchema } from 'typebox'
-import { defineTool, type AgentTool, type ToolRun } from '#host/integration-contract.ts'
-import type { Room, SeatAction } from './contract.ts'
+import { defineTool, type AgentTool, type SwarmCandidate, type ToolRun } from '#host/integration-contract.ts'
+import type { Room, SeatAction, SwarmProposal, SwarmProposalInput } from './contract.ts'
 import { discussion } from './discussion.ts'
 import { currentTopic } from './journal-domain.ts'
+import { invitationFields, minutes } from './integration.ts'
 import { line, object } from './protocol.ts'
 
 /** The room as one of its members may touch it. Both calls refuse anyone who has no seat. */
@@ -135,6 +136,64 @@ export function participantTools(floor: () => Floor): AgentTool<any>[] {
       execute({ room }, run) {
         const by = speaker(run)
         return JSON.stringify(summary(floor().read(room, by), by))
+      },
+    }),
+  ]
+}
+
+/** What a lead may ask about the agents it started. Neither call can restore one or open a room. */
+export interface SwarmDesk {
+  listSwarm(parentId: string): Promise<SwarmCandidate[]>
+  proposeSwarm(parentId: string, input: SwarmProposalInput): Promise<SwarmProposal>
+}
+
+const lead = Type.Optional(Type.String({ minLength: 1, maxLength: 128, description: 'Whose swarm: main, or a durable agent’s handle such as durable:1a2b3c4d. Your own when left out.' }))
+
+/** The lead whose swarm a call is about: the caller, unless it names another. */
+export function swarmParent({ agent: caller, signal }: ToolRun, given?: string) {
+  signal?.throwIfAborted()
+  const own = caller === '#main' ? 'main' : /^hobkin:([a-f0-9]{8}):\d+$/.exec(caller)?.[1]
+  if (!own) throw Error('Only the main chat or a durable agent can look at a swarm.')
+  if (given === undefined) return own
+  const named = /^(?:#?(main)|(?:durable:|hobkin:)?([a-f0-9]{8}))$/.exec(given.trim())
+  if (!named) throw Error('Name main or a durable agent’s handle, such as durable:1a2b3c4d.')
+  return named[1] ?? named[2]!
+}
+
+export function swarmTools(desk: () => SwarmDesk): AgentTool<any>[] {
+  const tool = <P extends TSchema>(given: Omit<AgentTool<P>, 'agents'>) => defineTool<P>({ ...given, agents: ['main', 'durable'] })
+  return [
+    tool({
+      name: 'list_swarm',
+      description: 'List the subagents you started, or that another lead started: what each one did, the files it changed, and whether its own session can really be restored for a conference. Read-only.',
+      parameters: object({ agent: lead }),
+      async execute({ agent }, run) {
+        const parentId = swarmParent(run, agent)
+        const agents = await desk().listSwarm(parentId)
+        const restorableCount = agents.filter(a => a.restorable).length
+        return JSON.stringify({
+          parentId, total: agents.length, restorableCount, canProposeConference: restorableCount >= 3,
+          agents: agents.map(({ key, name, engine, model, effort, status, summary, changedPaths, restorable, unrestorableReason, sessionKind }) =>
+            ({ key, name, engine, model, effort, status, summary: cut(summary), changedPaths, restorable, unrestorableReason, sessionKind })),
+        })
+      },
+    }),
+    tool({
+      name: 'propose_swarm',
+      description: 'Propose a conference between 3–10 finished subagents of one swarm, with an individual role and agenda for each. Call conference_room_list_swarm first and use its keys. Every participant must be restorable, or nothing is proposed. The user sees the proposal in Conference Room with the work each agent did. No agent comes back and no room opens until the user approves it there. List each separate deliverable in outputs. Pass project, an absolute folder, only when the discussion is about its files. Default 180 minutes.',
+      parameters: object({
+        title: invitationFields.title, goal: invitationFields.goal, outputs: invitationFields.outputs, reportOnly: invitationFields.reportOnly,
+        minutes: Type.Optional(minutes), project: Type.Optional(Type.String({ maxLength: 4096 })), agent: lead,
+        participants: Type.Array(object({ key: line(400), role: line(120), agenda: line(1600) }), { minItems: 3, maxItems: 10 }),
+      }),
+      async execute({ agent, ...input }, run) {
+        const { id, status, title, participants, excluded } = await desk().proposeSwarm(swarmParent(run, agent), input)
+        return JSON.stringify({
+          proposalId: id, status, title,
+          participants: participants.map(({ key, name, role, sessionKind }) => ({ key, name, role, sessionKind })),
+          excluded: excluded.map(({ key, name, reason }) => ({ key, name, reason })),
+          note: 'Pending user approval in Conference Room. No agents were respawned yet.',
+        })
       },
     }),
   ]

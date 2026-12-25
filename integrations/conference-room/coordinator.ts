@@ -1,5 +1,6 @@
-import type { ConferenceAgents, RestrictedAgents, RestrictedGroup } from '#host/integration-contract.ts'
-import type { CreateRoom, DeleteRoom, OwnerAction, Room, RoomHeader, Screen, Seat, SeatAction, SystemAction } from './contract.ts'
+import type { ConferenceAgents, RestoredSwarmAgent, RestrictedAgents, RestrictedGroup, SwarmCandidate } from '#host/integration-contract.ts'
+import { notInvited } from './contract.ts'
+import type { CreateRoom, DeleteRoom, OwnerAction, Room, RoomHeader, Screen, Seat, SeatAction, SwarmApproval, SwarmProposal, SwarmProposalInput, SwarmProposalParticipant, SystemAction } from './contract.ts'
 import { facilitate } from './facilitator.ts'
 import { afterReportBrief, moderate } from './moderator.ts'
 import type { Sources } from './evidence-review.ts'
@@ -7,6 +8,7 @@ import { lstat, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { Library } from './research.ts'
 import { AgentActivity } from './agent-activity.ts'
+import { SwarmProposals } from './swarm-proposals.ts'
 
 interface Store {
   create(input: CreateRoom, seats: Seat[]): Room
@@ -22,6 +24,9 @@ interface Store {
 }
 interface Services {
   readSources?(project:string, ids:string[], signal:AbortSignal):Promise<Sources|undefined>
+  /** Where proposals are kept. Without it they end with this coordinator. */
+  proposals?: SwarmProposals
+  log?(line: string): void
 }
 /** Agents in their own chats with all their tools, or the older seats held on read-only branches. */
 export type Access = { conference: ConferenceAgents } | RestrictedAgents
@@ -41,6 +46,16 @@ interface Session {
 }
 const ended = (room: RoomHeader) => room.status === 'cancelled' || room.status === 'completed'
 const message = (e: unknown) => e instanceof Error ? e.message.slice(0, 280) : 'Discussion interrupted.'
+const excerpt = (text: string) => text.length > 4000 ? text.slice(0, 4000) + '…' : text
+
+/** An empty path is a room about no folder. */
+async function projectFolder(folder: string) {
+  if (!folder) return ''
+  if (!isAbsolute(folder)) throw Error('Use a full project path.')
+  const project = await realpath(folder).catch(() => '')
+  if (!project || !(await stat(project)).isDirectory()) throw Error('That folder does not exist.')
+  return project
+}
 
 /** The desktop owns the only mutation channel. The journal, not model output, owns the room's state. */
 export class Coordinator {
@@ -60,9 +75,13 @@ export class Coordinator {
   private readonly services:Services
   private readonly lifetime=new AbortController()
   private reserving=0
+  private readonly proposals: SwarmProposals
+  /** Proposals whose approval is running now. */
+  private readonly approving = new Set<string>()
 
   constructor(store: Store, access: Access, changed: () => void = () => {}, services: Services = {}) {
     this.services=services
+    this.proposals = services.proposals ?? new SwarmProposals()
     this.changed = changed
     this.store = store
     if ('conference' in access) this.access = this.conference = access.conference
@@ -127,6 +146,7 @@ export class Coordinator {
       })
     }
     return { version:this.version, agents:this.candidates(), rooms,
+      proposals: this.proposals.list().filter(p => p.status === 'pending'),
       ...(selected ? {room:selected} : {}), ...(this.problem ? {problem:this.problem.text} : {}) }
   }
 
@@ -136,12 +156,113 @@ export class Coordinator {
     finally { this.reserving-- }
   }
 
+  private swarm() {
+    if (this.closed) throw Error('Conference Room is closed.')
+    const { listSwarm, restoreSwarm } = this.conference ?? {}
+    if (!listSwarm || !restoreSwarm) throw Error('This build of Hobkin cannot restore a swarm’s agents.')
+    return { list: listSwarm.bind(this.conference), restore: restoreSwarm.bind(this.conference) }
+  }
+
+  /** The agents one lead started. One counts as restorable only when the host knows which kind of session it left. */
+  async listSwarm(parentId: string): Promise<SwarmCandidate[]> {
+    return (await this.swarm().list(parentId)).map(agent => agent.restorable && !agent.sessionKind
+      ? { ...agent, restorable: false, unrestorableReason: 'Its session type could not be verified.' } : agent)
+  }
+
+  /** Saves a request for the user. Restores nobody and opens no room. */
+  async proposeSwarm(parentId: string, input: SwarmProposalInput): Promise<SwarmProposal> {
+    const { participants: wanted } = input
+    const chosen = new Map(wanted.map(item => [item.key, item]))
+    if (chosen.size !== wanted.length) throw Error('Choose distinct agents. No proposal was created.')
+    if (wanted.length > 10) throw Error('Choose at most 10 agents. No proposal was created.')
+    const agents = await this.listSwarm(parentId)
+    const found = new Map(agents.map(agent => [agent.key, agent]))
+    const participants: SwarmProposalParticipant[] = []
+    const refused: string[] = []
+    for (const { key, role, agenda } of wanted) {
+      const agent = found.get(key)
+      if (!agent) refused.push(`${key}: not in this swarm.`)
+      else if (!agent.restorable || !agent.sessionKind) refused.push(`${agent.name} (${key}): ${agent.unrestorableReason ?? 'its session cannot be restored.'}`)
+      else participants.push({ key, name: agent.name, role, agenda, model: agent.model, effort: agent.effort,
+        engine: agent.engine === 'pi' || agent.engine === 'claude' ? agent.engine : agent.sessionKind,
+        sessionKind: agent.sessionKind, summary: excerpt(agent.summary), ...(agent.changedPaths && { changedPaths: agent.changedPaths }) })
+    }
+    if (refused.length) throw Error(`These agents cannot be restored: ${refused.join(' ')} No proposal was created.`)
+    if (participants.length < 3) {
+      const able = agents.filter(agent => agent.restorable).length
+      throw Error(`A swarm conference needs at least 3 restorable agents. You chose ${participants.length}, and this swarm has ${able}. No proposal was created.`)
+    }
+    const proposal: SwarmProposal = {
+      id: crypto.randomUUID(), parentId, title: input.title, goal: input.goal, outputs: input.outputs ?? [], reportOnly: input.reportOnly === true,
+      minutes: input.minutes ?? 180, project: await projectFolder(input.project ?? ''), createdAt: Date.now(), status: 'pending', participants,
+      excluded: agents.filter(agent => !chosen.has(agent.key)).map(agent => ({ key: agent.key, name: agent.name, engine: agent.engine, summary: excerpt(agent.summary),
+        reason: agent.restorable ? notInvited : agent.unrestorableReason ?? 'Its session cannot be restored.' })),
+    }
+    if (this.closed) throw Error('Conference Room is closed.')
+    this.proposals.create(proposal)
+    this.updated()
+    return proposal
+  }
+
+  private pendingProposal(id: string) {
+    if (this.closed) throw Error('Conference Room is closed.')
+    if (this.approving.has(id)) throw Error('This conference is already starting.')
+    const proposal = this.proposals.get(id)
+    if (!proposal) throw Error('This conference proposal no longer exists.')
+    if (proposal.status !== 'pending') throw Error(`This conference proposal was already ${proposal.status}.`)
+    return proposal
+  }
+
+  /** The user's own press. Nothing awaits before the proposal is claimed, so a second press cannot restore anyone again. */
+  async approveSwarm(id: string, confirm: true): Promise<SwarmApproval> {
+    if (confirm !== true) throw Error('Confirm this conference before it starts.')
+    const proposal = this.pendingProposal(id)
+    this.approving.add(id)
+    this.reserving++
+    try {
+      const { title, goal, outputs, reportOnly, minutes, participants } = proposal
+      // Anything that could stop the room must fail before an agent comes back.
+      const project = await projectFolder(proposal.project)
+      const agents = await this.restoreParticipants(proposal)
+      const invites = participants.map(({ key, role, agenda }) => ({ id: agents.find(agent => agent.key === key)!.id, role, agenda }))
+      const roomId = await this.create({ title, goal, project, minutes, outputs, reportOnly, web: true, invites })
+      this.record(() => this.proposals.markApproved(id, roomId))
+      this.updated()
+      return { proposalId: id, roomId, agents }
+    } finally {
+      this.reserving--
+      this.approving.delete(id)
+    }
+  }
+
+  private async restoreParticipants({ id, parentId, participants }: SwarmProposal): Promise<RestoredSwarmAgent[]> {
+    const { restore } = this.swarm()
+    // An earlier press may have restored them and then failed to open the room. Seat those agents, not copies of them.
+    const before = this.proposals.restored(id)
+    const present = new Set(this.candidates().map(agent => agent.id))
+    if (before?.every(agent => present.has(agent.id))) return before
+    const restored = await restore(parentId, participants.map(p => p.key), this.lifetime.signal)
+    const agents = participants.flatMap(({ key }) => restored.find(agent => agent.key === key) ?? [])
+    if (new Set(agents.map(agent => agent.id)).size !== participants.length) throw Error('Not every agent could be restored. The conference did not start.')
+    this.record(() => this.proposals.keepRestored(id, agents))
+    return agents
+  }
+
+  /** What was done stands even when the disk refuses to note it. */
+  private record(save: () => void) {
+    try { save() } catch (error) { this.services.log?.(`could not save a swarm proposal: ${message(error)}`) }
+  }
+
+  dismissSwarm(id: string) {
+    this.pendingProposal(id)
+    this.proposals.markDismissed(id)
+    this.updated()
+  }
+
   /** Nobody is reserved. An agent that is busy or being talked to answers its conference turn when it is free. */
   private async invite(agents: ConferenceAgents, { title, goal, minutes, invites, outputs, reportOnly, project: folder }: CreateRoom) {
     if (this.closed) throw Error('Conference Room is closed.')
-    if (folder && !isAbsolute(folder)) throw Error('Use a full project path.')
-    const project = folder ? await realpath(folder).catch(() => '') : ''
-    if (folder && !(project && (await stat(project)).isDirectory())) throw Error('That folder does not exist.')
+    const project = await projectFolder(folder)
     if (this.closed) throw Error('Conference Room is closed.')
     const known = new Map(agents.list().map(m => [m.id, m]))
     const seats = invites.map(({ id, role, agenda }) => {

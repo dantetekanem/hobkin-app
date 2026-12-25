@@ -179,7 +179,7 @@ test('only a member speaking from its own durable turn can touch a room', async 
     await expect(world.call(cost, name, { ...given, room: 'missing' })).rejects.toThrow(/Unknown conference/)
   }
   expect((await world.read()).revision).toBe(before.revision)
-  expect(world.part.tools!.map(t => `${t.name}: ${t.agents?.join(' ')}`)).toEqual(['invite: main durable', ...['join', 'say', 'propose', 'vote', 'note', 'read'].map(name => `${name}: durable`)])
+  expect(world.part.tools!.map(t => `${t.name}: ${t.agents?.join(' ')}`)).toEqual(['invite: main durable', 'list_swarm: main durable', 'propose_swarm: main durable', ...['join', 'say', 'propose', 'vote', 'note', 'read'].map(name => `${name}: durable`)])
 })
 
 test('objections that never end get one answer and a vote, not a loop', async () => {

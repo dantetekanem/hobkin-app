@@ -2153,6 +2153,12 @@ export const COMMANDS = {
     args: Type.Object({ id: words(256) }, { additionalProperties: false }),
     hobkin: true,
   },
+  'report.exportPdf': {
+    description: 'Export one listed report as a formatted multi-page PDF into Downloads (or an explicit .pdf path) using native macOS WebKit.',
+    runs: 'host',
+    args: Type.Object({ id: words(256), path: Type.Optional(words(4096)) }, { additionalProperties: false }),
+    hobkin: true,
+  },
   'report.read': {
     description: 'Record a report read when opened by the user or after three seconds in its reader. This never completes its action.',
     runs: 'host',
@@ -2631,6 +2637,7 @@ export interface CommandResults {
   'routine.delete': { id: string; deleted: true }
   /** What hobkin said of the answer, and whether the item went to the main agent in Chat and stays open until done. */
   'report.delete': { id: string; deleted: true }
+  'report.exportPdf': { path: string; bytes: number }
   'report.read': { ok: true }
   'reports.readAll': { marked: number }
   'short-reports.read': { on: boolean }

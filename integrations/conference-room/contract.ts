@@ -141,10 +141,54 @@ export type SystemAction =
   | { type: 'facilitator_close_vote'; motion: string }
   | { type: 'facilitator_block'; topic: string; text: string }
   | { type: 'facilitator_report'; report: string }
+/** One agent of a finished swarm whose own session the host can reopen, and what it would do in the conference. */
+export interface SwarmProposalParticipant {
+  key: string
+  name: string
+  role: string
+  agenda: string
+  engine: 'pi' | 'claude'
+  model: string
+  effort: string
+  sessionKind: 'pi' | 'claude'
+  summary: string
+  changedPaths?: string[]
+}
+export interface SwarmExcludedAgent { key: string; name: string; engine: string; summary: string; reason: string }
+/** The reason kept for an agent that could be restored, but that the proposal leaves out. */
+export const notInvited = 'Restorable, but not invited to this conference.'
+/** A conference an agent asks for. Nothing is restored and no room opens until the user approves it. */
+export interface SwarmProposal {
+  id: string
+  parentId: string
+  title: string
+  goal: string
+  outputs: string[]
+  reportOnly: boolean
+  minutes: number
+  project: string
+  createdAt: number
+  status: 'pending' | 'approved' | 'dismissed'
+  roomId?: string
+  participants: SwarmProposalParticipant[]
+  excluded: SwarmExcludedAgent[]
+}
+export interface SwarmProposalInput {
+  title: string
+  goal: string
+  outputs?: string[]
+  reportOnly?: boolean
+  minutes?: number
+  project?: string
+  participants: { key: string; role: string; agenda: string }[]
+}
+export interface SwarmApproval { proposalId: string; roomId: string; agents: { key: string; id: string; name: string }[] }
 export interface Screen {
   version: string
   agents: Candidate[]
   rooms: RoomHeader[]
+  /** Only the ones waiting for the user. */
+  proposals?: SwarmProposal[]
   room?: Room
   problem?: string
 }

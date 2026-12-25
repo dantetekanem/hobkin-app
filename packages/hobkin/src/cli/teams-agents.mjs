@@ -2,6 +2,8 @@ import { open, readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
+import { isTurnRunId } from './hobkin-ids.mjs';
+import { MAIN_AGENT } from './integrations.mjs';
 import { JobActivity } from './job-activity.mjs';
 
 /**
@@ -83,8 +85,8 @@ export class TeamsAgents {
   publishedText = '{}';
   dirty = false;
 
-  constructor({ teamsDir = defaultTeamsDir(), now = Date.now, onChange = () => {}, onReport = () => {}, onPerformance = () => {}, onAgentRequestFailure, schedule = defaultSchedule, mostSteps = 16 } = {}) {
-    Object.assign(this, { teamsDir, now, onChange, onReport, onPerformance, onAgentRequestFailure, schedule, mostSteps });
+  constructor({ teamsDir = defaultTeamsDir(), now = Date.now, onChange = () => {}, onReport = () => {}, onPerformance = () => {}, onAgentRequestFailure, onSwarmAgent, schedule = defaultSchedule, mostSteps = 16 } = {}) {
+    Object.assign(this, { teamsDir, now, onChange, onReport, onPerformance, onAgentRequestFailure, onSwarmAgent, schedule, mostSteps });
   }
 
   /** One event of a run's own Pi, as hobkin received it. It is only read: nothing in it is changed or kept whole. */
@@ -408,6 +410,7 @@ export class TeamsAgents {
           row.performanceRecorded = true;
           try { this.onPerformance({ ...performance, teamsAgent: { ...performance.teamsAgent, parentRunId: id } }); } catch { /* Display evidence cannot fail execution. */ }
         }
+        if (facts?.swarm) this.keepSwarmAgent(id, run, row, facts);
         const event = facts?.returnEvent;
         if (!event || row.returnedReport === event.message.details.reportId) continue;
         row.returnedReport = event.message.details.reportId;
@@ -423,6 +426,29 @@ export class TeamsAgents {
     this.snapshot();
     if ([...this.runs.values()].some(run => this.watched(run))) this.due();
     return this.publishedText !== before;
+  }
+
+  /** Tells what is known of an agent the main chat or a durable hobkin spawned, once for each thing that changed. */
+  keepSwarmAgent(id, run, row, facts) {
+    const parentId = leaderOf(id);
+    if (!this.onSwarmAgent || !parentId) return;
+    const { state } = this.standing(run, row, facts);
+    const status = { done: 'completed', failed: 'failed', running: 'running', queued: 'running' }[state] ?? 'unknown';
+    const ended = status === 'completed' || status === 'failed';
+    const agent = fields({
+      ...facts.swarm,
+      parentId,
+      status,
+      model: facts.swarm.model ?? row.model,
+      effort: facts.swarm.effort ?? row.thinking,
+      task: row.task || facts.prompt || '',
+      summary: facts.report?.summary ?? row.summary ?? '',
+      completedAt: ended ? timeOf(facts.report?.createdAt) ?? row.endedAt : undefined,
+    });
+    const text = JSON.stringify(agent);
+    if (row.swarmKept === text) return;
+    row.swarmKept = text;
+    try { this.onSwarmAgent(agent); } catch { /* What is kept for later cannot fail execution. */ }
   }
 
   /** A run still running, or one with an agent teams still lists as running, is read again. */
@@ -486,7 +512,7 @@ export class TeamsAgents {
       const ownRuntime = runtime && (!runId || runtime.lifecycleRunId === runId);
       const fence = member && runId && await this.json(join(dir, 'lifecycle', 'quarantine', `${row.name}.json`));
       const quarantined = fence?.team === team && fence.agent === row.name && fence.runId === runId;
-      const { requestFailures, ...session } = runId ? await this.session(join(dir, 'agent-sessions', row.name, runId)) : NO_SESSION;
+      const { requestFailures, sessionFile, ...session } = runId ? await this.session(join(dir, 'agent-sessions', row.name, runId)) : NO_SESSION;
       // These are newly observed records of the exact lifecycle the live spawn named, not existing session history.
       if (this.onAgentRequestFailure && !this.closed && row.lifecycle === runId && runId) {
         for (const { id, at } of requestFailures ?? []) {
@@ -517,8 +543,27 @@ export class TeamsAgents {
           tokens: Number.isFinite(report.tokensUsed) ? report.tokensUsed : session.tokens,
           teamsAgent: fields({ id: member.agentId, name: row.name, runId, status: report.status, harnessKind: harness?.kind }),
         });
+      // Its session is named only by teams' own files for this exact run, so a hobkin can keep it (`swarm-restore.mjs`).
+      const recovery = report?.metadata?.recoverySessionFile;
+      const piSessionFile = harness ? undefined : sessionFile ?? (typeof recovery === 'string' ? recovery : undefined);
+      const { model: ranModel, thinking } = member ? ranOn(member) : {};
       facts.set(row, {
         performance,
+        swarm: runId && fields({
+          key: `${team}/${row.name}/${runId}`,
+          runId,
+          name: row.name,
+          role: member?.role ?? report?.role ?? 'agent',
+          cwd: member?.cwd ?? report?.cwd,
+          // With its member gone, only a Pi session of its own says what it ran on. What was kept before stays otherwise.
+          engine: harness ? (harness.kind === 'claude' ? 'claude' : 'unknown') : member || piSessionFile ? 'pi' : undefined,
+          model: ranModel ?? cut(report?.model, MODEL_CHARS),
+          effort: thinking ?? cut(report?.thinking, LEVEL_CHARS),
+          changedPaths: report?.changedPaths ?? report?.result?.changedPaths,
+          piSessionFile,
+          claudeSessionId: harness?.kind === 'claude' ? report?.result?.sessionId ?? member.sessionId : undefined,
+          startedAt: timeOf(report?.startedAt) ?? timeOf(member?.joinedAt),
+        }),
         report: report && { status: report.status, createdAt: report.createdAt, summary: cut(report.summary, 400) },
         returnEvent: persistedReturn(row, report),
         member: member && { active: member.isActive !== false && !quarantined, joinedAt: timeOf(member.joinedAt) },
@@ -562,7 +607,7 @@ export class TeamsAgents {
 
   /**
    * What the agent's own Pi session says, from the end of its newest file: its last steps, kept as hobkin keeps any
-   * agent's, and how many tokens its context held at its last whole response.
+   * agent's, and how many tokens its context held at its last whole response. `sessionFile` is that file.
    */
   async session(dir) {
     try {
@@ -573,7 +618,7 @@ export class TeamsAgents {
       const { size, mtimeMs } = await stat(path);
       const known = this.files.get(path);
       if (known?.size === size && known.mtimeMs === mtimeMs) return known.value;
-      const value = sessionOf(await tail(path, size), this.mostSteps);
+      const value = { ...sessionOf(await tail(path, size), this.mostSteps), sessionFile: path };
       this.files.set(path, { size, mtimeMs, value });
       return value;
     } catch {
@@ -587,6 +632,9 @@ export class TeamsAgents {
     this.waiting = null;
   }
 }
+
+/** Who leads a run's agents: the main chat, or the durable hobkin whose turn it is. Any other run leads none that are kept. */
+const leaderOf = runId => (runId === MAIN_AGENT ? 'main' : isTurnRunId(runId) ? runId.split(':')[1] : undefined);
 
 /** Require the exact lifecycle (and group, if any) named by the parent's own spawn result. */
 function persistedReturn(row, report) {

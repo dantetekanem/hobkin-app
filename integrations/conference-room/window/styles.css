@@ -80,6 +80,36 @@
 .cr-app .cr-room-row-icon, .cr-app .cr-row-arrow { color: var(--hb-muted); }
 .cr-app .cr-motto { padding-top: 18px; font-size: 11px; color: var(--hb-muted); }
 
+/* A proposed conference. Its agents are plain rows, so the title and the decision stay the loudest things. */
+.cr-app .cr-swarms { display: grid; gap: 12px; margin-top: 14px; }
+.cr-app .cr-swarm { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding: clamp(14px, 2.4cqi, 24px); border-color: color-mix(in oklab, var(--hb-accent) 37%, var(--hb-border-strong)); overflow-wrap: anywhere; }
+.cr-app .cr-swarm > header { display: grid; gap: 6px; }
+.cr-app .cr-swarm h2 { font-size: 20px; }
+.cr-app .cr-swarm h3 { font-size: 14px; }
+.cr-app .cr-swarm summary { cursor: pointer; }
+.cr-app .cr-swarm ul:not(.cr-swarm-agents) { margin-top: 4px; font-size: 12px; }
+.cr-app .cr-swarm :is(.cr-swarm-outputs, .cr-swarm-files) ul { list-style: disc; padding-inline-start: 16px; }
+.cr-app .cr-swarm-agent { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; padding-block: 12px; }
+.cr-app .cr-swarm-agent + .cr-swarm-agent { border-top: 1px solid var(--hb-border); }
+.cr-app .cr-swarm-agent-head { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 8px; }
+.cr-app .cr-swarm-agent-head > span:not(.cr-badge) { font-size: 12px; color: var(--hb-muted); }
+.cr-app .cr-swarm-agent-head .cr-badge { align-self: center; margin-inline-start: auto; }
+.cr-app .cr-swarm-agent dl { display: grid; gap: 4px; margin-top: 5px; font-size: 13px; }
+.cr-app .cr-swarm-agent dl > div { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 8px; }
+.cr-app .cr-swarm-agent dt { color: var(--hb-muted); }
+.cr-app .cr-swarm-agent dd { margin: 0; }
+.cr-app .cr-swarm-work > summary { list-style: none; }
+.cr-app .cr-swarm-work > summary::-webkit-details-marker { display: none; }
+.cr-app .cr-swarm-work > summary > span { display: block; }
+.cr-app .cr-swarm-work:not([open]) > summary > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.cr-app .cr-swarm-work > summary::after { content: 'Show all'; color: var(--hb-muted); font-size: 12px; }
+.cr-app .cr-swarm-work[open] > summary::after { content: 'Show less'; }
+.cr-app .cr-swarm-files > summary, .cr-app .cr-swarm-excluded { font-size: 12px; color: var(--hb-muted); }
+.cr-app .cr-swarm-excluded li + li { margin-top: 4px; }
+.cr-app .cr-swarm > footer { display: flex; flex-wrap: wrap; gap: 8px; }
+/* Wide enough for both of its labels, so Dismiss stays where it is. */
+.cr-app .cr-swarm > footer .cr-button--primary { min-width: 216px; }
+
 .cr-app .cr-workshop-head { padding-block: 12px 21px; }
 .cr-app .cr-workshop-head h1 { font-size: clamp(1.9em, 4cqi, 2.65em); }
 .cr-app .cr-workshop-grid { display: grid; align-items: start; grid-template-columns: minmax(0, .86fr) minmax(0, 1.14fr); gap: 14px; margin: 0; padding: 0; border: none; min-inline-size: 0; }

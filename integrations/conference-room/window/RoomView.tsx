@@ -179,8 +179,10 @@ function Notebook({ room, person, entry }: { room: Room; person: (id: string) =>
   </div>
 }
 
-export function RoomView({ room, connected, back, requestDelete }: {
+export function RoomView({ room, connected, back, requestDelete, proposals = 0 }: {
   room: Room; connected: boolean; back: () => void; requestDelete?: () => void
+  /** Proposed conferences waiting in the history. */
+  proposals?: number
 }) {
   const agenda = hasAgenda(room)
   const reported = hasOwnerReport(room)
@@ -281,7 +283,7 @@ export function RoomView({ room, connected, back, requestDelete }: {
 
   return <div className="cr-room cr-column scroll-quiet" ref={root} tabIndex={-1} onKeyDown={onKeyDown}>
     <header className="cr-room-header">
-      <div className="cr-room-overline"><button type="button" className="cr-button cr-button--plain" onClick={back}><Icon name="back"/> Room history</button></div>
+      <div className="cr-room-overline"><button type="button" className="cr-button cr-button--plain" onClick={back}><Icon name="back"/> Room history</button>{proposals > 0 && <Badge tone="accent">{proposals} {proposals === 1 ? 'proposal' : 'proposals'} waiting</Badge>}</div>
       <div className="cr-room-title-line">
         <div className="cr-room-title"><h1>{room.title}</h1><Badge tone={connected ? roomTone(room.status) : 'quiet'} dot>{connected ? roomStatus[room.status] : 'Offline'}</Badge></div>
         {!canStop && requestDelete && <button type="button" className="cr-button cr-button--danger-quiet" onClick={requestDelete}><Icon name="trash"/> Delete room</button>}

@@ -1,7 +1,7 @@
 import { useView } from '@/app/view-store.ts'
 import { runnerFor } from '@/integration/commands.ts'
 import { hostStore } from '@/lib/host/client.ts'
-import type { CreateRoom, DeleteRoom, OwnerAction, Screen } from './contract.ts'
+import type { CreateRoom, DeleteRoom, OwnerAction, Screen, SwarmApproval } from './contract.ts'
 import manifest from './integration.ts'
 import { agentTarget, type Watch } from './window/model.ts'
 
@@ -10,6 +10,8 @@ const run = runnerFor<{
   'conference-room.create': string
   'conference-room.control': void
   'conference-room.delete': void
+  'conference-room.approve-swarm': SwarmApproval
+  'conference-room.dismiss-swarm': void
 }>()(manifest)
 
 // Native commands have no wire cancellation. The host bounds the wait; watchScreen discards late replies.
@@ -19,6 +21,8 @@ export const watch: Watch = (room, version, signal) => {
 }
 export const create = (input: CreateRoom) => run('conference-room.create', input)
 export const control = (room: string, action: OwnerAction) => run('conference-room.control', { room, action })
+export const approveSwarm = (proposal: string) => run('conference-room.approve-swarm', { proposal, confirm: true })
+export const dismissSwarm = (proposal: string) => run('conference-room.dismiss-swarm', { proposal })
 
 export const currentScreen = () => useView.getState().screen === manifest.screens[0].id
 
