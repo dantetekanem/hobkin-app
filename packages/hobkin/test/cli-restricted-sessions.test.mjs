@@ -428,3 +428,96 @@ test('release aborts outstanding model work and fences late output and stale rel
   await assert.rejects(second.ask(pi, 's', 'p', new AbortController().signal));
   assert.match(h.records[pi].integrationReturn, /interrupted/);
 });
+
+test('bundled conference-room runs tool-free turns directly on existing Claude and Pi durable sessions with live state and clean abort', async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-conf-live-')));
+  removeAfterTests(root);
+  initialize(root, { cwd: root });
+  const project = join(root, 'research');
+  mkdirSync(project);
+  const requests = [];
+  const eventsSeen = [];
+  const gate = Promise.withResolvers();
+  let holdNext = false;
+  const app = await HobkinApplication.open(root, {
+    createMain: fakePi(root).createMain, intervalMs: 60000,
+    runHarness: async (request, options) => {
+      requests.push(request);
+      options?.onEvent?.({ type: 'message_update', message: { role: 'assistant', content: [{ type: 'thinking', thinking: 'Weighing evidence' }] } });
+      if (holdNext) {
+        await new Promise(resolve => request.signal?.addEventListener('abort', resolve, { once: true }));
+        return { status: 'interrupted', text: '', error: 'Cancelled.' };
+      }
+      if (request.harness === 'claude') {
+        return { status: 'completed', text: '{"type":"say","text":"Holding firm"}', model: 'claude-code/claude-opus-5-6', effort: request.effort, sessionId: '3e616f5a-5ce5-45f0-94c7-bf17218cd8d3', cost: null };
+      }
+      return { status: 'completed', text: '{"type":"say","text":"Pi reply"}', model: request.model, effort: request.effort, sessionId: null, cost: null };
+    },
+  });
+  t.after(() => app.close());
+  const h = app.hobkins;
+  const origOnActivity = h.runner.onActivity.bind(h.runner);
+  h.runner.onActivity = (runId, event) => { eventsSeen.push([runId, event.type]); return origOnActivity(runId, event); };
+  const opus = (await h.start({ cwd: project, engine: { kind: 'claude', model: 'opus', effort: 'max' }, title: 'Specialist A' })).id;
+  const pi = (await h.start({ cwd: project, engine: { kind: 'pi', model: 'openai-codex/gpt-6.3-astra', effort: 'medium' }, title: 'Specialist B' })).id;
+  const fresh = (await h.start({ cwd: project, engine: { kind: 'claude', model: 'opus', effort: 'max' }, title: 'Zero Turns' })).id;
+  // Give opus & pi one completed prior research turn so opus has a real engineSession.
+  await h.say(opus, { text: 'Initial research' });
+  await h.ending.get(opus);
+  await h.say(pi, { text: 'Initial Pi research' });
+  await h.ending.get(pi);
+  assert.equal(h.records[opus].engineSession, '3e616f5a-5ce5-45f0-94c7-bf17218cd8d3');
+  assert.equal(h.restricted.list().find(m => m.id === opus).turns, 1);
+  assert.equal(h.restricted.list().find(m => m.id === fresh).turns, 0);
+
+  const access = h.restricted.bind('conference-room', new AbortController().signal, true);
+  const group = await access.reserve(project, [opus, pi, fresh], { reportOnly: false });
+
+  // Claude turn resumes its real session with conferenceTurn: true, effort: max, clean label.
+  const cRes = await group.ask(opus, 'Conference rules', '{"stage":"opening"}', new AbortController().signal, { label: 'Opening position & agenda' });
+  assert.equal(cRes.text, '{"type":"say","text":"Holding firm"}');
+  assert.equal(cRes.effort, 'max');
+  const cReq = requests.at(-1);
+  assert.equal(cReq.conferenceTurn, true);
+  assert.equal(cReq.resume, '3e616f5a-5ce5-45f0-94c7-bf17218cd8d3');
+  assert.deepEqual(cReq.claude, { model: 'opus', effort: 'max' });
+  assert.equal(cReq.effort, 'max');
+  assert.equal(cReq.sessionFile, h.records[opus].sessionFile);
+  assert.equal(h.records[opus].state, 'waiting');
+  assert.equal(h.records[opus].turns, 2);
+  const cTurn = (await h.read(opus)).turns.at(-1);
+  assert.equal(cTurn.asked, 'Opening position & agenda');
+  assert.deepEqual(cTurn.from, { kind: 'conference', id: 'conference-room', title: 'Conference Room' });
+  assert.ok(eventsSeen.some(([id]) => id === cTurn.run));
+
+  // Pi turn resumes its real sessionFile with --no-tools / --no-extensions in buildInvocation.
+  const pRes = await group.ask(pi, 'Conference rules', '{"stage":"opening"}', new AbortController().signal, { label: 'Opening position & agenda' });
+  assert.equal(pRes.text, '{"type":"say","text":"Pi reply"}');
+  const pReq = requests.at(-1);
+  assert.equal(pReq.conferenceTurn, true);
+  assert.equal(pReq.sessionFile, h.records[pi].sessionFile);
+  const piInv = buildInvocation(pReq, h.root);
+  assert.ok(piInv.args.includes('--session'));
+  assert.ok(piInv.args.includes(h.records[pi].sessionFile));
+  assert.ok(piInv.args.includes('--no-tools'));
+  assert.ok(piInv.args.includes('--no-extensions'));
+
+  // Zero-turn agent runs a conference turn; while active it shows state='working' and blocks external say/wake.
+  holdNext = true;
+  const inflight = group.ask(fresh, 'Conference rules', '{"stage":"opening"}', new AbortController().signal, { label: 'Opening' });
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(h.records[fresh].state, 'working');
+  assert.ok(h.records[fresh].run);
+  await assert.rejects(h.say(fresh, { text: 'Interrupt!' }), /read-only/);
+  assert.equal(await h.wake(fresh, { text: 'Schedule', from: { kind: 'schedule' } }), null);
+
+  // Release aborts in-flight turn, waits for it to return to waiting, and does NOT launch work on 0-prior-turn agent.
+  const rel = group.release('Done', { room: '015b332d-da08-4a72-87f6-3446cd4476ae', steps: [{ id: fresh, decision: 'D1', step: 'Do not start' }] });
+  await assert.rejects(inflight);
+  await rel;
+  assert.equal(h.records[fresh].state, 'waiting');
+  assert.equal(h.records[fresh].run, null);
+  assert.equal(h.records[fresh].readOnlyHold, undefined);
+  assert.equal(h.records[fresh].turns, 1);
+  gate.resolve();
+});

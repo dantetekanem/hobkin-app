@@ -7,6 +7,7 @@ export interface Candidate {
   effort: string
   engine: 'pi' | 'claude'
   percent: number
+  turns?: number
   pet?: string
 }
 export interface Invite { id: string; role: string; agenda: string }
@@ -14,6 +15,8 @@ export interface ResearchPolicy {
   isolated?: boolean
   reportOnly?: boolean
   requireSources?: boolean
+  /** Existing durable agents already hold completed context; skip new research and go straight to opening + agenda. */
+  noResearch?: boolean
   /** Host-derived, never accepted from a participant or an invitation. */
   prepared?: boolean
   outputs?: string[]

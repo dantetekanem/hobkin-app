@@ -73,3 +73,16 @@ test('stop aborts all answer branches immediately and leaves a readable archive 
   await coordinator.close()
   expect(released).toHaveLength(1)
 })
+
+test('existing agents with completed turns automatically enter noResearch mode without source.json', async () => {
+  const preparedAgents = agents.map(agent => ({ ...agent, turns: 2 }))
+  const { coordinator, waiting } = setup(preparedAgents)
+  try {
+    const id = await coordinator.create({ ...input, reportOnly: true })
+    await waiting.promise
+    const screen = await coordinator.watch({ room: id })
+    expect(screen.room?.noResearch).toBe(true)
+  } finally {
+    await coordinator.close()
+  }
+})

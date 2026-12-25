@@ -161,3 +161,67 @@ test('an incomplete record pass never leads to an opening, much less a joined se
     expect(floor.get().members.every(m=>!m.opening)).toBe(true)
   }finally{close()}
 })
+
+test('existing-context noResearch conference skips screening and look loops, uses one consistent system prompt, passes readable turn labels, and decides multiple topics with dissent', async () => {
+  const store = new Journal(':memory:')
+  const readySeats: Seat[] = seats.map(s => ({ ...s, turns: 2 }))
+  const { id } = store.create({
+    title: 'Maria career', goal: 'Pick best positions, resume updates, and career plan',
+    outputs: ['Best positions', 'Resume updates', 'Career plan'],
+    web: false, invites: readySeats, minutes: 180, project: '', reportOnly: true, noResearch: true,
+  }, readySeats)
+  const systems = new Set<string>()
+  const labels: string[] = []
+  const allowedVerbs: string[][] = []
+  const floor: Floor = {
+    get: () => store.get(id), view: by => store.view(id, by),
+    submit: (by, action) => store.agent(id, by, action), system: action => store.system(id, action),
+    signal: new AbortController().signal, library: Promise.resolve(Library.snapshot(new Map())), pace: async () => {},
+    group: {
+      members: readySeats, compact: async () => {}, release: async () => {},
+      ask: async (by, system, prompt, _signal, meta) => {
+        systems.add(system)
+        labels.push(meta?.label ?? '')
+        const allowed = (JSON.parse(prompt.split('Allowed: ').at(-1)!) as { type: string }[]).map(x => x.type)
+        allowedVerbs.push(allowed)
+        expect(allowed).not.toContain('look')
+        expect(allowed).not.toContain('screen')
+        const phase = allowed[0]!
+        const r = store.get(id)
+        if (phase === 'opening') {
+          return { text: JSON.stringify({ type: 'opening', text: 'Firm stance ' + by, notes: 'notes ' + by, source: 'unverified', findings: 'Evidence ' + by, concerns: [concern(by)] }), model: 'claude-code/claude-opus-5-6', effort: 'max' }
+        }
+        if (phase === 'organize') {
+          return { text: JSON.stringify({ type: 'organize', groups: readySeats.map((s, i) => ({ owner: s.id, title: 'Topic ' + (i + 1), concerns: ['C' + (i + 1), ...(i < 3 ? ['G' + (i + 1)] : [])] })) }), model: 'claude-code/claude-opus-5-6', effort: 'max' }
+        }
+        if (phase === 'agenda') return { text: JSON.stringify({ type: 'agenda', split: [], add: [] }), model: 'claude-code/claude-opus-5-6', effort: 'max' }
+        if (phase === 'propose') return { text: JSON.stringify({ type: 'propose', text: 'Decision by ' + by, rationale: 'Defended from research', evidence: ['record:1'] }), model: 'claude-code/claude-opus-5-6', effort: 'max' }
+        const m = r.motions.at(-1)
+        if (phase === 'say') {
+          if (m?.author === by) return { text: JSON.stringify({ type: 'say', text: 'Standing firm on wording.' }), model: 'claude-code/claude-opus-5-6', effort: 'max' }
+          if (m?.challenger === by && !r.entries.some(e => e.by === by && e.motion === m.id && e.objection)) {
+            return { text: JSON.stringify({ type: 'say', text: 'Strong challenge from ' + by, objection: true }), model: 'claude-code/claude-opus-5-6', effort: 'max' }
+          }
+          return { text: JSON.stringify({ type: 'say', text: 'Ready to vote with my dissent.', objection: false }), model: 'claude-code/claude-opus-5-6', effort: 'max' }
+        }
+        if (phase === 'vote') return { text: JSON.stringify({ type: 'vote', yes: by !== 'maps', reason: by === 'maps' ? 'Dissenting from GIS perspective' : 'Supported' }), model: 'claude-code/claude-opus-5-6', effort: 'max' }
+        if (phase === 'draft') return { text: JSON.stringify({ type: 'draft', summary: 'Four topics settled.', body: '## Plan\n\nAll outcomes addressed.' }), model: 'claude-code/claude-opus-5-6', effort: 'max' }
+        if (phase === 'review') return { text: JSON.stringify({ type: 'review', approved: true, text: 'Verified.' }), model: 'claude-code/claude-opus-5-6', effort: 'max' }
+        if (phase === 'done') return { text: JSON.stringify({ type: 'done', text: 'Complete.', next: null }), model: 'claude-code/claude-opus-5-6', effort: 'max' }
+        throw Error('Unexpected phase ' + phase)
+      },
+    },
+  }
+  try {
+    await facilitate(floor)
+    const final = store.get(id)
+    expect(final.noResearch).toBe(true)
+    expect(final.status).toBe('completed')
+    expect(final.topics?.length).toBe(4)
+    expect(final.motions.filter(m => m.status === 'approved')).toHaveLength(4)
+    expect(systems.size).toBe(1) // single stable system prompt for high prompt-cache hit rate
+    expect(labels.every(l => l.length > 0)).toBe(true)
+    expect(labels.slice(0, 4)).toEqual(Array(4).fill('Opening position & proposed agenda'))
+    expect(final.report).toContain('Minority positions')
+  } finally { store.close() }
+})

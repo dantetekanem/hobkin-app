@@ -53,6 +53,30 @@ const working:Partial<Record<Verb,string>>={
   say:'Preparing a reply…',vote:'Voting…',draft:'Writing the decision report…',review:'Auditing the decision report…',done:'Reviewing the goal…',
 }
 const describe = (m:Member)=>({id:m.id,name:m.name,role:m.role,agenda:m.agenda})
+function turnLabel(stage:string, topic?:Topic, trial=0) {
+  const retry = trial ? ' (format fix)' : ''
+  const about = topic ? ` · ${topic.title}` : ''
+  const names: Record<string, string> = {
+    'ready-context': 'Opening position & proposed agenda',
+    prepared: 'Opening position & proposed agenda',
+    ack: 'Acknowledge invitation',
+    screen: 'Review source batch',
+    opening: 'Opening position & proposed agenda',
+    organize: 'Organize discussion agenda',
+    agenda: 'Check agenda coverage',
+    propose: `Propose decision${about}`,
+    challenge: `Challenge proposal${about}`,
+    discuss: `Discuss proposal${about}`,
+    answer: `Answer objection${about}`,
+    assess: `Assess answer${about}`,
+    finding: `Check finding${about}`,
+    vote: `Vote on proposal${about}`,
+    draft: 'Draft final decision report',
+    review: 'Audit final decision report',
+    done: 'Final confirmation',
+  }
+  return (names[stage] ?? `Conference discussion${about}`) + retry
+}
 export function member(room:Room,id:string) {
   const m=room.members.find(m=>m.id===id)
   if (!m) throw Error('Participant unavailable.')
@@ -131,11 +155,14 @@ export class Contributions {
         'Return ONE JSON object. Use a literal type below and exactly the shown keys. No duplicate items. Evidence entries under 390 characters each. Keep answers under 1100 characters unless otherwise specified.',
         'Allowed: '+JSON.stringify(choices.map(t=>examples[t]))].filter(Boolean).join('\n')
       const prepared = stage === 'prepared'
-      const progress = prepared ? 'Presenting my completed research…' : working[allowed[0]]
+      const direct = stage === 'ready-context'
+      const progress = prepared || direct ? 'Presenting my completed research and agenda…' : working[allowed[0]]
+      const meta = { label: turnLabel(stage, options.topic, trial) }
       this.activity(id,trial?'Correcting the reply format…':progress??'Preparing a reply…',true)
+      const system = view.noResearch ? instructions : (view.status==='inviting'?independent:instructions)
       const result = prepared
-        ? await floor.preparedOpening!(id, stages.get('prepared-system')!, prompt, floor.signal)
-        : await floor.group.ask(id,view.status==='inviting'?independent:instructions,prompt,floor.signal)
+        ? await floor.preparedOpening!(id, stages.get('prepared-system')!, prompt, floor.signal, meta)
+        : await floor.group.ask(id, system, prompt, floor.signal, meta)
       this.check()
       if(result.effort!==seat.effort) throw Error('Unexpected thinking effort for '+seat.name+'.')
       let value:Answer<T>
@@ -148,7 +175,7 @@ export class Contributions {
         correction=problem+' Correct that error. Use only a listed shape; never repeat an approved decision.'
         continue
       }
-      if(prepared||value.type==='ack'||value.type==='decline') floor.system({type:'log',text:[seat.name,seat.engine,result.model,result.effort].join(' · ')})
+      if(prepared||direct||value.type==='ack'||value.type==='decline') floor.system({type:'log',text:[seat.name,seat.engine,result.model,result.effort].join(' · ')})
       return value
     }
     throw Error('Missing contribution.')
@@ -159,6 +186,7 @@ export class Contributions {
     return sources?.prepared ? Array.from(sources.references?.keys() ?? []) : this.book.index([m.role,m.agenda,this.check().goal].join(' '))
   }
   catalogue(m:Member) {
+    if (this.check().noResearch) return 'Use your existing conversation context and completed research directly. No new research or file lookup.'
     const files=this.files(m)
     if (this.evidence.sources?.prepared) {
       return 'Use the completed research. Only for a specific disputed or missing fact, look up records by ID (strings without record:) or name an exact reference in files with a precise focus. No new search. References: '+JSON.stringify(files)
@@ -195,11 +223,12 @@ export class Contributions {
   async research<T extends Exclude<Verb,'look'|'note'>>(id:string,verbs:readonly T[],stage:string,options:Options<T>={}) {
     const room=this.check()
     const seat=member(room,id)
+    const canLook = !room.noResearch && (this.files(seat).length > 0 || this.evidence.rows.size > 0 || room.web)
     const intro=[this.catalogue(seat),options.extra]
     const visited=new Set<string>()
     const material:string[]=[]
     for(;;) {
-      const choices:(T|'note'|'look')[]=[...verbs,'look']
+      const choices:(T|'note'|'look')[]=canLook ? [...verbs,'look'] : [...verbs]
       if(room.status==='live') choices.push('note')
       const extra=[...intro,...material].join('\n')
       const answer=await this.ask(id,choices,stage,{topic:options.topic,extra,validate:(reply,view)=>{

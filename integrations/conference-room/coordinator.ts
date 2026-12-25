@@ -131,9 +131,11 @@ export class Coordinator {
       const prepared = sources?.prepared
       const preparedOpening = prepared && policy.reportOnly && !input.web ? await group.preparedOpening?.(prepared) : undefined
       if (prepared && !preparedOpening) throw Error('Completed research requires a supported report-only room without web access.')
-      const library = prepared ? Library.snapshot(sources?.references ?? new Map()) : await Library.open(project, input.web)
+      const existingReady = !policy.isolated && !input.requireSources && !input.web && seats.every(seat => (seat.turns ?? 0) > 0)
+      const noResearch = !input.requireSources && (input.noResearch === true || (input.noResearch !== false && existingReady))
+      const library = prepared || noResearch ? Library.snapshot(sources?.references ?? new Map()) : await Library.open(project, input.web)
       if (this.closed) throw Error('Conference Room is closed.')
-      const room = this.store.create({ ...input, ...policy, project, prepared: Boolean(preparedOpening) }, seats)
+      const room = this.store.create({ ...input, ...policy, project, prepared: Boolean(preparedOpening), ...(noResearch ? { noResearch: true } : {}) }, seats)
       this.sessions.set(room.id, {group, sources, preparedOpening, library:Promise.resolve(library)})
       this.publish(room)
       this.drive(room.id)

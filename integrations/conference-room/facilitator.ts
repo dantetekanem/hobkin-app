@@ -16,10 +16,18 @@ const quote=(c:Contributions,source:string)=>c.evidence.quote(source)??c.book.qu
 async function prepare(c:Contributions, seat:Member) {
   if(seat.status==='ready'||seat.status==='joined') return
   const {id}=seat
-  if (c.check().prepared) {
+  const room = c.check()
+  if (room.prepared) {
     // The opening itself is this seat’s acceptance, not a separate research turn.
     if (!c.floor.preparedOpening) throw Error('Completed research is unavailable. No new research was started.')
     const opening = await c.ask(id,['opening','decline'],'prepared')
+    if (opening.type === 'decline') { c.submit(id,opening); return }
+    if (seat.status === 'invited') c.submit(id,{type:'ack'})
+    return seal(c,seat,opening)
+  }
+  if (room.noResearch) {
+    // Existing durable agents bring their already-completed session context directly: acknowledge, state opening + agenda.
+    const opening = await c.ask(id,['opening','decline'],'ready-context')
     if (opening.type === 'decline') { c.submit(id,opening); return }
     if (seat.status === 'invited') c.submit(id,{type:'ack'})
     return seal(c,seat,opening)

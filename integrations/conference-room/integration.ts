@@ -6,6 +6,7 @@ export const minutes = Type.Integer({ minimum: 1, maximum: 525600 })
 const id = line(128)
 export const invitationFields = {
   isolated:Type.Optional(Type.Boolean()), reportOnly:Type.Optional(Type.Boolean()), requireSources:Type.Optional(Type.Boolean()),
+  noResearch:Type.Optional(Type.Boolean()),
   outputs:Type.Optional(Type.Array(line(400),{minItems:1,maxItems:20,uniqueItems:true})),
   title: line(160), goal: line(2000),
   invites: Type.Array(object({ id, role: line(120), agenda: line(1600) }), { minItems: 3, maxItems: 10 }),

@@ -1071,3 +1071,41 @@ test('Claude Code compacts by itself unless its environment or its config turns 
   assert.deepEqual(asked, [], 'a switch in its environment needs no config')
   assert.equal(autoCompacts({ HOME: '/Users/someone', DISABLE_AUTO_COMPACT: '0' }, config({})), true)
 })
+
+test('a conferenceTurn resumes the real Claude session with zero tools, no Chrome or MCP, and auto-memory disabled', async (t) => {
+  const resumeId = '3e616f5a-5ce5-45f0-94c7-bf17218cd8d3'
+  let mcpPrepared = false
+  const mcp = { prepare: async () => { mcpPrepared = true; return { servers: {}, release: () => {} } } }
+  const run = launch(t, {
+    request: { resume: resumeId, conferenceTurn: true, effort: 'max' },
+    setup: { chrome: true, mcp: mcp as never, settings: { ...SETTINGS, model: 'opus', effort: 'max' } },
+  })
+  await until(() => run.send(), 'the conference turn to start')
+  assert.equal(mcpPrepared, false)
+  const { args, options } = run.spawned[0]!
+  const env = options.env as Record<string, string>
+  assert.ok(args.includes('--resume'))
+  assert.equal(args[args.indexOf('--resume') + 1], resumeId)
+  assert.ok(args.includes('--tools'))
+  assert.equal(args[args.indexOf('--tools') + 1], '')
+  assert.ok(args.includes('--strict-mcp-config'))
+  assert.ok(args.includes('--disable-slash-commands'))
+  assert.ok(args.includes('--max-turns'))
+  assert.equal(args[args.indexOf('--max-turns') + 1], '1')
+  assert.equal(args[args.indexOf('--permission-mode') + 1], 'dontAsk')
+  assert.equal(args[args.indexOf('--permission-prompts') + 1], 'none')
+  assert.equal(args.includes('--chrome'), false)
+  assert.equal(args.includes('--mcp-config'), false)
+  assert.equal(env.CLAUDE_CODE_DISABLE_AUTO_MEMORY, '1')
+  assert.equal(env.CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS, '1')
+  run.fake.print(
+    init(resumeId),
+    { type: 'assistant', message: { id: 'm1', role: 'assistant', model: MODEL, content: [{ type: 'text', text: '{"type":"say","text":"Defending my point"}' }], usage: usage(1, 1) }, parent_tool_use_id: null, session_id: resumeId },
+    { type: 'result', subtype: 'success', is_error: false, result: '{"type":"say","text":"Defending my point"}', session_id: resumeId },
+  )
+  run.fake.exit(0)
+  const done = await run.finished
+  assert.equal(done.status, 'completed')
+  assert.equal(done.text, '{"type":"say","text":"Defending my point"}')
+  assert.equal(done.sessionId, resumeId)
+})

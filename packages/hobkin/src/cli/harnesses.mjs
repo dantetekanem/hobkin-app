@@ -211,7 +211,8 @@ export function buildInvocation(request, root) {
     throw Error(`Invalid ${request.purpose} directions.`);
   }
   const isWork = workPurposes.includes(request.purpose);
-  const noTools = !usesTools(request.purpose);
+  const conferenceTurn = request.conferenceTurn === true;
+  const noTools = conferenceTurn || !usesTools(request.purpose);
   const lives = livesUntilDone(request);
   if (lives && request.purpose !== undefined) throw Error('Only a job of its own lives until it is done.');
   const nativeBrowser = Boolean(root && nativeBrowserEnabled(root));
@@ -250,7 +251,7 @@ export function buildInvocation(request, root) {
   ];
   if (!request.launcher) args.push(...providerExtensionBinding(request.providerExtensions, request.model, noTools ? [] : request.extensions).args);
   // A durable turn can switch into Persistent on its next call, even when it started on another model.
-  if (durable && !request.launcher) args.push('--extension', astraExtension);
+  if (durable && !request.launcher && !conferenceTurn) args.push('--extension', astraExtension);
   if (selection.model) args.push('--model', selection.model);
   return piCommand(request.launcher, args);
 }
@@ -269,7 +270,7 @@ export function buildInvocation(request, root) {
  * request) gets the pulse, which watches its tool calls and blocks none (`build-pulse-extension.mjs`, 097-build-pulse).
  */
 export const namingExtensions = run => async (request, options) => {
-  if (!usesTools(request.purpose)) return run(request, options);
+  if (!usesTools(request.purpose) || request.conferenceTurn === true) return run(request, options);
   const asked = Date.now();
   const schedules = request.schedules === true;
   const memories = Object.hasOwn(MEMORY_EXTENSIONS, request.memories ?? '') ? MEMORY_EXTENSIONS[request.memories] : null;

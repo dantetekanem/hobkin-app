@@ -955,6 +955,7 @@ export class Hobkins {
       const state = await this.runtime.state();
       if (bound) bound.check(state.hobkins?.[id]);
       const record = live(state, id);
+      if (record.readOnlyHold) throw Error('This agent is in a read-only session. End it before starting work or changing the agent.');
       checkApproved(record, state);
       if (tries === 0) originalContext = record.handoff?.intent;
       else checkContext(record);
@@ -1042,7 +1043,7 @@ export class Hobkins {
   async wake(id, { text, short = text, from }) {
     const record = this.records[id];
     if (!record || record.state === 'ended' || record.compute) return { gone: true };
-    if (this.runner.stopped) return null;
+    if (record.readOnlyHold || this.runner.stopped) return null;
     if (record.state === 'waiting') {
       const next = await this.change(hobkins => {
         const current = hobkins[id];
@@ -1067,7 +1068,7 @@ export class Hobkins {
   async resumeQuota(ticket, available) {
     const id = ticket.conversation;
     const next = await this.change((hobkins, state) => {
-      if (this.sending.has(id) || this.closing.has(id) || this.ending.has(id) || this.#heldTurns(id).length
+      if (this.sending.has(id) || this.closing.has(id) || this.ending.has(id) || hobkins[id]?.readOnlyHold || this.#heldTurns(id).length
         || !claimQuota(state, ticket, this.now(), available)) return null;
       const record = hobkins[id];
       record.state = 'working';
@@ -1252,6 +1253,117 @@ export class Hobkins {
     }).catch(() => {});
   }
 
+  /**
+   * Runs one tool-free Conference Room turn directly on an existing held durable agent, resuming its real Claude Code
+   * or Pi session so its persona, research context, live thinking stream and working state stay intact.
+   */
+  async runConferenceTurn(id, { token, system, prompt, label, signal, timeoutMs = 10 * 60_000 }) {
+    if (typeof system !== 'string' || !system.trim() || typeof prompt !== 'string' || !prompt.trim() || !(signal instanceof AbortSignal)) {
+      throw Error('Invalid conference turn request.');
+    }
+    signal.throwIfAborted();
+    const record = await this.change(hobkins => {
+      const current = hobkins[id];
+      if (signal.aborted || this.runner.stopped || !current || current.readOnlyHold?.token !== token
+        || current.readOnlyHold.activeRun || current.state !== 'waiting' || current.run) {
+        throw Error('This read-only session is no longer active.');
+      }
+      const n = current.turns + 1;
+      const runId = turnRunId(id, n);
+      current.state = 'working';
+      current.turns = n;
+      current.run = runId;
+      current.waiting = null;
+      current.readOnlyHold.activeRun = runId;
+      return current;
+    });
+    const n = record.turns;
+    const runId = record.run;
+    const binding = this.binding(record.engine);
+    const { harness, model, tier, effortOverride } = binding;
+    const { model: claudeModel, effort: claudeEffort } = record.engine.kind === 'claude' ? record.engine : {};
+    const claude = {
+      ...(claudeModel === undefined ? {} : { model: claudeModel }),
+      ...(claudeEffort === undefined ? {} : { effort: claudeEffort }),
+    };
+    const effort = record.engine.kind === 'claude' ? (claudeEffort ?? binding.effort) : binding.effort;
+    const resume = (record.engine.kind === 'claude' || record.engine.kind === 'antigravity') && record.engineSession ? record.engineSession : undefined;
+    const harnessId = randomUUID();
+    const asked = typeof label === 'string' && label.trim() ? label.trim().slice(0, 240) : 'Conference Room turn';
+    const deadline = AbortSignal.timeout(timeoutMs);
+    const request = {
+      id: runId, kind: 'background', scheduleId: turnSchedule(record.id), title: record.title,
+      harness, model, effort,
+      ...(harness === 'pi' && effort !== undefined ? { requestedEffort: effort, effectiveEffort: null } : {}),
+      ...(effortOverride ? { effortOverride } : {}),
+      ...(tier ? { tier } : {}),
+      cwd: record.cwd, harnessId,
+      hobkin: { id: record.id, turn: n, asked, from: { kind: 'conference', id: record.readOnlyHold.source, title: 'Conference Room' } },
+    };
+    let run = null;
+    try {
+      const { work } = this.runner.startTracked(request, async trackerSignal => {
+        const current = (await this.runtime.state()).hobkins?.[id];
+        if (current?.run !== runId || current.readOnlyHold?.token !== token) {
+          return { status: 'interrupted', noModel: true, error: 'The conference turn ended before it began.' };
+        }
+        const combined = AbortSignal.any([trackerSignal, signal, deadline]);
+        if (combined.aborted) {
+          return { status: 'interrupted', noModel: true, error: deadline.aborted ? 'Conference turn timed out.' : 'Conference turn cancelled.' };
+        }
+        mkdirSync(join(this.root, 'hobkins'), { recursive: true, mode: 0o700 });
+        return this.runner.runHarness({
+          id: harnessId,
+          harness,
+          model,
+          effort,
+          ...(tier ? { tier } : {}),
+          ...(effortOverride ? { effortOverride } : {}),
+          cwd: record.cwd,
+          sessionFile: record.sessionFile,
+          purpose: 'durable',
+          conferenceTurn: true,
+          directions: system,
+          prompt,
+          ...(resume ? { resume } : {}),
+          ...(Object.keys(claude).length ? { claude } : {}),
+          signal: combined,
+        }, { onEvent: event => this.runner.onActivity(runId, event) });
+      });
+      run = await work;
+    } finally {
+      const at = this.at();
+      const stopping = this.runner.stopped && cutOff(run);
+      await this.change(hobkins => {
+        const current = hobkins[id];
+        if (!current) return;
+        if (current.readOnlyHold?.token === token && current.readOnlyHold.activeRun === runId) {
+          delete current.readOnlyHold.activeRun;
+        }
+        if (current.state !== 'working' || current.run !== runId) return;
+        Object.assign(current, {
+          state: 'waiting',
+          run: null,
+          last: stopping ? { status: 'interrupted', said: CUT_OFF, at } : lastOf(run, at),
+          waiting: { since: at, seen: false },
+          ...(typeof run?.result?.sessionId === 'string' ? { engineSession: run.result.sessionId } : {}),
+          ...contextField(lastContext(run)),
+        });
+      }).catch(() => {});
+    }
+    if (signal.aborted) throw new DOMException('Conference turn cancelled.', 'AbortError');
+    if (deadline.aborted) throw new DOMException('Conference turn timed out.', 'TimeoutError');
+    if (!run || turnStatus(run.status) !== 'completed' || !run.result?.text?.trim()) {
+      const detail = run?.result?.error ?? run?.error ?? this.runner.lastError ?? 'Conference turn did not return an answer.';
+      throw Error(String(detail).slice(0, 300));
+    }
+    return {
+      text: run.result.text.trim(),
+      model: run.result.model || model,
+      effort,
+    };
+  }
+
   /** The turn is over, so the hobkin waits, unseen, with how it ended. One the user ended stays ended. */
   finishTurn(id, runId, run, includedReturn = false) {
     const at = this.at();
@@ -1310,7 +1422,7 @@ export class Hobkins {
       else if (record.workspaceGrant) throw staleLifecycle();
       return;
     }
-    if (record.state === 'ended') throw staleLifecycle();
+    if (record.state === 'ended' || record.readOnlyHold) throw staleLifecycle();
     if (action === 'rename' && scope === 'identity' && value && named(value) === value) return;
     // A waiting external conversation can be ended locally. Its model is fixed by the compute grant; an external turn's stop is not confirmed here.
     if (action === 'end' && scope === 'durable-conversation' && value === undefined && record.state === 'waiting' && !record.run) return;
@@ -1846,7 +1958,7 @@ export class Hobkins {
     const delivered = [];
     while (!this.runner?.stopped) {
       const record = this.records[to];
-      if (!record || record.state === 'ended' || record.compute || this.closing.has(to)) break;
+      if (!record || record.state === 'ended' || record.readOnlyHold || record.compute || this.closing.has(to)) break;
 
       if (record.state === 'waiting') {
         const next = await this.change((hobkins, state) => {

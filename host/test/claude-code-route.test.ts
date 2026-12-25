@@ -515,3 +515,31 @@ test('a Pi effort-overridden session stays on Pi when no external route applies 
   assert.match(String(durableRefused.error), /high tier.*routed to Claude Code/)
   assert.deepEqual(claudeTierHost.calls, [])
 })
+
+test('a durable Claude conferenceTurn routes without Chrome, schedules, sharedPi directions, or turn token', async () => {
+  let scheduled = false
+  const launches: ClaudeLaunch[] = []
+  const run = routeHarness({
+    pi: async () => { throw Error('unexpected pi') },
+    claude: async (_request, _options, launch) => { launches.push(launch); return { status: 'completed' } },
+    settings: () => changeClaudeCode(CLAUDE_CODE_DEFAULTS, { enabled: true }),
+    findClaude: () => '/usr/local/bin/claude',
+    runFor: async () => ({ id: 'hobkin:6b0395a2:3', scheduleId: 'hobkin.6b0395a2', title: 'Maria · Environmental career' }),
+    directions: () => 'unused',
+    sharedPi: () => 'SHARED PI MEMORY DIRECTIONS',
+    scheduling: async () => { scheduled = true; return SCHEDULING },
+  })
+  await run({
+    id: 'c1', harness: 'claude', purpose: 'durable', conferenceTurn: true, cwd: '/tmp',
+    prompt: 'Conference prompt', directions: 'Conference rules only',
+    claude: { model: 'opus', effort: 'max' }, env: { HOBKIN_TURN: 'secret-turn-token' },
+  }, {})
+  assert.equal(scheduled, false)
+  assert.equal(launches.length, 1)
+  assert.equal(launches[0]!.chrome, false)
+  assert.equal(launches[0]!.settings.model, 'opus')
+  assert.equal(launches[0]!.settings.effort, 'max')
+  assert.equal(launches[0]!.settings.permissions, 'ask')
+  assert.equal(launches[0]!.directions, 'Conference rules only')
+  assert.equal(launches[0]!.env?.HOBKIN_TURN, undefined)
+})

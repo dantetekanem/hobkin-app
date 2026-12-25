@@ -42,6 +42,8 @@ export interface ClaudeHarnessRequest {
   /** The tier the run's model came from, one of fast, mid, high and max, for a Work run or a delegated job. */
   tier?: string
   purpose?: string
+  /** Tool-free Conference Room turn resuming this durable's real Claude session with live streaming. */
+  conferenceTurn?: boolean
   /** The routine a scheduled run belongs to, when hobkin names it. */
   scheduleId?: string
   signal?: AbortSignal
@@ -225,6 +227,7 @@ function claudeArguments(
   const level = levelOf(effort, request)
   const slug = request.quotaSession && request.quotaSession === request.resume && request.quotaModel && /^[a-z0-9][a-z0-9._-]{0,127}$/i.test(request.quotaModel)
     ? request.quotaModel : model
+  const conference = request.conferenceTurn === true
   return [
     '-p',
     '--input-format', 'stream-json',
@@ -232,14 +235,23 @@ function claudeArguments(
     '--verbose',
     '--include-partial-messages',
     '--replay-user-messages',
-    '--permission-prompt-tool', 'stdio',
-    '--permission-mode', PERMISSION_MODE[permissions],
+    ...(conference ? [
+      '--strict-mcp-config',
+      '--disable-slash-commands',
+      '--tools', '',
+      '--permission-mode', 'dontAsk',
+      '--permission-prompts', 'none',
+      '--max-turns', '1',
+    ] : [
+      '--permission-prompt-tool', 'stdio',
+      '--permission-mode', PERMISSION_MODE[permissions],
+    ]),
     ...(request.resume ? ['--resume', request.resume] : ['--session-id', sessionId]),
     ...(directions ? ['--append-system-prompt', directions] : []),
     ...(slug === 'default' ? [] : ['--model', slug]),
     ...(level ? ['--effort', level] : []),
-    ...(chrome ? ['--chrome'] : []),
-    ...(mcpConfig ? ['--mcp-config', mcpConfig] : []),
+    ...(!conference && chrome ? ['--chrome'] : []),
+    ...(!conference && mcpConfig ? ['--mcp-config', mcpConfig] : []),
   ]
 }
 
@@ -409,7 +421,7 @@ async function runTurn(request: ClaudeHarnessRequest, options: ClaudeHarnessOpti
   if (request.quotaSession !== undefined && request.quotaSession !== request.resume) return { ...result, error: 'The original Claude session is missing.' }
   const sessionId = request.resume ?? (UUID.test(request.id) ? request.id : randomUUID())
   const mcpScopeId = setup.runId ?? request.id
-  const mcpPrep = setup.mcp
+  const mcpPrep = !request.conferenceTurn && setup.mcp
     ? await setup.mcp.prepare({ agent: setup.durable ? 'durable' : 'runs', id: mcpScopeId }).catch(() => null)
     : null
   const mcpConfig = mcpPrep ? claudeMcpConfig(mcpPrep.servers) : null
@@ -440,7 +452,11 @@ async function runClaudeProcess(
   try {
     child = (setup.spawnProcess ?? spawn)(started.command, started.args, {
       cwd: request.cwd,
-      env: { ...env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' },
+      env: {
+        ...env,
+        CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1',
+        ...(request.conferenceTurn === true ? { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' } : {}),
+      },
       // Its own process group, so a signal reaches Claude and what it starts in that group. Claude starts its Bash
       // commands in groups of their own and ends them itself on SIGTERM, so every way to end a run sends SIGTERM first.
       detached: process.platform !== 'win32',

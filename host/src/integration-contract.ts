@@ -162,7 +162,7 @@ export interface HostReviews {
   onChange?(listener: () => void): () => void
 }
 
-/** A local agent on a temporary, tool-free branch. An empty project denotes no project context. */
+/** A local agent on a temporary, tool-free branch or real session conference turn. An empty project denotes no project context. */
 export interface RestrictedMember {
   id: string
   name: string
@@ -171,6 +171,7 @@ export interface RestrictedMember {
   model: string
   effort: string
   percent: number
+  turns?: number
 }
 
 export interface PreparedTurn { id: string; turn: number; sha256: string }
@@ -179,7 +180,7 @@ export interface RestrictedGroup {
   /** Only a bundled report-only room can bind owner-selected results to private opening calls. */
   preparedOpening?(pins: readonly PreparedTurn[]): Promise<RestrictedGroup['ask']>
   members: RestrictedMember[]
-  ask(id: string, system: string, prompt: string, signal: AbortSignal): Promise<{ text: string; model: string; effort: string }>
+  ask(id: string, system: string, prompt: string, signal: AbortSignal, meta?: { label?: string }): Promise<{ text: string; model: string; effort: string }>
   compact(id: string, notes: string, signal: AbortSignal): Promise<void>
   /** Only the bundled room may ask main Hobkin for a single, tool-free report job. Resolves at handoff. */
   delegateReport?(brief: {

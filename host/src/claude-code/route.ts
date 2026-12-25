@@ -389,9 +389,22 @@ export function routeHarness(route: HarnessRoute): Harness {
     if (request.harness === 'claude' && request.purpose === 'durable') {
       const claude = route.findClaude()
       const chosen = durableChoice(request.claude)
-      const durable = { ...route.settings(), ...chosen.settings, permissions: 'all' as const }
+      const conference = request.conferenceTurn === true
+      const durable = { ...route.settings(), ...chosen.settings, permissions: conference ? ('ask' as const) : ('all' as const) }
       if (!claude) return notInstalled(request, durable)
       const run = await route.runFor(String(request.id), request.signal instanceof AbortSignal ? request.signal : undefined)
+      if (conference) {
+        return route.claude(chosen.ownLevel ? { ...request, effort: undefined } : request, options, {
+          ...(run?.id ? { runId: run.id } : {}),
+          durable: true,
+          claude,
+          settings: durable,
+          title: run?.title?.trim() || 'A hobkin',
+          chrome: false,
+          directions: typeof request.directions === 'string' ? request.directions : '',
+          env: hostEnvironment(),
+        })
+      }
       const commands = durable.permissions === 'all'
       const scheduling = await schedulingFor(route, String(request.id), commands)
       return route.claude(chosen.ownLevel ? { ...request, effort: undefined } : request, options, {

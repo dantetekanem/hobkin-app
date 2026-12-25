@@ -35,6 +35,7 @@ function entry(room: Room, at: number, by: string, kind: string, message: string
 export function invite(input: CreateRoom, seats: Seat[], now: number, notebook: Note[]): Room {
   const { project, invites, minutes = 180, web } = input
   if (input.prepared) requireState(input.requireSources && input.reportOnly && input.isolated, 'Completed research requires an isolated report-only source.')
+  if (input.noResearch) requireState(!input.requireSources, 'Existing-context conferences do not screen an external source.')
   requireState((project === '' || project === text(project)) && typeof web === 'boolean', 'Invalid project or web option')
   duration(minutes, now)
   requireState(seats.length >= 3 && seats.length <= 10 && invites.length === seats.length, 'Choose 3–10 agents')
@@ -44,13 +45,14 @@ export function invite(input: CreateRoom, seats: Seat[], now: number, notebook: 
     requireState(id === text(id) && id !== 'user' && id !== 'system' && seat !== undefined, 'Invalid agent')
     requireState(Number.isFinite(seat.percent) && seat.percent >= 0, 'Missing context usage')
     return { id, project, name: seat.name, engine: seat.engine, model: seat.model, effort: seat.effort,
-      percent: seat.percent, ...(seat.pet && { pet: seat.pet }), role: text(role), agenda: text(agenda), status: 'invited' }
+      percent: seat.percent, ...(seat.turns !== undefined && { turns: seat.turns }), ...(seat.pet && { pet: seat.pet }), role: text(role), agenda: text(agenda), status: 'invited' }
   })
   const room: Room = {
     id: crypto.randomUUID(), revision: 0, title: text(input.title), project, goal: text(input.goal),
     web, minutes, createdAt: now, status: 'inviting', members, entries: [], motions: [], notebook, done: [],
     isolated:input.isolated===true, reportOnly:input.reportOnly===true, requireSources:input.requireSources===true,
     ...(input.prepared ? { prepared:true } : {}),
+    ...(input.noResearch ? { noResearch:true } : {}),
     outputs:input.outputs?.map(text) ?? [], topics:[], reviews:[],
   }
   entry(room, now, 'user', 'create', room.goal)
@@ -201,7 +203,7 @@ export function agentAction(room: Room, by: string, action: SeatAction, now: num
         const dossier = action.dossier
         requireState(dossier?.concerns?.length && text(dossier.findings), 'Submit independent research and all concerns before joining.')
         dossier.concerns.forEach(validateConcern)
-        if (room.prepared) requireState(dossier.inspected === undefined, 'Do not claim a new record pass for completed work.')
+        if (room.prepared || room.noResearch) requireState(dossier.inspected === undefined, 'Do not claim a new record pass for completed work.')
         else if (room.requireSources) requireState(dossier.inspected && dossier.inspected>0, 'Complete the record review first.')
         seat.dossier = dossier
         seat.opening = text(action.opening)

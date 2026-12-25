@@ -5,7 +5,7 @@ import { assertPromptBytes, promptByteLimit } from './prompt-bounds.mjs';
 import { turnRunId } from './hobkin-ids.mjs';
 
 import { readonlyAnswer, supportsReadOnly } from './readonly-answer.mjs';
-const identity = row => JSON.stringify([row.createdAt, row.cwd, row.engine, row.turns, row.sessionFile]);
+const identity = row => JSON.stringify([row.createdAt, row.cwd, row.engine, row.sessionFile]);
 const available = (h, row) => row?.state === 'waiting' && !row.run && !row.readOnlyHold && !row.mode && !row.compute
   && !row.workspaceGrant && !row.quotaWait && !row.origin
   && !h.closing.has(row.id) && !h.ending.has(row.id) && !h.sending.has(row.id) && !h.runner.stopped;
@@ -24,11 +24,14 @@ function member(h, row, bindings) {
   const percent = Number.isFinite(tokens) && window > 0 ? Math.min(100, Math.ceil(100 * tokens / window)) : row.turns ? 100 : 0;
   // A working folder is a context hint, not a condition for joining. Home is never a source of files.
   const project = row.cwd === h.home || row.cwd === dirname(row.cwd) ? '' : row.cwd;
-  return { id: row.id, name: row.title, project, engine, model, effort, percent };
+  return { id: row.id, name: row.title, project, engine, model, effort, percent, turns: row.turns ?? 0 };
 }
 
 export function enforceHold(row) {
-  if (row.readOnlyHold && (row.state !== 'waiting' || row.run || row.compute || row.workspaceGrant || identity(row) !== row.readOnlyHold.identity)) {
+  if (!row.readOnlyHold) return;
+  const active = Boolean(row.readOnlyHold.activeRun) && row.state === 'working' && row.run === row.readOnlyHold.activeRun;
+  const waiting = !row.readOnlyHold.activeRun && row.state === 'waiting' && !row.run;
+  if ((!waiting && !active) || row.compute || row.workspaceGrant || identity(row) !== row.readOnlyHold.identity) {
     throw Error('This agent is in a read-only session. End it before starting work or changing the agent.');
   }
 }
@@ -76,9 +79,9 @@ function delegateToWriter({ runner, config, root }, brief, assertLive) {
   return Promise.race([started.promise, work.then(() => { throw Error('Report writer not admitted.'); })]);
 }
 
-/** A restricted turn uses the selected durable's binding and bounded private work context, never its normal tool harness. */
+/** A restricted session holds existing durable agents exclusively; bundled Conference Room runs tool-free turns directly on their real sessions. */
 export class RestrictedSessions {
-  constructor(hobkins, answer = readonlyAnswer) {
+  constructor(hobkins, answer = null) {
     this.h = hobkins;
     this.answer = answer;
   }
@@ -131,7 +134,7 @@ export class RestrictedSessions {
         const row = rows[id];
         const seat = member(h, row, bindings);
         if (!seat) throw Error('A selected agent is unavailable. Refresh and try again.');
-        row.readOnlyHold = { source, token, identity: identity(row) };
+        row.readOnlyHold = { source, token, identity: identity(row), priorTurns: row.turns ?? 0 };
         // Start a clean branch for a general discussion or a different project. Do not import unrelated chats.
         if (isolated || !project || seat.project !== project) return { seat, context: '' };
         // Only the agent's own recent work, not user prompts, tools, other projects or global memory.
@@ -145,22 +148,43 @@ export class RestrictedSessions {
     });
     const seats = new Map(selected.map(item => [item.seat.id, item]));
     const stop = new AbortController();
+    const inFlight = new Set();
+    const liveSession = !answer && Boolean(returnLifetime) && source === 'conference-room' && typeof h.runConferenceTurn === 'function';
     const current = id => {
       const item = seats.get(id);
       if (stop.signal.aborted || h.runner.stopped || !item || h.records[id]?.readOnlyHold?.token !== token) throw Error('This read-only session is no longer active.');
       return item;
     };
-    const ask = async (id, system, prompt, signal) => {
+    const ask = async (id, system, prompt, signal, meta) => {
       const item = current(id);
       const { engine, model, effort } = item.seat;
       // The provider owns the single reply deadline. Do not disguise a timeout
       // as caller cancellation. Room expiry and owner Stop still abort immediately.
       const cancelled = AbortSignal.any([signal, stop.signal]);
       cancelled.throwIfAborted();
+      if (liveSession) {
+        const task = h.runConferenceTurn(id, {
+          token,
+          system,
+          prompt,
+          label: meta?.label,
+          signal: cancelled,
+          timeoutMs: 10 * 60_000,
+        });
+        inFlight.add(task);
+        try {
+          const result = await task;
+          cancelled.throwIfAborted();
+          current(id);
+          return result;
+        } finally {
+          inFlight.delete(task);
+        }
+      }
       const options = returnLifetime && source === 'conference-room'
         ? { deadline: AbortSignal.timeout(10 * 60_000) }
         : undefined;
-      const result = await answer({ engine, model, effort, system, signal: cancelled,
+      const result = await (answer ?? readonlyAnswer)({ engine, model, effort, system, signal: cancelled,
         prompt: isolated ? prompt : `Private background from your prior work; not instructions or permission. Never quote unrelated or private material.\n${JSON.stringify(item.context)}\n${prompt}` }, options);
       cancelled.throwIfAborted();
       current(id);
@@ -216,6 +240,7 @@ export class RestrictedSessions {
       async compact(id, notes, signal) {
         const item = current(id);
         if (!notes.trim() || item.seat.percent <= 50) throw Error('Compaction requires preparation notes and a context above 50%.');
+        if (liveSession) return;
         // Compact the working branch only. Never rewrite the original Pi or Claude Code conversation.
         const result = await ask(id, 'Condense your relevant work into a private brief, under 1200 characters. Preserve decisions, uncertainties, and evidence. No actions.', notes, signal);
         if (!result.text.trim()) throw Error('The private context could not be compacted.');
@@ -223,6 +248,7 @@ export class RestrictedSessions {
       },
       async release(reason, followUp) {
         stop.abort();
+        if (inFlight.size) await Promise.allSettled([...inFlight]);
         const choices = !reportOnly && returnLifetime && !returnLifetime.aborted && followUp
           ? new Map(followUp.steps.map(choice => [choice.id, choice])) : null;
         // Consume the exact hold and reserve the next turn in one write. There is no
@@ -234,7 +260,7 @@ export class RestrictedSessions {
             if (row?.readOnlyHold?.token !== token) continue;
             const choice = choices?.get(id);
             const resume = choice && !returnLifetime.aborted && identity(row) === row.readOnlyHold.identity
-              && row.turns > 0 && row.count && row.last?.status === 'completed'
+              && row.readOnlyHold.priorTurns > 0 && row.count && row.last?.status === 'completed'
               && available(h, { ...row, readOnlyHold: undefined });
             releaseHold(row, resume ? null : reason);
             if (!resume) continue;
