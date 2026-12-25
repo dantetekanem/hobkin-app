@@ -472,7 +472,7 @@ export class VoiceBridge {
     const p = channel.lease.principal, current = () => requireLivePrincipal(p), baseSeat = this.options.remoteSeat
     current()
     if (!baseSeat) throw Error('Restricted voice seat unavailable')
-    channel = { ...channel, notices: !!baseSeat.phone?.notices }
+    channel = { ...channel, notices: !!baseSeat.phone?.notices, conferences: () => !!baseSeat.phone?.conferences }
     const saved = this.settings?.readRaw()
     const voice = saved?.voice ?? VOICE_NAME_DEFAULT
     const thinking = saved?.thinking ?? VOICE_THINKING_DEFAULT

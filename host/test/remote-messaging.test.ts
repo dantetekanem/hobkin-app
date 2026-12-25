@@ -62,12 +62,40 @@ test('the phone reads, writes and marks over its session, and the answer to a me
   assert.deepEqual([...mac.did('markRead'), ...mac.did('seen')], [['markRead', ['r:1']], ['markRead', 'all'], ['seen', 'a1b2c3d4']])
 })
 
+test('a paired phone follows conferences over its encrypted session only while the integration is on', async (t) => {
+  const mac = seat()
+  let running = true
+  const room = `conference/${MESSAGE}`
+  const head = keyed({ id: MESSAGE, title: 'Plan', goal: 'Choose', status: 'live', createdAt: 10, revision: 2 })
+  const words = [keyed({ id: 'one', by: 'Ada', text: 'Hello', kind: 'say', at: 20 })]
+  mac.all.phone = {
+    ...mac.all.phone!,
+    get conferences() { return running ? (id?: string) => ({ items: id ? [...words] : [head], start: true }) : undefined },
+  }
+  const { phone, bridge } = await fixtureMac(t, { seat: mac.all })
+  const session = await (await phone().call()).live()
+  assert.deepEqual((await session.next('voice_grant')).features, ['messaging-1', 'files-1', 'conferences-1'])
+  await session.opened('conferences')
+  await session.opened(room)
+  assert.deepEqual(session.lists.shows('conferences'), [head])
+  assert.deepEqual(session.lists.shows(room), words)
+  words.push(keyed({ id: 'two', by: 'Bo', text: 'Next', kind: 'say', at: 30 }))
+  bridge.phoneListsChanged()
+  await session.until(() => session.lists.shows(room).length === 2, 'the new line')
+  assert.deepEqual(session.lists.patches.at(-1)?.patch.items, [words[1]])
+  running = false
+  bridge.phoneListsChanged()
+  await session.until(() => session.lists.lists.get(room)?.gone && session.lists.lists.get('conferences')?.gone, 'both lists withdrawn')
+  assert.deepEqual(mac.done, [])
+})
+
 test('a control the contract does not have fails the check both sides run on every frame, and reaches nothing on the Mac', async (t) => {
   const mac = seat()
   const { phone } = await fixtureMac(t, { seat: mac.all })
   const session = await (await phone().call()).live()
   for (const control of [
     { type: 'list_open', list: 'files/~', open: 1, have: '' },
+    { type: 'list_open', list: 'conference/../other', open: 1, have: '' },
     { type: 'list_open', list: 'chat/main', open: 1, have: 'not keys' },
     { type: 'list_open', list: 'chat/main', open: 1, have: '', limit: 100_000 },
     { type: 'list_data', list: 'chat/main', open: 1, n: 1, part: 0, parts: 1, data: '{}' },
@@ -84,6 +112,7 @@ test('a control the contract does not have fails the check both sides run on eve
 test('without the agents grant, or once its lease is over, the phone follows and marks nothing', () => {
   const controls = [
     { type: 'list_open', list: 'chat/main', open: 1, have: '' }, { type: 'list_close', list: 'chat/main' }, { type: 'list_ack', n: 1 },
+    { type: 'list_open', list: 'conferences', open: 2, have: '' }, { type: 'list_open', list: `conference/${MESSAGE}`, open: 3, have: '' },
     { type: 'report_read', all: true }, { type: 'chat_seen', agent_id: 'main' },
   ]
   for (const [grants, isOver] of [[['voice', 'chat'], false], [['voice', 'chat', 'agents_read'], true]] as const) {

@@ -149,7 +149,7 @@ export class RemoteContents {
   /** Undefined while it is still being read. Only what hobkin lists is ever looked up: an id is compared and never used as a path. */
   read(list: string): ListContent | undefined {
     const name = listNamed(list)
-    if (!name) return GONE
+    if (!name || name.kind === 'conferences' || name.kind === 'conference') return GONE
     const snapshot = this.#options.snapshot()
     if (!('id' in name)) {
       if (name.kind === 'launch') return this.#launchNow()

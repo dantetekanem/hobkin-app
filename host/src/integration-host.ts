@@ -11,6 +11,7 @@ import { Unavailable, type CommandHooks } from './commands.ts'
 import type { AgentTool, CommandCall, CommandDone, CommandSource, ConferenceAgents, HookedCall, HostContext, HostPart, HostPartFactory, Merged, OperatorCollection, OperatorCollectionQuery, Reply, RestrictedAgents, ToolCall, ToolHooks } from './integration-contract.ts'
 import { REPOSITORY_ROOT } from './home.ts'
 import { IntegrationPauses } from './integration-pauses.ts'
+import { GONE } from './remote/lists.ts'
 import { collectionData, collectionFailure, collectionQuery, operatorCollections, qualifiedCollection, type CollectionReadResult } from './integration-collections.ts'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { CommandOutcome } from './commands.ts'
@@ -58,6 +59,7 @@ export interface IntegrationHostOptions {
   log?: (line: string) => void
   /** An integration's state changed: the host publishes. */
   changed: () => void
+  phoneChanged?: () => void
   connected: () => boolean
   hobkin: () => WorkApp
   dataRoot: () => string
@@ -514,12 +516,17 @@ export class IntegrationHost {
           if (!options.live || !app.hobkins?.restricted) throw new Unavailable('Read-only agent sessions need a live local host.')
           return app.hobkins.restricted.bind(id, lifetime.signal, !entry.external && manifest.experimental === true)
         },
-        ...(!entry.external && manifest.experimental === true && id === 'conference-room' ? { conferenceAgents: () => {
-          checkRunning()
-          const app: WorkApp & { hobkins?: { conference?: { bind(source: string, lifetime: AbortSignal): ConferenceAgents } } } = options.hobkin()
-          if (!options.live || !app.hobkins?.conference) throw new Unavailable('Conference Room needs a live local host.')
-          return app.hobkins.conference.bind(id, lifetime.signal)
-        } } : {}),
+        ...(!entry.external && manifest.experimental === true && id === 'conference-room' ? {
+          phoneChanged: () => {
+            if (part && entry.active?.part === part && !lifetime.signal.aborted) options.phoneChanged?.()
+          },
+          conferenceAgents: () => {
+            checkRunning()
+            const app: WorkApp & { hobkins?: { conference?: { bind(source: string, lifetime: AbortSignal): ConferenceAgents } } } = options.hobkin()
+            if (!options.live || !app.hobkins?.conference) throw new Unavailable('Conference Room needs a live local host.')
+            return app.hobkins.conference.bind(id, lifetime.signal)
+          },
+        } : {}),
         dataRoot: options.dataRoot,
         ...(options.openLocalFile ? { openLocalFile: options.openLocalFile } : {}),
         snapshotWork: options.snapshotWork,
@@ -567,6 +574,20 @@ export class IntegrationHost {
       throw error
     }
     if (guard) this.publishChange() // Same turn as the commit; do not recheck a guard against the new active state.
+  }
+
+  /** An opted-in, bundled instance only. Never load a part or invoke a window command for a phone. */
+  get phoneConferences(): HostPart['phoneConferences'] {
+    const entry = this.installed.get('conference-room')
+    const active = entry?.active
+    if (this.closed || !this.options.live || entry?.external || !active || active.lifetime.signal.aborted ||
+        !active.manifest.experimental || this.ambiguousCollectionOwners.has('conference-room')) return
+    const read = active.part.phoneConferences
+    if (!read) return
+    return id => {
+      if (this.closed || entry.active !== active || active.lifetime.signal.aborted) return GONE
+      try { return read(id) } catch { return GONE }
+    }
   }
 
   /** The exact active contribution lifetime, for observation and non-executing workflow handoffs. */

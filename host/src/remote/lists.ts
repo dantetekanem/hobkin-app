@@ -32,7 +32,9 @@ const PATCH_BYTES = 64 * 1024
 const TOGETHER_MS = 400
 const HOLD_MS = 10_000
 const FOLLOW_MOST = 1_024
-const NEWEST = { reports: 300, chat: 100, report: 1, launch: 1, usage: 1, actions: 100, routines: 100, activity: 100 }
+/** Keep as many room details open as the integration can cache without rereading the journal. */
+export const ROOM_FOLLOWS = 4
+const NEWEST = { conferences: 300, conference: 100, reports: 300, chat: 100, report: 1, launch: 1, usage: 1, actions: 100, routines: 100, activity: 100 }
 
 export interface ListsOptions {
   /** The lease the frames go under. */
@@ -101,6 +103,10 @@ export class RemoteLists {
     const name = listNamed(list)
     if (this.#isOver || !name || open <= (this.#follows.get(list)?.open ?? 0)) return
     this.#forget(list)
+    if (name.kind === 'conference') {
+      const rooms = [...this.#follows.keys()].filter(key => key.startsWith('conference/'))
+      if (rooms.length >= ROOM_FOLLOWS) this.#forget(rooms[0]!)
+    }
     if (this.#follows.size >= FOLLOW_MOST) this.#forget(this.#follows.keys().next().value!)
     const keys = keysIn(have)
     this.#follows.set(list, { list, open, limit: limit ?? NEWEST[name.kind], have: keys, has: new Set(keys), reach: null, last: null, more: false, stale: true, next: 0 })

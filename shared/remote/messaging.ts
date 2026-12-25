@@ -8,6 +8,9 @@ import { check, isObject } from './canonical.ts'
 
 /** In `voice_grant`'s `features` from a host that has the controls below. */
 export const MESSAGING = 'messaging-1'
+/** Read-only lists from the Mac's enabled Conference Room. */
+export const CONFERENCES_FEATURE = 'conferences-1'
+export const isConferenceId = (id: string): boolean => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)
 /** In `voice_grant`'s `features` from a host that serves authorized chat/report files over E2EE. */
 export const FILES_FEATURE = 'files-1'
 
@@ -39,10 +42,15 @@ const ID_MOST = 256
 export const isRemoteId = (value: unknown): value is string =>
   typeof value === 'string' && value.trim().length > 0 && value.length <= ID_MOST && !/[\u0000-\u001f\u007f]/.test(value)
 
-export type ListName = { kind: 'chat' | 'report' | 'activity'; id: string } | { kind: 'reports' | 'launch' | 'usage' | 'actions' | 'routines' }
+export type ListName = { kind: 'conference' | 'chat' | 'report' | 'activity'; id: string } | { kind: 'conferences' | 'reports' | 'launch' | 'usage' | 'actions' | 'routines' }
 
-/** What a list's name says: `chat/<agent>`, `report/<report>`, `activity/<agent>`, `reports`, `launch`, `usage`, `actions` or `routines`. Null for any other. */
+/** What a list's name says: `chat/<agent>`, `report/<report>`, `activity/<agent>`, `conferences`, `conference/<uuid>`, `reports`, `launch`, `usage`, `actions` or `routines`. Null for any other. */
 export function listNamed(name: unknown): ListName | null {
+  if (name === 'conferences') return { kind: name }
+  if (typeof name === 'string' && name.startsWith('conference/')) {
+    const id = name.slice('conference/'.length)
+    return isConferenceId(id) ? { kind: 'conference', id } : null
+  }
   if (name === 'reports' || name === 'launch' || name === 'usage' || name === 'actions' || name === 'routines') return { kind: name }
   const [, kind, id] = typeof name === 'string' ? /^(chat|report|activity)\/(.+)$/s.exec(name) ?? [] : []
   return isRemoteId(id) ? { kind: kind as 'chat' | 'report' | 'activity', id } : null
@@ -182,6 +190,23 @@ export interface ChatFile {
   readonly mime: string
   readonly bytes: number
   readonly kind: 'image' | 'pdf' | 'file'
+}
+
+/** No project, participant IDs or private activity. Times are Unix milliseconds. */
+export interface ConferenceHead extends ListItem {
+  readonly title: string
+  readonly goal: string
+  readonly status: 'inviting' | 'live' | 'stalled' | 'expired' | 'cancelled' | 'completed'
+  readonly createdAt: number
+  readonly revision: number
+  readonly members?: readonly string[]
+}
+
+export interface ConferenceItem extends ListItem {
+  readonly kind: string
+  readonly by: string
+  readonly text: string
+  readonly at?: number
 }
 
 export interface ChatItem extends ListItem {

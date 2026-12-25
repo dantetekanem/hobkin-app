@@ -812,6 +812,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     },
     ...(options.reviewGh ? { gh: options.reviewGh } : {}),
     integrationOptions: options.integrationOptions,
+    phoneChanged: () => voiceBridge?.phoneListsChanged(),
     log,
     changed: () => {
       canvases.refresh({ notify: false })
@@ -2190,6 +2191,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
   })
   const phoneSeat: PhoneSeat = {
     read: (list) => phoneContents.read(list),
+    get conferences() { return loadedIntegrations.phoneConferences },
     rows: (rows) => phoneRows(rows, mergedRemoteSnapshot(), activityNow),
     files: phoneContents.files,
     markRead: async (ids) => {

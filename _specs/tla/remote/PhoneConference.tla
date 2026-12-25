@@ -19,32 +19,32 @@ Inv == TypeOK /\ Current
 Init == /\ enabled = FALSE /\ granted = FALSE /\ version = 1 /\ counted = FALSE
         /\ cached = 0 /\ ballot = FALSE /\ read = 0 /\ sent = FALSE
 
-\* code: host/src/remote/phone.ts:44
-\* An agents_read lease begins, or ends. The integration can keep its public cache.
+\* code: host/src/remote/phone.ts:46
+\* words: An agents_read lease begins, or ends. The integration can keep its public cache.
 Lease == /\ granted' = ~granted
          /\ UNCHANGED <<enabled, version, counted, cached, ballot, read, sent>>
 Clear == cached' = 0 /\ ballot' = FALSE
-\* code: host/src/integration-host.ts:472
-\* A new instance replays history, never a previous instance's cached detail.
+\* code: host/src/integration-host.ts:474
+\* words: A new instance replays history, never a previous instance's cached detail.
 Switch == /\ enabled' = ~enabled /\ Clear
           /\ UNCHANGED <<granted, version, counted, read, sent>>
-\* code: integrations/conference-room/coordinator.ts:419
-\* A journal commit or new digest. The vote may be counted with the commit.
+\* code: integrations/conference-room/coordinator.ts:426
+\* words: A journal commit or new digest. The vote may be counted with the commit.
 Change == /\ enabled /\ version # 0 /\ version' = version + 1 /\ Clear
           /\ counted' \in {counted, TRUE}
           /\ UNCHANGED <<enabled, granted, read, sent>>
-\* code: integrations/conference-room/coordinator.ts:476
+\* code: integrations/conference-room/coordinator.ts:485
 Remove == /\ enabled /\ version # 0 /\ version' = 0 /\ Clear
           /\ UNCHANGED <<enabled, granted, counted, read, sent>>
-\* code: integrations/conference-room/phone.ts:1
-\* A cache miss projects the selected room. A hit reuses the projection.
+\* code: integrations/conference-room/phone.ts:85
+\* words: A cache miss projects the selected room. A hit reuses the projection.
 Project == /\ enabled /\ granted /\ version # 0
            /\ cached' = IF cached = 0 THEN version ELSE cached
            /\ ballot' = IF cached = 0 THEN counted ELSE ballot
            /\ read' = cached' /\ sent' = ~sent
            /\ UNCHANGED <<enabled, granted, version, counted>>
-\* code: integrations/conference-room/phone.ts:1
-\* A different room takes this one's slot in the detail cache.
+\* code: integrations/conference-room/phone.ts:100
+\* words: A different room takes this one's slot in the detail cache.
 Evict == /\ cached # 0 /\ Clear
          /\ UNCHANGED <<enabled, granted, version, counted, read, sent>>
 Next == Lease \/ Switch \/ Change \/ Remove \/ Project \/ Evict

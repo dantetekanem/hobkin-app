@@ -17,7 +17,7 @@ const args = {title:'Opening', goal:'Discuss the opening', invites:candidates.ma
 test('the bundled switch gates invitations and native activity, protects a live meeting and keeps its history', async () => {
   const root = mkdtempSync(join(tmpdir(), 'bundled-room-'))
   const db = join(root,'integrations',manifest.id,'rooms.sqlite')
-  let turns = 0, stopped = 0
+  let turns = 0, stopped = 0, phoneChanges = 0
   const access: ConferenceAgents = {
     list: () => candidates,
     subscribe: () => () => {},
@@ -35,6 +35,7 @@ test('the bundled switch gates invitations and native activity, protects a live 
       expect(signal.aborted).toBe(false)
       return access
     }}}}) as never,
+    phoneChanged: () => { phoneChanges++ },
     dataRoot:()=>root, snapshotWork:()=>undefined, connected:()=>true, changed() {},
   })
   let app = await load()
@@ -46,6 +47,7 @@ test('the bundled switch gates invitations and native activity, protects a live 
     expect(runtime.tools()).toEqual([])
     expect((await runtime.callTool(tool, args, call)).failed).toBe(true)
     expect(app.slice(manifest.id)).toBeUndefined()
+    expect(app.phoneConferences).toBeUndefined()
     expect(existsSync(db)).toBe(false)
     await app.setRunning(manifest.id, true)
     expect(app.catalog()[0]?.agentActivity).toBe(true)
@@ -54,8 +56,14 @@ test('the bundled switch gates invitations and native activity, protects a live 
       ...['join','say','propose','vote','note','read'].map(name => ['conference_room_' + name, ['durable']])])
     const {room} = JSON.parse((await runtime.callTool(tool,args,call)).text)
     expect(room).toBeString()
+    expect(app.phoneConferences?.().items).toMatchObject([{ id: room, status: 'inviting' }])
     await new Promise<void>(resolve => setImmediate(resolve))
     expect(turns).toBe(3)
+    const before = phoneChanges
+    await runtime.callTool('conference_room_join', { room, opening: 'Try a small release' }, { agent: `hobkin:${candidates[0].id}:1`, id: 'join' })
+    expect(phoneChanges).toBeGreaterThan(before)
+    expect(app.phoneConferences?.(room).items).toMatchObject([{ kind: 'opening', text: 'Try a small release' }])
+    expect(JSON.stringify(app.slice(manifest.id))).not.toContain('Try a small release')
     await expect(app.setRunning(manifest.id,false)).rejects.toThrow(/stop|finish/i)
     expect(stopped).toBe(0)
     const erase = 'conference-room.delete'
@@ -66,10 +74,13 @@ test('the bundled switch gates invitations and native activity, protects a live 
     await app.handlers()['conference-room.control']({room,action:{type:'cancel',confirm:true}} as never)
     expect(stopped).toBe(3)
     const stale = app.handlers()['conference-room.watch']
+    const oldFeed = app.phoneConferences!
     await app.setRunning(manifest.id,false)
     expect(runtime.tools()).toEqual([])
     expect((await runtime.callTool(tool,args,call)).failed).toBe(true)
     expect(app.slice(manifest.id)).toBeUndefined()
+    expect(app.phoneConferences).toBeUndefined()
+    expect(oldFeed(room).gone).toBe(true)
     expect(existsSync(db)).toBe(true)
     app.close()
     app = await load()
@@ -77,11 +88,15 @@ test('the bundled switch gates invitations and native activity, protects a live 
     await app.setRunning(manifest.id,true)
     expect(() => stale({} as never)).toThrow()
     expect((await watch()).rooms).toMatchObject([{id:room,status:'cancelled'}])
+    expect(app.phoneConferences?.().items).toMatchObject([{ id: room, status: 'cancelled' }])
+    expect(app.phoneConferences?.(room).items).toMatchObject([{ kind: 'opening', text: 'Try a small release' }, { kind: 'report' }])
     expect(app.handlers()['conference-room.agent-activity']({id:candidates[0].id} as never)).toMatchObject({id:candidates[0].id})
     const [{ revision }] = (await watch()).rooms
     expect(() => app.handlers()[erase]({ room, revision } as never)).toThrow(/confirm/i)
     await app.handlers()[erase]({ room, revision, confirm:true } as never)
     expect((await watch()).rooms).toEqual([])
+    expect(app.phoneConferences?.().items).toEqual([])
+    expect(app.phoneConferences?.(room).gone).toBe(true)
     expect(app.handlers()['conference-room.agent-activity']({id:candidates[0].id} as never)).toEqual({id:candidates[0].id,items:[]})
     expect([turns, stopped]).toEqual([3, 3])
     await app.setRunning(manifest.id,false)

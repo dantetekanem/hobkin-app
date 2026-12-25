@@ -51,9 +51,8 @@ export class Journal {
   }
 
   #load(id: string, now: number) {
-    const row = this.#db.query<{ state: string }, [string]>('SELECT state FROM rooms WHERE id = ?').get(id)
-    if (!row) throw new Error('Unknown conference')
-    const room: Room = JSON.parse(row.state)
+    const room = this.snapshot(id)
+    if (!room) throw new Error('Unknown conference')
     if (room.id !== id || room.revision !== room.entries.length) throw new Error('Invalid journal snapshot')
     if (due(room, now)) this.#expire(room, now)
     return room
@@ -83,6 +82,12 @@ export class Journal {
     for (const row of this.#db.query<{ state: string }, []>('SELECT state FROM rooms ORDER BY createdAt, rowid').iterate()) {
       visit(JSON.parse(row.state) as Room)
     }
+  }
+
+  /** A read-only projection must never advance the room's deadline or append a journal entry. */
+  snapshot(id: string): Room | undefined {
+    const row = this.#db.query<{ state: string }, [string]>('SELECT state FROM rooms WHERE id = ?').get(id)
+    return row ? JSON.parse(row.state) as Room : undefined
   }
 
   get(id: string): Room {

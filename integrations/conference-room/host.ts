@@ -1,5 +1,6 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { GONE } from '#host/remote/lists.ts'
 import { Type } from 'typebox'
 import type { AgentTool, HostPartFactory } from '#host/integration-contract.ts'
 import type { Candidate, CreateRoom, DeleteRoom, OwnerAction } from './contract.ts'
@@ -57,6 +58,7 @@ const host: HostPartFactory = context => {
         proposals: new SwarmProposals(join(folder, 'swarm-proposals.json')),
         summaries: new LiveSummarizer({ path: join(folder, 'live-summaries.json'), ask: context.ask, log: context.log }),
         log: context.log,
+        phoneChanged: context.phoneChanged,
       })
       coordinator.start()
     }
@@ -72,6 +74,8 @@ const host: HostPartFactory = context => {
       }
       return current().activity.state()
     },
+    // A phone read cannot open a journal, start a coordinator or resume a report writer.
+    phoneConferences: id => coordinator?.phone.read(id) ?? GONE,
     // A transcript or ballot never belongs in the global window snapshot or agent command catalog.
     handlers: {
       'conference-room.agent-activity': ({id}: {id:string}) => current().activity.read(id),

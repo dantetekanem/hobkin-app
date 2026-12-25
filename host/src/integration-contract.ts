@@ -299,6 +299,8 @@ export interface HostContext {
   log(line: string): void
   /** Its state changed: the host asks `state()` again and sends it to the windows when it differs. */
   changed(): void
+  /** Notify followed lists without publishing a new global window snapshot. */
+  phoneChanged?(): void
   /** A window is connected now. */
   connected(): boolean
   /** hobkin's application. Throws `Unavailable`, with the reason, while hobkin is not open in this host. */
@@ -342,6 +344,8 @@ export interface OperatorCollection {
 
 /** Everything is optional: an integration gives only what it uses. */
 export interface HostPart {
+  /** Only the bundled Conference Room: public, redacted lists outside the global state and command catalog. */
+  phoneConferences?(id?: string): import('./remote/lists.ts').ListContent
   /** Read-only operator collections, keyed by their exact integration-qualified IDs. Bundled parts only. */
   operatorCollections?: Readonly<Record<string, OperatorCollection>>
   /** Its slice of the state: sent to every window whole whenever it differs, and with every reset. JSON only, and nothing secret. */

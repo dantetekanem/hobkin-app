@@ -7,6 +7,7 @@ import type { Sources } from './evidence-review.ts'
 import { lstat, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { Library } from './research.ts'
+import { PhoneConferences } from './phone.ts'
 import { AgentActivity } from './agent-activity.ts'
 import { LiveSummarizer } from './live-summary.ts'
 import { SwarmProposals } from './swarm-proposals.ts'
@@ -15,6 +16,7 @@ interface Store {
   create(input: CreateRoom, seats: Seat[]): Room
   list(): RoomHeader[]
   remove(request: DeleteRoom): Room
+  snapshot?(id: string): Room | undefined
   replay?(visit: (room: Room) => void): void
   get(id: string): Room
   view(id: string, by: string): Room
@@ -29,6 +31,7 @@ interface Services {
   proposals?: SwarmProposals
   /** Derived Fast-tier live sidebar summaries. Without it the window still renders instant deterministic digests. */
   summaries?: LiveSummarizer
+  phoneChanged?(): void
   log?(line: string): void
 }
 /** Agents in their own chats with all their tools, or the older seats held on read-only branches. */
@@ -75,6 +78,7 @@ export class Coordinator {
   private problem?: { room: string; text: string }
 
   readonly activity = new AgentActivity()
+  readonly phone: PhoneConferences
   private readonly changed: () => void
   private readonly services:Services
   private readonly lifetime=new AbortController()
@@ -92,7 +96,8 @@ export class Coordinator {
     this.store = store
     if ('conference' in access) this.access = this.conference = access.conference
     else this.access = this.seats = access
-    this.offSummary = this.summaries.subscribe(() => this.updated())
+    this.phone = new PhoneConferences(id => store.snapshot?.(id), id => this.summaries.get(id))
+    this.offSummary = this.summaries.subscribe(() => { this.updated(); services.phoneChanged?.() })
     // Never replay a provider call after a crash. The durable host also drops its orphan reservations on open.
     for (const header of store.list()) if (!ended(header)) {
       const room = store.get(header.id)
@@ -107,7 +112,7 @@ export class Coordinator {
       // Cancellation is valid even if the clock expired while the app was closed.
       store.owner(header.id, {type:'cancel',confirm:true,restart:true})
     }
-    store.replay?.(room => this.activity.accept(room))
+    store.replay?.(room => { this.activity.accept(room); this.phone.accept(room) })
     this.off = this.access.subscribe(() => this.updated())
   }
 
@@ -418,7 +423,9 @@ export class Coordinator {
     }
     this.summaries.notify(room)
     this.updated()
-    if (this.activity.accept(room)) this.changed()
+    this.phone.accept(room)
+    if (this.activity.accept(room)) this.changed() // Publishing the window state also refreshes the phone.
+    else this.services.phoneChanged?.()
     return room
   }
 
@@ -475,6 +482,7 @@ export class Coordinator {
     if (this.sessions.has(request.room)) throw Error('Finish or stop this conference and let its agents return before deleting.')
     const erased = this.store.remove(request)
     this.activity.forget(erased)
+    this.phone.forget(erased.id)
     this.summaries.forget(erased.id)
     if (this.problem?.room === erased.id) this.problem = undefined
     this.updated()

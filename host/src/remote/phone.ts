@@ -1,9 +1,9 @@
 import { randomBytes } from 'node:crypto'
-import { chatList, type ListData } from '#shared/remote/messaging.ts'
+import { chatList, listNamed, type ListData } from '#shared/remote/messaging.ts'
 import { noticePhone, type NoticePhone } from '#shared/remote/notices.ts'
 import type { RemoteLease } from './leases.ts'
 import { RemoteFileTransfers, type RemoteFiles } from './files.ts'
-import { RemoteLists, type ListContent } from './lists.ts'
+import { GONE, RemoteLists, type ListContent } from './lists.ts'
 import type { RemoteAgentRow } from './principal.ts'
 
 /** Changes each time the host starts, so the phone knows when this Mac forgot which messages it already took. */
@@ -12,6 +12,8 @@ export const HOST_BOOT = randomBytes(8).toString('hex')
 /** What the host gives the phone's app to follow, and the marks it may set. All of it only looks up what hobkin lists. */
 export interface PhoneSeat {
   read: (list: string) => ListContent | undefined
+  /** Looked up on every read, not retained past the active integration's lifetime. */
+  readonly conferences?: (id?: string) => ListContent
   rows: (rows: readonly RemoteAgentRow[]) => RemoteAgentRow[]
   markRead: (ids: readonly string[] | 'all') => Promise<void>
   seen: (agent: string) => Promise<void>
@@ -42,7 +44,16 @@ export function phoneSession({ lease, seat, send, failed }: {
   const { signal, grants, deviceId } = lease.principal
   const isAllowed = () => !!seat && grants.includes('agents_read') && !signal.aborted
   const lists = seat && grants.includes('agents_read')
-    ? new RemoteLists({ lease: lease.id, signal, send: (data: ListData) => send({ type: 'list_data', lease_id: lease.id, ...data }), read: (list) => seat.read(list) })
+    ? new RemoteLists({
+        lease: lease.id, signal,
+        send: (data: ListData) => send({ type: 'list_data', lease_id: lease.id, ...data }),
+        read: (list) => {
+          const name = listNamed(list)
+          if (name?.kind === 'conferences') return seat.conferences?.() ?? GONE
+          if (name?.kind === 'conference') return seat.conferences?.(name.id) ?? GONE
+          return seat.read(list)
+        },
+      })
     : null
   const transfers = seat?.files && grants.includes('agents_read')
     ? new RemoteFileTransfers({ lease: lease.id, signal, files: seat.files, send })
