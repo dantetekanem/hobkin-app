@@ -156,18 +156,19 @@ function Sheet({ question, at, of, left }: { question: Question; at: number; of:
   }, [])
 
   // A step coming on screen gets its own whole wait, and takes the keyboard where its draft is: the review, the field or the choices.
+  // Use preventScroll so WebKit never scrolls the root window while the sheet slides in from translateY(100%).
   const arrive = useEffectEvent((at: number) => {
     freshWait()
     if (at === steps.length) {
-      review.current?.focus()
+      review.current?.focus({ preventScroll: true })
       return
     }
 
     const shown = steps[at]
     const kept = drafts[at]
     if (!shown || !kept) return
-    if (kept.selected === shown.choices.length) fields.current[at]?.focus()
-    else lists.current[at]?.focus()
+    if (kept.selected === shown.choices.length) fields.current[at]?.focus({ preventScroll: true })
+    else lists.current[at]?.focus({ preventScroll: true })
   })
   useEffect(() => {
     arrive(progress.at)
@@ -227,8 +228,8 @@ function Sheet({ question, at, of, left }: { question: Question; at: number; of:
   const select = (to: number) => {
     if (!step) return
     setDraft(progress.at, { selected: to })
-    if (to === step.choices.length) fields.current[progress.at]?.focus()
-    else lists.current[progress.at]?.focus()
+    if (to === step.choices.length) fields.current[progress.at]?.focus({ preventScroll: true })
+    else lists.current[progress.at]?.focus({ preventScroll: true })
   }
 
   /** The pointer selects the row it is over, and leaves the keyboard where it is. Not while the user types in the field. */
@@ -311,13 +312,13 @@ function Sheet({ question, at, of, left }: { question: Question; at: number; of:
         const reply = step.multiple ? severalReply(draft.picks, draft.typed) : choice ? {value:choice.value} : draft.typed.trim() ? {typed:draft.typed.trim()} : null
         if (!reply || JSON.stringify(reply) !== JSON.stringify(progress.given[0])) return null
       }
-      primaryControl.current.focus()
+      primaryControl.current.focus({ preventScroll: true })
       if (document.activeElement !== primaryControl.current) return null
       state = 'human-submit'
       touch()
     } else if (action.op === 'defer') {
       if (!laterControl.current) return null
-      laterControl.current.focus()
+      laterControl.current.focus({ preventScroll: true })
       if (document.activeElement !== laterControl.current) return null
       state = 'human-later'
       touch()

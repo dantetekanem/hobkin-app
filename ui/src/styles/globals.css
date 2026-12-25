@@ -162,6 +162,8 @@
   html {
     @apply font-sans;
     height: 100%;
+    overflow: clip;
+    overscroll-behavior: none;
     /* The window's own background, faded by the background opacity. */
     background: color-mix(in srgb, var(--hb-bg) var(--hb-see), transparent);
   }
@@ -179,7 +181,7 @@
     font-kerning: normal;
     text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
-    overflow: hidden;
+    overflow: clip;
     /* An app, not a page: no rubber-band scroll, no text selection on chrome. */
     overscroll-behavior: none;
   }
@@ -233,6 +235,7 @@
 
   #root {
     height: 100%;
+    overflow: clip;
   }
 
   h1,

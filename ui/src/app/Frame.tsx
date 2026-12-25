@@ -91,6 +91,20 @@ export function Frame() {
   }), [])
   useEffect(watchPresentationAttributes, [])
   useEffect(() => { restoreVoiceAfterReload() }, [])
+  // WebKit can programmatically scroll the document root when focusing an offscreen animated overlay.
+  // Keep the app shell pinned at (0, 0) so the header and traffic lights can never shift offscreen.
+  useEffect(() => {
+    const pinTop = () => {
+      if (window.scrollX !== 0 || window.scrollY !== 0) window.scrollTo(0, 0)
+      if (document.documentElement.scrollTop !== 0) document.documentElement.scrollTop = 0
+      if (document.body.scrollTop !== 0) document.body.scrollTop = 0
+      const root = document.getElementById('root')
+      if (root && root.scrollTop !== 0) root.scrollTop = 0
+    }
+    pinTop()
+    window.addEventListener('scroll', pinTop, { passive: true })
+    return () => window.removeEventListener('scroll', pinTop)
+  }, [])
 
   return (
     <MotionConfig reducedMotion={movement === 'still' ? 'always' : movement === 'lively' ? 'never' : 'user'}>

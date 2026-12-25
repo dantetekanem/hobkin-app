@@ -8,7 +8,7 @@ let cancelEntry: (() => void) | undefined
 
 export function focusInput(): void {
   cancelEntry?.()
-  messageInput()?.focus()
+  messageInput()?.focus({ preventScroll: true })
 }
 
 /** Motion retains exiting sections, sometimes after the active section in DOM order. */
