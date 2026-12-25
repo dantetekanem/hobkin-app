@@ -81,6 +81,12 @@ export class ConferenceBridge {
       send: (id, request) => this.#send(id, request, lifetime),
       facilitate: request => this.#facilitate(request, lifetime),
       delegateReport: (brief, signal) => this.#delegateReport(brief, signal, lifetime),
+      hasReport: async roomId => {
+        lifetime.throwIfAborted();
+        if (!ROOM.test(roomId)) return false;
+        const state = await this.h.runtime.state();
+        return Boolean(state.runs?.[`conference:${roomId}`]);
+      },
     };
   }
 
@@ -196,8 +202,8 @@ export class ConferenceBridge {
     const jobs = join(root, 'jobs');
     mkdirSync(jobs, { recursive: true, mode: 0o700 });
     const harnessId = randomUUID();
-    const { model, effort } = config().background;
-    const binding = { harness: 'pi', model, effort, cwd: root };
+    const { harness, model, effort } = this.h.binding({ kind: 'tier', tier: 'mid' });
+    const binding = { harness, model, effort, cwd: root };
     const started = Promise.withResolvers();
     const { work } = runner.startTracked({
       id, kind: 'background', scheduleId: 'conference-room', title: brief.title, ...binding, harnessId,

@@ -1,7 +1,7 @@
 import type { ConferenceAgents, RestrictedAgents, RestrictedGroup } from '#host/integration-contract.ts'
 import type { CreateRoom, DeleteRoom, OwnerAction, Room, RoomHeader, Screen, Seat, SeatAction, SystemAction } from './contract.ts'
 import { facilitate } from './facilitator.ts'
-import { moderate } from './moderator.ts'
+import { afterReportBrief, moderate } from './moderator.ts'
 import type { Sources } from './evidence-review.ts'
 import { lstat, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
@@ -68,9 +68,17 @@ export class Coordinator {
     if ('conference' in access) this.access = this.conference = access.conference
     else this.access = this.seats = access
     // Never replay a provider call after a crash. The durable host also drops its orphan reservations on open.
-    for (const room of store.list()) if (!ended(room)) {
+    for (const header of store.list()) if (!ended(header)) {
+      const room = store.get(header.id)
+      // A paused tool-mode room holds no agent and has no turn in flight; keep it resumable across restarts.
+      if (this.conference && room.tools && room.status === 'stalled') {
+        const session: Session = {}
+        this.sessions.set(room.id, session)
+        this.clock(room, session)
+        continue
+      }
       // Cancellation is valid even if the clock expired while the app was closed.
-      store.owner(room.id, {type:'cancel',confirm:true,restart:true})
+      store.owner(header.id, {type:'cancel',confirm:true,restart:true})
     }
     store.replay?.(room => this.activity.accept(room))
     this.off = this.access.subscribe(() => this.updated())
@@ -81,6 +89,19 @@ export class Coordinator {
 
   /** The durable agents that can be invited now. */
   candidates() { return this.access.list() }
+
+  /** Resume missing after-reports once the host is serving (idempotent per conference:<room> run ID). */
+  start() {
+    if (!this.conference?.hasReport) return
+    for (const header of this.store.list()) {
+      if (header.status !== 'completed') continue
+      const room = this.store.get(header.id)
+      if (!room.tools || !room.report) continue
+      void this.conference.hasReport(room.id).then(exists => {
+        if (!exists && !this.closed) void this.delegate(room, {})
+      }).catch(() => {})
+    }
+  }
 
   private updated() {
     this.version = crypto.randomUUID()
@@ -210,8 +231,8 @@ export class Coordinator {
     try {
       if (!room.report) throw Error()
       if (room.tools) {
-        const { id, title, goal, outputs = [], members, report: reviewed } = room
-        await this.conference!.delegateReport({ room: id, title, goal, outputs, reviewed,
+        const { id, title, goal, outputs = [], members } = room
+        await this.conference!.delegateReport({ room: id, title, goal, outputs, reviewed: afterReportBrief(room),
           asOf: new Date(room.entries.at(-1)!.at).toISOString(), perspectives: members.map(({ role, agenda }) => ({ role, agenda })) }, this.lifetime.signal)
         return true
       }
@@ -348,6 +369,12 @@ export class Coordinator {
     for (const [id, session] of this.sessions) {
       this.stopRun(session)
       const current = this.store.get(id)
+      // Leave paused tool-mode rooms resumable across host restarts instead of cancelling them.
+      if (this.conference && current.tools && current.status === 'stalled') {
+        clearTimeout(session.timer)
+        this.sessions.delete(id)
+        continue
+      }
       const room = ended(current) ? current : this.store.owner(id, {type:'cancel',confirm:true})
       leaving.push(this.leave(room, session))
     }

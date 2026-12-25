@@ -248,6 +248,7 @@ export interface ConferenceAgents {
   send(id: string, request: ConferenceTurnRequest): Promise<ConferenceTurnResult>
   facilitate(request: ConferenceFacilitatorRequest): Promise<{ text: string; model: string; effort: string }>
   delegateReport(brief: ConferenceReportBrief, signal: AbortSignal): Promise<void>
+  hasReport?(roomId: string): Promise<boolean>
 }
 
 export interface HostContext {

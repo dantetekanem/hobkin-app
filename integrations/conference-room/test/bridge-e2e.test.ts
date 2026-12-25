@@ -71,6 +71,9 @@ test('end-to-end ConferenceBridge + Conference Room tools + high-tier Facilitato
       }
       if (request.purpose === 'conference-report') {
         reportCalls++
+        const mid = appRef.current.hobkins.binding({ kind: 'tier', tier: 'mid' })
+        expect(request.model).toBe(mid.model)
+        expect(request.effort).toBe(mid.effort)
         return { status: 'completed', text: '# Official Maria Conference Report\n\n| Topic | Outcome |\n| --- | --- |\n| Best positions | Approved |', cost: null }
       }
       // Normal durable turn (user OR conference turn with FULL tools intact!)
@@ -173,7 +176,7 @@ test('end-to-end ConferenceBridge + Conference Room tools + high-tier Facilitato
     expect(screen.room?.topics?.every(t => t.status === 'decided')).toBe(true)
     expect(screen.room?.notebook.length).toBe(3)
     expect(screen.room?.report).toContain('Best positions')
-    expect(facilitatorCalls).toBeGreaterThanOrEqual(3) // agenda + moderate (T1 objection) + report
+    expect(facilitatorCalls).toBe(2) // agenda + moderate (T1 objection); completion concludes immediately for the mid-tier after-report agent
     expect(toolCalls.filter(c => c.startsWith('join:'))).toHaveLength(3)
     expect(toolCalls.filter(c => c.startsWith('propose:'))).toHaveLength(3)
     expect(toolCalls.filter(c => c.startsWith('vote:'))).toHaveLength(9)

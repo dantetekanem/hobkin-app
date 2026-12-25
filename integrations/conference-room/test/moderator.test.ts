@@ -7,7 +7,7 @@ import type { CreateRoom, OwnerAction, Room, Screen } from '../contract.ts'
 import host from '../host.ts'
 import manifest from '../integration.ts'
 import { Journal } from '../journal.ts'
-import { readAgenda } from '../moderator.ts'
+import { afterReportBrief, readAgenda } from '../moderator.ts'
 
 const ids = ['a1111111', 'b2222222', 'c3333333', 'd4444444'] as const
 const [cost, law, maps, plan] = ids
@@ -129,15 +129,17 @@ test('four agents settle three topics with their own tools: notes, an objection,
   expect(room.topics?.map(t => [t.id, t.title, t.status])).toEqual([['T1', 'Eligibility', 'decided'], ['T2', 'Shortlist', 'decided'], ['T3', 'Timeline', 'decided']])
   expect(room.motions.map(m => [m.id, m.status, m.author])).toEqual([['P1', 'approved', law], ['P2', 'superseded', cost], ['P3', 'approved', cost], ['P4', 'approved', plan]])
   expect(room.notebook).toMatchObject([{ by: law, text: 'The permit ends in May', source: 'permit.pdf:2', label: 'promising' }])
-  // Three topics, and one model call to weigh the only objection. The revised wording got its check, then the vote.
-  expect(world.helper.map(h => h.task)).toEqual(['agenda', 'moderate', 'report'])
+  // Three topics, and one model call to weigh the only objection. Completion closes immediately without a Facilitator report call; the mid-tier after-report agent writes the polished Report.
+  expect(world.helper.map(h => h.task)).toEqual(['agenda', 'moderate'])
   expect(world.helper[0]!.prompt).toContain('Opening of ' + plan)
   expect(world.turns.filter(t => t.label.startsWith('Challenge: Shortlist'))).toHaveLength(6)
   expect(world.turns.every(t => t.attempt === 0)).toBe(true)
-  for (const words of ['## A shortlist', '## A timeline', 'Two places by the coast', 'Minority positions', '**Maps (no) · T2**: Still too far.']) expect(room.report).toContain(words)
+  for (const words of ['All 3 topics are settled', 'Two places by the coast', 'Minority positions', '**Maps (no) · T2**: Still too far.']) expect(room.report).toContain(words)
   expect(room.entries.some(e => e.by === 'facilitator' && e.text === 'Approved, 3 yes to 1 no.')).toBe(true)
   expect(world.briefs).toEqual([{ room: world.room, title: input.title, goal: input.goal, outputs: input.outputs!, asOf: expect.any(String),
-    perspectives: input.invites.map(({ role, agenda }) => ({ role, agenda })), reviewed: room.report! }])
+    perspectives: input.invites.map(({ role, agenda }) => ({ role, agenda })), reviewed: expect.stringContaining('Two places by the coast') }])
+  expect(world.briefs[0]!.reviewed).toContain('The permit ends in May')
+  expect(world.briefs[0]!.reviewed).toContain('Still too far.')
   // Everyone can still catch up, and the finished room can be deleted.
   const caught = JSON.parse(await world.call(maps, 'read'))
   expect(caught).toMatchObject({ status: 'completed', you: 'Maps', votes: [{ proposal: 'P1', yes: 4, no: 0 }, { proposal: 'P3', yes: 3, no: 1 }, { proposal: 'P4' }] })
@@ -355,4 +357,81 @@ test('a room from before the tools keeps its own rules: sealed openings, and no 
   expect(() => store.system(old.id, { type: 'facilitator_note', text: 'x' })).toThrow('live conference')
   expect(JSON.stringify(store.view(old.id, cost))).not.toContain('agenda of ' + law)
   store.close()
+})
+
+test('afterReportBrief keeps every settled topic and stays within byte limit even for huge >500 KB rooms', () => {
+  const bigTopics = Array.from({ length: 8 }, (_, i) => ({
+    id: `T${i + 1}`, title: `Topic ${i + 1}`, owner: ids[i % 4]!, concerns: [], status: 'decided' as const,
+    summary: `Summary ${i + 1}`, outcome: `Decision ${i + 1}: ` + 'x'.repeat(2000),
+  }))
+  const bigMotions = bigTopics.map((t, i) => ({
+    id: `P${i + 1}`, version: 1, parents: [], author: t.owner, topic: t.id,
+    text: t.outcome!, rationale: 'Rationale ' + 'r'.repeat(4000), evidence: ['source:' + i], challenger: '',
+    status: 'approved' as const,
+    votes: ids.map(by => ({ by, yes: true, reason: `Reservation for ${t.id}: ` + 'v'.repeat(3000) })),
+  }))
+  const bigNotes = Array.from({ length: 150 }, (_, i) => ({
+    id: `n${i}`, room: 'r1', by: ids[i % 4]!, label: 'promising' as const,
+    text: `Verified fact ${i}: ` + 'n'.repeat(1000), source: `file-${i}.pdf:1`,
+  }))
+  const fakeRoom = {
+    id: 'r1', revision: 500, title: 'Large room', project: '', goal: 'Big goal', web: true, tools: true,
+    createdAt: Date.now(), minutes: 180, status: 'completed', outputs: ['Out 1', 'Out 2', 'Out 3'],
+    members: members.map((m, i) => ({ ...m, role: `role-${i}`, agenda: `ag-${i}`, status: 'joined' as const, opening: 'o'.repeat(4000) })),
+    entries: [], motions: bigMotions, topics: bigTopics, notebook: bigNotes, done: [], reportOnly: true,
+  } as unknown as Room
+  expect(Buffer.byteLength(JSON.stringify(fakeRoom), 'utf8')).toBeGreaterThan(262_144)
+  const brief = afterReportBrief(fakeRoom)
+  expect(Buffer.byteLength(brief, 'utf8')).toBeLessThanOrEqual(180_000)
+  for (let i = 1; i <= 8; i++) expect(brief).toContain(`## T${i} · Topic ${i}`)
+})
+
+test('a stalled tool-mode room survives host close and restart without being cancelled', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'conference-restart-'))
+  cleanup.push(() => rmSync(root, { recursive: true, force: true }))
+  let failAgenda = true
+  const makeAgents = (): ConferenceAgents => ({
+    list: () => members, subscribe: () => () => {},
+    send: async (id, { label, room }) => {
+      if (label.startsWith('Join')) await currentPart.tools!.find(t => t.name === 'join')!.execute({ room, opening: 'Ready ' + id, concerns: ['Q ' + id] }, { agent: `hobkin:${id}:1`, id: 'c1' })
+      else if (label.startsWith('Propose')) {
+        const view = JSON.parse(String(await currentPart.tools!.find(t => t.name === 'read')!.execute({ room }, { agent: `hobkin:${id}:2`, id: 'c2' })))
+        await currentPart.tools!.find(t => t.name === 'propose')!.execute({ room, topic: view.currentTopic, text: 'Decide ' + view.currentTopic, rationale: 'Clear' }, { agent: `hobkin:${id}:2`, id: 'c3' })
+      } else if (label.startsWith('Challenge')) {
+        const view = JSON.parse(String(await currentPart.tools!.find(t => t.name === 'read')!.execute({ room }, { agent: `hobkin:${id}:3`, id: 'c4' })))
+        await currentPart.tools!.find(t => t.name === 'say')!.execute({ room, topic: view.currentTopic, motion: view.proposal.id, text: 'Fine', objection: false }, { agent: `hobkin:${id}:3`, id: 'c5' })
+      } else if (label.startsWith('Vote')) {
+        const view = JSON.parse(String(await currentPart.tools!.find(t => t.name === 'read')!.execute({ room }, { agent: `hobkin:${id}:4`, id: 'c6' })))
+        await currentPart.tools!.find(t => t.name === 'vote')!.execute({ room, motion: view.proposal.id, yes: true, reason: 'Agreed' }, { agent: `hobkin:${id}:4`, id: 'c7' })
+      }
+      return { status: 'completed', text: 'Done.' }
+    },
+    facilitate: async () => {
+      if (failAgenda) throw Error('Temporary outage')
+      return { model: 'high', effort: 'high', text: JSON.stringify(agenda) }
+    },
+    delegateReport: async () => {},
+  })
+  const boot = () => host({
+    id: manifest.id, live: true, options: {}, changed() {}, connected: () => true, log() {}, hobkin: () => { throw Error('Not used') },
+    dataRoot: () => root, snapshotWork: () => undefined, startWorkflow: async () => { throw Error('Not used') }, conferenceAgents: makeAgents,
+  })
+  let currentPart = await boot()
+  const roomId = await currentPart.handlers!['conference-room.create']!(input as never) as string
+  const waitRoom = async (pred: (r: Room) => boolean) => {
+    let s = await currentPart.handlers!['conference-room.watch']!({ room: roomId } as never) as Screen
+    while (!pred(s.room!)) s = await currentPart.handlers!['conference-room.watch']!({ room: roomId, version: s.version } as never) as Screen
+    return s.room!
+  }
+  expect((await waitRoom(r => r.status === 'stalled')).status).toBe('stalled')
+  await currentPart.close?.()
+
+  // Reboot host: the stalled tool room must remain stalled (not cancelled) and resume cleanly on guidance.
+  failAgenda = false
+  currentPart = await boot()
+  cleanup.push(() => currentPart.close?.())
+  const afterBoot = (await currentPart.handlers!['conference-room.watch']!({ room: roomId } as never) as Screen).room!
+  expect(afterBoot.status).toBe('stalled')
+  await currentPart.handlers!['conference-room.control']!({ room: roomId, action: { type: 'guide', text: 'Continue now.' } } as never)
+  expect((await waitRoom(r => r.status === 'completed')).status).toBe('completed')
 })

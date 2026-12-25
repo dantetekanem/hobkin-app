@@ -310,7 +310,7 @@ test('the facilitator answers on the high tier, with the room directions and no 
   await assert.rejects(bridge.facilitate({ system: ' ', prompt: 'p', signal: never() }), /directions/);
 });
 
-test('the report is written once per room and shows in Reports', async t => {
+test('the report is written once per room on the mid tier and shows in Reports', async t => {
   const { app, h, bridge, requests, custom } = await setup(t);
   custom['conference-report'] = () => ({ status: 'completed', text: '## Decision\n\nUse the light.', cost: null });
   const brief = {
@@ -324,6 +324,9 @@ test('the report is written once per room and shows in Reports', async t => {
   await bridge.delegateReport(brief, never());
   await h.runner.jobs.get(id);
   await app.refresh();
+  const mid = h.binding({ kind: 'tier', tier: 'mid' });
+  assert.equal(requests[0].model, mid.model);
+  assert.equal(requests[0].effort, mid.effort);
   assert.match(app.snapshot.reports.find(report => report.id === id).title, /Lighting/);
   assert.match(readReport(h.root, id, ''), /Use the light/);
   assert.deepEqual(JSON.parse(requests[0].prompt), brief);

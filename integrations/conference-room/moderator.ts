@@ -93,10 +93,26 @@ async function ask(meeting: Meeting, seat: Member, stage: Stage, label: string, 
   if (!done(get())) return { why: missing || `it did not call ${calls[stage]}`, failed: Boolean(missing) }
 }
 
+const MAX_FACILITATOR_BYTES = 180_000
+const MAX_REPORT_BRIEF_BYTES = 180_000
+const utf8Bytes = (value: string) => Buffer.byteLength(value, 'utf8')
+const clip = (text = '', max = 400) => text.length > max ? text.slice(0, max - 1).trimEnd() + '…' : text
+
 /** The neutral helper. An answer that fails or cannot be used is asked for once more, with what was wrong. */
-async function consult<T>({ agents, signal, get, system }: Meeting, task: 'agenda' | 'moderate' | 'report', doing: string, material: object, read: (text: string, last: boolean) => T): Promise<T> {
+async function consult<T>({ agents, signal, get, system }: Meeting, task: 'agenda' | 'moderate', doing: string, material: object, read: (text: string, last: boolean) => T): Promise<T> {
   system({ type: 'log', working: true, text: doing })
-  const prompt = `${chair(task)}\n\n${JSON.stringify({ guidance: guidance(get()), ...material }, null, 1)}`
+  const header = chair(task)
+  let payload = JSON.stringify({ guidance: guidance(get()), ...material }, null, 1)
+  if (utf8Bytes(header) + utf8Bytes(payload) > MAX_FACILITATOR_BYTES) {
+    const compact = { guidance: guidance(get()), ...material } as Record<string, unknown>
+    if (Array.isArray(compact.notebook)) compact.notebook = compact.notebook.slice(-20)
+    if (Array.isArray(compact.replies)) compact.replies = compact.replies.slice(-16)
+    payload = JSON.stringify(compact)
+    if (utf8Bytes(header) + utf8Bytes(payload) > MAX_FACILITATOR_BYTES) {
+      payload = payload.slice(0, Math.max(4000, MAX_FACILITATOR_BYTES - utf8Bytes(header) - 200))
+    }
+  }
+  const prompt = `${header}\n\n${payload}`
   let wrong = ''
   for (let attempt = 0; ; attempt++) {
     try {
@@ -219,18 +235,98 @@ async function lead(meeting: Meeting, topic: Topic) {
   meeting.system({ type: 'facilitator_block', topic: topic.id, text: `${owner.name} made no proposal, so the room took no decision.` })
 }
 
+/**
+ * Builds a concise, byte-bounded Markdown summary directly from the journal so the conference always concludes
+ * immediately when all topics are settled, and hands off a clean brief to the mid-tier after-report agent.
+ */
+export function buildClosingSummary(room: Room) {
+  const topics = room.topics ?? []
+  const decided = topics.filter(t => t.status === 'decided').length
+  const rejected = topics.filter(t => t.status === 'rejected').length
+  const blocked = topics.filter(t => t.status === 'blocked' || t.status === 'deferred').length
+  const parts = [
+    `All ${topics.length} topics are settled (${decided} approved${rejected ? `, ${rejected} rejected` : ''}${blocked ? `, ${blocked} blocked/deferred` : ''}). The full after-report is being written in Hobkin Reports.`,
+    room.outputs?.length ? `**Requested outcomes:** ${room.outputs.join(' · ')}` : '',
+  ]
+  const ballotNotes = topics.flatMap(t => {
+    const final = room.motions.findLast(m => m.topic === t.id && (m.status === 'approved' || m.status === 'rejected' || m.status === 'deferred'))
+    if (!final || !counted(room, final)) return []
+    const yes = final.votes.filter(v => v.yes).length
+    const no = final.votes.length - yes
+    const remarks = final.votes.map(v => `- **${nameOf(room, v.by)} (${v.yes ? 'yes' : 'no'}):** ${clip(v.reason, 500)}`)
+    return [`### ${t.id} · ${t.title} (${final.status}, ${yes} yes / ${no} no)\n${remarks.join('\n')}`]
+  })
+  if (ballotNotes.length) parts.push('## Ballot reasons and reservations\n\n' + ballotNotes.join('\n\n'))
+  return parts.filter(Boolean).join('\n\n')
+}
+
+/**
+ * Byte-bounded brief handed to the mid-tier after-report agent (`conference-report`), preserving every settled
+ * decision, vote tally, reservation/dissent, and key verified notebook sources within promptByteLimit().
+ */
+export function afterReportBrief(room: Room, maxBytes = MAX_REPORT_BRIEF_BYTES) {
+  const topics = room.topics ?? []
+  const sections: string[] = [
+    `# ${room.title}`,
+    `Goal: ${room.goal}`,
+    room.outputs?.length ? `Required outcomes:\n${room.outputs.map((o, i) => `${i + 1}. ${o}`).join('\n')}` : '',
+    room.reportOnly ? 'Scope: Report only. Recommend clearly, but assign no follow-up work.' : 'Scope: Suggest clear next steps for the user to approve. Nothing has started.',
+  ].filter(Boolean)
+
+  const topicBlocks = topics.map(t => {
+    const final = room.motions.findLast(m => m.topic === t.id && (m.status === 'approved' || m.status === 'rejected' || m.status === 'deferred'))
+    const lines = [`## ${t.id} · ${t.title} (${t.status})`]
+    if (t.summary) lines.push(`Question: ${t.summary}`)
+    lines.push(`Decision:\n${t.outcome ?? final?.text ?? 'No decision recorded.'}`)
+    if (final) {
+      if (final.rationale) lines.push(`Rationale: ${clip(final.rationale, 1200)}`)
+      if (final.evidence.length) lines.push(`Evidence:\n${final.evidence.slice(0, 12).map(e => `- ${clip(e, 300)}`).join('\n')}`)
+      if (counted(room, final)) {
+        const yes = final.votes.filter(v => v.yes).length
+        const no = final.votes.length - yes
+        lines.push(`Vote: ${final.status} (${yes} yes, ${no} no)`)
+        for (const v of final.votes) lines.push(`- ${nameOf(room, v.by)} (${v.yes ? 'yes' : 'no'}): ${clip(v.reason, 900)}`)
+      }
+    }
+    return lines.join('\n')
+  })
+
+  let out = [...sections, ...topicBlocks].join('\n\n')
+  if (utf8Bytes(out) > maxBytes) {
+    // Tighter pass on vote/rationale commentary only; never drop a topic outcome.
+    const compactTopics = topics.map(t => {
+      const final = room.motions.findLast(m => m.topic === t.id && (m.status === 'approved' || m.status === 'rejected' || m.status === 'deferred'))
+      const lines = [`## ${t.id} · ${t.title} (${t.status})`, `Decision: ${t.outcome ?? final?.text ?? 'None'}`]
+      if (final && counted(room, final)) {
+        const yes = final.votes.filter(v => v.yes).length
+        lines.push(`Vote: ${final.status} (${yes}/${final.votes.length} yes)`)
+        for (const v of final.votes) lines.push(`- ${nameOf(room, v.by)} (${v.yes ? 'yes' : 'no'}): ${clip(v.reason, 350)}`)
+      }
+      return lines.join('\n')
+    })
+    out = [...sections, ...compactTopics].join('\n\n')
+  }
+
+  // Fill remaining byte budget with verified notebook entries (newest/most relevant preserved first, then older).
+  const remaining = maxBytes - utf8Bytes(out) - 200
+  if (remaining > 1000 && room.notebook.length) {
+    const picked: string[] = []
+    let used = 0
+    for (const n of room.notebook) {
+      const line = `- [${n.label}] ${nameOf(room, n.by)}: ${clip(n.text, 280)}${n.source ? ` (${clip(n.source, 160)})` : ''}`
+      const size = utf8Bytes(line) + 1
+      if (used + size > remaining) break
+      picked.push(line)
+      used += size
+    }
+    if (picked.length) out += `\n\n## Verified notebook (${picked.length} of ${room.notebook.length} notes)\n${picked.join('\n')}`
+  }
+  return utf8Bytes(out) <= maxBytes ? out : out.slice(0, Math.floor(maxBytes * 0.9))
+}
+
 async function conclude(meeting: Meeting) {
   const room = meeting.get()
-  const report = await consult(meeting, 'report', 'Writing the decision brief', {
-    title: room.title, goal: room.goal, requiredOutputs: room.outputs,
-    followUp: room.reportOnly ? 'The user asked for a report only. Recommend, but assign no follow-up work.' : 'End with suggested next steps for the user to approve. Nothing has started.',
-    agents: room.members.map(m => ({ name: m.name, role: m.role, opening: m.opening })),
-    topics: room.topics!.map(t => ({ title: t.title, decide: t.summary, questions: questions(room, t), status: t.status, outcome: t.outcome })),
-    proposals: room.motions.map(m => ({ ...wording(m, nameOf(room, m.author)), topic: room.topics!.find(t => t.id === m.topic)?.title, status: m.status,
-      ...(counted(room, m) && { votes: m.votes.map(v => ({ by: nameOf(room, v.by), yes: v.yes, reason: v.reason })) }), discussion: quoted(room, thread(room, m)) })),
-    notebook: notes(room),
-  }, text => { if (!text.trim()) throw Error('It was empty.'); return text })
-  meeting.system({ type: 'facilitator_report', report })
+  meeting.system({ type: 'facilitator_report', report: buildClosingSummary(room) })
 }
 
 /**

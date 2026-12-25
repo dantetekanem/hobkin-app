@@ -75,6 +75,7 @@ const host: HostPartFactory = context => {
       'conference-room.control': ({room,action}: {room:string;action:OwnerAction}) => current().control(room,action),
     },
     tools: [invitation(() => current().candidates(), input => current().create(input)), ...participantTools(current)],
+    start() { if (context.live) try { current().start() } catch { /* host not open yet */ } },
     pauseBlocker: () => coordinator?.hasSessions ? 'Finish or stop the active conference before turning off Conference Room.' : undefined,
     async close() { await coordinator?.close() },
   }
