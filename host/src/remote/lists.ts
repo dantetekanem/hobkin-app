@@ -32,7 +32,7 @@ const PATCH_BYTES = 64 * 1024
 const TOGETHER_MS = 400
 const HOLD_MS = 10_000
 const FOLLOW_MOST = 1_024
-const NEWEST = { reports: 300, chat: 100, report: 1, launch: 1, usage: 1 }
+const NEWEST = { reports: 300, chat: 100, report: 1, launch: 1, usage: 1, actions: 100, routines: 100, activity: 100 }
 
 export interface ListsOptions {
   /** The lease the frames go under. */

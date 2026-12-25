@@ -241,7 +241,9 @@ function validateControl(plaintext: Buffer, direction: Direction, expectedSeq: n
       errorCode()
       break
     }
-    case 'list_open': case 'list_close': case 'list_ack': case 'report_read': case 'chat_seen': from('c2h'); lease(); checkListControl(m); break
+    case 'list_open': case 'list_close': case 'list_ack': case 'report_read': case 'chat_seen':
+    case 'action_answer': case 'routine_enable': case 'routine_run':
+      from('c2h'); lease(); checkListControl(m); break
     case 'list_data': from('h2c'); lease(); checkListControl(m); break
     case 'file_request': case 'file_cancel': case 'file_ack': from('c2h'); lease(); uuid(m.transfer_id); checkFileControl(m); break
     case 'file_chunk': case 'file_error': from('h2c'); lease(); uuid(m.transfer_id); checkFileControl(m); break

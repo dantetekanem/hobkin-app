@@ -14,6 +14,9 @@ export interface PhoneSeat {
   rows: (rows: readonly RemoteAgentRow[]) => RemoteAgentRow[]
   markRead: (ids: readonly string[] | 'all') => Promise<void>
   seen: (agent: string) => Promise<void>
+  answerAction?: (args: { id: string; by: 'decision' | 'learning' | 'action'; value: string; typed?: string }) => Promise<void>
+  enableRoutine?: (id: string, enabled: boolean) => Promise<void>
+  runRoutine?: (id: string) => Promise<void>
   /** Authorized local file registry for E2EE downloads. */
   files?: RemoteFiles
 }
@@ -47,6 +50,7 @@ export function phoneSession({ lease, seat, send, failed }: {
     take(control) {
       switch (control.type) {
         case 'list_open': case 'list_close': case 'list_ack': case 'report_read': case 'chat_seen':
+        case 'action_answer': case 'routine_enable': case 'routine_run':
         case 'file_request': case 'file_cancel': case 'file_ack':
           break
         default: return false
@@ -58,7 +62,21 @@ export function phoneSession({ lease, seat, send, failed }: {
       else if (control.type === 'list_ack') lists.ack(control.n as number)
       else if (control.type === 'report_read') mark('report_read', (from) => from.markRead(control.all === true ? 'all' : (control.ids as string[])))
       else if (control.type === 'chat_seen') mark('chat_seen', (from) => from.seen(control.agent_id as string))
-      else if (control.type === 'file_request') {
+      else if (control.type === 'action_answer') {
+        if (!grants.includes('chat')) throw Error('Chat scope required')
+        mark('action_answer', (from) => from.answerAction ? from.answerAction({
+          id: control.id as string,
+          by: control.by as 'decision' | 'learning' | 'action',
+          value: control.value as string,
+          ...(typeof control.typed === 'string' ? { typed: control.typed } : {}),
+        }) : Promise.resolve())
+      } else if (control.type === 'routine_enable') {
+        if (!grants.includes('chat')) throw Error('Chat scope required')
+        mark('routine_enable', (from) => from.enableRoutine ? from.enableRoutine(control.routine_id as string, control.enabled as boolean) : Promise.resolve())
+      } else if (control.type === 'routine_run') {
+        if (!grants.includes('chat')) throw Error('Chat scope required')
+        mark('routine_run', (from) => from.runRoutine ? from.runRoutine(control.routine_id as string) : Promise.resolve())
+      } else if (control.type === 'file_request') {
         if (!transfers) {
           send({ type: 'file_error', lease_id: lease.id, transfer_id: control.transfer_id, file_id: control.file_id, error_code: 'unavailable' })
         } else {

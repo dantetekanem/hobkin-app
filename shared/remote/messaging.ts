@@ -39,13 +39,13 @@ const ID_MOST = 256
 export const isRemoteId = (value: unknown): value is string =>
   typeof value === 'string' && value.trim().length > 0 && value.length <= ID_MOST && !/[\u0000-\u001f\u007f]/.test(value)
 
-export type ListName = { kind: 'chat' | 'report'; id: string } | { kind: 'reports' | 'launch' | 'usage' }
+export type ListName = { kind: 'chat' | 'report' | 'activity'; id: string } | { kind: 'reports' | 'launch' | 'usage' | 'actions' | 'routines' }
 
-/** What a list's name says: `chat/<agent>`, `report/<report>`, `reports`, `launch` or `usage`. Null for any other. */
+/** What a list's name says: `chat/<agent>`, `report/<report>`, `activity/<agent>`, `reports`, `launch`, `usage`, `actions` or `routines`. Null for any other. */
 export function listNamed(name: unknown): ListName | null {
-  if (name === 'reports' || name === 'launch' || name === 'usage') return { kind: name }
-  const [, kind, id] = typeof name === 'string' ? /^(chat|report)\/(.+)$/s.exec(name) ?? [] : []
-  return isRemoteId(id) ? { kind: kind as 'chat' | 'report', id } : null
+  if (name === 'reports' || name === 'launch' || name === 'usage' || name === 'actions' || name === 'routines') return { kind: name }
+  const [, kind, id] = typeof name === 'string' ? /^(chat|report|activity)\/(.+)$/s.exec(name) ?? [] : []
+  return isRemoteId(id) ? { kind: kind as 'chat' | 'report' | 'activity', id } : null
 }
 
 export const chatList = (agentId: string): string => `chat/${agentId}`
@@ -73,7 +73,7 @@ const isSha256Hex = (value: unknown): value is string =>
 
 /** The controls that follow a list, by who sends them. `frames.ts` checks each against these before anything reads it. */
 export const LIST_CONTROLS = {
-  c2h: ['list_open', 'list_close', 'list_ack', 'report_read', 'chat_seen'],
+  c2h: ['list_open', 'list_close', 'list_ack', 'report_read', 'chat_seen', 'action_answer', 'routine_enable', 'routine_run'],
   h2c: ['list_data'],
 } as const
 
@@ -135,6 +135,20 @@ export function checkListControl(m: Record<string, unknown>): void {
       check(m.all === true ? m.ids === undefined : m.all === undefined && Array.isArray(m.ids) && m.ids.length > 0 && m.ids.length <= READ_MOST && m.ids.every(isRemoteId))
       break
     case 'chat_seen': check(isRemoteId(m.agent_id)); break
+    case 'action_answer':
+      check(
+        isRemoteId(m.id) &&
+          (m.by === 'decision' || m.by === 'learning' || m.by === 'action') &&
+          isWord(m.value, 128) &&
+          (m.typed === undefined || (typeof m.typed === 'string' && m.typed.length > 0 && m.typed.length <= 2000 && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(m.typed))),
+      )
+      break
+    case 'routine_enable':
+      check(isRemoteId(m.routine_id) && typeof m.enabled === 'boolean')
+      break
+    case 'routine_run':
+      check(isRemoteId(m.routine_id))
+      break
     case 'list_data':
       check(listNamed(m.list) && isCount(m.open, 1) && isCount(m.n, 1) && isCount(m.parts, 1) && isCount(m.part) && m.part < m.parts)
       check(typeof m.data === 'string' && m.data.length > 0)
@@ -279,6 +293,68 @@ export interface UsageItem extends ListItem {
   readonly at?: number
   readonly plans: readonly UsagePlan[]
   readonly unmetered?: readonly UsageUnmetered[]
+}
+
+/** One choice button on a remote Action Item. */
+export interface RemoteActionChoice {
+  readonly value: string
+  readonly label: string
+}
+
+/** One safe external link attached to a remote Action Item. */
+export interface RemoteActionLink {
+  readonly label: string
+  readonly url: string
+}
+
+/** One open Action Item mirrored from the Mac's Action Items screen. */
+export interface RemoteActionItem extends ListItem {
+  readonly title: string
+  readonly detail?: string
+  readonly from: string
+  readonly kind: string
+  /** Milliseconds since the epoch. */
+  readonly at?: number
+  readonly choices: readonly RemoteActionChoice[]
+  readonly recommended?: string
+  readonly why?: string
+  readonly links?: readonly RemoteActionLink[]
+  /** How the Mac answers this item when tapped on iPhone. Omitted for read-only desktop items. */
+  readonly answerBy?: 'decision' | 'learning' | 'action'
+  readonly answerId?: string
+  /** Related report id on the Mac, if tapping opens a Report. */
+  readonly reportId?: string
+}
+
+/** One scheduled routine mirrored from the Mac's Routines screen. */
+export interface RemoteRoutineItem extends ListItem {
+  readonly title: string
+  readonly enabled: boolean
+  readonly cadence: string
+  /** Human-readable schedule timing (e.g. `Daily · 08:00`, `Weekdays · 09:00`). */
+  readonly schedule: string
+  readonly category?: string
+  readonly running?: true
+  /** Milliseconds since the epoch of the last run. */
+  readonly lastAt?: number
+  readonly lastQuiet?: boolean
+  /** Milliseconds since the epoch of the next scheduled run. */
+  readonly nextAt?: number
+  readonly nextState?: string
+  readonly nextReason?: string
+  readonly latestReportId?: string
+}
+
+/** One live step (thinking/prose, tool/command call, or notice) of an agent currently working on the Mac. */
+export interface RemoteActivityItem extends ListItem {
+  readonly kind: 'assistant' | 'tool' | 'notice'
+  readonly state?: 'running' | 'completed' | 'failed'
+  readonly name?: string
+  readonly text?: string
+  readonly input?: string
+  readonly output?: string
+  /** Milliseconds since the epoch. */
+  readonly at?: number
 }
 
 /** What brings the phone's copy of a list up to date. */

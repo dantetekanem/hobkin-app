@@ -2145,8 +2145,10 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     sources.catch(() => { launchRead = null })
     return sources
   }
-  const activityNow = (run: string) =>
-    (run === 'main' ? (owner.snapshot as { activity?: JobActivity[string] } | null)?.activity : jobActivityOf(owner.snapshot)?.[run]) ?? []
+  const activityNow = (run: string) => {
+    const snap = owner.snapshot as { mainActivity?: JobActivity[string]; activity?: JobActivity[string] } | null
+    return (run === 'main' ? (snap?.mainActivity ?? snap?.activity) : jobActivityOf(snap)?.[run]) ?? []
+  }
   const phoneContents = new RemoteContents({
     snapshot: mergedRemoteSnapshot,
     mainThread: () => (owner.app?.runtime.main as { sessionId?: string } | null | undefined)?.sessionId,
@@ -2179,6 +2181,25 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     },
     seen: async (id) => {
       if ((mergedRemoteSnapshot()?.hobkins ?? []).some((row) => row.id === id && visibleMetadata(row))) await handlers['hobkin.seen']!({ id })
+    },
+    answerAction: async ({ id, by, value, typed }) => {
+      const target = phoneContents.actionTarget(id)
+      if (!target || target.by !== by) return
+      if (by === 'decision') {
+        await handlers['decision.answer']!({ id: target.answerId, value, ...(typed ? { typed } : {}) })
+      } else if (by === 'learning') {
+        if (value === 'yes' || value === 'later' || value === 'no') await handlers['learning.answer']!({ id: target.answerId, value })
+      } else if (value === 'take' || value === 'skip' || value === 'yes' || value === 'later' || value === 'no') {
+        await handlers['action.answer']!({ id: target.answerId, value })
+      }
+    },
+    enableRoutine: async (id, enabled) => {
+      if (!phoneContents.hasRoutine(id)) return
+      await handlers['routine.enable']!({ id, enabled })
+    },
+    runRoutine: async (id) => {
+      if (!phoneContents.hasRoutine(id)) return
+      await handlers['routine.run']!({ id })
     },
   }
   /** One message of the phone, for the agent it named. The words go nowhere but to that agent. */

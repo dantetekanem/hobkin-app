@@ -6,7 +6,7 @@ import type { ChatMessage } from '#shared/protocol/snapshot.ts'
 import { categoryLabel, compareCategories } from '#shared/reports/categories.ts'
 import { categoryOf, countsAsRead, isReport, kindOf, readerParts, sourceOf, summaryOf, toneOf, triageOf, type Report } from '#shared/reports/report.ts'
 import { readerHeadline, shouldLeadWithShort } from '#shared/reports/reader.ts'
-import { listNamed, type ChatFile, type ChatItem, type LaunchItem, type ReportHead, type ReportItem, type UsageItem } from '#shared/remote/messaging.ts'
+import { listNamed, type ChatFile, type ChatItem, type LaunchItem, type RemoteActionItem, type RemoteActivityItem, type RemoteRoutineItem, type ReportHead, type ReportItem, type UsageItem } from '#shared/remote/messaging.ts'
 import { RemoteFiles } from './files.ts'
 import { GONE, keyed, type ListContent } from './lists.ts'
 import { safeRemoteActivity, safeRemotePreviewText, visibleMetadata, type RemoteAgentRow } from './principal.ts'
@@ -18,6 +18,9 @@ export interface PhoneSnapshot {
   readonly hobkins?: readonly unknown[]
   readonly runs?: readonly unknown[]
   readonly reports?: readonly unknown[]
+  readonly decisions?: readonly unknown[]
+  readonly waiting?: unknown
+  readonly schedules?: readonly unknown[]
   readonly teamsAgents?: Readonly<Record<string, readonly { state?: string }[]>>
 }
 
@@ -150,10 +153,13 @@ export class RemoteContents {
     if (!('id' in name)) {
       if (name.kind === 'launch') return this.#launchNow()
       if (name.kind === 'usage') return this.#usageNow()
+      if (name.kind === 'actions') return snapshot ? this.#actions(snapshot) : undefined
+      if (name.kind === 'routines') return snapshot ? this.#routines(snapshot) : undefined
       return snapshot ? this.#reports(snapshot) : undefined
     }
     if (!snapshot) return undefined
     if (name.kind === 'report') return this.#report(snapshot, name.id)
+    if (name.kind === 'activity') return this.#activity(snapshot, name.id)
     if (name.id === 'main') return this.#mainChat(snapshot)
     const hobkin = snapshot.hobkins?.find((row) => isRow(row) && row.id === name.id) as HobkinSummary | undefined
     if (hobkin) return this.#hobkinChat(hobkin)
@@ -175,6 +181,52 @@ export class RemoteContents {
     if (ids === 'all') return known
     const named = new Set(ids)
     return known.filter((id) => named.has(id))
+  }
+
+  /** Looks up an answerable, non-private Action Item by its remote id. */
+  actionTarget(id: string): { by: 'decision' | 'learning' | 'action'; answerId: string } | null {
+    const snapshot = this.#options.snapshot()
+    if (!snapshot) return null
+    const found = actionItemsIn(snapshot).find((item) => item.id === id)
+    return found?.answerBy && found.answerId ? { by: found.answerBy, answerId: found.answerId } : null
+  }
+
+  /** True when `id` names a visible, non-private routine in the current snapshot. */
+  hasRoutine(id: string): boolean {
+    const snapshot = this.#options.snapshot()
+    if (!snapshot) return false
+    return routineItemsIn(snapshot).some((item) => item.id === id)
+  }
+
+  #actions(snapshot: PhoneSnapshot): ListContent {
+    return { items: actionItemsIn(snapshot).map((item) => keyed(item)), start: true }
+  }
+
+  #routines(snapshot: PhoneSnapshot): ListContent {
+    return { items: routineItemsIn(snapshot).map((item) => keyed(item)), start: true }
+  }
+
+  #activity(snapshot: PhoneSnapshot, agentId: string): ListContent {
+    let runKey: string | 'main' | null = null
+    if (agentId === 'main') {
+      runKey = 'main'
+    } else {
+      const hobkin = snapshot.hobkins?.find((row) => isRow(row) && row.id === agentId) as HobkinSummary | undefined
+      if (hobkin) {
+        runKey = hobkin.run ?? null
+      } else {
+        const run = snapshot.runs?.find((row) => isRow(row) && row.id === agentId)
+        if (!run) return GONE
+        runKey = agentId
+      }
+    }
+    if (!runKey) return { items: [], start: true }
+    const raw = this.#options.activity(runKey).slice(-60)
+    const items = raw
+      .map((entry) => remoteActivityOf(entry))
+      .filter((item): item is Omit<RemoteActivityItem, 'key'> => item !== null)
+      .map((item) => keyed(item))
+    return { items, start: true }
   }
 
   // Conversations
@@ -466,6 +518,237 @@ export function usageItemFromReading(reading: {
 /** Matches desktop `steps.ts`: a queued note lands where the turn admitted it (`receivedAt`), not above replies that finished first. */
 const notePlace = (note: { at: number; queue?: string; receivedAt?: number }): number =>
   note.queue !== undefined && note.receivedAt !== undefined ? note.receivedAt : note.at
+
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const
+const asObj = (value: unknown): Record<string, unknown> | null =>
+  value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null
+
+function summarizeToolInput(raw: string | undefined): string | undefined {
+  if (!raw) return undefined
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    const obj = asObj(parsed)
+    if (obj) {
+      for (const key of ['command', 'CommandLine', 'cmd', 'script', 'query', 'pattern', 'Query', 'url', 'Url', 'path', 'Path', 'file_path', 'TargetFile', 'AbsolutePath']) {
+        const val = obj[key]
+        if (typeof val === 'string' && val.trim()) return safeRemotePreviewText(val, 2_000) ?? undefined
+      }
+    }
+  } catch {
+    // Plain text input (e.g. already a command line)
+  }
+  return safeRemotePreviewText(raw, 2_000) ?? undefined
+}
+
+function remoteActivityOf(entry: ActivityEntry): Omit<RemoteActivityItem, 'key'> | null {
+  if (!entry || typeof entry.id !== 'string' || !entry.id) return null
+  const at = moment(entry.at)
+  const state = entry.state === 'running' || entry.state === 'completed' || entry.state === 'failed' ? entry.state : undefined
+  if (entry.kind === 'tool') {
+    const name = remoteLine(entry.name, 'tool', 80)
+    const input = summarizeToolInput(entry.input)
+    const rawOut = typeof entry.output === 'string' && entry.output.length > 6_000
+      ? `…\n${entry.output.slice(-6_000)}`
+      : entry.output
+    const output = safeRemotePreviewText(rawOut, 6_500) ?? undefined
+    return {
+      id: entry.id,
+      kind: 'tool',
+      ...(state ? { state } : {}),
+      name,
+      ...(input ? { input } : {}),
+      ...(output ? { output } : {}),
+      ...(at ? { at } : {}),
+    }
+  }
+  const text = safeRemotePreviewText(entry.text, 6_000) ?? undefined
+  if (!text && entry.kind === 'assistant' && state !== 'running') return null
+  return {
+    id: entry.id,
+    kind: entry.kind === 'notice' ? 'notice' : 'assistant',
+    ...(state ? { state } : {}),
+    ...(text ? { text } : {}),
+    ...(at ? { at } : {}),
+  }
+}
+
+function actionItemsIn(snapshot: PhoneSnapshot): Omit<RemoteActionItem, 'key'>[] {
+  const out: Omit<RemoteActionItem, 'key'>[] = []
+  const seen = new Set<string>()
+  const visibleReports = new Set(reportsIn(snapshot).map((report) => report.id))
+  for (const raw of snapshot.decisions ?? []) {
+    const row = asObj(raw)
+    if (!row || !isRow(row)) continue
+    const title = remoteLine(row.question ?? row.title, '', 200)
+    if (!title || seen.has(row.id)) continue
+    seen.add(row.id)
+    const detail = safeRemotePreviewText(row.tldr, 2_000) ?? undefined
+    const why = safeRemotePreviewText(row.why, 1_000) ?? undefined
+    const from = remoteLine(row.from, 'hobkin', 80)
+    const kind = typeof row.kind === 'string' && row.kind.trim() ? row.kind.trim() : 'question'
+    const at = moment(row.at)
+    const choices = Array.isArray(row.choices)
+      ? row.choices
+          .map(asObj)
+          .filter((c): c is Record<string, unknown> => !!c && typeof c.value === 'string' && typeof c.label === 'string' && c.value.length > 0 && c.label.length > 0)
+          .slice(0, 8)
+          .map((c) => ({ value: c.value as string, label: remoteLine(c.label, c.value as string, 80) }))
+      : []
+    const links = Array.isArray(row.links)
+      ? row.links
+          .map(asObj)
+          .filter((l): l is Record<string, unknown> => !!l && typeof l.label === 'string' && typeof l.url === 'string' && /^https?:\/\//i.test(l.url))
+          .slice(0, 6)
+          .map((l) => ({ label: remoteLine(l.label, l.url as string, 80), url: l.url as string }))
+      : []
+    const recommended = typeof row.recommended === 'string' && choices.some((c) => c.value === row.recommended) ? row.recommended : undefined
+    out.push({
+      id: row.id,
+      title,
+      ...(detail ? { detail } : {}),
+      from,
+      kind,
+      ...(at ? { at } : {}),
+      choices,
+      ...(recommended ? { recommended } : {}),
+      ...(why ? { why } : {}),
+      ...(links.length ? { links } : {}),
+      answerBy: 'decision',
+      answerId: row.id,
+    })
+  }
+  const waiting = asObj(snapshot.waiting)
+  const waitingGroups: readonly [string, string][] = [
+    ['wrong', 'work'],
+    ['asks', 'question'],
+    ['proposals', 'work'],
+    ['branches', 'merge'],
+    ['yours', 'yours'],
+    ['reports', 'routine'],
+  ]
+  for (const [group, defaultKind] of waitingGroups) {
+    const entries = waiting?.[group]
+    if (!Array.isArray(entries)) continue
+    entries.forEach((raw, index) => {
+      const entry = asObj(raw)
+      if (!entry || !visibleMetadata(entry)) return
+      const title = remoteLine(entry.title ?? entry.question ?? entry.fact, '', 200)
+      if (!title) return
+      const rawId = typeof entry.id === 'string' && entry.id ? entry.id : typeof entry.key === 'string' && entry.key ? entry.key : `${String(entry.slug ?? '')}:${String(entry.item ?? '')}`
+      const id = `waiting:${group}:${rawId === ':' ? index : rawId}`
+      if (seen.has(id)) return
+      seen.add(id)
+      const isProposal = group === 'proposals' && typeof entry.id === 'string' && /^[0-9a-f]{6}$/.test(entry.id)
+      const from = remoteLine(entry.from ?? entry.project ?? entry.slug, 'hobkin', 80)
+      const detail = safeRemotePreviewText(entry.summary ?? entry.reason ?? entry.next, 2_000) ?? undefined
+      const at = moment(entry.at)
+      const reportCandidate = group === 'reports' ? String(entry.id ?? '') : group === 'wrong' ? String(entry.report ?? '') : ''
+      const reportId = reportCandidate && visibleReports.has(reportCandidate) ? reportCandidate : undefined
+      const choices = isProposal
+        ? [
+            { value: 'yes', label: 'Yes, plan it' },
+            { value: 'later', label: 'Remind me later' },
+            { value: 'no', label: 'Don’t ask again' },
+          ]
+        : []
+      out.push({
+        id,
+        title,
+        ...(detail ? { detail } : {}),
+        from,
+        kind: defaultKind,
+        ...(at ? { at } : {}),
+        choices,
+        ...(isProposal ? { answerBy: 'learning' as const, answerId: entry.id as string } : {}),
+        ...(reportId ? { reportId } : {}),
+      })
+    })
+  }
+  return out.sort((a, b) => (b.at ?? 0) - (a.at ?? 0))
+}
+
+function formatRoutineSchedule(row: Record<string, unknown>): string {
+  const cadence = typeof row.cadence === 'string' ? row.cadence : 'daily'
+  const win = asObj(row.window)
+  const times = Array.isArray(row.at)
+    ? row.at.filter((t): t is string => typeof t === 'string').join(', ')
+    : typeof row.at === 'string'
+      ? row.at
+      : ''
+  const timing = win && typeof win.start === 'string' && typeof win.end === 'string' && typeof win.everyMinutes === 'number'
+    ? `Every ${win.everyMinutes}m (${win.start}–${win.end})`
+    : times
+  if (cadence === 'weekly') {
+    const days = (Array.isArray(row.weekday) ? row.weekday : [row.weekday])
+      .filter((d): d is number => typeof d === 'number' && d >= 0 && d <= 6)
+    const dayLabel = days.length === 5 && [1, 2, 3, 4, 5].every((d) => days.includes(d))
+      ? 'Weekdays'
+      : days.map((d) => WEEKDAYS[d]).join(', ') || 'Weekly'
+    return timing ? `${dayLabel} · ${timing}` : dayLabel
+  }
+  if (cadence === 'monthly' && typeof row.day === 'number') {
+    return timing ? `Monthly day ${row.day} · ${timing}` : `Monthly day ${row.day}`
+  }
+  if (cadence === 'once' && typeof row.date === 'string') {
+    return timing ? `${row.date} · ${timing}` : row.date
+  }
+  const head = cadence.charAt(0).toUpperCase() + cadence.slice(1)
+  return timing ? `${head} · ${timing}` : head
+}
+
+function routineItemsIn(snapshot: PhoneSnapshot): Omit<RemoteRoutineItem, 'key'>[] {
+  const runningSchedules = new Set<string>()
+  for (const rawRun of snapshot.runs ?? []) {
+    const run = asObj(rawRun)
+    if (run && typeof run.scheduleId === 'string' && isBusy(typeof run.state === 'string' ? run.state : typeof run.status === 'string' ? run.status : undefined)) {
+      runningSchedules.add(run.scheduleId)
+    }
+  }
+  const latestReportBySchedule = new Map<string, string>()
+  for (const report of reportsIn(snapshot)) {
+    const sid = (report as unknown as { scheduleId?: unknown }).scheduleId
+    if (typeof sid === 'string' && sid && !latestReportBySchedule.has(sid)) {
+      latestReportBySchedule.set(sid, report.id)
+    }
+  }
+  const out: Omit<RemoteRoutineItem, 'key'>[] = []
+  const seen = new Set<string>()
+  for (const raw of snapshot.schedules ?? []) {
+    const row = asObj(raw)
+    if (!row || !isRow(row) || seen.has(row.id)) continue
+    if (row.kind === 'workflow' || typeof row.workflow === 'string') continue
+    seen.add(row.id)
+    const title = remoteLine(row.title ?? row.name, row.id, 120)
+    const enabled = row.enabled !== false
+    const cadence = typeof row.cadence === 'string' && row.cadence ? row.cadence : 'daily'
+    const schedule = formatRoutineSchedule(row)
+    const category = typeof row.category === 'string' && row.category.trim() ? categoryLabel(row.category.trim()) : undefined
+    const lastRun = asObj(row.lastRun)
+    const nextRun = asObj(row.nextRun)
+    const lastAt = moment(lastRun?.at)
+    const lastQuiet = typeof lastRun?.quiet === 'boolean' ? lastRun.quiet : undefined
+    const nextAt = moment(nextRun?.at)
+    const nextState = typeof nextRun?.state === 'string' && nextRun.state ? nextRun.state : undefined
+    const nextReason = safeRemoteActivity(nextRun?.reason, 120) ?? undefined
+    const latestReportId = latestReportBySchedule.get(row.id)
+    out.push({
+      id: row.id,
+      title,
+      enabled,
+      cadence,
+      schedule,
+      ...(category ? { category } : {}),
+      ...(runningSchedules.has(row.id) ? { running: true as const } : {}),
+      ...(lastAt ? { lastAt } : {}),
+      ...(lastQuiet !== undefined ? { lastQuiet } : {}),
+      ...(nextAt ? { nextAt } : {}),
+      ...(nextState ? { nextState } : {}),
+      ...(nextReason ? { nextReason } : {}),
+      ...(latestReportId ? { latestReportId } : {}),
+    })
+  }
+  return out.sort((a, b) => Number(b.enabled) - Number(a.enabled) || a.title.localeCompare(b.title))
+}
 
 const reportsIn = (snapshot: PhoneSnapshot): Report[] => (snapshot.reports ?? []).filter((row): row is Report => isRow(row) && isReport(row))
 

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { ActivityEntry } from '#shared/protocol/activity.ts'
 import type { HobkinTurn } from '#shared/protocol/hobkins.ts'
-import type { ChatItem, LaunchItem, ReportHead, ReportItem, UsageItem } from '#shared/remote/messaging.ts'
+import type { ChatItem, LaunchItem, RemoteActionItem, RemoteActivityItem, RemoteRoutineItem, ReportHead, ReportItem, UsageItem } from '#shared/remote/messaging.ts'
 import { fromHost } from '#shared/tiers/host-tiers.ts'
 import { phoneRows, RemoteContents, usageItemFromReading, type PhoneSnapshot } from '../src/remote/contents.ts'
 import { launchItem, startFor, type LaunchSources } from '../src/remote/launch.ts'
@@ -333,4 +333,70 @@ test('usage list mirrors logged subscription usage immediately from cache and re
   const freshUsage = updated.items[0] as UsageItem
   assert.equal(freshUsage.plans[0]!.windows.map((w) => w.id).join(','), '5h,7d,7d:Sonnet')
   assert.equal(freshUsage.unmetered?.[0]?.state, 'limited')
+})
+
+test('actions and routines lists project non-private items cleanly and hide private ones', async () => {
+  const { all, items } = contents({
+    reports: [report({ id: 'r:1', scheduleId: 'morning-brief' })],
+    decisions: [
+      {
+        id: 'dec-1',
+        question: 'Ship the mobile update?',
+        tldr: 'All simulator tests passed.',
+        from: 'hobkin-ios',
+        at: AT,
+        recommended: 'yes',
+        choices: [{ value: 'yes', label: 'Ship it' }, { value: 'no', label: 'Wait' }],
+        links: [{ label: 'PR', url: 'https://example.com/pr/1' }, { label: 'Bad', url: 'file:///etc/passwd' }],
+      },
+      { id: 'dec-priv', question: 'Private tax note', from: 'finances', at: AT, private: true, choices: [] },
+    ],
+    schedules: [
+      { id: 'morning-brief', title: 'Morning brief', enabled: true, cadence: 'daily', at: '08:00', category: 'communication', nextRun: { state: 'scheduled', at: AT } },
+      { id: 'private-fin', title: 'Finances', enabled: true, cadence: 'daily', at: '07:00', private: true },
+      { id: 'wf-1', title: 'Workflow', enabled: true, kind: 'workflow', cadence: 'daily', at: '09:00' },
+    ],
+  } as never)
+
+  const actions = await items<RemoteActionItem>('actions')
+  assert.equal(actions.length, 1)
+  assert.equal(actions[0]!.id, 'dec-1')
+  assert.equal(actions[0]!.links?.length, 1)
+  assert.deepEqual(all.actionTarget('dec-1'), { by: 'decision', answerId: 'dec-1' })
+  assert.equal(all.actionTarget('dec-priv'), null)
+
+  const routines = await items<RemoteRoutineItem>('routines')
+  assert.equal(routines.length, 1)
+  assert.equal(routines[0]!.id, 'morning-brief')
+  assert.equal(routines[0]!.schedule, 'Daily · 08:00')
+  assert.equal(routines[0]!.latestReportId, 'r:1')
+  assert.equal(all.hasRoutine('morning-brief'), true)
+  assert.equal(all.hasRoutine('private-fin'), false)
+})
+
+test('activity list streams redacted thinking and command steps for visible working agents only', async () => {
+  const { items } = contents(
+    {
+      hobkins: [
+        hobkin({ id: 'a1b2c3d4', state: 'working', run: 'run-1' }),
+        hobkin({ id: 'deadbeef', state: 'working', run: 'run-priv', private: true }),
+      ],
+    } as never,
+    {
+      activity: {
+        'run-1': [
+          { id: 'm1', kind: 'assistant', state: 'completed', text: 'Checking test suite before deploying.', at: MS },
+          { id: 't1', kind: 'tool', state: 'running', name: 'bash', input: JSON.stringify({ command: `swift test && echo ${SECRET}` }), output: 'Running 77 tests...', at: MS + 1000 },
+        ],
+        'run-priv': [{ id: 'p1', kind: 'assistant', text: 'Secret', at: MS }],
+      },
+    },
+  )
+  const visible = await items<RemoteActivityItem>('activity/a1b2c3d4')
+  assert.equal(visible.length, 2)
+  assert.equal(visible[0]!.kind, 'assistant')
+  assert.equal(visible[1]!.name, 'bash')
+  assert.ok(visible[1]!.input?.includes('swift test'))
+  assert.ok(!visible[1]!.input?.includes(SECRET))
+  assert.equal((await items<RemoteActivityItem>('activity/deadbeef')).length, 0)
 })
