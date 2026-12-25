@@ -11,6 +11,7 @@ import { createAgentScheduleTool, createAgentSchedulesTool } from './schedule-to
 import { createRecallTool, createRememberTool } from './memory-tools.mjs';
 import cacheNotices from './cache-notice-extension.mjs';
 import loadSkill from './load-skill-extension.mjs';
+import { watchSubscriptionUsage } from './work/usage-extension.mjs';
 
 /**
  * Every tool this extension registers, by name, as the main chat's exact list of bridged tools (`pi-session.mjs`) expects
@@ -55,6 +56,7 @@ export default function hobkin(pi) {
   guardCodeToolAbort();
   cacheNotices(pi);
   recognizeHandshakeFailure(pi);
+  watchSubscriptionUsage(pi);
   const tools = [createQuestionTool(), createScheduleTool(), createCheckMessageTool(), createMemoryTool(), createSettingsTool(), createStopWorkloadTool(),
     createAgentScheduleTool(), createAgentSchedulesTool(), createRecallTool(), createRememberTool(), createActionItemTool()];
   for (const tool of tools) {

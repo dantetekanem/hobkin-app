@@ -164,31 +164,37 @@ function GaugeTable({ columns, rows }: Pick<Gauges, 'columns' | 'rows'>) {
             </span>
           ))}
         </li>
-        {rows.map((row, at) => (
-          <li key={`${row.label}:${at}`} className={line}>
-            <span className={cn('max-w-32 truncate font-medium', 'status' in row && (row.tone ?? 'quiet') === 'quiet' && 'text-muted-foreground')}>{row.label}</span>
-            {'status' in row ? (
-              <span
-                style={{ gridColumn: '2 / -1' }}
-                title={row.status}
-                className={cn('min-w-0 truncate', GAUGE_STATUS_TEXT[row.tone ?? 'quiet'])}
-              >
-                {row.status}
+        {rows.map((row, at) => {
+          const stale = 'stale' in row ? row.stale : undefined
+          return (
+            <li key={`${row.label}:${at}`} className={line}>
+              <span className={cn('max-w-32 truncate font-medium', 'status' in row && (row.tone ?? 'quiet') === 'quiet' && 'text-muted-foreground')}>
+                {row.label}
+                {stale ? <span title={`Stale reading (${stale})`} className="block truncate text-[11px] font-normal text-muted-foreground">{stale}</span> : null}
               </span>
-            ) : row.cells.map((cell, index) => {
-              const column = columns[index]!
-              if (!cell) return <span key={column.label} title={`${column.label}: none reported`} className={cn(half, 'text-muted-foreground')}>–</span>
-              const words = gaugeWords(cell, column)
-              return (
-                <span key={column.label} title={`${column.label}: ${words}`} className={half}>
-                  <GaugeBar gauge={cell} label={`${row.label}, ${column.label}`} words={words} />
-                  {text(cell.text, cn('font-medium', cell.tone && GAUGE_TEXT[cell.tone]))}
-                  {note(cell.note)}
+              {'status' in row ? (
+                <span
+                  style={{ gridColumn: '2 / -1' }}
+                  title={row.status}
+                  className={cn('min-w-0 truncate', GAUGE_STATUS_TEXT[row.tone ?? 'quiet'])}
+                >
+                  {row.status}
                 </span>
-              )
-            })}
-          </li>
-        ))}
+              ) : row.cells.map((cell, index) => {
+                const column = columns[index]!
+                if (!cell) return <span key={column.label} title={`${column.label}: none reported`} className={cn(half, 'text-muted-foreground')}>–</span>
+                const words = stale ? `${gaugeWords(cell, column)} (${stale})` : gaugeWords(cell, column)
+                return (
+                  <span key={column.label} title={`${column.label}: ${words}`} className={cn(half, stale && 'opacity-70')}>
+                    <GaugeBar gauge={cell} label={`${row.label}, ${column.label}`} words={words} />
+                    {text(cell.text, cn('font-medium', cell.tone && GAUGE_TEXT[cell.tone]))}
+                    {note(cell.note)}
+                  </span>
+                )
+              })}
+            </li>
+          )
+        })}
       </ul>
     </div>
   )
@@ -377,11 +383,17 @@ function Refresh({ id, title, running }: { id: string; title: string; running: b
   )
 }
 
-/** "updated 3 minutes ago", "updating", or "not run yet". */
+/** "updated 3 minutes ago", "partial · 3 minutes ago", "stale · 3 minutes ago", "updating", or "not run yet". */
 function updatedWords(value: WidgetValue | undefined, running: boolean, now: number): string {
   if (running) return 'updating'
   const made = timeOf(value?.bodyAt)
-  return made === null ? 'not run yet' : `updated ${waited(made, now)} ago`
+  if (made === null) return 'not run yet'
+  const ago = `${waited(made, now)} ago`
+  const freshness = value?.body?.freshness
+  if (freshness === 'partial') return `partial · ${ago}`
+  if (freshness === 'stale') return `stale · ${ago}`
+  if (freshness === 'unavailable') return `unavailable · ${ago}`
+  return `updated ${ago}`
 }
 
 /** A command widget: what it last printed, when, its Refresh, and why it failed with a way to ask hobkin. */

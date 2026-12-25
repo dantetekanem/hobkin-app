@@ -63,6 +63,7 @@ export class AgentChoices {
     return {
       now, tiers, models, samples,
       plans: plans.filter(plan => spent.has(plan.id) && now - Date.parse(plan.at) <= TOO_OLD_MS && openWindowsOf(plan, now).length),
+      unavailablePlans: plans.filter(plan => spent.has(plan.id) && plan.problem && (now - Date.parse(plan.at) > TOO_OLD_MS || !openWindowsOf(plan, now).length)),
       // A warning about a model no tier uses any more helps nobody.
       learned: this.log ? lessons(this.log.jobs(now).filter(job => known.has(job.model)), now, nameOf) : [],
     };
@@ -72,9 +73,14 @@ export class AgentChoices {
   note() {
     try {
       const facts = this.facts();
-      const { now, tiers, plans, samples, learned } = facts;
+      const { now, tiers, plans, unavailablePlans = [], samples, learned } = facts;
       if (tierNames.every(tier => tiers[tier].length < 2) && !learned.length) return null;
-      const key = JSON.stringify([tierNames.map(tier => tiers[tier].map(model => model.name)), plans.map(plan => planKey(plan, samples, now)), learned.map(lesson => lesson.key)]);
+      const key = JSON.stringify([
+        tierNames.map(tier => tiers[tier].map(model => model.name)),
+        plans.map(plan => planKey(plan, samples, now)),
+        unavailablePlans.map(plan => `${plan.id}:unavailable`),
+        learned.map(lesson => lesson.key),
+      ]);
       return { key, text: this.describe(facts) };
     } catch {
       // The facts help a choice. They never stop a message.
@@ -82,10 +88,14 @@ export class AgentChoices {
     }
   }
 
-  describe({ now, tiers, models, plans, samples, learned }) {
+  describe({ now, tiers, models, plans, unavailablePlans = [], samples, learned }) {
     const planName = id => plans.find(plan => plan.id === id)?.name;
     const lines = ['Agent choices, for the next jobs you start with `hobkin session`. You decide the tier and the model.'];
-    if (plans.length) lines.push('', 'Subscriptions:', ...plans.map(plan => `- ${planLine(plan, samples, now)}`));
+    if (plans.length || unavailablePlans.length) {
+      lines.push('', 'Subscriptions:',
+        ...plans.map(plan => `- ${planLine(plan, samples, now)}`),
+        ...unavailablePlans.map(plan => `- ${plan.name}: unavailable (${plan.problem})`));
+    }
     lines.push('', 'Models by tier, for `--tier` and `--model`. The first is used when you name none:', ...tierNames.map(tier =>
       `- ${tier}: ${tiers[tier].map(({ name, subscription }) => `${name}${planName(subscription) ? ` (${planName(subscription)})` : ''}`).join(', ')}`));
     const asking = [['claude', 'Claude Code', 'claude-code.json'], ['antigravity', 'Antigravity', 'antigravity.json']].flatMap(([engine, program, file]) => {

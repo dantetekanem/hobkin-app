@@ -3,8 +3,8 @@ import { test } from 'node:test';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import watchUsage from '../src/cli/work/usage-extension.mjs';
-import { aheadOfPace, nextPause, openWindows, readingUsage, readSubscription, usageExtension, usageLimitIn, usageWindows } from '../src/cli/work/usage.mjs';
+import watchUsage, { watchSubscriptionUsage } from '../src/cli/work/usage-extension.mjs';
+import { aheadOfPace, nextPause, openWindows, readingUsage, readSubscription, usageExtension, usageLimitIn, usageWindows, writeSubscription } from '../src/cli/work/usage.mjs';
 import { writeJson } from './helpers/work-fixture.mjs';
 
 const MINUTE = 60000;
@@ -211,4 +211,50 @@ test("the extension says what each run's first request is made of, as hashes and
   assert.notEqual(second.parts.instructions, first.parts.instructions);
   assert.doesNotMatch(JSON.stringify(statuses), /PRIVATE/);
   assert.doesNotThrow(() => { handlers.agent_start({}); handlers.before_provider_request({ payload: null }, {}); }, 'and it never fails a run');
+});
+
+test('usage capture records Codex windows from durable hobkins and main chat sessions, supports limit_window_seconds and mixed-case headers, and stays monotonic', t => {
+  const root = dataRoot(t);
+  mkdirSync(join(root, 'hobkins'));
+  mkdirSync(join(root, 'sessions'));
+
+  // Durable hobkin session captures WebSocket codex.rate_limits using primary_window + limit_window_seconds.
+  const durableHandlers = piWith(join(root, 'hobkins', 'abc12345.jsonl'));
+  durableHandlers.provider_stream_event({
+    data: {
+      type: 'codex.rate_limits',
+      rate_limits: {
+        primary_window: { used_percent: 3, limit_window_seconds: 604800, reset_at: 1780700000 },
+      },
+    },
+  });
+  const fromDurable = readSubscription(root);
+  assert.deepEqual(fromDurable.primary, { usedPercent: 3, windowMinutes: 10080, resetAt: 1780700000000 });
+  assert.equal(fromDurable.secondary, undefined);
+
+  // Main chat session uses watchSubscriptionUsage without emitting prompt facts and parses mixed-case headers.
+  const mainHandlers = {};
+  watchSubscriptionUsage({ on: (event, handler) => { mainHandlers[event] = handler; } });
+  mainHandlers.session_start({}, { sessionManager: { getSessionFile: () => join(root, 'sessions', 'main-1234.jsonl') } });
+  mainHandlers.after_provider_response({
+    status: 200,
+    headers: {
+      'X-Codex-Primary-Used-Percent': '15',
+      'X-Codex-Primary-Window-Minutes': '300',
+      'X-Codex-Primary-Reset-At': '1780320000',
+      'X-Codex-Secondary-Used-Percent': '40',
+      'X-Codex-Secondary-Window-Minutes': '10080',
+      'X-Codex-Secondary-Reset-At': '1780700000',
+    },
+  });
+  const fromMain = readSubscription(root);
+  assert.equal(fromMain.primary.usedPercent, 15);
+  assert.equal(fromMain.secondary.usedPercent, 40);
+
+  // writeSubscription never clobbers a strictly newer reading already on disk.
+  const futureAt = new Date(Date.now() + HOUR).toISOString();
+  writeSubscription(root, { at: futureAt, primary: { usedPercent: 1, windowMinutes: 10080, resetAt: 1780700000000 } });
+  const kept = writeSubscription(root, { at: new Date(Date.now() - HOUR).toISOString(), primary: { usedPercent: 99, windowMinutes: 10080, resetAt: 1780700000000 } });
+  assert.equal(kept.at, futureAt);
+  assert.equal(readSubscription(root).primary.usedPercent, 1);
 });

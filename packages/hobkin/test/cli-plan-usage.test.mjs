@@ -5,8 +5,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { initialize } from '../src/cli/config.mjs';
 import { main } from '../src/cli/main.mjs';
-import { antigravityPlans, claudePlan, googleAiUltraStatus, hasGoogleAiUltraAuth, openaiPlan, formatPlans, planGauges, readPlans, runUsageCommand } from '../src/cli/plan-usage.mjs';
-import { readGoogleAiUltra, recordGoogleAiUltra } from '../src/cli/work/usage.mjs';
+import {
+  antigravityPlans, claudePlan, fetchOpenaiUsage, googleAiUltraStatus, hasGoogleAiUltraAuth, isStalePlan, lastPlans,
+  openaiPlan, openaiUsageReading, formatPlans, planGauges, readPlans, runUsageCommand,
+} from '../src/cli/plan-usage.mjs';
+import { readGoogleAiUltra, readSubscription, recordGoogleAiUltra } from '../src/cli/work/usage.mjs';
 import { bodyOf } from '../src/cli/widget-shapes.mjs';
 
 const MINUTE = 60000;
@@ -31,6 +34,10 @@ const agyOutput = JSON.stringify({ status: 'SUCCESS', command: { name: 'usage', 
   { name: 'Claude and GPT models', buckets: [bucket('weekly', 1), bucket('5h', 1)] },
 ] } } });
 const openaiReading = { at: iso(now - 8 * MINUTE), primary: { usedPercent: 35, windowMinutes: 10080, resetAt: now + 4 * DAY } };
+const freshOpenaiReading = { at: iso(now - MINUTE), primary: { usedPercent: 35, windowMinutes: 10080, resetAt: now + 4 * DAY } };
+const saveCodexAuth = (root, entry = {}) => writeFileSync(join(root, 'pi-agent', 'auth.json'), JSON.stringify({
+  'openai-codex': { type: 'oauth', access: 'stub-access-token', refresh: 'stub-refresh-token', expires: now + HOUR, accountId: 'acct-stub', ...entry },
+}));
 
 function home(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-plans-')));
@@ -116,7 +123,7 @@ test('a source that fails keeps its last numbers with their time, until their wi
 
 test('Home gets one line a subscription, its five hours beside its week', async t => {
   const root = home(t);
-  saveOpenai(root);
+  writeFileSync(join(root, 'work', 'subscription.json'), JSON.stringify(freshOpenaiReading));
   const reading = await readPlans(root, { now, run: async file => (file === 'claude' ? claudeOutput(claudeLimits) : agyOutput) });
   const view = planGauges(reading, now, 'UTC');
 
@@ -127,13 +134,16 @@ test('Home gets one line a subscription, its five hours beside its week', async 
   assert.deepEqual(openai, { label: 'OpenAI', cells: [null, { value: 65, text: '65%', note: 'Fri 12:00', tone: 'ok' }] });
   assert.deepEqual(gemini.cells[1], { value: 0, text: '<1%', note: 'in 1h', tone: 'bad' });
   assert.equal(view.note, undefined, 'the bars need no words under them');
+  assert.equal(view.freshness, undefined, 'all providers fresh means no partial or stale freshness tag');
 
   const tight = planGauges({ plans: [claudePlan(claudeOutput([claudeLimits[1], { ...claudeLimits[2], percent: 85 }]), now), claudePlan(null, now)] }, now, 'UTC');
   assert.deepEqual(tight.columns.map(({ label }) => label), ['7 days'], 'a window no subscription has takes no room');
+  assert.equal(tight.freshness, 'partial');
   assert.match(tight.note, /^Claude Code did not say what is left\./, 'only a plan with no line gets words');
 
   const blind = planGauges({ plans: [claudePlan(null, now)] }, now, 'UTC');
   assert.equal(blind.view, 'text');
+  assert.equal(blind.freshness, 'unavailable');
   assert.match(formatPlans({ plans: [claudePlan(null, now)] }, now, 'UTC'), /Claude/);
   assert.match(formatPlans(reading, now, 'UTC'), /^Claude · 5 hours +93% left · resets in 4h\n/);
 });
@@ -242,4 +252,197 @@ test('Gemini in Pi shows a muted status row when Google AI Ultra is signed in, f
   const ultraOnly = planGauges({ plans: [claudePlan(null, now)], unmetered: okReading.unmetered }, now, 'UTC');
   assert.equal(ultraOnly.view, 'text');
   assert.match(ultraOnly.text, /^Gemini in Pi: Limit not reached, status unknown\nClaude Code/);
+});
+
+test('OpenAI refresh reads live Codex usage windows, distinguishes 5h and 7d, never assumes 100%, and updates subscription.json monotonically', async t => {
+  const root = home(t);
+  saveCodexAuth(root);
+  // Stale 10%-left reading from an hour earlier with a future resetAt (the exact regression scenario).
+  writeFileSync(join(root, 'work', 'subscription.json'), JSON.stringify({
+    at: iso(now - HOUR),
+    primary: { usedPercent: 90, windowMinutes: 10080, resetAt: now + DAY },
+  }));
+
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push({ url, method: init.method, headers: init.headers });
+    return new Response(JSON.stringify({
+      email: 'private@example.com',
+      plan_type: 'pro',
+      rate_limit: {
+        allowed: true,
+        limit_reached: false,
+        primary_window: { used_percent: 1, limit_window_seconds: 604800, reset_at: Math.floor((now + 7 * DAY) / 1000) },
+        secondary_window: null,
+      },
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+
+  const live = await fetchOpenaiUsage({ now, fetchImpl });
+  assert.equal(live.status, 'ok');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://chatgpt.com/backend-api/wham/usage');
+  assert.equal(calls[0].method, 'GET');
+  assert.equal(calls[0].headers['chatgpt-account-id'], 'acct-stub');
+  assert.equal(calls[0].headers.originator, 'pi');
+
+  const refreshed = await readPlans(root, {
+    now,
+    fresh: true,
+    run: async file => (file === 'claude' ? claudeOutput(claudeLimits) : agyOutput),
+    fetchOpenai: () => fetchOpenaiUsage({ now, fetchImpl }),
+  });
+  const openai = refreshed.plans.find(plan => plan.id === 'openai');
+  assert.deepEqual(windowsOf(openai), [['7d', 99]], '7d-only Pro plan never invents a 5h window');
+  assert.equal(openai.at, iso(now));
+  assert.equal(openai.problem, null);
+  assert.equal(isStalePlan(openai, now), false);
+  assert.equal(readSubscription(root).primary.usedPercent, 1, 'subscription.json is updated with the fresh reading');
+  assert.equal(JSON.stringify(refreshed).includes('stub-access-token'), false, 'tokens are never disclosed');
+  assert.equal(JSON.stringify(refreshed).includes('private@example.com'), false, 'account emails are never disclosed');
+
+  // Dual 5h + 7d windows are distinguished accurately by limit_window_seconds.
+  const dual = openaiUsageReading({
+    rate_limit: {
+      primary_window: { used_percent: 25, limit_window_seconds: 18000, reset_at: Math.floor((now + 3 * HOUR) / 1000) },
+      secondary_window: { used_percent: 60, limit_window_seconds: 604800, reset_at: Math.floor((now + 5 * DAY) / 1000) },
+    },
+  }, now);
+  assert.deepEqual(windowsOf(openaiPlan(dual, now)), [['5h', 75], ['7d', 40]]);
+
+  // Empty rate_limit payload never assumes 100%.
+  assert.equal(openaiUsageReading({ rate_limit: { primary_window: null, secondary_window: null } }, now), null);
+  const emptyResult = await fetchOpenaiUsage({
+    now,
+    fetchImpl: async () => new Response(JSON.stringify({ rate_limit: { primary_window: null, secondary_window: null } }), { status: 200 }),
+  });
+  assert.equal(emptyResult.status, 'error');
+  assert.match(emptyResult.problem, /no active|not report/i);
+});
+
+test('OpenAI refresh failure keeps stale cached windows with source timestamp and non-null problem, or marks unavailable when expired', async t => {
+  const root = home(t);
+  const oldAt = iso(now - HOUR);
+  writeFileSync(join(root, 'work', 'subscription.json'), JSON.stringify({
+    at: oldAt,
+    primary: { usedPercent: 90, windowMinutes: 10080, resetAt: now + DAY },
+  }));
+  const run = async file => (file === 'claude' ? claudeOutput(claudeLimits) : agyOutput);
+
+  const staleReading = await readPlans(root, {
+    now,
+    fresh: true,
+    run,
+    fetchOpenai: async () => ({ status: 'error', problem: 'OpenAI did not say what is left. Check your connection or openai-codex sign-in in Pi.' }),
+  });
+  const openai = staleReading.plans.find(plan => plan.id === 'openai');
+  assert.deepEqual(windowsOf(openai), [['7d', 10]]);
+  assert.equal(openai.at, oldAt, 'source timestamp stays at the cached reading time');
+  assert.match(openai.problem, /OpenAI did not say what is left/);
+  assert.equal(isStalePlan(openai, now), true);
+
+  // Dashboard widget marks partial freshness, tags only the stale provider row, and explains it in the note.
+  const widget = planGauges(staleReading, now, 'UTC');
+  assert.equal(widget.freshness, 'partial');
+  assert.equal(widget.rows[0].stale, undefined, 'fresh Claude row has no stale label');
+  assert.equal(widget.rows[1].stale, 'as of 11:00', 'stale OpenAI row shows its source clock time');
+  assert.match(widget.note, /OpenAI stale \(as of 11:00\)\./);
+  assert.match(formatPlans(staleReading, now, 'UTC'), /OpenAI stale \(as of 11:00\): OpenAI did not say what is left/);
+
+  // Cached lastPlans preserves the stale problem until a newer passive Pi capture arrives.
+  assert.match(lastPlans(root, now).plans.find(plan => plan.id === 'openai').problem, /OpenAI did not say what is left/);
+  writeFileSync(join(root, 'work', 'subscription.json'), JSON.stringify({
+    at: iso(now + MINUTE),
+    primary: { usedPercent: 2, windowMinutes: 10080, resetAt: now + 7 * DAY },
+  }));
+  const updatedViaPi = lastPlans(root, now + MINUTE).plans.find(plan => plan.id === 'openai');
+  assert.deepEqual(windowsOf(updatedViaPi), [['7d', 98]]);
+  assert.equal(updatedViaPi.problem, null);
+
+  // Once expired and refresh fails, OpenAI is unavailable (never assumed 100%).
+  const expiredAt = now + 8 * DAY;
+  const unavailable = await readPlans(root, {
+    now: expiredAt,
+    fresh: true,
+    run,
+    fetchOpenai: async () => ({ status: 'error', problem: 'OpenAI did not accept the saved sign-in. Run /login openai-codex in Pi.' }),
+  });
+  const unavailableOpenai = unavailable.plans.find(plan => plan.id === 'openai');
+  assert.deepEqual(unavailableOpenai.windows, []);
+  assert.match(unavailableOpenai.problem, /Run \/login openai-codex in Pi/);
+  const unavailableWidget = planGauges(unavailable, expiredAt, 'UTC');
+  assert.equal(unavailableWidget.freshness, 'partial');
+  assert.equal(unavailableWidget.rows.some(row => row.label === 'OpenAI'), false, 'unavailable provider gets no fake bar');
+  assert.match(unavailableWidget.note, /Run \/login openai-codex in Pi/);
+});
+
+test('concurrent readPlans calls coalesce across providers and HOBKIN_WIDGET_REFRESH forces a fresh read', async t => {
+  const root = home(t);
+  let claudeCalls = 0;
+  let agyCalls = 0;
+  let openaiCalls = 0;
+  const gate = Promise.withResolvers();
+  const run = async file => {
+    if (file === 'claude') claudeCalls += 1;
+    else agyCalls += 1;
+    await gate.promise;
+    return file === 'claude' ? claudeOutput(claudeLimits) : agyOutput;
+  };
+  const fetchOpenai = async () => {
+    openaiCalls += 1;
+    await gate.promise;
+    return { status: 'ok', reading: { at: iso(now), primary: { usedPercent: 5, windowMinutes: 10080, resetAt: now + 7 * DAY } } };
+  };
+
+  const pending = Promise.all([
+    readPlans(root, { now, run, fetchOpenai }),
+    readPlans(root, { now, run, fetchOpenai, fresh: true }),
+    readPlans(root, { now, run, fetchOpenai }),
+  ]);
+  gate.resolve();
+  const [a, b, c] = await pending;
+  assert.deepEqual([claudeCalls, agyCalls, openaiCalls], [1, 1, 1], 'three concurrent callers trigger one probe per provider');
+  assert.deepEqual(a, b);
+  assert.deepEqual(b, c);
+
+  // Within two minutes, a plain widget call uses cache (zero extra probes).
+  await runUsageCommand(root, ['--widget'], { now: now + MINUTE, run, fetchOpenai, env: {} });
+  assert.deepEqual([claudeCalls, agyCalls, openaiCalls], [1, 1, 1]);
+
+  // Manual widget refresh sets HOBKIN_WIDGET_REFRESH=1 and forces one fresh probe per provider.
+  await runUsageCommand(root, ['--widget'], { now: now + MINUTE, run, fetchOpenai, env: { HOBKIN_WIDGET_REFRESH: '1' } });
+  assert.deepEqual([claudeCalls, agyCalls, openaiCalls], [2, 2, 2]);
+});
+
+test('expired OpenAI OAuth token refreshes through Pi auth handler and never discloses credentials on failure', async t => {
+  const root = home(t);
+  saveCodexAuth(root, { access: 'expired-secret-token', expires: now - MINUTE });
+  let refreshCalls = 0;
+  let seenAuthHeader = null;
+  const result = await fetchOpenaiUsage({
+    now,
+    refreshAuth: async () => {
+      refreshCalls += 1;
+      return { access: 'fresh-secret-token', accountId: 'acct-refreshed' };
+    },
+    fetchImpl: async (_url, init) => {
+      seenAuthHeader = init.headers.Authorization;
+      return new Response(JSON.stringify({
+        rate_limit: { primary_window: { used_percent: 4, limit_window_seconds: 604800, reset_at: Math.floor((now + 7 * DAY) / 1000) } },
+      }), { status: 200 });
+    },
+  });
+  assert.equal(refreshCalls, 1);
+  assert.equal(seenAuthHeader, 'Bearer fresh-secret-token');
+  assert.equal(result.status, 'ok');
+  assert.equal(result.reading.primary.usedPercent, 4);
+
+  const failedRefresh = await fetchOpenaiUsage({
+    now,
+    refreshAuth: async () => { throw Error('refresh failed with expired-secret-token'); },
+    fetchImpl: async () => { throw Error('should not fetch when refresh failed'); },
+  });
+  assert.equal(failedRefresh.status, 'error');
+  assert.equal(failedRefresh.problem.includes('expired-secret-token'), false);
+  assert.match(failedRefresh.problem, /openai-codex/);
 });

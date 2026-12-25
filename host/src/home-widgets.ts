@@ -10,7 +10,7 @@ export interface WidgetsStore {
   readBoard(root: string): Board
   readValues(root: string): Record<string, KeptWidgetRun>
   valueStamps(root: string): Record<string, string>
-  runWidget(root: string, widget: CommandWidget, options?: { now?: () => number }): Promise<WidgetRun>
+  runWidget(root: string, widget: CommandWidget, options?: { now?: () => number; fresh?: boolean }): Promise<WidgetRun>
   keepResult(root: string, run: WidgetRun): KeptWidgetRun
 }
 
@@ -128,7 +128,7 @@ export class HomeWidgets {
     if (!widget) throw Error(`There is no widget "${id}" on Home.`)
     const command = commandOf(widget)
     if (!command) throw Error(`A ${widget.kind} widget keeps itself fresh. Only a command widget runs.`)
-    return wire(await (this.running.get(id) ?? this.run(root, command, true)))
+    return wire(await (this.running.get(id) ?? this.run(root, command, true, true)))
   }
 
   private boardFileStamp(root: string): string | null {
@@ -176,10 +176,10 @@ export class HomeWidgets {
   }
 
   /** One run of a widget, kept for it. A command that could not start, or a result that could not be written, shows why. */
-  private async runOnce(root: string, widget: CommandWidget): Promise<KeptWidgetRun> {
+  private async runOnce(root: string, widget: CommandWidget, fresh = false): Promise<KeptWidgetRun> {
     const { store } = this.options
     const at = new Date(this.now()).toISOString()
-    const result = await store.runWidget(root, widget, { now: this.now }).catch((error: unknown): WidgetRun => ({
+    const result = await store.runWidget(root, widget, { now: this.now, ...(fresh ? { fresh: true } : {}) }).catch((error: unknown): WidgetRun => ({
       id: widget.id,
       key: commandKey(widget.run, widget.cwd),
       at,
@@ -199,8 +199,8 @@ export class HomeWidgets {
     }
   }
 
-  private run(root: string, widget: CommandWidget, notifyNow = true): Promise<KeptWidgetRun> {
-    const job = this.runOnce(root, widget).then((kept) => {
+  private run(root: string, widget: CommandWidget, notifyNow = true, fresh = false): Promise<KeptWidgetRun> {
+    const job = this.runOnce(root, widget, fresh).then((kept) => {
       if (this.home === root) {
         this.kept = { ...this.kept, [widget.id]: kept }
         // Keep the stamp in sync with our own write so the next tick does not reload every widget value from disk.

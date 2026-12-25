@@ -7,6 +7,7 @@ export const KINDS = [...OWN_KINDS, 'clock', 'computer', 'command'];
 export const SIZES = ['full', 'half', 'third', 'sixth'];
 export const VIEWS = ['stat', 'facts', 'list', 'meters', 'gauges', 'bars', 'text'];
 export const TONES = ['ok', 'warn', 'bad', 'info', 'accent', 'quiet'];
+export const FRESHNESS = ['partial', 'stale', 'unavailable'];
 
 /** Home with no board of its own: today's sections, in today's order and sizes. */
 export const OWN_BOARD = Object.freeze([
@@ -160,7 +161,7 @@ export function checkBoard(widgets) {
 // What a widget's output draws, at most: past these a list is cut and words are clipped, so no widget grows without end.
 const MOST_ROWS = { facts: 12, list: 10, meters: 8, gauges: 8, bars: 24 };
 const MOST_COLUMNS = 3;
-const LENGTH = { value: 40, label: 80, detail: 160, title: 120, aside: 40, gauge: 20, note: 160, text: 2000 };
+const LENGTH = { value: 40, label: 80, detail: 160, title: 120, aside: 40, gauge: 20, note: 240, text: 2000 };
 
 const cut = (words, most) => (words.length > most ? `${words.slice(0, most - 1).trimEnd()}…` : words);
 const clip = (value, most) => cut(String(value).replace(/\s+/g, ' ').trim(), most);
@@ -179,6 +180,12 @@ function toneOf(value, where) {
   if (value === undefined) return {};
   if (!TONES.includes(value)) throw Error(`${where} tone is one of ${TONES.join(', ')}.`);
   return { tone: value };
+}
+
+function freshnessOf(value) {
+  if (value === undefined) return {};
+  if (!FRESHNESS.includes(value)) throw Error(`freshness is one of ${FRESHNESS.join(', ')}.`);
+  return { freshness: value };
 }
 
 function webAddress(value, where) {
@@ -262,7 +269,11 @@ const ROW = {
       };
     }
     if (!Array.isArray(row.cells) || row.cells.length !== columns) throw Error(`${where} needs cells, one for each of the ${columns} columns: a gauge, or null for none.`);
-    return { label: clip(row.label, LENGTH.aside), cells: row.cells.map((cell, index) => gaugeOf(cell, `${where} cell ${index + 1}`)) };
+    return {
+      label: clip(row.label, LENGTH.aside),
+      cells: row.cells.map((cell, index) => gaugeOf(cell, `${where} cell ${index + 1}`)),
+      ...optional('stale', row.stale, LENGTH.aside),
+    };
   },
   bars: (row, where) => {
     if (!printable(row.label) || !isNumber(row.value) || row.value < 0) throw Error(`${where} needs a label and a value of 0 or more.`);
@@ -280,6 +291,7 @@ export function bodyFromValue(value) {
   if (!plain(value)) throw Error(`The command printed JSON that is not a widget: print an object with a view, one of ${VIEWS.join(', ')}.`);
   if (!VIEWS.includes(value.view)) throw Error(`view is one of ${VIEWS.join(', ')}.`);
   const note = optional('note', value.note, LENGTH.note);
+  const freshness = freshnessOf(value.freshness);
 
   if (value.view === 'stat') {
     if (!printable(value.value)) throw Error('A stat needs a value, such as {"view": "stat", "value": "21°", "label": "Sunny"}.');
@@ -289,12 +301,13 @@ export function bodyFromValue(value) {
       ...optional('label', value.label, LENGTH.label),
       ...optional('detail', value.detail, LENGTH.detail),
       ...toneOf(value.tone, 'The stat\'s'),
+      ...freshness,
       ...note,
     };
   }
   if (value.view === 'text') {
     if (!printable(value.text)) throw Error('A text needs its text, such as {"view": "text", "text": "All quiet"}.');
-    return { view: 'text', text: lines(value.text, LENGTH.text), ...note };
+    return { view: 'text', text: lines(value.text, LENGTH.text), ...freshness, ...note };
   }
 
   if (!Array.isArray(value.rows)) throw Error(`A ${value.view} view needs rows, a list.`);
@@ -308,7 +321,7 @@ export function bodyFromValue(value) {
   const cutHere = Math.max(0, value.rows.length - most);
   const leftOut = Number.isSafeInteger(value.more) && value.more > 0 ? value.more : 0;
   const more = cutHere + leftOut;
-  return { view: value.view, ...(columns ? { columns } : {}), rows, ...(more ? { more } : {}), ...note };
+  return { view: value.view, ...(columns ? { columns } : {}), rows, ...(more ? { more } : {}), ...freshness, ...note };
 }
 
 /**

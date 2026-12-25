@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { atomicJson, initialize, loadConfig } from '../src/cli/config.mjs';
 import { AgentChoices, choicesFolder, tierModelsNow } from '../src/cli/agent-choices/index.mjs';
+import { withSample } from '../src/cli/agent-choices/outlook.mjs';
 import { lockHome } from '../src/cli/home-lock.mjs';
 import { teamsSettingsFile } from '../src/cli/teams-tiers.mjs';
 
@@ -140,4 +141,32 @@ test('an agent can ask for the same facts itself, read fresh, while hobkin runs'
   const text = await tierModelsNow(root, { readPlans: async folder => { asked.push(folder); throw Error('offline'); } });
   assert.deepEqual(asked, [root]);
   assert.match(text, /- high: astra, opus, neon/);
+});
+
+test('stale fallback and unavailable subscriptions are called out in agent choices and never poison pace samples', t => {
+  const staleOpenai = {
+    id: 'openai',
+    name: 'OpenAI',
+    at: iso(NOW - 10 * 60000),
+    windows: [week(10, 24)],
+    problem: 'OpenAI did not say what is left.',
+  };
+  const freshClaude = plan('claude', 'Claude', week(88, 39));
+  const { choices, usage } = fixture(t, { plans: [staleOpenai, freshClaude] });
+
+  const staleNote = choices.note();
+  assert.match(staleNote.text, /- OpenAI: 10% of the week left.*stale \(refresh failed; read 10 min ago\)\./);
+
+  // Flipping OpenAI from stale to fresh changes the note key.
+  usage.plans = [plan('openai', 'OpenAI', week(10, 24)), freshClaude];
+  assert.notEqual(choices.note().key, staleNote.key);
+
+  // An unavailable spent subscription is reported explicitly instead of disappearing silently.
+  usage.plans = [{ id: 'openai', name: 'OpenAI', at: null, windows: [], problem: 'OpenAI sign-in expired.' }, freshClaude];
+  const unavailableNote = choices.note();
+  assert.match(unavailableNote.text, /- OpenAI: unavailable \(OpenAI sign-in expired\.\)/);
+
+  // withSample skips failed/stale fallbacks and timestamps valid samples at their source time.
+  const samples = withSample([], [staleOpenai, { ...freshClaude, at: iso(NOW - 5 * 60000) }], NOW);
+  assert.deepEqual(samples.map(s => [s.plan, s.at]), [['claude', NOW - 5 * 60000]]);
 });

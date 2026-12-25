@@ -107,6 +107,34 @@ test('a gauges widget draws one line a row, with a bar and its words for each co
   assert.match(markup, /Gemini in Pi<\/span><span style="grid-column:2 \/ -1" title="Limit not reached, status unknown" class="[^"]*text-muted-foreground[^"]*">Limit not reached, status unknown<\/span>/)
   assert.match(markup, /Other plan<\/span><span style="grid-column:2 \/ -1" title="Monthly limit reached" class="[^"]*text-gauge-bad[^"]*">Monthly limit reached<\/span>/)
   assert.match(markup, /OpenAI as of 12:30\./)
+
+  const staleWidget = { id: 'plans', kind: 'command', size: 'half', title: 'Subscriptions', run: 'hobkin usage --widget', every: '5m' } as const
+  const justNow = new Date().toISOString()
+  const partialMarkup = renderToStaticMarkup(createElement(Command, {
+    widget: staleWidget,
+    value: {
+      id: 'plans',
+      at: justNow,
+      ms: 20,
+      error: null,
+      bodyAt: justNow,
+      body: {
+        view: 'gauges',
+        columns,
+        freshness: 'partial',
+        rows: [
+          { label: 'Claude', cells: [{ value: 87, max: 100, text: '87%' }, { value: 66, max: 100, text: '66%' }] },
+          { label: 'OpenAI', stale: 'as of 11:00', cells: [null, { value: 10, max: 100, text: '10%', tone: 'bad' as const }] },
+        ],
+        note: 'OpenAI stale (as of 11:00).',
+      },
+    },
+    running: false,
+  }))
+  assert.match(partialMarkup, /partial · a moment ago/, 'partial freshness never claims updated a moment ago')
+  assert.doesNotMatch(partialMarkup, /updated a moment ago/)
+  assert.match(partialMarkup, /as of 11:00/)
+  assert.match(partialMarkup, /aria-valuetext="10% left \(as of 11:00\)"/)
 })
 
 test('a failed widget asks hobkin in the composer', (t) => {

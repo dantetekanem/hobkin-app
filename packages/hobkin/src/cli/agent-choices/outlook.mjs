@@ -14,12 +14,18 @@ const OLD_MS = 30 * 60000;
 /** The windows an outlook can be worked out for: open now, of a length it knows, and for every model of the plan. */
 export const openWindowsOf = (plan, now) => plan.windows.filter(window => WINDOW_HOURS[window.id] && !window.model && window.resetAt > now);
 
-/** Adds a reading to the short memory that tells how fast each window is going. */
+/** Adds a reading to the short memory that tells how fast each window is going. Skips failed fallbacks and timestamps each sample with its source reading time. */
 export function withSample(samples, plans, now) {
   const kept = samples.filter(sample => sample.at <= now && now - sample.at <= SAMPLE_KEPT_MS);
-  for (const plan of plans) for (const { id, leftPercent, resetAt } of openWindowsOf(plan, now)) {
-    const last = kept.findLast(sample => sample.plan === plan.id && sample.window === id);
-    if (!last || now - last.at >= SAMPLE_GAP_MS) kept.push({ at: now, plan: plan.id, window: id, leftPercent, resetAt });
+  for (const plan of plans) {
+    if (plan.problem) continue;
+    const planAt = Date.parse(plan.at ?? '');
+    const sampleAt = Number.isFinite(planAt) ? planAt : now;
+    if (sampleAt > now || now - sampleAt > SAMPLE_KEPT_MS) continue;
+    for (const { id, leftPercent, resetAt } of openWindowsOf(plan, now)) {
+      const last = kept.findLast(sample => sample.plan === plan.id && sample.window === id);
+      if (!last || sampleAt - last.at >= SAMPLE_GAP_MS) kept.push({ at: sampleAt, plan: plan.id, window: id, leftPercent, resetAt });
+    }
   }
   return kept;
 }
@@ -80,10 +86,14 @@ export function planLine(plan, samples, now) {
     if (window.model && window.resetAt > now && (!week || window.leftPercent < week.leftPercent)) parts.push(`${window.model} has its own week with ${window.leftPercent}% left`);
   }
   const age = now - Date.parse(plan.at);
-  if (age > OLD_MS) parts.push(`read ${span(age / HOUR)} ago`);
+  if (plan.problem) {
+    parts.push(Number.isFinite(age) && age >= 60000 ? `stale (refresh failed; read ${span(age / HOUR)} ago)` : 'stale (refresh failed)');
+  } else if (age > OLD_MS) {
+    parts.push(`read ${span(age / HOUR)} ago`);
+  }
   return `${plan.name}: ${parts.join('; ')}.`;
 }
 
-/** Changes only when the main agent should hear of the plan again: ten points, running out, or no longer running out. */
-export const planKey = (plan, samples, now) => `${plan.id}:${openWindowsOf(plan, now)
+/** Changes only when the main agent should hear of the plan again: ten points, running out, no longer running out, or flipping stale. */
+export const planKey = (plan, samples, now) => `${plan.id}${plan.problem ? '!' : ''}:${openWindowsOf(plan, now)
   .map(window => `${window.id}${Math.ceil(window.leftPercent / 10)}${outlook(plan, window, samples, now).emptyInHours === null ? '' : '!'}`).join(',')}`;

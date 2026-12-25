@@ -117,3 +117,26 @@ test('Refresh runs a widget now and a refresh from a shell reaches the window', 
     if (!result.ok) assert.match(result.error.message, why)
   }
 })
+
+test('manual widget refresh passes HOBKIN_WIDGET_REFRESH=1 while scheduled ticks do not', async (t) => {
+  const root = temporaryDirectory(t)
+  const freshFlags: boolean[] = []
+  const tracked: WidgetsStore = {
+    ...store,
+    runWidget: (home, widget, options) => {
+      freshFlags.push(options?.fresh === true)
+      return store.runWidget(home, widget, options)
+    },
+  }
+  const widgets = new HomeWidgets({ store: tracked, root: () => root, onChange: () => {} })
+  writeBoard(root, [{ id: 'flag', kind: 'command', title: 'Flag', every: '1h', run: 'echo "${HOBKIN_WIDGET_REFRESH:-0}"' }])
+
+  widgets.tick()
+  await widgets.idle()
+  assert.deepEqual(freshFlags, [false])
+  assert.equal(shows(widgets.state, 'flag'), '0')
+
+  const refreshed = await widgets.refresh('flag')
+  assert.deepEqual(freshFlags, [false, true])
+  assert.equal(refreshed.body?.view === 'stat' ? refreshed.body.value : null, '1')
+})

@@ -4,6 +4,7 @@ export type OwnKind = 'stage' | 'today' | 'needs' | 'yolo' | 'problems' | 'week'
 export type WidgetKind = OwnKind | 'clock' | 'computer' | 'command'
 export type WidgetSize = 'full' | 'half' | 'third' | 'sixth' | `${number}%`
 export type WidgetTone = 'ok' | 'warn' | 'bad' | 'info' | 'accent' | 'quiet'
+export type WidgetFreshness = 'partial' | 'stale' | 'unavailable'
 export type WidgetView = 'stat' | 'facts' | 'list' | 'meters' | 'gauges' | 'bars' | 'text'
 
 /** One of hobkin's own sections, placed on the board. Its id is its kind. */
@@ -21,13 +22,13 @@ export interface GaugeCell { value: number; max: number; text?: string; note?: s
 export interface GaugeColumn { label: string; text?: string; note?: string }
 /** A gauges row holds either one cell per column or a status line across the columns when no numeric reading exists. */
 export type GaugeRow =
-  | { label: string; cells: (GaugeCell | null)[] }
+  | { label: string; cells: (GaugeCell | null)[]; stale?: string }
   | { label: string; status: string; tone?: WidgetTone }
-interface Rows<View extends WidgetView, Row> { view: View; rows: Row[]; more?: number; note?: string }
+interface Rows<View extends WidgetView, Row> { view: View; rows: Row[]; more?: number; freshness?: WidgetFreshness; note?: string }
 /** What a command widget draws: one of the views its output may ask for. */
 export type WidgetBody =
-  | { view: 'stat'; value: string; label?: string; detail?: string; tone?: WidgetTone; note?: string }
-  | { view: 'text'; text: string; note?: string }
+  | { view: 'stat'; value: string; label?: string; detail?: string; tone?: WidgetTone; freshness?: WidgetFreshness; note?: string }
+  | { view: 'text'; text: string; freshness?: WidgetFreshness; note?: string }
   | Rows<'facts', { label: string; value: string; tone?: WidgetTone }>
   | Rows<'list', { title: string; detail?: string; aside?: string; url?: string; tone?: WidgetTone }>
   | Rows<'meters', { label: string; value: number; max: number; note?: string; tone?: WidgetTone }>
@@ -39,6 +40,7 @@ export const KINDS: readonly WidgetKind[]
 export const SIZES: readonly WidgetSize[]
 export const VIEWS: readonly WidgetView[]
 export const TONES: readonly WidgetTone[]
+export const FRESHNESS: readonly WidgetFreshness[]
 export const OWN_BOARD: readonly OwnWidget[]
 export const MOST_WIDGETS: number
 export const ID: RegExp

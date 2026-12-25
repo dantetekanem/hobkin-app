@@ -333,6 +333,14 @@ test('usage list mirrors logged subscription usage immediately from cache and re
   const freshUsage = updated.items[0] as UsageItem
   assert.equal(freshUsage.plans[0]!.windows.map((w) => w.id).join(','), '5h,7d,7d:Sonnet')
   assert.equal(freshUsage.unmetered?.[0]?.state, 'limited')
+
+  const staleRemote = usageItemFromReading({
+    at: '2026-12-24T12:05:00.000Z',
+    plans: [
+      { id: 'openai', name: 'OpenAI', at: AT, windows: [{ id: '7d', leftPercent: 10, resetAt: MS + 86_400_000 }], problem: 'OpenAI did not say what is left.' },
+    ],
+  })
+  assert.equal(staleRemote.plans[0]!.problem, 'OpenAI did not say what is left.', 'stale cached fallback keeps its refresh problem on iOS too')
 })
 
 test('actions and routines lists project non-private items cleanly and hide private ones', async () => {

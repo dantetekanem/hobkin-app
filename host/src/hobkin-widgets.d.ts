@@ -35,6 +35,6 @@ declare module 'hobkin/src/cli/widgets.mjs' {
   export function readValue(root: string, id: string): KeptWidgetRun | null
   /** When each kept result's file last changed, by id. */
   export function valueStamps(root: string): Record<string, string>
-  export function runWidget(root: string, widget: CommandWidget, options?: { env?: NodeJS.ProcessEnv; timeoutMs?: number; now?: () => number }): Promise<WidgetRun>
+  export function runWidget(root: string, widget: CommandWidget, options?: { env?: NodeJS.ProcessEnv; timeoutMs?: number; now?: () => number; fresh?: boolean }): Promise<WidgetRun>
   export function keepResult(root: string, run: WidgetRun): KeptWidgetRun
 }

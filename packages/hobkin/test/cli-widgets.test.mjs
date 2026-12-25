@@ -122,11 +122,12 @@ test("a command's output becomes its widget's view", () => {
   assert.deepEqual(bodyOf('Sunny and 21°\n'), { view: 'text', text: 'Sunny and 21°' }, 'plain output is text');
   assert.deepEqual(bodyOf('one\n\n\n\ntwo   words\n'), { view: 'text', text: 'one\n\ntwo words' }, 'text keeps its lines');
   assert.deepEqual(bodyOf('{"view": "facts", "rows": [{"label": "CPU", "value": 12}], "note": "now"}'), { view: 'facts', rows: [{ label: 'CPU', value: '12' }], note: 'now' });
-  assert.deepEqual(bodyOf('{"view": "gauges", "columns": ["Day", {"label": "Week", "text": "left"}], "rows": [{"label": "Claude", "cells": [null, {"value": 23, "text": "23%"}]}, {"label": "Gemini in Pi", "status": "Limit not reached, status unknown", "tone": "quiet"}]}'), {
+  assert.deepEqual(bodyOf('{"view": "gauges", "freshness": "partial", "columns": ["Day", {"label": "Week", "text": "left"}], "rows": [{"label": "Claude", "cells": [null, {"value": 23, "text": "23%"}], "stale": "as of 11:00"}, {"label": "Gemini in Pi", "status": "Limit not reached, status unknown", "tone": "quiet"}]}'), {
     view: 'gauges',
+    freshness: 'partial',
     columns: [{ label: 'Day' }, { label: 'Week', text: 'left' }],
     rows: [
-      { label: 'Claude', cells: [null, { value: 23, max: 100, text: '23%' }] },
+      { label: 'Claude', cells: [null, { value: 23, max: 100, text: '23%' }], stale: 'as of 11:00' },
       { label: 'Gemini in Pi', status: 'Limit not reached, status unknown', tone: 'quiet' },
     ],
   });
@@ -153,6 +154,7 @@ test("a command's output becomes its widget's view", () => {
     ['{"view": "gauges", "columns": ["a"], "rows": [{"label": "x", "status": "ok", "tone": "grey"}]}', /tone is one of/],
     ['{"view": "meters", "rows": [{"label": "x", "value": "lots"}]}', /number/],
     ['{"view": "facts", "rows": [{"label": "x", "value": 1, "tone": "red"}]}', /tone is one of/],
+    ['{"view": "text", "text": "x", "freshness": "unknown"}', /freshness is one of/],
   ];
   for (const [output, why] of wrong) assert.throws(() => bodyOf(output), why, output);
 });

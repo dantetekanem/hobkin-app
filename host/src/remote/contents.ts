@@ -495,7 +495,7 @@ export function usageItemFromReading(reading: {
       name: plan.id === 'gemini' ? 'Antigravity Gemini' : plan.name,
       ...(planAt ? { at: planAt } : {}),
       windows,
-      ...(!windows.length && plan.problem ? { problem: plan.problem } : {}),
+      ...(plan.problem ? { problem: plan.problem } : {}),
     }
   })
   const unmetered = (reading.unmetered ?? []).map((entry) => {

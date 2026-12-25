@@ -127,9 +127,9 @@ export function valueStamps(root) {
 }
 
 /** The environment a widget's command gets: the caller's, with none of hobkin's own tokens, and hobkin's home. */
-export function widgetEnv(root, env = process.env) {
+export function widgetEnv(root, env = process.env, { fresh = false } = {}) {
   const theirs = Object.entries(env).filter(([name]) => !name.startsWith('HOBKIN_'));
-  return { ...Object.fromEntries(theirs), HOBKIN_HOME: root };
+  return { ...Object.fromEntries(theirs), HOBKIN_HOME: root, ...(fresh ? { HOBKIN_WIDGET_REFRESH: '1' } : {}) };
 }
 
 const shellWord = value => `'${String(value).replaceAll("'", "'\\''")}'`;
@@ -164,6 +164,7 @@ export async function runWidget(root, widget, options = {}) {
     home = homedir(),
     timeoutMs = RUN_TIMEOUT_MS,
     now = Date.now,
+    fresh = false,
   } = options;
   if (widget.kind !== 'command') throw Error(`A ${widget.kind} widget draws in the window. Only a command widget runs.`);
 
@@ -181,7 +182,7 @@ export async function runWidget(root, widget, options = {}) {
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   let result;
   try {
-    const command = { command: onHobkinRuntime(widget.run), cwd, signal: controller.signal, env: widgetEnv(root, env) };
+    const command = { command: onHobkinRuntime(widget.run), cwd, signal: controller.signal, env: widgetEnv(root, env, { fresh }) };
     result = await shell(command, { maxOutputBytes: OUTPUT_MOST_BYTES });
   } catch (error) {
     return ended({ error: clipped(error?.message ?? error) });
@@ -362,7 +363,7 @@ async function tryWidget({ root, id, input, running }) {
 async function refreshWidget({ root, id, running }) {
   const widget = onBoard(readBoard(root).widgets, id);
   if (widget.kind !== 'command') throw Error(`A ${widget.kind} widget draws in the window and keeps itself fresh. Only a command widget runs.`);
-  const value = keepResult(root, await runWidget(root, widget, running));
+  const value = keepResult(root, await runWidget(root, widget, { ...running, fresh: true }));
   return { ...shown(widget, value), kept: true };
 }
 

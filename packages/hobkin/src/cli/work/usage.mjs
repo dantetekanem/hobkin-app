@@ -43,8 +43,32 @@ export function promptFactsIn(record) {
   };
 }
 
+const subscriptionFile = root => join(root, 'work', 'subscription.json');
+
 /** The last reading a job saw, or `null` before any job has seen one. */
-export const readSubscription = root => readKeptJson(join(root, 'work', 'subscription.json'), null);
+export const readSubscription = root => readKeptJson(subscriptionFile(root), null);
+
+const validSubscriptionWindow = entry => entry !== null && typeof entry === 'object' && Number.isFinite(entry.usedPercent);
+
+/**
+ * Records an OpenAI subscription reading atomically without clobbering a strictly newer reading already on disk.
+ * Returns the latest reading on disk, or `null` when `reading` carries no valid usage windows.
+ */
+export function writeSubscription(root, reading) {
+  if (!root || !reading || typeof reading !== 'object') return null;
+  const primary = validSubscriptionWindow(reading.primary) ? reading.primary : undefined;
+  const secondary = validSubscriptionWindow(reading.secondary) ? reading.secondary : undefined;
+  if (!primary && !secondary) return null;
+  const atMs = Date.parse(reading.at ?? '');
+  const at = Number.isFinite(atMs) ? new Date(atMs).toISOString() : new Date().toISOString();
+  const nextMs = Date.parse(at);
+  const existing = readSubscription(root);
+  const existingMs = Date.parse(existing?.at ?? '');
+  if (Number.isFinite(existingMs) && existingMs > nextMs) return existing;
+  const next = { at, ...(primary ? { primary } : {}), ...(secondary ? { secondary } : {}) };
+  atomicJson(subscriptionFile(root), next);
+  return next;
+}
 
 const googleAiUltraFile = root => join(root, 'work', 'google-ai-ultra.json');
 
