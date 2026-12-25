@@ -23,7 +23,7 @@ const TOOL_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const HOOKED_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,127}$/;
 const HOOK_OPS = ['tool_before', 'tool_after'];
 // Pi's own tools and hobkin's, which an integration's tool may never stand in for. hobkin's own all start `hobkin_`.
-const TAKEN = new Set(['read', 'bash', 'edit', 'write', 'grep', 'find', 'ls', 'codemode', 'tool_search', 'ask_question', 'run_routine',
+const TAKEN = new Set(['read', 'bash', 'edit', 'write', 'grep', 'find', 'ls', 'codemode', 'tool_search', 'use_tool', 'ask_question', 'run_routine',
   'message_check', 'model_settings', 'stop_workload', 'owned_agent', 'client', 'custom_style']);
 // It travels in one environment variable, which has to stay well inside what a process may be started with.
 const MOST_OFFER_BYTES = 65536;

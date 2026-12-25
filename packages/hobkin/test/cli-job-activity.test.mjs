@@ -405,6 +405,36 @@ test('codemode partial output and nested errors stay separate from parent failur
   assert.equal(entry.codemode.calls[0].error, 'read failed');
 });
 
+test('a tool run through use_tool is one step under its own name, live and read back from the saved session', () => {
+  const live = new JobActivity();
+  const call = { type: 'toolCall', id: 'use', name: 'use_tool', arguments: { name: 'task_update', input: '{"id":"4","status":"done"}' } };
+  const result = { content: [{ type: 'text', text: 'Updated 4.' }], details: { id: '4' } };
+  live.accept({ type: 'message_start', message: { role: 'assistant' } });
+  live.accept({ type: 'message_end', message: { role: 'assistant', content: [call] } });
+  live.accept({ type: 'tool_execution_start', toolCallId: 'use', toolName: 'use_tool', args: call.arguments });
+  live.accept({ type: 'tool_execution_start', toolCallId: 'use/1', toolName: 'task_update', args: { id: '4', status: 'done' }, parentToolCallId: 'use' });
+  live.accept({ type: 'tool_execution_end', toolCallId: 'use/1', toolName: 'task_update', result, parentToolCallId: 'use' });
+  live.accept({ type: 'tool_execution_end', toolCallId: 'use', toolName: 'use_tool', result });
+
+  const [step, ...others] = live.snapshot();
+  assert.deepEqual(others, []);
+  assert.equal(step.name, 'task_update');
+  assert.deepEqual(JSON.parse(step.input), { id: '4', status: 'done' });
+  assert.equal(step.output, 'Updated 4.');
+  assert.equal(step.state, 'completed');
+
+  const saved = new JobActivity();
+  saved.accept({ type: 'message_end', message: { role: 'assistant', content: [call] } });
+  saved.accept({ type: 'tool_execution_end', toolCallId: 'use', toolName: 'use_tool', result });
+  assert.deepEqual(saved.snapshot().map(({ name, input, output }) => ({ name, input, output })), [{ name: step.name, input: step.input, output: step.output }]);
+
+  const broken = new JobActivity();
+  broken.accept({ type: 'tool_execution_start', toolCallId: 'bad', toolName: 'use_tool', args: { input: '{' } });
+  broken.accept({ type: 'tool_execution_start', toolCallId: 'half', toolName: 'use_tool', args: { name: 'task_update', input: '{"id":' } });
+  assert.deepEqual(broken.snapshot().map(({ name }) => name), ['use_tool', 'task_update']);
+  assert.match(broken.snapshot()[1].input, /\{"id":/, 'words that are not an input are shown as they came');
+});
+
 test('a call a codemode script made names the script call it belongs to, and a call the model made names none', () => {
   const feed = new JobActivity();
   feed.accept({ type: 'tool_execution_start', toolCallId: 'script', toolName: 'codemode', args: { code: 'await tools.read({ path: "a" })' } });

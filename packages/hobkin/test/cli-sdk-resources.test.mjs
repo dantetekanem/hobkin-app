@@ -176,7 +176,7 @@ for (const [scriptedMain, active] of [[false], [true], [true, []], [true, ['clie
   assert.equal(h.loader().extensionFactories.length, 3);
   assert.ok(h.loader().additionalExtensionPaths.includes(extensionPath));
   assert.deepEqual(h.options().customTools, []);
-  assert.deepEqual(h.options().tools.filter(name => !['read', 'bash', 'edit', 'write', 'grep', 'find', 'ls', 'codemode', 'tool_search', 'client'].includes(name)).sort(), tools.map(tool => tool.name).sort());
+  assert.deepEqual(h.options().tools.filter(name => !['read', 'bash', 'edit', 'write', 'grep', 'find', 'ls', 'codemode', 'tool_search', 'use_tool', 'client'].includes(name)).sort(), tools.map(tool => tool.name).sort());
   assert.ok(h.options().tools.includes('client'));
   const ctx = { mode: 'rpc', ui: { setStatus: () => {}, input: async (_title, request) => {
     const { op } = JSON.parse(request); calls.push(op);

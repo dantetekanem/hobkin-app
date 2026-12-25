@@ -1,0 +1,1 @@
+You have these tools too. They wait unloaded so the conversation stays small. When one fits the work, ask `tool_search` what it takes: put its exact name in `query`, or several names at once. From your next step on, run it with `use_tool`. A `codemode` script can call any of them right away. Never say that you lack a tool on this list.

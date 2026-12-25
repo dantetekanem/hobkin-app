@@ -21,6 +21,7 @@ import { createOwnedAgentSessionTool } from './owned-agent-tool.mjs';
 import { hobkinCommand } from './work/chat.mjs';
 import { presidentialBrief } from './presidential-brief.mjs';
 import { createToolLoading } from './tool-loading-extension.mjs';
+import { USE_TOOL } from './use-tool.mjs';
 import { HOBKIN_VERSION } from './version.mjs';
 import hobkinBridge, { HOBKIN_BRIDGE_TOOLS } from './hobkin-extension.mjs';
 import { createIntegrationExtension } from './integration-extension.mjs';
@@ -383,7 +384,7 @@ export async function openConversation(
     options = { ...options, customTools: [...customTools, settingsTool] };
   }
   const bridgeTools = rpcBridge ? [...HOBKIN_BRIDGE_TOOLS, ...(rpcBridge.clientExtensionPath ? ['client'] : []), ...(offered?.tools.map(tool => tool.name) ?? [])] : [];
-  options.tools = scriptedMain ? ['client'] : [...resources.builtinTools, 'codemode', 'tool_search', ...options.customTools.map(tool => tool.name), ...bridgeTools];
+  options.tools = scriptedMain ? ['client'] : [...resources.builtinTools, 'codemode', 'tool_search', USE_TOOL, ...options.customTools.map(tool => tool.name), ...bridgeTools];
   const { session, modelFallbackMessage } = await (createSession ?? createAgentSession)(options);
   currentSession.current = session;
   if (modelFallbackMessage || !keptEffort(session.model, config.main.effort, session.thinkingLevel)

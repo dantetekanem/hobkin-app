@@ -22,10 +22,17 @@ Saying "hi" to a new hobkin agent on Pi sends under 15,000 tokens, where it sent
 - Never made to wait: a tool the conversation already declared, one the user or an extension switched on, and an MCP tool, which the user's own MCP settings place.
 - Waiting costs a step, so tools shorter than 6,000 characters altogether are just loaded. Without `tool_search` every tool is loaded.
 - A reopened conversation reads as it did, with the same tools in the same order and the same list, so what the provider already keeps is not sent again.
-- OpenAI and Anthropic keep what was sent before when a tool is loaded. Gemini does not: there each load sends the conversation again at the full price, so its first message is small and its long runs gain less.
 - An extension that adds words to the end of Pi's whole prompt would make every load send the conversation again. Its words become a section of the prompt instead. A prompt that an extension wrote whole is left as it is.
 - The loader is an extension of its own, `src/cli/tool-loading-extension.mjs`. hobkin gives it, last, to every run with tools, and the main chat loads it too. A user can name it, and `load-skill-extension.mjs`, in their own Pi settings with Pi's `tool-search` switched off there. hobkin's runs bring their own, so they leave those out.
 - It is a state machine, so it has a model with a proof: `_specs/tla/ToolLoading.tla`.
+
+### Where a new tool would make the provider read everything again, it comes as words
+- The newer models of OpenAI and Anthropic take a new tool where the conversation stands, and keep all that was sent before. For the others, every Gemini among them, Pi can only put it at the top of the request, and the provider then reads the whole conversation again at the full price. `src/cli/use-tool.mjs` tells them apart by the same facts Pi builds its requests from, and a test holds the two together.
+- On those models `tool_search` answers with all that the tool's place on the list would have said, and `use_tool`, which is on the list from the start, runs it: `name` is the tool, and `input` is what it takes, as the text of a JSON object. So the list never changes. The user chose this on 2026-12-25, over a script for each call, which loses pictures, and over Google's own search for tools, which is a preview.
+- For Pi the tool is loaded as on any other model. Its checks, the user's permissions and what other extensions listen to see the tool itself, the steps in the window and the saved runs name it, and its whole answer comes back: pictures, details and failures.
+- Nothing runs before the model has read what it takes, whichever way it is called. `use_tool` reaches only what `tool_search` could load, so a tool that someone switched off stays off.
+- A script only borrows the waiting tools it names. They go off when its step ends, since their instructions were never read.
+- A tool is off the list only while its words are in the conversation. When everything is read again anyway, after a compaction that dropped them or a change of model, it comes back the way that model takes it. No loaded tool is lost, and `use_tool` is never shown to a model that has no need of it.
 
 ### Skills are listed by what chooses them
 - Each skill's line has at most 180 characters: what it is, and when to use it. All of them together have at most 14,000. The whole description is one step away: `load_skill` with a few words instead of a name finds skills by all of what they say about themselves.
@@ -60,7 +67,15 @@ Saying "hi" to a new hobkin agent on Pi sends under 15,000 tokens, where it sent
 - A12. The user's own Pi can name both loaders in its settings, and hobkin's runs then load only their own.
 - A13. "hi" to a new durable hobkin and to the main chat, on Luna at low effort, sends under 15,000 tokens by the provider's own count.
 - A14. The same long job, with files, tests, scripts, skills, the web, memories, routines, schedules, messages and helpers, ends the same with the old start and with this one.
-- A15. The loader's model holds, and its proof covers any number of tools and of restarts.
+- A15. The loader's model holds, and its proof covers any number of tools, of restarts and of changes of model.
+- A16. On a model that reads the conversation again when its tools change, a tool comes as words, `use_tool` runs it, and each request starts with the whole one before it, after a restart too.
+- A17. `use_tool` gives back all that the tool answered: a picture, its details, a failure, or what is wrong with its input.
+- A18. `use_tool` runs nothing the model has not read about, and leaves off what was switched off.
+- A19. A script on such a model can call any waiting tool at once, and the next request keeps its list.
+- A20. No loaded tool is lost by a compaction or a change of model, in the middle of a step included.
+- A21. `use_tool` is there for exactly the models whose requests Pi writes anew when a tool is added.
+- A22. A tool that `use_tool` ran is one step under its own name, live and in the saved conversation.
+- A23. On Gemini 4 neon itself, tools that were never seen before are run right, and the long job costs less than with tools put on the list.
 
 ## Proof
 - A1. `packages/hobkin/test/cli-tool-loading.test.mjs` › "a conversation starts with the tools every job uses, and lists the rest by name"
@@ -78,6 +93,14 @@ Saying "hi" to a new hobkin agent on Pi sends under 15,000 tokens, where it sent
 - A13. check: start a durable hobkin on Luna at low effort, say "hi" and read the first request's input tokens in the conversation's file. `notes.md` has the counts of 2026-12-25.
 - A14. check: read "The same long job, before and after" in `notes.md`.
 - A15. check: `hobkin proof check` in this repository says `outcome: holds` and `counts: true` for `ToolLoading`, and `tlapm --strict` proves all of its obligations.
+- A16. `packages/hobkin/test/cli-tool-loading.test.mjs` › "on a model that reads the chat again when its tools change, a tool comes as words and one tool runs it"
+- A17. `packages/hobkin/test/cli-tool-loading.test.mjs` › "what a tool answers comes back whole through use_tool: a picture, its details, a failure and a wrong input"
+- A18. `packages/hobkin/test/cli-tool-loading.test.mjs` › "use_tool reaches only what tool_search could load, so a tool that was switched off stays off"
+- A19. `packages/hobkin/test/cli-tool-loading.test.mjs` › "a script on such a model borrows a waiting tool, and the next request keeps its list"
+- A20. `packages/hobkin/test/cli-tool-loading.test.mjs` › "a change of model in the middle of a step keeps what the step loaded"
+- A21. `packages/hobkin/test/cli-tool-loading.test.mjs` › "use_tool is for exactly the models whose requests Pi writes anew when a tool is added"
+- A22. `packages/hobkin/test/cli-job-activity.test.mjs` › "a tool run through use_tool is one step under its own name, live and read back from the saved session"
+- A23. check: read "Gemini reads a tool in words" in `notes.md`.
 
 ## Steps
 - [x] S1 (A1, A2, A3, A4, A6, A7). The loader, in every run with tools and in the main chat.
@@ -86,3 +109,4 @@ Saying "hi" to a new hobkin agent on Pi sends under 15,000 tokens, where it sent
 - [x] S4 (A8, A10, A11). Directions cut to what every turn needs, the rest in guides, and limits held by tests.
 - [x] S5 (A12). The user's own Pi.
 - [x] S6 (A13, A14). Real counts and the long job, before and after.
+- [x] S7 (A16, A17, A18, A19, A20, A21, A22, A23). Tools in words, for the models that would read everything again.

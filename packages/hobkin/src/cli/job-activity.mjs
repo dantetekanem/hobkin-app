@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { stripVTControlCharacters } from 'node:util';
+import { callInside, USE_TOOL } from './use-tool.mjs';
 
 const clean = value => typeof value === 'string'
   ? stripVTControlCharacters(value).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '') : '';
@@ -276,6 +277,8 @@ export class JobActivity {
   whole = true;
   /** Each entry by its id, so the entry an event writes to is found without walking the feed. */
   byId = new Map();
+  /** The entries of calls made through `use_tool`, which show the tool that ran. The call inside is that same call again. */
+  through = new WeakSet();
   /**
    * The message whose words were last put in the feed (`text`). A message's end walks the feed for words it no longer holds only
    * when it put some there, so a feed that takes each message whole, as a saved run is read back, never walks it.
@@ -349,16 +352,18 @@ export class JobActivity {
    * entry in `parent` (`tool:<its call id>`), from the `parentToolCallId` Pi gives its events.
    */
   tool(id, name, state, input, output, parent) {
-    if (typeof id !== 'string' || !id) return;
+    if (typeof id !== 'string' || !id || this.through.has(this.byId.get(`tool:${parent}`))) return;
+    const inside = name === USE_TOOL ? callInside(input) : null;
     const key = `tool:${id}`;
     let entry = this.byId.get(key);
     if (!entry) {
       if (typeof name !== 'string' || !name) return;
-      entry = this.add({ id: key, kind: 'tool', name: clean(name), state });
+      entry = this.add({ id: key, kind: 'tool', name: clean(inside?.name ?? name), state });
+      if (inside) this.through.add(entry);
     }
     if (typeof parent === 'string' && parent) entry.parent = `tool:${parent}`;
     entry.state = state;
-    if (input !== undefined) entry.input = inputText(input);
+    if (input !== undefined) entry.input = inputText(inside ? inside.args : input);
     if (output !== undefined) {
       const { output: kept, outputLength } = keptOutput(outputText(output), this.mostOutput);
       entry.output = kept;

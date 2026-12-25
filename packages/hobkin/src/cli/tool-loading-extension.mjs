@@ -1,11 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import * as sdk from '@earendil-works/pi-coding-agent';
+import { describedIn, inWords, readInput, readsAgain, SEARCH_IN_WORDS, USE_TOOL, USE_TOOL_DESCRIPTION } from './use-tool.mjs';
 
 /**
  * The path hobkin loads with `--extension`, last, into every run with tools (`namingExtensions` in `harnesses.mjs`), and
  * that a user can name in Pi's own settings. A conversation starts with the tools every job uses. The rest wait: the
- * prompt lists them by name, `tool_search` loads them, and a script calls them at once. 103-lean-start.
+ * prompt lists them by name, `tool_search` loads them, and a script calls them at once. A model that would read the whole
+ * conversation again after each load gets their instructions as words instead (`use-tool.mjs`). 103-lean-start.
  */
 export const toolLoadingExtension = fileURLToPath(import.meta.url);
 /** The prompt section that lists the tools that wait. */
@@ -13,7 +15,9 @@ export const MORE_TOOLS = 'more_tools';
 /** The prompt section for words an extension added to the end of the whole prompt. */
 const ADDED_RULES = 'added_rules';
 
-const listLead = readFileSync(new URL('../prompts/more-tools.md', import.meta.url), 'utf8').trim();
+const prompt = name => readFileSync(new URL(`../prompts/${name}.md`, import.meta.url), 'utf8').trim();
+const listLead = prompt('more-tools');
+const listLeadInWords = prompt('more-tools-in-words');
 const TOOL_SEARCH = 'tool_search';
 const CODEMODE = 'codemode';
 /**
@@ -22,7 +26,7 @@ const CODEMODE = 'codemode';
  */
 const FROM_THE_START = new Set([
   'read', 'bash', 'powershell', 'edit', 'write', 'agentic_search',
-  CODEMODE, TOOL_SEARCH, 'load_skill', 'web_enable', 'ask_question', 'hobkin_done', 'hobkin_quiet',
+  CODEMODE, TOOL_SEARCH, USE_TOOL, 'load_skill', 'web_enable', 'ask_question', 'hobkin_done', 'hobkin_quiet',
 ]);
 // The shell does the same, so these wait where there is one.
 const IN_THE_SHELL = new Set(['grep', 'find', 'ls']);
@@ -54,6 +58,10 @@ const systemMessages = ctx => ctx.sessionManager.getBranch()
   .flatMap(entry => (entry.type === 'message' && entry.message.role === 'system' ? [entry.message] : []));
 
 const names = tools => (tools ?? []).map(tool => tool.name);
+/** The first line over the instructions of these tools. */
+const readThen = asked => `Read what ${asked.length === 1 ? 'this tool takes' : `these ${asked.length} tools take`}, then run ${asked.length === 1 ? 'it' : 'them'} with \`${USE_TOOL}\`:`;
+/** Whether Pi keeps the tool to itself until a search finds it, as it does most tools of MCP servers. */
+const deferred = tool => tool?.exposure === 'deferred' || tool?.exposure === 'codemode';
 
 /** The tools the conversation has declared and not taken back, in the order it declared them. */
 function declaredBy(messages) {
@@ -107,11 +115,17 @@ function shortenDocs({ systemPrompt, systemPromptOptions: options }) {
   if (docs !== whole) options.sections.docs = docs;
 }
 
-/** The extension, and whether a tool waits in its conversation, for a chat that checks its own tools (`pi-session.mjs`). */
+/** The extension, and whether a tool may be off in its conversation, for a chat that checks its own tools (`pi-session.mjs`). */
 export function createToolLoading() {
-  // The tools this conversation does not load by itself, and the text that lists them.
+  // The tools this conversation does not load by itself, and the lines that list them.
   let waiting = new Set();
   let list = '';
+  // Whether the model gets a tool's instructions as words. `described` are the tools whose words are in the conversation,
+  // which stay off the list. `describing` are those it reads in its next step, and `lent` those on only for a script.
+  let words = false;
+  let described = new Set();
+  const describing = new Set();
+  const lent = new Set();
 
   function extension(pi) {
     // A launcher may start an older Pi, which has no search of its own to build on. Its tools all stay loaded.
@@ -119,12 +133,61 @@ export function createToolLoading() {
     // What was registered and loaded when the conversation opened, until its first turn decides what waits.
     let opened = null;
 
+    const registered = () => new Map(pi.getAllTools().map(tool => [tool.name, tool]));
+    /** Loads those of the tools that wait, here or with Pi. One that is off for another reason stays off. */
     const load = asked => {
       const active = pi.getActiveTools();
-      const missing = [...asked].filter(name => waiting.has(name) && !active.includes(name));
+      const all = registered();
+      const missing = asked.filter(name => !active.includes(name) && (waiting.has(name) || deferred(all.get(name))));
       if (missing.length) pi.setActiveTools([...active, ...missing]);
       return missing;
     };
+    /** Whether the model has a tool on its list, where it can call it by its own name. */
+    const onList = name => pi.getActiveTools().includes(name) && !described.has(name) && !describing.has(name) && !lent.has(name);
+    /** What these tools take, in words. They are loaded, and the model runs them from its next step on. */
+    const describe = (asked, lead) => {
+      const all = registered();
+      load(asked);
+      for (const name of asked) describing.add(name);
+      return { content: [{ type: 'text', text: [lead, ...asked.map(name => inWords(all.get(name)))].join('\n\n') }], details: { described: asked } };
+    };
+    /** The answer to a call of a tool the model has not read about. It does not run. */
+    const tooEarly = name => (describing.has(name)
+      ? { content: [{ type: 'text', text: `${name} did not run, since you had not read what it takes yet. Read it now, then run it with \`${USE_TOOL}\`.` }], details: {} }
+      : describe([name], `${name} did not run, since you had not read what it takes. Read it now, then run it with \`${USE_TOOL}\`.`));
+
+    pi.registerTool({
+      name: USE_TOOL,
+      label: USE_TOOL,
+      description: USE_TOOL_DESCRIPTION,
+      promptSnippet: `Run a tool that ${TOOL_SEARCH} described`,
+      parameters: {
+        type: 'object',
+        required: ['name', 'input'],
+        properties: { name: { type: 'string', description: 'The exact name of the tool.' }, input: { type: 'string', description: 'What the tool takes, as the text of a JSON object, such as {"id": "4"}.' } },
+      },
+      // A script calls tools itself, and only a conversation whose model needs this one switches it on (`follow`).
+      exposure: 'model-only',
+      defaultActive: false,
+      // Some models write the object itself.
+      prepareArguments: args => (args?.input && typeof args.input === 'object' ? { ...args, input: JSON.stringify(args.input) } : args),
+      // Pi asks before every request what it leaves off the list.
+      prepareLoadout: () => (words
+        ? { hiddenDeclarations: [...described], descriptions: { [TOOL_SEARCH]: SEARCH_IN_WORDS } }
+        : { hiddenDeclarations: [USE_TOOL] }),
+      async execute(_id, { name, input }, signal, onUpdate, ctx) {
+        const tool = registered().get(name);
+        if (tool?.exposure === 'model-only') throw Error(`Call ${name} directly.`);
+        const read = described.has(name) || onList(name);
+        if (!tool || !(read || waiting.has(name) || deferred(tool))) throw Error(`There is no tool named ${name}. Find the one you need with \`${TOOL_SEARCH}\`.`);
+        if (!read) return { ...tooEarly(name), isError: true };
+        const given = readInput(name, input);
+        // A process that ended right after the search never told the next one that the tool was on.
+        load([name]);
+        const { result, isError } = await ctx.executeTool(name, given, { signal, onUpdate });
+        return isError ? { ...result, isError } : result;
+      },
+    });
 
     // Pi's own search, which also finds the tools that wait here. It ranks words; exact names are loaded as given.
     sdk.createToolSearchExtension()({
@@ -136,14 +199,22 @@ export function createToolLoading() {
         defaultActive: true,
         description: `${search.description}\n\n\`query\` takes the exact names of the tools to load, several at once, or words to search for.`,
         async execute(id, params, ...rest) {
-          const asked = [...new Set(params.query.match(/[\w.-]+/g) ?? [])].filter(name => waiting.has(name));
-          if (!asked.length) return search.execute(id, params, ...rest);
+          const all = registered();
+          const asked = [...new Set(params.query.match(/[\w.-]+/g) ?? [])].filter(name => all.has(name) && (waiting.has(name) || described.has(name)));
+          if (!asked.length) {
+            const found = await search.execute(id, params, ...rest);
+            return words && found.details.loaded.length ? describe(found.details.loaded, readThen(found.details.loaded)) : found;
+          }
+          const before = asked.filter(onList);
+          const already = before.length ? [`Already loaded: ${before.join(', ')}. Call ${before.length === 1 ? 'it' : 'them'} directly.`] : [];
+          if (words && before.length < asked.length) {
+            const unread = asked.filter(name => !before.includes(name));
+            return describe(unread, [...already, readThen(unread)].join('\n'));
+          }
           const loaded = load(asked);
-          const before = asked.filter(name => !loaded.includes(name));
-          const described = new Map(pi.getAllTools().map(tool => [tool.name, about(tool.description)]));
           const text = [
-            ...(loaded.length ? [`Loaded ${loaded.length} tool${loaded.length === 1 ? '' : 's'}. They are available from your next call:`, ...loaded.map(name => `- ${name}: ${described.get(name)}`)] : []),
-            ...(before.length ? [`Already loaded: ${before.join(', ')}. Call ${before.length === 1 ? 'it' : 'them'} directly.`] : []),
+            ...(loaded.length ? [`Loaded ${loaded.length} tool${loaded.length === 1 ? '' : 's'}. They are available from your next call:`, ...loaded.map(name => `- ${name}: ${about(all.get(name).description)}`)] : []),
+            ...already,
           ].join('\n');
           return { content: [{ type: 'text', text }], details: { loaded } };
         },
@@ -155,6 +226,10 @@ export function createToolLoading() {
       opened = { registered: new Set(names(pi.getAllTools())), active: new Set(pi.getActiveTools()) };
       waiting = new Set();
       list = '';
+      words = false;
+      described = new Set();
+      describing.clear();
+      lent.clear();
     };
     pi.on('session_start', reopen);
     pi.on('session_tree', reopen);
@@ -182,26 +257,58 @@ export function createToolLoading() {
         && (listed.has(tool.name) || loadedByPi(tool.name)));
       if (could.reduce((sum, tool) => sum + declarationChars(tool), 0) < WORTH_WAITING_CHARS) return;
       waiting = new Set(names(could));
-      list = `${listLead}\n\n${could.map(tool => `- ${tool.name}: ${about(tool.description)}`).join('\n')}`;
+      list = could.map(tool => `- ${tool.name}: ${about(tool.description)}`).join('\n');
       const kept = active.filter(name => !waiting.has(name) || declared.has(name) || switchedOn(name));
       // Pi leaves the tools that are on where they are, so only starting from none puts them in another order.
       if (declared.size) pi.setActiveTools([]);
       pi.setActiveTools([...[...declared].filter(name => kept.includes(name)), ...kept.filter(name => !declared.has(name))]);
     };
 
+    /**
+     * Whether the model in use gets a tool's instructions as words, and which tools the conversation it sees describes that
+     * way. Once their words are gone, as after a compaction, they are on the list again: the conversation is read again then anyway.
+     */
+    const follow = (model, ctx) => {
+      const active = pi.getActiveTools();
+      words = readsAgain(model) && active.includes(TOOL_SEARCH) && registered().has(USE_TOOL);
+      described = words ? describedIn(sdk.buildSessionContext(ctx.sessionManager.getBranch()).messages) : new Set();
+      // Changed in the middle of a step: what the step loaded is on this model's list.
+      if (!words) [describing, lent].forEach(step => step.clear());
+      if (words === active.includes(USE_TOOL)) return;
+      if (words) pi.setActiveTools([...active, USE_TOOL]);
+      // A conversation that began on a model that needs it keeps it, off the list, for calls copied from earlier on.
+      else if (!declaredBy(systemMessages(ctx)).has(USE_TOOL)) pi.setActiveTools(active.filter(name => name !== USE_TOOL));
+    };
+    pi.on('model_select', ({ model }, ctx) => { if (!opened) follow(model, ctx); });
+    pi.on('session_compact', (_event, ctx) => { if (!opened) follow(ctx.model, ctx); });
+
     pi.on('before_agent_start', (event, ctx) => {
       keepSections(event);
       shortenDocs(event);
       if (opened) decide(ctx);
+      follow(ctx.model, ctx);
       if (!list) return;
       const options = event.systemPromptOptions;
-      if (options.forceSystemPrompt === undefined) options.sections[MORE_TOOLS] = list;
-      else options.forceSystemPrompt = `${options.forceSystemPrompt}\n\n${list}`;
+      const whole = `${words ? listLeadInWords : listLead}\n\n${list}`;
+      if (options.forceSystemPrompt === undefined) options.sections[MORE_TOOLS] = whole;
+      else options.forceSystemPrompt = `${options.forceSystemPrompt}\n\n${whole}`;
     });
 
-    // A script reaches only loaded tools, so the ones it names are loaded before it runs.
+    // A script reaches only loaded tools, so the ones it names are loaded before it runs. Where the list must not
+    // change, they are on for the script alone.
     pi.on('tool_call', event => {
-      if (event.toolName === CODEMODE && typeof event.input?.code === 'string') load(namesInScript(event.input.code));
+      if (event.toolName !== CODEMODE || typeof event.input?.code !== 'string') return;
+      const loaded = load([...namesInScript(event.input.code)].filter(name => waiting.has(name)));
+      if (words) for (const name of loaded) lent.add(name);
+    });
+    // The step is over: the model reads what was described in it, and takes back what it lent.
+    pi.on('turn_end', () => {
+      if (!describing.size && !lent.size) return;
+      for (const name of describing) described.add(name);
+      const back = pi.getActiveTools().filter(name => !lent.has(name) || described.has(name));
+      describing.clear();
+      lent.clear();
+      pi.setActiveTools(back);
     });
 
     // A tool called too early, from its line in the list, does not run: the model has not seen what it takes. It is
@@ -209,13 +316,14 @@ export function createToolLoading() {
     pi.on('message_end', ({ message }) => {
       const { role, toolName, content } = message;
       if (role !== 'toolResult' || !waiting.has(toolName) || content?.[0]?.text !== `Tool ${toolName} not found`) return undefined;
+      if (words) return { message: { ...message, ...tooEarly(toolName) } };
       load([toolName]);
       const text = `${toolName} was not loaded yet, so this call did not run. It is loaded now: read what it takes and call it again.`;
       return { message: { ...message, content: [{ type: 'text', text }] } };
     });
   }
 
-  return { extension, waits: name => waiting.has(name) };
+  return { extension, waits: name => waiting.has(name) || name === USE_TOOL };
 }
 
 export default pi => createToolLoading().extension(pi);

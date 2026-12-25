@@ -4,6 +4,7 @@
 
 - New conversations start with about a third of what they used to send. "Hi" to a new hobkin on Luna is about 12,000 tokens, from 35,000, and about 14,600 in the main chat, from 39,400. Routines, sessions and Work runs shrink as much. Nothing was taken away.
 - Agents load a tool when the work needs it. They start with files, the shell, search and scripts, see every other tool by name, and load one by asking for it, by using it in a script or by calling it. A reopened conversation keeps the tools it had.
+- On Gemini, and on any other model that reads the whole conversation again when a tool is added, agents read what a tool takes as text and run it with one tool that is always there. Loading tools no longer makes a long chat there cost more. This works in your own Pi too.
 - Each skill is now listed in one short line: what it is and when to use it. Agents can also look for a skill by words.
 - What agents need only now and then moved from their directions into guides they read at the right moment. Run `hobkin guide list` to see them all.
 - On Claude Code and Antigravity, hobkin's own part is about a third smaller. Those programs' own instructions stay as they are.
