@@ -3,7 +3,7 @@
   "id": "104-phone-notifications",
   "title": "An agent can reach the user on their iPhone",
   "kind": "work",
-  "status": "doing",
+  "status": "done",
   "depends": ["034-durable-hobkins", "037-notifications", "102-remote-messaging"],
   "updated": "2026-12-25"
 }
