@@ -7,6 +7,7 @@ import { invitationFields, minutes } from './integration.ts'
 import { object } from './protocol.ts'
 import { Coordinator, type Access } from './coordinator.ts'
 import { Journal } from './journal.ts'
+import { LiveSummarizer } from './live-summary.ts'
 import { readSources } from './sources.ts'
 import { SwarmProposals } from './swarm-proposals.ts'
 import { participantTools, swarmTools } from './tools.ts'
@@ -54,6 +55,7 @@ const host: HostPartFactory = context => {
       coordinator = new Coordinator(new Journal(join(folder, 'rooms.sqlite')), agents, context.changed, {
         readSources:(project,ids,signal)=>readSources(root,project,ids,signal),
         proposals: new SwarmProposals(join(folder, 'swarm-proposals.json')),
+        summaries: new LiveSummarizer({ path: join(folder, 'live-summaries.json'), ask: context.ask, log: context.log }),
         log: context.log,
       })
       coordinator.start()

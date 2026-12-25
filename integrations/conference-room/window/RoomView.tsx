@@ -1,22 +1,23 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { control, currentScreen, openAgent } from '../client.ts'
-import { proposalLabels, type Entry, type Motion, type OwnerAction, type Room } from '../contract.ts'
+import { proposalLabels, type Entry, type LiveSummary, type Motion, type OwnerAction, type Room } from '../contract.ts'
 import { discussion } from '../discussion.ts'
 import { hasAgenda, hasOwnerReport, topicProgress } from './agenda.ts'
+import { LiveSummaryPanel } from './LiveSummary.tsx'
 import { OwnerReport } from './OwnerReport.tsx'
 import { Report } from './Report.tsx'
 import { Topics } from './Topics.tsx'
 import { Avatar, Badge, ConfirmStop, Empty, Icon, Reference } from './Elements.tsx'
 import { clockTime, displayError, facilitating, interruption, isArchived, isAtLiveEdge, maxDurationMinutes, motionTone, roomStatus, roomTone, shortDate, stopShortcut, validMinutes, workingAgents } from './model.ts'
 
-type Side = 'participants' | 'topics' | 'proposals' | 'notebook' | 'report'
+type Side = 'summary' | 'participants' | 'topics' | 'proposals' | 'notebook' | 'report'
 type Target = { id: string }
 const sideTabs: { id: Side; label: string }[] = [
-  { id: 'participants', label: 'Agents' }, { id: 'proposals', label: 'Proposals' }, { id: 'notebook', label: 'Notebook' }, { id: 'report', label: 'Report' },
+  { id: 'summary', label: 'Summary' }, { id: 'participants', label: 'Agents' }, { id: 'proposals', label: 'Proposals' }, { id: 'notebook', label: 'Notebook' }, { id: 'report', label: 'Report' },
 ]
-// A new room is about its report and topics. A historical archive keeps the tabs it had.
+// A new room leads with its live summary while active, and its report once complete.
 const agendaTabs: typeof sideTabs = [
-  { id: 'report', label: 'Report' }, { id: 'participants', label: 'Agents' }, { id: 'topics', label: 'Topics' }, { id: 'proposals', label: 'Proposals' }, { id: 'notebook', label: 'Notebook' },
+  { id: 'summary', label: 'Summary' }, { id: 'report', label: 'Report' }, { id: 'participants', label: 'Agents' }, { id: 'topics', label: 'Topics' }, { id: 'proposals', label: 'Proposals' }, { id: 'notebook', label: 'Notebook' },
 ]
 const named = (name: string) => name.replaceAll('-', ' ')
 const dateTime = (time: number) => new Date(time).toISOString()
@@ -179,8 +180,8 @@ function Notebook({ room, person, entry }: { room: Room; person: (id: string) =>
   </div>
 }
 
-export function RoomView({ room, connected, back, requestDelete, proposals = 0 }: {
-  room: Room; connected: boolean; back: () => void; requestDelete?: () => void
+export function RoomView({ room, liveSummary, connected, back, requestDelete, proposals = 0 }: {
+  room: Room; liveSummary?: LiveSummary; connected: boolean; back: () => void; requestDelete?: () => void
   /** Proposed conferences waiting in the history. */
   proposals?: number
 }) {
@@ -188,7 +189,7 @@ export function RoomView({ room, connected, back, requestDelete, proposals = 0 }
   const reported = hasOwnerReport(room)
   // A room opened with its report reads report first. One that finishes in view waits for the user, so nothing moves under them.
   const [lead, setLead] = useState(reported)
-  const [side, setSide] = useState<Side>(reported || isArchived(room.status) ? 'report' : 'participants')
+  const [side, setSide] = useState<Side>(reported || isArchived(room.status) ? 'report' : 'summary')
   const [target, setTarget] = useState<Target>()
   const [seenNotes, setSeenNotes] = useState(room.notebook.length)
   const newNotes = side === 'notebook' ? 0 : room.notebook.length - seenNotes
@@ -272,6 +273,7 @@ export function RoomView({ room, connected, back, requestDelete, proposals = 0 }
       {tab.label}{tab.id === 'notebook' && <span aria-live="polite" aria-atomic="true" className="cr-count" data-new={newNotes > 0} title={newNotes > 0 ? `${newNotes} new` : undefined}>{room.notebook.length}</span>}{tab.id === 'topics' && progress.total > 0 && <span className="cr-count" title={`${progress.settled} of ${progress.total} settled`}>{progress.settled}/{progress.total}</span>}
     </button>)}</nav>
     <div key={side} className="cr-inspector-scroll scroll-quiet" tabIndex={0} role="region" aria-label={tabs.find(tab => tab.id === side)?.label}>
+      {side === 'summary' && <LiveSummaryPanel room={room} liveSummary={liveSummary} active={active} connected={connected} labels={labels} person={person} jump={entry} inspectTopic={topic} inspectProposal={inspect}/>}
       {side === 'participants' && <Participants room={room} active={active} messages={messages}/>}
       {side === 'topics' && <Topics room={room} messages={messages} target={target} links={{ person, labels, proposal: inspect, topic, entry }}/>}
       {side === 'proposals' && <Proposals room={room} labels={labels} person={person} target={target} inspect={inspect} topic={topic} entry={entry} canDefer={enable && (room.status === 'live' || room.status === 'stalled')} defer={motion => void act({ type: 'defer', motion })}/>}

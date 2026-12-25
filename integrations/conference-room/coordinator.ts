@@ -8,6 +8,7 @@ import { lstat, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { Library } from './research.ts'
 import { AgentActivity } from './agent-activity.ts'
+import { LiveSummarizer } from './live-summary.ts'
 import { SwarmProposals } from './swarm-proposals.ts'
 
 interface Store {
@@ -26,6 +27,8 @@ interface Services {
   readSources?(project:string, ids:string[], signal:AbortSignal):Promise<Sources|undefined>
   /** Where proposals are kept. Without it they end with this coordinator. */
   proposals?: SwarmProposals
+  /** Derived Fast-tier live sidebar summaries. Without it the window still renders instant deterministic digests. */
+  summaries?: LiveSummarizer
   log?(line: string): void
 }
 /** Agents in their own chats with all their tools, or the older seats held on read-only branches. */
@@ -64,6 +67,7 @@ export class Coordinator {
   private conference?: ConferenceAgents
   private seats?: RestrictedAgents
   private off: () => void
+  private offSummary: () => void
   private sessions = new Map<string, Session>()
   private closed = false
   private signal = Promise.withResolvers<void>()
@@ -76,16 +80,19 @@ export class Coordinator {
   private readonly lifetime=new AbortController()
   private reserving=0
   private readonly proposals: SwarmProposals
+  private readonly summaries: LiveSummarizer
   /** Proposals whose approval is running now. */
   private readonly approving = new Set<string>()
 
   constructor(store: Store, access: Access, changed: () => void = () => {}, services: Services = {}) {
     this.services=services
     this.proposals = services.proposals ?? new SwarmProposals()
+    this.summaries = services.summaries ?? new LiveSummarizer({ log: services.log })
     this.changed = changed
     this.store = store
     if ('conference' in access) this.access = this.conference = access.conference
     else this.access = this.seats = access
+    this.offSummary = this.summaries.subscribe(() => this.updated())
     // Never replay a provider call after a crash. The durable host also drops its orphan reservations on open.
     for (const header of store.list()) if (!ended(header)) {
       const room = store.get(header.id)
@@ -94,6 +101,7 @@ export class Coordinator {
         const session: Session = {}
         this.sessions.set(room.id, session)
         this.clock(room, session)
+        this.summaries.notify(room)
         continue
       }
       // Cancellation is valid even if the clock expired while the app was closed.
@@ -145,9 +153,11 @@ export class Coordinator {
         return seat
       })
     }
+    const liveSummary = selected ? this.summaries.get(selected.id) : undefined
     return { version:this.version, agents:this.candidates(), rooms,
       proposals: this.proposals.list().filter(p => p.status === 'pending'),
-      ...(selected ? {room:selected} : {}), ...(this.problem ? {problem:this.problem.text} : {}) }
+      ...(selected ? { room: selected, ...(liveSummary ? { liveSummary } : {}) } : {}),
+      ...(this.problem ? {problem:this.problem.text} : {}) }
   }
 
   async create(input: CreateRoom) {
@@ -406,6 +416,7 @@ export class Coordinator {
       }
       else if (room.status === 'expired' || room.status === 'stalled') this.stopRun(session)
     }
+    this.summaries.notify(room)
     this.updated()
     if (this.activity.accept(room)) this.changed()
     return room
@@ -464,6 +475,7 @@ export class Coordinator {
     if (this.sessions.has(request.room)) throw Error('Finish or stop this conference and let its agents return before deleting.')
     const erased = this.store.remove(request)
     this.activity.forget(erased)
+    this.summaries.forget(erased.id)
     if (this.problem?.room === erased.id) this.problem = undefined
     this.updated()
     this.changed()
@@ -485,6 +497,8 @@ export class Coordinator {
     this.closed = true
     this.lifetime.abort()
     this.off()
+    this.offSummary()
+    this.summaries.close()
     this.updated()
     const leaving = []
     for (const [id, session] of this.sessions) {

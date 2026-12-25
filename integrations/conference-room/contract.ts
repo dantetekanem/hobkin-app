@@ -183,6 +183,21 @@ export interface SwarmProposalInput {
   participants: { key: string; role: string; agenda: string }[]
 }
 export interface SwarmApproval { proposalId: string; roomId: string; agents: { key: string; id: string; name: string }[] }
+/** Compact, derived sidebar digest of a conference. Never authoritative and never shown to agents. */
+export interface LiveSummary {
+  /** Room revision covered by the latest completed summary pass. */
+  revision: number
+  /** Last discussion item ID summarized so far, if any. */
+  throughEntryId?: string
+  /** One or two short sentences on what is happening right now. */
+  now: string
+  /** Short one-line summaries keyed by discussion item ID. */
+  entries: Record<string, string>
+  /** True while a background summary pass is running for this room. */
+  updating?: boolean
+  /** Unix ms when the last summary pass completed. */
+  updatedAt?: number
+}
 export interface Screen {
   version: string
   agents: Candidate[]
@@ -190,6 +205,8 @@ export interface Screen {
   /** Only the ones waiting for the user. */
   proposals?: SwarmProposal[]
   room?: Room
+  /** Compact live sidebar summary for the selected room, when available. */
+  liveSummary?: LiveSummary
   problem?: string
 }
 

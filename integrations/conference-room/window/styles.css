@@ -234,6 +234,37 @@
 .cr-app .cr-ballots li .cr-badge { margin-left: 5px; }
 .cr-app .cr-note-list li > div { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--hb-muted); }
 .cr-app .cr-note-list p { margin-top: 3px; }
+
+/* Live sidebar summary: what is happening right now on top, then latest messages newest-first. */
+.cr-app .cr-live { display: grid; gap: 14px; }
+.cr-app .cr-live-now { display: grid; gap: 8px; padding: 10px 11px; border: 1px solid var(--hb-border); border-radius: 12px; background: var(--hb-tone-2); overflow-wrap: anywhere; }
+.cr-app .cr-live-now[data-live='true'] { border-color: color-mix(in oklab, var(--hb-accent) 40%, var(--hb-border)); background: radial-gradient(ellipse at 96% 4%, color-mix(in oklab, var(--hb-accent) 13%, transparent), transparent 62%), var(--hb-tone-2); }
+.cr-app .cr-live-now-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.cr-app .cr-live-now-meta { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+.cr-app .cr-live-updating { font-size: 11px; color: var(--hb-muted); }
+.cr-app .cr-live-focus { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; }
+.cr-app .cr-live-topic { font-size: 13px; font-weight: 680; }
+.cr-app .cr-live-now-text { font-size: 13px; line-height: 1.46; color: var(--hb-text); }
+.cr-app .cr-live-working { display: flex; flex-wrap: wrap; gap: 4px 10px; padding-top: 4px; border-top: 1px solid var(--hb-border); font-size: 11.5px; color: var(--hb-muted); }
+.cr-app .cr-live-working > span { display: inline-flex; align-items: center; gap: 5px; overflow-wrap: anywhere; }
+.cr-app .cr-live-working strong { color: var(--hb-text); }
+.cr-app .cr-live-working .cr-avatar { width: 18px; height: 18px; border-radius: 5px; }
+.cr-app .cr-live-progress { display: grid; gap: 4px; }
+.cr-app .cr-live-progress .cr-progress { margin-bottom: 0; height: 4px; }
+.cr-app .cr-live-progress > span { font-size: 11px; color: var(--hb-muted); }
+.cr-app .cr-live-feed { display: grid; gap: 8px; }
+.cr-app .cr-live-feed-head { margin-bottom: 0; }
+.cr-app .cr-live-list { display: grid; gap: 6px; }
+.cr-app .cr-live-item { width: 100%; display: grid; gap: 4px; padding: 8px 9px; border: 1px solid var(--hb-border); border-radius: 10px; background: var(--hb-tone-2); text-align: left; overflow-wrap: anywhere; }
+.cr-app .cr-live-item[data-latest='true'] { border-inline-start: 3px solid var(--hb-accent); background: var(--hb-surface-2); }
+.cr-app .cr-live-item:hover { background: var(--hb-surface-2); border-color: var(--hb-border-strong); }
+.cr-app .cr-live-item-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; font-size: 12px; }
+.cr-app .cr-live-item-meta strong { font-weight: 670; color: var(--hb-text); }
+.cr-app .cr-live-item-meta .cr-badge { padding: 1px 6px; font-size: 10.5px; }
+.cr-app .cr-live-item-topic { font-size: 10.5px; font-weight: 650; color: var(--hb-muted); }
+.cr-app .cr-live-item-meta time { margin-left: auto; font-size: 11px; color: var(--hb-muted); white-space: nowrap; }
+.cr-app .cr-live-item-text { font-size: 12.5px; line-height: 1.42; color: var(--hb-muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.cr-app .cr-live-item[data-latest='true'] .cr-live-item-text { color: var(--hb-text); }
 .cr-app .cr-report { overflow-wrap: anywhere; }
 .cr-app .cr-report h3 { margin-block: 14px 4px; font-size: 14px; }
 .cr-app .cr-report dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 9px; font-size: 12px; }

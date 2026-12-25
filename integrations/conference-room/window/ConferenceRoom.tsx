@@ -118,6 +118,7 @@ export function ConferencePage({ watch, erase, swarm = hostSwarm }: { watch: Wat
   const current = result?.room === roomId && result?.attempt === attempt
   const error = failure?.room === roomId && failure?.attempt === attempt ? failure.message : undefined
   const room = screen?.room?.id === roomId ? screen?.room : undefined
+  const liveSummary = screen?.room?.id === roomId ? screen?.liveSummary : undefined
   const back = () => setPage({ kind: 'library' })
   const open = (id: string) => setPage({ kind: 'room', id })
   const online = current && !error
@@ -138,7 +139,7 @@ export function ConferencePage({ watch, erase, swarm = hostSwarm }: { watch: Wat
       </Library>
       : <div className="cr-loading" role="status">{error ? 'Room history is unavailable.' : 'Opening Conference Room…'}</div>
       : page.kind === 'create' ? <CreateConference agents={screen?.agents ?? []} back={back} connected={ready} submit={async input => open(await create(input))}/>
-      : room ? <RoomView key={room.id} room={room} proposals={proposals.length} back={back} connected={ready} requestDelete={online ? () => setTarget(room) : undefined}/>
+      : room ? <RoomView key={room.id} room={room} liveSummary={liveSummary} proposals={proposals.length} back={back} connected={ready} requestDelete={online ? () => setTarget(room) : undefined}/>
       : <div className="cr-column cr-shell-empty"><button className="cr-button cr-button--plain" type="button" onClick={back}><Icon name="back"/> Room history</button><div className="cr-loading" role="status">{error || current ? 'This conference is unavailable.' : 'Opening conference…'}</div></div>}
     {target && online && <ConfirmDelete key={'delete:' + target.id} target={target} erase={erase} dismiss={() => setTarget(old => old === target ? undefined : old)}/>}
   </div>
