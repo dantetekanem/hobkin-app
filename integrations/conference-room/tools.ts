@@ -97,7 +97,7 @@ export function participantTools(floor: () => Floor): AgentTool<any>[] {
       name: 'propose',
       description: 'Put one concrete decision to the Conference Room on its open topic. To improve your own open proposal, pass its ID as revises with the full new wording and what changed.',
       parameters: object({
-        room, topic, text: line(6000), rationale: line(4000), evidence: Type.Optional(Type.Array(line(600), { maxItems: 20 })), revises: Type.Optional(motion),
+        room, topic, text: line(10000), rationale: line(4000), evidence: Type.Optional(Type.Array(line(600), { maxItems: 20 })), revises: Type.Optional(motion),
       }),
       execute({ room, topic, text, rationale, evidence = [], revises }, run) {
         const by = speaker(run)

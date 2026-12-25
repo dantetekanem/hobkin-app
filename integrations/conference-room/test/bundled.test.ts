@@ -2,11 +2,15 @@ import { expect, test } from 'bun:test'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { IntegrationHost } from '#host/integration-host.ts'
 import type { ConferenceAgents, ConferenceMember } from '#host/integration-contract.ts'
 import manifest from '../integration.ts'
 import host from '../host.ts'
 import type { Screen } from '../contract.ts'
+import { afterReportBrief } from '../moderator.ts'
+import { RoomView } from '../window/RoomView.tsx'
 
 const candidates: ConferenceMember[] = ['a1111111','b2222222','c3333333'].map(id => ({
   id, name:id, engine:'pi', model:'example', effort:'medium', project:'', percent:0, state:'waiting', turns:0,
@@ -103,5 +107,186 @@ test('the bundled switch gates invitations and native activity, protects a live 
   } finally {
     app.close()
     rmSync(root,{recursive:true,force:true})
+  }
+})
+
+test('conference_room_propose accepts 6,001 and 10,000 chars end to end, rejects 10,001, and preserves unrelated limits', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'bundled-proposal-bounds-'))
+  const text6001 = 'word '.repeat(1200) + 'Z'
+  const text10000 = 'plan '.repeat(1999) + 'end00'
+  const text10001 = 'plan '.repeat(2000) + 'X'
+  expect([text6001.length, text10000.length, text10001.length]).toEqual([6001, 10000, 10001])
+
+  const settledT1 = Promise.withResolvers<void>()
+  const challengePrompts: string[] = []
+  let turnSeq = 0
+  const turnCall = (agentId: string) => ({ agent: `hobkin:${agentId}:${++turnSeq}`, id: `call-${turnSeq}` })
+  let runtime!: NonNullable<ReturnType<IntegrationHost['runtimeOption']>>
+  let turnFailure: unknown
+
+  const access: ConferenceAgents = {
+    list: () => candidates,
+    subscribe: () => () => {},
+    facilitate: async () => ({
+      model: 'example',
+      effort: 'high',
+      text: JSON.stringify({
+        topics: [
+          { title: 'Topic 1', owner: candidates[0]!.id, summary: 'Settle T1', covers: ['C1'] },
+          { title: 'Topic 2', owner: candidates[1]!.id, summary: 'Settle T2', covers: ['C2'] },
+          { title: 'Topic 3', owner: candidates[2]!.id, summary: 'Settle T3', covers: ['C3'] },
+        ],
+      }),
+    }),
+    delegateReport: async () => {},
+    send: async (id, { room, label, prompt, signal }) => {
+      try {
+        if (label === 'Join and open') {
+          if (id === candidates[0]!.id) {
+            const overOpening = await runtime.callTool('conference_room_join', { room, opening: 'o'.repeat(6001) }, turnCall(id))
+            expect(overOpening.failed).toBe(true)
+            const maxOpening = await runtime.callTool('conference_room_join', { room, opening: 'o'.repeat(6000), concerns: ['Q1'] }, turnCall(id))
+            expect(maxOpening.failed).toBeUndefined()
+          } else {
+            const joined = await runtime.callTool('conference_room_join', { room, opening: `Opening ${id}`, concerns: [`Concern ${id}`] }, turnCall(id))
+            expect(joined.failed).toBeUndefined()
+          }
+          return { status: 'completed', text: 'Joined.' }
+        }
+
+        if (label === 'Propose: Topic 1') {
+          const over10k = await runtime.callTool('conference_room_propose', {
+            room, topic: 'T1', text: text10001, rationale: 'Valid rationale',
+          }, turnCall(id))
+          expect(over10k.failed).toBe(true)
+
+          const overRationale = await runtime.callTool('conference_room_propose', {
+            room, topic: 'T1', text: 'Short proposal', rationale: 'r'.repeat(4001),
+          }, turnCall(id))
+          expect(overRationale.failed).toBe(true)
+
+          const accepted6001 = await runtime.callTool('conference_room_propose', {
+            room, topic: 'T1', text: text6001, rationale: 'r'.repeat(4000),
+          }, turnCall(id))
+          expect(accepted6001).toEqual({ text: 'Your proposal is P1. It is in the room.' })
+
+          const read6001 = JSON.parse((await runtime.callTool('conference_room_read', { room }, turnCall(candidates[1]!.id))).text)
+          expect(read6001.proposal.text).toBe(text6001)
+
+          const overRevise = await runtime.callTool('conference_room_propose', {
+            room, topic: 'T1', text: text10001, rationale: 'Oversized revision', revises: 'P1',
+          }, turnCall(id))
+          expect(overRevise.failed).toBe(true)
+
+          const accepted10000 = await runtime.callTool('conference_room_propose', {
+            room, topic: 'T1', text: text10000, rationale: 'Expanded to full 10,000-character decision', revises: 'P1',
+          }, turnCall(id))
+          expect(accepted10000).toEqual({ text: 'Your proposal is P2. It is in the room.' })
+
+          const read10000 = JSON.parse((await runtime.callTool('conference_room_read', { room }, turnCall(candidates[1]!.id))).text)
+          expect(read10000.proposal.text).toBe(text10000)
+          return { status: 'completed', text: 'Proposed.' }
+        }
+
+        if (label === 'Challenge: Topic 1') {
+          challengePrompts.push(prompt)
+          if (id === candidates[1]!.id) {
+            const overSay = await runtime.callTool('conference_room_say', {
+              room, topic: 'T1', motion: 'P2', text: 's'.repeat(6001), objection: false,
+            }, turnCall(id))
+            expect(overSay.failed).toBe(true)
+            const maxSay = await runtime.callTool('conference_room_say', {
+              room, topic: 'T1', motion: 'P2', text: 's'.repeat(6000), objection: false,
+            }, turnCall(id))
+            expect(maxSay.failed).toBeUndefined()
+          } else {
+            const okSay = await runtime.callTool('conference_room_say', {
+              room, topic: 'T1', motion: 'P2', text: 'Endorse P2 wording.', objection: false,
+            }, turnCall(id))
+            expect(okSay.failed).toBeUndefined()
+          }
+          return { status: 'completed', text: 'Reviewed.' }
+        }
+
+        if (label === 'Vote: Topic 1') {
+          const voted = await runtime.callTool('conference_room_vote', {
+            room, motion: 'P2', yes: true, reason: `Vote from ${id}`,
+          }, turnCall(id))
+          expect(voted.failed).toBeUndefined()
+          return { status: 'completed', text: 'Voted.' }
+        }
+
+        if (label === 'Propose: Topic 2') {
+          settledT1.resolve()
+          return await new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))
+        }
+        return { status: 'completed', text: 'Done.' }
+      } catch (error) {
+        turnFailure ??= error
+        settledT1.reject(error)
+        throw error
+      }
+    },
+  }
+
+  const app = await IntegrationHost.load({
+    live: true,
+    integrations: [{ folder: manifest.id, manifest, host }],
+    hobkin: () => ({ hobkins: { conference: { bind: () => access } } }) as never,
+    dataRoot: () => root,
+    snapshotWork: () => undefined,
+    connected: () => true,
+    changed() {},
+  })
+
+  try {
+    await app.setRunning(manifest.id, true)
+    runtime = app.runtimeOption()!
+    const proposeSchema = runtime.tools().find(t => t.name === 'conference_room_propose')?.parameters as {
+      properties: Record<string, { maxLength?: number }>
+    }
+    expect(proposeSchema.properties.text?.maxLength).toBe(10000)
+    expect(proposeSchema.properties.rationale?.maxLength).toBe(4000)
+    const saySchema = runtime.tools().find(t => t.name === 'conference_room_say')?.parameters as {
+      properties: Record<string, { maxLength?: number }>
+    }
+    expect(saySchema.properties.text?.maxLength).toBe(6000)
+    const joinSchema = runtime.tools().find(t => t.name === 'conference_room_join')?.parameters as {
+      properties: Record<string, { maxLength?: number }>
+    }
+    expect(joinSchema.properties.opening?.maxLength).toBe(6000)
+
+    const { room } = JSON.parse((await runtime.callTool('conference_room_invite', args, call)).text) as { room: string }
+    await settledT1.promise
+    if (turnFailure) throw turnFailure
+
+    expect(challengePrompts).toHaveLength(2)
+    for (const prompt of challengePrompts) expect(prompt).toContain(text10000)
+
+    const screen = await (app.handlers()['conference-room.watch']({ room } as never) as Promise<Screen>)
+    const saved = screen.room!
+    expect(saved.motions).toHaveLength(2)
+    expect(saved.motions[0]).toMatchObject({ id: 'P1', status: 'superseded', text: text6001 })
+    expect(saved.motions[0]!.rationale).toHaveLength(4000)
+    expect(saved.motions[1]).toMatchObject({ id: 'P2', status: 'approved', text: text10000 })
+    expect(saved.topics?.[0]).toMatchObject({ id: 'T1', status: 'decided', outcome: text10000 })
+    expect(saved.entries.filter(e => e.kind === 'propose').map(e => e.text)).toEqual([text6001, text10000])
+
+    const readAfterVote = JSON.parse((await runtime.callTool('conference_room_read', { room }, turnCall(candidates[2]!.id))).text)
+    expect(readAfterVote.topics[0].outcome).toBe(text10000)
+
+    expect(afterReportBrief(saved)).toContain(text10000)
+    const phoneTexts = (app.phoneConferences?.(room).items ?? []).map(item => String((item as { text?: unknown }).text ?? ''))
+    expect(phoneTexts.some(t => t.includes(text10000))).toBe(true)
+
+    const html = renderToStaticMarkup(createElement(RoomView, { room: saved, connected: true, back: () => {} }))
+    expect(html).toContain(text6001)
+    expect(html).toContain(text10000)
+
+    await app.handlers()['conference-room.control']({ room, action: { type: 'cancel', confirm: true } } as never)
+    await app.setRunning(manifest.id, false)
+  } finally {
+    app.close()
+    rmSync(root, { recursive: true, force: true })
   }
 })
