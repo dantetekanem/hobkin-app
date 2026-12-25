@@ -350,7 +350,14 @@ test('actions and routines lists project non-private items cleanly and hide priv
         links: [{ label: 'PR', url: 'https://example.com/pr/1' }, { label: 'Bad', url: 'file:///etc/passwd' }],
       },
       { id: 'dec-priv', question: 'Private tax note', from: 'finances', at: AT, private: true, choices: [] },
+      { id: 'dec-done', question: 'Already answered', from: 'hobkin-ios', at: AT, answer: 'yes', answeredAt: AT, choices: [{ value: 'yes', label: 'Yes' }] },
     ],
+    waiting: {
+      reports: [{ id: 'r:1', title: 'Unread report should not inflate Action Items' }],
+      branches: [{ slug: 'shop', item: '1', title: 'Work branch stays in Work' }],
+      yours: [{ id: 'y1', title: 'Non-decision waiting item' }],
+      proposals: [{ id: 'a1b2c3', title: 'Refactor parser?', from: 'shop', at: AT }],
+    },
     schedules: [
       { id: 'morning-brief', title: 'Morning brief', enabled: true, cadence: 'daily', at: '08:00', category: 'communication', nextRun: { state: 'scheduled', at: AT } },
       { id: 'private-fin', title: 'Finances', enabled: true, cadence: 'daily', at: '07:00', private: true },
@@ -359,11 +366,12 @@ test('actions and routines lists project non-private items cleanly and hide priv
   } as never)
 
   const actions = await items<RemoteActionItem>('actions')
-  assert.equal(actions.length, 1)
-  assert.equal(actions[0]!.id, 'dec-1')
-  assert.equal(actions[0]!.links?.length, 1)
+  assert.equal(actions.length, 2)
+  assert.deepEqual(actions.map((a) => a.id).sort(), ['dec-1', 'waiting:proposals:a1b2c3'])
+  assert.equal(actions.find((a) => a.id === 'dec-1')!.links?.length, 1)
   assert.deepEqual(all.actionTarget('dec-1'), { by: 'decision', answerId: 'dec-1' })
   assert.equal(all.actionTarget('dec-priv'), null)
+  assert.equal(all.actionTarget('dec-done'), null)
 
   const routines = await items<RemoteRoutineItem>('routines')
   assert.equal(routines.length, 1)

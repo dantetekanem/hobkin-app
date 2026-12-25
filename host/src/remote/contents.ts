@@ -575,10 +575,11 @@ function remoteActivityOf(entry: ActivityEntry): Omit<RemoteActivityItem, 'key'>
 function actionItemsIn(snapshot: PhoneSnapshot): Omit<RemoteActionItem, 'key'>[] {
   const out: Omit<RemoteActionItem, 'key'>[] = []
   const seen = new Set<string>()
-  const visibleReports = new Set(reportsIn(snapshot).map((report) => report.id))
+  // Match desktop `hostRows(snapshot).filter(isActionItem)`: only pending, unanswered decisions and multi-choice proposals.
   for (const raw of snapshot.decisions ?? []) {
     const row = asObj(raw)
     if (!row || !isRow(row)) continue
+    if (row.answer !== undefined || row.answeredAt !== undefined || row.dismissed === true) continue
     const title = remoteLine(row.question ?? row.title, '', 200)
     if (!title || seen.has(row.id)) continue
     seen.add(row.id)
@@ -618,51 +619,63 @@ function actionItemsIn(snapshot: PhoneSnapshot): Omit<RemoteActionItem, 'key'>[]
     })
   }
   const waiting = asObj(snapshot.waiting)
-  const waitingGroups: readonly [string, string][] = [
-    ['wrong', 'work'],
-    ['asks', 'question'],
-    ['proposals', 'work'],
-    ['branches', 'merge'],
-    ['yours', 'yours'],
-    ['reports', 'routine'],
-  ]
-  for (const [group, defaultKind] of waitingGroups) {
-    const entries = waiting?.[group]
-    if (!Array.isArray(entries)) continue
-    entries.forEach((raw, index) => {
+  // Learning proposals (`waiting.proposals` with 6-hex id) and project proposals (`waiting.asks` with kind === 'proposal').
+  if (Array.isArray(waiting?.proposals)) {
+    for (const raw of waiting.proposals) {
       const entry = asObj(raw)
-      if (!entry || !visibleMetadata(entry)) return
-      const title = remoteLine(entry.title ?? entry.question ?? entry.fact, '', 200)
-      if (!title) return
-      const rawId = typeof entry.id === 'string' && entry.id ? entry.id : typeof entry.key === 'string' && entry.key ? entry.key : `${String(entry.slug ?? '')}:${String(entry.item ?? '')}`
-      const id = `waiting:${group}:${rawId === ':' ? index : rawId}`
-      if (seen.has(id)) return
+      if (!entry || !visibleMetadata(entry)) continue
+      if (typeof entry.id !== 'string' || !/^[0-9a-f]{6}$/.test(entry.id)) continue
+      const title = remoteLine(entry.title ?? entry.question, '', 200)
+      const id = `waiting:proposals:${entry.id}`
+      if (!title || seen.has(id)) continue
       seen.add(id)
-      const isProposal = group === 'proposals' && typeof entry.id === 'string' && /^[0-9a-f]{6}$/.test(entry.id)
       const from = remoteLine(entry.from ?? entry.project ?? entry.slug, 'hobkin', 80)
-      const detail = safeRemotePreviewText(entry.summary ?? entry.reason ?? entry.next, 2_000) ?? undefined
+      const detail = safeRemotePreviewText(entry.summary ?? entry.reason, 2_000) ?? undefined
       const at = moment(entry.at)
-      const reportCandidate = group === 'reports' ? String(entry.id ?? '') : group === 'wrong' ? String(entry.report ?? '') : ''
-      const reportId = reportCandidate && visibleReports.has(reportCandidate) ? reportCandidate : undefined
-      const choices = isProposal
-        ? [
-            { value: 'yes', label: 'Yes, plan it' },
-            { value: 'later', label: 'Remind me later' },
-            { value: 'no', label: 'Don’t ask again' },
-          ]
-        : []
       out.push({
         id,
         title,
         ...(detail ? { detail } : {}),
         from,
-        kind: defaultKind,
+        kind: 'work',
         ...(at ? { at } : {}),
-        choices,
-        ...(isProposal ? { answerBy: 'learning' as const, answerId: entry.id as string } : {}),
-        ...(reportId ? { reportId } : {}),
+        choices: [
+          { value: 'yes', label: 'Yes, plan it' },
+          { value: 'later', label: 'Remind me later' },
+          { value: 'no', label: 'Don’t ask again' },
+        ],
+        answerBy: 'learning',
+        answerId: entry.id,
       })
-    })
+    }
+  }
+  if (Array.isArray(waiting?.asks)) {
+    for (const raw of waiting.asks) {
+      const entry = asObj(raw)
+      if (!entry || !visibleMetadata(entry)) continue
+      if (entry.kind !== 'proposal' || typeof entry.slug !== 'string' || !entry.slug) continue
+      const slug = entry.slug
+      const id = `waiting:asks:${slug}`
+      if (seen.has(id)) continue
+      seen.add(id)
+      const from = remoteLine(entry.from ?? entry.project ?? slug, slug, 80)
+      const detail = safeRemotePreviewText(entry.summary ?? entry.reason, 2_000) ?? undefined
+      const at = moment(entry.offeredAt ?? entry.at)
+      out.push({
+        id,
+        title: `Add ${from} to Work mode?`,
+        ...(detail ? { detail } : {}),
+        from,
+        kind: 'question',
+        ...(at ? { at } : {}),
+        choices: [
+          { value: 'take', label: 'Add to Work mode' },
+          { value: 'skip', label: 'Skip project' },
+        ],
+        answerBy: 'action',
+        answerId: `project:${slug}:${typeof entry.offeredAt === 'string' ? entry.offeredAt : ''}`,
+      })
+    }
   }
   return out.sort((a, b) => (b.at ?? 0) - (a.at ?? 0))
 }
