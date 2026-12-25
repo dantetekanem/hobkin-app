@@ -1,5 +1,5 @@
 import type { RestrictedAgents, RestrictedGroup } from '#host/integration-contract.ts'
-import type { CreateRoom, OwnerAction, Room, RoomHeader, Screen, Seat, SeatAction, SystemAction } from './contract.ts'
+import type { CreateRoom, DeleteRoom, OwnerAction, Room, RoomHeader, Screen, Seat, SeatAction, SystemAction } from './contract.ts'
 import { facilitate } from './facilitator.ts'
 import type { Sources } from './evidence-review.ts'
 import { lstat, realpath } from 'node:fs/promises'
@@ -10,6 +10,7 @@ import { AgentActivity } from './agent-activity.ts'
 interface Store {
   create(input: CreateRoom, seats: Seat[]): Room
   list(): RoomHeader[]
+  remove(request: DeleteRoom): Room
   replay?(visit: (room: Room) => void): void
   get(id: string): Room
   view(id: string, by: string): Room
@@ -43,7 +44,7 @@ export class Coordinator {
   private closed = false
   private signal = Promise.withResolvers<void>()
   private version = crypto.randomUUID()
-  private problem?: string
+  private problem?: { room: string; text: string }
 
   readonly activity = new AgentActivity()
   private readonly changed: () => void
@@ -82,15 +83,17 @@ export class Coordinator {
       try { await Promise.race([this.signal.promise, timeout.promise]) } finally { clearTimeout(timer) }
     }
     if (this.closed) throw Error('Conference Room is closed.')
-    const selected=room?this.store.get(room):undefined
+    const rooms = this.store.list()
+    // A pending watch can cover deletion from this or another window.
+    const selected = room && rooms.some(row => row.id === room) ? this.store.get(room) : undefined
     if(selected) {
       selected.members=selected.members.map(({notes:_notes,...seat})=>{
         if(selected.deadline===undefined) {delete seat.opening;delete seat.dossier}
         return seat
       })
     }
-    return { version:this.version, agents:this.access.list(), rooms:this.store.list(),
-      ...(selected ? {room:selected} : {}), ...(this.problem ? {problem:this.problem} : {}) }
+    return { version:this.version, agents:this.access.list(), rooms,
+      ...(selected ? {room:selected} : {}), ...(this.problem ? {problem:this.problem.text} : {}) }
   }
 
   async create(input: CreateRoom) {
@@ -177,7 +180,7 @@ export class Coordinator {
       }, this.lifetime.signal)
       return true
     } catch {
-      this.problem = 'The reviewed brief is saved in Conference Room. Hobkin could not start its report writer. No follow-up started.'
+      this.problem = { room:room.id, text:'The reviewed brief is saved in Conference Room. Hobkin could not start its report writer. No follow-up started.' }
       this.updated()
       return false
     }
@@ -196,7 +199,7 @@ export class Coordinator {
         assigned && !room.reportOnly && !this.closed ? volunteeredSteps(room) : undefined,
       )).then(() => { this.sessions.delete(room.id) }, error => {
         session.leaving = undefined
-        this.problem = `Could not return agents: ${message(error)}`
+        this.problem = { room:room.id, text:`Could not return agents: ${message(error)}` }
         this.updated()
         throw error
       })
@@ -239,7 +242,18 @@ export class Coordinator {
         this.publish(this.store.owner(id,{type:'cancel',confirm:true}))
       } else if (room.deadline && room.deadline <= Date.now()) this.publish(this.store.system(id,{type:'expire'}))
       else this.publish(this.store.system(id,{type:'stall',text:message(error)}))
-    }).catch(error => { this.problem = message(error); this.updated() })
+    }).catch(error => { this.problem = { room:id, text:message(error) }; this.updated() })
+  }
+
+  remove(request: DeleteRoom) {
+    if (this.closed) throw Error('Conference Room is closed.')
+    // A terminal journal entry can precede report handoff and agent release.
+    if (this.sessions.has(request.room)) throw Error('Finish or stop this conference and let its agents return before deleting.')
+    const erased = this.store.remove(request)
+    this.activity.forget(erased)
+    if (this.problem?.room === erased.id) this.problem = undefined
+    this.updated()
+    this.changed()
   }
 
   async control(id: string, action: OwnerAction) {

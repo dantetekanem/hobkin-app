@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite'
-import type { CreateRoom, Note, OwnerAction, Room, RoomHeader, Seat, SeatAction, SystemAction } from './contract.ts'
+import type { CreateRoom, DeleteRoom, Note, OwnerAction, Room, RoomHeader, Seat, SeatAction, SystemAction } from './contract.ts'
 import { agentAction, due, invite, ownerAction, redact, systemAction } from './journal-domain.ts'
 
 /** Each committed revision stores the action and the resulting owner snapshot atomically.
@@ -14,6 +14,7 @@ export class Journal {
     this.#db.exec(`
       PRAGMA busy_timeout = 5000;
       PRAGMA foreign_keys = ON;
+      PRAGMA secure_delete = ON;
       CREATE TABLE IF NOT EXISTS rooms (
         id TEXT PRIMARY KEY,
         state TEXT NOT NULL,
@@ -95,8 +96,33 @@ export class Journal {
         SELECT id FROM rooms WHERE status IN ('live', 'stalled') AND deadline <= ?`).all(now)
       for (const { id } of overdue) this.#load(id, now)
       return this.#db.query<RoomHeader, []>(`
-        SELECT id, state ->> 'title' AS title, project, status, createdAt, state ->> 'goal' AS goal
+        SELECT id, state ->> 'title' AS title, project, status, createdAt, state ->> 'goal' AS goal, state ->> 'revision' AS revision
         FROM rooms ORDER BY createdAt DESC, rowid DESC`).all()
+    }).immediate()
+  }
+
+  /** Delete only the archive the owner confirmed. No new entry, replay or agent turn. */
+  remove({ room: id, revision, confirm }: DeleteRoom): Room {
+    if (confirm !== true) throw Error('Confirm deletion of this conference.')
+    return this.#db.transaction(() => {
+      const room = this.#load(id, this.#now())
+      if (room.status !== 'completed' && room.status !== 'cancelled') throw Error('Finish or stop this conference before deleting it.')
+      if (room.revision !== revision) throw Error('This conference changed. Reopen it before deleting.')
+      // Later same-project rooms can contain copies, identified by their original room,
+      // not by text. Preserve their authored notes, transcript, actions and decisions.
+      if (room.project && room.notebook.some(note => note.room === id)) {
+        this.#db.query(`
+          UPDATE rooms SET state = json_set(state, '$.notebook', json((
+            SELECT json_group_array(json(n.value) ORDER BY n.key)
+            FROM json_each(rooms.state, '$.notebook') n WHERE n.value ->> 'room' IS NOT ?1
+          )))
+          WHERE project = ?2 AND id <> ?1 AND EXISTS (
+            SELECT 1 FROM json_each(rooms.state, '$.notebook') n WHERE n.value ->> 'room' = ?1
+          )`).run(id, room.project)
+      }
+      this.#db.query('DELETE FROM actions WHERE room = ?').run(id)
+      if (this.#db.query('DELETE FROM rooms WHERE id = ?').run(id).changes !== 1) throw Error('Unable to delete this conference.')
+      return room
     }).immediate()
   }
 

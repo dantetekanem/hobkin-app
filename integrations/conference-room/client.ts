@@ -1,7 +1,7 @@
 import { useView } from '@/app/view-store.ts'
 import { runnerFor } from '@/integration/commands.ts'
 import { hostStore } from '@/lib/host/client.ts'
-import type { CreateRoom, OwnerAction, Screen } from './contract.ts'
+import type { CreateRoom, DeleteRoom, OwnerAction, Screen } from './contract.ts'
 import manifest from './integration.ts'
 import { agentTarget, type Watch } from './window/model.ts'
 
@@ -9,6 +9,7 @@ const run = runnerFor<{
   'conference-room.watch': Screen
   'conference-room.create': string
   'conference-room.control': void
+  'conference-room.delete': void
 }>()(manifest)
 
 // Native commands have no wire cancellation. The host bounds the wait; watchScreen discards late replies.
@@ -20,6 +21,11 @@ export const create = (input: CreateRoom) => run('conference-room.create', input
 export const control = (room: string, action: OwnerAction) => run('conference-room.control', { room, action })
 
 export const currentScreen = () => useView.getState().screen === manifest.screens[0].id
+
+export async function erase(request: DeleteRoom) {
+  if (!currentScreen()) throw Error('Open Conference Room to delete a room.')
+  await run('conference-room.delete', request)
+}
 
 export function openAgent(id: string, event: MouseEvent) {
   const active = event.isTrusted && navigator.userActivation?.isActive === true && currentScreen()

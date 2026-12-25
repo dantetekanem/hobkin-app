@@ -152,7 +152,17 @@ test('committed updates wake open agent windows while a provider is working; his
     await waiting.promise
     expect(asks).toBe(3)
     expect(published).toBeGreaterThan(0)
+    const before = coordinator.activity.state().agentActivity.artist
+    const viewed = await coordinator.watch({ room: old.id })
+    const changes = coordinator.watch({ room: old.id, version: viewed.version })
+    const liveRows = coordinator.activity.read('artist').items.slice(2)
+    coordinator.remove({ room: old.id, revision: viewed.room!.revision, confirm: true })
+    const refreshed = await changes
+    expect(refreshed.room).toBeUndefined()
+    expect(refreshed.rooms.map(r => r.id)).toEqual([id])
+    expect(coordinator.activity.read('artist').items).toEqual(liveRows)
     const stamp = coordinator.activity.state()
+    expect(stamp.agentActivity.artist).not.toBe(before)
     expect(coordinator.activity.read('artist').items.at(-1)?.kind).toBe('working')
     await coordinator.control(id,{type:'cancel',confirm:true})
     expect(coordinator.activity.state()).not.toBe(stamp)

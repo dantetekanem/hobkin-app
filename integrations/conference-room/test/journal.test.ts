@@ -324,6 +324,57 @@ test('only system verifies; notebook scoped to prior project rooms, partial vote
   assert.equal(j.create({ ...input(others), project: 'other' }, others).notebook.length, 0)
 })
 
+test('deletion needs confirmation and the exact archived revision, never an active or expired one', () => {
+  const { j, id, live, clock } = setup()
+  const remove = () => j.remove({ room: id, revision: j.get(id).revision, confirm: true })
+  assert.throws(remove, /stop|finish/i)
+  const active = live()
+  assert.throws(remove, /stop|finish/i)
+  j.system(id, { type: 'stall', text: 'Paused' })
+  assert.throws(remove, /stop|finish/i)
+  clock.now = active.deadline!
+  assert.throws(remove, /stop|finish/i)
+  const expired = j.get(id)
+  assert.equal(expired.status, 'expired')
+  const archived = j.owner(id, { type: 'cancel', confirm: true })
+  assert.throws(() => j.remove({ room: id, revision: expired.revision, confirm: true }), /changed/i)
+  assert.throws(() => j.remove({ room: id, revision: archived.revision, confirm: false as never }), /confirm/i)
+  assert.deepEqual(j.get(id), archived)
+})
+
+test('one transaction removes the legacy room, audit and inherited copies, not other authored records', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'archive-'))
+  cleanup.push(() => rmSync(dir, { recursive: true }))
+  const path = join(dir, 'rooms.db')
+  const { j, team, id, clock } = setup(3, path)
+  j.system(id, { type:'verify', text:'Remove this note', source:'file:1' })
+  const archived = j.owner(id, { type:'cancel', confirm:true })
+  const second = j.create(input(), team)
+  const keep = j.system(second.id, { type:'verify', text:'Keep my note', source:'file:2' })
+  assert.equal(keep.notebook.length, 2)
+  const request = { room:id, revision:archived.revision, confirm:true } as const
+  const db = new Database(path)
+  try {
+    db.query("UPDATE rooms SET state = json_remove(state, '$.topics', '$.reviews', '$.outputs') WHERE id = ?").run(id)
+    db.exec("CREATE TRIGGER prevent BEFORE DELETE ON rooms BEGIN SELECT RAISE(ABORT, 'refused'); END")
+    assert.throws(() => j.remove(request), /refused/)
+    assert.deepEqual(j.get(second.id), keep)
+    assert.equal(db.query("SELECT room FROM actions WHERE room = ?").all(id).length, archived.revision)
+    db.exec('DROP TRIGGER prevent')
+    const other = new Journal(path, () => clock.now)
+    cleanup.push(() => other.close())
+    other.remove(request)
+    assert.throws(() => j.remove(request), /Unknown conference/)
+    assert.throws(() => j.get(id), /Unknown conference/)
+    assert.deepEqual(db.query('SELECT room FROM actions WHERE room = ?').all(id), [])
+    assert.equal(db.query('SELECT room FROM actions WHERE room = ?').all(second.id).length, keep.revision)
+    assert.deepEqual(j.list().map(r => r.id), [second.id])
+    const notebook = keep.notebook.filter(n => n.room === second.id)
+    assert.deepEqual(j.get(second.id), { ...keep, notebook })
+    assert.deepEqual(j.create(input(), team).notebook, notebook)
+  } finally { db.close() }
+})
+
 test('two handles share ordered history, invalid actions roll back, restart preserves state', () => {
   const dir = mkdtempSync(join(tmpdir(), 'journal-'))
   cleanup.push(() => rmSync(dir, { recursive: true }))

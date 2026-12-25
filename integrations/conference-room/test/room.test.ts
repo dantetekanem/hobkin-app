@@ -114,9 +114,35 @@ test('one reporting agent gets the reviewed result, not the raw room, even for r
     expect(returns).toEqual([undefined])
     await coordinator.close()
     coordinator = new Coordinator(new Journal(path), access)
-    await coordinator.watch({ room: id })
+    const snapshot = await coordinator.watch({ room: id })
+    coordinator.remove({ room: id, revision: snapshot.room!.revision, confirm: true })
+    expect(coordinator.activity.state().agentActivity).toEqual({})
+    for (const seat of seats) expect(coordinator.activity.read(seat.id).items).toEqual([])
+    await coordinator.close()
+    coordinator = new Coordinator(new Journal(path), access)
+    expect((await coordinator.watch({ room: id })).rooms).toEqual([])
+    expect(coordinator.activity.state().agentActivity).toEqual({})
+    expect(returns).toEqual([undefined])
     expect(assignments).toHaveLength(1)
   } finally { await coordinator.close(); rmSync(dir, {recursive:true}) }
+})
+
+test('an archived room cannot disappear between its final decision and agent release', async () => {
+  const { store, access, group, rest, returns } = session(true, ':memory:', true)
+  const writing = Promise.withResolvers<void>()
+  const permit = Promise.withResolvers<void>()
+  group.delegateReport = async () => { writing.resolve(); await permit.promise }
+  const coordinator = new Coordinator(store, access)
+  try {
+    rest.resolve()
+    const id = await coordinator.create({ ...input, reportOnly: true })
+    await writing.promise
+    const archived = store.get(id)
+    expect(archived.status).toBe('completed')
+    expect(() => coordinator.remove({room:id, revision:archived.revision, confirm:true})).toThrow(/agents return/i)
+    expect(store.get(id)).toEqual(archived)
+    expect(returns).toEqual([])
+  } finally { permit.resolve(); await coordinator.close() }
 })
 
 test('a failed report handoff preserves the reviewed result and suppresses voluntary work',async()=>{
@@ -133,6 +159,10 @@ test('a failed report handoff preserves the reviewed result and suppresses volun
     expect(snapshot.problem).not.toContain('private failure')
     expect(returns).toEqual([undefined])
     expect(snapshot.room?.members.every(s=>!s.notes)).toBe(true)
+    // The fixture emits released inside group.release, before its promise settles.
+    await new Promise<void>(resolve => setImmediate(resolve))
+    coordinator.remove({ room:id, revision:snapshot.room!.revision, confirm:true })
+    expect((await coordinator.watch({})).problem).toBeUndefined()
   }finally{await coordinator.close()}
 })
 

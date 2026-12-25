@@ -20,14 +20,35 @@ const shared: Readonly<Record<string, string>> = {
 
 /** Only version stamps leave in the global snapshot. The native window reads one agent's plain text separately. */
 export class AgentActivity {
-  private readonly lines = new Map<string, Line[]>()
+  private readonly lines = new Map<string, (Line & { room: string })[]>()
   private readonly positions = new Map<string, number>()
   private snapshot: { agentActivity: Record<string, string> } = { agentActivity: {} }
 
   state() { return this.snapshot }
 
   read(id: string) {
-    return { id, items: this.lines.get(id)?.slice() ?? [] }
+    return { id, items: this.lines.get(id)?.map(({ room: _room, ...line }) => line) ?? [] }
+  }
+
+  /** An older room can disappear without changing the newest entry. Invalidate
+   * each affected feed so an open chat cannot keep the previous projection. */
+  forget(room: Room) {
+    this.positions.delete(room.id)
+    const agentActivity = { ...this.snapshot.agentActivity }
+    for (const { id } of room.members) {
+      const items = this.lines.get(id)
+      if (!items) continue
+      const kept = items.filter(item => item.room !== room.id)
+      if (items.length === kept.length) continue
+      if (kept.length) {
+        this.lines.set(id, kept)
+        agentActivity[id] = crypto.randomUUID()
+      } else {
+        this.lines.delete(id)
+        delete agentActivity[id]
+      }
+    }
+    this.snapshot = { agentActivity }
   }
 
   /** Replay existing rooms once, then consume only new committed entries. Never turn an event into a chat prompt. */
@@ -41,7 +62,7 @@ export class AgentActivity {
       const items = this.lines.get(id) ?? []
       if (items.at(-1)?.kind === 'working') items.pop()
       const key = e.id + suffix
-      items.push({ key, title: room.title, at: e.at, text, kind })
+      items.push({ room: room.id, key, title: room.title, at: e.at, text, kind })
       if (items.length > 256) items.shift()
       this.lines.set(id, items)
       updates[id] = key

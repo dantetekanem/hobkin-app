@@ -20,6 +20,7 @@ function setup(members: Candidate[] = agents) {
   const store = {
     create: (args: CreateRoom, seats: Seat[]): Room => room = { ...args, members:seats.map(m => ({...m,status:'invited'})), status:'inviting', id:'abc', createdAt:0, revision:0, entries:[], motions:[], notebook:[], done:[] },
     list:() => room ? [room] : [], get:() => room, view:() => room,
+    remove:() => { throw Error('Unexpected deletion') },
     owner: (_:string, action:OwnerAction) => { if (action.type === 'cancel') room = {...room,status:'cancelled'}; return room },
     system: (_:string, action:SystemAction) => { if(action.type === 'expire') room = {...room,status:'expired'}; return room },
     agent: () => { submitted++; return room }, close:() => {},

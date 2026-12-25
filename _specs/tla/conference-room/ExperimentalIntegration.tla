@@ -67,9 +67,15 @@ Shutdown == /\ phase # "down" /\ phase' = "down" /\ visible' = FALSE
 Discard == /\ request = "stale" /\ request' = "none" /\ rejected' = TRUE
            /\ UNCHANGED <<phase, saved, visible, held, history>>
 
-Next == Boot \/ Begin \/ Commit \/ Fail \/ Invite \/ Admit \/ Release \/ Disable \/ Shutdown \/ Discard
+\* Only explicit deletion of the last archive changes the nonempty-history bit.
+\* Other archive removals stutter here; ArchiveDeletion checks their identity.
+\* code: integrations/conference-room/coordinator.ts:248
+EraseLast == /\ visible /\ ~held /\ history /\ history' = FALSE
+             /\ UNCHANGED <<phase, saved, visible, held, request, rejected>>
+
+Next == Boot \/ Begin \/ Commit \/ Fail \/ Invite \/ Admit \/ Release \/ Disable \/ Shutdown \/ Discard \/ EraseLast
 Spec == Init /\ [][Next]_vars
-Keep == /\ (history => history')
+Keep == /\ (history /\ ~history' => EraseLast)
         /\ (saved /\ ~saved' => ~held)
         /\ (~saved /\ saved' => phase = "starting")
         /\ (request = "stale" => request' # "fresh")
@@ -89,6 +95,7 @@ THEOREM Safe == Spec => []Inv /\ HistoryAndConsent
   <2>9. Inv /\ Shutdown => Inv' /\ Keep BY SMT DEF Inv, TypeOK, Gated, Shutdown, Fence, Keep
   <2>10. Inv /\ Discard => Inv' /\ Keep BY SMT DEF Inv, TypeOK, Gated, Discard, Keep
   <2>11. Inv /\ UNCHANGED vars => Inv' /\ Keep BY SMT DEF vars, Inv, TypeOK, Gated, Keep
-  <2>12. QED BY <2>1, <2>2, <2>3, <2>4, <2>5, <2>6, <2>7, <2>8, <2>9, <2>10, <2>11 DEF Next
+  <2>12. Inv /\ EraseLast => Inv' /\ Keep BY SMT DEF Inv, TypeOK, Gated, EraseLast, Keep
+  <2>13. QED BY <2>1, <2>2, <2>3, <2>4, <2>5, <2>6, <2>7, <2>8, <2>9, <2>10, <2>11, <2>12 DEF Next
 <1>3. QED BY <1>1, <1>2, PTL DEF Spec, HistoryAndConsent
 ====

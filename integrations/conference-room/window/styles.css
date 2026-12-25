@@ -65,6 +65,10 @@
 .cr-app .cr-section-label h2 { font: inherit; }
 .cr-app .cr-section-label span { letter-spacing: 0; }
 .cr-app .cr-room-list { background: color-mix(in srgb, var(--hb-surface) var(--hb-see), transparent); border: 1px solid var(--hb-border); border-radius: 14px; }
+.cr-app .cr-room-list li { display: flex; align-items: center; }
+.cr-app .cr-room-list .cr-room-row { min-width: 0; }
+.cr-app .cr-room-delete { flex: none; margin-right: 8px; padding: 7px; color: var(--hb-muted); }
+.cr-app .cr-room-delete:hover:not(:disabled) { color: var(--hb-bad-fg); }
 .cr-app .cr-room-list li + li { border-top: 1px solid var(--hb-border); }
 .cr-app .cr-room-row { width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto; align-items: center; gap: 12px; padding: 11px 13px; border: 0; background: transparent; text-align: left; border-radius: 11px; }
 .cr-app .cr-room-row:hover { background: var(--hb-tone-2); }

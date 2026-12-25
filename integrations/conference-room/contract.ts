@@ -91,7 +91,8 @@ export interface Room extends ResearchPolicy {
   done: string[]
   report?: string
 }
-export type RoomHeader = Pick<Room, 'id' | 'title' | 'project' | 'status' | 'createdAt' | 'goal'>
+export type RoomHeader = Pick<Room, 'id' | 'title' | 'project' | 'status' | 'createdAt' | 'goal' | 'revision'>
+export interface DeleteRoom { room: string; revision: number; confirm: true }
 export type SeatAction =
   | { type: 'ack' | 'compact' | 'join' }
   | { type: 'decline'; text: string }

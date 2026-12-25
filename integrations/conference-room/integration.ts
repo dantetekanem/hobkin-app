@@ -32,6 +32,10 @@ export default {
       description: 'Invite the selected local agents to a read-only discussion.', runs: 'host', privateWindow: true,
       args: object({ ...invitationFields, project: Type.String({ maxLength: 4096 }), minutes, web: Type.Boolean() }),
     },
+    'conference-room.delete': {
+      description: 'Permanently delete one confirmed, finished conference.', runs: 'host', privateWindow: true,
+      args: object({ room: id, revision: Type.Integer({ minimum: 1 }), confirm: Type.Literal(true) }),
+    },
     'conference-room.control': {
       description: 'Guide, defer, change the duration, approve an extension or confirm a stop.', runs: 'host', privateWindow: true,
       args: object({ room: id, action: Type.Union([

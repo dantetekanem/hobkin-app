@@ -2,7 +2,9 @@ import { afterAll, beforeAll, expect, test } from 'bun:test'
 import type { ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { mountView } from '../../../ui/test/view-draws.ts'
-import type { Candidate, CreateRoom, Room } from '../contract.ts'
+import type { Candidate, CreateRoom, Room, Screen } from '../contract.ts'
+import { ConferencePage } from '../window/ConferenceRoom.tsx'
+import type { Watch } from '../window/model.ts'
 import { agendaConcerns, coveringTopics, decisions, sources, topicProgress, topicQuestions, unresolved } from '../window/agenda.ts'
 import { CreateConference } from '../window/CreateRoom.tsx'
 import { RoomView } from '../window/RoomView.tsx'
@@ -67,10 +69,57 @@ async function mounted(tree: () => ReactNode, run: (page: Page) => Promise<void>
 }
 const buttons = (page: Page) => page.container.querySelectorAll('button')
 const button = (page: Page, words: string) => {
-  const found = buttons(page).find(item => item.textContent.startsWith(words))
+  const found = buttons(page).find(item => item.textContent.trimStart().startsWith(words))
   if (!found) throw Error(`No button: ${words}. ${buttons(page).map(item => item.textContent).join(' | ')}`)
   return found
 }
+
+test('only archives have Delete; Keep and Escape do nothing; failure preserves the room and success returns to history', async () => {
+  const target = fixture({id:'old', title:'January', status:'cancelled'})
+  let rooms = [target, fixture({id:'other', title:'February'}), fixture({id:'paused', title:'March', status:'expired'})]
+  const calls: unknown[] = []
+  const update = Promise.withResolvers<void>()
+  const watch: Watch = async (id, version) => {
+    if (version === 'after') return new Promise<Screen>(() => {})
+    if (version === 'before') await update.promise
+    return {version: rooms.includes(target) ? 'before' : 'after', rooms, agents:[], room:rooms.find(r => r.id === id)}
+  }
+  const erase = async (request: unknown) => {
+    calls.push(request)
+    if (calls.length === 1) throw Error('Could not save the change')
+    rooms = rooms.filter(room => room !== target)
+    update.resolve()
+  }
+  await mounted(() => <ConferencePage watch={watch} erase={erase}/>, async page => {
+    const proto = Object.getPrototypeOf(page.container)
+    Object.assign(proto, { showModal() {}, close() {} })
+    try {
+      const tags = () => buttons(page).filter(b => b.getAttribute('aria-label')?.startsWith('Delete room:'))
+      expect(tags().map(b => b.getAttribute('aria-label'))).toEqual(['Delete room: January', 'Delete room: February'])
+      await page.change(() => tags()[0].click())
+      expect(page.container.querySelectorAll('dialog')[0].textContent).toContain('January')
+      await page.change(() => button(page, 'Keep room').click())
+      expect(page.container.querySelectorAll('dialog')).toHaveLength(0)
+      await page.change(() => tags()[0].click())
+      await page.change(() => button(page, 'Keep room').press('Escape'))
+      expect(page.container.querySelectorAll('dialog')).toHaveLength(0)
+      expect(calls).toEqual([])
+      await page.change(() => button(page, 'January').click())
+      await page.change(() => button(page, 'Delete room').click())
+      await page.change(() => button(page, 'Delete permanently').click())
+      expect(page.container.textContent).toContain('Could not save the change')
+      expect(rooms).toContain(target)
+      await page.change(() => button(page, 'Delete permanently').click())
+      expect(calls).toEqual(Array(2).fill({room:target.id, revision:target.revision, confirm:true}))
+      expect(page.container.textContent).not.toContain('January')
+      expect(page.container.textContent).toContain('February')
+      expect(page.container.querySelectorAll('dialog')).toHaveLength(0)
+    } finally {
+      delete proto.showModal
+      delete proto.close
+    }
+  })
+})
 
 test('the owner report leads a finished room as safe Markdown, then decisions, unresolved issues, sources and the audit', () => {
   const html = render(fixture())

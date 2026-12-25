@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { Type } from 'typebox'
 import type { AgentTool, HostPartFactory } from '#host/integration-contract.ts'
-import type { Candidate, CreateRoom, OwnerAction } from './contract.ts'
+import type { Candidate, CreateRoom, DeleteRoom, OwnerAction } from './contract.ts'
 import { invitationFields, minutes } from './integration.ts'
 import { object } from './protocol.ts'
 import { Coordinator } from './coordinator.ts'
@@ -66,6 +66,7 @@ const host: HostPartFactory = context => {
       'conference-room.agent-activity': ({id}: {id:string}) => current().activity.read(id),
       'conference-room.watch': (args: {room?:string;version?:string}) => current().watch(args),
       'conference-room.create': (args: CreateRoom) => current().create(args),
+      'conference-room.delete': (request: DeleteRoom) => current().remove(request),
       'conference-room.control': ({room,action}: {room:string;action:OwnerAction}) => current().control(room,action),
     },
     tools: [invitation(() => context.restrictedAgents?.().list() ?? [], input => current().create(input))],

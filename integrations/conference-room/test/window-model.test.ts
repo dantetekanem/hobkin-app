@@ -7,9 +7,9 @@ const candidate = (id: string, project = 'atlas'): Candidate => ({ id, project, 
 const a = candidate('a'), b = candidate('b'), c = candidate('c'), d = candidate('d', 'delta')
 const invite = (id: string) => ({ id, role: ' Analyst ', agenda: ' Check assumptions. ' })
 const rooms: RoomHeader[] = [
-  { id: 'old', title: 'Planning', project: 'Atlas', goal: 'Pick the release date', status: 'completed', createdAt: 2 },
-  { id: 'fresh', title: 'Planning', project: 'Atlas', goal: 'Pick the release checklist', status: 'cancelled', createdAt: 3 },
-  { id: 'live', title: 'Retrospective', project: 'Delta', goal: 'Sketch process changes', status: 'live', createdAt: 1 },
+  { id: 'old', revision: 7, title: 'Planning', project: 'Atlas', goal: 'Pick the release date', status: 'completed', createdAt: 2 },
+  { id: 'fresh', revision: 8, title: 'Planning', project: 'Atlas', goal: 'Pick the release checklist', status: 'cancelled', createdAt: 3 },
+  { id: 'live', revision: 4, title: 'Retrospective', project: 'Delta', goal: 'Sketch process changes', status: 'live', createdAt: 1 },
 ]
 
 function snapshot() {

@@ -177,7 +177,9 @@ function Notebook({ room, person, entry }: { room: Room; person: (id: string) =>
   </div>
 }
 
-export function RoomView({ room, connected, back }: { room: Room; connected: boolean; back: () => void }) {
+export function RoomView({ room, connected, back, requestDelete }: {
+  room: Room; connected: boolean; back: () => void; requestDelete?: () => void
+}) {
   const agenda = hasAgenda(room)
   const reported = hasOwnerReport(room)
   // A room opened with its report reads report first. One that finishes in view waits for the user, so nothing moves under them.
@@ -280,6 +282,7 @@ export function RoomView({ room, connected, back }: { room: Room; connected: boo
       <div className="cr-room-overline"><button type="button" className="cr-button cr-button--plain" onClick={back}><Icon name="back"/> Room history</button></div>
       <div className="cr-room-title-line">
         <div className="cr-room-title"><h1>{room.title}</h1><Badge tone={connected ? roomTone(room.status) : 'quiet'} dot>{connected ? roomStatus[room.status] : 'Offline'}</Badge></div>
+        {!canStop && requestDelete && <button type="button" className="cr-button cr-button--danger-quiet" onClick={requestDelete}><Icon name="trash"/> Delete room</button>}
         {canStop && <button type="button" className="cr-button cr-button--danger-quiet cr-stop" disabled={!enable} onClick={confirmStop} aria-keyshortcuts="Control+X" title="Stop conference (Ctrl+X)"><Icon name="stop"/> Stop conference <kbd>Ctrl X</kbd></button>}
       </div>
       <div className="cr-room-facts">

@@ -58,6 +58,10 @@ test('the bundled switch gates invitations and native activity, protects a live 
     expect(reservations).toBe(1)
     await expect(app.setRunning(manifest.id,false)).rejects.toThrow(/stop|finish/i)
     expect(releases).toBe(0)
+    const erase = 'conference-room.delete'
+    expect(manifest.commands[erase].privateWindow).toBe(true)
+    expect((await runtime.callTool(erase, { room, confirm:true, revision:1 }, call)).failed).toBe(true)
+    expect(() => app.handlers()[erase]({ room, confirm:true, revision:1 } as never)).toThrow(/finish|stop|release/i)
     expect((await watch()).rooms).toHaveLength(1)
     await app.handlers()['conference-room.control']({room,action:{type:'cancel',confirm:true}} as never)
     expect(releases).toBe(1)
@@ -74,7 +78,13 @@ test('the bundled switch gates invitations and native activity, protects a live 
     expect(() => stale({} as never)).toThrow()
     expect((await watch()).rooms).toMatchObject([{id:room,status:'cancelled'}])
     expect(app.handlers()['conference-room.agent-activity']({id:candidates[0].id} as never)).toMatchObject({id:candidates[0].id})
+    const [{ revision }] = (await watch()).rooms
+    expect(() => app.handlers()[erase]({ room, revision } as never)).toThrow(/confirm/i)
+    await app.handlers()[erase]({ room, revision, confirm:true } as never)
+    expect((await watch()).rooms).toEqual([])
+    expect(app.handlers()['conference-room.agent-activity']({id:candidates[0].id} as never)).toEqual({id:candidates[0].id,items:[]})
     expect(reservations).toBe(1)
+    expect(releases).toBe(1)
     await app.setRunning(manifest.id,false)
   } finally {
     app.close()
