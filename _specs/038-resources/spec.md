@@ -5,7 +5,7 @@
   "kind": "work",
   "status": "ready",
   "depends": ["011-work", "020-settings", "023-integrations", "033-claude-code-agents", "034-durable-hobkins", "039-skills-and-extensions"],
-  "updated": "2026-11-26"
+  "updated": "2026-12-25"
 }
 ---
 # Starting blank: what each agent loads
@@ -24,7 +24,7 @@ Every agent hobkin starts on Pi begins with hobkin's own instructions and tools,
   - A built-in: `builtin:mcp`, which brings the MCP servers Integrations has on (`023-integrations`), and `builtin:llama.cpp`.
   - ~~A context file: `context:pi` is the AGENTS.md (or CLAUDE.md, or AGENTS.override.md) in Pi's folder. `context:folder` is the AGENTS.md and CLAUDE.md files Pi finds in the folder a run works in and the folders above it.~~ Replaced by the user on 2026-11-14: context files are no longer chosen. Pi's AGENTS.md loads in no run, and the project's own files are hobkin's own (see "Context files" below).
 - Prompt templates and themes are never loaded and not offered. They serve Pi's terminal, and no hobkin run uses them.
-- Pi itself is not a resource. Its built-in tools, its base prompt, and its code mode and tool search load in every run that uses tools, as they do in the main chat today (`src/cli/pi-extensions.mjs:41`).
+- Pi itself is not a resource. Its built-in tools, its base prompt, and its code mode and tool search load in every run that uses tools, as they do in the main chat today (`src/cli/pi-extensions.mjs:41`). Since 2026-12-25 hobkin's own loader registers tool search, built on Pi's, and a chosen extension's tools wait in it until they are needed (`103-lean-start`). A waiting tool counts as loaded here: its extension is.
 - hobkin's own instructions are not chosen. They always load, and Settings lists them. This keeps the decision already taken: blank means no inherited Pi resources, not the loss of the user's directions, hobkin's memory or its bridge tools (`work-in-progress.md:388` at 8465df2). From 2026-11-14 they also hold hobkin's own AGENTS.md and skills, which `045-dev-system` decides, and, for a run in a project, the project's own files.
 - Today `resource-policy.mjs` names six types and ten purposes, and its ids cannot hold `@` or `/` (`src/cli/resource-policy.mjs:3-7`). It becomes the three types and four kinds here. An id may hold any printable characters, up to 300.
 

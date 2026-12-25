@@ -54,7 +54,8 @@ test('Claude Code and Antigravity directions omit Hobkin Browser instructions un
   const claudeWorkOn = claude('work-do', { buildParts: ['order', 'item'] })
   const agyOn = agy(undefined)
   const agyWorkOn = agy('work-do', { buildParts: ['order', 'item'] })
-  const agyOwnOn = withAntigravityDirections('Own directions.', '', '', true)
+  // The note names what differs here and leaves the rules to the directions it stands before, which always hold them.
+  const agyOwnOn = withAntigravityDirections(backgroundDirections({ nativeBrowser: true }), '', '', true)
   assert.match(claudeOn, /browser_run/)
   assert.match(claudeOn, /hobkin browser/)
   assert.match(claudeOn, /switch browsers for automation/)

@@ -17,6 +17,11 @@ const LEFT_OUT = ['pi-emote', 'pi-antigravity'];
  */
 export const LEFT_OUT_OF_DURABLE_CHAT = ['pi-cache-compact-preserved-messages'];
 export const LEFT_OUT_OF_THE_MAIN_CHAT = [...LEFT_OUT_OF_DURABLE_CHAT, 'pi-memory', 'pi-scheduler'];
+/**
+ * hobkin gives every run its own of these: `tool_search`, which also loads the tools that wait (`tool-loading-extension.mjs`,
+ * 103-lean-start), and the two extensions a user may have named in Pi's settings so their own Pi starts lean too.
+ */
+export const LEFT_OUT_FOR_HOBKINS_OWN = Object.freeze(['builtin:tool-search', 'load-skill-extension.mjs', 'tool-loading-extension.mjs']);
 /** A run that reads hobkin's memories has one memory, hobkin's: the Pi memory package stays out of it (057-shared-memory). */
 export const LEFT_OUT_WITH_MEMORIES = Object.freeze(['pi-memory']);
 

@@ -211,7 +211,7 @@ test("hobkin's own instructions are named for each kind from the files its runs 
   const [background, ...workFiles] = files('work');
   for (const purpose of ['work-discover', 'work-look', 'work-do']) {
     const own = workFiles.find(path => path.endsWith(`${purpose}.md`));
-    assert.deepEqual(appended(run(purpose)), [text(background), text(own)], purpose);
+    assert.deepEqual(appended(run(purpose)), [text(background), text(own).replace(/^<!-- (?:for: .+|\/for) -->\n/gm, '')], purpose);
   }
   const { durableDirections } = await import('../src/cli/hobkins.mjs');
   const durable = durableDirections('hobkin-test');
@@ -220,7 +220,7 @@ test("hobkin's own instructions are named for each kind from the files its runs 
 
   const main = await mainChatPrompts(t);
   assert.equal(main.length, files('main').length);
-  files('main').forEach((path, at) => assert.ok(main[at].startsWith(text(path).split('{{runtime}}')[0]), path));
+  files('main').forEach((path, at) => assert.ok(main[at].startsWith(text(path).split('{{runtime}}')[0].trimEnd()), path));
 });
 
 // The main chat's prompts as it hands them to Pi, through the same fakes as cli-sdk-resources: nothing real is loaded or run.

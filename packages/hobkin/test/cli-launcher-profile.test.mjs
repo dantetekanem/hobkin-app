@@ -7,6 +7,7 @@ import { atomicJson, initialize, loadConfig, validateConfig } from '../src/cli/c
 import { buildInvocation } from '../src/cli/harnesses.mjs';
 import { LAUNCHER_KINDS, launcherFilterArgs } from '../src/cli/launcher-profile.mjs';
 import { loadSkillExtension } from '../src/cli/load-skill-extension.mjs';
+import { toolLoadingExtension } from '../src/cli/tool-loading-extension.mjs';
 import { codeToolGuardExtension } from '../src/cli/code-tool-crash.mjs';
 import { cacheNoticeExtension } from '../src/cli/cache-notice-extension.mjs';
 
@@ -67,8 +68,8 @@ test("a run through a launcher leaves out its kind's tools, and a run with no la
   assert.equal(leftOut(buildInvocation(request(t, { launcherExcludeTools: undefined }))), null);
 });
 
-test("a run through a launcher loads load_skill and the code tool guard beside the launcher's own extensions", t => {
+test("a run through a launcher loads load_skill, the code tool guard and the tool loading beside the launcher's own extensions", t => {
   const { args } = buildInvocation(request(t));
-  assert.deepEqual(args.filter((_, at) => args[at - 1] === '--extension'), [loadSkillExtension, codeToolGuardExtension, cacheNoticeExtension]);
+  assert.deepEqual(args.filter((_, at) => args[at - 1] === '--extension'), [loadSkillExtension, codeToolGuardExtension, cacheNoticeExtension, toolLoadingExtension]);
   assert.equal(args.includes('--no-extensions'), false);
 });

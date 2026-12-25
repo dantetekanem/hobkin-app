@@ -35,6 +35,7 @@ function router(
   const calls: Call[] = []
   const lookups: string[] = []
   const signals: (AbortSignal | undefined)[] = []
+  const chosenBy: unknown[] = []
   const run = routeHarness({
     ...(workTier ? { workTier } : {}),
     pi: async (request, options) => {
@@ -52,9 +53,12 @@ function router(
       signals.push(signal)
       return runs[harnessId]
     },
-    directions: (purpose) => `directions for ${purpose ?? 'a routine'}`,
+    directions: (purpose, build) => {
+      chosenBy.push(build)
+      return `directions for ${purpose ?? 'a routine'}`
+    },
   })
-  return { run, calls, lookups, signals }
+  return { run, calls, lookups, signals, chosenBy }
 }
 
 const work = { id: 'w1', harness: 'pi', purpose: 'work-do', cwd: '/tmp/project', prompt: 'Do the item.', sessionFile: '/tmp/w1.jsonl' }
@@ -121,6 +125,15 @@ test('a run on Claude Code gets the binary, the settings, its title and its dire
     title: 'Fix the login redirect',
     directions: 'directions for work-do',
   })
+})
+
+test('the directions of a Work run on Claude Code are chosen by what it is about, and never by words that are not a list', async () => {
+  const { run, chosenBy } = router(changeClaudeCode(CLAUDE_CODE_DEFAULTS, { enabled: true }), runs)
+  await run({ ...work, workAbout: ['order', 'item'] }, {})
+  await run({ ...work, buildParts: ['pr-fix'], workAbout: ['pr-fix'] }, {})
+  await run({ ...work, workAbout: 'order' }, {})
+  await run(routine, {})
+  assert.deepEqual(chosenBy, [{ workAbout: ['order', 'item'] }, { buildParts: ['pr-fix'], workAbout: ['pr-fix'] }, undefined, undefined])
 })
 
 test('only a sidebar session gets its writing directions beside the existing Claude format', async () => {

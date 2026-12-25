@@ -11,20 +11,25 @@ const LATER = 'The user put this off. It waits in Action Items with its choices,
 const LATER_ALL = 'The user put these off. Each waits in Action Items with its choices, and each answer comes to you in Chat. Change nothing for them until then, and do not ask them again.';
 const INVALID = 'Invalid question: give `question` with 2–6 distinct choices, or `questions`, 2–4 different ones each with a header and 2–6 distinct choices, in bounded plain text.';
 
-const text = maxLength => Type.String({ minLength: 1, maxLength, pattern: '^[^\\x00-\\x1f\\x7f-\\x9f]+$' });
-const choiceList = Type.Array(Type.Object({
-  value: text(80),
-  label: text(80),
-}, { additionalProperties: false }), { minItems: 2, maxItems: 6 });
-const parameters = Type.Object({
-  question: Type.Optional(text(240)),
-  choices: Type.Optional(choiceList),
-  questions: Type.Optional(Type.Array(Type.Object({
-    header: text(24),
-    question: text(240),
-    choices: choiceList,
-  }, { additionalProperties: false }), { minItems: 2, maxItems: 4 })),
-}, { additionalProperties: false });
+function requestSchema(text) {
+  const choiceList = Type.Array(Type.Object({
+    value: text(80),
+    label: text(80),
+  }, { additionalProperties: false }), { minItems: 2, maxItems: 6 });
+  return Type.Object({
+    question: Type.Optional(text(240)),
+    choices: Type.Optional(choiceList),
+    questions: Type.Optional(Type.Array(Type.Object({
+      header: text(24),
+      question: text(240),
+      choices: choiceList,
+    }, { additionalProperties: false }), { minItems: 2, maxItems: 4 })),
+  }, { additionalProperties: false });
+}
+
+/** What the model is told on every request. `plainRequest` also holds each text to plain characters, and `INVALID` says so. */
+const parameters = requestSchema(maxLength => Type.String({ maxLength }));
+const plainRequest = requestSchema(maxLength => Type.String({ minLength: 1, maxLength, pattern: '^[^\\x00-\\x1f\\x7f-\\x9f]+$' }));
 
 const blank = value => typeof value !== 'string' || !value.trim();
 const distinct = values => new Set(values).size === values.length;
@@ -41,7 +46,7 @@ function wellFormed({ header, question, choices }) {
  * a part is blank, a question's choices repeat a value, or the same question comes twice.
  */
 function askedOf(request) {
-  if (!Check(parameters, request)) return null;
+  if (!Check(plainRequest, request)) return null;
 
   const asksOne = request.question !== undefined || request.choices !== undefined;
   const asksInRow = request.questions !== undefined;

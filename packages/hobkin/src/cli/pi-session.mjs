@@ -20,6 +20,7 @@ import { attachUserBash } from './user-bash.mjs';
 import { createOwnedAgentSessionTool } from './owned-agent-tool.mjs';
 import { hobkinCommand } from './work/chat.mjs';
 import { presidentialBrief } from './presidential-brief.mjs';
+import { createToolLoading } from './tool-loading-extension.mjs';
 import { HOBKIN_VERSION } from './version.mjs';
 import hobkinBridge, { HOBKIN_BRIDGE_TOOLS } from './hobkin-extension.mjs';
 import { createIntegrationExtension } from './integration-extension.mjs';
@@ -155,7 +156,7 @@ function mainPrompts(root, config) {
       learningAnswer: hobkinCommand(root, 'learning answer <id> yes|later|no'),
       profile: hobkinCommand(root, 'profile'),
       version: HOBKIN_VERSION,
-    }, null, 2));
+    }));
   });
   return { prompts: [...prompts, presidentialBrief()], browserGuidance: nativeBrowser ? 'native' : 'default' };
 }
@@ -325,9 +326,11 @@ export async function openConversation(
   const { prompts: appendSystemPrompt, browserGuidance } = mainPrompts(root, config);
   // The tools integrations offer the main conversation, as its parent handed them to this child (065-integration-drops).
   const offered = !scriptedMain && rpcBridge?.integrations ? rpcBridge.integrations : null;
+  // hobkin's own search stands in for Pi's: it also loads the tools that wait, which a conversation starts without (103-lean-start).
+  const toolLoading = createToolLoading();
   const builtIns = [
     { name: 'codemode', factory: createCodemodeExtension(), builtin: true, replaceable: true },
-    { name: 'tool-search', factory: createToolSearchExtension(), builtin: true, replaceable: true },
+    { name: 'tool-search', factory: scriptedMain ? createToolSearchExtension() : toolLoading.extension, builtin: true, replaceable: true },
   ];
   const resourceLoader = new DefaultResourceLoader({
     cwd: config.main.cwd,
@@ -397,7 +400,7 @@ export async function openConversation(
       throw Error('The Hobkin client extension is unavailable.');
     }
     const active = session.getActiveToolNames();
-    if (active.some(name => !options.tools.includes(name)) || options.tools.some(name => !active.includes(name))) {
+    if (active.some(name => !options.tools.includes(name)) || options.tools.some(name => !active.includes(name) && !toolLoading.waits(name))) {
       throw Error('Main SDK tools missing or unexpectedly re-enabled by an extension.');
     }
   };

@@ -644,6 +644,10 @@ declare module 'hobkin/src/cli/teams-tiers.mjs' {
   export function nativeAgySlotBindings(config: import('hobkin/src/cli/application.mjs').HobkinConfig): Record<string, { model: string; effort: string }>
 }
 
+declare module 'hobkin/src/cli/skill-descriptions.mjs' {
+  export function shortened(text: string, most: number): string
+}
+
 declare module 'hobkin/src/cli/skills-extension.mjs' {
   export const SHIPPED_SKILLS: readonly string[]
   export function hobkinSkills(root?: string | null): readonly string[]

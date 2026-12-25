@@ -50,7 +50,7 @@ Set `enabledAt` to the actual creation instant. Add 1–100 rows to `events`, ea
 
 ## Repeating until done
 
-For a check that ends with a specific result, make the first line after the metadata `Delete routine when: the carrier confirms delivery or the user confirms receipt.` Replace the example with the actual evidence required. The final check reports that evidence and signals completion. Hobkin deletes the routine file and keeps its reports and history. Reserve Off for a pause or manual use. Leave this line out of ongoing routines.
+For a check that ends with a specific result, make the first line after the metadata `Delete routine when: the carrier confirms delivery or the user confirms receipt.` Replace the example with the actual evidence required. The final check reports that evidence and signals completion. Hobkin deletes the routine file and keeps its reports and history. Reserve Off for a pause or manual use. When the user confirms the task is done, remove only that routine file and keep its history and reports. Leave this line out of ongoing routines.
 
 ## One-time routines
 

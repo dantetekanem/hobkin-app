@@ -139,7 +139,10 @@ export function createMemoryTool(root) {
     name: 'hobkin_memory',
     label: 'Hobkin memory',
     description: `Change the user's short list of things that matter, kept across Hobkin conversations. `
-      + `Add an item, or replace or remove one by its exact text. Holds at most ${MAX_ITEMS} one-line items.`,
+      + `Add an item, or replace or remove one by its exact text. Holds at most ${MAX_ITEMS} one-line items.\n\n`
+      + 'Write each item as one concrete line that makes sense on its own, with absolute dates. Replace an item when something changes, '
+      + 'remove it once it is resolved or stale, and when the list is full, merge or remove the least important one. Leave out task logs, '
+      + 'reasoning, one-off details, and anything that belongs in notes, a report or a routine. Never store secrets, credentials or payment details.',
     parameters,
     async execute(_id, request) {
       const items = changeMemoryList(root, request);

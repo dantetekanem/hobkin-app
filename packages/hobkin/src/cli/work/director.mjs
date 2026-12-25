@@ -16,6 +16,7 @@ import { reportTriage, startupFailureLine } from '../reports.mjs';
 import { tierBinding } from '../tiers.mjs';
 import { afterMerges } from './after-merge.mjs';
 import { budgetFor, fitsDay, fitsHour, hourShareOf, withStart } from './budget.mjs';
+import { buildPartsFor } from './build-directions.mjs';
 import { armOf } from './build-settings.mjs';
 import { buildGuides, startBuild } from './build-start.mjs';
 import { discoveryMessage, hobkinCommand } from './chat.mjs';
@@ -904,6 +905,7 @@ export class WorkDirector {
       // The weekly state-machines look is a deep read of the whole project: it runs on the max tier, whatever the project's level.
       ...(focus === 'state-machines' ? this.bindingOfTier('max', 'xhigh') : this.bindingFor(level, 'look')),
       instructions: `Look at ${project.name} with the focus ${focus}.`,
+      about: [focus],
       prepare: entry => this.place(entry, { project, tree, writes: looksThatWrite.includes(focus) }),
       writesProjectNotes: looksThatWriteProjectNotes.includes(focus),
       writesRunGuide: !isGoal(project) && looksThatWriteTheGuide.includes(focus),
@@ -961,6 +963,7 @@ export class WorkDirector {
       ...cost,
       ...this.bindingFor(level, 'do'),
       instructions: `Finish this item on ${project.name}: ${item.title}`,
+      about: buildPartsFor(item),
       prepare: entry => this.place(entry, { project, tree, branch, resume, writes: item.kind === 'pr-fix' }),
       work: place => {
         const described = this.describeFor(project, item);
@@ -1178,7 +1181,7 @@ export class WorkDirector {
    * `tier` is the tier the run's model came from, which its record and its harness request carry (`bindingFor`). Finding
    * projects runs on the chat's own model and carries none.
    */
-  start({ key, planKey, grade, lane, slug, item, branch, ships, title, purpose, workPrompt, cwd, level, kind = lane, estimate = {}, model, effort, tier, instructions, prepare, work, build, settle, writesProjectNotes = lane === 'do', writesRunGuide = false, handed = null }) {
+  start({ key, planKey, grade, lane, slug, item, branch, ships, title, purpose, workPrompt, cwd, level, kind = lane, estimate = {}, model, effort, tier, instructions, about, prepare, work, build, settle, writesProjectNotes = lane === 'do', writesRunGuide = false, handed = null }) {
     const harnessId = handed?.harnessId ?? randomUUID();
     // Its first run already ended in the record as left running, and an id is only ever used once.
     const id = `work:${slug ?? 'discover'}:${lane}:${handed ? randomUUID() : harnessId}`;
@@ -1232,6 +1235,7 @@ export class WorkDirector {
         harness: 'pi',
         purpose,
         ...(workPrompt ? { workPrompt } : {}),
+        ...(about ? { workAbout: about } : {}),
         cwd: here,
         model,
         effort,

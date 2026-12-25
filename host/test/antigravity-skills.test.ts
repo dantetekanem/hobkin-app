@@ -56,8 +56,10 @@ test('antigravitySkillsSection inherits Hobkin + enabled Pi skills, follows syml
     assert.match(section, /- copywriting \(.*copywriting\/SKILL\.md\): Clear copy/)
     assert.match(section, /- home-assistant-manager \(.*\): Manage Home Assistant automations safely\./)
     assert.match(section, /- pdf \(.*synced\/abc\/pdf\/SKILL\.md\): Work with PDFs/)
-    assert.match(section, /- rails-engineer \(.*\): Build Rails apps cleanly/)
-    assert.match(section, /- write-swift \(.*\): Modern Swift guidelines/)
+    // The folder most skills are in is said once.
+    assert.ok(section.includes(`A skill with no path beside its name is \`${join(agentDir, 'skills', '<name>', 'SKILL.md')}\``))
+    assert.match(section, /^- rails-engineer: Build Rails apps cleanly$/m)
+    assert.match(section, /^- write-swift: Modern Swift guidelines$/m)
 
     // Excluded / native-deduplicated skills must not appear.
     assert.doesNotMatch(section, /\bherdr\b/)

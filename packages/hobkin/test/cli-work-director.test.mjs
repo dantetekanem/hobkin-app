@@ -837,6 +837,9 @@ test('after the study the agent looks for work and starts on what is open, on a 
   assert.deepEqual([h.work(run).item.key, h.work(run).landing, h.work(run).place], ['update:rack', 'off', 'folder']);
   assert.match(h.work(run).projectNotes, /An API/);
   assert.match(h.work(run).commands.item, /work item api --home/);
+  // Each run is told what its own kind of work needs, and nothing about the others (103-lean-start).
+  assert.deepEqual(h.calls.filter(call => call.purpose === 'work-look').slice(0, 2).map(call => call.workAbout), [['study'], ['security']]);
+  assert.deepEqual(run.workAbout, ['order', 'item']);
   // hobkin checks a TLA+ model itself: a look's check is for its project, and an item's for that item.
   const look = h.calls.find(call => call.purpose === 'work-look');
   assert.match(h.work(look).commands.proof, /proof check --project api --home/);

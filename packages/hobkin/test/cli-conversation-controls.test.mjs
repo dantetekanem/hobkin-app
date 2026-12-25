@@ -108,12 +108,12 @@ test('owned main turns accept native steering once without another reservation o
 
 test('reset preserves transcript, accounting and background work but reopens with a fresh empty main', async t => {
   const h = await fixture(t);
+  const openedWith = h.runtime.main.getActiveToolNames();
   await h.runtime.send('Remember only in the old context', 'old');
   (await h.nextCall()).finish();
   await h.runtime.idle();
   const old = (await h.runtime.state()).main;
   const bytes = readFileSync(old.sessionFile);
-  const previousTools = h.runtime.main.getActiveToolNames();
   const backgroundStarted = Promise.withResolvers();
   const releaseBackground = Promise.withResolvers();
   const background = h.runtime.dispatch({ id: 'background', kind: 'background' }, async signal => {
@@ -128,7 +128,7 @@ test('reset preserves transcript, accounting and background work but reopens wit
   assert.notEqual(reset.sessionId, old.sessionId);
   assert.equal(await h.runtime.connect(), h.runtime.main);
   assert.equal(h.runtime.messages().length, 0);
-  assert.deepEqual(h.runtime.main.getActiveToolNames(), previousTools);
+  assert.deepEqual(h.runtime.main.getActiveToolNames(), openedWith);
   assert.deepEqual(readFileSync(old.sessionFile), bytes);
   const state = await h.runtime.state();
   assert.equal(state.runs.background.status, 'running');

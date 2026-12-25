@@ -3,7 +3,9 @@ import { test } from 'node:test';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { extensionArguments, extensionPaths, ownedExtensionArguments } from '../src/cli/pi-extensions.mjs';
+import { extensionArguments, extensionPaths, LEFT_OUT_FOR_HOBKINS_OWN, ownedExtensionArguments } from '../src/cli/pi-extensions.mjs';
+import { loadSkillExtension } from '../src/cli/load-skill-extension.mjs';
+import { toolLoadingExtension } from '../src/cli/tool-loading-extension.mjs';
 
 function agentHome(t, settings) {
   const home = mkdtempSync(join(tmpdir(), 'hobkin-extensions-'));
@@ -49,6 +51,17 @@ test('an extension the user switched off in Pi stays off', async t => {
 
   assert.ok(!paths.includes(chrome));
   assert.ok(!paths.includes('builtin:mcp'));
+});
+
+test("a user's own Pi may name hobkin's loaders in its settings, and hobkin's runs, which bring their own, leave those out", async t => {
+  const { cwd, agentDir } = agentHome(t, { extensions: [loadSkillExtension, toolLoadingExtension, '-builtin:tool-search'] });
+
+  const theirs = await extensionPaths(cwd, { agentDir });
+  assert.ok(theirs.includes(loadSkillExtension) && theirs.includes(toolLoadingExtension));
+
+  const ours = await extensionPaths(cwd, { agentDir, leaveOut: LEFT_OUT_FOR_HOBKINS_OWN });
+  assert.deepEqual(ours.filter(path => /load-skill|tool-loading|tool-search/.test(path)), []);
+  assert.ok(ours.includes('builtin:codemode') && ours.includes('builtin:mcp'));
 });
 
 test('a project\'s own extensions still load for the checks that run in it', async t => {

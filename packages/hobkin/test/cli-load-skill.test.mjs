@@ -9,7 +9,7 @@ import {
 import { createAssistantMessageEventStream } from '@earendil-works/pi-ai';
 import { namingExtensions } from '../src/cli/harnesses.mjs';
 import hobkin, { HOBKIN_BRIDGE_TOOLS } from '../src/cli/hobkin-extension.mjs';
-import loadSkill, { loadSkillExtension } from '../src/cli/load-skill-extension.mjs';
+import loadSkill, { createLoadSkillTool, loadSkillExtension } from '../src/cli/load-skill-extension.mjs';
 import { doneExtension } from '../src/cli/done-extension.mjs';
 import { isolatePiHome } from './helpers/pi-session.mjs';
 
@@ -161,8 +161,70 @@ test("the agent's list of skills advertises load_skill", async t => {
 
   const skills = /<skills>\n([\s\S]*?)\n<\/skills>/.exec(prompts[0])?.[1] ?? '';
   assert.match(skills, /load_skill/);
-  assert.match(skills, /<name>humanizer<\/name>/);
+  assert.match(skills, /^- humanizer: /m);
   assert.doesNotMatch(skills, /release/);
+});
+
+/** The list an agent with these skills reads. */
+function listOf(skills) {
+  const handlers = {};
+  loadSkill({ registerTool() {}, on: (name, handler) => { handlers[name] = handler; }, getActiveTools: () => ['load_skill'] });
+  const event = { systemPromptOptions: { skills, sections: {} } };
+  handlers.before_agent_start(event);
+  return event.systemPromptOptions.sections.skills;
+}
+const lineOf = (list, name) => list.split('\n').find(line => line.startsWith(`- ${name}: `));
+/** Forty skills whose descriptions are too long to be listed whole. */
+const manySkills = () => Array.from({ length: 40 }, (_, at) => ({
+  name: `skill-${at}`,
+  description: `Paint wall number ${at} in the colours of the house. ${'It knows every brush, every primer and every coat there is. '.repeat(20)}Use when the user asks about wall ${at}. ${'It never paints the floor. '.repeat(10)}`,
+}));
+
+test('a long description keeps what the skill is and when to use it, however few skills there are', () => {
+  const long = manySkills();
+  const short = { name: 'short', description: 'Fold a paper boat. Use when it rains.' };
+  const list = listOf([...long, short]);
+
+  assert.ok(list.length < 11_000, `${list.length} characters`);
+  assert.equal(lineOf(listOf([long[0]]), 'skill-0'), lineOf(list, 'skill-0'), 'one skill is listed as it is among forty');
+  assert.equal(lineOf(list, 'short'), '- short: Fold a paper boat. Use when it rains.', 'only the longest are cut');
+  for (const { name } of long) {
+    const line = lineOf(list, name);
+    const number = name.split('-')[1];
+    assert.ok(line.includes(`Paint wall number ${number} in the colours of the house.`), line);
+    assert.ok(line.includes(`Use when the user asks about wall ${number}.`), line);
+    assert.match(line, /…/, 'it says that something is left out');
+  }
+  assert.match(list, /`load_skill` with a few words/);
+});
+
+test('a long description that opens with when to use it keeps its first words', () => {
+  const opening = 'Use this skill whenever the user wants a wall painted, a door varnished, a fence stained, a ceiling plastered or a floor sanded.';
+  const long = manySkills();
+  long[0].description = `${opening} ${'It knows every brush, every primer and every coat there is. '.repeat(20)}Use it only when a painter is there.`;
+  long[1].description = `Read a plan the way a builder does, and say what it would cost (incl. the paint and the doors). ${'It knows every price. '.repeat(40)}Use this when the question is what a plan costs.`;
+  const list = listOf(long);
+  assert.ok(lineOf(list, 'skill-0').includes(opening), lineOf(list, 'skill-0'));
+  assert.ok(lineOf(list, 'skill-1').includes('(incl. the paint and the doors). … Use this when the question is what a plan costs.'), lineOf(list, 'skill-1'));
+});
+
+test('short descriptions are given whole, on one line for each skill', () => {
+  const list = listOf([{ name: 'boats', description: 'Fold a boat.\n  Use when it rains.' }, { name: 'secret', description: 'Only for the user.', disableModelInvocation: true }]);
+  assert.equal(lineOf(list, 'boats'), '- boats: Fold a boat. Use when it rains.');
+  assert.doesNotMatch(list, /secret|…/);
+});
+
+test('load_skill finds skills by words from their whole descriptions, and a search is never counted as a loaded skill', async () => {
+  const tool = createLoadSkillTool(() => manySkills());
+  const search = name => tool.execute('call', { name }, undefined, undefined, { cwd: tmpdir() });
+  // A load that fails counts for nothing, in the window and in the build pulse (070-load-skill).
+  await assert.rejects(search('primer wall 17'), ({ message }) => {
+    assert.match(message, /^No skill is named "primer wall 17"\./);
+    assert.deepEqual(message.match(/^- [\w-]+(?=: )/gm), ['- skill-17']);
+    assert.match(message, /It never paints the floor/, 'a match gives the description whole');
+    return true;
+  });
+  await assert.rejects(search('submarine'), /No installed skill named "submarine"/);
 });
 
 test('every Pi run hobkin starts with tools loads load_skill, and the main chat registers it with its own tools', async t => {

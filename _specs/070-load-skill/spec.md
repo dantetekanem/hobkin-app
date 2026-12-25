@@ -5,7 +5,7 @@
   "kind": "work",
   "status": "doing",
   "depends": ["021-agent-activity"],
-  "updated": "2026-11-25"
+  "updated": "2026-12-25"
 }
 ---
 # load_skill, and the loaded skills line
@@ -20,7 +20,7 @@ The user, 2026-11-24: "feature: load_skill as a tool for hobkin (instead of just
 
 ### The tool
 
-- `load_skill { name }` answers with the skill's instructions, its `SKILL.md` without the front matter, and the folder it lives in, so the files the skill names can be read from there. Listed names take precedence, followed by installed names in the personal Pi and Agent Skills directories. For a skill elsewhere, pass its Markdown file path. A missing name points to file lookup, never a session restart.
+- `load_skill { name }` answers with the skill's instructions, its `SKILL.md` without the front matter, and the folder it lives in, so the files the skill names can be read from there. Listed names take precedence, followed by installed names in the personal Pi and Agent Skills directories. For a skill elsewhere, pass its Markdown file path. A few words instead of a name find skills by their whole descriptions, since the prompt's list shortens the long ones (`103-lean-start`). A missing name points to file lookup, never a session restart.
 - Reading a local skill does not enable it or run its scripts. `disable-model-invocation: true` remains user-only.
 - Every Pi agent hobkin runs gets it: the main conversation, work runs, routines, durable hobkins and helpers.
 - Prefer `load_skill`, but read the file directly when the tool cannot resolve it. The advertised list is for discovery.
@@ -39,7 +39,7 @@ The user, 2026-11-24: "feature: load_skill as a tool for hobkin (instead of just
 
 ## Contract
 
-- The tool's name is `load_skill`; its `name` argument accepts a name or a local Markdown path; its result's text starts with the skill's name and folder, then its instructions.
+- The tool's name is `load_skill`; its `name` argument accepts a name, a local Markdown path or words to search for; its result's text starts with the skill's name and folder, then its instructions. A search is answered as a failed load that names the skills that match, so it counts for nothing.
 - The window reads loaded skills from the agent's activity entries alone: a tool call named `load_skill` with `args.name`, a `read` whose path ends in `/SKILL.md`, and a Claude Code `Skill` call with its skill's name.
 
 ## Acceptance

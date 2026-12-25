@@ -12,7 +12,7 @@ declare module 'hobkin/src/cli/harnesses.mjs' {
   /** What a background check is told, with native browser guidance only when opted in. */
   export function backgroundDirections(options?: { nativeBrowser?: boolean }): string
   /** What a work run is told, for a harness that cannot take it as a system prompt: a build's own parts when it names them. */
-  export function workDirections(purpose: string, options?: { nativeBrowser?: boolean; buildParts?: string[] }): string
+  export function workDirections(purpose: string, options?: { nativeBrowser?: boolean; buildParts?: string[]; workAbout?: string[] }): string
 }
 
 declare module 'hobkin/src/cli/work/usage.mjs' {

@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { getCurrentTools } from '@earendil-works/pi-ai';
 import { openPiSession } from '../../src/cli/pi-session.mjs';
 
 export function isolatePiHome(t, agentDir) {
@@ -8,6 +9,25 @@ export function isolatePiHome(t, agentDir) {
     if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = previous;
   });
+}
+
+/**
+ * A scripted model that does what a real one does with a tool that waits (103-lean-start): it loads the tool, then makes
+ * the call it wanted. `play` answers each request's messages with `{ text, call: { name, arguments } }`.
+ */
+export function loadingFirst(play) {
+  let wanted = null;
+  return async messages => {
+    if (wanted) {
+      const call = wanted;
+      wanted = null;
+      return { call };
+    }
+    const reply = await play(messages);
+    if (!reply.call || getCurrentTools(messages).some(tool => tool.name === reply.call.name)) return reply;
+    wanted = reply.call;
+    return { ...reply, call: { name: 'tool_search', arguments: { query: reply.call.name } } };
+  };
 }
 
 /** Real SessionManager/resource loader; no provider, tools, private settings or network. */

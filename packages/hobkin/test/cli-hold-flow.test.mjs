@@ -10,7 +10,7 @@ import { HobkinApplication } from '../src/cli/application.mjs';
 import { atomicJson, initialize } from '../src/cli/config.mjs';
 import { isHoldBrief } from '../src/cli/holds.mjs';
 import { openPiSession } from '../src/cli/pi-session.mjs';
-import { isolatePiHome } from './helpers/pi-session.mjs';
+import { isolatePiHome, loadingFirst } from './helpers/pi-session.mjs';
 
 const CHROME_DOWN = 'Timed out: the Chrome extension is not polling (last seen never).';
 const BLOCKED = 'Blocked: Chrome is not polling.\n\nDetails.';
@@ -127,7 +127,7 @@ async function mainAgent(h, play) {
         ...sdkOptions, agentDir, modelRuntime: models, model,
         settingsManager: SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false } }),
       });
-      result.session.agent.streamFunction = streamFrom(play);
+      result.session.agent.streamFunction = streamFrom(loadingFirst(play));
       return result;
     },
   });

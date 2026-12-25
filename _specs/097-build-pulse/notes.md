@@ -21,6 +21,8 @@ The review this spec came from, 2026-12-11. It covers four things: how a Work ag
 
 With the new parts, an ordinary build reads 17,410 bytes: the ground (4,123), the core (9,206), the usual order (1,764) and what every item needs (2,317), plus the browser section. That is 33% of today's. A review, a `pr-fix`, a readiness item and a model sent back each read their own section in place of the usual order.
 
+Since 2026-12-25 (`103-lean-start`) a classic build also reads only the parts for its own kind of item: 33,176 characters for an ordinary one, from 53,876.
+
 ## The outcomes say the same: tests and proof are where changes fall short
 
 - **Change Review's scores.** It scored 56 changes in five projects: finances (9), hobkin-api (13), hobkin-app (5), hobkin-client (8) and rpgmenace (21). Each project's averages fall in these ranges:

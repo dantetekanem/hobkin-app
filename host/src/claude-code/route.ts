@@ -54,14 +54,21 @@ export interface ClaudeLaunch {
   env?: NodeJS.ProcessEnv
 }
 
-/** The parts a build's directions are put together from, which only a do run in the `pulse` arm names (097-build-pulse). */
+/** What a Work run's directions are put together from: a build's parts in the `pulse` arm (097-build-pulse), and what any run is about (103-lean-start). */
 export interface BuildDirections {
   buildParts?: string[]
+  workAbout?: string[]
 }
 
-/** A request's build parts as its directions take them, or nothing for a run that names none. */
-const buildOf = (request: Record<string, unknown>): BuildDirections | undefined =>
-  Array.isArray(request.buildParts) && request.buildParts.every((part) => typeof part === 'string') ? { buildParts: request.buildParts as string[] } : undefined
+const words = (value: unknown): string[] | undefined =>
+  Array.isArray(value) && value.every((word) => typeof word === 'string') ? value : undefined
+
+/** What a request's directions are chosen by, or nothing for a run that names none of it. */
+function buildOf(request: Record<string, unknown>): BuildDirections | undefined {
+  const buildParts = words(request.buildParts)
+  const workAbout = words(request.workAbout)
+  return buildParts || workAbout ? { ...(buildParts ? { buildParts } : {}), ...(workAbout ? { workAbout } : {}) } : undefined
+}
 
 export interface HarnessRoute {
   /** hobkin's own Pi harness, as hobkin would have built it. */

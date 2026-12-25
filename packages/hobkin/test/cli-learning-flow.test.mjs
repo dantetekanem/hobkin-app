@@ -99,7 +99,7 @@ async function openHobkin(h, { agent = async () => 'Useful: Done.', chat = async
     /** The command the main agent's system prompt gives it for recording an answer. */
     answerCommand() {
       const prompts = [...fake.sessions.values()].at(-1).resourceLoader.getAppendSystemPrompt().join('\n');
-      return JSON.parse(prompts.match(/"learningAnswer": ("(?:[^"\\]|\\.)*")/)[1]);
+      return JSON.parse(prompts.match(/"learningAnswer":\s*("(?:[^"\\]|\\.)*")/)[1]);
     },
     async settled(check, { timeout = 8000 } = {}) {
       const deadline = Date.now() + timeout;

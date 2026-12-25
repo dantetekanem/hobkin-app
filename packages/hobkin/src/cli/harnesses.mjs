@@ -10,7 +10,7 @@ import { piCommand, piEnvironment } from './launcher.mjs';
 import { launcherFilterArgs } from './launcher-profile.mjs';
 import { keptEffort } from './model-settings.mjs';
 import { astraExtension, observedBinding, persistentFailure, piSelection } from './astra-persistent-extension.mjs';
-import { extensionArguments, extensionPaths, LEFT_OUT_OF_DURABLE_CHAT, LEFT_OUT_WITH_MEMORIES } from './pi-extensions.mjs';
+import { extensionArguments, extensionPaths, LEFT_OUT_FOR_HOBKINS_OWN, LEFT_OUT_OF_DURABLE_CHAT, LEFT_OUT_WITH_MEMORIES } from './pi-extensions.mjs';
 import { FORCE_AT_PERCENT } from './compaction.mjs';
 import { providerExtensionBinding } from './provider-extensions.mjs';
 import { clean, startRpcProcess } from './rpc-process.mjs';
@@ -38,6 +38,7 @@ import { MEMORY_TOOLS, memoryTools } from './memory-tools.mjs';
 import { integrationExtension } from './integration-extension.mjs';
 import { cacheNoticeExtension } from './cache-notice-extension.mjs';
 import { loadSkillExtension } from './load-skill-extension.mjs';
+import { toolLoadingExtension } from './tool-loading-extension.mjs';
 import { skillArguments } from './skills-extension.mjs';
 import { outwardGuardExtension, RUN_KIND_ENV } from './outward-guard-extension.mjs';
 import { integrationEnvironment, serveIntegration, serveIntegrationParsed } from './integrations.mjs';
@@ -77,9 +78,17 @@ function buildDirections({ purpose, workPrompt, buildParts }, nativeBrowser) {
   if (workPromptOf({ purpose, workPrompt }) !== 'work-do') throw Error('Only a build takes build parts.');
   return buildDirectionsOf(buildParts, { nativeBrowser });
 }
+const forSomeRuns = /^<!-- for: (.+) -->\n([\s\S]*?)^<!-- \/for -->\n/gm;
+/**
+ * A work prompt as one run reads it. A section between `<!-- for: … -->` and `<!-- /for -->` is for the kinds of item, or
+ * the focuses of a look, it names, so a run that says what it is about (`workAbout`) gets its own and no other's. A run
+ * that does not say reads them all (103-lean-start).
+ */
+export const workPrompt = (name, about) => prompt(name).replace(forSomeRuns, (_marked, kinds, section) =>
+  (about === undefined || kinds.split(', ').some(kind => about.includes(kind)) ? section : ''));
 /** What a work run is told, for a harness that cannot take it as a system prompt. */
-export const workDirections = (purpose, { nativeBrowser = false, buildParts } = {}) =>
-  buildDirections({ purpose, buildParts }, nativeBrowser) ?? `${backgroundDirections({ nativeBrowser })}\n${prompt(purpose)}`;
+export const workDirections = (purpose, { nativeBrowser = false, buildParts, workAbout } = {}) =>
+  buildDirections({ purpose, buildParts }, nativeBrowser) ?? `${backgroundDirections({ nativeBrowser })}\n${workPrompt(purpose, workAbout)}`;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const validCost = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 // Pi's `agent_end` repeats a whole run, so a long run's biggest record comes when its work is done. Hobkin reads none of it.
@@ -132,9 +141,9 @@ const livesUntilDone = request => request.untilDone === true
  * A run started through a launcher still gets hobkin's own tools it needs, beside the launcher's extensions and never in
  * place of them: `load_skill`, first, so the skills it offers are loaded by name as in a run without a launcher
  * (070-load-skill), the guard against Pi's code tool crash (`code-tool-crash.mjs`), `hobkin_done` for a job that lives
- * until it is done, so it does not end when a turn that asks ends (072-jobs-live-until-done), and the schedule tools for
+ * until it is done, so it does not end when a turn that asks ends (072-jobs-live-until-done), the schedule tools for
  * one that keeps schedules, so a durable hobkin or a `hobkin session` run schedules the same way with a launcher as
- * without one (056-agent-schedules).
+ * without one (056-agent-schedules), and the loading of rarely used tools on demand (103-lean-start).
  */
 function launcherExtensions(request) {
   if (!launcherFindsExtensions(request)) return [];
@@ -146,6 +155,7 @@ function launcherExtensions(request) {
     ...(request.hasIntegrations === true ? [integrationExtension] : []),
     ...(request.untilDone === true ? [doneExtension] : []),
     ...(request.schedules === true ? [scheduleExtension] : []),
+    toolLoadingExtension,
   ];
   return hobkinsOwn.flatMap(path => ['--extension', path]);
 }
@@ -204,6 +214,9 @@ export function buildInvocation(request, root) {
     throw Error('Unsupported harness purpose.');
   }
   if (workPromptOf(request) === null) throw Error('Unsupported work prompt.');
+  if (request.workAbout !== undefined && !(Array.isArray(request.workAbout) && request.workAbout.every(kind => typeof kind === 'string'))) {
+    throw Error('Invalid work run kinds.');
+  }
   const durable = request.purpose === 'durable';
   if (warm && !durable) throw Error('Only a durable conversation starts its process ahead of a turn.');
   const companion = request.purpose === 'voice-companion';
@@ -250,7 +263,7 @@ export function buildInvocation(request, root) {
       // Work and voice lookups keep the launcher's normal project-trust decision.
       ...(isWork || companion ? [] : ['--approve']),
     ]),
-    ...(isWork && !build ? ['--append-system-prompt', prompt(workPromptOf(request))] : []),
+    ...(isWork && !build ? ['--append-system-prompt', workPrompt(workPromptOf(request), request.workAbout)] : []),
     ...(lives && request.humanFacingWriting ? ['--append-system-prompt', request.humanFacingWriting] : []),
   ];
   if (!request.launcher) args.push(...providerExtensionBinding(request.providerExtensions, request.model, noTools ? [] : request.extensions).args);
@@ -264,6 +277,8 @@ export function buildInvocation(request, root) {
  * A job that loads tools gets its extensions named up front, so Pi leaves out what Hobkin does not use. Its Pi also
  * loads `load_skill` (`load-skill-extension.mjs`, 070-load-skill) ahead of the rest, so an extension that sets the
  * whole prompt keeps the list of skills it words, and hobkin's guard against the code tool crash (`code-tool-crash.mjs`).
+ * `tool-loading-extension.mjs` comes last, so it sees every tool the others add: the ones a conversation does not need
+ * from its first word wait until they are asked for (103-lean-start).
  * It loads the outward guard, which watches and blocks nothing (`outward-guard-extension.mjs`, 075-chief-of-staff S17).
  * A job that lives until its agent says it is done (`untilDone` on its request) gets `hobkin_done` (`done-extension.mjs`,
  * 072-jobs-live-until-done), and one that keeps schedules (`schedules` on its request) gets `hobkin_schedule` and
@@ -280,7 +295,7 @@ export const namingExtensions = run => async (request, options) => {
   const memories = Object.hasOwn(MEMORY_EXTENSIONS, request.memories ?? '') ? MEMORY_EXTENSIONS[request.memories] : null;
   const offer = options?.integrations?.offer;
   const leaveOut = [
-    ...(request.purpose === 'durable' ? LEFT_OUT_OF_DURABLE_CHAT : []),
+    ...LEFT_OUT_FOR_HOBKINS_OWN, ...(request.purpose === 'durable' ? LEFT_OUT_OF_DURABLE_CHAT : []),
     ...(schedules ? ['pi-scheduler'] : []), ...(memories ? LEFT_OUT_WITH_MEMORIES : []),
   ];
   // A build's run is watched by the pulse, which reads its record's path from the environment (097-build-pulse).
@@ -288,7 +303,7 @@ export const namingExtensions = run => async (request, options) => {
   const extensions = [loadSkillExtension, ...await extensionPaths(request.cwd, { leaveOut }), codeToolGuardExtension, outwardGuardExtension, cacheNoticeExtension,
     ...(pulse ? [buildPulseExtension] : []),
     ...(request.untilDone === true ? [doneExtension] : []), ...(request.quietCheck === true ? [quietExtension] : []), ...(schedules ? [scheduleExtension] : []), ...(memories ? [memories] : []),
-    ...(offer ? [integrationExtension] : [])];
+    ...(offer ? [integrationExtension] : []), toolLoadingExtension];
   // Naming them comes before the process starts, so the turn's stages show how long it took.
   const turn = { since: asked, origin: 'run', ...options?.turn, marks: { ...options?.turn?.marks, resolved: Date.now() } };
   const env = { ...request.env, [RUN_KIND_ENV]: outwardRunKind(request), ...(pulse ? { [BUILD_PULSE_ENV]: pulse } : {}), ...(offer ? integrationEnvironment(offer) : {}) };

@@ -15,6 +15,7 @@ During a `bugs`, `improvements` or `ideas` look, load the `hegel` skill when a c
 
 If the project has `_specs/properties.json`, check it before proposing another rule. For a relevant bound rule, `hobkin work verify status PROJECT FULL_COMMIT` reads saved results. Report a confirmed violation with its commit and replay command separately from any repair. An unfinished or unavailable check is not a bug. Never grant approval or launch a check from a look.
 
+<!-- for: study -->
 ## When the focus is `study`
 
 Learn the project and write what you learn to `work.projectFile`, in Markdown, with these headings. Keep it under 16 KB.
@@ -32,6 +33,8 @@ Only write down commands you have run. Prove setup and tests in this tree with d
 
 On code, also write the run guide to `work.runGuideFile`, as the `guide` focus below says. It is for the user, not for agents, and comes from what this study proved: follow it in this tree as you prove setup, and record that run with `work.commands.guide`.
 
+<!-- /for -->
+<!-- for: guide, study -->
 ## When the focus is `guide`
 
 The user pressed for a run guide: the steps to run this project end to end on their Mac, so they can try a change. Read the project's own docs and scripts again, such as `README.md`, `bin/setup`, `Procfile.dev`, `docker-compose.yml`, `.env.example` and the scripts in `package.json`. Write the guide to `work.runGuideFile`, follow it in this tree, and record the run. That file is in hobkin's home, so write nothing about the guide into the project.
@@ -59,6 +62,8 @@ Pipe the run to `work.commands.guide`, with the project's files you wrote the gu
 
 `reached` is the last step that worked, in the guide's words, or `null` when it worked. `note` is one line.
 
+<!-- /for -->
+<!-- for: security, bugs, updates, chores, improvements, features, trends -->
 ## When the focus is a lens
 
 Answer one question. If you find nothing, report `Nothing new.` and file nothing.
@@ -79,6 +84,8 @@ Group compatible bumps for one lockfile into a single local item, not a report o
 
 A scanner that is not installed is a gap to state in your report, never a clean result. Use what the project has or a one-off `pnpm dlx`, and install nothing globally.
 
+<!-- /for -->
+<!-- for: state-machines -->
 ## When the focus is `state-machines`
 
 Once a week, on the strongest model, find every implicit state machine in this project and say which of them is broken. This is a deep read of the whole project, not a sample: take the time it needs.
@@ -129,12 +136,16 @@ Each finding that is a bug goes to the project's own GitHub issues, so it is tra
 
 Keep any credential, key or personal detail out of every title and body. Never file on another repository than this project's own.
 
+<!-- /for -->
+<!-- for: ideas -->
 ## When the focus is `ideas`
 
 Design up to `work.ideas` ideas for where this project could go next. Fewer is fine, and none is a good answer if nothing is worth doing. `work.ideas` is set by how much work is already open and how many tokens today has used, so never go past it.
 
 Start from `projectNotes` and `items`, then the direction of the user's recent commits. A good idea moves the project the way it is already heading, or removes something the user keeps working around. Think it through before filing it: what changes for the people who use this, the smallest version worth building, and what it would touch. File each one as a `feature` or `improvement` with a key like `idea:csv-import`. Skip ideas that are already in `items`, including declined ones.
 
+<!-- /for -->
+<!-- for: watch -->
 ## When the focus is `watch`
 
 Changes have landed, and you say what became of them. Change nothing: you never deploy, roll back or flip a flag, and you file no work here, because hobkin does.
@@ -157,6 +168,8 @@ Kamal logs roll over at about 10 MB, so `note` is the record of what you saw. Pi
 
 Open your report with `Critical:` on trouble, naming the change and the error. Open it with `Nothing new.` when nothing is wrong, even when the news is good.
 
+<!-- /for -->
+<!-- for: signals -->
 ## When the focus is `signals`
 
 Work out what this project can show once a change ships, and record what you proved. `work.signals` is the last record, if there is one.
@@ -182,6 +195,7 @@ hobkin works out the signal from that and prints it, with `gaps`, the keys that 
 
 For a Kamal project, the brief names what needs no install: kamal-proxy already logs every request as JSON, the `post-deploy` hook can mark a release, and `KAMAL_VERSION` names it. For grouped errors it names Sentry's free tier, Solid Errors and Bugsink.
 
+<!-- /for -->
 ## File what you find
 
 Work mode moves in small steps. File small, finished, reviewable changes that make the project a bit better and more alive each time, not rewrites. A large idea becomes its first small step: something worth having even if the rest never happens, with the rest of the plan in its brief. Hobkin ranks every project's work together from what you file, and small work with a visible benefit goes first, so be honest about both sizes below.

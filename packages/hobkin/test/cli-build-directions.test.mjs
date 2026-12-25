@@ -53,9 +53,39 @@ function readable(item, facts) {
   return [text, ...guides.map(topic => runGuideCommand([topic]))].join('\n');
 }
 
-test("classic is today's two prompts, byte for byte", t => {
-  assert.deepEqual(appended(buildInvocation(request(t))), [prompt('background'), prompt('work-do')]);
-  assert.equal(workDirections('work-do'), `${prompt('background')}\n${prompt('work-do')}`);
+/** A work prompt without the lines that mark a section as one kind of run's. */
+const unmarked = text => text.replace(/^<!-- (?:for: .+|\/for) -->\n/gm, '');
+
+test('classic is the two prompts, whole for a run that does not say what it is about', t => {
+  assert.deepEqual(appended(buildInvocation(request(t))), [prompt('background'), unmarked(prompt('work-do'))]);
+  assert.equal(workDirections('work-do'), `${prompt('background')}\n${unmarked(prompt('work-do'))}`);
+});
+
+test("a classic run that says what it is about reads its own kind's sections and no other's", t => {
+  const own = {
+    review: 'go through the branch with it', 'model-asked': '## A model hobkin sent back for', 'yolo-ready': '## A YOLO readiness item',
+    'pr-fix': '## A `pr-fix` item', proofs: '### Proof work lands by itself',
+  };
+  for (const [item] of KINDS) {
+    const about = buildPartsFor(item);
+    const [, text] = appended(buildInvocation(request(t, { workAbout: about })));
+    for (const [kind, words] of Object.entries(own)) assert.equal(text.includes(words), about.includes(kind), `${kind} for ${about}`);
+    assert.doesNotMatch(text, /<!--/);
+    assert.match(text, /## Work within the assignment[\s\S]*## Steps[\s\S]*## Rules[\s\S]*## Report/);
+    assert.equal(workDirections('work-do', { workAbout: about }), `${prompt('background')}\n${text}`, 'the same on every engine');
+  }
+  assert.throws(() => buildInvocation(request(t, { workAbout: 'review' })), /work run kinds/);
+});
+
+test('a look reads its own focus', t => {
+  const heads = {
+    study: ['`study`', '`guide`'], guide: ['`guide`'], bugs: ['a lens'], 'state-machines': ['`state-machines`'], ideas: ['`ideas`'], watch: ['`watch`'], signals: ['`signals`'],
+  };
+  for (const [focus, sections] of Object.entries(heads)) {
+    const text = workDirections('work-look', { workAbout: [focus] });
+    assert.deepEqual([...text.matchAll(/^## When the focus is (.+)$/gm)].map(([, name]) => name), sections, focus);
+    assert.match(text, /## File what you find/, focus);
+  }
 });
 
 test('with classic, as Work starts, a build loads no pulse and keeps no record', async t => {

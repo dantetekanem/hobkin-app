@@ -35,6 +35,7 @@ function schedule(root) {
   return path;
 }
 
+/** Plays the model: each response is one tool call's name and arguments, then it says it is done. */
 function emitTurn(session, responses, observations) {
   let index = 0;
   session.agent.streamFunction = (selectedModel, _context, options) => {
@@ -49,7 +50,7 @@ function emitTurn(session, responses, observations) {
       provider: selectedModel.provider,
       model: selectedModel.id,
       content: request
-        ? [{ type: 'toolCall', id: `settings-${index}`, name: 'model_settings', arguments: request }]
+        ? [{ type: 'toolCall', id: `settings-${index}`, name: request[0], arguments: request[1] }]
         : [{ type: 'text', text: 'Settings checked.' }],
       stopReason: request ? 'toolUse' : 'stop',
       timestamp: Date.now(),
@@ -68,7 +69,7 @@ function emitTurn(session, responses, observations) {
 }
 
 function receipts(session) {
-  return session.messages.filter(message => message.role === 'toolResult')
+  return session.messages.filter(message => message.role === 'toolResult' && message.toolName === 'model_settings')
     .map(message => JSON.parse(message.content[0].text));
 }
 
@@ -131,9 +132,11 @@ test('SDK model settings tool persists exact scopes, updates the active session,
   assert.deepEqual(initialInspection.availableModels.filter(name => name.startsWith('fixture/')), ['fixture/next', 'fixture/old']);
 
   const observations = [];
-  emitTurn(session, [{
-    action: 'update', scope: 'all', model: 'fixture/next', effort: 'high',
-  }], observations);
+  // The settings tool waits until it is loaded, as most of the main chat's tools do.
+  emitTurn(session, [
+    ['tool_search', { query: 'model_settings' }],
+    ['model_settings', { action: 'update', scope: 'all', model: 'fixture/next', effort: 'high' }],
+  ], observations);
   await session.prompt('Set the shared synthetic binding.', { preflightResult() {} });
 
   const firstReceipt = receipts(session)[0];
@@ -144,6 +147,7 @@ test('SDK model settings tool persists exact scopes, updates the active session,
   assert.equal(readSettings(root, 'all').routines[0].model, 'fixture/next');
   assert.equal(config.background.model, 'fixture/next');
   assert.deepEqual(observations, [
+    { model: 'fixture/old', effort: 'medium' },
     { model: 'fixture/old', effort: 'medium' },
     { model: 'fixture/next', effort: 'high' },
   ]);
@@ -157,7 +161,7 @@ test('SDK model settings tool persists exact scopes, updates the active session,
   const currentInspect = session.agent.state.tools.find(tool => tool.name === 'model_settings');
 
   const continued = [];
-  emitTurn(session, [{ action: 'update', scope: 'main', effort: 'xhigh' }], continued);
+  emitTurn(session, [['model_settings', { action: 'update', scope: 'main', effort: 'xhigh' }]], continued);
   await session.prompt('Request an unsupported synthetic effort.', { preflightResult() {} });
 
   const finalReceipt = receipts(session).at(-1);

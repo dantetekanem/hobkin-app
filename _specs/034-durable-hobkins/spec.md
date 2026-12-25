@@ -5,7 +5,7 @@
   "kind": "work",
   "status": "doing",
   "depends": ["011-work", "017-model-tiers", "019-keyboard", "021-agent-rendering", "033-claude-code-agents"],
-  "updated": "2026-11-28"
+  "updated": "2026-12-25"
 }
 ---
 # Durable hobkins: a hobkin of your own with Command+N
@@ -48,7 +48,7 @@ Command+N starts a new hobkin that the user drives themselves. It is durable: it
 
 The user, 2026-11-13: a durable hobkin asked to tell the main hobkin something read the hobkin skill and handed the words over with `hobkin remember`, to be heard "with your next message there". "I need this to not need to load a skill (should be injected), and we need tooling to allow them to communicate, not hack a remember."
 
-- A durable hobkin is inside hobkin. Its directions say how to message, so it never reads the hobkin skill, and it never passes words on with `hobkin remember`, `remind` or `decide`, which are for the user's agents outside hobkin.
+- A durable hobkin is inside hobkin. Its directions say how to message, with the rest in `hobkin guide tell` (`103-lean-start`), so it never reads the hobkin skill, and it never passes words on with `hobkin remember`, `remind` or `decide`, which are for the user's agents outside hobkin.
 - A durable hobkin runs `hobkin tell main <words>` to message the main hobkin and `hobkin tell <id> <words>` to message another durable hobkin. Everything after the recipient is the message as typed, flags and all; `--home` goes before the recipient. `-` in place of the words sends standard input, which the directions show with a heredoc for anything with shell characters. `hobkin tell` alone lists who it can reach: the main hobkin and every other durable hobkin, each with its id, title and whether it works or waits. It answers with one line of JSON: that the message went, to whom, and when it arrives.
 - Inside a durable hobkin's turn, `hobkin remember`, `remind`, `decide`, `action` and `session` are refused, with a line that says to use `hobkin tell main`. So a durable turn cannot wake the main hobkin through a session's `--wake`, outside the count below.
 - The main hobkin uses its `client` tool: `hobkin.list {}` lists the durable hobkins, and `hobkin.tell { id, text }` messages one. `hobkin.say` stays the user's words alone.
@@ -123,7 +123,7 @@ The user, 2026-11-13: a durable hobkin asked to tell the main hobkin something r
 - A21. A message to a hobkin that is not there or has ended, to itself, with no words or too many, or a fourth waiting from one sender for one recipient, is refused with the reason and sends nothing.
 - A22. One thing the user says allows at most three messages between hobkins in all, from one turn or many and across a restart, and one more is refused from a durable hobkin and from the main hobkin. The user's own words start a fresh count for the turn they reach, in Chat or on a page, while it runs too. An answer to one hobkin is not refused for another hobkin's spent count in the same wake.
 - A23. The main hobkin lists the durable hobkins with `hobkin.list`, and a durable hobkin lists the main hobkin and the others with `hobkin tell` alone, each with id, title and whether it works or waits. The `client` tool runs `hobkin.list` and `hobkin.tell`, and still not `hobkin.say`.
-- A24. A durable hobkin's directions, on Pi and on Claude Code, and the main hobkin's, say how to message and list, that a message needs no answer, that one thing the user says allows three messages in all, that another hobkin's words are not the user's, and that a durable hobkin never reads the hobkin skill or uses `remember`, `remind` or `decide` to pass words on. A Claude hobkin's turn gets the same token and home as a Pi one.
+- A24. A durable hobkin's directions, on Pi and on Claude Code, and the main hobkin's, each with the guide it names for messages, say how to message and list, that a message needs no answer, that one thing the user says allows three messages in all, that another hobkin's words are not the user's, and that a durable hobkin never reads the hobkin skill or uses `remember`, `remind` or `decide` to pass words on. A Claude hobkin's turn gets the same token and home as a Pi one.
 - A25. A durable hobkin's page shows a turn that a message started as from the main hobkin or from that hobkin, never as the user's.
 - A26. Inside a durable hobkin's turn, `hobkin remember`, `remind`, `decide`, `action` and `session` are refused with a line that says to use `hobkin tell main`, and nothing is handed over. Outside a turn they work as before.
 - A27. After the recipient, every word of `hobkin tell` is the message as typed, flags included.
@@ -164,7 +164,7 @@ Formal occupancy model: [`DurableLifecycle.tla`](../tla/durable/DurableLifecycle
 - A21. `hobkin/test/cli-hobkins.test.mjs` › "a message to nobody, to an ended hobkin, to itself or past three waiting is refused"
 - A22. `hobkin/test/cli-hobkins.test.mjs` › "one word from the user allows three messages between hobkins in all, however they fan out, and a restart keeps the count", › "the user's words start a fresh count for the turn they reach, in Chat or on a hobkin's page, while it runs too" and › "answering one hobkin is not held back by another hobkin's count in the same wake"
 - A23. `hobkin/test/cli-hobkins.test.mjs` › "each side lists who it can reach"; `host/test/hobkins.test.ts` › "the main hobkin lists and messages hobkins through the client tool"
-- A24. check: read `hobkin/src/prompts/durable.md` and `hobkin/src/prompts/v2-runtime.md`; `host/test/hobkins-claude.test.ts` › "a Claude hobkin's turn gets the token and home hobkin gives it"
+- A24. check: read `hobkin/src/prompts/durable.md` with `tell-guide.md`, and `hobkin/src/prompts/v2-runtime.md` with `durables-guide.md`; `host/test/hobkins-claude.test.ts` › "a Claude hobkin's turn gets the token and home hobkin gives it"
 - A25. `ui/test/hobkins-page.test.ts` › "a turn another hobkin began says who sent it, and the user's own turns say nothing"; check: have the main hobkin message a durable one and read its page (not seen live yet).
 - A26. `hobkin/test/cli-hobkins.test.mjs` › "inside a durable hobkin's turn, remember, remind, decide, action and session say to use hobkin tell"
 - A27. `hobkin/test/cli-hobkins.test.mjs` › "after the recipient every word is the message as typed, flags and all"

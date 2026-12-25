@@ -1,6 +1,7 @@
 import { closeSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, relative, sep } from 'node:path'
+import { shortened } from 'hobkin/src/cli/skill-descriptions.mjs'
 import { hobkinSkills, SHIPPED_SKILLS } from 'hobkin/src/cli/skills-extension.mjs'
 
 /**
@@ -63,11 +64,7 @@ const isFile = (path: string): boolean => {
 
 const oneLine = (value: string): string => value.replace(/[\x00-\x1f\x7f\s]+/g, ' ').trim()
 
-function clipDescription(value: string): string {
-  const clean = oneLine(value)
-  if (clean.length <= MAX_DESC_CHARS) return clean
-  return `${clean.slice(0, MAX_DESC_CHARS - 1).trimEnd()}…`
-}
+const clipDescription = (value: string): string => shortened(oneLine(value), MAX_DESC_CHARS)
 
 function unquote(value: string): string {
   const trimmed = value.trim()
@@ -300,19 +297,22 @@ export function antigravitySkillsSection({
 
   discovered.sort((a, b) => a.name.localeCompare(b.name) || a.path.localeCompare(b.path))
 
+  // Most skills are folders of the user's Pi skills, so that folder is said once.
+  const piSkills = agentDir ? join(agentDir, 'skills') : null
+  const placed = (skill: DiscoveredSkill): boolean => piSkills !== null && skill.path === join(piSkills, skill.name, 'SKILL.md')
   const header = [
     '## Hobkin & Pi Skills',
     '',
-    'Additional skills inherited from Hobkin and Pi. When a skill below matches the task, read its `SKILL.md` with `read_file` before proceeding:',
+    'Additional skills inherited from Hobkin and Pi. When a skill below matches the task, read its `SKILL.md` with `read_file` before proceeding.'
+      + (piSkills && discovered.some(placed) ? ` A skill with no path beside its name is \`${join(piSkills, '<name>', 'SKILL.md')}\`:` : ''),
     '',
   ].join('\n')
 
   const lines: string[] = [header]
   let bytes = Buffer.byteLength(header, 'utf8')
   for (const skill of discovered) {
-    const line = skill.description
-      ? `- ${skill.name} (${skill.path}): ${skill.description}\n`
-      : `- ${skill.name} (${skill.path})\n`
+    const name = placed(skill) ? skill.name : `${skill.name} (${skill.path})`
+    const line = skill.description ? `- ${name}: ${skill.description}\n` : `- ${name}\n`
     const lineBytes = Buffer.byteLength(line, 'utf8')
     if (bytes + lineBytes > maxBytes) break
     lines.push(line)

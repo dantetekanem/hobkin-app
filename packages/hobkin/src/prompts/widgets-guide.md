@@ -23,6 +23,8 @@ JSON
 
 A widget that is not right is refused with what is wrong, and the board stays as it was. Home follows the board as it changes, within a few seconds.
 
+When a widget fails, Home offers the user "Ask hobkin", which brings its error to you. Read it with `hobkin widgets`, fix the widget, and check it with `hobkin widgets try <id>`.
+
 ## A widget
 
 Every widget has an `id` (lowercase letters, digits and dashes, at most 40), a `kind` and a `size`: a percentage of Home’s width, such as `"37.5%"` (greater than 0 through 100%), or a preset: `full`, `half`, `third` or `sixth`. Use `sixth` for a compact widget such as a clock.

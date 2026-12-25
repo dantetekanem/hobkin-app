@@ -66,9 +66,9 @@ export async function agentHarness(hooks: ClaudeCodeHooks, runFor: HarnessRoute[
   const piHarness = harnesses.namingExtensions(readingUsage(harnesses.runHarness))
   const claudeNativeBrowser = hooks.nativeBrowser ?? (() => false)
   const agyNativeBrowser = hooks.antigravity?.nativeBrowser ?? claudeNativeBrowser
-  const claudeWorkDirections = (purpose: string, build: { buildParts?: string[] } = {}) => harnesses.workDirections(purpose, { ...build, nativeBrowser: claudeNativeBrowser() })
+  const claudeWorkDirections = (purpose: string, build: { buildParts?: string[]; workAbout?: string[] } = {}) => harnesses.workDirections(purpose, { ...build, nativeBrowser: claudeNativeBrowser() })
   const claudeBackground = () => harnesses.backgroundDirections({ nativeBrowser: claudeNativeBrowser() })
-  const agyWorkDirections = (purpose: string, build: { buildParts?: string[] } = {}) => harnesses.workDirections(purpose, { ...build, nativeBrowser: agyNativeBrowser() })
+  const agyWorkDirections = (purpose: string, build: { buildParts?: string[]; workAbout?: string[] } = {}) => harnesses.workDirections(purpose, { ...build, nativeBrowser: agyNativeBrowser() })
   const agyBackground = () => harnesses.backgroundDirections({ nativeBrowser: agyNativeBrowser() })
   return routeHarness({
     pi: async (request, options) => {
