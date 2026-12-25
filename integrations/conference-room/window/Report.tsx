@@ -29,7 +29,7 @@ export function Report({ room, person, labels, target }: {
     <dl>
       <dt>Project</dt><dd>{room.project || 'Discussion only'}</dd>
       <dt>Web research</dt><dd>{room.web ? 'Allowed' : 'Not requested for this conference'}</dd>
-      {agenda && <><dt>Starting point</dt><dd>{room.isolated ? 'Fresh research, without earlier conversations or notes' : 'Agents kept their earlier context'}</dd>
+      {agenda && <><dt>Starting point</dt><dd>{room.prepared ? 'Each agent brought its own completed research. Records were available for specific checks.' : room.isolated ? 'Fresh research, without earlier conversations or notes' : 'Agents kept their earlier context'}</dd>
       <dt>Afterwards</dt><dd>{room.reportOnly ? 'Report only, no follow-up turns' : 'Agents may resume approved work'}</dd></>}
       <dt>Created</dt><dd>{shortDate.format(room.createdAt)} · {clockTime.format(room.createdAt)}</dd>
     </dl>

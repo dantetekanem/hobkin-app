@@ -2,6 +2,8 @@
 
 A room can study a live SQLite database on another machine together with complete files of its project. You allow this with one private file, `source.json`, beside `rooms.sqlite` in `integrations/conference-room/` inside Hobkin's data folder.
 
+For a prepared discussion, choose **Require database records** and **Report only**, with web access off. Each selected turn must be that agent’s latest successful reply in this project, at most 64 KiB, ending with a separate line `Done`. The host checks all selections before inviting anyone. Only the author receives the selected text to make an opening argument. Everyone sees the submitted positions once the group joins. Agents can check specific records and granted references without rediscovering files or repeating the screening. Missing or mismatched selections stop admission. Omit the entire `prepared` field for a fresh review.
+
 An invitation and the window have no way to write that file or to choose what it reads. Any program that runs as you can write it, so look after it like an ssh key.
 
 ```json
@@ -28,6 +30,7 @@ An invitation and the window have no way to write that file or to choose what it
 | --- | --- |
 | `project` | The real path of the room's project, not a link to it. |
 | `agents` | The ids of exactly the agents in the room, 3 to 10, without `durable:`. |
+| `prepared` | Optional. Bring completed research instead of assigning it again. Include exactly one `{"id":"0a1b2c3d","turn":1,"sha256":"…"}` per agent in an array. Use the lowercase SHA-256 hex digest of the exact UTF-8 final answer, including whitespace. |
 | `issued`, `expires` | UTC times that end in `Z`, at most 24 hours apart. |
 | `files` | Up to 40 text files of the project, each read whole. `[]` for none. |
 | `database.ssh` | A `Host` alias from `~/.ssh/config`. No user, port or option. |

@@ -11,10 +11,10 @@ const source = {reference:'Résumé reference: practical experience',origin:'Own
   id:String(i+1), text:'Record '+(i+1)+' https://example.org/jobs/'+(i+1)+' '+'T'.repeat(900)
 }))}
 const concern = (id:string) => ({question:'What about '+id+'?',position:'Prefer '+id,evidence:['record:1'],challenge:'What would change?',change:'Terms confirmed'})
-const panel = (record: (by:string, phase:string, prompt:string, room:Room)=>object) => {
+const panel = (record: (by:string, phase:string, prompt:string, room:Room)=>object, prepared = false) => {
   const store = new Journal(':memory:')
   const {id} = store.create({title:'Directions',goal:'Compare records, wording and plans',outputs:['Compare', 'Wording','Plans'],web:false,
-    invites:seats,minutes:180,project:'',isolated:true,reportOnly:true,requireSources:true},seats)
+    invites:seats,minutes:180,project:'',isolated:true,reportOnly:true,requireSources:true,prepared},seats)
   const floor: Floor = {
     get:()=>store.get(id),view:by=>store.view(id,by),submit:(by,action)=>store.agent(id,by,action),system:action=>store.system(id,action),
     signal:new AbortController().signal,library:Library.open('',false),sources:source,pace:async()=>{},
@@ -30,6 +30,57 @@ const panel = (record: (by:string, phase:string, prompt:string, room:Room)=>obje
   }
   return {floor,close:()=>store.close()}
 }
+
+test('four completed replies go straight to genuine openings, with no file lookup or repeat screening of the 106 records', async () => {
+  const calls: string[] = []
+  const {floor,close} = panel((_by, phase, _prompt, room) => {
+    calls.push(phase)
+    if (phase==='organize') expect(room.members.every(m => m.status==='joined')).toBe(true)
+    throw Error('End at the debate')
+  }, true)
+  const original = await floor.library
+  original.index = () => { throw Error('Unexpected file index') }
+  floor.preparedOpening = async (by, system, prompt) => {
+    expect(system+prompt).not.toContain('Source records:')
+    expect(prompt).toContain('assignment-'+by)
+    for (const s of seats) if(s.id!==by) expect(prompt).not.toContain(s.agenda)
+    calls.push('opening:'+by)
+    const answer = {type:'opening',text:'Position '+by,notes:'private '+by,source:'record:1',findings:'Results '+by,concerns:[concern(by)]}
+    return {text:JSON.stringify(answer),model:'claude-opus-5-6',effort:'max'}
+  }
+  try {
+    await expect(facilitate(floor)).rejects.toThrow('End at the debate')
+    expect(calls).toEqual([...seats.map(s=>'opening:'+s.id),'organize'])
+    const room=floor.get()
+    expect(room.members.every(m=>m.status==='joined' && m.dossier?.inspected===undefined)).toBe(true)
+    for(const s of seats) expect(room.entries.filter(e=>e.by===s.id).map(e=>e.kind)).toEqual(['ack','prepare','ready','join'])
+    expect(room.notebook.some(n=>n.source==='record:1')).toBe(true)
+    expect(room.prepared).toBe(true)
+  } finally {close()}
+})
+
+test('prepared discussion can check one disputed record without discovery or the whole data set', async () => {
+  const {Contributions}=await import('../contributions.ts')
+  const {floor,close}=panel(()=>{throw Error('Unexpected call')}, true)
+  let asks = 0
+  const book = await floor.library
+  book.index = () => { throw Error('Unexpected discovery') }
+  floor.sources = { ...source, prepared:seats.map(({id})=>({id,turn:1,sha256:'a'.repeat(64)})) }
+  floor.group.ask = async (_id,_system,prompt) => {
+    const answer = ++asks === 1 ? {type:'look',files:[],records:['86'],focus:'location'} : {type:'say',text:'Location checked.'}
+    if(asks===2) {
+      expect(prompt).toContain('Record 86 https:')
+      expect(prompt).not.toContain('Record 85 https:')
+    }
+    return {text:JSON.stringify(answer),model:'claude-opus-5-6',effort:'max'}
+  }
+  try {
+    const c = new Contributions(floor,book)
+    expect(c.evidence.pages).toHaveLength(0)
+    await c.research('maps',['say'],'discuss')
+    expect(asks).toBe(2)
+  } finally {close()}
+})
 
 test('106 full records per independent seat; four specialists own separate topics, pursue objections, correct and review the same final brief', async () => {
   const inspected = new Map<string,string[]>()

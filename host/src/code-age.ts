@@ -110,6 +110,7 @@ export function shouldRestart({ changed, newestAt, kept, busy, now }: { changed:
 interface CodeReload {
   kept: boolean
   busy(): boolean
+  integrations: { blocksCodeReload(): boolean }
   scan(): HostCode
   retire(): boolean
   restart(code: HostCode): void
@@ -124,7 +125,7 @@ const scheduleReload: ScheduleReload = (check, delay) => {
 }
 
 /** Poll only for an app-kept host. The busy checks, scan, speech hold and signal stay synchronous. */
-export function startCodeReload({ kept, busy, scan, retire, restart }: CodeReload, schedule = scheduleReload): () => void {
+export function startCodeReload({ kept, busy, integrations, scan, retire, restart }: CodeReload, schedule = scheduleReload): () => void {
   if (!kept) return () => {}
 
   let stopped = false
@@ -137,7 +138,7 @@ export function startCodeReload({ kept, busy, scan, retire, restart }: CodeReloa
   const quiet = () => {
     if (stopped) return false
     try {
-      const idle = !busy()
+      const idle = !busy() && !integrations.blocksCodeReload()
       return idle && !stopped
     } catch {
       // If we cannot tell whether something is running, try again later without scanning or restarting.

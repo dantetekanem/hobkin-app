@@ -173,7 +173,11 @@ export interface RestrictedMember {
   percent: number
 }
 
+export interface PreparedTurn { id: string; turn: number; sha256: string }
+
 export interface RestrictedGroup {
+  /** Only a bundled report-only room can bind owner-selected results to private opening calls. */
+  preparedOpening?(pins: readonly PreparedTurn[]): Promise<RestrictedGroup['ask']>
   members: RestrictedMember[]
   ask(id: string, system: string, prompt: string, signal: AbortSignal): Promise<{ text: string; model: string; effort: string }>
   compact(id: string, notes: string, signal: AbortSignal): Promise<void>

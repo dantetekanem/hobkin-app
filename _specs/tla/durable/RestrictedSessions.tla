@@ -8,49 +8,61 @@ EXTENDS Naturals, TLAPS
 \* to expose token reuse; fresh tokens are abstracted to successive integers. A repeat consultation is a new hold.
 \* A volunteered follow-up atomically releases and claims ordinary work. ConferenceReturn checks that admission.
 \* Scope is the relationship between the current room and this chat. Home is never "same".
-VARIABLES mode, epoch, pending, released, bad, recovered, discarded, scope, imported
-vars == <<mode, epoch, pending, released, bad, recovered, discarded, scope, imported>>
+\* "pinned" is an isolated report-only group; only the exact, completed reply
+\* of this seat can be bound. Failed selections can release but cannot ask.
+VARIABLES mode, epoch, pending, released, bad, recovered, discarded, scope, imported, policy, exact, bound
+vars == <<mode, epoch, pending, released, bad, recovered, discarded, scope, imported, policy, exact, bound>>
 Init == /\ mode = "idle" /\ epoch = 0 /\ pending = 0 /\ released = 0
         /\ bad = FALSE /\ recovered = FALSE /\ discarded = FALSE
-        /\ scope = "none" /\ imported = FALSE
+        /\ scope = "none" /\ imported = FALSE /\ policy = "clean" /\ exact = FALSE /\ bound = FALSE
 
 \* code: packages/hobkin/src/cli/restricted-sessions.mjs:134
 Reserve == /\ mode = "idle" /\ epoch < 2 /\ mode' = "held" /\ epoch' = epoch + 1
-           /\ scope' \in {"same", "other", "none"} /\ imported' = (scope' = "same")
+           /\ scope' \in {"same", "other", "none"} /\ policy' \in {"prior","pinned","clean"}
+           /\ imported' = (scope' = "same" /\ policy' = "prior")
+           /\ exact' \in BOOLEAN /\ bound' = FALSE
            /\ UNCHANGED <<pending, released, bad, recovered, discarded>>
+\* code: packages/hobkin/src/cli/restricted-sessions.mjs:173
+Bind == /\ mode = "held" /\ policy = "pinned" /\ scope = "same" /\ exact /\ ~bound
+        /\ bound' = TRUE
+        /\ UNCHANGED <<mode,epoch,pending,released,bad,recovered,discarded,scope,imported,policy,exact>>
 \* code: packages/hobkin/src/cli/hobkins.mjs:548
 Work == /\ mode = "idle" /\ mode' = "working" /\ bad' = (bad \/ released # epoch)
-        /\ UNCHANGED <<epoch, pending, released, recovered, discarded, scope, imported>>
+        /\ UNCHANGED <<epoch, pending, released, recovered, discarded, scope, imported, policy, exact, bound>>
 \* code: packages/hobkin/src/cli/restricted-sessions.mjs:154
 Ask == /\ mode = "held" /\ pending = 0 /\ pending' = epoch
-       /\ bad' = (bad \/ (imported /\ scope # "same"))
-       /\ UNCHANGED <<mode, epoch, released, recovered, discarded, scope, imported>>
+       /\ (policy = "pinned" => bound)
+       /\ bad' = (bad \/ (imported /\ scope # "same") \/ (bound /\ (~exact \/ imported \/ scope # "same")))
+       /\ UNCHANGED <<mode, epoch, released, recovered, discarded, scope, imported, policy, exact, bound>>
 \* code: packages/hobkin/src/cli/restricted-sessions.mjs:161
 Receive == /\ mode = "held" /\ pending = epoch /\ pending # 0 /\ pending' = 0
            /\ bad' = (bad \/ pending <= released)
-           /\ UNCHANGED <<mode, epoch, released, recovered, discarded, scope, imported>>
-\* code: packages/hobkin/src/cli/restricted-sessions.mjs:191
+           /\ UNCHANGED <<mode, epoch, released, recovered, discarded, scope, imported, policy, exact, bound>>
+\* code: packages/hobkin/src/cli/restricted-sessions.mjs:223
 Revoke == /\ mode = "held" /\ mode' = "stopping"
-          /\ UNCHANGED <<epoch, pending, released, bad, recovered, discarded, scope, imported>>
-\* code: packages/hobkin/src/cli/restricted-sessions.mjs:205
+          /\ UNCHANGED <<epoch, pending, released, bad, recovered, discarded, scope, imported, policy, exact, bound>>
+\* code: packages/hobkin/src/cli/restricted-sessions.mjs:235
 Release == /\ mode = "stopping" /\ mode' \in {"idle", "working"} /\ released' = epoch
-           /\ scope' = "none" /\ imported' = FALSE
+           /\ (policy = "pinned" => mode' = "idle")
+           /\ scope' = "none" /\ imported' = FALSE /\ bound' = FALSE /\ policy' = "clean" /\ exact' = FALSE
            /\ UNCHANGED <<epoch, pending, bad, recovered, discarded>>
 \* code: packages/hobkin/src/cli/hobkins.mjs:563
 Recover == /\ mode \in {"held", "stopping"} /\ mode' = "idle" /\ released' = epoch
-           /\ scope' = "none" /\ imported' = FALSE
+           /\ scope' = "none" /\ imported' = FALSE /\ bound' = FALSE /\ policy' = "clean" /\ exact' = FALSE
            /\ recovered' = TRUE /\ UNCHANGED <<epoch, pending, bad, discarded>>
 \* code: packages/hobkin/src/cli/restricted-sessions.mjs:160
 Drop == /\ pending # 0 /\ (mode # "held" \/ pending # epoch) /\ pending' = 0 /\ discarded' = TRUE
-        /\ UNCHANGED <<mode, epoch, released, bad, recovered, scope, imported>>
+        /\ UNCHANGED <<mode, epoch, released, bad, recovered, scope, imported, policy, exact, bound>>
 
-Next == Reserve \/ Work \/ Ask \/ Receive \/ Revoke \/ Release \/ Recover \/ Drop
+Next == Reserve \/ Bind \/ Work \/ Ask \/ Receive \/ Revoke \/ Release \/ Recover \/ Drop
 Spec == Init /\ [][Next]_vars
 TypeOK == /\ mode \in {"idle", "working", "held", "stopping"} /\ epoch \in 0..2 /\ pending \in 0..2
           /\ released \in 0..2 /\ bad \in BOOLEAN /\ recovered \in BOOLEAN /\ discarded \in BOOLEAN
           /\ scope \in {"same", "other", "none"} /\ imported \in BOOLEAN
+          /\ policy \in {"prior","pinned","clean"} /\ exact \in BOOLEAN /\ bound \in BOOLEAN
 Exclusive == /\ ~bad /\ released <= epoch /\ pending <= epoch
-             /\ (imported => scope = "same" /\ mode \in {"held", "stopping"})
+             /\ (imported => scope = "same" /\ mode \in {"held", "stopping"} /\ policy = "prior")
+             /\ (bound => policy = "pinned" /\ scope = "same" /\ exact /\ ~imported /\ mode \in {"held","stopping"})
              /\ (mode \in {"idle", "working"} => released = epoch)
              /\ (mode \in {"held", "stopping"} => released < epoch)
 Inv == TypeOK /\ Exclusive
@@ -66,6 +78,7 @@ THEOREM Safe == Spec => []Inv
   <2>7. Inv /\ Recover => Inv' BY SMT DEF Inv, TypeOK, Exclusive, Recover
   <2>8. Inv /\ Drop => Inv' BY SMT DEF Inv, TypeOK, Exclusive, Drop
   <2>9. Inv /\ UNCHANGED vars => Inv' BY DEF vars, Inv, Exclusive, TypeOK
-  <2>10. QED BY <2>1, <2>2, <2>3, <2>4, <2>5, <2>6, <2>7, <2>8, <2>9 DEF Next
+  <2>10. Inv /\ Bind => Inv' BY SMT DEF Inv, TypeOK, Exclusive, Bind
+  <2>11. QED BY <2>1, <2>2, <2>3, <2>4, <2>5, <2>6, <2>7, <2>8, <2>9, <2>10 DEF Next
 <1>3. QED BY <1>1, <1>2, PTL DEF Spec
 ====

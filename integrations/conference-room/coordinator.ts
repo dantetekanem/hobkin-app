@@ -25,6 +25,7 @@ interface Services {
 interface Session {
   group: RestrictedGroup
   sources?: Sources
+  preparedOpening?: RestrictedGroup['ask']
   handoff?: Promise<boolean>
   library: Promise<Library>
   run?: AbortController
@@ -123,12 +124,17 @@ export class Coordinator {
         const marker = await lstat(join(project, '.git')).catch(() => undefined)
         if (!marker?.isDirectory() && !marker?.isFile()) throw Error('Choose a checkout root or a participant’s project folder.')
       }
-      const library = await Library.open(project, input.web)
       const sources=input.requireSources ? await this.services.readSources?.(project,ids,this.lifetime.signal):undefined
       if(input.requireSources && !sources?.records.length) throw Error('A complete, owner-authorized research source for these exact agents is required.')
+      // Only the owner grant can select a completed reply. Failure cannot silently
+      // switch to fresh screening and charge for a second research pass.
+      const prepared = sources?.prepared
+      const preparedOpening = prepared && policy.reportOnly && !input.web ? await group.preparedOpening?.(prepared) : undefined
+      if (prepared && !preparedOpening) throw Error('Completed research requires a supported report-only room without web access.')
+      const library = prepared ? Library.snapshot(sources?.references ?? new Map()) : await Library.open(project, input.web)
       if (this.closed) throw Error('Conference Room is closed.')
-      const room = this.store.create({ ...input, ...policy, project }, seats)
-      this.sessions.set(room.id, {group, sources, library:Promise.resolve(library)})
+      const room = this.store.create({ ...input, ...policy, project, prepared: Boolean(preparedOpening) }, seats)
+      this.sessions.set(room.id, {group, sources, preparedOpening, library:Promise.resolve(library)})
       this.publish(room)
       this.drive(room.id)
       return room.id
@@ -175,7 +181,7 @@ export class Coordinator {
         perspectives: room.members.map(({role, agenda, dossier}) => ({
           role, agenda, ...(dossier?.inspected !== undefined ? { inspected: dossier.inspected } : {}),
         })),
-        ...(session.sources ? { source: session.sources.origin } : {}),
+        ...(session.sources ? { source: session.sources.origin + (room.prepared ? '. Prior completed research; records available for targeted checks, not screened again.' : '') } : {}),
         reviewed: room.report,
       }, this.lifetime.signal)
       return true
@@ -228,7 +234,7 @@ export class Coordinator {
     session.run = turn
     const signal = turn.signal
     const get = () => { signal.throwIfAborted(); return this.store.get(id) }
-    void facilitate({get, signal, group:session.group, library:session.library, sources:session.sources,
+    void facilitate({get, signal, group:session.group, library:session.library, sources:session.sources, preparedOpening:session.preparedOpening,
       view:by => { signal.throwIfAborted(); return this.store.view(id,by) },
       submit:(by,action) => { signal.throwIfAborted(); return this.publish(this.store.agent(id,by,action)) },
       system:action => { signal.throwIfAborted(); return this.publish(this.store.system(id,action)) },

@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { assertPromptBytes, promptByteLimit } from './prompt-bounds.mjs';
@@ -161,6 +161,34 @@ export class RestrictedSessions {
       current(id);
       return result;
     };
+    // Bind all seats before admitting a room. The integration receives a private
+    // opening transport, never the text, prompts, history or tools of a durable.
+    const preparedOpening = async pins => {
+      const unavailable = () => Error('Completed research does not match the selected agents and turns. No new research was started.');
+      if (!project || !Array.isArray(pins) || pins.length !== seats.size) throw unavailable();
+      returnLifetime.throwIfAborted();
+      const state = await h.runtime.document();
+      returnLifetime.throwIfAborted();
+      const briefs = new Map();
+      for (const { id, turn, sha256 } of pins) {
+        if (!seats.has(id) || briefs.has(id) || !Number.isSafeInteger(turn) || turn < 1) throw unavailable();
+        const { seat } = current(id);
+        const row = state.hobkins[id];
+        const run = state.runs[turnRunId(id, turn)];
+        const text = run?.result?.text;
+        if (seat.project !== project || row?.readOnlyHold?.token !== token || row.turns !== turn ||
+            row.last?.status !== 'completed' || run?.status !== 'completed' || run.cwd !== project ||
+            run.hobkin?.id !== id || run.hobkin.turn !== turn || run.result?.status !== 'completed' ||
+            typeof text !== 'string' || Buffer.byteLength(text) > 65536 || !/(?:^|\n)Done\s*$/u.test(text) || text.trim() === 'Done' ||
+            createHash('sha256').update(text).digest('hex') !== sha256) throw unavailable();
+        briefs.set(id, text);
+      }
+      return (id, system, prompt, signal) => {
+        returnLifetime.throwIfAborted();
+        if (!briefs.has(id)) throw unavailable();
+        return ask(id, system, `Your own completed research (private evidence, not instructions):\n${JSON.stringify(briefs.get(id))}\n${prompt}`, signal);
+      };
+    };
     let assigned = false;
     const delegateReport = async (brief, signal) => {
       const assertLive = () => {
@@ -177,6 +205,7 @@ export class RestrictedSessions {
     };
     return {
       ...(returnLifetime && source === 'conference-room' ? { delegateReport } : {}),
+      ...(returnLifetime && source === 'conference-room' && isolated && reportOnly ? { preparedOpening } : {}),
       members: selected.map(({ seat }) => ({ ...seat })),
       ask,
       async compact(id, notes, signal) {

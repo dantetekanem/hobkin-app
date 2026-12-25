@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { readSources, referenceLine } from '../sources.ts'
+import { Library } from '../research.ts'
 import { privateField, privatePath, privateTable, withhold } from '../sources/privacy.ts'
 import { sshArguments } from '../sources/ssh.ts'
 
@@ -79,6 +80,28 @@ function database(path: string, rows: [unknown, unknown, unknown, unknown, unkno
   db.transaction(() => { for (const row of rows) insert.run(...row as [number, string, string, string, string]) })()
   return db
 }
+
+test('an owner may pin exactly one completed turn per seat, never a partial set or raw chat text', async () => {
+  const f = fixture()
+  const pins = agents.map(id => ({ id, turn:1, sha256:'a'.repeat(64) }))
+  for (const prepared of [pins.slice(1),[pins[0],pins[0],pins[1]],[...pins.slice(1),{...pins[0],id:'af13421b'}],
+    pins.map(x => ({...x,turn:0})), pins.map(x => ({...x,text:'Unapproved'}))]) {
+    f.write({...f.grant,prepared})
+    expect(await refusal(f.read())).toMatch(/grant/i)
+  }
+  expect(f.calls()).toBe(0)
+  database(f.path).close()
+  f.write({...f.grant,prepared:pins})
+  const evidence = (await f.read())!
+  expect(evidence.prepared).toEqual(pins)
+  writeFileSync(join(f.project, 'README.md'), 'Changed after admission')
+  writeFileSync(join(f.project, 'never-granted.txt'), 'Not a permitted reference')
+  const book = Library.snapshot(evidence.references!)
+  const signal = new AbortController().signal
+  expect(await book.read(['README.md','table:profile'], 'line 1', signal)).toMatch(/Practical experience[\s\S]*Builds quiet software/)
+  await expect(book.read(['never-granted.txt'], 'line 1', signal)).rejects.toThrow()
+  expect(f.calls()).toBe(1)
+})
 
 test('without a grant for this very room nothing is opened and nothing is contacted', async () => {
   const f = fixture()

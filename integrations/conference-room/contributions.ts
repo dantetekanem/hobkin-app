@@ -14,6 +14,7 @@ export interface Floor {
   system(action: SystemAction): Room
   signal: AbortSignal
   group: RestrictedGroup
+  preparedOpening?: RestrictedGroup['ask']
   library: Promise<Library>
   sources?: Sources
   pace?(ms: number, signal: AbortSignal): Promise<void>
@@ -129,8 +130,12 @@ export class Contributions {
         options.extra,correction,
         'Return ONE JSON object. Use a literal type below and exactly the shown keys. No duplicate items. Evidence entries under 390 characters each. Keep answers under 1100 characters unless otherwise specified.',
         'Allowed: '+JSON.stringify(choices.map(t=>examples[t]))].filter(Boolean).join('\n')
-      this.activity(id,trial?'Correcting the reply format…':working[allowed[0]]??'Preparing a reply…',true)
-      const result=await floor.group.ask(id,view.status==='inviting'?independent:instructions,prompt,floor.signal)
+      const prepared = stage === 'prepared'
+      const progress = prepared ? 'Presenting my completed research…' : working[allowed[0]]
+      this.activity(id,trial?'Correcting the reply format…':progress??'Preparing a reply…',true)
+      const result = prepared
+        ? await floor.preparedOpening!(id, stages.get('prepared-system')!, prompt, floor.signal)
+        : await floor.group.ask(id,view.status==='inviting'?independent:instructions,prompt,floor.signal)
       this.check()
       if(result.effort!==seat.effort) throw Error('Unexpected thinking effort for '+seat.name+'.')
       let value:Answer<T>
@@ -143,15 +148,21 @@ export class Contributions {
         correction=problem+' Correct that error. Use only a listed shape; never repeat an approved decision.'
         continue
       }
-      if(value.type==='ack'||value.type==='decline') floor.system({type:'log',text:[seat.name,seat.engine,result.model,result.effort].join(' · ')})
+      if(prepared||value.type==='ack'||value.type==='decline') floor.system({type:'log',text:[seat.name,seat.engine,result.model,result.effort].join(' · ')})
       return value
     }
     throw Error('Missing contribution.')
   }
 
-  files(m:Member) {return this.book.index([m.role,m.agenda,this.check().goal].join(' '))}
+  files(m:Member) {
+    const sources=this.evidence.sources
+    return sources?.prepared ? Array.from(sources.references?.keys() ?? []) : this.book.index([m.role,m.agenda,this.check().goal].join(' '))
+  }
   catalogue(m:Member) {
     const files=this.files(m)
+    if (this.evidence.sources?.prepared) {
+      return 'Use the completed research. Only for a specific disputed or missing fact, look up records by ID (strings without record:) or name an exact reference in files with a precise focus. No new search. References: '+JSON.stringify(files)
+    }
     return [files.length?'Project files: '+JSON.stringify(files)+'. Select 1–4 exact paths. To continue, set focus to lines 40-80 or line 12@780 for a character offset.':'No project files. Use files: [].',
       this.evidence.rows.size?'Use records to retrieve up to ten IDs as strings without the record: prefix.':'',
       this.check().web?'You may add search for a public concept.':'No external searches.'].join(' ')
@@ -161,7 +172,7 @@ export class Contributions {
     const available=this.files(m)
     const chosen=request.files.filter(file=>available.includes(file))
     const ids=request.records??[]
-    const files=chosen.length || ids.length?chosen:available.slice(0,3)
+    const files=chosen.length || ids.length || this.evidence.sources?.prepared ? chosen : available.slice(0,3)
     const material=[this.evidence.material(ids,90000)]
     if(files.length) {
       this.activity(m.id,'Researching project files…',true)

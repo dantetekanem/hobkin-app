@@ -1,3 +1,4 @@
+import type { PreparedTurn } from '#host/integration-contract.ts'
 import { lstat, realpath } from 'node:fs/promises'
 import { isAbsolute, join, posix } from 'node:path'
 import { Type, type Static } from 'typebox'
@@ -12,6 +13,9 @@ export interface Sources {
   reference: string
   records: { id: string; text: string }[]
   origin: string
+  prepared?: PreparedTurn[]
+  /** Already redacted, captured once; never discover or reopen files during a prepared discussion. */
+  references?: ReadonlyMap<string, string[]>
 }
 
 const LONGEST_GRANT = 24 * 60 * 60_000
@@ -29,6 +33,11 @@ const shape = object({
   version: Type.Literal(1),
   project: Type.String(),
   agents,
+  prepared: Type.Optional(Type.Array(object({
+    id: Type.String({ pattern: '^[a-f0-9]{8}$' }),
+    turn: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
+    sha256: Type.String({ pattern: '^[a-f0-9]{64}$' }),
+  }), { minItems: 3, maxItems: 10 })),
   issued: moment,
   expires: moment,
   files: Type.Array(Type.String({ minLength: 1, maxLength: 400 }), { maxItems: 40, uniqueItems: true }),
@@ -63,7 +72,11 @@ const relative = (path: string) => posix.normalize(path) === path && !posix.isAb
 const printable = (path: string) => !/[\p{Cc}\\]/u.test(path)
 
 /** The fields a well-formed grant still gets wrong. */
-function* mistakes({ files, database }: Grant) {
+function* mistakes({ files, database, agents, prepared }: Grant) {
+  if (prepared) {
+    const named = new Set(prepared.map(p => p.id))
+    if (prepared.length !== agents.length || !agents.every(id => named.has(id))) yield 'prepared'
+  }
   for (const [i, file] of files.entries()) if (!relative(file) || !printable(file) || !textFile.test(file) || privatePath(file)) yield `files.${i}`
   const { path, records, reference = [] } = database
   if (!posix.isAbsolute(path) || posix.normalize(path) !== path || !printable(path) || !/\.(?:db|sqlite3?)$/i.test(path) || privatePath(path)) yield 'database.path'
@@ -111,7 +124,7 @@ async function referenceFile(project: string, file: string) {
   if (!whole) throw Error('Incomplete.')
   const lines = withhold(new TextDecoder('utf-8', { fatal: true }).decode(bytes)).split(/\r?\n/)
   if (lines.at(-1) === '') lines.pop()
-  return `\n${file}\n${lines.map((line, i) => `${i + 1}: ${line}\n`).join('')}`
+  return lines
 }
 
 /** The words at path:line of a file in the reference, so a citation of one can be checked. Its lines count from 1 without
@@ -175,10 +188,13 @@ export async function readSources(root: string, project: string, ids: string[], 
   const expires = Date.parse(grant.expires)
   const { records, reference = [] } = database
 
+  const references = new Map<string,string[]>()
   const parts = files.length ? ['Complete project files with their line numbers. Cite as path:line.\n'] : []
   for (const [i, file] of files.entries()) {
     signal.throwIfAborted()
-    parts.push(await referenceFile(folder, file).catch(() => { throw wrong(`files.${i}, which is not a complete, regular text file of this project`) }))
+    const lines = await referenceFile(folder, file).catch(() => { throw wrong(`files.${i}, which is not a complete, regular text file of this project`) })
+    if (grant.prepared) references.set(file, lines)
+    parts.push(`\n${file}\n${lines.map((line, i) => `${i + 1}: ${line}\n`).join('')}`)
   }
   fits(parts)
 
@@ -200,7 +216,9 @@ export async function readSources(root: string, project: string, ids: string[], 
   }
   for (const [i, { table, columns, single }] of reference.entries()) {
     if (single && others[i].length !== 1) throw Error(`A granted table does not have exactly one row, as database.reference.${i}.single in source.json says.`)
-    parts.push(`\nEvery row of ${table}, granted columns only.\n${others[i].map(row => rowText(columns, row) + '\n').join('')}`)
+    const lines = others[i].map(row => rowText(columns, row))
+    if (grant.prepared) references.set('table:' + table, lines)
+    parts.push(`\nEvery row of ${table}, granted columns only.\n${lines.map(line => line + '\n').join('')}`)
   }
 
   const texts = [...parts, ...found.map(record => record.text)]
@@ -212,5 +230,5 @@ export async function readSources(root: string, project: string, ids: string[], 
   // The owner can take the grant back while all this is under way.
   if (await saved(root) !== text || expires <= Date.now()) throw Error('The evidence grant (source.json) changed or expired during the read. Nothing from it was used.')
   signal.throwIfAborted()
-  return { reference: parts.join(''), records: found, origin }
+  return { reference: parts.join(''), records: found, origin, ...(grant.prepared ? { prepared: grant.prepared, references } : {}) }
 }

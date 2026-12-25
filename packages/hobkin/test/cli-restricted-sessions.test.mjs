@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -11,7 +12,7 @@ import { RestrictedSessions } from '../src/cli/restricted-sessions.mjs';
 import { removeAfterTests } from './helpers/fixture-home.mjs';
 import { fakePi } from './helpers/pi-session.mjs';
 
-async function setup(t, answer) {
+async function setup(t, answer, reply = () => 'Physics profile.') {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-restricted-')));
   removeAfterTests(root);
   initialize(root, { cwd: root });
@@ -24,7 +25,7 @@ async function setup(t, answer) {
       prompts.push(request.prompt);
       calls.push(request);
       if (request.purpose === 'conference-report') return { status: 'completed', text: '## Decision\n\n| Cue | Reason |\n| --- | --- |\n| Light | Contrast |', cost: null };
-      return { status: 'completed', text: 'Physics profile.', cost: null, sessionId: null };
+      return { status: 'completed', text: reply(request), cost: null, sessionId: null };
     },
   });
   t.after(() => app.close());
@@ -51,6 +52,57 @@ test('isolated report-only participation excludes even same-project answers and 
   await group.release('Complete',{room:'test',steps:[{id:pi,decision:'Old choice',step:'Disallowed'}]});
   assert.equal(h.records[pi].turns,1);
   assert.equal(h.records[pi].state,'waiting');
+});
+
+test('only an exact, completed, same-project result reaches its own private opening, never a peer or later vote', async t => {
+  const answers = ['Old context.', 'Mapping ' + 'x'.repeat(6500) + ' the complete ending.\nDone', 'Nature work.\nDone'];
+  const requests = [];
+  let n = 0;
+  const { h, sessions, project, pi, opus } = await setup(t, async q => {
+    requests.push(q.prompt);
+    return { text: 'ok', effort: q.effort, model: q.model };
+  }, () => answers[n++]);
+  for (const id of [pi, pi, opus]) {
+    await h.say(id, { text: 'Private user request.' });
+    await h.ending.get(id);
+  }
+  const pins = [pi, opus].map((id, i) => ({ id, turn: 2 - i, sha256: createHash('sha256').update(answers[i + 1]).digest('hex') }));
+  const lifetime = new AbortController();
+  const access = sessions.bind('conference-room', lifetime.signal, true);
+  const ids = [pi, opus], policy = { isolated: true, reportOnly: true };
+  const wrongProject = await access.reserve(project + '/other', ids, policy);
+  await assert.rejects(wrongProject.preparedOpening(pins), /completed research/i);
+  await wrongProject.release('Cancelled');
+  const regular = await sessions.bind('other', lifetime.signal).reserve(project, ids, policy);
+  assert.equal(regular.preparedOpening, undefined);
+  await regular.release('Cancelled');
+  const group = await access.reserve(project, ids, policy);
+  for (const invalid of [[pins[0]], [pins[0],pins[0]], [pins[0],{...pins[1],turn:2}], [{...pins[0],sha256:pins[1].sha256},pins[1]]]) {
+    await assert.rejects(group.preparedOpening(invalid), /completed research/i);
+  }
+  assert.deepEqual(requests, []);
+  const open = await group.preparedOpening(pins.toReversed());
+  for (const id of ids) await open(id, 'Opening', 'Present findings', lifetime.signal);
+  assert.match(requests[0], /Mapping .*the complete ending/);
+  assert.doesNotMatch(requests[0], /Nature|Old context|Private user/);
+  assert.match(requests[1], /Nature work/);
+  assert.doesNotMatch(requests[1], /Mapping|Private user/);
+  await group.ask(pi, 'Vote', 'The decision', lifetime.signal);
+  assert.equal(requests[2], 'The decision');
+  await group.release('Return');
+  await assert.rejects(open(pi, 'Opening', 'Late', lifetime.signal));
+  assert.equal(requests.length, 3);
+  assert.equal(n, 3);
+});
+
+test('a complete turn without a final standalone Done cannot be reused even with its exact digest', async t => {
+  const { h, sessions, project, pi } = await setup(t);
+  await h.say(pi, {text:'Research'});
+  await h.ending.get(pi);
+  const pin = {id:pi,turn:1,sha256:createHash('sha256').update('Physics profile.').digest('hex')};
+  const group = await sessions.bind('conference-room',new AbortController().signal,true).reserve(project,[pi],{isolated:true,reportOnly:true});
+  await assert.rejects(group.preparedOpening([pin]), /completed research/i);
+  await group.release('Not prepared');
 });
 
 test('reserves a whole group atomically and blocks turns, mail and other reservations until release', async t => {

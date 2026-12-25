@@ -38,6 +38,15 @@ export class Library {
   private citations = new Map<string, string>()
   private searches = new Map<string, Promise<string>>()
   private request?: Fetch
+  private references?: ReadonlyMap<string, string[]>
+
+  /** Prepared meetings can query only the immutable owner-granted snapshot. No directory walk or web. */
+  static snapshot(references: ReadonlyMap<string, string[]>): Library {
+    const book = new Library()
+    book.references = references
+    book.names = new Set(references.keys())
+    return book
+  }
 
   static async open(project: string, web: boolean, request: Fetch = fetch): Promise<Library> {
     const book = new Library()
@@ -67,14 +76,19 @@ export class Library {
   }
 
   private async load(file: string): Promise<Page> {
+    if (this.references) return this.page(this.references.get(file) ?? [], false)
     const { bytes, stat } = await readRegular(join(this.root, file), MOST_BYTES)
     // As a stream, so a character that the limit cuts in half is left off. Details go first: a key can span lines.
     const lines = withhold(new TextDecoder().decode(bytes, { stream: true })).split(/\r?\n/)
     if (lines.at(-1) === '') lines.pop()
+    return this.page(lines, stat.size > bytes.length)
+  }
+
+  private page(lines: string[], cut: boolean): Page {
     // A long line breaks at a space where it has one. A secret named just before the break closes the next piece too.
     const pieces = lines.flatMap((line, i) => [...(line || ' ').matchAll(/[^]{1,260}$|[^]{120,260}(?=\s)|[^]{1,260}/gu)]
       .map(({ index, 0: text }) => ({ line: i + 1, at: index, text: closed(line.slice(Math.max(0, index - 60), index + text.length)) ? mark : text.trimEnd() })))
-    return { pieces, lines: lines.length, cut: stat.size > bytes.length }
+    return { pieces, lines: lines.length, cut }
   }
 
   /** Four excerpts at most, chosen by the words of the focus, or the part of each file that the focus names. */

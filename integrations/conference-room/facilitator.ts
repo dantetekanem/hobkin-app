@@ -16,6 +16,15 @@ const quote=(c:Contributions,source:string)=>c.evidence.quote(source)??c.book.qu
 async function prepare(c:Contributions, seat:Member) {
   if(seat.status==='ready'||seat.status==='joined') return
   const {id}=seat
+  if (c.check().prepared) {
+    // The opening itself is this seat’s acceptance, not a separate research turn.
+    if (!c.floor.preparedOpening) throw Error('Completed research is unavailable. No new research was started.')
+    const opening = await c.ask(id,['opening','decline'],'prepared')
+    if (opening.type === 'decline') { c.submit(id,opening); return }
+    if (seat.status === 'invited') c.submit(id,{type:'ack'})
+    return seal(c,seat,opening)
+  }
+
   let excerpts:string
   if(seat.status==='invited') {
     const ack=await c.ask(id,['ack','decline'],'ack',{extra:c.catalogue(seat)})
@@ -43,6 +52,11 @@ async function prepare(c:Contributions, seat:Member) {
     excerpts=[reference,excerpts,...summaries,c.evidence.material(selected,64000)].join('\n')
   }
   const opening=await c.research(id,['opening'],'opening',{extra:excerpts})
+  await seal(c,seat,opening,sources ? inspected : undefined)
+}
+
+async function seal(c:Contributions, seat:Member, opening:Extract<Response,{type:'opening'}>, inspected?:number) {
+  const {id}=seat
   if(seat.status!=='preparing') c.submit(id,{type:'prepare',notes:opening.notes})
   if(seat.percent>50 && !seat.compacted) {
     c.activity(id,'Condensing notes…',true)
@@ -52,7 +66,7 @@ async function prepare(c:Contributions, seat:Member) {
   const source=quote(c,opening.source)
   if(source) {c.check(); c.floor.system({type:'verify',text:source,source:opening.source})}
   c.submit(id,{type:'ready',opening:opening.text,dossier:{
-    findings:opening.findings,concerns:opening.concerns,...(sources?{inspected}:{}),
+    findings:opening.findings,concerns:opening.concerns,...(inspected !== undefined ? {inspected} : {}),
   }})
 }
 
@@ -186,8 +200,8 @@ async function ballot(c:Contributions,t:Topic,m:Motion) {
 async function publish(c:Contributions) {
   let room=c.check()
   const reporter=room.reporter??room.members.at(-1)!.id
-  const references=c.evidence.sources?.reference??''
-  const evidence=references+'\n'+c.evidence.linked([room.topics,room.members.map(m=>m.dossier)],68000)
+  const references=room.prepared ? '' : c.evidence.sources?.reference??''
+  const evidence=references+'\n'+c.evidence.linked([room.topics,room.members.map(m=>m.dossier)],room.prepared ? 35000 : 68000)
   if(!room.draft||room.reviews?.some(r=>!r.approved)) {
     const draft=await c.research(reporter,['draft'],'draft',{extra:evidence,validate:(a,r)=>{
       c.evidence.checkLinks(a.summary+'\n'+a.body)

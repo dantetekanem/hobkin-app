@@ -450,6 +450,11 @@ export class IntegrationHost {
     if (!this.closed) this.options.changed()
   }
 
+  /** Work that prevents pausing a part also prevents an automatic restart. Let a failed read veto the check. */
+  blocksCodeReload(): boolean {
+    return this.running.some(({ part }) => part.pauseBlocker?.() !== undefined)
+  }
+
   /** Serialize user changes (including async factories/cleanup). A failed change never prevents retrying. */
   setRunning(id: string, running: boolean, guard?: () => void): Promise<void> {
     const change = this.transition.then(async () => {

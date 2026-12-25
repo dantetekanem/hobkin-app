@@ -166,6 +166,26 @@ test('a failed report handoff preserves the reviewed result and suppresses volun
   }finally{await coordinator.close()}
 })
 
+test('a stale completed-research selection fails before invitation or provider use, never falling back to a new search', async () => {
+  const { store, access, group, released } = session()
+  const prepared = seats.map(s => ({ id:s.id, turn:1, sha256:'a'.repeat(64) }))
+  let calls = 0
+  group.ask = async () => { calls++; throw Error('No provider calls') }
+  group.preparedOpening = async pins => {
+    expect(pins).toEqual(prepared)
+    throw Error('Completed research unavailable')
+  }
+  const coordinator = new Coordinator(store,access,()=>{},{readSources:async()=>({
+    origin:'Authorized', reference:'', records:[{id:'1', text:'One record'}], prepared,
+  })})
+  try {
+    await expect(coordinator.create({...input,requireSources:true,reportOnly:true})).rejects.toThrow(/completed research/i)
+    await released.promise
+    expect(calls).toBe(0)
+    expect(store.list()).toEqual([])
+  } finally {await coordinator.close()}
+})
+
 test('requested database access fails closed without the exact source, with no fallback calls or abandoned reservation', async()=>{
   const {store,access,released}=session()
   let calls=0

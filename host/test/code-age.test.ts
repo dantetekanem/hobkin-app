@@ -3,7 +3,8 @@ import { mkdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { hostCode, ownRoots, shouldRestart, startCodeReload, type HostCode } from '../src/code-age.ts'
-import { temporaryDirectory } from './support.ts'
+import { IntegrationHost } from '../src/integration-host.ts'
+import { afterTest, temporaryDirectory } from './support.ts'
 
 test('a host says when the code on disk is newer than the code it started with, and how many files changed', (t) => {
   const folder = temporaryDirectory(t)
@@ -55,7 +56,7 @@ test('a host restarts itself for newer code only when it is kept by the app, not
   assert.equal(shouldRestart({ ...quiet, now: Date.parse('2026-11-12T22:01:00.000Z') }), true, 'exactly one minute is enough')
 })
 
-function reloadFixture(kept = true) {
+function reloadFixture(kept = true, integrations: Pick<IntegrationHost, 'blocksCodeReload'> = { blocksCodeReload: () => false }) {
   const calls: string[] = []
   const timers = new Set<() => void>()
   let active = false, unknown = false, speaking = false
@@ -63,6 +64,7 @@ function reloadFixture(kept = true) {
   let onScan: () => void = () => {}
   const stop = startCodeReload({
     kept,
+    integrations,
     busy: () => {
       calls.push('busy')
       if (unknown) throw Error('Cannot read reviews')
@@ -121,6 +123,47 @@ test('busy or unreadable hosts skip the scan; quiet hosts scan once and retry wi
   reload.tick()
   assert.deepEqual(reload.calls, ['busy', 'scan', 'busy', 'scan', 'busy', 'scan'])
   assert.equal(reload.timers.size, 1)
+})
+
+test('active or unreadable integration work vetoes both reload checks until it finishes', async (t) => {
+  const root = temporaryDirectory(t)
+  let active = true, unknown = false
+  const integrations = await IntegrationHost.load({
+    live: false, dataRoot: () => root, changed: () => {}, connected: () => false,
+    hobkin: () => assert.fail('no running app'), snapshotWork: () => undefined,
+    integrations: [{
+      folder: 'reload-idle',
+      manifest: { id: 'reload-idle', name: 'Idle', line: 'No blocker', commands: {}, screens: [] },
+    }, {
+      folder: 'reload-room',
+      manifest: { id: 'reload-room', name: 'Room', line: 'Test room', commands: {}, screens: [] },
+      host: () => ({
+        pauseBlocker() {
+          if (unknown) throw Error('Cannot read activity')
+          return active ? 'Finish the conference first.' : undefined
+        },
+      }),
+    }],
+  })
+  afterTest(t, () => integrations.close())
+  const reload = reloadFixture(true, integrations)
+  reload.tick()
+  assert.deepEqual(reload.calls.splice(0), ['busy'], 'an active conference prevents scanning')
+  active = false
+  reload.duringScan(() => { active = true })
+  reload.tick()
+  assert.deepEqual(reload.calls.splice(0), ['busy', 'scan', 'busy'], 'new work prevents speech retirement and restart')
+  active = false
+  reload.duringScan(() => { unknown = true })
+  reload.tick()
+  assert.deepEqual(reload.calls.splice(0), ['busy', 'scan', 'busy'], 'failed checks are not idle')
+  reload.tick()
+  assert.deepEqual(reload.calls.splice(0), ['busy'], 'unreadable activity prevents scanning too')
+  unknown = false
+  reload.duringScan(() => {})
+  reload.tick()
+  assert.deepEqual(reload.calls, ['busy', 'scan', 'busy', 'retire', 'restart'])
+  assert.equal(reload.timers.size, 0)
 })
 
 test('a settled candidate must pass the final quiet check and retire speech before a one-shot restart', () => {

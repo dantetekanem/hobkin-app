@@ -14,6 +14,8 @@ export interface ResearchPolicy {
   isolated?: boolean
   reportOnly?: boolean
   requireSources?: boolean
+  /** Host-derived, never accepted from a participant or an invitation. */
+  prepared?: boolean
   outputs?: string[]
 }
 export interface CreateRoom extends ResearchPolicy { title: string; goal: string; project: string; minutes: number; invites: Invite[]; web: boolean }

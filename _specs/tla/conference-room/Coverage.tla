@@ -11,31 +11,33 @@
 EXTENDS Naturals, TLAPS
 
 \* Project the last preparer, two distinct subjects and one late question.
-\* screened denotes the validated partition of every supplied batch; in a
-\* file-only room it denotes the independent research pass. agreed=2
+\* screened denotes the full fresh pass. prepared instead means an exact
+\* private opening capability bound to every seat before admission. agreed=2
 \* abstracts the last independent approval. The journal checks identities.
 \* Rejection, evidence gaps and adoption all count as dispositions, not truth.
 \* This checks structural completion, not the quality of an author's analysis.
-VARIABLES stage, isolated, prior, screened, sealed, shared, total, covered,
+VARIABLES stage, isolated, prior, prepared, screened, sealed, shared, total, covered,
           edition, agreed, signedEdition, reportOnly, output, work
-policy == <<isolated, prior, reportOnly>>
+policy == <<isolated, prior, reportOnly, prepared>>
 prep == <<screened, sealed, shared>>
 agenda == <<total, covered>>
 draft == <<edition, agreed, signedEdition>>
 result == <<output, work>>
 vars == <<stage, policy, prep, agenda, draft, result>>
 Init == /\ stage = "prepare" /\ isolated \in BOOLEAN /\ prior = ~isolated
-        /\ reportOnly \in BOOLEAN /\ screened = FALSE /\ sealed = FALSE /\ shared = FALSE
+        /\ reportOnly \in BOOLEAN /\ prepared \in BOOLEAN
+        /\ (prepared => isolated /\ reportOnly)
+        /\ screened = FALSE /\ sealed = FALSE /\ shared = FALSE
         /\ total = 0 /\ covered = 0 /\ edition = 0 /\ agreed = 0 /\ signedEdition = 0
         /\ output = "none" /\ work = FALSE
 
-\* code: integrations/conference-room/facilitator.ts:35
-Screen == /\ stage = "prepare" /\ ~screened /\ screened' = TRUE
+\* code: integrations/conference-room/facilitator.ts:43
+Screen == /\ stage = "prepare" /\ ~prepared /\ ~screened /\ screened' = TRUE
           /\ UNCHANGED <<stage,policy,sealed,shared,agenda,draft,result>>
-\* code: integrations/conference-room/journal-domain.ts:202
-Seal == /\ stage = "prepare" /\ screened /\ ~sealed /\ sealed' = TRUE
+\* code: integrations/conference-room/journal-domain.ts:204
+Seal == /\ stage = "prepare" /\ (screened \/ prepared) /\ ~sealed /\ sealed' = TRUE
         /\ UNCHANGED <<stage,policy,screened,shared,agenda,draft,result>>
-\* code: integrations/conference-room/journal-domain.ts:211
+\* code: integrations/conference-room/journal-domain.ts:213
 Join == /\ stage = "prepare" /\ sealed /\ shared' = TRUE /\ stage' = "organize"
         /\ UNCHANGED <<policy,sealed,screened,agenda,draft,result>>
 \* code: integrations/conference-room/deliberation.ts:34
@@ -76,10 +78,11 @@ Next == Screen \/ Seal \/ Join \/ Organize \/ Settle \/ Raise \/ Write \/ Approv
 Spec == Init /\ [][Next]_vars
 TypeOK == /\ stage \in {"prepare","organize","live","review","complete","cancelled"}
           /\ isolated \in BOOLEAN /\ prior \in BOOLEAN /\ reportOnly \in BOOLEAN
-          /\ sealed \in BOOLEAN /\ screened \in BOOLEAN /\ shared \in BOOLEAN
+          /\ prepared \in BOOLEAN /\ sealed \in BOOLEAN /\ screened \in BOOLEAN /\ shared \in BOOLEAN
           /\ covered \in 0..3 /\ total \in 0..3 /\ edition \in 0..2 /\ agreed \in 0..2
           /\ signedEdition \in 0..2 /\ output \in {"none","sent","failed"} /\ work \in BOOLEAN
-Private == /\ (isolated => ~prior) /\ (sealed => screened) /\ (shared => sealed)
+Private == /\ (isolated => ~prior) /\ (sealed => screened \/ prepared) /\ (shared => sealed)
+           /\ (prepared => isolated /\ reportOnly /\ ~screened)
            /\ (stage = "prepare" => ~shared)
            /\ (stage \notin {"prepare","cancelled"} => shared)
 Complete == /\ covered <= total /\ (agreed > 0 => signedEdition = edition)

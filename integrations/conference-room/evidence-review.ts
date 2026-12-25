@@ -1,10 +1,7 @@
 /** The authorized source stays on the temporary branch. Persist conclusions and
  * coverage, not a second copy of the database or the private screening scratchpad. */
-export interface Sources {
-  origin:string
-  reference:string
-  records:{ id:string; text:string }[]
-}
+import type { Sources } from './sources.ts'
+export type { Sources }
 type Row = Sources['records'][number]
 
 export function batches(rows: Row[]) {
@@ -44,7 +41,7 @@ export class Evidence {
   constructor(sources?:Sources) {
     this.sources=sources
     this.rows=new Map(sources?.records.map(row=>[row.id,row]))
-    this.pages=batches(sources?.records??[])
+    this.pages=sources?.prepared ? [] : batches(sources?.records??[])
     if (sources) {
       for (const text of [sources.reference,...sources.records.map(r=>r.text)]) {
         for (const raw of addresses(text)) {

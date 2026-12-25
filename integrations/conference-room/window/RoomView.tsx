@@ -287,7 +287,7 @@ export function RoomView({ room, connected, back, requestDelete }: {
       </div>
       <div className="cr-room-facts">
         <span><Icon name="clock"/> {room.minutes} min {room.deadline && !isArchived(room.status) && !expired ? <>· ends <time dateTime={dateTime(room.deadline)}>{clockTime.format(room.deadline)}</time></> : null}</span>
-        {agenda && room.isolated && <span><Icon name="notebook"/> Fresh research</span>}
+        {agenda && room.isolated && <span><Icon name="notebook"/> {room.prepared ? 'Completed research' : 'Fresh research'}</span>}
         {agenda && room.reportOnly && <span><Icon name="proposal"/> Report only</span>}
         {isArchived(room.status) && <span><Icon name="archive"/> {shortDate.format(room.createdAt)} · Read only</span>}
         {issue && <button type="button" className="cr-link" onClick={() => select('report', issue.id)}>{room.status === 'cancelled' ? 'Cancellation details' : 'Why paused?'}</button>}

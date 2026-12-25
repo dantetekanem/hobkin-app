@@ -3275,6 +3275,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
   const stopCodeReload = startCodeReload({
     kept,
     busy,
+    integrations: loadedIntegrations,
     scan: () => hostCode(startedAt),
     retire: () => speech.retire(),
     restart: (code) => {
