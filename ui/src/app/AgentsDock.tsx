@@ -161,6 +161,10 @@ export function AgentsDock() {
   }
 
   const backToInput = () => {
+    const view = useView.getState()
+    if (view.previewReturn !== null || view.previewFrom !== null) endAgentPreview()
+    else view.closeAgentCanvas()
+    if (useView.getState().screen !== 'agent') list.current?.scrollTo({ top: 0, behavior: still ? 'auto' : 'smooth' })
     focusInput()
   }
 
@@ -214,6 +218,7 @@ export function AgentsDock() {
               // Reached only by Down from an empty message (011 A11). Tab passes by, so it never swaps the canvas.
               tabIndex={-1}
               data-agents-dock
+              data-entry-agent={at === null ? agents[0]?.id : undefined}
               // Four rows tall, with room for the headers and the line between the groups. The fades at the edges say the
               // list goes on, instead of a row cut in half. A list that goes on nowhere has no fade to draw.
               className="group/dock overflow-x-hidden overflow-y-auto outline-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
@@ -225,36 +230,34 @@ export function AgentsDock() {
                     : undefined,
               }}
               onScroll={measure}
-              onFocus={() => {
-                if (at === null) select(0, 1)
-              }}
               onBlur={(event) => {
                 const next = event.relatedTarget
-                if (next instanceof Element && next.closest('[data-canvas-screen^="agent:"]')) {
-                  const view = useView.getState()
-                  if (view.openAgent) view.openAgentCanvas(view.openAgent)
-                  return
-                }
+                // Losing the window isn't leaving the list.
+                if (!next && !document.hasFocus()) return
                 // The Stop confirmation, an agent's model choice, or its right-click menu takes the keyboard for a moment.
                 if (useAgentControl.getState().target) return
                 if (next instanceof Element && (next.closest('[data-agent-model]') || next.closest('[data-agent-dock-menu]'))) return
-                // Leaving the list by any other road ends the preview, and the list drifts back to its top.
-                endAgentPreview()
-                list.current?.scrollTo({ top: 0, behavior: document.documentElement.dataset.motion === 'still' ? 'auto' : 'smooth' })
+                // Only Escape or Up cancels a walk. Moving focus elsewhere keeps what the user is reading.
+                const view = useView.getState()
+                if (view.screen === 'agent' && view.openAgent && (view.previewReturn !== null || view.previewFrom !== null)) {
+                  view.openAgentCanvas(view.openAgent)
+                }
               }}
               onKeyDown={(event) => {
-                const current = at ?? 0
-                if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                // Restored focus can have no selection. Never act on an unselected row.
+                if (event.key === 'Escape' || (at === null && event.key === 'ArrowUp')) backToInput()
+                else if (at === null && event.key === 'ArrowDown') select(0, 1)
+                else if (at === null) return
+                else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
                   // Up from the first agent goes back to the input, the way the list was entered.
-                  const next = stepped(current, event.key, agents.length)
+                  const next = stepped(at, event.key, agents.length)
                   if (next === 'input') backToInput()
-                  else if (next !== current) select(next, event.key === 'ArrowDown' ? 1 : -1)
+                  else if (next !== at) select(next, event.key === 'ArrowDown' ? 1 : -1)
                 } else if (event.key === 'Enter' && event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
-                  addPreviewToGrid(agents[current]!.id)
-                } else if (event.key === 'Enter') enter(current)
-                else if (event.key === 'Escape') backToInput()
-                else if (event.key === 'x' && !event.metaKey && !event.ctrlKey && !event.altKey) stop(agents[current]!)
-                else if (event.key === 'i' && !event.metaKey && !event.ctrlKey && !event.altKey) agentControls.interrupt(agents[current]!.id)
+                  addPreviewToGrid(agents[at]!.id)
+                } else if (event.key === 'Enter') enter(at)
+                else if (event.key === 'x' && !event.metaKey && !event.ctrlKey && !event.altKey) stop(agents[at]!)
+                else if (event.key === 'i' && !event.metaKey && !event.ctrlKey && !event.altKey) agentControls.interrupt(agents[at]!.id)
                 else return
                 event.preventDefault()
               }}
@@ -711,6 +714,10 @@ function AgentDockContextMenu({
 /** Moves the keyboard into the agents list. The input calls this when Down is pressed in an empty message. */
 export function focusAgentsDock(): boolean {
   const dock = document.querySelector<HTMLElement>('[data-agents-dock]')
-  dock?.focus()
-  return Boolean(dock)
+  if (!dock) return false
+  dock.focus()
+  // Only the deliberate keyboard command starts a preview, never a restored focus event.
+  const first = dock.dataset.entryAgent
+  if (first && document.activeElement === dock) useView.getState().previewAgent(first, 1)
+  return true
 }

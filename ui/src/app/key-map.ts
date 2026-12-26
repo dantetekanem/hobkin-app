@@ -253,8 +253,7 @@ function veilKey(key: string): KeyAction | null {
 }
 
 /**
- * Where the keyboard goes when a screen is left for `screen`. An agent's screen keeps it: the message input closes an
- * agent's screen when it takes focus, so sending the keyboard home would lose the agent just came back to.
+ * Where the keyboard goes after navigating back. An agent's screen keeps it for its own controls.
  */
 export function keyboardHomeFor(screen: ScreenId): 'canvas' | 'input' {
   return screen === 'agent' ? 'canvas' : 'input'

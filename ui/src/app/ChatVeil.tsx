@@ -48,7 +48,6 @@ export function ChatVeil() {
 
   const close = () => {
     closeVeil()
-    // Back on an agent's screen, the keyboard stays on it: the chat's input would close it.
     if (keyboardHomeFor(useView.getState().screen) === 'canvas') requestCanvasFocus()
     else focusInput()
   }

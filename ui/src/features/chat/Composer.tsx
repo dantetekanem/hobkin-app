@@ -324,9 +324,7 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
                   onChange={(event) => change({ type: 'typed', text: event.target.value })}
                   onKeyDown={onKeyDown}
                   onPaste={onPaste}
-                  onFocus={() => useView.getState().closeAgentCanvas()}
                   onPointerDown={event => {
-                    useView.getState().closeAgentCanvas()
                     // The main composer is permanently mounted, so only an actual entry warms it.
                     if (ready && event.nativeEvent.isTrusted && inMacWindow()) enterAudioConversation('main')
                   }}

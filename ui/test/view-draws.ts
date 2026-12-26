@@ -121,16 +121,27 @@ class Node {
   checked = false
   private listeners: Record<string, (event: object) => void> = {}
   addEventListener(type: string, listener: (event: object) => void, capture = false) {
-    if (!capture && (type === 'click' || type === 'change' || type === 'keydown' || type === 'paste' || type === 'pointerdown')) this.listeners[type] = listener
+    if (['focusin', 'focusout', 'pointerdown', 'input', 'click'].includes(type) || (!capture && ['keydown', 'change', 'paste'].includes(type))) {
+      this.listeners[capture ? `capture:${type}` : type] = listener
+    }
   }
   removeEventListener() {}
   press(key: string) { this.bubble('keydown', key) }
   pointerDown() { this.bubble('pointerdown') }
   paste(files: File[]) { this.bubble('paste', undefined, { clipboardData: { files } }) }
   pick(files: File[]) { this.files = files; this.bubble('change') }
-  private bubble(type: 'click' | 'change' | 'keydown' | 'paste' | 'pointerdown', key?: string, extra = {}) {
-    const event = { type, key, button: 0, target: this, preventDefault() {}, stopPropagation() {}, ...extra }
-    for (let node: Node | null = this; node; node = node.parentNode) node.listeners[type]?.(event)
+  // React DOM falls back to its legacy input listener when loaded without a browser.
+  attachEvent() {}
+  detachEvent() {}
+  input() { this.bubble('input') }
+  focusIn() { this.focus(); this.bubble('focusin') }
+  focusOut(relatedTarget: Node | null) { this.bubble('focusout', undefined, { relatedTarget }) }
+  private bubble(type: 'click' | 'change' | 'keydown' | 'paste' | 'pointerdown' | 'input' | 'focusin' | 'focusout', key?: string, extra = {}) {
+    const event = { type, key, button: 0, detail: 0, target: this, preventDefault() {}, stopPropagation() {}, ...extra }
+    const path: Node[] = []
+    for (let node: Node | null = this; node; node = node.parentNode) path.push(node)
+    for (const node of path.toReversed()) node.listeners[`capture:${type}`]?.(event)
+    for (const node of path) node.listeners[type]?.(event)
   }
   click() {
     if (this.attributes.disabled !== undefined) return

@@ -72,7 +72,7 @@ interface PaneProps {
 }
 
 /**
- * One page of the grid. A click or the keyboard in it makes its agent the open one, and its face in the header moves it
+ * One page of the grid. A press or an edit in it makes its agent the open one, and its face in the header moves it
  * onto another page (`pane.ts`).
  */
 function Pane({ agent, grid, place, split, splitOverCanvas, travels, children }: PaneProps) {
@@ -116,7 +116,9 @@ function Pane({ agent, grid, place, split, splitOverCanvas, travels, children }:
       className={cn('@container absolute isolate flex min-h-0 min-w-0 flex-col transition-opacity duration-150', lifted && 'opacity-40')}
       style={style}
       onPointerDownCapture={() => openPane(agent)}
-      onFocusCapture={() => openPane(agent)}
+      // WebKit can restore focus to a different pane on window return. Select on interaction, not focus.
+      onInputCapture={() => openPane(agent)}
+      onClickCapture={event => { if (event.detail === 0) openPane(agent) }}
       onKeyDown={split ? undefined : upToAgents}
     >
       <PaneContext.Provider value={info}>{children}</PaneContext.Provider>

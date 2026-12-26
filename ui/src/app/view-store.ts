@@ -194,7 +194,7 @@ interface ViewState {
   resizeGridCanvas: (share: number | null) => void
   openReviewFor: (reviewId: string) => void
   closeReview: (hideDiscussion?: boolean) => void
-  /** Shows an agent's canvas while the agents list has the keyboard. Leaving the list undoes it. */
+  /** Shows an agent's canvas while walking the list. Cancelling the walk undoes it. */
   previewAgent: (agentId: string, direction: 1 | -1) => void
   endAgentPreview: () => void
   /** Opens an agent's canvas to stay. */

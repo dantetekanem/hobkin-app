@@ -63,7 +63,7 @@ export function ContextMeter({ context, conversation = null }: { context: AgentC
             tabIndex={0}
             className={cn(
               'inline-flex h-7 shrink-0 cursor-default items-center gap-1.5 rounded-md px-1.5 text-[12.5px] tabular-nums whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ring',
-              TONE[meter.tone],
+              context.compacting ? 'context-compacting relative bg-primary font-semibold text-primary-foreground' : TONE[meter.tone],
             )}
           />
         }

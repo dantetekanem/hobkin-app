@@ -7,13 +7,7 @@ const view = () => useView.getState()
 /** What took the keyboard: the message input or the open screen. */
 let took: string[] = []
 
-// The message input closes an agent's screen as it takes focus, as the chat's Composer does.
-const input = {
-  focus: () => {
-    took.push('input')
-    view().closeAgentCanvas()
-  },
-}
+const input = { focus: () => took.push('input') }
 const section = { dataset: { canvasScreen: 'agent' }, focus: () => took.push('screen') }
 const page = {
   activeElement: null as unknown,

@@ -7,6 +7,24 @@
 @custom-variant dark (&:is(.dark *));
 @custom-variant no-pet (&:where([data-no-pet] *));
 
+/* Only the halo breathes. The badge and its label stay solid, including with reduced motion. */
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion='still']) .context-compacting::before {
+    content: "";
+    position: absolute;
+    inset: -4px;
+    border: 3px solid var(--primary);
+    border-radius: calc(var(--radius-md) + 4px);
+    pointer-events: none;
+    animation: context-pulse 1.8s ease-in-out infinite;
+  }
+}
+
+@keyframes context-pulse {
+  0%, 100% { opacity: 0.1; transform: scale(0.97, 0.88); }
+  50% { opacity: 0.85; transform: scale(1.02, 1.06); }
+}
+
 /* Staggered filings from a meter bar's live edge, only while its tooltip is visible. */
 @media (prefers-reduced-motion: no-preference) {
   .context-spark {

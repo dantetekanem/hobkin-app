@@ -117,7 +117,8 @@ function perform(action: KeyAction, event?: KeyboardEvent): boolean {
       } else view.disengageCanvas()
       return true
     case 'focus-input':
-      view.closeAgentCanvas()
+      // Only an agent split hides the main input. A visible chat needs no navigation.
+      if (messageInput()?.closest('[data-under-page]')) view.closeAgentCanvas()
       view.closeVeil()
       // Going home gives the chat its room back.
       view.disengageCanvas()
@@ -137,7 +138,6 @@ function perform(action: KeyAction, event?: KeyboardEvent): boolean {
       return true
     case 'close-veil':
       view.closeVeil()
-      // Back on an agent's screen, the keyboard stays on it: the message input would close it.
       if (keyboardHomeFor(useView.getState().screen) === 'canvas') requestCanvasFocus()
       else focusInput()
       return true
@@ -198,7 +198,6 @@ function perform(action: KeyAction, event?: KeyboardEvent): boolean {
         // Back in Settings, onto the button that opened the page just left.
         requestCanvasFocus(`[data-opens="${view.screen}"]`)
       } else if (keyboardHomeFor(useView.getState().screen) === 'canvas') {
-        // Back on an agent's screen, the keyboard stays on it: the message input would close it.
         requestCanvasFocus()
       } else {
         useView.getState().disengageCanvas()
