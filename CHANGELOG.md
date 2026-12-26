@@ -1,9 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.7.7 — 2026-12-26
 
+- Northern lights is a theme of the app's own, in Settings → Appearance beside Light, Dark and Follow the Mac. Thin waves of light move along the top of the window, and everything that glows goes with them, from green over teal, blue and violet to pink and back.
+- Custom themes can move. Their colors can travel through others and back, too slowly to notice a step, and a theme can bring JavaScript of its own that draws behind the window. That code runs apart from the app: it cannot reach the network or anything of yours, nothing it does slows the window down, and it shows only as strongly as your text allows. Ask hobkin for one in words.
+- See more of the agents at work. Drag the top edge of their list, under the message box, to make it taller, up to 40% of the window. The chat gives it the room, and the height stays after a restart. Double-click the edge for the usual four rows.
 - Leaving an agent is smooth again. Its page now slides out whole beside the next screen. Since agents could share a screen it had gone blank at once, and the whole page was drawn a second time just as the slide began. Slides between screens also keep moving while the window is busy.
 - Custom themes are now as see-through as Background opacity in Settings → Appearance says. A theme with a picture kept the window solid, and one with a gradient let much less through than you chose.
+- Your iPhone shows which agents run on Claude Code, with the crab beside them, and which on Antigravity, with the star. You see it in the list and in each conversation.
 - An agent can reach you on your iPhone while you are away from this Mac. It sends one short message, and only when it is stuck without you, when something is going wrong, or when you asked to be told there. A tap opens its conversation. While you use the Mac nothing goes to the phone, and what you have read here never does. Apple carries the message and cannot read it. This needs Remote on, the iPhone app, and the app's Apple push key in this Mac's keychain.
 - New conversations start with about a third of what they used to send. "Hi" to a new hobkin on Luna is about 12,000 tokens, from 35,000, and about 14,600 in the main chat, from 39,400. Routines, sessions and Work runs shrink as much. Nothing was taken away.
 - Agents load a tool when the work needs it. They start with files, the shell, search and scripts, see every other tool by name, and load one by asking for it, by using it in a script or by calling it. A reopened conversation keeps the tools it had.
