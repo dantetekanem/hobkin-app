@@ -136,6 +136,15 @@ test('part css is rewritten from what was understood', () => {
   ])
 })
 
+test('a part names the boxes of what an agent did, and leaves the ones inside them alone', () => {
+  const { rules, problems } = partCss('step { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--hb-glow) 50%, transparent) }', GREEN)
+
+  assert.deepEqual(problems, [])
+  assert.deepEqual(rules, [
+    `${THEME_ROOT} .aa-card:not(.aa-card *) {\n  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--hb-glow) 50%, transparent);\n}`,
+  ])
+})
+
 test('part css refuses what could hide, cover, move or relabel, saying why', () => {
   const cases: [css: string, why: RegExp][] = [
     // What could reach outside the part, or outside the app.

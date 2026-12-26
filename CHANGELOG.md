@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- With Northern lights on, the boxes around what an agent did, its commands, files and changes, follow the colors of the lights too. They hardly changed before. A custom theme can style them as well, as `step`.
 - A voice call from your iPhone behaves like a phone call. When the connection drops for a moment the call goes on in the same conversation, and what either of you said meanwhile is said again. Hang up, and the call ends at once. This needs the new iPhone app.
 - On an iPhone call hobkin answers a fifth of a second sooner.
 - When you add something while hobkin is still thinking, it answers both. It used to say that it hit an error.

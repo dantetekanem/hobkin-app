@@ -74,6 +74,10 @@ export const THEME_PARTS: Readonly<Record<string, Part>> = {
     selector: '[data-part="card"]',
     description: 'Cards and tiles on Home and in Settings.',
   },
+  step: {
+    selector: '.aa-card:not(.aa-card *)',
+    description: 'What an agent did, each in a box of its own: a command, the files it read, a change. The line around it is a box-shadow, `inset 0 0 0 1px`.',
+  },
   menu: {
     selector: MENU,
     description: 'Menus, choosers and popovers.',

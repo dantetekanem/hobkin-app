@@ -17,13 +17,17 @@ const BLUE = moment('#7db4ff', '#97c3ff', '#2f405b')
 const VIOLET = moment('#b29bff', '#c1afff', '#3e395b')
 const PINK = moment('#e093d8', '#e6a9e0', '#4b3750')
 
-/** The light on what stands under it: the message box and cards glow along their top edge. The main button stays gold. */
+/**
+ * The light on what stands under it: the message box and cards glow along their top edge, and the line around each thing
+ * an agent did is in its color. The main button stays gold.
+ */
 const CSS = `
 button.primary { background-color: #ffc940; color: #16181f }
 button.primary:hover { background-color: #ffd56a; color: #16181f }
 composer { border-top-color: color-mix(in srgb, var(--hb-glow) 70%, transparent); box-shadow: 0 -10px 24px -16px color-mix(in srgb, var(--hb-glow) 60%, transparent) }
 composer:focus { border-color: color-mix(in srgb, var(--hb-glow) 70%, transparent); box-shadow: 0 -10px 28px -14px color-mix(in srgb, var(--hb-glow) 70%, transparent) }
 card { border-top-color: color-mix(in srgb, var(--hb-glow) 55%, transparent); box-shadow: 0 -12px 26px -20px color-mix(in srgb, var(--hb-glow) 50%, transparent) }
+step { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--hb-glow) 50%, transparent) }
 `.trim()
 
 export const NORTHERN_LIGHTS: { palette: Palette; style: ThemeStyle } = {
