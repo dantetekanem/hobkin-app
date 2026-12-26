@@ -80,6 +80,11 @@ const BARGE_IN_TOOL_RMS = 0.055
 const BARGE_IN_TOOL_SPEECH_MS = 500
 const TOOL_BARGE_IN_GRACE_MS = 350
 const REVIEW_CONTEXT_DEBOUNCE_MS = 180
+/**
+ * A question on the phone is over after this much silence. On the Mac it takes 800 ms. Google recommends 500 to 800, and
+ * at 500 a short stop for breath already cuts a question in two.
+ */
+const PHONE_SILENCE_MS = 600
 /** A phone that lost its line has this long to come back to its call. It gives up itself after a minute. */
 const AWAY_CALL_MS = 75_000
 /** So long when an ordinary phone call or Siri had interrupted it. */
@@ -579,6 +584,7 @@ export class VoiceBridge {
         systemInstruction,
         tools,
         enableSessionResumption: false,
+        silenceMs: PHONE_SILENCE_MS,
         createSocket: (url, options) =>
           socket = new ProviderSocket(url, {
             ...options,

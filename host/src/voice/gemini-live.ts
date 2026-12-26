@@ -66,6 +66,8 @@ export interface GeminiLiveOptions {
   enableContextCompression?: boolean
   enableSessionResumption?: boolean
   proactiveAudio?: boolean
+  /** The user is done talking after this much silence. */
+  silenceMs?: number
   createSocket?: (url: string, options?: { headers?: Record<string, string> }) => GeminiLiveSocketLike
   connectTimeoutMs?: number
 }
@@ -98,6 +100,7 @@ interface GeminiServerPayload {
 
 const WS_OPEN = 1
 const DEFAULT_CONNECT_TIMEOUT_MS = 15_000
+const DEFAULT_SILENCE_MS = 800
 
 /**
  * Stateful WebSocket client for Google's Gemini Live API (`BidiGenerateContent`).
@@ -174,7 +177,7 @@ export class GeminiLiveClient {
               startOfSpeechSensitivity: 'START_SENSITIVITY_HIGH',
               endOfSpeechSensitivity: 'END_SENSITIVITY_LOW',
               prefixPaddingMs: 180,
-              silenceDurationMs: 800,
+              silenceDurationMs: options.silenceMs ?? DEFAULT_SILENCE_MS,
             },
             activityHandling: 'START_OF_ACTIVITY_INTERRUPTS',
           },

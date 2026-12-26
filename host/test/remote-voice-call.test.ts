@@ -308,6 +308,13 @@ test('hobkin gets a repeated question once, and an addition together with what i
   assert.match(told(provider)[0]!, /Two are working/)
 })
 
+test('on the phone a question is over after 600 ms of silence', async (t) => {
+  const mac = await ownersMac(t)
+  await calling(mac)
+  const { setup } = JSON.parse(mac.providers[0]?.sent[0] ?? '{}') as { setup?: { realtimeInputConfig: { automaticActivityDetection: { silenceDurationMs: number } } } }
+  assert.equal(setup?.realtimeInputConfig.automaticActivityDetection.silenceDurationMs, 600)
+})
+
 test('a phone that does not know calls talks as before, and its conversation ends with its session', async (t) => {
   const mac = await ownersMac(t)
   const phone = await (await mac.phone().call()).live()
