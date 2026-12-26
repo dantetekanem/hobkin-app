@@ -75,6 +75,8 @@ export async function signedDeviceRequest(
 interface RelayOptions extends DeviceApiOptions {
   onReady?: () => void
   disconnected?: (code: number) => void
+  /** Someone talks, so a dead line matters now. */
+  isCalling?: () => boolean
   dial?: (url: string, headers: Record<string, string>) => WebSocket
 }
 export interface RelayPeerHandler {
@@ -83,6 +85,16 @@ export interface RelayPeerHandler {
   lost: () => void
   absent?: (deviceId: string) => void
 }
+/** The line is asked for a sign of life this often, and is dead when none came for as long. In seconds. */
+const CHECK = { every: 30, dead: 30 }
+/** In a call. */
+const CALL_CHECK = { every: 1, dead: 3 }
+
+/** How long this Mac waits before it dials the relay again. It never gives up: a phone can reach it in no other way. */
+export function relayRetryMs(attempt: number, isCalling: boolean): number {
+  return Math.min(isCalling ? 2_000 : 30_000, 500 * 2 ** attempt) + Math.floor(Math.random() * 500)
+}
+
 /** Exclusively outbound. This socket has no server, loopback command or broadcast interface. */
 export class OutboundRelay {
   #options: RelayOptions
@@ -155,15 +167,7 @@ export class OutboundRelay {
             }
             clearTimeout(timer)
             this.#ready = true
-            let awaitingPong = false
-            ws.on('pong', () => { awaitingPong = false })
-            this.#watchdog = setInterval(() => {
-              if (this.#socket !== ws) return
-              if (awaitingPong) return this.#disconnect(1006)
-              awaitingPong = true
-              try { ws.ping() } catch { this.#disconnect(1006) }
-            }, 30_000)
-            this.#watchdog.unref()
+            this.#watch(ws)
             o.onReady?.()
             return
           }
@@ -191,6 +195,20 @@ export class OutboundRelay {
       if (err instanceof DeviceRequestError) throw err
       throw Error('Relay unavailable')
     }
+  }
+  #watch(ws: WebSocket) {
+    let sinceAsked = 0, unanswered: number | null = null
+    ws.on('pong', () => { unanswered = null })
+    this.#watchdog = setInterval(() => {
+      if (this.#socket !== ws) return
+      const { every, dead } = this.#options.isCalling?.() ? CALL_CHECK : CHECK
+      if (unanswered !== null && ++unanswered >= dead) return this.#disconnect(1006)
+      if (++sinceAsked < every) return
+      sinceAsked = 0
+      unanswered ??= 0
+      try { ws.ping() } catch { this.#disconnect(1006) }
+    }, 1_000)
+    this.#watchdog.unref()
   }
   get connecting() {
     return this.#controller !== null && !this.#ready

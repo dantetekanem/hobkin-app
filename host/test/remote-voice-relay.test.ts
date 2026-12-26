@@ -3,7 +3,7 @@ import { EventEmitter, once } from 'node:events'
 import { test } from 'node:test'
 import { WebSocket, WebSocketServer } from 'ws'
 import vectors from '#shared/test/remote-e2ee-vectors.json'
-import { DeviceRequestError, OutboundRelay } from '../src/remote/relay.ts'
+import { DeviceRequestError, OutboundRelay, relayRetryMs } from '../src/remote/relay.ts'
 import { afterTest, Client, hostFor } from './support.ts'
 
 test('connects outbound without registering the relay in local sockets or forwarding a sentinel local broadcast', async t => {
@@ -95,6 +95,34 @@ test('watchdog keeps a responsive relay online, fences a missed pong, and does n
       assert.deepEqual(disconnects, localClose ? [] : [1006]); assert.equal(ws.pings, 2)
     }
   } finally { t.mock.timers.reset() }
+})
+
+test('a dead line is noticed within four seconds in a call, and the relay is dialled again soon', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const ws = new TestRelaySocket(), disconnects: number[] = [], deviceId = vectors.device_request.device_id
+  let isCalling = true
+  const relay = new OutboundRelay({ origin: 'https://relay.invalid', deviceId, sign: () => Buffer.alloc(64), isCalling: () => isCalling,
+    fetch: async () => Response.json({ role: 'host', target_host_device_id: null, ticket: 'ab'.repeat(32), expires_at: new Date(Date.now() + 30_000).toISOString() }),
+    dial: () => ws as unknown as WebSocket, disconnected: code => disconnects.push(code),
+  })
+  t.after(() => relay.close())
+  await relay.start()
+  ws.emit('message', Buffer.from(JSON.stringify({ type: 'ready', role: 'host', device_id: deviceId })), false)
+  for (let i = 0; i < 60; i++) { t.mock.timers.tick(1_000); if (i % 3 === 0) ws.emit('pong') } // slow, but alive
+  assert.equal(relay.ready, true)
+  isCalling = false
+  ws.emit('pong'); ws.pings = 0
+  t.mock.timers.tick(30_000); assert.equal(ws.pings, 1, 'outside a call it asks as rarely as before')
+  ws.emit('pong'); isCalling = true
+  t.mock.timers.tick(4_000); assert.equal(relay.ready, false); assert.deepEqual(disconnects, [1006])
+
+  for (let attempt = 0; attempt < 40; attempt++) {
+    const [soon, later] = [relayRetryMs(attempt, true), relayRetryMs(attempt, false)]
+    assert.ok(soon > 0 && soon <= 2_500, `${soon} ms in a call`)
+    assert.ok(later > 0 && later <= 30_500, `${later} ms otherwise`)
+  }
+  assert.ok(relayRetryMs(0, true) < 1_000)
+  assert.ok(relayRetryMs(20, false) >= 30_000, 'a relay that is gone for long is not asked all the time')
 })
 
 test('ticket errors preserve HTTP denial versus transient network and server failures', async () => {

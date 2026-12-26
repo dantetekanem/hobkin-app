@@ -1,4 +1,4 @@
-import { DeviceRequestError, OutboundRelay, bindRemoteVoice } from './remote/relay.ts'
+import { DeviceRequestError, OutboundRelay, bindRemoteVoice, relayRetryMs } from './remote/relay.ts'
 import type { RestrictedActionSeat } from './remote/runtime.ts'
 import { settleDecision } from 'hobkin/src/cli/decisions.mjs'
 import { isObject as remoteRecord } from '#shared/remote/canonical.ts'
@@ -2976,16 +2976,17 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     const control = remoteOwner, registration = control?.identity.registration
     if (shutdown || ticketDenied || !control || !registration || (!dev && registration.apiBaseUrl.startsWith('http:')) || !control.access.state().enabled) return
     const scheduleRetry = () => {
-      if (attempts >= 5 || registeredRelay !== relay || !control.access.state().enabled) return
+      if (registeredRelay !== relay || !control.access.state().enabled) return
       retry = setTimeout(() => {
         if (remoteOwner === control && registeredRelay === relay && control.access.state().enabled) launchRelay()
-      }, Math.min(30_000, 500 * 2 ** attempts++) + Math.floor(Math.random() * 500))
+      }, relayRetryMs(attempts++, voiceBridgeInstance.isTalking))
       retry.unref()
     }
     const relay = registeredRelay = new OutboundRelay({
       origin: registration.apiBaseUrl,
       deviceId: registration.hostDeviceId,
       sign: control.identity.sign,
+      isCalling: () => voiceBridgeInstance.isTalking,
       onReady: () => { attempts = 0 },
       disconnected: (code) => {
         if ([1001, 1006, 1011, 1012, 1013].includes(code)) scheduleRetry()
@@ -3003,10 +3004,10 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     )
     void relay.start().catch((error) => {
       if (registeredRelay !== relay) return
-      log('Remote voice relay unavailable')
+      if (!attempts) log('Remote voice relay unavailable')
       if (error instanceof DeviceRequestError) {
         if (error.status === 401 || error.status === 403) ticketDenied = true // even SIGCONT must not retry
-        else if (error.status === null || error.status >= 500) scheduleRetry()
+        else if (error.status === null || error.status === 429 || error.status >= 500) scheduleRetry()
       }
     })
   }
