@@ -44,7 +44,7 @@ const entries = {
   'routines.groups.monthly': bool(null),
   'routines.groups.once': bool(null),
   'routines.groups.annual': bool(null),
-  themeChoice: choice('system', 'system', 'light', 'dark'),
+  themeChoice: choice('system', 'system', 'light', 'dark', 'northern-lights'),
   agents: integer(2, 1, 100, 1, localMirror, 'work agents N; work status'),
   dailyTokens: integer(100_000_000, 10_000_000, 200_000_000, 10_000_000, localMirror, 'work tokens N; work status'),
   usageEvents: { ...bool(true, localMirror, 'telemetry upload status|on|off'), note: 'Local window fallback only; live host upload consent is independently controlled.' },

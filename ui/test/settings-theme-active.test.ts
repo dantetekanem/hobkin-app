@@ -7,6 +7,7 @@ test('Settings names the active theme: the custom title, or the base theme in us
   assert.equal(activeThemeLabel({ kind: 'custom', name: null }, 'dark'), 'Custom', 'an unnamed custom theme still shows a title')
   assert.equal(activeThemeLabel({ kind: 'light' }, 'dark'), 'Light')
   assert.equal(activeThemeLabel({ kind: 'dark' }, 'light'), 'Dark')
+  assert.equal(activeThemeLabel({ kind: 'northern-lights' }, 'dark'), 'Northern lights')
   assert.equal(activeThemeLabel({ kind: 'system' }, 'dark'), 'Following the Mac, dark now')
   assert.equal(activeThemeLabel({ kind: 'system' }, 'light'), 'Following the Mac, light now')
 })

@@ -1,11 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { paletteProblems, type AppearanceRequest, type BuiltInTheme, type Palette } from '#shared/protocol/appearance.ts'
+import { NORTHERN_LIGHTS_SCENE } from '#shared/protocol/northern-lights.ts'
 import { STALE_THEME_SNAPSHOT, themeSnapshotText, type KeptTheme, type KeptThemes } from '#shared/protocol/theme-history.ts'
 import { THEME_PARTS, THEME_PART_PROPERTIES } from '#shared/protocol/theme-parts.ts'
+import { themeStyleScenes, type SceneReport, type SceneState } from '#shared/protocol/theme-scene.ts'
 import { asThemeStyle, splitLineColors, themeStyleImages, themeStyleProblems, type ThemeStyle } from '#shared/protocol/theme-style.ts'
 import { AppearanceFile, type ThemeImageType } from './appearance-file.ts'
 import { decodeAppearanceStyle, encodeAppearanceStyle, type AppearanceStyle } from './appearance-style.ts'
+import { builtInScene } from './theme-scene.ts'
 import {
   NO_THEMES,
   decodeThemeHistory,
@@ -24,8 +27,8 @@ const NEUTRAL: Palette = { background: '#0e0f13', surface: '#17191f', text: '#f0
 
 const reason = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
-/** How long an image no theme uses is kept, so one kept for a theme still being built is there when it is set. */
-const IMAGE_GRACE_MS = 60 * 60 * 1000
+/** How long an image or a scene no theme uses is kept, so one kept for a theme still being built is there when it is set. */
+const UNUSED_GRACE_MS = 60 * 60 * 1000
 
 const encodeThemeStyle = (style: ThemeStyle) => `${JSON.stringify(style, null, 2)}\n`
 
@@ -48,13 +51,15 @@ function themeGuide(): string {
  * The theme hobkin last set for the app (#50), and every custom theme it made, kept newest first (020-settings).
  * With a canonical file, save before telling the window. Each request gets a new id, so a window that reconnects does
  * not apply one twice. The theme on now is `client/custom.css` (its colors and lines) and `client/custom-style.json`
- * (the rest of its look, 084-theme-styles); `client/themes.json` holds the kept ones, with their names, and
- * `client/theme-images/` the images their backdrops use.
+ * (the rest of its look, 084-theme-styles); `client/themes.json` holds the kept ones, with their names,
+ * `client/theme-images/` the images their backdrops use, and `client/theme-scenes/` the code of their scenes.
  */
 export class Appearance {
   state: AppearanceRequest | null = null
   style: AppearanceStyle | null = null
   private history: ThemeHistory = NO_THEMES
+  /** What the window last said of the scene of the theme on now. */
+  private scene: SceneReport | null = null
   private cachedKept: { history: ThemeHistory; showing: boolean; value: KeptThemes } | null = null
   private readonly onChange: () => void
   private readonly file?: AppearanceFile
@@ -108,7 +113,7 @@ export class Appearance {
 
     // The style's line colors go beside the five colors, where the theme has always kept its lines.
     const { style: themeStyle, border, borderStrong } = splitLineColors(requested)
-    this.requireImages(themeStyle)
+    this.requireKept(themeStyle)
 
     const style = this.save({
       palette,
@@ -192,7 +197,7 @@ export class Appearance {
    */
   keepImage({ type, bytes }: { type: ThemeImageType; bytes: Uint8Array }): { id: string; type: ThemeImageType; bytes: number } {
     const id = this.canonical().writeImage(bytes, type)
-    this.pruneImages()
+    this.pruneUnused()
     return { id, type, bytes: bytes.length }
   }
 
@@ -201,6 +206,39 @@ export class Appearance {
     const image = this.canonical().readImage(id)
     if (!image) throw Error(`No theme image has the id ${id}.`)
     return { id, type: image.type, data: image.bytes.toString('base64') }
+  }
+
+  /** Keeps a scene's code for a theme (`readThemeScene` read it), and answers its id for `scene.code`. As an image, it goes an hour later when no theme uses it. */
+  keepScene(code: string): { id: string; bytes: number } {
+    const id = this.canonical().writeScene(code)
+    this.pruneUnused()
+    return { id, bytes: Buffer.byteLength(code, 'utf8') }
+  }
+
+  /** A scene's code: one of the app's own or a kept one. */
+  sceneCode(id: string): { id: string; code: string } {
+    const code = builtInScene(id) ?? this.canonical().readScene(id)
+    if (code === null) throw Error(`No theme scene has the id ${id}.`)
+    return { id, code }
+  }
+
+  /** The window says what became of a scene. One about a scene that is not on is late, and changes nothing. */
+  sceneReport(report: SceneReport): { ok: true } {
+    if (report.id === this.sceneOn()) this.scene = report
+    return { ok: true }
+  }
+
+  /** What became of the scene of the theme on now, or null when it has none. */
+  sceneState(): SceneState {
+    const id = this.sceneOn()
+    if (!id) return null
+    if (!this.scene) return { id, state: 'waiting', words: 'The window has not said yet. Look again in a few seconds.' }
+    return { id, state: this.scene.drawing ? 'drawing' : 'stopped', words: this.scene.words ?? null }
+  }
+
+  private sceneOn(): string | null {
+    if (this.state?.use) return this.state.use === 'northern-lights' ? NORTHERN_LIGHTS_SCENE : null
+    return themeStyleScenes(this.style?.themeStyle)[0] ?? null
   }
 
   /** How to build a theme, for hobkin to read before it does. */
@@ -217,6 +255,7 @@ export class Appearance {
     const palette = this.style?.palette ?? NEUTRAL
     this.file?.remove()
     this.style = null
+    this.scene = null
     this.state = { id: Math.max(Date.now(), (this.state?.id ?? 0) + 1), name: null, palette, use: theme }
     this.onChange()
     return { ok: true }
@@ -244,10 +283,13 @@ export class Appearance {
     return themeStyle ? { ...saved, themeStyle } : saved
   }
 
-  /** The images a style uses must be kept already: the window reads them from here. */
-  private requireImages(style: ThemeStyle | null): void {
+  /** The images and the scene a style uses must be kept already: the window reads them from here. */
+  private requireKept(style: ThemeStyle | null): void {
     for (const id of themeStyleImages(style)) {
       if (!this.file?.hasImage(id)) throw Error(`No theme image has the id ${id}. Keep the image with appearance.image first.`)
+    }
+    for (const id of themeStyleScenes(style)) {
+      if (builtInScene(id) === null && !this.file?.readScene(id)) throw Error(`No theme scene has the id ${id}. Keep its code with appearance.scene first.`)
     }
   }
 
@@ -307,21 +349,25 @@ export class Appearance {
     } catch (error) {
       this.log(`Could not save the kept themes: ${reason(error)}`)
     }
-    this.pruneImages()
+    this.pruneUnused()
   }
 
-  /** Deletes the kept images no theme uses, once nothing has used them for an hour. One that cannot go is said, never thrown. */
-  private pruneImages(): void {
+  /** Deletes the kept images and scenes no theme uses, once nothing has used them for an hour. One that cannot go is said, never thrown. */
+  private pruneUnused(): void {
     if (!this.file) return
-    const keptThemesUse = this.history.themes.flatMap((theme) => themeStyleImages(theme.style))
-    const used = new Set([...keptThemesUse, ...themeStyleImages(this.style?.themeStyle)])
-    const keptBefore = this.now().getTime() - IMAGE_GRACE_MS
+    const styles = [...this.history.themes.map((theme) => theme.style), this.style?.themeStyle]
+    const images = new Set(styles.flatMap(themeStyleImages))
+    const scenes = new Set(styles.flatMap(themeStyleScenes))
+    const keptBefore = this.now().getTime() - UNUSED_GRACE_MS
     try {
       for (const { id, at } of this.file.listImages()) {
-        if (!used.has(id) && at < keptBefore) this.file.removeImage(id)
+        if (!images.has(id) && at < keptBefore) this.file.removeImage(id)
+      }
+      for (const { id, at } of this.file.listScenes()) {
+        if (!scenes.has(id) && at < keptBefore) this.file.removeScene(id)
       }
     } catch (error) {
-      this.log(`Could not tidy the theme images: ${reason(error)}`)
+      this.log(`Could not tidy the theme images and scenes: ${reason(error)}`)
     }
   }
 
@@ -335,6 +381,7 @@ export class Appearance {
 
   private publish(style: AppearanceStyle, name?: string | null, knownPhoto?: 'milky-way' | null): number {
     const photo = knownPhoto !== undefined ? knownPhoto : this.file?.readPhoto()
+    if (themeStyleScenes(style.themeStyle)[0] !== this.sceneOn()) this.scene = null
     this.style = style
     this.state = {
       id: Math.max(Date.now(), (this.state?.id ?? 0) + 1),

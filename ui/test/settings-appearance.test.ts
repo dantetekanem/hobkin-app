@@ -203,7 +203,7 @@ test('the store loads settings saved at version 1 without losing them', async ()
     } finally { stop() }
 
     const { mock } = await import('bun:test')
-    mock.module('@/lib/host/client.ts', () => ({ hostStore: { getState: () => ({ home: null, epoch: 0, appearance: null }), subscribe: () => () => {} }, runCommand: async () => ({ ok: true }) }))
+    mock.module('@/lib/host/client.ts', () => ({ hostStore: { getState: () => ({ home: null, epoch: 0, appearance: null }), subscribe: () => () => {} }, getLiveHostAddress: () => null, runCommand: async () => ({ ok: true }) }))
     const globals = ['document', 'matchMedia', 'localStorage'].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const)
     const properties = new Map<string, string>()
     const classes = new Set(['dark'])

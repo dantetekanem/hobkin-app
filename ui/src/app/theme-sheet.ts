@@ -1,12 +1,17 @@
 import { channels, type Background, type Palette } from '#shared/protocol/appearance.ts'
-import { imageVeil, themeStylesheet } from '#shared/protocol/theme-sheet.ts'
+import { scenePalettes } from '#shared/protocol/theme-scene.ts'
+import { imageVeil, sceneColors, shiftVariables, themeStylesheet } from '#shared/protocol/theme-sheet.ts'
 import { themeStyleImages, type ThemeStyle } from '#shared/protocol/theme-style.ts'
-import { hostStore, runCommand } from '@/lib/host/client.ts'
+import { getLiveHostAddress, hostStore, runCommand } from '@/lib/host/client.ts'
+import { sceneKeeper } from './theme-scene.ts'
+import { moveColors } from './theme-shift.ts'
+import { windowStage } from './theme-stage.ts'
 
 /**
- * Draws a custom theme's style (084-theme-styles) as one stylesheet the app writes itself from the checked style, and
- * reads the theme's backdrop image from the host: the window loads no image from anywhere else. Until the image is
- * read the theme shows without it, then it fades in under the veil it needs.
+ * Draws a theme's style (084-theme-styles) as one stylesheet the app writes itself from the checked style, and reads
+ * the theme's backdrop image from the host: the window loads no image from anywhere else. Until the image is read the
+ * theme shows without it, then it fades in under the veil it needs. What of the theme moves starts and stops here:
+ * its colors (`theme-shift.ts`) and its scene (`theme-scene.ts`).
  */
 
 const SHEET_ID = 'hb-theme-style'
@@ -29,6 +34,22 @@ interface Shown {
 const images = new Map<string, ReadImage>()
 const pending = new Map<string, Promise<void>>()
 let shown: Shown | null = null
+let stopColors: () => void = () => {}
+
+const scene = sceneKeeper({
+  window,
+  document,
+  stage: windowStage,
+  host: {
+    address: () => getLiveHostAddress()?.url.replace(/^ws/, 'http').replace(/\/$/, '') ?? null,
+    code: async (id) => (await runCommand('appearance.scene-code', { id })).code,
+    // An older host has no use for it.
+    report: (report) => void runCommand('appearance.scene-report', report).catch(() => {}),
+    onOpen: (opened) => hostStore.subscribe((state, before) => {
+      if (state.link === 'open' && before.link !== 'open') opened()
+    }),
+  },
+})
 
 /** The page's theme stylesheet, added the first time a style is drawn. */
 function sheet(): HTMLStyleElement {
@@ -40,11 +61,18 @@ function sheet(): HTMLStyleElement {
   return element
 }
 
-/** Draws the style over the custom colors, or takes it away when there is no custom theme or it has no style. */
+/** Holds the colors that move and takes them off the page, before a theme's colors are put on it. */
+export function stopThemeColors(): void {
+  stopColors()
+  stopColors = () => {}
+}
+
+/** Draws the style over the theme's colors, or takes it away when there are none or it has no style. */
 export function showThemeStyle(palette: Palette | null, style: ThemeStyle | null, background: Background | null): void {
   const root = document.documentElement
   if (!palette || !style) {
     shown = null
+    scene.show(null)
     delete root.dataset.themeStyle
     // Nothing to take away when no style was ever drawn, so a theme without one never adds the element.
     const drawn = document.getElementById?.(SHEET_ID)
@@ -55,6 +83,11 @@ export function showThemeStyle(palette: Palette | null, style: ThemeStyle | null
   shown = { palette, style, photo: background?.kind === 'photo' }
   root.dataset.themeStyle = ''
   draw(shown)
+  scene.show(style.scene && !shown.photo ? { ...style.scene, palettes: scenePalettes(palette, style) } : null, sceneColors(palette, style.colors))
+  if (style.shift) {
+    const round = { key: JSON.stringify([palette, style.colors, style.shift]), seconds: style.shift.seconds, steps: shiftVariables(palette, style) }
+    stopColors = moveColors(round, { window, style: root.style, stage: windowStage }, scene.color)
+  }
 }
 
 function draw(theme: Shown): void {
@@ -131,4 +164,9 @@ async function measure(url: string): Promise<ReadImage['pixels']> {
 const stopWatching = hostStore.subscribe((state, before) => {
   if (state.link === 'open' && before.link !== 'open' && shown) draw(shown)
 })
-import.meta.hot?.dispose(() => stopWatching())
+// A hot update draws the theme again, so what this copy started stops first.
+import.meta.hot?.dispose(() => {
+  stopWatching()
+  stopThemeColors()
+  scene.show(null)
+})

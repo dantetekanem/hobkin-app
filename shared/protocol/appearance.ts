@@ -34,9 +34,10 @@ export const MILKY_WAY_PHOTO = {
   license: 'https://creativecommons.org/licenses/by/4.0/',
 } as const
 
-/** The themes the app has of its own: follow the Mac's light or dark setting, or stay light, or stay dark. */
-export const BUILT_IN_THEMES = ['system', 'light', 'dark'] as const
+/** The themes the app has of its own: follow the Mac's light or dark setting, stay light, stay dark, or northern lights over dark (`northern-lights.ts`). */
+export const BUILT_IN_THEMES = ['system', 'light', 'dark', 'northern-lights'] as const
 export type BuiltInTheme = (typeof BUILT_IN_THEMES)[number]
+export const isBuiltInTheme = (value: unknown): value is BuiltInTheme => (BUILT_IN_THEMES as readonly unknown[]).includes(value)
 
 export interface AppearanceRequest extends BorderColors {
   id: number

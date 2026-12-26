@@ -1,6 +1,8 @@
 import { constants, closeSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
-import { isAbsolute, join } from 'node:path'
+import { basename, isAbsolute, join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
+import { Script } from 'node:vm'
+import { SCENE_MAX_BYTES } from '#shared/protocol/theme-scene.ts'
 import { THEME_IMAGE_ID } from '#shared/protocol/theme-style.ts'
 import { decodeAppearanceStyle, encodeAppearanceStyle } from './appearance-style.ts'
 import { readForViewerRaw } from './files.ts'
@@ -14,8 +16,11 @@ export const THEME_IMAGE_MAX_BYTES = 8 * 1024 * 1024
 /** The images a theme keeps, by type, and the extension each is kept under. SVG is refused: it can carry script. */
 export const THEME_IMAGE_TYPES = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/avif': 'avif' } as const
 export type ThemeImageType = keyof typeof THEME_IMAGE_TYPES
-const IMAGE_ID = new RegExp(THEME_IMAGE_ID)
+/** An image and a scene's code are both named by a hash of what they hold. */
+const KEPT_ID = new RegExp(THEME_IMAGE_ID)
+const keptId = (content: Uint8Array | string) => createHash('sha256').update(content).digest('hex').slice(0, 16)
 const IMAGE_FILE = /^([0-9a-f]{16})\.(png|jpg|gif|webp|avif)$/
+const SCENE_FILE = /^([0-9a-f]{16})\.js$/
 
 /**
  * An image file the user named for a theme, read as the file viewer reads one: a regular file, known as an image by its
@@ -27,6 +32,20 @@ export async function readThemeImage(path: string): Promise<{ type: ThemeImageTy
     throw new Error(`${path} is not a PNG, JPEG, GIF, WebP or AVIF image, so a theme cannot use it.`)
   }
   return { type: content.type as ThemeImageType, bytes: content.bytes }
+}
+
+/** A scene's code from a file (084-theme-styles). Its syntax is read here, so what is wrong is said with its line; it never runs here. */
+export async function readThemeScene(path: string): Promise<string> {
+  const content = await readForViewerRaw(path)
+  if (content.kind !== 'text') throw new Error(`${path} is not JavaScript, so a theme cannot use it.`)
+  if (content.bytes > SCENE_MAX_BYTES) throw new Error(`A scene's code may hold at most ${SCENE_MAX_BYTES / 1024} KB. This is ${Math.ceil(content.bytes / 1024)} KB.`)
+  try {
+    new Script(`(canvas) => {${content.text}\n}`, { filename: basename(path) })
+  } catch (error) {
+    const { message, line } = error as Error & { line?: number }
+    throw new Error(`${path} is not JavaScript that runs: ${message}${line ? ` (line ${line})` : ''}.`)
+  }
+  return content.text
 }
 
 function missing(error: unknown): boolean {
@@ -109,16 +128,16 @@ export class AppearanceFile {
     if (!Object.hasOwn(THEME_IMAGE_TYPES, type) || bytes.length > THEME_IMAGE_MAX_BYTES) {
       throw new Error('Only a PNG, JPEG, GIF, WebP or AVIF image of at most 8 MB is kept.')
     }
-    const id = createHash('sha256').update(bytes).digest('hex').slice(0, 16)
+    const id = keptId(bytes)
     // Writing it again marks it new, so the hour an unused image is kept starts again.
-    this.replaceArtifact(join(this.imageDirectory(true), `${id}.${THEME_IMAGE_TYPES[type]}`), bytes)
+    this.replaceArtifact(join(this.folder('theme-images', true), `${id}.${THEME_IMAGE_TYPES[type]}`), bytes)
     return id
   }
 
   /** A kept image's bytes and type, or null when there is none by that id. */
   readImage(id: string): { type: ThemeImageType; bytes: Buffer } | null {
-    if (!IMAGE_ID.test(id)) throw new Error('A theme image id is 16 lowercase hex digits.')
-    const directory = this.imageDirectory(false)
+    if (!KEPT_ID.test(id)) throw new Error('A theme image id is 16 lowercase hex digits.')
+    const directory = this.folder('theme-images', false)
     if (!directory) return null
     for (const [type, extension] of Object.entries(THEME_IMAGE_TYPES) as [ThemeImageType, string][]) {
       const bytes = this.readBytes(join(directory, `${id}.${extension}`), THEME_IMAGE_MAX_BYTES)
@@ -129,8 +148,8 @@ export class AppearanceFile {
 
   /** Whether an image is kept by this id. */
   hasImage(id: string): boolean {
-    if (!IMAGE_ID.test(id)) return false
-    const directory = this.imageDirectory(false)
+    if (!KEPT_ID.test(id)) return false
+    const directory = this.folder('theme-images', false)
     if (!directory) return false
     for (const extension of Object.values(THEME_IMAGE_TYPES)) {
       const stat = lstatSync(join(directory, `${id}.${extension}`), { throwIfNoEntry: false })
@@ -141,19 +160,12 @@ export class AppearanceFile {
 
   /** The kept images, by id, with when each was last written. */
   listImages(): { id: string; at: number }[] {
-    const directory = this.imageDirectory(false)
-    if (!directory) return []
-    return readdirSync(directory).flatMap((name) => {
-      const id = IMAGE_FILE.exec(name)?.[1]
-      if (!id) return []
-      const stat = lstatSync(join(directory, name))
-      return stat.isFile() ? [{ id, at: stat.mtimeMs }] : []
-    })
+    return this.listKept('theme-images', IMAGE_FILE)
   }
 
   removeImage(id: string): void {
-    if (!IMAGE_ID.test(id)) throw new Error('A theme image id is 16 lowercase hex digits.')
-    const directory = this.imageDirectory(false)
+    if (!KEPT_ID.test(id)) throw new Error('A theme image id is 16 lowercase hex digits.')
+    const directory = this.folder('theme-images', false)
     if (!directory) return
     for (const extension of Object.values(THEME_IMAGE_TYPES)) {
       try { unlinkSync(join(directory, `${id}.${extension}`)) }
@@ -161,14 +173,53 @@ export class AppearanceFile {
     }
   }
 
-  /** `client/theme-images`, a regular directory of its own. Made when `create` is set; otherwise null when it is not there. */
-  private imageDirectory(create: true): string
-  private imageDirectory(create: false): string | null
-  private imageDirectory(create: boolean): string | null {
+  /** Keeps a scene's code under a hash of it, and answers its id. The same code again is the same scene. */
+  writeScene(code: string): string {
+    if (Buffer.byteLength(code, 'utf8') > SCENE_MAX_BYTES) throw new Error(`A scene's code may hold at most ${SCENE_MAX_BYTES / 1024} KB.`)
+    const id = keptId(code)
+    this.replaceArtifact(join(this.folder('theme-scenes', true), `${id}.js`), code)
+    return id
+  }
+
+  /** A kept scene's code, or null when there is none by that id. */
+  readScene(id: string): string | null {
+    if (!KEPT_ID.test(id)) throw new Error('A theme scene id is 16 lowercase hex digits.')
+    const directory = this.folder('theme-scenes', false)
+    return directory && this.readArtifact(join(directory, `${id}.js`), SCENE_MAX_BYTES)
+  }
+
+  /** The kept scenes, by id, with when each was last written. */
+  listScenes(): { id: string; at: number }[] {
+    return this.listKept('theme-scenes', SCENE_FILE)
+  }
+
+  removeScene(id: string): void {
+    if (!KEPT_ID.test(id)) throw new Error('A theme scene id is 16 lowercase hex digits.')
+    const directory = this.folder('theme-scenes', false)
+    if (!directory) return
+    try { unlinkSync(join(directory, `${id}.js`)) }
+    catch (error) { if (!missing(error)) throw error }
+  }
+
+  private listKept(folder: 'theme-images' | 'theme-scenes', named: RegExp): { id: string; at: number }[] {
+    const directory = this.folder(folder, false)
+    if (!directory) return []
+    return readdirSync(directory).flatMap((name) => {
+      const id = named.exec(name)?.[1]
+      if (!id) return []
+      const stat = lstatSync(join(directory, name))
+      return stat.isFile() ? [{ id, at: stat.mtimeMs }] : []
+    })
+  }
+
+  /** `client/theme-images` or `client/theme-scenes`, a regular directory of its own. Made when `create` is set; otherwise null when it is not there. */
+  private folder(name: 'theme-images' | 'theme-scenes', create: true): string
+  private folder(name: 'theme-images' | 'theme-scenes', create: false): string | null
+  private folder(name: 'theme-images' | 'theme-scenes', create: boolean): string | null {
     if (!this.checkDirectory(create)) return null
-    const directory = join(this.directory, 'theme-images')
+    const directory = join(this.directory, name)
     try {
-      if (!lstatSync(directory).isDirectory()) throw new Error('Theme images must be in a regular directory.')
+      if (!lstatSync(directory).isDirectory()) throw new Error(`${name} must be a regular directory.`)
     } catch (error) {
       if (!missing(error)) throw error
       if (!create) return null

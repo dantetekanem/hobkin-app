@@ -1,11 +1,11 @@
 import { createStore } from 'zustand/vanilla'
-import type { BuiltInTheme } from '#shared/protocol/appearance.ts'
+import { isBuiltInTheme, type BuiltInTheme } from '#shared/protocol/appearance.ts'
 
-// Keep the base choice distinct from the first-paint color under a custom palette.
+// Keep the base choice distinct from the first-paint color, which is light or dark under a palette of any theme.
 function cachedBaseTheme(): BuiltInTheme {
   try {
     const value = localStorage.getItem('hobkin-base-theme') ?? localStorage.getItem('hobkin-theme')
-    return value === 'light' || value === 'dark' ? value : 'system'
+    return isBuiltInTheme(value) ? value : 'system'
   } catch { return 'system' }
 }
 
@@ -17,7 +17,7 @@ const restorers = new Set<() => void>()
 
 /** Restore the preference without issuing an appearance command or discarding custom colors. */
 export function applyBaseTheme(value: unknown) {
-  const next = value === 'light' || value === 'dark' ? value : 'system'
+  const next = isBuiltInTheme(value) ? value : 'system'
   if (next === baseTheme.getState()) return
   baseTheme.setState(next, true)
   for (const restore of restorers) restore()

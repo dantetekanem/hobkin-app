@@ -5,6 +5,8 @@ import { BACKUP_CADENCES, BACKUP_LIMIT_MAX, type BackupState } from '../backup/t
 import type { IntegrationsState } from '../integrations/wire.ts'
 import type { ExtensionsState, SkillFile, SkillsState } from '../pi-resources/wire.ts'
 import { BUILT_IN_THEMES, paletteProblems, type Palette } from '../protocol/appearance.ts'
+import { NORTHERN_LIGHTS_SCENE } from '../protocol/northern-lights.ts'
+import type { SceneState } from '../protocol/theme-scene.ts'
 import { THEME_IMAGE_ID, THEME_STYLE, themeStyleSemanticProblems, type ThemeStyle } from '../protocol/theme-style.ts'
 import type { CatchUpState } from '../protocol/reports.ts'
 import { DREAM_MODES, DREAM_SCHEDULES, DREAM_TIERS, type DreamRunResult, type DreamStatus, type DreamUndoResult } from '../protocol/dream.ts'
@@ -1294,7 +1296,7 @@ export const COMMANDS = {
   },
   'appearance.set': {
     description:
-      "Set the app's theme. `palette` is five colors, each #rrggbb: `background`, `surface` (cards), `text`, `muted` (secondary text), `accent`. Text and muted text must read on the background and on cards (4.5 to 1), or it is refused with the ratio so you can retry. `style` sets the rest of the look: fonts, text size and case, corners, line width and style, buttons, shadows and glow, scanlines, a backdrop gradient, pattern or image, and CSS for named parts; read appearance.guide before using it. `name` names the theme, and `asked` carries the user's own words for it, such as what follows \"Build a theme:\". Every theme is kept, so the user can go back to it later (appearance.themes). Use it when the user asked for a theme, such as a Matrix one or an old terminal.",
+      "Set the app's theme. `palette` is five colors, each #rrggbb: `background`, `surface` (cards), `text`, `muted` (secondary text), `accent`. Text and muted text must read on the background and on cards (4.5 to 1), or it is refused with the ratio so you can retry. `style` sets the rest of the look: fonts, text size and case, corners, line width and style, buttons, shadows and glow, scanlines, a backdrop gradient, pattern or image, colors that move, art drawn by the theme's own JavaScript, and CSS for named parts; read appearance.guide before using it. `name` names the theme, and `asked` carries the user's own words for it, such as what follows \"Build a theme:\". Every theme is kept, so the user can go back to it later (appearance.themes). Use it when the user asked for a theme, such as a Matrix one or an old terminal.",
     runs: 'host',
     args: Type.Object(
       {
@@ -1327,9 +1329,33 @@ export const COMMANDS = {
     runs: 'host',
     args: Type.Object({ id: Type.String({ pattern: THEME_IMAGE_ID }) }, { additionalProperties: false }),
   },
+  'appearance.scene': {
+    description:
+      "Keep a theme's own JavaScript, which draws moving art behind the window: a file of at most 64 KB by its `path` (a full path or one starting with ~/). It answers the code's `id`; put it in appearance.set's style as scene.code. Read appearance.guide first for what the code is given and what it cannot do, and appearance.scene-state afterwards for whether it draws.",
+    runs: 'host',
+    args: Type.Object({ path: Type.String({ pattern: '^(/|~/)', maxLength: 4096 }) }, { additionalProperties: false }),
+    hobkin: true,
+  },
+  'appearance.scene-code': {
+    description: `Read a theme scene's code by its \`id\`, such as to learn from it or change it: style.scene.code of a kept theme, or the app's own northern lights, \`${NORTHERN_LIGHTS_SCENE}\`.`,
+    runs: 'host',
+    args: Type.Object({ id: Type.String({ pattern: THEME_IMAGE_ID }) }, { additionalProperties: false }),
+    hobkin: true,
+  },
+  'appearance.scene-report': {
+    description: 'The window says what became of the scene it shows: it draws, or why it stopped.',
+    runs: 'host',
+    args: Type.Object({ id: Type.String({ pattern: THEME_IMAGE_ID }), drawing: Type.Boolean(), words: Type.Optional(words(300)) }, { additionalProperties: false }),
+  },
+  'appearance.scene-state': {
+    description: "What became of the scene of the theme on now: `state` is waiting, drawing or stopped, and `words` says why it stopped, with the line of its code. Null when the theme has no scene. Read it a few seconds after setting a theme with one.",
+    runs: 'host',
+    args: nothing,
+    hobkin: true,
+  },
   'appearance.guide': {
     description:
-      'How to build a theme: every setting appearance.set takes in `style` with its range, the parts and properties its CSS may name, what keeps text readable, and a worked terminal theme. Read it before building a theme with more than colors.',
+      'How to build a theme: every setting appearance.set takes in `style` with its range, the parts and properties its CSS may name, colors that move, code of its own, what keeps text readable, and a worked terminal theme. Read it before building a theme with more than colors.',
     runs: 'host',
     args: nothing,
     hobkin: true,
@@ -1345,7 +1371,7 @@ export const COMMANDS = {
   },
   'appearance.use': {
     description:
-      "Put the app on one of its own themes. `theme` is `system` (the default: follows the Mac, light by day and dark at night, and the way back from any custom theme), `light`, or `dark`. Use it when the user asks to go back to the default theme, to use dark mode or light mode, or to stop using a custom theme. It changes the window at once.",
+      "Put the app on one of its own themes. `theme` is `system` (the default: follows the Mac, light by day and dark at night, and the way back from any custom theme), `light`, `dark`, or `northern-lights` (dark, with lights waving along the top and colors that go with them). Use it when the user asks to go back to the default theme, to use dark mode or light mode, for the northern lights, or to stop using a custom theme. It changes the window at once.",
     runs: 'host',
     args: Type.Object(
       { theme: oneOf(BUILT_IN_THEMES), expected: Type.Optional(Type.String({ pattern: THEME_SNAPSHOT_PATTERN })) },
@@ -2491,6 +2517,10 @@ export interface CommandResults {
   'appearance.set': { ok: true }
   'appearance.image': { id: string; type: string; bytes: number }
   'appearance.image-data': { id: string; type: string; data: string }
+  'appearance.scene': { id: string; bytes: number }
+  'appearance.scene-code': { id: string; code: string }
+  'appearance.scene-report': { ok: true }
+  'appearance.scene-state': SceneState
   'appearance.guide': { guide: string }
   'appearance.photo': { ok: true }
   'appearance.use': { ok: true }

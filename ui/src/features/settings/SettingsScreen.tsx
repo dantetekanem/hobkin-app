@@ -637,6 +637,7 @@ const THEMES: readonly { value: ThemeChoice; label: string }[] = [
   { value: 'light', label: 'Light' },
   { value: 'dark', label: 'Dark' },
   { value: 'system', label: 'Follow the Mac' },
+  { value: 'northern-lights', label: 'Northern lights' },
   { value: 'custom', label: 'Custom' },
 ]
 

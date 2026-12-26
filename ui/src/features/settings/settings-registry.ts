@@ -102,8 +102,8 @@ export const SETTINGS_BLOCKS: readonly SettingsBlockMeta[] = [
     category: 'appearance',
     label: 'Day and night',
     sectionKeys: ['appearance'],
-    summary: 'Light, dark, system, or custom themes and tool activity colors.',
-    keywords: ['theme', 'dark', 'light', 'appearance', 'palette', 'colors', 'custom theme', 'follow the mac'],
+    summary: 'Light, dark, system, northern lights, or custom themes and tool activity colors.',
+    keywords: ['theme', 'dark', 'light', 'northern lights', 'aurora', 'appearance', 'palette', 'colors', 'custom theme', 'follow the mac'],
     subBlocks: [
       {
         id: 'tool-colors',

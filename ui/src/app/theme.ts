@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from 'react'
-import { borderColors } from '#shared/protocol/appearance.ts'
+import { borderColors, type BorderColors, type BuiltInTheme } from '#shared/protocol/appearance.ts'
+import { NORTHERN_LIGHTS } from '#shared/protocol/northern-lights.ts'
+import type { ThemeStyle } from '#shared/protocol/theme-style.ts'
 import { BASE_THEME_SETTINGS, DARK_PALETTE, LIGHT_PALETTE, adjustedPalette, backgroundImageCss, isDarkPalette, onAccent, type Background, type Palette } from '@/features/settings/rules.ts'
 import { themeToRestore } from '@/features/settings/kept-themes.ts'
 import { useSettings, watchAppearance } from '@/features/settings/store.ts'
@@ -7,15 +9,26 @@ import { hostStore, runCommand } from '@/lib/host/client.ts'
 import { baseTheme, onBaseThemeRestored } from './base-theme.ts'
 import { tellHostTheme } from './theme-host.ts'
 import { watchBackgroundOpacity } from './window-presentation.ts'
-import { showThemeStyle } from './theme-sheet.ts'
+import { showThemeStyle, stopThemeColors } from './theme-sheet.ts'
 
 export type Theme = 'light' | 'dark'
-/** What the user chose. `system` follows the Mac's appearance. `custom` is the user's own colors, from Settings. */
-export type ThemeChoice = Theme | 'system' | 'custom'
+/** What the user chose: a theme of the app's own, where `system` follows the Mac's appearance, or `custom`, the user's own colors from Settings. */
+export type ThemeChoice = BuiltInTheme | 'custom'
+
+/** What a theme puts over the light or dark: its five colors, lines, backdrop and the rest of its style (tokens.css mixes the other colors). */
+interface Look extends BorderColors {
+  of: ThemeChoice
+  palette: Palette
+  background: Background | null
+  style: ThemeStyle | null
+}
+const LIGHTS: Look = { of: 'northern-lights', background: null, ...NORTHERN_LIGHTS }
+/** The look on the page now, or null when it is plain light or dark. */
+let worn: Look | null = null
 
 /**
- * The same key hobkin.dev uses, so the choice reads the same everywhere. Absent means follow the Mac. With a custom
- * theme it holds the light or dark under the custom colors, so the first paint (index.html) is the nearer one.
+ * The same key hobkin.dev uses, so the choice reads the same everywhere. Absent means follow the Mac. With a theme
+ * that has its own colors it holds the light or dark under them, so the first paint (index.html) is the nearer one.
  */
 const STORAGE_KEY = 'hobkin-theme'
 const REVEAL_MS = 620
@@ -44,12 +57,20 @@ function customPalette(): Palette | null {
   return adjustedPalette(useSettings.getState().palette)
 }
 
-/** The custom theme's backdrop, or null for a flat palette background. */
-function customBackground(): Background | null {
-  return useSettings.getState().background
+function customLook(): Look | null {
+  const palette = customPalette()
+  if (!palette) return null
+  const { background, border, borderStrong, themeStyle } = useSettings.getState()
+  return { of: 'custom', palette, background, border, borderStrong, style: themeStyle }
 }
 
-const baseOf = (palette: Palette): Theme => (isDarkPalette(palette) ? 'dark' : 'light')
+/** A choice as the page shows it: light or dark, and the look over it. */
+function drawn(next: ThemeChoice): { theme: Theme; look: Look | null } {
+  const look = next === 'custom' ? customLook() : next === 'northern-lights' ? LIGHTS : null
+  if (look) return { theme: isDarkPalette(look.palette) ? 'dark' : 'light', look }
+  if (next === 'light' || next === 'dark') return { theme: next, look }
+  return { theme: system.matches ? 'dark' : 'light', look }
+}
 
 function customVars(palette: Palette): Record<string, string> {
   return {
@@ -66,27 +87,29 @@ function notify() {
   for (const listener of listeners) listener()
 }
 
-/** Shows a theme, and over it the custom colors and backdrop when there are any (tokens.css mixes the rest). */
-function apply(theme: Theme, palette: Palette | null = null, background: Background | null = null) {
+/** Shows light or dark, and the look over it when there is one. */
+function apply(theme: Theme, look: Look | null) {
   const root = document.documentElement
+  stopThemeColors()
   root.classList.toggle('dark', theme === 'dark')
   root.classList.toggle('light', theme === 'light')
   for (const name of Object.keys(customVars(DARK_PALETTE))) root.style.removeProperty(name)
   root.style.removeProperty('--hb-border')
   root.style.removeProperty('--hb-border-strong')
   root.style.removeProperty('--hb-bg-image')
-  if (palette) {
-    const borders = borderColors(useSettings.getState())
+  if (look) {
+    const borders = borderColors(look)
     if (borders?.border) root.style.setProperty('--hb-border', borders.border)
     if (borders?.borderStrong) root.style.setProperty('--hb-border-strong', borders.borderStrong)
-    for (const [name, value] of Object.entries(customVars(palette))) root.style.setProperty(name, value)
-    if (background) root.style.setProperty('--hb-bg-image', backgroundImageCss(background, palette))
+    for (const [name, value] of Object.entries(customVars(look.palette))) root.style.setProperty(name, value)
+    if (look.background) root.style.setProperty('--hb-bg-image', backgroundImageCss(look.background, look.palette))
     root.dataset.palette = 'custom'
   } else {
     delete root.dataset.palette
   }
-  // Fonts, corners, lines, buttons and the rest of the custom theme's look (084-theme-styles).
-  showThemeStyle(palette, palette ? useSettings.getState().themeStyle : null, background)
+  // Fonts, corners, lines, buttons, what moves and the rest of the look (084-theme-styles).
+  showThemeStyle(look?.palette ?? null, look?.style ?? null, look?.background ?? null)
+  worn = look
   notify()
 }
 
@@ -95,15 +118,15 @@ function apply(theme: Theme, palette: Palette | null = null, background: Backgro
  * that was used, until it covers the window. With reduced motion, or where the browser cannot do it, the
  * colors cross-fade or switch at once.
  */
-function reveal(theme: Theme, palette: Palette | null, background: Background | null = null, origin?: { x: number; y: number }) {
+function reveal(theme: Theme, look: Look | null, origin?: { x: number; y: number }) {
   const root = document.documentElement
   const still = root.dataset.motion === 'still' || (root.dataset.motion !== 'lively' && matchMedia('(prefers-reduced-motion: reduce)').matches)
-  if (still) return apply(theme, palette, background)
+  if (still) return apply(theme, look)
 
   if (!document.startViewTransition) {
     // No view transitions here: let every color ease to its new value instead.
     root.dataset.themeFade = ''
-    apply(theme, palette, background)
+    apply(theme, look)
     setTimeout(() => delete root.dataset.themeFade, REVEAL_MS)
     return
   }
@@ -112,7 +135,7 @@ function reveal(theme: Theme, palette: Palette | null, background: Background | 
   const y = origin?.y ?? 0
   const radius = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y))
   root.dataset.themeReveal = ''
-  const transition = document.startViewTransition(() => apply(theme, palette, background))
+  const transition = document.startViewTransition(() => apply(theme, look))
   void transition.ready.then(() => {
     root.animate(
       { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${radius}px at ${x}px ${y}px)`] },
@@ -143,7 +166,7 @@ export async function pickKeptTheme(id: string, origin?: { x: number; y: number 
 }
 
 /**
- * Sets what the user chose: light, dark, follow the Mac, or custom. Pass where the control is, so the new theme
+ * Sets what the user chose: a theme of the app's own, or custom. Pass where the control is, so the new theme
  * opens from it. Picking a base theme drops the custom colors here, and the host is told so its next start shows the
  * base too; the host still keeps the custom theme in its list. Custom brings back the kept theme shown last, and only
  * with nothing kept does it start from the colors showing now.
@@ -171,17 +194,14 @@ function showThemeChoice(next: ThemeChoice, origin?: { x: number; y: number }) {
       useSettings.setState({ themeName: null })
     }
   } else {
-    // Light, Dark and Follow the Mac drop the custom theme, so a restart keeps the base the user chose.
+    // The app's own themes drop the custom one, so a restart keeps the base the user chose.
     useSettings.setState(BASE_THEME_SETTINGS)
   }
-  const palette = next === 'custom' ? customPalette() : null
-  const background = palette ? customBackground() : null
-  const theme: Theme = palette ? baseOf(palette) : next === 'light' || next === 'dark' ? next : system.matches ? 'dark' : 'light'
+  const { theme, look } = drawn(next)
   if (next !== 'custom') baseTheme.setState(next, true)
   remember(next === 'system' ? null : theme)
-  settings.setCustomTheme(palette !== null)
-  const showingCustom = document.documentElement.dataset.palette === 'custom'
-  if (theme !== current() || (palette !== null) !== showingCustom) reveal(theme, palette, background, origin)
+  settings.setCustomTheme(look?.of === 'custom')
+  if (theme !== current() || look?.of !== worn?.of) reveal(theme, look, origin)
   else notify()
 }
 
@@ -199,8 +219,9 @@ export function originOf(element: Element): { x: number; y: number } {
 function restoreBaseTheme() {
   if (useSettings.getState().customTheme) return
   const base = baseTheme.getState()
-  remember(base === 'system' ? null : base)
-  apply(base === 'system' ? system.matches ? 'dark' : 'light' : base)
+  const { theme, look } = drawn(base)
+  remember(base === 'system' ? null : theme)
+  apply(theme, look)
 }
 const stopBaseTheme = onBaseThemeRestored(restoreBaseTheme)
 
@@ -225,14 +246,14 @@ const stopSettings = useSettings.subscribe((state, before) => {
     state.border !== before.border ||
     state.borderStrong !== before.borderStrong ||
     state.themeStyle !== before.themeStyle
-  const palette = state.customTheme && changed ? customPalette() : null
-  if (palette) {
-    remember(baseOf(palette))
+  const { theme, look } = state.customTheme && changed ? drawn('custom') : { theme: current(), look: null }
+  if (look) {
+    remember(theme)
     // A kept theme the user picked opens from where they picked it, as a click on a theme choice does.
     const origin = pickedAt && Date.now() < pickedAt.until ? pickedAt : undefined
     pickedAt = null
-    if (origin) reveal(baseOf(palette), palette, customBackground(), origin)
-    else apply(baseOf(palette), palette, customBackground())
+    if (origin) reveal(theme, look, origin)
+    else apply(theme, look)
   } else if (
     state.appearanceHome !== before.appearanceHome &&
     before.customTheme &&
@@ -254,8 +275,8 @@ import.meta.hot?.dispose(() => {
 
 // What was saved, before the first render. index.html has already put on the light or dark under it.
 const stopOpacity = watchBackgroundOpacity()
-const startPalette = useSettings.getState().customTheme ? customPalette() : null
-if (startPalette) apply(baseOf(startPalette), startPalette, customBackground())
+const start = useSettings.getState().customTheme ? drawn('custom') : null
+if (start?.look) apply(start.theme, start.look)
 else restoreBaseTheme()
 
 function subscribe(listener: () => void) {
@@ -263,12 +284,12 @@ function subscribe(listener: () => void) {
   return () => listeners.delete(listener)
 }
 
-/** The theme showing now: the light or dark under a custom theme. */
+/** The light or dark showing now, under whatever look is over it. */
 export function useTheme(): Theme {
   return useSyncExternalStore(subscribe, current)
 }
 
-/** What the user chose, which may be to follow the Mac or custom colors. */
+/** What the user chose. */
 export function useThemeChoice(): ThemeChoice {
   return useSyncExternalStore(subscribe, choice)
 }

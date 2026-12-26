@@ -1,4 +1,4 @@
-import { type AppearanceRequest, type Palette, adjustedPalette, asBackground, borderColors, contrast, luminance } from '#shared/protocol/appearance.ts'
+import { type AppearanceRequest, type BuiltInTheme, type Palette, adjustedPalette, asBackground, borderColors, contrast, luminance } from '#shared/protocol/appearance.ts'
 import { asThemeStyle } from '#shared/protocol/theme-style.ts'
 
 export { PALETTE_KEYS, adjustedPalette, asBackground, backgroundImageCss, contrast, paletteProblems, readablePalette, type Background, type Palette } from '#shared/protocol/appearance.ts'
@@ -75,9 +75,7 @@ export function onAccent(accent: string): string {
 export const themeRequestText = (text: string) => `Build a theme: ${text.trim()}`
 
 /** The theme the app shows, for the choices Settings offers. `custom` carries the active custom theme's name. */
-export type ActiveTheme =
-  | { kind: 'light' | 'dark' | 'system' }
-  | { kind: 'custom'; name: string | null }
+export type ActiveTheme = { kind: BuiltInTheme } | { kind: 'custom'; name: string | null }
 
 /**
  * The name Settings shows for the theme in use: the custom theme's title (or "Custom" when it has none), or the base
@@ -91,6 +89,8 @@ export function activeThemeLabel(active: ActiveTheme, systemTheme: 'light' | 'da
       return 'Light'
     case 'dark':
       return 'Dark'
+    case 'northern-lights':
+      return 'Northern lights'
     case 'system':
       return `Following the Mac, ${systemTheme} now`
   }

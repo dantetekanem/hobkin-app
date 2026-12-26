@@ -1,10 +1,10 @@
 import { exact, version } from './voice-settings-contract.mjs';
 
-const bases = ['light','dark','system'];
+const bases = ['light','dark','system','northern-lights'];
 const id = value => typeof value === 'string' && /^[0-9a-f]{8}$/.test(value);
 const words = (value,max) => typeof value === 'string' && value.length<=max && !!value.trim() && !/[\x00-\x1f\x7f]/.test(value);
 const name = value => words(value,60) && value === value.trim().replace(/\s+/g,' ');
-export const THEMES_SETTINGS_HELP = 'themes list | request TEXT | preview ID --version VERSION | use ID --version VERSION | rename ID NAME --version VERSION | remove ID --version VERSION | base light|dark|system --version VERSION | restore ID --version VERSION';
+export const THEMES_SETTINGS_HELP = 'themes list | request TEXT | preview ID --version VERSION | use ID --version VERSION | rename ID NAME --version VERSION | remove ID --version VERSION | base light|dark|system|northern-lights --version VERSION | restore ID --version VERSION';
 export function isThemesAction(a) {
   switch (a?.kind) {
     case 'themes-list': return exact(a,['kind']);

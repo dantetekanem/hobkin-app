@@ -89,7 +89,7 @@ const PLACES_AFTER: readonly ScreenId[] = ['settings', 'integrations', 'memory']
 
 /** The tiles of Settings, by the name each one shows, with the words that find them. */
 const SETTINGS_ALIASES: readonly { name: string; words: string[] }[] = [
-  { name: 'Day and night', words: ['theme', 'dark', 'light', 'appearance'] },
+  { name: 'Day and night', words: ['theme', 'dark', 'light', 'northern lights', 'aurora', 'appearance'] },
   { name: 'Agents at once', words: ['parallel', 'how many'] },
   { name: 'Models', words: ['tiers', 'fast', 'mid', 'high', 'max'] },
   { name: 'Type', words: ['font', 'typeface', 'text face'] },

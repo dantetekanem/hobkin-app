@@ -17,7 +17,41 @@ Every section and every key is optional. Leave out what should stay as the app d
 - `depth`: `shadow` of cards, menus and popovers (none, soft, deep, hard, glow) and `glow` 0 to 1 around text.
 - `effects`: `scanlines`, `vignette` and `noise`, each 0 to 1. Subtle reads best: 0.2 to 0.5.
 - `backdrop`: a `gradient` (one CSS gradient of #rrggbb colors; text and muted text must read on each), a `pattern` (none, grid, dots, lines, diagonal) with `patternColor` (#rrggbb or #rrggbbaa) and `patternSize` 2 to 64 px, and an `image` (an id from `appearance.image`) with `fit` (cover, contain, tile), `position` (center, top, bottom, left, right, top left, top right, bottom left, bottom right), `size` 5 to 100 (percent of the window's height, for contain and tile), `dim` 0 to 0.95 and `blur` 0 to 40 px. They stack: pattern over image over gradient.
+- `shift`: colors that move, below.
+- `scene`: moving art drawn by JavaScript of the theme's own, below.
 - `css`: CSS for named parts, below.
+
+## Colors that move
+
+`shift` is `seconds`, 30 to 3600 for a whole round, and 1 to 12 `moments`, each a set of colors: any of the five or of `colors`, by name, except `onAccent`. The window goes from the theme's own colors through each moment and back, in steps too small to see, and waits while the user types, clicks or scrolls. A color a moment leaves out is the theme's own then, and one it names must be set in the theme too, so it has somewhere to start. Every color on the way has to read as a theme's do, and a theme stays dark or stays light. Move what glows, `accent`, `glow`, `focus` and `selection`, and leave `background`, `text` and `muted` where they are.
+
+## A scene: art the theme's own code draws
+
+For art that moves, write JavaScript to a file, keep it with `appearance.scene` and the file's path, and put the `id` it answers in `scene.code`. A few seconds after `appearance.set`, read `appearance.scene-state`: `drawing`, or `stopped` with why and the line of your code.
+
+The file is the body of a function that is given `canvas`, an OffscreenCanvas. It sets up and returns the function that draws one picture:
+
+```js
+const pen = canvas.getContext('2d')
+return ({ width, height, sharpness, time, colors }) => {
+  const [r, g, b] = colors.glow.map((channel) => Math.round(channel * 255))
+  pen.setTransform(sharpness, 0, 0, sharpness, 0, 0)
+  pen.clearRect(0, 0, width, height)
+  pen.fillStyle = `rgb(${r} ${g} ${b} / 0.2)`
+  pen.beginPath()
+  pen.arc(width / 2 + Math.sin(time / 4) * 60, height / 2, 40, 0, Math.PI * 2)
+  pen.fill()
+}
+```
+
+- `width` and `height` are what it covers, in px of the window, and the canvas has `sharpness` pixels for each. `time` is in seconds. `colors` holds the theme's colors now, by name, as red, green and blue from 0 to 1. With a `shift` they move, so art drawn in `colors.glow` goes with the window.
+- Draw each picture from `time` alone: how many there are in a second varies, and `time` stands still while nobody can see the window or movement is Still. Leave what you do not draw see-through, so the theme's background shows.
+- Use `2d` for a few shapes and `webgl2` for light, noise and anything that covers much.
+- `scene` also takes `width`, `height` and `edge` (top or bottom) for how much of the window it covers, all of it by default; `pace`, 1 to 60 pictures a second, 24 by default; and `sharpness`, 0.1 to 2, 1 by default. Every picture costs the same work, so slow art is better at 12 to 15. A window nobody has touched for a while gets 12 at most.
+- It has a thread of its own, so it never holds the window up. It has no page, network, storage or timers. Code that throws, hangs or draws nothing for 12 seconds is stopped, and the theme shows without it.
+- What it draws is what shows, but the whole of it is held back when words over its brightest part would not read, so on a dark theme draw it dim.
+
+`appearance.scene-code` reads a scene's code, such as the app's own northern lights, a worked example in `webgl2`. A scene no theme uses is deleted an hour after it was kept.
 
 ## Images
 
@@ -35,7 +69,7 @@ States: hover, active, focus, disabled.
 
 Properties: {{properties}}.
 
-Colors are #rrggbb (also #rrggbbaa for lines, shadows and decorations), `transparent`, or a theme color such as `var(--hb-accent)`, `var(--hb-text)`, `var(--hb-muted)`, `var(--hb-surface)`, `var(--hb-bg)` or `var(--hb-on-accent)`. Sizes have ranges, and a refusal names them.
+Colors are #rrggbb (also #rrggbbaa for lines, shadows and decorations), `transparent`, or a theme color such as `var(--hb-accent)`, `var(--hb-glow)`, `var(--hb-text)`, `var(--hb-muted)`, `var(--hb-surface)`, `var(--hb-bg)` or `var(--hb-on-accent)`. A line or a shadow may fade one: `color-mix(in srgb, var(--hb-glow) 40%, transparent)`. Sizes have ranges, and a refusal names them.
 
 A rule that sets `background-color` or a gradient `background-image` must set `color`, and that color must read on it at 4.5 to 1. A `color` alone must read on the background and on cards. Not allowed: other selectors or combinators, at-rules, `!important`, `url()`, `content`, display, position, visibility, opacity, transforms and filters.
 

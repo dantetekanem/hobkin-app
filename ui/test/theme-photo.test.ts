@@ -32,7 +32,7 @@ test('photo CSS clears on off, every built-in choice and root changes, and resto
     },
     __photoHost: hostStore,
   })
-  mock.module('@/lib/host/client.ts', () => ({ hostStore, runCommand: async () => ({ ok: true }) }))
+  mock.module('@/lib/host/client.ts', () => ({ hostStore, getLiveHostAddress: () => null, runCommand: async () => ({ ok: true }) }))
   try {
     const { setThemeChoice } = await import('../src/app/theme.ts')
     const palette = { background: '#080c1b', surface: '#151b30', text: '#f1f3ff', muted: '#b2bbd5', accent: '#b89af5' }

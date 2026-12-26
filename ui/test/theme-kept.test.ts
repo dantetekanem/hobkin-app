@@ -34,7 +34,7 @@ test('choosing Custom after a built-in theme puts the last kept theme back on, t
     __keptHost: hostStore,
     __keptRan: ran,
   })
-  mock.module('@/lib/host/client.ts', () => ({ hostStore, runCommand: async (name: string, args: unknown) => { ran.push([name, args]); return { ok: true } } }))
+  mock.module('@/lib/host/client.ts', () => ({ hostStore, getLiveHostAddress: () => null, runCommand: async (name: string, args: unknown) => { ran.push([name, args]); return { ok: true } } }))
   try {
     const { setThemeChoice } = await import('../src/app/theme.ts')
     const burger = { background: '#fff0d3', surface: '#fffaed', text: '#482b1b', muted: '#785b43', accent: '#b93224' }

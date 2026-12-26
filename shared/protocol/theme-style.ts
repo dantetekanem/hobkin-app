@@ -1,7 +1,8 @@
 import { Type, type Static, type TProperties } from 'typebox'
 import { Compile } from 'typebox/compile'
-import { contrast, type Palette } from './appearance.ts'
+import { contrast, luminance, paletteProblems, type Palette } from './appearance.ts'
 import { partCss } from './theme-parts.ts'
+import { shiftSteps, shiftUnset, type ShiftStep } from './theme-shift.ts'
 import { FONT_PROBLEM, fontStack, gradientStops, over, roundedDown, unreadable, type Problem } from './theme-values.ts'
 
 /**
@@ -38,9 +39,26 @@ export const BUTTON_SHADOWS = ['none', 'soft', 'hard', 'glow'] as const
 export const DEPTHS = ['none', 'soft', 'deep', 'hard', 'glow'] as const
 export const PATTERNS = ['none', 'grid', 'dots', 'lines', 'diagonal'] as const
 export const FITS = ['cover', 'contain', 'tile'] as const
+export const EDGES = ['top', 'bottom'] as const
 export const POSITIONS = ['center', 'top', 'bottom', 'left', 'right', 'top left', 'top right', 'bottom left', 'bottom right'] as const
 
 const FONT_HINT = 'Up to four font names, comma separated, generic family last, such as "JetBrains Mono, monospace". Bundled: Space Grotesk, Inter, Geist, DM Sans, Figtree, JetBrains Mono. Any installed font by name works too.'
+
+/** The colors a moment of a shift may change, each beside what it is. */
+const MOMENT = Type.Object(
+  {
+    background: color('The background.'),
+    surface: color('Cards.'),
+    text: color('Text.'),
+    muted: color('Muted text.'),
+    accent: color('The accent.'),
+    ...Object.fromEntries((['border', 'borderStrong', 'raised', 'link', 'focus', 'selection', 'ok', 'warn', 'bad', 'codeBackground', 'codeText', 'shadow', 'glow'] as const).map((key) => [key, color(`style.colors.${key}.`)])) as Record<
+      'border' | 'borderStrong' | 'raised' | 'link' | 'focus' | 'selection' | 'ok' | 'warn' | 'bad' | 'codeBackground' | 'codeText' | 'shadow' | 'glow',
+      ReturnType<typeof color>
+    >,
+  },
+  { additionalProperties: false, minProperties: 1 },
+)
 
 /** Everything a theme can set beyond its five colors. Each section, and each key in it, is optional. */
 export const THEME_STYLE = Type.Object(
@@ -134,6 +152,28 @@ export const THEME_STYLE = Type.Object(
       },
       'Behind the window: a gradient, a pattern, an image, or a mix of them.',
     ),
+    shift: Type.Optional(
+      Type.Object(
+        {
+          seconds: Type.Number({ minimum: 30, maximum: 3600, description: "How long a round takes: from the theme's own colors through every moment and back." }),
+          moments: Type.Array(MOMENT, { minItems: 1, maxItems: 12, description: 'The colors on the way, in order. A color a moment leaves out is the theme\'s own then.' }),
+        },
+        { additionalProperties: false, description: 'Colors that move. The window goes from the theme\'s own colors through each moment and back, in steps too small to see.' },
+      ),
+    ),
+    scene: Type.Optional(
+      Type.Object(
+        {
+          code: Type.String({ pattern: THEME_IMAGE_ID, description: "The theme's own JavaScript, kept with appearance.scene, by its id." }),
+          width: range(24, 8000, 'How much of the window it covers, in px from the left. All of it by default. Give it when the art ends sooner: what it covers costs work with every picture.'),
+          height: range(24, 4000, 'How much of the window it covers, in px from its edge. All of it by default.'),
+          edge: oneOf(EDGES, 'The edge a scene with a height sits at: top (default) or bottom.'),
+          pace: range(1, 60, 'Pictures a second. 24 by default. Each costs the same work, so fewer is lighter.'),
+          sharpness: range(0.1, 2, 'Pixels it draws for each px of the window. 1 by default; soft light needs less, thin lines 2.'),
+        },
+        { additionalProperties: false, description: "Moving art behind the window, drawn by the theme's own code in a page with no network and no way to the app. What it draws is what shows, held back only as far as text over it needs." },
+      ),
+    ),
     css: Type.Optional(Type.String({ maxLength: THEME_CSS_MAX, description: 'CSS for named parts of the app, such as `button.primary:hover { ... }`. Only parts, states and properties appearance.guide lists. Checked, then written out again.' })),
   },
   { additionalProperties: false },
@@ -219,6 +259,46 @@ function backdropProblems(backdrop: NonNullable<ThemeStyle['backdrop']>, palette
   return problems
 }
 
+/** At most this many of a shift's problems are said at once: one color out of place can fail at every step. */
+const MOST_SHIFT_PROBLEMS = 8
+
+/**
+ * Why a shift would not do. Every step of its round is a whole theme, so each is checked as one: first the moments, as
+ * they were written, and once those pass, the colors on the way between them.
+ */
+function shiftProblems(style: ThemeStyle, palette: Palette): Problem[] {
+  const { shift, ...still } = style
+  if (!shift) return []
+  const unset = shiftUnset(palette, style)
+  if (unset.length) return unset.map((key) => `style.shift changes ${key}, which the theme does not set. Set style.colors.${key} too, so it has a color to start from.`)
+
+  const steps = shiftSteps(palette, style)
+  const isDark = (colors: Palette) => luminance(colors.text) > luminance(colors.background)
+  const turns = steps.find((step) => step.onTheWay === 0 && isDark(step.palette) !== isDark(palette))
+  if (turns) {
+    const [from, to] = isDark(palette) ? ['dark', 'light'] : ['light', 'dark']
+    return [`style.shift turns the theme from ${from} to ${to} in moment ${turns.moment}. A theme stays dark or light.`]
+  }
+
+  const problemsOf = (step: ShiftStep, where: string) =>
+    [...paletteProblems(step.palette), ...themeStyleSemanticProblems({ ...still, colors: step.colors }, step.palette)].map((problem) => `${where}, ${problem}`)
+  // The first step is the theme as it is. Only the ink on the accent, one for the whole round, can still fail on it.
+  const moments = steps.filter((step) => step.onTheWay === 0).flatMap((step) => problemsOf(step, step.moment ? `In moment ${step.moment}` : 'At the start'))
+  if (moments.length) return moments.slice(0, MOST_SHIFT_PROBLEMS)
+
+  const said = new Set<string>()
+  const onTheWay = steps.filter((step) => step.onTheWay > 0).flatMap((step) => {
+    const next = step.moment === shift.moments.length ? 'the start' : `moment ${step.moment + 1}`
+    const where = `Between ${step.moment ? `moment ${step.moment}` : 'the start'} and ${next}`
+    return problemsOf(step, where).filter((problem) => {
+      // The same thing on the same way, a little better or worse, is said once.
+      const what = problem.replace(/[\d.]+ to 1|#[0-9a-f]{6}/g, '')
+      return !said.has(what) && Boolean(said.add(what))
+    })
+  })
+  return onTheWay.slice(0, MOST_SHIFT_PROBLEMS)
+}
+
 /** Semantic problems for a value that already passed `THEME_STYLE` schema validation. */
 export function themeStyleSemanticProblems(style: ThemeStyle, palette: Palette): Problem[] {
   const css = style.css === undefined ? [] : partCss(style.css, palette, style.colors).problems
@@ -227,6 +307,7 @@ export function themeStyleSemanticProblems(style: ThemeStyle, palette: Palette):
     ...fontProblems(style),
     ...backdropProblems(style.backdrop ?? {}, palette),
     ...css.map((problem) => `style.css ${problem}`),
+    ...shiftProblems(style, palette),
   ]
 }
 

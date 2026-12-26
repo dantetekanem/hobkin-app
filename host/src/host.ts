@@ -159,8 +159,9 @@ import { routineHandlers } from './routines.ts'
 import { routineTemplateHandlers } from './routine-templates.ts'
 import { appearanceRequest, loadHostAppearance } from './appearance-host.ts'
 import { UiSettingsFile } from './ui-settings-file.ts'
-import { readThemeImage } from './appearance-file.ts'
+import { readThemeImage, readThemeScene } from './appearance-file.ts'
 import { appearanceSession } from './appearance-session.ts'
+import { serveThemeScene } from './theme-scene.ts'
 import * as canvasStore from 'hobkin/src/cli/canvas.mjs'
 import { recordEvent } from 'hobkin/src/cli/events.mjs'
 import { Canvases, canvasHandlers } from './canvases.ts'
@@ -1856,6 +1857,10 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     'appearance.set': ({ palette, name, asked, style }) => appearance.set(palette, name, asked, style),
     'appearance.image': async ({ path }) => appearance.keepImage(await readThemeImage(path)),
     'appearance.image-data': ({ id }) => appearance.imageData(id),
+    'appearance.scene': async ({ path }) => appearance.keepScene(await readThemeScene(path)),
+    'appearance.scene-code': ({ id }) => appearance.sceneCode(id),
+    'appearance.scene-report': (report) => appearance.sceneReport(report),
+    'appearance.scene-state': () => appearance.sceneState(),
     'appearance.guide': () => appearance.guide(),
     'appearance.themes': () => appearance.kept(),
     'appearance.pick': ({ id, expected }) => appearance.pick(id, expected),
@@ -3280,7 +3285,8 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       serveReportOutline(request, response) ||
       serveBrowserCli(request, response) ||
       loadedIntegrations.serveWindow(request, response, (name, args) => runCommand(loadedIntegrations.handlers(), name, args, loadedIntegrations.hooks('window'), log)) ||
-      canvases.serve(request, response),
+      canvases.serve(request, response) ||
+      serveThemeScene(request, response),
     onConnection: (socket, request) => {
       const { pathname } = new URL(request.url ?? '/', 'http://127.0.0.1')
       if (pathname === '/voice') {

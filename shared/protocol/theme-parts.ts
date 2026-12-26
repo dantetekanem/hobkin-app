@@ -174,6 +174,7 @@ function themeVariables(palette: Palette, colors: ThemeColors): Map<string, stri
     ['--hb-surface-2', colors.raised ?? null],
     ['--hb-link', colors.link ?? null],
     ['--hb-focus', colors.focus ?? null],
+    ['--hb-glow', colors.glow ?? palette.accent],
     ['--hb-ok', colors.ok ?? null],
     ['--hb-warn', colors.warn ?? null],
     ['--hb-bad', colors.bad ?? null],
@@ -277,6 +278,9 @@ interface PartColor {
   value?: string
 }
 
+/** A color let through by so many percent: how a theme color, which has no #rrggbbaa of its own, is faded. */
+const FADED = /^color-mix\(\s*in srgb\s*,\s*(#[0-9a-f]{3,6}|var\(--hb-[a-z0-9-]+\))\s+(\d{1,2}(?:\.\d+)?|100)%\s*,\s*transparent\s*\)$/
+
 /** A color a part may use, written out again with its value when known. */
 function partColor(token: string, variables: Map<string, string | null>, rules: ColorRules): PartColor | Problem {
   const lower = token.toLowerCase()
@@ -298,6 +302,13 @@ function partColor(token: string, variables: Map<string, string | null>, rules: 
       return `${variable} is not set by this theme, so what reads on it cannot be checked; set it in style.colors or use a #rrggbb color`
     }
     return value ? { css: `var(${variable})`, value } : { css: `var(${variable})` }
+  }
+
+  const faded = FADED.exec(lower)
+  if (faded) {
+    if (!rules.alpha) return `${token} has transparency; use a solid #rrggbb color here`
+    const color = partColor(faded[1]!, variables, {})
+    return typeof color === 'string' ? color : { css: `color-mix(in srgb, ${color.css} ${cssNumber(Number(faded[2]))}%, transparent)` }
   }
 
   const also = [rules.alpha && ', #rrggbbaa', rules.transparent && ', transparent'].filter(Boolean).join('')

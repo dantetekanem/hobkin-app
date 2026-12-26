@@ -138,6 +138,7 @@
   --hb-muted: var(--hb-custom-muted);
   --hb-accent: var(--hb-custom-accent);
   --hb-on-accent: var(--hb-custom-on-accent);
+  --hb-glow: var(--hb-accent);
   --hb-gap: color-mix(in oklab, var(--hb-bg) 88%, black);
   /* Tones carry text, so they stay close to the background with only a trace of the accent's hue. */
   --hb-tone-1: color-mix(in oklab, color-mix(in oklab, var(--hb-bg) 94%, var(--hb-text)) 97%, var(--hb-accent));

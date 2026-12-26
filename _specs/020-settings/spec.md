@@ -5,7 +5,7 @@
   "kind": "work",
   "status": "doing",
   "depends": ["001-foundation", "017-model-tiers", "019-keyboard"],
-  "updated": "2026-11-21"
+  "updated": "2026-12-26"
 }
 ---
 # Settings
@@ -22,7 +22,7 @@ Settings is a screen on the canvas that looks like hobkin's desk, not a form. Ea
 
   | Tile | Setting | Scene |
   | --- | --- | --- |
-  | Day and night | Theme: light, dark, or follow the Mac | Hills with a sun that sets and a moon that rises |
+  | Day and night | Theme: light, dark, follow the Mac, or northern lights (`084-theme-styles`) | Hills with a sun that sets and a moon that rises |
   | Agents at once | How many agents work mode runs together, 1 to 100, saved as hobkin's own through `work.agents` (the user, 2026-11-21: this replaces 1 to 8 and a number only the sample agents followed) | A row of hoods that grows and shrinks, eight places at most |
   | Models | The lead and the four tiers | Five sets of bars. Opens the tiers lightbox of `017-model-tiers` |
   | Daily budget | Tokens work mode may spend in a day | A track with today's use on it |
