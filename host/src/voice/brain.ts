@@ -725,6 +725,8 @@ export function createPersistentVoiceBrainSession(options: {
   let disposed = false
   let activeAbort: AbortController | null = null
   let tail: Promise<void> = Promise.resolve()
+  /** Pi takes no new turn before the one that was stopped has ended. */
+  let stopping: Promise<void> = Promise.resolve()
 
   const runTurn = async (input: VoiceBrainTurnInput): Promise<VoiceBrainTurnOutput> => {
     if (disposed) throw new Error('Voice brain session is closed.')
@@ -742,18 +744,18 @@ export function createPersistentVoiceBrainSession(options: {
     let haltResolve = () => {}
     const halted = new Promise<void>((resolve) => {
       haltResolve = () => {
-        void session.abort().catch(() => {})
+        stopping = session.abort().catch(() => {})
         resolve()
       }
     })
     turnAbort.signal.addEventListener('abort', haltResolve, { once: true })
 
-    options.resetToolCallCount?.()
-    options.onTurnInputBind?.(input)
-    const beforeCount = session.messages.length
-
     try {
+      await Promise.race([stopping, halted])
       if (turnAbort.signal.aborted) throw new Error('Voice brain turn was cancelled.')
+      options.resetToolCallCount?.()
+      options.onTurnInputBind?.(input)
+      const beforeCount = session.messages.length
       const promptText = buildVoiceBrainTurnPrompt(input)
       await Promise.race([session.prompt(promptText), halted])
       if (disposed || input.signal.aborted) {

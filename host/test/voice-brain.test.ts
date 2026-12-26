@@ -8,7 +8,8 @@ import { setTimeout as delay } from 'node:timers/promises'
 import type { WebSocket } from 'ws'
 import type { VoiceActiveContext, VoiceClientEvent, VoiceHostEvent } from '#shared/protocol/voice.ts'
 import type { RuntimeIntegrations } from '../src/integration-host.ts'
-import type { PiModel, PiModelRuntime } from '../src/pi.ts'
+import { loadPiCodingAgent, type PiModel, type PiModelRuntime } from '../src/pi.ts'
+import { createScriptedSessionFactory } from '../src/scripted.ts'
 import {
   buildVoiceBrainSystemPrompt,
   buildVoiceBrainTurnPrompt,
@@ -255,6 +256,35 @@ test('createPersistentVoiceBrainSession serializes turns, supersedes stale in-fl
 
   brain.dispose()
   assert.equal(disposed, 1)
+})
+
+test('a question that replaces another is answered by a real Pi session, however slowly that stops', async (t) => {
+  const agentDir = mkdtempSync(join(tmpdir(), 'hobkin-voice-replaced-'))
+  t.after(() => rmSync(agentDir, { recursive: true, force: true }))
+  let began!: () => void
+  const working = new Promise<void>((resolve) => { began = resolve })
+  const [pi, createSession] = await Promise.all([
+    loadPiCodingAgent(),
+    createScriptedSessionFactory(agentDir, ({ index }) => {
+      if (index > 0) return { text: 'Two are working, and you started both.' }
+      began()
+      return { text: 'Looking', hold: true }
+    }),
+  ])
+  const settingsManager = pi.SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false } })
+  const { session } = await createSession({ cwd: agentDir, tools: [], settingsManager })
+  const brain = createPersistentVoiceBrainSession({ session: session as PiBrainAgentSession, model: 'scripted', effort: 'low' })
+  t.after(() => brain.dispose())
+  const ask = (request: string, signal = new AbortController().signal) =>
+    brain.ask({ request, verbatimTurns: [{ role: 'user', text: request }], signal })
+
+  const stop = new AbortController()
+  const first = assert.rejects(ask('What are my agents doing?', stop.signal))
+  await working
+  stop.abort()
+  const second = ask('What are my agents doing, and who started them?')
+  await first
+  assert.match((await second).answer, /you started both/)
 })
 
 test('the voice channel forwards every word the user said to hobkin, acknowledges at once, shows its tools and reads its reply word for word', async (t) => {
