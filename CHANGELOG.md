@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- A voice call from your iPhone behaves like a phone call. When the connection drops for a moment the call goes on in the same conversation, and what either of you said meanwhile is said again. Hang up, and the call ends at once. This needs the new iPhone app.
+- On an iPhone call hobkin answers a fifth of a second sooner.
+- When you add something while hobkin is still thinking, it answers both. It used to say that it hit an error.
+- The Mac never stops looking for the relay. It used to give up after five tries, and then your iPhone could not reach it until you restarted hobkin.
+
 ## 0.7.7 — 2026-12-26
 
 - Northern lights is a theme of the app's own, in Settings → Appearance beside Light, Dark and Follow the Mac. Thin waves of light move along the top of the window, and everything that glows goes with them, from green over teal, blue and violet to pink and back.
