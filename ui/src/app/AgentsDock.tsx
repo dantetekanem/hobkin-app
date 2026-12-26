@@ -1,7 +1,7 @@
 import { Menu as MenuPrimitive } from '@base-ui/react/menu'
 import { ArrowDown, ArrowUp, ArrowUpToLine, Square, Ungroup, X } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
-import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react'
 import { Hob } from '@/avatar/Hob.tsx'
 import { PalCrab, PalGemini } from '@/avatar/Pals.tsx'
 import { usePetChoice } from '@/avatar/use-pet.ts'
@@ -25,7 +25,8 @@ import { cn } from '@/lib/utils.ts'
 import { usePoolVisibility } from '@/lib/host/pool.ts'
 import { DelegatedJobs } from './pool-jobs.tsx'
 import { moveDockUnit, unitPlacement, useDockOrder, type MoveDirection } from './dock-order.ts'
-import { centeredOn, dockHeight, followedAgent, headsOf, listHeight, moreOf, ROW, rowsInView, rowTop, stepped, type DockShape } from './dock-rows.ts'
+import { centeredOn, dockHeight, dragged, followedAgent, headsOf, leastHeight, listHeight, moreOf, ROW, rowsInView, rowTop, stepped, tallest, viewHeight, type DockShape } from './dock-rows.ts'
+import { ResizeHandle } from './Divider.tsx'
 import { AgentModelPill } from './AgentModelChoice.tsx'
 import { useAgentDrag } from './agent-drag.ts'
 import { agentInputOf, focusInput, requestCanvasFocus } from './focus.ts'
@@ -67,7 +68,8 @@ const BOX_INSET = 'pr-[7px] pl-4 no-pet:pl-0'
  * groups as one list.
  *
  * A new agent pops up into the list like a bubble rising, and the others make room. The list is not drawn
- * when nothing is running. It shows four agents at a time. With more, it follows the selection like a
+ * when nothing is running. It shows four agents at a time, or as many as fit the height the user drags its top edge to,
+ * and the chat above gives it the room. With more, it follows the selection like a
  * camera: the selected agent glides to the middle, and the edges fade where the list goes on. Only the rows in view
  * are drawn, each at its place in the whole list, with the selected one wherever it is (`dock-rows.ts`).
  */
@@ -97,7 +99,10 @@ export function AgentsDock() {
   const [scrollTop, setScrollTop] = useState(0)
   /** One row's height as the page draws it, which every row's place follows. */
   const [row, setRow] = useState(ROW)
-  const shape: DockShape = { durable: durable.length, others: others.length, row }
+  const windowHeight = useWindowHeight()
+  const agentsHeight = useView((view) => view.agentsHeight)
+  const shape: DockShape = { durable: durable.length, others: others.length, row, tall: Math.min(agentsHeight, tallest(windowHeight)) }
+  const whole = listHeight(shape)
   /** Whether the list goes on above and below what is in view. */
   const more = moreOf(shape, scrollTop)
   /** The agents now, and the ones the list has drawn before: a row of one of those that comes into view does not arrive again. */
@@ -207,7 +212,8 @@ export function AgentsDock() {
           ) : null}
         </AnimatePresence>
         {agents.length ? (
-          <>
+          <div className="group/side relative">
+            {whole > leastHeight(shape) ? <DockEdge shape={shape} windowHeight={windowHeight} /> : null}
             <div
               ref={list}
               role="listbox"
@@ -219,8 +225,9 @@ export function AgentsDock() {
               tabIndex={-1}
               data-agents-dock
               data-entry-agent={at === null ? agents[0]?.id : undefined}
-              // Four rows tall, with room for the headers and the line between the groups. The fades at the edges say the
-              // list goes on, instead of a row cut in half. A list that goes on nowhere has no fade to draw.
+              // Four rows tall, or as tall as the user dragged it, with room for the headers and the line between the groups.
+              // The fades at the edges say the list goes on, instead of a row cut in half. A list that goes on nowhere has
+              // no fade to draw.
               className="group/dock overflow-x-hidden overflow-y-auto outline-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
               style={{
                 maxHeight: dockHeight(shape),
@@ -263,11 +270,11 @@ export function AgentsDock() {
               }}
             >
               {/* The whole list's height, with each piece at its own place in it, so rows out of view need not be drawn. */}
-              <div className="relative" style={{ height: listHeight(shape) }}>
+              <div className="relative" style={{ height: whole }}>
                 <AnimatePresence initial={false} custom={present}>
                   {/* The agents that come and go start under their count, and under a line when durable hobkins sit above. */}
-                  {heads.line === null ? null : <GroupLine key="line" still={still} top={heads.line} />}
-                  {heads.head === null ? null : <OthersHead key="head:others" still={still} top={heads.head} count={othersCount(counts)} needYou={counts.needYou} />}
+                  {heads.line === null ? null : <GroupLine key="line" still={still} top={heads.line} whole={whole} />}
+                  {heads.head === null ? null : <OthersHead key="head:others" still={still} top={heads.head} whole={whole} count={othersCount(counts)} needYou={counts.needYou} />}
                   {rowsInView(shape, scrollTop, at).map((index) => {
                     const agent = agents[index]!
                     const partner = partners.get(agent.id)
@@ -283,6 +290,7 @@ export function AgentsDock() {
                         key={agent.id}
                         agent={agent}
                         top={rowTop(shape, index)}
+                        whole={whole}
                         known={known}
                         selected={index === at}
                         beside={index !== at && shownGrid !== null && inGrid(shownGrid, agent.id)}
@@ -310,7 +318,7 @@ export function AgentsDock() {
               grids={grids}
               onStop={stop}
             />
-          </>
+          </div>
         ) : null}
         <DelegatedJobs pool={pool} />
       </div>
@@ -318,10 +326,64 @@ export function AgentsDock() {
   )
 }
 
+const onWindowResize = (changed: () => void) => {
+  window.addEventListener('resize', changed)
+  return () => window.removeEventListener('resize', changed)
+}
+const readWindowHeight = () => window.innerHeight
+/** The window's height, which says how tall the list may be dragged. */
+const useWindowHeight = () => useSyncExternalStore(onWindowResize, readWindowHeight)
+
+/**
+ * The top edge of the list. Dragged up, the list grows and the chat above gives it the room: from the four rows it always
+ * has to 40% of the window's height. With the keyboard on it, Up and Down move it by a row and Home and End take it to
+ * either end. A double-click goes back to four rows. Nothing at rest: a grip shows while the pointer is over the list.
+ */
+function DockEdge({ shape, windowHeight }: { shape: DockShape; windowHeight: number }) {
+  const resize = useView((view) => view.resizeAgents)
+  const drag = useRef<{ y: number; height: number } | null>(null)
+  const height = viewHeight(shape)
+  const least = leastHeight(shape)
+  const to = (next: number) => resize(dragged(shape, windowHeight, next))
+
+  return (
+    <ResizeHandle
+      aria-orientation="horizontal"
+      aria-label="Resize the list of working agents"
+      aria-valuemin={least}
+      aria-valuemax={Math.max(least, tallest(windowHeight))}
+      aria-valuenow={Math.round(height)}
+      // It fills the gap under the message box and reaches a little into the list, but never over the box and its buttons.
+      className="group/edge absolute inset-x-0 -top-2 z-10 h-2 touch-none outline-none before:top-0! before:-bottom-1!"
+      onPointerDown={(event) => {
+        drag.current = { y: event.clientY, height }
+      }}
+      onPointerMove={(event) => {
+        if (drag.current) to(drag.current.height + drag.current.y - event.clientY)
+      }}
+      onPointerUp={() => (drag.current = null)}
+      onLostPointerCapture={() => (drag.current = null)}
+      onDoubleClick={() => resize(0)}
+      onKeyDown={(event) => {
+        if (event.key === 'ArrowUp') to(height + shape.row)
+        else if (event.key === 'ArrowDown') to(height - shape.row)
+        else if (event.key === 'Home') to(least)
+        else if (event.key === 'End') to(tallest(windowHeight))
+        else return
+        event.preventDefault()
+      }}
+    >
+      <span className="absolute top-1/2 left-1/2 h-1 w-10 -translate-x-1/2 -translate-y-1/2 rounded-full bg-border-strong opacity-0 transition-opacity duration-[160ms] ease-[ease] group-hover/side:opacity-40 group-hover/edge:opacity-80 group-focus-visible/edge:opacity-100 group-active/edge:opacity-100" />
+    </ResizeHandle>
+  )
+}
+
 interface AgentRowProps {
   agent: RunningAgent
   /** Where the row sits in the whole list, in pixels. */
   top: number
+  /** The whole list's height. A row glides when this or its own place changes, and only then (`glide`). */
+  whole: number
   /** The agents the list drew before this row was drawn. */
   known: RefObject<ReadonlySet<string>>
   selected: boolean
@@ -343,10 +405,16 @@ interface AgentRowProps {
 }
 
 /**
- * One agent's row. It draws again only when its own agent, or whether it is selected, changes: every row with a
- * layout prop reads the page's layout for each draw, and the list draws for every agent's latest words.
+ * What a piece of the list glides for: its own place, or the list itself growing or shrinking as agents come and go. The
+ * user dragging the list taller moves every row with its edge at once, and a scroll reads no row's place.
  */
-const AgentRow = memo(function AgentRow({ agent, top, known, selected, beside = false, grid = null, gridAbove = false, gridBelow = false, partnerTitles = null, still, listId: id, list, faceBeside, openAgentCanvas, onContextMenu }: AgentRowProps) {
+const glide = (top: number, whole: number) => `${top}/${whole}`
+
+/**
+ * One agent's row. It draws again only when its own agent, or whether it is selected, changes: the list draws for every
+ * agent's latest words.
+ */
+const AgentRow = memo(function AgentRow({ agent, top, whole, known, selected, beside = false, grid = null, gridAbove = false, gridBelow = false, partnerTitles = null, still, listId: id, list, faceBeside, openAgentCanvas, onContextMenu }: AgentRowProps) {
   const asks = agent.asks
   // Dragged onto an agent's page, it joins it there (`091-agents-in-a-grid`).
   const drag = useAgentDrag(agent.id, 'list')
@@ -376,6 +444,7 @@ const AgentRow = memo(function AgentRow({ agent, top, known, selected, beside = 
   return (
     <motion.div
       layout={still ? false : 'position'}
+      layoutDependency={glide(top, whole)}
       transition={agentEntry(still)}
       id={`${id}-${agent.id}`}
       role="option"
@@ -525,11 +594,12 @@ const AgentWords = memo(function AgentWords({ agent }: { agent: RunningAgent }) 
 })
 
 /** A group's small header in the list. It walks with its rows, and Up and Down pass it by. */
-function GroupHead({ still, top, children }: { still: boolean; top: number; children: ReactNode }) {
+function GroupHead({ still, top, whole, children }: { still: boolean; top: number; whole: number; children: ReactNode }) {
   return (
     <motion.div
       aria-hidden="true"
       layout={still ? false : 'position'}
+      layoutDependency={glide(top, whole)}
       transition={agentEntry(still)}
       initial={holdStill({ opacity: 0 }, still)}
       animate={holdStill({ opacity: 1 }, still)}
@@ -543,11 +613,12 @@ function GroupHead({ still, top, children }: { still: boolean; top: number; chil
 }
 
 /** The thin line between the durable hobkins and the other agents. */
-const GroupLine = memo(function GroupLine({ still, top }: { still: boolean; top: number }) {
+const GroupLine = memo(function GroupLine({ still, top, whole }: { still: boolean; top: number; whole: number }) {
   return (
     <motion.div
       aria-hidden="true"
       layout={still ? false : 'position'}
+      layoutDependency={glide(top, whole)}
       transition={agentEntry(still)}
       initial={holdStill({ opacity: 0 }, still)}
       animate={holdStill({ opacity: 1 }, still)}
@@ -562,9 +633,9 @@ const GroupLine = memo(function GroupLine({ still, top }: { still: boolean; top:
  * The header over the agents that come and go: how many work, how many wait for their time when some do, and how many
  * need the user. Draws again only for those.
  */
-const OthersHead = memo(function OthersHead({ still, top, count, needYou }: { still: boolean; top: number; count: string; needYou: number }) {
+const OthersHead = memo(function OthersHead({ still, top, whole, count, needYou }: { still: boolean; top: number; whole: number; count: string; needYou: number }) {
   return (
-    <GroupHead still={still} top={top}>
+    <GroupHead still={still} top={top} whole={whole}>
       <span className="eyebrow">{count}</span>
       {needYou ? (
         <span className="flex items-center gap-1.5 text-[11px] font-medium text-sun-fg">

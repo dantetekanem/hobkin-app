@@ -150,6 +150,7 @@ test('a new launch comes back on the place under the canvas, and keeps what was 
   assert.equal(saved({ screen: 'settings', settingsReturn: 'canvas', canvasReturn: place('home') }).screen, 'home', 'Settings over the canvas')
   assert.equal(saved({ screen: 'canvas', canvasReturn: null }).screen, 'work', 'a canvas with no way back')
   assert.deepEqual(saved({ screen: 'home', canvasSeen: { main: 3 } }).canvasSeen, { main: 3 })
+  assert.equal(saved({ screen: 'home', agentsHeight: 420 }).agentsHeight, 420, 'the working agents stay as tall as the user dragged them')
 })
 
 test('page inset movement agrees with the bounded PageInsetProjection', () => {

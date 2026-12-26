@@ -134,6 +134,8 @@ interface ViewState {
   conversationWidth: number
   /** Share of the window width (0..1) given to the canvas beside a multi-column agent grid, or null for equal screens. */
   gridCanvasShare: number | null
+  /** How tall the user dragged the list of working agents under the chat, in pixels, or 0 for its own four rows (`dock-rows.ts`). */
+  agentsHeight: number
   /** Id of the review open on the canvas, if any. */
   openReview: string | null
   digestId: string | null
@@ -192,6 +194,7 @@ interface ViewState {
   closeSpotlight: () => void
   resizeConversation: (width: number) => void
   resizeGridCanvas: (share: number | null) => void
+  resizeAgents: (height: number) => void
   openReviewFor: (reviewId: string) => void
   closeReview: (hideDiscussion?: boolean) => void
   /** Shows an agent's canvas while walking the list. Cancelling the walk undoes it. */
@@ -327,7 +330,7 @@ function backFromPartScreen(state: ViewState): ScreenId | null {
  * What a new launch of the app comes back to. Settings is not a place to reopen in: the app comes back on the screen that
  * was under it. Nor is the canvas: the app comes back on the place it was opened over (Command+R keeps it, location.ts).
  */
-export function launchView({ screen, settingsReturn, canvasReturn, conversationWidth, openAgent, canvasSeen }: ViewState) {
+export function launchView({ screen, settingsReturn, canvasReturn, conversationWidth, agentsHeight, openAgent, canvasSeen }: ViewState) {
   const onCanvas = ground({ screen, settingsReturn }) === 'canvas'
   const place = onCanvas ? (canvasReturn ?? UNDER_CANVAS) : { screen, settingsReturn, openAgent }
   const under = ground(place)
@@ -336,6 +339,7 @@ export function launchView({ screen, settingsReturn, canvasReturn, conversationW
     // An integration's screen saved before its folder went is not one this window has.
     screen: under === 'digest' || under === 'review' || under === 'canvas' || under === 'proof' || under === 'project' || screenIndex(under) < 0 ? 'work' : under,
     conversationWidth,
+    agentsHeight,
     openReview: null,
     openAgent: place.openAgent,
     canvasSeen,
@@ -358,6 +362,7 @@ export const useView = create<ViewState>()(
       spotlight: false,
       conversationWidth: CONVERSATION_WIDTH.initial,
       gridCanvasShare: null,
+      agentsHeight: 0,
       openReview: null,
       digestId: null,
       trail: [],
@@ -429,6 +434,7 @@ export const useView = create<ViewState>()(
         set({ conversationWidth: Math.round(Math.min(CONVERSATION_WIDTH.max, Math.max(CONVERSATION_WIDTH.min, width))) }),
       resizeGridCanvas: (share) =>
         set({ gridCanvasShare: share === null || !Number.isFinite(share) ? null : Math.min(0.85, Math.max(0.1, share)) }),
+      resizeAgents: (agentsHeight) => set({ agentsHeight }),
       openReviewFor: (openReview) => {
         const view = get()
         // A review opened over a review, or over the Settings opened over one, takes its place: closing it goes back to

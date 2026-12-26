@@ -5,7 +5,7 @@
   "kind": "work",
   "status": "doing",
   "depends": ["001-foundation"],
-  "updated": "2026-12-05"
+  "updated": "2026-12-26"
 }
 ---
 # Everything from the keyboard
@@ -44,6 +44,7 @@ The whole app can be used without touching the mouse. The message input is home.
   | Anywhere in the window while an agent's page is open | Control+X or Control+W | End the agent: the first press asks, as End does, and a second ends a durable hobkin or force stops a run (`034-durable-hobkins`) |
   | Agents list | `i`, `x` | Interrupt the agent's running tool command, stop the agent |
   | Agents list | Escape, or Up from the first | Back to the input. The canvas returns to what it showed |
+  | The edge of the agents list | Up, Down, Home, End | Show a row more or a row less, the four rows it starts with, or the most it can |
   | Veil open | Down, Up, Left, Right | Move through the list, switch between the two lists, wherever the keyboard is |
   | Veil open | Enter, Escape | Choose, close |
   | Inside a screen | Up, Down | Move between its controls |

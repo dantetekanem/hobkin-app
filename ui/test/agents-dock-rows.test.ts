@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { centeredOn, followedAgent, moreOf, MOST_ROWS, ROW, rowsInView, rowTop, stepped, viewHeight, type DockShape } from '../src/app/dock-rows.ts'
+import { centeredOn, dragged, followedAgent, leastHeight, listHeight, moreOf, mostRows, MOST_ROWS, ROW, rowsInView, rowTop, stepped, tallest, viewHeight, type DockShape } from '../src/app/dock-rows.ts'
 
 /** The dock's list as the user walks it: what Up and Down select, where the list scrolls, and which rows it mounts. */
 function walk(shape: DockShape) {
@@ -9,7 +9,7 @@ function walk(shape: DockShape) {
   const look = (at: number) => {
     const top = centeredOn(shape, at)
     const rows = rowsInView(shape, top, at)
-    assert.ok(rows.length <= MOST_ROWS, `${rows.length} rows mounted at ${at}`)
+    assert.ok(rows.length <= mostRows(shape), `${rows.length} rows mounted at ${at}`)
     assert.ok(rows.includes(at), `the selected row ${at} is mounted`)
     // The selected row is wholly in view, and every row whose middle is in view is mounted.
     assert.ok(rowTop(shape, at) >= top && rowTop(shape, at) + shape.row <= top + viewHeight(shape), `row ${at} is in view`)
@@ -36,9 +36,10 @@ function walk(shape: DockShape) {
 
 test('100 agents mount six rows and the keys walk all of them', () => {
   for (const shape of [
-    { durable: 0, others: 100, row: ROW },
-    { durable: 12, others: 88, row: ROW },
+    { durable: 0, others: 100, row: ROW, tall: 0 },
+    { durable: 12, others: 88, row: ROW, tall: 0 },
   ]) {
+    assert.equal(mostRows(shape), MOST_ROWS)
     const all = Array.from({ length: 100 }, (_, index) => index)
     assert.deepEqual(walk(shape), [...all, ...all.toReversed().slice(1)])
     // Scrolled away from the selected agent, the list still mounts it, and still six rows in all.
@@ -49,12 +50,45 @@ test('100 agents mount six rows and the keys walk all of them', () => {
     assert.ok(rows.includes(99))
   }
   // A short list mounts every row.
-  assert.deepEqual(rowsInView({ durable: 1, others: 2, row: ROW }, 0, null), [0, 1, 2])
+  assert.deepEqual(rowsInView({ durable: 1, others: 2, row: ROW, tall: 0 }, 0, null), [0, 1, 2])
+})
+
+test('dragged taller, the list shows more agents, and mounts one more row for each row it grew by', () => {
+  const window = 1518
+  const usual: DockShape = { durable: 12, others: 88, row: ROW, tall: 0 }
+  const taller: DockShape = { ...usual, tall: dragged(usual, window, 607) }
+  assert.equal(viewHeight(taller), 607)
+  assert.equal(mostRows(taller), MOST_ROWS + 9)
+  assert.equal(walk(taller).length, 199)
+  // Fewer agents than fill it: the list ends where they do, and its edges fade nowhere.
+  const few: DockShape = { ...taller, durable: 3, others: 4 }
+  assert.equal(viewHeight(few), listHeight(few))
+  assert.deepEqual(moreOf(few, 0), { above: false, below: false })
+  // Dragged taller while scrolled to its end, the list has less left to scroll: with all of it in view, nothing is above.
+  assert.deepEqual(moreOf(few, 120), { above: false, below: false })
+})
+
+test('the list is never shorter than its four rows, nor taller than 40% of the window', () => {
+  const both: DockShape = { durable: 12, others: 88, row: ROW, tall: 0 }
+  // Four rows, with the header and the line of the groups that show: what the list was before it could be dragged.
+  assert.equal(leastHeight({ ...both, others: 0 }), 188)
+  assert.equal(leastHeight({ ...both, durable: 0 }), 212)
+  assert.equal(leastHeight(both), 225)
+  assert.equal(viewHeight(both), 225)
+  assert.equal(tallest(1518), 607)
+
+  assert.equal(dragged(both, 1518, 400), 400)
+  assert.equal(dragged(both, 1518, 2000), 607)
+  assert.equal(dragged(both, 1518, 40), 225)
+  // A window so short that 40% of it is under four rows keeps the four rows.
+  assert.equal(dragged(both, 500, 400), 225)
+  // A height left by the window when it was taller gives way to the window it is in now.
+  assert.equal(viewHeight({ ...both, tall: Math.min(607, tallest(900)) }), 360)
 })
 
 test("the fades at the list's edges follow its own sizes and how far it is scrolled", () => {
-  const twoAgents: DockShape = { durable: 2, others: 0, row: ROW }
-  const twelveAgents: DockShape = { durable: 2, others: 10, row: ROW }
+  const twoAgents: DockShape = { durable: 2, others: 0, row: ROW, tall: 0 }
+  const twelveAgents: DockShape = { durable: 2, others: 10, row: ROW, tall: 0 }
   const inTheMiddle = centeredOn(twelveAgents, 6)
   const atTheEnd = centeredOn(twelveAgents, 11)
 

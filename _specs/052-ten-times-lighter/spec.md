@@ -5,7 +5,7 @@
   "kind": "work",
   "status": "doing",
   "depends": [],
-  "updated": "2026-12-04"
+  "updated": "2026-12-26"
 }
 ---
 # Ten times lighter: 100 agents on one Mac
@@ -50,7 +50,7 @@ hobkin costs a tenth of what it costs today in the window, the host and the runt
 - A1. One host message builds the list of running agents once, however many rows and screens read it, and a dock row reads only its own agent's words.
 - A2. With 100 agents writing at once, the window's script time for each 25 ms of host messages is 4.8 ms or less with production React. It was 48 ms.
 - ~~A3. Host messages that arrive inside one animation frame draw once. A list of agents takes new words at most five times a second. A hidden window draws nothing and shows the latest state when it comes back, with no message lost.~~ Retired 2026-12-04: the screen follows a 33 ms pace, not frames (A26).
-- A4. The agents dock mounts at most six rows however many agents run, and the arrow keys still reach every agent.
+- A4. The agents dock mounts at most six rows however many agents run, and the arrow keys still reach every agent. Once the user drags the list taller it mounts one more for each row's height they added (011 A36).
 - A5. While a reply streams, a chat row whose message did not change does not draw again, and streaming text parses only its open block.
 - A6. No endless animation needs the main thread: each moves only transform or opacity of an HTML box, none is set on part of an SVG, and none runs in reverse (2026-12-04). No face animation is endless (2026-11-23).
 - A7. Motion nobody can see is stopped: the chat while the canvas covers it, and everything while the window is hidden or has been in the background for a minute.
