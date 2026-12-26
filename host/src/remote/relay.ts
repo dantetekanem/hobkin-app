@@ -7,7 +7,7 @@ import { canonicalDeviceRequest, isObject, parseWireObject } from '#shared/remot
 import type { RemoteOwnerControl } from './access.ts'
 import type { VoiceBridge } from '../voice/bridge.ts'
 import type { E2eeHandshake } from '#shared/remote/e2ee.ts'
-import type { RemoteLease } from './leases.ts'
+import type { LeaseEnd, RemoteLease } from './leases.ts'
 import type { ResolvedGeminiKey } from '../voice/credentials.ts'
 import { selectVoiceMode } from './audio.ts'
 import type { Intent, RestrictedActionSeat } from './runtime.ts'
@@ -293,7 +293,8 @@ export function bindRemoteVoice(
     const wall = Date.now() - lastWall, mono = performance.now() - lastMonotonic
     return wall >= 0 && wall < 15_000 && mono >= 0 && mono < 15_000 && Math.abs(wall - mono) < 3_000
   }
-  const lose = () => {
+  /** What runs here is over. Only a call whose connection was lost is kept, for its own phone. */
+  const lose = (reason: LeaseEnd = 'connection_lost') => {
     clearInterval(pulse)
     pulse = undefined
     generation++
@@ -301,7 +302,7 @@ export function bindRemoteVoice(
     const old = active
     active = null
     if (old) {
-      if (bridge.leases.isCurrent(old.lease)) bridge.leases.release(old.lease)
+      if (bridge.leases.isCurrent(old.lease)) bridge.leases.release(old.lease, reason)
       old.handshake.close()
     }
   }
@@ -343,7 +344,7 @@ export function bindRemoteVoice(
       lastMonotonic = performance.now()
       pulse = setInterval(() => {
         if (!timely()) {
-          lose()
+          lose('host_sleeping')
           return
         }
         lastWall = Date.now()
@@ -374,7 +375,7 @@ export function bindRemoteVoice(
         check()
         if (old && active === old) {
           active = null
-          if (bridge.leases.isCurrent(old.lease)) bridge.leases.release(old.lease)
+          if (bridge.leases.isCurrent(old.lease)) bridge.leases.release(old.lease, 'connection_lost')
         }
         let lease: RemoteLease
         try {
@@ -416,7 +417,8 @@ export function bindRemoteVoice(
                   cipher.sealControl({
                     type: 'session_close',
                     lease_id: lease.id,
-                    reason: lease.principal.signal.reason,
+                    // The phone has no word for a lost connection: there is nobody to tell then, as a rule.
+                    reason: lease.principal.signal.reason === 'connection_lost' ? 'lease_expired' : lease.principal.signal.reason,
                   }),
                 )
               }
@@ -488,6 +490,7 @@ export function bindRemoteVoice(
             sendBinary: send,
             requestApproval,
             hasRestrictedExecutor,
+            mayWait: () => homeEpoch() === epoch && !!owner.identity.pinFor(id) && owner.access.state().enabled,
             handleControl: async (msg) => {
               check()
               if (!bridge.leases.isCurrent(lease)) throw Error('Inactive session')
@@ -971,15 +974,16 @@ export function bindRemoteVoice(
       const from = Buffer.from((row.deviceId + row.lease.principal.sessionId).replaceAll('-', ''), 'hex')
       if (from.compare(b.subarray(2, 34)) !== 0) return
       void row.media.receiveBinary(b).catch(() => {
-        if (active === row) lose()
+        if (active === row) lose('protocol_error')
       })
     },
-    lost: lose,
+    lost: () => lose(),
     absent: (id) => {
       if (id === opening || id === active?.deviceId) lose()
     },
   })
   return (id?: string) => {
-    if (id === undefined || id === opening || id === active?.deviceId) lose()
+    if (id === undefined || id === opening || id === active?.deviceId) lose(id === undefined ? 'host_sleeping' : 'revoked')
+    bridge.forgetCall(id)
   }
 }

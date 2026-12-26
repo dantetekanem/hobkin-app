@@ -1,4 +1,5 @@
 import { CONFERENCES_FEATURE, FILES_FEATURE, MESSAGING } from '#shared/remote/messaging.ts'
+import { CALLS_FEATURE } from '#shared/remote/calls.ts'
 import { NOTICES_FEATURE } from '#shared/remote/notices.ts'
 import { HOST_BOOT } from './phone.ts'
 import { tierOne } from './principal.ts'
@@ -26,6 +27,10 @@ export interface SessionOptions {
   /** This Mac can send the phone notifications. */
   notices?: boolean
   conferences?: () => boolean
+  /** This Mac keeps a call for a phone that lost its line. */
+  calls?: boolean
+  /** Whether it may still: the phone is paired, and nothing was switched off or changed since. */
+  mayWait?: () => boolean
   requestApproval?: (
     name: string,
     args: Record<string, unknown>,
@@ -60,6 +65,10 @@ class Lifetime {
   }
   get expired() {
     return this.now() >= this.#until
+  }
+  /** When it runs out unless the phone is heard again. */
+  get until() {
+    return this.#until
   }
   check() {
     if (this.expired) this.end()
@@ -96,6 +105,7 @@ export class SessionChannel extends Lifetime {
       features: [
         MESSAGING, FILES_FEATURE,
         ...(this.transport.notices ? [NOTICES_FEATURE] : []),
+        ...(this.transport.calls ? [CALLS_FEATURE] : []),
         ...(this.lease.principal.grants.includes('agents_read') && this.transport.conferences?.() ? [CONFERENCES_FEATURE] : []),
       ],
       host_boot: HOST_BOOT,

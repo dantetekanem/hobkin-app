@@ -46,25 +46,25 @@ Open(h) ==
   /\ opening' = opening \cup {[hello |-> h, number |-> generation']}
   /\ newest' = h /\ taken' = taken \cup {h.id}
 
-\* code: host/src/remote/relay.ts:315
+\* code: host/src/remote/relay.ts:334
 \* words: A new session takes the Mac over. What was live or being opened is over at once, and the id is used up from here on, also if it never goes live.
 New(h) ==
   /\ IsNew(h) /\ generation' = generation + 1 /\ Open(h)
   /\ used' = used \cup {h.id} /\ live' = {}
 
-\* code: host/src/remote/relay.ts:334
+\* code: host/src/remote/relay.ts:376
 \* words: The live session gets new keys. Its old ones stay until those are there.
 Rekey(h) ==
   /\ IsRekey(h) /\ UNCHANGED <<used, live, generation>>
   /\ Open(h)
 
-\* code: host/src/remote/relay.ts:309
+\* code: host/src/remote/relay.ts:331
 \* words: The Mac ignores every other hello: a bad signature, an id that was used before, an epoch out of turn.
 Bad(h) ==
   /\ ~IsNew(h) /\ ~IsRekey(h)
   /\ UNCHANGED vars
 
-\* code: host/src/remote/relay.ts:903
+\* code: host/src/remote/relay.ts:933
 \* words: The Mac has opened a hello and its counter has not moved since, so the session is live. Its old keys, if it had any, end in the same step.
 GoLive ==
   \E o \in opening :
@@ -73,7 +73,7 @@ GoLive ==
     /\ live' = {s \in live : s.id # o.hello.id} \cup {o.hello}
     /\ UNCHANGED <<used, generation, newest, taken>>
 
-\* code: host/src/remote/relay.ts:337
+\* code: host/src/remote/relay.ts:359
 \* words: The work on an earlier hello ends, well or badly, after the counter moved on. Nothing comes of it.
 Late ==
   \E o \in opening :
@@ -81,7 +81,7 @@ Late ==
     /\ opening' = opening \ {o}
     /\ UNCHANGED <<used, live, generation, newest, taken>>
 
-\* code: host/src/remote/relay.ts:278
+\* code: host/src/remote/relay.ts:297
 \* words: The connection is lost, the phone is unpaired, or the newest hello could not be opened. Nothing is live any more.
 Lose ==
   /\ live # {} \/ Busy

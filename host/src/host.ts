@@ -3018,6 +3018,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     if (epoch === remoteEpoch) return
     remoteEpoch = epoch
     stopRelay()
+    voiceBridgeInstance.forgetCall()
     attempts = 0
     remoteOwner = null
     if (!epoch) return
@@ -3030,7 +3031,10 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
         leases: voiceBridgeInstance.leases,
         isCurrentHome: () => !shutdown && remoteOwner === control && preferenceBinding()?.epoch === epoch,
         onTakeover: (caller, leaseId) => voiceBridgeInstance.reserveLocal(caller, leaseId),
-        invalidateSession: (id) => invalidateRemote?.(id),
+        invalidateSession: (id) => {
+          invalidateRemote?.(id)
+          voiceBridgeInstance.forgetCall(id)
+        },
         onRegistered: () => { ticketDenied = false; launchRelay() },
         onKill: stopRelay,
         relayState: () => registeredRelay?.ready ? 'online' : registeredRelay?.connecting ? 'connecting' : 'offline',

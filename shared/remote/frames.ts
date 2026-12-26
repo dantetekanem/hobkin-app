@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv } from 'node:crypto'
 import { check, epochNumber, hex, isObject, parseWireObject, uuid, voiceMode, type PeerRole } from './canonical.ts'
+import { checkCallControl, type FrameId } from './calls.ts'
 import { checkFileControl, checkListControl, isRemoteEngine, isRemoteId, MESSAGE_BYTES } from './messaging.ts'
 import { noticePhone } from './notices.ts'
 
@@ -248,6 +249,8 @@ function validateControl(plaintext: Buffer, direction: Direction, expectedSeq: n
     case 'list_data': from('h2c'); lease(); checkListControl(m); break
     case 'file_request': case 'file_cancel': case 'file_ack': from('c2h'); lease(); uuid(m.transfer_id); checkFileControl(m); break
     case 'file_chunk': case 'file_error': from('h2c'); lease(); uuid(m.transfer_id); checkFileControl(m); break
+    case 'call_open': case 'call_hold': case 'call_close': from('c2h'); lease(); checkCallControl(m); break
+    case 'call_state': from('h2c'); lease(); checkCallControl(m); break
     case 'notice_register': from('c2h'); lease(); noticePhone(m); break
     case 'notice_stop': from('c2h'); lease(); break
     default: throw new Error('Unknown remote control')
@@ -307,6 +310,8 @@ export class EpochCipher {
     this.#recvAadTemplate = makeAadTemplate(this.#recv)
   }
   get closed(): boolean { return this.#closed }
+  /** The frame sealed last. */
+  get last(): FrameId { return { sessionId: this.#ids.sessionId, epoch: this.#ids.epoch, seq: this.#sent } }
   close(): void {
     this.#closed = true
     for (const { key, prefix } of Object.values(this.#keys)) { key.fill(0); prefix.fill(0) }

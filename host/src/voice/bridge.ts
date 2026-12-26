@@ -1,6 +1,7 @@
 import type { RawData, WebSocket } from 'ws'
 import { HOBKIN_ID, hobkinAgentId } from '#shared/protocol/hobkins.ts'
 import type { TeamsAgents } from '#shared/protocol/teams.ts'
+import { heardFrame, type FrameId } from '#shared/remote/calls.ts'
 import { AgentVoice, AGENT_VOICE_TOOLS, agentVoiceInstruction } from './agent.ts'
 import {
   displayLabel,
@@ -38,7 +39,8 @@ import {
   type ObservedMainMessage,
 } from './companion.ts'
 import { resolveVoicePlace } from './go-to.ts'
-import { GeminiLiveClient, type GeminiLiveOptions, type GeminiToolCall } from './gemini-live.ts'
+import { GeminiLiveClient, type GeminiLiveCallbacks, type GeminiLiveOptions, type GeminiToolCall } from './gemini-live.ts'
+import { RemoteTalk, type TalkLine, type VoiceConnection } from './remote-talk.ts'
 import { buildStepIntel, formatSilentStepIntel, formatStepIntel, warmReviewCache, type VoiceReviewCache } from './review-intel.ts'
 import type { VoiceSettingsFile } from './settings.ts'
 import type { VoiceTranscriptSession, VoiceTranscriptStore } from './transcripts.ts'
@@ -78,6 +80,12 @@ const BARGE_IN_TOOL_RMS = 0.055
 const BARGE_IN_TOOL_SPEECH_MS = 500
 const TOOL_BARGE_IN_GRACE_MS = 350
 const REVIEW_CONTEXT_DEBOUNCE_MS = 180
+/** A phone that lost its line has this long to come back to its call. It gives up itself after a minute. */
+const AWAY_CALL_MS = 75_000
+/** So long when an ordinary phone call or Siri had interrupted it. */
+const HELD_CALL_MS = 15 * 60_000
+/** A clock that jumped this far means that the Mac was asleep. */
+const SLEPT_MS = 15_000
 
 function pcm16BufferRms(buf: Buffer): number {
   const samples = Math.floor(buf.byteLength / 2)
@@ -335,6 +343,15 @@ interface WatchedMainDelegation {
   settling: boolean
 }
 
+/** A call whose phone lost its line. */
+interface AwayCall {
+  readonly talk: RemoteTalk
+  readonly phone: RemoteVoicePrincipal
+  /** Whether that phone could still come back to it: it is paired, and nothing was switched off or changed. */
+  readonly mayWait: () => boolean
+  readonly watch: ReturnType<typeof setInterval>
+}
+
 interface ActiveSession {
   agent?: AgentVoice
   lease: VoiceLease<LocalVoicePrincipal>
@@ -444,6 +461,8 @@ export class VoiceBridge {
     flushUpdates?: () => Promise<void>
   }
   private remoteAgentStates = new Map<string,string>()
+  /** The call of a phone that is away, at most one. */
+  private away: AwayCall | null = null
 
   constructor(options: VoiceBridgeOptions) {
     this.leases = options.leases ?? new RemoteVoiceLeases()
@@ -476,22 +495,13 @@ export class VoiceBridge {
     const p = channel.lease.principal, current = () => requireLivePrincipal(p), baseSeat = this.options.remoteSeat
     current()
     if (!baseSeat) throw Error('Restricted voice seat unavailable')
+    if (this.away && this.away.phone.deviceId !== p.deviceId) this.forgetCall()
     channel = { ...channel, notices: !!baseSeat.phone?.notices, conferences: () => !!baseSeat.phone?.conferences }
     const saved = this.settings?.readRaw()
     const voice = saved?.voice ?? VOICE_NAME_DEFAULT
     const thinking = saved?.thinking ?? VOICE_THINKING_DEFAULT
     const personality = sanitizeVoicePersonality(saved?.personality)
     const model = resolveVoiceModelPath(VOICE_MODEL_DEFAULT, provider.model)
-    const remoteChatHistory: Array<{ role: 'user' | 'assistant'; text: string }> = []
-    let remoteBrainPromise: Promise<VoiceBrainSession | null> | null = null
-    let remoteBrainSession: VoiceBrainSession | null = null
-    p.signal.addEventListener('abort', () => {
-      remoteChatHistory.length = 0
-      remoteBrainSession?.dispose()
-      remoteBrainSession = null
-      remoteBrainPromise = null
-    }, { once: true })
-
     const fullAccess = this.options.ownerFullRemoteAccess === true
     const fullBrain = fullAccess ? await gatherVoiceBrainSnapshot(this.seat) : null
     const brain = fullBrain ?? (await gatherVoiceBrainSnapshot(baseSeat, undefined, undefined, p))
@@ -522,93 +532,17 @@ export class VoiceBridge {
         ].filter(Boolean).join('\n\n')
       : buildVoiceSystemInstruction(undefined, brain, voice, undefined, { principal: p })
 
-    const ownerSessionState: VoiceToolSessionState = {}
-    const ensureRemoteBrain = async (): Promise<VoiceBrainSession | null> => {
-      current()
-      if (!this.options.createBrain || !p.grants.includes('chat')) return null
-      if (!remoteBrainPromise) {
-        remoteBrainPromise = this.options
-          .createBrain(
-            fullAccess
-              ? {
-                  thinking,
-                  personality: [voicePresetOf(voice).direction, personality].filter(Boolean).join('\n'),
-                  brain,
-                  sessionState: ownerSessionState,
-                  seat: this.seat,
-                  emitEvent: () => {},
-                  nativeBrowser: this.seat.nativeBrowserEnabled?.() ?? true,
-                }
-              : {
-                  thinking,
-                  personality,
-                  brain,
-                  sessionState: {},
-                  seat: sessionSeat,
-                  emitEvent: () => {},
-                  nativeBrowser: false,
-                  remotePrincipal: p,
-                  remoteHasRestrictedExecutor: channel.hasRestrictedExecutor === true,
-                  remoteExecuteTool: (name, args, signal) =>
-                    execute(p, name, args, signal ?? p.signal, /* insideBrain */ true),
-                },
-          )
-          .then((created) => {
-            if (p.signal.aborted) {
-              created?.dispose()
-              return null
-            }
-            remoteBrainSession = created
-            return created
-          })
-          .catch((error) => {
-            this.log(
-              `Remote voice brain failed: ${redactSecret(error instanceof Error ? error.message : String(error))}`,
-            )
-            remoteBrainPromise = null
-            return null
-          })
-      }
-      return remoteBrainPromise
-    }
-
-    const askRemoteCompanion = async (request: string, signal?: AbortSignal): Promise<{ answer: string }> => {
-      current()
-      if (!p.grants.includes('chat')) throw Error('Chat scope required')
-      const turnSignal = signal ? AbortSignal.any([p.signal, signal]) : p.signal
-      turnSignal.throwIfAborted()
-      const brainSession = await ensureRemoteBrain()
-      current()
-      turnSignal.throwIfAborted()
-      if (!brainSession) throw Error('Remote companion brain unavailable')
-      const recent = remoteChatHistory.slice(-8)
-      const out = await brainSession.ask({
-        request,
-        verbatimTurns: [{ role: 'user', text: request }],
-        recentHistory: recent,
-        signal: turnSignal,
-      })
-      current()
-      turnSignal.throwIfAborted()
-      const safeAnswer = redactSecret(out.answer).trim().slice(0, 8000)
-      if (!safeAnswer) throw Error('Empty companion answer')
-      remoteChatHistory.push({ role: 'user', text: request.slice(0, 512) })
-      remoteChatHistory.push({ role: 'assistant', text: safeAnswer.slice(0, 512) })
-      while (remoteChatHistory.length > 16) remoteChatHistory.shift()
-      return { answer: safeAnswer }
-    }
-
     const sessionSeat: VoiceHostSeat = {
       ...baseSeat,
       readRemoteChat: async (principal) => {
         requireLivePrincipal(principal)
         const base = (await baseSeat.readRemoteChat?.(principal)) ?? []
-        return [...base, ...remoteChatHistory].slice(-8)
+        return [...base, ...(talk?.history ?? [])].slice(-8)
       },
       askRemoteBrain: async (request, principal, signal) => {
         requireLivePrincipal(principal)
         if (principal !== p) throw Error('Wrong principal')
-        return askRemoteCompanion(request, signal)
+        return { answer: await ask(request, signal) }
       },
     }
 
@@ -623,14 +557,6 @@ export class VoiceBridge {
       signal.throwIfAborted()
       if (principal !== p || !tools.some((t) => t.name === name)) throw Error('Tool not granted')
       if (insideBrain && name === 'think') throw Error('Recursive think not admitted')
-      if (fullAccess && name === 'think') {
-        const request = typeof args.request === 'string' ? args.request.trim() : ''
-        if (!request) throw Error('Empty voice request')
-        const { answer } = await askRemoteCompanion(request, signal)
-        current()
-        signal.throwIfAborted()
-        return { answer }
-      }
       if (['answer_action_item', 'send_main_chat', 'start_scoped_agent'].includes(name)) {
         if (!channel.requestApproval) throw Error('Restricted executor unavailable')
         return { approval_required: true, ...await channel.requestApproval(name, args, signal) }
@@ -640,6 +566,131 @@ export class VoiceBridge {
       signal.throwIfAborted()
       return result.output
     }
+
+    const { createBrain } = this.options
+    const { WebSocket: ProviderSocket } = await import('ws')
+    current()
+    const openVoice = (callbacks: GeminiLiveCallbacks): VoiceConnection => {
+      let socket: WebSocket | null = null
+      const client = this.createLiveClient({
+        ...provider,
+        model,
+        voice,
+        systemInstruction,
+        tools,
+        enableSessionResumption: false,
+        createSocket: (url, options) =>
+          socket = new ProviderSocket(url, {
+            ...options,
+            perMessageDeflate: false,
+            maxPayload: 1024 * 1024,
+            handshakeTimeout: 10000,
+          }),
+        callbacks,
+      })
+      return { client, waiting: () => socket?.bufferedAmount ?? 0 }
+    }
+    const newTalk = () =>
+      new RemoteTalk({
+        openVoice,
+        createBrain: createBrain && p.grants.includes('chat')
+          ? (admit) =>
+              createBrain(
+                fullAccess
+                  ? {
+                      thinking,
+                      personality: [voicePresetOf(voice).direction, personality].filter(Boolean).join('\n'),
+                      brain,
+                      sessionState: {},
+                      seat: this.seat,
+                      emitEvent: () => {},
+                      nativeBrowser: this.seat.nativeBrowserEnabled?.() ?? true,
+                      admit,
+                    }
+                  : {
+                      thinking,
+                      personality,
+                      brain,
+                      sessionState: {},
+                      seat: sessionSeat,
+                      emitEvent: () => {},
+                      nativeBrowser: false,
+                      remotePrincipal: p,
+                      remoteHasRestrictedExecutor: channel.hasRestrictedExecutor === true,
+                      remoteExecuteTool: (name, args, signal) =>
+                        execute(p, name, args, signal ?? p.signal, /* insideBrain */ true),
+                    },
+              )
+          : null,
+        // hobkin's own session has all the tools of a phone with full access.
+        runTool: fullAccess ? null : (call, signal) => execute(p, call.name, call.args, signal),
+        log: this.log,
+      })
+
+    /** The conversation this session is on. */
+    let talk: RemoteTalk | null = null
+    /** What carries hobkin's voice in this session. A call that goes straight to Google has none. */
+    let audio: InstanceType<typeof RelayAudioSession> | null = null
+    const line: TalkLine = {
+      get isLive() {
+        try {
+          current()
+          return true
+        } catch {
+          return false
+        }
+      },
+      play: (pcm) => {
+        if (!audio) throw Error('No voice here')
+        this.leases.heard(p)
+        return audio.play(pcm)
+      },
+      hush: () => audio?.upstreamInterrupt(),
+      said: (text) => audio?.sendCompanionUpdate(text),
+      ready: () => audio?.upstreamReady(),
+      mute: () => {
+        const callId = hangUp()
+        if (callId) audio?.send({ type: 'call_state', call_id: callId, state: 'ended', resumed: false })
+      },
+      lost: () => {
+        if (this.leases.isCurrent(channel.lease)) this.leases.release(channel.lease, 'connection_lost')
+      },
+    }
+    /** Ends the call of this session, if there is one, and names it. */
+    const hangUp = (): string | null => {
+      const callId = talk?.callId ?? null
+      if (callId) {
+        talk?.hangUp()
+        audio?.forgetSpeech()
+        this.leases.calling(p, false)
+      }
+      return callId
+    }
+    const join = (next: RemoteTalk, heard: FrameId | null = null) => {
+      talk = next
+      next.join(line, heard)
+      return next
+    }
+    /** The conversation for what this phone says next. If it lost a call and does not ask for it, that one is over. */
+    const mine = (): RemoteTalk => {
+      current()
+      if (talk) return talk
+      this.forgetCall()
+      return join(newTalk())
+    }
+    const ask = async (request: string, signal?: AbortSignal): Promise<string> => {
+      const answer = await mine().ask([request], signal ? AbortSignal.any([p.signal, signal]) : p.signal)
+      current()
+      return answer
+    }
+    p.signal.addEventListener('abort', () => {
+      const was = talk
+      talk = null
+      if (!was) return
+      const isLost = p.signal.reason === 'connection_lost' || p.signal.reason === 'lease_expired'
+      if (was.callId && isLost && audio) this.keepCall({ talk: was, phone: p, mayWait: channel.mayWait ?? (() => false) }, audio.until)
+      else was.end()
+    }, { once: true })
 
     const phone = p.grants.includes('agents_read') ? baseSeat.phone : undefined
     /** Calls back whenever something on this Mac changed, for as long as this session lives. */
@@ -742,7 +793,7 @@ export class VoiceBridge {
       }, { once: true })
       return {
         receiveBinary: (data: Uint8Array) => direct.receiveBinary(data),
-        askChat: (text: string, signal?: AbortSignal) => askRemoteCompanion(text, signal).then((r) => r.answer),
+        askChat: ask,
         readPreview,
         sendToAgent,
         startAgent,
@@ -752,209 +803,61 @@ export class VoiceBridge {
         onLive: () => pushInitialAgents(liveEntry.sendAgentsSnapshot),
       }
     }
-    const { WebSocket: ProviderSocket } = await import('ws')
-    current()
-    let live: GeminiLiveClient | null = null, providerSocket: WebSocket | null = null
-    let closedSession = false
-    let pendingUserTranscript = ''
-    let pendingModelTranscript = ''
-    const used = new Set<string>(), calls = new Map<string, AbortController>()
-    const end = () => {
-      if (this.leases.isCurrent(channel.lease)) this.leases.release(channel.lease)
+    /** Whether the phone says when a call begins and ends. An older one just sends its microphone's sound. */
+    let namesCalls = false
+    const openCall = (callId: string, heard: FrameId | null) => {
+      const isBack = talk?.callId === callId
+      const kept = isBack ? null : this.takeCall(callId, p)
+      if (kept || (!isBack && talk?.callId)) {
+        talk?.end()
+        talk = kept
+      }
+      namesCalls = true
+      const call = mine()
+      if (!isBack) call.begin(callId)
+      // The phone learns that it is back before it hears anything of the call.
+      session.send({ type: 'call_state', call_id: callId, state: 'open', resumed: isBack || kept !== null })
+      if (kept) join(kept, heard)
+      else call.resume()
+      call.open()
+      void call.warm()
+      this.leases.calling(p, true)
     }
-    const flushTranscript = (role: 'You' | 'Hobkin') => {
-      const text = (role === 'You' ? pendingUserTranscript : pendingModelTranscript).trim()
-      if (role === 'You') pendingUserTranscript = ''
-      else pendingModelTranscript = ''
-      if (!text) return
-      try {
-        current()
-        session.sendCompanionUpdate(`${role}: ${redactSecret(text).slice(0, 900)}`)
-      } catch { /* lease ended */ }
-    }
-    const resetUpstream = (which?: GeminiLiveClient | null) => {
-      if (which && live !== which) return
-      for (const c of calls.values()) c.abort()
-      calls.clear()
-      pendingUserTranscript = ''
-      pendingModelTranscript = ''
-      const currentClient = live
-      live = null
-      providerSocket = null
-      try {
-        currentClient?.close()
-      } catch { /* already closed */ }
-    }
-    const guarded = (work: () => void) => {
-      try {
-        current()
-        work()
-      } catch {
-        end()
+    const handleControl = async (m: Record<string, unknown>): Promise<void> => {
+      if (!fullAccess || typeof m.call_id !== 'string') return channel.handleControl?.(m)
+      const isOurs = talk?.callId === m.call_id
+      if (m.type === 'call_open') openCall(m.call_id, heardFrame(m))
+      else if (m.type === 'call_hold' && isOurs) {
+        talk?.hold()
+        this.leases.calling(p, false)
+      } else if (m.type === 'call_close') {
+        if (isOurs) hangUp()
+        else this.takeCall(m.call_id, p)?.end()
       }
     }
-    const dispatch = async (call: GeminiToolCall) => {
-      current()
-      if (used.size >= 4096 || calls.size >= 8 || !call.id || call.id.length > 128) {
-        end()
-        return
-      }
-      if (used.has(call.id)) return
-      used.add(call.id)
-      // Non-blocking full Mac VoiceBrain dispatch (same architecture as desktop Voice Mode):
-      // return `{ status: 'thinking' }` immediately so Gemini acknowledges with zero lag,
-      // then deliver `[BRAIN REPLY]` into live speech as soon as Hobkin finishes.
-      if (fullAccess && call.name === 'think') {
-        const request = typeof call.args.request === 'string' ? call.args.request.trim() : ''
-        if (!request) {
-          live?.sendToolResponses([{ id: call.id, name: call.name, response: { status: 'ignored' } }])
-          return
-        }
-        const controller = new AbortController()
-        calls.set(call.id, controller)
-        live?.sendToolResponses([{ id: call.id, name: call.name, response: { status: 'thinking' } }])
-        try {
-          const { answer } = await askRemoteCompanion(request, controller.signal)
-          current()
-          if (!controller.signal.aborted && live?.isReady) {
-            live.sendUserText(
-              [
-                '[BRAIN REPLY]',
-                answer,
-                '[END OF REPLY] Read the reply above aloud now, word for word and complete. Add nothing, and never say the labels.',
-              ].join('\n'),
-            )
-          }
-        } catch (error) {
-          this.log(
-            `Remote owner voice brain failed: ${redactSecret(error instanceof Error ? error.message : String(error))}`,
-          )
-          if (!controller.signal.aborted && live?.isReady) {
-            live.sendUserText(
-              '[BRAIN REPLY]\nSorry, I hit an error checking that on your Mac. Try asking again.\n[END OF REPLY] Read the reply above aloud now, word for word.',
-            )
-          }
-        } finally {
-          calls.delete(call.id)
-        }
-        return
-      }
-      const controller = new AbortController()
-      calls.set(call.id, controller)
-      try {
-        const response = await execute(p, call.name, call.args, controller.signal)
-        current()
-        if (!controller.signal.aborted) live?.sendToolResponses([{ id: call.id, name: call.name, response }])
-      } catch (error) {
-        this.log(
-          `Remote voice tool ${call.name} failed: ${redactSecret(error instanceof Error ? error.message : String(error))}`,
-        )
-        guarded(() => {
-          if (!controller.signal.aborted) {
-            live?.sendToolResponses([{ id: call.id, name: call.name, response: { status: 'denied' } }])
-          }
-        })
-      } finally {
-        calls.delete(call.id)
-      }
-    }
-    const spawnUpstream = (): GeminiLiveClient => {
-      current()
-      let created: GeminiLiveClient | null = null
-      const client = this.createLiveClient({
-        ...provider,
-        model,
-        voice,
-        systemInstruction,
-        tools,
-        enableSessionResumption: false,
-        createSocket: (url, options) =>
-          providerSocket = new ProviderSocket(url, {
-            ...options,
-            perMessageDeflate: false,
-            maxPayload: 1024 * 1024,
-            handshakeTimeout: 10000,
-          }),
-        callbacks: {
-          onSetupComplete: () => guarded(() => session.upstreamReady()),
-          onAudio: (data) =>
-            guarded(() => {
-              this.leases.heard(p)
-              session.upstreamAudio(data)
-            }),
-          onInterrupted: () =>
-            guarded(() => {
-              flushTranscript('Hobkin')
-              session.upstreamInterrupt()
-            }),
-          onInputTranscript: (text, finished) =>
-            guarded(() => {
-              if (text) pendingUserTranscript += text
-              if (finished) flushTranscript('You')
-            }),
-          onOutputTranscript: (text) =>
-            guarded(() => {
-              if (pendingUserTranscript.trim()) flushTranscript('You')
-              if (text) pendingModelTranscript += text
-            }),
-          onTurnComplete: () =>
-            guarded(() => {
-              flushTranscript('You')
-              flushTranscript('Hobkin')
-            }),
-          onToolCalls: (list) =>
-            guarded(() => {
-              flushTranscript('You')
-              for (const call of list) void dispatch(call).catch(end)
-            }),
-          onToolCallCancelled: (ids) =>
-            guarded(() => {
-              for (const id of ids) calls.get(id)?.abort()
-            }),
-          // Never tear down the Mac-to-iPhone E2EE link on upstream Gemini idle/timeout/goAway;
-          // reset cleanly so the next audio frame transparently reconnects upstream.
-          onError: (msg) => {
-            this.log(`Remote voice upstream error: ${redactSecret(msg)}`)
-            resetUpstream(created)
-          },
-          onClose: (code, reason) => {
-            this.log(`Remote voice upstream closed (${code}): ${redactSecret(reason || 'normal')}`)
-            resetUpstream(created)
-          },
-          onGoAway: () => resetUpstream(created),
-        },
-      })
-      created = client
-      live = client
-      return client
-    }
-    const session: InstanceType<typeof RelayAudioSession> = new RelayAudioSession({
+    const session = audio = new RelayAudioSession({
       ...channel,
+      calls: fullAccess,
       codec: 'pcm16',
       provider,
+      handleControl,
       connectUpstream: () => {
-        spawnUpstream()
+        // Opened now, so that a call finds it there. A phone that lost its line asks for the call it still has.
+        if (!this.away) mine().open()
         return {
           get isReady() {
-            return live?.isReady ?? false
+            return talk?.isReady ?? false
           },
-          wake: () => {
-            if (closedSession || p.signal.aborted || live) return
-            try {
-              spawnUpstream()
-            } catch { /* lease ended */ }
+          get isDeaf() {
+            return namesCalls && !talk?.callId
           },
+          wake: () => mine().open(),
           sendAudioPcm16: (data: Uint8Array) => {
             this.leases.heard(p)
-            if (!live) return
-            if ((providerSocket?.bufferedAmount ?? 0) < 64 * 1024) live.sendAudioPcm16(data)
+            talk?.hear(data)
           },
-          interrupt: () => live?.sendAudioStreamEnd(),
-          close: () => {
-            closedSession = true
-            used.clear()
-            resetUpstream()
-          },
+          interrupt: () => talk?.pause(),
+          close() {},
         }
       },
     })
@@ -974,7 +877,7 @@ export class VoiceBridge {
     }, { once: true })
     return {
       receiveBinary: (data: Uint8Array) => session.receiveBinary(data),
-      askChat: (text: string, signal?: AbortSignal) => askRemoteCompanion(text, signal).then((r) => r.answer),
+      askChat: ask,
       readPreview,
       sendToAgent,
       startAgent,
@@ -992,7 +895,44 @@ export class VoiceBridge {
 
   /** True while someone talks, so the host auto-reloader does not cut off a live call. */
   get isTalking(): boolean {
-    return this.leases.isTalking
+    return this.leases.isTalking || (this.away !== null && !this.away.talk.isHeld)
+  }
+
+  /**
+   * Keeps the call of a phone that lost its line. It is only memory: the phone's lease is gone, and it needs a new one
+   * to do anything here. `until` is when the lost lease would have run out.
+   */
+  private keepCall(call: Omit<AwayCall, 'watch'>, until: number): void {
+    this.forgetCall()
+    call.talk.leave(until)
+    const since = Date.now()
+    let seen = since
+    const watch = setInterval(() => {
+      const now = Date.now(), slept = now - seen > SLEPT_MS || now < seen
+      seen = now
+      if (slept || now - since > (call.talk.isHeld ? HELD_CALL_MS : AWAY_CALL_MS) || !call.mayWait()) this.forgetCall()
+    }, 1_000)
+    watch.unref()
+    this.away = { ...call, watch }
+  }
+
+  /** The kept call, if it is this one and this phone's, with the same rights as before. */
+  private takeCall(callId: string, phone: RemoteVoicePrincipal): RemoteTalk | null {
+    const { away } = this
+    if (!away || away.talk.callId !== callId || away.phone.deviceId !== phone.deviceId || !away.mayWait()) return null
+    if (away.phone.grants.length !== phone.grants.length || !away.phone.grants.every((grant) => phone.grants.includes(grant))) return null
+    clearInterval(away.watch)
+    this.away = null
+    return away.talk
+  }
+
+  /** Ends the call that waits for its phone. With an id, only one of that phone. */
+  forgetCall(deviceId?: string): void {
+    const { away } = this
+    if (!away || (deviceId !== undefined && away.phone.deviceId !== deviceId)) return
+    clearInterval(away.watch)
+    this.away = null
+    away.talk.end()
   }
 
   reserveLocal(caller: string, currentLeaseId: string): void {
@@ -1000,6 +940,7 @@ export class VoiceBridge {
     if (!active || active.principal.kind !== 'remote' || active.id !== currentLeaseId) {
       throw Error('Remote lease changed')
     }
+    this.forgetCall()
     const lease = this.leases.takeOverLocal(caller)
     const timer = setTimeout(() => {
       if (this.localReservation?.lease === lease) {
@@ -1023,6 +964,7 @@ export class VoiceBridge {
     // The phone only follows its messages. That never keeps the user from talking on this Mac.
     else if(this.leases.active)lease=this.leases.takeOverLocal(caller)
     else lease=this.leases.acquireLocal(caller)
+    this.forgetCall()
     const session: ActiveSession = {
       socket, lease,
       sessionGeneration: 0, liveGeneration: 0, resumptionHandle: null, goAwayPending: false,
@@ -1093,6 +1035,7 @@ export class VoiceBridge {
     this.recentReloadHandle = null
     if (this.active) this.teardown(this.active, 'Host closing', 1012)
     if (this.leases.active) this.leases.release(this.leases.active)
+    this.forgetCall()
     this.keys.clear()
   }
 

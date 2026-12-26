@@ -85,6 +85,8 @@ export class PhoneSession {
   lease = ''
   /** Every control the Mac sent, in order. */
   readonly controls: RemoteControl[] = []
+  /** Every frame of sound the Mac sent, in order. One without sound tells the phone to stop playing. */
+  readonly sounds: { seq: number; pcm: Buffer }[] = []
   acks = 0
   /** Whether list frames are acknowledged as they arrive. */
   acknowledges = true
@@ -128,6 +130,16 @@ export class PhoneSession {
     this.#relay.toMac(forwarded(this.#handshake.cipher.seal(1, 0x14, pcm), PHONE))
   }
 
+  get sessionId(): string {
+    return this.hello.stream_id
+  }
+
+  /** Says which call this session is for. */
+  async openCall(callId: string, heard?: { sessionId: string; seq: number }): Promise<RemoteControl> {
+    this.send({ type: 'call_open', call_id: callId, ...(heard ? { heard: { session_id: heard.sessionId, epoch: 1, seq: heard.seq } } : {}) })
+    return this.next('call_state', (state) => state.call_id === callId)
+  }
+
   /** A heartbeat there and back: the Mac still knows this session. */
   async beat(): Promise<void> {
     const client_ts_ms = Date.now()
@@ -163,7 +175,10 @@ export class PhoneSession {
   #open(data: Buffer): void {
     assert.ok(data.length <= 16_384, 'no frame is longer than the relay takes')
     const frame = this.#handshake.cipher.open(forwarded(data, HOST))
-    if (frame.kind !== 2) return
+    if (frame.kind !== 2) {
+      this.sounds.push({ seq: Number(frame.seq), pcm: frame.plaintext })
+      return
+    }
     const control = JSON.parse(frame.plaintext.toString()) as RemoteControl
     this.controls.push(control)
     this.#unread.push(control)
@@ -283,8 +298,8 @@ const deny = async (): Promise<never> => {
 /** The Mac's side of the relay over a seat a test makes up, without a host around it. */
 export async function fixtureMac(t: TestContext, { seat = {}, ...options }: Partial<Omit<VoiceBridgeOptions, 'seat'>> & { seat?: Partial<VoiceHostSeat> } = {}) {
   const server = await FakeRelay.start(t)
-  const vault = pairedVault(server.origin)
-  const identity = await RemoteIdentity.open({ home: '/fixture', protectedStore: { read: async () => vault, write: async () => assert.fail('unchanged') } })
+  let vault = pairedVault(server.origin)
+  const identity = await RemoteIdentity.open({ home: '/fixture', protectedStore: { read: async () => vault, write: async (_home, data) => { vault = Buffer.from(data) } } })
   const remoteSeat: VoiceHostSeat = {
     dataRoot: () => '/fixture',
     listHobkins: async () => [],
@@ -323,12 +338,12 @@ export async function fixtureMac(t: TestContext, { seat = {}, ...options }: Part
     identity,
     leases: bridge.leases,
     isCurrentHome: () => true,
-    invalidateSession() {},
+    invalidateSession: (id) => endSession(id),
     onRegistered: () => assert.fail('Already registered'),
     onKill: () => relay.close(),
     relayState: () => (relay.ready ? 'online' : 'offline'),
   })
-  bindRemoteVoice(relay, owner, bridge, () => 'fixture-home-epoch')
+  const endSession = bindRemoteVoice(relay, owner, bridge, () => 'fixture-home-epoch')
   await relay.start()
   await server.connected()
   return { server, bridge, owner, relay, providers, phone: (lists?: Phone) => server.phone(lists) }

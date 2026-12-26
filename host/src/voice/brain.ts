@@ -79,6 +79,8 @@ export interface VoiceBrainCreateOptions {
   seat: VoiceHostSeat
   emitEvent: (event: VoiceHostEvent) => void
   nativeBrowser: boolean
+  /** Before each tool. It waits while the user's phone is away from a call, and throws when the call is over. */
+  admit?: (signal?: AbortSignal) => Promise<void>
   /** When set, runs a strictly isolated Remote Voice Brain with zero local filesystem/shell/integration tools. */
   remotePrincipal?: RemoteVoicePrincipal
   remoteHasRestrictedExecutor?: boolean
@@ -933,6 +935,16 @@ export function createHostVoiceBrainFactory(deps: HostVoiceBrainDeps): VoiceBrai
         nativeBrowser: options.nativeBrowser,
         integrationToolNames: integrationTools.map((t) => t.name),
       })
+    }
+    const { admit } = options
+    if (admit) {
+      allTools = allTools.map((tool) => ({
+        ...tool,
+        execute: async (toolCallId, params, signal, onUpdate, context) => {
+          await admit(signal)
+          return tool.execute(toolCallId, params, signal, onUpdate, context)
+        },
+      }))
     }
 
     const settingsManager = pi.SettingsManager.inMemory({

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { SessionChannel, type SessionOptions } from './runtime.ts'
 import type { RemoteMode } from './leases.ts'
 import type { RemoteAgentRow } from './principal.ts'
+import type { FrameId } from '#shared/remote/calls.ts'
 
 export function selectVoiceMode(
   offered: readonly string[],
@@ -25,6 +26,8 @@ export function negotiateAudioCodec(host: Codecs, phone: Codecs) {
 }
 interface AudioUpstream {
   readonly isReady: boolean
+  /** The phone said that its call is over, so what its microphone still sends is for nobody. */
+  readonly isDeaf?: boolean
   wake?: () => void
   sendAudioPcm16: (pcm: Uint8Array) => void
   interrupt: () => void
@@ -37,6 +40,9 @@ interface AudioOptions extends SessionOptions {
   connectUpstream: (provider: AudioOptions['provider']) => AudioUpstream
   nativeAac?: { encode: (pcm: Uint8Array) => Uint8Array; decode: (aac: Uint8Array) => Uint8Array }
 }
+/** What the microphone said while the voice service opens: sixteen seconds of 16 kHz PCM16, the first words of a slow start. */
+const MOST_BUFFERED = 512 * 1024
+
 export class RelayAudioSession {
   #o: AudioOptions
   #channel: SessionChannel
@@ -51,7 +57,7 @@ export class RelayAudioSession {
     }
     this.#o = o
     this.#channel = new SessionChannel(o)
-    this.#limit = Math.min(80 * 1024, Math.max(0, o.maxBufferedBytes ?? 64 * 1024))
+    this.#limit = Math.min(MOST_BUFFERED, Math.max(0, o.maxBufferedBytes ?? MOST_BUFFERED))
     o.lease.principal.signal.addEventListener('abort', () => {
       this.#clear()
       this.#lastAgentsJson = null
@@ -62,9 +68,20 @@ export class RelayAudioSession {
   get bufferedBytes() {
     return this.#bytes
   }
+  /** When the lease runs out unless the phone is heard again. */
+  get until() {
+    return this.#channel.until
+  }
+  send(message: Record<string, unknown>) {
+    this.#channel.send({ ...message, lease_id: this.#o.lease.id })
+  }
   #clear() {
     this.#buffer.length = 0
     this.#bytes = 0
+  }
+  /** The call is over, and with it what the voice service has not heard yet. */
+  forgetSpeech() {
+    this.#clear()
   }
   async start() {
     this.#channel.check()
@@ -120,7 +137,7 @@ export class RelayAudioSession {
     }
     const pcm = this.#o.codec === 'aac_eld' ? this.#o.nativeAac!.decode(f.plaintext) : f.plaintext
     if (pcm.length % 2 !== 0) throw Error('Invalid PCM16')
-    if (!pcm.length) return
+    if (!pcm.length || up.isDeaf) return
     if (up.isReady) {
       this.upstreamReady()
       up.sendAudioPcm16(pcm)
@@ -149,6 +166,12 @@ export class RelayAudioSession {
     this.#channel.check()
     this.#clear()
     this.#o.sendBinary(this.#o.cipher.seal(1, this.#o.codec === 'pcm16' ? 0x27 : 0x2b, Buffer.alloc(0)))
+  }
+  /** Sends a piece of hobkin's voice that fits one frame, and names the frame. Throws when the session is over. */
+  play(pcm: Uint8Array): FrameId {
+    this.#channel.check()
+    this.upstreamAudio(pcm)
+    return this.#o.cipher.last
   }
   upstreamAudio(pcm: Uint8Array) {
     if (!this.#o.leases.isCurrent(this.#o.lease) || !this.#up || pcm.length % 2) return
