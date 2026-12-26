@@ -5,7 +5,7 @@
   "kind": "work",
   "status": "done",
   "depends": ["096-remote-voice-bridge"],
-  "updated": "2026-12-24"
+  "updated": "2026-12-26"
 }
 ---
 # The iPhone follows the Mac like a messaging app
@@ -60,7 +60,7 @@ Mac to phone:
 - `launch` has one item: `{key, id, tiers: [{id, label, detail}], claude?, antigravity?, folders: [{id, label}]}`. `claude` and `antigravity` are there when installed: `{models: [{id, label, efforts?}], efforts: [{id, label}], model, effort}`, starting on the settings of their tile. Folders are Home (`~`) and the projects hobkin knows, by name, never by path.
 
 ### Agent rows
-- `agents_snapshot` rows may carry `at`, `since` (when its turn began), `unread`, `doing` (what it does now, in a few words) and `helpers` (how many sub-agents work for it). `unread` is left out for main: the phone tells that from its copy. Order: main, working, unread, then the newest. A title is cut with "…" when it is too long, never replaced. The voice model keeps getting the stricter labels.
+- `agents_snapshot` rows may carry `at`, `since` (when its turn began), `unread`, `doing` (what it does now, in a few words) and `helpers` (how many sub-agents work for it). `source` is `claude` or `antigravity` for an agent that runs there, by the rule of the Mac's own list: the engine of a durable hobkin, or where the host sent the run. The phone draws the crab or the star beside it. `unread` is left out for main: the phone tells that from its copy. Order: main, working, unread, then the newest. A title is cut with "…" when it is too long, never replaced. The voice model keeps getting the stricter labels.
 - An update holds 32 rows. When there are more, who works or has something unread comes before who is done, and sub-agents get the rows left over. Sub-agents of an agent or a job the phone may not see stay off it too.
 
 ### Coming back
@@ -88,6 +88,7 @@ Mac to phone:
 - A12. A phone that comes back is let in at once. A hello that was made up or repeated leaves everything as it was.
 - A13. Without the agents grant, or once its session is over, the phone reads and marks nothing. What the Mac keeps private is not there for it, helpers of private agents included.
 - A14. A phone that only follows messages is not shown as a call and does not keep the user from talking on the Mac. During a call it is, and it does.
+- A15. The phone knows of every agent on Claude Code or Antigravity that it runs there, as the Mac's list shows it.
 
 ## Proof
 - A1. `host/test/remote-lists.test.ts` › "a chat opens with its newest messages whole, and a long one crosses in frames the relay takes"
@@ -104,9 +105,11 @@ Mac to phone:
 - A12. `host/test/remote-voice-takeover.test.ts` › "a phone that comes back with a new session is granted at once, and its old session ends once"; "a hello that does not hold leaves the live session as it was"
 - A13. `host/test/remote-messaging.test.ts` › "without the agents grant, or once its lease is over, the phone follows and marks nothing"; `host/test/remote-messages.test.ts` › "what the Mac keeps private, does not have, or is no list at all is not there for the phone"; "the helpers of a private agent or job stay off the phone, like the agent itself"
 - A14. `host/test/remote-voice-takeover.test.ts` › "a phone that only follows its messages does not keep the user from talking on this Mac, and a call does"; `ui/test/remote-voice-banner.test.ts` › "the bar shows during a call and not while the phone only follows its messages"
+- A15. `host/test/remote-messages.test.ts` › "an agent on Claude Code or Antigravity says so in its row, as the Mac shows it"
 
 ## Steps
 - [x] S1 (A11). The models and their proofs.
 - [x] S2 (A1, A2, A3, A4). The controls and the followed lists.
 - [x] S3 (A6, A9, A13). What a chat, a report and the launch choices hold.
 - [x] S4 (A5, A7, A8, A10, A12). Sending once, Discuss, and starting on a chosen engine.
+- [x] S5 (A15). What an agent runs on, in its row.

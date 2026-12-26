@@ -100,6 +100,7 @@ export interface ObservedHostSnapshot {
     origin?: string
     mode?: string
     run?: string | null
+    engine?: { kind: string }
     machine?: unknown
     subagentMachine?: unknown
     turns?: number
@@ -114,6 +115,8 @@ export interface ObservedHostSnapshot {
     kind?: string
     scheduleId?: string
     project?: string
+    onClaudeCode?: true
+    onAntigravity?: true
   }>
   teamsAgents?: TeamsAgents
 }
@@ -178,6 +181,7 @@ export function projectSnapshotAgents(
       title: displayLabel(h.title, `Agent ${h.id.slice(0, 8)}`),
       state: h.state ?? 'waiting',
       kind: 'hobkin',
+      source: h.engine?.kind,
       ...(activity ? { activity } : {}),
     })
     if (projected && !seen.has(projected.id)) {
@@ -214,7 +218,7 @@ export function projectSnapshotAgents(
       title: r.title ?? r.kind ?? r.id,
       state,
       kind: 'run',
-      source: 'run',
+      source: r.onClaudeCode ? 'claude' : r.onAntigravity ? 'antigravity' : 'run',
       ...(r.project ? { activity: r.project } : {}),
     })
     if (runRow && !seen.has(runRow.id)) {

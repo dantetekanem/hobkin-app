@@ -263,6 +263,29 @@ test('an agent that works or has something unread always gets a row, however man
   assert.ok(few.includes(unread.id))
 })
 
+test('an agent on Claude Code or Antigravity says so in its row, as the Mac shows it', () => {
+  const { principal } = new RemoteVoiceLeases().acquireRemote(
+    { deviceId: '2c5ea4c0-4067-41e8-8b3f-0d2a6c1f7e11', sessionId: '6f9619ff-8b86-4011-b42d-00cf4fc964ff', epoch: 1, grants: ['voice', 'agents_read'] },
+    'gemini_ephemeral',
+  )
+  const snapshot = {
+    hobkins: [
+      hobkin({ id: 'a0000001', state: 'working', run: 'run-1', engine: { kind: 'claude', model: 'opus' } }),
+      hobkin({ id: 'a0000002', engine: { kind: 'antigravity' } }),
+      hobkin({ id: 'a0000003', engine: { kind: 'tier', tier: 'high' } }),
+    ],
+    runs: [
+      { id: 'job-1', title: 'A check', state: 'running', onClaudeCode: true },
+      { id: 'job-2', title: 'A check', state: 'running', onAntigravity: true },
+      { id: 'job-3', title: 'A check', state: 'running' },
+    ],
+  } as never
+  const rows = phoneRows(projectSnapshotAgents(principal, snapshot), snapshot, () => [])
+  assert.deepEqual(Object.fromEntries(rows.map(({ id, source }) => [id, source])), {
+    main: undefined, a0000001: 'claude', a0000002: 'antigravity', a0000003: undefined, 'job-1': 'claude', 'job-2': 'antigravity', 'job-3': 'run',
+  })
+})
+
 test('the helpers of a private agent or job stay off the phone, like the agent itself', () => {
   const { principal } = new RemoteVoiceLeases().acquireRemote(
     { deviceId: '2c5ea4c0-4067-41e8-8b3f-0d2a6c1f7e11', sessionId: '6f9619ff-8b86-4011-b42d-00cf4fc964ff', epoch: 1, grants: ['voice', 'agents_read'] },

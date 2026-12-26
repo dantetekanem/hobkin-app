@@ -2115,7 +2115,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
   const mergedRemoteSnapshot = (): ObservedHostSnapshot | null => {
     const raw = owner.snapshot
     if (!raw) return null
-    return antigravitySubagents.merge(raw) as ObservedHostSnapshot
+    return antigravitySubagents.merge(antigravityRuns.mark(claudeRuns.mark(raw))) as ObservedHostSnapshot
   }
   const remoteAttachmentOwners = new Map<string, { deviceId: string; agentId: string }>()
   const verifyRemoteImageBytes = (bytes: Buffer, mime: string): boolean => {
