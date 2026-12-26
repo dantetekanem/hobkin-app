@@ -75,19 +75,13 @@ const HANDOFF_ASKED = 'Continue on Antigravity';
 const HANDOFF_CONTEXT_MAX = 14000;
 const HANDOFF_TURN_FIELD_MAX = 3000;
 
-/**
- * One thing the user says allows at most this many messages between hobkins in all. Each turn holds a count: a fresh
- * one when the user's words started it or reached it, and the count of the message that started it otherwise, so every
- * message that follows from one word of the user, however the turns fan out, spends the same three. The counts are
- * kept in hobkin's durable store (`state.hobkinCounts`), so a restart does not reset one.
- */
-export const MOST_MESSAGES = 3;
-// A count nothing has spent from in this long is dropped. One spent again after that starts full.
-const COUNT_KEPT_MS = 30 * 86400000;
+// Limit a rapid loop even if the agents vary their wording or wake in different turns.
+// The reverse direction, other recipients and other senders all have their own window.
+const ROUTE_WINDOW_MS = 10 * 60_000;
+const ROUTE_BURST = 12;
 // At most this many wait from one sender for one recipient.
 const MOST_WAITING = 3;
 const MAIN_TITLE = 'the main hobkin';
-const TOO_MANY = 'Nothing was sent: what the user last said has already led to three messages between hobkins, which is the most. Say what you wanted to send in your answer to the user instead.';
 const NOT_A_TURN = "Nothing was sent: that is not a turn hobkin is running now. hobkin tell works only from a durable hobkin's own turn, while it runs.";
 const NO_SUCH = 'Nothing was sent: there is no hobkin with that id.';
 const NO_PHONE = 'Nothing was sent: no iPhone takes messages from this Mac now. Say it in your answer.';
@@ -249,6 +243,36 @@ function note(text) {
 /** Who sent a message, as the one who reads it answers it: `main`, or a durable hobkin's id. */
 const senderId = from => (from.kind === 'main' ? 'main' : from.id);
 const senderTitle = from => (from.kind === 'main' ? MAIN_TITLE : from.title);
+
+/**
+ * Run inside the mail write. `count` on existing records and queued mail is an opaque origin id,
+ * not a balance. Keep only fingerprints, so duplicate protection outlives delivery and restart
+ * without retaining a second copy of the words. Sweep idle routes at most once per window.
+ */
+function guardRoute(state, route, origin, words, waiting, now) {
+  state.hobkinTraffic ??= { routes: {}, sweepAt: now + ROUTE_WINDOW_MS };
+  const traffic = state.hobkinTraffic;
+  const cutoff = now - ROUTE_WINDOW_MS;
+  if (now >= traffic.sweepAt) {
+    for (const [key, entries] of Object.entries(traffic.routes)) {
+      if (entries.every(entry => entry.at <= cutoff)) delete traffic.routes[key];
+    }
+    traffic.sweepAt = now + ROUTE_WINDOW_MS;
+  }
+  const recent = (traffic.routes[route] ?? []).filter(entry => entry.at > cutoff);
+  const trimmed = words.trim();
+  const digest = fingerprint([origin, trimmed]);
+  if (recent.some(entry => entry.digest === digest)
+    || waiting.some(mail => (!origin || mail.count === origin) && mail.text.trim() === trimmed)) {
+    return 'Nothing was sent: duplicate message to this recipient. Do not resend it.';
+  }
+  if (recent.length >= ROUTE_BURST) {
+    return 'Nothing was sent: possible message loop with this recipient. Stop this exchange and tell the user instead.';
+  }
+  traffic.routes[route] = [...recent, { at: now, digest }];
+  // Retire pre-upgrade balances without touching the conversations or mail that name those origins.
+  delete state.hobkinCounts;
+}
 
 /** What a turn that a message started is asked: the words, with who sent them. */
 let returnInstructions;
@@ -508,7 +532,7 @@ export class Hobkins {
   tokens = new Map();
   // A kept process has one token per engine session, never shared with the next project session on the same page.
   hobkinTokens = new Map();
-  // The main agent's turn and the counts it may spend from: `from` each sender's it was woken for, `own` a fresh one.
+  // The main turn's message origins, including each sender in a batched wake.
   mainChain = null;
   // Active turns whose runner registered a mid-turn injection channel (`onReady`), keyed by run id.
   readyRuns = new Map();
@@ -682,7 +706,7 @@ export class Hobkins {
         createdAt,
         last: null,
         ...(asked
-          // The user's words start a fresh count of messages between hobkins.
+          // Keep the legacy field name for the origin of a message chain.
           ? { turns: 1, run: turnRunId(id, 1), state: 'working', waiting: null, count: randomUUID() }
           // Nothing has happened, so there is nothing to look at.
           : { turns: 0, run: null, state: 'waiting', waiting: { since: createdAt, seen: true } }),
@@ -997,8 +1021,8 @@ export class Hobkins {
   /**
    * A waiting hobkin takes the words as its next turn. A working one hears them in the turn it is on, as `queue` says, the
    * way Pi's keys queue a message: `steer` (the default), `follow-up` once the turn would end, or `interrupt`, which stops
-   * the turn for them and gives back what it never read (`unsent`). Either way the user's words give that turn a fresh count
-   * of messages between hobkins. `images` are the pictures the user attached, as Pi's image content, and go with the words.
+   * the turn for them and gives back what it never read (`unsent`). Either way the user's words give that turn a fresh
+   * message origin. `images` are the pictures the user attached, as Pi's image content, and go with the words.
    */
   say(id, args) { return this.#say(id, args); }
 
@@ -1126,7 +1150,7 @@ export class Hobkins {
   /**
    * A schedule this hobkin keeps woke it (056-agent-schedules), with `text`, the block of what it found, `short`, the
    * same cut to what a message to a working turn may be, and `from`, the schedule as the turn names its sender. A
-   * waiting hobkin takes it as a turn of its own, with a fresh count of messages between hobkins, and a working one
+   * waiting hobkin takes it as a turn of its own, with a fresh message origin, and a working one
    * hears it in the turn it is on, as the user's words would reach it. Answers how,
    * `{ gone: true }` for a hobkin that ended, or null when it cannot take it now, as between turns, to be tried again.
    */
@@ -1164,7 +1188,7 @@ export class Hobkins {
       record.state = 'working';
       record.run = turnRunId(id, ++record.turns);
       record.waiting = null;
-      // Keep the original message budget. This is not a fresh user authorization.
+      // Keep the original message origin. This is not a fresh user authorization.
       return record;
     });
     if (!next) return;
@@ -1198,7 +1222,7 @@ export class Hobkins {
   /**
    * One turn as one of the runner's background jobs, started as `startSessionJob` starts a session. A turn that a
    * message started has `from`, who sent it. Its process is given the hobkin's token, which names this turn while it
-   * runs, so `hobkin tell` from it is sent as this hobkin and spends the turn's count (`record.count`), and the home to
+   * runs, so `hobkin tell` from it is sent as this hobkin with its message origin (`record.count`), and the home to
    * reach hobkin through. `images` are what the user attached to the words, as `{ images }`, or nothing.
    */
   startTurn(record, asked, from = null, began = { since: Date.now(), origin: 'run', marks: {} }, images = {}, beforeFirstModel, noteId, promptOverride, quota) {
@@ -1929,7 +1953,7 @@ export class Hobkins {
    * the turn in flight to end (`run` is null). `queued` says no new turn was started.
    */
   async tell(id, { text } = {}) {
-    const sent = await this.send({ kind: 'main' }, this.mainCounts(id), id, text);
+    const sent = await this.send({ kind: 'main' }, this.mainOrigin(id), id, text);
     return { started: sent.started, queued: !sent.started, run: sent.run };
   }
 
@@ -1947,46 +1971,32 @@ export class Hobkins {
     return [{ id: 'main', title: MAIN_TITLE, state: this.runtime.mainFree ? 'waiting' : 'working' }, ...others];
   }
 
-  /**
-   * The counts the main agent's message to `to` may spend. A turn woken for messages holds each sender's count:
-   * an answer to one of them spends that sender's, so another's spent count never holds it back, and a message to anyone
-   * else spends whichever has most left. A turn the user's words started or reached holds a fresh count of its own, and
-   * so does a message from no turn at all, as from the window.
-   */
-  mainCounts(to) {
+  /** A reply follows its sender's origin. A new handoff follows the first message in the wake. */
+  mainOrigin(to) {
     const turn = this.runtime.mainTurn?.id;
-    if (!turn) return [randomUUID()];
-    if (this.mainChain?.turn !== turn) this.mainChain = { turn, from: {}, own: randomUUID() };
-    const { from, own } = this.mainChain;
-    const woken = Object.values(from).flat();
-    return from[to]?.length ? from[to] : woken.length ? woken : [own];
+    if (!turn) return null;
+    if (this.mainChain?.turn !== turn) this.userWrote();
+    return this.mainChain.from.get(to) ?? this.mainChain.origin;
   }
 
-  /** The id of a main turn hobkin is about to start for these messages, holding each sender's count. */
   mainTurnFor(messages) {
     const turn = randomUUID();
-    const from = {};
-    for (const message of messages) if (message.count) (from[message.from] ??= []).push(message.count);
-    this.mainChain = { turn, from, own: randomUUID() };
+    const from = new Map();
+    for (const message of messages) if (message.count) from.set(message.from, message.count);
+    this.mainChain = { turn, from, origin: messages[0]?.count ?? randomUUID() };
     return turn;
   }
 
-  /** The user's words reached the main agent's turn, a wake's included, so what it sends from now on counts from them. */
+  /** User input starts a fresh origin for duplicates, not a new burst allowance. */
   userWrote() {
     const turn = this.runtime.mainTurn?.id;
-    this.mainChain = turn ? { turn, from: {}, own: randomUUID() } : null;
+    this.mainChain = turn ? { turn, from: new Map(), origin: randomUUID() } : null;
   }
 
-  /**
-   * Keeps a message in the durable store, then delivers what it can now: a waiting durable hobkin starts its turn at
-   * once, a working one with a ready mid-turn channel receives it in flight, and the main agent's wake goes on the
-   * application's next tick. The message spends one from whichever of `counts` has most left, and a turn it starts
-   * holds that count.
-   */
-  async send(from, counts, to, text) {
+  /** Admit and enqueue atomically before attempting immediate delivery or a main wake. */
+  async send(from, origin, to, text) {
     const words = note(text);
     if (to === senderId(from)) throw Error('Nothing was sent: that is you.');
-    const at = this.at();
     const mailId = randomUUID();
     const outcome = { result: null };
     if (to !== 'main') this.mailOutcomes.set(mailId, outcome);
@@ -2001,15 +2011,11 @@ export class Hobkins {
         const title = to === 'main' ? MAIN_TITLE : hobkins[to].title;
         const waiting = Object.values(state.hobkinMail).filter(mail => mail.to === to && senderId(mail.from) === senderId(from));
         if (waiting.length >= MOST_WAITING) return { refused: `Nothing was sent: three messages from you already wait for ${title}. Wait for it to take them.` };
-        state.hobkinCounts ??= {};
-        const spent = state.hobkinCounts;
-        for (const [id, count] of Object.entries(spent)) if (Date.parse(at) - Date.parse(count.at) > COUNT_KEPT_MS) delete spent[id];
-        // A count not in the store yet is full.
-        const [count] = counts.map(id => ({ id, left: spent[id]?.left ?? MOST_MESSAGES })).sort((a, b) => b.left - a.left);
-        if (!count || count.left <= 0) return { refused: TOO_MANY };
-        spent[count.id] = { left: count.left - 1, at };
+        const now = new Date(this.now());
+        const refused = guardRoute(state, `${senderId(from)}:${to}`, origin, words, waiting, now.getTime());
+        if (refused) return { refused };
         state.hobkinMailNext = (state.hobkinMailNext ?? 0) + 1;
-        state.hobkinMail[mailId] = { id: mailId, n: state.hobkinMailNext, from, to, text: words, at, count: count.id };
+        state.hobkinMail[mailId] = { id: mailId, n: state.hobkinMailNext, from, to, text: words, at: now.toISOString(), count: origin ?? randomUUID() };
         return { id: mailId, title };
       });
       if (kept.refused) throw Error(kept.refused);
@@ -2056,7 +2062,7 @@ export class Hobkins {
           const [mail] = Object.values(state.hobkinMail ?? {}).filter(item => item.to === to).sort((a, b) => a.n - b.n);
           if (current?.state !== 'waiting' || current.readOnlyHold || current.compute || !mail || this.runner?.stopped) return null;
           delete state.hobkinMail[mail.id];
-          // The turn holds the message's count, so what it sends follows from the same word of the user.
+          // Replies and handoffs follow this message's origin, including mail queued before an upgrade.
           Object.assign(current, { state: 'working', turns: current.turns + 1, run: turnRunId(to, current.turns + 1), waiting: null, count: mail.count });
           if (current.titleBy === 'none') Object.assign(current, { title: madeTitle(mail.text) || current.title, titleBy: 'message' });
           return { record: current, mail };
@@ -2185,9 +2191,9 @@ export class Hobkins {
       if (!this.phone) throw Error(NO_PHONE);
       return { to: 'phone', note: await this.phone.tell({ id: turn.id, title: record.title }, request.text) };
     }
-    // A record from before counts were kept has none, so its turn counts on its own.
-    const count = record.count ?? `turn:${turn.run}`;
-    const sent = await this.send({ kind: 'hobkin', id: turn.id, title: record.title }, [count], request.to, request.text);
+    // Very old records have no origin. Keep one stable for the running turn.
+    const origin = record.count ?? `turn:${turn.run}`;
+    const sent = await this.send({ kind: 'hobkin', id: turn.id, title: record.title }, origin, request.to, request.text);
     const arrives = sent.to === 'main'
       ? (this.runtime.mainFree ? 'The main hobkin hears it now, in a turn of its own.' : 'The main hobkin is busy, so it hears it as soon as its turn ends.')
       : sent.started

@@ -136,7 +136,7 @@ test('a conference turn is an ordinary turn on the real session, with every tool
   assert.equal(claude.resume, SESSION);
   assert.deepEqual(claude.claude, { model: 'opus', effort: 'max' });
   assert.equal(h.records[opus].engineSession, SESSION);
-  // Neither the user's message budget nor what waits for their next message is spent by the room.
+  // The room preserves the message origin and what waits for the user's next message.
   assert.equal(h.records[opus].count, count);
   assert.equal(h.records[opus].integrationReturn, 'Earlier outcome');
   const { args } = buildInvocation(own, h.root);

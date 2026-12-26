@@ -1233,7 +1233,7 @@ export const COMMANDS = {
   },
   'hobkin.tell': {
     description:
-      'Message a durable hobkin as the main hobkin, never as the user. While it waits the words start its next turn, shown there as from you; while it works they reach the turn in flight when its runner supports mid-turn messages, or wait and start the turn after it. A message needs no answer, and its answer, if it sends one, comes to you as a message. Each thing the user says allows at most three messages between hobkins in all.',
+      'Message a durable hobkin as the main hobkin, never as the user. While it waits the words start its next turn, shown there as from you; while it works they reach the turn in flight when its runner supports mid-turn messages, or wait and start the turn after it. A message needs no answer, and its answer, if it sends one, comes to you as a message. You can contact several hobkins and follow up. Stop an exchange if a duplicate or loop is refused; other recipients are independent.',
     runs: 'host',
     args: Type.Object({ id: hobkinId, text: words(HOBKIN_TELL_MAX) }, { additionalProperties: false }),
     hobkin: true,

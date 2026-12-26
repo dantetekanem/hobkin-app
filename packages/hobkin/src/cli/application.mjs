@@ -1398,7 +1398,7 @@ export class HobkinApplication {
       this.carrying().delete(carried);
       throw error;
     }
-    // The user's words reached the main agent's turn, a wake's they joined included, so its messages count from them.
+    // The user's words reached the main agent's turn, a wake's they joined included, so its next message has a fresh origin.
     this.hobkins.userWrote();
     this.pastedImages.remove(images);
     if (!accepted?.queued) this.heard(carried, true);
@@ -2016,7 +2016,7 @@ export class HobkinApplication {
         ...((active.request.harness === 'claude' || record?.compute?.subagentMachine) ? { description: [active.request.harness === 'claude' && 'Claude Code accepts both steering and follow-up only after the current response.', record?.compute?.subagentMachine && `Local parent with remote subagents: ${record.compute.subagentMachine.name}, revision ${record.compute.revision}`].filter(Boolean).join(' ') } : {}),
         dispatch: async (text, id, guard) => {
           const accepted = await bound(text, id, () => { check(guard); checkPlacement(); });
-          // Native durable say renews the inter-agent message count without changing a replacement turn.
+          // Native durable say renews the message origin without changing a replacement turn.
           if (durableId) await this.hobkins.change(records => {
             if (records[durableId]?.run === run && this.runtime.active.get(run) === active) records[durableId].count = randomUUID();
           });

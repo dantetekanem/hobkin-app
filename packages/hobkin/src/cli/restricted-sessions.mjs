@@ -264,7 +264,7 @@ export class RestrictedSessions {
               && available(h, { ...row, readOnlyHold: undefined });
             releaseHold(row, resume ? null : reason);
             if (!resume) continue;
-            // This is not a new user assignment. Keep the agent's folder, session and message budget.
+            // This is not a new user assignment. Keep the agent's folder, session and message origin.
             row.state = 'working';
             row.run = turnRunId(id, ++row.turns);
             row.waiting = null;

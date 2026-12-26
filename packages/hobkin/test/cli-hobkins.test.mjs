@@ -1242,7 +1242,6 @@ test('a message to nobody, to an ended hobkin, to itself or past three waiting i
 });
 
 const asTurn = call => ({ HOBKIN_TURN: tokenOf(call) });
-const TOO_MANY = /already led to three messages between hobkins/;
 
 test('durable hobkins on two projects that tell the main hobkin at once reach it each with the folder it works in', async t => {
   const h = fixture(t);
@@ -1267,48 +1266,132 @@ test('durable hobkins on two projects that tell the main hobkin at once reach it
   ]);
 });
 
-test('one word from the user allows three messages between hobkins in all, however they fan out, and a restart keeps the count', async t => {
+test('one leader coordinates eight Pi, Claude and Antigravity workers, peer handoffs and a batched main wake', async t => {
+  const h = fixture(t);
+  const turns = fakeTurns();
+  const app = await h.openApp({ runHarness: turns.runHarness });
+  t.after(() => app.close());
+  const leader = await app.hobkins.start({ cwd: h.folder, engine: FAST, title: 'Lead' });
+  await app.hobkins.tell(leader.id, { text: 'Coordinate the release.' });
+  const lead = await turns.nth(0);
+  const workers = [];
+  const engines = [{ kind: 'claude' }, { kind: 'antigravity' }, FAST];
+  for (const [i, title] of ['Sound', 'Voice', 'Mix', 'Music', 'FX', 'Build', 'QA', 'Docs'].entries()) {
+    const engine = engines[i % engines.length];
+    const { id } = await app.hobkins.start({ cwd: h.folder, engine, title });
+    await tell(app, h.root, asTurn(lead), [id, 'Check your part.']);
+    const call = await turns.nth(i + 1);
+    assert.equal(call.request.harness, engine === FAST ? 'pi' : engine.kind);
+    assert.deepEqual(messageIn(call), { from: leader.id, title: 'Lead', text: 'Check your part.' });
+    workers.push({ id, call });
+  }
+
+  await Promise.all(workers.map(({ call }) => app.hobkins.fromTurn({ token: tokenOf(call), to: leader.id, text: 'Ready.' })));
+  assert.deepEqual(lead.heard.map(raw => parsedMessageBlock(raw).from).sort(), workers.map(w => w.id).sort());
+
+  const [sound, voice] = workers;
+  await tell(app, h.root, asTurn(sound.call), [voice.id, 'Which track?']);
+  await tell(app, h.root, asTurn(voice.call), [sound.id, 'Track 2.']);
+  await tell(app, h.root, asTurn(sound.call), [voice.id, 'Send the clip.']);
+  assert.deepEqual(voice.call.heard.map(parsedMessageBlock), ['Which track?', 'Send the clip.'].map(text => ({ from: sound.id, title: 'Sound', text })));
+  assert.equal(parsedMessageBlock(sound.call.heard[0]).from, voice.id);
+
+  await Promise.all(workers.map(({ call }) => app.hobkins.fromTurn({ token: tokenOf(call), to: 'main', text: 'Which branch?' })));
+  const release = holdMain(h);
+  try {
+    await app.tickWakes();
+    assert.deepEqual(wakesIn(app).at(-1).messages.map(m => m.from).sort(), workers.map(w => w.id).sort());
+    await Promise.all(workers.map(({ id }) => app.hobkins.tell(id, { text: 'Use main.' })));
+    for (const { call } of workers) assert.deepEqual(parsedMessageBlock(call.heard.at(-1)), { from: 'main', title: 'the main hobkin', text: 'Use main.' });
+    assert.deepEqual(app.hobkins.mail, {});
+    assert.equal(turns.calls.length, 9);
+  } finally {
+    release();
+    await mainDone(app);
+  }
+});
+
+test('a capped legacy chain can relay through queued turns, a restart and a main reply without replay', async t => {
   const h = fixture(t);
   const before = fakeTurns({ midTurn: false });
   let app = await h.openApp({ runHarness: before.runHarness });
   t.after(() => app.close());
-  const plan = await app.hobkins.start({ text: 'Plan the release.', cwd: h.folder, engine: FAST, title: 'Plan' });
-  const planning = await before.nth(0);
-  const build = await app.hobkins.start({ cwd: h.folder, engine: FAST, title: 'Build' });
-
-  // One turn the user started sends three, to two hobkins, and a fourth is refused.
-  await tell(app, h.root, asTurn(planning), [build.id, 'Build v2.']);
-  const building = await before.nth(1);
-  await tell(app, h.root, asTurn(planning), [build.id, 'Then tag it.']);
-  await tell(app, h.root, asTurn(planning), ['main', 'Release planned.']);
-  await assert.rejects(tell(app, h.root, asTurn(planning), ['main', 'One more thing.']), TOO_MANY);
-  // A turn that a message started spends the same three.
-  await assert.rejects(tell(app, h.root, asTurn(building), ['main', 'Building.']), TOO_MANY);
-  await assert.rejects(tell(app, h.root, asTurn(building), [plan.id, 'On it.']), TOO_MANY);
-
-  // A restart keeps the count: the message that waited for Build starts its turn after it, with nothing left to send.
+  const first = await app.hobkins.start({ text: 'Start.', cwd: h.folder, engine: FAST });
+  const plan = await before.nth(0);
+  const build = await app.hobkins.start({ cwd: h.folder, engine: FAST });
+  const origin = app.hobkins.records[first.id].count;
+  const exhaustLegacyBalance = () => app.hobkins.change((_, state) => {
+    state.hobkinCounts = { [origin]: { left: 0, at: new Date().toISOString() } };
+  });
+  await exhaustLegacyBalance();
+  await tell(app, h.root, asTurn(plan), [build.id, 'Build.']);
+  await before.nth(1);
+  await tell(app, h.root, asTurn(plan), [build.id, 'Tag.']);
+  await exhaustLegacyBalance();
   await app.close();
+
   const after = fakeTurns();
-  // The main hobkin's next turn is held from the start, since the first tick after a restart may be the one that wakes it.
-  const release = holdMain(h);
   app = await h.openApp({ runHarness: after.runHarness });
   await app.hobkins.tick();
   const tagging = await after.nth(0);
-  assert.equal(messageIn(tagging).text, 'Then tag it.');
-  await assert.rejects(tell(app, h.root, asTurn(tagging), ['main', 'Tagged.']), TOO_MANY);
-
-  // The main hobkin woken for that count cannot go past it either, to the sender or to anyone else.
-  await app.tickWakes();
-  await until(() => app.runtime.mainTurn);
-  assert.deepEqual(wakesIn(app).at(-1).messages.map(({ text }) => text), ['Release planned.']);
-  await assert.rejects(app.hobkins.tell(plan.id, { text: 'Thanks.' }), TOO_MANY);
-  await assert.rejects(app.hobkins.tell(build.id, { text: 'Hurry.' }), TOO_MANY);
-  release();
-  await mainDone(app);
-  assert.equal(after.calls.length, 1, 'nothing refused started a turn');
+  assert.equal(messageIn(tagging).text, 'Tag.');
+  await tell(app, h.root, asTurn(tagging), [first.id, 'Tagged.']);
+  const reporting = await after.nth(1);
+  await assert.rejects(tell(app, h.root, asTurn(reporting), [build.id, 'Tag.']), /duplicate/i);
+  await tell(app, h.root, asTurn(reporting), ['main', 'Ready to ship?']);
+  await exhaustLegacyBalance();
+  const release = holdMain(h);
+  try {
+    await app.tickWakes();
+    await app.hobkins.tell(first.id, { text: 'Hold.' });
+    assert.deepEqual(reporting.heard.map(raw => parsedMessageBlock(raw).text), ['Hold.']);
+    assert.deepEqual(tagging.heard, []);
+    assert.equal(after.calls.length, 2);
+    assert.deepEqual(app.hobkins.mail, {});
+  } finally {
+    release();
+    await mainDone(app);
+  }
 });
 
-test("the user's words start a fresh count for the turn they reach, in Chat or on a hobkin's page, while it runs too", async t => {
+test('concurrent duplicate and changing-text loops stop only on their route and recover after the window', async t => {
+  const h = fixture(t);
+  const turns = fakeTurns();
+  const app = await h.openApp({ runHarness: turns.runHarness });
+  t.after(() => app.close());
+  let now = Date.now();
+  app.hobkins.now = () => now;
+  const a = await app.hobkins.start({ text: 'Lead.', cwd: h.folder, engine: FAST });
+  const lead = await turns.nth(0);
+  const b = await app.hobkins.start({ cwd: h.folder, engine: FAST });
+  const send = text => app.hobkins.fromTurn({ token: tokenOf(lead), to: b.id, text });
+  const same = await Promise.allSettled([send('Ping'), send(' Ping '), send('Ping')]);
+  assert.equal(same.filter(r => r.status === 'fulfilled').length, 1);
+  for (const r of same) if (r.status === 'rejected') assert.match(r.reason.message, /duplicate/i);
+  const peer = await turns.nth(1);
+  await assert.rejects(send('Ping'), /duplicate/i, 'delivery does not reset duplicate protection');
+  now += 1000;
+  for (let i = 1; i <= 10; i++) {
+    await app.hobkins.fromTurn({ token: tokenOf(peer), to: a.id, text: 'Pong ' + i });
+    await send('Ping ' + i);
+  }
+  const last = await Promise.allSettled([send('A'), send('B'), send('C')]);
+  assert.equal(last.filter(r => r.status === 'fulfilled').length, 1);
+  for (const r of last) if (r.status === 'rejected') assert.match(r.reason.message, /loop/i);
+  assert.equal(peer.heard.length, 11);
+  await tell(app, h.root, asTurn(peer), [a.id, 'Still listening.']);
+  await tell(app, h.root, asTurn(lead), ['main', 'Ping']);
+  await app.hobkins.tell(b.id, { text: 'Ping' });
+  assert.equal(parsedMessageBlock(peer.heard.at(-1)).from, 'main');
+  now += 10 * 60_000 - 1000;
+  assert.equal((await send('Ping')).sent, true);
+  await assert.rejects(send('Another'), /loop/i, 'only the oldest slot expired');
+  now += 1000;
+  await assert.rejects(tell(app, h.root, asTurn(lead), ['main', 'Ping']), /duplicate/i, 'unheard mail is still pending after expiry');
+  assert.equal(peer.heard.length, 13);
+});
+
+test("new user input starts fresh duplicate detection in Chat and on a durable page", async t => {
   const h = fixture(t);
   const turns = fakeTurns();
   const app = await h.openApp({ runHarness: turns.runHarness });
@@ -1320,59 +1403,26 @@ test("the user's words start a fresh count for the turn they reach, in Chat or o
   await tell(app, h.root, asTurn(tidying), [site.id, 'Rebuild the site after.']);
   const rebuilding = await turns.nth(1);
   await tell(app, h.root, asTurn(tidying), ['main', 'Tidying.']);
-  await tell(app, h.root, asTurn(tidying), ['main', 'Half done.']);
-  await assert.rejects(tell(app, h.root, asTurn(tidying), ['main', 'Done.']), TOO_MANY);
-
-  // In Chat: the user's words join the main hobkin's wake turn while it streams, and what it sends next counts from them.
+  await tell(app, h.root, asTurn(rebuilding), ['main', 'Rebuilt.']);
   const release = holdMain(h);
-  await app.tickWakes();
-  await assert.rejects(app.hobkins.tell(docs.id, { text: 'Thanks.' }), TOO_MANY);
-  await app.send('Tell the docs hobkin to stop there.');
-  assert.ok(steered.some(text => text.endsWith('Tell the docs hobkin to stop there.')), 'the words joined the turn in flight');
-  assert.deepEqual(await app.hobkins.tell(docs.id, { text: 'The user says stop there.' }), { started: false, queued: true, run: `hobkin:${docs.id}:1` });
-  assert.deepEqual(tidying.heard.map(parsedMessageBlock), [{ from: 'main', title: 'the main hobkin', text: 'The user says stop there.' }]);
-  // A mid-turn `<hobkin-message>` never grants a fresh user count to the recipient's running turn.
-  await assert.rejects(tell(app, h.root, asTurn(tidying), ['main', 'Still capped.']), TOO_MANY);
-  release();
-  await mainDone(app);
+  try {
+    await app.tickWakes();
+    const stop = () => app.hobkins.tell(docs.id, { text: 'Stop there.' });
+    await stop();
+    await assert.rejects(stop(), /duplicate/i);
+    await app.send('Tell the docs hobkin to stop there.');
+    assert.ok(steered.some(text => text.endsWith('Tell the docs hobkin to stop there.')), 'the words joined the turn in flight');
+    await stop();
+    assert.deepEqual(tidying.heard.map(raw => parsedMessageBlock(raw).text), ['Stop there.', 'Stop there.']);
+    await assert.rejects(tell(app, h.root, asTurn(tidying), ['main', 'Tidying.']), /duplicate/i);
+  } finally {
+    release();
+    await mainDone(app);
+  }
 
-  // On a page: the user's words reach Docs' running turn, and what it sends next counts from them. Site's turn did not hear them.
-  assert.deepEqual(await app.hobkins.say(docs.id, { text: 'Tell main you stopped.' }), { started: false, queued: true, run: `hobkin:${docs.id}:1` });
-  assert.equal((await tell(app, h.root, asTurn(tidying), ['main', 'Stopped.'])).sent, true);
-  await assert.rejects(tell(app, h.root, asTurn(rebuilding), ['main', 'Rebuilt.']), TOO_MANY);
-});
-
-test("answering one hobkin is not held back by another hobkin's count in the same wake", async t => {
-  const h = fixture(t);
-  const turns = fakeTurns();
-  const app = await h.openApp({ runHarness: turns.runHarness });
-  t.after(() => app.close());
-
-  // One and Helper pass three messages, the last to the main hobkin, so One's count is spent.
-  const one = await app.hobkins.start({ text: 'Ship the fix.', cwd: h.folder, engine: FAST, title: 'One' });
-  const shipping = await turns.nth(0);
-  const helper = await app.hobkins.start({ cwd: h.folder, engine: FAST, title: 'Helper' });
-  await tell(app, h.root, asTurn(shipping), [helper.id, 'Check the tests.']);
-  const checking = await turns.nth(1);
-  await tell(app, h.root, asTurn(checking), [one.id, 'They pass.']);
-  assert.deepEqual(shipping.heard.map(parsedMessageBlock), [{ from: helper.id, title: 'Helper', text: 'They pass.' }]);
-  await tell(app, h.root, asTurn(shipping), ['main', 'The fix is out.']);
-  // Two asks the main hobkin something, from a word of the user's own.
-  const two = await app.hobkins.start({ text: 'Ask main which branch.', cwd: h.folder, engine: FAST, title: 'Two' });
-  const asking = await turns.nth(2);
-  await tell(app, h.root, asTurn(asking), ['main', 'Which branch?']);
-
-  const release = holdMain(h);
-  await app.tickWakes();
-  assert.deepEqual(wakesIn(app).at(-1).messages.map(({ from }) => from), [one.id, two.id], 'both in one wake');
-  assert.deepEqual(await app.hobkins.tell(two.id, { text: 'Use main.' }), { started: false, queued: true, run: `hobkin:${two.id}:1` });
-  assert.deepEqual(asking.heard.map(parsedMessageBlock), [{ from: 'main', title: 'the main hobkin', text: 'Use main.' }]);
-  await assert.rejects(app.hobkins.tell(one.id, { text: 'Thanks.' }), TOO_MANY);
-  release();
-  await mainDone(app);
-  answer(shipping, 'Shipped.');
-  answer(checking, 'Checked.');
-  await waitingNow(app, helper.id);
+  await app.hobkins.say(docs.id, { text: 'Repeat your status.' });
+  assert.equal((await tell(app, h.root, asTurn(tidying), ['main', 'Tidying.'])).sent, true);
+  await assert.rejects(tell(app, h.root, asTurn(rebuilding), ['main', 'Rebuilt.']), /duplicate/i);
 });
 
 test("inside a durable hobkin's turn, remember, remind, decide, action and session say to use hobkin tell", async t => {
@@ -1462,7 +1512,7 @@ test('however many messages wait for the main hobkin, each wake fits and every o
   for (const n of [0, 1, 2]) {
     await app.hobkins.start({ text: `Job ${n}.`, cwd: h.folder, engine: FAST, title: `Job ${n}` });
     const env = asTurn(await turns.nth(n));
-    for (let k = 0; k < 3; k++) await tell(app, h.root, env, ['main', '-'], quotes);
+    for (let k = 0; k < 3; k++) await tell(app, h.root, env, ['main', '-'], quotes.slice(1) + k);
   }
   const sent = t.mock.method(app.runtime, 'send');
   for (let look = 0; look < 6 && Object.keys(app.hobkins.mail).length; look++) {
@@ -1520,7 +1570,7 @@ test('a message to a hobkin counts its turn from when the user sent it, and one 
   await waitingNow(app, id);
 });
 
-test("a hobkin's turns share one token, which sends only while a turn runs and spends that turn's count", async t => {
+test("a hobkin's turns share one token, which sends only while a turn runs and uses that turn's identity", async t => {
   const h = fixture(t);
   const turns = fakeTurns();
   const app = await h.openApp({ runHarness: turns.runHarness });
@@ -1532,7 +1582,7 @@ test("a hobkin's turns share one token, which sends only while a turn runs and s
   await turns.nth(1);
   await tell(app, h.root, asTurn(planning), [build.id, 'Then tag it.']);
   await tell(app, h.root, asTurn(planning), ['main', 'Release planned.']);
-  await assert.rejects(tell(app, h.root, asTurn(planning), ['main', 'One more thing.']), TOO_MANY);
+  await tell(app, h.root, asTurn(planning), ['main', 'One more thing.']);
   answer(planning, 'Planned.');
   await waitingNow(app, plan.id);
   await assert.rejects(tell(app, h.root, asTurn(planning), ['main', 'Between turns.']), /not a turn hobkin is running/);
@@ -1541,7 +1591,7 @@ test("a hobkin's turns share one token, which sends only while a turn runs and s
   const shipping = await turns.nth(2);
   assert.equal(shipping.request.sessionFile, planning.request.sessionFile, "Plan's second turn");
   assert.equal(tokenOf(shipping), tokenOf(planning), 'the same environment, so a process kept from the first turn can take the second');
-  assert.equal((await tell(app, h.root, asTurn(shipping), ['main', 'Shipping.'])).sent, true, "the user's new words gave this turn a count of its own");
+  assert.equal((await tell(app, h.root, asTurn(shipping), ['main', 'Shipping.'])).sent, true);
   const sent = Object.values((await app.runtime.state()).hobkinMail).find(mail => mail.text === 'Shipping.');
   assert.deepEqual(sent.from, { kind: 'hobkin', id: plan.id, title: 'Plan' });
 });
@@ -1599,7 +1649,7 @@ test('a durable hobkin on Pi keeps one process for its turns, and ending it or c
   assert.equal((await tell(app, h.root, { HOBKIN_TURN: token }, ['main', 'From the kept process.'])).sent, true);
   const state = await app.runtime.state();
   const mail = Object.values(state.hobkinMail).find(item => item.text === 'From the kept process.');
-  assert.deepEqual([mail.from, mail.count], [{ kind: 'hobkin', id, title: 'Kept' }, state.hobkins[id].count], "sent as this hobkin, from the second turn's count");
+  assert.deepEqual([mail.from, mail.count], [{ kind: 'hobkin', id, title: 'Kept' }, state.hobkins[id].count], "sent as this hobkin, with the second turn's message origin");
   assert.equal((await app.hobkins.say(id, { text: 'Go on.' })).queued, true);
   assert.equal((await waitingNow(app, id)).last.said, 'Took: Go on.');
   assert.equal(processes.length, 1, "the second turn ran in the first turn's process");

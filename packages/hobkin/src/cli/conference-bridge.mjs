@@ -124,7 +124,7 @@ export class ConferenceBridge {
           const current = rows[id];
           this.#check(current);
           if (!free(current)) return null;
-          // `count` stays: a conference turn is not the user's word, so it buys no more messages between hobkins.
+          // A conference turn is not user input. Keep the same message origin (`count`).
           const turns = (current.turns ?? 0) + 1;
           return Object.assign(current, { state: 'working', turns, run: turnRunId(id, turns), waiting: null });
         });
