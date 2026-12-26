@@ -41,14 +41,14 @@ Forget ==
 \* words: The conversation is on a live lease of its own phone.
 Attached == on # 0
 
-\* code: host/src/voice/bridge.ts:499
+\* code: host/src/voice/bridge.ts:503
 \* words: A paired phone gets the lease. The conversation it lost stays for it to ask for, and that of another phone is over.
 Connect(p) ==
   /\ holder = None /\ p \in paired
   /\ holder' = p /\ made' = made + 1 /\ UNCHANGED paired
   /\ IF owner \in {None, p} THEN UNCHANGED talk ELSE Forget
 
-\* code: host/src/voice/bridge.ts:681
+\* code: host/src/voice/bridge.ts:685
 \* words: A phone that opens no call, such as one with an older app, gets a new conversation with its first words. One that was kept is over.
 Begin ==
   /\ holder \in Phones /\ ~Attached
@@ -56,21 +56,21 @@ Begin ==
   /\ called' = FALSE /\ voice' = TRUE /\ work' = "none"
   /\ UNCHANGED lease
 
-\* code: host/src/voice/bridge.ts:819
+\* code: host/src/voice/bridge.ts:823
 \* words: The phone opens a call in the conversation its lease already has.
 Call ==
   /\ holder \in Phones /\ Attached /\ ~called
   /\ called' = TRUE /\ voice' = TRUE
   /\ UNCHANGED <<lease, owner, talks, on, away, work>>
 
-\* code: host/src/voice/bridge.ts:822
+\* code: host/src/voice/bridge.ts:833
 \* words: The phone is back in the call it lost, on a new lease. It is the same conversation.
 Return ==
   /\ holder \in Phones /\ owner = holder /\ ~Attached
   /\ on' = made /\ away' = 0 /\ voice' = TRUE
   /\ UNCHANGED <<lease, owner, talks, called, work>>
 
-\* code: host/src/voice/bridge.ts:836
+\* code: host/src/voice/bridge.ts:847
 \* words: The phone hangs up, and the voice service is closed. hobkin still finishes what it was asked last, as long as the lease lives. A call that waits for its phone is just over.
 HangUp ==
   /\ holder \in Phones /\ owner = holder /\ called
@@ -80,7 +80,7 @@ HangUp ==
        ELSE Forget
   /\ UNCHANGED lease
 
-\* code: host/src/voice/remote-talk.ts:284
+\* code: host/src/voice/remote-talk.ts:290
 \* words: The voice service cannot be reached, so nobody would answer. The Mac ends the call and tells the phone.
 NoAnswer ==
   /\ Attached /\ called
@@ -96,13 +96,13 @@ Lose ==
             /\ UNCHANGED <<owner, talks, called, voice, work>>
        ELSE IF Attached THEN Forget ELSE UNCHANGED talk
 
-\* code: host/src/voice/remote-talk.ts:422
+\* code: host/src/voice/remote-talk.ts:430
 \* words: The voice service hands over a question. That can also be the one the user asked just before the line was lost.
 Ask ==
   /\ voice /\ work = "none" /\ (Attached \/ away < Grace)
   /\ work' = "thinking" /\ UNCHANGED <<lease, owner, talks, on, away, called, voice>>
 
-\* code: host/src/voice/remote-talk.ts:336
+\* code: host/src/voice/remote-talk.ts:344
 \* words: hobkin uses a tool. While the phone is away it waits here instead.
 StartTool ==
   /\ work = "thinking" /\ Attached
@@ -114,7 +114,7 @@ EndTool ==
   /\ work = "tool"
   /\ work' = "thinking" /\ UNCHANGED <<lease, owner, talks, on, away, called, voice>>
 
-\* code: host/src/voice/remote-talk.ts:432
+\* code: host/src/voice/remote-talk.ts:440
 \* words: hobkin has its answer. While the phone is away it is kept.
 Answer ==
   /\ work = "thinking"
@@ -123,19 +123,19 @@ Answer ==
 \* words: Time that passes while the phone is away.
 Waiting == owner # None /\ ~Attached
 
-\* code: host/src/voice/bridge.ts:912
+\* code: host/src/voice/bridge.ts:923
 \* words: The phone stays away. hobkin's work does not go on past the time its lease had left.
 Tick ==
   /\ Waiting /\ away < Keep /\ ~(away = Grace /\ work # "none")
   /\ away' = away + 1 /\ UNCHANGED <<lease, owner, talks, on, called, voice, work>>
 
-\* code: host/src/voice/remote-talk.ts:468
+\* code: host/src/voice/remote-talk.ts:476
 \* words: The lease would have run out by now, so hobkin stops what it does.
 StopWork ==
   /\ Waiting /\ away = Grace /\ work # "none"
   /\ work' = "none" /\ UNCHANGED <<lease, owner, talks, on, away, called, voice>>
 
-\* code: host/src/voice/bridge.ts:915
+\* code: host/src/voice/bridge.ts:926
 \* words: The phone was away too long. The conversation is over.
 GiveUp == Waiting /\ away = Keep /\ Forget /\ UNCHANGED lease
 

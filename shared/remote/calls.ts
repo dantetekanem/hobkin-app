@@ -9,7 +9,7 @@ import { check, epochNumber, isObject, uuid } from './canonical.ts'
 /** In `voice_grant`'s `features` from a host that keeps a call for a phone that lost its line. */
 export const CALLS_FEATURE = 'calls-1'
 
-/** One frame of hobkin's voice: the session and its keys, and the number the frame had in it. */
+/** One frame: the session and its keys, and the number the frame had in it. */
 export interface FrameId {
   sessionId: string
   epoch: number
@@ -20,10 +20,13 @@ export interface FrameId {
 export function checkCallControl(m: Record<string, unknown>): void {
   uuid(m.call_id)
   if (m.type === 'call_state') check((m.state === 'open' || m.state === 'ended') && typeof m.resumed === 'boolean')
-  if (m.type === 'call_open' && m.heard !== undefined) heardFrame(m)
+  if (m.type === 'call_open' || m.type === 'call_state') heardFrame(m)
 }
 
-/** The last of hobkin's voice that reached the phone in this call. Null when nothing did. */
+/**
+ * The last of the other's voice that arrived in this call, so that the rest can be said again. In `call_open` that is
+ * hobkin's, in `call_state` the user's. Null when it does not say.
+ */
 export function heardFrame(m: Record<string, unknown>): FrameId | null {
   if (m.heard === undefined) return null
   check(isObject(m.heard))
@@ -31,3 +34,5 @@ export function heardFrame(m: Record<string, unknown>): FrameId | null {
   check(typeof seq === 'number' && Number.isSafeInteger(seq) && seq > 0)
   return { sessionId: uuid(session_id), epoch: epochNumber(epoch), seq: BigInt(seq) }
 }
+/** How `heard` names a frame. */
+export const heardWire = ({ sessionId, epoch, seq }: FrameId) => ({ session_id: sessionId, epoch, seq: Number(seq) })

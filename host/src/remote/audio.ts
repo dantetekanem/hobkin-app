@@ -29,7 +29,8 @@ interface AudioUpstream {
   /** The phone said that its call is over, so what its microphone still sends is for nobody. */
   readonly isDeaf?: boolean
   wake?: () => void
-  sendAudioPcm16: (pcm: Uint8Array) => void
+  /** Takes a piece of the microphone's sound, with the frame it came in. */
+  sendAudioPcm16: (pcm: Uint8Array, frame: FrameId) => void
   interrupt: () => void
   close: () => void
 }
@@ -47,7 +48,7 @@ export class RelayAudioSession {
   #o: AudioOptions
   #channel: SessionChannel
   #up: AudioUpstream | null = null
-  #buffer: Buffer[] = []
+  #buffer: { pcm: Buffer; frame: FrameId }[] = []
   #bytes = 0
   #limit: number
   #lastAgentsJson: string | null = null
@@ -138,15 +139,16 @@ export class RelayAudioSession {
     const pcm = this.#o.codec === 'aac_eld' ? this.#o.nativeAac!.decode(f.plaintext) : f.plaintext
     if (pcm.length % 2 !== 0) throw Error('Invalid PCM16')
     if (!pcm.length || up.isDeaf) return
+    const frame = this.#o.cipher.opened
     if (up.isReady) {
       this.upstreamReady()
-      up.sendAudioPcm16(pcm)
+      up.sendAudioPcm16(pcm, frame)
       return
     }
     up.wake?.()
     if (pcm.length > this.#limit) return
-    while (this.#buffer.length && this.#bytes + pcm.length > this.#limit) this.#bytes -= this.#buffer.shift()!.length
-    this.#buffer.push(Buffer.from(pcm))
+    while (this.#buffer.length && this.#bytes + pcm.length > this.#limit) this.#bytes -= this.#buffer.shift()!.pcm.length
+    this.#buffer.push({ pcm: Buffer.from(pcm), frame })
     this.#bytes += pcm.length
   }
   upstreamReady() {
@@ -156,9 +158,9 @@ export class RelayAudioSession {
     const buffered = this.#buffer
     this.#buffer = []
     this.#bytes = 0
-    for (const pcm of buffered) {
+    for (const { pcm, frame } of buffered) {
       this.#channel.check()
-      up.sendAudioPcm16(pcm)
+      up.sendAudioPcm16(pcm, frame)
     }
   }
   upstreamInterrupt() {

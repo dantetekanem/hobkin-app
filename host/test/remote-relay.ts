@@ -125,9 +125,10 @@ export class PhoneSession {
     this.#relay.toMac(forwarded(this.#handshake.cipher.sealControl({ lease_id: this.lease, ...control }), PHONE))
   }
 
-  /** What the microphone heard, 16 kHz PCM16. */
-  speak(pcm: Uint8Array): void {
+  /** What the microphone heard, 16 kHz PCM16. Tells the number of the frame it went in. */
+  speak(pcm: Uint8Array): number {
     this.#relay.toMac(forwarded(this.#handshake.cipher.seal(1, 0x14, pcm), PHONE))
+    return Number(this.#handshake.cipher.last.seq)
   }
 
   get sessionId(): string {

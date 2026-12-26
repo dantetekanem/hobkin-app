@@ -85,6 +85,7 @@ export class RemoteTalk {
   /** The voice service closes this connection soon. A new one takes over when neither of the two is talking. */
   #isLeaving = false
   #callId: string | null = null
+  #arrived: FrameId | null = null
 
   constructor(options: TalkOptions) {
     this.#o = options
@@ -93,6 +94,10 @@ export class RemoteTalk {
   /** The call this is, once the phone said so. */
   get callId(): string | null {
     return this.#callId
+  }
+  /** The last frame of the user's voice that went to the voice service in this call, or the one that opened the call. */
+  get arrived(): FrameId | null {
+    return this.#arrived
   }
   get isReady(): boolean {
     return this.#voice?.client.isReady ?? false
@@ -148,8 +153,9 @@ export class RemoteTalk {
     }
   }
 
-  /** The user calls. */
-  begin(callId: string): void {
+  /** The user calls, or is back in the call. `opened` is the frame that said so. */
+  begin(callId: string, opened: FrameId): void {
+    if (callId !== this.#callId) this.#arrived = opened
     this.#callId = callId
     this.#hasHungUp = false
     this.#startOver()
@@ -305,8 +311,10 @@ export class RemoteTalk {
     voice?.client.close()
   }
 
-  hear(pcm: Uint8Array): void {
-    if (this.#voice && this.#voice.waiting() < UPSTREAM_BYTES) this.#voice.client.sendAudioPcm16(pcm)
+  hear(pcm: Uint8Array, frame: FrameId): void {
+    if (!this.#voice || this.#voice.waiting() >= UPSTREAM_BYTES) return
+    this.#voice.client.sendAudioPcm16(pcm)
+    this.#arrived = frame
   }
   /** Nothing more comes from the microphone for now. */
   pause(): void {

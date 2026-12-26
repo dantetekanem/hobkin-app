@@ -1,7 +1,7 @@
 import type { RawData, WebSocket } from 'ws'
 import { HOBKIN_ID, hobkinAgentId } from '#shared/protocol/hobkins.ts'
 import type { TeamsAgents } from '#shared/protocol/teams.ts'
-import { heardFrame, type FrameId } from '#shared/remote/calls.ts'
+import { heardFrame, heardWire, type FrameId } from '#shared/remote/calls.ts'
 import { AgentVoice, AGENT_VOICE_TOOLS, agentVoiceInstruction } from './agent.ts'
 import {
   displayLabel,
@@ -820,9 +820,16 @@ export class VoiceBridge {
       }
       namesCalls = true
       const call = mine()
-      if (!isBack) call.begin(callId)
-      // The phone learns that it is back before it hears anything of the call.
-      session.send({ type: 'call_state', call_id: callId, state: 'open', resumed: isBack || kept !== null })
+      if (!isBack) call.begin(callId, channel.cipher.opened)
+      const resumed = isBack || kept !== null
+      // The phone learns that it is back, and what it has to say again, before it hears anything of the call.
+      session.send({
+        type: 'call_state',
+        call_id: callId,
+        state: 'open',
+        resumed,
+        ...(resumed && call.arrived ? { heard: heardWire(call.arrived) } : {}),
+      })
       if (kept) join(kept, heard)
       else call.resume()
       call.open()
@@ -858,9 +865,9 @@ export class VoiceBridge {
             return namesCalls && !talk?.callId
           },
           wake: () => mine().open(),
-          sendAudioPcm16: (data: Uint8Array) => {
+          sendAudioPcm16: (data: Uint8Array, frame: FrameId) => {
             this.leases.heard(p)
-            talk?.hear(data)
+            talk?.hear(data, frame)
           },
           interrupt: () => talk?.pause(),
           close() {},

@@ -312,6 +312,8 @@ export class EpochCipher {
   get closed(): boolean { return this.#closed }
   /** The frame sealed last. */
   get last(): FrameId { return { sessionId: this.#ids.sessionId, epoch: this.#ids.epoch, seq: this.#sent } }
+  /** The frame opened last. */
+  get opened(): FrameId { return { ...this.last, seq: this.#received } }
   close(): void {
     this.#closed = true
     for (const { key, prefix } of Object.values(this.#keys)) { key.fill(0); prefix.fill(0) }

@@ -118,6 +118,39 @@ test('a call goes on over a new session: the same voice service, the same hobkin
   assert.equal(mac.brains.length, 1)
 })
 
+test('the Mac names the last of the user’s words that arrived, so that a phone can say the rest again', async (t) => {
+  const mac = await ownersMac(t)
+  const { phone, callId } = await calling(mac)
+  const [provider] = mac.providers
+  phone.speak(Buffer.alloc(1_280, 1))
+  const last = phone.speak(Buffer.alloc(1_280, 2))
+  await eventually(() => heard(provider).length === 2, 'two pieces at the voice service')
+
+  const back = await (await mac.phone().call()).live()
+  const state = await back.openCall(callId)
+  assert.deepEqual(state.heard, { session_id: phone.sessionId, epoch: 1, seq: last })
+
+  // The line drops again before a word of this session arrived. The words before it are still the last ones.
+  const again = await (await mac.phone().call()).live()
+  assert.deepEqual((await again.openCall(callId)).heard, state.heard)
+})
+
+test('words that never reached the voice service did not arrive, and a new call has none', async (t) => {
+  const mac = await ownersMac(t)
+  const phone = await (await mac.phone().call()).live()
+  const callId = randomUUID()
+  assert.equal((await phone.openCall(callId)).heard, undefined)
+  // The voice service is still opening, so these wait here, and go with the session.
+  const first = phone.speak(Buffer.alloc(1_280, 1))
+  await phone.beat()
+
+  const back = await (await mac.phone().call()).live()
+  const state = await back.openCall(callId)
+  assert.equal(state.resumed, true)
+  // It names the frame that opened the call, which came right before the first word.
+  assert.deepEqual(state.heard, { session_id: phone.sessionId, epoch: 1, seq: first - 1 })
+})
+
 test('a phone that heard nothing yet gets everything, and one that hears a new call gets nothing old', async (t) => {
   const mac = await ownersMac(t)
   const { phone, callId } = await calling(mac)
