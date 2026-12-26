@@ -95,7 +95,7 @@ interface HostFiles {
  * Follows the host's imports from its entry, and every file its modules name next to themselves, so only what it
  * loads or reads is staged. Anything it cannot account for stops the stage.
  */
-function hostFiles(client: string, runtime: string): HostFiles {
+export function hostFiles(client: string, runtime: string): HostFiles {
   const files = new Set<string>()
   const packages = new Set<string>()
   const problems: string[] = []

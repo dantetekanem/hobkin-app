@@ -12,8 +12,8 @@ export interface Meeting {
   system(action: SystemAction): Room
 }
 
-function sections(file: string) {
-  const text = readFileSync(new URL(`./prompts/${file}`, import.meta.url), 'utf8')
+function sections(file: URL) {
+  const text = readFileSync(file, 'utf8')
   const found = new Map(text.trim().split(/^## /m).slice(1).map(block => {
     const [name, ...lines] = block.split('\n')
     return [name!.trim(), lines.join('\n').trim()] as const
@@ -24,8 +24,9 @@ function sections(file: string) {
     return section
   }
 }
-const say = sections('conference.md')
-const chair = sections('facilitator.md')
+// Each file is named whole: the packaged app carries only what its packing step can read in the code.
+const say = sections(new URL('./prompts/conference.md', import.meta.url))
+const chair = sections(new URL('./prompts/facilitator.md', import.meta.url))
 
 const reason = (error: unknown) => error instanceof Error ? error.message : String(error)
 const nameOf = (room: Room, id: string) => id === 'user' ? 'The user' : id === 'facilitator' ? 'Facilitator' : room.members.find(m => m.id === id)?.name ?? id

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import {
   assertLockedSubset,
@@ -14,6 +15,9 @@ import {
   stageArguments,
   undeclaredPackages,
 } from '../../scripts/package/rules.ts'
+import { hostFiles } from '../../scripts/package/stage.ts'
+
+const REPO = resolve(import.meta.dirname, '..', '..')
 
 test('reduced host dependencies retain every locked package including transitive integrity', () => {
   const pinned = { ws: ['ws@1', 'sha512-first'], 'ws/helper': ['helper@2', 'sha512-second'] }
@@ -185,6 +189,13 @@ test('stages each integration folder\'s manifest and host part, and nothing else
     ['integrations/echo/integration.ts', 'integrations/github/host.ts', 'integrations/github/integration.ts'],
   )
   assert.deepEqual(integrationEntries([]), [])
+})
+
+test('the stage can follow every file this host loads and reads, so a release never finds out first', () => {
+  const { files } = hostFiles(REPO, join(REPO, 'packages', 'hobkin'))
+  for (const read of ['host/src/theme-scene/worker.js', 'integrations/conference-room/prompts/conference.md', 'integrations/conference-room/prompts/facilitator.md']) {
+    assert.ok(files.includes(read), `${read} is staged`)
+  }
 })
 
 test('integration entry selection agrees with the bounded package model for every candidate listing', () => {
