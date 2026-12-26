@@ -11,10 +11,14 @@ import { strictWhenAsked } from './app/strict.ts'
 import { startWindowBackdrop } from './app/window-backdrop.ts'
 import { startLearningCodeHosts } from './features/review/code-hosts-start.ts'
 import { startFileSettings } from './features/settings/start-file-sync.ts'
+import { compositorSprings } from './lib/compositor-springs.ts'
 import { shell } from './lib/native.ts'
 
 const stopSettingsFile = startFileSettings()
 import.meta.hot?.dispose(stopSettingsFile)
+// Slides run on the Mac's compositor, so a page busy drawing the next screen never stops one halfway.
+const stopSprings = compositorSprings(Element.prototype)
+import.meta.hot?.dispose(stopSprings)
 
 // The window learns the code hosts the home names, so their pull request pages open as reviews.
 startLearningCodeHosts()

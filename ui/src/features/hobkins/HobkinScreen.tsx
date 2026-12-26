@@ -2,7 +2,7 @@ import { interleaveActivity, type ActivityRow } from '@/integration/agent-activi
 import { useIntegrationActivity } from './use-integration-activity.ts'
 import { agentSlashLenses } from '@/app/chat-window.ts'
 import { nativeEntryMatches } from '@/features/agent-activity/saved-authority.ts'
-import { AnimatePresence, motion, useIsPresent } from 'motion/react'
+import { motion, useIsPresent } from 'motion/react'
 import { Activity, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefCallback } from 'react'
 import type { ActivityEntry } from '#shared/protocol/activity.ts'
 import { projectSuggestion } from '#shared/protocol/hobkin-project.ts'
@@ -90,7 +90,9 @@ import { openNavigator } from '@/features/teams/use-activity.ts'
 import { ContinueButton, imagesLine, QueuedRows, SendButton } from '@/features/chat/TalkControls.tsx'
 import { CONTINUE_WORDS, draftWithTakenBack, waitingRows, type TalkAgent, type TalkQueue } from '@/features/work/talk.ts'
 import { useTalkControls } from '@/features/work/use-talk-controls.ts'
+import { useGoing } from './going.ts'
 import { PageHeader, pageGutter, PartFrame, splitSpring } from './PageHeader.tsx'
+import { PagePresence } from './PagePresence.tsx'
 import { replyRequestText } from './task-files.ts'
 import { renderTaskFilesReply, ReplyActions, TaskFiles, taskFilesForTurn } from './TaskFiles.tsx'
 import { AntigravityHandoffOffer } from './AntigravityHandoffOffer.tsx'
@@ -148,10 +150,9 @@ export function HobkinScreen() {
   const shown = kept.current
   return (
     <div className="relative h-full">
-      {/* Propagated, so the page or grid leaving with its screen counts as gone. */}
-      <AnimatePresence initial={false} propagate>
+      <PagePresence>
         <Swap key={shown ? 'grid' : 'one'}>{shown ? <GridPages grid={shown} page={paneOf} /> : <OnePage />}</Swap>
-      </AnimatePresence>
+      </PagePresence>
     </div>
   )
 }
@@ -161,13 +162,14 @@ const paneOf = (agent: string) => <AgentPane agent={agent} />
 /** One page or the grid, fading in over the other as the screen goes from one page to more or back. Leaving, it takes no keyboard. */
 function Swap({ children }: { children: ReactNode }) {
   const present = useIsPresent()
+  const going = useGoing()
   return (
     <motion.div
       className="absolute inset-0 flex flex-col"
       inert={!present}
       initial={{ opacity: 0 }}
       animate={{ opacity: 1, transition: tween.enter }}
-      exit={{ opacity: 0, transition: tween.exit }}
+      exit={going}
     >
       {children}
     </motion.div>
@@ -234,8 +236,7 @@ function OnePage() {
       {split ? <div data-tauri-drag-region className="select-none-chrome absolute inset-x-0 top-0 z-10 h-12" /> : null}
       {id ? <TurnStopAsk id={id} /> : agentId ? <StopAsk key={`stop:${agentId}`} runId={agentId} /> : null}
       <div ref={voiceSeat} className="relative min-h-0 flex-1">
-        {/* Propagated, so a page leaving with its screen counts as gone. */}
-        <AnimatePresence initial={false} propagate>
+        <PagePresence>
           {keep
             ? pages.mounted.map((agent) => (
                 <KeptPage key={agent} agent={agent} shown={agent === shown}>
@@ -245,7 +246,7 @@ function OnePage() {
             : shown
               ? pageOf(shown)
               : null}
-        </AnimatePresence>
+        </PagePresence>
         {pages.preparing ? (
           <PreparePage key={`prepare:${pages.preparing}`} agent={pages.preparing} notes={notes} onReady={pages.ready} />
         ) : null}

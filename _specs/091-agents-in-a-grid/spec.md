@@ -36,6 +36,7 @@ The agent screen holds up to six agents at once, never more than three across or
 - Separate stands in every page's header, left of End ⌃X, and takes that page off the screen. The others stay where they were and close the gap; the last one left shows alone. ⌃Z presses Separate on the open page. When the open page leaves, the keyboard goes to the page among the others that joined last, so ⌃Z pressed again and again takes the pages off in the reverse order they came. This changes 090, where Separate always went back to the page open before the pair formed.
 - Ending an agent of the grid with End takes its page off the same way.
 - A grid with an agent gone from the list keeps its page while the user is on the grid, and loses it once they leave.
+- A page fades only when another takes its place on the agent screen. When the whole screen goes, the pages on it stay as they are and the slide carries them off, and none is drawn a second time (2026-12-26, `PagePresence.tsx`, `going.ts`). Until then every page faded as its screen left, so the slide had nothing in it, and Motion drew the page again beside itself just as the slide began.
 
 ### Sizes
 

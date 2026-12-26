@@ -13,6 +13,7 @@ import { endingOf, pressEndOf, takeBackEnd, useEnding } from '@/features/work/en
 import { spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import { ContextMeter } from './ContextMeter.tsx'
+import { useGoing } from './going.ts'
 import { usePane } from './pane.ts'
 
 /**
@@ -37,10 +38,12 @@ const RISE_IN = {
 
 /**
  * One agent's own pieces on its page: its header, its lines and its conversation. Moving to another agent, the next
- * one's fade in over these as these fade out, and the ones leaving take no keyboard and no pointer.
+ * one's fade in over these as these fade out, and the ones leaving take no keyboard and no pointer. Leaving the agent
+ * screen, they go with it as they are (`going.ts`).
  */
 export function PartFrame({ children, identity }: { children: ReactNode; identity?: { agent: string; createdAt: string; epoch: string } }) {
   const present = useIsPresent()
+  const going = useGoing()
   return (
     <motion.div
       className="absolute inset-0 flex flex-col"
@@ -50,7 +53,7 @@ export function PartFrame({ children, identity }: { children: ReactNode; identit
       inert={!present}
       initial={{ opacity: 0 }}
       animate={{ opacity: 1, transition: tween.enter }}
-      exit={{ opacity: 0, transition: tween.exit }}
+      exit={going}
     >
       {children}
     </motion.div>

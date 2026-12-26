@@ -1,5 +1,5 @@
 import { AnimatePresence, animate, motion, useMotionValue, type MotionValue, type Transition, type Variants } from 'motion/react'
-import { Suspense, useLayoutEffect, useRef, type ComponentType, type CSSProperties, type ReactNode } from 'react'
+import { Suspense, useEffect, useLayoutEffect, useRef, type ComponentType, type CSSProperties, type ReactNode } from 'react'
 import { spring, stagger, tween } from '@/lib/motion.ts'
 import { HomeScreen } from '@/features/home/HomeScreen.tsx'
 import { DigestScreen } from '@/features/chat/DigestScreen.tsx'
@@ -34,6 +34,7 @@ import { useShownGrid } from './grid-store.ts'
 import { columnsOf } from './grids.ts'
 import { useKeptPlace } from './kept-place.ts'
 import { keepAgentPreview } from './keep-agent.ts'
+import { slidesIn, startPainted } from './painted-slides.ts'
 import { ScreenBoundary } from './ScreenBoundary.tsx'
 import { PAGE_TOP } from './screen-layout.ts'
 import { SystemMonitor } from './SystemMonitor.tsx'
@@ -251,6 +252,9 @@ export function Canvas() {
         ? `project:${project}`
         : screen
   const section = enteringAgent ? 'agent' : key
+  // Motion makes both screens' slides in their own effects, which run before this one.
+  const surface = useRef<HTMLDivElement>(null)
+  useEffect(() => (surface.current ? startPainted(slidesIn(surface.current)) : undefined), [section])
 
   const pane = (
     <motion.main
@@ -288,7 +292,7 @@ export function Canvas() {
         {needsModel ? null : <ScreenMenu shift={shift} transition={growth} />}
         {/* Every page starts at the same height under the menu and the trail, whatever the menu shows (screen-layout.ts). */}
         {/* The right side itself: an agent's navigator opens over 95% of it (SubagentActivity.tsx). */}
-        <div data-canvas-surface className="relative grid h-full overflow-hidden rounded-l-[26px]" style={PAGE_START}>
+        <div ref={surface} data-canvas-surface className="relative grid h-full overflow-hidden rounded-l-[26px]" style={PAGE_START}>
           {/* An agent's canvas in its split (single agent or grid), drawn before the screens. */}
           <AnimatePresence initial={false}>
             {split ? <CanvasPane key="split" split={split} width={sizes.canvasWidth} /> : null}

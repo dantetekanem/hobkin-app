@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Leaving an agent is smooth again. Its page now slides out whole beside the next screen. Since agents could share a screen it had gone blank at once, and the whole page was drawn a second time just as the slide began. Slides between screens also keep moving while the window is busy.
 - Custom themes are now as see-through as Background opacity in Settings → Appearance says. A theme with a picture kept the window solid, and one with a gradient let much less through than you chose.
 - An agent can reach you on your iPhone while you are away from this Mac. It sends one short message, and only when it is stuck without you, when something is going wrong, or when you asked to be told there. A tap opens its conversation. While you use the Mac nothing goes to the phone, and what you have read here never does. Apple carries the message and cannot read it. This needs Remote on, the iPhone app, and the app's Apple push key in this Mac's keychain.
 - New conversations start with about a third of what they used to send. "Hi" to a new hobkin on Luna is about 12,000 tokens, from 35,000, and about 14,600 in the main chat, from 39,400. Routines, sessions and Work runs shrink as much. Nothing was taken away.
