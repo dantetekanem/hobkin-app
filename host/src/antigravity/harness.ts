@@ -292,11 +292,13 @@ function watchTranscript(
     onCompactingStart: () => void
     onCompactingDone: () => void
     onUserInput: (content: string) => void
+    onLaunchStep: (step: Record<string, unknown>) => void
   },
 ): TranscriptWatch {
   const file = join(brainDir, sessionId, '.system_generated', 'logs', 'transcript.jsonl')
   let present = false
   let seenSize = -1
+  let launchCursor = 0
   let fast = false
   let stopped = false
   let watcher: FSWatcher | null = null
@@ -325,6 +327,8 @@ function watchTranscript(
       present = true
       const content = readFileSync(file, 'utf8')
       seenSize = Buffer.byteLength(content)
+      // A resumed session may contain identical launches from previous turns.
+      launchCursor = content.length
       for (const line of content.split('\n')) {
         if (!line.includes('"CHECKPOINT"') && !line.includes('"USER_INPUT"')) continue
         try {
@@ -354,6 +358,15 @@ function watchTranscript(
       if (seenSize >= 0 && stat.size <= seenSize) return
       const content = readFileSync(file, 'utf8')
       seenSize = Buffer.byteLength(content)
+      // Reuse the parent read. Only new launch records need decoding; retry a torn last line on growth.
+      for (const line of content.slice(launchCursor).split('\n')) {
+        if (line.includes('"invoke_subagent"') || line.includes('Created the following subagent:')) {
+          let step: unknown
+          try { step = JSON.parse(line) } catch { continue }
+          if (isRecord(step)) callbacks.onLaunchStep(step)
+        }
+      }
+      launchCursor = content.lastIndexOf('\n') + 1
       for (const line of content.split('\n')) {
         if (!line.includes('"CHECKPOINT"') && !line.includes('"USER_INPUT"')) continue
         let rec: unknown
@@ -884,6 +897,7 @@ async function runTurn(
     transcriptWatch = watchTranscript(brainDir, sessionId!, {
       onCompactingStart: () => emit(stream.beginCompacting()),
       onCompactingDone: () => emit(stream.endCompacting()),
+      onLaunchStep: step => setup.subagents?.observeParentStep(runId, sessionId!, step),
       onUserInput: (content) => {
         if (basePromptsPending.length > 0 && matchesTranscriptUserInput(content, basePromptsPending[0]!)) {
           basePromptsPending.shift()

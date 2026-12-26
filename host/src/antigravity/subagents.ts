@@ -265,6 +265,29 @@ export function extractSubagentOutput(
   return { conversationId: id, transcriptPath: join(brainDir, id, '.system_generated', 'logs', 'transcript.jsonl') }
 }
 
+/** The parent log has no ACP call IDs. It stores JSON-encoded arguments, clipping each at 2 KiB. */
+function launchKey(parent: string, args: Record<string, unknown>, native: boolean): string | null {
+  const role = textOf(args.Role) || textOf(args.TypeName)
+  const prompt = textOf(args.Prompt)
+  if (!role || !prompt) return null
+  const encoded = (value: string) => {
+    if (native) return value
+    const bytes = Buffer.from(JSON.stringify(value))
+    return bytes.length <= 2048 ? bytes.toString() : `${bytes.toString('utf8', 0, 2048)}\n<truncated ${bytes.length - 2048} bytes>`
+  }
+  return JSON.stringify([parent, encoded(role), encoded(prompt)])
+}
+
+/** Only a native creation receipt at the expected result step can name a child. */
+function createdChild(content: string): string | null {
+  const match = /^(?:Created At: [^\n]+\nCompleted At: [^\n]+\n)?Created the following subagent:\s*(\{[\s\S]*?\})(?:\n|$)/.exec(content)
+  if (!match) return null
+  let receipt: unknown
+  try { receipt = JSON.parse(match[1]) } catch { return null }
+  const id = isRecord(receipt) ? textOf(receipt.conversationId) : ''
+  return UUID_PATTERN.test(id) ? id : null
+}
+
 interface HelperCall {
   name: string
   parent: string | null
@@ -276,6 +299,9 @@ interface TrackedRun {
   rows: Map<string, TrackedAgent>
   // A null receipt consumes duplicate terminal deltas without retaining prompts or targets.
   calls: Map<string, HelperCall | null>
+  // Native receipts and empty ACP completions can arrive in either order. Never reuse a match.
+  nativeSteps: Map<string, string>
+  launches: Map<string, TrackedAgent | string | null>
 }
 
 const active = (row: TrackedAgent) => row.agent.state === 'running' || row.agent.state === 'queued'
@@ -360,7 +386,7 @@ export class AntigravitySubagents {
   private ensureRun(runId: string): TrackedRun {
     let map = this.byRun.get(runId)
     if (!map) {
-      map = { rows: new Map(), calls: new Map() }
+      map = { rows: new Map(), calls: new Map(), nativeSteps: new Map(), launches: new Map() }
       this.byRun.set(runId, map)
       for (const oldest of this.byRun.keys()) {
         if (this.byRun.size <= MAX_RUNS) break
@@ -368,6 +394,34 @@ export class AntigravitySubagents {
       }
     }
     return map
+  }
+
+  /** Correlate only this turn's native tool results, not prose, roster order or stale launches. */
+  observeParentStep(runId: string, parent: string, step: Record<string, unknown>): void {
+    const index = step.step_index
+    if (step.source !== 'MODEL' || step.status !== 'DONE' || typeof index !== 'number' || !Number.isSafeInteger(index)) return
+    if (step.type === 'PLANNER_RESPONSE' && Array.isArray(step.tool_calls)) {
+      // The CLI writes one result per call, including unrelated tools in the same planner response.
+      for (const [i, call] of step.tool_calls.entries()) {
+        if (!isRecord(call) || call.name !== 'invoke_subagent' || !isRecord(call.args)) continue
+        const key = launchKey(parent, call.args, true)
+        if (key) this.ensureRun(runId).nativeSteps.set(`${parent}:${index + i + 1}`, key)
+      }
+      return
+    }
+    const run = this.byRun.get(runId)
+    if (!run || step.type !== 'GENERIC') return
+    const slot = `${parent}:${index}`
+    const key = run.nativeSteps.get(slot)
+    if (!key) return
+    run.nativeSteps.delete(slot)
+    const child = createdChild(textOf(step.content))
+    if (!child || child === parent) return
+    const waiting = run.launches.get(key)
+    run.launches.set(key, waiting === undefined ? child : null)
+    if (waiting && typeof waiting !== 'string' && active(waiting) && !waiting.conversationId) {
+      if (this.followChild(waiting, child)) this.touch()
+    }
   }
 
   /** Observes a tool call start/update/end from an Antigravity run. */
@@ -415,7 +469,7 @@ export class AntigravitySubagents {
         // The first child keeps the provisional row even when args arrive in a later delta.
         const key = index === 0 ? toolCallId : `${toolCallId}:${index}`
         const receipt = receipts.length === children.length ? receipts[index] : undefined
-        if (this.observeInvokeSubagent(run.rows, parentSessionId, key, spec, receipt, status, onReport)) changed = true
+        if (this.observeInvokeSubagent(run, parentSessionId, key, spec, receipt, status, onReport)) changed = true
       }
       if (changed) this.touch()
     } else if (name === 'swarm' && args.action === 'add') {
@@ -426,7 +480,7 @@ export class AntigravitySubagents {
   }
 
   private observeInvokeSubagent(
-    runMap: Map<string, TrackedAgent>,
+    run: TrackedRun,
     parentSessionId: string | null,
     toolCallId: string,
     rawArgs: Record<string, unknown>,
@@ -434,6 +488,7 @@ export class AntigravitySubagents {
     status: string | undefined,
     onReport?: (event: Record<string, unknown>) => void,
   ): boolean {
+    const runMap = run.rows
     let tracked = runMap.get(toolCallId)
     if (tracked && (!active(tracked) || tracked.parentSessionId !== parentSessionId)) return false
     let changed = false
@@ -473,6 +528,10 @@ export class AntigravitySubagents {
       tracked.onReport = onReport
     }
 
+    const terminal = status === 'completed' || status === 'failed' || status === 'cancelled'
+    const key = terminal && parentSessionId ? launchKey(parentSessionId, rawArgs, false) : null
+    const waiting = key ? run.launches.get(key) : undefined
+    if (key) run.launches.set(key, null)
     if (status === 'failed' || status === 'cancelled') {
       tracked.agent = { ...tracked.agent, state: 'failed', endedAt: nowMs }
       this.emitReport(tracked, false, textOf(rawOutput) || 'Subagent failed.')
@@ -481,18 +540,23 @@ export class AntigravitySubagents {
 
     // The tool returns when the child starts. Only the child's own transcript can report success.
     if (status === 'completed') tracked.launched = true
-    if (!tracked.transcriptPath && rawOutput) {
-      const child = extractSubagentOutput(rawOutput, this.brainDir)
-      if (child.conversationId && child.conversationId !== parentSessionId) {
-        tracked.conversationId = child.conversationId
-        tracked.transcriptPath = child.transcriptPath
-        tracked.launched = true
-      }
+    const fallback = typeof waiting === 'string' ? waiting : undefined
+    if (this.followChild(tracked, rawOutput, fallback)) changed = true
+    if (!tracked.conversationId && key && waiting === undefined) run.launches.set(key, tracked)
+    return changed
+  }
+
+  private followChild(tracked: TrackedAgent, output: unknown, fallback?: string): boolean {
+    if (!tracked.transcriptPath) {
+      let child = output ? extractSubagentOutput(output, this.brainDir) : undefined
+      if (!child?.conversationId && fallback) child = extractSubagentOutput(fallback, this.brainDir)
+      if (!child?.conversationId || child.conversationId === tracked.parentSessionId) return false
+      tracked.conversationId = child.conversationId
+      tracked.transcriptPath = child.transcriptPath
     }
-    if (tracked.transcriptPath) {
-      if (this.pollOne(tracked)) changed = true
-      if (active(tracked)) this.ensurePolling()
-    }
+    tracked.launched = true
+    const changed = this.pollOne(tracked)
+    if (active(tracked)) this.ensurePolling()
     return changed
   }
 
@@ -579,6 +643,8 @@ export class AntigravitySubagents {
     const run = this.byRun.get(runId)
     if (!run) return
     run.calls.clear()
+    run.nativeSteps.clear()
+    run.launches.clear()
     this.settle(run.rows.values())
   }
 

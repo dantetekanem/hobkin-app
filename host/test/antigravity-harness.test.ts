@@ -173,6 +173,16 @@ rl.on('line', (line) => {
     }
     const text = (msg.params.prompt || []).map((b) => b.text || '').join(' ');
 
+    if (text === 'native-activity') {
+      const transcript = ${JSON.stringify(join(dir, 'agy-sess-1', '.system_generated', 'logs', 'transcript.jsonl'))};
+      const update = fields => send({ method: 'session/update', params: { sessionId, update: fields } });
+      for (const Role of ['Writer', 'Inspector']) {
+        update({ sessionUpdate: 'tool_call', name: 'invoke_subagent', toolCallId: Role, rawInput: { Role, Prompt: 'Inspect ' + 'x'.repeat(3000) } });
+        update({ sessionUpdate: 'tool_call_update', toolCallId: Role, status: 'completed' });
+      }
+      fs.appendFileSync(transcript, fs.readFileSync(transcript + '.next'));
+      return send({ id: msg.id, result: { stopReason: 'end_turn' } });
+    }
     if (text === 'helper-activity') {
       const update = (toolCallId, fields, owner = sessionId) => send({ method: 'session/update', params: {
         sessionId: owner, update: { sessionUpdate: fields.name ? 'tool_call' : 'tool_call_update', toolCallId, ...fields },
@@ -330,6 +340,53 @@ rl.on('line', (line) => {
   chmodSync(script, 0o755)
   return script
 }
+
+test('empty ACP results recover each child from the current parent turn before the lead finishes', async t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'hobkin-agy-native-'))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  const log = (id: string, records: object[]) => {
+    const dir = join(cwd, id, '.system_generated', 'logs')
+    mkdirSync(dir, { recursive: true })
+    const file = join(dir, 'transcript.jsonl')
+    writeFileSync(file, records.map(r => JSON.stringify(r)).join('\n') + '\n')
+    return file
+  }
+  const invoke = (role: string) => ({ name: 'invoke_subagent', args: {
+    Role: JSON.stringify(role), Prompt: '"Inspect ' + 'x'.repeat(2039) + '\n<truncated 962 bytes>',
+  } })
+  const receipt = (step_index: number, conversationId: string) => ({
+    type: 'GENERIC', status: 'DONE', source: 'MODEL', step_index,
+    content: `Created At: 2026-12-26T11:36:13-05:00\nCompleted At: 2026-12-26T11:37:23-05:00\nCreated the following subagent:\n${JSON.stringify({ conversationId }, null, 2)}\nThe subagent will send you a message.`,
+  })
+  const planner = { type: 'PLANNER_RESPONSE', source: 'MODEL', status: 'DONE' }
+  const old = '11111111-1111-1111-1111-111111111111'
+  const child = '22222222-2222-2222-2222-222222222222'
+  const writer = '33333333-3333-3333-3333-333333333333'
+  const file = log('agy-sess-1', [
+    { ...planner, step_index: 0, tool_calls: [invoke('Inspector')] }, receipt(1, old),
+  ])
+  log(old, [{ ...planner, content: 'Wrong turn.' }])
+  log(child, [{ ...planner, content: 'Checked.' }])
+  log(writer, [{ ...planner, content: 'Still editing', tool_calls: [{ name: 'edit_file' }] }])
+  writeFileSync(file + '.next', [
+    { ...planner, step_index: 2, tool_calls: [{ name: 'read_file' }, invoke('Inspector'), invoke('Writer')] },
+    receipt(3, old), receipt(4, child), receipt(5, writer),
+  ].map(r => JSON.stringify(r)).join('\n') + '\n')
+  const subagents = new AntigravitySubagents({ brainDir: cwd })
+  t.after(() => subagents.close())
+  const reports: unknown[] = []
+  const states: unknown[] = []
+  const result = await runAntigravityHarness({ cwd, id: 'run', prompt: 'native-activity', sessionFile: join(cwd, 'turn.jsonl') }, {
+    onEvent(event) {
+      if (event.type === 'subagent_report') reports.push([event.name, event.text])
+      if (event.type === 'turn_end') states.push(subagents.forRun('run').map(a => [a.name, a.state, a.progress]))
+    },
+  }, { agy: makeFakeAgy(cwd, join(cwd, 'rpc.jsonl')), settings: ANTIGRAVITY_DEFAULTS, title: 'Test', directions: '',
+    ask: async () => null, brainDir: cwd, subagents })
+  assert.equal(result.status, 'completed', result.error)
+  assert.deepEqual(states, [[['Writer', 'running', 'Still editing'], ['Inspector', 'done', 'Checked.']]])
+  assert.deepEqual(reports, [['Inspector', 'Checked.']])
+})
 
 test('ACP nameless updates publish child reports and confirmed stops before the prompt ends', async t => {
   const cwd = mkdtempSync(join(tmpdir(), 'hobkin-agy-helpers-'))

@@ -69,6 +69,44 @@ test('the first and final transcript reads invalidate cached snapshots and publi
   assert.equal(snapshots.length, 3)
 })
 
+test('native identities wait for matching successful launches in either order and never override ACP', t => {
+  const brainDir = mkdtempSync(join(tmpdir(), 'hobkin-agy-link-'))
+  t.after(() => rmSync(brainDir, { recursive: true, force: true }))
+  const tracker = new AntigravitySubagents({ brainDir })
+  t.after(() => tracker.close())
+  const id = '11111111-1111-1111-1111-111111111111'
+  const dir = join(brainDir, id, '.system_generated', 'logs')
+  mkdirSync(dir, { recursive: true })
+  const done = { source: 'MODEL', status: 'DONE' }
+  writeFileSync(join(dir, 'transcript.jsonl'), JSON.stringify({ ...done, type: 'PLANNER_RESPONSE', content: 'Checked.' }))
+  const rawArgs = { Role: 'Reviewer', Prompt: 'Check the changes.' }
+  const planner = { ...done, type: 'PLANNER_RESPONSE', step_index: 1, tool_calls: [{ name: 'invoke_subagent',
+    args: { Role: JSON.stringify(rawArgs.Role), Prompt: JSON.stringify(rawArgs.Prompt) } }] }
+  const receipt = { ...done, type: 'GENERIC', step_index: 2, content: `Created the following subagent:\n{"conversationId":"${id}"}` }
+  const launch = { rawName: 'invoke_subagent', rawArgs, status: 'completed', toolCallId: 'start' }
+  for (const run of ['early', 'late']) {
+    const reports: unknown[] = []
+    tracker.observeParentStep(run, 'parent', planner)
+    tracker.observeParentStep(run, 'foreign', receipt)
+    if (run === 'early') tracker.observeParentStep(run, 'parent', receipt)
+    tracker.observeTool(run, 'parent', { ...launch, toolCallId: 'different', rawArgs: { ...rawArgs, Prompt: 'Other' } })
+    tracker.observeTool(run, 'parent', launch, event => reports.push(event.text))
+    assert.equal(tracker.forRun(run)[1].state, run === 'early' ? 'done' : 'running')
+    tracker.observeParentStep(run, 'parent', receipt)
+    tracker.observeTool(run, 'parent', { ...launch, toolCallId: 'duplicate' })
+    assert.deepEqual(tracker.forRun(run).map(a => a.state), ['running', 'done', 'running'])
+    assert.deepEqual(reports, ['Checked.'])
+  }
+  tracker.observeParentStep('direct', 'parent', planner)
+  tracker.observeParentStep('direct', 'parent', receipt)
+  tracker.observeTool('direct', 'parent', { ...launch, rawOutput: { conversationId: 'other' } })
+  assert.equal(tracker.forRun('direct')[0].state, 'running')
+  tracker.observeParentStep('failure', 'parent', planner)
+  tracker.observeTool('failure', 'parent', { ...launch, status: 'failed' })
+  tracker.observeParentStep('failure', 'parent', receipt)
+  assert.equal(tracker.forRun('failure')[0].state, 'failed')
+})
+
 test('only confirmed native stops affect their own run, session and targets; late results cannot reopen rows', t => {
   const tracker = new AntigravitySubagents({ brainDir: '/nonexistent', now: () => 42 })
   t.after(() => tracker.close())
