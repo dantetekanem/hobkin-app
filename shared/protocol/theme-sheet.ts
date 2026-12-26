@@ -409,14 +409,11 @@ function drawBackdrop(sheet: Sheet, palette: Palette, backdrop: Section<'backdro
   if (!layers.length) return
 
   sheet.variable('--hb-bg-image', layers.map((layer) => layer.image).join(', '))
-  // Over an image, cards stay solid, as over the photo: text on them never sits on the picture.
-  if (image) sheet.variable('--hb-see', '100%')
   const blur = image && backdrop.blur ? backdrop.blur : 0
   sheet.rule(`${THEME_ROOT} body::before`, [
     `background-size: ${layers.map((layer) => layer.size).join(', ')}`,
     `background-position: ${layers.map((layer) => layer.position).join(', ')}`,
     `background-repeat: ${layers.map((layer) => layer.repeat).join(', ')}`,
-    image && 'opacity: 1',
     blur > 0 && `filter: blur(${cssNumber(blur)}px)`,
     blur > 0 && `inset: -${cssNumber(blur * 2)}px`,
   ])

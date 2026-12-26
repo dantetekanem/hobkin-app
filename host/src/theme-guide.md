@@ -21,7 +21,7 @@ Every section and every key is optional. Leave out what should stay as the app d
 
 ## Images
 
-Only an image the user gave. Keep it first: `appearance.image` with its path answers an `id`, which goes in `backdrop.image`. For an image from a link, download it to a file first; for a HEIC photo, convert it with `sips -s format jpeg photo.heic --out photo.jpg`. The window veils the image in the background color just enough that text reads over every part of it, and `dim` adds more. Cards stay solid over it. An image no theme uses is deleted an hour after it was kept.
+Only an image the user gave. Keep it first: `appearance.image` with its path answers an `id`, which goes in `backdrop.image`. For an image from a link, download it to a file first; for a HEIC photo, convert it with `sips -s format jpeg photo.heic --out photo.jpg`. The window veils the image in the background color just enough that text reads over every part of it, and `dim` adds more. How see-through the window and its cards are stays the user's Background opacity setting, on every theme. An image no theme uses is deleted an hour after it was kept.
 
 ## CSS for parts
 

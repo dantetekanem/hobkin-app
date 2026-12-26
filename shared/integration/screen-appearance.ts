@@ -6,7 +6,7 @@ const attributes: Record<string, readonly string[]> = {
   'data-motion': ['system', 'lively', 'still'],
 }
 const colors = ['--hb-custom-bg', '--hb-custom-surface', '--hb-custom-text', '--hb-custom-muted', '--hb-custom-accent', '--hb-custom-on-accent', '--hb-border', '--hb-border-strong']
-export const appearanceAttributes = ['class', 'style', 'data-photo', ...Object.keys(attributes)]
+export const appearanceAttributes = ['class', 'style', ...Object.keys(attributes)]
 export const appearanceMessage = 'hobkin:screen-appearance'
 
 export function readScreenAppearance(root: HTMLElement) {
@@ -20,7 +20,7 @@ export function readScreenAppearance(root: HTMLElement) {
     const value = root.style.getPropertyValue(name).trim()
     if (/^#[\da-f]{6}$/i.test(value)) ink[name] = value
   }
-  const opacity = root.hasAttribute('data-photo') ? '1' : root.style.getPropertyValue('--hb-opacity').trim()
+  const opacity = root.style.getPropertyValue('--hb-opacity').trim()
   return { type: appearanceMessage, dark: root.classList.contains('dark'), settings, ink, opacity: /^(0(\.\d+)?|1)$/.test(opacity) ? opacity : '1' }
 }
 

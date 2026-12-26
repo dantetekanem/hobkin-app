@@ -38,29 +38,24 @@ test('photo CSS clears on off, every built-in choice and root changes, and resto
     const palette = { background: '#080c1b', surface: '#151b30', text: '#f1f3ff', muted: '#b2bbd5', accent: '#b89af5' }
     const receipt = { id: 1, name: 'Milky Way', palette, background: { kind: 'photo', id: 'milky-way' } as const }
     hostStore.setState({ appearance: receipt })
-    assert.equal(root.dataset.photo, 'milky-way')
     assert.match(properties.get('--hb-bg-image')!, /milky-way.jpg/)
 
     hostStore.setState({ appearance: { ...receipt, id: 2, background: undefined } })
     assert.equal(properties.has('--hb-bg-image'), false)
-    assert.equal(root.dataset.photo, undefined)
 
     let id = 3
     for (const theme of ['light', 'dark', 'system'] as const) {
       hostStore.setState({ appearance: { ...receipt, id: id++ } })
       setThemeChoice(theme)
       assert.equal(properties.has('--hb-bg-image'), false)
-      assert.equal(root.dataset.photo, undefined)
     }
     hostStore.setState({ appearance: { ...receipt, id: id++ } })
     hostStore.setState({ home: '/fake/photo/b', epoch: 2, appearance: null })
     assert.equal(properties.has('--hb-bg-image'), false)
-    assert.equal(root.dataset.photo, undefined)
     hostStore.setState({ appearance: receipt })
-    assert.equal(root.dataset.photo, 'milky-way')
+    assert.match(properties.get('--hb-bg-image')!, /milky-way.jpg/)
     hostStore.setState({ appearance: { ...receipt, id: 2, use: 'system' } })
     assert.equal(properties.has('--hb-bg-image'), false)
-    assert.equal(root.dataset.photo, undefined)
   } finally {
     mock.restore()
   }

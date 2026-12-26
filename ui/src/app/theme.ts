@@ -75,8 +75,6 @@ function apply(theme: Theme, palette: Palette | null = null, background: Backgro
   root.style.removeProperty('--hb-border')
   root.style.removeProperty('--hb-border-strong')
   root.style.removeProperty('--hb-bg-image')
-  if (palette && background?.kind === 'photo') root.dataset.photo = background.id
-  else delete root.dataset.photo
   if (palette) {
     const borders = borderColors(useSettings.getState())
     if (borders?.border) root.style.setProperty('--hb-border', borders.border)

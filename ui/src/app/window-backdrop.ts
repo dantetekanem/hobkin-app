@@ -50,12 +50,12 @@ export interface BackdropPage {
   watch(changed: () => void): () => void
 }
 
-/** The window's own page: its root's background, which changes with the theme, opacity and photo selection. */
+/** The window's own page: its root's background, which changes with the theme and the opacity. */
 const PAGE: BackdropPage = {
   read: () => getComputedStyle(document.documentElement).backgroundColor,
   watch(changed) {
     const observer = new MutationObserver(changed)
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-photo', 'data-theme-fade', 'data-theme-reveal'] })
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme-fade', 'data-theme-reveal'] })
     return () => observer.disconnect()
   },
 }

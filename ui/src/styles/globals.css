@@ -206,8 +206,7 @@
 
   /*
    * A custom theme's backdrop (app/theme.ts sets --hb-bg-image to a validated gradient or image, or leaves it unset).
-   * It sits behind everything, over the window's faded color on html, and fades with the same background opacity, so
-   * at a low opacity the desktop shows through it like the rest of the window. Cards and tones stay above it.
+   * It sits behind everything and fades with the background opacity. Cards and tones stay above it.
    */
   body::before {
     content: "";
@@ -222,14 +221,17 @@
     opacity: var(--hb-opacity, 1);
   }
 
-  /* Keep cards and the photo scrim solid, independently of desktop transparency. */
-  html[data-photo] {
-    --hb-see: 100%;
-    background: var(--hb-bg);
+  /*
+   * A custom theme paints its color and its backdrop as one layer, so the desktop shows through it exactly as much as
+   * through a built-in theme. As two layers they would add up: at 80% the window would be 96% solid. html keeps the
+   * color only at full opacity, where the shell reads from it that the window is solid (app/window-backdrop.ts).
+   */
+  html[data-palette="custom"] {
+    background: color-mix(in srgb, var(--hb-bg) calc(round(down, var(--hb-opacity, 1), 1) * 100%), transparent);
   }
 
-  html[data-photo] body::before {
-    opacity: 1;
+  html[data-palette="custom"] body::before {
+    background-color: var(--hb-bg);
   }
 
   .photo-credit {

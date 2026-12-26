@@ -208,7 +208,7 @@ test('the veil over an image is just enough for text to read', () => {
   assert.equal(imageVeil([[5, 8, 5]], GREEN, 0.4), 0.4, 'more veil may be asked for, never less')
 })
 
-test('an image backdrop draws only from a url the window made, veiled and with cards solid', () => {
+test('an image backdrop draws only from a url the window made, and veiled', () => {
   const style: ThemeStyle = { backdrop: { image: '0123456789abcdef', fit: 'contain', position: 'bottom right', size: 40, blur: 6 } }
 
   const sheet = themeStylesheet(GREEN, style, { image: { url: BLOB, veil: 0.62 } })
@@ -217,8 +217,21 @@ test('an image backdrop draws only from a url the window made, veiled and with c
   assert.ok(sheet.includes(`--hb-bg-image: linear-gradient(rgb(5 8 5 / 0.62), rgb(5 8 5 / 0.62)), url("${BLOB}")`))
   assert.ok(sheet.includes('background-size: 100% 100%, auto 40%'))
   assert.ok(sheet.includes('background-position: 0 0, bottom right'))
-  assert.ok(sheet.includes('--hb-see: 100%'))
   assert.ok(sheet.includes('filter: blur(6px)'))
+})
+
+test('how see-through the window is stays the user\'s choice, whatever is behind it', () => {
+  const backdrops: NonNullable<ThemeStyle['backdrop']>[] = [
+    { image: '0123456789abcdef' },
+    { gradient: 'linear-gradient(160deg, #050805, #0a110a)' },
+    { pattern: 'grid', patternColor: '#0a110a' },
+  ]
+
+  for (const backdrop of backdrops) {
+    const sheet = themeStylesheet(GREEN, { backdrop }, { image: { url: BLOB, veil: 0.62 } })
+    assert.match(sheet, /--hb-bg-image/, 'the backdrop draws')
+    assert.doesNotMatch(sheet, /--hb-see|--hb-opacity|\bopacity:/, `${Object.keys(backdrop)[0]} leaves Background opacity alone`)
+  }
 })
 
 test('an image backdrop draws nothing from a url the window did not make, and gives way to the bundled photo', () => {
