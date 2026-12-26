@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.8 — 2026-12-26
 
 - With Northern lights on, the boxes around what an agent did, its commands, files and changes, follow the colors of the lights too. They hardly changed before. A custom theme can style them as well, as `step`.
 - A voice call from your iPhone behaves like a phone call. When the connection drops for a moment the call goes on in the same conversation, and what either of you said meanwhile is said again. Hang up, and the call ends at once. This needs the new iPhone app.
