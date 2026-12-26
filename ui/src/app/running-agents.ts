@@ -6,14 +6,15 @@ import { remembered } from './location.ts'
 import type { Choice } from '@/features/questions/queue.ts'
 import { useQuestions } from '@/features/questions/store.ts'
 import { useSettings } from '@/features/settings/store.ts'
+import { activeSubagentCount } from '@/features/teams/activity.ts'
 import { useAgentThreads } from '@/features/work/agent-threads.ts'
 import { createAgentControls, executionTargets, receiptText, type AgentControlState } from '@/features/work/actions.ts'
 import { runExecution } from '@/features/work/store.ts'
 import { listedAgent, listedAgents, wordsOf, type ListedAgent } from '@/features/hobkins/list.ts'
 import { hobkinOfAgent } from '#shared/protocol/hobkins.ts'
 import type { WireSnapshot } from '#shared/protocol/snapshot.ts'
-import { hasHost, keepEachEqual, sameAgentsQuietly, sameFields } from '@/lib/host/frame.ts'
-import { hostStore, runCommand, useHasHost, useHostEqual, useListHost, useListHostKept } from '@/lib/host/index.ts'
+import { childrenAreLive, hasHost, keepEachEqual, sameAgentsQuietly, sameFields } from '@/lib/host/frame.ts'
+import { hostStore, runCommand, useHasHost, useHostEqual, useListHost, useListHostKept, type HostState } from '@/lib/host/index.ts'
 import { agentQuestionId, answeredAgents, nextAsking, waitingFirst } from './asking.ts'
 import { useView } from './view-store.ts'
 
@@ -175,6 +176,24 @@ export function useListedAgentCount(): number {
   const hosted = useListHost((state) => (live ? listedAgents(state.snapshot).length : 0))
   const limit = useSettings((state) => state.agents)
   return live ? hosted : Math.min(POOL.length, limit)
+}
+
+/** Read the existing list feed once per roster change, not per streamed word or mounted agent. */
+export function useActiveSubagentCount(): number {
+  const select = useMemo(() => {
+    let previous: WireSnapshot = {}
+    let count = 0
+    return (state: HostState) => {
+      if (!hasHost(state) || !childrenAreLive(state.snapshot, state)) return 0
+      const { teamsAgents, mainChildren, jobChildren } = state.snapshot
+      if (teamsAgents !== previous.teamsAgents || mainChildren !== previous.mainChildren || jobChildren !== previous.jobChildren) {
+        previous = { teamsAgents, mainChildren, jobChildren }
+        count = activeSubagentCount(previous)
+      }
+      return count
+    }
+  }, [])
+  return useListHost(select)
 }
 
 /** How many hobkins and agents are actively working right now; re-renders only when the count itself changes. */

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
-import { RUNNING_BADGE_MIN, useListedAgentCount } from '@/app/running-agents.ts'
+import { RUNNING_BADGE_MIN, useActiveSubagentCount, useListedAgentCount } from '@/app/running-agents.ts'
 import { sampleStatus } from '@/app/sample.ts'
 import { useStill } from '@/app/still.ts'
 import { Hob, useHobReactions } from '@/avatar/Hob.tsx'
@@ -31,7 +31,10 @@ export function ChatAvatar({ followWithin, typing }: ChatAvatarProps) {
   const tooling = useHost((state) => state.snapshot.tooling === true)
   const running = useHost((state) => (state.snapshot.runs ?? []).some((run) => run.state === 'running' && run.kind === 'background'))
   const listedCount = useListedAgentCount()
-  const agentCount = listedCount >= RUNNING_BADGE_MIN ? listedCount : null
+  const subagents = useActiveSubagentCount()
+  const badge = listedCount >= RUNNING_BADGE_MIN ? (subagents ? `${listedCount}+${subagents}` : String(listedCount)) : null
+  const suffix = subagents ? `, ${subagents} active subagent${subagents === 1 ? '' : 's'}` : ''
+  const label = badge ? `${listedCount} agents${suffix}` : undefined
   const waiting = useHost((state) => (state.snapshot.decisions?.length ?? 0) > 0)
   const startedAt = useHost((state) => turnStartedAt(state.snapshot))
   // With no model to answer there is nothing to react to.
@@ -72,8 +75,8 @@ export function ChatAvatar({ followWithin, typing }: ChatAvatarProps) {
     // `data-hob-home` marks where hobkin's face lives, for pages that hand the face over to it, such as the first-run setup.
     <button
       type="button"
-      aria-label={agentCount === null ? 'hobkin' : `hobkin, ${agentCount} agents`}
-      title={agentCount === null ? undefined : `${agentCount} agents`}
+      aria-label={label ? `hobkin, ${label}` : 'hobkin'}
+      title={label}
       data-hob-home
       data-chat-pet={drawn ? '' : undefined}
       tabIndex={-1}
@@ -82,13 +85,13 @@ export function ChatAvatar({ followWithin, typing }: ChatAvatarProps) {
       {...handlers}
     >
       <Hob mood={mood} size={FACE_SIZE} followWithin={followWithin} />
-      {drawn && agentCount !== null ? (
+      {drawn && badge ? (
         <span
           aria-hidden="true"
-          data-running-hobkins-count={String(agentCount)}
-          className="pointer-events-none absolute right-[13px] bottom-[9px] z-10 grid h-[18px] min-w-[18px] place-items-center rounded-full border border-border-strong/70 bg-card px-1 text-[10px] leading-none font-semibold text-foreground tabular-nums shadow-xs"
+          data-running-hobkins-count={String(listedCount)}
+          className="pointer-events-none absolute right-[13px] bottom-[9px] z-10 grid h-[18px] min-w-[18px] place-items-center rounded-full border border-border-strong/70 bg-card px-1 text-[10px] leading-none font-semibold text-foreground tabular-nums whitespace-nowrap shadow-xs"
         >
-          {agentCount}
+          {badge}
         </span>
       ) : null}
     </button>

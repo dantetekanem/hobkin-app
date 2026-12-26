@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import type { RunChild } from '../../shared/protocol/snapshot.ts'
 import type { TeamsAgent } from '../../shared/protocol/teams.ts'
 import type { ModelChoice } from '../../shared/tiers/tiers.ts'
-import { activityAgents, activityHeader, activityLine, elapsedText, helperStays, stepAgent, tokenCount } from '../src/features/teams/activity.ts'
+import { activeSubagentCount, activityAgents, activityHeader, activityLine, elapsedText, helperStays, stepAgent, tokenCount } from '../src/features/teams/activity.ts'
 import type { ShownTeamsAgent } from '../src/features/teams/rules.ts'
 
 const NOW = 1_800_000_000_000
@@ -29,6 +29,36 @@ test('teams agents and helpers make one list, what is still out first, teams age
 test("only running, queued or cancelling helpers belong in the active roster", () => {
   const states: RunChild['state'][] = ['running', 'queued', 'cancelling', 'unknown', 'failed', 'stopped', 'reported', 'completed', 'cancelled']
   assert.deepEqual(states.filter((state) => helperStays(helper('x', state))), ['running', 'queued', 'cancelling'])
+})
+
+test('the global count uses live children across runs, not names, visible rows or parent turns', () => {
+  const shared = helper('reader', 'running')
+  const legacy = helper('reader', 'queued', { id: undefined })
+  const pi = teams('reader', 'running', { lifecycle: 'dispatch' })
+  assert.equal(activeSubagentCount({}), 0)
+  assert.equal(activeSubagentCount({
+    teamsAgents: {
+      '#main': [pi, teams('reader', 'running', { from: 'run' })],
+      'hobkin:12345678:1': [pi],
+      'hobkin:12345678:2': [teams('reader', 'running', { from: 'claude' })],
+      job: [teams('reader', 'queued', { from: 'antigravity' }), teams('reader', 'queued', { from: 'antigravity' })],
+    },
+    mainChildren: [shared],
+    jobChildren: {
+      job: [shared, legacy, legacy, helper('nested', 'cancelling', { parentId: shared.id, depth: 2 })],
+      other: [legacy],
+    },
+  }), 7, 'three harness children, two owned helpers and two run-local legacy helpers')
+  assert.equal(activeSubagentCount({ mainChildren: Array.from({ length: 15 }, (_, i) => helper(String(i), 'running')) }), 15)
+})
+
+test('retained reports, stops and unknown outcomes are not active subagents', () => {
+  const ended: RunChild['state'][] = ['unknown', 'failed', 'stopped', 'reported', 'completed', 'cancelled']
+  assert.equal(activeSubagentCount({
+    teamsAgents: { previous: [teams('done', 'done'), teams('failed', 'failed'), teams('lost', 'unknown')] },
+    jobChildren: { previous: ended.map(state => helper(state, state)) },
+    mainChildren: [helper('stopped', 'stopped')],
+  }), 0)
 })
 
 /** The row one teams agent alone makes. */

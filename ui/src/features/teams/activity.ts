@@ -1,4 +1,5 @@
-import type { RunChild } from '#shared/protocol/snapshot.ts'
+import { MAIN_ACTIVITY } from '#shared/protocol/activity.ts'
+import type { RunChild, WireSnapshot } from '#shared/protocol/snapshot.ts'
 import type { ModelChoice } from '#shared/tiers/tiers.ts'
 import { childLine } from '../work/child-summary.ts'
 import type { ShownTeamsAgent } from './rules.ts'
@@ -51,6 +52,31 @@ export function activityAgents(teams: readonly ShownTeamsAgent[], helpers: reado
 }
 
 export const helperStays = (child: RunChild): boolean => RANK[HELPER_STANDING[child.state]] <= RANK.waiting
+
+/** Count the live roster, including off-screen runs and children still working after their parent's turn. */
+export function activeSubagentCount({ teamsAgents, mainChildren, jobChildren }: WireSnapshot): number {
+  const active = new Set<string>()
+  const dispatches = new Set<string>()
+  for (const [run, agents] of Object.entries(teamsAgents ?? {})) {
+    for (const agent of agents) {
+      if (RANK[TEAMS_STANDING[agent.state]] <= RANK.waiting) {
+        // Spawn keys are run-local. Pi can also identify the same dispatch across turns.
+        if (agent.lifecycle && dispatches.has(agent.lifecycle)) continue
+        if (agent.lifecycle) dispatches.add(agent.lifecycle)
+        active.add(`teams:${run}/${agent.key}`)
+      }
+    }
+  }
+
+  function addHelpers(run: string, children: readonly RunChild[]) {
+    for (const child of children) {
+      if (helperStays(child)) active.add(child.id ? `helper:${child.id}` : `legacy:${run}/${child.name}`)
+    }
+  }
+  addHelpers(MAIN_ACTIVITY, mainChildren ?? [])
+  for (const [run, children] of Object.entries(jobChildren ?? {})) addHelpers(run, children)
+  return active.size
+}
 
 /** "38s", "1m05s", and past the hour "1h05m": pi-extended-teams' clock, with hours. */
 export function elapsedText(ms: number): string {

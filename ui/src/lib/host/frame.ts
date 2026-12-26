@@ -242,11 +242,16 @@ const NO_CHILDREN: readonly RunChild[] = []
 type ChildFreshness = Pick<HostState, 'link' | 'snapshotReady'>
 const staleChildren = new WeakMap<readonly RunChild[], readonly RunChild[]>()
 
-/** Cache by source list so Zustand selectors keep stable references between messages. */
-function projectChildren(children: readonly RunChild[], snapshot: WireSnapshot, freshness?: ChildFreshness): readonly RunChild[] {
+/** Retained rows are not evidence of live children while the host is reconnecting. */
+export function childrenAreLive(snapshot: WireSnapshot, freshness?: ChildFreshness): boolean {
   const snapshotLive = snapshot.connection !== 'offline' && snapshot.connection !== 'connecting'
   const hostReady = !freshness || (freshness.link === 'open' && freshness.snapshotReady)
-  if (snapshotLive && hostReady) return children
+  return snapshotLive && hostReady
+}
+
+/** Cache by source list so Zustand selectors keep stable references between messages. */
+function projectChildren(children: readonly RunChild[], snapshot: WireSnapshot, freshness?: ChildFreshness): readonly RunChild[] {
+  if (childrenAreLive(snapshot, freshness)) return children
   let held = staleChildren.get(children)
   if (!held) {
     held = children.map((child) => {

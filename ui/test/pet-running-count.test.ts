@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { createElement } from 'react'
 import type { HobkinSummary } from '#shared/protocol/hobkins.ts'
 import type { RunSummary, WireSnapshot } from '#shared/protocol/snapshot.ts'
+import type { TeamsAgent } from '#shared/protocol/teams.ts'
 import { hostStore } from '../src/lib/host/client.ts'
 import { useSettings } from '../src/features/settings/store.ts'
 import { mountView } from './view-draws.ts'
@@ -98,14 +99,50 @@ test('ChatAvatar shows the total listed agents count badge near the pet when 4 o
       assert.equal(ten?.attributes['data-running-hobkins-count'], '10')
       assert.equal(ten?.textContent, '10')
 
+      const listed = hostStore.getState().snapshot
+      const child = (from: TeamsAgent['from']): TeamsAgent => ({ key: 'scan', name: 'scan', task: 'scan', state: 'running', from })
+      const active: WireSnapshot = {
+        ...listed,
+        teamsAgents: { '#main': [child('teams')], 'hobkin:h1:1': [child('claude')], r1: [child('antigravity')] },
+        mainChildren: [{ id: 'a', name: 'review', state: 'running' }],
+        jobChildren: { 'hobkin:h2:1': [{ id: 'b', name: 'review', state: 'queued' }] },
+      }
+      await view.change(() => setSnapshot(active))
+      assert.equal(findBadge(pet)?.textContent, '10+5')
+      assert.equal(pet.attributes['aria-label'], 'hobkin, 10 agents, 5 active subagents')
+      assert.equal(pet.attributes.title, '10 agents, 5 active subagents')
+
+      await view.change(() => hostStore.setState({ snapshotReady: false }))
+      assert.equal(findBadge(pet)?.textContent, '10', 'retained rows during reconnect are not live')
+      await view.change(() => setSnapshot({ ...active, connection: 'offline' }))
+      assert.equal(findBadge(pet)?.textContent, '10')
+      await view.change(() => setSnapshot(active))
+      assert.equal(findBadge(pet)?.textContent, '10+5')
+
+      await view.change(() => setSnapshot({
+        ...listed,
+        teamsAgents: { r1: [{ ...child('antigravity'), state: 'done' }] },
+        mainChildren: [{ id: 'a', name: 'review', state: 'stopped' }],
+        jobChildren: active.jobChildren,
+      }))
+      assert.equal(findBadge(pet)?.textContent, '10+1')
+      assert.equal(pet.attributes['aria-label'], 'hobkin, 10 agents, 1 active subagent')
+      await view.change(() => setSnapshot(listed))
+      assert.equal(findBadge(pet)?.textContent, '10')
+      assert.equal(pet.attributes.title, '10 agents')
+
       // In No Pet mode, the pet-anchored badge is hidden too.
-      await view.change(() => useSettings.setState({ pet: 'none' }))
+      await view.change(() => {
+        setSnapshot(active)
+        useSettings.setState({ pet: 'none' })
+      })
       assert.equal(findBadge(pet), null)
 
       // Back to pet mode and dropping to 3 listed hides the badge again.
       await view.change(() => {
         useSettings.setState({ pet: 'ears' })
         setSnapshot({
+          ...active,
           hobkins: [workingHobkin('h1'), workingHobkin('h2'), waitingHobkin('h3')],
           runs: [],
         })
