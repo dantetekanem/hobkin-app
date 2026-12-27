@@ -63,6 +63,12 @@ function fixture(t) {
 }
 
 /** A `qmd` on PATH that writes down what it was asked and how it was started, and does what files beside it say. */
+function withoutQmd(t) {
+  // Finder also searches Bun and Homebrew outside PATH. Never run a local install in the missing-tool cases.
+  const which = Bun.which;
+  t.mock.method(Bun, 'which', (file, options) => file === 'qmd' ? null : which(file, options));
+}
+
 function fakeQmd(t) {
   const folder = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-fake-qmd-')));
   cleanup(t, () => rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }));
@@ -355,12 +361,7 @@ test('nothing starts while a pass runs, and what changed meanwhile gets the next
 
 test('a missing qmd is noted once and breaks nothing', async t => {
   const { root } = fixture(t);
-  const saved = process.env.PATH;
-  process.env.PATH = mkdtempSync(join(tmpdir(), 'hobkin-no-qmd-'));
-  t.after(() => {
-    rmSync(process.env.PATH, { recursive: true, force: true });
-    process.env.PATH = saved;
-  });
+  withoutQmd(t);
   const notes = [];
   const index = open(t, root, { onNote: () => notes.push(index.takeNote()) });
   await settled(() => notes.length === 1, 'the note');
@@ -618,12 +619,7 @@ test('the application opens and answers while qmd hangs, and closing it ends qmd
 
 test('a missing qmd is told once, in Chat or held for the next digest, and leaves the rest working', async t => {
   const { root } = fixture(t);
-  const saved = process.env.PATH;
-  process.env.PATH = mkdtempSync(join(tmpdir(), 'hobkin-no-qmd-'));
-  t.after(() => {
-    rmSync(process.env.PATH, { recursive: true, force: true });
-    process.env.PATH = saved;
-  });
+  withoutQmd(t);
   const hobkin = await openHobkin(root);
   cleanup(t, () => hobkin.close());
 
