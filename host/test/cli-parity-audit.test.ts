@@ -25,6 +25,7 @@ const SCREEN_OPENER_TOKENS: Record<string, string> = {
   reports: 'reports',
   routines: 'routines',
   actions: 'actions',
+  reviews: 'reviews',
   work: 'work',
   world: 'world',
   yolo: 'yolo',
@@ -81,7 +82,7 @@ test('B36: every core screen in ui/src/app/screens.ts is covered by the packaged
 
   const source = readFileSync(screensFile, 'utf8')
   const screenIds = [...source.matchAll(/\{\s*id:\s*'([a-z0-9-]+)',\s*label:/g)].map(match => match[1]!)
-  assert.equal(screenIds.length, 20, `expected 20 core screens in screens.ts, found ${screenIds.length}: ${screenIds.join(', ')}`)
+  assert.deepEqual(screenIds.toSorted(), Object.keys(SCREEN_OPENER_TOKENS).toSorted())
 
   const openHelp = await runPackagedCli(['open', '--help'], home, temp)
   assert.equal(openHelp.code, 0, openHelp.stderr)

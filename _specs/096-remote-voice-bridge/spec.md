@@ -71,16 +71,9 @@ The owner can pair an iPhone with the Mac, recognize and terminate its live remo
 - A10. `host/test/remote-voice-ephemeral.test.ts` › "mints only constrained single-use tokens and gates direct-session calls and quiet updates on the lease"
 - A11. `host/test/remote-voice-audio.test.ts` › "falls back to encrypted negotiated media with bounded buffers, interrupt handling and no upstream key disclosure"
 - A12. `host/test/remote-voice-lifecycle.test.ts` › "discards pending work on lifecycle loss and never dispatches mailbox, stale callback or replay traffic"
-- A13. `host/test/remote-voice-call.test.ts` › "a call goes on over a new session: the same voice service, the same hobkin, and what the phone missed comes again"
-- A13. `host/test/remote-voice-call.test.ts` › "the Mac names the last of the user’s words that arrived, so that a phone can say the rest again"
-- A13. `host/test/remote-voice-call.test.ts` › "words that never reached the voice service did not arrive, and a new call has none"
-- A13. `host/test/remote-voice-call.test.ts` › "hobkin finishes an answer while the phone is away, but starts nothing on the Mac until it is back"
-- A13. check: `hobkin proof check` holds and counts for `RemoteCallLine` in `_specs/tla/remote/`, and `tlapm --strict` proves every step.
-- A14. `host/test/remote-voice-call.test.ts` › "hanging up closes the voice service at once, and hobkin still does what it was asked last and writes the answer down"
-- A14. `host/test/remote-voice-call.test.ts` › "a call that the voice service never answers ends, and the phone is told"
-- A15. `host/test/remote-talk.test.ts` › "the phone has the voice three seconds ahead of the ear, and gets nothing more once the user talks over it"
-- A15. `host/test/remote-talk.test.ts` › "hobkin does not talk into what the user is saying, and an addition still changes the answer"
-- A15. `host/test/voice-brain.test.ts` › "a question that replaces another is answered by a real Pi session, however slowly that stops"
+- A13. `host/test/remote-voice-call.test.ts` › "a call goes on over a new session: the same voice service, the same hobkin, and what the phone missed comes again"; "the Mac names the last of the user’s words that arrived, so that a phone can say the rest again"; "words that never reached the voice service did not arrive, and a new call has none"; "hobkin finishes an answer while the phone is away, but starts nothing on the Mac until it is back"; check: `hobkin proof check` holds and counts for `RemoteCallLine` in `_specs/tla/remote/`, and `tlapm --strict` proves every step.
+- A14. `host/test/remote-voice-call.test.ts` › "hanging up closes the voice service at once, and hobkin still does what it was asked last and writes the answer down"; "a call that the voice service never answers ends, and the phone is told"
+- A15. `host/test/remote-talk.test.ts` › "the phone has the voice three seconds ahead of the ear, and gets nothing more once the user talks over it"; "hobkin does not talk into what the user is saying, and an addition still changes the answer"; `host/test/voice-brain.test.ts` › "a question that replaces another is answered by a real Pi session, however slowly that stops"
 - A16. `host/test/remote-voice-relay.test.ts` › "a dead line is noticed within four seconds in a call, and the relay is dialled again soon"
 
 Formal proof checkpoint for A1–A3, A5–A9 and A12: `_specs/tla/voice/RemoteVoiceAuthority.tla` models identity/trust admission, revocation fencing, exclusive lease and generation checks, principal scopes, no remote Tier 3 transition, bound single-use approval and no deferred or offline admission. Cover competing callers, challenge expiry and consumption races, disconnect, restart and takeover interleavings. The finite authority model abstracts cryptography, concrete data content, storage and UI/provider delivery; the named tests and cross-repo vectors are separate evidence for those boundaries.

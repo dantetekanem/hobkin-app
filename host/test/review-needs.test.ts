@@ -187,6 +187,8 @@ test('a change review whose tests did not run holds back no verdict: a pull requ
       work: () => ({ workAction: async (...args: unknown[]) => (sent.push(args), { message: 'hobkin merged it.' }) }),
       card: () => ({ landing: 'merge', yes: 'Merge it on this machine.', branch: null, pr: null }),
       gh: async (args): Promise<GhOutcome> => {
+        // The pull request is still at the commit that was reviewed.
+        if (!args.includes('--method') && args.at(-1) === 'repos/acme/shop/pulls/482') return { kind: 'done', stdout: JSON.stringify({ state: 'open', head: { sha: head }, base: { ref: 'main' } }) }
         if (args.includes('--method')) sent.push([args[args.indexOf('--method') + 1], args.find((arg) => arg.startsWith('repos/'))])
         return { kind: 'done', stdout: JSON.stringify({ html_url: 'https://github.com/acme/shop/pull/482#pullrequestreview-1' }) }
       },
