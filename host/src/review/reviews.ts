@@ -311,7 +311,7 @@ interface Planned {
   /** For `approve-merge` on a finished change, with git's word on how it lands. */
   plan?: MergePlan
   /** Snapshot of the feedback that will get a receipt, never a later editor's revision. */
-  feedback?: { notes: readonly Note[]; suggestions: readonly ReviewSuggestion[]; revision?: string | null }
+  feedback?: { notes: readonly Note[]; suggestions: readonly ReviewSuggestion[]; revision?: string | null; baseBranch?: string | null }
   /** Nothing is left to do: it merged already. */
   done?: string
   /** For `discard` and `discard-branch`. */
@@ -1557,7 +1557,7 @@ export class Reviews {
     let startsNow: string | null = null
     if (source.start && (workRange || kept)) {
       try {
-        startsNow = await source.start(target, head)
+        startsNow = await source.start(target, head, kept?.meta?.code?.base)
         if (workRange && !startsNow) throw new Error('The intended comparison base could not be verified.')
       } catch (error) {
         this.lookedStart.delete(id)
@@ -1569,7 +1569,8 @@ export class Reviews {
       this.asked.delete(id)
       return skip()
     }
-    const base = startsNow ?? kept?.review.change.base
+    // A pull with a recorded target cannot reuse its graph after a retarget, even at the same merge base.
+    const base = source.start && kept?.meta?.code?.base ? startsNow : startsNow ?? kept?.review.change.base
     const cached = kept?.review.change.head === head && kept.review.change.base === base && kept.meta?.graph === GRAPH_RULES ? kept : null
     if (obsolete()) return skip()
     if (cached) {
@@ -2347,23 +2348,25 @@ export class Reviews {
    */
   async preview(id: string, verdict: Verdict, summary: string, head?: string, exact = false, suggestionIds?: readonly string[]): Promise<VerdictPreview> {
     const planned = await this.planned(id, verdict, summary, head, exact, undefined, suggestionIds)
-    await this.verifyFeedbackRange(id, planned)
+    await this.verifyVerdictRange(id, planned)
     const pin = planned.merge?.head ?? planned.plan?.head ?? planned.review?.change.head
     if (verdict === 'approve-merge' && pin) this.mergePreviews.set(reviewIdOf(this.target(id)), { confirm: planned.preview.confirm, head: pin, keepEditsOn: planned.preview.keepEditsOn, unreviewed: !planned.review })
     return planned.preview
   }
 
   /** Check the live comparison once per press, after slow grammar/placement and before dispatch. */
-  private async verifyFeedbackRange(id: string, { review, feedback }: Planned) {
-    if (!feedback?.suggestions.length || !review) return
+  private async verifyVerdictRange(id: string, { review, feedback, preview }: Planned) {
+    if (!review || !feedback) return
     const target = this.target(id)
+    const approval = target.kind === 'pull' && (preview.verdict === 'approve' || preview.verdict === 'approve-merge')
+    if (!approval && !feedback.suggestions.length) return
     const source = this.options.sources[target.kind]
     const { base, head } = review.change
     const current = await source.head(target)
-    if (current !== head || !source.start || await source.start(target, head) !== base ||
+    if (current !== head || !source.start || await source.start(target, head, feedback.baseBranch) !== base ||
       this.controller.signal.aborted || this.closedOn(target) || this.preparing(id) ||
       (target.kind === 'change' && (this.isClosed(target) || this.isBackAtWork(target)))) {
-      throw new Unavailable('The comparison changed. Review the latest commit before sending suggestions.')
+      throw new Unavailable('The comparison changed. Review the latest change before sending this verdict.')
     }
     this.verifySuggestionRevision(target, head, feedback)
   }
@@ -2429,7 +2432,7 @@ export class Reviews {
     const suggestions = suggestionIds.length ? selectedSuggestions(suggestionIds, pendingSuggestions(
       assessment, review, files, this.status(id), saved.sentSuggestions,
     )) : []
-    const feedback = { notes, suggestions, revision }
+    const feedback = { notes, suggestions, revision, baseBranch: meta?.code?.base }
     const byId = new Map(files.map((file) => [file.fileId, file]))
     const loose = new Set(detachedNotes(notes, (fileId, side) => (side === 'added' ? byId.get(fileId)?.head : byId.get(fileId)?.base) ?? null))
 
@@ -2499,7 +2502,8 @@ export class Reviews {
       if (verdict === 'request-changes' && !post.body) throw new Unavailable('A request for changes needs your words: write what should change first.')
       const words = { comment: 'Comment on', approve: 'Approve', 'request-changes': 'Ask for changes on' }[verdict]
       const lines = [`${words} ${name} on ${where}, as you, ${how}.`, `At commit ${at.slice(0, 7)}, the one this review was built from.`, `${lineComments(post).replace(/^w/, 'W')}.`, ...checked]
-      return { review, feedback, card: null, preview: { verdict, lines, post, ...(suggested.length ? { suggested } : {}), confirm: token(post) } }
+      // As with a merge, a retarget needs a new yes even if both branches share the same merge base.
+      return { review, feedback, card: null, preview: { verdict, lines, post, ...(suggested.length ? { suggested } : {}), confirm: approval ? token(post, approval.base) : token(post) } }
     }
 
     const card = this.options.card(target.slug, target.item)
@@ -2837,9 +2841,6 @@ export class Reviews {
     try {
       const said = await done
       this.endAgent(id)
-      // The user's word on this commit of hobkin's own change: hobkin sends nothing of its own for it.
-      const target = this.target(id)
-      if (target.kind === 'change' && (this.opened.has(id) || this.options.store.latest(target))) this.answered(target, this.loaded(id).review.change.head)
       return said
     } finally {
       this.deciding.delete(key)
@@ -2897,12 +2898,20 @@ export class Reviews {
       const unreviewed = await this.unreviewedMerge(id, this.target(id), head).catch(() => null)
       if (unreviewed?.preview.confirm === confirm) planned = unreviewed
     }
-    const { preview, review, card, publication, merge, plan, done, discard } = planned
-    if (preview.confirm !== confirm) throw new Unavailable('What would be sent has changed since it was shown. Look at it again before sending.')
+    if (planned.preview.confirm !== confirm) throw new Unavailable('What would be sent has changed since it was shown. Look at it again before sending.')
+    if (planned.preview.keepEditsOn !== selection.keepEditsOn) throw new Unavailable('Confirm the new branch for your local edits before merging.')
     const target = this.target(id)
-    if (preview.keepEditsOn !== selection.keepEditsOn) throw new Unavailable('Confirm the new branch for your local edits before merging.')
+    const result = await this.dispatchVerdict(id, target, planned)
+    // A newer review may have opened while the host was answering. Never mark that commit answered.
+    if (planned.review) this.answered(target, planned.review.change.head)
+    return result
+  }
+
+  private async dispatchVerdict(id: string, target: ReviewTarget, planned: Planned): Promise<{ message: string; waiting?: string }> {
+    const { preview, review, card, publication, merge, plan, done, discard } = planned
+    const { verdict, confirm } = preview
     if (done) return { message: done }
-    await this.verifyFeedbackRange(id, planned)
+    await this.verifyVerdictRange(id, planned)
     if (verdict === 'approve-merge') {
       const orderedHead = merge?.head ?? plan?.head ?? review!.change.head
       this.skipForMerge(id, orderedHead)

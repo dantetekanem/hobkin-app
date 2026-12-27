@@ -10,7 +10,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { deployAnswer, type DeployAnswer } from './answer.ts'
+import { CHANGED_CODE_LIMIT, deployAnswer, type DeployAnswer } from './answer.ts'
 import { blindActions, runBlindCheck } from './blind.ts'
 import { changedCode } from './changed-code.ts'
 import { independentRequest, reviewSuggestions } from './suggestions.ts'
@@ -766,6 +766,7 @@ export async function changeReview(options: ReviewChangeOptions): Promise<Review
   let notRated: NotRated | undefined
   /** The bases merged by CI PR-merge jobs that `head` already holds, persisted for check refreshes. */
   let held = new Set<string>()
+  let changedCodeCut = false
   const graphOf = (list: ReviewNode[]): Graph => ({
     schema: 'review-graph/1',
     range: triage.range,
@@ -777,7 +778,7 @@ export async function changeReview(options: ReviewChangeOptions): Promise<Review
     ...(propertyChecks.length ? { property_checks: propertyChecks } : {}),
     nodes: list,
     edges,
-    coverage: { truncated: scan.coverage.truncated, notes: scan.coverage.notes },
+    coverage: { truncated: scan.coverage.truncated, notes: scan.coverage.notes, ...(changedCodeCut ? { changedCodeCut } : {}) },
     test_evidence_version: 1,
     ...(checksMode === 'again' ? {} : { checks: checksMode }),
     ...tested,
@@ -1229,6 +1230,7 @@ export async function changeReview(options: ReviewChangeOptions): Promise<Review
     const described = meta.description.body ? { description: meta.description.body } : {}
     const projectChecks = checkLessons(options.history?.() ?? [], head, applied.nodes)
     const request = reviewRequest({ source, hostedChecks, ratingEvidence, triage, title: meta.description.title, projectChecks, ...described, files: meta.files, diffs, onlyUnread, nodes: applied.nodes, units: units.units, code, otherCode, context, modelChecks, ...(propertyChecks.length ? { propertyChecks } : {}), ...(zones?.length ? { zones } : {}), ...(options.monitoring?.length ? { monitoring: options.monitoring } : {}), ...(large ? { large } : {}), ...(scouts ? { scouts } : {}) })
+    changedCodeCut = request.changedCodeCut
     problems.push(...request.cut.map((cut) => `Left out of what the Reviewer read: ${cut}`))
     const kindAdvice = proofOnly ? '\nThe separate committed coverage verification accepted this proof-only change. Classify it as state-machine, not feature or unclear; assess all scores, safety and missing proof independently.' : ''
     // Separate, empty sessions. Neither reviewer reads the other's answer. A failed second opinion is not a failed assessment.
@@ -1405,7 +1407,8 @@ export async function changeReview(options: ReviewChangeOptions): Promise<Review
   notRated = rating.notRated
   const decision = needs?.decision ?? evaluateProofDecision({ head, facts: finalFacts, ...decisionContext })
   const answer = deployAnswer(units.units, words.answer, modelChecks, changesOnlyModels(changedPaths, modelPaths) ? { models: changedPaths } : undefined)
-  const completeReview = scanned.ok && !scan.coverage.truncated && storyBy === 'model' && blind.ran && !blind.openQuestions.length && answer.deploy === 'safe'
+  if (changedCodeCut) answer.why += ` ${CHANGED_CODE_LIMIT}`
+  const completeReview = scanned.ok && !scan.coverage.truncated && !changedCodeCut && storyBy === 'model' && blind.ran && !blind.openQuestions.length && answer.deploy === 'safe'
   if (completeReview && needs?.kind === 'state-machine' && !needs.missing && !notRated && proofCoverage) needs = { ...needs, proofCoverage }
   problems.push(...dropped.map((problem) => `From the Reviewer: ${problem}`))
   const graph = graphOf(applied.nodes)

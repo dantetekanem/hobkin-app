@@ -39,7 +39,7 @@ export interface ReviewSource {
   /** Explicit merge confirmation from the pull request's own host, not merely a closed state. */
   merged?(target: ReviewTarget): Promise<boolean>
   /** Where the change starts at that commit, for a source that reads it with git here. A review is built from there. */
-  start?(target: ReviewTarget, head: string): Promise<string | null>
+  start?(target: ReviewTarget, head: string, baseBranch?: string | null): Promise<string | null>
   /** Whether this verified range has identical trees despite different commits. */
   empty?(target: ReviewTarget, base: string, head: string): Promise<boolean>
   /** Public intent for a saved local review, only if the card still identifies the same head. */
@@ -236,19 +236,23 @@ export function pullSource({
       else if (!sameRange(ranges.get(key), range)) ranges.set(key, range)
       return head ?? null
     },
-    async start(target, head) {
+    async start(target, head, baseBranch) {
       const pull = pullOf(target)
-      const seen = ranges.get(reviewIdOf(pull))
-      if (!seen || seen.head !== head) return null
+      const key = reviewIdOf(pull)
+      const seen = ranges.get(key)
+      // Retargeting can preserve both the head and the merge base.
+      if (!seen || seen.head !== head || (baseBranch && seen.ref !== baseBranch)) return null
       if (seen.base) return seen.base
       if (pull.host) {
         if (!checkout?.start || !seen.ref) return null
         // A named host is asked nothing more: its clone here fetches the branch it merges into and meets it with the head.
         const base = await checkout.start(pull, { head, baseBranch: seen.ref })
+        if (ranges.get(key) !== seen) return null
         if (base) seen.base = base
         return base
       }
       const compared = await read(pull)<{ merge_base_commit?: { sha?: string } }>(`repos/${pull.owner}/${pull.repo}/compare/${seen.tip}...${head}?per_page=1`)
+      if (ranges.get(key) !== seen) return null
       const base = compared.merge_base_commit?.sha
       if (!base || !SHA.test(base)) throw new Error(`GitHub did not identify the merge base of #${pull.number}.`)
       seen.base = base

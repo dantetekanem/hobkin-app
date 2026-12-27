@@ -55,7 +55,7 @@ function seated(t: TestContext, id: string, { card = { landing: 'merge', yes: 'M
   const reviews = new Reviews({
     learning,
     store,
-    sources: { change: { head: async () => at, read: async () => Promise.reject(new Error('Nothing is read again here.')) }, pull: pullSource({ gh: async () => ({ kind: 'missing' }) }) },
+    sources: { change: { head: async () => at, read: async () => Promise.reject(new Error('Nothing is read again here.')) }, pull: { ...pullSource({ gh: async () => ({ kind: 'missing' }) }), head: async () => at, start: async () => sample.change.base } },
     work: () => ({
       workAction: async (...args: unknown[]) => {
         actions.push(args)
@@ -228,6 +228,7 @@ test('a review prepared again while a yes is under way never changes what the ye
   const preview = await seat.reviews.preview(id, 'approve', '', sample.change.head)
   await seat.reviews.verdict(id, 'approve', '', preview.confirm, sample.change.head)
   assert.deepEqual(opened, [sample.change.head], 'the pull request opens at the commit that was shown')
+  assert.deepEqual(seat.store.riskFix(seat.target).answered, [sample.change.head], 'the replacement review still needs its own verdict')
 })
 
 test('a pull request gets one GitHub review through gh, exactly as it was shown, and only after the yes', async (t) => {
@@ -358,6 +359,7 @@ function pullSeat(
     refuseClose = null as string | null,
     refuseDelete = null as string | null,
     current = sample.change.head,
+    base = 'main',
     headRef = 'feature/rounding',
     headRepo = 'acme/shop' as string | null,
     protectedBranch = false,
@@ -375,20 +377,20 @@ function pullSeat(
 ) {
   const id = 'pr:acme/shop/482'
   const store = reviewStore(temporaryDirectory(t))
-  if (!unreviewed) store.write(targetOfReviewId(id)!, sample, files, owner ? { preparedAt: '2026-11-12T15:00:00.000Z', storyBy: 'host', owner } : undefined)
+  if (!unreviewed) store.write(targetOfReviewId(id)!, sample, files, owner ? { preparedAt: '2026-11-12T15:00:00.000Z', storyBy: 'host', owner, code: { base, behind: 0, conflict: false } } : undefined)
   const calls: { args: readonly string[]; input?: string }[] = []
   /**
    * GitHub as these calls find it. `gate`, while set, holds the close until a test lets it go; `pushOnClose` is a commit
    * someone pushes to the branch just as the pull request closes, and `pushOnMerge` one pushed just as its merge is
    * asked; `deleted` says whether its branch went.
    */
-  const github = { settings, state: 'open', head: current, gate: null as Promise<void> | null, pushOnClose: null as string | null, pushOnMerge: null as string | null, deleted: false, mergeResult: true, draft: false, checks: [] as {name: string; bucket: string}[], mergeable, mergeStateStatus, rollup: [] as unknown[] }
+  const github = { settings, state: 'open', head: current, base, start: sample.change.base, gate: null as Promise<void> | null, pushOnClose: null as string | null, pushOnMerge: null as string | null, deleted: false, mergeResult: true, draft: false, checks: [] as {name: string; bucket: string}[], mergeable, mergeStateStatus, rollup: [] as unknown[] }
   const branchPath = `repos/acme/shop/branches/${headRef.split('/').map(encodeURIComponent).join('/')}`
   const listed = (numbers: number[]) => ({ kind: 'done' as const, stdout: JSON.stringify(numbers.map((number) => ({ number }))) })
   const gh = async (args: readonly string[], input?: string): Promise<GhOutcome> => {
     calls.push({ args, input })
     const done = (body: unknown): GhOutcome => ({ kind: 'done', stdout: JSON.stringify(body) })
-    if (args[1] === 'view') return viewUnread ? { kind: 'failed', code: 1, stdout: '', stderr: 'HTTP 502: Bad Gateway' } : done({ baseRefName: 'main', headRefName: headRef, headRefOid: github.head, isDraft: github.draft, statusCheckRollup: github.rollup, mergeable: github.mergeable, mergeStateStatus: github.mergeStateStatus })
+    if (args[1] === 'view') return viewUnread ? { kind: 'failed', code: 1, stdout: '', stderr: 'HTTP 502: Bad Gateway' } : done({ baseRefName: github.base, headRefName: headRef, headRefOid: github.head, isDraft: github.draft, statusCheckRollup: github.rollup, mergeable: github.mergeable, mergeStateStatus: github.mergeStateStatus })
     if (args.at(-1) === 'repos/acme/shop/branches/main') return done({ name: 'main', protected: false, protection: { enabled: false, required_status_checks: { enforcement_level: 'off', contexts: [], checks: [] } } })
     if (args.at(-1) === 'repos/acme/shop/rules/branches/main') {
       const message = 'Upgrade to GitHub Pro or make this repository public to enable this feature.'
@@ -420,9 +422,10 @@ function pullSeat(
       github.state = 'closed'
       if (github.pushOnClose) github.head = github.pushOnClose
     }
+    if (path?.startsWith('repos/acme/shop/compare/')) return done({ merge_base_commit: { sha: github.start } })
     if (path === 'repos/acme/shop/pulls/482') {
       const head = { sha: github.head, ref: headRef, repo: headRepo ? { full_name: headRepo } : null }
-      return { kind: 'done', stdout: JSON.stringify({ state: github.state, draft: github.draft, user: { login: author }, base: { ref: 'main', repo: { full_name: 'acme/shop' } }, head }) }
+      return { kind: 'done', stdout: JSON.stringify({ state: github.state, draft: github.draft, user: { login: author }, base: { ref: github.base, sha: github.start, repo: { full_name: 'acme/shop' } }, head }) }
     }
     if (path === 'repos/acme/shop/pulls/482/reviews') return { kind: 'done', stdout: JSON.stringify({ ...reviewReceipt, html_url: 'https://github.com/acme/shop/pull/482#pullrequestreview-1' }) }
     if (path === 'repos/acme/shop/pulls/482/merge') {
@@ -642,7 +645,7 @@ test('the merge method is the repository’s: squash when it allows it, else a m
 })
 
 test('on the user’s own pull request, approve and merge merges it without an approval and says so; approve alone is refused before anything is sent', async (t) => {
-  const { id, reviews, sent, store, target } = pullSeat(t, { viewer: 'Dev', author: 'dev' })
+  const { id, reviews, sent } = pullSeat(t, { viewer: 'Dev', author: 'dev' })
   await assert.rejects(reviews.preview(id, 'approve', 'Looks right.'), /GitHub does not let you approve your own pull request/)
   await assert.rejects(reviews.verdict(id, 'approve', 'Looks right.', 'any'), /GitHub does not let you approve your own pull request/)
 
@@ -652,13 +655,18 @@ test('on the user’s own pull request, approve and merge merges it without an a
   assert.deepEqual(await reviews.verdict(id, 'approve-merge', '', preview.confirm), { message: 'Merged acme/shop#482 into main.' })
   assert.deepEqual(sent().map((call) => call.args[4]), ['PUT'], 'only the merge went')
 
-  // What the user wrote still goes, as a comment, before the merge.
+  // A second merge of this closed pull must not start.
+  await assert.rejects(reviews.preview(id, 'approve-merge', ''), /comparison changed/i)
+})
+
+test('what the user wrote on their own pull request goes as a comment before the merge', async t => {
+  const { id, reviews, sent, store, target } = pullSeat(t, { viewer: 'Dev', author: 'dev' })
   reviews.saveNotes(id, { entries: [{ op: 'put', note: note('n1', { text: 'Rename it later.' }) }], draft: null })
   const commented = await reviews.preview(id, 'approve-merge', '')
   assert.equal(commented.lines[1], 'Comment on acme/shop#482 on GitHub first, as you, through gh, with no comments on lines.')
   assert.equal(commented.post?.event, 'COMMENT')
   await reviews.verdict(id, 'approve-merge', '', commented.confirm)
-  assert.deepEqual(sent().slice(1).map((call) => call.args[4]), ['POST', 'PUT'])
+  assert.deepEqual(sent().map((call) => call.args[4]), ['POST', 'PUT'])
   assert.equal(store.notes(target).entries.every((entry) => entry.op === 'put' && entry.note.sent === 1000), true, 'the comment is marked sent')
 })
 
@@ -693,6 +701,27 @@ test('the window cannot approve or merge an unreviewed push, even between previe
     await assert.rejects(reviews.verdict(id, verdict, '', preview.confirm, sample.change.head), /moved.*review/i)
     assert.deepEqual(sent(), [])
   }
+})
+
+test('a pull retargeted at the same head needs another review, even when the merge base stayed put', async t => {
+  for (const verdict of ['approve', 'approve-merge'] as const) {
+    for (const moved of [{ start: NEWER }, { base: 'release' }]) {
+      const { id, reviews, github, sent } = pullSeat(t)
+      const preview = await reviews.preview(id, verdict, '', sample.change.head)
+      Object.assign(github, moved)
+      await assert.rejects(reviews.verdict(id, verdict, '', preview.confirm, sample.change.head), /comparison changed|changed since it was shown/i)
+      await assert.rejects(reviews.preview(id, verdict, '', sample.change.head), /comparison changed/i)
+      assert.deepEqual(sent(), [])
+    }
+  }
+})
+
+test('a rebuilt review of a new target cannot inherit a confirmation for the old target', async t => {
+  const old = pullSeat(t)
+  const shown = await old.reviews.preview(old.id, 'approve', '')
+  const { id, reviews, sent } = pullSeat(t, { base: 'release' })
+  await assert.rejects(reviews.verdict(id, 'approve', '', shown.confirm), /changed since it was shown/i)
+  assert.deepEqual(sent(), [])
 })
 
 test('GitHub requiring a base update offers re-review and sends no review or merge', async t => {

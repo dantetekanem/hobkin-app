@@ -10,6 +10,8 @@ import type { ModelCheck, Unit } from './types.ts'
 
 export type Deploy = 'risky' | 'safe'
 
+export const CHANGED_CODE_LIMIT = 'The reviewer could not read some changed lines in full because of the size limit.'
+
 export interface DeployAnswer {
   deploy: Deploy
   /** Why, in a sentence or two: what breaks, or what was and was not shown. */

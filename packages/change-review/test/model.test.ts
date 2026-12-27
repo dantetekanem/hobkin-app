@@ -203,6 +203,9 @@ describe('reviewRequest', () => {
     const request = reviewRequest({ triage, nodes, units, code: { ...code, n5: lines.join('\n') } })
     assert.equal(sent(request.prompt).data.nodes.find((node) => node.id === 'n5')?.code, [lines[0], `${lines[1]!.slice(0, 1_000)}…`].join('\n'))
     assert.deepEqual(request.cut, ['code of n5: lines over 1000 characters cut short'])
+    assert.equal(request.changedCodeCut, true)
+    const context = reviewRequest({ triage, nodes, units, code: { ...code, n5: ` ${'c'.repeat(1_000)}\n+return 1` } })
+    assert.equal(context.changedCodeCut, false, 'clipping only unchanged context loses no changed line')
   })
 
   it('makes room for the changed lines with the unchanged text around them first, from the least severe node', () => {
@@ -222,6 +225,7 @@ describe('reviewRequest', () => {
     const tighter = reviewRequest({ ...candidate, limit: bare + 120 })
     assert.ok(tighter.prompt.length <= bare + 120)
     assert.deepEqual(tighter.cut, ['the unchanged text around the changed lines of 8 parts left out to fit the size limit'])
+    assert.equal(tighter.changedCodeCut, false)
     assert.deepEqual(sent(tighter.prompt).data.nodes.map((node) => node.code), sent(full.prompt).data.nodes.map((node) => node.code), 'no changed line is lost')
   })
 
@@ -242,6 +246,8 @@ describe('reviewRequest', () => {
 
     const tight = reviewRequest({ ...candidate, limit: full - 1 })
     assert.deepEqual(tight.cut, [`changed lines outside the parts in ${PATH}: 60 lines, the first 40 sent`])
+    assert.equal(tight.changedCodeCut, true)
+    assert.equal(reviewRequest({ ...candidate, limit: full }).changedCodeCut, false)
     assert.deepEqual([sent(tight.prompt).data.other_code?.[0]?.code.split('\n').length, lines(tight.prompt, 'n4'), lines(tight.prompt, 'n5')], [40, 60, 60])
 
     const tighter = reviewRequest({ ...candidate, limit: full - 300 })

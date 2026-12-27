@@ -807,7 +807,7 @@ export interface Graph {
   heldBases?: string[]
   nodes: ReviewNode[]
   edges: GraphEdge[]
-  coverage: { truncated: boolean; notes: string[] }
+  coverage: { truncated: boolean; notes: string[]; changedCodeCut?: boolean }
   /** Every test run the proof made, in order: also those of the change's own test files that no definition picked. */
   runs?: TestRun[]
   /** The test files the change adds or edits that no run ran, each with why. */

@@ -123,6 +123,29 @@ test("a named host's pull request retargeted at the same commit says its review 
   await reviews.settled(id)
   assert.equal(reviews.get(id).review.change.base, round)
   assert.deepEqual(fetched, ['main', 'release'])
+
+  // A branch that shares main's merge base still needs its own target in the review.
+  for (into of ['main', 'stable']) {
+    reviews.prepare(id)
+    await reviews.settled(id)
+  }
+  assert.deepEqual(fetched, ['main', 'release', 'main', 'stable'])
+})
+
+test('a newer pull read invalidates an outstanding comparison even when the head stays put', async () => {
+  const target = { kind: 'pull' as const, owner: 'acme', repo: 'shop', number: 7 }
+  const head = 'a'.repeat(40)
+  let tip = 'b'.repeat(40)
+  const compared = Promise.withResolvers<string>()
+  const source = pullSource({ gh: async args => ({ kind: 'done', stdout: args.at(-1)?.includes('/compare/')
+    ? await compared.promise
+    : JSON.stringify({ state: 'open', head: { sha: head }, base: { ref: 'main', sha: tip } }) }) })
+  await source.head(target)
+  const pending = source.start!(target, head, 'main')
+  tip = 'c'.repeat(40)
+  await source.head(target)
+  compared.resolve(JSON.stringify({ merge_base_commit: { sha: 'b'.repeat(40) } }))
+  assert.equal(await pending, null)
 })
 
 const sample = JSON.parse(readFileSync(new URL('../../ui/src/features/review/sample/review.json', import.meta.url), 'utf8')) as Review

@@ -47,9 +47,9 @@ test('native review records complete proof-only coverage, not missing cases or i
   const acceptance = 'Switch accepts only allowed values'
   const cases = [{ path: tests, name: 'positive trace' }, { path: tests, name: 'negative incompatible' }]
   const contract = { version: 1, criteria: [{ id: 'A1', acceptance, models: [{ path: modelPath, actions: ['Switch'], properties: ['Safe'], theorems: ['Safety'] }], implementation: [implementation], positive: [cases[0]], negative: [cases[1]] }] }
-  for (const variant of ['complete', 'missing', 'implementation', 'failing'] as const) {
+  for (const variant of ['complete', 'missing', 'implementation', 'failing', 'clipped'] as const) {
     const files = { 'package.json': PACKAGE, [spec]: `---\n{"id":"123-switch","depends":[]}\n---\n## Acceptance\n- A1. ${acceptance}\n`, [implementation]: 'export const allowed = value => value === 1\n' }
-    const testCode = `import test from 'node:test'\nimport assert from 'node:assert/strict'\nimport { allowed } from '../switch.mjs'\ntest('positive trace', () => assert.equal(allowed(1),true))\ntest('negative incompatible', () => assert.equal(allowed(2),false))\n`
+    const testCode = `import test from 'node:test'\nimport assert from 'node:assert/strict'\nimport { allowed } from '../switch.mjs'\ntest('positive trace', () => assert.equal(allowed(1),true))\ntest('negative incompatible', () => assert.equal(allowed(2),false))${variant === 'clipped' ? ` // ${'x'.repeat(1100)}` : ''}\n`
     const modelText = '---- MODULE Switch ----\nVARIABLE value\nInit == value = 0\nSwitch == value = 0 /\\ value\' = 1\nSafe == value \\in {0, 1}\nSpec == Init /\\ [][Switch]_value\nTHEOREM Safety == Spec => []Safe\n====\n'
     const { repo, base, head, out } = repoOf(t, files, { [manifest]: JSON.stringify(contract, null, 2), [tests]: testCode, [modelPath]: modelText, [modelPath.replace('.tla', '.cfg')]: 'SPECIFICATION Spec\nINVARIANT Safe\n', ...(variant === 'implementation' ? {[implementation]: 'export const allowed = value => Object.is(value, 1)\n'} : variant === 'failing' ? {[tests]: testCode.replace('allowed(2),false', 'allowed(2),true')} : {}) })
     const anchors: ScanAnchor[] = cases.map(({ name }, i) => ({ id: `case${i}`, symbol: name, kind: 'test', path: tests, startLine: i + 4, endLine: i + 4, changedLines: [i + 4], language: 'javascript', status: 'added', tests: [] }))
@@ -76,7 +76,7 @@ test('native review records complete proof-only coverage, not missing cases or i
         }))
         return JSON.stringify({ events: [], needs: { kind: 'state-machine', ...(variant === 'missing' ? { missing: 'Additional required case.' } : {}), scores } })
       } })
-    const checked = variant === 'complete' || variant === 'missing'
+    const checked = variant === 'complete' || variant === 'missing' || variant === 'clipped'
     assert.equal(verified, checked, variant)
     assert.equal(sawReceipt, checked, variant)
     if (variant === 'complete') assert.deepEqual(Object.values(result.needs!.scores).map(score => score.score), [8, 8, 8, 8, 8])
@@ -84,6 +84,11 @@ test('native review records complete proof-only coverage, not missing cases or i
     assert.equal(result.blind.ran, true, variant)
     assert.equal(result.notRated, undefined, variant)
     assert.deepEqual(result.needs?.proofCoverage, variant === 'complete' ? { spec, models: [modelPath], tests: [tests] } : undefined, variant)
+    if (variant === 'clipped') {
+      assert.equal(result.graph.coverage.changedCodeCut, true)
+      assert.match(result.answer.why, /changed lines.*size limit/i)
+      assert.match(result.story, /changed lines.*size limit/i)
+    }
   }
 })
 

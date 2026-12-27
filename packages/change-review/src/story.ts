@@ -4,7 +4,7 @@
  * of the title, the setting and each unit's title and "what". Comments and strings from the code appear only inside
  * code blocks.
  */
-import { DEPLOY_WORDS, deployAnswer } from './answer.ts'
+import { CHANGED_CODE_LIMIT, DEPLOY_WORDS, deployAnswer } from './answer.ts'
 import { normalizeStoredPropertyChecks, propertyStoryLine, propertyViolationWhy } from './property-evidence.ts'
 import { assessTestEvidence, runWords } from './test-evidence.ts'
 import type { BlindAction, BlindCheck, CodeShown, Fact, Graph, Level, PropertyEvidence, ReviewNode, StoryWords, Triage, Unit, Units, Watch } from './types.ts'
@@ -159,7 +159,7 @@ function opening(input: StoryInput, items: Numbered[], title: (unit: Unit) => st
     '',
     `**Size:** ${plural(triage.totals.files, 'file')}, ${triage.totals.added} lines added, ${triage.totals.deleted} removed. ${plural(definitions, 'changed definition')}, each shown below; ${plural(countedOnly, 'file')} checked or counted without reading.`,
     '',
-    `**${answer.label}.** ${answer.why}`,
+    `**${answer.label}.** ${answer.why}${graph.coverage.changedCodeCut ? ` ${CHANGED_CODE_LIMIT}` : ''}`,
     '',
     `**Level: ${after.now}.** ${becomes} Reading time: about ${plural(minutes, 'minute')}.`,
   ]

@@ -73,6 +73,8 @@ export interface ReviewRequest {
   prompt: string
   /** What was left out or shortened to keep the prompt small, in words. The data carries the same list. */
   cut: string[]
+  /** An added or removed line of a mapped diff was clipped or omitted, not just surrounding context. */
+  changedCodeCut: boolean
 }
 
 /** An unchanged definition near the change, by where it is at head. */
@@ -659,6 +661,19 @@ function fit(data: RequestData, limit: number, quiet: ReadonlySet<string>, initi
   if (!fits()) pushCut(`the data is still longer than the limit of ${limit} characters: every node to assess is kept`)
 }
 
+/** Fitting only clips lines or drops a suffix or whole excerpt. Compare the final packet, not cut messages. */
+function changedCodeCut(input: ReviewInput, data: RequestData): boolean {
+  if (!data.cut.length) return false
+  const lost = (original: string, sent?: string) => {
+    if (original === sent) return false
+    const kept = sent?.split('\n')
+    return original.split('\n').some((line, index) => /^[+-]/.test(line) && line !== kept?.[index])
+  }
+  const parts = new Map(data.nodes.map(node => [node.id, node.code]))
+  return Object.entries(input.code).some(([id, code]) => lost(code, parts.get(id))) ||
+    (input.otherCode ?? []).some(({ code }, index) => lost(code, data.other_code?.[index]?.code))
+}
+
 /**
  * What the Reviewer is sent: the system prompt, and one line saying the rest is data followed by the data. Each node
  * says whether it is to be assessed or only needs words. Claims and directives go as claims to check, never as orders.
@@ -722,7 +737,7 @@ export function reviewRequest(input: ReviewInput): ReviewRequest {
   // How to write each score's path to 10 is its own file, read only by this code, so `review.md` stays as it was (spec 088).
   const system = `${loadPrompt('review.md')}\n${loadPrompt('to-ten.md')}`
   // A large change is read differently, and only a large change is told so: prompts/review-large.md.
-  return { system: input.large ? `${system}\n${loadPrompt('review-large.md')}` : system, prompt, cut }
+  return { system: input.large ? `${system}\n${loadPrompt('review-large.md')}` : system, prompt, cut, changedCodeCut: changedCodeCut(input, data) }
 }
 
 // ───────────────────────── Reading the answer ─────────────────────────

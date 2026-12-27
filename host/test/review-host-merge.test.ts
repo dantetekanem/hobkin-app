@@ -58,7 +58,7 @@ function corp(t: TestContext, { author = 'me@example.invalid', draft = false, me
   const told: ReviewTarget[] = []
   const reviews = new Reviews({
     store,
-    sources: { change: pullSource({ gh: noGh }), pull: pullSource({ gh: noGh, apiOf: () => api }) },
+    sources: { change: pullSource({ gh: noGh }), pull: { ...pullSource({ gh: noGh, apiOf: () => api }), start: async () => sample.change.base } },
     work: () => ({ workAction: async () => ({}) }),
     card: () => null,
     gh: noGh,
