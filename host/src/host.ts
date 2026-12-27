@@ -1586,10 +1586,8 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
             await signIn.refresh()
             return signIn.models!
           },
-          tiers: () => owner.tiers(),
-          selectModel: (model, effort) => owner.selectModel(model, effort),
-          selectChecks: (model, effort) => owner.selectChecks(model, effort),
-          applyTiers: (change) => owner.applyTiers(change),
+          tiers: () => owner.guardedTiers(),
+          commit: (change, observed) => owner.commitDefaults(change, observed),
         }, provider)
       } catch (error) {
         throw new Unavailable(error instanceof Error ? error.message : String(error))

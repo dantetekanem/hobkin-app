@@ -18,6 +18,7 @@ import { resolveKeptSessionEngine, type RunFacts } from './claude-code/route.ts'
 import { CLIENT_TOOL } from './client-tool.ts'
 import { Unavailable } from './commands.ts'
 import { loadPiCodingAgent, type PiCodingAgent } from './pi.ts'
+import { saveDefaults, type FirstDefaults } from './first-models.ts'
 import { applyHostTiers, readHostTiers, readGuardedHostTiers, type AgySlotOptions, type GuardedHostTiers, type TierGuard } from './tiers.ts'
 import { selectedTeamsSlotPackage } from './teams-slot-runtime.ts'
 import { createScriptedModel, type ScriptedOptions, type SessionTool } from './scripted.ts'
@@ -735,18 +736,22 @@ export class HomeOwner {
     finally { this.selectingModel = false }
   }
 
-  private async selectHeldModel(model: string, effort?: string, guard?: () => void): Promise<{ model: string; effort: string; applied: boolean }> {
-    const { updateSettings } = await import('hobkin/src/cli/settings.mjs')
-    const { app, main: session } = this
-    if (app && app.runtime.main !== session) throw Error('Main session replacement is still settling.')
-    const applyCurrent = app && session?.apply ? session.apply.bind(session) :
-      app && session?.setModel
+  private sessionSetter(session: PiMainSession | null | undefined) {
+    return session?.apply ? session.apply.bind(session) :
+      session?.setModel
         ? async (choice: { model?: unknown; effort?: string }) => {
             if (choice.model) await session.setModel!(choice.model, { persist: false })
             if (choice.effort !== undefined) await session.setThinkingLevel(choice.effort, { persist: false })
             return { model: session.model ? `${session.model.provider}/${session.model.id}` : null, effort: session.thinkingLevel }
           }
         : undefined
+  }
+
+  private async selectHeldModel(model: string, effort?: string, guard?: () => void): Promise<{ model: string; effort: string; applied: boolean }> {
+    const { updateSettings } = await import('hobkin/src/cli/settings.mjs')
+    const { app, main: session } = this
+    if (app && app.runtime.main !== session) throw Error('Main session replacement is still settling.')
+    const applyCurrent = app ? this.sessionSetter(session) : undefined
     const modelRuntime = app && session?.modelCatalog ? await session.modelCatalog() : await this.options.modelRuntime?.()
     const requireSameSession = () => {
       if (!app || this.app !== app || this.main !== session || app.runtime.main !== session) throw Error('Main session changed.')
@@ -769,21 +774,34 @@ export class HomeOwner {
     return { model: saved.model, effort: saved.effort, applied: result.activeRuntime.status === 'verified' }
   }
 
-  /**
-   * The checks' model, chosen the way hobkin's own `model_settings` tool chooses it, checked against the catalog the open
-   * conversation has. The open hobkin learns it too, so the routines that name no model run on it from their next start.
-   */
-  async selectChecks(model: string, effort: string): Promise<void> {
-    const { updateSettings } = await import('hobkin/src/cli/settings.mjs')
-    const session = this.main
-    const modelRuntime = this.app && session?.modelCatalog ? await session.modelCatalog() : await this.options.modelRuntime?.()
-    const result = await updateSettings(this.options.root, { scope: 'background', model, effort }, { modelRuntime })
-    const saved = result.persisted.settings?.background
-    if (result.persisted.status !== 'complete' || !saved?.model) {
-      throw Error(`hobkin could not save the checks' model: ${result.error ?? result.persisted.failed?.error ?? result.persisted.status}`)
-    }
-
-    if (this.app?.config.background) Object.assign(this.app.config.background, saved)
+  async commitDefaults(change: FirstDefaults, observed: HostTiers): Promise<{ applied: boolean }> {
+    if (this.selectingModel) throw Error('Main model selection is busy.')
+    this.selectingModel = true
+    try {
+      const { app, main: session } = this
+      const same = () => !this.closed && this.app === app && this.main === session && (!app || app.runtime.main === session)
+      const saved = await saveDefaults(this.options.root, change, observed, this.teamsHome, () => {
+        if (!same()) throw Error('The conversation changed during setup.')
+      })
+      // Persistence succeeded. A launcher may not expose the model to this session yet.
+      try {
+        if (!app) {
+          this.start()
+          return { applied: false }
+        }
+        if (!same()) return { applied: false }
+        Object.assign(app.config.main, saved.main)
+        if (app.config.background) Object.assign(app.config.background, saved.background)
+        app.config.tiers = saved.tiers
+        const catalog = (session?.modelCatalog ? await session.modelCatalog() : await this.options.modelRuntime?.()) as { getModel?: (provider: string, id: string) => unknown } | undefined
+        const { model, effort } = change.lead
+        const slash = model.indexOf('/')
+        const choice = catalog?.getModel?.(model.slice(0, slash), model.slice(slash + 1))
+        const effective = choice && same() ? await this.sessionSetter(session)?.({ model: choice, effort }) : null
+        if (same()) await app.refresh()
+        return { applied: same() && effective?.model === model && effective.effort === effort }
+      } catch { return { applied: false } }
+    } finally { this.selectingModel = false }
   }
 
   /** As when opening the app: a script or a temporary home never inspects the user's real teams settings. */

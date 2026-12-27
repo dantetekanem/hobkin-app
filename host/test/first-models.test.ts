@@ -4,8 +4,8 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import type { ModelsState } from '#shared/protocol/models.ts'
 import type { HostTiers, TiersChange } from '#shared/tiers/tiers.ts'
-import { neverChosen, setFirstModels } from '../src/first-models.ts'
-import { applyHostTiers, readHostTiers } from '../src/tiers.ts'
+import { neverChosen, setFirstModels, type FirstDefaults, saveDefaults } from '../src/first-models.ts'
+import { applyHostTiers, readGuardedHostTiers, readHostTiers } from '../src/tiers.ts'
 import { temporaryDirectory } from './support.ts'
 
 // What hobkin's config holds on a new home: nothing named for the chat, the checks or a tier.
@@ -42,17 +42,12 @@ function fakeHost(tiers: HostTiers, models: ModelsState = CODEX) {
         return models
       },
       tiers: async () => tiers,
-      selectModel: async (model: string, effort: string) => {
-        calls.push('main')
-        saved.main = [model, effort]
-      },
-      selectChecks: async (model: string, effort: string) => {
-        calls.push('checks')
-        saved.checks = [model, effort]
-      },
-      applyTiers: async (change: TiersChange) => {
-        calls.push('tiers')
-        saved.tiers = change
+      commit: async ({ lead, checks, tiers }: FirstDefaults) => {
+        calls.push('commit')
+        saved.main = [lead.model, lead.effort]
+        saved.checks = [checks.model, checks.effort]
+        saved.tiers = { tiers }
+        return { applied: true }
       },
     },
   }
@@ -62,7 +57,7 @@ test("a new home gets hobkin's model, the checks' and every tier from the accoun
   const host = fakeHost(NEW_HOME)
   const answer = await setFirstModels(host.deps)
 
-  assert.deepEqual(host.calls, ['models', 'main', 'checks', 'tiers'])
+  assert.deepEqual(host.calls, ['models', 'commit'])
   assert.deepEqual(host.saved.main, ['openai-codex/gpt-6.1-sol', 'medium'])
   assert.deepEqual(host.saved.checks, ['openai-codex/gpt-6.1-sol', 'medium'], 'the mid pick')
   assert.deepEqual(host.saved.tiers, {
@@ -83,7 +78,7 @@ test("a provider connected later, outside the setup, gives a new home Pi's defau
   const host = fakeHost(NEW_HOME)
   const answer = await setFirstModels(host.deps, 'openai-codex')
 
-  assert.deepEqual(host.calls, ['models', 'main', 'checks', 'tiers'])
+  assert.deepEqual(host.calls, ['models', 'commit'])
   assert.deepEqual(host.saved.main, ['openai-codex/gpt-6.1-sol', 'medium'])
   assert.deepEqual(host.saved.checks, ['openai-codex/gpt-6.1-sol', 'medium'])
   const onDefault = { model: 'openai-codex/gpt-6.1-sol', effort: 'medium' }
@@ -132,4 +127,45 @@ test("hobkin's own config tells a new home from one where a model was chosen", a
   assert.equal(neverChosen(await readHostTiers(root)), false)
   writeFileSync(file, JSON.stringify({ ...config, background: { ...config.background, model: 'fake/checks' } }))
   assert.equal(neverChosen(await readHostTiers(root)), false)
+})
+
+test('a failed defaults commit leaves no partial choice, and a retry saves all six without claiming live application', async t => {
+  const root = temporaryDirectory(t)
+  const { initialize, loadConfig } = await import('hobkin/src/cli/config.mjs')
+  const before = initialize(root, { cwd: root })
+  const deps = {
+    tiers: () => readGuardedHostTiers(root),
+    models: async () => CODEX,
+    commit: async (change: FirstDefaults, observed: HostTiers) => {
+      await saveDefaults(root, change, observed)
+      return { applied: false }
+    },
+  }
+  await assert.rejects(setFirstModels({ ...deps, commit: (change, observed) =>
+    deps.commit({ ...change, checks: { ...change.checks, effort: 'bad' as never } }, observed) }))
+  assert.deepEqual(loadConfig(root), before)
+  const result = await setFirstModels(deps)
+  assert.ok(result.set && !result.applied)
+  const after = loadConfig(root)
+  assert.ok(after.main.model && after.background?.model)
+  assert.equal(Object.keys(after.tiers as object).length, 4)
+  assert.deepEqual(await setFirstModels(deps), { set: false, why: 'chosen' })
+})
+
+test('a later choice wins over stale discovery, including a launcher pick', async t => {
+  const root = temporaryDirectory(t)
+  const { initialize, updateConfig, loadConfig } = await import('hobkin/src/cli/config.mjs')
+  initialize(root, { cwd: root })
+  const before = await readGuardedHostTiers(root)
+  const launcher = { providers: [{ id: 'launcher', name: 'Work', connected: true }], models: [{ ...CODEX.models[0]!, accountId: 'launcher' }] }
+  const commit = async (change: FirstDefaults, observed: HostTiers) => {
+    await saveDefaults(root, change, observed)
+    return { applied: true }
+  }
+  const answer = await setFirstModels({ tiers: async () => before, models: async () => launcher, commit })
+  assert.ok(answer.set)
+  assert.equal(loadConfig(root).main.model, 'openai-codex/gpt-6-luna')
+  const chosen = updateConfig(root, current => ({ ...current, main: { ...current.main, model: 'user/chosen' } }))
+  await assert.rejects(setFirstModels({ tiers: async () => before, models: async () => CODEX, commit }), /changed/)
+  assert.deepEqual(loadConfig(root), chosen)
 })

@@ -14,7 +14,8 @@ const rise: Variants = {
 }
 
 /** What hobkin's first models were set to, in plain words: everything runs on Pi's default for the provider. */
-function setSaid({ provider, lead }: Extract<FirstModelsNote, { state: 'said' }>['set']): string {
+function setSaid({ provider, lead, applied }: Extract<FirstModelsNote, { state: 'said' }>['set']): string {
+  if (applied === false) return `Saved ${lead.name} for hobkin, checks and agents. I couldn't confirm this chat switched. Check Models in Settings.`
   return `hobkin, its checks and its agents now run on ${lead.name}, Pi's default for ${provider.name}. You can change that in Settings.`
 }
 

@@ -41,7 +41,7 @@ export interface FirstPick {
 }
 
 /** What the host's `tiers.first` did: what it set, or why it set nothing (a model or tier was chosen before, or Pi reaches no model). */
-export type FirstModels = ({ set: true } & FirstPick) | { set: false; why: 'chosen' | 'no-model' }
+export type FirstModels = ({ set: true; applied?: boolean } & FirstPick) | { set: false; why: 'chosen' | 'no-model' }
 
 const bySubscription = ({ connectedBy, signIn }: ProviderAccess): boolean => connectedBy === 'sign-in' && signIn?.subscription === true
 

@@ -275,10 +275,6 @@ export function simulatedNewMac({ root, real = false, delay = aMoment }: Simulat
   // hobkin's model and tiers as the home held them when first asked, then as the first models set them, in memory only.
   let held: HostTiers | null = null
   const tiersNow = async () => (held ??= await readHostTiers(root))
-  const keep = async (change: (now: HostTiers) => HostTiers) => {
-    held = change(await tiersNow())
-  }
-  // A tier given a model of its own no longer follows the chat or the checks.
   const ownOf = ({ tiers }: TiersChange) => {
     const named = Object.entries(tiers ?? {}).flatMap(([id, setting]) => (setting ? [[id, { ...setting, follows: null }] as const] : []))
     return Object.fromEntries(named)
@@ -288,9 +284,11 @@ export function simulatedNewMac({ root, real = false, delay = aMoment }: Simulat
       {
         models: async () => (await access()).list(),
         tiers: tiersNow,
-        selectModel: (model, effort) => keep((now) => ({ ...now, lead: { model, effort } })),
-        selectChecks: async () => {},
-        applyTiers: (change) => keep((now) => ({ ...now, tiers: { ...now.tiers, ...ownOf(change) } })),
+        commit: async ({ lead, tiers }, observed) => {
+          if (observed !== held) throw Error('Model settings changed during setup.')
+          held = { ...observed, lead, tiers: { ...observed.tiers, ...ownOf({ tiers }) } }
+          return { applied: true }
+        },
       },
       provider,
     )

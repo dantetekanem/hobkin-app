@@ -36,6 +36,7 @@ test("on a new home the setup's account step sets hobkin's model and tiers from 
   // Pi's default for DeepSeek is V4 Pro, which thinks off, high or max, so medium moves up to high. Flash is cheaper and reaches max too.
   const first = await client.run<FirstModels>('tiers.first', {})
   assert.ok(first.set)
+  assert.equal(first.applied, true)
   assert.deepEqual(first.lead, { model: 'deepseek/deepseek-v4-pro', name: 'DeepSeek V4 Pro', effort: 'high' })
   assert.deepEqual(
     Object.fromEntries(Object.entries(first.tiers).map(([tier, { model, effort }]) => [tier, `${model} ${effort}`])),

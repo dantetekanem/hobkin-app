@@ -217,7 +217,8 @@ const CLAUDE_TOO = 'I also see Claude Code on this Mac. My agents can run on it,
 const withClaude = (lines: string[], { claude }: Facts) => (claude ? [...lines, CLAUDE_TOO] : lines)
 
 /** What hobkin picked to think with, in one bubble. The tiers above fast run on hobkin's own model (`017-model-tiers`). */
-function modelsSaid({ lead, tiers }: Extract<FirstModels, { set: true }>): string {
+function modelsSaid({ lead, tiers, applied }: Extract<FirstModels, { set: true }>): string {
+  if (applied === false) return `I saved ${lead.name} and the other model choices, but couldn't confirm this chat switched. Check Models in Settings.`
   const helpers = tiers.fast.name === lead.name ? 'and so will my agents' : `and my agents use ${tiers.fast.name} for quick work`
   return `I'll think with ${lead.name}, ${helpers}. You can change that in Settings.`
 }
