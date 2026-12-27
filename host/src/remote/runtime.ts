@@ -1,6 +1,7 @@
 import { CONFERENCES_FEATURE, FILES_FEATURE, MESSAGING } from '#shared/remote/messaging.ts'
 import { CALLS_FEATURE } from '#shared/remote/calls.ts'
 import { NOTICES_FEATURE } from '#shared/remote/notices.ts'
+import { UPLOADS_FEATURE } from '#shared/remote/uploads.ts'
 import { HOST_BOOT } from './phone.ts'
 import { tierOne } from './principal.ts'
 export { tierOne }
@@ -27,6 +28,8 @@ export interface SessionOptions {
   /** This Mac can send the phone notifications. */
   notices?: boolean
   conferences?: () => boolean
+  /** This Mac takes files from the phone. */
+  uploads?: boolean
   /** This Mac keeps a call for a phone that lost its line. */
   calls?: boolean
   /** Whether it may still: the phone is paired, and nothing was switched off or changed since. */
@@ -107,6 +110,7 @@ export class SessionChannel extends Lifetime {
         ...(this.transport.notices ? [NOTICES_FEATURE] : []),
         ...(this.transport.calls ? [CALLS_FEATURE] : []),
         ...(this.lease.principal.grants.includes('agents_read') && this.transport.conferences?.() ? [CONFERENCES_FEATURE] : []),
+        ...(this.lease.principal.grants.includes('agents_read') && this.lease.principal.grants.includes('chat') && this.transport.uploads ? [UPLOADS_FEATURE] : []),
       ],
       host_boot: HOST_BOOT,
       mode: this.lease.mode,

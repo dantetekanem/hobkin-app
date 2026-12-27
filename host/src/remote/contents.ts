@@ -6,6 +6,7 @@ import type { ChatMessage } from '#shared/protocol/snapshot.ts'
 import { categoryLabel, compareCategories } from '#shared/reports/categories.ts'
 import { categoryOf, countsAsRead, isReport, kindOf, readerParts, sourceOf, summaryOf, toneOf, triageOf, type Report } from '#shared/reports/report.ts'
 import { readerHeadline, shouldLeadWithShort } from '#shared/reports/reader.ts'
+import { filesInMessage } from '#shared/remote/uploads.ts'
 import { listNamed, type ChatFile, type ChatItem, type LaunchItem, type RemoteActionItem, type RemoteActivityItem, type RemoteRoutineItem, type ReportHead, type ReportItem, type UsageItem } from '#shared/remote/messaging.ts'
 import { RemoteFiles } from './files.ts'
 import { GONE, keyed, type ListContent } from './lists.ts'
@@ -340,13 +341,24 @@ export class RemoteContents {
     const known = made.get(id)
     if (known?.raw === words) return known.item
     const said = role === 'user' ? senderIn(words) : null
-    const text = remoteText(said?.text ?? words, this.files)
+    const brought = role === 'user' && !said ? this.#brought(words) : null
+    const text = remoteText(brought?.words ?? said?.text ?? words, this.files)
+    const files = [...(brought?.files ?? []), ...(text?.files ?? [])]
     const own = role === 'user' && !said ? this.sent.of(agent, id, words, more.at, more.images, noteId) : undefined
     const content: Said = { id, role: said?.role ?? role, text: text?.text ?? '' }
-    for (const [name, value] of Object.entries({ ...more, from: said?.from ?? more.from, sent: own, cut: text?.cut, files: text?.files })) if (value) Object.assign(content, { [name]: value })
-    const item = text || content.images ? keyed(content) : null
+    for (const [name, value] of Object.entries({ ...more, from: said?.from ?? more.from, sent: own, cut: text?.cut, files: files.length ? files : undefined })) if (value) Object.assign(content, { [name]: value })
+    const item = text || content.images || content.files ? keyed(content) : null
     made.set(id, { raw: words, item })
     return item
+  }
+
+  /** The user's words and the files from the phone that came with them. One that is gone by now leaves its name. */
+  #brought(text: string): { words: string; files: ChatFile[] } | null {
+    const message = filesInMessage(text)
+    if (!message) return null
+    const found = message.files.map(({ name, path }) => ({ name, file: this.files.brought(path) }))
+    const gone = found.filter(({ file }) => !file).map(({ name }) => name)
+    return { words: [message.words, gone.join('\n')].filter(Boolean).join('\n\n'), files: found.flatMap(({ file }) => file ?? []) }
   }
 
   /**

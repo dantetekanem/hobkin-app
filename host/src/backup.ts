@@ -51,6 +51,8 @@ const NOT_RECORDS: readonly RegExp[] = [
   // Local Voice Mode credentials and private transcripts (including the former transcript directory).
   /^voice\.json(?:\.tmp\.\d+)?$/,
   /^(?:voice-sessions|client\/voice-transcripts)$/,
+  // Files and videos the iPhone brought (remote/uploads.ts): up to 100 MB each, and the phone has them.
+  /^phone-files$/,
   // Raw Pi agent transcripts (one-shot jobs and durable hobkin execution logs, which carry tool dumps, thinking and
   // screenshots). Durable hobkin titles, asks, notes and replies stay records in `runtime/hobkin.sqlite`.
   /^(?:jobs|hobkins)$/,

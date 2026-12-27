@@ -1,9 +1,11 @@
 import { randomBytes } from 'node:crypto'
 import { chatList, listNamed, type ListData } from '#shared/remote/messaging.ts'
 import { noticePhone, type NoticePhone } from '#shared/remote/notices.ts'
+import type { UploadFile } from '#shared/remote/uploads.ts'
 import type { RemoteLease } from './leases.ts'
 import { RemoteFileTransfers, type RemoteFiles } from './files.ts'
 import { GONE, RemoteLists, type ListContent } from './lists.ts'
+import { RemoteUploads, type PhoneFiles } from './uploads.ts'
 import type { RemoteAgentRow } from './principal.ts'
 
 /** Changes each time the host starts, so the phone knows when this Mac forgot which messages it already took. */
@@ -22,6 +24,8 @@ export interface PhoneSeat {
   runRoutine?: (id: string) => Promise<void>
   /** Authorized local file registry for E2EE downloads. */
   files?: RemoteFiles
+  /** Where the files go that the phone brings, and whether the relay would still carry so many bytes today. */
+  uploads?: { files: PhoneFiles; hasRoomFor: (bytes: number) => Promise<boolean> }
   /** Where this phone takes notifications from now on, null for nowhere. Missing while this Mac can send none. */
   readonly notices?: (deviceId: string, where: NoticePhone | null) => Promise<void>
 }
@@ -58,6 +62,9 @@ export function phoneSession({ lease, seat, send, failed }: {
   const transfers = seat?.files && grants.includes('agents_read')
     ? new RemoteFileTransfers({ lease: lease.id, signal, files: seat.files, send })
     : null
+  const uploads = seat?.uploads && grants.includes('agents_read') && grants.includes('chat')
+    ? new RemoteUploads({ lease: lease.id, signal, ...seat.uploads, send })
+    : null
   const mark = (what: string, act: (from: PhoneSeat) => Promise<void>) => void act(seat!).catch((error: unknown) => failed(what, error))
 
   return {
@@ -67,6 +74,7 @@ export function phoneSession({ lease, seat, send, failed }: {
         case 'action_answer': case 'routine_enable': case 'routine_run':
         case 'file_request': case 'file_cancel': case 'file_ack':
         case 'notice_register': case 'notice_stop':
+        case 'upload_open': case 'upload_piece': case 'upload_cancel':
           break
         default: return false
       }
@@ -98,7 +106,13 @@ export function phoneSession({ lease, seat, send, failed }: {
           transfers.request(control.transfer_id as string, control.file_id as string, control.width as number | undefined)
         }
       } else if (control.type === 'file_cancel') transfers?.cancel(control.transfer_id as string)
-      else if (control.type === 'notice_register') mark('notice_register', async (from) => from.notices?.(deviceId, noticePhone(control)))
+      else if (control.type === 'upload_open' || control.type === 'upload_piece' || control.type === 'upload_cancel') {
+        if (!uploads) throw Error('Chat scope required')
+        const id = control.upload_id as string
+        if (control.type === 'upload_open') uploads.open(id, control as unknown as UploadFile)
+        else if (control.type === 'upload_piece') uploads.take(id, control.index as number, Buffer.from(control.data_b64 as string, 'base64'))
+        else uploads.cancel(id)
+      } else if (control.type === 'notice_register') mark('notice_register', async (from) => from.notices?.(deviceId, noticePhone(control)))
       else if (control.type === 'notice_stop') mark('notice_stop', async (from) => from.notices?.(deviceId, null))
       else transfers?.ack(control.transfer_id as string, control.index as number)
       return true

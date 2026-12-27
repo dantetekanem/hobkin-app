@@ -167,11 +167,11 @@ export interface VoiceHostSeat {
     text: string,
     principal: RemoteVoicePrincipal,
     images?: readonly string[],
-    /** The phone's own id for the message, so it happens once, and the report it is about. */
-    more?: { messageId?: string; report?: string },
+    /** The phone's own id for the message, so it happens once, the report it is about, and the files the phone brought for it. */
+    more?: { messageId?: string; report?: string; files?: readonly string[] },
   ) => Promise<{ status: 'sent' | 'queued' }>
   startRemoteAgent?: (
-    args: { text: string; title?: string; cwd?: string; images?: readonly string[]; engine?: import('#shared/remote/messaging.ts').RemoteEngine; requestId?: string },
+    args: { text: string; title?: string; cwd?: string; images?: readonly string[]; files?: readonly string[]; engine?: import('#shared/remote/messaging.ts').RemoteEngine; requestId?: string },
     principal: RemoteVoicePrincipal,
   ) => Promise<{ agent_id: string; title: string }>
   /** What the phone's app follows (`102-remote-messaging`). */

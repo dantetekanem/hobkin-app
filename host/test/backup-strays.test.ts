@@ -47,6 +47,8 @@ async function homeWithStrays(t: TestContext) {
   put('work/app/state-machines-20261121/accept.py')
   put('checks/daily/bugs-2026-11-14/bootsnap/cache.bin', Buffer.alloc(64 * 1024, 'b'))
   put('scratch.log', 'an agent wrote this here')
+  // hobkin's own, left out without a word.
+  put('phone-files/6fba1b22-4803-408b-b987-c49063380f0f/film.mov')
   const strays = ['checks/daily/bugs-2026-11-14', 'rpsleague-release-bbaa.mppfA9', 'runtime/rps-ee8d-build.OwUqoa8K', 'scratch.log', 'work/app/state-machines-20261121']
   return { base, source, directory: join(base, 'home-backups'), put, records, strays }
 }

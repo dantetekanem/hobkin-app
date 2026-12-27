@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Send files and videos to your agents from your iPhone, not only photos: up to 100 MB each and ten in a message. When the connection drops or hobkin restarts here, a file goes on from where it was. It lands in hobkin's folder on this Mac, and the agent gets your words with a link to it. A video that would use up what the relay carries in a day is refused, since the phone could not reach this Mac any more until the next one. This needs the new iPhone app.
 - Your iPhone shows every sub-agent at work again, under the agent it works for, and what each one was asked and does. It knew how many there were, but most of them were missing from the list: nearly all that Pi starts on OpenAI's models, and all but one of a swarm. Opening one needs the new iPhone app.
 - Pictures in a message reach your iPhone by themselves, most of them in about a second. The Mac sends a copy as wide as the phone's screen first, and the picture itself when you stay with it. They stay on the phone when hobkin restarts here. Two files that could not be sent no longer keep every later one from coming. This needs the new iPhone app.
 

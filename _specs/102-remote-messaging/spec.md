@@ -11,7 +11,7 @@
 # The iPhone follows the Mac like a messaging app
 
 ## Outcome
-The paired iPhone keeps up with the Mac's conversations, reports and launch choices the way a messaging app does. It keeps what it has read, says what it already has, and gets only what is new. While the app is open a new message arrives by itself, whole, however long it is. A message sent from the phone reaches its agent once, even when the connection drops in the middle. A report can be read on the phone and talked over with hobkin, and a new agent starts there on the same choices as the New hobkin window.
+The paired iPhone keeps up with the Mac's conversations, reports and launch choices the way a messaging app does. It keeps what it has read, says what it already has, and gets only what is new. While the app is open a new message arrives by itself, whole, however long it is. A message sent from the phone reaches its agent once, even when the connection drops in the middle, and so do the files and videos with it. A report can be read on the phone and talked over with hobkin, and a new agent starts there on the same choices as the New hobkin window.
 
 ## Decisions
 
@@ -52,6 +52,14 @@ Mac to phone:
 - The id is 16 hex characters made from the path, the time of the last change and the size, with a secret that stays on this Mac. So it is the same after a restart, and the phone keeps what it has. A file that changed gets another one.
 - `file_request {transfer_id, file_id, width?}` asks for one. It comes in `file_chunk`s of 8 KB, at most 8 of them unacknowledged (`file_ack {index}`), and 30 a second over all files. The last one has the SHA-256 of all of it. The Mac sends two files at a time and refuses a third with `unavailable`. The one with less left to send goes first. `file_cancel` stops one, `file_error` says why one does not come, and either way its place is free for the next.
 - With `width`, a picture over 300 KB comes as a WebP copy that is no wider, and each of its chunks says `copy: true`. At that pace a screenshot of 3.3 MB takes 14 seconds, and its copy of 93 KB less than one. Of a picture that moves the copy is the first frame. One that this Mac cannot read comes as it is.
+
+### Files from the phone
+- `features` says `uploads-1` when the phone may also write to agents. A file or a video of up to 100 MB goes to the Mac in pieces of 12,000 bytes: `upload_open {upload_id, name, bytes, sha256}`, `upload_piece {upload_id, index, data_b64}` and `upload_cancel {upload_id}`. The Mac answers with `upload_state {upload_id, state, have, error_code?}`, where `have` counts the pieces on its disk.
+- `part` answers `upload_open`, and comes again after every 8 pieces. The phone begins at `have` and sends at most 32 pieces ahead of the last one it heard. `whole` says that all of it is there and its SHA-256 is right. `broken` says that it was not: the Mac has deleted it, and the phone starts it over. `failed` says why there will be no file: `too_large`, `no_room`, `too_much_today` or `unavailable`.
+- After a lost connection or a restart of the Mac's host, the phone opens the file again and goes on from `have`. The Mac answers only once all it had taken before is written.
+- `agent_send` and `agent_start` take `files`, 1 to 10 upload ids, and may then have no text. The phone sends them once each file is `whole`. The agent gets the words, and under them a line for each file with a link to it on this Mac. The phone gets its message back without those lines and with the files in `files`, whatever kind they are.
+- A file is at `phone-files/<upload_id>/<name>` in hobkin's folder, readable by the user alone. Until a message names it, it waits in `phone-files/.coming`. What nobody sent within a day goes with the first file that comes after a restart of the host. The Mac makes a name that is safe in a path out of the phone's. Backups leave the folder out.
+- The relay carries a set amount for one account in a day (UTC), both ways together, and nothing more once it is used up: the phone could not reach the Mac at all. A long video or two would do that on the smallest plan. So the Mac counts what passes, reads the plan's amount from the account, and refuses a file that would bring the day over 80% of it.
 
 ### Reports
 - `reports` items are heads: `{key, id, title, at, category, label, source, kind, tone, summary, read}`, with `meta` `{total, unread, categories: [{id, label}]}` in the Mac's order. The words and colors come from the same rules as the Mac's Reports screen, which move to `shared/reports` so both use them.
@@ -101,6 +109,10 @@ Mac to phone:
 - A16. Every sub-agent at work is on the phone under its agent, whatever its spawn call was named and in whichever turn it started. The phone reads what it was asked, its steps and what it reported.
 - A17. A large picture reaches the phone as a copy as wide as its screen, and as it is when the phone wants all of it. A file that cannot be sent says why and does not keep the next one from coming.
 - A18. A file keeps its id when the Mac's host starts again, and gets another one when it changes.
+- A19. A file from the phone reaches its agent whole and right, together with the message that names it, whatever drops or restarts in between. It goes on from where it was.
+- A20. A file that the user took back leaves nothing on the Mac, unless an agent already has it. One that nobody sent within a day goes too.
+- A21. The Mac refuses what is too large, what is out of step and what would use up the relay's day, and says why.
+- A22. The phone sees its own message as it wrote it, with its files, and never the path of one.
 
 ## Proof
 - A1. `host/test/remote-lists.test.ts` › "a chat opens with its newest messages whole, and a long one crosses in frames the relay takes"
@@ -121,6 +133,10 @@ Mac to phone:
 - A16. `host/test/remote-messages.test.ts` › "every sub-agent at work reaches the phone under its agent, whatever its spawn call was named"; "sub-agents come after every agent, those at work first, so no agent is lost when an update is full"; "the phone reads what a sub-agent was asked, its steps and what it reported, and nothing of a private agent’s"
 - A17. `host/test/remote-files.test.ts` › "a large picture comes as a copy as wide as the phone asks, and says so"; "of two files, the one with less left to send goes first"; "a file that cannot be sent does not take the place of the next one"; models `RemoteFileTransfer` and `FileQueue` in `_specs/tla/` of hobkin-ios
 - A18. `host/test/remote-files.test.ts` › "a file keeps its id when hobkin starts again, and gets another when it changes"; `host/test/remote-voice-identity.test.ts`
+- A19. `host/test/remote-uploads.test.ts` › "a file comes in pieces, and an agent gets it only with the message that names it"; "after a lost connection and after a restart the phone goes on from what the Mac has"; "a file that did not come right goes away, and the phone starts it over"; "a message gets all of its files to its agent, or none"; model `RemoteUpload` in `_specs/tla/remote/`, proved with `tlapm --strict`
+- A20. `host/test/remote-uploads.test.ts` › "a file the user takes back leaves nothing, unless an agent has it"; "what nobody sent within a day goes with the first file after a restart, and nothing else does"
+- A21. `host/test/remote-uploads.test.ts` › "the Mac refuses what is too large, too much for the day, or out of step, and says why"; "a phone that sends more than the window allows is stopped"; "only what the contract has reaches the store, and only from a phone that may write to agents"; "what goes through the relay in a day is counted, over restarts too, and a file never takes the last fifth"; "the Mac counts every byte the relay carries, both ways, and reads what a day may take from its account"
+- A22. `host/test/remote-uploads.test.ts` › "the phone gets its words back without the paths, and each file as one it can open"; "the name of a file is safe in a path and in a message, whatever the phone called it"
 
 ## Steps
 - [x] S1 (A11). The models and their proofs.
@@ -130,3 +146,4 @@ Mac to phone:
 - [x] S5 (A15). What an agent runs on, in its row.
 - [x] S6 (A16). Who works for an agent, and what each one does.
 - [x] S7 (A17, A18). Copies of pictures for the phone's screen, and ids that last.
+- [x] S8 (A19, A20, A21, A22). Files and videos from the phone.

@@ -251,6 +251,7 @@ function fullHome(t: import('node:test').TestContext) {
     'client/review-trees/t1/file', 'client/reviews/pr+acme+app+1/files-abcdef123456.json', 'client/reviews/pr+acme+app+1/review-abcdef123456.json', 'client/reviews/pr+acme+app+1/meta-abcdef123456.json',
     'client/reviews/pr+acme+app+1/change-review/graph.json', 'client/reviews/pr+acme+app+1/history/files-123456abcdef.json',
     'jobs/1.jsonl', 'hobkins/a1b2c3d4.jsonl', 'tools/java/Contents/Home/lib/modules', 'tools/tlaps/bin/tlapm', 'proofs/20261130-010101-spec-ab12/states.dot', 'proofs/20261130-010101-spec-ab12/result.json', 'config-write/lock.sqlite',
+    'phone-files/6fba1b22-4803-408b-b987-c49063380f0f/film.mov',
   ]
   for (const path of [...records, ...leftOutOfIt]) put(path, `was ${path}`)
   mkdirSync(join(made.source, 'schedules'), { recursive: true })
@@ -274,7 +275,7 @@ test("a backup holds hobkin's own records, and leaves out working copies, artifa
     'work/app/trees', 'work/app/runs/r1', 'work/app/reviews', 'work/app/releases', 'client/review-trees',
     'client/reviews/pr+acme+app+1/files-abcdef123456.json', 'client/reviews/pr+acme+app+1/review-abcdef123456.json', 'client/reviews/pr+acme+app+1/meta-abcdef123456.json',
     'client/reviews/pr+acme+app+1/change-review', 'client/reviews/pr+acme+app+1/history',
-    'jobs', 'hobkins', 'tools', 'proofs', 'runtime/.qmd',
+    'jobs', 'hobkins', 'tools', 'proofs', 'phone-files', 'runtime/.qmd',
     'runtime/handoffs/x.artifacts', 'runtime/handoffs/x.evidence', 'runtime/handoffs/x.review-pack', 'runtime/handoffs/x-review-pack',
     'work/app/release-1-evidence', 'runtime.lock', 'client/host.json',
   ]) {

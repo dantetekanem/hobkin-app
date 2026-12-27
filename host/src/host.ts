@@ -38,6 +38,8 @@ import { fromHost } from '#shared/tiers/host-tiers.ts'
 import { lastPlans as readLastPlans, readPlans as readPlanUsage } from 'hobkin/src/cli/plan-usage.mjs'
 import { moment, phoneRows, RemoteContents, usageItemFromReading } from './remote/contents.ts'
 import { RemoteFiles } from './remote/files.ts'
+import { PhoneFiles } from './remote/uploads.ts'
+import { RelayDay } from './remote/allowance.ts'
 import { launchItem, startFor, type LaunchSources } from './remote/launch.ts'
 import { Once } from './remote/once.ts'
 import type { PhoneSeat } from './remote/phone.ts'
@@ -2175,6 +2177,11 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     const snap = owner.snapshot as { mainActivity?: JobActivity[string]; activity?: JobActivity[string] } | null
     return (run === 'main' ? (snap?.mainActivity ?? snap?.activity) : jobActivityOf(snap)?.[run]) ?? []
   }
+  const phoneFiles = new PhoneFiles(() => owner.app?.runtime.directory ?? resolveDataRoot(root))
+  const relayDay = new RelayDay({
+    file: () => join(owner.app?.runtime.directory ?? dataRootPath, 'client', 'relay-day.json'),
+    read: async () => registeredRelay?.dailyBytes() ?? null,
+  })
   const phoneContents = new RemoteContents({
     snapshot: mergedRemoteSnapshot,
     mainThread: () => (owner.app?.runtime.main as { sessionId?: string } | null | undefined)?.sessionId,
@@ -2196,13 +2203,14 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       return usageItemFromReading(reading)
     },
     changed: () => voiceBridge?.phoneListsChanged(),
-    files: new RemoteFiles({ secret: () => remoteOwner?.identity.fileSecret ?? null }),
+    files: new RemoteFiles({ secret: () => remoteOwner?.identity.fileSecret ?? null, fromPhone: () => phoneFiles.folder }),
   })
   const phoneSeat: PhoneSeat = {
     read: (list) => phoneContents.read(list),
     get conferences() { return loadedIntegrations.phoneConferences },
     rows: (rows) => phoneRows(rows, mergedRemoteSnapshot(), activityNow),
     files: phoneContents.files,
+    uploads: { files: phoneFiles, hasRoomFor: (bytes) => relayDay.hasRoomFor(bytes) },
     markRead: async (ids) => {
       const listed = phoneContents.listed(ids)
       if (listed.length) await handlers['reports.readAll']!({ ids: listed })
@@ -2263,19 +2271,28 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     apple = way
     void phoneNotices?.look()
   })
-  /** One message of the phone, for the agent it named. The words go nowhere but to that agent. */
+  /** One message of the phone, for the agent it named. The words and files go nowhere but to that agent. */
   const sendFromPhone = async (
     agentId: string,
     text: string,
     principal: RemoteVoicePrincipal,
     images: readonly string[] | undefined,
+    { messageId, report, files }: { messageId?: string; report?: string; files?: readonly string[] },
+  ): Promise<'sent' | 'queued'> => {
+    const words = text.trim()
+    if (Buffer.byteLength(words) > MESSAGE_BYTES || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(words)) {
+      throw Error('Invalid message')
+    }
+    return phoneFiles.sendWith(files, words, (message) => giveToAgent(agentId, message, principal, images, messageId, report))
+  }
+  const giveToAgent = async (
+    agentId: string,
+    trimmed: string,
+    principal: RemoteVoicePrincipal,
+    images: readonly string[] | undefined,
     messageId: string | undefined,
     report: string | undefined,
   ): Promise<'sent' | 'queued'> => {
-    const trimmed = text.trim()
-    if (Buffer.byteLength(trimmed) > MESSAGE_BYTES || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(trimmed)) {
-      throw Error('Invalid message')
-    }
     const verifiedImages = consumeRemoteAttachments(images, agentId, principal)
     if (!trimmed && verifiedImages.length === 0) {
       throw Error('Invalid message')
@@ -2323,15 +2340,17 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       phoneContents.touch(agentId)
     }
   }
+  type PhoneStart = { text: string; title?: string; cwd?: string; images?: readonly string[]; files?: readonly string[]; engine?: RemoteEngine }
   /** Starts what the phone picked: an engine this Mac offers, or High for the app from before there was a choice. */
-  const startFromPhone = async (
-    args: { text: string; title?: string; cwd?: string; images?: readonly string[]; engine?: RemoteEngine },
-    principal: RemoteVoicePrincipal,
-  ): Promise<{ agent_id: string; title: string }> => {
-    const trimmed = args.text.trim()
-    if (Buffer.byteLength(trimmed) > MESSAGE_BYTES || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(trimmed)) {
+  const startFromPhone = async (args: PhoneStart, principal: RemoteVoicePrincipal): Promise<{ agent_id: string; title: string }> => {
+    const words = args.text.trim()
+    if (Buffer.byteLength(words) > MESSAGE_BYTES || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(words)) {
       throw Error('Invalid prompt')
     }
+    return phoneFiles.sendWith(args.files, words, (message) => startWith(message, args, principal))
+  }
+  const startWith = async (trimmed: string, args: PhoneStart, principal: RemoteVoicePrincipal): Promise<{ agent_id: string; title: string }> => {
+    const firstLine = trimmed.split('\n', 1)[0]!.slice(0, 60)
     const verifiedImages = consumeRemoteAttachments(args.images, 'new', principal)
     if (!trimmed && verifiedImages.length === 0 && !args.engine) {
       throw Error('Invalid prompt')
@@ -2341,7 +2360,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       const { text: words, ...start } = startFor(args.engine, args.cwd, trimmed, await launchSources())
       const { id } = await handlers['hobkin.start']!({ ...start, ...(rawTitle ? { title: rawTitle } : {}), ...(words && !verifiedImages.length ? { text: words } : {}) })
       if (verifiedImages.length) await handlers['hobkin.say']!({ id, text: trimmed, images: verifiedImages })
-      return { agent_id: id, title: rawTitle || displayLabel(trimmed.slice(0, 60), 'New agent') }
+      return { agent_id: id, title: rawTitle || displayLabel(firstLine, 'New agent') }
     }
     const homePath = homedir()
     const homeReal = realpathSync(homePath)
@@ -2392,7 +2411,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       })
       return {
         agent_id: started.id,
-        title: rawTitle || displayLabel(trimmed.slice(0, 60) || 'Image chat', `Agent ${started.id.slice(0, 8)}`),
+        title: rawTitle || displayLabel(firstLine || 'Image chat', `Agent ${started.id.slice(0, 8)}`),
       }
     }
     const started = await handlers['hobkin.start']!({
@@ -2403,7 +2422,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     })
     return {
       agent_id: started.id,
-      title: rawTitle || displayLabel(trimmed.slice(0, 60), `Agent ${started.id.slice(0, 8)}`),
+      title: rawTitle || displayLabel(firstLine, `Agent ${started.id.slice(0, 8)}`),
     }
   }
   const remoteSeat = {
@@ -2578,14 +2597,14 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       text: string,
       principal: RemoteVoicePrincipal,
       images?: readonly string[],
-      { messageId, report }: { messageId?: string; report?: string } = {},
+      more: { messageId?: string; report?: string; files?: readonly string[] } = {},
     ) => {
       requireLivePrincipal(principal)
       if (!principal.grants.includes('chat') || !principal.grants.includes('agents_read')) {
         throw Error('Agents messaging scope required')
       }
-      const send = () => sendFromPhone(agentId, text, principal, images, messageId, report)
-      const status = await (messageId ? phoneRequests.run(principal.deviceId, messageId, send) : send())
+      const send = () => sendFromPhone(agentId, text, principal, images, more)
+      const status = await (more.messageId ? phoneRequests.run(principal.deviceId, more.messageId, send) : send())
       requireLivePrincipal(principal)
       return { status }
     },
@@ -2991,6 +3010,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       deviceId: registration.hostDeviceId,
       sign: control.identity.sign,
       isCalling: () => voiceBridgeInstance.isTalking,
+      passed: (bytes) => relayDay.passed(bytes),
       onReady: () => { attempts = 0 },
       disconnected: (code) => {
         if ([1001, 1006, 1011, 1012, 1013].includes(code)) scheduleRetry()

@@ -467,7 +467,7 @@ export class VoiceBridge {
     current()
     if (!baseSeat) throw Error('Restricted voice seat unavailable')
     if (this.away && this.away.phone.deviceId !== p.deviceId) this.forgetCall()
-    channel = { ...channel, notices: !!baseSeat.phone?.notices, conferences: () => !!baseSeat.phone?.conferences }
+    channel = { ...channel, notices: !!baseSeat.phone?.notices, conferences: () => !!baseSeat.phone?.conferences, uploads: !!baseSeat.phone?.uploads }
     const saved = this.settings?.readRaw()
     const voice = saved?.voice ?? VOICE_NAME_DEFAULT
     const thinking = saved?.thinking ?? VOICE_THINKING_DEFAULT
@@ -691,7 +691,7 @@ export class VoiceBridge {
       return baseSeat.readRemoteConversationPreview(agentId, p)
     }
 
-    const sendToAgent = async (agentId: string, text: string, images?: readonly string[], more?: { messageId?: string; report?: string }) => {
+    const sendToAgent = async (agentId: string, text: string, images?: readonly string[], more?: { messageId?: string; report?: string; files?: readonly string[] }) => {
       current()
       if (!p.grants.includes('chat') || !p.grants.includes('agents_read') || !baseSeat.sendRemoteAgentMessage) {
         throw Error('Agent messaging unavailable')

@@ -8,6 +8,7 @@ import {
   MAX_REMOTE_FILE_BYTES,
   type ChatFile,
 } from '#shared/remote/messaging.ts'
+import { MAX_UPLOAD_BYTES } from '#shared/remote/uploads.ts'
 import { imageSizeOf, type ImageSize } from '../image-size.ts'
 import { imageTypeOf } from '../image-type.ts'
 import { screenCopy } from './screen-copy.ts'
@@ -48,7 +49,15 @@ const ALLOWED_EXTENSIONS: Readonly<Record<string, { mime: string; kind: ChatFile
   '.xlsx': { mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', kind: 'file' },
   '.pptx': { mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', kind: 'file' },
   '.zip': { mime: 'application/zip', kind: 'file' },
+  '.mov': { mime: 'video/quicktime', kind: 'file' },
+  '.mp4': { mime: 'video/mp4', kind: 'file' },
+  '.m4v': { mime: 'video/x-m4v', kind: 'file' },
+  '.m4a': { mime: 'audio/mp4', kind: 'file' },
+  '.mp3': { mime: 'audio/mpeg', kind: 'file' },
+  '.wav': { mime: 'audio/wav', kind: 'file' },
 }
+/** A file the phone brought may be of any kind. */
+const ANY_TYPE = { mime: 'application/octet-stream', kind: 'file' } as const
 
 const SENSITIVE_SEGMENTS = new Set([
   '.ssh', '.aws', '.gnupg', '.gpg', '.kube', '.docker', '.npmrc', '.netrc', '.pypirc',
@@ -67,6 +76,11 @@ const JPEG_HEAD_BYTES = 128 * 1024
 export interface AuthorizedFile extends ChatFile {
   readonly realPath: string
 }
+
+/** What the phone may know of a file: all but where it is. */
+const shownOf = ({ id, name, mime, bytes, kind, width, height }: AuthorizedFile): ChatFile => ({
+  id, name, mime, bytes, kind, ...(width && height && { width, height }),
+})
 
 function isSensitivePath(realPath: string, home: string): boolean {
   const parts = realPath.split(sep).filter(Boolean)
@@ -178,22 +192,26 @@ export class RemoteFiles {
   readonly #secret: () => Buffer | null
   readonly #untilRestart = randomBytes(32)
   readonly #maxBytes: number
+  readonly #fromPhone: () => string | null
   readonly #authorized = new Map<string, AuthorizedFile>()
 
   /**
    * `secret` is this Mac's own and outlasts a restart, so a file keeps its id and the phone what it has of it. While
-   * there is none the ids last until the restart.
+   * there is none the ids last until the restart. `fromPhone` is where the files are that the phone brought: it may
+   * know of each one again, whatever it is.
    */
-  constructor({ home = homedir(), secret = () => null, maxBytes = MAX_REMOTE_FILE_BYTES }: {
+  constructor({ home = homedir(), secret = () => null, maxBytes = MAX_REMOTE_FILE_BYTES, fromPhone = () => null }: {
     home?: string
     secret?: () => Buffer | null
     maxBytes?: number
+    fromPhone?: () => string | null
   } = {}) {
     let resolvedHome = home
     try { resolvedHome = realpathSync(home) } catch { /* keep literal */ }
     this.#home = resolvedHome
     this.#secret = secret
     this.#maxBytes = maxBytes
+    this.#fromPhone = fromPhone
   }
 
   /** Looks up a previously minted authorized file by its opaque 16-hex id. */
@@ -211,17 +229,18 @@ export class RemoteFiles {
     } catch {
       return null
     }
-    if (isSensitivePath(realPath, this.#home)) return null
+    const isItsOwn = this.#isFromPhone(realPath)
+    if (!isItsOwn && isSensitivePath(realPath, this.#home)) return null
     let fd: number | null = null
     try {
       fd = openSync(realPath, constants.O_RDONLY | constants.O_NONBLOCK)
       const info = fstatSync(fd)
-      if (!info.isFile() || info.size <= 0 || info.size > this.#maxBytes) return null
+      if (!info.isFile() || info.size <= 0 || info.size > (isItsOwn ? MAX_UPLOAD_BYTES : this.#maxBytes)) return null
       if ((info.mode & 0o111) !== 0) return null
       const sniffLen = Math.min(info.size, 512)
       const sniff = Buffer.allocUnsafe(sniffLen)
       const read = readSync(fd, sniff, 0, sniffLen, 0)
-      const detected = detectFileType(realPath, sniff.subarray(0, read))
+      const detected = detectFileType(realPath, sniff.subarray(0, read)) ?? (isItsOwn ? ANY_TYPE : null)
       if (!detected) return null
       // Another id once the file has changed, or the phone would go on showing what it has.
       const id = createHmac('sha256', this.#secret() ?? this.#untilRestart)
@@ -252,6 +271,27 @@ export class RemoteFiles {
     }
   }
 
+  /** A file the phone brought, for the phone. Null when it is not here any more, or never came from there. */
+  brought(path: string): ChatFile | null {
+    try {
+      if (!this.#isFromPhone(realpathSync(path))) return null
+    } catch {
+      return null
+    }
+    const entry = this.authorizePath(path)
+    return entry && shownOf(entry)
+  }
+
+  #isFromPhone(realPath: string): boolean {
+    const folder = this.#fromPhone()
+    if (!folder) return false
+    try {
+      return realPath.startsWith(`${realpathSync(folder)}${sep}`)
+    } catch {
+      return false
+    }
+  }
+
   /**
    * Replaces authorized local file references inside Markdown prose with opaque `hobkin-file://<id>`
    * URLs and collects their `ChatFile` descriptors. Leaves fenced code blocks untouched so code
@@ -261,10 +301,7 @@ export class RemoteFiles {
     if (!raw || (!raw.includes('/') && !raw.includes('file://'))) return { text: raw, files: [] }
     const found = new Map<string, ChatFile>()
     const record = (entry: AuthorizedFile): ChatFile => {
-      const pub: ChatFile = {
-        id: entry.id, name: entry.name, mime: entry.mime, bytes: entry.bytes, kind: entry.kind,
-        ...(entry.width && entry.height && { width: entry.width, height: entry.height }),
-      }
+      const pub = shownOf(entry)
       found.set(entry.id, pub)
       return pub
     }

@@ -3,6 +3,7 @@ import { check, epochNumber, hex, isObject, parseWireObject, uuid, voiceMode, ty
 import { checkCallControl, type FrameId } from './calls.ts'
 import { checkFileControl, checkListControl, isRemoteEngine, isRemoteId, MESSAGE_BYTES } from './messaging.ts'
 import { noticePhone } from './notices.ts'
+import { checkUploadControl, checkUploadIds } from './uploads.ts'
 
 export interface EpochIdentity { hostDeviceId: string; clientDeviceId: string; sessionId: string; epoch: number }
 export interface EpochKeys { transcriptHash: Uint8Array; c2hKey: Uint8Array; h2cKey: Uint8Array; c2hNoncePrefix: Uint8Array; h2cNoncePrefix: Uint8Array }
@@ -154,11 +155,12 @@ function validateControl(plaintext: Buffer, direction: Direction, expectedSeq: n
           m.images.length > 0 &&
           m.images.length <= 4 &&
           m.images.every((id) => utf8(id, 64)))
+      checkUploadIds(m.files)
       const hasImages = Array.isArray(m.images) && m.images.length > 0
       const textOk =
         typeof m.text === 'string' &&
         Buffer.byteLength(m.text) <= MESSAGE_BYTES &&
-        (hasImages || m.text.length > 0)
+        (hasImages || m.files !== undefined || m.text.length > 0)
       check(
         utf8(m.agent_id, 64) &&
           /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/.test(m.agent_id) &&
@@ -187,12 +189,13 @@ function validateControl(plaintext: Buffer, direction: Direction, expectedSeq: n
           m.images.length > 0 &&
           m.images.length <= 4 &&
           m.images.every((id) => utf8(id, 64)))
+      checkUploadIds(m.files)
       const hasImages = Array.isArray(m.images) && m.images.length > 0
       const textOk =
         typeof m.text === 'string' &&
         Buffer.byteLength(m.text) <= MESSAGE_BYTES &&
         // With an engine picked, the agent may wait for its first message.
-        (hasImages || m.text.length > 0 || m.engine !== undefined)
+        (hasImages || m.files !== undefined || m.text.length > 0 || m.engine !== undefined)
       check(
         textOk &&
           imagesOk &&
@@ -249,6 +252,8 @@ function validateControl(plaintext: Buffer, direction: Direction, expectedSeq: n
     case 'list_data': from('h2c'); lease(); checkListControl(m); break
     case 'file_request': case 'file_cancel': case 'file_ack': from('c2h'); lease(); uuid(m.transfer_id); checkFileControl(m); break
     case 'file_chunk': case 'file_error': from('h2c'); lease(); uuid(m.transfer_id); checkFileControl(m); break
+    case 'upload_open': case 'upload_piece': case 'upload_cancel': from('c2h'); lease(); checkUploadControl(m); break
+    case 'upload_state': from('h2c'); lease(); checkUploadControl(m); break
     case 'call_open': case 'call_hold': case 'call_close': from('c2h'); lease(); checkCallControl(m); break
     case 'call_state': from('h2c'); lease(); checkCallControl(m); break
     case 'notice_register': from('c2h'); lease(); noticePhone(m); break

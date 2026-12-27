@@ -77,6 +77,8 @@ interface RelayOptions extends DeviceApiOptions {
   disconnected?: (code: number) => void
   /** Someone talks, so a dead line matters now. */
   isCalling?: () => boolean
+  /** So many bytes went to the relay, or came from it. */
+  passed?: (bytes: number) => void
   dial?: (url: string, headers: Record<string, string>) => WebSocket
 }
 export interface RelayPeerHandler {
@@ -154,6 +156,7 @@ export class OutboundRelay {
         if (this.#socket !== ws) return
         try {
           const bytes = Buffer.isBuffer(data) ? data : Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data)
+          o.passed?.(bytes.length)
           if (binary) {
             if (!this.#ready || bytes.length < 64 || bytes.length > 16384) throw Error('Invalid frame')
             this.#peer?.binary(bytes)
@@ -213,6 +216,13 @@ export class OutboundRelay {
   get connecting() {
     return this.#controller !== null && !this.#ready
   }
+  /** How much the relay carries for this Mac's account in a day. Null when the server does not say. */
+  async dailyBytes(): Promise<number | null> {
+    const response = await signedDeviceRequest(this.#options, 'GET', '/api/v1/accounts/me', undefined, AbortSignal.timeout(10_000))
+    const account: unknown = await response.json()
+    const bytes = isObject(account) && isObject(account.entitlement) ? account.entitlement.relay_daily_bytes : null
+    return typeof bytes === 'number' && bytes > 0 ? bytes : null
+  }
   get ready() {
     return this.#ready
   }
@@ -246,6 +256,7 @@ export class OutboundRelay {
       this.close()
       throw Error('Relay unavailable')
     }
+    this.#options.passed?.(data.length)
     ws.send(data, { binary: typeof data !== 'string' }, (err) => {
       if (err && this.#socket === ws) this.close()
     })
@@ -751,10 +762,11 @@ export function bindRemoteVoice(
                 const images = Array.isArray(msg.images)
                   ? msg.images.filter((id): id is string => typeof id === 'string' && id.length > 0)
                   : undefined
+                const files = msg.files as string[] | undefined
                 if (
                   !agentId ||
                   !messageId ||
-                  (!text && (!images || images.length === 0)) ||
+                  (!text && !files && (!images || images.length === 0)) ||
                   !lease.principal.grants.includes('chat') ||
                   !lease.principal.grants.includes('agents_read')
                 ) {
@@ -789,7 +801,7 @@ export function bindRemoteVoice(
                 // The answer leaves before the conversation that shows the message, so the phone knows its own.
                 const release = row.phone?.hold(agentId)
                 void media
-                  .sendToAgent(agentId, text, images, { messageId, ...(typeof msg.report === 'string' ? { report: msg.report } : {}) })
+                  .sendToAgent(agentId, text, images, { messageId, ...(typeof msg.report === 'string' ? { report: msg.report } : {}), ...(files ? { files } : {}) })
                   .then((receipt) => {
                     if (lease.principal.signal.aborted) return
                     guard()
@@ -834,9 +846,10 @@ export function bindRemoteVoice(
                 const images = Array.isArray(msg.images)
                   ? msg.images.filter((id): id is string => typeof id === 'string' && id.length > 0)
                   : undefined
+                const files = msg.files as string[] | undefined
                 if (
                   !requestId ||
-                  (!text && !msg.engine && (!images || images.length === 0)) ||
+                  (!text && !msg.engine && !files && (!images || images.length === 0)) ||
                   !lease.principal.grants.includes('chat') ||
                   !lease.principal.grants.includes('agents_read')
                 ) {
@@ -874,6 +887,7 @@ export function bindRemoteVoice(
                     ...(title ? { title } : {}),
                     ...(cwd ? { cwd } : {}),
                     ...(images?.length ? { images } : {}),
+                    ...(files ? { files } : {}),
                   })
                   .then((started) => {
                     if (lease.principal.signal.aborted) return
