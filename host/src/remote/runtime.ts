@@ -1,5 +1,6 @@
 import { CONFERENCES_FEATURE, FILES_FEATURE, MESSAGING } from '#shared/remote/messaging.ts'
 import { CALLS_FEATURE } from '#shared/remote/calls.ts'
+import { HISTORY_FEATURE } from '#shared/remote/history.ts'
 import { NOTICES_FEATURE } from '#shared/remote/notices.ts'
 import { UPLOADS_FEATURE } from '#shared/remote/uploads.ts'
 import { HOST_BOOT } from './phone.ts'
@@ -30,6 +31,8 @@ export interface SessionOptions {
   conferences?: () => boolean
   /** This Mac takes files from the phone. */
   uploads?: boolean
+  /** This Mac has a History for the phone, which may close agents and open them again. */
+  history?: boolean
   /** This Mac keeps a call for a phone that lost its line. */
   calls?: boolean
   /** Whether it may still: the phone is paired, and nothing was switched off or changed since. */
@@ -111,6 +114,7 @@ export class SessionChannel extends Lifetime {
         ...(this.transport.calls ? [CALLS_FEATURE] : []),
         ...(this.lease.principal.grants.includes('agents_read') && this.transport.conferences?.() ? [CONFERENCES_FEATURE] : []),
         ...(this.lease.principal.grants.includes('agents_read') && this.lease.principal.grants.includes('chat') && this.transport.uploads ? [UPLOADS_FEATURE] : []),
+        ...(this.lease.principal.grants.includes('agents_read') && this.lease.principal.grants.includes('chat') && this.transport.history ? [HISTORY_FEATURE] : []),
       ],
       host_boot: HOST_BOOT,
       mode: this.lease.mode,

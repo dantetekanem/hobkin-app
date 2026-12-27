@@ -1,14 +1,17 @@
 import { createHash } from 'node:crypto'
 import { dreamWakeOf, scheduleWakeOf } from '#shared/hobkins/wake.ts'
 import { MAIN_ACTIVITY, type ActivityEntry } from '#shared/protocol/activity.ts'
+import type { HistoryConversation } from '#shared/commands/registry.ts'
 import type { HobkinConversation, HobkinSummary, HobkinTurn } from '#shared/protocol/hobkins.ts'
 import type { ChatMessage } from '#shared/protocol/snapshot.ts'
 import { categoryLabel, compareCategories } from '#shared/reports/categories.ts'
 import { categoryOf, countsAsRead, isReport, kindOf, readerParts, sourceOf, summaryOf, toneOf, triageOf, type Report } from '#shared/reports/report.ts'
 import { readerHeadline, shouldLeadWithShort } from '#shared/reports/reader.ts'
+import { isPastId } from '#shared/remote/history.ts'
 import { filesInMessage } from '#shared/remote/uploads.ts'
 import { listNamed, type ChatFile, type ChatItem, type LaunchItem, type RemoteActionItem, type RemoteActivityItem, type RemoteRoutineItem, type ReportHead, type ReportItem, type UsageItem } from '#shared/remote/messaging.ts'
 import { RemoteFiles } from './files.ts'
+import type { PhoneHistory } from './history.ts'
 import { GONE, keyed, type ListContent } from './lists.ts'
 import { safeRemoteActivity, safeRemotePreviewText, visibleMetadata, type RemoteAgentRow } from './principal.ts'
 import { isOut, Subagents, type Subagent, type SubagentSource } from './subagents.ts'
@@ -38,6 +41,8 @@ export interface ContentsOptions {
   lastUsage?: () => Omit<UsageItem, 'key'> | null
   /** Refreshes subscription usage (cached up to 2 minutes by hobkin). */
   readUsage?: () => Promise<Omit<UsageItem, 'key'>>
+  /** All conversations there were. */
+  history?: Pick<PhoneHistory, 'list' | 'past'>
   /** Something that was still being read is there now. */
   changed: () => void
   /** Authorized local file registry for chat/report downloads. */
@@ -142,6 +147,8 @@ export class RemoteContents {
   #launchLoads = false
   #usage: { at: number; content: ListContent } | null = null
   #usageLoads = false
+  /** What was made of each earlier conversation, for as long as it is kept. */
+  readonly #past = new WeakMap<HistoryConversation, ListContent>()
 
   constructor(options: ContentsOptions) {
     this.#options = options
@@ -159,12 +166,14 @@ export class RemoteContents {
       if (name.kind === 'usage') return this.#usageNow()
       if (name.kind === 'actions') return snapshot ? this.#actions(snapshot) : undefined
       if (name.kind === 'routines') return snapshot ? this.#routines(snapshot) : undefined
+      if (name.kind === 'history') return snapshot ? this.#history(snapshot) : undefined
       return snapshot ? this.#reports(snapshot) : undefined
     }
     if (!snapshot) return undefined
     if (name.kind === 'report') return this.#report(snapshot, name.id)
     if (name.kind === 'activity') return this.#activity(snapshot, name.id)
     if (name.id === 'main') return this.#mainChat(snapshot)
+    if (isPastId(name.id)) return this.#pastChat(name.id)
     const hobkin = snapshot.hobkins?.find((row) => isRow(row) && row.id === name.id) as HobkinSummary | undefined
     if (hobkin) return this.#hobkinChat(hobkin)
     this.#chats.delete(name.id)
@@ -260,6 +269,31 @@ export class RemoteContents {
       start: rows.length < MAIN_KEPT,
       ...(thread ? { thread: createHash('sha256').update(thread).digest('hex').slice(0, 12) } : {}),
     }
+  }
+
+  /** Read again when the main conversation is another or its turn ended, or when something of an agent changed. */
+  #history(snapshot: PhoneSnapshot): ListContent | undefined {
+    const { history, mainThread } = this.#options
+    if (!history) return GONE
+    const agents = (snapshot.hobkins ?? []).filter(isRow).map((row) => [row.id, row.title, row.turns, row.state, (row.last as HobkinSummary['last'])?.at])
+    return history.list(JSON.stringify([mainThread(), snapshot.busy === true, agents]))
+  }
+
+  /** An earlier conversation of Companion's, to read. It never changes. */
+  #pastChat(id: string): ListContent | undefined {
+    const past = this.#options.history ? this.#options.history.past(id) : null
+    if (!past) return past === null ? GONE : undefined
+    const known = this.#past.get(past)
+    if (known) return known
+    const made: KeptChat['made'] = new Map()
+    const items = past.messages.flatMap(({ id: entry, role, text, at, images, about }, index): ChatItem[] => {
+      if (role === 'bashExecution') return []
+      const item = this.#item(made, id, entry ?? `m${index}`, role, text, { at: moment(at), images, about: about ? remoteLine(about, 'A report', 200) : undefined })
+      return item ? [item] : []
+    })
+    const content: ListContent = { items, start: past.earlier === 0 }
+    this.#past.set(past, content)
+    return content
   }
 
   #hobkinChat(row: HobkinSummary): ListContent | undefined {

@@ -335,6 +335,19 @@ test('every sub-agent at work reaches the phone under its agent, whatever its sp
   assert.deepEqual([two.since, two.doing, four.doing, four.activity], [MS, 'Running a command', undefined, 'Reading the relay'])
 })
 
+test('the phone lists agents and who works for them: no job, and Companion once, also while it answers', () => {
+  const helpers = (name: string) => [{ key: name, name, state: 'running', from: 'teams' }]
+  const snapshot = {
+    busy: true,
+    hobkins: [hobkin({ id: 'a0000001', state: 'working', run: 'hobkin:a0000001:3' })],
+    runs: [{ id: 'main:7', kind: 'main', title: 'Conversation', state: 'running' }, { id: 'job-1', kind: 'scheduled', title: 'Email follow-ups', state: 'running' }],
+    teamsAgents: { 'hobkin:a0000001:3': helpers('one'), '#main': helpers('two'), 'job-1': helpers('three'), 'job-2': helpers('four') },
+  } as never
+  const titles = (options?: { withJobs: boolean }) => projectSnapshotAgents(reader(), snapshot, options).map(({ title }) => title)
+  assert.deepEqual(titles({ withJobs: false }), ['Main Hobkin', 'Fix the relay', 'two', 'one'])
+  assert.deepEqual(titles(), ['Main Hobkin', 'Fix the relay', 'Email follow-ups', 'two', 'one', 'three', 'four'], 'the voice still knows what runs')
+})
+
 test('sub-agents come after every agent, those at work first, so no agent is lost when an update is full', () => {
   const agents = Array.from({ length: 6 }, (_, n) => hobkin({ id: `a000000${n}`, state: 'working', run: `run-${n}` }))
   const teamsAgents = Object.fromEntries(agents.map((_, n) => [`run-${n}`, Array.from({ length: 10 }, (_, k) => ({ key: `k${k}`, name: `h${k}`, state: k < 5 ? 'done' : 'running', from: 'teams', task: 'word '.repeat(200) }))]))

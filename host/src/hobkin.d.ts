@@ -49,6 +49,8 @@ declare module 'hobkin/src/cli/application.mjs' {
     takeBack?(id: string): Promise<{ unsent: TakenBack[] }>
     reopen?(id: string): Promise<{ ok: true }>
     end(id: string): Promise<{ ok: true }>
+    /** With `idle` it ends only a hobkin that does nothing: one with a turn in flight goes on, and `ok` is false. Once `signal` is aborted it ends nothing. */
+    end(id: string, how: { idle?: boolean; signal?: AbortSignal }): Promise<{ ok: boolean }>
     rename(id: string, title: string): Promise<HobkinSummary>
     /** The hobkins named only by their first message, each with the words a better title is made from. */
     toTitle(): Promise<{ id: string; words: string[] }[]>
@@ -327,6 +329,8 @@ declare module 'hobkin/src/cli/application.mjs' {
     /** Full Action Items & reminder controller shared with `hobkin_action_items` and Voice Mode. */
     handleActionItems?(request: import('hobkin/src/cli/action-item-tool.mjs').ActionItemRequest): Promise<Record<string, unknown>>
     refresh(): Promise<HobkinSnapshot>
+    /** A refresh under way, which may have read the state before a change just made. */
+    readonly refreshing?: Promise<unknown> | null
     close(options?: { letFinish?: boolean; beforeUnlock?: () => void | Promise<void> }): Promise<void>
   }
 

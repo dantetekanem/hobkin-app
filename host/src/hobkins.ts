@@ -76,6 +76,13 @@ function catalogChoice(models: ModelsState | null, model: string | undefined) {
   return models?.models.find((choice) => `${choice.provider}/${choice.id}` === model)
 }
 
+/** Ends one, and closes what the host kept open for it. False when it was to end only an idle one, and it works. */
+export async function endHobkin(hobkins: DurableHobkins, id: string, { data, onEnd }: Pick<HobkinsSeat, 'data' | 'onEnd'>, how: { idle?: boolean; signal?: AbortSignal } = {}): Promise<boolean> {
+  const { ok } = await hobkins.end(id, how)
+  if (ok && onEnd && data) onEnd(join(data(), 'hobkins', `${id}.jsonl`))
+  return ok
+}
+
 export function hobkinHandlers({ app, data, externalCompute = false, claudeMissing, antigravityMissing, antigravityModels, onEnd, modelProblem, autoresearchMissing, tierOverrides, models, home = homedir(), images: attached, brief }: HobkinsSeat): HobkinHandlers {
   const durable = (): DurableHobkins => {
     const hobkins = app().hobkins
@@ -350,9 +357,8 @@ export function hobkinHandlers({ app, data, externalCompute = false, claudeMissi
       return hobkins.reopen(id)
     }),
     'hobkin.end': ({ id }) => ask(async (hobkins) => {
-      const result = await hobkins.end(id)
-      if (onEnd && data) onEnd(join(data(), 'hobkins', `${id}.jsonl`))
-      return result
+      await endHobkin(hobkins, id, { data, onEnd })
+      return { ok: true }
     }),
     'hobkin.dequeue': ({ id }) => ask(async (hobkins) => {
       if (!hobkins.takeBack) throw new Unavailable('This hobkin cannot take messages back from a hobkin yet. Restart the app to load it.')

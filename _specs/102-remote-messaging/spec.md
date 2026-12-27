@@ -11,7 +11,7 @@
 # The iPhone follows the Mac like a messaging app
 
 ## Outcome
-The paired iPhone keeps up with the Mac's conversations, reports and launch choices the way a messaging app does. It keeps what it has read, says what it already has, and gets only what is new. While the app is open a new message arrives by itself, whole, however long it is. A message sent from the phone reaches its agent once, even when the connection drops in the middle, and so do the files and videos with it. A report can be read on the phone and talked over with hobkin, and a new agent starts there on the same choices as the New hobkin window.
+The paired iPhone keeps up with the Mac's conversations, reports and launch choices the way a messaging app does. It keeps what it has read, says what it already has, and gets only what is new. While the app is open a new message arrives by itself, whole, however long it is. A message sent from the phone reaches its agent once, even when the connection drops in the middle, and so do the files and videos with it. A report can be read on the phone and talked over with hobkin, and a new agent starts there on the same choices as the New hobkin window. An agent can be closed there too, and opened again from History.
 
 ## Decisions
 
@@ -20,7 +20,7 @@ The paired iPhone keeps up with the Mac's conversations, reports and launch choi
 - Every control from before stays as it is, for the app already on a phone. All of the controls below carry `lease_id`, need the `agents_read` scope (sending and starting also need `chat`), and live and die with the lease, like everything else in `096`.
 
 ### A followed list
-One mechanism carries everything the phone keeps: `chat/<agent-id>` (`chat/main`, `chat/<8 hex>`, `chat/<run-id>`), `reports`, `report/<report-id>` and `launch`. A list is items, oldest first. Each item has an `id` that stays the same for its whole life and a `key`, the first 12 hex characters of the SHA-256 of its content, so a changed item has a new key under the same id.
+One mechanism carries everything the phone keeps: `chat/<agent-id>` (`chat/main`, `chat/<8 hex>`, `chat/<run-id>`), `chat/past-<16 hex>`, `history`, `reports`, `report/<report-id>` and `launch`. A list is items, oldest first. Each item has an `id` that stays the same for its whole life and a `key`, the first 12 hex characters of the SHA-256 of its content, so a changed item has a new key under the same id.
 
 Phone to Mac:
 - `list_open {list, open, have, limit?}`: follow this list. `open` is a number the phone raises by one for each open in a session, one count over all lists, from 1. Only the newest open of a list is answered. `have` is the phone's checkpoint: the keys it holds, oldest first, written one after another with nothing between them (at most 1,000). `limit` (1 to 1,000) asks for at least that many of the newest items. Opening a list again starts it over.
@@ -73,7 +73,17 @@ Mac to phone:
 - `agent_start` takes `engine`: `{kind: "tier", tier}`, `{kind: "claude", model, effort}` or `{kind: "antigravity", model, effort}`, and may then have no text: the agent waits for its first message. A tier runs where the user sends that tier. An `engine` left out means High, as before.
 - `launch` has one item: `{key, id, tiers: [{id, label, detail}], claude?, antigravity?, folders: [{id, label}]}`. `claude` and `antigravity` are there when installed: `{models: [{id, label, efforts?}], efforts: [{id, label}], model, effort}`, starting on the settings of their tile. Folders are Home (`~`) and the projects hobkin knows, by name, never by path.
 
+### Closing an agent, and History
+- `features` says `history-1` when the phone may also write to agents. `agent_close {request_id, agent_id, stop?}` ends a durable agent as Close does on the Mac. `agent_close_result {request_id, agent_id, status, error_code?}` answers `closed`, `working`, `denied` or `error`. One that is closed already counts as `closed`.
+- Without `stop` the Mac ends only an agent that does nothing. It looks and ends in one step, so a turn that begins at that moment is not cut off. An agent at work, or with sub-agents still at work, goes on, and the answer is `working`. `stop: true` is the user's yes to closing it all the same.
+- The phone asks once and never repeats it by itself. The Mac ends nothing for a connection it knows to be over, and it takes the next one only once the one before is over. So nothing from before can close an agent that the phone still shows when it is back.
+- `agent_reopen {request_id, agent_id}` opens an agent again where it was, and `agent_reopen_result` says `open`, `denied` or `error`. `error_code` is `closing` while its last turn still ends, `full` when hobkin has as many agents open as it takes, and `unavailable` when its saved conversation is gone. For both, `not_found` is an agent that is not there or that the phone may not see.
+- Each answer goes out after the agents list that shows the change.
+- `history` has what the Mac's History has, whoever spoke last at the end: `{key, id, title, at, messages, source}`. `id` is an agent's, or `main` for Companion's conversation of now, or `past-` and 16 hex characters for an earlier one of Companion's. `source` is `main`, `agent`, `claude` or `antigravity`. The list is read again when an agent or Companion's conversation changed, and every 3 seconds while a title is still being made.
+- `chat/past-<16 hex>` is an earlier conversation of Companion's, to read: its newest 400 messages. The id is made from the name of its file, which never leaves the Mac, and is only ever looked up. The Mac follows 4 of these at once at most.
+
 ### Agent rows
+- The rows are agents and who works for them. A job that runs in the background has none: nobody talks to it, and its result is a report. Companion's own turn is a run too, and is not listed beside Companion. The voice still knows the jobs. Until 2026-12-27 the phone listed both.
 - `agents_snapshot` rows may carry `at`, `since` (when its turn began), `unread`, `doing` (what it does now, in a few words) and `helpers` (how many sub-agents work for it). `source` is `claude` or `antigravity` for an agent that runs there, by the rule of the Mac's own list: the engine of a durable hobkin, or where the host sent the run. The phone draws the crab or the star beside it. `unread` is left out for main: the phone tells that from its copy. Order: main, working, unread, then the newest. A title is cut with "…" when it is too long, never replaced. The voice model keeps getting the stricter labels.
 - An update holds 32 rows. When there are more, who works or has something unread comes before who is done, and sub-agents get the rows left over. Sub-agents of an agent or a job the phone may not see stay off it too.
 - A sub-agent has a row under its agent (`parent_id`): each one of the turn the agent is in, and of its earlier turns those still at work, since they can outlive their turn. The main chat's and hobkin's own helpers count as well. `helpers` counts the ones at work. Sub-agents come after all agents, those at work first, so a full update loses none of the agents. Their `since` is when they started.
@@ -87,7 +97,7 @@ Mac to phone:
 ## Out of scope
 - Notifications while the app is closed: 104-phone-notifications.
 - Two phones at once, and a phone during a voice call on the Mac: one remote session, as in `096`.
-- Answering an agent's question sheet, stopping or ending an agent from the phone.
+- Answering an agent's question sheet, and stopping its turn without closing it.
 - Showing on the phone the images that were added to a message on the Mac. A message says how many it had.
 
 ## Acceptance
@@ -113,6 +123,9 @@ Mac to phone:
 - A20. A file that the user took back leaves nothing on the Mac, unless an agent already has it. One that nobody sent within a day goes too.
 - A21. The Mac refuses what is too large, what is out of step and what would use up the relay's day, and says why.
 - A22. The phone sees its own message as it wrote it, with its files, and never the path of one.
+- A23. The phone's list has agents and who works for them, and nothing else. Companion is there once, also while it answers.
+- A24. An agent at work is closed from the phone only when the user said yes to that. Each time the user asks closes it once at most, and nothing asked over one connection closes anything once there is the next.
+- A25. History on the phone has the conversations of the Mac's History that the phone may see. An agent from there goes on where it was, or the phone learns why not. An earlier conversation of Companion's opens to read.
 
 ## Proof
 - A1. `host/test/remote-lists.test.ts` › "a chat opens with its newest messages whole, and a long one crosses in frames the relay takes"
@@ -137,6 +150,9 @@ Mac to phone:
 - A20. `host/test/remote-uploads.test.ts` › "a file the user takes back leaves nothing, unless an agent has it"; "what nobody sent within a day goes with the first file after a restart, and nothing else does"
 - A21. `host/test/remote-uploads.test.ts` › "the Mac refuses what is too large, too much for the day, or out of step, and says why"; "a phone that sends more than the window allows is stopped"; "only what the contract has reaches the store, and only from a phone that may write to agents"; "what goes through the relay in a day is counted, over restarts too, and a file never takes the last fifth"; "the Mac counts every byte the relay carries, both ways, and reads what a day may take from its account"
 - A22. `host/test/remote-uploads.test.ts` › "the phone gets its words back without the paths, and each file as one it can open"; "the name of a file is safe in a path and in a message, whatever the phone called it"
+- A23. `host/test/remote-messages.test.ts` › "the phone lists agents and who works for them: no job, and Companion once, also while it answers"
+- A24. `packages/hobkin/test/cli-hobkins.test.mjs` › "ending one only when it does nothing leaves its turn alone, and never stops one that begins meanwhile"; `host/test/remote-history.test.ts` › "an agent is closed when it does nothing, or when the user said yes to stopping it"; "a phone that may not write, or a Mac without it, closes nothing, and no answer follows a phone that is gone"; model `RemoteClose` in `_specs/tla/remote/`, proved with `tlapm --strict`
+- A25. `host/test/remote-history.test.ts` › "on a whole Mac, the phone closes an agent, finds it in History and opens it again"; "History on the phone has every conversation the user may see, the newest last, without a file name"; "an earlier conversation of Companion opens to read, and no other name does"; `packages/hobkin/test/cli-hobkins.test.mjs` › "a conversation that cannot be opened again yet, or at all, says which of the two it is"
 
 ## Steps
 - [x] S1 (A11). The models and their proofs.
@@ -147,3 +163,4 @@ Mac to phone:
 - [x] S6 (A16). Who works for an agent, and what each one does.
 - [x] S7 (A17, A18). Copies of pictures for the phone's screen, and ids that last.
 - [x] S8 (A19, A20, A21, A22). Files and videos from the phone.
+- [x] S9 (A23, A24, A25). Only agents in the list, closing them, and History.

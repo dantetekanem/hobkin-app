@@ -42,16 +42,16 @@ const ID_MOST = 256
 export const isRemoteId = (value: unknown): value is string =>
   typeof value === 'string' && value.trim().length > 0 && value.length <= ID_MOST && !/[\u0000-\u001f\u007f]/.test(value)
 
-export type ListName = { kind: 'conference' | 'chat' | 'report' | 'activity'; id: string } | { kind: 'conferences' | 'reports' | 'launch' | 'usage' | 'actions' | 'routines' }
+export type ListName = { kind: 'conference' | 'chat' | 'report' | 'activity'; id: string } | { kind: 'conferences' | 'reports' | 'launch' | 'usage' | 'actions' | 'routines' | 'history' }
 
-/** What a list's name says: `chat/<agent>`, `report/<report>`, `activity/<agent>`, `conferences`, `conference/<uuid>`, `reports`, `launch`, `usage`, `actions` or `routines`. Null for any other. */
+/** What a list's name says: `chat/<agent>`, `report/<report>`, `activity/<agent>`, `conferences`, `conference/<uuid>`, `reports`, `launch`, `usage`, `actions`, `routines` or `history`. Null for any other. */
 export function listNamed(name: unknown): ListName | null {
   if (name === 'conferences') return { kind: name }
   if (typeof name === 'string' && name.startsWith('conference/')) {
     const id = name.slice('conference/'.length)
     return isConferenceId(id) ? { kind: 'conference', id } : null
   }
-  if (name === 'reports' || name === 'launch' || name === 'usage' || name === 'actions' || name === 'routines') return { kind: name }
+  if (name === 'reports' || name === 'launch' || name === 'usage' || name === 'actions' || name === 'routines' || name === 'history') return { kind: name }
   const [, kind, id] = typeof name === 'string' ? /^(chat|report|activity)\/(.+)$/s.exec(name) ?? [] : []
   return isRemoteId(id) ? { kind: kind as 'chat' | 'report' | 'activity', id } : null
 }

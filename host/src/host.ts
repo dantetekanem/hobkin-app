@@ -36,7 +36,10 @@ import { MESSAGE_BYTES, type RemoteEngine } from '#shared/remote/messaging.ts'
 import { choicesFromPi } from '#shared/tiers/from-pi.ts'
 import { fromHost } from '#shared/tiers/host-tiers.ts'
 import { lastPlans as readLastPlans, readPlans as readPlanUsage } from 'hobkin/src/cli/plan-usage.mjs'
+import { agentClosing } from './remote/closing.ts'
 import { moment, phoneRows, RemoteContents, usageItemFromReading } from './remote/contents.ts'
+import { PhoneHistory } from './remote/history.ts'
+import { isOut, Subagents } from './remote/subagents.ts'
 import { RemoteFiles } from './remote/files.ts'
 import { PhoneFiles } from './remote/uploads.ts'
 import { RelayDay } from './remote/allowance.ts'
@@ -156,7 +159,7 @@ import { ActivityKeeper } from './activity.ts'
 import { agentHandlers } from './agents.ts'
 import { AgentScheduleReader, scheduleEnvironmentOf, scheduleHandlers, scheduleOperationsOf, scheduleRunsOf } from './schedules.ts'
 import { memoryHandlers, memoryOperationsAt } from './memories.ts'
-import { hobkinHandlers, type HobkinsSeat } from './hobkins.ts'
+import { endHobkin, hobkinHandlers, type HobkinsSeat } from './hobkins.ts'
 import { autoresearchHandlers, autoresearchMissing } from './autoresearch.ts'
 import { routineHandlers } from './routines.ts'
 import { routineTemplateHandlers } from './routine-templates.ts'
@@ -894,7 +897,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     file: () => join(resolveDataRoot(root), 'client', 'agent-briefs.json'),
     log: (line, error) => log(`${line}${error ? ` ${error instanceof Error ? error.message : String(error)}` : ''}`),
   })
-  const history = new History(root, () => (owner.app?.runtime.main as { sessionFile?: string } | undefined)?.sessionFile, undefined, titles, () => owner.app?.runtime.state())
+  const history = new History(root, () => (owner.app?.runtime.main as { sessionFile?: string } | undefined)?.sessionFile, undefined, titles, () => (owner.app ? runtimeDocument(owner.app.runtime) : undefined))
   const sync = new StateSync(facts())
   // Each window's state messages: whole feeds for a window from before, and for one that reads tails only the jobs it watches.
   const windows = new Windows({ sync })
@@ -2182,6 +2185,27 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     file: () => join(owner.app?.runtime.directory ?? dataRootPath, 'client', 'relay-day.json'),
     read: async () => registeredRelay?.dailyBytes() ?? null,
   })
+  const phoneClosing = agentClosing({
+    kept: async (id) => (await runtimeDocument(hobkin().runtime)).hobkins?.[id],
+    hasHelpersOut: (id, { run }) => new Subagents(mergedRemoteSnapshot() ?? {}).of(id, run).some(isOut),
+    end: async (id, how) => {
+      const isEnded = await endHobkin(hobkin().hobkins!, id, { data: () => hobkin().runtime.directory, onEnd: agentChoices.onEnd }, how)
+      if (isEnded) {
+        log(`Remote phone: closed agent ${id}`)
+        phoneNotices?.read(id)
+      }
+      return isEnded
+    },
+    reopen: async (id) => {
+      await hobkin().hobkins!.reopen!(id)
+      log(`Remote phone: opened agent ${id} again`)
+    },
+    shown: async () => {
+      // A refresh under way read the state before this change.
+      await hobkin().refreshing?.catch(() => {})
+      await hobkin().refresh()
+    },
+  })
   const phoneContents = new RemoteContents({
     snapshot: mergedRemoteSnapshot,
     mainThread: () => (owner.app?.runtime.main as { sessionId?: string } | null | undefined)?.sessionId,
@@ -2202,6 +2226,12 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       const reading = await readPlanUsage(owner.app?.runtime.directory ?? resolveDataRoot(root))
       return usageItemFromReading(reading)
     },
+    history: new PhoneHistory({
+      list: () => history.list(),
+      open: (file) => history.open(file),
+      agents: async () => (await runtimeDocument(hobkin().runtime)).hobkins ?? {},
+      changed: () => voiceBridge?.phoneListsChanged(),
+    }),
     changed: () => voiceBridge?.phoneListsChanged(),
     files: new RemoteFiles({ secret: () => remoteOwner?.identity.fileSecret ?? null, fromPhone: () => phoneFiles.folder }),
   })
@@ -2210,6 +2240,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     get conferences() { return loadedIntegrations.phoneConferences },
     rows: (rows) => phoneRows(rows, mergedRemoteSnapshot(), activityNow),
     files: phoneContents.files,
+    closing: phoneClosing,
     uploads: { files: phoneFiles, hasRoomFor: (bytes) => relayDay.hasRoomFor(bytes) },
     markRead: async (ids) => {
       const listed = phoneContents.listed(ids)
@@ -2437,9 +2468,9 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
         title: displayLabel(h.title, `Agent ${h.id.slice(0, 8)}`),
         state: h.state,
       })),
-    listRemoteAgents: async (principal: RemoteVoicePrincipal) => {
+    listRemoteAgents: async (principal: RemoteVoicePrincipal, options?: { withJobs?: boolean }) => {
       requireLivePrincipal(principal)
-      return projectSnapshotAgents(principal, mergedRemoteSnapshot())
+      return projectSnapshotAgents(principal, mergedRemoteSnapshot(), options)
     },
     readRemoteAgent: async (id: string, principal: RemoteVoicePrincipal) => {
       requireLivePrincipal(principal)

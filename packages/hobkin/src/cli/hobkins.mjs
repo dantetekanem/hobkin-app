@@ -466,7 +466,7 @@ const summaryOf = (record, runs, now) => {
 
 function requireRoom(records) {
   if (Object.values(records).filter(record => record.state !== 'ended').length >= MOST_HOBKINS) {
-    throw Error(`There are already ${MOST_HOBKINS} hobkins. End one first.`);
+    throw Object.assign(Error(`There are already ${MOST_HOBKINS} hobkins. End one first.`), { code: 'HOBKINS_FULL' });
   }
 }
 
@@ -1623,11 +1623,13 @@ export class Hobkins {
 
   /**
    * The user's alone. It stops the turn in flight, closes the process kept for its next turn and closes the canvas, and
-   * the conversation file stays. Messages waiting for it go with it.
+   * the conversation file stays. Messages waiting for it go with it. With `idle` it ends only a hobkin that does nothing:
+   * one with a turn in flight goes on, and the answer is `ok: false`. Looking and ending are one step, so no turn begins
+   * between the two. Once `signal` is aborted it ends nothing.
    */
-  end(id) { return this.#end(id); }
+  end(id, { idle = false, signal } = {}) { return this.#end(id, undefined, undefined, { idle, signal }); }
 
-  async #end(id, check, closeEndedSession) {
+  async #end(id, check, closeEndedSession, how = {}) {
     if (this.closing.has(id)) throw Error('That hobkin is already closing.');
     this.closing.add(id);
     const fence = { reusable: true };
@@ -1635,7 +1637,7 @@ export class Hobkins {
     const close = this.#closeRecord(id, check && (record => {
       if (!accepting) throw staleLifecycle();
       check(record);
-    }), closeEndedSession, fence).finally(() => {
+    }), closeEndedSession, fence, how).finally(() => {
       if (fence.reusable) this.closing.delete(id);
     });
     try {
@@ -1656,13 +1658,13 @@ export class Hobkins {
 
   #reopen(id, check) {
     return this.change(records => {
-      if (this.closing.has(id)) throw Error('This conversation is still closing. Try again in a moment.');
+      if (this.closing.has(id)) throw Object.assign(Error('This conversation is still closing. Try again in a moment.'), { code: 'STILL_CLOSING' });
       const record = records[id];
       if (!record) throw Error('There is no hobkin with that id.');
       if (record.state === 'ended') {
-        if (this.ending.has(id) || this.#heldTurns(id).length) throw Error('The previous turn has not released this conversation.');
+        if (this.ending.has(id) || this.#heldTurns(id).length) throw Object.assign(Error('The previous turn has not released this conversation.'), { code: 'STILL_CLOSING' });
         requireRoom(records);
-        if (!sessionAvailable(record)) throw Error('The saved session is unavailable. You can still read this conversation.');
+        if (!sessionAvailable(record)) throw Object.assign(Error('The saved session is unavailable. You can still read this conversation.'), { code: 'SESSION_UNAVAILABLE' });
         check?.(record);
         record.state = 'waiting';
         record.waiting = { since: this.at(), seen: true };
@@ -1673,11 +1675,13 @@ export class Hobkins {
     });
   }
 
-  async #closeRecord(id, check, closeEndedSession, fence) {
+  async #closeRecord(id, check, closeEndedSession, fence, { idle, signal }) {
     const endedAt = this.at();
     let active, held, ending;
     const ended = await this.change((_, state) => {
+      signal?.throwIfAborted();
       const record = live(state, id);
+      if (idle && record.state === 'working') return null;
       const { run, sessionFile } = record;
       if (check) {
         held = new Set(this.#heldTurns(id));
@@ -1698,6 +1702,7 @@ export class Hobkins {
       for (const mail of Object.values(state.hobkinMail ?? {})) if (mail.to === id) delete state.hobkinMail[mail.id];
       return { run, sessionFile, revision: record.lifecycleRevision };
     });
+    if (!ended) return { ok: false };
     const { sessionFile } = ended;
     if (ended.pending) {
       this.macTurns.get(ended.run)?.controller.abort();

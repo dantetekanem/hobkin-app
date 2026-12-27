@@ -628,10 +628,54 @@ test('ending stops the turn and keeps the conversation, and a forty-ninth is ref
   const kept = [];
   for (let n = 0; n < 48; n++) kept.push(await app.hobkins.start({ text: `Job ${n}.`, cwd: h.folder, engine: { kind: 'tier', tier: 'fast' } }));
   await assert.rejects(app.hobkins.start({ text: 'One more.', cwd: h.folder, engine: { kind: 'tier', tier: 'fast' } }), /already 48 hobkins\. End one first\./);
-  await assert.rejects(app.hobkins.reopen(id), /already 48 hobkins/);
+  await assert.rejects(app.hobkins.reopen(id), { code: 'HOBKINS_FULL', message: /already 48 hobkins/ });
   assert.equal((await app.refresh()).hobkins.length, 48);
   await app.hobkins.end(kept[0].id);
   assert.match((await app.hobkins.start({ text: 'One more.', cwd: h.folder, engine: { kind: 'tier', tier: 'fast' } })).id, /^[0-9a-f]{8}$/);
+});
+
+test('ending one only when it does nothing leaves its turn alone, and never stops one that begins meanwhile', async t => {
+  const h = fixture(t);
+  const turns = fakeTurns();
+  const app = await h.openApp({ runHarness: turns.runHarness });
+  t.after(() => app.close());
+  const { id } = await app.hobkins.start({ text: 'Draw the plan.', cwd: h.folder, engine: { kind: 'tier', tier: 'mid' } });
+  const call = await turns.nth(0);
+  drawCanvas(h.root, id, { html: '<p>plan</p>', title: 'Plan' });
+
+  assert.deepEqual(await app.hobkins.end(id, { idle: true }), { ok: false });
+  await assert.rejects(app.hobkins.end(id, { signal: AbortSignal.abort('connection_lost') }), reason => reason === 'connection_lost');
+  assert.equal(call.request.signal.aborted, false);
+  assert.equal(readCanvases(h.root)[id].open, true);
+  answer(call, 'Drawn.');
+  await waitingNow(app, id);
+
+  const [said, ended] = await Promise.allSettled([app.hobkins.say(id, { text: 'Go on.' }), app.hobkins.end(id, { idle: true })]);
+  assert.equal(ended.status, 'fulfilled');
+  assert.equal(said.status, ended.value.ok ? 'rejected' : 'fulfilled', 'its turn began or it ended, never both');
+  assert.ok(turns.calls.every(({ request }) => !request.signal.aborted));
+  if (!ended.value.ok) {
+    answer(await turns.nth(1), 'Done.');
+    await waitingNow(app, id);
+    assert.deepEqual(await app.hobkins.end(id, { idle: true }), { ok: true });
+  }
+  await assert.rejects(app.hobkins.read(id), /has ended/);
+  assert.equal(readCanvases(h.root)[id].open, false);
+  await assert.rejects(app.hobkins.end(id, { idle: true }), /has ended/);
+});
+
+test('a conversation that cannot be opened again yet, or at all, says which of the two it is', async t => {
+  const h = fixture(t);
+  const turns = fakeTurns();
+  const app = await h.openApp({ runHarness: turns.runHarness });
+  t.after(() => app.close());
+  const { id } = await app.hobkins.start({ text: 'Draw the plan.', cwd: h.folder, engine: { kind: 'tier', tier: 'mid' } });
+  const { request } = await turns.nth(0);
+  const ending = app.hobkins.end(id);
+  await assert.rejects(app.hobkins.reopen(id), { code: 'STILL_CLOSING' });
+  await ending;
+  rmSync(request.sessionFile);
+  await assert.rejects(app.hobkins.reopen(id), { code: 'SESSION_UNAVAILABLE' });
 });
 
 test('hobkin session --keep starts a durable hobkin on the tier named, with its brief as its first message, and it waits, carries on and outlives a restart', async t => {

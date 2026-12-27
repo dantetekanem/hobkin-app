@@ -140,9 +140,15 @@ const AGENT_ROWS_MOST = 32
 /** The words of one sub-agent's row, in bytes. What it does step by step is a list of its own. */
 const SUBAGENT_WORDS = 200
 
+/**
+ * Who this peer may see. The voice also gets the jobs that run now, so the user can ask about one. The phone's list is
+ * of agents alone (`withJobs: false`): someone to talk to, and who works for them. Companion's own turn is a run as
+ * well, and Companion already has its row.
+ */
 export function projectSnapshotAgents(
   p: RemoteVoicePrincipal,
   snapshot: ObservedHostSnapshot | null | undefined,
+  { withJobs = true }: { withJobs?: boolean } = {},
 ): RemoteAgentRow[] {
   if (!snapshot || !p.grants.includes('agents_read')) return []
   const items: RemoteAgentRow[] = []
@@ -166,8 +172,8 @@ export function projectSnapshotAgents(
 
   const hobkins = (snapshot.hobkins ?? []).filter((h) => visibleMetadata(h) && /^[a-f0-9]{8}$/.test(h.id))
   const ofHobkin = new Set(hobkins.map((h) => h.run))
-  const runs = (snapshot.runs ?? []).filter(
-    (r) => visibleMetadata(r) && !ofHobkin.has(r.id) && ACTIVE_AGENT_STATES.has(r.state ?? r.status ?? 'running'),
+  const runs = !withJobs ? [] : (snapshot.runs ?? []).filter(
+    (r) => visibleMetadata(r) && r.kind !== 'main' && !ofHobkin.has(r.id) && ACTIVE_AGENT_STATES.has(r.state ?? r.status ?? 'running'),
   )
   // Not all may fit. Who works or has something unread comes before who is done, and sub-agents get the rows left over.
   const rank = (h: (typeof hobkins)[number]) => (ACTIVE_AGENT_STATES.has(h.state ?? '') ? 0 : h.waiting?.seen === false ? 1 : 2)
@@ -230,7 +236,7 @@ export function projectSnapshotAgents(
   const hidden = new Set(
     [...(snapshot.hobkins ?? []), ...(snapshot.runs ?? [])].flatMap((row) => (visibleMetadata(row) ? [] : [row.id, 'run' in row ? row.run : null])),
   )
-  for (const run of Object.keys(snapshot.teamsAgents ?? {})) {
+  for (const run of withJobs ? Object.keys(snapshot.teamsAgents ?? {}) : []) {
     if (run === MAIN_ACTIVITY || hobkinOfTurn(run) || ofHobkin.has(run) || seen.has(run) || hidden.has(run)) continue
     started.push(...subagents.of(run, run).map((one) => ({ one })))
   }
@@ -467,7 +473,7 @@ export class VoiceBridge {
     current()
     if (!baseSeat) throw Error('Restricted voice seat unavailable')
     if (this.away && this.away.phone.deviceId !== p.deviceId) this.forgetCall()
-    channel = { ...channel, notices: !!baseSeat.phone?.notices, conferences: () => !!baseSeat.phone?.conferences, uploads: !!baseSeat.phone?.uploads }
+    channel = { ...channel, notices: !!baseSeat.phone?.notices, conferences: () => !!baseSeat.phone?.conferences, uploads: !!baseSeat.phone?.uploads, history: !!baseSeat.phone?.closing }
     const saved = this.settings?.readRaw()
     const voice = saved?.voice ?? VOICE_NAME_DEFAULT
     const thinking = saved?.thinking ?? VOICE_THINKING_DEFAULT
@@ -673,7 +679,7 @@ export class VoiceBridge {
     const pushInitialAgents = (sendAgentsSnapshot: (agents: readonly RemoteAgentRow[]) => void) => {
       if (!p.grants.includes('agents_read') || !baseSeat.listRemoteAgents) return
       void baseSeat
-        .listRemoteAgents(p)
+        .listRemoteAgents(p, { withJobs: false })
         .then((rows) => {
           if (p.signal.aborted || !rows.length) return
           try {
@@ -1035,7 +1041,7 @@ export class VoiceBridge {
     if (remoteLive && snapshot) {
       if (remoteLive.principal.grants.includes('agents_read')) {
         try {
-          const projected = projectSnapshotAgents(remoteLive.principal, snapshot)
+          const projected = projectSnapshotAgents(remoteLive.principal, snapshot, { withJobs: false })
           remoteLive.sendAgentsSnapshot(this.options.remoteSeat?.phone?.rows(projected) ?? projected)
         } catch {
           /* stale grant or lease closed */

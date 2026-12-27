@@ -3,7 +3,7 @@ import { hobkinAgentId, type HobkinSummary, type HobkinTurn, type KeptNote } fro
 
 /** The persisted conversation records, including agents no longer in the live agents list. */
 export interface AgentHistoryState {
-  hobkins?: Record<string, Pick<HobkinSummary, 'id' | 'title' | 'engine' | 'createdAt'> & { titleBy?: 'user' | 'agent' | 'message' | 'none' }>
+  hobkins?: Record<string, Pick<HobkinSummary, 'id' | 'title' | 'engine' | 'createdAt'> & { titleBy?: 'user' | 'agent' | 'message' | 'none'; state?: string; run?: string | null }>
   runs: Record<string, {
     hobkin?: { id: string; turn: number; asked: string; from?: HobkinTurn['from'] }
     startedAt?: string

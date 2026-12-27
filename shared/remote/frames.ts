@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv } from 'node:crypto'
 import { check, epochNumber, hex, isObject, parseWireObject, uuid, voiceMode, type PeerRole } from './canonical.ts'
 import { checkCallControl, type FrameId } from './calls.ts'
+import { checkAgentControl } from './history.ts'
 import { checkFileControl, checkListControl, isRemoteEngine, isRemoteId, MESSAGE_BYTES } from './messaging.ts'
 import { noticePhone } from './notices.ts'
 import { checkUploadControl, checkUploadIds } from './uploads.ts'
@@ -256,6 +257,8 @@ function validateControl(plaintext: Buffer, direction: Direction, expectedSeq: n
     case 'upload_state': from('h2c'); lease(); checkUploadControl(m); break
     case 'call_open': case 'call_hold': case 'call_close': from('c2h'); lease(); checkCallControl(m); break
     case 'call_state': from('h2c'); lease(); checkCallControl(m); break
+    case 'agent_close': case 'agent_reopen': from('c2h'); lease(); checkAgentControl(m); break
+    case 'agent_close_result': case 'agent_reopen_result': from('h2c'); lease(); checkAgentControl(m); errorCode(); break
     case 'notice_register': from('c2h'); lease(); noticePhone(m); break
     case 'notice_stop': from('c2h'); lease(); break
     default: throw new Error('Unknown remote control')

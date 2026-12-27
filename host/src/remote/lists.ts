@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { isPastId } from '#shared/remote/history.ts'
 import { KEY_LENGTH, keysIn, listNamed, roomFor, slicesOf, WINDOW_MOST, type ListData, type ListItem, type ListPatch, type ReportsMeta } from '#shared/remote/messaging.ts'
 
 /** What a list holds now. Its source gives the same object for as long as nothing in it changed. */
@@ -34,7 +35,9 @@ const HOLD_MS = 10_000
 const FOLLOW_MOST = 1_024
 /** Keep as many room details open as the integration can cache without rereading the journal. */
 export const ROOM_FOLLOWS = 4
-const NEWEST = { conferences: 300, conference: 100, reports: 300, chat: 100, report: 1, launch: 1, usage: 1, actions: 100, routines: 100, activity: 100 }
+/** And as many of Companion's earlier conversations as `PhoneHistory` keeps. */
+export const PAST_FOLLOWS = 4
+const NEWEST = { conferences: 300, conference: 100, reports: 300, chat: 100, report: 1, launch: 1, usage: 1, actions: 100, routines: 100, history: 300, activity: 100 }
 
 export interface ListsOptions {
   /** The lease the frames go under. */
@@ -103,10 +106,8 @@ export class RemoteLists {
     const name = listNamed(list)
     if (this.#isOver || !name || open <= (this.#follows.get(list)?.open ?? 0)) return
     this.#forget(list)
-    if (name.kind === 'conference') {
-      const rooms = [...this.#follows.keys()].filter(key => key.startsWith('conference/'))
-      if (rooms.length >= ROOM_FOLLOWS) this.#forget(rooms[0]!)
-    }
+    if (name.kind === 'conference') this.#makeRoom('conference/', ROOM_FOLLOWS)
+    if (name.kind === 'chat' && isPastId(name.id)) this.#makeRoom('chat/past-', PAST_FOLLOWS)
     if (this.#follows.size >= FOLLOW_MOST) this.#forget(this.#follows.keys().next().value!)
     const keys = keysIn(have)
     this.#follows.set(list, { list, open, limit: limit ?? NEWEST[name.kind], have: keys, has: new Set(keys), reach: null, last: null, more: false, stale: true, next: 0 })
@@ -149,6 +150,12 @@ export class RemoteLists {
     const cancel = this.#later(HOLD_MS, release)
     this.#holds.set(list, (this.#holds.get(list) ?? 0) + 1)
     return release
+  }
+
+  /** Of the lists with such names only so many are followed at once: the oldest makes room for one more. */
+  #makeRoom(prefix: string, most: number): void {
+    const open = [...this.#follows.keys()].filter((list) => list.startsWith(prefix))
+    if (open.length >= most) this.#forget(open[0]!)
   }
 
   #forget(list: string): void {

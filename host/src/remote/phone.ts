@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { chatList, listNamed, type ListData } from '#shared/remote/messaging.ts'
 import { noticePhone, type NoticePhone } from '#shared/remote/notices.ts'
 import type { UploadFile } from '#shared/remote/uploads.ts'
+import type { AgentClosing } from './closing.ts'
 import type { RemoteLease } from './leases.ts'
 import { RemoteFileTransfers, type RemoteFiles } from './files.ts'
 import { GONE, RemoteLists, type ListContent } from './lists.ts'
@@ -24,6 +25,8 @@ export interface PhoneSeat {
   runRoutine?: (id: string) => Promise<void>
   /** Authorized local file registry for E2EE downloads. */
   files?: RemoteFiles
+  /** Closes an agent, and opens one again from History. Missing on a Mac without a History for the phone. */
+  closing?: AgentClosing
   /** Where the files go that the phone brings, and whether the relay would still carry so many bytes today. */
   uploads?: { files: PhoneFiles; hasRoomFor: (bytes: number) => Promise<boolean> }
   /** Where this phone takes notifications from now on, null for nowhere. Missing while this Mac can send none. */
@@ -65,6 +68,18 @@ export function phoneSession({ lease, seat, send, failed }: {
   const uploads = seat?.uploads && grants.includes('agents_read') && grants.includes('chat')
     ? new RemoteUploads({ lease: lease.id, signal, ...seat.uploads, send })
     : null
+  const closing = grants.includes('agents_read') && grants.includes('chat') ? seat?.closing : undefined
+  /** Does what the phone asked for with one agent, and says how it went. Nothing is asked twice, so an answer can only be missing. */
+  const act = (what: 'agent_close' | 'agent_reopen', { request_id, agent_id }: Record<string, unknown>, done: Promise<{ status: string; error_code?: string }>) =>
+    void done
+      .catch((error: unknown) => {
+        if (!signal.aborted) failed(what, error)
+        return { status: 'error', error_code: 'unavailable' }
+      })
+      .then((answer) => {
+        if (!signal.aborted) send({ type: `${what}_result`, lease_id: lease.id, request_id, agent_id, ...answer })
+      })
+      .catch((error: unknown) => failed(what, error))
   const mark = (what: string, act: (from: PhoneSeat) => Promise<void>) => void act(seat!).catch((error: unknown) => failed(what, error))
 
   return {
@@ -75,6 +90,7 @@ export function phoneSession({ lease, seat, send, failed }: {
         case 'file_request': case 'file_cancel': case 'file_ack':
         case 'notice_register': case 'notice_stop':
         case 'upload_open': case 'upload_piece': case 'upload_cancel':
+        case 'agent_close': case 'agent_reopen':
           break
         default: return false
       }
@@ -112,6 +128,10 @@ export function phoneSession({ lease, seat, send, failed }: {
         if (control.type === 'upload_open') uploads.open(id, control as unknown as UploadFile)
         else if (control.type === 'upload_piece') uploads.take(id, control.index as number, Buffer.from(control.data_b64 as string, 'base64'))
         else uploads.cancel(id)
+      } else if (control.type === 'agent_close' || control.type === 'agent_reopen') {
+        if (!closing) throw Error('Chat scope required')
+        const id = control.agent_id as string
+        act(control.type, control, control.type === 'agent_close' ? closing.close(id, { stop: control.stop === true, signal }) : closing.reopen(id))
       } else if (control.type === 'notice_register') mark('notice_register', async (from) => from.notices?.(deviceId, noticePhone(control)))
       else if (control.type === 'notice_stop') mark('notice_stop', async (from) => from.notices?.(deviceId, null))
       else transfers?.ack(control.transfer_id as string, control.index as number)
