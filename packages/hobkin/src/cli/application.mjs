@@ -1611,7 +1611,14 @@ export class HobkinApplication {
   async tickAgentSchedules() {
     // A home where `hobkin schedule` never ran and no run holds a token has nothing to answer.
     const asked = this.scheduleTokens?.size > 0 || scheduleAskedHere(this.runtime.directory);
-    if (!asked && !this.agentSchedules?.live() && !this.agentSchedules?.pending.length) return;
+    if (!asked && !this.agentSchedules?.live() && !this.agentSchedules?.pending.length) {
+      // Cancelling the last schedule can leave a failed write with no live owner or wake to drive a retry.
+      if (this.agentSchedules?.lastError && !this.agentSchedules.closed) {
+        this.agentSchedules.save();
+        this.agentSchedulesError = this.agentSchedules.lastError;
+      }
+      return;
+    }
     try {
       const { runs } = await this.runner.runIndex();
       if (asked) this.takeScheduleRequests(runs);

@@ -4,6 +4,7 @@ import { chmodSync, existsSync, mkdtempSync, realpathSync, rmSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { atomicJson, initialize } from '../src/cli/config.mjs';
+import { readAgentSchedules } from '../src/cli/agent-schedule-runner.mjs';
 import { HobkinApplication } from '../src/cli/application.mjs';
 import { fakePi } from './helpers/pi-session.mjs';
 
@@ -76,6 +77,31 @@ test("a failure in the schedules' tick is kept and the runtime's tick goes on", 
   assert.equal(app.runner.lastError, null);
 });
 
+test('the last cancelled schedule is saved on recovery even with no live work, and survives reopen', async t => {
+  const h = home(t);
+  const app = await h.open({ now: () => NOW });
+  const { id } = app.agentSchedules.make({ kind: 'main' }, h.root, { in: '5m', note: 'Fixture' });
+  const runtime = join(h.root, 'runtime');
+  chmodSync(runtime, 0o500);
+  try {
+    const answer = await app.cancelAgentSchedule(id);
+    assert.equal(answer.ok, false);
+    assert.match(answer.reason, /not saved/i);
+    assert.equal(app.agentSchedules.live(), 0);
+    assert.equal(readAgentSchedules(h.root).schedules[0].state, 'waiting');
+    await app.tickAgentSchedules();
+    assert.match(app.agentSchedulesError, /EACCES/);
+  } finally {
+    chmodSync(runtime, 0o700);
+  }
+  await app.tickAgentSchedules();
+  assert.equal(app.agentSchedulesError, null);
+  assert.equal(readAgentSchedules(h.root).schedules[0].state, 'cancelled');
+  await app.close();
+  const reopened = await h.open({ now: () => NOW });
+  assert.equal(reopened.agentSchedules.find(id).state, 'cancelled');
+});
+
 test('what the host calls never rejects: an operation on a store that cannot be written answers, and a run whose runs cannot be read gets no token', async t => {
   const h = home(t);
   const unhandled = [];
@@ -89,7 +115,8 @@ test('what the host calls never rejects: an operation on a store that cannot be 
   chmodSync(runtime, 0o500);
   const paused = await app.pauseAgentSchedule(made.id, true);
   chmodSync(runtime, 0o700);
-  assert.deepEqual(paused, { ok: true });
+  assert.equal(paused.ok, false);
+  assert.match(paused.reason, /not saved/i);
   await app.tickAgentSchedules();
   assert.equal(app.agentSchedulesError, null, 'the next write caught up');
 

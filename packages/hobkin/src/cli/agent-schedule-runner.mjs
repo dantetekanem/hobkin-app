@@ -201,8 +201,7 @@ export class AgentScheduleRunner {
     const why = by === 'user' ? 'the user cancelled it from the window' : { user: 'the agent cancelled it', agent: 'you cancelled it' };
     this.end(schedule, 'cancelled', why, by);
     this.running.get(id)?.controller.abort();
-    this.save();
-    return { ok: true };
+    return this.saveChange('Cancelled');
   }
 
   /** Holds a live schedule, or lets a held one go on. A running one is held once its run ends. */
@@ -220,8 +219,15 @@ export class AgentScheduleRunner {
       const nextAt = iso(Math.max(Date.parse(schedule.nextAt), this.now()));
       this.replace({ ...rest, state: 'waiting', nextAt });
     }
+    return this.saveChange(paused ? 'Paused' : 'Resumed');
+  }
+
+  /** Do not acknowledge a volatile change as durable: a restart could restore the previous schedule. */
+  saveChange(action) {
     this.save();
-    return { ok: true };
+    return this.lastError
+      ? { ok: false, reason: `${action} in this session, but not saved. A restart could undo it. hobkin will retry saving.` }
+      : { ok: true };
   }
 
   /** Runs a live schedule once now, a held one included, which stays held. */
@@ -231,10 +237,15 @@ export class AgentScheduleRunner {
     if (!isLive(schedule)) return { ok: false, reason: ENDED };
     if (schedule.state === 'running') return { ok: false, reason: 'It is running now.' };
     if (this.closed) return { ok: false, reason: 'hobkin is closing.' };
+    const now = this.now();
+    if (isExpired(schedule, now)) {
+      this.end(schedule, 'expired', expiredWhy(schedule), 'hobkin');
+      this.save();
+      return { ok: false, reason: 'That schedule has expired.' };
+    }
     this.replace({ ...schedule, runNow: true });
-    this.startDue(id);
-    this.save();
-    return { ok: true };
+    this.startDue(id, now);
+    return this.saveChange('Run requested');
   }
 
   /** Every live schedule of an owner that ended ends with it, quietly: nobody is left to tell. */
@@ -336,8 +347,7 @@ export class AgentScheduleRunner {
   }
 
   /** Fires what is due, earliest first. A plain wake fires at once, and a command only while fewer than three run. */
-  startDue(id) {
-    const now = this.now();
+  startDue(id, now = this.now()) {
     const due = this.schedules.filter(schedule => (id === undefined || schedule.id === id) && isDue(schedule, now) && !this.running.has(schedule.id))
       .toSorted((a, b) => Date.parse(a.nextAt) - Date.parse(b.nextAt));
     let fired = 0;
@@ -443,6 +453,7 @@ export class AgentScheduleRunner {
   async close() {
     if (this.closed) return;
     this.closed = true;
+    if (this.lastError) this.save();
     for (const entry of this.running.values()) entry.controller.abort();
     const stopped = Promise.all([...this.running.values()].map(entry => entry.done));
     let timer;

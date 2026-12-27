@@ -212,6 +212,21 @@ test('a wake is kept until it is delivered, and a schedule that ends without wak
   assert.equal(runner.view().find(item => item.id === own.id).endedWhy, 'the agent cancelled it');
 });
 
+test('run now cannot start a command or fire a wake at expiry, even before the next tick', t => {
+  const h = harness(t);
+  const runner = h.open();
+  const job = runner.make(main, '/work', { command: 'fixture', note: 'Watch', in: '15s', expiresIn: '1m' });
+  const wake = runner.make(main, '/work', { note: 'Wake', in: '15s', expiresIn: '1m' });
+  runner.pause(job.id, true);
+  h.clock.now += MINUTE;
+  for (const { id } of [job, wake]) {
+    assert.equal(runner.runNow(id).ok, false);
+    assert.equal(runner.find(id).state, 'expired');
+  }
+  assert.deepEqual(h.calls, []);
+  assert.deepEqual(runner.wakes(), []);
+});
+
 test('pause, resume and run now do what they say for a live schedule and are refused for an ended or unknown one', async t => {
   const h = harness(t);
   const runner = h.open();
@@ -318,13 +333,30 @@ test('a store that cannot be written costs only the write: the run settles, noth
   assert.match(failedWrite, /EACCES/);
   assert.equal(runner.find(watch.id).state, 'waiting', 'the run settled in memory');
   chmodSync(runtime, 0o500);
-  assert.deepEqual(runner.cancel(watch.id), { ok: true }, 'an operation still answers');
+  const cancelled = runner.cancel(watch.id);
   chmodSync(runtime, 0o700);
+  assert.equal(cancelled.ok, false);
+  assert.match(cancelled.reason, /not saved/i);
   assert.equal(runner.find(watch.id).state, 'cancelled');
 
   runner.make(main, '/work', { in: '5m', note: 'Look again.' });
   assert.equal(readAgentSchedules(h.root).schedules.find(item => item.id === watch.id).state, 'cancelled', 'the next write catches up');
   assert.equal(runner.lastError, null);
+});
+
+test('closing retries a dirty cancellation even before another tick', async t => {
+  const h = harness(t);
+  const runner = h.open();
+  const { id } = runner.make(main, '/work', { note: 'Fixture', in: '5m' });
+  const runtime = join(h.root, 'runtime');
+  chmodSync(runtime, 0o500);
+  try {
+    assert.equal(runner.cancel(id).ok, false);
+  } finally {
+    chmodSync(runtime, 0o700);
+  }
+  await runner.close();
+  assert.equal(h.open().find(id).state, 'cancelled');
 });
 
 test('closing waits for a running command no longer than its limit, whatever the command does', async t => {

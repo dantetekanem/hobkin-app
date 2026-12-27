@@ -263,8 +263,9 @@ export const clockWords = time => new Date(time).toLocaleString('en-US', { weekd
 export const sameOwner = (left, right) => left?.kind === right?.kind && (left.kind === 'main' || left.id === right.id);
 
 /** Whether a schedule should run now: a waiting one whose time has come, or one asked to run now that is not running. */
-export const isDue = (schedule, now) => (schedule.state === 'waiting' && Date.parse(schedule.nextAt) <= now)
-  || (schedule.runNow === true && (schedule.state === 'waiting' || schedule.state === 'paused'));
+export const isDue = (schedule, now) => !outlived(schedule, now) && (
+  (schedule.state === 'waiting' && Date.parse(schedule.nextAt) <= now)
+  || (schedule.runNow === true && (schedule.state === 'waiting' || schedule.state === 'paused')));
 
 /** Whether a schedule's lifetime has passed by `now`. One with no end (`until` null) never passes. */
 const outlived = (schedule, now) => schedule.until != null && Date.parse(schedule.until) <= now;
