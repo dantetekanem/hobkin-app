@@ -116,6 +116,7 @@ export const SIGN_IN_CODE_MAX = 2000
  * waits for the answer until `setup.sign-in-program-wait` says it ended.
  */
 export interface ProgramSignIn {
+  attempt: string
   name: SignInProgram
   url: string
   code: string | null

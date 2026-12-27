@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import type { Readable, Writable } from 'node:stream'
 import { scrubText } from '#shared/integrations/redact.ts'
@@ -25,6 +26,7 @@ const PROMPT_MS = 30_000
 const SIGN_IN_MS = 16 * 60_000
 /** How long what runs after a sign-in may take. */
 const AFTER_MS = 30_000
+const USER_CANCELLED = 'Sign-in cancelled.'
 
 const ESCAPES = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?]*[A-Za-z]/g
 /** An address in a terminal link, `ESC ] 8 ; ; <address> ST`, which a program may print around the text. */
@@ -88,7 +90,7 @@ export function signInPage(printed: string, sites: readonly string[]): string | 
 }
 
 /** What the user does next, once the program has printed all of it: its page, and gh's code too. Null until then. */
-function promptIn(printed: string, name: SignInProgram): ProgramSignIn | null {
+function promptIn(printed: string, name: SignInProgram, attempt: string): ProgramSignIn | null {
   const way = WAYS[name]
   const url = signInPage(printed, way.sites)
   const code = GH_CODE.exec(printed.replace(ESCAPES, ''))?.[1] ?? null
@@ -96,6 +98,7 @@ function promptIn(printed: string, name: SignInProgram): ProgramSignIn | null {
 
   return {
     name,
+    attempt,
     url,
     code: way.needsCode ? code : null,
     pastes: way.pastes,
@@ -110,7 +113,8 @@ function lastWords(why: string, said: string): string {
 }
 
 interface Running {
-  child: SignInChild
+  attempt: string
+  active?: { child: SignInChild; stop: (why: string) => void }
   ended: Promise<ProgramSignInEnd>
 }
 
@@ -123,6 +127,7 @@ export interface ProgramSignInsOptions {
   env?: () => NodeJS.ProcessEnv
   promptMs?: number
   signInMs?: number
+  graceMs?: number
 }
 
 /** The sign-ins under way, one per program. Starting one again stops the one before. */
@@ -140,101 +145,99 @@ export class ProgramSignIns {
   start(name: SignInProgram): Promise<ProgramSignIn> {
     const file = this.options.find(name)
     if (!file) return Promise.reject(new Unavailable(`${NAMES[name]} is not installed, so it cannot sign in. Install it first.`))
-    this.stop(name)
-
+    this.running.get(name)?.active?.stop('Replaced by a new sign-in.')
     const way = WAYS[name]
     const env = { ...(this.options.env?.() ?? process.env), ...QUIET }
     const child = this.spawn(file, way.args, env)
-    let showPrompt: (prompt: ProgramSignIn) => void = () => {}
-    let refusePrompt: (error: Error) => void = () => {}
-    const prompted = new Promise<ProgramSignIn>((resolve, reject) => {
-      showPrompt = resolve
-      refusePrompt = reject
-    })
-
-    // Why it ended without a sign-in, unless something more particular stops it first.
-    let why = `${NAMES[name]} did not sign in.`
-    const stopAfter = (ms: number, words: string) =>
-      setTimeout(() => {
-        why = words
-        child.kill('SIGTERM')
-      }, ms)
+    const attempt = randomUUID()
+    const prompt = Promise.withResolvers<ProgramSignIn>()
+    const result = Promise.withResolvers<ProgramSignInEnd>()
+    const record: Running = { attempt, ended: result.promise }
     const promptMs = this.options.promptMs ?? PROMPT_MS
     const signInMs = this.options.signInMs ?? SIGN_IN_MS
-    const promptTimer = stopAfter(promptMs, `${NAMES[name]} did not say how to sign in within ${Math.round(promptMs / 1000)} seconds, so it was stopped.`)
-    const signInTimer = stopAfter(signInMs, `The sign-in waited ${Math.round(signInMs / 60_000)} minutes for you, so it was stopped. Press Sign in to start again.`)
-
-    // Everything it says, for its last words, and the one stream where it says what to do.
     let said = ''
-    child.stdout?.on('data', (chunk) => (said += String(chunk)))
-    child.stderr?.on('data', (chunk) => (said += String(chunk)))
     let printed = ''
-    const promptStream = way.onStderr ? child.stderr : child.stdout
-    promptStream?.on('data', (chunk) => {
-      printed += String(chunk)
-      const prompt = promptIn(printed, name)
-      if (!prompt) return
+    let shown = false
+    let escalation: ReturnType<typeof setTimeout> | undefined
 
+    const finish = (signedIn: boolean, why: string) => {
+      if (!record.active) return
+      delete record.active
       clearTimeout(promptTimer)
-      showPrompt(prompt)
-    })
-
-    // What runs once it signed in: null when it went through, and otherwise what went wrong.
-    const afterwards = async (): Promise<string | null> => {
-      if (!way.after) return null
-      const result = await ran(this.options.run ?? realRun, file, way.after.args, AFTER_MS, env)
-      return result.error ? failure(way.after.failed, result, AFTER_MS).message : null
+      clearTimeout(signInTimer)
+      if (!shown) prompt.reject(signedIn ? new Unavailable(`${NAMES[name]} is signed in.`) : Error(why))
+      if (signedIn && way.after && this.running.get(name) === record) {
+        const after = way.after
+        void ran(this.options.run ?? realRun, file, after.args, AFTER_MS, env).then(
+          run => result.resolve({ signedIn, message: run.error ? failure(after.failed, run, AFTER_MS).message : null }),
+          () => result.resolve({ signedIn, message: after.failed }),
+        )
+      } else result.resolve({ signedIn, message: signedIn || why === USER_CANCELLED ? null : why })
     }
-
-    const ended = new Promise<ProgramSignInEnd>((resolve) => {
-      let over = false
-      const end = async (signedIn: boolean) => {
-        if (over) return
-        over = true
+    const stop = (why: string) => {
+      if (!record.active) return
+      // Settle first, even when the program never reports exit. Only signal this attempt's own child.
+      finish(false, why)
+      escalation = setTimeout(() => child.kill('SIGKILL'), this.options.graceMs ?? 2000)
+      escalation.unref?.()
+      child.kill('SIGTERM')
+    }
+    const promptTimer = setTimeout(() => stop(`${NAMES[name]} did not say how to sign in within ${Math.round(promptMs / 1000)} seconds, so it was stopped.`), promptMs)
+    const signInTimer = setTimeout(() => stop(`The sign-in waited ${Math.round(signInMs / 60_000)} minutes for you, so it was stopped. Press Sign in to start again.`), signInMs)
+    record.active = { child, stop }
+    // One bounded receipt per program. A fast exit cannot race the window's first wait.
+    this.running.set(name, record)
+    for (const stream of [child.stdout, child.stderr]) {
+      stream?.setEncoding('utf8').on('data', (chunk: string) => {
+        if (!record.active) return
+        said = (said + chunk).slice(-16_384)
+        if (shown || stream !== (way.onStderr ? child.stderr : child.stdout)) return
+        printed = (printed + chunk).slice(-65_536)
+        // A chunk is not a line. In particular, a provider's bare hostname can already parse as a URL.
+        const complete = Math.max(printed.lastIndexOf('\n'), printed.lastIndexOf('\r'), printed.lastIndexOf('\x07'))
+        if (complete < 0) return
+        const found = promptIn(printed.slice(0, complete + 1), name, attempt)
+        if (!found) return
+        shown = true
         clearTimeout(promptTimer)
-        clearTimeout(signInTimer)
-        // A program that signed in before it said anything to do has nothing left for the user.
-        refusePrompt(signedIn ? new Unavailable(`${NAMES[name]} is signed in.`) : Error(lastWords(why, said)))
-
-        const message = signedIn ? await afterwards() : lastWords(why, said)
-        if (this.running.get(name)?.child === child) this.running.delete(name)
-        resolve({ signedIn, message })
-      }
-      child.on('exit', (code) => void end(code === 0))
-      child.on('error', (error) => {
-        why = `${NAMES[name]} could not start its sign-in: ${error.message}`
-        void end(false)
+        prompt.resolve(found)
       })
+    }
+    child.on('exit', code => {
+      clearTimeout(escalation)
+      finish(code === 0, lastWords(`${NAMES[name]} did not sign in.`, said))
     })
-    this.running.set(name, { child, ended })
-    return prompted
+    child.on('error', error => finish(false, `${NAMES[name]} could not start its sign-in: ${scrubText(error.message)}`))
+    child.stdin?.on('error', () => stop('The sign-in stopped accepting input.'))
+    return prompt.promise
   }
 
-  /** Passes a code the user pasted to the program, which reads it as it would from Terminal. */
-  paste(name: SignInProgram, code: string): void {
-    const running = this.running.get(name)
-    if (!running || !WAYS[name].pastes) throw new Unavailable(`No ${NAMES[name]} sign-in is waiting for a code. Press Sign in again.`)
+  private active(name: SignInProgram, attempt: string) {
+    const record = this.running.get(name)
+    if (!record?.active || record.attempt !== attempt) throw new Unavailable('That sign-in is no longer active.')
+    return record.active
+  }
 
+  paste(name: SignInProgram, code: string, attempt: string): void {
+    const { child } = this.active(name, attempt)
+    if (!WAYS[name].pastes || !child.stdin?.writable) throw new Unavailable(`No ${NAMES[name]} sign-in is waiting for a code. Press Sign in again.`)
     const line = code.trim()
     const oneLine = line !== '' && line.length <= SIGN_IN_CODE_MAX && !/[\r\n\0]/.test(line)
     if (!oneLine) throw new Unavailable('That is not a code to paste. Copy the whole code from the page, then paste it.')
-
-    running.child.stdin?.write(`${line}\n`)
+    child.stdin.write(`${line}\n`)
   }
 
-  /** How the program's sign-in ended, once it has. With none under way, at once: not signed in, and nothing said. */
-  wait(name: SignInProgram): Promise<ProgramSignInEnd> {
-    return this.running.get(name)?.ended ?? Promise.resolve({ signedIn: false, message: null })
+  wait(name: SignInProgram, attempt: string): Promise<ProgramSignInEnd> {
+    const record = this.running.get(name)
+    return record && record.attempt === attempt ? record.ended : Promise.resolve({ signedIn: false, message: null })
   }
 
-  /** Stops a sign-in under way. */
-  stop(name: SignInProgram): void {
-    this.running.get(name)?.child.kill('SIGTERM')
-    this.running.delete(name)
+  cancel(name: SignInProgram, attempt: string): void {
+    this.active(name, attempt).stop(USER_CANCELLED)
   }
 
-  /** Stops every sign-in, as the host closes. */
   close(): void {
-    for (const name of [...this.running.keys()]) this.stop(name)
+    for (const record of this.running.values()) record.active?.stop('The window closed.')
+    this.running.clear()
   }
 }

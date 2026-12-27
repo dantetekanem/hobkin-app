@@ -57,7 +57,7 @@ const QMD_NPM_PACKAGE = '@tobilu/qmd'
 const NAMES: Record<SignInProgram, string> = { gh: 'gh', claude: 'Claude Code' }
 
 /** What each sign-in shows. The pages are on a reserved name that never resolves, so nothing can load them. */
-const SIGN_IN_PAGES: Record<SignInProgram, ProgramSignIn> = {
+const SIGN_IN_PAGES: Record<SignInProgram, Omit<ProgramSignIn, 'attempt'>> = {
   gh: { name: 'gh', url: `${SCRIPTED_SIGN_IN_PAGE}github`, code: 'SIMU-LATE', pastes: false },
   claude: { name: 'claude', url: `${SCRIPTED_SIGN_IN_PAGE}claude`, code: null, pastes: true },
 }
@@ -270,7 +270,7 @@ export function simulatedNewMac({ root, real = false, delay = aMoment }: Simulat
       }),
     qmd: () => installQmd({ run }),
   }
-  const signingIn = new Map<SignInProgram, Promise<ProgramSignInEnd>>()
+  const signingIn = new Map<SignInProgram, { attempt: string; ended: Promise<ProgramSignInEnd> }>()
 
   // hobkin's model and tiers as the home held them when first asked, then as the first models set them, in memory only.
   let held: HostTiers | null = null
@@ -326,17 +326,28 @@ export function simulatedNewMac({ root, real = false, delay = aMoment }: Simulat
     // A sign-in ends by itself a moment after it starts. A pasted code is taken and changes nothing.
     'setup.sign-in-program': ({ name }) => {
       if (mac[name] === 'absent') throw new Unavailable(`${NAMES[name]} is not installed, so it cannot sign in. Install it first.`)
-      signingIn.set(
-        name,
-        slowly(() => {
-          mac[name] = 'signed-in'
-          return { signedIn: true, message: null }
-        }),
-      )
-      return { ...SIGN_IN_PAGES[name] }
+      const attempt = crypto.randomUUID()
+      const ended = slowly(() => {
+        if (signingIn.get(name)?.attempt !== attempt) return { signedIn: false, message: null }
+        mac[name] = 'signed-in'
+        return { signedIn: true, message: null }
+      })
+      signingIn.set(name, { attempt, ended })
+      return { ...SIGN_IN_PAGES[name], attempt }
     },
-    'setup.sign-in-program-code': () => ({ ok: true as const }),
-    'setup.sign-in-program-wait': ({ name }) => signingIn.get(name) ?? { signedIn: false, message: null },
+    'setup.sign-in-program-code': ({ name, attempt }) => {
+      if (signingIn.get(name)?.attempt !== attempt) throw new Unavailable('That sign-in is no longer active.')
+      return { ok: true as const }
+    },
+    'setup.sign-in-program-cancel': ({ name, attempt }) => {
+      if (signingIn.get(name)?.attempt !== attempt) throw new Unavailable('That sign-in is no longer active.')
+      signingIn.delete(name)
+      return { ok: true as const }
+    },
+    'setup.sign-in-program-wait': ({ name, attempt }) => {
+      const current = signingIn.get(name)
+      return current?.attempt === attempt ? current.ended : { signedIn: false, message: null }
+    },
     // The scripted host saves no models. The pretend Mac keeps the first ones, so the account step says what it picked.
     'tiers.first': ({ provider }) => firstModels(provider),
   }

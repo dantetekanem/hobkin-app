@@ -113,7 +113,7 @@ test("git's press opens Apple's installer, and the row says to come back and pre
 test("gh's sign-in shows its one-time code, opens GitHub from a button, and reads the Mac again once it is done", async () => {
   let signedIn = false
   let end: (value: ProgramSignInEnd) => void = () => {}
-  const prompt: ProgramSignIn = { name: 'gh', url: 'https://github.com/login/device', code: 'AB12-CD34', pastes: false }
+  const prompt: ProgramSignIn = { attempt: 'first', name: 'gh', url: 'https://github.com/login/device', code: 'AB12-CD34', pastes: false }
   const { view, text, press } = await review(() => (signedIn ? [{ ...GH_OUT, found: true, problem: null, fix: null }] : [GH_OUT]), {
     'setup.sign-in-program': () => prompt,
     'setup.sign-in-program-wait': () => new Promise((resolve) => (end = resolve)),
@@ -135,10 +135,23 @@ test("gh's sign-in shows its one-time code, opens GitHub from a button, and read
   await view.unmount()
 })
 
+test('Cancel targets only the displayed sign-in', async () => {
+  const { view, press } = await review(() => [GH_OUT], {
+    'setup.sign-in-program': () => ({ attempt: 'one', name: 'gh', url: 'https://github.com/login/device', code: 'AB12-CD34', pastes: false }),
+    'setup.sign-in-program-wait': () => new Promise(() => {}),
+    'setup.sign-in-program-cancel': () => ({ ok: true }),
+  })
+  try {
+    await press('Sign in')
+    await press('Cancel')
+    assert.ok(asked.includes('setup.sign-in-program-cancel {"name":"gh","attempt":"one"}'))
+  } finally { await view.unmount() }
+})
+
 test("Claude Code's sign-in takes the code its page shows, and a sign-in that fails offers the line to copy", async () => {
   let end: (value: ProgramSignInEnd) => void = () => {}
   const { view, text, press } = await review(() => [CLAUDE_OUT], {
-    'setup.sign-in-program': () => ({ name: 'claude', url: 'https://claude.ai/oauth/authorize?abc', code: null, pastes: true }),
+    'setup.sign-in-program': () => ({ attempt: 'second', name: 'claude', url: 'https://claude.ai/oauth/authorize?abc', code: null, pastes: true }),
     'setup.sign-in-program-code': () => ({ ok: true }),
     'setup.sign-in-program-wait': () => new Promise((resolve) => (end = resolve)),
   })
@@ -154,7 +167,7 @@ test("Claude Code's sign-in takes the code its page shows, and a sign-in that fa
     field.onKeyDown!({ key: 'Enter', preventDefault() {} })
     await settled()
   })
-  assert.ok(asked.includes('setup.sign-in-program-code {"name":"claude","code":"abc123#def456"}'))
+  assert.ok(asked.includes('setup.sign-in-program-code {"name":"claude","attempt":"second","code":"abc123#def456"}'))
 
   await view.change(async () => {
     end({ signedIn: false, message: "Claude Code did not sign in.\nThat code wasn't accepted." })
@@ -168,7 +181,7 @@ test("Claude Code's sign-in takes the code its page shows, and a sign-in that fa
 test('a gh sign-in that went through but could not set git up says so, and offers no line to copy', async () => {
   let end: (value: ProgramSignInEnd) => void = () => {}
   const { view, text, press } = await review(() => [GH_OUT], {
-    'setup.sign-in-program': () => ({ name: 'gh', url: 'https://github.com/login/device', code: 'AB12-CD34', pastes: false }),
+    'setup.sign-in-program': () => ({ attempt: 'third', name: 'gh', url: 'https://github.com/login/device', code: 'AB12-CD34', pastes: false }),
     'setup.sign-in-program-wait': () => new Promise((resolve) => (end = resolve)),
   })
 

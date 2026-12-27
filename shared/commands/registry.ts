@@ -925,14 +925,21 @@ export const COMMANDS = {
   'setup.sign-in-program-code': {
     description: "Pass the code the user pasted from the sign-in page to the program's sign-in under way, which reads it as it would from Terminal.",
     runs: 'host',
-    args: Type.Object({ name: oneOf(SIGN_IN_PROGRAMS), code: words(SIGN_IN_CODE_MAX) }, { additionalProperties: false }),
+    args: Type.Object({ name: oneOf(SIGN_IN_PROGRAMS), attempt: words(64), code: words(SIGN_IN_CODE_MAX) }, { additionalProperties: false }),
     outside: true,
     privateWindow: true,
   },
   'setup.sign-in-program-wait': {
     description: "Wait until a program's sign-in under way ends, and answer whether it signed in, with its last words when not. With none under way it answers at once.",
     runs: 'host',
-    args: Type.Object({ name: oneOf(SIGN_IN_PROGRAMS) }, { additionalProperties: false }),
+    args: Type.Object({ name: oneOf(SIGN_IN_PROGRAMS), attempt: words(64) }, { additionalProperties: false }),
+    outside: true,
+    privateWindow: true,
+  },
+  'setup.sign-in-program-cancel': {
+    description: 'Stop only the program sign-in shown to this window.',
+    runs: 'host',
+    args: Type.Object({ name: oneOf(SIGN_IN_PROGRAMS), attempt: words(64) }, { additionalProperties: false }),
     outside: true,
     privateWindow: true,
   },
@@ -2470,6 +2477,7 @@ export interface CommandResults {
   'setup.sign-in-program': ProgramSignIn
   'setup.sign-in-program-code': { ok: true }
   'setup.sign-in-program-wait': ProgramSignInEnd
+  'setup.sign-in-program-cancel': { ok: true }
   'setup.launcher': PiSetup
   'setup.projects': ProjectsFound
   /** What the app saved. */

@@ -159,7 +159,7 @@ export class SignIn {
       } while (this.lookAgain)
       if (this.problem?.code === 'catalog') this.problem = undefined
       if (!this.attempt) this.settle()
-      else this.options.onChange()
+      else if (!this.attempt.finishing) this.options.onChange()
     })().catch(error => {
       if (!this.attempt && !this.models && !this.problem) {
         this.problem = { code: 'catalog', message: 'Pi could not load the model list. Check again to retry.' }

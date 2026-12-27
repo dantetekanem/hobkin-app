@@ -124,6 +124,7 @@ class FakeChild extends EventEmitter implements SignInChild {
 interface SignInsOptions {
   promptMs?: number
   signInMs?: number
+  graceMs?: number
   /** How what runs after a sign-in ends, such as `gh auth setup-git`. It goes through by default. */
   afterwards?: { stderr: string }
 }
@@ -143,6 +144,46 @@ function signIns(find: (name: SignInProgram) => string | null = (name) => `/bin.
 
 const settled = () => new Promise((resolve) => setImmediate(resolve))
 
+test('a split URL is complete and the receipt survives exit before wait', async () => {
+  const { signIns: all, started } = signIns()
+  const url = 'https://claude.ai/oauth/authorize?client_id=fixture&state=valid'
+  const result = all.start('claude')
+  for (const byte of url + '\n') started[0]!.child.stdout.write(byte)
+  const prompt = await result
+  assert.equal(prompt.url, url)
+  started[0]!.child.end(0)
+  await settled()
+  assert.equal((await all.wait('claude', prompt.attempt)).signedIn, true)
+  assert.throws(() => all.paste('claude', 'spent', prompt.attempt), Unavailable)
+})
+
+test('replacement and cancel settle an uncooperative child without stale paste or git setup', async () => {
+  const { signIns: all, started, ranAfter } = signIns(undefined, { graceMs: 1 })
+  const prompt = all.start('claude')
+  started[0]!.child.stdout.write('https://claude.ai/oauth\n')
+  const older = (await prompt).attempt
+  const next = all.start('claude')
+  started[1]!.child.stdout.write('https://claude.ai/oauth\n')
+  assert.notEqual(older, (await next).attempt)
+  assert.throws(() => all.paste('claude', 'stale', older), Unavailable)
+  assert.throws(() => all.cancel('claude', older), Unavailable)
+  assert.equal((await all.wait('claude', older)).signedIn, false)
+  assert.deepEqual(started[1]!.child.typed, [])
+  all.close()
+  const gh = all.start('gh')
+  const child = started[2]!.child
+  const killed = Promise.withResolvers<void>()
+  child.kill = (signal?: NodeJS.Signals) => { if (signal === 'SIGKILL') killed.resolve(); return true }
+  child.stderr.write('one-time code: AAAA-BBBB\nhttps://github.com/login/device\n')
+  const { attempt } = await gh
+  const receipt = all.wait('gh', attempt)
+  all.cancel('gh', attempt)
+  assert.equal((await receipt).signedIn, false)
+  await killed.promise
+  child.end(0)
+  assert.deepEqual(ranAfter, [])
+})
+
 test("gh: its web sign-in runs without a terminal, and the window gets GitHub's page and the one-time code", async () => {
   const { started, signIns: all } = signIns()
   const prompt = all.start('gh')
@@ -157,13 +198,14 @@ test("gh: its web sign-in runs without a terminal, and the window gets GitHub's 
   // gh's own words without a terminal (cli/cli internal/authflow/flow.go), on stderr.
   child.stderr.write('\n! First copy your one-time code: AB12-CD34\n')
   child.stderr.write('Open this URL to continue in your web browser: https://github.com/login/device\n')
-  assert.deepEqual(await prompt, { name: 'gh', url: 'https://github.com/login/device', code: 'AB12-CD34', pastes: false })
+  const { attempt } = await prompt
+  assert.deepEqual(await prompt, { attempt, name: 'gh', url: 'https://github.com/login/device', code: 'AB12-CD34', pastes: false })
 
-  const ended = all.wait('gh')
+  const ended = all.wait('gh', attempt)
   child.stderr.write('✓ Authentication complete.\n- gh config set -h github.com git_protocol https\n✓ Logged in as someone\n')
   child.end(0)
   assert.deepEqual(await ended, { signedIn: true, message: null })
-  assert.deepEqual(await all.wait('gh'), { signedIn: false, message: null }, 'none under way any more')
+  assert.deepEqual(await all.wait('gh', attempt), await ended)
 })
 
 test('once gh signs in, git is set to use that sign-in, and a failure there is said without undoing the sign-in', async () => {
@@ -173,9 +215,7 @@ test('once gh signs in, git is set to use that sign-in, and a failure there is s
     await settled()
     const { child } = started[0]!
     child.stderr.write('! First copy your one-time code: AB12-CD34\nOpen this URL to continue in your web browser: https://github.com/login/device\n')
-    await prompt
-
-    const ended = all.wait('gh')
+    const ended = all.wait('gh', (await prompt).attempt)
     child.end(0)
     return { end: await ended, ranAfter }
   }
@@ -199,7 +239,7 @@ test('once gh signs in, git is set to use that sign-in, and a failure there is s
   void all.start('gh').catch(() => {})
   await settled()
   started[0]!.child.end(1)
-  await all.wait('gh')
+  await settled()
   assert.deepEqual(ranAfter, [])
 })
 
@@ -214,14 +254,15 @@ test("Claude Code: the window gets the page it prints for a browser that did not
   const page = 'https://claude.com/cai/oauth/authorize?code=true&client_id=x&state=abc'
   child.stdout.write("Opening browser to sign in…\nIf the browser didn't open, visit:\n")
   child.stdout.write(`\x1b]8;;${page}\x07${page}\x1b]8;;\x07\nPaste code here if prompted > `)
-  assert.deepEqual(await prompt, { name: 'claude', url: page, code: null, pastes: true })
+  const { attempt } = await prompt
+  assert.deepEqual(await prompt, { attempt, name: 'claude', url: page, code: null, pastes: true })
 
-  assert.throws(() => all.paste('claude', 'two\nlines'), Unavailable)
-  all.paste('claude', '  abc123#def456  ')
+  assert.throws(() => all.paste('claude', 'two\nlines', attempt), Unavailable)
+  all.paste('claude', '  abc123#def456  ', attempt)
   assert.deepEqual(child.typed, ['abc123#def456\n'])
-  assert.throws(() => all.paste('gh', 'abc'), Unavailable, 'gh takes no code, and none is under way')
+  assert.throws(() => all.paste('gh', 'abc', attempt), Unavailable, 'gh takes no code, and none is under way')
 
-  const ended = all.wait('claude')
+  const ended = all.wait('claude', attempt)
   child.stdout.write('Login successful.\n')
   child.end(0)
   assert.deepEqual(await ended, { signedIn: true, message: null })
@@ -236,7 +277,7 @@ test('a sign-in that ends, sends the user elsewhere or says nothing in time is r
   early.started[0]!.child.end(1)
   const error = await failureOf(failed)
   assert.match(error.message, /^gh did not sign in\.\nerror connecting to api\.github\.com$/)
-  assert.deepEqual(await early.signIns.wait('gh'), { signedIn: false, message: null })
+  assert.deepEqual(await early.signIns.wait('gh', 'unknown'), { signedIn: false, message: null })
 
   // A page off GitHub is not one the window opens.
   assert.equal(signInPage('Open this URL to continue in your web browser: https://github.com.evil.invalid/login', ['github.com']), null)
@@ -265,7 +306,7 @@ test('starting a sign-in again stops the one before, and the user who never fini
 
   started[1]!.child.stderr.write('! First copy your one-time code: WXYZ-1234\nOpen this URL to continue in your web browser: https://github.com/login/device\n')
   assert.equal((await again).code, 'WXYZ-1234')
-  const end = await all.wait('gh')
+  const end = await all.wait('gh', (await again).attempt)
   assert.equal(end.signedIn, false)
   assert.match(end.message ?? '', /waited 0 minutes for you, so it was stopped/)
   assert.doesNotMatch(end.message ?? '', /WXYZ-1234/, 'the spent code is not repeated')
@@ -280,8 +321,9 @@ test("through the host: a scripted host offers no press and refuses every one, a
   const commands = [
     ['setup.install-program', { name: 'gh' }],
     ['setup.sign-in-program', { name: 'gh' }],
-    ['setup.sign-in-program-code', { name: 'claude', code: 'abc' }],
-    ['setup.sign-in-program-wait', { name: 'gh' }],
+    ['setup.sign-in-program-code', { name: 'claude', code: 'abc', attempt: 'example' }],
+    ['setup.sign-in-program-wait', { name: 'gh', attempt: 'example' }],
+    ['setup.sign-in-program-cancel', { name: 'gh', attempt: 'example' }],
   ] as const
   for (const [name, args] of commands) {
     const refused = await client.command(name, args)

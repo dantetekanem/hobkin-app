@@ -109,6 +109,7 @@ interface NeedRowProps {
   signingIn: ProgramSignIn | null
   onFix: (need: SetupNeed) => void
   onPaste: (code: string) => void
+  onCancel: () => void
 }
 
 function NeedMark({ need }: { need: SetupNeed }) {
@@ -136,7 +137,7 @@ const PRESS_WORDS: Record<Exclude<SetupFix['kind'], 'command'>, [idle: string, b
 }
 
 /** The fix at the end of a row: what a sign-in under way needs, a line to copy, or a button for the setup's own fix. */
-function FixControl({ need, fixing, waiting, failed, signingIn, onFix, onPaste }: NeedRowProps) {
+function FixControl({ need, fixing, waiting, failed, signingIn, onFix, onPaste, onCancel }: NeedRowProps) {
   const { fix } = need
   if (!fix) return null
 
@@ -151,6 +152,7 @@ function FixControl({ need, fixing, waiting, failed, signingIn, onFix, onPaste }
         {signingIn.code ? <TextToCopy text={signingIn.code} label="Copy the code" className="w-[112px]" /> : null}
         {signingIn.pastes ? <CodeToPaste onPaste={onPaste} /> : null}
         {open}
+        <Button variant="ghost" size="sm" onClick={onCancel}>Cancel</Button>
       </div>
     )
   }
@@ -226,6 +228,14 @@ export function NeedsReview({ onSignIn, onBusy, children, listClassName }: Needs
   const [signingIn, setSigningIn] = useState<SigningIn | null>(null)
   // Each sign-in started, so an older one that ends late changes nothing.
   const attempt = useRef(0)
+  const active = useRef<ProgramSignIn | null>(null)
+  useEffect(() => () => {
+    attempt.current++
+    if (active.current) {
+      const { name, attempt } = active.current
+      void runCommand('setup.sign-in-program-cancel', { name, attempt }).catch(() => {})
+    }
+  }, [])
   useLayoutEffect(() => {
     const node = review.current
     if (node) return bindSetupMacRecord(node, { needs, reading, busy: fixing !== null || signingIn !== null, failed: trouble?.startsWith('I could not look:') ?? false, opened })
@@ -258,17 +268,25 @@ export function NeedsReview({ onSignIn, onBusy, children, listClassName }: Needs
     try {
       prompt = await runCommand('setup.sign-in-program', { name })
     } catch (error) {
-      failedOn(need, error)
+      if (thisAttempt === attempt.current) failedOn(need, error)
       return
     } finally {
-      setFixing(null)
-      onBusy?.(false)
+      if (thisAttempt === attempt.current) {
+        setFixing(null)
+        onBusy?.(false)
+      }
     }
+    if (thisAttempt !== attempt.current) {
+      void runCommand('setup.sign-in-program-cancel', { name, attempt: prompt.attempt }).catch(() => {})
+      return
+    }
+    active.current = prompt
     setSigningIn({ id: need.id, prompt })
 
     const lostHost = (error: unknown) => ({ signedIn: false, message: reasonOf(error) })
-    const end = await runCommand('setup.sign-in-program-wait', { name }).catch(lostHost)
+    const end = await runCommand('setup.sign-in-program-wait', { name, attempt: prompt.attempt }).catch(lostHost)
     if (thisAttempt !== attempt.current) return
+    active.current = null
 
     setSigningIn(null)
     // Signed in with something after it gone wrong: said, with no line to copy, since the sign-in stands.
@@ -279,7 +297,7 @@ export function NeedsReview({ onSignIn, onBusy, children, listClassName }: Needs
 
   const fix = async (need: SetupNeed) => {
     const how = need.fix
-    if (!how || how.kind === 'command') return
+    if (!how || how.kind === 'command' || fixing || active.current) return
     if (how.kind === 'sign-in') return onSignIn()
 
     setFixing(need.id)
@@ -303,10 +321,26 @@ export function NeedsReview({ onSignIn, onBusy, children, listClassName }: Needs
   }
 
   const paste = (code: string) => {
-    const name = signingIn?.prompt.name
-    if (!name) return
+    const prompt = signingIn?.prompt
+    if (!prompt || active.current !== prompt) return
     setTrouble(null)
-    void runCommand('setup.sign-in-program-code', { name, code }).catch((error: unknown) => setTrouble(reasonOf(error)))
+    void runCommand('setup.sign-in-program-code', { name: prompt.name, attempt: prompt.attempt, code }).catch((error: unknown) => {
+      if (active.current === prompt) setTrouble(reasonOf(error))
+    })
+  }
+  const cancel = async () => {
+    const prompt = signingIn?.prompt
+    if (!prompt || active.current !== prompt) return
+    try {
+      await runCommand('setup.sign-in-program-cancel', { name: prompt.name, attempt: prompt.attempt })
+      if (active.current !== prompt) return
+      attempt.current++
+      active.current = null
+      setSigningIn(null)
+      await read()
+    } catch (error) {
+      if (active.current === prompt) setTrouble(reasonOf(error))
+    }
   }
 
   const lookAgain = () => {
@@ -327,6 +361,7 @@ export function NeedsReview({ onSignIn, onBusy, children, listClassName }: Needs
       signingIn={signingIn}
       onFix={(need) => void fix(need)}
       onPaste={paste}
+      onCancel={() => void cancel()}
       onLookAgain={lookAgain}
       listClassName={listClassName}
     >
@@ -348,13 +383,14 @@ interface NeedsViewProps extends Pick<NeedsReviewProps, 'children' | 'listClassN
   signingIn?: SigningIn | null
   onFix: (need: SetupNeed) => void
   onPaste?: (code: string) => void
+  onCancel?: () => void
   onLookAgain: () => void
 }
 
 const NONE: ReadonlySet<string> = new Set()
 
 /** The review as it stands, with nothing of its own to keep. */
-export function NeedsView({ review, needs, reading, fixing, trouble, failed = NONE, opened = NONE, signingIn = null, onFix, onPaste = () => {}, onLookAgain, children, listClassName }: NeedsViewProps) {
+export function NeedsView({ review, needs, reading, fixing, trouble, failed = NONE, opened = NONE, signingIn = null, onFix, onPaste = () => {}, onCancel = () => {}, onLookAgain, children, listClassName }: NeedsViewProps) {
   return (
     <div ref={review} data-setup-mac-review="" className="flex min-h-0 min-w-0 flex-col gap-3">
       {needs ? (
@@ -371,12 +407,13 @@ export function NeedsView({ review, needs, reading, fixing, trouble, failed = NO
                       key={need.id}
                       need={need}
                       fixing={fixing === need.id}
-                      waiting={fixing !== null && fixing !== need.id}
+                      waiting={signingIn !== null || (fixing !== null && fixing !== need.id)}
                       failed={failed.has(need.id)}
                       opened={opened.has(need.id)}
                       signingIn={signingIn?.id === need.id && !need.found ? signingIn.prompt : null}
                       onFix={onFix}
                       onPaste={onPaste}
+                      onCancel={onCancel}
                     />
                   ))}
                 </ul>
@@ -392,7 +429,7 @@ export function NeedsView({ review, needs, reading, fixing, trouble, failed = NO
         <p role={trouble ? 'alert' : undefined} className="min-w-0 flex-1 truncate px-2 text-[12.5px] text-destructive select-text" title={trouble ?? undefined}>
           {trouble}
         </p>
-        <Button variant="outline" size="lg" className="px-3.5" data-setup-mac-control="look-again" disabled={reading || fixing !== null} onClick={onLookAgain}>
+        <Button variant="outline" size="lg" className="px-3.5" data-setup-mac-control="look-again" disabled={reading || fixing !== null || signingIn !== null} onClick={onLookAgain}>
           {reading ? 'Looking' : 'Look again'}
         </Button>
         {children}

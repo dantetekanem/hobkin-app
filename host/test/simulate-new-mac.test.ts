@@ -102,7 +102,7 @@ test('press by press, the review brings everything, in the order a real Mac need
   const prompt = await client.run<ProgramSignIn>('setup.sign-in-program', { name: 'gh' })
   assert.match(prompt.url, /^https:\/\/[^/]+\.invalid\//)
   assert.match(prompt.code ?? '', /^[A-Z0-9]{4}-[A-Z0-9]{4}$/)
-  assert.deepEqual(await client.run('setup.sign-in-program-wait', { name: 'gh' }), { signedIn: true, message: null })
+  assert.deepEqual(await client.run('setup.sign-in-program-wait', { name: 'gh', attempt: prompt.attempt }), { signedIn: true, message: null })
 
   assert.deepEqual(missing(await client.run<SetupNeeds>('setup.needs')), ['sign-in'])
 })
@@ -156,8 +156,8 @@ test('Claude Code, once its agents are on, installs and signs in on its own pres
   const prompt = await client.run<ProgramSignIn>('setup.sign-in-program', { name: 'claude' })
   assert.equal(prompt.pastes, true)
   assert.equal(prompt.code, null)
-  await client.run('setup.sign-in-program-code', { name: 'claude', code: 'pasted-code' })
-  assert.deepEqual(await client.run('setup.sign-in-program-wait', { name: 'claude' }), { signedIn: true, message: null })
+  await client.run('setup.sign-in-program-code', { name: 'claude', attempt: prompt.attempt, code: 'pasted-code' })
+  assert.deepEqual(await client.run('setup.sign-in-program-wait', { name: 'claude', attempt: prompt.attempt }), { signedIn: true, message: null })
 
   assert.equal((await claude())?.found, true)
   const { status } = await client.run<{ status: ClaudeCodeStatus }>('claude-code.read')

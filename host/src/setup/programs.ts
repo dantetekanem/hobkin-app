@@ -96,7 +96,7 @@ export interface ProgramSetup {
     install: (name: SetupProgram) => boolean
     signIn: (name: SignInProgram) => boolean
   }
-  handlers: Pick<HostHandlers, 'setup.install-program' | 'setup.sign-in-program' | 'setup.sign-in-program-code' | 'setup.sign-in-program-wait'>
+  handlers: Pick<HostHandlers, 'setup.install-program' | 'setup.sign-in-program' | 'setup.sign-in-program-code' | 'setup.sign-in-program-wait' | 'setup.sign-in-program-cancel'>
 }
 
 export function programSetup({ live, installers, installable = () => true, signIns }: ProgramSetupOptions): ProgramSetup {
@@ -123,11 +123,15 @@ export function programSetup({ live, installers, installable = () => true, signI
         return install()
       },
       'setup.sign-in-program': ({ name }) => signInsHere().start(name),
-      'setup.sign-in-program-code': ({ name, code }) => {
-        signInsHere().paste(name, code)
+      'setup.sign-in-program-code': ({ name, code, attempt }) => {
+        signInsHere().paste(name, code, attempt)
         return { ok: true as const }
       },
-      'setup.sign-in-program-wait': ({ name }) => signInsHere().wait(name),
+      'setup.sign-in-program-wait': ({ name, attempt }) => signInsHere().wait(name, attempt),
+      'setup.sign-in-program-cancel': ({ name, attempt }) => {
+        signInsHere().cancel(name, attempt)
+        return { ok: true as const }
+      },
     },
   }
 }

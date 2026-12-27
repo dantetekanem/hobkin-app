@@ -99,8 +99,9 @@ test('program credentials never reach command hooks, including failed operations
   }
   for (const [name, args] of [
     ['setup.sign-in-program', { name: 'gh' }],
-    ['setup.sign-in-program-code', { name: 'claude', code: 'fixture' }],
-    ['setup.sign-in-program-wait', { name: 'gh' }],
+    ['setup.sign-in-program-code', { name: 'claude', attempt: 'example', code: 'fixture' }],
+    ['setup.sign-in-program-wait', { name: 'gh', attempt: 'example' }],
+    ['setup.sign-in-program-cancel', { name: 'gh', attempt: 'example' }],
   ] as const) {
     const handlers = { [name]: () => ({ code: 'fixture' }) }
     assert.equal((await runCommand(handlers, name, args)).ok, false)
