@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { findJava, findTlapm, jarPath, JAVA_RUNTIME, javaFolder, TLA2TOOLS, TLAPS, tlapsFolder } from './tools.mjs';
 
@@ -18,13 +18,26 @@ const run = promisify(execFile);
 const untar = (archive, into) => run('tar', ['-xzf', archive, '-C', into], { timeout: UNPACK_MS });
 
 /** The bytes at `url`, or why there are none, in a line. */
-async function download(fetch, url, what) {
+async function download(fetch, url, what, timeoutMs) {
+  const controller = new AbortController();
+  let timer;
   try {
-    const response = await fetch(url);
-    if (!response.ok) return { problem: `The download of ${what} failed with HTTP ${response.status}.` };
-    return { bytes: Buffer.from(await response.arrayBuffer()) };
+    const transfer = async () => {
+      const response = await fetch(url, { signal: controller.signal });
+      if (!response.ok) return { problem: `The download of ${what} failed with HTTP ${response.status}.` };
+      return { bytes: Buffer.from(await response.arrayBuffer()) };
+    };
+    const deadline = new Promise(resolve => {
+      timer = setTimeout(() => {
+        resolve({ problem: `The download of ${what} timed out. Try again.` });
+        controller.abort();
+      }, timeoutMs);
+    });
+    return await Promise.race([transfer(), deadline]);
   } catch (error) {
     return { problem: `The download of ${what} failed: ${error.message}.` };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -32,8 +45,8 @@ async function download(fetch, url, what) {
  * The archive at `build.url`, unpacked into `folder` once its sha256 matches, or `mismatch` when it does not. The archive's
  * one folder is unpacked beside it first and moved into place whole, so a half-unpacked tool is never found.
  */
-async function installArchive({ fetch, unpack, build, what, folder, mismatch }) {
-  const got = await download(fetch, build.url, what);
+async function installArchive({ get, unpack, build, what, folder, mismatch }) {
+  const got = await get(build.url, what);
   if (got.problem) return got;
   if (digest('sha256', got.bytes) !== build.sha256) return { problem: mismatch };
 
@@ -59,12 +72,12 @@ async function installArchive({ fetch, unpack, build, what, folder, mismatch }) 
 }
 
 /** The pinned Java runtime for this Mac's chip, a macOS bundle, unpacked into `<home>/tools/java`. */
-async function installJava({ home, fetch, unpack, platform, arch, runtime }) {
+async function installJava({ home, get, unpack, platform, arch, runtime }) {
   const build = platform === 'darwin' ? runtime.builds[arch] : null;
   if (!build) return { problem: 'hobkin installs Java only on a Mac.' };
   const what = `Java ${runtime.version}`;
   return installArchive({
-    fetch,
+    get,
     unpack,
     build,
     what,
@@ -74,11 +87,11 @@ async function installJava({ home, fetch, unpack, platform, arch, runtime }) {
 }
 
 /** Java and the pinned tla2tools.jar, which a model check needs. Not ok when either is missing. */
-async function setupTlc({ home, fetch, java, unpack, platform, arch, javaRuntime, pinned }) {
+async function setupTlc({ home, get, java, unpack, platform, arch, javaRuntime, pinned }) {
   let found = await java({ home });
   let installed = null;
   if (!found.path) {
-    const javaSaid = await installJava({ home, fetch, unpack, platform, arch, runtime: javaRuntime });
+    const javaSaid = await installJava({ home, get, unpack, platform, arch, runtime: javaRuntime });
     if (javaSaid.problem) return { ok: false, message: `${found.problem} ${javaSaid.problem} hobkin kept nothing.` };
     installed = javaSaid.installed;
     found = await java({ home });
@@ -92,7 +105,7 @@ async function setupTlc({ home, fetch, java, unpack, platform, arch, javaRuntime
     return { ok: true, path: jar, message: installed ? `${javaWords}, and ${already}.` : `${already}, on Java ${found.version}.` };
   }
 
-  const got = await download(fetch, pinned.url, `TLC ${pinned.version}`);
+  const got = await get(pinned.url, `TLC ${pinned.version}`);
   const before = installed ? `${javaWords}. ` : '';
   if (got.problem) return { ok: false, message: `${before}${got.problem} hobkin kept no TLC.` };
   if (!matches(got.bytes, pinned)) {
@@ -100,7 +113,7 @@ async function setupTlc({ home, fetch, java, unpack, platform, arch, javaRuntime
   }
 
   mkdirSync(dirname(jar), { recursive: true });
-  const partial = `${jar}.part`;
+  const partial = `${jar}.${randomUUID()}.part`;
   try {
     writeFileSync(partial, got.bytes);
     renameSync(partial, jar);
@@ -115,7 +128,7 @@ async function setupTlc({ home, fetch, java, unpack, platform, arch, javaRuntime
  * The line about TLAPS: the tlapm already found, or the pinned build for this Mac's chip unpacked into `<home>/tools/tlaps`,
  * or why there is none. A download that does not match is never kept, since the pre-release is rebuilt in place.
  */
-async function setupTlaps({ home, fetch, unpack, platform, arch, tlaps, tlapm }) {
+async function setupTlaps({ home, get, unpack, platform, arch, tlaps, tlapm }) {
   const found = tlapm(home);
   if (found) return `TLAPS is already at ${found}.`;
   const onMac = platform === 'darwin';
@@ -124,7 +137,7 @@ async function setupTlaps({ home, fetch, unpack, platform, arch, tlaps, tlapm })
 
   const what = `TLAPS ${tlaps.version}`;
   const said = await installArchive({
-    fetch,
+    get,
     unpack,
     build,
     what,
@@ -142,9 +155,21 @@ async function setupTlaps({ home, fetch, unpack, platform, arch, tlaps, tlapm })
  * Apple-silicon Mac with no tlapm, the pinned TLAPS into `<home>/tools/tlaps`. What is already there is kept. It is ok
  * once a model check can run: TLAPS failing leaves Java and TLC in place and is said in the same line.
  */
-export async function setupProof({
+const running = new Map();
+
+export function setupProof(options = {}) {
+  const key = resolve(options.home);
+  const pending = running.get(key);
+  if (pending) return pending;
+  const started = Promise.resolve().then(() => installTools(options)).finally(() => running.delete(key));
+  running.set(key, started);
+  return started;
+}
+
+async function installTools({
   home,
   fetch = globalThis.fetch,
+  downloadMs = 5 * 60_000,
   java = findJava,
   unpack = untar,
   platform = process.platform,
@@ -154,8 +179,10 @@ export async function setupProof({
   tlaps = TLAPS,
   tlapm = findTlapm,
 } = {}) {
-  const tlc = await setupTlc({ home, fetch, java, unpack, platform, arch, javaRuntime, pinned });
+  const get = (url, what) => download(fetch, url, what, downloadMs);
+  const tlc = await setupTlc({ home, get, java, unpack, platform, arch, javaRuntime, pinned });
   if (!tlc.ok) return tlc;
-  const tlapsSaid = await setupTlaps({ home, fetch, unpack, platform, arch, tlaps, tlapm });
-  return { ...tlc, message: `${tlc.message} ${tlapsSaid}` };
+  const tlapsSaid = await setupTlaps({ home, get, unpack, platform, arch, tlaps, tlapm });
+  const partial = platform === 'darwin' && tlaps.builds[arch] && !tlapm(home);
+  return { ...tlc, ...(partial ? { partial: true } : {}), message: `${tlc.message} ${tlapsSaid}` };
 }

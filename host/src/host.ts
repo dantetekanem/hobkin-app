@@ -198,7 +198,7 @@ import { reportOutlineHttp } from './report-outline-http.ts'
 import { listActionItems, readActionDecisions } from 'hobkin/src/cli/pending-read.mjs'
 import type { ActionItemListResult } from 'hobkin/src/cli/action-item-tool.mjs'
 import { ReminderReader, reminderHandlers, resolveReminder } from './reminders.ts'
-import { findTools, proofHandlers, ProofsKeeper } from './proofs.ts'
+import { loadProofRuntime, proofHandlers, ProofsKeeper } from './proofs.ts'
 import { LudicrousKeeper, ludicrousHandlers } from './ludicrous.ts'
 import { ludicrousPlanHttp } from './ludicrous-plan-http.ts'
 import { hasLudicrousOperations, LudicrousOperations } from './ludicrous-operations.ts'
@@ -1713,7 +1713,11 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     ...setupNeedsHandlers({
       pi: async () => handlers['setup.pi']!({}),
       models: async () => handlers['models.list']!({}),
-      proofTools: () => findTools(owner.app?.runtime.directory ?? resolveDataRoot(root)),
+      proofTools: async () => {
+        const { findTools } = await loadProofRuntime()
+        if (!findTools) throw new Unavailable('The proof tools could not be checked.')
+        return findTools(owner.app?.runtime.directory ?? resolveDataRoot(root))
+      },
       claude: async () => ({ settings: claudeCode.read(), status: await lookUpClaude() }),
       antigravity: async () => ({ settings: antigravity.read(), status: await lookUpAntigravity() }),
       ownNode: nodeBin(root),

@@ -220,6 +220,7 @@ test('a TLAPS download that does not match its pin is not kept, says so, and lea
 
   const said = await setupProof({ home, platform: 'darwin', arch: 'arm64', fetch, unpack, java, javaRuntime, pinned, tlapm: ownTlapm });
   assert.equal(said.ok, true, 'a model check can still run');
+  assert.equal(said.partial, true, 'TLAPS is retryable on Apple silicon');
   assert.equal(existsSync(ownJava(home)), true);
   assert.equal(readFileSync(jarPath(home), 'utf8'), 'the pinned jar');
   assert.equal(existsSync(tlapsFolder(home)), false);
@@ -237,6 +238,7 @@ test('on an Intel Mac setup installs TLC and says in its one line that TLAPS has
 
   const said = await setupProof({ home, platform: 'darwin', arch: 'x64', fetch: serving({ [TLA2TOOLS.url]: jarBody }, asked), java, pinned, tlapm: ownTlapm });
   assert.equal(said.ok, true, said.message);
+  assert.equal(said.partial, undefined);
   assert.deepEqual(asked, [TLA2TOOLS.url], 'TLAPS is not asked for');
   assert.equal(existsSync(tlapsFolder(home)), false);
   assert.match(said.message, /It runs on Java 21\.0\.2\. TLAPS has a build only for Apple-silicon Macs, so hobkin did not install it on this Mac\.$/);
@@ -258,4 +260,39 @@ test('the pinned Java runtime is a Temurin JRE build for each Mac chip, with its
     assert.match(build.url, /^https:\/\/github\.com\/adoptium\/temurin21-binaries\/releases\/download\/jdk-21\.0\.13\.1%2B2\/OpenJDK21U-jre_(aarch64|x64)_mac_hotspot_21\.0\.13\.1_2\.tar\.gz$/);
     assert.match(build.sha256, /^[0-9a-f]{64}$/);
   }
+});
+
+test('an old JAVA_HOME does not hide a working runtime installed by Hobkin', async t => {
+  const home = temp(t, 'hobkin-old-java-');
+  mkdirSync(join(ownJava(home), '..'), { recursive: true });
+  writeFileSync(ownJava(home), '');
+  const exec = async file => ({ stderr: file === ownJava(home) ? 'openjdk version "21.0.1"' : 'java version "1.8.0"' });
+  assert.equal((await findJava({ home, env: { JAVA_HOME: '/old' }, exec })).path, ownJava(home));
+});
+
+test('setup shares one download per home, bounds response and body stalls, and releases the next retry', async t => {
+  const home = temp(t, 'hobkin-download-');
+  const java = async () => ({ path: '/java', version: '21', major: 21 });
+  const options = { home, java, platform: 'darwin', arch: 'x64', tlapm: ownTlapm, downloadMs: 20 };
+  for (const body of [false, true]) {
+    let calls = 0;
+    let signal;
+    const fetch = async (_, options) => {
+      calls++;
+      signal = options?.signal;
+      const pending = new Promise(() => {});
+      return body ? { ok: true, arrayBuffer: () => pending } : pending;
+    };
+    const both = Promise.all([setupProof({ ...options, fetch }), setupProof({ ...options, fetch })]);
+    const stalled = new Promise((_, reject) => setTimeout(() => reject(Error('download hung')), 300).unref());
+    const [one, two] = await Promise.race([both, stalled]);
+    assert.equal(calls, 1);
+    assert.deepEqual(two, one);
+    assert.equal(one.ok, false);
+    assert.match(one.message, /timed out/);
+    assert.equal(signal.aborted, true);
+    assert.equal(existsSync(jarPath(home)), false);
+  }
+  const result = await setupProof({ ...options, fetch: serving({}) });
+  assert.match(result.message, /HTTP 404/);
 });

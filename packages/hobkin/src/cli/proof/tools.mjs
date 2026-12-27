@@ -93,12 +93,17 @@ async function* javaCandidates({ home, env, platform, exec }) {
 
 /** The first Java that runs, with its version. Too old or missing gives the reason in a line instead. */
 export async function findJava({ home, env = process.env, platform = process.platform, exec = defaultExec } = {}) {
+  const attempted = new Set();
+  let old;
   for await (const path of javaCandidates({ home, env, platform, exec })) {
+    if (attempted.has(path)) continue;
+    attempted.add(path);
     const found = await askJava(exec, path);
-    if (!found) continue;
-    if (found.major < MINIMUM_JAVA) return { path: null, problem: `Java ${found.major} is too old. TLC needs Java ${MINIMUM_JAVA} or newer.` };
+    if (!Number.isInteger(found?.major)) continue;
+    if (found.major < MINIMUM_JAVA) { old ??= found.major; continue; }
     return { path, ...found };
   }
+  if (old !== undefined) return { path: null, problem: `Java ${old} is too old. TLC needs Java ${MINIMUM_JAVA} or newer.` };
   return { path: null, problem: `Java is not installed. TLC needs Java ${MINIMUM_JAVA} or newer.` };
 }
 

@@ -98,3 +98,18 @@ test('only a live host sets up the tools, and hobkin cannot ask for it', async (
   await assert.rejects(tool.execute('1', { action: 'run', name: 'setup.install-proof-tools' }), /outside the app/)
   assert.deepEqual(ran, [])
 })
+
+test('a partial tool installation is not a complete setup receipt', async () => {
+  const partial = { ok: true, partial: true, message: 'TLC is ready. TLAPS failed.' }
+  assert.deepEqual(await stepWith(async () => partial)(), partial)
+})
+
+test('an in-flight proof setup never lends a different home its receipt', async () => {
+  let home = 'a'
+  const handlers = proofToolsHandlers({ live: true, home: () => home, found: async () => {},
+    install: async selected => ({ ok: true, message: selected }) })
+  const first = handlers['setup.install-proof-tools']!({})
+  home = 'b'
+  const second = handlers['setup.install-proof-tools']!({})
+  assert.deepEqual((await Promise.all([first, second])).map(answer => answer.message), ['a', 'b'])
+})

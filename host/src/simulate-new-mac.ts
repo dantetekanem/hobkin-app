@@ -243,7 +243,7 @@ export function simulatedNewMac({ root, real = false, delay = aMoment }: Simulat
     return {
       java: join(root, 'tools', 'java'),
       tlc: join(root, 'tools', 'tla', 'tla2tools.jar'),
-      tlaps: null,
+      tlaps: join(root, 'tools', 'tlaps', 'bin', 'tlapm'),
     }
   }
 

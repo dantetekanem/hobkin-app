@@ -475,6 +475,7 @@ export class ProofsKeeper {
 
 /** The runtime's own proof functions, each present only when the runtime running now has it. */
 export interface ProofRuntime {
+  findTools?: (home: string) => Promise<ProofTools>
   /** Ends a run and records `stopped`. */
   stop?: (input: { home: string; id: string }) => Promise<unknown> | unknown
   /** Starts a fresh review check. Repeat requests use the guarded saved-run route instead. */
@@ -489,6 +490,7 @@ const FUNCTIONS: { key: keyof ProofRuntime; names: string[] }[] = [
   { key: 'stop', names: ['requestProofStop'] },
   { key: 'check', names: ['checkProof', 'runProofCheck', 'proofCheck', 'check'] },
   { key: 'again', names: ['startProofAgain'] },
+  { key: 'findTools', names: ['findTools'] },
   { key: 'setup', names: ['setupProof', 'setupProofTools', 'proofSetup', 'setup'] },
 ]
 const MODULES = ['check', 'again-command', 'record', 'setup', 'tools']

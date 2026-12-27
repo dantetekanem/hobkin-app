@@ -2470,7 +2470,7 @@ export interface CommandResults {
   'setup.install-package': PiSetup
   'setup.install-node': PiSetup
   /** Whether the TLA+ tools are ready, and what hobkin said, in a line. */
-  'setup.install-proof-tools': { ok: boolean; message: string }
+  'setup.install-proof-tools': { ok: boolean; partial?: true; message: string }
   'setup.telemetry': SetupTelemetry
   'usage.read': UsageUpload
   'usage.apply': UsageUpload

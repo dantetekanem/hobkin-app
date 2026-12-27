@@ -58,6 +58,7 @@ export interface SetupNeedsOptions {
   /** Runs a program and answers with what it printed, throwing as execFile does. */
   exec?: (file: string, args: readonly string[]) => Promise<string>
   platform?: NodeJS.Platform
+  arch?: string
   /** The longest a reader handed in may take. */
   timeoutMs?: number
   /** The `bin` folder of hobkin's own Node, whose npm Terminal does not find. */
@@ -314,10 +315,11 @@ async function ghNeed(ask: Ask, lines: Lines, presses: Presses): Promise<SetupNe
   return found(GH, version)
 }
 
-function tlaNeed(tools: ProofTools | null): SetupNeed {
+function tlaNeed(tools: ProofTools | null, supportsTlaps: boolean): SetupNeed {
   if (!tools) return missing(TLA, NO_ANSWER, INSTALL_PROOF_TOOLS)
   if (!tools.java) return missing(TLA, 'No Java', INSTALL_PROOF_TOOLS)
   if (!tools.tlc) return missing(TLA, 'No TLC', INSTALL_PROOF_TOOLS)
+  if (supportsTlaps && !tools.tlaps) return missing(TLA, 'Model checks are ready. Retry to install TLAPS for proofs.', INSTALL_PROOF_TOOLS)
   return found(TLA)
 }
 
@@ -357,6 +359,7 @@ export async function readSetupNeeds({
   find = findDefault,
   exec = execDefault,
   platform = process.platform,
+  arch = process.arch,
   timeoutMs = READER_MS,
   ownNode,
   userHome = homedir(),
@@ -384,7 +387,7 @@ export async function readSetupNeeds({
     git,
     gh,
     ...packageNeeds(pi),
-    tlaNeed(tools),
+    tlaNeed(tools, platform === 'darwin' && arch === 'arm64'),
     // Pi keeps the program in its own folder with its package, where Change Review looks for it.
     programNeed(SEARCH, search, packageFix(pi, 'pi-agentic-search')),
     ...claudeNeeds(claude, presses),

@@ -72,6 +72,7 @@ function mac({ programs = {}, prints = {}, ...readers }: MacChanges = {}) {
       return answer
     },
     platform: 'darwin',
+    arch: 'x64',
     ...readers,
   }
   return { options, calls }
@@ -299,4 +300,12 @@ test('no model, an unreadable Claude status or a launcher that did not run is no
   assert.equal(needs.claude!.found, false)
   const failed = await review({ claude: async () => { throw Error('unavailable') } })
   assert.equal(failed.needs.claude!.found, false)
+})
+
+test('a Mac missing TLAPS offers retry only on a supported chip', async () => {
+  const apple = (await review({ arch: 'arm64' })).needs.tla!
+  assert.equal(apple.found, false)
+  assert.match(apple.problem!, /TLAPS/)
+  assert.deepEqual(apple.fix, { kind: 'install', what: 'proof-tools' })
+  assert.equal((await review({ arch: 'x64' })).needs.tla!.found, true)
 })

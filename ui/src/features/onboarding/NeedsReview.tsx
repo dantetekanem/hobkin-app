@@ -43,7 +43,8 @@ async function install(fix: SetupInstall): Promise<void> {
       await runCommand('setup.install-pi')
       return
     case 'proof-tools': {
-      const { ok, message } = await runCommand('setup.install-proof-tools')
+      const { ok, partial, message } = await runCommand('setup.install-proof-tools')
+      if (partial) throw Error('Model checks are ready. Retry to install TLAPS for proofs.')
       if (!ok) throw Error(message)
     }
   }

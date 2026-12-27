@@ -12,6 +12,7 @@ import { loadProofRuntime, type ProofRuntime } from './proofs.ts'
 
 export interface ProofToolsSaid {
   ok: boolean
+  partial?: true
   message: string
 }
 
@@ -20,10 +21,10 @@ const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim()
 
 /** What hobkin's setup answered, as the window shows it. One that says nothing still says whether the tools are ready. */
 function saidOf(value: unknown): ProofToolsSaid {
-  const { ok, message } = asObject(value)
+  const { ok, message, partial } = asObject(value)
   const ready = ok === true
   const line = typeof message === 'string' ? oneLine(message) : ''
-  return { ok: ready, message: line || (ready ? 'The TLA+ tools are ready.' : 'hobkin could not set up the TLA+ tools.') }
+  return { ok: ready, ...(partial === true ? { partial: true } : {}), message: line || (ready ? 'The TLA+ tools are ready.' : 'hobkin could not set up the TLA+ tools.') }
 }
 
 /** The entry's installer: hobkin's own proof setup, found the way the proof commands find theirs, run with its home. */
@@ -46,26 +47,28 @@ export interface ProofToolsOptions {
 
 export function proofToolsHandlers({ live, home, install = refuseInstall, found }: ProofToolsOptions): Pick<HostHandlers, 'setup.install-proof-tools'> {
   // A setup opened again while the first one still downloads waits on that one, so two never unpack into the same folder.
-  let running: Promise<ProofToolsSaid> | null = null
+  const running = new Map<string, Promise<ProofToolsSaid>>()
 
-  const setUp = async (): Promise<ProofToolsSaid> => {
+  const setUp = async (selected: string): Promise<ProofToolsSaid> => {
     let said: ProofToolsSaid
     try {
-      said = saidOf(await install(home()))
+      said = saidOf(await install(selected))
     } catch (error) {
       said = { ok: false, message: oneLine(error instanceof Error ? error.message : String(error)) || 'hobkin could not set up the TLA+ tools.' }
     }
-    await found().catch(() => {})
+    if (home() === selected) await found().catch(() => {})
     return said
   }
 
   return {
     'setup.install-proof-tools': () => {
       if (!live) throw new Unavailable('This is the scripted development host, so nothing is installed on this Mac. Start the host with --live to set up the TLA+ tools.')
-      running ??= setUp().finally(() => {
-        running = null
-      })
-      return running
+      const selected = home()
+      const pending = running.get(selected)
+      if (pending) return pending
+      const result = setUp(selected).finally(() => running.delete(selected))
+      running.set(selected, result)
+      return result
     },
   }
 }
