@@ -104,7 +104,7 @@ export function applyDreamPass(root, parsed, {
 
   if (!parsed || typeof parsed !== 'object') {
     return {
-      summary: '',
+      suggestionCount: 0,
       discoveryLessonId: null,
       routineFiles,
       memoryChanges,
@@ -115,8 +115,9 @@ export function applyDreamPass(root, parsed, {
     };
   }
 
-  const rawSummary = cleanText(parsed.summary, 400);
-  const summary = rawSummary && !secretKind(rawSummary) ? rawSummary : '';
+  // Free prose cannot attest to a write. Count structured suggestions before validation and deduplication.
+  const suggestionCount = Array.isArray(parsed.proposals)
+    ? parsed.proposals.filter(item => item && typeof item === 'object' && !Array.isArray(item)).length : 0;
   const discoveryLessonId = !isPrivatePass && typeof parsed.discoveryLessonId === 'string' && /^[a-z0-9][a-z0-9-]{1,63}$/.test(parsed.discoveryLessonId.trim())
     ? parsed.discoveryLessonId.trim()
     : null;
@@ -307,7 +308,7 @@ export function applyDreamPass(root, parsed, {
   }
 
   return {
-    summary,
+    suggestionCount,
     discoveryLessonId,
     routineFiles,
     memoryChanges,

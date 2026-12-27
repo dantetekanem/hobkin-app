@@ -85,7 +85,7 @@ function recalibrationHeading({ mode, trigger, day }) {
   return `Morning recalibration — ${day}`;
 }
 
-function formatRecalibrationBrief(day, { dreamId, summary, proposals, mode = 'incremental', trigger = 'scheduled' }) {
+function formatRecalibrationBrief(day, { dreamId, proposals, mode = 'incremental', trigger = 'scheduled' }) {
   const heading = recalibrationHeading({ mode, trigger, day });
   const defaultIntro = mode === 'foundation'
     ? `Foundation dreaming reviewed your routine history and surfaced ${proposals.length} proposals that benefit from a quick conversation before changing routines or rules.`
@@ -95,7 +95,7 @@ function formatRecalibrationBrief(day, { dreamId, summary, proposals, mode = 'in
   const lines = [
     `# ${heading}`,
     '',
-    summary || defaultIntro,
+    defaultIntro,
     '',
     `Dream journal: \`${dreamId}\``,
     '',
@@ -128,7 +128,7 @@ function formatRecalibrationBrief(day, { dreamId, summary, proposals, mode = 'in
  * - 1..(threshold-1) → Action Items
  * - >= threshold → staged recalibration brief
  */
-export function routeDreamProposals(root, proposals, { settings, dreamId, summary = '', mode = 'incremental', trigger = 'scheduled', now = Date.now() } = {}) {
+export function routeDreamProposals(root, proposals, { settings, dreamId, mode = 'incremental', trigger = 'scheduled', now = Date.now() } = {}) {
   const list = Array.isArray(proposals) ? proposals : [];
   if (!list.length) return { route: 'silent', actionItemIds: [], recalibration: null };
 
@@ -162,7 +162,7 @@ export function routeDreamProposals(root, proposals, { settings, dreamId, summar
           reversible: proposal.reversible !== false,
           sure: proposal.confidence ?? 'medium',
         }, now);
-        actionItemIds.push(filed.id);
+        if (filed.id) actionItemIds.push(filed.id);
       } catch {
         // Validation errors on one proposal never block others.
       }
@@ -174,7 +174,7 @@ export function routeDreamProposals(root, proposals, { settings, dreamId, summar
   const { dir, recalibrationBrief } = dreamPaths(root);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const briefPath = recalibrationBrief(day);
-  const content = formatRecalibrationBrief(day, { dreamId, summary, proposals: fresh, mode, trigger });
+  const content = formatRecalibrationBrief(day, { dreamId, proposals: fresh, mode, trigger });
   writePrivate(briefPath, content);
 
   const recalibration = {

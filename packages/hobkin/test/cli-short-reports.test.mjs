@@ -69,6 +69,16 @@ test('with the switch off nothing is asked and no report carries a short version
   assert.equal(loadConfig(root).background.model, 'fixture/check', 'the rest of config.json stays as it was');
 });
 
+test('a long Dream follow-up keeps its verified wording without asking a model for another summary', async t => {
+  const root = home(t);
+  setShortReports(root, true, ON_AT);
+  const { shorts, requests } = queue(t, root);
+  const dream = { ...report('dream:1', ON_AT + HOUR), scheduleId: 'dream' };
+  assert.deepEqual(shorts.carry([dream]), [dream]);
+  await shorts.idle();
+  assert.equal(requests.length, 0);
+});
+
 test('a new report gets a short version on the fast tier, saved beside it and carried in the list', async t => {
   const root = home(t);
   setShortReports(root, true, ON_AT);

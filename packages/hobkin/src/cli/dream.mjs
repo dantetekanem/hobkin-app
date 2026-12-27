@@ -22,6 +22,7 @@ import {
 } from './dream/config.mjs';
 import { chunkHistoricalReports, collectHistoryReports, gatherPrivateMaterial, gatherSharedMaterial, isPrivateCategory } from './dream/gather.mjs';
 import { deliverPendingRecalibration, isInQuietWindow, routeDreamProposals } from './dream/recalibration.mjs';
+import { formatFeedback, lessonFeedback } from './dream/feedback.mjs';
 import { DreamStepQueue, runDreamStep } from './dream/step-queue.mjs';
 
 /**
@@ -168,38 +169,38 @@ async function callDreamModel(home, app, binding, payload, signal, timeoutMs = T
   return { parsed, cost: answer.cost ?? null };
 }
 
-function buildDreamSummaryLine({ compiledCount, memoryCount, proposalRoute, proposalCount, mode, trigger }) {
+function buildDreamSummaryLine({ mode, compiledRoutines, memoryChanges, suggestionCount, proposals, actionItemIds, recalibration }) {
+  const prefix = mode === 'foundation' ? 'Foundation dream' : mode === 'history' ? 'Historical dream' : 'Dream';
   const parts = [];
-  if (compiledCount) parts.push(`updated ${plural(compiledCount, 'routine experience')}`);
-  if (memoryCount) parts.push(`consolidated ${plural(memoryCount, 'memory', 'memories')}`);
-  if (proposalRoute === 'recalibration') {
-    const label = mode === 'foundation' ? 'Foundation recalibration' : trigger === 'manual' ? 'Dream recalibration' : 'Morning recalibration';
-    parts.push(`staged ${label} (${plural(proposalCount, 'proposal')})`);
-  } else if (proposalRoute === 'actions') {
-    parts.push(`filed ${plural(proposalCount, 'action item')}`);
-  }
-  const prefix = mode === 'foundation'
-    ? 'Foundation dream finished'
-    : mode === 'history'
-      ? 'Historical dream finished'
-      : 'Dream finished';
-  return parts.length ? `${prefix}: ${parts.join(', ')}.` : `${prefix}: everything is already up to date.`;
+  if (compiledRoutines.length) parts.push(`updated notes for ${plural(compiledRoutines.length, 'routine')}`);
+  if (memoryChanges.length) parts.push(plural(memoryChanges.length, 'memory change'));
+  if (!parts.length && !proposals.length) parts.push('no changes saved');
+  if (suggestionCount) parts.push(plural(suggestionCount, 'suggestion'));
+  parts.push(`${plural(proposals.length, 'proposal')} recorded`, `${plural(actionItemIds.length, 'Action Item')} filed`);
+  if (recalibration) parts.push(`${recalibration.count} staged for recalibration`);
+  return `${prefix} finished: ${parts.join(', ')}.`;
 }
 
-function formatDreamReport({ summary, compiledRoutines, memoryChanges, proposalRoute, proposals, discoveryLessonId, mode, trigger, dreamId, tier, batches }) {
-  const recalLabel = mode === 'foundation' ? 'Foundation recalibration' : trigger === 'manual' ? 'Dream recalibration' : 'Morning recalibration';
+function formatDreamReport(journal, delivery) {
+  const { summary, id, mode, tier, batches, compiledRoutines, discoveryLessonId, recalibration, feedback } = journal;
   const lines = [
-    summary || (mode === 'foundation' ? 'Foundation dream consolidation completed.' : mode === 'history' ? 'Historical dream consolidation completed.' : 'Dream consolidation completed.'),
+    summary,
     '',
-    `- **Dream ID:** \`${dreamId}\``,
-    `- **Mode:** ${mode}${tier ? ` (${tier} tier)` : ''}${batches > 1 ? ` · ${batches} chronological batches` : ''}`,
-    `- **Routines updated:** ${compiledRoutines.length ? compiledRoutines.join(', ') : 'none'}`,
-    `- **Memory changes:** ${memoryChanges.length}`,
-    `- **Proposals:** ${proposals.length}${proposalRoute === 'recalibration' ? ` (staged for ${recalLabel})` : proposalRoute === 'actions' ? ' (filed in Action Items)' : ''}`,
+    `- **Dream ID:** \`${id}\``,
+    `- **Mode:** ${mode} (${tier} tier)${batches > 1 ? ` · ${batches} chronological batches` : ''}`,
+    `- **Routine notes:** ${compiledRoutines.join(', ') || 'none'}. Notes are context, not system fixes.`,
   ];
-  if (discoveryLessonId) {
-    lines.push('', `Discovery: ${discoveryLessonId}`);
+  if (journal.suggestionCount) {
+    lines.push('- Suggestions are model entries before filtering. Recording a proposal does not apply it.');
   }
+  if (recalibration) {
+    const result = delivery?.delivered ? 'handed to a hobkin' : delivery?.deferred ? 'delivery pending' : 'delivery not confirmed';
+    lines.push(`- **Delivery at report time:** ${recalibration.count} staged for recalibration; ${result}.`);
+  }
+  const unrouted = journal.proposals.length - journal.actionItemIds.length - (recalibration?.count ?? 0);
+  if (unrouted) lines.push(`- ${plural(unrouted, 'recorded proposal')} had no new delivery or staging.`);
+  if (discoveryLessonId) lines.push('', `Discovery: ${discoveryLessonId} (model suggestion only)`);
+  lines.push(...formatFeedback(feedback));
   return lines.join('\n');
 }
 
@@ -236,7 +237,7 @@ async function executeDream(home, app, { trigger, mode, days, binding }) {
     const allMemoryChanges = [];
     const allCompiled = new Set();
     const proposalMap = new Map();
-    const summaries = [];
+    let suggestionCount = 0;
     let discoveryLessonId = null;
     let rejectedSecrets = 0;
     let rejectedUngrounded = 0;
@@ -252,7 +253,7 @@ async function executeDream(home, app, { trigger, mode, days, binding }) {
         }
         if (!discoveryLessonId && applied.discoveryLessonId) discoveryLessonId = applied.discoveryLessonId;
       }
-      if (applied.summary) summaries.push(applied.summary);
+      suggestionCount += applied.suggestionCount;
       rejectedSecrets += applied.rejectedSecrets;
       rejectedUngrounded += applied.rejectedUngrounded;
     };
@@ -293,15 +294,13 @@ async function executeDream(home, app, { trigger, mode, days, binding }) {
       if (!stepId) return;
       const parts = [];
       if (applied.compiledRoutines.length) {
-        parts.push(`updated ${plural(applied.compiledRoutines.length, 'routine')} (${applied.compiledRoutines.slice(0, 6).join(', ')}${applied.compiledRoutines.length > 6 ? '…' : ''})`);
+        parts.push(`updated notes for ${plural(applied.compiledRoutines.length, 'routine')} (${applied.compiledRoutines.slice(0, 6).join(', ')}${applied.compiledRoutines.length > 6 ? '…' : ''})`);
       }
       if (applied.memoryChanges.length) {
         parts.push(`${plural(applied.memoryChanges.length, 'memory change')}`);
       }
-      if (applied.proposals.length) {
-        parts.push(`${plural(applied.proposals.length, 'proposal')}`);
-      }
-      const text = `${parts.length ? parts.join(', ') : 'no changes needed'} (${elapsedSec}s).${applied.summary ? `\n${applied.summary}` : ''}`;
+      if (applied.suggestionCount) parts.push(plural(applied.suggestionCount, 'model suggestion'));
+      const text = `${parts.length ? parts.join(', ') : 'no changes saved'} (${elapsedSec}s).`;
       emitActivity({
         type: 'tool_execution_end',
         toolCallId: stepId,
@@ -312,6 +311,9 @@ async function executeDream(home, app, { trigger, mode, days, binding }) {
     };
 
     try {
+      const { feedback, changed: newFeedback } = await lessonFeedback(home, {
+        runner: app.runner, schedules: loadedSchedules, sources: settings.sources, now: startedAt, lastDreamId: state.lastDreamId,
+      });
       if (deepPass) {
         const sinceMs = mode === 'foundation' || !days ? 0 : startedAt - days * DAY_MS;
         const reports = collectHistoryReports(home, { listed: listedReports, sinceMs });
@@ -422,17 +424,7 @@ async function executeDream(home, app, { trigger, mode, days, binding }) {
         dreamId,
         mode,
         trigger,
-        summary: summaries.at(-1) ?? '',
         now: finishedAt,
-      });
-
-      const summaryLine = buildDreamSummaryLine({
-        compiledCount: allCompiled.size,
-        memoryCount: allMemoryChanges.length,
-        proposalRoute: routed.route,
-        proposalCount: proposals.length,
-        mode,
-        trigger,
       });
 
       const establishedFoundation = mode === 'foundation' || (!state.foundationCompletedAt && mode === 'history' && days === null);
@@ -447,8 +439,8 @@ async function executeDream(home, app, { trigger, mode, days, binding }) {
         establishedFoundation,
         startedAt: new Date(startedAt).toISOString(),
         finishedAt: new Date(finishedAt).toISOString(),
-        summary: summaryLine,
-        modelSummary: summaries.at(-1) ?? null,
+        suggestionCount,
+        feedback,
         compiledRoutines: [...allCompiled],
         routineFiles: allRoutineFiles,
         memoryChanges: allMemoryChanges,
@@ -460,6 +452,8 @@ async function executeDream(home, app, { trigger, mode, days, binding }) {
         rejectedSecrets,
         rejectedUngrounded,
       };
+      const summaryLine = buildDreamSummaryLine(journal);
+      journal.summary = summaryLine;
       saveDreamJournal(home, journal);
 
       // Clear micro-dream candidates once consolidated into the journal.
@@ -475,8 +469,8 @@ async function executeDream(home, app, { trigger, mode, days, binding }) {
         try {
           postClientNotice(home, {
             key: `dream:${dreamId}`,
-            line: changed
-              ? `${summaryLine} Undo from Settings → Dreaming if needed.`
+            line: allRoutineFiles.length || allMemoryChanges.length
+              ? `${summaryLine} Undo note or memory changes in Settings → Dreaming.`
               : summaryLine,
             tone: 'quiet',
             asked: trigger === 'manual',
@@ -504,8 +498,9 @@ async function executeDream(home, app, { trigger, mode, days, binding }) {
       });
 
       // Deliver recalibration immediately on manual run, or defer until outside quiet hours on overnight runs.
+      let delivery;
       if (routed.recalibration) {
-        await deliverPendingRecalibration(home, app, { now: finishedAt, immediate: trigger === 'manual' });
+        delivery = await deliverPendingRecalibration(home, app, { now: finishedAt, immediate: trigger === 'manual' });
       }
 
       completedJournal = journal;
@@ -513,27 +508,13 @@ async function executeDream(home, app, { trigger, mode, days, binding }) {
         type: 'message_end',
         message: {
           role: 'assistant',
-          content: [{ type: 'text', text: [summaryLine, summaries.at(-1)].filter(Boolean).join('\n\n') }],
+          content: [{ type: 'text', text: summaryLine }],
         },
       });
       app.requestRefresh?.();
 
-      const shouldWriteReport = allCompiled.size > 0 || allMemoryChanges.length > 0 || proposals.length > 0 || Boolean(discoveryLessonId);
-      if (shouldWriteReport) {
-        const reportText = formatDreamReport({
-          summary: summaries.at(-1) || summaryLine,
-          compiledRoutines: [...allCompiled],
-          memoryChanges: allMemoryChanges,
-          proposalRoute: routed.route,
-          proposals,
-          discoveryLessonId,
-          mode,
-          trigger,
-          dreamId,
-          tier: binding.tier,
-          batches: batchesRun,
-        });
-        return { status: 'completed', text: reportText, cost: lastCost };
+      if (changed || suggestionCount || discoveryLessonId || newFeedback) {
+        return { status: 'completed', text: formatDreamReport(journal, delivery), cost: lastCost };
       }
       return { status: 'no_change', text: '', cost: lastCost };
     } catch (error) {

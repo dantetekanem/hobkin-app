@@ -161,7 +161,9 @@ export class ShortReports {
 
   want(reports) {
     if (this.closed) return;
-    const fresh = reports.filter(({ id, at, short, scheduleId }) => scheduleId !== 'catch-up' && !short && typeof at === 'string' && !this.considered.has(id));
+    // Dream reports lead with the saved outcome. Never ask another model to retell it.
+    const fresh = reports.filter(({ id, at, short, scheduleId }) => scheduleId !== 'catch-up' && scheduleId !== 'dream'
+      && !short && typeof at === 'string' && !this.considered.has(id));
     if (!fresh.length) return;
     const { on, since } = readShortReports(this.root);
     if (!on) return;

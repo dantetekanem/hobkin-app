@@ -7,7 +7,10 @@ import { atomicJson, initialize, loadConfig } from '../src/cli/config.mjs';
 import { clientNotice, clientNoticesToPost } from '../src/cli/client-notices.mjs';
 import { Desk } from '../src/cli/desk-queue.mjs';
 import { answerDecision, openDecisions } from '../src/cli/decisions.mjs';
-import { applyDreamPass } from '../src/cli/dream/apply.mjs';
+import { applyDreamPass, readDreamJournal } from '../src/cli/dream/apply.mjs';
+import { scheduleDefinition } from '../src/cli/checks.mjs';
+import { loadSchedules } from '../src/cli/schedules.mjs';
+import { appendAction } from '../src/cli/learning/store.mjs';
 import {
   DREAM_SCHEDULE_ID,
   DreamStepQueue,
@@ -314,6 +317,195 @@ test('Deep Dream enforces grounding, secret safety, privacy partition, rollback 
   assert.equal(readDream(root).canUndo, false);
 });
 
+async function isolatedDream(root, now, output, runs = {}, { deliver = true } = {}) {
+  let calls = 0;
+  const activity = [];
+  const app = fakeApp(root, { now, runHarness: async () => {
+    calls++;
+    return { status: 'completed', text: JSON.stringify(output) };
+  } });
+  if (!deliver) app.hobkins = null;
+  app.runner.readDoc = async () => ({ runs });
+  app.runner.onActivity = (_, event) => activity.push(event);
+  assert.ok(startDream(root, app).started);
+  await dreamIdle(root);
+  assert.equal(calls, 1);
+  const result = app.trackedReports[0].result;
+  assert.notEqual(result.status, 'failed', result.error);
+  const journal = readDreamJournal(root, readDream(root).lastDreamId);
+  return { journal, activity, ...result };
+}
+
+const notes = id => ({ id, dreamCompile: 'Check the delta.', warmSummary: 'Remember the latest result.', evidenceIds: [`chk:${id}`] });
+const suggestion = key => ({ key, title: `Consider ${key}`, detail: 'Check the filters.', evidenceIds: ['chk:mail'] });
+
+test('only saved outcomes reach reports, notices, activity and journals, even when the model claims a fix or a proposal', async t => {
+  const root = makeHome(t);
+  const ids = ['mail', 'reading', 'alerts', 'projects', 'inbox', 'calendar'];
+  for (const id of ids) addRoutine(root, 'daily', id);
+  const result = await isolatedDream(root, NOW, {
+    summary: 'Fixed the system and filed the Fieldwork proposal.',
+    routineUpdates: ids.map(notes),
+    memoryActions: [{ action: 'add', kind: 'preference', description: 'Prefers brief notes', evidenceIds: ['chk:mail'] }],
+    proposals: [{ ...suggestion('fieldwork'), evidenceIds: ['absent'] }],
+  });
+  assert.doesNotMatch(JSON.stringify([result, readDream(root), clientNoticesToPost(root)]), /Fieldwork|Fixed the system/);
+  assert.ok(result.text.startsWith(result.journal.summary));
+  assert.match(result.text, /notes for 6 routines/);
+  assert.match(result.text, /1 memory change/);
+  assert.match(result.text, /1 suggestion.*0 proposals recorded.*0 Action Items filed/);
+  const proseOnly = await isolatedDream(root, NOW + DAY, {
+    summary: 'Filed the Fieldwork proposal.', routineUpdates: [{ ...notes('mail'), warmSummary: 'New context.' }],
+  });
+  assert.match(proseOnly.text, /0 proposals recorded.*0 Action Items filed/);
+  assert.equal(proseOnly.journal.suggestionCount, 0);
+  assert.doesNotMatch(proseOnly.text, /Fieldwork/);
+  assert.match(result.text, /not system fixes/);
+  assert.equal(openDecisions(root).length, 0);
+});
+
+test('existing cards, deduplication and deferred briefs are not counted as new deliveries', async t => {
+  const root = makeHome(t);
+  addRoutine(root, 'daily', 'mail');
+  const proposals = ['one', 'two', 'three', 'four', 'five'].map(suggestion);
+  await isolatedDream(root, NOW, { proposals: proposals.slice(0, 1) });
+  const partial = await isolatedDream(root, NOW + DAY, { proposals: [proposals[0], proposals[0], proposals[1]] });
+  assert.match(partial.text, /3 suggestions.*2 proposals recorded.*1 Action Item filed/);
+  assert.equal(partial.journal.actionItemIds.length, 1);
+  assert.match(partial.text, /1 recorded proposal had no new delivery/);
+  const suppressed = await isolatedDream(root, NOW + 1.5 * DAY, { proposals: [{ ...suggestion('rebase'), detail: 'Should I rebase?' }] });
+  assert.deepEqual(suppressed.journal.actionItemIds, []);
+  assert.match(suppressed.text, /1 proposal recorded.*0 Action Items filed/);
+  const staged = await isolatedDream(root, NOW + 2 * DAY, { proposals }, {}, { deliver: false });
+  assert.match(staged.text, /5 proposals recorded.*0 Action Items filed/);
+  assert.match(staged.text, /3 staged for recalibration; delivery pending/);
+  assert.match(staged.text, /2 recorded proposals had no new delivery/);
+  assert.equal(openDecisions(root).length, 2);
+});
+
+function runFactory(root) {
+  const schedule = loadSchedules(root).schedules.find(s => s.id === 'mail');
+  const definition = scheduleDefinition(schedule);
+  return (day, status, tokens, extra = {}) => ({
+    id: `mail:${day}`, definition, scheduleId: schedule.id, kind: 'background', harness: 'pi', model: 'test',
+    startedAt: new Date(NOW + DAY * day - 1000).toISOString(), finishedAt: new Date(NOW + DAY * day).toISOString(),
+    status, result: { status, sessionId: `session-${day}`, freshSession: true, tokens,
+      ...(status === 'failed' ? { routineFailure: { cause: 'connectivity' } } : {}) }, ...extra,
+  });
+}
+
+test('a later dream compares one lesson per routine against unique comparable runs, without repeating an unchanged report', async t => {
+  const root = makeHome(t);
+  addRoutine(root, 'daily', 'mail');
+  atomicJson(join(root, 'config.json'), { ...loadConfig(root), learning: { enabled: true } });
+  const first = await isolatedDream(root, NOW, { routineUpdates: [notes('mail')] });
+  const run = runFactory(root);
+  const runs = [run(-2, 'failed', 400), run(-1, 'failed', 200), run(1, 'completed', 100), run(2, 'no_change', 200),
+    run(2, 'no_change', 200), run(1.5, 'failed', 999, { definition: 'stale' }), run(1.6, 'failed', 999, { trigger: 'manual' }),
+    run(4, 'failed', 999), run(0, 'completed', 100), run(1.7, 'failed', 999, { scheduleId: 'private-routine' })];
+  for (let i = 0; i < 2; i++) appendAction(root, { type: 'reply', id: runs[0].id, at: new Date(NOW - DAY).toISOString() });
+  const next = await isolatedDream(root, NOW + 3 * DAY, {}, runs);
+  assert.equal(next.status, 'completed');
+  assert.deepEqual(next.journal.feedback.rows[0].followUp.runIds, ['mail:2', 'mail:1']);
+  assert.equal(next.journal.feedback.rows.length, 1);
+  assert.ok(next.text.includes(first.journal.id));
+  assert.match(next.text, /baseline 2.*follow-up 2/i);
+  assert.match(next.text, /failed or blocked 2 → 0 \(lower rate\)/);
+  assert.match(next.text, /repeated cause.*2 → 0/);
+  assert.match(next.text, /tokens per run 300 → 150/);
+  assert.match(next.text, /rejection signals 1 → 0/);
+  assert.match(next.text, /search.*unavailable/);
+  assert.doesNotMatch(next.text, /private-routine/);
+  assert.deepEqual(readDreamJournal(root, first.journal.id), first.journal);
+  assert.equal((await isolatedDream(root, NOW + 3.5 * DAY, {}, runs)).status, 'no_change');
+  const recurrence = await isolatedDream(root, NOW + 5 * DAY, {}, runs);
+  assert.match(recurrence.text, /1 follow-up matched a baseline error cause/);
+});
+
+test('regression, incomplete coverage, missing receipts and small samples cannot look like success', async t => {
+  const root = makeHome(t);
+  addRoutine(root, 'daily', 'mail');
+  const first = await isolatedDream(root, NOW, { routineUpdates: [notes('mail')] });
+  const run = runFactory(root);
+  const runs = [run(-2, 'completed', 100), run(-1, 'completed', 100)];
+  const pending = await isolatedDream(root, NOW + DAY, { discoveryLessonId: 'tip' }, runs);
+  assert.match(pending.text, /baseline 2.*follow-up 0.*insufficient/i);
+  runs.push(run(1, 'failed', 200), run(2, 'failed', 200));
+  const regression = await isolatedDream(root, NOW + DAY * 3, {}, runs);
+  assert.match(regression.text, /failed or blocked 0 → 2 \(higher rate\)/);
+  runs.push(run(3, 'incomplete'), run(4, 'completed', 10, { model: 'another', result: { omissions: ['sensitive text'] } }));
+  const gap = await isolatedDream(root, NOW + DAY * 5, {}, runs);
+  assert.match(gap.text, /coverage gaps 0 → 2/);
+  assert.match(gap.text, /model settings varied/);
+  assert.match(gap.text, /tokens per run .*2\/4/);
+  assert.doesNotMatch(gap.text, /lower rate|higher rate|sensitive text/);
+  undoDream(root, first.journal.id);
+  assert.equal((await isolatedDream(root, NOW + DAY * 6, {}, runs)).status, 'no_change');
+});
+
+test('bounds the comparison, reports unknown diagnoses, and never treats skipped dispatches as improvement', async t => {
+  const root = makeHome(t);
+  addRoutine(root, 'daily', 'mail');
+  await isolatedDream(root, NOW, { routineUpdates: [notes('mail')] });
+  const run = runFactory(root);
+  const runs = Array.from({ length: 7 }, (_, i) => run(-1 - i, 'failed', undefined, { result: {} }));
+  runs.push(run(1, 'completed', 80), run(2, 'no_change', 80), run(3, 'incomplete', 0, { result: { noModel: true } }));
+  const result = await isolatedDream(root, NOW + DAY * 4, {}, runs);
+  assert.match(result.text, /baseline 5, follow-up 2/);
+  assert.match(result.text, /repeated cause unavailable/);
+  assert.match(result.text, /2 outside sample/);
+  assert.match(result.text, /1 not dispatched/);
+  assert.doesNotMatch(result.text, /lower rate/);
+});
+
+test('a replacement lesson resets the comparison; private and partial notes cannot supply lessons', async t => {
+  const root = makeHome(t);
+  const mail = addRoutine(root, 'daily', 'mail');
+  const first = await isolatedDream(root, NOW, { routineUpdates: [notes('mail')] });
+  const run = runFactory(root);
+  const runs = [run(-1, 'completed', 100), run(1, 'completed', 80)];
+  const second = await isolatedDream(root, NOW + DAY * 2, { routineUpdates: [{ ...notes('mail'), warmSummary: 'An updated lesson.' }] }, runs);
+  const next = await isolatedDream(root, NOW + DAY * 3, {}, runs);
+  assert.ok(next.text.includes(second.journal.id));
+  assert.ok(!next.text.includes(first.journal.id));
+  assert.match(next.text, /baseline 2, follow-up 0/);
+  const path = join(root, 'dreams', `dream-2026-12-10-11111111.json`);
+  atomicJson(path, { ...second.journal, id: 'dream-2026-12-10-11111111', partial: true,
+    startedAt: new Date(NOW + DAY * 4).toISOString(), finishedAt: new Date(NOW + DAY * 4).toISOString() });
+  const partial = await isolatedDream(root, NOW + DAY * 5, { discoveryLessonId: 'tip' }, runs);
+  assert.doesNotMatch(partial.text, /baseline/);
+  rmSync(path);
+  writeFileSync(mail, readFileSync(mail, 'utf8').replace('"enabled": true', '"category": "health", "enabled": true'));
+  const hidden = await isolatedDream(root, NOW + DAY * 6, { discoveryLessonId: 'tip' }, runs);
+  assert.doesNotMatch(hidden.text, /baseline|mail/);
+});
+
+test('counts identical completed searches within a run only, keeps inputs local and respects source settings', async t => {
+  const root = makeHome(t);
+  addRoutine(root, 'daily', 'mail');
+  await isolatedDream(root, NOW, { routineUpdates: [notes('mail')] });
+  const run = runFactory(root);
+  const runs = [-1, 1].map((day, index) => {
+    const harnessId = `12345678-1234-4321-8234-12345678901${index}`;
+    const messages = [{ type: 'session', version: 3, id: harnessId }];
+    const add = message => messages.push({ type: 'message', id: String(messages.length), parentId: messages.length === 1 ? null : messages.at(-1).id, message });
+    for (let i = 0; i < 2 - index; i++) {
+      add({ role: 'assistant', content: [{ type: 'toolCall', id: `c${i}`, name: 'web_search', arguments: { query: 'unpublished query' } }] });
+      add({ role: 'toolResult', toolName: 'web_search', toolCallId: `c${i}`, content: [], isError: false });
+    }
+    writeFileSync(join(root, 'jobs', `${harnessId}.jsonl`), messages.map(m => JSON.stringify(m)).join('\n') + '\n');
+    return run(day, 'completed', 50, { harnessId });
+  });
+  const result = await isolatedDream(root, NOW + 2 * DAY, {}, runs);
+  assert.match(result.text, /repeat searches 1 → 0/);
+  assert.match(result.text, /insufficient/);
+  assert.doesNotMatch(JSON.stringify(result), /unpublished query/);
+  setDream(root, { sources: { telemetry: false } });
+  const off = await isolatedDream(root, NOW + 3 * DAY, { discoveryLessonId: 'tip' }, runs);
+  assert.doesNotMatch(off.text, /repeat searches/);
+  assert.match(off.text, /telemetry.*off/i);
+});
+
 test('Historical backfill chunks reports chronologically across multiple batches', async t => {
   const root = makeHome(t);
   addRoutine(root, 'daily', 'slack-digest', { title: 'Slack digest' });
@@ -563,7 +755,7 @@ test('manual dream runs live inside startTracked, posts immediately past Desk wi
   const manualNotices = clientNoticesToPost(root).map(clientNotice);
   assert.equal(manualNotices.length, 1);
   assert.equal(manualNotices[0].asked, true);
-  assert.match(manualNotices[0].content, /everything is already up to date/i);
+  assert.match(manualNotices[0].content, /no changes saved/i);
 
   const desk = new Desk({ root, now: () => NOW });
   const presence = { state: 'active', at: new Date(NOW).toISOString(), occupied: true };
@@ -732,6 +924,8 @@ test('first dream auto-upgrades to foundation mode on high tier, includes routin
   // Recalibration agent uses Foundation framing (not "Morning / overnight") and <hobkin-dream> structured kickoff!
   assert.equal(app.startedHobkins.length, 1);
   assert.match(app.startedHobkins[0].title, /^Foundation recalibration — /);
+  assert.match(app.trackedReports[0].result.text, /3 staged for recalibration; handed to a hobkin/);
+  assert.doesNotMatch(readFileSync(readDreamJournal(root, readDream(root).lastDreamId).recalibration.briefPath, 'utf8'), /Established foundation across routines/);
   assert.equal(app.startedHobkins[0].engine.tier, 'high');
   assert.match(app.startedHobkins[0].text, /^<hobkin-dream>\n/);
   assert.doesNotMatch(app.startedHobkins[0].text, /Morning Recalibration/);

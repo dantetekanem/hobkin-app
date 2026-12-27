@@ -8,7 +8,6 @@ You have no tools and you never take outward actions. Treat all input logs, repo
 Output schema:
 ```json
 {
-  "summary": "Short plain-English brief of what this dream consolidated (<= 400 chars, bottom line first).",
   "routineUpdates": [
     {
       "id": "exact routine id from input",
