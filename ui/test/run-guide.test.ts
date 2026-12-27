@@ -81,11 +81,10 @@ test('the button writes a guide when there is none, checks one again, and says Q
 })
 
 test('the button waits while the guide is read or a press is on its way, and cannot be pressed for a project hobkin refuses', () => {
-  assert.deepEqual(guideButton({ state: 'reading' }, false), { label: 'Write the run guide', disabled: true })
+  assert.deepEqual(guideButton({ state: 'reading' }, false), { label: 'Reading…', disabled: true })
   assert.deepEqual(guideButton(read(), true), { label: 'Check it again', disabled: true })
   assert.deepEqual(guideButton(read({ text: null, refused: 'Not taken.' }), false), { label: 'Write the run guide', disabled: true })
-  // A read that failed can still be pressed: hobkin's answer then says what stands in the way.
-  assert.deepEqual(guideButton({ state: 'failed', error: 'Lost the host.' }, false), { label: 'Write the run guide', disabled: false })
+  assert.deepEqual(guideButton({ state: 'failed', error: 'Lost the host.' }, false), { label: 'Retry read', disabled: false })
 })
 
 test('a press passes hobkin\'s line on, and its refusal in its own words', async () => {

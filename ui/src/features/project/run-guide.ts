@@ -9,9 +9,9 @@ import { waited } from '../reports/time.ts'
 
 /** Where reading a project's guide (`work.guide.read`) stands. */
 export type GuideRead =
-  | { state: 'reading' }
+  | { state: 'reading'; guide?: RunGuide }
   | { state: 'read'; guide: RunGuide }
-  | { state: 'failed'; error: string }
+  | { state: 'failed'; error: string; guide?: RunGuide }
 
 /** What hobkin said to a press of the button: its line, or its refusal. */
 export interface GuideSaid {
@@ -27,7 +27,7 @@ export interface GuideLine {
 }
 
 export interface GuideButton {
-  label: 'Write the run guide' | 'Check it again' | 'Queued' | 'Writing'
+  label: 'Reading…' | 'Retry read' | 'Write the run guide' | 'Check it again' | 'Queued' | 'Writing'
   disabled: boolean
 }
 
@@ -72,7 +72,7 @@ function stoppedWords(text: string | null, reached: string | null): string {
 /** The section's first line: its last run, or what is said in its place while it is read, cannot be, or is refused. */
 export function guideRunLine(read: GuideRead, now: number): GuideLine {
   if (read.state === 'reading') return { text: 'Reading the run guide…', tone: 'quiet' }
-  if (read.state === 'failed') return { text: read.error, tone: 'bad' }
+  if (read.state === 'failed') return { text: read.guide?.text ? `Showing the last guide. ${read.error}` : read.error, tone: 'bad' }
 
   const { guide } = read
   if (guide.refused) return { text: guide.refused, tone: 'quiet' }
@@ -106,8 +106,8 @@ export function sourcesLine(read: GuideRead): string {
 /** The one button: Write the run guide or Check it again, and Queued or Writing while its look waits or runs. */
 export function guideButton(read: GuideRead, pressing: boolean): GuideButton {
   if (read.state !== 'read') {
-    // A read that failed can still be pressed: hobkin's answer then says what stands in the way.
-    return { label: 'Write the run guide', disabled: pressing || read.state === 'reading' }
+    // A failed read never authorizes queuing a new guide.
+    return { label: read.state === 'failed' ? 'Retry read' : 'Reading…', disabled: pressing || read.state === 'reading' }
   }
 
   const { guide } = read

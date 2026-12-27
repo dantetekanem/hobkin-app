@@ -256,7 +256,7 @@ export function WorkScreen() {
               {parts ? (
                 <WhenWorkComes resumed={resumeRows}>
                   <Rise>
-                    <Queue work={queuePart ?? parts.queue} totalQueued={parts.queue.queued} only={view?.name} onShowAll={openQueue} {...shared} />
+                    <Queue work={queuePart ?? parts.queue} preview={live && parts.queue.queued > parts.queue.queue.filter(row => !row.skipped).length} totalQueued={parts.queue.queued} only={view?.name} onShowAll={openQueue} {...shared} />
                   </Rise>
                   {/* What needs the user comes right after the queue, so it is never a long scroll away. */}
                   <Rise>
@@ -440,9 +440,9 @@ const Header = memo(function Header({
         <p className="font-heading text-[26px] leading-tight font-semibold tracking-[-0.025em]" aria-live="polite">
           {title}
         </p>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
           {yolo ? (
-            <Button variant="outline" data-stop="" data-opens="yolo" onClick={openYolo}>
+            <Button variant="outline" data-stop="" data-opens="yolo" onClick={openYolo} className="h-auto min-h-8 max-w-full flex-wrap py-1 whitespace-normal">
               <Zap aria-hidden="true" />
               YOLO mode
               <span className="text-muted-foreground tabular-nums">{yoloAtAGlance(yolo)}</span>
@@ -450,7 +450,7 @@ const Header = memo(function Header({
           ) : null}
           <Button variant="outline" data-stop="" data-opens="ludicrous" onClick={openLudicrous}>
             <Rocket aria-hidden="true" />
-            Ludicrous
+            Ludicrous mode
           </Button>
           {onOpenWorld ? (
             <Button variant="outline" data-stop="" data-opens="world" onClick={onOpenWorld}>

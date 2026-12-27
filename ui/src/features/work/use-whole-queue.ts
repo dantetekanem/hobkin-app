@@ -1,36 +1,34 @@
 import { useEffect, useState } from 'react'
-import type { QueueRow, WorkState } from '#shared/protocol/work.ts'
-import { runCommand } from '@/lib/host/index.ts'
+import type { WholeQueue, WorkState } from '#shared/protocol/work.ts'
+import { runCommand, useHost } from '@/lib/host/index.ts'
 import { queueSignature } from './queue-sheet.ts'
 
-/**
- * Every row of hobkin's queue while the sheet is open. The status the window holds keeps only hobkin's first rows, so
- * the sheet asks the host for the whole queue when it opens and again when the queue changed, never on a timer. Until
- * the answer comes, and with no host or a host that does not know the command, it has the rows the page has.
- */
-export function useWholeQueue(open: boolean, work: Pick<WorkState, 'queue' | 'queued'>, live: boolean): QueueRow[] {
-  const [whole, setWhole] = useState<{ signature: string; rows: QueueRow[] } | null>(null)
-  const signature = queueSignature(work.queue, work.queued)
+type QueueAnswer = { key: string; queue: WholeQueue | null }
+
+/** Only the matching, complete read can establish emptiness. The status is a preview, even when filtered. */
+export function useWholeQueue(open: boolean, work: Pick<WorkState, 'queue' | 'queued'>, live: boolean) {
+  const source = useHost(state => JSON.stringify([state.home, state.epoch]))
+  const [attempt, setAttempt] = useState(0)
+  const [answer, setAnswer] = useState<QueueAnswer | null>(null)
+  const key = JSON.stringify([source, queueSignature(work.queue, work.queued), attempt])
 
   useEffect(() => {
-    if (!open || !live) {
-      setWhole(null)
-      return
-    }
+    setAnswer(null)
+    if (!open || !live) return
     let current = true
     runCommand('work.queue.all', {}).then(
-      (answer) => {
-        if (current) setWhole({ signature, rows: answer.rows })
-      },
-      () => {
-        // A host older than the command refuses it by name: the rows the page has are what there is.
-        if (current) setWhole(null)
-      },
+      queue => { if (current) setAnswer({ key, queue }) },
+      () => { if (current) setAnswer({ key, queue: null }) },
     )
-    return () => {
-      current = false
-    }
-  }, [open, live, signature])
+    return () => { current = false }
+  }, [open, live, key])
 
-  return whole?.signature === signature ? whole.rows : work.queue
+  const result = answer?.key === key ? answer.queue : undefined
+  return {
+    rows: result?.rows ?? work.queue,
+    total: result?.queued ?? work.queued,
+    complete: !live || Boolean(result),
+    failed: live && result === null,
+    retry: () => setAttempt(n => n + 1),
+  }
 }

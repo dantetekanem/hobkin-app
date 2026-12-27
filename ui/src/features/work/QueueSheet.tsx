@@ -61,7 +61,7 @@ function QueueBody({ work, only, live }: Pick<QueueSheetProps, 'work' | 'only' |
   // Seen from inside the sheet, a project's choice can be lifted for the length of the visit.
   const [everything, setEverything] = useState(false)
   const chosen = everything ? null : (only?.slug ?? null)
-  const queue = useWholeQueue(true, work, live)
+  const { rows: queue, total, complete, failed, retry } = useWholeQueue(true, work, live)
   const pausedSlugs = useMemo(() => new Set(work.projects.filter(({ paused }) => paused).map(({ slug }) => slug)), [work.projects])
   const { rows, paused, skipped } = useMemo(() => sheetRows(queue, pausedSlugs, chosen), [queue, pausedSlugs, chosen])
   const waiting = rows.length + paused.length
@@ -78,7 +78,7 @@ function QueueBody({ work, only, live }: Pick<QueueSheetProps, 'work' | 'only' |
         <div className="min-w-0 flex-1">
           <Dialog.Title className="font-heading text-[22px] leading-tight font-semibold tracking-[-0.02em]">Queue</Dialog.Title>
           <Dialog.Description className="mt-1 flex min-h-7 flex-wrap items-center gap-x-2 text-[13.5px] leading-relaxed text-muted-foreground">
-            <QueuedCount count={waiting} total={work.queued} />
+            {complete ? <QueuedCount count={waiting} total={total} /> : <span>Preview · {listed} shown</span>}
             {urgent ? <span className="text-xs font-medium text-bad-fg">{urgent} P0</span> : null}
             {only && !everything ? ` · ${only.name} only` : ''}
             {only && !everything ? (
@@ -94,6 +94,12 @@ function QueueBody({ work, only, live }: Pick<QueueSheetProps, 'work' | 'only' |
       </header>
 
       <div className="@container scroll-quiet min-h-0 flex-1 overflow-y-auto px-7 pb-2">
+        {!complete ? (
+          <div role={failed ? 'alert' : 'status'} className="mb-3 flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
+            {failed ? 'Could not load the full queue. Only the preview is available.' : 'Loading the full queue…'}
+            {failed ? <Button variant="outline" size="sm" onClick={retry}>Retry</Button> : null}
+          </div>
+        ) : null}
         {listed > 0 ? (
           <>
             <QueueColumns />
@@ -113,16 +119,16 @@ function QueueBody({ work, only, live }: Pick<QueueSheetProps, 'work' | 'only' |
               ))}
             </ul>
           </>
-        ) : (
+        ) : complete ? (
           <p className="text-[13.5px] text-muted-foreground">{only && !everything ? `Nothing is queued for ${only.name}.` : 'Nothing is queued.'}</p>
-        )}
+        ) : null}
       </div>
 
       {/* What hobkin said of the last Start now, where it stays whether the row left or not. The line keeps its height. */}
       <footer className="mx-7 flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 border-t border-border">
         <span className="text-xs text-muted-foreground">{listed} items listed{pausedCount > 0 ? ` · ${pausedCount} on paused projects` : ''}</span>
         <p role={told?.tone === 'refused' ? 'alert' : 'status'} data-work-queue-response={told ? told.tone : undefined} className={cn('min-w-0 flex-1 truncate text-[12.5px] leading-snug', told ? (told.tone === 'refused' ? 'text-bad-fg' : '') : 'text-muted-foreground')} title={told?.text}>
-          {told ? told.text : 'Enter on a row runs it next.'}
+          {told ? told.text : listed ? 'Enter on a row runs it next.' : ''}
         </p>
         {told ? (
           <Button variant="ghost" size="xs" data-work-queue-dismiss="" onClick={() => forget('queue')} className="shrink-0 text-muted-foreground">

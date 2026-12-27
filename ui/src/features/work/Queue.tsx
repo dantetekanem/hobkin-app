@@ -79,7 +79,7 @@ export function QueuedCount({ count, total }: { count: number; total: number }) 
   )
 }
 
-export function QueueSection({ work, totalQueued, live, variants, turn, only, onShowAll }: { totalQueued: number; work: Pick<WorkState, 'queue' | 'queued' | 'projects' | 'enabled'>; /** The name of the one project the page shows, when it does. */ only?: string; /** Opens the sheet that lists every row. */ onShowAll: () => void } & Shared) {
+export function QueueSection({ work, totalQueued, live, variants, turn, only, onShowAll, preview }: { totalQueued: number; preview?: boolean; work: Pick<WorkState, 'queue' | 'queued' | 'projects' | 'enabled'>; /** The name of the one project the page shows, when it does. */ only?: string; /** Opens the sheet that lists every row. */ onShowAll: () => void } & Shared) {
   const told = useWorkUi((state) => state.said['queue'])
   // A paused project starts nothing, so its rows leave the queue until it is switched back on.
   const pausedSlugs = useMemo(() => new Set(work.projects.filter(({ paused }) => paused).map(({ slug }) => slug)), [work.projects])
@@ -97,7 +97,7 @@ export function QueueSection({ work, totalQueued, live, variants, turn, only, on
     <section aria-label="Queue" data-work-section="queue" tabIndex={-1} className="@container flex flex-col gap-2">
       <header className="flex flex-wrap items-baseline gap-2.5 font-heading text-[12px] leading-4">
         <h2 className="font-semibold tracking-[0.08em] uppercase">Queue</h2>
-        <QueuedCount count={queued} total={totalQueued} />
+        {preview && only ? <span className="text-muted-foreground">Preview · {waiting} waiting here</span> : <QueuedCount count={queued} total={totalQueued} />}
         {urgent ? <span className="text-xs font-medium text-bad-fg">{urgent} P0</span> : null}
       </header>
       <AnimatePresence>{told ? <StartNowTold key={told.text} said={told} /> : null}</AnimatePresence>
@@ -113,14 +113,14 @@ export function QueueSection({ work, totalQueued, live, variants, turn, only, on
           </ul>
         </div>
       ) : (
-        <p className="text-[13.5px] text-muted-foreground">{only ? `Nothing is queued for ${only}.` : work.enabled ? 'Nothing is queued. The next look comes round by itself.' : 'Nothing is queued.'}</p>
+        <p className="text-[13.5px] text-muted-foreground">{preview ? 'No active rows in this preview. Open the full queue to check.' : paused ? 'Only paused work is listed.' : only ? `Nothing is queued for ${only}.` : work.enabled ? 'Nothing is queued. The next look comes round by itself.' : 'Nothing is queued.'}</p>
       )}
       {shownBefore(rows.length, all) || paused > 0 || live ? (
         <footer className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border pt-2 text-xs text-muted-foreground">
           {shownBefore(rows.length, all) || paused > 0 ? <span>{rows.length} of {all} items shown</span> : null}
           {shownBefore(rows.length, all) || live ? (
             <Button variant="ghost" size="sm" data-stop="" data-work-queue="" aria-haspopup="dialog" aria-keyshortcuts="q" onClick={onShowAll} className="text-muted-foreground">
-              {shownBefore(rows.length, all) ? `Show all ${all}` : 'Open queue'}
+              {preview && only ? 'Open full queue' : shownBefore(rows.length, all) ? `Show all ${all}` : 'Open queue'}
               <Kbd>Q</Kbd>
             </Button>
           ) : null}

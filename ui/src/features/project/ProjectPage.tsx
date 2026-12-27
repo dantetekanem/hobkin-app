@@ -35,7 +35,7 @@ export function ProjectPage({ slug }: { slug: string }) {
   return <ProjectView slug={slug} page={page} live={live} guide={guide.control} />
 }
 
-const NO_PRESS: GuideControl = { pressing: false, said: null, press: () => {} }
+const NO_PRESS: GuideControl = { pressing: false, said: null, press: () => {}, retry: () => {} }
 
 /**
  * The page drawn from what `projectPage` says. Up and Down walk its rows and controls, and a way back along the trail

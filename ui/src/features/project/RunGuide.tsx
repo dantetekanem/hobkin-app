@@ -61,8 +61,8 @@ export function GuideButton({ read, control }: { read: GuideRead; control: Guide
         data-stop=""
         disabled={button.disabled}
         focusableWhenDisabled
-        title={GUIDE_PRESS_TITLE}
-        onClick={control.press}
+        title={read.state === 'read' ? GUIDE_PRESS_TITLE : 'Read the run guide without starting an agent.'}
+        onClick={read.state === 'failed' ? control.retry : control.press}
         className="w-[148px] shrink-0"
       >
         {button.label}
@@ -82,7 +82,7 @@ export function GuideText({ text }: { text: string }) {
 
 /** The project page's Run guide section: its last run, its sources and its one button, then the guide. */
 export const RunGuideBlock = memo(function RunGuideBlock({ read, control }: { read: GuideRead; control: GuideControl }) {
-  const text = read.state === 'read' ? read.guide.text : null
+  const text = read.guide?.text
   return (
     <Block id={SECTION_ID.runGuide} label="Run guide" aside={<GuideButton read={read} control={control} />}>
       <div className="flex flex-col gap-1 rounded-3xl bg-background px-5 py-4">

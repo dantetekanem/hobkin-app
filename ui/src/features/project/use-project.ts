@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { runningAgents } from '@/app/running-agents.ts'
 import { listedAgents } from '@/features/hobkins/list.ts'
 import { useSettings } from '@/features/settings/store.ts'
@@ -71,6 +71,7 @@ export interface GuideControl {
   pressing: boolean
   said: GuideSaid | null
   press: () => void
+  retry: () => void
 }
 
 /** A guide as read for one host and project, with its JSON, so a read that says the same draws nothing again. */
@@ -98,30 +99,45 @@ const messageOf = (error: unknown) => (error instanceof Error ? error.message : 
  * What was read for another host or project is not this one's. Without a host, the sample's, where a press marks it queued.
  */
 export function useRunGuide(live: boolean, slug: string, wanted: boolean): { read: GuideRead; control: GuideControl } {
-  const home = useHost((state) => state.home)
+  const home = useHost(state => JSON.stringify([state.home, state.epoch]))
+  const writing = useRef<symbol | null>(null)
   const [held, setHeld] = useState<HeldGuide | null>(null)
   const [turn, setTurn] = useState(0)
   const [press, setPress] = useState<GuidePress | null>(null)
   const [sampleQueued, setSampleQueued] = useState<string | null>(null)
 
   useEffect(() => {
+    setHeld(null)
+    setPress(null)
+    return () => { writing.current = null }
+  }, [home, slug, live, wanted])
+
+  useEffect(() => {
     if (!live || !wanted) return
     let current = true
-
+    let timer: ReturnType<typeof setTimeout> | undefined
     const keep = (read: GuideRead) => {
       if (!current) return
-      const json = JSON.stringify(read)
-      setHeld((before) => {
-        const sameAsBefore = before?.home === home && before.slug === slug && before.json === json
-        return sameAsBefore ? before : { home, slug, json, read }
+      setHeld(before => {
+        const last = before?.home === home && before.slug === slug ? before : null
+        const next = read.state === 'failed' && last?.read.guide ? { ...read, guide: last.read.guide } : read
+        const json = JSON.stringify(next)
+        return last?.json === json ? last : { home, slug, json, read: next }
       })
     }
     runCommand('work.guide.read', { slug }).then(
-      (guide) => keep({ state: 'read', guide }),
+      guide => {
+        if (!current) return
+        if (guide.slug !== slug) return keep({ state: 'failed', error: 'The project changed. Read the guide again.' })
+        keep({ state: 'read', guide })
+        // Start the next delay only after this read resolved. A slow host never has two reads in flight.
+        if (guide.pending !== null) timer = setTimeout(() => setTurn(count => count + 1), GUIDE_AGAIN_MS)
+      },
       (error: unknown) => keep({ state: 'failed', error: messageOf(error) }),
     )
     return () => {
       current = false
+      clearTimeout(timer)
     }
   }, [live, wanted, home, slug, turn])
 
@@ -134,12 +150,13 @@ export function useRunGuide(live: boolean, slug: string, wanted: boolean): { rea
   const heldHere = held && held.home === home && held.slug === slug ? held.read : null
   const read = sample ?? heldHere ?? READING
 
-  const waits = live && read.state === 'read' && read.guide.pending !== null
-  useEffect(() => {
-    if (!waits) return
-    const timer = setTimeout(() => setTurn((count) => count + 1), GUIDE_AGAIN_MS)
-    return () => clearTimeout(timer)
-  }, [waits, turn])
+  const reread = useCallback(() => {
+    setHeld(before => {
+      if (before?.home !== home || before.slug !== slug) return before
+      return { home, slug, json: '', read: { state: 'reading', guide: before.read.guide } }
+    })
+    setTurn(count => count + 1)
+  }, [home, slug])
 
   const pressHere = press && press.home === home && press.slug === slug ? press : null
   const pressing = Boolean(pressHere?.pressing)
@@ -147,8 +164,13 @@ export function useRunGuide(live: boolean, slug: string, wanted: boolean): { rea
     () => ({
       pressing,
       said: pressHere?.said ?? null,
+      retry: () => {
+        if (read.state === 'failed' && wanted && !pressing) reread()
+      },
       press: () => {
-        if (pressing) return
+        if (writing.current || pressing || !wanted || read.state !== 'read' || read.guide.pending || read.guide.refused) return
+        const owner = Symbol(slug)
+        writing.current = owner
         setPress({ home, slug, pressing: true, said: null })
 
         const write = live
@@ -158,12 +180,14 @@ export function useRunGuide(live: boolean, slug: string, wanted: boolean): { rea
               return { message: sampleGuideAsked(slug) }
             }
         void askForGuide(write).then((said) => {
+          if (writing.current !== owner) return
+          writing.current = null
           setPress({ home, slug, pressing: false, said })
-          setTurn((count) => count + 1)
+          if (live) reread()
         })
       },
     }),
-    [pressing, pressHere?.said, home, slug, live],
+    [pressing, pressHere?.said, home, slug, live, wanted, read, reread],
   )
   return { read, control }
 }

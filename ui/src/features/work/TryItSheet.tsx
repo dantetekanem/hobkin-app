@@ -86,9 +86,9 @@ export function TryIt({ change, live }: { change: FinishedChange; live: boolean 
   const { read, control } = useRunGuide(live, change.slug, true)
   const step = firstStepOf(change)
   const stepLine = STEP_LINE[step.kind](change.project)
-  const text = read.state === 'read' ? read.guide.text : null
+  const text = read.guide?.text
   // With a guide the sheet shows it. With none it offers Write the run guide, beside the step's name.
-  const offersWrite = read.state !== 'reading' && !text
+  const showAction = read.state === 'failed' || (read.state === 'read' && !text)
 
   return (
     <div data-work-try-version={tryItVersion(change)} data-work-try-guide={read.state} data-work-try-guide-slug={read.state === 'read' ? read.guide.slug : change.slug} className="flex flex-col px-7 pt-6 pb-7">
@@ -115,7 +115,7 @@ export function TryIt({ change, live }: { change: FinishedChange; live: boolean 
         ) : null}
       </Step>
 
-      <Step label="Run it with the run guide" aside={offersWrite ? <GuideButton read={read} control={control} /> : null}>
+      <Step label="Run it with the run guide" aside={showAction ? <GuideButton read={read} control={control} /> : null}>
         <div data-work-try-run-lines="" className="flex flex-col gap-1 px-1">
           <GuideRunLine read={read} />
           <GuideSources read={read} />
