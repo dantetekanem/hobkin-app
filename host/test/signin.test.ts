@@ -92,6 +92,80 @@ test('chat sign-in and callback answers are window-only and bypass integration h
   assert.equal(dispatches, 3)
 })
 
+test('program credentials never reach command hooks, including failed operations', async () => {
+  const calls: string[] = []
+  const hooks: CommandHooks = {
+    from: 'window', before: async () => { calls.push('before'); return null }, after: () => { calls.push('after') },
+  }
+  for (const [name, args] of [
+    ['setup.sign-in-program', { name: 'gh' }],
+    ['setup.sign-in-program-code', { name: 'claude', code: 'fixture' }],
+    ['setup.sign-in-program-wait', { name: 'gh' }],
+  ] as const) {
+    const handlers = { [name]: () => ({ code: 'fixture' }) }
+    assert.equal((await runCommand(handlers, name, args)).ok, false)
+    assert.equal((await runCommand(handlers, name, args, hooks)).ok, true)
+    assert.equal((await runCommand({}, name, args, hooks)).ok, false)
+    assert.deepEqual(calls, [])
+  }
+})
+
+test('a failed provider open can be retried without restarting the host', async t => {
+  const pi = fakeModelAccess({ stored: ['openai'] })
+  let opens = 0
+  const failed = latch()
+  const host = await hostFor(t, { access: async () => {
+    if (++opens === 1) { failed.resolve(); throw Error('Transient') }
+    return pi.access
+  } })
+  await failed.promise
+  const client = await Client.connect(host)
+  afterTest(t, () => client.close())
+  await client.run('models.list')
+  await client.until(view => view.signIn?.status === 'signed-in', 'catalog recovered')
+  assert.equal(opens, 2)
+})
+
+test('a committed login with a failed model refresh recovers with a read, not another login', async () => {
+  const pi = fakeModelAccess()
+  const list = pi.access.list
+  const finished = latch()
+  let offline = false
+  pi.access.list = async () => { if (offline) throw Error('fixture-private-value'); return list() }
+  const signIn = new SignIn({ access: async () => pi.access, keychain: false, log() {}, openUrl() {}, onChange() {
+    if (offline && signIn.state.status === 'signed-out') finished.resolve()
+  } })
+  await signIn.refresh()
+  offline = true
+  await signIn.start('openai')
+  await finished.promise
+  assert.equal(signIn.state.status === 'signed-out' && signIn.state.problem?.code, 'catalog')
+  assert.doesNotMatch(JSON.stringify(signIn.state), /fixture-private-value/)
+  offline = false
+  await signIn.refresh()
+  assert.deepEqual(signIn.state, { status: 'signed-in' })
+  assert.deepEqual(pi.logins, ['openai'])
+})
+
+test('Copilot accepts its explicit blank default, then opens a device URL only once', async t => {
+  const answers: string[] = []
+  const pi = await signInHost(t, {
+    catalog: [{ id: 'github-copilot', name: 'Copilot', signIn: { label: 'Copilot', subscription: true }, models: [] }],
+    flow: async (_, auth) => {
+      answers.push(await auth.prompt({ type: 'text', message: 'GitHub Enterprise URL/domain (blank for github.com)' }))
+      for (let i = 0; i < 2; i++) auth.notify({ type: 'device_code', userCode: 'fixture', verificationUri: 'https://github.com/login/device' })
+    },
+  })
+  await pi.status('signed-out')
+  await pi.client.run('signin.start', { provider: 'github-copilot' })
+  const { prompt } = signingIn(await pi.client.until(view => view.signIn?.status === 'signing-in' && view.signIn.prompt, 'default prompt'))
+  assert.ok(prompt?.allowEmpty)
+  await pi.client.run('signin.answer', { prompt: prompt.id, value: '' })
+  await pi.status('signed-out')
+  assert.deepEqual(answers, [''])
+  assert.deepEqual(pi.opened, ['https://github.com/login/device'])
+})
+
 test('turn messages never forward the raw provider failure to the window', () => {
   assert.deepEqual(turnEventOf({ type: 'message_end', message: { role: 'assistant', stopReason: 'error', errorMessage: '401 fixture-private-value' } }),
     { kind: 'message-end', role: 'assistant', stop: 'error' })

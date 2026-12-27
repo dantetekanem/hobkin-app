@@ -80,8 +80,18 @@ export interface SignInOptions {
   keychain: boolean
 }
 
+/** Share a single open across host consumers. Only success is cached for the life of the host. */
+export function retryableAccess(open: SignInOptions['access']): SignInOptions['access'] {
+  let pending: Promise<ModelAccess> | undefined
+  return () => pending ??= open().catch(error => {
+    pending = undefined
+    throw error
+  })
+}
+
 interface Asked {
   id: string
+  allowEmpty: boolean
   resolve: (value: string) => void
   reject: (error: Error) => void
 }
@@ -103,7 +113,6 @@ export class SignIn {
   /** The providers Pi knows and the models it can use now. Null until Pi has said. */
   models: ModelsState | null = null
   private readonly options: SignInOptions
-  private access: Promise<ModelAccess> | null = null
   private attempt: { id: number; controller: AbortController; finishing?: true } | null = null
   private chatLogin: ChatLoginResult | undefined
   private attempts = 0
@@ -119,8 +128,7 @@ export class SignIn {
   }
 
   private pi(): Promise<ModelAccess> {
-    this.access ??= this.options.access()
-    return this.access
+    return this.options.access()
   }
 
   private set(state: SignInState) {
@@ -149,9 +157,16 @@ export class SignIn {
         this.models = await (await this.pi()).list()
         this.refreshedAt = Date.now()
       } while (this.lookAgain)
+      if (this.problem?.code === 'catalog') this.problem = undefined
       if (!this.attempt) this.settle()
       else this.options.onChange()
-    })().finally(() => {
+    })().catch(error => {
+      if (!this.attempt && !this.models && !this.problem) {
+        this.problem = { code: 'catalog', message: 'Pi could not load the model list. Check again to retry.' }
+        this.settle()
+      }
+      throw error
+    }).finally(() => {
       this.looking = null
     })
     return this.looking
@@ -229,6 +244,14 @@ export class SignIn {
         outcome = 'refresh-failed'
         this.problem = { code: 'failed', provider, message: 'Pi signed in, but Hobkin could not refresh model access. No message was resent.' }
       }
+    } else if (result.ok) {
+      this.set({ status: 'signing-in', provider, finishing: true, lines: ['Refreshing model access…'] })
+      try {
+        await this.refresh()
+      } catch {
+        this.models = null
+        this.problem = { code: 'catalog', provider, message: 'Pi signed in, but I could not confirm model access. Check again to refresh without signing in twice.' }
+      }
     } else {
       await this.refresh().catch(() => {})
     }
@@ -251,13 +274,15 @@ export class SignIn {
         this.update(attempt, { prompt: undefined })
         settle()
       }
-      this.asked = { id, resolve: (value) => close(() => resolve(value)), reject: (error) => close(() => reject(error)) }
+      const allowEmpty = prompt.type === 'text' && provider.id === 'github-copilot' && /blank for github\.com/i.test(prompt.message)
+      this.asked = { id, allowEmpty, resolve: (value) => close(() => resolve(value)), reject: (error) => close(() => reject(error)) }
       // Pi closes the question itself once the browser answered, and the field then leaves the screen.
       prompt.signal?.addEventListener('abort', () => this.asked?.id === id && this.asked.reject(Error(CANCELLED)), { once: true })
       this.update(attempt, {
         prompt: {
           id,
           kind: prompt.type,
+          ...(allowEmpty ? { allowEmpty: true } : {}),
           message: withoutSecrets(prompt.message),
           ...(prompt.placeholder ? { placeholder: prompt.placeholder } : {}),
           ...(prompt.options ? { options: prompt.options.map(({ id: option, label, description }) => ({ id: option, label, ...(description ? { description } : {}) })) } : {}),
@@ -272,11 +297,12 @@ export class SignIn {
     if (event.type === 'auth_url') {
       // The page to approve on opens by itself. The UI keeps the address for opening it again.
       if (!isWebAddress(event.url)) return
-      this.options.openUrl(event.url)
+      if (this.state.authUrl !== event.url) this.options.openUrl(event.url)
       this.update(attempt, { authUrl: event.url, ...(event.instructions ? { instructions: withoutSecrets(event.instructions) } : {}) })
     } else if (event.type === 'device_code') {
       if (!isWebAddress(event.verificationUri)) return
-      this.update(attempt, { authUrl: event.verificationUri, lines: [...this.state.lines, `Enter the code ${event.userCode} on the page that opened.`] })
+      if (this.state.authUrl !== event.verificationUri) this.options.openUrl(event.verificationUri)
+      this.update(attempt, { authUrl: event.verificationUri, lines: [`Enter the code ${event.userCode} on the sign-in page.`] })
     } else if (!this.state.chat) {
       this.update(attempt, { lines: [...this.state.lines, withoutSecrets(event.message)].slice(-20) })
     }
@@ -285,6 +311,7 @@ export class SignIn {
   /** The user's answer to what Pi asked. It goes to Pi as given and is kept nowhere. */
   answer(prompt: string, value: string): void {
     if (this.asked?.id !== prompt) throw new Unavailable('That question is no longer open.')
+    if (!value.trim() && !this.asked.allowEmpty) throw new Unavailable('This prompt requires an answer.')
     this.asked.resolve(value)
   }
 

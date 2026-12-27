@@ -75,6 +75,7 @@ export function ConnectModels({ onConnected, onReady, routes, className }: Conne
   return (
     <motion.div variants={pieces} initial="hidden" animate="shown" className={cn('flex flex-col gap-5', className)}>
       {problem ? <Problem problem={problem} name={nameOf(problem.provider)} /> : null}
+      {problem?.code === 'catalog' ? <Button data-stop variant="secondary" onClick={() => void run(runCommand('models.list'))}>Check again</Button> : null}
       {refused ? (
         <motion.p variants={piece} role="alert" className="text-[13px] text-destructive">
           {refused}
@@ -275,7 +276,7 @@ export function SigningIn({ signIn, onAnswer, onCancel }: SigningInProps) {
   return (
     <motion.div variants={piece} className="flex flex-col gap-4 rounded-2xl bg-surface-2 p-5">
       <p role={finishing ? 'status' : undefined} className="text-[15px] leading-relaxed">
-        {finishing ? (lines.at(-1) ?? 'Refreshing model access…') : (instructions ?? 'The sign-in page opened in your browser. This screen moves on by itself once you approve there.')}
+        {finishing ? (lines.at(-1) ?? 'Refreshing model access…') : (instructions ?? (authUrl ? 'Approve in your browser. If the page did not open, use the link below.' : 'Follow the sign-in instructions below.'))}
       </p>
       {!finishing && authUrl ? (
         <a
@@ -311,7 +312,7 @@ function PromptField({ prompt, onAnswer }: { prompt: SignInPrompt; onAnswer: (va
   const [value, setValue] = useState('')
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    if (value.trim()) onAnswer(value.trim())
+    if (value.trim() || prompt.allowEmpty) onAnswer(value.trim())
   }
 
   if (prompt.kind === 'select') {
@@ -344,7 +345,7 @@ function PromptField({ prompt, onAnswer }: { prompt: SignInPrompt; onAnswer: (va
           spellCheck={false}
           className="h-9 min-w-0 flex-1"
         />
-        <Button data-stop data-setup-signin-control="prompt-finish" type="submit" variant="secondary" size="lg" disabled={!value.trim()}>
+        <Button data-stop data-setup-signin-control="prompt-finish" type="submit" variant="secondary" size="lg" disabled={!value.trim() && !prompt.allowEmpty}>
           Finish
         </Button>
       </div>

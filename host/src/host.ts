@@ -144,7 +144,7 @@ import { Questions, filedDetails } from './questions.ts'
 import { scriptedModelAccess } from './scripted-access.ts'
 import type { ScriptedOptions } from './scripted.ts'
 import { listen, socketUrl, type HostServer } from './server.ts'
-import { SignIn } from './signin.ts'
+import { retryableAccess, SignIn } from './signin.ts'
 import { SlashCommands, slashAgent } from './slash.ts'
 import { StateSync } from './state-sync.ts'
 import { readsOf, Windows } from './windows.ts'
@@ -500,11 +500,10 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
   })
 
   // Every way to reach a model is Pi's: its own runtime for a live host, a scripted set of its providers otherwise.
-  let opened: Promise<ModelAccess> | null = null
   // A launcher the home's config names is another account, asked for its models (see `launcher-models.ts`). Only Pi's own access gets it.
   const launcherModels = new LauncherModels({ launcher: async () => (await import('hobkin/src/cli/config.mjs')).loadConfig(root).launcher as Launcher | undefined })
-  const access = () =>
-    (opened ??= options.access
+  const access = retryableAccess(() =>
+    options.access
       ? options.access()
       : live
         ? (async () => {

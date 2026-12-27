@@ -11,6 +11,7 @@ export interface SignInPrompt {
   id: string
   /** `manual_code` takes the redirect URL pasted from the browser. */
   kind: 'manual_code' | 'text' | 'select'
+  allowEmpty?: true
   message: string
   placeholder?: string
   options?: { id: string; label: string; description?: string }[]
@@ -18,7 +19,7 @@ export interface SignInPrompt {
 
 export interface SignInProblem {
   /** `port-busy`: another program holds the port Pi listens on for the browser's callback. */
-  code: 'port-busy' | 'failed'
+  code: 'port-busy' | 'failed' | 'catalog'
   message: string
   /** The provider whose sign-in it was. */
   provider?: string

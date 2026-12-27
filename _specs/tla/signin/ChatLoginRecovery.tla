@@ -89,10 +89,10 @@ Move(p) ==
   /\ UNCHANGED <<latest, main, request, requestedSeat, via, cause, target, approved, reservation,
                  lastFailure, outcome, chatSurface>>
 
-\* code: host/src/signin.ts:217
-\* words: Only successful settlement from the current, un-aborted Pi interaction authorizes main refresh.
+\* code: host/src/signin.ts:236
+\* words: A successful provider commit authorizes refresh even if Cancel arrived before the result.
 PiApprove ==
-  /\ phase = "interactive" /\ phase' = "before-main" /\ approved' = TRUE
+  /\ phase \in {"interactive", "aborting"} /\ phase' = "before-main" /\ approved' = TRUE
   /\ UNCHANGED <<latest, main, request, requestedSeat, via, cause, target, reservation,
                  lastFailure, outcome, chatSurface>>
 
@@ -100,12 +100,12 @@ PiApprove ==
 \* words: Pi reports a login failure; only the catalog is read before releasing the slot.
 PiFail == phase = "interactive" /\ Move("failed-catalog")
 
-\* code: host/src/signin.ts:288
+\* code: host/src/signin.ts:321
 \* words: Cancel aborts the interaction but cannot release the slot or cancel an already-finishing attempt.
 Cancel == phase = "interactive" /\ Move("aborting")
 
-\* code: host/src/signin.ts:205
-\* words: Whether Pi resolves or rejects after abort, it is cancellation, and only a catalog read follows.
+\* code: host/src/signin.ts:226
+\* words: A rejected Pi interaction after abort did not commit; only the catalog is refreshed.
 PiSettlesAfterCancel == phase = "aborting" /\ Move("cancelled-catalog")
 
 \* code: host/src/owner.ts:608
@@ -169,8 +169,8 @@ SingleFlight ==
     /\ UNCHANGED <<via, cause, target, reservation>>
     /\ (phase' = "idle" => phase \in FinishingApproved \cup FinishingOther)
 ApprovedRefresh ==
-  /\ (phase' = "before-main" /\ phase # "before-main") => phase = "interactive" /\ approved'
-  /\ (approved' /\ ~approved) => phase = "interactive" /\ phase' = "before-main"
+  /\ (phase' = "before-main" /\ phase # "before-main") => phase \in {"interactive", "aborting"} /\ approved'
+  /\ (approved' /\ ~approved) => phase \in {"interactive", "aborting"} /\ phase' = "before-main"
   /\ (phase' = "in-main" /\ phase # "in-main") => phase = "before-main" /\ approved /\ target = main
   /\ (phase' = "approved-catalog" /\ phase # "approved-catalog") => phase = "in-main" /\ approved /\ target = main
 PublishedResult ==

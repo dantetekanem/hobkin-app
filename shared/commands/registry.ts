@@ -646,7 +646,7 @@ export const COMMANDS = {
   'signin.answer': {
     description: 'Answer what the sign-in asked, such as the redirect URL pasted from the browser.',
     runs: 'host',
-    args: Type.Object({ prompt: words(64), value: words(8192) }, { additionalProperties: false }),
+    args: Type.Object({ prompt: words(64), value: Type.Union([words(8192), Type.Literal('')]) }, { additionalProperties: false }),
   },
   'signin.cancel': {
     description: 'Cancel the sign-in that is under way.',
@@ -920,18 +920,21 @@ export const COMMANDS = {
     runs: 'host',
     args: Type.Object({ name: oneOf(SIGN_IN_PROGRAMS) }, { additionalProperties: false }),
     outside: true,
+    privateWindow: true,
   },
   'setup.sign-in-program-code': {
     description: "Pass the code the user pasted from the sign-in page to the program's sign-in under way, which reads it as it would from Terminal.",
     runs: 'host',
     args: Type.Object({ name: oneOf(SIGN_IN_PROGRAMS), code: words(SIGN_IN_CODE_MAX) }, { additionalProperties: false }),
     outside: true,
+    privateWindow: true,
   },
   'setup.sign-in-program-wait': {
     description: "Wait until a program's sign-in under way ends, and answer whether it signed in, with its last words when not. With none under way it answers at once.",
     runs: 'host',
     args: Type.Object({ name: oneOf(SIGN_IN_PROGRAMS) }, { additionalProperties: false }),
     outside: true,
+    privateWindow: true,
   },
   'integrations.setRunning': {
     description: 'Pause or resume an installed folder integration in this home. Its files stay in place. This does not change any MCP server.',
