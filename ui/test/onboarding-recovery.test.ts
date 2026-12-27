@@ -12,6 +12,11 @@ import type { CardsScreen } from '../src/features/onboarding/CardsScreen.tsx'
 const pi = { installed: true, matches: true, packages: [] }
 const home = { home: 'first', link: 'open', model: 'live', owner: { state: 'live' }, snapshot: { busy: false, schedules: [] }, signIn: { status: 'signed-in' } }
 let saved: SetupSaved | null
+let profile: Promise<unknown>
+let reads: number, failPi: boolean
+let follow: ((id: string, answer: { value: string }) => Promise<string | null>) | undefined
+let question: { id: string; revision: string; from: string; question: string; choices: { value: string; label: string }[] } | null
+let answered: unknown[]
 let sends: string[]
 let outcome: boolean | 'unknown'
 let tours: number
@@ -36,14 +41,17 @@ after(() => {
 
 function reply(key: string, args: SetupSaved) {
   switch (key) {
-    case 'setup.pi': return pi
+    case 'setup.pi':
+      reads++
+      if (failPi) throw Error('Pi check unavailable')
+      return pi
     case 'claude-code.read': return { status: {} }
     case 'setup.saved': return saved
     case 'setup.watchers': return { goals: sampleGoalCards(args.goals) }
     case 'setup.save': saved = args; return args
     case 'setup.telemetry': return {}
     case 'tiers.first': return { set: false }
-    case 'profile.set': return {}
+    case 'profile.set': return profile
     default: throw Error('Unexpected command ' + key)
   }
 }
@@ -56,9 +64,9 @@ readViews({
   'features/settings/store.ts': { useSettings: Object.assign(() => 'still', { getState: () => ({ setSound() {}, setUsageEvents() {} }) }) },
   'features/sound/index.ts': { play() {} }, 'features/tour/store.ts': { useTour: { getState: () => ({ startWith: () => ++tours }) } },
   'lib/host/index.ts': {
-    answerQuestion() {}, hostStore: { getState: () => home }, isLive: () => true, runCommand: async (key: string, args: SetupSaved) => reply(key, args),
+    answerQuestion(...args: unknown[]) { answered = args }, hostStore: { getState: () => home }, isLive: () => true, runCommand: async (key: string, args: SetupSaved) => reply(key, args),
     useHasHost: () => true, useHost: (read: (state: typeof home) => unknown) => read(home),
-    useModels: () => ({ providers: [{ name: 'A', id: 'a', connected: true }], ready: true }), usePendingQuestion: () => null,
+    useModels: () => ({ providers: [{ name: 'A', id: 'a', connected: true }], ready: true }), usePendingQuestion: () => question,
   },
   'lib/motion.ts': { spring: {}, tween: {} }, 'lib/utils.ts': { cn: () => '' },
   'features/routines/host-data.ts': { routinesFromHost: () => ({ routines: [] }) },
@@ -67,7 +75,7 @@ readViews({
   'features/onboarding/Bubble.tsx': { Bubble: () => null, saidAfter: () => 0 },
   'features/onboarding/CardsScreen.tsx': { CardsScreen: (props: ComponentProps<typeof CardsScreen>) => { cards = props; return null } },
   'features/onboarding/Choices.tsx': { Choices: ({ onChoose }: { onChoose: typeof choose }) => { choose = onChoose; return null } },
-  'features/onboarding/ConnectPanel.tsx': { ConnectPanel: () => null }, 'features/onboarding/FollowUps.tsx': { FollowUps: () => null },
+  'features/onboarding/ConnectPanel.tsx': { ConnectPanel: () => null }, 'features/onboarding/FollowUps.tsx': { FollowUps: ({ onAnswer }: { onAnswer: typeof follow }) => { follow = onAnswer; return null } },
   'features/onboarding/NeedsPanel.tsx': { NeedsPanel: ({ onDone }: { onDone: typeof done }) => { done = onDone; return null } },
   'features/onboarding/PickCloud.tsx': { PickCloud: ({ onAnswer }: { onAnswer: typeof pick }) => { pick = onAnswer; return null } },
   'features/onboarding/PiPanel.tsx': { PiPanel: () => null }, 'features/onboarding/use-proof-tools.ts': { useProofTools: () => null },
@@ -82,6 +90,12 @@ let view: Awaited<ReturnType<typeof mountView>>
 beforeEach(() => {
   saved = null
   home.home = 'first'
+  profile = Promise.resolve({})
+  failPi = false
+  reads = 0
+  follow = undefined
+  answered = []
+  question = null
   outcome = true
   sends = []
   tours = 0
@@ -135,6 +149,64 @@ function previousCards(goals: Goal[], count: number) {
   const picks = cardsInOrder(groups).slice(0, count).reduce((p, c) => keepCard(p, c.id).picks, NO_PICKS)
   return { goals, cards: cardPicksOf(groups, picks), answers: [], projects: [], computer: null, savedAt: '2026-01-01T00:00:00Z' }
 }
+
+test('failed Pi discovery holds a hosted setup and a retry checks Pi once before continuing', async () => {
+  failPi = true
+  await start('subscription')
+  failPi = false
+  await go()
+  assert.equal(at(), 'subscription')
+  assert.equal(reads, 2)
+  assert.ok(state().pi?.matches)
+  await go()
+  assert.equal(at(), 'found')
+})
+
+test('a new visit cannot use old Pi readiness, mark setup seen or start a tour after a failed read', async () => {
+  await start('name')
+  assert.equal(state().pi?.matches, true)
+  await view.unmount()
+  failPi = true
+  await start('tour')
+  await go()
+  await view.change(() => { mock.timers.tick(300) })
+  assert.equal(storage.get('hobkin-client-setup'), 'unfinished:personal')
+  assert.equal(tours, 0)
+})
+
+for (const reopen of [false, true]) {
+  test('late profile response after ' + (reopen ? 'reopening' : 'Back') + ' cannot update the story', async () => {
+    const response = Promise.withResolvers<unknown>()
+    profile = response.promise
+    await start('name', ['found'])
+    let submitted: Promise<string | null> | undefined
+    await view.change(() => { submitted = typed('Old name') })
+    if (reopen) {
+      await view.change(() => state().tell('skip', facts()))
+      await view.change(() => { mock.timers.tick(300) })
+      await view.unmount()
+      await start('hello')
+    } else await back()
+    const before = state().tale
+    await view.change(async () => { response.resolve({}); await submitted })
+    assert.equal(state().tale, before)
+    assert.equal(state().answers.name, undefined)
+  })
+}
+
+test('a late setup answer carries the revision of the question the user saw', async () => {
+  question = { id: 'same', revision: 'original', from: 'hobkin', question: 'Daily?', choices: [{ value: 'yes', label: 'Yes' }] }
+  await start()
+  await keepOne()
+  await view.change(() => cards!.onDone())
+  await go()
+  assert.ok(follow)
+  const oldAnswer = follow
+  question = { ...question, revision: 'replacement', question: 'Weekly?' }
+  await view.change(() => state().note({}))
+  await view.change(async () => { await oldAnswer('same', { value: 'yes' }) })
+  assert.deepEqual(answered, ['same', { value: 'yes' }, 'original'])
+})
 
 test('Take me in never submits preselected routines from a previous setup', async () => {
   saved = previousCards(['job'], 1)

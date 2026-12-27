@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useUsageRevision } from '../onboarding/usage-ask.ts'
 import type { UsageUpload } from '#shared/protocol/setup.ts'
 import { runCommand, useHasHost } from '@/lib/host/index.ts'
 
@@ -30,6 +31,7 @@ const reasonOf = (error: unknown) => (error instanceof Error ? error.message : S
 /** hobkin's upload setting as the host says it, null without a host or from one that does not say, and the way to change it. */
 export function useUsageUpload() {
   const hasHost = useHasHost()
+  const revision = useUsageRevision()
   const [host, setHost] = useState<UsageUpload | null>(null)
   const [trouble, setTrouble] = useState<string | null>(null)
 
@@ -50,7 +52,7 @@ export function useUsageUpload() {
     return () => {
       current = false
     }
-  }, [hasHost])
+  }, [hasHost, revision])
 
   const apply = async (upload: boolean) => {
     try {

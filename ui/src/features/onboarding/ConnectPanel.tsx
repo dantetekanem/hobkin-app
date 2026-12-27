@@ -43,6 +43,18 @@ export function ConnectPanel({ onDone, still }: ConnectPanelProps) {
     command.catch((error: unknown) => setRefused(reasonOf(error)))
   }
 
+  // The provider list may arrive between choosing this step and mounting its controls.
+  const connected = providers.some(entry => entry.connected)
+  const completed = useRef(false)
+  const complete = () => {
+    if (completed.current) return
+    completed.current = true
+    onDone()
+  }
+  useEffect(() => {
+    if (connected) complete()
+  }, [connected, onDone])
+
   const checkAgain = async () => {
     if (checking) return
     setRefused(null)
@@ -50,27 +62,14 @@ export function ConnectPanel({ onDone, still }: ConnectPanelProps) {
     setChecking(true)
     try {
       const listed = await runCommand('models.list')
-      const newlyConnected = listed?.providers?.some((entry) => entry.connected && !connectedAtFirst.current.has(entry.id)) ?? false
-      if (!newlyConnected) setCheckedNote('Still no signed-in account found. Finish signing in, then check again.')
+      if (listed?.providers?.some(entry => entry.connected)) complete()
+      else if (!completed.current) setCheckedNote('Still no signed-in account found. Finish signing in, then check again.')
     } catch (error: unknown) {
       setRefused(reasonOf(error))
     } finally {
       setChecking(false)
     }
   }
-
-  // Connected now, and not when the panel opened: the sign-in went through, here or in a terminal.
-  const connectedIds = providers.filter((entry) => entry.connected).map((entry) => entry.id)
-  // As one string, so the effect below runs when the ids change and not on every new list of the same ones.
-  const connectedKey = connectedIds.join(' ')
-  const connectedAtFirst = useRef(new Set(connectedIds))
-  const done = useRef(onDone)
-  done.current = onDone
-  useEffect(() => {
-    const idsNow = connectedKey.split(' ').filter(Boolean)
-    const newlyConnected = idsNow.some((id) => !connectedAtFirst.current.has(id))
-    if (newlyConnected) done.current()
-  }, [connectedKey])
 
   useEffect(() => {
     if (!signingIn) primary.current?.focus({ preventScroll: true })

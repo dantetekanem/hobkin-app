@@ -61,12 +61,14 @@ export const useSetup = create<SetupState>()((set, get) => ({
       origin: 'again',
       tale: startTale(),
       answers: NOTHING_ANSWERED,
+      pi: null,
+      claude: false,
       automaticTools: true,
       run: get().run + 1,
     }),
   openForInspection: () => {
     if (get().open) return
-    set({ open: true, origin: 'again', tale: startTale(), answers: NOTHING_ANSWERED, automaticTools: false, run: get().run + 1 })
+    set({ open: true, origin: 'again', tale: startTale(), answers: NOTHING_ANSWERED, pi: null, claude: false, automaticTools: false, run: get().run + 1 })
   },
   tell: (event, facts) => set({ tale: tellOn(get().tale, event, get().answers, facts) }),
   answer: (change, facts) => {

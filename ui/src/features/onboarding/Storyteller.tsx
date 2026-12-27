@@ -193,22 +193,30 @@ function useOpening(still: boolean, origin: 'first-run' | 'again') {
 }
 
 /** Asks the host what is on this Mac, once it answers: Pi and its packages, and whether Claude Code is signed in. */
-function useThisMac(): void {
+function useThisMac() {
   const hasHost = useHasHost()
   const link = useHost((state) => state.link)
   const setPi = useSetup((state) => state.setPi)
   const setClaude = useSetup((state) => state.setClaude)
+  const [attempt, setAttempt] = useState(0)
+  const [failed, setFailed] = useState(false)
 
   useEffect(() => {
     if (!hasHost || link !== 'open') return
     let current = true
-
+    const { run, pi } = useSetup.getState()
+    const relevant = () => current && useSetup.getState().run === run && useSetup.getState().pi === pi
+    setFailed(false)
     runCommand('setup.pi').then(
-      (state) => {
-        if (current) setPi(state)
-      },
-      () => {},
+      (state) => { if (relevant()) setPi(state) },
+      () => { if (relevant()) setFailed(true) },
     )
+    return () => { current = false }
+  }, [hasHost, link, setPi, attempt])
+
+  useEffect(() => {
+    if (!hasHost || link !== 'open') return
+    let current = true
     runCommand('claude-code.read').then(
       ({ status }) => {
         if (current) setClaude(status.installed && status.signedIn === true)
@@ -219,7 +227,8 @@ function useThisMac(): void {
     return () => {
       current = false
     }
-  }, [hasHost, link, setPi, setClaude])
+  }, [hasHost, link, setClaude])
+  return { failed, retry: () => { if (failed && link === 'open') setAttempt(value => value + 1) } }
 }
 
 /**
@@ -360,7 +369,7 @@ interface FolderMissing {
 
 /** Each bubble's id. A beat whose words change while it is up, as an answer comes back, says them as a new bubble. */
 function bubbleOf(tale: Tale, facts: Facts, missing: FolderMissing | null, line: string): string {
-  if (tale.at === 'writing') return `${tale.at}:${facts.asked?.id ?? 'thinking'}`
+  if (tale.at === 'writing') return `${tale.at}:${facts.asked?.revision ?? facts.asked?.id ?? 'thinking'}`
   // Each step of an install is said as it starts.
   if (tale.at === 'pi' && facts.installing) return `${tale.at}:installing:${line}`
   if (tale.at === 'projects-said') return `${tale.at}:${facts.worked ? 'said' : 'waiting'}`
@@ -399,7 +408,7 @@ interface Writing {
   /** Only a definite refusal of the original request can authorize a hand-off retry. */
   retry: RefObject<Promise<RefusedRequest | null> | null>
   /** Gives main hobkin the answer to its question. It answers with what went wrong, or null once hobkin has it. */
-  answer: (id: string, reply: QuestionReply) => Promise<string | null>
+  answer: (id: string, reply: QuestionReply, revision?: string) => Promise<string | null>
   /** The person said That's enough. */
   enough: () => void
 }
@@ -475,11 +484,11 @@ function useWriting({ here, request, kept, open, onOver, onTrouble }: WritingAt)
     return () => clearInterval(timer)
   }, [here, takenAt, failed, busy, open, enough, schedules])
 
-  const answer = async (id: string, reply: QuestionReply): Promise<string | null> => {
+  const answer = async (id: string, reply: QuestionReply, revision?: string): Promise<string | null> => {
     const wrong = 'typed' in reply ? checkAnswer('reply', reply.typed) : null
     if (wrong) return wrong
     try {
-      await answerQuestion(id, reply)
+      await answerQuestion(id, reply, revision)
       return null
     } catch (error) {
       return reasonOf(error)
@@ -560,7 +569,8 @@ export function Storyteller() {
 
   useFrameOutOfReach(root)
   useKeyboardKept(root)
-  useThisMac()
+  const discovery = useThisMac()
+  const currentStep = () => useSetup.getState().open && useSetup.getState().tale === tale && !tale.ended
 
   // Main hobkin can ask questions of its own only on a real model. The scripted host's hobkin has no `ask_question`.
   const smart = useHost((state) => isLive(state) && state.model === 'live')
@@ -620,7 +630,7 @@ export function Storyteller() {
     here: tale.at === 'writing' && !leaving,
     request,
     kept,
-    open: facts.asked?.id ?? null,
+    open: facts.asked?.revision ?? facts.asked?.id ?? null,
     onOver: (done) => {
       // The story may have moved on since the last look, by "That's enough" or Skip setup.
       if (useSetup.getState().tale.at !== 'writing') return
@@ -630,10 +640,12 @@ export function Storyteller() {
     onTrouble: sayTrouble,
   })
 
+  const checkingPi = tale.at === 'subscription' && lastLine && hasHost && !pi
   const on = () => {
     // Nothing goes on until the character has landed and talks.
     if (leaving || !talking) return
     if (!said) return sayAll()
+    if (checkingPi) return discovery.retry()
     tell('on', facts)
   }
   const back = () => {
@@ -701,7 +713,8 @@ export function Storyteller() {
   }
 
   /** A typed answer: checked, kept, and the story goes on. It answers with what is wrong when it cannot be kept. */
-  const typed = async (ask: InputAsk, text: string, current = () => true): Promise<string | null> => {
+  const typed = async (ask: InputAsk, text: string, current = currentStep): Promise<string | null> => {
+    if (!current()) return 'The setup changed.'
     const wrong = checkAnswer(ask.field.kind, text)
     if (wrong) return wrong
     const value = text.trim()
@@ -712,6 +725,7 @@ export function Storyteller() {
       const asksFolder = goalQuestions(answers.goals ?? []).some(({ id, kind }) => id === question && kind === 'folder')
       const looksForFolder = value !== '' && asksFolder && hasHost
       if (looksForFolder && !(await folderThere(value))) {
+        if (!current()) return 'The setup changed.'
         const at = useSetup.getState().tale.at
         setMissing((before) => ({ folder: value, at, tries: (before?.tries ?? 0) + 1 }))
         return null
@@ -730,7 +744,9 @@ export function Storyteller() {
         return null
       }
       try {
-        setPi(await runCommand('setup.launcher', { command: value }))
+        const installed = await runCommand('setup.launcher', { command: value })
+        if (!current()) return 'The setup changed.'
+        setPi(installed)
       } catch (error) {
         return reasonOf(error)
       }
@@ -765,9 +781,11 @@ export function Storyteller() {
     setBusy(true)
     try {
       await runCommand('routine.run', { id: routine.id })
+      if (!currentStep()) return
       firstRun.current = { routineId: routine.id, title: routine.title, startedAt }
       answer({ firstRun: 'run' }, facts)
     } catch (error) {
+      if (!currentStep()) return
       // Said once the story is on the beat after, where it stays up.
       answer({ firstRun: 'later' }, facts)
       sayTrouble(`I could not run ${routine.title} now: ${reasonOf(error)}`)
@@ -782,14 +800,15 @@ export function Storyteller() {
    */
   const usageChosen = (value: string) => {
     const upload = usageAnswer(value)
-    useSettings.getState().setUsageEvents(upload)
     answer({ usage: upload }, facts)
     void keepUsage(upload, (name, args) => runCommand(name, args)).then((trouble) => {
       if (trouble) sayTrouble(trouble)
+      else useSettings.getState().setUsageEvents(upload)
     })
   }
 
   const chosen = (ask: ChoiceAsk, value: string) => {
+    if (!currentStep()) return
     if (ask.field === 'more') return answer({ more: value === 'yes' }, facts)
     if (ask.field === 'usage') return usageChosen(value)
     if (ask.field === 'first-run') return void runFirst(value)
@@ -842,6 +861,7 @@ export function Storyteller() {
 
   /** A pick answered. Projects are kept by path and handed to work mode, and the story goes on to what it did with them. */
   const pickedFor = (ask: PickAsk, picked: string[]) => {
+    if (!currentStep()) return
     // The goals: their bubbles and the person's own words, which count as a project. Their cards are read at once.
     if (ask.question === 'goals') {
       const chosenGoals = goalsOf(picked)
@@ -984,7 +1004,7 @@ export function Storyteller() {
     // Ended while Pi is missing, or told to the end with no account, the setup is unfinished: it opens again where Pi
     // and the account are, and no tour starts.
     const ended = tale.ended === 'done' ? 'done' : 'skipped'
-    const as = endedAs(ended, facts.connected.length > 0, !piBlocks(facts.pi))
+    const as = endedAs(ended, facts.connected.length > 0, (!hasHost || facts.pi !== null) && !piBlocks(facts.pi))
     const handOver = () => {
       close(as)
       if (!tourFollows(ended, as)) return
@@ -1125,11 +1145,11 @@ export function Storyteller() {
           ) : null}
           {tale.at === 'writing' && storyShows ? (
             <FollowUps
-              key="writing"
+              key={facts.asked?.revision ?? 'writing'}
               label={spokenText(line)}
               ask={asking?.kind === 'follow-up' ? asking : null}
               top={stage.y + footBelow(stage.scale) + 28}
-              onAnswer={writing.answer}
+              onAnswer={(id, reply) => writing.answer(id, reply, facts.asked?.revision)}
               onEnough={writing.enough}
               still={still}
             />
@@ -1140,34 +1160,35 @@ export function Storyteller() {
               group={cards?.find(({ goal }) => goal === asking.goal) ?? { goal: asking.goal, starters: [], more: [] }}
               picks={picksNow}
               onPicks={(next) => {
+                if (!currentStep()) return
                 useSetup.getState().note({ cards: next })
                 keepAnswers()
               }}
               work={answers.computer === 'work'}
               area={beside.area}
               wide={beside.wide}
-              onDone={() => tell('answered', facts)}
+              onDone={() => { if (currentStep()) tell('answered', facts) }}
               onBack={back}
               still={still}
             />
           ) : null}
-          {asking?.kind === 'go' ? <GoOn key={tale.at} label={asking.label} onGo={on} still={still} /> : null}
+          {asking?.kind === 'go' ? <GoOn key={tale.at} label={checkingPi ? (discovery.failed ? 'Check Pi again' : 'Checking Pi…') : asking.label} onGo={on} still={still} /> : null}
           {piPanelShows && pi ? (
             <PiPanel
               key="pi"
               pi={pi}
-              onState={setPi}
-              onDone={(outcome) => answer({ pi: outcome }, facts)}
+              onState={(next) => { if (currentStep()) setPi(next) }}
+              onDone={(outcome) => { if (currentStep()) answer({ pi: outcome }, facts) }}
               onBusy={setBusy}
               still={still}
             />
           ) : null}
-          {asking?.kind === 'connect' ? <ConnectPanel key="connect" onDone={() => answer({ account: 'connected' }, facts)} still={still} /> : null}
+          {asking?.kind === 'connect' ? <ConnectPanel key="connect" onDone={() => { if (currentStep()) answer({ account: 'connected' }, facts) }} still={still} /> : null}
           {asking?.kind === 'needs' ? (
             <NeedsPanel
               key="needs"
               top={stage.y + footBelow(stage.scale) + 28}
-              onDone={() => tell('answered', facts)}
+              onDone={() => { if (currentStep()) tell('answered', facts) }}
               onBusy={setBusy}
               still={still}
             />

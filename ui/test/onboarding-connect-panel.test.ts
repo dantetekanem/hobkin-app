@@ -34,6 +34,7 @@ readViews({
   'lib/host/index.ts': {
     runCommand: async (name: string, args?: unknown) => {
       sent.push({ name, args })
+      if (name === 'models.list') return { providers }
     },
     useHost: (pick: (state: { signIn: { status: 'unknown' } }) => unknown) => pick({ signIn: { status: 'unknown' } }),
     useModels: () => ({ providers: useSyncExternalStore(subscribe, () => providers) }),
@@ -68,6 +69,20 @@ test('the account step has no Not now: the OpenAI sign-in, or an API key, and a 
   await view.change(() => setProviders([codex, { ...key, connected: true }]))
   assert.equal(done, 1, 'a key that connects moves the story on')
   await view.unmount()
+})
+
+test('an account that connected before the panel appeared advances once, including on a later refresh', async () => {
+  const connected = { ...codex, connected: true }
+  setProviders([connected])
+  let done = 0
+  const view = await mountView(() => createElement(ConnectPanel, { onDone: () => { done++ }, still: true }))
+  try {
+    assert.equal(done, 1)
+    await view.change(() => presses['Check again']!())
+    await view.change(() => setProviders([connected, { ...key, connected: true }]))
+    assert.equal(done, 1)
+    assert.doesNotMatch(view.container.textContent, /Still no signed-in account/)
+  } finally { await view.unmount() }
 })
 
 test('where Pi lists no OpenAI sign-in, the keys are the way in and show at once', async () => {

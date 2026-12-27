@@ -1,3 +1,4 @@
+import { create } from 'zustand'
 import type { Mood } from '../../avatar/moods.tsx'
 
 /**
@@ -33,6 +34,9 @@ export const usageAnswer = (value: string): boolean => value === 'yes'
 /** Only with a host to keep the answer: a browser tab on sample data has nowhere to keep it, so it is not asked. */
 export const asksUsage = (facts: { host?: boolean }): boolean => facts.host === true
 
+/** Settings can stay mounted behind setup. Invalidate its host observation only after a successful save. */
+export const useUsageRevision = create(() => 0)
+
 /** Runs `setup.telemetry`, as the window's `runCommand` does. */
 export type KeepUsage = (name: 'setup.telemetry', args: { upload: boolean }) => Promise<{ upload: boolean }>
 
@@ -43,6 +47,7 @@ export type KeepUsage = (name: 'setup.telemetry', args: { upload: boolean }) => 
 export async function keepUsage(upload: boolean, run: KeepUsage): Promise<string | null> {
   try {
     await run('setup.telemetry', { upload })
+    useUsageRevision.setState(revision => revision + 1)
     return null
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error)

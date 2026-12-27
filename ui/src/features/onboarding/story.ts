@@ -92,6 +92,7 @@ export interface Facts {
 /** A question main hobkin has open, as the story asks it. */
 export interface OpenQuestion {
   id: string
+  revision?: string
   /** Its own words, said in hobkin's bubble. */
   words: string
   choices: readonly Option[]
@@ -107,6 +108,7 @@ export function followUpOf(question: PendingQuestion | null): OpenQuestion | nul
   if (!question || question.from !== 'hobkin' || question.steps?.length) return null
   return {
     id: question.id,
+    ...(question.revision ? { revision: question.revision } : {}),
     words: question.question.trim(),
     // A choice without a label is said by its value, as the question sheet says it.
     choices: question.choices.map(({ value, label }) => ({ value, label: label.trim() || value })),
@@ -660,7 +662,7 @@ export function skipShows(answers: Answers, facts: Facts): boolean {
  * unfinished, and opens again before these steps.
  */
 export function holdsAt(at: BeatId, facts: Facts): boolean {
-  return at === 'connect' || (at === 'pi' && piBlocks(facts.pi))
+  return at === 'connect' || (at === 'pi' && piBlocks(facts.pi)) || (at === 'subscription' && facts.host === true && !facts.pi)
 }
 
 /** Projects were picked for code, with a host to hand them to work mode, so hobkin says what it did with them. */
@@ -871,6 +873,7 @@ export function tellOn(tale: Tale, event: TaleEvent, answers: Answers, facts: Fa
     }
     case 'on':
       if (tale.line < beat.lines.length - 1) return { ...tale, line: tale.line + 1 }
+      if (tale.at === 'subscription' && facts.host && !facts.pi) return tale
       if (beat.ask && beat.ask.kind !== 'go') return tale
       return nextBeat(tale, beat, answers, facts)
     case 'answered':
