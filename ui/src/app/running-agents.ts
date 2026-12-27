@@ -12,7 +12,7 @@ import { createAgentControls, executionTargets, receiptText, type AgentControlSt
 import { runExecution } from '@/features/work/store.ts'
 import { listedAgent, listedAgents, wordsOf, type ListedAgent } from '@/features/hobkins/list.ts'
 import { hobkinOfAgent } from '#shared/protocol/hobkins.ts'
-import type { WireSnapshot } from '#shared/protocol/snapshot.ts'
+import { sameWait, type WireSnapshot } from '#shared/protocol/snapshot.ts'
 import { childrenAreLive, hasHost, keepEachEqual, sameAgentsQuietly, sameFields } from '@/lib/host/frame.ts'
 import { hostStore, runCommand, useHasHost, useHostEqual, useListHost, useListHostKept, type HostState } from '@/lib/host/index.ts'
 import { agentQuestionId, answeredAgents, nextAsking, waitingFirst } from './asking.ts'
@@ -227,7 +227,7 @@ export const agentControls = createAgentControls({
         : undefined
     const agent = view.screen === 'agent' ? findAgent(view.openAgent) : undefined
 
-    if (control) {
+    if (control && !agent?.waits) {
       return {
         id: control.runId,
         title: control.label,
@@ -244,13 +244,16 @@ export const agentControls = createAgentControls({
 
     return undefined
   },
-  send: async (id, mode = 'stop') => {
+  send: async (id, mode = 'stop', wait) => {
+    if (wait) {
+      if (!sameWait(findAgent(id)?.waitRecord, wait)) throw Error('This wait changed or ended. Nothing was cancelled.')
+      return (await runCommand('agent.stop', { run: id, how: 'for-now', wait })).message
+    }
     const target = executionTargets(hostStore.getState()).find(target => target.kind === 'run' && target.runId === id)
     if (target) {
       const receipt = await runExecution(target, mode, 'for-now')
       return receipt ? receiptText(receipt) : 'Current execution result unknown.'
     }
-    if (findAgent(id)?.waits !== undefined) return (await runCommand('agent.stop', { run: id, how: 'for-now' })).message
     throw new Error('No live control for this run. Nothing was stopped.')
   },
   changed: (state) => useAgentControl.setState(state),

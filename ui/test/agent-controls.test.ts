@@ -171,3 +171,12 @@ test('interrupt explicitly reports unsupported without sending Stop, even for an
   assert.match(f.state().result!.text, /finished/)
   assert.deepEqual(f.sent, [])
 })
+
+test('a confirmation cannot cross from a wait to a live run or another wait', () => {
+  const wait = { until: 'later', startedAt: 'today', count: 1 }
+  const waiting = { ...agent, waitRecord: wait }
+  for (const current of [agent, { ...agent, waitRecord: { ...wait, count: 2 } }]) {
+    createStopConfirmationAuthority(waiting, () => current, () => assert.fail('stale wait'))('for-now')
+  }
+  createStopConfirmationAuthority(waiting, () => waiting, () => assert.fail('cannot decline waiting work'))('not-approved')
+})

@@ -1,5 +1,5 @@
 import { isHobkinTurn } from '#shared/protocol/hobkins.ts'
-import type { RunChild, RunSummary, WireSnapshot } from '#shared/protocol/snapshot.ts'
+import { waitRecord, type WaitRecord, type RunChild, type RunSummary, type WireSnapshot } from '#shared/protocol/snapshot.ts'
 import type { SampleAgent, SampleProject, Tier } from '../../app/sample.ts'
 import type { HostState } from './state.ts'
 import { summaryLine } from '../summary-line.ts'
@@ -92,6 +92,7 @@ export interface AgentWait {
 /** An agent as the host's runs make it: a sample agent's fields, and for a run that waits for its time, its wait. */
 export interface HostedAgent extends SampleAgent {
   waits?: AgentWait
+  waitRecord?: WaitRecord
   /** A living job between its turns (spec 072): since when, as an ISO time. Its run still runs, waiting for a message. */
   idle?: { since: string }
   /** It runs on Claude Code, so its face has the crab pal beside it (avatar/Pals.tsx). */
@@ -230,7 +231,7 @@ export function agentFromRun(run: RunSummary & { id: string }, activity: Record<
     tier: TIER_BY_EFFORT[run.effort ?? ''] ?? 'mid',
     hue: hueOf(run.id),
     kind,
-    ...(waits ? { waits: { until: run.waitUntil ?? '', ...(update ? { note: update } : {}) } } : {}),
+    ...(waits ? { waitRecord: waitRecord(run), waits: { until: run.waitUntil ?? '', ...(update ? { note: update } : {}) } } : {}),
     ...(isIdle(run) ? { idle: { since: run.idleSince ?? '' } } : {}),
     ...(run.onClaudeCode ? { onClaudeCode: true as const } : {}),
     ...(run.onAntigravity ? { onAntigravity: true as const } : {}),

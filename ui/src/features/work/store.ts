@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { sameWait, waitRecord } from '#shared/protocol/snapshot.ts'
 import type { WorkState } from '#shared/protocol/work.ts'
 import { hostStore, runCommand, useHasHost, useWork } from '@/lib/host/index.ts'
 import { commandFor, executionKey, executionTargets, observeExecutionBoundary, receiptText, startupKey, startupTarget, startupReceiptText, type ExecutionControl, type ExecutionResult, type WorkAction } from './actions.ts'
@@ -292,8 +293,17 @@ export async function runWork(action: WorkAction, { live, place }: { live: boole
 /** The host's command for the action. A refusal rejects, with hobkin's words. */
 async function onHost(action: WorkAction): Promise<Said> {
   if (action.do === 'stop') {
-    const target = executionTargets(hostStore.getState()).find(row => row.kind === 'run' && row.runId === action.run)
-    if (!target) throw Error('No live control for this run. Nothing was stopped.')
+    const host = hostStore.getState()
+    const current = waitRecord(host.snapshot.runs?.find(run => run.id === action.run))
+    if (action.wait) {
+      if (host.link !== 'open' || host.owner?.state !== 'live' || !sameWait(current, action.wait) || action.how !== 'for-now') {
+        throw Error('This wait changed or ended. Nothing was cancelled.')
+      }
+      const answer = await runCommand('agent.stop', { run: action.run, how: 'for-now', wait: action.wait })
+      return { tone: 'done', text: answer.message }
+    }
+    const target = executionTargets(host).find(row => row.kind === 'run' && row.runId === action.run)
+    if (current || !target || (action.control !== undefined && action.control !== executionKey(target))) throw Error('No live control for this run. Nothing was stopped.')
     const receipt = await runExecution(target, 'stop', action.how)
     return { tone: receipt?.stop.status === 'confirmed' && receipt.closure.status === 'confirmed' ? 'done' : 'refused', text: receipt ? receiptText(receipt) : 'Execution result unknown.' }
   }

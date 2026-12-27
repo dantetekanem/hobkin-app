@@ -13,6 +13,7 @@ declare module 'hobkin/src/cli/application.mjs' {
     workAction(action: string, slug?: unknown, value?: unknown, extra?: unknown): Promise<unknown>
     /** Cancels a running job the runner owns, as k does on a job in the terminal. False when it was not running. */
     kill(runId: string): Promise<boolean>
+    cancelWait(runId: string, wait: { until: string; count: number; startedAt: string }): Promise<boolean>
     runner: {
       /**
        * `message_check`: with a schedule, hands the message to that running job as steering; without one, lists the

@@ -2,7 +2,7 @@ import type { ImageContent, TakenBack, TalkQueue } from 'hobkin/src/cli/applicat
 import { isHobkinTurn, type KeptNote } from '#shared/protocol/hobkins.ts'
 import { ENDED_SCHEDULE_STATES, type AgentSchedule } from '#shared/protocol/schedules.ts'
 import type { AntigravityModelOption } from '#shared/protocol/antigravity.ts'
-import type { ListedAgent, RunSummary } from '#shared/protocol/snapshot.ts'
+import { sameWait, waitRecord, type WaitRecord, type ListedAgent, type RunSummary } from '#shared/protocol/snapshot.ts'
 import type { ModelsState } from '#shared/protocol/models.ts'
 import { antigravityChange } from '#shared/tiers/antigravity.ts'
 import { claudeChange } from '#shared/tiers/claude-code.ts'
@@ -20,6 +20,7 @@ import { changeFrom } from './model-name.ts'
 export interface AgentsApp {
   workAction(action: string, slug?: unknown, value?: unknown, extra?: unknown): Promise<unknown>
   kill(runId: string): Promise<boolean>
+  cancelWait?(runId: string, wait: WaitRecord): Promise<boolean>
   runner: {
     messageCheck(request: { scheduleId?: string; runId?: string; noteId?: string; message?: string; images?: ImageContent[]; queue?: TalkQueue }): Promise<unknown>
     /** What waits for a running check's turn, given back. Absent in a runtime from before. */
@@ -134,11 +135,18 @@ export function agentHandlers({ app, runs, models, images: attached, schedules, 
         throw error instanceof Unavailable || !(error instanceof Error) ? error : new Unavailable(error.message)
       }
     },
-    'agent.stop': async ({ run: id, how = 'for-now' }) => {
+    'agent.stop': async ({ run: id, how = 'for-now', wait }) => {
       // A run that waits holds no process, and hobkin's kill ends it as it ends a running one.
       const run = running(id, 'It had already finished, so nothing was stopped.', { waits: true })
 
       // A work agent stops as k stops it in the terminal, and what the user picked is told the way a card's choice is.
+      const current = waitRecord(run)
+      if (wait || current) {
+        if (!current || (wait && !sameWait(wait, current)) || how !== 'for-now' || !await app().cancelWait?.(id, current)) {
+          throw new Unavailable('This wait changed or ended. Nothing was cancelled.')
+        }
+        return { message: `Cancelled the wait for "${run.title}".` }
+      }
       if (run.work) {
         const told = await app().workAction('stop', id, STOPS[how])
         return { message: messageOf(told) }

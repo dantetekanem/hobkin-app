@@ -143,3 +143,26 @@ test('an old epoch cannot clear or replace a newer operation; host command targe
   replies[2]!.resolve({ message: 'saved priority' })
   await priority
 })
+
+test('a waiting row can cancel only its observed wait, never an execution that replaces it', async t => {
+  openHome('/home-a')
+  const calls: unknown[] = []
+  t.mock.method(HostConnection.prototype, 'command', async (name: string, args: unknown) => {
+    if (name !== TEMPLATES) calls.push([name, args])
+    return { message: 'Cancelled wait.' }
+  })
+  const run = 'session:scheduled'
+  const wait = { until: '2026-12-31T00:00:00Z', count: 2, startedAt: '2026-12-30T00:00:00Z' }
+  const row = { id: run, state: 'waiting', title: 'Check', startedAt: wait.startedAt, waitUntil: wait.until, waits: wait.count }
+  hostStore.setState({ owner: { state: 'live', limits: { images: 4, imageBytes: 1 } }, snapshot: { runs: [row] } })
+  const cancel = () => runWork({ do: 'stop', run, how: 'for-now', wait }, { live: true, place: 'map' })
+  assert.equal((await cancel()).tone, 'done')
+  assert.deepEqual(calls, [['agent.stop', { run, how: 'for-now', wait }]])
+  hostStore.setState({ snapshot: { runs: [{ ...row, waits: 3 }] } })
+  assert.equal((await cancel()).tone, 'refused')
+  hostStore.setState({ snapshot: { runs: [{ ...row, state: 'running' }], stopControls: {
+    home: '/home-a', epoch: 'new', targets: [{ kind: 'run', runId: run, parentId: null, rootId: run, label: run, canStop: true, canForce: true }],
+  } } })
+  assert.equal((await cancel()).tone, 'refused')
+  assert.equal(calls.length, 1)
+})

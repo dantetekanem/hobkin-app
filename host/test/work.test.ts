@@ -216,7 +216,7 @@ test('finished changes keep hobkin\'s groups and reasons', () => {
   )
   assert.deepEqual(
     work.finished.map(({ heading }) => heading),
-    ['Ready to merge', 'Refresh then merge', 'Needs you'],
+    ['Ready to merge', 'Update for review', 'Needs you'],
   )
 
   const card = (key: string) => work.finished.flatMap(({ changes }) => changes).find((entry) => entry.key === key)!

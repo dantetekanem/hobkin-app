@@ -6,7 +6,7 @@ import { requestCanvasFocus } from '@/app/focus.ts'
 import { useView } from '@/app/view-store.ts'
 import { Hero, Rise } from '@/app/Reveal.tsx'
 import { SCREEN_COLUMN, SCREEN_SCROLLER } from '@/app/screen-layout.ts'
-import { useRunningAgents, type RunningAgent } from '@/app/running-agents.ts'
+import { activeAgentCount, useRunningAgents, type RunningAgent } from '@/app/running-agents.ts'
 import { useStill } from '@/app/still.ts'
 import { useStops } from '@/app/stops.ts'
 import { Button } from '@/components/ui/button.tsx'
@@ -227,7 +227,7 @@ export function WorkScreen() {
       <div className={SCREEN_COLUMN}>
       <div className="ml-3.5 flex flex-col gap-10 [--work-rail:calc(var(--spacing)*3.5)]">
         <Hero>
-          <Header work={work} live={live} working={agents.length} tiles={tiles} onSheet={openSheet} sheetButton={sheetButton} onOpenWorld={canOpenWorld ? openWorld : undefined} />
+          <Header work={work} live={live} working={activeAgentCount(agents)} tiles={tiles} onSheet={openSheet} sheetButton={sheetButton} onOpenWorld={canOpenWorld ? openWorld : undefined} />
         </Hero>
         <div className="flex flex-col">
           <div className="min-w-0">

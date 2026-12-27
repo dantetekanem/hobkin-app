@@ -414,3 +414,19 @@ test("a run's row in the snapshot names the tier it runs at", async t => {
 
   assert.equal(view.runs.find(run => run.id === `session:${started.name}`).tier, 'high');
 });
+
+test('exact wait cancellation checks the stored generation, never falling through to a live kill', async t => {
+  const h = home(t);
+  const app = await h.open({ now: () => NOW, runHarness: scripted([], () => waitingFor(30, NOW)) });
+  t.after(() => app.close());
+  const started = await session(h, 'Deploy');
+  await app.tickSessions();
+  const run = await runOf(app, started);
+  const wait = { until: run.wait.until, count: run.wait.waits, startedAt: run.startedAt };
+  app.runner.kill = () => assert.fail('no live kill');
+  assert.equal(await app.cancelWait(run.id, { ...wait, count: wait.count + 1 }), false);
+  assert.equal((await runOf(app, started)).status, 'waiting');
+  assert.equal(await app.cancelWait(run.id, wait), true);
+  assert.equal(await app.cancelWait(run.id, wait), false);
+  assert.equal((await runOf(app, started)).status, 'interrupted');
+});

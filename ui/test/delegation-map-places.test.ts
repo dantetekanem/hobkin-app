@@ -15,3 +15,8 @@ test('the map draws no free place past what hobkin may run, and every running ag
   assert.deepEqual(mapPlaces(2, 3), { free: 0, more: 0, places: 3 }, 'a start-now worker past the number')
   assert.deepEqual(mapPlaces(8, 8), { free: 0, more: 0, places: 8 })
 })
+
+test('waiting rows stay visible without occupying a worker', () => {
+  assert.deepEqual(mapPlaces(3, 2, 1), { free: 2, more: 0, places: 4 })
+  assert.deepEqual(mapPlaces(4, 8, 0), { free: 0, more: 4, places: 9 })
+})

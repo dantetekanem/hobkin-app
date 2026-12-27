@@ -895,10 +895,12 @@ export class HobkinRuntime {
    * this or its start again wins and never both. It ends interrupted, its last words are its report, and the stop is
    * recorded as any user stop is. The run as committed, or null when it no longer waits.
    */
-  async stopWaiting(id, stop = {}) {
+  async stopWaiting(id, stop = {}, expected) {
     const finished = await this.change(state => {
       const run = state.runs[id];
       if (run?.status !== WAITING) return null;
+      if (expected && ((run.wait?.until ?? '') !== expected.until || (run.wait?.waits ?? 0) !== expected.count
+        || (run.startedAt ?? '') !== expected.startedAt)) return null;
       const result = {
         status: 'interrupted',
         text: run.wait?.said ?? '',

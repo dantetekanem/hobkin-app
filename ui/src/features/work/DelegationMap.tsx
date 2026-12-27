@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { requestCanvasFocus } from '@/app/focus.ts'
-import type { RunningAgent } from '@/app/running-agents.ts'
+import { activeAgentCount, atRest, type RunningAgent } from '@/app/running-agents.ts'
 import { useStill } from '@/app/still.ts'
 import { useView } from '@/app/view-store.ts'
 import { Hob } from '@/avatar/Hob.tsx'
@@ -16,7 +16,8 @@ import { childHue, childrenSummary, describeChild, helpersNow, HOBKIN_HUE, satel
 import { useMainChildren, useRunChildren } from './children.ts'
 import { mapPlaces } from './map-places.ts'
 import { SaidLine } from './parts.tsx'
-import { createStopConfirmationAuthority } from './actions.ts'
+import { sameWait } from '#shared/protocol/snapshot.ts'
+import { createStopConfirmationAuthority, executionKey, executionTargets } from './actions.ts'
 import { runWork, useWorkUi } from './store.ts'
 
 /**
@@ -111,7 +112,9 @@ export function DelegationMap({ agents, capacity, enabled, live }: MapProps) {
   const said = useWorkUi((state) => lastStop ? state.said[`stop:${lastStop}`] : undefined)
   const helpers = helpersNow(useMainChildren())
   // Every running agent, and free workers while the map has fewer than eight places; past that, one row counts the rest.
-  const drawn = mapPlaces(enabled ? capacity : 0, agents.length)
+  const working = activeAgentCount(agents)
+  const occupied = agents.reduce((count, agent) => count + (agent.waits ? 0 : 1), 0)
+  const drawn = mapPlaces(enabled ? capacity : 0, agents.length, occupied)
   const places = drawn.places
   const { height, hobkinY, placeY } = layoutFor(places, helpers.length > 0)
   const free = Array.from({ length: drawn.free }, (_, index) => agents.length + index)
@@ -122,17 +125,19 @@ export function DelegationMap({ agents, capacity, enabled, live }: MapProps) {
 
   // An agent that ends while its question is open needs no answer any more.
   useEffect(() => {
-    if (stopping && (stopping.source !== source || !agents.some(({ id }) => id === stopping.id))) setStopping(null)
+    if (stopping && (stopping.source !== source || !agents.some(agent => agent.id === stopping.id && sameWait(agent.waitRecord, stopping.waitRecord)))) setStopping(null)
   }, [agents, stopping, source])
 
   const askToStop = (agent: RunningAgent) => {
+    const target = executionTargets(hostStore.getState()).find(row => row.kind === 'run' && row.runId === agent.id)
+    const control = target ? executionKey(target) : null
     const answer = createStopConfirmationAuthority({ ...agent, source }, () => {
       const current = currentAgents.current.find(({ id }) => id === agent.id)
       const { home, epoch } = hostStore.getState()
       return current ? { ...current, source: JSON.stringify([home, epoch]) } : undefined
     }, (how) => {
       setLastStop(agent.id)
-      void runWork({ do: 'stop', run: agent.id, how }, { live, place: `stop:${agent.id}` })
+      void runWork({ do: 'stop', run: agent.id, how, control, wait: agent.waitRecord }, { live, place: `stop:${agent.id}` })
     })
     setStopping({ ...agent, source, answer })
   }
@@ -149,7 +154,7 @@ export function DelegationMap({ agents, capacity, enabled, live }: MapProps) {
             animate={still ? {} : { transform: `translateY(${hobkinY - size.hob / 2}px)` }}
             transition={NODE_SPRING}
           >
-            <Hob mood={agents.length || helpers.length ? 'working' : enabled ? 'idle' : 'sleepy'} size={size.hob} stage="var(--background)" />
+            <Hob mood={working || helpers.length ? 'working' : enabled ? 'idle' : 'sleepy'} size={size.hob} stage="var(--background)" />
             <span className="absolute top-full mt-1 font-heading text-[13px] font-semibold tracking-[-0.01em]">hobkin</span>
             {helpers.length ? (
               <span data-main-helpers="" className="absolute top-full mt-[27px]">
@@ -186,7 +191,7 @@ export function DelegationMap({ agents, capacity, enabled, live }: MapProps) {
               key={agent.id}
               signal={`${agent.doing}|${agent.mood}|${agent.asks ?? ''}`}
               hue={agent.hue}
-              quiet={Boolean(agent.asks)}
+              quiet={Boolean(agent.asks) || atRest(agent)}
               {...wire}
               toY={placeY(index) + NODE_H / 2}
               heartbeat={!live}
@@ -388,7 +393,7 @@ function AgentNode({ agent, y, left, still, onStop }: { agent: RunningAgent; y: 
             // Always there, so the pointer finds it where the keyboard does, and nothing shows only under the pointer (053).
             className="shrink-0 text-muted-foreground"
           >
-            Stop
+            {agent.waits ? 'Cancel wait' : 'Stop'}
           </Button>
         </div>
         {spawned.length ? <Satellites spawned={spawned} hue={agent.hue} still={still} /> : null}
@@ -460,7 +465,7 @@ function StopQuestion({ agent, still, onAnswer }: { agent: RunningAgent; still: 
     <motion.div
       data-work-item=""
       role="group"
-      aria-label={`Stop ${agent.title}`}
+      aria-label={`${agent.waits ? 'Cancel wait for' : 'Stop'} ${agent.title}`}
       onKeyDown={onKeyDown}
       className="flex flex-wrap items-center gap-x-2 gap-y-3 rounded-3xl bg-background px-5 py-4"
       initial={still ? { opacity: 0 } : { opacity: 0, transform: 'translateY(-10px) scale(0.98)' }}
@@ -469,9 +474,14 @@ function StopQuestion({ agent, still, onAnswer }: { agent: RunningAgent; still: 
       transition={{ type: 'spring', duration: 0.42, bounce: 0.12 }}
     >
       <p className="min-w-0 basis-full text-[14px] leading-snug">
-        <span className="font-medium">{agent.title}</span> is running. What do you want to do?
+        <span className="font-medium">{agent.title}</span>{agent.waits
+          ? ' is waiting. Cancel it so it won’t resume?' : agent.idle ? ' is idle. What do you want to do?' : ' is running. What do you want to do?'}
       </p>
-      {agent.kind === 'work' ? (
+      {agent.waits ? (
+        <Button ref={first} variant="destructive" size="sm" data-stop="" data-work-main="" onClick={() => onAnswer('for-now')}>
+          Cancel wait
+        </Button>
+      ) : agent.kind === 'work' ? (
         <>
           <Button ref={first} variant="destructive" size="sm" data-stop="" data-work-main="" onClick={() => onAnswer('not-approved')}>
             Stop it: not approved
@@ -487,7 +497,7 @@ function StopQuestion({ agent, still, onAnswer }: { agent: RunningAgent; still: 
         </Button>
       )}
       <Button variant="ghost" size="sm" tabIndex={-1} data-row-control="" onClick={() => onAnswer(null)}>
-        Keep it running
+        {agent.waits ? 'Keep waiting' : 'Keep it running'}
       </Button>
     </motion.div>
   )

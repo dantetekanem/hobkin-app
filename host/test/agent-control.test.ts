@@ -19,6 +19,7 @@ function fakeApp() {
   const calls: unknown[][] = []
   const app = {
     workAction: async (...args: unknown[]) => (calls.push(['work', ...args]), { message: 'Stopped.' }),
+    cancelWait: async (run: string) => (calls.push(['wait', run]), true),
     kill: async (run: string) => (calls.push(['kill', run]), true),
     runner: { messageCheck: async () => ({ running: [] }) },
   } satisfies AgentsApp
@@ -57,6 +58,6 @@ test("hobkin finds, stops, ends and changes agents through its client tool, and 
   await use({ action: 'run', name: 'hobkin.end', args: { id: 'a1b2c3d4' } })
   await assert.rejects(use({ action: 'run', name: 'hobkin.say', args: { id: 'a1b2c3d4', text: 'Stop now.' } }), /hobkin cannot run hobkin.say/)
 
-  assert.deepEqual(calls, [['kill', 'session:deploy']])
+  assert.deepEqual(calls, [['wait', 'session:deploy']])
   assert.deepEqual(ended, ['a1b2c3d4'])
 })

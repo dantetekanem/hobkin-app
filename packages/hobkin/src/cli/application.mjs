@@ -1489,15 +1489,21 @@ export class HobkinApplication {
    */
   async kill(runId) {
     const stop = { source: 'user', reason: 'Stopped from the agent view.' };
-    if ((await this.runner.runIndex()).runs[runId]?.status === WAITING) {
-      const stopped = await this.runtime.stopWaiting(runId, stop);
-      if (stopped) {
-        if (stopped.session) endSessionJob(this.runtime.directory, stopped.session, stopped);
-        this.requestRefresh();
-        return true;
-      }
+    const run = (await this.runner.readDoc()).runs[runId];
+    if (run?.status === WAITING) {
+      return this.cancelWait(runId, { until: run.wait?.until ?? '', count: run.wait?.waits ?? 0, startedAt: run.startedAt ?? '' });
     }
     return this.runner.kill(runId, stop);
+  }
+
+  // Never fall through to a process signal if the job wakes while cancellation is in flight.
+  async cancelWait(runId, expected) {
+    if (!expected) return false;
+    const stopped = await this.runtime.stopWaiting(runId, { source: 'user', reason: 'Stopped from the agent view.' }, expected);
+    if (!stopped) return false;
+    if (stopped.session) endSessionJob(this.runtime.directory, stopped.session, stopped);
+    this.requestRefresh();
+    return true;
   }
 
   /**

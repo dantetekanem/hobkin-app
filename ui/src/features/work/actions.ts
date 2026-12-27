@@ -1,6 +1,6 @@
 import type { CommandArgs, ExecutionTarget, StartupTarget, StartupForceReceipt, StopExecutionArgs, StopExecutionReceipt } from '#shared/commands/registry.ts'
 import type { HostState } from '../../lib/host/state.ts'
-import type { StopControlTarget } from '#shared/protocol/snapshot.ts'
+import { sameWait, type WaitRecord, type StopControlTarget } from '#shared/protocol/snapshot.ts'
 import type { ChangeChoice, FinishedChange, FinishedGroup, Grade, IssuePickup, PrMode } from '#shared/protocol/work.ts'
 
 /**
@@ -28,7 +28,7 @@ export type WorkAction =
   | { do: 'allowance'; at: string }
   | { do: 'change'; change: FinishedChange; choice: HobkinChoice; note?: string; source?: { version: string; ownerEpoch: string; home: string } }
   | { do: 'group'; group: FinishedGroup }
-  | { do: 'stop'; run: string; how: 'for-now' | 'not-approved' }
+  | { do: 'stop'; run: string; how: 'for-now' | 'not-approved'; wait?: WaitRecord; control?: string | null }
 
 type WorkCommand = 'work.mode' | 'work.queue' | 'work.project' | 'work.proposal' | 'work.agents' | 'work.tokens' | 'work.workload' | 'work.allowance' | 'work.change' | 'work.group' | 'agent.stop'
 
@@ -87,7 +87,7 @@ export function latestMainExecutionResult(main: ExecutionControl | undefined, re
     .reduce<ExecutionResult | undefined>((latest, result) => !latest || result.order > latest.order ? result : latest, undefined)
 }
 
-export interface AgentStopTarget { id: string; title: string; project: string; kind: string; source?: string; mode?: StopExecutionArgs['mode'] }
+export interface AgentStopTarget { waitRecord?: WaitRecord; id: string; title: string; project: string; kind: string; source?: string; mode?: StopExecutionArgs['mode'] }
 export function createStopConfirmationAuthority(target: AgentStopTarget, current: () => AgentStopTarget | undefined, send: (how: 'for-now' | 'not-approved') => void) {
   let consumed = false
   return (how: 'for-now' | 'not-approved' | null) => {
@@ -100,6 +100,7 @@ export function createStopConfirmationAuthority(target: AgentStopTarget, current
       agent.title === target.title &&
       agent.project === target.project &&
       agent.kind === target.kind &&
+      sameWait(agent.waitRecord, target.waitRecord) && (!target.waitRecord || how === 'for-now') &&
       agent.source === target.source
     ) send(how)
   }
@@ -114,7 +115,7 @@ export interface AgentControlState {
 /** A confirmation belongs to one selected execution, never the row that later takes its place. */
 export function createAgentControls({ selected, send, changed }: {
   selected: () => AgentStopTarget | undefined
-  send: (id: string, mode?: StopExecutionArgs['mode']) => Promise<string>
+  send: (id: string, mode?: StopExecutionArgs['mode'], wait?: WaitRecord) => Promise<string>
   changed: (state: AgentControlState) => void
 }) {
   let state: AgentControlState = { target: null, busy: false, result: null }
@@ -151,7 +152,7 @@ export function createAgentControls({ selected, send, changed }: {
         now.title !== target.title ||
         now.project !== target.project ||
         now.kind !== target.kind ||
-        now.source !== target.source
+        !sameWait(now.waitRecord, target.waitRecord) || now.source !== target.source
       ) {
         update({ target: null, result: { id: target.id, text: 'This agent has changed or finished. Nothing was stopped.' } })
         return
@@ -162,7 +163,7 @@ export function createAgentControls({ selected, send, changed }: {
       update({ target: null, busy: true })
       let text: string
       try {
-        text = await send(target.id, target.mode)
+        text = await send(target.id, target.mode, target.waitRecord)
       } catch (error) {
         text = error instanceof Error ? error.message : String(error)
       }
@@ -217,6 +218,6 @@ export function commandFor(action: WorkAction): WorkCall {
     case 'group':
       return { name: 'work.group', args: { rows: action.group.changes.map(({ slug, item, landing, head }) => ({ slug, item, how: landing, ...(head ? { head } : {}) })) } }
     case 'stop':
-      return { name: 'agent.stop', args: { run: action.run, how: action.how } }
+      return { name: 'agent.stop', args: { run: action.run, how: action.how, ...(action.wait ? { wait: action.wait } : {}) } }
   }
 }

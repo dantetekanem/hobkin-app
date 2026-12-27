@@ -2002,7 +2002,13 @@ export const COMMANDS = {
     description:
       "Stop an agent or routine that is running, by its run's id. A work agent stops the two ways hobkin's k stops one: `for-now` puts its item at the end of the queue, and `not-approved` records a no, so it does not run again. Its branch stays either way. Anything else is cancelled. hobkin stops one only when the user asks it to.",
     runs: 'host',
-    args: Type.Object({ run: words(256), how: Type.Optional(oneOf(['for-now', 'not-approved'])) }, { additionalProperties: false }),
+    args: Type.Object({
+      run: words(256),
+      how: Type.Optional(oneOf(['for-now', 'not-approved'])),
+      wait: Type.Optional(Type.Object({
+        until: Type.String({ maxLength: 128 }), count: Type.Integer({ minimum: 0 }), startedAt: Type.String({ maxLength: 128 }),
+      }, { additionalProperties: false })),
+    }, { additionalProperties: false }),
     hobkin: true,
   },
   'agent.say': {

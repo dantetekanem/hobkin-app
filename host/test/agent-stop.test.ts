@@ -15,19 +15,20 @@ function fakeApp() {
   const calls: unknown[][] = []
   const app = {
     workAction: async (...args: unknown[]) => (calls.push(['work', ...args]), { message: 'Stopped.' }),
+    cancelWait: async (run: string, wait: unknown) => (calls.push(['wait', run, wait]), true),
     kill: async (run: string) => (calls.push(['kill', run]), true),
     runner: { messageCheck: async (request: unknown) => (calls.push(['message', request]), { running: [{ scheduleId: 'session.deploy' }] }) },
   } satisfies AgentsApp
   return { calls, handlers: agentHandlers({ app: () => app, runs: () => RUNS }) }
 }
 
-test('a run that waits for its time is stopped through hobkin kill, as a running one is', async () => {
+test('a run that waits is cancelled through its record, not a running process', async () => {
   const { calls, handlers } = fakeApp()
 
   const stopped = await runCommand(handlers, 'agent.stop', { run: 'session:deploy' })
 
-  assert.deepEqual(stopped, { ok: true, value: { message: 'Stopped "Watch the deploy".' } })
-  assert.deepEqual(calls, [['kill', 'session:deploy']])
+  assert.deepEqual(stopped, { ok: true, value: { message: 'Cancelled the wait for "Watch the deploy".' } })
+  assert.deepEqual(calls, [['wait', 'session:deploy', { until: RUNS[0]!.waitUntil, count: 1, startedAt: '' }]])
 })
 
 test('a run that waits takes no message and no new model until it carries on, and an ended one is still not stopped', async () => {
@@ -61,4 +62,15 @@ test('a run that waits on its schedule names the schedule that will wake it, and
   assert.equal(words(await say([ended, later, soon, another])), 'It waits for its schedule "Watch CI for #412" to wake it, so nothing reaches it until then.')
   assert.equal(words(await say([{ ...soon, name: undefined, state: 'paused', nextAt: undefined }])), 'It waits for one of its schedules to wake it, so nothing reaches it until then.')
   assert.equal(words(await say([ended, another])), 'It waits for its time, so nothing reaches it until it carries on.')
+})
+
+test('stale wait confirmations never reach a resumed process or a later wait', async () => {
+  const { calls, handlers } = fakeApp()
+  const args = { run: 'session:deploy', wait: { until: RUNS[0]!.waitUntil!, count: 1, startedAt: '' } }
+  const result = await runCommand(handlers, 'agent.stop', { ...args, wait: { ...args.wait, count: 0 } })
+  assert.equal(result.ok, false)
+  const resumed = agentHandlers({ app: () => { throw Error('must not reach a running job') }, runs: () => [{ ...RUNS[0]!, state: 'running' }] })
+  const refused = await runCommand(resumed, 'agent.stop', args)
+  assert.equal(!refused.ok && refused.error.code, 'unavailable')
+  assert.deepEqual(calls, [])
 })

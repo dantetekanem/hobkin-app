@@ -95,6 +95,16 @@ export interface ChatMessage extends Partial<ShellFields> {
   digest?: ChatDigest
 }
 
+/** A resumed job can keep its run ID. Cancellation belongs to one wait, not that ID alone. */
+export interface WaitRecord { until: string; count: number; startedAt: string }
+
+export function waitRecord(run: RunSummary | undefined): WaitRecord | undefined {
+  return run?.state === 'waiting' ? { until: run.waitUntil ?? '', count: run.waits ?? 0, startedAt: run.startedAt ?? '' } : undefined
+}
+
+export const sameWait = (a?: WaitRecord, b?: WaitRecord) =>
+  a?.until === b?.until && a?.count === b?.count && a?.startedAt === b?.startedAt
+
 export interface RunSummary {
   id?: string
   title: string
