@@ -91,7 +91,8 @@ export const workDirections = (purpose, { nativeBrowser = false, buildParts, wor
   buildDirections({ purpose, buildParts }, nativeBrowser) ?? `${backgroundDirections({ nativeBrowser })}\n${workPrompt(purpose, workAbout)}`;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const validCost = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
-// Pi's `agent_end` repeats a whole run, so a long run's biggest record comes when its work is done. Hobkin reads none of it.
+// Pi repeats tool results in several events and again in `agent_end`. Bound skipped bytes between
+// completed assistant messages and settlement, not across an entire run or the lifetime of a kept Pi.
 const MAX_KEPT_RECORD_BYTES = 1048576;
 const MAX_LEFT_OUT_BYTES = 268435456;
 const completionGroup = Symbol('completion group');
@@ -351,6 +352,7 @@ function startOnLane(lane, { invocation, cwd, env, startProcess, spawnProcess, m
     spawnProcess,
     maxRecordBytes: maxOutputBytes,
     maxKeptBytes: Math.min(maxOutputBytes, MAX_KEPT_RECORD_BYTES),
+    isOutputBoundary: record => record.type === 'agent_settled' || (record.type === 'message_end' && record.message?.role === 'assistant'),
     onRecord: record => { if (!controls || !controls.accept(record)) lane.accept(record); },
     onFail: error => lane.fail(error),
   });

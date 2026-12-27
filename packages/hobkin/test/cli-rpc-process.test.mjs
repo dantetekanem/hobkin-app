@@ -95,6 +95,24 @@ test('responses are matched by id, a refusal is marked, and the response callbac
   await handle.closed;
 });
 
+test('skipping a split large event preserves a pending response and the next records in wire order', async () => {
+  const child = standIn();
+  const order = [];
+  const large = JSON.stringify({ type: 'tool_execution_end', result: 'é'.repeat(200) });
+  const { handle } = start(child, {
+    maxKeptBytes: 128, maxRecordBytes: Buffer.byteLength(large + '\r'), onRecord: record => order.push(record.type),
+  });
+  const reply = handle.request('prompt', {}, () => order.push('accepted'));
+  const response = JSON.stringify({ id: 'hobkin-1', type: 'response', success: true, data: { disposition: 'started' } });
+  const bytes = Buffer.from(`{"type":"before"}\n${large}\r\n${response}\n{"type":"agent_start"}\n{"type":"last"}`);
+  for (const part of [bytes.subarray(0, 100), bytes.subarray(100, 185), bytes.subarray(185)]) child.stdout.write(part);
+  child.finish();
+  assert.deepEqual(await reply, { disposition: 'started' });
+  await handle.closed;
+  assert.deepEqual(order, ['before', 'accepted', 'response', 'agent_start', 'last']);
+  assert.deepEqual(child.signals, []);
+});
+
 test('closing stdin asks the child to exit, signals only after the grace period, and later commands are refused cleanly', { timeout: 5000 }, async t => {
   // PassThrough streams do not keep the child's unref'ed shutdown timer alive.
   const keepAlive = setTimeout(() => {}, 5000);

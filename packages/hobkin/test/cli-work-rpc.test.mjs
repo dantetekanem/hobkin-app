@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { runHarness } from '../src/cli/harnesses.mjs';
+import { closeKept, runHarness } from '../src/cli/harnesses.mjs';
 
 const MIB = 1048576;
 const id = 'f094b0ba-036c-4abc-9198-745fd1226765';
@@ -64,6 +64,44 @@ test('one oversized record leaves the records after it intact', async t => {
   assert.deepEqual(events.filter(type => type === 'tool_execution_end'), ['tool_execution_end'], 'only the one that fits reaches tracking');
 });
 
+test('Pi can repeat image results after the final answer and reuse the durable process without replay', async t => {
+  const input = { ...request(t), purpose: 'durable' };
+  t.after(() => closeKept(input.sessionFile));
+  // A nested read carries the image twice. Codemode and Pi repeat it five more times.
+  // The last copy crosses the old process-wide limit, after the answer but before settlement.
+  const spawnPi = piThat(`
+    send({ type: 'agent_start' });
+    const image = { type: 'image', mimeType: 'image/png', data: 'A'.repeat(${MIB}) };
+    const message = { role: 'toolResult', toolName: 'codemode', content: [image] };
+    send({ type: 'tool_execution_end', toolName: 'read', result: { content: [image], structuredContent: image } });
+    send({ type: 'tool_execution_end', toolName: 'codemode', result: { content: [image] } });
+    send({ type: 'message_start', message });
+    send({ type: 'message_end', message });
+    send({ type: 'turn_end', toolResults: [message] });
+    ${finishing}
+    send({ type: 'agent_end', messages: [message] });
+    ${settling}
+  `);
+  let starts = 0;
+  const seen = [];
+  const options = {
+    maxOutputBytes: 7 * MIB,
+    spawnProcess: (...args) => { starts++; return spawnPi(...args); },
+    onEvent: record => {
+      if (record.type === 'response' && record.command === 'prompt') seen.push('prompt');
+      if (['agent_start', 'message_end', 'agent_settled'].includes(record.type)) seen.push(record.type);
+    },
+  };
+  for (const id of [input.id, 'f094b0ba-036c-4abc-9198-745fd1226766']) {
+    const result = await runHarness({ ...input, id }, options);
+    assert.equal(result.status, 'completed', result.error);
+    assert.equal(result.text, 'Useful: Done.');
+    assert.equal(result.cost.usd, 0.25);
+    assert.deepEqual(seen.splice(0), ['prompt', 'agent_start', 'message_end', 'agent_settled']);
+  }
+  assert.equal(starts, 1);
+});
+
 test('a reply too big to read ends the run, because something is waiting for it', async t => {
   const result = await runHarness(request(t), {
     spawnProcess: (_command, _args, options) => spawn(process.execPath, ['--input-type=module', '-e', `
@@ -83,7 +121,11 @@ test('oversized records have a limit of their own, so a child cannot pour them o
   const result = await runHarness(request(t), {
     maxOutputBytes: 4 * MIB,
     spawnProcess: piThat(`
-      for (let index = 0; index < 4; index++) send({ type: 'tool_execution_end', result: 'x'.repeat(${2 * MIB}) });
+      for (let index = 0; index < 4; index++) {
+        send({ type: 'tool_execution_end', result: 'x'.repeat(${2 * MIB}) });
+        send({ type: 'message_end', message: { role: 'toolResult', content: [] } });
+        send({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: 'x' } });
+      }
       ${finishing}${settling}
     `),
   });

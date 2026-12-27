@@ -21,12 +21,13 @@ const reapAtExit = () => {
 
 /**
  * One Pi RPC child in its own process group. Records are LF-delimited JSON, and one over maxKeptBytes is left out.
- * What is left out adds up, and passing maxRecordBytes stops the child. A reply is never left out, because something waits for it.
+ * At most maxRecordBytes can be left out between accepted output boundaries (by default, over the whole process).
+ * A reply is never left out, because something waits for it.
  * It never retries; failure, cancellation and exit end every waiter, and only this handle stops the child.
  */
 export function startRpcProcess({
   command, args, cwd, env, ipc = false, onControl = () => {}, spawnProcess = spawn, signalProcess = signalGroup, maxRecordBytes = 1048576, maxKeptBytes = maxRecordBytes, name = 'Harness', onRecord = () => {}, onFail = () => {},
-  utility = true,
+  utility = true, isOutputBoundary,
 }) {
   // A background agent's process starts at utility priority (`priority.mjs`); `utility: false` is for one the user waits on, the main chat.
   // A stand-in that a caller passes, and a command that cannot run, get the command as given.
@@ -112,6 +113,7 @@ export function startRpcProcess({
         }
       }
     }
+    if (leftOut && isOutputBoundary?.(record)) leftOut = 0;
     onRecord(record);
   };
   const flush = bytes => {
@@ -120,10 +122,12 @@ export function startRpcProcess({
   };
   const exceeded = () => Error(`${name} output record exceeded its byte limit.`);
   const startLeavingOut = () => {
-    if (Buffer.concat(parts).subarray(0, 64).includes('"type":"response"')) throw exceeded();
+    // Pi puts the response type first or just after our request id. Never join the oversized payload to inspect it.
+    const prefix = Buffer.concat(parts, Math.min(size, 64));
+    parts = [];
+    if (prefix.includes('"type":"response"')) throw exceeded();
     leavingOut = true;
     leftOut += size;
-    parts = [];
   };
   // Bound each record, not the stream; a long healthy run emits many records.
   const read = chunk => {
