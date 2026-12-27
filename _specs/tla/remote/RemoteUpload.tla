@@ -1,5 +1,5 @@
 ---- MODULE RemoteUpload ----
-\* models: host/src/remote/uploads.ts, ../hobkin-ios/Sources/HobkinRemoteCore/Uploads.swift
+\* models: host/src/remote/uploads.ts, ../hobkin-ios/Sources/HobkinRemoteCore/Uploads.swift, ../hobkin-ios/Sources/HobkinRemoteCore/MessagingEngine.swift
 \* words: The phone brings a large file to the Mac in pieces. After a lost connection or a restart of the Mac it goes on from what the Mac has. An agent gets a file only when all of it is there and right, and never one that the user took back.
 EXTENDS Naturals, TLAPS
 
@@ -46,6 +46,7 @@ Init ==
   /\ boot = 1 /\ handedAt = 0 /\ given = FALSE /\ back = FALSE /\ forgot = FALSE
 
 \* words: The phone has a connection and asks how much of the file the Mac has. A message that this start of the host may have goes out once more instead.
+\* code: ../hobkin-ios/Sources/HobkinRemoteCore/MessagingEngine.swift:276
 Connect ==
   /\ phone = "away"
   /\ IF handedAt = boot
@@ -63,6 +64,7 @@ MacAnswers ==
   /\ UNCHANGED <<phone, first, next, cancel, message, known, disk, hand, sound, boot, handedAt, given, back, forgot>>
 
 \* words: The phone hears how much the Mac has. The first time it begins there, and later it may send that much further.
+\* code: ../hobkin-ios/Sources/HobkinRemoteCore/Uploads.swift:154
 PhoneHearsHas ==
   /\ verdict = "has"
   /\ \/ /\ phone = "asks" /\ phone' = "brings"
@@ -72,6 +74,7 @@ PhoneHearsHas ==
   /\ UNCHANGED <<asked, cancel, message, verdict, said, store, boot, handedAt, given, back, forgot>>
 
 \* words: The phone sends the next piece, while not too many are on their way.
+\* code: ../hobkin-ios/Sources/HobkinRemoteCore/Uploads.swift:142
 PhoneBrings ==
   /\ phone = "brings" /\ next < Pieces /\ next < known + Window
   /\ next' = next + 1
@@ -103,17 +106,20 @@ MacChecks ==
   /\ UNCHANGED <<phone, asked, first, next, cancel, message, known, hand, boot, handedAt, given, back, forgot>>
 
 \* words: The phone hears that the Mac has all of it.
+\* code: ../hobkin-ios/Sources/HobkinRemoteCore/Uploads.swift:156
 PhoneHearsWhole ==
   /\ phone \in {"asks", "brings"} /\ verdict = "whole" /\ phone' = "knows"
   /\ UNCHANGED <<line, store, boot, handedAt, given, back, forgot>>
 
 \* words: The phone hears that the file did not come right, and asks anew.
+\* code: ../hobkin-ios/Sources/HobkinRemoteCore/Uploads.swift:157
 PhoneHearsBroken ==
   /\ phone = "brings" /\ verdict = "broken" /\ phone' = "asks"
   /\ asked' = TRUE /\ verdict' = "none" /\ first' = 0 /\ next' = 0 /\ known' = 0
   /\ UNCHANGED <<cancel, message, said, store, boot, handedAt, given, back, forgot>>
 
 \* words: The Mac has the file, so the message goes out and names it.
+\* code: ../hobkin-ios/Sources/HobkinRemoteCore/MessagingEngine.swift:758
 PhoneHands ==
   /\ phone = "knows" /\ phone' = "hands" /\ message' = TRUE /\ handedAt' = boot
   /\ UNCHANGED <<asked, first, next, cancel, verdict, said, known, store, boot, given, back, forgot>>
@@ -125,11 +131,13 @@ MacGives ==
   /\ UNCHANGED <<phone, asked, first, next, cancel, verdict, said, known, store, boot, handedAt, back, forgot>>
 
 \* words: The phone hears that the agent has it.
+\* code: ../hobkin-ios/Sources/HobkinRemoteCore/MessagingEngine.swift:787
 PhoneDone ==
   /\ phone = "hands" /\ ~message /\ given /\ phone' = "over"
   /\ UNCHANGED <<line, store, boot, handedAt, given, back, forgot>>
 
 \* words: The user takes the file back before the message has gone out.
+\* code: ../hobkin-ios/Sources/HobkinRemoteCore/MessagingEngine.swift:775
 TakeBack ==
   /\ phone \in {"away", "asks", "brings", "knows"} /\ handedAt = 0
   /\ back' = TRUE /\ phone' = "over" /\ cancel' = (phone # "away")
