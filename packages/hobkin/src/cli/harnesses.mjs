@@ -271,7 +271,7 @@ export function buildInvocation(request, root) {
   // A durable turn can switch into Persistent on its next call, even when it started on another model.
   if (durable && !request.launcher && !conferenceTurn) args.push('--extension', astraExtension);
   if (selection.model) args.push('--model', selection.model);
-  return piCommand(request.launcher, args);
+  return piCommand(request.launcher, args, { activity: !noTools });
 }
 
 /**

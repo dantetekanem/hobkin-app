@@ -30,11 +30,13 @@ export function validateLauncher(launcher) {
   if (typeof managedExtensions !== 'boolean') throw Error('launcher.managedExtensions must be true or false');
 }
 
-export function piCommand(launcher, args) {
+const activityCli = fileURLToPath(new URL('./pi-activity.mjs', import.meta.url));
+
+export function piCommand(launcher, args, { activity = false } = {}) {
   validateLauncher(launcher);
   return launcher
     ? { command: launcher.command[0], args: [...launcher.command.slice(1), ...args] }
-    : { command: process.execPath, args: [piCli(), ...args] };
+    : { command: process.execPath, args: [activity ? activityCli : piCli(), ...args] };
 }
 
 // A launcher owns Pi's environment, so Hobkin adds only launcher.env and leaves network and telemetry defaults to it.

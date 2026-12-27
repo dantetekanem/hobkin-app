@@ -105,7 +105,8 @@ test('without a launcher a job runs the pinned Pi on the parent runtime with the
   const calls = [];
   await runHarness(request(t), { spawnProcess: fake(rpc(finished), calls) });
   assert.equal(calls[0].command, invocation.command);
-  assert.deepEqual(calls[0].args.slice(0, 2), [invocation.args[0], '--mode']);
+  assert.deepEqual(calls[0].args.slice(0, 2), piCommand(undefined, ['--mode'], { activity: true }).args);
+  assert.equal(buildInvocation(request(t, { purpose: 'reflection' })).args[0], invocation.args[0]);
   assert.equal(calls[0].options.env.PI_OFFLINE, '1');
   assert.equal(calls[0].options.env.PI_TELEMETRY, '0');
   assert.deepEqual(beyondInherited(calls[0].options.env), beyondInherited({ ...process.env, PI_OFFLINE: '1', PI_TELEMETRY: '0', ...AGENTS_ENVIRONMENT }));

@@ -1,7 +1,8 @@
 ---- MODULE HarnessOutput ----
 \* models: packages/hobkin/src/cli/rpc-process.mjs
 \* models: packages/hobkin/src/cli/harnesses.mjs
-\* words: Pi may repeat large tool results, but only an accepted assistant message or settlement renews the skip budget.
+\* models: packages/hobkin/src/cli/pi-activity.mjs
+\* words: Tool images stay in Pi. Each activity record retains its place and only accepted progress renews the skip budget.
 EXTENDS Naturals, TLAPS
 CONSTANTS Keep, Limit
 ASSUME Bounds == Keep \in Nat /\ Limit \in Nat /\ 0 < Keep /\ Keep <= Limit
@@ -12,63 +13,83 @@ ASSUME Bounds == Keep \in Nat /\ Limit \in Nat /\ 0 < Keep /\ Keep <= Limit
 \* 'omitted' counts complete skipped bytes since progress, independent of the live charge.
 \* 'frame', 'last' and 'progress' number finished records, deliveries and boundaries by wire position.
 VARIABLES size, dropping, leftOut, omitted, frame, last, progress, failed
-vars == <<size, dropping, leftOut, omitted, frame, last, progress, failed>>
+\* Track one image occurrence (including in repeated summaries), independently of
+\* the serialized line length. A tool image is omitted, not the surrounding event.
+VARIABLES kind, original, wire
+Kinds == {"tool", "other", "boundary", "reply"}
+payload == <<kind, original, wire>>
+vars == <<size, dropping, leftOut, omitted, frame, last, progress, failed, payload>>
 Init == /\ size = 0 /\ dropping = FALSE /\ leftOut = 0 /\ omitted = 0
         /\ frame = 0 /\ last = 0 /\ progress = 0 /\ failed = FALSE
+        /\ kind = "idle" /\ original = FALSE /\ wire = FALSE
+
+\* Pi serializes synchronously. Replies bypass the activity projection.
+\* code: packages/hobkin/src/cli/pi-activity.mjs:47
+Project == /\ ~failed /\ kind = "idle"
+           /\ kind' \in Kinds /\ original' \in BOOLEAN
+           /\ wire' = IF kind' = "tool" THEN FALSE ELSE original'
+           /\ UNCHANGED <<size, dropping, leftOut, omitted, frame, last, progress, failed>>
 
 \* code: packages/hobkin/src/cli/rpc-process.mjs:140
-BufferByte == /\ ~failed /\ size < Keep /\ size' = size + 1
-              /\ UNCHANGED <<dropping, leftOut, omitted, frame, last, progress, failed>>
+BufferByte == /\ ~failed /\ kind # "idle" /\ size < Keep /\ size' = size + 1
+              /\ UNCHANGED <<dropping, leftOut, omitted, frame, last, progress, failed, payload>>
 \* First byte over Keep charges the entire prefix. Only non-replies can take this path.
 \* code: packages/hobkin/src/cli/rpc-process.mjs:129
-StartSkip == /\ ~failed /\ size = Keep /\ leftOut + size + 1 <= Limit
+StartSkip == /\ ~failed /\ kind # "reply" /\ size = Keep /\ leftOut + size + 1 <= Limit
              /\ dropping' = TRUE /\ size' = size + 1 /\ leftOut' = leftOut + size + 1
-             /\ UNCHANGED <<omitted, frame, last, progress, failed>>
+             /\ UNCHANGED <<omitted, frame, last, progress, failed, payload>>
 \* code: packages/hobkin/src/cli/rpc-process.mjs:139
 Drain == /\ ~failed /\ dropping /\ leftOut < Limit
          /\ leftOut' = leftOut + 1 /\ size' = size + 1
-         /\ UNCHANGED <<dropping, omitted, frame, last, progress, failed>>
+         /\ UNCHANGED <<dropping, omitted, frame, last, progress, failed, payload>>
 
 Finish == /\ ~failed /\ size > 0 /\ frame' = frame + 1
           /\ size' = 0 /\ dropping' = FALSE /\ UNCHANGED failed
+          /\ kind' = "idle" /\ original' = FALSE /\ wire' = FALSE
 \* code: packages/hobkin/src/cli/rpc-process.mjs:144
 SkipLine == /\ Finish /\ dropping /\ omitted' = omitted + size
             /\ UNCHANGED <<leftOut, last, progress>>
 \* Non-boundary events and responses, even if they arrive between skipped records.
 \* code: packages/hobkin/src/cli/rpc-process.mjs:117
-Deliver == /\ Finish /\ ~dropping /\ last' = frame + 1
+Deliver == /\ Finish /\ ~dropping /\ kind # "boundary" /\ last' = frame + 1
            /\ UNCHANGED <<leftOut, omitted, progress>>
 \* Only a parsed assistant message_end or agent_settled, not a delta or a tool result.
 \* code: packages/hobkin/src/cli/harnesses.mjs:355
-Boundary == /\ Finish /\ ~dropping /\ last' = frame + 1 /\ progress' = frame + 1
+Boundary == /\ Finish /\ ~dropping /\ kind = "boundary" /\ last' = frame + 1 /\ progress' = frame + 1
             /\ leftOut' = 0 /\ omitted' = 0
 
 \* Next byte would overflow the budget, or start an oversized response. Freeze the last good prefix.
 \* code: packages/hobkin/src/cli/rpc-process.mjs:157
-Fail == /\ ~failed /\ (size = Keep \/ (dropping /\ leftOut = Limit))
-        /\ failed' = TRUE /\ UNCHANGED <<size, dropping, leftOut, omitted, frame, last, progress>>
+Fail == /\ ~failed
+        /\ ((size = Keep /\ (kind = "reply" \/ leftOut + size + 1 > Limit)) \/ (dropping /\ leftOut = Limit))
+        /\ failed' = TRUE /\ UNCHANGED <<size, dropping, leftOut, omitted, frame, last, progress, payload>>
 
-Next == BufferByte \/ StartSkip \/ Drain \/ SkipLine \/ Deliver \/ Boundary \/ Fail
+Next == Project \/ BufferByte \/ StartSkip \/ Drain \/ SkipLine \/ Deliver \/ Boundary \/ Fail
 Spec == Init /\ [][Next]_vars
 TypeOK == /\ size \in Nat /\ dropping \in BOOLEAN /\ failed \in BOOLEAN
           /\ leftOut \in Nat /\ omitted \in Nat /\ frame \in Nat /\ last \in Nat /\ progress \in Nat
+          /\ kind \in Kinds \cup {"idle"} /\ original \in BOOLEAN /\ wire \in BOOLEAN
+Projection == /\ (kind = "idle" => size = 0)
+              /\ (wire <=> original /\ kind # "tool")
+              /\ (kind = "reply" => ~dropping)
 Budget == /\ dropping = (size > Keep) /\ leftOut <= Limit
           /\ leftOut = omitted + (IF dropping THEN size ELSE 0)
 Positions == progress <= last /\ last <= frame
-Inv == TypeOK /\ Budget /\ Positions
+Inv == TypeOK /\ Projection /\ Budget /\ Positions
 Ordered == /\ last' >= last /\ frame' \in {frame, frame + 1}
            /\ (last' > last <=> frame' > frame /\ ~dropping)
            /\ (last' > last => last' = frame')
            /\ (leftOut' < leftOut => progress' = last' /\ last' > last /\ leftOut' = 0)
+           /\ (kind # "idle" /\ frame' = frame => UNCHANGED payload)
            /\ (failed => UNCHANGED vars)
 WireOrder == [][Ordered]_vars
 Small == frame <= 5
 
 THEOREM Initial == Init => Inv
-BY Bounds, SMT DEF Init, Inv, TypeOK, Budget, Positions
+BY Bounds, SMT DEF Init, Inv, TypeOK, Kinds, Projection, Budget, Positions
 THEOREM Inductive == Inv /\ [Next]_vars => Inv' /\ Ordered
-BY Bounds, SMT DEF Inv, TypeOK, Budget, Positions, Ordered, Next, vars,
-                   BufferByte, StartSkip, Drain, Finish, SkipLine, Deliver, Boundary, Fail
+BY Bounds, SMT DEF Inv, TypeOK, Kinds, Projection, Budget, Positions, Ordered, Next, vars, payload,
+                   Project, BufferByte, StartSkip, Drain, Finish, SkipLine, Deliver, Boundary, Fail
 THEOREM Safe == Spec => []Inv /\ WireOrder
 BY PTL, Initial, Inductive DEF Spec, WireOrder
 ====
