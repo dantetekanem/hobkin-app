@@ -55,7 +55,17 @@ export function NewProjectSheet({ open, from, live, onClose, returnTo }: NewProj
   const still = useStill()
   const popup = useRef<HTMLDivElement | null>(null)
   // After an add the keyboard goes to the new project's row, not back to the button.
-  const added = useRef(false)
+  const submitting = useRef(false)
+  const added = useRef<string | null>(null)
+  const stopFocus = useRef<(() => void) | null>(null)
+  useEffect(() => {
+    if (open) {
+      stopFocus.current?.()
+      added.current = null
+      submitting.current = false
+    }
+    return () => stopFocus.current?.()
+  }, [open])
   const fade = still
     ? 'transition-opacity duration-150 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0'
     : 'transition-[translate,scale,opacity] duration-[360ms] ease-[var(--ease-drawer)] data-[starting-style]:translate-y-[-46%] data-[starting-style]:scale-[0.96] data-[starting-style]:opacity-0 data-[ending-style]:scale-[0.97] data-[ending-style]:opacity-0 data-[ending-style]:duration-[180ms]'
@@ -63,9 +73,10 @@ export function NewProjectSheet({ open, from, live, onClose, returnTo }: NewProj
   return (
     <Dialog.Root
       open={open}
-      onOpenChange={(next) => {
-        if (next) added.current = false
-        else onClose()
+      onOpenChange={(next, details) => {
+        if (next) return
+        if (submitting.current) return details?.cancel()
+        onClose()
       }}
     >
       <Dialog.Portal>
@@ -74,13 +85,20 @@ export function NewProjectSheet({ open, from, live, onClose, returnTo }: NewProj
           data-ui-drive-overlay="detail-new-project"
           ref={popup}
           initialFocus={() => popup.current?.querySelector<HTMLElement>('[data-new-folder]') ?? null}
-          finalFocus={() => (added.current ? false : returnTo.current)}
+          finalFocus={() => {
+            const target = added.current
+            if (!target) return returnTo.current
+            const row = document.querySelector<HTMLElement>(target)
+            if (row) return row
+            stopFocus.current = focusWhenThere(target, returnTo.current)
+            return returnTo.current
+          }}
           className={cn(
             'scroll-quiet fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100vh-48px)] w-[min(680px,calc(100vw-48px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-y-auto rounded-[28px] bg-background shadow-float outline-none',
             fade,
           )}
         >
-          {open ? <NewProjectForm from={from} live={live} onClose={onClose} onAdded={() => (added.current = true)} /> : null}
+          {open ? <NewProjectForm from={from} live={live} onClose={onClose} submitting={submitting} onAdded={slug => { added.current = rowAfterAdd(from, slug) }} /> : null}
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>
@@ -91,7 +109,9 @@ const FIELD = 'border-[1.5px] border-input bg-background px-4 text-[13.5px] outl
 /** A line that changes: one line of fixed height, clamped, so what is around it never moves. */
 const LINE = 'h-[18px] truncate text-[12.5px] leading-[18px]'
 
-function NewProjectForm({ from, live, onClose, onAdded }: { from: OpenedFrom; live: boolean; onClose: () => void; onAdded: () => void }) {
+function NewProjectForm({ from, live, onClose, onAdded, submitting }: {
+  from: OpenedFrom; live: boolean; onClose: () => void; onAdded: (slug: string) => void; submitting: RefObject<boolean>
+}) {
   const [folder, setFolder] = useState('')
   const [picked, setPicked] = useState<ProjectKind | null>(null)
   const [wants, setWants] = useState('')
@@ -101,7 +121,10 @@ function NewProjectForm({ from, live, onClose, onAdded }: { from: OpenedFrom; li
   const [refusal, setRefusal] = useState<string | null>(null)
   // Set when the project was added and only YOLO mode would not turn on: the popup stays to say so.
   const [done, setDone] = useState<NewProjectDone | null>(null)
-  const typed = useRef('')
+  const [lookupFailed, setLookupFailed] = useState(false)
+  const [retry, setRetry] = useState(0)
+  const locked = adding || Boolean(done)
+  const path = folder.trim()
 
   const form: NewProjectForm = { folder, picked, wants, yoloChoice, from, looked }
   const kind = kindOf(form)
@@ -109,24 +132,26 @@ function NewProjectForm({ from, live, onClose, onAdded }: { from: OpenedFrom; li
 
   // Each look is asked 250 ms after typing stops. An answer for older text is dropped.
   useEffect(() => {
-    typed.current = folder.trim()
+    let current = true
     setRefusal(null)
-    if (!typed.current || looked?.asked === typed.current) return
-    const asked = typed.current
+    setLooked(null)
+    setLookupFailed(false)
+    if (!path) return
+    const asked = path
     const timer = setTimeout(() => {
       const look: Promise<FolderLook> = live ? runCommand('work.project.look', { folder: asked }) : Promise.resolve(sampleLook(asked, useWorkUi.getState().sample.projects))
       look
         .then((answer) => {
-          if (typed.current === asked) setLooked({ asked, look: answer })
+          if (current) setLooked({ asked, look: answer })
         })
         .catch((error) => {
-          if (typed.current === asked) setRefusal(error instanceof Error ? error.message : String(error))
+          if (!current) return
+          setLookupFailed(true)
+          setRefusal(error instanceof Error ? error.message : String(error))
         })
     }, LOOK_AFTER_MS)
-    return () => clearTimeout(timer)
-    // The look is asked again only when the text changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [folder, live])
+    return () => { current = false; clearTimeout(timer) }
+  }, [path, live, retry])
 
   const choose = async () => {
     try {
@@ -150,21 +175,21 @@ function NewProjectForm({ from, live, onClose, onAdded }: { from: OpenedFrom; li
       }
 
   const add = async () => {
-    if (adding || done || stops) return
+    if (submitting.current || locked || stops) return
+    submitting.current = true
     setAdding(true)
     setRefusal(null)
     const outcome = await addProject(form, calls)
+    submitting.current = false
     setAdding(false)
     if (outcome.result === 'refused') return setRefusal(outcome.line)
-    onAdded()
+    onAdded(outcome.done.slug)
     if (outcome.result === 'added-yolo-refused') {
       setDone(outcome.done)
       setRefusal(outcome.line)
-      focusWhenThere(rowAfterAdd(from, outcome.done.slug), false)
       return
     }
     onClose()
-    focusWhenThere(rowAfterAdd(from, outcome.done.slug), true)
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -183,7 +208,7 @@ function NewProjectForm({ from, live, onClose, onAdded }: { from: OpenedFrom; li
           <Dialog.Title className="font-heading text-[22px] leading-tight font-semibold tracking-[-0.02em]">New project</Dialog.Title>
           <Dialog.Description className="mt-1 h-[22px] truncate text-[13.5px] leading-[22px] text-muted-foreground">Name a folder and say what you want from it.</Dialog.Description>
         </div>
-        <Dialog.Close render={<Button variant="ghost" size="sm" className="text-muted-foreground" />}>
+        <Dialog.Close disabled={adding} render={<Button variant="ghost" size="sm" className="text-muted-foreground" />}>
           Close <Kbd>esc</Kbd>
         </Dialog.Close>
       </header>
@@ -194,24 +219,25 @@ function NewProjectForm({ from, live, onClose, onAdded }: { from: OpenedFrom; li
             id="new-project-folder"
             data-new-folder=""
             value={folder}
-            disabled={Boolean(done)}
+            disabled={locked}
             onChange={(event) => setFolder(event.target.value)}
             placeholder="~/Projects/app"
             spellCheck={false}
             autoComplete="off"
             className={cn(FIELD, 'h-9 min-w-0 flex-1 rounded-full font-mono text-[13px]')}
           />
-          <Button variant="outline" disabled={Boolean(done)} onClick={() => void choose()}>
+          {lookupFailed ? <Button variant="outline" onClick={() => setRetry(n => n + 1)}>Retry</Button> : null}
+          <Button variant="outline" disabled={locked} onClick={() => void choose()}>
             Open…
           </Button>
         </div>
-        <p className={cn(LINE, 'mt-1.5 px-1 text-muted-foreground')} title={folderLine(form)} aria-live="polite">
-          {folderLine(form)}
+        <p className={cn(LINE, 'mt-1.5 px-1 text-muted-foreground')} aria-live="polite">
+          {lookupFailed ? 'Could not check this folder.' : folderLine(form)}
         </p>
       </Section>
 
       <Section label="Kind">
-        <Segmented label="Kind" name="new-project-kind" value={kind} options={KINDS} disabled={Boolean(done)} onChoose={setPicked} />
+        <Segmented label="Kind" name="new-project-kind" value={kind} options={KINDS} disabled={locked} onChoose={setPicked} />
         <p className={cn(LINE, 'mt-1.5 px-1 text-muted-foreground')} title={kindLine(form)}>
           {kindLine(form)}
         </p>
@@ -221,7 +247,7 @@ function NewProjectForm({ from, live, onClose, onAdded }: { from: OpenedFrom; li
         <textarea
           id="new-project-wants"
           value={wants}
-          disabled={Boolean(done)}
+          disabled={locked}
           onChange={(event) => setWants(event.target.value)}
           placeholder={kind === 'goal' ? 'Needed. What this should reach, in your own words.' : 'Optional. What hobkin should keep in mind and work toward.'}
           className={cn(FIELD, 'scroll-quiet block h-[120px] w-full resize-none overflow-y-auto rounded-[20px] py-3 leading-relaxed [field-sizing:fixed]')}
@@ -235,7 +261,7 @@ function NewProjectForm({ from, live, onClose, onAdded }: { from: OpenedFrom; li
             {yoloLine(form)}
           </p>
         </div>
-        <Switch aria-label="YOLO mode here" checked={yoloOn(form)} disabled={kind === 'goal' || Boolean(done)} onCheckedChange={setYoloChoice} />
+        <Switch aria-label="YOLO mode here" checked={yoloOn(form)} disabled={kind === 'goal' || locked} onCheckedChange={setYoloChoice} />
       </div>
 
       <footer className="mt-1 flex items-center gap-4 border-t border-border pt-4">
@@ -243,8 +269,8 @@ function NewProjectForm({ from, live, onClose, onAdded }: { from: OpenedFrom; li
           {foot}
         </p>
         <div className="flex shrink-0 items-center gap-2">
-          <Dialog.Close render={<Button variant="ghost" data-new-project-cancel="" />}>{done ? 'Close' : 'Cancel'}</Dialog.Close>
-          <Button disabled={Boolean(stops) || adding || Boolean(done)} onClick={() => void add()}>
+          <Dialog.Close disabled={adding} render={<Button variant="ghost" data-new-project-cancel="" />}>{done ? 'Close' : 'Cancel'}</Dialog.Close>
+          <Button disabled={Boolean(stops) || locked} onClick={() => void add()}>
             {adding ? 'Adding…' : 'Add project'}
             {adding ? null : <Kbd>⌘↵</Kbd>}
           </Button>
@@ -275,14 +301,21 @@ function Section({ label, htmlFor, children }: { label: string; htmlFor?: string
  * Puts the keyboard on the element once the screen draws it: hobkin publishes the new project a moment after the add.
  * Gives up after three seconds, leaving the keyboard where the close put it.
  */
-function focusWhenThere(selector: string, scroll: boolean): void {
-  let tries = 0
-  const timer = setInterval(() => {
+function focusWhenThere(selector: string, fallback: HTMLElement | null): () => void {
+  const observer = new MutationObserver(() => {
+    if (document.activeElement !== fallback && document.activeElement !== document.body) return stop()
     const element = document.querySelector<HTMLElement>(selector)
     if (element) {
-      clearInterval(timer)
+      stop()
       element.focus({ preventScroll: true })
-      if (scroll) element.scrollIntoView({ block: 'center' })
-    } else if (++tries > 60) clearInterval(timer)
-  }, 50)
+      element.scrollIntoView({ block: 'center' })
+    }
+  })
+  function stop() {
+    observer.disconnect()
+    clearTimeout(timer)
+  }
+  const timer = setTimeout(stop, 3000)
+  observer.observe(document.body, { childList: true, subtree: true })
+  return stop
 }
