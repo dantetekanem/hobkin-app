@@ -3,7 +3,7 @@ import { after, beforeEach, mock, test } from 'node:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { ChatMessage } from '#shared/protocol/snapshot.ts'
-import { HostConnection } from '../src/lib/host/connection.ts'
+import { CommandError, HostConnection } from '../src/lib/host/connection.ts'
 import { hostStore } from '../src/lib/host/client.ts'
 import { initialHostState } from '../src/lib/host/state.ts'
 import { screenStore } from '../src/lib/host/screen.ts'
@@ -200,6 +200,15 @@ test('chat login exposes the existing prompt and cancel inline only when the can
   assert.match(work, /data-setup-signin-control="cancel"[^>]*>Cancel/)
   hostStore.setState({ signIn: { ...signIn, lines: [] } })
   assert.doesNotMatch(render('work'), /Paste the redirect URL/)
+})
+
+test('a plain request distinguishes lost acknowledgement from definite refusal', async () => {
+  for (const mayHaveRun of [true, false]) {
+    const sentRequest = useChat.getState().sendPlain('Set up my routines')
+    sent.at(-1)!.refuse(new CommandError('disconnected', 'Disconnected', mayHaveRun))
+    assert.equal(await sentRequest, mayHaveRun ? 'unknown' : false)
+    assert.equal(useChat.getState().draft.text, 'Draft text')
+  }
 })
 
 test('plain sends do not borrow the current draft or its login-like text', async () => {

@@ -3,6 +3,7 @@ import { persist } from 'zustand/middleware'
 import { navigationGuide } from '@/app/key-list.ts'
 import { useView } from '@/app/view-store.ts'
 import { hostStore, runCommand } from '@/lib/host/client.ts'
+import { CommandError } from '@/lib/host/connection.ts'
 import { screenStore } from '@/lib/host/screen.ts'
 import { isLive, sentAtArg } from '@/lib/host/state.ts'
 import type { SlashCommand } from '#shared/protocol/slash.ts'
@@ -26,6 +27,8 @@ import { chatLoginBlock, chatLoginIn, recoverableChatFailure } from './chat-logi
 
 /** What a message sent during a turn does to it, as Pi's keys have it: Alt+Enter follows it up, Control+Enter interrupts it. Enter steers. */
 export type SendDuring = 'follow-up' | 'interrupt'
+
+type Delivery = boolean | 'unknown'
 
 interface ChatState {
   draft: DraftState
@@ -55,6 +58,8 @@ interface ChatState {
    * interrupts it and starts its own, with what the stopped turn never read put back in the input. With no turn running it just sends.
    */
   sendDuring: (during: SendDuring) => Promise<boolean>
+  /** A caller considering a retry must distinguish refusal from a lost acknowledgement. */
+  sendPlain: (text: string) => Promise<Delivery>
   stop: (mode?: 'stop' | 'force', target?: ExecutionControl) => void
   /** Pi's Alt+Up: what waits for the running turn comes back into the input, ahead of what is being typed, and the turn goes on. */
   dequeue: () => void
@@ -136,7 +141,7 @@ export const canSendDraft = ({ text, attachments, hasScreenCapture = false, hasA
  * Sends the draft, or plain `message` without touching the draft, as the chat store's `send` and `sendDuring` do. During a turn it
  * waits for that turn above the input (`queue`) until the model reads it, unless it interrupts the turn.
  */
-async function sendWith(message: string | undefined, during: SendDuring | undefined): Promise<boolean> {
+async function sendWith(message: string | undefined, during: SendDuring | undefined): Promise<Delivery> {
   // Settings can send a plain request without consuming the user's draft, images or report reply.
   const plain = typeof message === 'string'
   const { text, attachments } = plain ? { text: message, attachments: [] } : useChat.getState().draft
@@ -233,6 +238,7 @@ async function sendWith(message: string | undefined, during: SendDuring | undefi
     },
     (error) => {
       if (recording) restoreAudioNote('main', recording)
+      const uncertain = error instanceof CommandError && error.mayHaveRun
       firstWord.refused(measure)
       // A message that did not go takes its report back, unless another one was chosen meanwhile, and its quotes.
       if (report && !useReportReply.getState().report) useReportReply.getState().attach(report)
@@ -241,9 +247,9 @@ async function sendWith(message: string | undefined, during: SendDuring | undefi
       useChat.setState(({ draft, outbox }) => ({
         outbox: { ...outbox, entries: outbox.entries.filter((sent) => sent.id !== entry.id) },
         draft: plain ? draft : draftReducer(draft, { type: 'restored', text, attachments }),
-        problem: `Not sent: ${reason(error)}`,
+        problem: uncertain ? 'Delivery unconfirmed. Check the conversation before sending again.' : `Not sent: ${reason(error)}`,
       }))
-      return false
+      return uncertain ? 'unknown' : false
     },
   )
 }
@@ -282,9 +288,9 @@ export const useChat = create<ChatState>()(
         releaseImages(discarded)
       },
 
-      send: (message?: string) => sendWith(message, undefined),
-
-      sendDuring: (during) => sendWith(undefined, during),
+      send: async (message?: string) => (await sendWith(message, undefined)) === true,
+      sendPlain: (text) => sendWith(text, undefined),
+      sendDuring: async (during) => (await sendWith(undefined, during)) === true,
 
       dequeue: () => {
         const waited = get().outbox.entries.filter((sent) => sent.queue).map((sent) => sent.id)

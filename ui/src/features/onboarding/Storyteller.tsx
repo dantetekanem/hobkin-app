@@ -24,7 +24,7 @@ import { connectedNames } from './accounts.ts'
 import { Actor, type Act } from './Actor.tsx'
 import { AnswerField } from './AnswerField.tsx'
 import { Bubble, saidAfter } from './Bubble.tsx'
-import { cardPicksOf, cardsInOrder, firstRunOf, keptCards, NO_PICKS, picksFrom, routinesWritten, writeRequest, writingOver, type Card, type NamedRoutine, type Written } from './cards.ts'
+import { cardPicksOf, cardsInOrder, firstRunOf, keptCards, NO_PICKS, offeredPicks, picksFrom, routinesWritten, writeRequest, writingOver, type Card, type NamedRoutine, type Written } from './cards.ts'
 import { CardsScreen } from './CardsScreen.tsx'
 import { Choices } from './Choices.tsx'
 import { ConnectPanel } from './ConnectPanel.tsx'
@@ -388,10 +388,16 @@ function namedRoutines(schedules: unknown): NamedRoutine[] {
   return routinesFromHost({ schedules, errors: [] }).routines.map(({ id, title, template, enabled }) => ({ id, title, template, enabled }))
 }
 
+interface RefusedRequest {
+  text: string
+  home: string
+  run: number
+}
+
 /** What the story needs of the writing. */
 interface Writing {
-  /** Whether the host took the message, once it was sent. Null while it never was. */
-  seeded: RefObject<Promise<boolean> | null>
+  /** Only a definite refusal of the original request can authorize a hand-off retry. */
+  retry: RefObject<Promise<RefusedRequest | null> | null>
   /** Gives main hobkin the answer to its question. It answers with what went wrong, or null once hobkin has it. */
   answer: (id: string, reply: QuestionReply) => Promise<string | null>
   /** The person said That's enough. */
@@ -421,7 +427,7 @@ interface WritingAt {
 function useWriting({ here, request, kept, open, onOver, onTrouble }: WritingAt): Writing {
   const busy = useHost((state) => state.snapshot.busy === true)
   const schedules = useHost((state) => state.snapshot.schedules)
-  const seeded = useRef<Promise<boolean> | null>(null)
+  const retry = useRef<Promise<RefusedRequest | null> | null>(null)
   // The routines when the message went, so one that already named its template is not counted as written now.
   const before = useRef<NamedRoutine[]>([])
   const stirredAt = useRef(0)
@@ -431,20 +437,22 @@ function useWriting({ here, request, kept, open, onOver, onTrouble }: WritingAt)
 
   // Once, on reaching it. Through the chat, so the message shows there. The story never comes back to it.
   useEffect(() => {
-    if (!here || seeded.current || !request) return
+    if (!here || retry.current || !request) return
     stirredAt.current = Date.now()
-    before.current = namedRoutines(hostStore.getState().snapshot.schedules)
-    seeded.current = useChat
-      .getState()
-      .send(request)
-      .catch(() => false)
+    const { home, snapshot } = hostStore.getState()
+    const run = useSetup.getState().run
+    before.current = namedRoutines(snapshot.schedules)
+    retry.current = useChat.getState().sendPlain(request)
+      .catch(() => 'unknown' as const)
       .then((taken) => {
-        if (taken) setTakenAt(Date.now())
+        if (taken === true) setTakenAt(Date.now())
         else {
           setFailed(true)
-          onTrouble('I could not reach our chat just now, so I will write them once we are in.')
+          onTrouble(taken === false
+            ? 'I could not reach our chat just now, so I will write them once we are in.'
+            : 'I could not confirm delivery. Check our chat before asking again.')
         }
-        return taken
+        return taken === false && home ? { text: request, home, run } : null
       })
     // Once, with what was kept by then.
   }, [here])
@@ -455,7 +463,7 @@ function useWriting({ here, request, kept, open, onOver, onTrouble }: WritingAt)
   }, [open])
 
   useEffect(() => {
-    if (!here || !seeded.current) return
+    if (!here || !retry.current) return
     const check = () => {
       const written = routinesWritten(kept, namedRoutines(hostStore.getState().snapshot.schedules), before.current)
       const state = { takenAt, failed, busy, open: open !== null, enough, stirredAt: stirredAt.current, kept: kept.length, written: written.length }
@@ -478,7 +486,7 @@ function useWriting({ here, request, kept, open, onOver, onTrouble }: WritingAt)
     }
   }
 
-  return { seeded, answer, enough: () => setEnough(true) }
+  return { retry, answer, enough: () => setEnough(true) }
 }
 
 /**
@@ -491,18 +499,25 @@ function useGoalCards(hasHost: boolean, earlier: SetupSaved | null, onTrouble: (
 
   const load = (goals: Goal[]) => {
     const round = ++asked.current
+    const run = useSetup.getState().run
+    const current = () => {
+      const state = useSetup.getState()
+      return round === asked.current && state.run === run && state.open && !state.tale.ended
+    }
     const landed = (groups: GoalCards[]) => {
-      if (round !== asked.current) return
+      if (!current()) return
       setCards(groups)
       const { answers, note } = useSetup.getState()
-      if (!answers.cards && earlier?.cards.length) note({ cards: picksFrom(earlier.cards) })
+      const picks = answers.cards ?? picksFrom(earlier?.cards ?? [])
+      note({ cards: offeredPicks(groups, picks) })
     }
+    if (!goals.length) return landed([])
     if (!hasHost) return landed(sampleGoalCards(goals))
     setCards(null)
     runCommand('setup.watchers', { goals }).then(
       ({ goals: groups }) => landed(groups),
       (error: unknown) => {
-        if (round !== asked.current) return
+        if (!current()) return
         // With no cards to show, the story goes on to the thanks, and the routines wait for the chat.
         setCards([])
         onTrouble(`I could not read my routine templates: ${reasonOf(error)}`)
@@ -598,7 +613,7 @@ export function Storyteller() {
   const goals = answers.goals ?? []
   const picksNow = answers.cards ?? NO_PICKS
   const kept = useMemo(() => keptCards(cardsInOrder(cards ?? []), picksNow), [cards, picksNow])
-  const request = writingRequestOf(answers, cards ?? [])
+  const request = tale.at === 'writing' && answers.more ? writingRequestOf(answers, cards ?? []) : null
 
   // Main hobkin writes the kept routines. The story goes on by itself once that is over.
   const writing = useWriting({
@@ -650,7 +665,8 @@ export function Storyteller() {
   const keepAnswers = () => {
     if (!hasHost) return
     const now = useSetup.getState().answers
-    const picked = cardPicksOf(cardsNow.current ?? [], now.cards ?? NO_PICKS)
+    const groups = (cardsNow.current ?? []).filter(group => now.goals?.includes(group.goal))
+    const picked = cardPicksOf(groups, now.cards ?? NO_PICKS)
     runCommand('setup.save', setupAnswersOf(now, picks.current, picked)).catch((error: unknown) => {
       sayTrouble(`I could not keep your answers: ${reasonOf(error)}`)
     })
@@ -831,7 +847,7 @@ export function Storyteller() {
       const chosenGoals = goalsOf(picked)
       answer(chosenGoals, facts)
       keepAnswers()
-      if (chosenGoals.goals.length) loadCards(chosenGoals.goals)
+      loadCards(chosenGoals.goals)
       return
     }
     if ('projectsIn' in ask.from && hasHost) {
@@ -973,10 +989,12 @@ export function Storyteller() {
       close(as)
       if (!tourFollows(ended, as)) return
 
-      // Main hobkin already has the kept cards when the writing message went. Otherwise it goes now, once, and only
-      // to main hobkin on a real model: the scripted host and a browser tab write nothing.
-      void (writing.seeded.current ?? Promise.resolve(false)).then((taken) => {
-        if (!taken && request && smart && hasHost) void useChat.getState().send(request)
+      // Never reconstruct a request from earlier picks. Only retry the exact message the host refused this run.
+      void writing.retry.current?.then((retry) => {
+        const host = hostStore.getState()
+        if (retry && retry.run === useSetup.getState().run && retry.home === host.home && isLive(host) && host.model === 'live') {
+          void useChat.getState().send(retry.text)
+        }
       })
       const workFolder = worked !== null && worked !== 'failed' && worked.folder.saved !== null
       useTour.getState().startWith({ work: goals.includes('code') || workFolder, firstRun: firstRun.current })

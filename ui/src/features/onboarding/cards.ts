@@ -170,6 +170,14 @@ export function picksFrom(saved: readonly SetupCardPick[]): CardPicks {
   return { marks, changes }
 }
 
+/** A new set of goals retires all other marks and edits, including their share of the five slots. */
+export function offeredPicks(groups: readonly GoalCards[], picks: CardPicks): CardPicks {
+  const offered = new Set(cardsInOrder(groups).map(card => card.id))
+  const visible = <T>(record: Readonly<Record<string, T>>) =>
+    Object.fromEntries(Object.entries(record).filter(([id]) => offered.has(id)))
+  return { marks: visible(picks.marks), changes: visible(picks.changes) }
+}
+
 /** Beside Done: how many are kept, of the most. */
 export const keptLine = (picks: CardPicks): string => `${keptCount(picks)} of ${KEPT_MAX} kept`
 
