@@ -75,9 +75,10 @@ test('agents_snapshot validates strict schema, projects sub-agents safely withou
   assert.equal(projected[0]!.state, 'working')
   assert.equal(projected[1]!.id, 'a1b2c3d4')
   assert.equal(projected[1]!.title, 'Fix Voice Mode: AirPods & iPhone')
-  assert.equal(projected[2]!.kind, 'subagent')
-  assert.equal(projected[2]!.parent_id, 'a1b2c3d4')
-  assert.equal(projected[2]!.source, 'antigravity')
+  // Agents and jobs first, then who works for them.
+  assert.deepEqual(projected.map(({ kind }) => kind), ['hobkin', 'hobkin', 'run', 'subagent'])
+  assert.equal(projected[3]!.parent_id, 'a1b2c3d4')
+  assert.equal(projected[3]!.source, 'antigravity')
   assert.ok(!JSON.stringify(projected).includes(secret))
   assert.ok(!JSON.stringify(projected).includes('/Users/leo'))
   assert.ok(!JSON.stringify(projected).includes('Private taxes'))

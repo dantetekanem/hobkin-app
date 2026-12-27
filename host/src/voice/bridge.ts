@@ -1,6 +1,6 @@
 import type { RawData, WebSocket } from 'ws'
+import { MAIN_ACTIVITY } from '#shared/protocol/activity.ts'
 import { HOBKIN_ID, hobkinAgentId } from '#shared/protocol/hobkins.ts'
-import type { TeamsAgents } from '#shared/protocol/teams.ts'
 import { heardFrame, heardWire, type FrameId } from '#shared/remote/calls.ts'
 import { AgentVoice, AGENT_VOICE_TOOLS, agentVoiceInstruction } from './agent.ts'
 import {
@@ -11,6 +11,7 @@ import {
   type RemoteAgentRow,
 } from '../remote/principal.ts'
 import { RemoteVoiceLeases, requireLivePrincipal, type LocalVoicePrincipal, type RemoteVoicePrincipal, type VoiceLease } from '../remote/leases.ts'
+import { hobkinOfTurn, isOut, Subagents, type Subagent, type SubagentSource } from '../remote/subagents.ts'
 import {
   isLocalVoiceChat, isVoiceName, voicePresetOf,
   resolveVoiceModelPath,
@@ -103,7 +104,7 @@ function pcm16BufferRms(buf: Buffer): number {
   return Math.sqrt(sumSq / samples)
 }
 
-export interface ObservedHostSnapshot {
+export interface ObservedHostSnapshot extends SubagentSource {
   busy?: boolean
   messages?: ReadonlyArray<ObservedMainMessage>
   hobkins?: ReadonlyArray<{
@@ -131,12 +132,13 @@ export interface ObservedHostSnapshot {
     onClaudeCode?: true
     onAntigravity?: true
   }>
-  teamsAgents?: TeamsAgents
 }
 
 const ACTIVE_AGENT_STATES = new Set(['working', 'running', 'queued'])
 /** The most rows one update holds (`frames.ts`). */
 const AGENT_ROWS_MOST = 32
+/** The words of one sub-agent's row, in bytes. What it does step by step is a list of its own. */
+const SUBAGENT_WORDS = 200
 
 export function projectSnapshotAgents(
   p: RemoteVoicePrincipal,
@@ -174,11 +176,13 @@ export function projectSnapshotAgents(
   const wanted = [...hobkins.filter((h) => rank(h) < 2), ...runs, ...hobkins].map((row) => row.id)
   const kept = new Set([...new Set(wanted)].slice(0, AGENT_ROWS_MOST - items.length))
   let spare = AGENT_ROWS_MOST - items.length - kept.size
+  const subagents = new Subagents(snapshot)
+  const started: { parent?: string; one: Subagent }[] = subagents.of('main', MAIN_ACTIVITY).map((one) => ({ parent: 'main', one }))
 
   for (const h of hobkins) {
     if (!kept.has(h.id)) continue
-    const runSubs = typeof h.run === 'string' && h.run ? snapshot.teamsAgents?.[h.run] : undefined
-    const activeSubs = runSubs?.filter((s) => s.state === 'running' || s.state === 'queued').length ?? 0
+    const own = subagents.of(h.id, h.run)
+    const activeSubs = own.filter(isOut).length
     const lastSnippet = safeRemoteActivity(h.last?.said, 420)
     const activity =
       activeSubs > 0
@@ -200,26 +204,7 @@ export function projectSnapshotAgents(
     if (projected && !seen.has(projected.id)) {
       seen.add(projected.id)
       items.push(projected)
-    }
-    if (runSubs) {
-      for (const sub of runSubs) {
-        if (spare <= 0) break
-        const subId = `${h.id}:${sub.key}`.slice(0, 64)
-        const subRow = projectRemoteAgentRow(p, {
-          id: subId,
-          title: sub.name,
-          state: sub.state,
-          kind: 'subagent',
-          parent_id: h.id,
-          source: sub.from,
-          activity: sub.progress ?? sub.phase ?? sub.summary ?? sub.task,
-        })
-        if (subRow && !seen.has(subRow.id)) {
-          seen.add(subRow.id)
-          items.push(subRow)
-          spare--
-        }
-      }
+      started.push(...own.map((one) => ({ parent: h.id, one })))
     }
   }
 
@@ -237,54 +222,35 @@ export function projectSnapshotAgents(
     if (runRow && !seen.has(runRow.id)) {
       seen.add(runRow.id)
       items.push(runRow)
-    }
-    const runSubs = snapshot.teamsAgents?.[r.id]
-    if (runSubs) {
-      for (const sub of runSubs) {
-        if (spare <= 0) break
-        const subId = `${r.id.slice(0, 20)}:${sub.key}`.slice(0, 64)
-        const subRow = projectRemoteAgentRow(p, {
-          id: subId,
-          title: sub.name,
-          state: sub.state,
-          kind: 'subagent',
-          parent_id: r.id,
-          source: sub.from,
-          activity: sub.progress ?? sub.phase ?? sub.summary ?? sub.task,
-        })
-        if (subRow && !seen.has(subRow.id)) {
-          seen.add(subRow.id)
-          items.push(subRow)
-          spare--
-        }
-      }
+      started.push(...subagents.of(r.id, r.id).map((one) => ({ parent: r.id, one })))
     }
   }
 
-  if (snapshot.teamsAgents) {
-    // Whose agent or job the phone may not see stays off it as well.
-    const hidden = new Set(
-      [...(snapshot.hobkins ?? []), ...(snapshot.runs ?? [])].flatMap((row) => (visibleMetadata(row) ? [] : [row.id, 'run' in row ? row.run : null])),
-    )
-    for (const [runId, list] of Object.entries(snapshot.teamsAgents)) {
-      if (ofHobkin.has(runId) || seen.has(runId) || hidden.has(runId)) continue
-      for (const sub of list) {
-        if (spare <= 0) break
-        const subId = `${runId.slice(0, 20)}:${sub.key}`.slice(0, 64)
-        const subRow = projectRemoteAgentRow(p, {
-          id: subId,
-          title: sub.name,
-          state: sub.state,
-          kind: 'subagent',
-          source: sub.from,
-          activity: sub.progress ?? sub.phase ?? sub.summary ?? sub.task,
-        })
-        if (subRow && !seen.has(subRow.id)) {
-          seen.add(subRow.id)
-          items.push(subRow)
-          spare--
-        }
-      }
+  // Whose agent or job the phone may not see stays off it as well. A durable hobkin's turns are listed under it, or not at all.
+  const hidden = new Set(
+    [...(snapshot.hobkins ?? []), ...(snapshot.runs ?? [])].flatMap((row) => (visibleMetadata(row) ? [] : [row.id, 'run' in row ? row.run : null])),
+  )
+  for (const run of Object.keys(snapshot.teamsAgents ?? {})) {
+    if (run === MAIN_ACTIVITY || hobkinOfTurn(run) || ofHobkin.has(run) || seen.has(run) || hidden.has(run)) continue
+    started.push(...subagents.of(run, run).map((one) => ({ one })))
+  }
+
+  // Whoever is at work before those that are done.
+  for (const { parent, one } of [...started.filter(({ one }) => isOut(one)), ...started.filter(({ one }) => !isOut(one))]) {
+    if (spare <= 0) break
+    const row = projectRemoteAgentRow(p, {
+      id: one.id,
+      title: one.name,
+      state: one.state,
+      kind: 'subagent',
+      parent_id: parent,
+      source: one.source,
+      activity: safeRemoteActivity(one.progress ?? one.phase ?? one.summary ?? one.task, SUBAGENT_WORDS),
+    })
+    if (row && !seen.has(row.id)) {
+      seen.add(row.id)
+      items.push(row)
+      spare--
     }
   }
 

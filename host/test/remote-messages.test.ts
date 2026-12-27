@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import type { ActivityEntry } from '#shared/protocol/activity.ts'
 import type { HobkinTurn } from '#shared/protocol/hobkins.ts'
 import type { ChatItem, LaunchItem, RemoteActionItem, RemoteActivityItem, RemoteRoutineItem, ReportHead, ReportItem, UsageItem } from '#shared/remote/messaging.ts'
+import { isRemoteId } from '#shared/remote/messaging.ts'
 import { fromHost } from '#shared/tiers/host-tiers.ts'
 import { phoneRows, RemoteContents, usageItemFromReading, type PhoneSnapshot } from '../src/remote/contents.ts'
 import { launchItem, startFor, type LaunchSources } from '../src/remote/launch.ts'
@@ -231,10 +232,10 @@ test('the list says who works, on what and for whom, and what is unread', () => 
     },
     (run) => (run === 'run-3' ? [{ id: 'tool:1', kind: 'tool', name: 'bash', state: 'running' }] : []),
   )
-  assert.deepEqual(rows.map(({ id }) => id), ['main', '00000003', '00000003:x', '00000002', '00000001'])
+  assert.deepEqual(rows.map(({ id }) => id), ['main', '00000003', '00000002', '00000001', '00000003:x'])
   assert.deepEqual([rows[1]!.doing, rows[1]!.since, rows[1]!.helpers, rows[1]!.unread], ['Running a command', MS, 1, false])
-  assert.equal(rows[3]!.unread, true)
-  assert.ok(rows[3]!.title.startsWith('A title that is longer') && rows[3]!.title.endsWith('…'))
+  assert.equal(rows[2]!.unread, true)
+  assert.ok(rows[2]!.title.startsWith('A title that is longer') && rows[2]!.title.endsWith('…'))
   assert.equal('unread' in rows[0]!, false)
 })
 
@@ -298,6 +299,68 @@ test('the helpers of a private agent or job stay off the phone, like the agent i
     teamsAgents: { 'run-1': helper, 'job-1': helper },
   } as never)
   assert.deepEqual(rows.map(({ id }) => id), ['main'])
+})
+
+/** The phone may read, with the agents grant. */
+const reader = () =>
+  new RemoteVoiceLeases().acquireRemote(
+    { deviceId: '2c5ea4c0-4067-41e8-8b3f-0d2a6c1f7e11', sessionId: '6f9619ff-8b86-4011-b42d-00cf4fc964ff', epoch: 1, grants: ['voice', 'agents_read'] },
+    'gemini_ephemeral',
+  ).principal
+
+test('every sub-agent at work reaches the phone under its agent, whatever its spawn call was named', () => {
+  const call = 'call_Zk3p9QwErTyUiOpAsDfGhJkL|fc_0a1b2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3', out = { state: 'running', from: 'teams', task: 'Look' }
+  const snapshot = {
+    hobkins: [hobkin({ id: 'a0000001', state: 'working', run: 'hobkin:a0000001:3' }), hobkin({ id: 'a0000002' })],
+    runs: [{ id: 'job-1', title: 'A check', state: 'running' }],
+    teamsAgents: {
+      'hobkin:a0000001:3': [{ ...out, key: `${call}:done`, name: 'done', state: 'done' }, { ...out, key: `${call}:one`, name: 'one', lifecycle: 'L1' }, { ...out, key: `${call}:two`, name: 'two', startedAt: MS, phase: 'bash' }],
+      // An earlier turn's: the same dispatch named again, one that ended, and one that is still out.
+      'hobkin:a0000001:2': [{ ...out, key: `${call}:again`, name: 'one', lifecycle: 'L1' }, { ...out, key: 'x', name: 'old', state: 'done' }, { ...out, key: 'y', name: 'three', state: 'queued' }],
+      // Its agent's turn is over, and it works on.
+      'hobkin:a0000002:1': [{ ...out, key: `${call}:four`, name: 'four', progress: 'Reading the relay' }],
+      '#main': [{ ...out, key: `${call}:five`, name: 'five' }],
+      'job-1': [{ ...out, key: `${call}:six`, name: 'six' }],
+    },
+    mainChildren: [{ id: 'child-1', name: 'seven', state: 'running', activeTool: 'read' }, { id: 'child-2', name: 'over', state: 'reported' }],
+    jobChildren: { 'job-1': [{ name: 'eight', state: 'cancelling' }] },
+  }
+  const rows = phoneRows(projectSnapshotAgents(reader(), snapshot as never), snapshot as never, () => [])
+  const at = (parent: string) => rows.filter((row) => row.parent_id === parent && (row.state === 'running' || row.state === 'queued')).map(({ title }) => title)
+  assert.deepEqual([at('a0000001'), at('a0000002'), at('main'), at('job-1')], [['one', 'two', 'three'], ['four'], ['five', 'seven'], ['six', 'eight']])
+  assert.deepEqual(rows.filter(({ parent_id }) => !parent_id).map(({ id, helpers }) => [id, helpers]), [['main', 2], ['a0000001', 3], ['job-1', 2], ['a0000002', 1]])
+  assert.equal(new Set(rows.map(({ id }) => id)).size, rows.length)
+  assert.ok(rows.every(({ id }) => isRemoteId(id)))
+  const two = rows.find(({ title }) => title === 'two')!, four = rows.find(({ title }) => title === 'four')!
+  assert.deepEqual([two.since, two.doing, four.doing, four.activity], [MS, 'Running a command', undefined, 'Reading the relay'])
+})
+
+test('sub-agents come after every agent, those at work first, so no agent is lost when an update is full', () => {
+  const agents = Array.from({ length: 6 }, (_, n) => hobkin({ id: `a000000${n}`, state: 'working', run: `run-${n}` }))
+  const teamsAgents = Object.fromEntries(agents.map((_, n) => [`run-${n}`, Array.from({ length: 10 }, (_, k) => ({ key: `k${k}`, name: `h${k}`, state: k < 5 ? 'done' : 'running', from: 'teams', task: 'word '.repeat(200) }))]))
+  const snapshot = { hobkins: agents, runs: [], teamsAgents } as never
+  const rows = phoneRows(projectSnapshotAgents(reader(), snapshot), snapshot, () => [])
+  assert.deepEqual([rows.length, rows.slice(0, 7).every(({ kind }) => kind === 'hobkin'), rows.slice(7).every(({ kind, state }) => kind === 'subagent' && state === 'running')], [32, true, true])
+  assert.ok(Buffer.byteLength(JSON.stringify(rows)) < 12_000)
+})
+
+test('the phone reads what a sub-agent was asked, its steps and what it reported, and nothing of a private agent’s', async () => {
+  const steps = [{ id: 'm1', kind: 'assistant', state: 'completed', text: `Looking in ${PATH}`, at: MS }, { id: 't1', kind: 'tool', state: 'running', name: 'bash', input: '{"command":"swift test"}', at: MS + 1 }]
+  const helper = { key: 'call_1|fc_1:reader', name: 'reader', state: 'running', from: 'teams', task: `Read it with ${SECRET}`, startedAt: MS, steps }
+  const row = hobkin({ id: 'a0000001', state: 'working', run: 'run-1' })
+  const snapshot = { hobkins: [row], teamsAgents: { 'run-1': [helper] } }
+  const { items, all } = contents(snapshot as never)
+  const id = projectSnapshotAgents(reader(), snapshot as never).find(({ kind }) => kind === 'subagent')!.id
+  const shown = await items<RemoteActivityItem>(`activity/${id}`)
+  assert.deepEqual(shown.map(({ id, kind }) => [id, kind]), [['asked', 'notice'], ['m1', 'assistant'], ['t1', 'tool']])
+  assert.ok(shown[0]!.text!.startsWith('Read it with') && !JSON.stringify(shown).includes(SECRET) && !JSON.stringify(shown).includes(PATH))
+
+  const over = contents({ hobkins: [row], teamsAgents: { 'run-1': [{ ...helper, state: 'done', summary: 'It holds 64.' }] } } as never)
+  assert.deepEqual((await over.items<RemoteActivityItem>(`activity/${id}`)).at(-1)!.text, 'It holds 64.')
+  assert.equal(all.read(`activity/${id}0`)?.gone, true)
+  const hidden = contents({ hobkins: [{ ...row, private: true }], teamsAgents: { 'run-1': [helper], 'hobkin:a0000001:1': [helper] } } as never)
+  assert.equal(hidden.all.read(`activity/${id}`)?.gone, true)
+  assert.deepEqual(projectSnapshotAgents(reader(), { hobkins: [{ ...row, private: true }], teamsAgents: { 'hobkin:a0000001:1': [helper] } } as never).map(({ id }) => id), ['main'])
 })
 
 test('an open report leads the way the Mac’s reader does: with what it found, and with the short version only when it is long', async () => {

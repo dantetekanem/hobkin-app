@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Your iPhone shows every sub-agent at work again, under the agent it works for, and what each one was asked and does. It knew how many there were, but most of them were missing from the list: nearly all that Pi starts on OpenAI's models, and all but one of a swarm. Opening one needs the new iPhone app.
+
 ## 0.7.8 — 2026-12-26
 
 - With Northern lights on, the boxes around what an agent did, its commands, files and changes, follow the colors of the lights too. They hardly changed before. A custom theme can style them as well, as `step`.

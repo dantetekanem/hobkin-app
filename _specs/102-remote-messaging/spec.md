@@ -62,6 +62,9 @@ Mac to phone:
 ### Agent rows
 - `agents_snapshot` rows may carry `at`, `since` (when its turn began), `unread`, `doing` (what it does now, in a few words) and `helpers` (how many sub-agents work for it). `source` is `claude` or `antigravity` for an agent that runs there, by the rule of the Mac's own list: the engine of a durable hobkin, or where the host sent the run. The phone draws the crab or the star beside it. `unread` is left out for main: the phone tells that from its copy. Order: main, working, unread, then the newest. A title is cut with "…" when it is too long, never replaced. The voice model keeps getting the stricter labels.
 - An update holds 32 rows. When there are more, who works or has something unread comes before who is done, and sub-agents get the rows left over. Sub-agents of an agent or a job the phone may not see stay off it too.
+- A sub-agent has a row under its agent (`parent_id`): each one of the turn the agent is in, and of its earlier turns those still at work, since they can outlive their turn. The main chat's and hobkin's own helpers count as well. `helpers` counts the ones at work. Sub-agents come after all agents, those at work first, so a full update loses none of the agents. Their `since` is when they started.
+- The id of a sub-agent is its agent's id and a hash of its run and its spawn call. The call's own id is no id for the phone: on OpenAI's models it holds a `|`, and cut to length it was the same for a whole swarm. Until 2026-12-26 the phone knew how many worked, but not who.
+- `activity/<sub-agent>` holds what it was asked (`asked`), its last 60 steps, and what it reported once it is over (`reported`).
 
 ### Coming back
 - The phone starts a new session whenever its connection dropped, often before the Mac noticed. A hello that proves it comes from the paired phone, with a session id never used before, takes over from the session of that phone, which ends once. Any other hello, made up or repeated, changes nothing. It never takes over from another device or from the Mac's own voice session.
@@ -89,6 +92,7 @@ Mac to phone:
 - A13. Without the agents grant, or once its session is over, the phone reads and marks nothing. What the Mac keeps private is not there for it, helpers of private agents included.
 - A14. A phone that only follows messages is not shown as a call and does not keep the user from talking on the Mac. During a call it is, and it does.
 - A15. The phone knows of every agent on Claude Code or Antigravity that it runs there, as the Mac's list shows it.
+- A16. Every sub-agent at work is on the phone under its agent, whatever its spawn call was named and in whichever turn it started. The phone reads what it was asked, its steps and what it reported.
 
 ## Proof
 - A1. `host/test/remote-lists.test.ts` › "a chat opens with its newest messages whole, and a long one crosses in frames the relay takes"
@@ -106,6 +110,7 @@ Mac to phone:
 - A13. `host/test/remote-messaging.test.ts` › "without the agents grant, or once its lease is over, the phone follows and marks nothing"; `host/test/remote-messages.test.ts` › "what the Mac keeps private, does not have, or is no list at all is not there for the phone"; "the helpers of a private agent or job stay off the phone, like the agent itself"
 - A14. `host/test/remote-voice-takeover.test.ts` › "a phone that only follows its messages does not keep the user from talking on this Mac, and a call does"; `ui/test/remote-voice-banner.test.ts` › "the bar shows during a call and not while the phone only follows its messages"
 - A15. `host/test/remote-messages.test.ts` › "an agent on Claude Code or Antigravity says so in its row, as the Mac shows it"
+- A16. `host/test/remote-messages.test.ts` › "every sub-agent at work reaches the phone under its agent, whatever its spawn call was named"; "sub-agents come after every agent, those at work first, so no agent is lost when an update is full"; "the phone reads what a sub-agent was asked, its steps and what it reported, and nothing of a private agent’s"
 
 ## Steps
 - [x] S1 (A11). The models and their proofs.
@@ -113,3 +118,4 @@ Mac to phone:
 - [x] S3 (A6, A9, A13). What a chat, a report and the launch choices hold.
 - [x] S4 (A5, A7, A8, A10, A12). Sending once, Discuss, and starting on a chosen engine.
 - [x] S5 (A15). What an agent runs on, in its row.
+- [x] S6 (A16). Who works for an agent, and what each one does.

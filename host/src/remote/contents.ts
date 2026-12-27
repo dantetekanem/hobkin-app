@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { dreamWakeOf, scheduleWakeOf } from '#shared/hobkins/wake.ts'
-import type { ActivityEntry } from '#shared/protocol/activity.ts'
+import { MAIN_ACTIVITY, type ActivityEntry } from '#shared/protocol/activity.ts'
 import type { HobkinConversation, HobkinSummary, HobkinTurn } from '#shared/protocol/hobkins.ts'
 import type { ChatMessage } from '#shared/protocol/snapshot.ts'
 import { categoryLabel, compareCategories } from '#shared/reports/categories.ts'
@@ -10,9 +10,10 @@ import { listNamed, type ChatFile, type ChatItem, type LaunchItem, type RemoteAc
 import { RemoteFiles } from './files.ts'
 import { GONE, keyed, type ListContent } from './lists.ts'
 import { safeRemoteActivity, safeRemotePreviewText, visibleMetadata, type RemoteAgentRow } from './principal.ts'
+import { isOut, Subagents, type Subagent, type SubagentSource } from './subagents.ts'
 
 /** What of hobkin's snapshot the lists are made from. */
-export interface PhoneSnapshot {
+export interface PhoneSnapshot extends SubagentSource {
   readonly busy?: boolean
   readonly messages?: readonly unknown[]
   readonly hobkins?: readonly unknown[]
@@ -21,7 +22,6 @@ export interface PhoneSnapshot {
   readonly decisions?: readonly unknown[]
   readonly waiting?: unknown
   readonly schedules?: readonly unknown[]
-  readonly teamsAgents?: Readonly<Record<string, readonly { state?: string }[]>>
 }
 
 export interface ContentsOptions {
@@ -53,6 +53,8 @@ const READ_AGAIN_MS = 5_000
 const LAUNCH_AGAIN_MS = 30_000
 const USAGE_AGAIN_MS = 60_000
 const SENT_MOST = 128
+/** The last steps of an agent the phone shows. */
+const STEPS_MOST = 60
 
 type Said = Omit<ChatItem, 'key'>
 
@@ -217,17 +219,24 @@ export class RemoteContents {
         runKey = hobkin.run ?? null
       } else {
         const run = snapshot.runs?.find((row) => isRow(row) && row.id === agentId)
-        if (!run) return GONE
+        if (!run) return this.#subagentSteps(snapshot, agentId)
         runKey = agentId
       }
     }
-    if (!runKey) return { items: [], start: true }
-    const raw = this.#options.activity(runKey).slice(-60)
-    const items = raw
-      .map((entry) => remoteActivityOf(entry))
-      .filter((item): item is Omit<RemoteActivityItem, 'key'> => item !== null)
-      .map((item) => keyed(item))
-    return { items, start: true }
+    return stepsNow(runKey ? this.#options.activity(runKey) : [])
+  }
+
+  /** What a sub-agent was asked, its steps, and what it reported. Only one of an agent the phone sees is there. */
+  #subagentSteps(snapshot: PhoneSnapshot, id: string): ListContent {
+    const subagents = new Subagents(snapshot)
+    const one =
+      subagents.find('main', MAIN_ACTIVITY, id) ??
+      firstOf(snapshot.hobkins, (row) => subagents.find(row.id, typeof row.run === 'string' ? row.run : null, id)) ??
+      firstOf(snapshot.runs, (row) => subagents.find(row.id, row.id, id))
+    if (!one) return GONE
+    const asked: ActivityEntry[] = one.task ? [{ id: 'asked', kind: 'notice', text: one.task, ...(one.startedAt ? { at: one.startedAt } : {}) }] : []
+    const reported: ActivityEntry[] = one.summary && !isOut(one) ? [{ id: 'reported', kind: 'assistant', state: 'completed', text: one.summary }] : []
+    return stepsNow([...asked, ...(one.steps ?? []).slice(-STEPS_MOST), ...reported], STEPS_MOST + 2)
   }
 
   // Conversations
@@ -541,6 +550,23 @@ function summarizeToolInput(raw: string | undefined): string | undefined {
   return safeRemotePreviewText(raw, 2_000) ?? undefined
 }
 
+/** The first of the rows the phone may see that has it. */
+function firstOf<Found>(rows: readonly unknown[] | undefined, find: (row: Record<string, unknown> & { id: string }) => Found | undefined): Found | undefined {
+  for (const row of rows ?? []) {
+    const found = isRow(row) ? find(row) : undefined
+    if (found) return found
+  }
+  return undefined
+}
+
+function stepsNow(entries: readonly ActivityEntry[], most = STEPS_MOST): ListContent {
+  const items = entries.slice(-most).flatMap((entry) => {
+    const item = remoteActivityOf(entry)
+    return item ? [keyed(item)] : []
+  })
+  return { items, start: true }
+}
+
 function remoteActivityOf(entry: ActivityEntry): Omit<RemoteActivityItem, 'key'> | null {
   if (!entry || typeof entry.id !== 'string' || !entry.id) return null
   const at = moment(entry.at)
@@ -813,39 +839,60 @@ export function doingNow(activity: readonly ActivityEntry[]): string {
   const now = activity.at(-1)
   if (now?.kind === 'assistant' && now.state === 'running') return 'Writing'
   if (now?.kind !== 'tool' || now.state !== 'running') return 'Thinking'
-  return DOING.find(([name]) => name.test(now.name ?? ''))?.[1] ?? 'Using a tool'
+  return doingWith(now.name) ?? 'Using a tool'
 }
+const doingWith = (tool: string | undefined): string | undefined => DOING.find(([name]) => name.test(tool ?? ''))?.[1]
 
 const isBusy = (state: string | undefined) => state === 'working' || state === 'running' || state === 'queued'
 
-/** The rows as the phone's list shows them: with when, what now, and whether the user has read it. The voice keeps the plainer ones. */
+/**
+ * The rows as the phone's list shows them: with when, what now, and whether the user has read it. The voice keeps the
+ * plainer ones. Sub-agents come after all agents, so that an update that is full loses none of the agents.
+ */
 export function phoneRows(rows: readonly RemoteAgentRow[], snapshot: PhoneSnapshot | null, activity: ContentsOptions['activity']): RemoteAgentRow[] {
   if (!snapshot) return [...rows]
   const runs = new Map((snapshot.runs ?? []).filter(isRow).map((run) => [run.id, run as { startedAt?: unknown; title?: unknown }]))
   const hobkins = new Map((snapshot.hobkins ?? []).filter(isRow).map((row) => [row.id, row as unknown as HobkinSummary]))
+  const subagents = new Subagents(snapshot), started = new Map<string, Subagent>()
+  const helpersOf = (owner: string, run: string | null | undefined): { helpers?: number } => {
+    const own = subagents.of(owner, run)
+    for (const one of own) started.set(one.id, one)
+    const helpers = own.filter(isOut).length
+    return helpers ? { helpers } : {}
+  }
   const about = (row: RemoteAgentRow): Partial<RemoteAgentRow> => {
     if (row.id === 'main') {
       const last = (snapshot.messages as readonly ChatMessage[] | undefined)?.findLast((message) => message && (message.role === 'user' || message.role === 'assistant'))
       const at = moment(last?.at)
-      return { ...(at ? { at } : {}), ...(snapshot.busy ? { doing: doingNow(activity('main')), ...(last?.role === 'user' && at ? { since: at } : {}) } : {}) }
+      return {
+        ...(at ? { at } : {}),
+        ...(snapshot.busy ? { doing: doingNow(activity('main')), ...(last?.role === 'user' && at ? { since: at } : {}) } : {}),
+        ...helpersOf('main', MAIN_ACTIVITY),
+      }
     }
     const hobkin = hobkins.get(row.id), run = hobkin ? hobkin.run : row.kind === 'run' ? row.id : null
     if (!hobkin && !run) return {}
     const since = run ? moment(runs.get(run)?.startedAt) : undefined
     const at = Math.max(moment(hobkin?.last?.at) ?? 0, moment(hobkin?.createdAt) ?? 0, since ?? 0)
-    const helpers = run ? (snapshot.teamsAgents?.[run] ?? []).filter(({ state }) => isBusy(state)).length : 0
     return {
       title: remoteLine(hobkin?.title ?? runs.get(row.id)?.title, row.title),
       ...(at ? { at } : {}),
       ...(hobkin ? { unread: !!hobkin.last && hobkin.waiting?.seen === false } : {}),
       ...(run ? { doing: doingNow(activity(run)), ...(since ? { since } : {}) } : {}),
-      ...(helpers ? { helpers } : {}),
+      ...helpersOf(row.id, run),
     }
+  }
+  /** Since when a sub-agent is out, and what it does when it has not said so itself. */
+  const aboutSubagent = (row: RemoteAgentRow): Partial<RemoteAgentRow> => {
+    const one = started.get(row.id)
+    if (!one || !isOut(one)) return {}
+    const since = moment(one.startedAt), doing = one.progress ? undefined : doingWith(one.phase)
+    return { ...(since ? { since } : {}), ...(doing ? { doing } : {}) }
   }
   const rank = (row: RemoteAgentRow) => (row.id === 'main' ? 0 : isBusy(row.state) ? 1 : row.unread ? 2 : 3)
   const [parents, children] = [rows.filter(({ parent_id }) => !parent_id), rows.filter(({ parent_id }) => parent_id)]
-  return parents
+  const agents = parents
     .map((row): RemoteAgentRow => ({ ...row, ...about(row) }))
     .sort((left, right) => rank(left) - rank(right) || (right.at ?? 0) - (left.at ?? 0))
-    .flatMap((row) => [row, ...children.filter(({ parent_id }) => parent_id === row.id)])
+  return [...agents, ...children.map((row): RemoteAgentRow => ({ ...row, ...aboutSubagent(row) }))]
 }
