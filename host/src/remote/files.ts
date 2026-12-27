@@ -8,7 +8,9 @@ import {
   MAX_REMOTE_FILE_BYTES,
   type ChatFile,
 } from '#shared/remote/messaging.ts'
+import { imageSizeOf, type ImageSize } from '../image-size.ts'
 import { imageTypeOf } from '../image-type.ts'
+import { screenCopy } from './screen-copy.ts'
 
 /**
  * Authorized local file references for paired iPhone messaging (`files-1`).
@@ -60,6 +62,7 @@ const MAX_AUTHORIZED_ENTRIES = 2048
 const IN_FLIGHT_CHUNKS = 8
 const CHUNKS_PER_SECOND = 30
 const MAX_ACTIVE_TRANSFERS = 2
+const JPEG_HEAD_BYTES = 128 * 1024
 
 export interface AuthorizedFile extends ChatFile {
   readonly realPath: string
@@ -145,6 +148,14 @@ function detectFileType(realPath: string, sniff: Buffer): { mime: string; kind: 
   return byExt
 }
 
+/** How large a picture is. A photo says it only after what its camera wrote, so more of a JPEG is read for it. */
+function pictureSize(fd: number, sniff: Buffer, mime: string): ImageSize | null {
+  const size = imageSizeOf(sniff)
+  if (size || mime !== 'image/jpeg') return size
+  const head = Buffer.allocUnsafe(JPEG_HEAD_BYTES)
+  return imageSizeOf(head.subarray(0, readSync(fd, head, 0, head.length, 0)))
+}
+
 const LOCAL_LINK_RE = /(!?)\[([^\]]*)\]\(((?:file:\/\/|\/|~\/)[^)\r\n]+)\)/g
 const PATH_ROOT = String.raw`(?:~|\/(?:Users|Volumes|private|tmp|var|opt|home))`
 const STANDALONE_PATH_RE = new RegExp(
@@ -164,13 +175,18 @@ const INLINE_PATH_RE = new RegExp(
  */
 export class RemoteFiles {
   readonly #home: string
-  readonly #secret: Buffer
+  readonly #secret: () => Buffer | null
+  readonly #untilRestart = randomBytes(32)
   readonly #maxBytes: number
   readonly #authorized = new Map<string, AuthorizedFile>()
 
-  constructor({ home = homedir(), secret = randomBytes(32), maxBytes = MAX_REMOTE_FILE_BYTES }: {
+  /**
+   * `secret` is this Mac's own and outlasts a restart, so a file keeps its id and the phone what it has of it. While
+   * there is none the ids last until the restart.
+   */
+  constructor({ home = homedir(), secret = () => null, maxBytes = MAX_REMOTE_FILE_BYTES }: {
     home?: string
-    secret?: Buffer
+    secret?: () => Buffer | null
     maxBytes?: number
   } = {}) {
     let resolvedHome = home
@@ -207,13 +223,17 @@ export class RemoteFiles {
       const read = readSync(fd, sniff, 0, sniffLen, 0)
       const detected = detectFileType(realPath, sniff.subarray(0, read))
       if (!detected) return null
-      const id = createHmac('sha256', this.#secret).update(realPath).digest('hex').slice(0, 16)
+      // Another id once the file has changed, or the phone would go on showing what it has.
+      const id = createHmac('sha256', this.#secret() ?? this.#untilRestart)
+        .update(`${realPath}\0${info.mtimeMs}\0${info.size}`).digest('hex').slice(0, 16)
+      const size = detected.kind === 'image' ? pictureSize(fd, sniff.subarray(0, read), detected.mime) : null
       const entry: AuthorizedFile = {
         id,
         name: safeDisplayName(realPath),
         mime: detected.mime,
         bytes: info.size,
         kind: detected.kind,
+        ...(size && { width: size.width, height: size.height }),
         realPath,
       }
       this.#authorized.delete(id)
@@ -241,7 +261,10 @@ export class RemoteFiles {
     if (!raw || (!raw.includes('/') && !raw.includes('file://'))) return { text: raw, files: [] }
     const found = new Map<string, ChatFile>()
     const record = (entry: AuthorizedFile): ChatFile => {
-      const pub: ChatFile = { id: entry.id, name: entry.name, mime: entry.mime, bytes: entry.bytes, kind: entry.kind }
+      const pub: ChatFile = {
+        id: entry.id, name: entry.name, mime: entry.mime, bytes: entry.bytes, kind: entry.kind,
+        ...(entry.width && entry.height && { width: entry.width, height: entry.height }),
+      }
       found.set(entry.id, pub)
       return pub
     }
@@ -315,12 +338,33 @@ interface ActiveTransfer {
   readonly fileId: string
   readonly name: string
   readonly mime: string
-  readonly bytes: number
+  readonly isCopy: boolean
   readonly total: number
   readonly sha256: string
   readonly data: Buffer
   sent: number
   acked: number
+}
+
+type FileRead = { readonly data: Buffer } | { readonly error: 'denied' | 'not_found' | 'too_large' }
+
+/** The file as it is now, which may not be what it was when a message named it. */
+async function readAuthorized(file: AuthorizedFile): Promise<FileRead> {
+  try {
+    const handle = await open(file.realPath, constants.O_RDONLY | constants.O_NONBLOCK)
+    try {
+      const info = await handle.stat()
+      if (!info.isFile() || (info.mode & 0o111) !== 0) return { error: 'denied' }
+      if (info.size > MAX_REMOTE_FILE_BYTES) return { error: 'too_large' }
+      const data = await handle.readFile()
+      if (!data.length) return { error: 'not_found' }
+      return data.length > MAX_REMOTE_FILE_BYTES ? { error: 'too_large' } : { data }
+    } finally {
+      await handle.close()
+    }
+  } catch {
+    return { error: 'not_found' }
+  }
 }
 
 function defaultLater(ms: number, run: () => void): () => void {
@@ -350,7 +394,8 @@ export class RemoteFileTransfers {
     if (options.signal.aborted) this.#end()
   }
 
-  request(transferId: string, fileId: string): void {
+  /** Sends a file, or with a width a copy of a large picture that is no wider than that. */
+  request(transferId: string, fileId: string, width?: number): void {
     if (this.#isOver || this.#active.has(transferId) || this.#loading.has(transferId)) return
     const authorized = this.#options.files.get(fileId)
     if (!authorized) {
@@ -362,7 +407,7 @@ export class RemoteFileTransfers {
       return
     }
     this.#loading.add(transferId)
-    void this.#loadAndStart(transferId, authorized)
+    void this.#loadAndStart(transferId, authorized, width)
   }
 
   ack(transferId: string, index: number): void {
@@ -381,55 +426,29 @@ export class RemoteFileTransfers {
     this.#pump()
   }
 
-  async #loadAndStart(transferId: string, authorized: AuthorizedFile): Promise<void> {
-    try {
-      const handle = await open(authorized.realPath, constants.O_RDONLY | constants.O_NONBLOCK)
-      let data: Buffer
-      try {
-        const info = await handle.stat()
-        if (!info.isFile() || (info.mode & 0o111) !== 0) {
-          this.#sendError(transferId, authorized.id, 'denied')
-          return
-        }
-        if (info.size <= 0) {
-          this.#sendError(transferId, authorized.id, 'not_found')
-          return
-        }
-        if (info.size > MAX_REMOTE_FILE_BYTES) {
-          this.#sendError(transferId, authorized.id, 'too_large')
-          return
-        }
-        data = await handle.readFile()
-        if (data.length > MAX_REMOTE_FILE_BYTES) {
-          this.#sendError(transferId, authorized.id, 'too_large')
-          return
-        }
-      } finally {
-        await handle.close()
-      }
-      if (this.#isOver || !this.#loading.has(transferId)) return
-      this.#loading.delete(transferId)
-      const total = Math.max(1, Math.ceil(data.length / FILE_CHUNK_BYTES))
-      const sha256 = createHash('sha256').update(data).digest('hex')
-      this.#active.set(transferId, {
-        transferId,
-        fileId: authorized.id,
-        name: authorized.name,
-        mime: authorized.mime,
-        bytes: data.length,
-        total,
-        sha256,
-        data,
-        sent: 0,
-        acked: 0,
-      })
-      this.#pump()
-    } catch {
-      if (!this.#isOver && this.#loading.has(transferId)) {
-        this.#loading.delete(transferId)
-        this.#sendError(transferId, authorized.id, 'not_found')
-      }
+  async #loadAndStart(transferId: string, authorized: AuthorizedFile, width: number | undefined): Promise<void> {
+    const file = await readAuthorized(authorized)
+    const copy = 'data' in file && width && authorized.kind === 'image' ? await screenCopy(file.data, width) : null
+    // Whatever came of it, its place is free for the next one. It is gone already when the phone gave the file up, or left.
+    if (!this.#loading.delete(transferId)) return
+    if ('error' in file) {
+      this.#sendError(transferId, authorized.id, file.error)
+      return
     }
+    const data = copy ?? file.data
+    this.#active.set(transferId, {
+      transferId,
+      fileId: authorized.id,
+      name: authorized.name,
+      mime: copy ? 'image/webp' : authorized.mime,
+      isCopy: !!copy,
+      total: Math.ceil(data.length / FILE_CHUNK_BYTES),
+      sha256: createHash('sha256').update(data).digest('hex'),
+      data,
+      sent: 0,
+      acked: 0,
+    })
+    this.#pump()
   }
 
   #sendError(transferId: string, fileId: string, errorCode: string): void {
@@ -474,8 +493,9 @@ export class RemoteFileTransfers {
           total: transfer.total,
           mime: transfer.mime,
           name: transfer.name,
-          bytes: transfer.bytes,
+          bytes: transfer.data.length,
           data_b64: chunk.toString('base64'),
+          ...(transfer.isCopy ? { copy: true } : {}),
           ...(index === transfer.total - 1 ? { sha256: transfer.sha256 } : {}),
         })
       } catch {
@@ -485,13 +505,14 @@ export class RemoteFileTransfers {
     }
   }
 
+  /** The one with the least left to send, so a small picture does not wait for a long file. */
   #nextReady(): ActiveTransfer | null {
+    let next: ActiveTransfer | null = null
     for (const transfer of this.#active.values()) {
-      if (transfer.sent < transfer.total && transfer.sent - transfer.acked < IN_FLIGHT_CHUNKS) {
-        return transfer
-      }
+      if (transfer.sent === transfer.total || transfer.sent - transfer.acked >= IN_FLIGHT_CHUNKS) continue
+      if (!next || transfer.total - transfer.sent < next.total - next.sent) next = transfer
     }
-    return null
+    return next
   }
 
   #wakeAt(at: number): void {

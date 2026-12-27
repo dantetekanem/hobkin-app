@@ -37,6 +37,7 @@ import { choicesFromPi } from '#shared/tiers/from-pi.ts'
 import { fromHost } from '#shared/tiers/host-tiers.ts'
 import { lastPlans as readLastPlans, readPlans as readPlanUsage } from 'hobkin/src/cli/plan-usage.mjs'
 import { moment, phoneRows, RemoteContents, usageItemFromReading } from './remote/contents.ts'
+import { RemoteFiles } from './remote/files.ts'
 import { launchItem, startFor, type LaunchSources } from './remote/launch.ts'
 import { Once } from './remote/once.ts'
 import type { PhoneSeat } from './remote/phone.ts'
@@ -2195,6 +2196,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       return usageItemFromReading(reading)
     },
     changed: () => voiceBridge?.phoneListsChanged(),
+    files: new RemoteFiles({ secret: () => remoteOwner?.identity.fileSecret ?? null }),
   })
   const phoneSeat: PhoneSeat = {
     read: (list) => phoneContents.read(list),

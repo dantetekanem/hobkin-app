@@ -97,7 +97,7 @@ const FILE_ERROR_CODES = new Set(['not_found', 'denied', 'too_large', 'unavailab
 export function checkFileControl(m: Record<string, unknown>): void {
   switch (m.type) {
     case 'file_request':
-      check(isFileId(m.file_id))
+      check(isFileId(m.file_id) && (m.width === undefined || isCount(m.width, 1)))
       break
     case 'file_cancel':
       break
@@ -119,6 +119,7 @@ export function checkFileControl(m: Record<string, unknown>): void {
           m.data_b64.length > 0 &&
           m.data_b64.length <= 11_500 &&
           /^[A-Za-z0-9+/=]+$/.test(m.data_b64) &&
+          (m.copy === undefined || m.copy === true) &&
           (m.sha256 === undefined || isSha256Hex(m.sha256)),
       )
       break
@@ -190,6 +191,9 @@ export interface ChatFile {
   readonly mime: string
   readonly bytes: number
   readonly kind: 'image' | 'pdf' | 'file'
+  /** How large a picture is, the right way up, so the phone can leave room for it. Missing when the Mac cannot tell. */
+  readonly width?: number
+  readonly height?: number
 }
 
 /** No project, participant IDs or private activity. Times are Unix milliseconds. */

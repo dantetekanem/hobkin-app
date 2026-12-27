@@ -95,7 +95,7 @@ export function phoneSession({ lease, seat, send, failed }: {
         if (!transfers) {
           send({ type: 'file_error', lease_id: lease.id, transfer_id: control.transfer_id, file_id: control.file_id, error_code: 'unavailable' })
         } else {
-          transfers.request(control.transfer_id as string, control.file_id as string)
+          transfers.request(control.transfer_id as string, control.file_id as string, control.width as number | undefined)
         }
       } else if (control.type === 'file_cancel') transfers?.cancel(control.transfer_id as string)
       else if (control.type === 'notice_register') mark('notice_register', async (from) => from.notices?.(deviceId, noticePhone(control)))

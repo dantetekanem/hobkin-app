@@ -50,6 +50,8 @@ test('isolates device keys and pins from credentials, backup, restore and revoke
   assert.ok(existsSync(join(home, 'memory.md'))); assert.ok(!existsSync(join(home, migration + migration + imported)))
   for (const path of paths.flatMap(name => [name, migration + name])) assert.equal(readFileSync(join(home, path), 'utf8'), 'local-only artifact, not from archive')
   const restarted = await open(); assert.deepEqual(restarted.publicKeys, identity.publicKeys)
+  assert.equal(identity.fileSecret.length, 32); assert.deepEqual(restarted.fileSecret, identity.fileSecret, 'a file keeps its id on the phone')
+  assert.notDeepEqual((await RemoteIdentity.open({ home: join(dir, 'another'), protectedStore })).fileSecret, identity.fileSecret)
   assert.equal(restarted.pinFor(p.client_device_id), null); assert.ok(restarted.isRevoked(p.client_device_id))
   await assert.rejects(RemoteIdentity.open({ home, protectedStore: { ...protectedStore, read: async () => { throw Error('locked') } } }))
 })

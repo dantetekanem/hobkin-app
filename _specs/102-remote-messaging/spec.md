@@ -5,7 +5,7 @@
   "kind": "work",
   "status": "done",
   "depends": ["096-remote-voice-bridge"],
-  "updated": "2026-12-26"
+  "updated": "2026-12-27"
 }
 ---
 # The iPhone follows the Mac like a messaging app
@@ -47,6 +47,12 @@ Mac to phone:
 - The text is the whole message as the Mac shows it, with the Mac's redaction: secrets and local paths never leave the Mac.
 - `chat/main` is what the main chat holds now, without the empty steps between tool calls. A durable hobkin's chat is every turn: what was asked, what was added while it worked, its earlier replies, its answer or error. A background run's chat is what it has said so far.
 
+### Files
+- A file of this Mac that a message or a report names becomes `hobkin-file://<id>` in the text, and the item lists it in `files`: `{id, name, mime, bytes, kind, width?, height?}`. `kind` is `image`, `pdf` or `file`, and `width` and `height` are a picture's, the right way up. Its path never leaves the Mac. Only a regular file of up to 16 MB that is no program and lies in no place for secrets gets an id. `features` says `files-1`.
+- The id is 16 hex characters made from the path, the time of the last change and the size, with a secret that stays on this Mac. So it is the same after a restart, and the phone keeps what it has. A file that changed gets another one.
+- `file_request {transfer_id, file_id, width?}` asks for one. It comes in `file_chunk`s of 8 KB, at most 8 of them unacknowledged (`file_ack {index}`), and 30 a second over all files. The last one has the SHA-256 of all of it. The Mac sends two files at a time and refuses a third with `unavailable`. The one with less left to send goes first. `file_cancel` stops one, `file_error` says why one does not come, and either way its place is free for the next.
+- With `width`, a picture over 300 KB comes as a WebP copy that is no wider, and each of its chunks says `copy: true`. At that pace a screenshot of 3.3 MB takes 14 seconds, and its copy of 93 KB less than one. Of a picture that moves the copy is the first frame. One that this Mac cannot read comes as it is.
+
 ### Reports
 - `reports` items are heads: `{key, id, title, at, category, label, source, kind, tone, summary, read}`, with `meta` `{total, unread, categories: [{id, label}]}` in the Mac's order. The words and colors come from the same rules as the Mac's Reports screen, which move to `shared/reports` so both use them.
 - `report/<id>` has one item: a head's fields with `body`, and `short` and `next` when there are any.
@@ -74,7 +80,7 @@ Mac to phone:
 - Notifications while the app is closed: 104-phone-notifications.
 - Two phones at once, and a phone during a voice call on the Mac: one remote session, as in `096`.
 - Answering an agent's question sheet, stopping or ending an agent from the phone.
-- Images in messages on the phone. A message says how many it had.
+- Showing on the phone the images that were added to a message on the Mac. A message says how many it had.
 
 ## Acceptance
 - A1. A phone that opens a chat gets its newest messages whole and in order, a 40 KB one included, in frames no longer than the relay takes.
@@ -93,6 +99,8 @@ Mac to phone:
 - A14. A phone that only follows messages is not shown as a call and does not keep the user from talking on the Mac. During a call it is, and it does.
 - A15. The phone knows of every agent on Claude Code or Antigravity that it runs there, as the Mac's list shows it.
 - A16. Every sub-agent at work is on the phone under its agent, whatever its spawn call was named and in whichever turn it started. The phone reads what it was asked, its steps and what it reported.
+- A17. A large picture reaches the phone as a copy as wide as its screen, and as it is when the phone wants all of it. A file that cannot be sent says why and does not keep the next one from coming.
+- A18. A file keeps its id when the Mac's host starts again, and gets another one when it changes.
 
 ## Proof
 - A1. `host/test/remote-lists.test.ts` › "a chat opens with its newest messages whole, and a long one crosses in frames the relay takes"
@@ -111,6 +119,8 @@ Mac to phone:
 - A14. `host/test/remote-voice-takeover.test.ts` › "a phone that only follows its messages does not keep the user from talking on this Mac, and a call does"; `ui/test/remote-voice-banner.test.ts` › "the bar shows during a call and not while the phone only follows its messages"
 - A15. `host/test/remote-messages.test.ts` › "an agent on Claude Code or Antigravity says so in its row, as the Mac shows it"
 - A16. `host/test/remote-messages.test.ts` › "every sub-agent at work reaches the phone under its agent, whatever its spawn call was named"; "sub-agents come after every agent, those at work first, so no agent is lost when an update is full"; "the phone reads what a sub-agent was asked, its steps and what it reported, and nothing of a private agent’s"
+- A17. `host/test/remote-files.test.ts` › "a large picture comes as a copy as wide as the phone asks, and says so"; "of two files, the one with less left to send goes first"; "a file that cannot be sent does not take the place of the next one"; models `RemoteFileTransfer` and `FileQueue` in `_specs/tla/` of hobkin-ios
+- A18. `host/test/remote-files.test.ts` › "a file keeps its id when hobkin starts again, and gets another when it changes"; `host/test/remote-voice-identity.test.ts`
 
 ## Steps
 - [x] S1 (A11). The models and their proofs.
@@ -119,3 +129,4 @@ Mac to phone:
 - [x] S4 (A5, A7, A8, A10, A12). Sending once, Discuss, and starting on a chosen engine.
 - [x] S5 (A15). What an agent runs on, in its row.
 - [x] S6 (A16). Who works for an agent, and what each one does.
+- [x] S7 (A17, A18). Copies of pictures for the phone's screen, and ids that last.

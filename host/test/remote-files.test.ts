@@ -1,17 +1,21 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import type { ChatItem } from '#shared/remote/messaging.ts'
+import { checkFileControl, type ChatItem } from '#shared/remote/messaging.ts'
 import { RemoteContents } from '../src/remote/contents.ts'
-import { RemoteFiles, RemoteFileTransfers } from '../src/remote/files.ts'
+import { RemoteFiles, RemoteFileTransfers, type FileTransfersOptions } from '../src/remote/files.ts'
 import type { PhoneSeat } from '../src/remote/phone.ts'
+import type { BunPicture } from '../src/remote/screen-copy.ts'
 import { fixtureMac } from './remote-relay.ts'
+
+declare const Bun: { Image: new (data: Uint8Array) => BunPicture }
 
 const TRANSFER_1 = '22222222-2222-4222-8222-222222222222'
 const TRANSFER_2 = '33333333-3333-4333-8333-333333333333'
+const TRANSFER_3 = '44444444-4444-4444-8444-444444444444'
 const PNG_BYTES = Buffer.from(
   '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360606060000000050001a5f645400000000049454e44ae426082',
   'hex',
@@ -140,6 +144,20 @@ test('authorized files transfer over E2EE in paced chunks with SHA-256 verificat
   assert.equal(assembled.length, pdfBytes.length)
   assert.equal(finalSha, expectedHash)
   assert.equal(createHash('sha256').update(assembled).digest('hex'), expectedHash)
+
+  // 3. A phone that says how wide its screen is gets a copy of a large picture.
+  const chartPath = join(root, 'chart.png')
+  writeFileSync(chartPath, await noise(900, 600))
+  session.send({ type: 'file_request', transfer_id: TRANSFER_3, file_id: files.authorizePath(chartPath)!.id, width: 300 })
+  const first = await session.next('file_chunk', (m) => m.transfer_id === TRANSFER_3 && m.index === 0)
+  assert.deepEqual([first.copy, first.mime], [true, 'image/webp'])
+})
+
+test('a request says a width that a picture can have, or none', () => {
+  const request = { type: 'file_request', file_id: '0123456789abcdef' }
+  checkFileControl(request)
+  checkFileControl({ ...request, width: 1_320 })
+  for (const width of [0, -1, 1.5, '1320', null]) assert.throws(() => checkFileControl({ ...request, width }))
 })
 
 test('paced file transfers enforce the 8-chunk in-flight window and stop on cancel', async (t) => {
@@ -169,4 +187,142 @@ test('paced file transfers enforce the 8-chunk in-flight window and stop on canc
   transfers.cancel(TRANSFER_1)
   transfers.ack(TRANSFER_1, 11)
   assert.equal(sent.length, 12, 'cancel stops further chunks')
+})
+
+/** A picture that no format can make small: every point has a color of its own. */
+async function noise(width: number, height: number): Promise<Buffer> {
+  const row = 3 * width + ((4 - ((3 * width) % 4)) % 4), points = Buffer.alloc(row * height)
+  for (let i = 0, seed = 7; i < points.length; i++) points[i] = (seed = (seed * 48_271) % 0x7fffffff) >> 8
+  const head = Buffer.alloc(54)
+  head.write('BM')
+  head.writeUInt32LE(54 + points.length, 2)
+  head.writeUInt32LE(54, 10)
+  head.writeUInt32LE(40, 14)
+  head.writeInt32LE(width, 18)
+  head.writeInt32LE(height, 22)
+  head.writeUInt16LE(1, 26)
+  head.writeUInt16LE(24, 28)
+  return new Bun.Image(Buffer.concat([head, points])).png().buffer()
+}
+
+/** A folder of its own, and transfers whose phone hears everything and answers only when told to. */
+function desk(t: { after: (run: () => void) => void }, clock: Partial<Pick<FileTransfersOptions, 'now' | 'later'>> = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'hobkin-remote-desk-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const files = new RemoteFiles({ home: root }), sent: Record<string, unknown>[] = [], abort = new AbortController()
+  let time = 1_000
+  const transfers = new RemoteFileTransfers({
+    lease: '11111111-1111-4111-8111-111111111111', signal: abort.signal, files,
+    send: (control) => void sent.push(control), now: () => (time += 1_000), later: () => () => {}, ...clock,
+  })
+  const until = async (what: string, isTrue: () => boolean) => {
+    for (let i = 0; !isTrue(); i++) {
+      assert.ok(i < 500, `it never came to this: ${what}`)
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+  }
+  return {
+    files, sent, transfers, until,
+    keep: (name: string, bytes: Uint8Array): string => {
+      const path = join(root, name)
+      writeFileSync(path, bytes)
+      return path
+    },
+    of: (transfer: string) => sent.filter((control) => control.transfer_id === transfer),
+    /** Brings one file whole, as the phone does. */
+    bring: async (transfer: string, file: string, width?: number) => {
+      transfers.request(transfer, file, width)
+      const parts: Buffer[] = []
+      for (let index = 0, total = 1; index < total; index++) {
+        const part = () => sent.find((control) => control.transfer_id === transfer && control.index === index)
+        await until(`part ${index}`, () => !!part())
+        total = Number(part()!.total)
+        parts.push(Buffer.from(String(part()!.data_b64), 'base64'))
+        transfers.ack(transfer, index)
+      }
+      const data = Buffer.concat(parts), last = sent.filter((control) => control.transfer_id === transfer).at(-1)!
+      assert.equal(last.sha256, createHash('sha256').update(data).digest('hex'))
+      assert.equal(last.bytes, data.length)
+      return { data, last, isCopy: sent.filter((control) => control.transfer_id === transfer).every((control) => control.copy === true) }
+    },
+  }
+}
+
+test('a file that cannot be sent does not take the place of the next one', async (t) => {
+  const { files, keep, transfers, until, of, bring } = desk(t)
+  const emptied = keep('emptied.pdf', makeSyntheticPdf()), program = keep('program.pdf', makeSyntheticPdf()), good = keep('good.pdf', makeSyntheticPdf())
+  const [first, second, third] = [emptied, program, good].map((path) => files.authorizePath(path)!)
+  // Both were all right when the message was read.
+  truncateSync(emptied, 0)
+  chmodSync(program, 0o755)
+  transfers.request(TRANSFER_1, first!.id)
+  transfers.request(TRANSFER_2, second!.id)
+  await until('both are refused', () => of(TRANSFER_1).length === 1 && of(TRANSFER_2).length === 1)
+  assert.deepEqual([of(TRANSFER_1)[0]!.error_code, of(TRANSFER_2)[0]!.error_code], ['not_found', 'denied'])
+  assert.deepEqual((await bring(TRANSFER_3, third!.id)).data, makeSyntheticPdf())
+})
+
+test('a large picture comes as a copy as wide as the phone asks, and says so', async (t) => {
+  const { files, keep, bring } = desk(t), data = await noise(900, 600)
+  assert.ok(data.length > 1_000_000)
+  const { id } = files.authorizePath(keep('chart.png', data))!
+  const copy = await bring(TRANSFER_1, id, 300), about = await new Bun.Image(copy.data).metadata()
+  assert.deepEqual({ ...about }, { width: 300, height: 200, format: 'webp' })
+  assert.equal(copy.last.mime, 'image/webp')
+  assert.equal(copy.last.name, 'chart.png')
+  assert.ok(copy.isCopy && copy.data.length < data.length / 5)
+  const whole = await bring(TRANSFER_2, id)
+  assert.deepEqual(whole.data, data)
+  assert.ok(!whole.isCopy && whole.last.mime === 'image/png' && whole.last.copy === undefined)
+})
+
+test('a picture that is small, or that this Mac cannot read, and any other file come as they are', async (t) => {
+  const { files, keep, bring } = desk(t), broken = Buffer.concat([PNG_BYTES.subarray(0, 40), Buffer.alloc(400_000, 7)])
+  for (const [transfer, name, data] of [[TRANSFER_1, 'dot.png', PNG_BYTES], [TRANSFER_2, 'broken.png', broken], [TRANSFER_3, 'long.pdf', makeSyntheticPdf(400_000)]] as const) {
+    const came = await bring(transfer, files.authorizePath(keep(name, data))!.id, 300)
+    assert.deepEqual(came.data, data)
+    assert.equal(came.last.copy, undefined)
+  }
+})
+
+test('of two files, the one with less left to send goes first', async (t) => {
+  // A clock that stands still, so what may go in a second is soon used up.
+  let time = 1_000, looks = 0, goOn = () => {}
+  const { files, keep, transfers, until, of, sent } = desk(t, {
+    now: () => (looks++, time),
+    later: (_ms, run) => { goOn = run; return () => {} },
+  })
+  const long = files.authorizePath(keep('long.pdf', makeSyntheticPdf(400_000)))!, short = files.authorizePath(keep('short.pdf', makeSyntheticPdf(40_000)))!
+  transfers.request(TRANSFER_1, long.id)
+  await until('the long one is on its way', () => of(TRANSFER_1).length === 8)
+  for (let index = 0; index < 30; index++) transfers.ack(TRANSFER_1, index)
+  assert.equal(sent.length, 30)
+  const before = looks
+  transfers.request(TRANSFER_2, short.id)
+  await until('the short one is read', () => looks > before)
+  time += 1_000
+  goOn()
+  assert.deepEqual(sent.slice(30).map((control) => control.transfer_id), [...Array(5).fill(TRANSFER_2), ...Array(8).fill(TRANSFER_1)])
+})
+
+test('a file keeps its id when hobkin starts again, and gets another when it changes', (t) => {
+  const { keep } = desk(t), path = keep('chart.png', PNG_BYTES), secret = Buffer.alloc(32, 3)
+  const idAfterAStart = (kept: Buffer | null = secret) => new RemoteFiles({ secret: () => kept }).authorizePath(path)!.id
+  const id = idAfterAStart()
+  assert.match(id, /^[0-9a-f]{16}$/)
+  assert.equal(idAfterAStart(), id)
+  assert.notEqual(idAfterAStart(Buffer.alloc(32, 4)), id, 'nobody without the secret can tell a path from it')
+  assert.notEqual(idAfterAStart(null), idAfterAStart(null), 'without a kept secret it lasts until the next start')
+  writeFileSync(path, Buffer.concat([PNG_BYTES, Buffer.from('more')]))
+  assert.notEqual(idAfterAStart(), id)
+})
+
+test('a message says how large its pictures are, also a photo whose camera says much first', async (t) => {
+  const { files, keep } = desk(t)
+  const jpeg = await new Bun.Image(await noise(120, 80)).jpeg().buffer(), notes = Buffer.alloc(60_000, 1)
+  notes.set([0xff, 0xe2, (notes.length - 2) >> 8, (notes.length - 2) & 0xff])
+  const photo = keep('photo.jpg', Buffer.concat([jpeg.subarray(0, 2), notes, jpeg.subarray(2)]))
+  const { files: [picture, words] } = files.authorizeInText(`![A photo](${photo})\n\n[Words](${keep('words.pdf', makeSyntheticPdf())})`)
+  assert.deepEqual([picture!.width, picture!.height], [120, 80])
+  assert.ok(words && !('width' in words) && !('realPath' in picture!))
 })

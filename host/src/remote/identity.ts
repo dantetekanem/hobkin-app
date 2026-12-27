@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } from 'node:crypto'
 import { closeSync, constants, lstatSync, mkdirSync, openSync, readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -259,8 +259,11 @@ export class RemoteIdentity {
   #store: RemoteProtectedStore; #key: string; #v: Vault; #bytes: Uint8Array; #tail = Promise.resolve(); #failed = false; #registering = false
   #fenced = new Set<string>(); #killed = false
   readonly publicKeys: Readonly<{ ed25519: string; x25519: string }>
+  /** What the ids of files on the phone are made with. The same after a restart, another on every Mac, and it tells nothing of the keys. */
+  readonly fileSecret: Buffer
   private constructor(store: RemoteProtectedStore, key: string, bytes: Uint8Array) {
     this.#store = store; this.#key = key; this.#bytes = bytes; this.#v = readVault(bytes)
+    this.fileSecret = Buffer.from(hkdfSync('sha256', Buffer.from(this.#v.ed, 'hex'), '', 'hobkin-remote-file-ids-v1', 32))
     this.publicKeys = Object.freeze({ ed25519: rawPublicKey(ed25519PrivateKey(Buffer.from(this.#v.ed,'hex'))).toString('hex'), x25519: rawPublicKey(x25519PrivateKey(Buffer.from(this.#v.x,'hex'))).toString('hex') })
   }
   static async open({ home, protectedStore, headless = false }: { home: string; protectedStore?: RemoteProtectedStore; headless?: boolean }) {
