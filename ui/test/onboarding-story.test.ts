@@ -784,16 +784,16 @@ test('run again, the goals and the cards start as they were left', () => {
   assert.deepEqual(picksFrom([]), NO_PICKS)
 })
 
-test('a work computer with no account and no launcher is asked for the command that starts Pi, and nowhere else', () => {
+test('a work computer without models can add or repair its launcher', () => {
   const work: Answers = { ...none, computer: 'work' }
   const host: Facts = { ...bare, host: true, pi: pi() }
 
   assert.equal(beatAfter('subscription', work, host), 'launcher')
   assert.equal(beatOf('launcher', work, host).ask?.kind, 'input')
-  // Not on a personal computer, with an account found, with a launcher already named, or without a host to keep it.
+  // Not on a personal computer, with an account found, or without a host to keep it.
   assert.equal(beatAfter('subscription', { ...none, computer: 'personal' }, host), 'connect')
   assert.equal(beatAfter('subscription', work, { ...host, connected: ['OpenAI'] }), 'found')
-  assert.equal(beatAfter('subscription', work, { ...host, pi: pi({ launcher: 'work-pi' }) }), 'connect')
+  assert.equal(beatAfter('subscription', work, { ...host, pi: pi({ launcher: 'work-pi' }) }), 'launcher')
   assert.equal(beatAfter('subscription', work, { ...bare, pi: pi() }), 'connect')
   assert.equal(beatAfter('subscription', none, host), 'computer-late', 'a computer not asked about yet is asked about now')
   assert.equal(beatAfter('computer-late', work, host), 'launcher')

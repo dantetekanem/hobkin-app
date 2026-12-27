@@ -58,7 +58,7 @@ function mac({ programs = {}, prints = {}, ...readers }: MacChanges = {}) {
 
   const options: SetupNeedsOptions = {
     pi: async () => pi(),
-    models: async () => ({ providers: [{ id: 'openai-codex', name: 'OpenAI Codex', connected: true }] }),
+    models: async () => ({ providers: [{ id: 'openai-codex', name: 'OpenAI Codex', connected: true }], models: [{ id: 'm', provider: 'openai-codex', name: 'M', thinking: [], contextWindow: null }] }),
     proofTools: () => ({ java: '/jdk/bin/java', tlc: '/home.invalid/tools/tla/tla2tools.jar', tlaps: null }),
     claude: async () => ({ settings: { enabled: true }, status: claudeStatus() }),
     find: (name) => where[name] ?? null,
@@ -151,7 +151,7 @@ test("what is missing offers the setup's own install where it has one, and other
   })
   const { needs } = await review({
     pi: async () => bareMac,
-    models: async () => ({ providers: [{ id: 'openai-codex', name: 'OpenAI Codex', connected: false }] }),
+    models: async () => ({ providers: [{ id: 'openai-codex', name: 'OpenAI Codex', connected: false }], models: [] }),
     proofTools: () => ({ java: null, tlc: null, tlaps: null }),
     claude: async () => ({ settings: { enabled: true }, status: claudeStatus({ signedIn: false }) }),
     programs: { 'agentic-search': null, qmd: null, npm: null },
@@ -286,4 +286,17 @@ test('a read that fails or takes too long is said on its row, and the rest still
   for (const id of ['pi', 'node', 'sign-in']) assert.equal(byId[id]!.found, false, id)
   assert.equal(byId.git!.found, true)
   assert.equal(byId.qmd!.found, true)
+})
+
+test('no model, an unreadable Claude status or a launcher that did not run is not ready', async () => {
+  const { needs } = await review({
+    models: async () => ({ providers: [{ id: 'work', name: 'Work', connected: true }], models: [] }),
+    pi: async () => pi({ installed: false, launcher: 'bad', matches: false, version: null }),
+    claude: async () => ({ settings: { enabled: true }, status: claudeStatus({ signedIn: null }) }),
+  })
+  assert.equal(needs['sign-in']!.found, false)
+  assert.match(needs.pi!.problem!, /launcher/i)
+  assert.equal(needs.claude!.found, false)
+  const failed = await review({ claude: async () => { throw Error('unavailable') } })
+  assert.equal(failed.needs.claude!.found, false)
 })

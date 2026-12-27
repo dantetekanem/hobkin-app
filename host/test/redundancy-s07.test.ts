@@ -194,6 +194,7 @@ test('s07-32: readSetupNeeds lazily skips brew/npm lookups when tools are alread
     pi: async () => readyPi,
     models: async () => ({
       providers: [{ id: 'anthropic', name: 'Anthropic', connected: true }],
+      models: [],
     }),
     proofTools: () => ({ ready: true, java: '/usr/bin/java', tlc: '/opt/tla/tla2tools.jar', tlaps: '/opt/tla/tlapm', missing: [] }) as never,
     claude: async () => ({
@@ -222,6 +223,7 @@ test('s07-32: readSetupNeeds lazily skips brew/npm lookups when tools are alread
     pi: async () => readyPi,
     models: async () => ({
       providers: [{ id: 'anthropic', name: 'Anthropic', connected: true }],
+      models: [],
     }),
     proofTools: () => ({ ready: true, java: '/usr/bin/java', tlc: '/opt/tla/tla2tools.jar', tlaps: '/opt/tla/tlapm', missing: [] }) as never,
     claude: async () => ({

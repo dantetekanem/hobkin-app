@@ -7,7 +7,7 @@ import { ANTIGRAVITY_INSTALL_URL, type AntigravitySettings, type AntigravityStat
 import type { ClaudeCodeSettings, ClaudeCodeStatus } from '#shared/protocol/claude-code.ts'
 import type { AntigravityTiers } from '#shared/tiers/antigravity.ts'
 import type { ClaudeTiers } from '#shared/tiers/claude-code.ts'
-import type { ModelsState } from '#shared/protocol/models.ts'
+import { hasUsableModel, type ModelsState } from '#shared/protocol/models.ts'
 import type { ProofTools } from '#shared/protocol/proofs.ts'
 import { PI_MIN_MAJOR, type PiSetup, type SetupFix, type SetupNeed, type SetupNeeds, type SetupProgram, type SignInProgram } from '#shared/protocol/setup.ts'
 import { PI_NODE } from '#shared/setup/agent-prompt.ts'
@@ -48,7 +48,7 @@ export interface SetupNeedsOptions {
   /** Pi, its packages and the Node npm runs on, as `setup.pi` answers. */
   pi: () => Promise<PiSetup>
   /** The providers Pi reaches, as `models.list` answers. */
-  models: () => Promise<Pick<ModelsState, 'providers'>>
+  models: () => Promise<ModelsState>
   /** The TLA+ tools in hobkin's home, found without running any. */
   proofTools: () => ProofTools | Promise<ProofTools>
   claude: () => Promise<ClaudeCodeFound>
@@ -281,7 +281,7 @@ function piNeed(pi: PiSetup | null): SetupNeed {
   const need = pi.launcher ? { ...PI, name: `Pi through ${pi.launcher}` } : PI
   const fix = piFix(pi)
 
-  if (!pi.installed) return missing(need, 'Not installed', fix)
+  if (!pi.installed) return missing(need, pi.launcher ? 'Launcher did not report a Pi version' : 'Not installed', fix)
   if (!pi.matches) return missing(need, pi.version ? `Needs ${PI_MIN_MAJOR}.0 or newer` : 'Did not say its version', fix, pi.version)
   return found(need, pi.version)
 }
@@ -305,9 +305,9 @@ function packageNeeds(pi: PiSetup | null): SetupNeed[] {
   })
 }
 
-function signInNeed(models: Pick<ModelsState, 'providers'> | null): SetupNeed {
+function signInNeed(models: ModelsState | null): SetupNeed {
   if (!models) return missing(SIGN_IN, NO_ANSWER, SIGN_IN_FIX)
-  if (!models.providers.some((provider) => provider.connected)) return missing(SIGN_IN, 'No model is connected', SIGN_IN_FIX)
+  if (!hasUsableModel(models)) return missing(SIGN_IN, 'No usable model was found', SIGN_IN_FIX)
   return found(SIGN_IN)
 }
 
@@ -346,11 +346,13 @@ function programNeed(need: Need, said: Asked, fix: SetupFix | (() => SetupFix)):
 /** Claude Code has a row whenever agents or any tier run on it. */
 function claudeNeeds(claude: ClaudeCodeFound | null, presses: Presses): SetupNeed[] {
   const active = Boolean(claude?.settings.enabled || Object.keys(claude?.settings.tiers ?? {}).length > 0)
-  if (!claude || !active) return []
+  if (!claude) return [missing(CLAUDE, NO_ANSWER, command('claude auth status'))]
+  if (!active) return []
 
   const { installed, signedIn, version } = claude.status
   if (!installed) return [missing(CLAUDE, 'Not installed', installOr(presses, 'claude', SAYS.claude, 'curl -fsSL https://claude.ai/install.sh | bash'))]
   // Null is a sign-in it could not tell, which is not a missing one.
+  if (signedIn === null || !version) return [missing(CLAUDE, NO_ANSWER, command(!version ? 'claude --version' : 'claude auth status'), version)]
   if (signedIn === false) return [missing(CLAUDE, 'Not signed in', signInOr(presses, 'claude', SAYS.claudeSignIn, 'claude auth login'), version)]
   return [found(CLAUDE, version)]
 }

@@ -867,8 +867,9 @@ export const COMMANDS = {
     description:
       "On a work computer, take the command the company provides to start Pi, such as `work-pi`. hobkin asks it for its models, refuses it with what it printed when it lists none, and otherwise keeps it as the launcher in its config and starts the main conversation again behind it. Answers with Pi as it is after.",
     runs: 'host',
-    args: Type.Object({ command: words(500) }, { additionalProperties: false }),
+    args: Type.Object({ command: words(500), replace: Type.Optional(words(4096)) }, { additionalProperties: false }),
     outside: true,
+    privateWindow: true,
   },
   'setup.install-node': {
     description:

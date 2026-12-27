@@ -20,6 +20,8 @@ const subscribe = (listener: () => void) => {
 }
 
 // The panel's buttons, by their words, the host commands it sent, and each time the keys were drawn, with the ways in they hold.
+let empty = false
+const catalog = () => ({ providers, models: empty ? [] : providers.filter(p => p.connected).map(p => ({ provider: p.id, id: 'test' })) })
 let presses: Record<string, () => void> = {}
 const sent: { name: string; args?: unknown }[] = []
 const keysDrawn: (readonly string[] | undefined)[] = []
@@ -34,10 +36,10 @@ readViews({
   'lib/host/index.ts': {
     runCommand: async (name: string, args?: unknown) => {
       sent.push({ name, args })
-      if (name === 'models.list') return { providers }
+      if (name === 'models.list') return catalog()
     },
     useHost: (pick: (state: { signIn: { status: 'unknown' } }) => unknown) => pick({ signIn: { status: 'unknown' } }),
-    useModels: () => ({ providers: useSyncExternalStore(subscribe, () => providers) }),
+    useModels: () => { useSyncExternalStore(subscribe, () => providers); return catalog() },
   },
   'features/signin/ConnectModels.tsx': {
     ConnectModels: ({ routes }: { routes?: readonly string[] }) => {
@@ -94,4 +96,16 @@ test('where Pi lists no OpenAI sign-in, the keys are the way in and show at once
   assert.deepEqual(keysDrawn.at(-1), ['apiKey'])
   assert.equal(presses['Not now'], undefined)
   await view.unmount()
+})
+
+test('an account with no usable model stays on the account step, including on retry', async () => {
+  empty = true
+  setProviders([{ ...codex, connected: true }])
+  let done = 0
+  const view = await mountView(() => createElement(ConnectPanel, { onDone: () => { done++ }, still: true }))
+  try {
+    await view.change(() => presses['Check again']!())
+    assert.equal(done, 0)
+    assert.match(view.container.textContent, /no usable model/i)
+  } finally { empty = false; await view.unmount() }
 })

@@ -81,10 +81,11 @@ function byPreference(a: Usable, b: Usable): number {
 function preferred({ providers, models }: ModelsState): Usable | null {
   const byProvider = new Map<string, PiModel[]>()
   for (const model of models) {
-    let list = byProvider.get(model.provider)
+    const account = model.accountId ?? model.provider
+    let list = byProvider.get(account)
     if (!list) {
       list = []
-      byProvider.set(model.provider, list)
+      byProvider.set(account, list)
     }
     list.push(model)
   }
@@ -178,7 +179,7 @@ export function pickFirstModels(state: ModelsState): FirstPick | null {
  */
 export function pickPiDefault({ providers, models }: ModelsState, providerId: string, now: HostTiers): FirstPick | null {
   const provider = providers.find(({ id }) => id === providerId)
-  const entry = provider && { provider, piPlace: 0, own: models.filter((model) => model.provider === provider.id) }
+  const entry = provider && { provider, piPlace: 0, own: models.filter((model) => (model.accountId ?? model.provider) === provider.id) }
   if (!entry || !isUsable(entry)) return null
 
   const anchor = defaultOf(entry)

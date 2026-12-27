@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { pickFirstModels, pickPiDefault } from '#shared/tiers/first-models.ts'
 import { LauncherModels, parseLauncherModels, type Launcher, type LauncherRun } from '../src/launcher-models.ts'
 
 const TABLE = [
@@ -95,4 +96,16 @@ test('without a launcher nothing is run, and a launcher that lists nothing or fa
     throw Error('bad config')
   }
   assert.equal(await new LauncherModels({ launcher: unreadable, run: fakeRun(TABLE) }).list(), null)
+})
+
+test('a failed listing can be retried immediately; a launcher account picks the original provider/model', async () => {
+  let calls = 0
+  const catalog = new LauncherModels({ launcher: () => LAUNCHER, run: async () => ({ text: ++calls === 1 ? '' : TABLE }) })
+  assert.equal(await catalog.list(), null)
+  const [retry, other] = await Promise.all([catalog.list(), catalog.list()])
+  assert.equal(calls, 2)
+  assert.ok(retry && retry === other)
+  const models = { providers: [retry.account], models: retry.models }
+  assert.equal(pickFirstModels(models)?.lead.model, 'acme/deep-1')
+  assert.equal(pickPiDefault(models, 'launcher', { lead: { effort: 'low' }, tiers: Object.fromEntries(['fast','mid','high','max'].map(t => [t, { effort: 'low' }])) } as never)?.lead.model, 'acme/deep-1')
 })

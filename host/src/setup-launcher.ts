@@ -1,5 +1,6 @@
 import { Unavailable } from './commands.ts'
-import { listLauncher, type Launcher, type LauncherRun } from './launcher-models.ts'
+import { piVersionPasses } from '#shared/protocol/setup.ts'
+import { listLauncher, runLauncher, type Launcher, type LauncherRun } from './launcher-models.ts'
 
 /**
  * The first-run setup of a work computer asks for the command the company provides to start Pi (025-onboarding). It is
@@ -36,7 +37,7 @@ export interface UseLauncherDeps {
   validate: (launcher: Launcher) => void
   /** The home's config as it is now, and its replacement, written whole through hobkin's own code. */
   read: () => Record<string, unknown>
-  write: (config: Record<string, unknown>) => void
+  write: (config: Record<string, unknown>, previous: unknown) => void
   /** Starts the main conversation again, so it runs behind the launcher. */
   restart: () => Promise<void>
 }
@@ -45,7 +46,7 @@ export interface UseLauncherDeps {
  * Tests the command by asking it for its models, and keeps it as the launcher in the config only when it lists some.
  * A command that lists none is refused with what it printed, and nothing is written. Never replaces another launcher.
  */
-export async function useLauncher(text: string, { run, validate, read, write, restart }: UseLauncherDeps): Promise<Launcher> {
+export async function useLauncher(text: string, { run = runLauncher, validate, read, write, restart }: UseLauncherDeps, replace?: string): Promise<Launcher> {
   const command = splitCommand(text)
   if (!command.length) throw new Unavailable('Type the command that starts Pi.')
   const launcher: Launcher = { command }
@@ -55,14 +56,23 @@ export async function useLauncher(text: string, { run, validate, read, write, re
     throw new Unavailable(`hobkin cannot use that command: ${error instanceof Error ? error.message : String(error)}`)
   }
   const config = read()
-  if (config.launcher !== undefined) throw new Unavailable('The hobkin config already names a launcher.')
+  const previous = config.launcher as Launcher | undefined
+  if (previous && !replace) throw new Unavailable('The hobkin config already names a launcher.')
+  if (previous?.command.join(' ') !== replace) throw new Unavailable('The launcher changed. Check again before replacing it.')
+  try {
+    const [file, ...args] = command
+    const { text } = await run(file!, [...args, '--version'], { ...process.env })
+    if (!piVersionPasses(text.match(/\d+\.\d+\.\d+\S*/)?.[0] ?? null)) throw Error('No supported Pi version found.')
+  } catch (error) {
+    throw new Unavailable(`Could not verify the Pi version: ${error instanceof Error ? error.message : String(error)}`)
+  }
 
   try {
     await listLauncher(launcher, run)
   } catch (error) {
     throw new Unavailable(`\`${command.join(' ')}\` listed no models. It printed:\n${error instanceof Error ? error.message : String(error)}`)
   }
-  write({ ...config, launcher })
+  write({ ...config, launcher }, previous)
   await restart()
   return launcher
 }
@@ -84,9 +94,9 @@ export async function configDeps(root: string): Promise<Pick<UseLauncherDeps, 'v
   return {
     validate: (launcher) => validateLauncher(launcher),
     read: () => ({ ...initialize(root, { cwd: root }) }),
-    write: (config) => {
+    write: (config, previous) => {
       updateConfig(root, current => {
-        if (current.launcher !== undefined) throw new Unavailable('The hobkin config already names a launcher.')
+        if (JSON.stringify(current.launcher) !== JSON.stringify(previous)) throw new Unavailable('The launcher changed. Check again before replacing it.')
         return validateConfig({ ...current, launcher: config.launcher }, { allowLegacyHarness: true })
       })
     },

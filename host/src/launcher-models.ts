@@ -60,7 +60,7 @@ export function parseLauncherModels(text: string): LauncherModel[] {
 
 export type LauncherRun = (file: string, args: readonly string[], env: NodeJS.ProcessEnv) => Promise<{ text: string }>
 
-const realRun: LauncherRun = (file, args, env) =>
+export const runLauncher: LauncherRun = (file, args, env) =>
   new Promise((resolve, reject) => {
     execFile(file, [...args], { timeout: ASK_MS, maxBuffer: 8 * 1024 * 1024, encoding: 'utf8', env }, (error, stdout, stderr) => {
       // What the command printed says why it failed better than the error's own words.
@@ -79,7 +79,7 @@ function lastLines(printed: string): string {
 }
 
 /** Asks a launcher for its models. Throws, with what it printed, when it fails or lists none. */
-export async function listLauncher({ command, env = {} }: Launcher, run: LauncherRun = realRun): Promise<LauncherModel[]> {
+export async function listLauncher({ command, env = {} }: Launcher, run: LauncherRun = runLauncher): Promise<LauncherModel[]> {
   const [file, ...rest] = command
   if (!file) throw Error('The launcher has no command.')
   const { text } = await run(file, [...rest, '--no-approve', '--list-models'], { ...process.env, ...env })
@@ -111,7 +111,7 @@ export class LauncherModels {
 
   constructor(options: LauncherModelsOptions) {
     this.options = options
-    this.run = options.run ?? realRun
+    this.run = options.run ?? runLauncher
     this.now = options.now ?? Date.now
   }
 
@@ -129,6 +129,8 @@ export class LauncherModels {
     if (kept && kept.key === key && this.now() - kept.at < LAUNCHER_KEEP_MS) return kept.answer
     const answer = this.ask(launcher)
     this.kept = { key, at: this.now(), answer }
+    // Share the pending request, but never make a failed check stick for five minutes.
+    void answer.then(found => { if (!found && this.kept?.answer === answer) this.kept = null })
     return answer
   }
 
@@ -146,7 +148,7 @@ export class LauncherModels {
       const models = await listLauncher(launcher, this.run)
       return {
         account: { id: LAUNCHER_ACCOUNT, name: launcher.command.join(' '), connected: true, connectedBy: 'launcher' },
-        models: models.map(({ provider, id, thinks, contextWindow }) => ({ id, provider, name: id, thinking: thinks ? THINKING : ['off'], contextWindow })),
+        models: models.map(({ provider, id, thinks, contextWindow }) => ({ id, provider, accountId: LAUNCHER_ACCOUNT, name: id, thinking: thinks ? THINKING : ['off'], contextWindow })),
       }
     } catch {
       return null

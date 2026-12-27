@@ -26,6 +26,8 @@ export interface ProviderAccess {
 
 /** A model Pi can use now, as Pi's `/model` picker lists it. */
 export interface ModelChoice {
+  /** Account granting access, when distinct from the model's runtime provider. */
+  accountId?: string
   id: string
   provider: string
   name: string

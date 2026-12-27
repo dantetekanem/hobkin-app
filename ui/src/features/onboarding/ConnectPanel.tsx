@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button.tsx'
 import { ConnectModels, SigningIn } from '@/features/signin/ConnectModels.tsx'
 import { runCommand, useHost, useModels } from '@/lib/host/index.ts'
 import { spring, tween } from '@/lib/motion.ts'
+import { hasUsableModel } from '#shared/protocol/models.ts'
 import { codexProvider } from './accounts.ts'
 
 const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
@@ -25,7 +26,8 @@ interface ConnectPanelProps {
  */
 export function ConnectPanel({ onDone, still }: ConnectPanelProps) {
   const signIn = useHost((state) => state.signIn)
-  const { providers } = useModels()
+  const catalog = useModels()
+  const { providers } = catalog
   const provider = codexProvider(providers)
   // A command the host refused, such as a second sign-in while one is under way.
   const [refused, setRefused] = useState<string | null>(null)
@@ -44,7 +46,7 @@ export function ConnectPanel({ onDone, still }: ConnectPanelProps) {
   }
 
   // The provider list may arrive between choosing this step and mounting its controls.
-  const connected = providers.some(entry => entry.connected)
+  const connected = hasUsableModel(catalog)
   const completed = useRef(false)
   const complete = () => {
     if (completed.current) return
@@ -62,7 +64,8 @@ export function ConnectPanel({ onDone, still }: ConnectPanelProps) {
     setChecking(true)
     try {
       const listed = await runCommand('models.list')
-      if (listed?.providers?.some(entry => entry.connected)) complete()
+      if (hasUsableModel(listed)) complete()
+      else if (listed?.providers.some(entry => entry.connected)) setCheckedNote('This account has no usable model. Check its access or connect another account.')
       else if (!completed.current) setCheckedNote('Still no signed-in account found. Finish signing in, then check again.')
     } catch (error: unknown) {
       setRefused(reasonOf(error))

@@ -11,7 +11,7 @@ const TABLE = 'provider  model   context  max-out  thinking  images\nacme      d
 /** A home whose config is a plain object: writes and restarts are written down, and nothing real is ever started. */
 const home = (text: string, config: Record<string, unknown> = { main: {} }) => {
   const saw = { asked: [] as string[][], written: [] as Record<string, unknown>[], restarts: 0 }
-  const run: LauncherRun = async (file, args) => (saw.asked.push([file, ...args]), { text })
+  const run: LauncherRun = async (file, args) => (saw.asked.push([file, ...args]), { text: args.at(-1) === '--version' ? 'Pi 1.10.0' : text })
   const deps: UseLauncherDeps = {
     run,
     validate: (launcher) => {
@@ -34,7 +34,7 @@ test('a command that lists models is kept as the launcher in the config, and the
   const { saw, deps } = home(TABLE)
   const launcher = await useLauncher('work-pi --flag', deps)
 
-  assert.deepEqual(saw.asked, [['work-pi', '--flag', '--no-approve', '--list-models']])
+  assert.deepEqual(saw.asked, [['work-pi', '--flag', '--version'], ['work-pi', '--flag', '--no-approve', '--list-models']])
   assert.deepEqual(launcher, { command: ['work-pi', '--flag'] })
   assert.deepEqual(saw.written, [{ main: {}, launcher: { command: ['work-pi', '--flag'] } }])
   assert.equal(saw.restarts, 1)
@@ -72,7 +72,7 @@ test('a new home, which has no config yet, keeps the launcher: the step makes it
   try {
     const file = join(root, 'config.json')
     assert.equal(existsSync(file), false)
-    const run: LauncherRun = async () => ({ text: TABLE })
+    const run: LauncherRun = home(TABLE).deps.run!
     let restarts = 0
 
     const launcher = await useLauncher('devx pi', { ...(await configDeps(root)), run, restart: async () => void restarts++ })
@@ -94,7 +94,7 @@ test('a home that has its config keeps everything in it when the launcher is add
   try {
     const { initialize } = await import('hobkin/src/cli/config.mjs')
     const before = initialize(root, { cwd: '/Users/someone/work', now: '2026-11-01T10:00:00.000Z' })
-    const run: LauncherRun = async () => ({ text: TABLE })
+    const run: LauncherRun = home(TABLE).deps.run!
 
     await useLauncher('devx pi', { ...(await configDeps(root)), run, restart: async () => {} })
 
@@ -114,7 +114,8 @@ test('a concurrent Dream source opt-out survives launcher setup', async () => {
     initialize(root, { cwd: root })
     const { setDream, readDream } = await import('hobkin/src/cli/dream.mjs')
     setDream(root, { sources: { privateMemories: true } })
-    const run: LauncherRun = async () => {
+    const run: LauncherRun = async (_, args) => {
+      if (args.at(-1) === '--version') return { text: '1.10.0' }
       setDream(root, { sources: { privateMemories: false } })
       return { text: TABLE }
     }
@@ -129,4 +130,33 @@ test('a concurrent Dream source opt-out survives launcher setup', async () => {
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+test('a launcher must run a supported Pi before any write or restart', async () => {
+  for (const text of ['0.9.0', 'no version']) {
+    const { saw, deps } = home(TABLE)
+    deps.run = async (_, args) => ({ text: args.at(-1) === '--version' ? text : TABLE })
+    await assert.rejects(useLauncher('work-pi', deps), /version/)
+    assert.deepEqual([saw.written, saw.restarts], [[], 0])
+  }
+})
+
+test('an explicit repair cannot clobber another edit or pass the old environment to the replacement', async () => {
+  const old = { command: ['old'], env: { COMPANY: 'old' } }
+  const { saw, deps } = home(TABLE, { launcher: old })
+  await useLauncher('new', deps, 'old')
+  assert.deepEqual(saw.written, [{ launcher: { command: ['new'] } }])
+  const root = mkdtempSync(join(tmpdir(), 'hobkin-repair-'))
+  try {
+    const { initialize, updateConfig } = await import('hobkin/src/cli/config.mjs')
+    initialize(root, { cwd: root })
+    updateConfig(root, c => ({ ...c, launcher: old }))
+    const run: LauncherRun = async (file, args, env) => {
+      if (args.at(-1) === '--list-models') updateConfig(root, c => ({ ...c, launcher: { command: ['other'] } }))
+      return deps.run!(file, args, env)
+    }
+    await assert.rejects(useLauncher('new', { ...deps, ...(await configDeps(root)), run }, 'old'), /changed/)
+    assert.deepEqual(await configLauncher(root), { command: ['other'] })
+    assert.equal(saw.restarts, 1)
+  } finally { rmSync(root, { recursive: true, force: true }) }
 })

@@ -563,7 +563,7 @@ export function Storyteller() {
   const viewport = useViewport()
   const hasHost = useHasHost()
   const signingIn = useHost((state) => state.signIn.status === 'signing-in')
-  const { providers } = useModels()
+  const { providers, ready: canStart } = useModels()
   const root = useRef<HTMLDivElement | null>(null)
   const reach = useRef<((side: 'left' | 'right') => void) | null>(null)
 
@@ -595,8 +595,8 @@ export function Storyteller() {
   // An install is running: nothing goes back from it, and at the Pi step hobkin says what it installs.
   const [busy, setBusy] = useState(false)
   const facts: Facts = useMemo(
-    () => ({ pi, connected: connectedNames(providers), claude, smart, asked: followUpOf(pending), host: hasHost, worked, cards, written, models, folderMissing, installing: busy }),
-    [pi, providers, claude, smart, pending, hasHost, worked, cards, written, models, folderMissing, busy],
+    () => ({ pi, connected: canStart ? connectedNames(providers) : [], claude, smart, asked: followUpOf(pending), host: hasHost, worked, cards, written, models, folderMissing, installing: busy }),
+    [pi, providers, canStart, claude, smart, pending, hasHost, worked, cards, written, models, folderMissing, busy],
   )
   const beat = beatOf(tale.at, answers, facts)
   const lastLine = tale.line >= beat.lines.length - 1
@@ -744,7 +744,7 @@ export function Storyteller() {
         return null
       }
       try {
-        const installed = await runCommand('setup.launcher', { command: value })
+        const installed = await runCommand('setup.launcher', { command: value, ...(pi?.launcher ? { replace: pi.launcher } : {}) })
         if (!current()) return 'The setup changed.'
         setPi(installed)
       } catch (error) {

@@ -1723,12 +1723,13 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     }),
     ...programs.handlers,
     // A work computer's launcher, asked for and kept in the config (025-onboarding), then the main conversation starts behind it.
-    'setup.launcher': async ({ command }) => {
+    'setup.launcher': async ({ command, replace }) => {
       if (!live) throw new Unavailable('This is the scripted development host, so no launcher is kept. Start the host with --live to use one.')
       await useLauncher(command, { ...(await configDeps(root)), restart: () => {
         setupOwnerStarted = true
         return owner.restart()
-      } })
+      } }, replace)
+      await signIn.refresh()
       return readPi()
     },
     ...projectsHandlers(),

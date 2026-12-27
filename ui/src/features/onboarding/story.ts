@@ -491,7 +491,7 @@ function wordsOf(id: BeatId, answers: Answers, facts: Facts): Omit<Beat, 'id'> {
       return {
         mood: 'listening',
         lines: [
-          'I found no account on this Mac.',
+          facts.pi?.launcher ? 'The saved Pi launcher did not give me a usable setup. You can replace it here.' : 'I found no account on this Mac.',
           'On a work computer, Pi often starts through a command the company provides. What is it?',
         ],
         ask: {
@@ -500,7 +500,7 @@ function wordsOf(id: BeatId, answers: Answers, facts: Facts): Omit<Beat, 'id'> {
           type: 'text',
           placeholder: 'The command that starts Pi',
           optional: true,
-          note: 'I run it to ask for its models, and keep it in my config if it lists some. Leave it empty to go on without.',
+          note: 'I check its Pi version and models before saving it. Leave it empty to keep your current settings.',
         },
       }
     case 'pi':
@@ -614,12 +614,12 @@ const accounts = (facts: Facts): BeatId => (facts.connected.length > 0 ? 'found'
 /** Pi when something of it is missing, else the account. */
 const piOrAccounts = (facts: Facts): BeatId => (piNeeds(facts.pi) ? 'pi' : accounts(facts))
 
-/** With a host, no account found and no launcher named, a work computer is asked for the command that starts Pi. */
-const launcherMayHelp = (facts: Facts): boolean => facts.host === true && facts.connected.length === 0 && !facts.pi?.launcher
+/** Allow a repair when the saved command cannot start Pi or no longer lists a usable model. */
+const launcherMayHelp = (facts: Facts): boolean => facts.host === true && (facts.connected.length === 0 || Boolean(facts.pi?.launcher && !facts.pi.matches))
 
 /**
- * A work computer with no account is asked for the command the company provides to start Pi, unless the config already
- * names a launcher. Never on a personal computer, never when an account was found, and never without a host to keep it.
+ * A work computer with no account is asked for the command the company provides to start Pi.
+ * Never on a personal computer or without a host to keep it.
  */
 const asksForLauncher = ({ computer }: Answers, facts: Facts): boolean => computer === 'work' && launcherMayHelp(facts)
 
