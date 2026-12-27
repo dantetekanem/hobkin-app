@@ -126,7 +126,7 @@ test('a Pi that prints its version on standard error is read from there when sta
 test('an optional package is left out of what setup asks for, even when Pi has it, and a required one stays', async () => {
   const optional = PI_PACKAGES.filter((item) => item.optional).map(({ name }) => name)
   assert.ok(optional.includes('pi-search-hub'), 'pi-search-hub is optional')
-  const list = ['User packages:', `  npm:pi-extended-teams`, ...optional.map((name) => `  npm:${name}`)].join('\n')
+  const list = ['User packages:', `  npm:pi-extended-teams\n    /installed/teams`, ...optional.map((name) => `  npm:${name}`)].join('\n')
   const run = fakeRun({ 'pi --version': { stdout: '1.5.0\n' }, 'pi list': { stdout: list } })
   const { packages } = await piSetup({ findPi: () => PI, findNpm: () => NPM, run, pinned: PIN })
   const names = packages.map(({ name }) => name)
@@ -144,14 +144,14 @@ test('each package is pinned to what the setup was tried with: one from npm to i
 test('a copy a person already has counts as installed at any version and from any source, so a pin never installs it again', async () => {
   const list = [
     'User packages:',
-    '  npm:pi-extended-teams@2.0.1',
-    '  npm:pi-agentic-search@9.0.0',
+    '  npm:pi-extended-teams@2.0.1', '    /installed/teams',
+    '  npm:pi-agentic-search@9.0.0', '    /installed/search',
     // As Pi lists a package installed from its git address, with no version.
     '  https://github.com/davebcn87/pi-autoresearch (filtered)',
     '    /fake.invalid/agent/git/github.com/davebcn87/pi-autoresearch',
     '',
     'Project packages:',
-    '  ../../projects/pi-solid-tasks',
+    '  ../../projects/pi-solid-tasks', '    /projects/pi-solid-tasks',
     '',
   ].join('\n')
   const run = fakeRun({ 'pi --version': { stdout: '1.5.0\n' }, 'pi list': { stdout: list } })
@@ -165,7 +165,7 @@ test('a copy a person already has counts as installed at any version and from an
 test('with a launcher the Pi check and a package install run through it, with its environment, and no Pi on the PATH is looked for', async () => {
   const calls: Call[] = []
   const launcher = () => ({ command: ['work-pi', '--flag'], env: { REGION: 'x' } })
-  const run = fakeRun({ 'work-pi --flag --version': { stdout: '' }, 'work-pi --flag list': { stdout: '  npm:pi-extended-teams\n' }, [`work-pi --flag install ${sourceOf('pi-solid-tasks')}`]: { stdout: 'Installed\n' } }, calls)
+  const run = fakeRun({ 'work-pi --flag --version': { stdout: '' }, 'work-pi --flag list': { stdout: '  npm:pi-extended-teams\n    /installed/teams\n' }, [`work-pi --flag install ${sourceOf('pi-solid-tasks')}`]: { stdout: 'Installed\n' } }, calls)
   // The version goes to stderr, as a real Pi does.
   const stderr: PiRun = (file, args, options, done) => (args.includes('--version') ? (calls.push({ program: file, args: [...args], timeout: options.timeout, path: '', env: options.env }), done(null, '', '1.5.0\n')) : run(file, args, options, done))
 
@@ -189,7 +189,7 @@ test('with a launcher the Pi check and a package install run through it, with it
 
 test('the pinned Pi says which packages it has, by their whole names', async () => {
   const calls: Call[] = []
-  const list = ['User packages:', '  npm:pi-extended-teams', '    /fake.invalid/lib/pi-extended-teams', '  npm:pi-solid-tasks-extra', '', 'Project packages:', '  ../../Poetry/pi-agentic-search', ''].join('\n')
+  const list = ['User packages:', '  npm:pi-extended-teams', '    /fake.invalid/lib/pi-extended-teams', '  npm:pi-solid-tasks-extra', '', 'Project packages:', '  ../../Poetry/pi-agentic-search', '    /Poetry/pi-agentic-search', ''].join('\n')
   const run = fakeRun({ 'pi --version': { stdout: '1.5.0\n' }, 'pi list': { stdout: list } }, calls)
   const setup = await piSetup({ findPi: () => PI, findNpm: () => NPM, run, pinned: PIN })
   assert.deepEqual(setup, { installed: true, version: PIN, pinned: PIN, matches: true, canInstall: true, installCommand: COMMAND, packages: none(['pi-extended-teams', 'pi-agentic-search']), node: HOST_NODE })
@@ -419,4 +419,11 @@ test("Pi's folder is the one Pi itself uses: the one its variable names, or .pi/
   assert.equal(piAgentFolder({}, '/Users/someone'), '/Users/someone/.pi/agent')
   assert.equal(piAgentFolder({ PI_CODING_AGENT_DIR: '/elsewhere/agent' }, '/Users/someone'), '/elsewhere/agent')
   assert.equal(piAgentFolder({ PI_CODING_AGENT_DIR: '~/custom' }, '/Users/someone'), '/Users/someone/custom')
+})
+
+test('Pi lists configured sources even when missing: only a source with its own installed path counts', async () => {
+  const list = ['User packages:', '  npm:pi-extended-teams', '  npm:pi-agentic-search@2.0.0 (filtered)',
+    '    \x1b[2m/fake/with spaces/agentic\x1b[0m', '  npm:pi-solid-tasks-extra', '    /fake/pi-solid-tasks'].join('\n')
+  const state = await bundledPiSetup({ run: (_, args, __, done) => done(null, args.at(-1) === '--version' ? pinnedPi() : list, '') })
+  assert.deepEqual(state.packages, none(['pi-agentic-search']))
 })

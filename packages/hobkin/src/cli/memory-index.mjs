@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { qmdCommand } from './qmd-command.mjs';
 import { createHash } from 'node:crypto';
 import { chmodSync, closeSync, mkdirSync, openSync, readdirSync, readFileSync } from 'node:fs';
 import { glob, lstat, readFile } from 'node:fs/promises';
@@ -230,22 +231,24 @@ export class MemoryIndex {
     writeCollections(this.root, blank);
     writeLessonsView(this.root);
     writeAnswersView(this.root);
-    await this.qmd('update');
+    const tool = qmdCommand(qmdEnvironment(this.root));
+    await this.qmd('update', tool);
 
     // Metal can abort qmd on its way out after everything was saved, so what is left to embed decides, not how it ended.
-    const failure = await this.qmd('embed').then(() => null, error => error);
-    const counts = readCounts(await this.qmd('status'));
+    const failure = await this.qmd('embed', tool).then(() => null, error => error);
+    const counts = readCounts(await this.qmd('status', tool));
     if (failure && counts.pending) throw Object.assign(failure, { counts });
 
     atomicJson(healthPath(this.root), { ...counts, checkedAt: new Date().toISOString() });
   }
 
-  qmd(command) {
+  async qmd(command, tool) {
     if (this.stopped) return Promise.reject(Error('Stopped.'));
 
-    const child = spawn('qmd', [command], {
+    const { file, prefix, env } = tool ?? qmdCommand(qmdEnvironment(this.root));
+    const child = spawn(file, [...prefix, command], {
       cwd: join(this.root, 'runtime'),
-      env: qmdEnvironment(this.root),
+      env,
       detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'ignore'],
     });

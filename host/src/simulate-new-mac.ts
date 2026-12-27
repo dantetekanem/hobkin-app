@@ -107,7 +107,7 @@ function said(mac: Mac, file: string, args: readonly string[]): string | null {
       return `${pinnedPi()}\n`
     case 'pi list':
       return PI_PACKAGES.filter(({ name }) => mac.packages.has(name))
-        .map(({ source }) => `${source}\n`)
+        .map(({ source, name }) => `  ${source}\n    /simulated/packages/${name}\n`)
         .join('')
     default:
       return null

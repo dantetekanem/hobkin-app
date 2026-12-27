@@ -3,6 +3,11 @@
  * JavaScript. Paths and signatures are those of `packages/hobkin` on `main`.
  */
 
+declare module 'hobkin/src/cli/qmd-command.mjs' {
+  export function findQmd(): string | null
+  export function toolCommand(file: string): { file: string; prefix: string[]; env: NodeJS.ProcessEnv }
+}
+
 declare module 'hobkin/src/cli/setup.mjs' {
   /** What a program printed, or that it failed: `absent` when it is not there at all. */
   export type Asked = { text: string; failed?: undefined; absent?: undefined } | { text?: undefined; failed: true; absent: boolean }

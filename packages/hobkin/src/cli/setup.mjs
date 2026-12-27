@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { qmdCommand } from './qmd-command.mjs';
 import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -35,7 +36,10 @@ export const setupGuide = promptPath('setup');
 
 const run = promisify(execFile);
 const defaultExec = async (command, args, options) => {
-  const { stdout } = await run(command, args, { timeout: TIMEOUT_MS, ...options });
+  const tool = command === 'qmd' ? qmdCommand() : null;
+  const { stdout } = tool
+    ? await run(tool.file, [...tool.prefix, ...args], { timeout: TIMEOUT_MS, ...options, env: tool.env })
+    : await run(command, args, { timeout: TIMEOUT_MS, ...options });
   return stdout;
 };
 

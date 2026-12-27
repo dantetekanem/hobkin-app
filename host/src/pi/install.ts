@@ -149,10 +149,16 @@ export function pinnedPi(): string {
 const installArgs = (pinned: string) => ['install', '-g', '--ignore-scripts', `${PI_PACKAGE}@${pinned}`]
 const installCommand = (pinned: string) => `npm ${installArgs(pinned).join(' ')}`
 
-/** `pi list` names a package by its source, such as `npm:pi-extended-teams` or a path ending in it. A longer name is another package. */
 function listed(list: string, name: string): boolean {
   const literal = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   return new RegExp(`(?<![\\w.-])${literal}(?![\\w-])`).test(list)
+}
+
+/** Pi prints each configured source, then a deeper installedPath only if its files exist. */
+function packagesOf(list: string | null) {
+  const lines = (list ?? '').replace(ANSI, '').split(/\r?\n/)
+  const installed = lines.filter((line, i) => /^  \S/.test(line) && /^    \//.test(lines[i + 1] ?? '')).join('\n')
+  return PI_PACKAGES.filter(({ optional }) => !optional).map(({ name, adds }) => ({ name, adds, installed: listed(installed, name) }))
 }
 
 /** Pi's own folder, by Pi's own rule (`getAgentDir` in its config): the one its variable names, or `.pi/agent` in the home. */
@@ -222,7 +228,7 @@ export async function bundledPiSetup({ launcher, run = realRun, pinned = pinnedP
   return {
     installed: version !== null, version, pinned, matches: via ? piVersionPasses(version) : version === pinned, canInstall: false,
     installCommand: via ? via.name + ' --version' : 'Reinstall Hobkin, or run bun run bootstrap in its checkout.', bunVersion: process.versions.bun!,
-    packages: PI_PACKAGES.filter(({ optional }) => !optional).map(({ name, adds }) => ({ name, adds, installed: list !== null && listed(list, name) })),
+    packages: packagesOf(list),
     ...(via ? { launcher: via.name } : {}),
   }
 }
@@ -261,7 +267,7 @@ export async function piSetup({
     matches: piVersionPasses(version),
     canInstall: npm !== null,
     installCommand: installCommand(pinned),
-    packages: PI_PACKAGES.filter(({ optional }) => !optional).map(({ name, adds }) => ({ name, adds, installed: list !== null && listed(list, name) })),
+    packages: packagesOf(list),
     node: { found: node !== null, version: nodeVersion, installs: process.versions.node },
     ...(via ? { launcher: via.name } : {}),
   }
