@@ -9,7 +9,7 @@ import { runGuideCommand } from '../src/cli/guide.mjs';
 
 const ENTRY = fileURLToPath(new URL('../src/cli/main.mjs', import.meta.url));
 const PROMPTS = new URL('../src/prompts/', import.meta.url);
-const TOPICS = ['brief', 'memory', 'tell', 'hand-off', 'durables', 'wakes', 'holds', 'back', 'outside', 'learning', 'settings', 'questions', 'search', 'show', 'experiment', 'conference', 'routines', 'canvas', 'widgets', 'pet', 'files-changed', 'work-mode', 'deploy', 'taste', 'alerts', 'branches', 'ask', 'model', 'proofs', 'stack', 'flags'];
+const TOPICS = ['features', 'brief', 'memory', 'tell', 'hand-off', 'durables', 'wakes', 'holds', 'back', 'outside', 'learning', 'settings', 'questions', 'search', 'show', 'experiment', 'conference', 'routines', 'canvas', 'widgets', 'pet', 'files-changed', 'work-mode', 'deploy', 'taste', 'alerts', 'branches', 'ask', 'model', 'proofs', 'stack', 'flags'];
 const promptFile = name => readFileSync(new URL(`${name}.md`, PROMPTS), 'utf8');
 /** Two guides are put together: the page each home gets beside its routines with what the main chat does to them, and the shipped skill without its header. */
 const KEPT_ELSEWHERE = {

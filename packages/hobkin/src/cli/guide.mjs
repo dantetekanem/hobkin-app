@@ -9,6 +9,7 @@ import { wholeBrief } from './presidential-brief.mjs';
 
 /** Each topic, with the line the list gives it. Its guide is `<topic>-guide.md` beside the other prompts, or what `ELSEWHERE` reads. */
 export const GUIDES = Object.freeze({
+  features: 'teaching a page, the first chat, navigation and experimental features',
   brief: 'writing for a busy person: the whole Presidential Brief, with its odds and examples',
   memory: "keeping Hobkin's memories of the user: how, what is worth it and how to word it",
   tell: 'messages between the main Hobkin and the durable ones',

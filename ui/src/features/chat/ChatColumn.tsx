@@ -1,5 +1,6 @@
 import { useMemo, useRef } from 'react'
 import { sampleMessages } from '@/app/sample.ts'
+import { useWelcome } from '../onboarding/welcome.ts'
 import { useHasHost, useHost } from '@/lib/host/index.ts'
 import type { ChatMessage } from '#shared/protocol/snapshot.ts'
 import { ReportHighlight } from '@/features/reports/ReportHighlight.tsx'
@@ -37,6 +38,7 @@ export function ChatColumn() {
   const scroll = usePinnedScroll()
   const hasHost = useHasHost()
   const connecting = useHost((state) => state.home === null)
+  const welcome = useWelcome()
   const messages = useHost((state) => state.messages)
   const live = useHost((state) => state.live)
   const epoch = useHost((state) => state.epoch)
@@ -63,7 +65,9 @@ export function ChatColumn() {
           days={days}
           epoch={hasHost ? epoch : -1}
           scroll={scroll}
-          empty={connecting ? 'Connecting to Hobkin…' : 'Nothing has been said yet. Write to Hobkin below.'}
+          empty={connecting ? 'Connecting to Hobkin…' : welcome
+            ? 'I can open pages for you and show you how to use them. Try “Show me how to set up a routine.”'
+            : 'Nothing has been said yet. Write to Hobkin below.'}
           label={hasHost ? undefined : 'Sample data'}
         />
       </div>

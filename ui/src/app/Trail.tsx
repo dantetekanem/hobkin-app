@@ -1,4 +1,6 @@
-import { ChevronRight, Presentation } from 'lucide-react'
+import { ChevronRight, GraduationCap, Presentation } from 'lucide-react'
+import { screens } from './screens.ts'
+import { teachFeature } from './teach-feature.ts'
 import { memo, useMemo } from 'react'
 import type { CanvasState } from '#shared/protocol/canvas.ts'
 import type { ProofRunSummary } from '#shared/protocol/proofs.ts'
@@ -11,7 +13,7 @@ import { useWorkUi } from '@/features/work/store.ts'
 import { usePullRequests } from '@/integration/use-pulls.ts'
 import { useHasHost, useHost } from '@/lib/host/index.ts'
 import { cn } from '@/lib/utils.ts'
-import { requestCanvasFocus } from './focus.ts'
+import { messageInput, requestCanvasFocus } from './focus.ts'
 import { useAgent } from './running-agents.ts'
 import { drawnPlaces, modelName, placeName, reviewTitleOf, shownTrail, type Stop } from './trail.ts'
 import { useView } from './view-store.ts'
@@ -49,18 +51,32 @@ export const Trail = memo(function Trail({ pill = null, dot = false }: {
     () => shownTrail({ screen, trail, digestId, openAgent, openReview, openProof, project, settingsReturn, screenReturn, mindReturn, canvasReturn }),
     [screen, trail, digestId, openAgent, openReview, openProof, project, settingsReturn, screenReturn, mindReturn, canvasReturn],
   )
-  // The canvas names itself in the menu, and its drawing starts right under it.
-  if (screen === 'canvas' && !pill) return null
+  const page = screens().find(tab => tab.id === screen)
+  const teach = () => {
+    const view = useView.getState()
+    if (!page || view.screen !== screen) return
+    if (messageInput()?.closest('[data-under-page]')) view.closeAgentCanvas()
+    view.closeVeil()
+    view.disengageCanvas()
+    teachFeature(page)
+  }
   // A menu page reached from nowhere is the menu's lit item already. The line keeps its height and names nothing, so no
   // page moves when a trail starts.
   const places = screen === 'canvas' ? [] : drawnPlaces(shown, outOfMenu)
 
   return (
     <nav aria-label="Trail" data-trail="" className="relative mt-0.5 flex h-5 w-full min-w-0 justify-center px-6">
+      {page && (
+        <button type="button" onClick={teach} aria-label="Teach me more about this feature" title="Teach me more about this feature"
+          className="pointer-events-auto absolute top-0 left-3 flex h-5 items-center gap-1 rounded-full bg-surface px-1.5 text-xs font-medium text-muted-foreground hover:bg-tone-1 hover:text-foreground">
+          <GraduationCap className="size-3.5" aria-hidden="true" />
+          <span className="hidden @min-[640px]:inline">Teach me more<span className="hidden @min-[900px]:inline"> about this feature</span></span>
+        </button>
+      )}
       {/* Only the line itself takes the pointer: the gutters beside it leave the page under them alone. With the pill,
           the places keep clear of it on both sides, so they stay centered. */}
       {places.length ? (
-        <ol className={cn('pointer-events-auto flex h-5 min-w-0 items-center overflow-x-clip rounded-full bg-surface px-0.5 text-[12px] leading-5 font-medium whitespace-nowrap', pill && 'max-w-[calc(100%-21rem)]')}>
+        <ol className={cn('pointer-events-auto flex h-5 min-w-0 items-center overflow-x-clip rounded-full bg-surface px-0.5 text-[12px] leading-5 font-medium whitespace-nowrap', pill ? 'max-w-[calc(100%-21rem)]' : 'max-w-[calc(100%-2rem)]', '@min-[640px]:max-w-[calc(100%-21rem)] @min-[900px]:max-w-[calc(100%-30rem)]')}>
           {places.map((stop, at) => {
             const last = at === places.length - 1
             return (

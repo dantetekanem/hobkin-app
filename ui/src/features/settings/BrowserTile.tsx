@@ -37,7 +37,7 @@ export function BrowserTile() {
           className="mt-0.5"
         />
         <span className="min-w-0 flex-1">
-          <span className="block text-[14px] font-medium">Use native Hobkin browser</span>
+          <span className="block text-[14px] font-medium">Use native Hobkin browser · Experimental</span>
           <span className="block text-[12px] leading-snug text-muted-foreground">{NATIVE_BROWSER_SAYS}</span>
         </span>
       </label>
