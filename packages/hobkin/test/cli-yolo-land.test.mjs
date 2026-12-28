@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { checkBar, readBar } from '../src/cli/work/bar.mjs';
 import { declineItem, mergeItem } from '../src/cli/work/controls.mjs';
-import { readProject, setProjectPaused, updateItem, writeMode } from '../src/cli/work/store.mjs';
+import { paths, readProject, setProjectPaused, updateItem, writeMode } from '../src/cli/work/store.mjs';
 import { mergeCandidate } from '../src/cli/work/tree.mjs';
 import { yoloPass } from '../src/cli/work/yolo-pass.mjs';
 import { writeYoloReports, yoloReports, yoloStatus } from '../src/cli/work/yolo-report.mjs';
@@ -84,6 +84,14 @@ test('a failure costs one run where the default branch was checked at that very 
   const { suite, runs } = suiteSaying(() => 'failed');
   await yoloPass(h.root, { now: NOW, suite });
   assert.deepEqual([runs.length, stateOf(h, change)], [1, 'open']);
+
+  // Where that branch moved since, it is run once more, since what the user added may be what fails.
+  const { h: later, change: waiting } = await checkedChange(t);
+  commit(later.checkouts.api, 'theirs.txt', 'theirs\n');
+  await survey(later);
+  await yoloPass(later.root, { now: NOW, suite });
+  assert.deepEqual([runs.length, stateOf(later, waiting)], [3, 'branch']);
+  assert.match(whyOf(later, waiting), /^its project's tests fail on the default branch too, so it waits until they pass there/);
 });
 
 test('a branch that moved since its survey, or that somebody merged, has no tests run for it', async t => {
@@ -116,13 +124,17 @@ test('a change whose tests fail stays where it is when YOLO mode was turned off 
 });
 
 test('a change the user answered while the tests of another ran stays as they left it', async t => {
-  const answers = {
-    declined: (h, change) => declineItem(h.root, 'api', change.id, NOW),
-    merged: (h, change) => mergeItem(h.root, 'api', change.id, { now: NOW }),
+  const kept = change => (h, { id }) => updateItem(h.root, 'api', id, change, NOW);
+  const answers = [
+    ['declined', (h, change) => declineItem(h.root, 'api', change.id, NOW)],
+    ['merged', (h, change) => mergeItem(h.root, 'api', change.id, { now: NOW })],
     // Given to a session of its own, which only the list of what may land says.
-    branch: (h, change) => updateItem(h.root, 'api', change.id, { withMainAgent: { until: '2999-01-01T00:00:00Z', doing: 'rebasing it' } }, NOW),
-  };
-  for (const [left, answer] of Object.entries(answers)) {
+    ['branch', kept({ withMainAgent: { until: '2999-01-01T00:00:00Z', doing: 'rebasing it' } })],
+    // Offered as a pull request or moved to another branch, so what the pass listed is not what it is now.
+    ['pr', kept({ state: 'pr', pr: 'https://github.invalid/the-user/api/pull/7' })],
+    ['branch', kept({ branch: 'hobkin/another' })],
+  ];
+  for (const [left, answer] of answers) {
     const h = workspace(t);
     makeReady(h);
     const tried = finished(h, 'Fix login');
@@ -200,6 +212,10 @@ test('nothing lands on a default branch in the middle of a rebase, wherever that
       rebase(tree);
       return tree;
     },
+    'one that applies patches': ({ repo }) => {
+      rebase(repo, '--apply');
+      return repo;
+    },
     'a rebase of a branch on top of it, which moves it along': ({ repo }) => {
       git(repo, 'switch', '-qc', 'on-top');
       commit(repo, 'top.txt', 'top\n');
@@ -249,7 +265,10 @@ test('a landing that is refused says why and is tried again each pass, with no o
     writeYoloReports(h.root, { now: NOW });
     assert.match(yoloReports(h.root, new Set())[0].body, /"Fix login": a bug fix rated 10\. Each pass tries to land it, and its last landing was refused: Local uncommitted changes/);
     if (said === 'unknown') {
+      const written = () => readFileSync(paths(h.root, 'api').items, 'utf8');
+      const known = written();
       assert.deepEqual([await pass(NOW + HOUR), runs.length], [[], 2], 'it says nothing more the same day');
+      assert.equal(written(), known, 'and the same refusal is not written at each pass');
       git(h.checkouts.api, 'commit', '--allow-empty', '-qm', 'Other work');
       assert.deepEqual([await pass(NOW + 2 * HOUR), runs.length], [[], 3], 'the default branch moved on, so another commit would land');
       assert.deepEqual([await pass(NOW + DAY + 2 * HOUR), runs.length], [[], 4], 'a day later its cause may be gone');
@@ -279,6 +298,27 @@ test('a change its suite said nothing of, as on the default branch, has it run a
   assert.deepEqual([runs.length, stateOf(h, change)], [4, 'merged']);
 });
 
+test('a change known to say nothing today leaves the test run of a pass to the next change', async t => {
+  const h = workspace(t);
+  makeReady(h);
+  const blocked = finished(h, 'Fix login', { file: 'app.txt', text: 'two\n' });
+  const { suite, runs } = suiteSaying(() => 'unknown');
+  await survey(h);
+  await checkBar(h.root, { projects: [readProject(h.root, 'api')], suite, now: NOW });
+  // What the user is typing in the same file.
+  const typing = () => writeFileSync(join(h.checkouts.api, 'app.txt'), 'mine\n');
+  typing();
+  assert.deepEqual([await yoloPass(h.root, { now: NOW, suite }), runs.length], [[], 2]);
+
+  git(h.checkouts.api, 'checkout', '-q', '--', 'app.txt');
+  // The larger one, so its turn comes second.
+  const next = finished(h, 'Fix logout', { file: 'logout.txt', text: 'one\ntwo\nthree\n' });
+  await survey(h);
+  typing();
+  assert.equal((await yoloPass(h.root, { now: NOW + HOUR, suite })).length, 1);
+  assert.deepEqual([runs.length, stateOf(h, blocked), stateOf(h, next)], [3, 'branch', 'merged']);
+});
+
 test('a branch its own folder still has edits on lands nothing and says so, with no test run for it', async t => {
   const { h, change } = await oneChange(t);
   git(h.checkouts.api, 'switch', '-q', change.branch);
@@ -305,7 +345,7 @@ test('what the user says while the tests run stands: a switch, a pause, a rule o
     'an agent sent back to it': (h, change) => updateItem(h.root, 'api', change.id, { state: 'open', workNote: 'Name it better.' }, NOW),
   };
   for (const [what, say] of Object.entries(said)) {
-    const { h, change } = await oneChange(t);
+    const { h, change } = await checkedChange(t);
     const before = mainOf(h);
     const { suite, runs } = suiteSaying(() => {
       say(h, change);
@@ -314,7 +354,7 @@ test('what the user says while the tests run stands: a switch, a pause, a rule o
     assert.deepEqual(await yoloPass(h.root, { now: NOW, suite }), [], what);
     assert.equal(runs.length, 1, what);
     assert.equal(mainOf(h), before, what);
-    assert.equal(readBar(h.root, 'api'), null, `${what}: a pass on a commit that never landed says nothing of the default branch`);
+    assert.equal(readBar(h.root, 'api').tests.head, before, `${what}: a pass on a commit that never landed says nothing of the default branch`);
   }
 });
 
@@ -437,6 +477,16 @@ test('a suite that cannot run on the default branch either says nothing, so a ch
   assert.equal(readinessOf(h.root, 'api').ready, true, 'the readiness run\'s record stands');
   assert.equal((await yoloPass(h.root, { now: NOW, suite })).length, 1);
   assert.equal(stateOf(h, change), 'merged');
+
+  // It ran there when a change was tried, and stopped since, so what it could not say of that change holds it no longer.
+  const { h: later, change: tried } = await checkedChange(t);
+  const pass = now => yoloPass(later.root, { now, suite });
+  assert.deepEqual([await pass(NOW + 23 * HOUR), stateOf(later, tried)], [[], 'branch']);
+  commit(later.checkouts.api, 'theirs.txt', 'theirs\n');
+  await survey(later);
+  await checkBar(later.root, { projects: [readProject(later.root, 'api')], suite, now: NOW + DAY });
+  assert.equal((await pass(NOW + DAY)).length, 1);
+  assert.equal(stateOf(later, tried), 'merged');
 });
 
 test('a test script that ends well on the default branch and badly on the change keeps it waiting, though no test in it can be counted', async t => {
@@ -529,14 +579,20 @@ test('a fix of the failing tests that leaves some failing goes back to its agent
 });
 
 test('Hobkin closing ends the run, and nothing is written of it', async t => {
-  const { h, change } = await oneChange(t);
-  const closing = new AbortController();
-  const { suite } = suiteSaying(() => {
-    closing.abort();
-    return 'unknown';
-  });
-  assert.deepEqual(await yoloPass(h.root, { now: NOW, suite, signal: closing.signal }), []);
-  assert.deepEqual([stateOf(h, change), itemOf(h, change).yoloCheck, readBar(h.root, 'api')], ['branch', undefined, null]);
+  // In the change's own run, and in the default branch's where that one was never checked.
+  for (const [start, closesIn] of [[checkedChange, 1], [oneChange, 2]]) {
+    const { h, change } = await start(t);
+    const known = readBar(h.root, 'api');
+    const closing = new AbortController();
+    let run = 0;
+    const { suite } = suiteSaying(() => {
+      run += 1;
+      if (run === closesIn) closing.abort();
+      return 'failed';
+    });
+    assert.deepEqual(await yoloPass(h.root, { now: NOW, suite, signal: closing.signal }), []);
+    assert.deepEqual([run, stateOf(h, change), itemOf(h, change).yoloCheck, readBar(h.root, 'api')], [closesIn, 'branch', undefined, known]);
+  }
 });
 
 test('a commit YOLO mode checked never lands for an item still in the queue: only the proof lane lands a part of unfinished work', async t => {

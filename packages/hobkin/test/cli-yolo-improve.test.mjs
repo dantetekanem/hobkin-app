@@ -11,7 +11,7 @@ import { recordMachines } from '../src/cli/work/machines.mjs';
 import { closingItems } from '../src/cli/work/reads.mjs';
 import { recordGrades } from '../src/cli/work/review-grades.mjs';
 import { fileSafetyWork } from '../src/cli/work/safety.mjs';
-import { readItems, readMode, setProjectPrMode, updateItem, writeMode } from '../src/cli/work/store.mjs';
+import { readItems, readMode, setProjectPaused, setProjectPrMode, updateItem, writeMode } from '../src/cli/work/store.mjs';
 import { openReadinessPulls } from '../src/cli/work/yolo-parts.mjs';
 import { yoloPass } from '../src/cli/work/yolo-pass.mjs';
 import { yoloReports, yoloStatus } from '../src/cli/work/yolo-report.mjs';
@@ -383,12 +383,22 @@ test('tests alone that fail in the lane that would land them go back to their ag
   describe(h, change);
   const why = 'its test test/totals.test.js fails at this commit: pins the total';
   const proofTools = { check: async () => null, test: async () => ({ why }) };
-  const director = new WorkDirector({ root: h.root, now: () => NOW, gh: async () => '[]', suite: suiteSaying(() => 'passed').suite, proofTools });
+  let clock = NOW;
+  const director = new WorkDirector({ root: h.root, now: () => clock, gh: async () => '[]', suite: suiteSaying(() => 'passed').suite, proofTools });
   const surveyed = async () => {
+    clock += HOUR;
     director.surveyWork();
     await director.surveying;
     return itemOf(h, change);
   };
+  // What that lane found holds it alone, so a switch that is off and a pause are asked for by themselves.
+  setYoloProject(h.root, 'api', false, NOW);
+  assert.equal((await surveyed()).state, 'branch');
+  setYoloProject(h.root, 'api', true, NOW);
+  setProjectPaused(h.root, 'api', true);
+  assert.equal((await surveyed()).state, 'branch');
+  setProjectPaused(h.root, 'api', false);
+
   const sent = await surveyed();
   assert.deepEqual([sent.state, sent.raiseAsked?.needs], ['open', [`it is proof work, which lands once Hobkin's own checks pass: ${why}`]]);
 

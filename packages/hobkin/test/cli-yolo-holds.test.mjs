@@ -158,10 +158,14 @@ test('whose a finished change is now goes by everything that holds it: Hobkin\'s
     ['the same, with a low score its agent puts right first', { ...machine, review: low }, 'agent'],
     ['its model was not checked at this commit yet', model('unchecked'), 'hobkin'],
     ['its model did not hold there, and breaks nothing', model('unproven'), 'user'],
+    ['its model breaks, back once, and only the commit before was rated since', { review: { ...low, head: BEFORE }, ...model('broken'), item: back(1, { rate: 9 }) }, 'agent'],
+    ['it violates a property', { properties: [{ id: 'P1', state: 'violated' }] }, 'agent'],
 
     ['a kind the user keeps', { review: { kind: 'feature' } }, 'user'],
     ['the same, on a branch Hobkin rebases first', { review: { kind: 'feature' }, landable: false, leftOut: 'it conflicts', row: { holds: 0, head: HEAD, gap: 'rebase' } }, 'hobkin'],
+    ['a branch the last survey could not read', { landable: false, leftOut: 'it could not be read', row: { holds: 0, head: null } }, 'hobkin'],
     ['a visibility scored before anything was known of the monitoring', { review: { scores: { ...scored(), visibility: BY_RULE } }, monitored: true }, 'hobkin'],
+    ['the same with a low score too, where the user asks little of visibility', { review: { scores: { ...low.scores, visibility: BY_RULE } }, monitored: true, rules: { ...RULE_DEFAULTS, floorVisibility: 1 } }, 'hobkin'],
 
     ['proof work the lane checks on its next pass', lane('hobkin'), 'hobkin'],
     ['proof work whose own check failed', lane('raise'), 'agent'],

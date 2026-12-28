@@ -42,13 +42,13 @@ test('an agent cannot ask for a review of its own work: that is only ever the us
 test('what Hobkin records of a change it sent back, or ran the tests of, never arrives from an agent', async t => {
   const root = dataRoot(t);
   await work(root, ['choose', '/repos/api', 'important']);
-  const own = { raiseAsked: { rate: 9 }, raises: { count: 0 }, yoloCheck: { outcome: 'passed' } };
+  const own = { raiseAsked: { rate: 9 }, raises: { count: 0 }, yoloCheck: { outcome: 'passed' }, yoloRefused: { why: 'Not now.' } };
 
   const { result: filed } = await work(root, ['item', 'api'], { ...item, ...own });
   await work(root, ['item', 'api'], { id: filed.id, state: 'open', ...own });
 
   const [kept] = readItems(root, 'api');
-  assert.deepEqual([kept.raiseAsked, kept.raises, kept.yoloCheck], [undefined, undefined, undefined]);
+  assert.deepEqual(Object.keys(own).filter(name => kept[name] !== undefined), []);
 });
 
 // Improvement work lands on a project that is not ready yet, and it goes by its key, so no agent may give its own work such a key.

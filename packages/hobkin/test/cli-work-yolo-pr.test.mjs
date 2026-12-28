@@ -73,6 +73,8 @@ const ledger = h => (existsSync(join(h.root, 'work', 'yolo.jsonl')) ? readFileSy
 test('a pull request of Hobkin\'s own that meets every rule merges by itself on the code host, pinned to its scored commit, and its deploy is handed on', async t => {
   const h = workspace(t);
   const change = openedAsPull(h, 'Fix login');
+  // What Hobkin's own run said while it was a local branch. The code host's checks speak for a pull request.
+  updateItem(h.root, 'api', change.id, { yoloCheck: { at: new Date(NOW).toISOString(), head: change.head, outcome: 'failed', tries: 1, line: 'One test fails.' } }, NOW);
   await survey(h, change.host.gh);
   const handed = [];
 

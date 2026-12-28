@@ -478,7 +478,9 @@ test('one whose run found nothing to do is not filed again for a week, unless wh
     assert.equal(comes(7 * DAY + MINUTE, { cause }), true, name);
   }
   assert.equal(comes(DAY, { cause: since(NOW + 2 * MINUTE) }), true, 'the tests passed since and fail again');
-  assert.equal(comes(DAY, { cause: { brokenModels: [LOGIN] }, change: { state: 'merged' } }), true, 'one that landed changed something, and it still breaks');
+  for (const change of [{ state: 'merged' }, { landedParts: [{ sha: 'f'.repeat(40) }] }]) {
+    assert.equal(comes(DAY, { cause: { brokenModels: [LOGIN] }, change }), true, 'one that landed, or a part of it, changed something, and it still breaks');
+  }
 });
 
 test('a raise no run has begun ends by itself once what it was for is gone', t => {
