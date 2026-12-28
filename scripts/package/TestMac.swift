@@ -58,6 +58,12 @@ struct Guest {
         adapter.macAddress = address
         adapter.attachment = VZNATNetworkDeviceAttachment()
         config.networkDevices = [adapter]
+        // Play through the Mac's default output. No input stream or microphone access.
+        let speakers = VZVirtioSoundDeviceOutputStreamConfiguration()
+        speakers.sink = VZHostAudioOutputStreamSink()
+        let sound = VZVirtioSoundDeviceConfiguration()
+        sound.streams = [speakers]
+        config.audioDevices = [sound]
         let drive = try VZDiskImageStorageDeviceAttachment(url: disk, readOnly: false)
         let installer = try VZDiskImageStorageDeviceAttachment(url: media, readOnly: true)
         config.storageDevices = [
