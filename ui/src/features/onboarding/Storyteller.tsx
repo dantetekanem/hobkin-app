@@ -238,19 +238,23 @@ function useThisMac() {
  * a simulated new Mac, which keeps them in memory so the bubble shows. A home where a model was chosen before keeps
  * it, so the host answers that it set nothing. Null until the host said.
  */
-function useFirstModels(at: BeatId, onTrouble: (words: string) => void): FirstModels | null {
+function useFirstModels(ready: boolean, onTrouble: (words: string) => void): FirstModels | null {
   const open = useHost((state) => state.link === 'open')
   const live = useHost((state) => state.model === 'live')
   const [models, setModels] = useState<FirstModels | null>(null)
   const asked = useRef(false)
 
   useEffect(() => {
-    if (asked.current || !open || (at !== 'found' && at !== 'connected')) return
+    if (asked.current || !open || !ready) return
     asked.current = true
+    const { run } = useSetup.getState()
+    useSetup.setState({ choosingModels: true })
     runCommand('tiers.first').then(setModels, (error: unknown) => {
       if (live) onTrouble(`I could not set my models, so they stay as Pi picks them: ${reasonOf(error)}`)
+    }).finally(() => {
+      if (useSetup.getState().run === run) useSetup.setState({ choosingModels: false })
     })
-  }, [at, open])
+  }, [ready, open])
 
   return models
 }
@@ -567,7 +571,7 @@ export function Storyteller() {
   const viewport = useViewport()
   const hasHost = useHasHost()
   const signingIn = useHost((state) => state.signIn.status === 'signing-in')
-  const { providers, ready: canStart } = useModels()
+  const { providers, ready: canStart, models: available } = useModels()
   const root = useRef<HTMLDivElement | null>(null)
   const reach = useRef<((side: 'left' | 'right') => void) | null>(null)
 
@@ -594,13 +598,14 @@ export function Storyteller() {
   // The routine the setup ran, for the tour's stop about its first report.
   const firstRun = useRef<FirstRunStop | null>(null)
   // What hobkin's model and tiers were set to once an account was found or connected.
-  const models = useFirstModels(tale.at, sayTrouble)
+  const skippedWithAccount = origin === 'first-run' && tale.ended === 'skipped' && canStart
+  const models = useFirstModels(tale.at === 'found' || tale.at === 'connected' || skippedWithAccount, sayTrouble)
   const folderMissing = missing?.at === tale.at ? missing.folder : null
   // An install is running: nothing goes back from it, and at the Pi step hobkin says what it installs.
   const [busy, setBusy] = useState(false)
   const facts: Facts = useMemo(
-    () => ({ pi, connected: canStart ? connectedNames(providers) : [], claude, smart, asked: followUpOf(pending), host: hasHost, worked, cards, written, models, folderMissing, installing: busy }),
-    [pi, providers, canStart, claude, smart, pending, hasHost, worked, cards, written, models, folderMissing, busy],
+    () => ({ pi, connected: canStart ? connectedNames(providers) : [], claude, smart, asked: followUpOf(pending), host: hasHost, worked, cards, written, models, availableModels: hasHost ? available.length : 0, folderMissing, installing: busy }),
+    [pi, providers, canStart, claude, smart, pending, hasHost, worked, cards, written, models, available.length, folderMissing, busy],
   )
   const beat = beatOf(tale.at, answers, facts)
   const lastLine = tale.line >= beat.lines.length - 1
@@ -1199,13 +1204,13 @@ export function Storyteller() {
 
         <motion.div
           data-tauri-drag-region=""
-          // Out of reach until hobkin talks, so a click during the opening never lands on a button nobody can see.
-          className={cn('absolute inset-x-0 top-0 z-[90] flex h-14 items-center justify-end', !storyShows && 'pointer-events-none')}
+          data-own=""
+          className="absolute inset-x-0 top-0 z-[90] flex h-14 items-center justify-end"
           initial={{ opacity: 0 }}
           animate={{ opacity: storyShows ? 1 : 0 }}
           transition={tween.exit}
         >
-          {canSkip ? (
+          {storyShows && canSkip ? (
             <Button data-setup-skip="" variant="ghost" className="mt-1 mr-4" tabIndex={talking ? 0 : -1} onClick={() => tell('skip', facts)}>
               Skip setup
             </Button>

@@ -5,6 +5,7 @@ import { Hob } from '@/avatar/Hob.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { useHost, useModels } from '@/lib/host/index.ts'
 import { spring, tween } from '@/lib/motion.ts'
+import { AvailableModels } from '@/features/onboarding/SetupChoices.tsx'
 import { ConnectModels } from './ConnectModels.tsx'
 import { readFirstModelsNote, useFirstModelsNote, type FirstModelsNote } from './first-models.ts'
 
@@ -13,9 +14,11 @@ const rise: Variants = {
   shown: { opacity: 1, transform: 'translateY(0px) scale(1)', transition: { transform: spring.rise, opacity: tween.enter } },
 }
 
-/** What Hobkin's first models were set to, in plain words: everything runs on Pi's default for the provider. */
-function setSaid({ provider, lead, applied }: Extract<FirstModelsNote, { state: 'said' }>['set']): string {
-  if (applied === false) return `Saved ${lead.name} for Hobkin, checks and agents. I couldn't confirm this chat switched. Check Models in Settings.`
+function setSaid({ provider, lead, tiers, applied }: Extract<FirstModelsNote, { state: 'said' }>['set']): string {
+  if (applied === false) return `I saved your models, but couldn't confirm this chat switched to ${lead.name}. Check Models in Settings.`
+  if (tiers.max.model !== lead.model) {
+    return `Chat, checks, Fast and Mid use ${lead.name}. High and Max use ${tiers.max.name}. You can change these in Settings.`
+  }
   return `Hobkin, its checks and its agents now run on ${lead.name}, Pi's default for ${provider.name}. You can change that in Settings.`
 }
 
@@ -51,7 +54,10 @@ export function SignInScreen({ face = true }: { face?: boolean } = {}) {
           </div>
         </motion.header>
         {said ? (
-          <div>
+          <div className="flex flex-col items-start gap-3">
+            <div className="scroll-quiet max-h-[35dvh] w-full overflow-y-auto [overflow-wrap:anywhere]">
+              <AvailableModels catalog={models} />
+            </div>
             <Button data-stop data-setup-signin-control="first-model-go-on" size="lg" autoFocus onClick={readFirstModelsNote}>
               Go on
             </Button>

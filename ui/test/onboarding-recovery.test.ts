@@ -10,10 +10,11 @@ import type { CardsScreen } from '../src/features/onboarding/CardsScreen.tsx'
 
 // Real story, store, card rules and hand-off. Only the host, presentation and chat delivery are stand-ins.
 const pi = { installed: true, matches: true, packages: [] }
-const home = { home: 'first', link: 'open', model: 'live', owner: { state: 'live' }, snapshot: { busy: false, schedules: [] }, signIn: { status: 'signed-in' } }
+const home = { home: 'first', epoch: 1, messages: [], link: 'open', model: 'live', owner: { state: 'live' }, snapshot: { busy: false, schedules: [] }, signIn: { status: 'signed-in' } }
 let saved: SetupSaved | null
 let profile: Promise<unknown>
 let reads: number, failPi: boolean
+let firstModels: Promise<unknown>, saves: number
 let follow: ((id: string, answer: { value: string }) => Promise<string | null>) | undefined
 let question: { id: string; revision: string; from: string; question: string; choices: { value: string; label: string }[] } | null
 let answered: unknown[]
@@ -50,7 +51,7 @@ function reply(key: string, args: SetupSaved) {
     case 'setup.watchers': return { goals: sampleGoalCards(args.goals) }
     case 'setup.save': saved = args; return args
     case 'setup.telemetry': return {}
-    case 'tiers.first': return { set: false }
+    case 'tiers.first': saves++; return firstModels
     case 'profile.set': return profile
     default: throw Error('Unexpected command ' + key)
   }
@@ -66,7 +67,7 @@ readViews({
   'lib/host/index.ts': {
     answerQuestion(...args: unknown[]) { answered = args }, hostStore: { getState: () => home }, isLive: () => true, runCommand: async (key: string, args: SetupSaved) => reply(key, args),
     useHasHost: () => true, useHost: (read: (state: typeof home) => unknown) => read(home),
-    useModels: () => ({ providers: [{ name: 'A', id: 'a', connected: true }], ready: true }), usePendingQuestion: () => question,
+    useModels: () => ({ providers: [{ name: 'A', id: 'a', connected: true }], models: [{ provider: 'a', id: 'test' }], ready: true }), usePendingQuestion: () => question,
   },
   'lib/motion.ts': { spring: {}, tween: {} }, 'lib/utils.ts': { cn: () => '' },
   'features/routines/host-data.ts': { routinesFromHost: () => ({ routines: [] }) },
@@ -93,6 +94,8 @@ beforeEach(() => {
   profile = Promise.resolve({})
   failPi = false
   reads = 0
+  saves = 0
+  firstModels = Promise.resolve({ set: false })
   follow = undefined
   answered = []
   question = null
@@ -149,6 +152,22 @@ function previousCards(goals: Goal[], count: number) {
   const picks = cardsInOrder(groups).slice(0, count).reduce((p, c) => keepCard(p, c.id).picks, NO_PICKS)
   return { goals, cards: cardPicksOf(groups, picks), answers: [], projects: [], computer: null, savedAt: '2026-01-01T00:00:00Z' }
 }
+
+test('skipping before the account step on a new Mac still saves once without opening a chat or starting the tour', async () => {
+  const choice = Promise.withResolvers<unknown>()
+  firstModels = choice.promise
+  await start('hello')
+  await view.change(() => useSetup.setState({ origin: 'first-run' }))
+  await view.change(() => state().tell('skip', facts()))
+  await view.change(() => { mock.timers.tick(300) })
+  assert.equal(state().open, false)
+  assert.equal(state().choosingModels, true)
+  await view.change(() => choice.resolve({ set: false }))
+  assert.equal(state().choosingModels, false)
+  assert.equal(saves, 1)
+  assert.equal(tours, 0)
+  assert.deepEqual(sends, [])
+})
 
 test('failed Pi discovery holds a hosted setup and a retry checks Pi once before continuing', async () => {
   failPi = true

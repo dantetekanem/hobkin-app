@@ -365,14 +365,10 @@ export function qaEnvironment(work: string, parent: NodeJS.ProcessEnv = process.
 
 type BuildMode = { kind: 'qa' } | { kind: 'release'; signing: ReleaseSigning }
 
-type WindowConfig = { label: string; [key: string]: unknown }
-export function tauriArguments(source: string, triple: string, kind: BuildMode['kind'], windows?: readonly WindowConfig[]): string[] {
+export function tauriArguments(source: string, triple: string, kind: BuildMode['kind']): string[] {
   const args = ['--bun', join(source, 'node_modules/@tauri-apps/cli/tauri.js'), 'build', '--config', 'scripts/package/tauri.release.conf.json']
   if (kind === 'qa') {
-    // Fullscreen hides the guest Dock for recording. Never change either Mac's Dock preferences.
-    const configured: readonly WindowConfig[] = windows ?? JSON.parse(readFileSync(join(source, 'src-tauri/tauri.conf.json'), 'utf8')).app.windows
-    const app = { windows: configured.map(w => w.label === 'main' ? { ...w, fullscreen: true } : w) }
-    args.push('--ci', '--config', JSON.stringify({ bundle: { createUpdaterArtifacts: false }, app }))
+    args.push('--ci', '--config', JSON.stringify({ bundle: { createUpdaterArtifacts: false } }))
   }
   args.push('--target', triple)
   if (kind === 'qa') args.push('--', '--offline', '--locked')

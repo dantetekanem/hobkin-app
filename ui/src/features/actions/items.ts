@@ -98,8 +98,12 @@ export function headingOf(question: string, tldr = ''): { question: string; summ
   const whole = lines.join(' ')
   const long = lines.length > 1 || whole.length > LONGEST_HEADING
   const short = tldr.trim()
-  const heading = long ? short || lines[0] || '' : whole || short
-  return { question: heading, summary: long ? whole : short && !repeats(heading, short) ? short : '' }
+  if (long && (!short || short === whole)) {
+    return { question: lines[0] ?? '', summary: lines.slice(1).join(' ') }
+  }
+  const heading = long ? short : whole || short
+  const detail = long ? whole : short
+  return { question: heading, summary: repeats(heading, detail) ? '' : detail }
 }
 
 /** The choice Hobkin recommends, when it is one of the item's own. */

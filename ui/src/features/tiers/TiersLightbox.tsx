@@ -52,8 +52,8 @@ import { applyClaudeTiers, useReadClaudeCode } from '@/features/settings/claude-
 import { sameReadingHost } from '@/features/settings/readings-owner.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { spring, stagger } from '@/lib/motion.ts'
-import { applyTiers as applyHostTiers, readTiers } from '@/lib/host/client.ts'
-import { isLive, selectMainModel, useHasHost, useHost } from '@/lib/host/index.ts'
+import { applyTiers as applyHostTiers } from '@/lib/host/client.ts'
+import { selectMainModel, useHasHost, useHost } from '@/lib/host/index.ts'
 import { cn } from '@/lib/utils.ts'
 import { followsWords, modelName, ownSetting, shownTier, tiersChange, type Follows, type ShownTier } from './host-tiers.ts'
 import { scrollToShow } from './list-scroll.ts'
@@ -62,11 +62,11 @@ import { TierOffers } from './TierOffers.tsx'
 import { addable, antigravityModelChoices, modelsChange, offered, tierModel, tradePlaces, type TierModelEdits } from './tier-models.ts'
 import { useModelChoices } from './models.ts'
 import { useTiers, type TierTarget } from './store.ts'
+import { tierSource, useHostTiers } from './use-host-tiers.ts'
 import { bindModelPicker, type PickerState, type PickerOwner } from './picker-window.ts'
 
 /** The card whose own model the list is open for, or the tier it adds another model to. */
 type PickerTarget = TierTarget | `${TierId}/add`
-type HostTiersSource = { identity: string; hasLead: boolean }
 
 const TARGETS: TierTarget[] = ['lead', ...TIER_IDS]
 
@@ -90,7 +90,7 @@ export function TiersLightbox() {
     wasOpen.current = open
   }, [open])
 
-  const hostTiersSource = useHostTiers()
+  useHostTiers()
 
   return (
     <Dialog.Root
@@ -117,51 +117,19 @@ export function TiersLightbox() {
             'data-[ending-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:duration-[200ms]',
           )}
         >
-          {open ? <TiersForm picking={picking} setPicking={setPicking} hostTiersSource={hostTiersSource} /> : null}
+          {open ? <TiersForm picking={picking} setPicking={setPicking} /> : null}
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>
   )
 }
 
-/**
- * Reads Hobkin's tiers each time the connection opens, and again once Hobkin is running in it, so the window and the
- * Models tile show Hobkin's and not the ones this window kept. The lightbox lives as long as the window, so this does too.
- */
-function useHostTiers() {
-  const hasHost = useHasHost()
-  const link = useHost((state) => state.link)
-  const live = useHost(isLive)
-  const source = useHost((state) => `${state.home}\n${state.epoch}`)
-  const [readSource, setReadSource] = useState<HostTiersSource | null>(null)
-
-  useEffect(() => {
-    if (!hasHost || link !== 'open') return
-    let current = true
-    setReadSource(null)
-    readTiers().then(
-      (host) => {
-        if (current) {
-          useTiers.getState().receiveHostTiers(host)
-          // An unset lead leaves the native UI on its illustrative fallback; it is not a saved choice.
-          setReadSource({ identity: source, hasLead: host.lead.model !== null })
-        }
-      },
-      // A host from before tiers.read leaves the window as it was. Apply then says what fixes it.
-      () => {},
-    )
-    return () => {
-      current = false
-    }
-  }, [hasHost, link, live, source])
-  return readSource
-}
-
-function TiersForm({ picking, setPicking, hostTiersSource }: { picking: PickerTarget | null; setPicking: (target: PickerTarget | null) => void; hostTiersSource: HostTiersSource | null }) {
+function TiersForm({ picking, setPicking }: { picking: PickerTarget | null; setPicking: (target: PickerTarget | null) => void }) {
+  const hostTiersSource = useTiers(state => state.source)
   const saved = useTiers((state) => state.config)
   const offers = useTiers((state) => state.offers)
   const form = useRef<HTMLDivElement>(null)
-  const hostIdentity = useHost(state=>`${state.home}\n${state.epoch}`)
+  const hostIdentity = useHost(tierSource)
   const slotCapabilities = useTiers((state) => state.slotCapabilities)
   const currentSlotCapabilities = hostTiersSource?.identity === hostIdentity ? slotCapabilities : undefined
   const hostCatalog = useHost(state=>state.models)
@@ -415,9 +383,9 @@ function TiersForm({ picking, setPicking, hostTiersSource }: { picking: PickerTa
   return (
     <div ref={form} className="flex min-h-0 flex-col">
       <header className="px-8 pt-7 pb-5">
-        <Dialog.Title className="text-[24px] leading-tight font-semibold tracking-tight">Models for delegated work</Dialog.Title>
+        <Dialog.Title className="text-[24px] leading-tight font-semibold tracking-tight">Chat and agent models</Dialog.Title>
         <Dialog.Description className="mt-1.5 max-w-[84ch] text-[14px] text-muted-foreground">
-          A tier runs on its own model. Add others, and Hobkin picks by the work and by what each subscription has left. pi-extended-teams shares these lists.
+          Choose a model and thinking level for each kind of work. Click a model to see the full list.
         </Dialog.Description>
       </header>
 

@@ -102,6 +102,26 @@ test('a question of several lines is headed by its short form, as Action Items h
   stop()
 })
 
+test('a long question without a separate summary appears once, including in a set', () => {
+  const { host, stop } = connected()
+  const words = 'Keep the current chat model for everyday work and use a different model for background checks to save quota? Quick tasks already use the lighter model.'
+  const { choices } = asked('models')
+  host.setState({ question: {
+    ...asked('models'), question: words, tldr: words,
+    steps: [
+      { header: 'Models', question: words, choices, other: true },
+      { header: 'Theme', question: 'Which theme?\nYou can change this later.', choices, other: true },
+    ],
+  } })
+  const shown = useQuestions.getState().queue.waiting[0]!
+  assert.equal(shown.question, words)
+  assert.equal(shown.tldr, undefined)
+  assert.deepEqual(shown.steps?.map(({ question, tldr }) => [question, tldr]), [
+    [words, undefined], ['Which theme?', 'You can change this later.'],
+  ])
+  stop()
+})
+
 test('an answer on the sheet goes back to Hobkin, by its choice or in the words the user typed', async () => {
   const { host, sent, stop } = connected()
   host.setState({ question: asked('q1') })

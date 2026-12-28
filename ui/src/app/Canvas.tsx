@@ -29,7 +29,7 @@ import { useVoice } from '@/features/voice/store.ts'
 import { NotWiredYet } from './NotWiredYet.tsx'
 import { AgentDragLayer } from './AgentDragLayer.tsx'
 import { Divider, GridCanvasDivider } from './Divider.tsx'
-import { dragLeft, useDragEdge } from './drag-edge.ts'
+import { dragLeft, dragRight, useDragEdge } from './drag-edge.ts'
 import { useShownGrid } from './grid-store.ts'
 import { columnsOf } from './grids.ts'
 import { useKeptPlace } from './kept-place.ts'
@@ -272,13 +272,11 @@ export function Canvas() {
       {/* Keep the readings outside page transitions and clear of the menu and per-page controls. */}
       <SystemMonitor />
       <div className="relative min-h-0 flex-1">
-        {/* The empty top of the canvas, around the menu, is a title bar: it drags the window and a double-click zooms it.
-            It never starts a text selection, which the Mac window would paint as a band of the selection color. */}
-        {/* The empty top is a window-drag title bar, but it must not cover the top-right controls (Nerd stats, close,
-            Stop) that some screens place there, or it swallows their clicks. Leave that corner out of the drag region. */}
+        {/* Tauri handles drag and double-click zoom together. Keep the menu and page controls clickable. */}
         <motion.div
           data-tauri-drag-region
-          className="select-none-chrome absolute top-0 right-80 z-10 h-14"
+          className="select-none-chrome absolute top-0 z-10 h-14"
+          style={{ right: dragRight(screen) }}
           initial={false}
           animate={{ left: dragLeft(shift, dragEdge, besideReview) }}
           transition={growth}

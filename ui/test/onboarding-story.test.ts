@@ -292,21 +292,25 @@ test('with its first models set, hobkin says in one more bubble, after the other
     provider: { id: 'openai-codex', name: 'OpenAI Codex' },
     lead: sol('medium'),
     checks: sol('medium'),
-    tiers: { fast: at('gpt-6-luna', 'GPT-6 Luna', 'low'), mid: sol('medium'), high: sol('high'), max: sol('max') },
+    tiers: { fast: at('gpt-6-luna', 'GPT-6 Luna', 'low'), mid: sol('medium'),
+      high: at('gpt-6.3-astra', 'GPT-6.3 Astra', 'high'), max: at('gpt-6.3-astra', 'GPT-6.3 Astra', 'max') },
   }
-  const before: Facts = { ...bare, connected: ['OpenAI Codex'], claude: true }
+  const before: Facts = { ...bare, connected: ['OpenAI Codex'], claude: true, availableModels: 11 }
 
   for (const beat of ['found', 'connected'] as const) {
     const without = beatOf(beat, none, before).lines
     const said: readonly string[] = beatOf(beat, none, { ...before, models }).lines
     // Set while the beat is up, the bubble comes after the ones already said, so none of them moves.
     assert.deepEqual(said.slice(0, -1), without, beat)
-    assert.match(said.at(-1)!, /GPT-6\.1 Sol.*GPT-6 Luna.*Settings/, beat)
+    for (const pick of [models.lead, models.tiers.fast, models.tiers.max]) {
+      assert.equal(said.at(-1)!.split(pick.name).length, 2, beat)
+    }
+    assert.match(said.at(-1)!, /Max.*11 models.*Settings/, beat)
     // Nothing set, as on a home where a model was chosen before: no bubble.
     assert.deepEqual(beatOf(beat, none, { ...before, models: { set: false, why: 'chosen' } }).lines, without, beat)
   }
   // One model for everything is said once.
-  const one = { ...models, tiers: { ...models.tiers, fast: sol('medium') } }
+  const one = { ...models, tiers: { ...models.tiers, fast: sol('medium'), high: sol('high'), max: sol('max') } }
   const line = beatOf('found', none, { ...before, models: one }).lines.at(-1)!
   assert.equal(line.split('GPT-6.1 Sol').length, 2, line)
 })

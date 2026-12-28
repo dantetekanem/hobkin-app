@@ -9,12 +9,9 @@
  * than a subscription's sign-in (a key, the environment, the cloud, a launcher), then the other subscriptions. Within
  * each, `PROVIDER_ORDER` first, then Pi's own order.
  *
- * Within it, everything starts on Pi's own default model for the provider, the one Pi switches to after a sign-in
- * (`defaultModelPerProvider` in pi-coding-agent's model resolver), or, with no default Pi can use, the first model Pi
- * lists that thinks. Hobkin and mid think at medium, Pi's own starting level; high at high; max at the most that model
- * allows. Fast takes the cheapest model of the same kind (the id's first word, such as `gpt` or `claude`) that reaches
- * the default's strongest level and costs less by Pi's prices, at low; with none, the default at low. Every level moves
- * to the nearest one its model has.
+ * Chat, checks and Mid use Pi's default at medium. Fast uses the cheapest qualifying model of its kind at low.
+ * High and Max use the latest capable Astra on the chosen OpenAI account, otherwise the default. High asks for high
+ * effort and Max gets the model's highest supported fixed effort.
  */
 import type { ModelChoice as PiModel, ModelsState, ProviderAccess } from '../protocol/models.ts'
 import { effortsOf, qualifiedId } from './from-pi.ts'
@@ -147,6 +144,22 @@ function pickedAt(model: PiModel, effort: Effort): Picked {
 /** Pi's default for the provider, or, with none Pi can use, the first model Pi lists that thinks, or its first. */
 const defaultOf = ({ provider, own }: Usable): PiModel => own.find((model) => model.id === provider.defaultModel) ?? own.find(thinks) ?? own[0]
 
+/** Compare releases, not prices or catalog order. Never cross into a key or subscription we didn't select. */
+const versions = new Intl.Collator('en', { numeric: true })
+function latestAstra({ provider, own }: Usable): PiModel | undefined {
+  if (provider.id !== 'openai-codex' && provider.id !== 'openai') return
+  let best: PiModel | undefined
+  for (const model of own) {
+    if (!/^gpt-\d+(?:\.\d+)*-astra$/.test(model.id) || EFFORTS.indexOf(strongest(model)) < EFFORTS.indexOf('high')) continue
+    if (!best || versions.compare(model.id, best.id) > 0) best = model
+  }
+  return best
+}
+
+function demandingTiers(model: PiModel) {
+  return { high: pickedAt(model, 'high'), max: pickedAt(model, strongest(model)) }
+}
+
 /** Hobkin's model and each tier, from the models Pi can use now. Null when Pi reaches no provider it lists a model for. */
 export function pickFirstModels(state: ModelsState): FirstPick | null {
   const found = preferred(state)
@@ -165,17 +178,14 @@ export function pickFirstModels(state: ModelsState): FirstPick | null {
     tiers: {
       fast: pickedAt(fast, 'low'),
       mid,
-      high: pickedAt(anchor, 'high'),
-      max: pickedAt(anchor, anchorStrongest),
+      ...demandingTiers(latestAstra(found) ?? anchor),
     },
   }
 }
 
 /**
- * Hobkin's model, the checks' and each tier on Pi's default for one provider, each keeping the thinking level it has
- * now, moved to the nearest the model has: what a provider connected later, outside the setup, gives a home where
- * nothing was chosen (the user, 2026-11-26: "it can but will use pi default"). On such a home the fast tier follows
- * the checks, so its level is theirs. Null when the provider is not connected or Pi lists no model for it.
+ * A first connection outside setup keeps the current levels on Pi's default, except for the same High and Max
+ * upgrade when Astra is available. Before the first choice the fast tier follows the checks.
  */
 export function pickPiDefault({ providers, models }: ModelsState, providerId: string, now: HostTiers): FirstPick | null {
   const provider = providers.find(({ id }) => id === providerId)
@@ -185,11 +195,12 @@ export function pickPiDefault({ providers, models }: ModelsState, providerId: st
   const anchor = defaultOf(entry)
   const kept = (tier: TierId): Picked => pickedAt(anchor, now.tiers[tier].effort)
   const fast = kept('fast')
+  const astra = latestAstra(entry)
 
   return {
     provider: { id: provider.id, name: provider.name },
     lead: pickedAt(anchor, now.lead.effort),
     checks: { ...fast },
-    tiers: { fast, mid: kept('mid'), high: kept('high'), max: kept('max') },
+    tiers: { fast, mid: kept('mid'), ...(astra ? demandingTiers(astra) : { high: kept('high'), max: kept('max') }) },
   }
 }

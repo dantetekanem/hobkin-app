@@ -83,6 +83,7 @@ export interface Facts {
   written?: readonly Written[]
   /** What the host set hobkin's model and tiers to once an account was found or connected (`tiers.first`). Left out or null until it said. */
   models?: FirstModels | null
+  availableModels?: number
   /** The folder typed for where the projects live, when it is not on this Mac. The folder question says so and asks again. */
   folderMissing?: string | null
   /** An install the Pi step started is running. */
@@ -212,15 +213,22 @@ function listed(names: readonly string[]): string {
   return `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
 }
 
-const CONNECTED = "Great! You're connected! Now I can be even smarter with you!"
+const CONNECTED = "You're connected."
 const CLAUDE_TOO = 'I also see Claude Code on this Mac. My agents can run on it, and Settings turns that on.'
 const withClaude = (lines: string[], { claude }: Facts) => (claude ? [...lines, CLAUDE_TOO] : lines)
 
-/** What hobkin picked to think with, in one bubble. The tiers above fast run on hobkin's own model (`017-model-tiers`). */
-function modelsSaid({ lead, tiers, applied }: Extract<FirstModels, { set: true }>): string {
+/** Name each selected model once, including a stronger model chosen for High and Max. */
+function modelsSaid({ lead, tiers, applied }: Extract<FirstModels, { set: true }>, available = 0): string {
   if (applied === false) return `I saved ${lead.name} and the other model choices, but couldn't confirm this chat switched. Check Models in Settings.`
-  const helpers = tiers.fast.name === lead.name ? 'and so will my agents' : `and my agents use ${tiers.fast.name} for quick work`
-  return `I'll think with ${lead.name}, ${helpers}. You can change that in Settings.`
+  const groups = new Map<string, { name: string; jobs: string[] }>()
+  for (const [job, pick] of [['Chat', lead], ['Fast', tiers.fast], ['Mid', tiers.mid], ['High', tiers.high], ['Max', tiers.max]] as const) {
+    const group = groups.get(pick.model)
+    if (group) group.jobs.push(job)
+    else groups.set(pick.model, { name: pick.name, jobs: [job] })
+  }
+  const choices = [...groups.values()].map(({ jobs, name }) => `${listed(jobs)}: ${name}.`)
+  const edit = available > 1 ? `Choose from all ${available} models in Settings.` : 'You can change these in Settings.'
+  return `${choices.join(' ')} ${edit}`
 }
 
 /**
@@ -229,7 +237,7 @@ function modelsSaid({ lead, tiers, applied }: Extract<FirstModels, { set: true }
  */
 const accountLines = (lines: string[], facts: Facts) => {
   const told = withClaude(lines, facts)
-  return facts.models?.set ? [...told, modelsSaid(facts.models)] : told
+  return facts.models?.set ? [...told, modelsSaid(facts.models, facts.availableModels)] : told
 }
 
 /** One thing to install: a Node of hobkin's own, Pi itself, or a package of Pi's, by its name as its id. */

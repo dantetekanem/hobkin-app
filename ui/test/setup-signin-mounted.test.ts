@@ -17,7 +17,7 @@ readViews({
   'components/ui/button.tsx':{Button:(props:ComponentProps<'button'>)=>createElement('button',props)},
   'lib/host/index.ts':{
     useHost:(pick:(s:typeof state)=>unknown)=>pick(state),
-    useModels:()=>({providers:[],ready:false}),
+    useModels:()=>({providers:[{id:'fixture',name:'Private account'}],models:[{provider:'fixture',name:'Unused option',id:'unused',thinking:['high']}],ready:true}),
     runCommand:async (name:string)=>{if(name==='signin.start')effects.start++;if(name==='signin.answer')effects.answer++;if(name==='signin.cancel')effects.cancel++},
   },
   'features/signin/first-models.ts':{useFirstModelsNote:(pick:(s:FirstModelsNote)=>unknown)=>pick(note),readFirstModelsNote:()=>{effects.save++}},
@@ -36,6 +36,7 @@ test('real sign-in screen mounts exact Cancel and Go on controls; native handoff
     const view=await mountView(()=>createElement<{face?:boolean}>(SignInScreen,{face:false}))
     try {
       const surface=view.container.querySelector('[data-setup-signin-surface]');assert.ok(surface)
+      if (control === 'first-model-go-on') assert.match(surface.querySelector('details')!.textContent, /Unused option/)
       const findControls=(root:typeof surface):NonNullable<typeof surface>[]=>root.childNodes.flatMap(node=>[...(node.dataset.setupSigninControl?[node]:[]),...findControls(node)])
       const controls=findControls(surface)
       const button=controls.find(node=>node.dataset.setupSigninControl===control);assert.ok(button)

@@ -58,14 +58,14 @@ function picked(state: ModelsState) {
   }
 }
 
-test("one subscription: Hobkin and its tiers start on Pi's default for it, fast on the cheapest model of its kind, each thinking a little more", () => {
+test("one subscription: chat starts on Pi's default and demanding work gets the strongest available model", () => {
   assert.deepEqual(picked({ providers: [CODEX], models: CODEX_MODELS }), {
     provider: 'openai-codex',
     lead: 'openai-codex/gpt-6.1-sol medium',
     fast: 'openai-codex/gpt-6-luna low',
     mid: 'openai-codex/gpt-6.1-sol medium',
-    high: 'openai-codex/gpt-6.1-sol high',
-    max: 'openai-codex/gpt-6.1-sol max',
+    high: 'openai-codex/gpt-6-astra high',
+    max: 'openai-codex/gpt-6-astra max',
   })
   assert.deepEqual(picked({ providers: [ANTHROPIC], models: ANTHROPIC_MODELS }), {
     provider: 'anthropic',
@@ -84,6 +84,31 @@ test("one subscription: Hobkin and its tiers start on Pi's default for it, fast 
     high: 'github-copilot/gpt-6.1-sol high',
     max: 'github-copilot/gpt-6.1-sol max',
   })
+})
+
+test('High and Max choose the newest usable Astra on this account, regardless of price or catalog order', () => {
+  const latest = model(CODEX.id, 'gpt-6.10-astra', 'Astra 6.10', ['high', 'xhigh', 'max'])
+  const earlier = model(CODEX.id, 'gpt-6.3-astra', 'Astra 6.3', ALL, [8, 40])
+  const elsewhere = model('openai', 'gpt-7-astra', 'Astra 7', ALL)
+  const disabled = model(CODEX.id, 'gpt-8-astra', 'Astra 8', ['off'])
+  const models = [latest, earlier, elsewhere, ...CODEX_MODELS, disabled]
+  for (const ordered of [models, models.toReversed()]) {
+    const state = { providers: [CODEX], models: ordered }
+    const pick = picked(state)
+    assert.equal(pick?.high, 'openai-codex/gpt-6.10-astra high')
+    assert.equal(pick?.max, 'openai-codex/gpt-6.10-astra max')
+    assert.equal(pick?.lead, 'openai-codex/gpt-6.1-sol medium')
+    assert.equal(pick?.fast, 'openai-codex/gpt-6-luna low')
+    assert.equal(pickPiDefault(state, CODEX.id, UNCHOSEN)?.tiers.max.model, latest.provider + '/' + latest.id)
+  }
+})
+
+test('Max uses the highest effort the selected Astra supports, and stays on this provider when none is usable', () => {
+  const sol = model('openai', 'gpt-6.2-sol', 'Sol', ALL)
+  const account = { ...CODEX, id: 'openai', defaultModel: sol.id }
+  const astra = model('openai', 'gpt-6.3-astra', 'Astra', ['medium', 'high', 'xhigh'])
+  assert.equal(picked({ providers: [account], models: [sol, astra] })?.max, 'openai/gpt-6.3-astra xhigh')
+  assert.equal(picked({ providers: [account], models: [sol, ...CODEX_MODELS] })?.max, 'openai/gpt-6.2-sol max')
 })
 
 test('the checks run on the mid pick', () => {

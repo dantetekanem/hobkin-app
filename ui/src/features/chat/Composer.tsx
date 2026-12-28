@@ -11,8 +11,12 @@ import { splitAudioNote } from '#shared/protocol/audio-note.ts'
 import { ScreenCaptureChips } from '@/features/voice/ScreenCaptureChips.tsx'
 import { screenCapturesOf, useScreenCaptures } from '@/features/voice/screen-capture.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
-import { hostStore, useHost } from '@/lib/host/index.ts'
-import { SETUP_PROMPT, setupSuggestion, useFirstVisit, useWelcome } from '@/features/onboarding/welcome.ts'
+import { useHost } from '@/lib/host/index.ts'
+import { useFirstVisit, useWelcome } from '@/features/onboarding/welcome.ts'
+import { SetupChoices } from '@/features/onboarding/SetupChoices.tsx'
+import { useSettingsNav } from '@/features/settings/settings-nav-store.ts'
+import { useTiers } from '@/features/tiers/store.ts'
+import { tierSource } from '@/features/tiers/use-host-tiers.ts'
 import { quotesOf, useQuotes } from '@/features/selection/quotes.ts'
 import { launchBlogIllustration } from '@/lib/host/client.ts'
 import { isBlogIllustrationCommand } from '#shared/protocol/blog-illustration.ts'
@@ -40,6 +44,23 @@ import { imagesLine, QueuedRows, SendButton } from './TalkControls.tsx'
 import { STOP_ARMED_MS, stopKey } from './stop-key.ts'
 import { armedAt, shownTurn, type ArmedStop } from './stop-turn.ts'
 import type { PinnedScroll } from './use-pinned-scroll.ts'
+
+/** This is a local shortcut, not a message. The model list comes from this connection, never the sample home. */
+function FirstSetup({ onDismiss }: { onDismiss: () => void }) {
+  const catalog = useHost(state => state.models)
+  const source = useHost(tierSource)
+  const config = useTiers(state => state.source?.identity === source && state.source.hasLead ? state.config : null)
+  if (!catalog?.models.length) return null
+
+  return <SetupChoices catalog={catalog} config={config} onDismiss={onDismiss}
+    onModels={() => useTiers.getState().openTiers('max')}
+    onTheme={() => {
+      useSettingsNav.getState().requestJump('Day and night')
+      const view = useView.getState()
+      if (view.screen !== 'settings') view.toggleSettings()
+    }}
+  />
+}
 
 /** The input stops growing here and scrolls instead. */
 const MAX_INPUT_HEIGHT = 200
@@ -132,12 +153,7 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
   const quoted = useQuotes(state => quotesOf(state, 'main').length > 0)
   const offer = welcome && ready && !turnRunning && !sent.length && !text && !attachments.length && !report && !quoted
     && !dictating && !audioBusy && !audio.ready && !screenCaptures.length
-  const finishOffer = (accept: boolean) => {
-    if (accept) {
-      const next = setupSuggestion(useFirstVisit.getState(), hostStore.getState(), useChat.getState().draft)
-      if (!next) return
-      change(next)
-    }
+  const dismissSetup = () => {
     useFirstVisit.setState(null, true)
     input.current?.focus({ preventScroll: true })
   }
@@ -294,15 +310,7 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
 
   return (
     <div className="shrink-0 pb-2">
-      {offer && (
-        <div className="mx-3 mb-2 flex items-start gap-1 rounded-2xl border border-border bg-surface p-1.5 shadow-panel">
-          <button type="button" className="min-w-0 flex-1 rounded-xl px-3 py-2 text-left text-[13px] leading-snug hover:bg-accent" onClick={() => finishOffer(true)}>
-            <span className="mb-1 block text-xs font-medium text-muted-foreground">Suggested message · Edit before sending</span>
-            {SETUP_PROMPT}
-          </button>
-          <button type="button" aria-label="Dismiss setup suggestion" onClick={() => finishOffer(false)} className="rounded-full p-2 text-muted-foreground hover:bg-accent"><X size={15} /></button>
-        </div>
-      )}
+      {offer && <FirstSetup onDismiss={dismissSetup} />}
       <ChatLoginStrip screen={screen} />
       <div className="mx-2"><QuotaWaitStrip conversation="main" /></div>
       {/* Two columns on four rows. A tip runs across both. Under it, beside Hobkin's face and from the top: what waits

@@ -43,7 +43,7 @@ export function ChatHeader() {
 
   return (
     <header data-tauri-drag-region className="select-none-chrome relative z-20 flex h-12 shrink-0 items-center gap-1 pr-2 pl-[var(--titlebar-inset,16px)]">
-      <div data-tauri-drag-region className="flex items-center gap-2">
+      <div data-tauri-drag-region="deep" className="flex items-center gap-2">
         <Mark size={20} />
         <span className="wordmark text-[19px]">Hobkin</span>
         <span

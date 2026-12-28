@@ -18,7 +18,9 @@ interface TiersState extends TiersView {
   /** Keeps tiers in the window only, as without a host, and closes the lightbox. */
   applyTiers: (config: TiersConfig, review?: ReviewTiers, edits?: TierModelEdits | null) => void
   /** Shows Hobkin's tiers as its host answered them, from `tiers.read` or `tiers.apply`. */
-  receiveHostTiers: (host: HostTiers) => void
+  receiveHostTiers: (host: HostTiers, source?: string) => void
+  /** Never persisted. Until the current connection has a saved lead, the stored config may be illustrative. */
+  source: { identity: string; hasLead: boolean } | null
   /** Shows what Hobkin holds once part of an Apply went through, such as the lead it took before its tiers were refused. */
   receiveTiers: (view: TiersView) => void
 }
@@ -42,11 +44,15 @@ export const useTiers = create<TiersState>()(
       models: sampleModels,
       open: false,
       focus: null,
+      source: null,
 
       openTiers: (focus) => set({ open: true, focus: focus ?? null }),
       closeTiers: () => set({ open: false }),
       applyTiers: (config, review, edits) => set((state) => ({ config, ...(review ? { review } : {}), ...(edits ? { offers: withEdits(state.offers, edits) } : {}), open: false })),
-      receiveHostTiers: (host) => set((state) => fromHost(host, state)),
+      receiveHostTiers: (host, source) => set((state) => ({
+        ...fromHost(host, state),
+        source: source ? { identity: source, hasLead: host.lead.model !== null } : state.source,
+      })),
       receiveTiers: (view) => set(view),
     }),
     {

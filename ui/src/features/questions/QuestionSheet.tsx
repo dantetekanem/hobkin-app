@@ -426,7 +426,7 @@ function Sheet({ question, at, of, left }: { question: Question; at: number; of:
           {inSet ? <StepTabs steps={steps} progress={progress} group={`ask-tab-${question.id}`} still={still} onGo={go} /> : null}
 
           {/* Every step stays in place, stacked, so the sheet keeps the height of its tallest and only the step on screen shows. */}
-          <div className="grid min-h-0 flex-1 overflow-y-auto overscroll-contain px-8 pt-5 pb-1">
+          <div className="scroll-quiet grid min-h-0 flex-1 grid-cols-1 overflow-x-hidden overflow-y-auto overscroll-contain px-8 pt-5 pb-1 [overflow-wrap:anywhere]">
             {steps.map((each, index) => (
               <Pane key={index} index={index} at={progress.at} still={still}>
                 <StepBody
@@ -536,7 +536,7 @@ function StepBody({
       {!inSet && step.header ? (
         <span className="mb-3 inline-flex h-6 items-center rounded-full bg-secondary px-2.5 font-label text-[12px] font-medium">{step.header}</span>
       ) : null}
-      <h2 className="text-[24px] leading-[1.2] font-semibold text-balance">
+      <h2 className={cn('font-semibold', step.question.length > 140 ? 'text-[19px] leading-snug' : 'text-[24px] leading-[1.2] text-balance')}>
         <Words text={step.question} />
       </h2>
       {step.tldr ? (
