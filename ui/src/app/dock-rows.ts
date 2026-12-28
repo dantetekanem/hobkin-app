@@ -61,14 +61,11 @@ export function dragged(shape: DockShape, windowHeight: number, height: number):
   return Math.max(leastHeight(shape), Math.min(Math.round(height), tallest(windowHeight)))
 }
 
-/** The most the list shows: the height the user dragged it to, and never less than its four rows. */
-export function dockHeight(shape: DockShape): number {
-  return Math.max(leastHeight(shape), shape.tall)
-}
-
-/** How tall the list is on screen: as tall as it grows, or less when fewer rows fill it. */
+/** Only a list without a handle hugs its rows. A resizable list keeps the chosen height past the last row. */
 export function viewHeight(shape: DockShape): number {
-  return Math.min(listHeight(shape), dockHeight(shape))
+  const whole = listHeight(shape)
+  const least = leastHeight(shape)
+  return whole <= least ? whole : Math.max(least, shape.tall)
 }
 
 /** A list scrolled to within this many pixels of an end is at that end. */
@@ -96,7 +93,7 @@ export function centeredOn(shape: DockShape, index: number): number {
 
 /** How many rows the list mounts at once: six at its usual height, and one more for each row's height the user added. */
 export function mostRows(shape: DockShape): number {
-  return MOST_ROWS + Math.ceil((dockHeight(shape) - leastHeight(shape)) / shape.row)
+  return MOST_ROWS + Math.ceil(Math.max(0, shape.tall - leastHeight(shape)) / shape.row)
 }
 
 /**

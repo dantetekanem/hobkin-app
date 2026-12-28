@@ -60,9 +60,11 @@ test('dragged taller, the list shows more agents, and mounts one more row for ea
   assert.equal(viewHeight(taller), 607)
   assert.equal(mostRows(taller), MOST_ROWS + 9)
   assert.equal(walk(taller).length, 199)
-  // Fewer agents than fill it: the list ends where they do, and its edges fade nowhere.
+  // A drag can leave room after the last agent without adding scroll or fades.
   const few: DockShape = { ...taller, durable: 3, others: 4 }
-  assert.equal(viewHeight(few), listHeight(few))
+  assert.equal(viewHeight(few), 607)
+  assert.equal(centeredOn(few, 6), 0)
+  assert.equal(walk(few).length, 13)
   assert.deepEqual(moreOf(few, 0), { above: false, below: false })
   // Dragged taller while scrolled to its end, the list has less left to scroll: with all of it in view, nothing is above.
   assert.deepEqual(moreOf(few, 120), { above: false, below: false })
@@ -92,6 +94,8 @@ test("the fades at the list's edges follow its own sizes and how far it is scrol
   const inTheMiddle = centeredOn(twelveAgents, 6)
   const atTheEnd = centeredOn(twelveAgents, 11)
 
+  // Without a drag handle, a short list stays compact even with a saved height.
+  assert.equal(viewHeight({ ...twoAgents, tall: 607 }), listHeight(twoAgents))
   // Two agents fit, so the list goes on nowhere, wherever a row still arriving or leaving is drawn.
   assert.deepEqual(moreOf(twoAgents, 0), { above: false, below: false })
 

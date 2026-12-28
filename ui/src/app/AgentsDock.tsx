@@ -25,7 +25,7 @@ import { cn } from '@/lib/utils.ts'
 import { usePoolVisibility } from '@/lib/host/pool.ts'
 import { DelegatedJobs } from './pool-jobs.tsx'
 import { moveDockUnit, unitPlacement, useDockOrder, type MoveDirection } from './dock-order.ts'
-import { centeredOn, dockHeight, dragged, followedAgent, headsOf, leastHeight, listHeight, moreOf, ROW, rowsInView, rowTop, stepped, tallest, viewHeight, type DockShape } from './dock-rows.ts'
+import { centeredOn, dragged, followedAgent, headsOf, leastHeight, listHeight, moreOf, ROW, rowsInView, rowTop, stepped, tallest, viewHeight, type DockShape } from './dock-rows.ts'
 import { ResizeHandle } from './Divider.tsx'
 import { AgentModelPill } from './AgentModelChoice.tsx'
 import { useAgentDrag } from './agent-drag.ts'
@@ -230,7 +230,7 @@ export function AgentsDock() {
               // no fade to draw.
               className="group/dock overflow-x-hidden overflow-y-auto outline-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
               style={{
-                maxHeight: dockHeight(shape),
+                height: viewHeight(shape),
                 maskImage:
                   more.above || more.below
                     ? `linear-gradient(to bottom, ${more.above ? 'transparent' : 'black'}, black 30px, black calc(100% - 30px), ${more.below ? 'transparent' : 'black'})`

@@ -105,10 +105,17 @@ test('a shorter window takes the list down with it, and the height comes back wi
     assert.equal(page.height(), 280)
     await resize(900)
     assert.equal(page.height(), 360)
-    // In a window with room for more than the agents fill, the list ends where they do.
-    await page.change(() => useView.setState({ agentsHeight: 800 }))
     await resize(2000)
-    assert.equal(page.height(), listHeight(shape()))
+    assert.ok(listHeight(shape()) < 800, 'the rows do not fill 40% of this window')
+    await page.change(() => handle!.onPointerDown({ clientY: 1500 }))
+    await page.change(() => handle!.onPointerMove({ clientY: 900 }))
+    await page.change(() => handle!.onPointerUp({}))
+    assert.equal(page.height(), 800, 'the handle follows the drag past the last row')
+    const list = page.container.querySelector('[data-agents-dock]')!
+    assert.equal(Reflect.get(list.style, 'height'), '800px', 'the list itself takes the full height')
+    await page.change(() => handle!.onPointerDown({ clientY: 1060 }))
+    await page.change(() => handle!.onPointerMove({ clientY: 1100 }))
+    assert.equal(page.height(), 760, 'dragging back starts at the handle, not the last row')
   } finally { await page.unmount() }
 })
 
