@@ -92,7 +92,7 @@ export type SignInProgram = (typeof SIGN_IN_PROGRAMS)[number]
  * the press does (`says`), and keep the line to copy (`byHand`) for when it fails.
  */
 export type SetupFix =
-  | { kind: 'install'; what: 'node' | 'pi' | 'proof-tools' }
+  | { kind: 'install'; what: 'node' | 'pi' | 'proof-tools' | 'hex' }
   | { kind: 'install-package'; name: string }
   | { kind: 'sign-in' }
   | { kind: 'command'; command: string }

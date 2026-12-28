@@ -187,8 +187,8 @@ export const FULL_LINE = `You kept ${few(KEPT_MAX)} already. Every run uses your
 /** What hobkin says as a goal's cards come up. The first goal's cards say how they work. */
 export function cardsLines(goal: Goal, first: boolean): string[] {
   const { cards } = GOAL_WORDS[goal]
-  if (!first) return [`And ${cards}, these.`]
-  return [`${capital(cards)}, I'd start with these.`, "Keep the ones you want. You can change any of them first, and drop what doesn't fit."]
+  if (!first) return [`Which routines would you like ${cards}?`]
+  return [`${capital(cards)}, keep, edit or drop these routines.`]
 }
 
 /** A kept card in the message: its template and version, its title, and each change on a line of its own under it. */
@@ -338,6 +338,5 @@ export function firstRunOf(written: readonly Written[], smart: boolean): NamedRo
 
 /** What hobkin says to offer the first run. */
 export const firstRunLines = (routine: Pick<NamedRoutine, 'title'>): string[] => [
-  `Want to see one work? I can run ${routine.title} now.`,
-  'It uses your subscription, the same as any of its runs.',
+  `Run ${routine.title} now? This uses your plan or API credit.`,
 ]

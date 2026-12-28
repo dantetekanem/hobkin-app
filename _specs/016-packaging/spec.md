@@ -97,7 +97,13 @@ Before distributing, check the mounted image on another Mac. Finder can save the
 
 Both installer builds check the committed Pi family against npm's stable `latest` tag once, before frozen installation. A stale pin or failed registry lookup stops packaging. Run `bun scripts/package/pi.ts` to check without building. Installed copies receive Pi with the signed Hobkin update, never through a global install or a write inside the app.
 
-The Apple silicon builder needs the pinned Hex 3.7.0 executable and notices under `/Applications/Hex.app` and Whisper large-v3-turbo Q8_0 and Silero VAD 6.2 F32 in Hex's models directory. The source revisions are in `scripts/package/hex-licenses.txt`. Stage only these verified assets and licenses, not a profile, driver, logs, config or recording. The app ships its own signed command and both models in `Resources/dictation`. Dictation needs no separate Hex app, model download or account on the user's Mac. A clip gets a private temporary support directory for its WAV, model links and verification receipts. No input device is added to the QA guest.
+### Separate Hex installation
+
+A Finder copy cannot run an installer. On the first live launch of the installed Apple silicon app, the host prepares Hex in the background. This also covers upgrades. A source checkout, simulated Mac, test home or package check never installs it. The builder needs neither Hex nor speech files. Neither travels in the app or DMG.
+
+Reuse verified parts in the system or user Applications folder and the user's Hex model folder. Download only missing parts into `~/Library/Application Support/Hobkin/Hex/3.7.0`. Pin the upstream archive, executable and model revisions by size and SHA-256; verify the app's signed developer identity before publishing it. Do not launch the GUI, install a driver, switch models or write to a separate Hex profile. Model notices are in `scripts/package/hex-licenses.txt`. Each clip keeps its own temporary support directory and receipts.
+
+A failed or interrupted download leaves completed parts ready for retry from Check this Mac or the next launch. Chat remains usable. The microphone checks readiness without installing anything. See [HexInstall](../tla/setup/HexInstall.tla) and `host/test/bundled-hex.test.ts`.
 
 ## Local QA
 

@@ -78,17 +78,17 @@ test('real CLI resumes and navigates the exact mounted setup question without se
   const run=(...words:string[])=>new Promise<{code:number;text:string;error:string}>(resolve=>execFile(process.execPath,[cli,...words,'--home',home,'--json'],{cwd:home,timeout:5000,env:{HOME:home,HOBKIN_HOME:home,PATH:process.env.PATH??''}},(error,text,err)=>resolve({code:error?1:0,text,error:err})))
   const get=async(...words:string[])=>{const result=await run(...words);assert.equal(result.code,0,result.error);assert.doesNotMatch(result.text,/PRIVATE-FIXTURE-NAME/);return JSON.parse(result.text).view.setupControls}
   assert.deepEqual(await get('open','setup'),{op:'open',step:'hello',line:0,effect:'inspected'})
-  assert.deepEqual(await get('setup','next','hello','--line','0'),{op:'next',step:'hello',line:1,effect:'navigated'})
+  assert.deepEqual(await get('setup','next','hello','--line','0'),{op:'next',step:'sound',line:0,effect:'navigated'})
   assert.notEqual((await run('setup','next','hello','--line','0')).code,0)
-  assert.deepEqual(await get('open','setup','--step','hello'),{op:'open',step:'hello',line:1,effect:'inspected'})
-  assert.deepEqual(await get('setup','back','hello','--line','1'),{op:'back',step:'hello',line:0,effect:'navigated'})
+  assert.deepEqual(await get('open','setup','--step','sound'),{op:'open',step:'sound',line:0,effect:'inspected'})
+  assert.deepEqual(await get('setup','back','sound','--line','0'),{op:'back',step:'hello',line:0,effect:'navigated'})
   dirty=true;assert.notEqual((await run('setup','next','hello','--line','0')).code,0);dirty=false
   covered=true;assert.notEqual((await run('setup','next','hello','--line','0')).code,0);covered=false
   duplicated=true;assert.notEqual((await run('setup','next','hello','--line','0')).code,0);duplicated=false
   assert.equal(changes,2)
   replaced=true;assert.notEqual((await run('setup','next','hello','--line','0')).code,0)
   assert.equal(changes,3)
-  assert.deepEqual(await get('setup','status'),{op:'status',step:'hello',line:1,effect:'inspected'})
+  assert.deepEqual(await get('setup','status'),{op:'status',step:'sound',line:0,effect:'inspected'})
 })
 
 test('inspection reopen uses the actual setup store without resetting a mounted story or enabling automatic tools',async()=>{
@@ -105,7 +105,8 @@ test('inspection reopen uses the actual setup store without resetting a mounted 
     assert.deepEqual(useSetup.getState().tale,startTale())
     useSetup.getState().tell('on',{pi:null,connected:[],claude:false,smart:false,asked:null})
     state.openForInspection()
-    assert.equal(useSetup.getState().tale.line,1)
+    assert.equal(useSetup.getState().tale.at,'sound')
+    assert.equal(useSetup.getState().tale.line,0)
     assert.equal(useSetup.getState().run,41)
     state.openSetup()
     assert.deepEqual(useSetup.getState().tale,startTale())

@@ -56,11 +56,8 @@ const capital = (words: string) => `${words.charAt(0).toUpperCase()}${words.slic
 
 /** What hobkin says back once the goals are picked, in one bubble. */
 export function goalsSaid(goals: readonly Goal[]): string {
-  if (!goals.length) return "That's fine. You can tell me later."
-  const named = capital(listed(goals.map((goal) => GOAL_WORDS[goal].said)))
-  // A long list is said with a short ending, so the bubble stays one glance long.
-  if (goals.length > 2) return `${named}. Got it.`
-  return `${named}. Got it. I'll come back to ${goals.length === 1 ? 'that' : 'those'} in a minute.`
+  if (!goals.length) return 'We can decide later.'
+  return `${capital(listed(goals.map((goal) => GOAL_WORDS[goal].said)))}. Got it.`
 }
 
 /** The goals whose routines read the person's own mail, money, calendar or health. */
@@ -69,10 +66,10 @@ const PRIVATE_GOALS: readonly Goal[] = ['job', 'business', 'life']
 /** Whose computer this is is asked only when a goal was picked whose routines read the person's own accounts. */
 export const asksComputer = (goals: readonly Goal[]): boolean => goals.some((goal) => PRIVATE_GOALS.includes(goal))
 
-/** The email question's second bubble: commits count only for someone who writes code. */
+/** Mention commits only for someone who writes code. */
 export function emailWhy(goals: readonly Goal[]): string {
   const whose = goals.includes('code') ? 'commits, mail and accounts' : 'mail and accounts'
-  return `It tells me which ${whose} are yours, and which are someone else's.`
+  return `What's your email? It helps me identify your ${whose}. You can skip this.`
 }
 
 /** A goal's question: one typed in the person's own words, or code's, as 025 asked them. */
@@ -82,19 +79,19 @@ const TYPED: Partial<Record<Goal, Question>> = {
   job: {
     kind: 'typed',
     id: 'job',
-    ask: 'What kind of job are you after, and where? Name the companies or job boards I should watch, if you have some.',
+    ask: 'What role and location should I watch for?',
     placeholder: 'A role, a place, companies or job boards',
   },
   business: {
     kind: 'typed',
     id: 'business',
-    ask: 'Tell me about the business in a line. What do you sell, and to whom?',
+    ask: 'What do you sell, and to whom?',
     placeholder: 'What you sell, and to whom',
   },
   project: {
     kind: 'typed',
     id: 'project',
-    ask: "What's the project, and is there a date it has to be done by?",
+    ask: "What's the project? Any deadline?",
     placeholder: 'The project, and its date',
   },
 }

@@ -78,6 +78,15 @@ function mac({ programs = {}, prints = {}, ...readers }: MacChanges = {}) {
   return { options, calls }
 }
 
+test('the separate Hex install is optional, and only a failed download offers a retry', async () => {
+  for (const state of ['installing', 'ready', 'failed'] as const) {
+    const { needs } = await review({ hex: () => state })
+    assert.equal(needs.hex?.group, 'features')
+    assert.equal(needs.hex?.found, state === 'ready')
+    assert.deepEqual(needs.hex?.fix, state === 'failed' ? { kind: 'install', what: 'hex' } : null)
+  }
+})
+
 /** The review of that Mac, each need by its id, and every program line it ran. */
 async function review(changes: MacChanges = {}) {
   const { options, calls } = mac(changes)

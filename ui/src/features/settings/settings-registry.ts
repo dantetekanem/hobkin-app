@@ -365,7 +365,7 @@ export const SETTINGS_BLOCKS: readonly SettingsBlockMeta[] = [
     label: 'Voice mode',
     sectionKeys: ['voice'],
     summary: 'Gemini Live voice, 1Password key, remote iPhone voice, dictation screen capture, and persona.',
-    keywords: ['microphone', 'mic', 'voice', 'gemini', 'gemini live', 'dictation', 'whisper', 'hex', 'speak', 'talk', '1password', 'op://', 'iphone', 'qr', 'relay', 'face id', 'tars', 'personality', 'transcript', 'screenshot', 'fps'],
+    keywords: ['microphone', 'mic', 'voice', 'gemini', 'gemini live', 'dictation', 'hex', 'speak', 'talk', '1password', 'op://', 'iphone', 'qr', 'relay', 'face id', 'tars', 'personality', 'transcript', 'screenshot', 'fps'],
     subBlocks: [
       {
         id: 'voice-credentials',
@@ -392,7 +392,7 @@ export const SETTINGS_BLOCKS: readonly SettingsBlockMeta[] = [
         id: 'dictation-capture',
         label: 'Dictation screen capture',
         summary: 'Mouse-tracked screenshot rate (fps) and auto-cleanup window for ⇧⌃⌘V dictation.',
-        keywords: ['dictation', 'screen capture', 'screenshot', 'fps', 'auto-cleanup', 'cleanup', 'webp', 'whisper', 'hex'],
+        keywords: ['dictation', 'screen capture', 'screenshot', 'fps', 'auto-cleanup', 'cleanup', 'webp', 'hex'],
         anchor: 'dictation-capture',
       },
       {

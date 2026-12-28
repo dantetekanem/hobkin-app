@@ -30,19 +30,19 @@ export type Question =
 /** Left empty, no folder is looked in, so the field shows no folder as if it were the answer. */
 const WHERE_PROJECTS_LIVE: Question = {
   id: 'projects-folder',
-  ask: 'Where do your projects live? Give me the folder.',
+  ask: 'Which folder holds your projects?',
   kind: 'folder',
   placeholder: 'Type a folder, or pick one above',
   suggestions: ['~/Projects', '~/Developer', '~/Code', '~/src'],
 }
 
-const WHICH_PROJECTS: Question = { id: 'projects', ask: 'Which ones should I run? Pick as many as you like.', kind: 'projects', in: 'projects-folder' }
+const WHICH_PROJECTS: Question = { id: 'projects', ask: 'Which projects should I add to Work?', kind: 'projects', in: 'projects-folder' }
 
 /** Asked only with projects picked: with none there is nothing to validate. */
 const VALIDATION: Question = {
   id: 'validation',
   needs: 'projects',
-  ask: 'Should I set up validation for them? That is what I run before I call work done.',
+  ask: 'Set up checks to run before I mark work done?',
   kind: 'yes',
   yes: 'Set it up',
   no: 'Later',

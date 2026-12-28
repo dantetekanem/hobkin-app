@@ -76,22 +76,14 @@ function walk(answers: Answers, facts: Facts, from: BeatId = 'hello'): BeatId[] 
 const tell = (events: TaleEvent[], answers: Answers = none, facts: Facts = bare, from: Tale = startTale()) =>
   events.reduce((tale, event) => tellOn(tale, event, answers, facts), from)
 
-test('the story opens on the hello and is told one bubble at a time', () => {
-  const hello = beatOf('hello', none, bare)
-  const second = tell(['on'])
-
+test('one click takes the greeting straight to the sound question', () => {
   assert.deepEqual(startTale(), { at: 'hello', line: 0, trail: [], ended: null })
-  assert.equal(hello.lines.length, 2)
-  assert.deepEqual(second, { at: 'hello', line: 1, trail: [], ended: null })
-  assert.equal(tell(['on', 'on']).at, 'sound', 'past its last bubble the next beat starts')
-  assert.deepEqual(tell(['on', 'on']).trail, ['hello'])
+  assert.deepEqual(tell(['on']), { at: 'sound', line: 0, trail: ['hello'], ended: null })
 })
 
-test('a question holds the story until it is answered', () => {
-  const asking: Tale = { at: 'goals', line: 1, trail: ['hello', 'sound'], ended: null }
+test('the goals appear immediately and still require an answer', () => {
+  const asking: Tale = { at: 'goals', line: 0, trail: ['hello', 'sound'], ended: null }
 
-  assert.equal(beatOf('goals', none, bare).lines.length, 2, 'the question is asked with the last bubble')
-  assert.deepEqual(tellOn({ ...asking, line: 0 }, 'on', none, bare), asking)
   assert.deepEqual(tell(['on', 'on'], none, bare, asking), asking, 'going on does not pass a question')
   assert.equal(tellOn(asking, 'answered', { ...none, goals: ['job'] }, bare).at, 'goals-said')
 })
@@ -370,12 +362,12 @@ test('the name is said back', () => {
 
 test('back goes one bubble back, then to the beat before', () => {
   const second = tell(['on'])
-  const asking: Tale = { at: 'goals', line: 1, trail: ['hello'], ended: null }
+  const asking: Tale = { at: 'usage', line: 1, trail: ['goals-said'], ended: null }
 
   assert.deepEqual(tellOn(second, 'back', none, bare), startTale())
   assert.deepEqual(tellOn(startTale(), 'back', none, bare), startTale(), 'nothing is behind the first bubble')
   assert.equal(tellOn(asking, 'back', none, bare).line, 0)
-  assert.deepEqual(tell(['back', 'back'], none, bare, asking), { at: 'hello', line: 1, trail: [], ended: null }, 'it lands on the last bubble of the beat before')
+  assert.deepEqual(tell(['back', 'back'], none, bare, asking), { at: 'goals-said', line: 0, trail: [], ended: null }, 'it lands on the last bubble of the beat before')
 })
 
 test('back never undoes an install or a sign-in', () => {
@@ -412,7 +404,7 @@ test('skip ends the story from anywhere once it shows, the last bubble ends it a
   const done = tellOn(last, 'on', none, bare)
 
   assert.equal(skipped.ended, 'skipped')
-  assert.equal(skipped.at, 'hello', 'it ends where it was')
+  assert.equal(skipped.at, 'sound', 'it ends where it was')
   assert.equal(done.ended, 'done')
   for (const event of ['on', 'back', 'skip', 'answered'] as const) {
     assert.deepEqual(tellOn(done, event, none, ready), done)
@@ -842,12 +834,11 @@ test('the computer is asked only for a job, a business or life, and a work compu
 
 test('each picked goal asks its own question in the goals\' order, and none or no account offers no routines', () => {
   const all: Answers = { ...none, goals: ['code', 'project', 'job', 'business', 'life'], more: true }
-  const asked = (['q1', 'q2', 'q3', 'q4', 'q5', 'q6'] as const).map((id) => beatOf(id, all, bare).lines.at(-1))
-
-  assert.match(asked[0]!, /projects live/)
-  assert.match(asked[3]!, /the project/)
-  assert.match(asked[4]!, /business in a line/)
-  assert.match(asked[5]!, /kind of job/)
+  const asked = (['q1', 'q2', 'q3', 'q4', 'q5', 'q6'] as const).map((id) => {
+    const ask = beatOf(id, all, bare).ask
+    return ask?.kind === 'input' && ask.field.kind === 'reply' ? ask.field.question : ask?.kind
+  })
+  assert.deepEqual(asked, ['projects-folder', 'pick', 'choice', 'project', 'business', 'job'])
   assert.equal(beatOf('q6', all, bare).ask?.kind === 'input' && beatOf('q6', all, bare).ask?.kind, 'input', 'typed, and it can be skipped')
   assert.deepEqual(walk({ ...none, goals: ['life'], more: true }, bare, 'more'), ['more', 'cards-life', 'thanks', 'settings', 'tour'], 'life asks none')
 
@@ -867,7 +858,7 @@ test('after the cards hobkin says it will check what they need, and with none ke
   assert.equal(beatAfter('routines-need', kept, facts), 'writing')
   assert.equal(beatAfter('cards-job', { ...kept, cards: dropCard(NO_PICKS, 'email') }, facts), 'thanks', 'none kept: nothing is written')
   // The first goal's cards say how they work, the next ones only introduce themselves.
-  assert.equal(beatOf('cards-life', kept, facts).lines.length, 2)
+  assert.equal(beatOf('cards-life', kept, facts).lines.length, 1)
   assert.equal(beatOf('cards-job', kept, facts).lines.length, 1)
   assert.deepEqual(beatOf('cards-job', kept, facts).ask, { kind: 'cards', goal: 'job' })
 })

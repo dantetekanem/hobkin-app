@@ -208,7 +208,7 @@ export function toggleDictation(
       method: body ? 'POST' : 'HEAD', body, headers, credentials: 'omit', redirect: 'error', cache: 'no-store',
       signal: AbortSignal.any([signal, AbortSignal.timeout(body ? 85_000 : 5_000)]),
     }).catch(() => { throw Error('Could not reach local dictation. Check the Hobkin host.') })
-    if (response.status === 503) throw Error('Dictation needs Hex and Whisper Large v3 Turbo installed on this Mac.')
+    if (response.status === 503) throw Error('Hex isn’t ready. Open Settings, then Check this Mac to see its progress or retry.')
     if (!response.ok || !connected()) throw Error('Local dictation is unavailable. Check that the Hobkin host is up to date.')
     return response
   }

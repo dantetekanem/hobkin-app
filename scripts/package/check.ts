@@ -13,7 +13,6 @@
  * --trace also notes what the host touches in the temporary HOME, the writes it tries in the copy, the /Users paths
  * it names and the programs it starts, through `trace-home.ts`.
  */
-import { WEIGHTS } from '../../host/src/voice/hex.ts'
 import { spawn, spawnSync } from 'node:child_process'
 import { chmodSync, constants, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -214,11 +213,11 @@ async function check(args: readonly string[]): Promise<boolean> {
   const trace = args.includes('--trace')
   const named = args.find((arg) => !arg.startsWith('--'))
   const root = resolve(named ?? join(REPO, 'dist', 'package'))
-  for (const part of ['app/host/src/main.ts', 'bun/bin/bun', 'manifest.json', 'dictation/hex', 'dictation/LICENSE',
-    'dictation/THIRD_PARTY_NOTICES.md', 'dictation/MODEL_LICENSES.txt', ...WEIGHTS.map(({ name }) => 'dictation/' + name)]) {
+  for (const part of ['app/host/src/main.ts', 'bun/bin/bun', 'manifest.json']) {
     if (!existsSync(join(root, part))) throw Error(`${root} has no ${part}. Run bun scripts/package/stage.ts first.`)
   }
   const failures: string[] = []
+  if (existsSync(join(root, 'dictation'))) failures.push('Hex and its models must be installed separately.')
   failures.push(...linksLeaving(root).map((link) => `a link leaves the staged tree: ${link}`))
   failures.push(...leaks(root).map((leak) => `a staged file names a user folder: ${leak}`))
 

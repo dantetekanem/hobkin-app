@@ -885,6 +885,12 @@ export const COMMANDS = {
     args: nothing,
     outside: true,
   },
+  'setup.install-hex': {
+    description: 'Retry the separate Hex download for local dictation in the installed Mac app. Setup continues in the background.',
+    runs: 'host',
+    args: nothing,
+    outside: true,
+  },
   // The first-run setup runs it by default (050-tla-proofs), so it is the window's alone.
   'setup.install-proof-tools': {
     description:
@@ -2483,6 +2489,7 @@ export interface CommandResults {
   'setup.install-pi': PiSetup
   'setup.install-package': PiSetup
   'setup.install-node': PiSetup
+  'setup.install-hex': { started: true }
   /** Whether the TLA+ tools are ready, and what Hobkin said, in a line. */
   'setup.install-proof-tools': { ok: boolean; partial?: true; message: string }
   'setup.telemetry': SetupTelemetry

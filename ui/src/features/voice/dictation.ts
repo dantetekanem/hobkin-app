@@ -54,7 +54,7 @@ interface Options {
 const BYTES_PER_SECOND = VOICE_INPUT_RATE * 2
 const MAX_PENDING = 4
 
-/** Prefer a pause between sentences. Even uninterrupted speech stays within Whisper's 30 s window. */
+/** Prefer a pause between sentences. Even uninterrupted speech stays within Hex's 30 s window. */
 class SpeechBuffer {
   private frames: { pcm: ArrayBuffer; level: number; startMs: number; endMs: number }[] = []
   private bytes = 0
@@ -97,7 +97,7 @@ class SpeechBuffer {
     const length = frames.reduce((total, frame) => total + frame.pcm.byteLength, 0)
     this.bytes -= length
     this.quiet = Math.min(this.quiet, this.bytes)
-    // Don't ask Whisper to guess words for long pauses or an empty final clip.
+    // Don't ask Hex to guess words for long pauses or an empty final clip.
     const speechFrames = frames.filter(frame => frame.level > 0.002)
     if (!speechFrames.length) return
     const clip = new Uint8Array(length)

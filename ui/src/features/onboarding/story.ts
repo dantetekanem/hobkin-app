@@ -213,7 +213,7 @@ function listed(names: readonly string[]): string {
 }
 
 const CONNECTED = "You're connected."
-const CLAUDE_TOO = 'I also see Claude Code on this Mac. My agents can run on it, and Settings turns that on.'
+const CLAUDE_TOO = 'Claude Code is here too. Enable it in Settings for agents.'
 const withClaude = (lines: string[], { claude }: Facts) => (claude ? [...lines, CLAUDE_TOO] : lines)
 
 /** A successful save needs no extra step. Surface an unconfirmed live switch after the account bubbles. */
@@ -339,7 +339,7 @@ function askFor(question: Question, replies: Answers['replies']): Ask {
  * Said once, under the goals question. hobkin keeps the answers in front of every agent's directions, so the model's
  * provider sees them too, as the email question says of the profile.
  */
-const ANSWERS_KEPT = 'I keep these answers in my home on this Mac. My agents read them, so your model provider sees them too.'
+const ANSWERS_KEPT = 'I save your answers on this Mac and share them with your model provider.'
 
 /** The goals picked, none while the question was not answered. */
 const goalsOf = (answers: Answers): readonly Goal[] => answers.goals ?? []
@@ -418,11 +418,11 @@ function wordsOf(id: BeatId, answers: Answers, facts: Facts): Omit<Beat, 'id'> {
 
   switch (id) {
     case 'hello':
-      return { mood: 'hello', lines: ["Hi, I'm Hobkin. Nice to meet you!", "Let's get you set up."] }
+      return { mood: 'hello', lines: ["Hi, I'm Hobkin. Let's get started!"] }
     case 'sound':
       return {
         mood: 'wink',
-        lines: ['Do you want to hear me, or should I stay quiet?'],
+        lines: ['Would you like sound effects?'],
         ask: {
           kind: 'choice',
           field: 'sound',
@@ -435,20 +435,20 @@ function wordsOf(id: BeatId, answers: Answers, facts: Facts): Omit<Beat, 'id'> {
     case 'goals':
       return {
         mood: 'listening',
-        lines: ["I keep watch over the things you care about, so you don't have to keep checking.", 'What are you working toward right now? Pick everything that fits.'],
+        lines: ['What can I help you with? Pick all that fit.'],
         ask: { kind: 'pick', question: 'goals', from: { options: GOAL_BUBBLES }, note: ANSWERS_KEPT },
       }
     case 'goals-said':
       return { mood: 'happy', lines: [goalsSaid(goalsOf(answers))] }
     case 'computer':
     case 'computer-late':
-      return { mood: 'listening', lines: ['Is this your own computer, or one from work?'], ask: WHOSE_COMPUTER }
+      return { mood: 'listening', lines: ['Is this your own Mac or a work Mac?'], ask: WHOSE_COMPUTER }
     case 'computer-work':
-      return { mood: 'happy', lines: ["Okay. When a routine would read your own mail or money here, I'll say so on it."] }
+      return { mood: 'happy', lines: ["I'll flag routines that read personal mail or finances."] }
     case 'name':
       return {
         mood: 'listening',
-        lines: ["And who am I helping? What's your name?"],
+        lines: ["What should I call you?"],
         ask: { kind: 'input', field: { kind: 'name' }, type: 'text', placeholder: 'Your name', optional: false },
       }
     case 'name-hi':
@@ -456,7 +456,7 @@ function wordsOf(id: BeatId, answers: Answers, facts: Facts): Omit<Beat, 'id'> {
     case 'email':
       return {
         mood: 'listening',
-        lines: ['Would you share your e-mail too?', emailWhy(goalsOf(answers))],
+        lines: [emailWhy(goalsOf(answers))],
         ask: {
           kind: 'input',
           field: { kind: 'email' },
@@ -464,28 +464,20 @@ function wordsOf(id: BeatId, answers: Answers, facts: Facts): Omit<Beat, 'id'> {
           placeholder: 'you@example.com',
           optional: true,
           // hobkin keeps the profile in front of every agent's directions, so the model's provider sees it too.
-          note: 'Your name and email stay in my profile on this Mac. My agents read them, so your model provider sees them too.',
+          note: 'I save your profile on this Mac. Your model provider sees it too.',
         },
       }
     case 'subscription':
       return {
         mood: 'thinking',
-        lines: [
-          'Perfect! Before we go on, I need something to think with.',
-          'My main chat runs on Pi, using your ChatGPT subscription or an API key.',
-          'Other agents can also run on Claude Code or Antigravity once you turn them on in Settings.',
-          'And I will not charge you a single cent for any of this.',
-          'If you are signed in already, I will find it myself. If not, I will help you set it up.',
-          'Ready?',
-        ],
-        ask: { kind: 'go', label: 'Ready!' },
+        lines: ["I use Pi to connect to your AI account. Let's see if you're signed in."],
+        ask: { kind: 'go', label: 'Check account' },
       }
     case 'launcher':
       return {
         mood: 'listening',
         lines: [
-          facts.pi?.launcher ? 'The saved Pi launcher did not give me a usable setup. You can replace it here.' : 'I found no account on this Mac.',
-          'On a work computer, Pi often starts through a command the company provides. What is it?',
+          facts.pi?.launcher ? "Your Pi command didn't work. Try another?" : 'Does your company have a command to start Pi?',
         ],
         ask: {
           kind: 'input',
@@ -493,7 +485,7 @@ function wordsOf(id: BeatId, answers: Answers, facts: Facts): Omit<Beat, 'id'> {
           type: 'text',
           placeholder: 'The command that starts Pi',
           optional: true,
-          note: 'I check its Pi version and models before saving it. Leave it empty to keep your current settings.',
+          note: 'I test it before saving. Skip to keep your settings.',
         },
       }
     case 'pi':
@@ -505,16 +497,16 @@ function wordsOf(id: BeatId, answers: Answers, facts: Facts): Omit<Beat, 'id'> {
     case 'pi-ready':
       return { mood: 'celebrating', lines: ['Pi is ready!'] }
     case 'pi-later':
-      return { mood: 'idle', lines: ['Okay, later then. My agents run without those packages until they are added.'] }
+      return { mood: 'idle', lines: ['My agents will run without those packages for now.'] }
     case 'found':
       return {
         mood: 'celebrating',
-        lines: accountLines([`I found your ${listed(facts.connected)} ${facts.connected.length > 1 ? 'accounts' : 'account'}!`, CONNECTED], facts),
+        lines: accountLines([`You're connected to ${listed(facts.connected)}.`], facts),
       }
     case 'connect':
       return {
         mood: 'wink',
-        lines: ['You have no account yet. Connect your ChatGPT subscription, or use an API key, and we start!'],
+        lines: ['Use your ChatGPT subscription or an API key. API charges may apply.'],
         ask: { kind: 'connect' },
       }
     case 'connected':
@@ -522,7 +514,7 @@ function wordsOf(id: BeatId, answers: Answers, facts: Facts): Omit<Beat, 'id'> {
     case 'more':
       return {
         mood: 'thinking',
-        lines: ['I can take you straight into the app.', "Or stay a few minutes, and I'll set up a few routines for what you're working toward.", 'What do you say?'],
+        lines: ['Want me to set up recurring checks for your goals?'],
         ask: {
           kind: 'choice',
           field: 'more',
@@ -548,11 +540,11 @@ function wordsOf(id: BeatId, answers: Answers, facts: Facts): Omit<Beat, 'id'> {
       return { mood: 'happy', lines: [workSaid(worked)] }
     }
     case 'routines-need':
-      return { mood: 'thinking', lines: ["Before they run, I'll check that I can reach what they look at. I'll ask you before I connect anything."] }
+      return { mood: 'thinking', lines: ["I'll check access and ask before connecting anything."] }
     case 'writing': {
       // Main hobkin writes them in the chat behind the setup. A question it opens is said in its own words.
       const asked = facts.asked
-      if (!asked) return { mood: 'working', lines: ["I'm writing your routines now. It takes a minute or two."], ask: { kind: 'wait' } }
+      if (!asked) return { mood: 'working', lines: ["Writing your routines. This takes a minute or two."], ask: { kind: 'wait' } }
       return { mood: 'listening', lines: [asked.words], ask: { kind: 'follow-up', question: asked.id, options: asked.choices, typed: asked.typed } }
     }
     case 'written': {
@@ -576,19 +568,19 @@ function wordsOf(id: BeatId, answers: Answers, facts: Facts): Omit<Beat, 'id'> {
       }
     }
     case 'first-run-started':
-      return { mood: 'working', lines: ["It's running. Its report will be in Reports soon."] }
+      return { mood: 'working', lines: ["It's running. Look in Reports soon."] }
     case 'thanks':
       return facts.written?.length
-        ? { mood: 'love', lines: ['Thank you! From now on, your routines only speak up when something changes.'] }
-        : { mood: 'love', lines: ['Thank you! Ask me for a routine any time.'] }
+        ? { mood: 'love', lines: ['Your routines will flag changes.'] }
+        : { mood: 'love', lines: ['Ask me for routines anytime.'] }
     case 'usage':
       return { mood: USAGE_MOOD, lines: USAGE_LINES, ask: { kind: 'choice', field: 'usage', options: USAGE_CHOICES } }
     case 'needs':
-      return { mood: 'searching', lines: ["One last look. Here's everything I need on this Mac, and how to add what's missing."], ask: { kind: 'needs' } }
+      return { mood: 'searching', lines: ["Here's what this Mac needs."], ask: { kind: 'needs' } }
     case 'settings':
       return {
         mood: 'wink',
-        lines: ['Ask me about any setting, or open Settings with `⌘,`.'],
+        lines: ['Ask me about settings or press `⌘,`.'],
       }
     case 'tour':
       return { mood: 'happy', lines: ["Let's start in chat."] }

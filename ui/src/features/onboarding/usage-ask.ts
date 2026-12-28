@@ -17,17 +17,14 @@ export const USAGE_MOOD: Mood = 'wink'
  * every beat asks. Each bubble fits the story's, at most 110 characters.
  */
 export const USAGE_LINES: readonly string[] = [
-  'I use telemetry to spot problems and improve.',
-  'These stats tell me which features you use and whether tasks finish or fail.',
-  'They never include your messages, reports, name or file paths.',
-  'You can turn sharing on or off anytime in Settings.',
-  "Can I send these stats to Hobkin's server?",
+  'Usage counts cover feature use and task results, never messages, reports, names or file paths.',
+  "Share these counts with Hobkin's server to help fix issues? You can change this in Settings.",
 ]
 
 /** No sits where the person's eye lands first, so saying nothing is never a yes. */
 export const USAGE_CHOICES = [
   { value: 'no', label: 'No, thanks' },
-  { value: 'yes', label: 'Yes, allow telemetry' },
+  { value: 'yes', label: 'Yes, share counts' },
 ] as const
 
 /** The answer a picked bubble gives: only yes sends anything. */

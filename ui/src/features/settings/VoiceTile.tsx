@@ -137,7 +137,7 @@ export function VoiceTile() {
             </div>
             <p className="text-[12.5px] text-muted-foreground">
               Press <Kbd>⌃⌘E</Kbd> to talk with Gemini Live. To dictate without sending, press <Kbd>⌃⌘V</Kbd> (or <Kbd>⇧⌃⌘V</Kbd> to capture mouse-tracked screenshots alongside your words).
-              Dictation runs locally with Hex and Whisper Large v3 Turbo, even when Voice mode is off.
+              Hex handles dictation on this Mac, even when Voice mode is off.
             </p>
           </div>
           <label className="flex items-center gap-2 text-[13px] font-medium">

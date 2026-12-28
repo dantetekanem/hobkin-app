@@ -1,14 +1,11 @@
 import { execFile } from 'node:child_process'
-import { constants } from 'node:fs'
-import { access, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { homedir, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { refusalFor } from '../access.ts'
-import { bundledHex, hexEnvironment, WEIGHTS } from './hex.ts'
+import { hexEnvironment, hexFiles } from './hex.ts'
 
-const bundled = bundledHex(import.meta.dirname)
-const hex = bundled ? join(bundled, 'hex') : '/Applications/Hex.app/Contents/MacOS/hex'
 const model = 'whisper_large_v3_turbo'
 const sampleRate = 16_000
 const maxBytes = 90 * sampleRate * 2
@@ -35,7 +32,7 @@ function wav(pcm: Buffer): Buffer {
   return Buffer.concat([header, pcm])
 }
 
-function runHex(path: string, signal: AbortSignal, env?: NodeJS.ProcessEnv): Promise<string> {
+function runHex(hex: string, path: string, signal: AbortSignal, env: NodeJS.ProcessEnv): Promise<string> {
   signal.throwIfAborted()
   return new Promise((resolve, reject) => {
     const child = execFile(hex, ['transcribe', path, '--model', model, '--language', 'auto', '--json'], {
@@ -65,25 +62,17 @@ function runHex(path: string, signal: AbortSignal, env?: NodeJS.ProcessEnv): Pro
 
 const localHex: DictationEngine = {
   async available() {
-    if (process.platform !== 'darwin') return false
-    const folder = bundled ?? join(homedir(), 'Library/Application Support/hex/models')
-    try {
-      const models = bundled ? WEIGHTS : WEIGHTS.slice(0, 1)
-      const [files] = await Promise.all([
-        Promise.all(models.map(({ name }) => stat(join(folder, name)))),
-        access(hex, constants.X_OK),
-        ...models.map(({ name }) => access(join(folder, name), constants.R_OK)),
-      ])
-      return files.every((file, i) => file.isFile() && (bundled ? file.size === models[i]!.size : file.size > 0))
-    } catch { return false }
+    return process.platform === 'darwin' && Boolean(await hexFiles())
   },
   async transcribe(pcm, signal) {
     signal.throwIfAborted()
+    const files = await hexFiles()
+    if (!files) throw Error('Hex is not ready')
     const dir = await mkdtemp(join(tmpdir(), 'hobkin-dictation-'))
     try {
       const file = join(dir, 'audio.wav')
       await writeFile(file, wav(pcm), { mode: 0o600, flag: 'wx', signal })
-      return await runHex(file, signal, bundled ? await hexEnvironment(bundled, dir) : undefined)
+      return await runHex(files.command, file, signal, await hexEnvironment(files, dir))
     } finally {
       await rm(dir, { recursive: true, force: true })
     }

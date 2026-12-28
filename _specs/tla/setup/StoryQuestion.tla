@@ -1,26 +1,26 @@
 ---- MODULE StoryQuestion ----
 EXTENDS Naturals, TLAPS
 \* models: ui/src/features/onboarding/story.ts
-VARIABLES line, answered
-vars == <<line, answered>>
-\* words: The bounded question begins at its first bubble with an empty back trail.
-Init == line = 0 /\ answered = FALSE
-\* words: Going on shows the second bubble but cannot leave the question.
-\* code: ui/src/features/onboarding/story.ts:868
-On == /\ ~answered /\ line = 0 /\ line' = 1 /\ UNCHANGED answered
-\* words: Back returns from the second bubble to the first.
-\* code: ui/src/features/onboarding/story.ts:862
-Back == /\ ~answered /\ line = 1 /\ line' = 0 /\ UNCHANGED answered
+\* words: A one-bubble question asks immediately. A longer question first shows its explanation.
+VARIABLES line, last, answered
+vars == <<line, last, answered>>
+Init == line = 0 /\ last \in 0..2 /\ answered = FALSE
+\* code: ui/src/features/onboarding/story.ts:860
+On == /\ ~answered /\ line < last /\ line' = line + 1 /\ UNCHANGED <<answered, last>>
+\* code: ui/src/features/onboarding/story.ts:854
+Back == /\ ~answered /\ line > 0 /\ line' = line - 1 /\ UNCHANGED <<answered, last>>
 \* words: A supplied answer advances to the next beat, ending this local trace.
-\* code: ui/src/features/onboarding/story.ts:873
-Answer == /\ ~answered /\ answered' = TRUE /\ line' = 2
-\* words: A local question trace allows only these three moves or stuttering.
+\* code: ui/src/features/onboarding/story.ts:865
+Answer == /\ ~answered /\ answered' = TRUE /\ line' = last + 1 /\ UNCHANGED last
 Next == On \/ Back \/ Answer
 Spec == Init /\ [][Next]_vars
-\* words: The next beat is reachable exactly when a supplied answer has advanced the question.
-Safe == /\ line \in 0..2 /\ answered \in BOOLEAN /\ (line = 2 <=> answered)
-THEOREM Init => Safe
-BY DEF Init, Safe
-THEOREM Safe /\ [Next]_vars => Safe'
-BY DEF Safe, Next, On, Back, Answer, vars
+\* words: No number of clicks through the explanations can bypass a required question.
+Safe == /\ last \in 0..2 /\ line \in 0..(last+1) /\ answered \in BOOLEAN
+        /\ (line = last+1 <=> answered)
+THEOREM Initially == Init => Safe
+BY SMT DEF Init, Safe
+THEOREM Step == Safe /\ [Next]_vars => Safe'
+BY SMT DEF Safe, Next, On, Back, Answer, vars
+THEOREM Preserved == Spec => []Safe
+BY Initially, Step, PTL DEF Spec
 ====

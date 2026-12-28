@@ -138,17 +138,10 @@ This takes over the questions half of `025-onboarding` on the user's word of 202
 ### hobkin's lines
 
 - Every line is written by the humanizer rules: plain verbs, no filler, no em or en dashes, straight quotes. No line pitches development, and none names the user. The words live in `story.ts`, new `goals.ts` and `cards.ts`, and the tour's `steps.ts`.
-- Goals: "I keep watch over the things you care about, so you don't have to keep checking." Then "What are you working toward right now? Pick everything that fits." Under it, once, the note 025 put under its first question: "I keep these answers in my home on this Mac. My agents read them, so your model provider sees them too."
-- Said back (`goalsSaid`): "A new job and a project. Got it. I'll come back to those in a minute." With one goal, "to that". With none, "That's fine. You can tell me later."
-- Computer: "Is this your own computer, or one from work?", with "My own" and "From work". On a work computer: "Okay. When a routine would read your own mail or money here, I'll say so on it."
-- Email, second bubble: "It tells me which mail and accounts are yours, and which are someone else's." With code picked it says "which commits, mail and accounts".
-- Set them up: "I can take you straight into the app." Then "Or stay a few minutes, and I'll set up a few routines for what you're working toward." Then "What do you say?", with "Set them up" and "Take me in".
-- Job: "What kind of job are you after, and where? Name the companies or job boards I should watch, if you have some." Business: "Tell me about the business in a line. What do you sell, and to whom?" Project: "What's the project, and is there a date it has to be done by?"
-- Cards: "For your job search, I'd start with these." Then, for the first goal only, "Keep the ones you want. You can change any of them first, and drop what doesn't fit." Later goals: "And for your business, these." Life reads "To keep life in order, I'd start with these."
-- Needs: "Before they run, I'll check that I can reach what they look at. I'll ask you before I connect anything."
-- Writing: "I'm writing your routines now. It takes a minute or two." Written: "Done. I wrote all three, and they're in Routines." Or "I wrote two of the three. We'll finish the last one in our chat." Or "I couldn't write them just now. We'll pick this up in our chat."
-- First run: "Want to see one work? I can run Roles that fit now." Then "It uses your subscription, the same as any of its runs.", with "Run it now" and "Later". After the press: "It's running. Its report will be in Reports soon."
-- Thanks, with routines written: "Thank you! From now on, your routines only speak up when something changes." Without: "Thank you! Ask me for a routine any time."
+- Keep the goals question to one bubble. Say which answers the model provider sees. Name selected goals once; no goals can wait.
+- Ask whose Mac it is when needed. Flag personal mail and finance access on a work Mac. Email stays optional.
+- Offer routines in one question. Ask for the role and location, business or project deadline only for the chosen goals.
+- Introduce each set of cards in one bubble. Keep the access promise and explain partial results. Name the suggested first run and its plan or API cost before the user chooses. Never run on Later.
 - Tour, Routines: "Each routine watches one thing on its own schedule and remembers what it already told you, so you only hear what's new." The report stop, titled "Your first report": "Roles that fit is still looking. Its report lands here." Then "Roles that fit just reported. Its report is here."
 
 ## Out of scope

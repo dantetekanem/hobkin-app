@@ -88,6 +88,18 @@ async function review(needs: () => SetupNeed[], answers: typeof host, onboarding
   }
 }
 
+test('retry starts Hex in the background and refreshes its row without waiting on the download', async () => {
+  let started = false
+  const { view, press } = await review(() => [need({
+    id: 'hex', name: 'Hex', group: 'features', fix: started ? null : { kind: 'install', what: 'hex' },
+  })], { 'setup.install-hex': () => { started = true; return {} } }, true)
+  try {
+    await press('Install')
+    assert.deepEqual(asked, ['setup.needs', 'setup.install-hex', 'setup.needs'])
+    assert.equal(presses.Install, undefined)
+  } finally { await view.unmount() }
+})
+
 test('an install is a press, and only after it fails does the row offer the line to copy, until Look again', async () => {
   const { view, text, press } = await review(() => [GH], {
     'setup.install-program': () => {

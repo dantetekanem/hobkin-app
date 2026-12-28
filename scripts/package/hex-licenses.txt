@@ -1,5 +1,5 @@
-Hobkin includes the following speech models for local dictation with Hex 3.7.0 (https://github.com/anomalyco/hex/tree/v3.7.0).
-Hex's own license and notices are in LICENSE and THIRD_PARTY_NOTICES.md beside this file.
+Hex 3.7.0 (https://github.com/anomalyco/hex/tree/v3.7.0) uses these separately downloaded speech models.
+Hex's own license and notices are in Hex.app/Contents/Resources.
 
 Whisper large-v3-turbo, converted to GGUF and quantized by handy-computer
 https://huggingface.co/handy-computer/whisper-large-v3-turbo-gguf/tree/d222c9f621c1128299248f2ded4d8a1820519780

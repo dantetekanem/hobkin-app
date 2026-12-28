@@ -5,6 +5,7 @@ import { isObject as remoteRecord } from '#shared/remote/canonical.ts'
 import { RemoteIdentity, type RemoteProtectedStore } from './remote/identity.ts'
 import { RemoteOwnerControl, remoteVoiceOwnerHttp } from './remote/access.ts'
 import { dictationHttp } from './voice/dictation.ts'
+import { HexSetup, packagedHex } from './voice/install-hex.ts'
 import { appendScreenDictationContext } from './voice/screen-capture.ts'
 import {
   displayLabel,
@@ -431,6 +432,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
   // The app keeps this host when it starts another once this one ends, so this one can restart onto newer code.
   const desktop = (dev || (live && real)) && keptByApp(parentCommand())
   const kept = dev && desktop
+  const hex = packagedHex({ live, real, dev, repo: REPO, platform: process.platform, arch: process.arch }) ? new HexSetup() : null
   // A copy run from git hears of a new version on GitHub (077-new-version).
   const versions = new NewVersion({ repo: REPO, looks: live })
   const sourceUpdater = new SourceUpdaterRecord(versions.repo)
@@ -1742,8 +1744,14 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       install: options.installProofTools,
       found: () => proofs.findTools(),
     }),
+    'setup.install-hex': () => {
+      if (!hex) throw new Unavailable('Hex setup needs the installed Mac app.')
+      void hex.start()
+      return { started: true }
+    },
     // Everything Hobkin needs on this Mac, for the setup's review. Pi and the models are read as their own commands read them.
     ...setupNeedsHandlers({
+      hex: hex ? () => hex.state : undefined,
       pi: async () => handlers['setup.pi']!({}),
       models: async () => handlers['models.list']!({}),
       proofTools: async () => {
@@ -3466,6 +3474,8 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     },
   })
 
+  // Finish the Finder install without holding the first conversation or asking for microphone access.
+  void hex?.start()
   if (options.remoteRelay) void options.remoteRelay.start().catch(() => log('Remote voice relay unavailable'))
   let closing: Promise<void> | null = null
   return {
@@ -3476,6 +3486,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     close: () => {
       closing ??= (async () => {
         stopCodeReload()
+        const stoppingHex = hex?.close()
         shutdown=true;process.off('SIGCONT',resumeRemote);syncRemoteOwner=undefined;stopRelay();remoteOwner=null
         options.remoteRelay?.close()
         uiDrive.close()
@@ -3508,6 +3519,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
         await owner.close()
         await server.close()
         await serveDictation.close()
+        await stoppingHex
         removeHostFile(root)
       })()
       return closing

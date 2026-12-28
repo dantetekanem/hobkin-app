@@ -18,6 +18,7 @@ import { findGh } from './review/gh.ts'
 import { findAgenticSearch } from './review/vicinity-scan.ts'
 import { GH_VERSION } from './setup/gh.ts'
 import { QMD_VERSION } from './setup/programs.ts'
+import type { HexState } from './voice/install-hex.ts'
 
 /**
  * The setup's review of everything hobkin needs on this Mac (025-onboarding): one row each, with what needs it,
@@ -45,6 +46,8 @@ export interface AntigravityFound {
 }
 
 export interface SetupNeedsOptions {
+  /** Only the installed Mac app owns the background Hex setup. */
+  hex?: () => HexState
   /** Pi, its packages and the Node npm runs on, as `setup.pi` answers. */
   pi: () => Promise<PiSetup>
   /** The providers Pi reaches, as `models.list` answers. */
@@ -354,6 +357,13 @@ function antigravityNeeds(antigravity: AntigravityFound | null): SetupNeed[] {
   return [found(ANTIGRAVITY, version)]
 }
 
+function hexNeed(state: HexState): SetupNeed {
+  const need: Need = { id: 'hex', group: 'features', name: 'Hex', neededBy: 'Dictation on this Mac' }
+  if (state === 'ready') return found(need)
+  if (state === 'installing') return { ...need, found: false, version: null, problem: 'Installing in the background', fix: null }
+  return missing(need, 'Download failed', { kind: 'install', what: 'hex' })
+}
+
 /** Everything hobkin needs, read at once, in the order the review shows it. */
 export async function readSetupNeeds({
   find = findDefault,
@@ -390,6 +400,7 @@ export async function readSetupNeeds({
     tlaNeed(tools, platform === 'darwin' && arch === 'arm64'),
     // Pi keeps the program in its own folder with its package, where Change Review looks for it.
     programNeed(SEARCH, search, packageFix(pi, 'pi-agentic-search')),
+    ...(read.hex ? [hexNeed(read.hex())] : []),
     ...claudeNeeds(claude, presses),
     ...antigravityNeeds(antigravity),
     programNeed(QMD, qmd, () => qmdInstall(pi, lines, presses)),
