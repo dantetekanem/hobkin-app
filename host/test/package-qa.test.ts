@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
+import { openTestMac, requireGuest } from '../../scripts/package/qa-vm.ts'
 import { qaEnvironment, tauriArguments } from '../../scripts/package/build.ts'
 import { qaTarget, verifyInstaller, verifyStage } from '../../scripts/package/qa.ts'
 
@@ -62,5 +66,26 @@ test('QA checks the exact app in the read-only DMG and detaches even on a mismat
     assert.equal(mounts.length, 1)
     assert.ok(mounts[0]?.includes('-readonly') && mounts[0].includes('-nobrowse') && mounts[0].includes('-noautoopen'))
     assert.equal(calls.at(-1)?.[1], 'detach')
+  }
+})
+
+test('VM handoff refuses links to another guest and media that changed after verification', () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'qa-guest-')))
+  try {
+    const guest = join(dir, 'Test Mac.bundle')
+    const clean = join(dir, 'Clean macOS.bundle')
+    mkdirSync(guest)
+    mkdirSync(clean)
+    for (const name of ['Disk.img', 'AuxiliaryStorage', 'MachineIdentifier', 'HardwareModel', 'NetworkAddress']) {
+      writeFileSync(join(guest, name), 'guest')
+    }
+    const dmg = join(dir, 'installer.dmg')
+    writeFileSync(dmg, 'changed')
+    assert.throws(() => openTestMac({ folder: dir, dmg, sha256: 'previous' }, () => { throw Error('unexpected tool') }), /installer changed/)
+    renameSync(join(guest, 'Disk.img'), join(clean, 'Disk.img'))
+    symlinkSync(join(clean, 'Disk.img'), join(guest, 'Disk.img'))
+    assert.throws(() => requireGuest(guest), /link/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
   }
 })

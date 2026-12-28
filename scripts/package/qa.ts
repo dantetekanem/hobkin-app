@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { buildLocalMac, qaEnvironment } from './build.ts'
 import { isBuildChip } from './feed.ts'
+import { openTestMac, requireGuest } from './qa-vm.ts'
 
 const output = resolve(import.meta.dirname, '../../dist/qa.noindex')
 
@@ -63,6 +64,7 @@ export function verifyInstaller({ app, dmg }: { app: string; dmg: string }, run 
 
 export async function prepareInstaller() {
   const chip = qaTarget(process.platform, process.arch)
+  requireGuest()
   mkdirSync(output, { recursive: true, mode: 0o700 })
   const folder = mkdtempSync(join(output, 'run-'))
   const work = join(folder, 'build')
@@ -85,7 +87,7 @@ export async function prepareInstaller() {
 if (import.meta.main) {
   try {
     if (process.argv.length !== 2) throw Error('Usage: bun run qa')
-    await prepareInstaller()
+    openTestMac(await prepareInstaller(), runTool)
   } catch (error) {
     console.error(`qa: ${error instanceof Error ? error.message : String(error)}`)
     process.exitCode = 1

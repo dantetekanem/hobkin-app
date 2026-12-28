@@ -71,6 +71,12 @@ Or do it yourself:
 
 4. Follow the setup. Hobkin includes Pi and runs it with Bun; you don't need Node or a global Pi installation. The setup screen lists any additional tools and Pi packages you can install. The TLA+ tools set themselves up in the background. Then you connect a model: an OpenAI (ChatGPT) subscription or an API key. hobkin picks its first models from that account, and Settings changes them. Settings › Check this Mac runs the same check at any time.
 
+### Rehearse installation on a test Mac
+
+Run `bun run qa` on an Apple silicon Mac with Xcode, the pinned official Bun, Rust and cached Bun/Cargo dependencies. Shut down the prepared virtual Mac at `~/Virtual Machines/Hobkin QA/Test Mac.bundle` first.
+
+The command builds committed HEAD, checks the locally signed installer, and opens that guest with **Hobkin QA** mounted read-only. Open the DMG there and drag **hobkin** into **Applications**. Installation and sign-in are manual. The command never resets the guest, opens Hobkin on the host, notarizes or publishes. The DMG and build details stay under `dist/qa.noindex/`.
+
 ### Updates
 
 When a new version of hobkin is out on GitHub, the window says "New version available". Press Update, and an agent brings your copy up to date and installs its packages, and hobkin restarts into it once nothing is running. If your copy is on another branch or has changes of its own, the agent asks you before it touches them.
