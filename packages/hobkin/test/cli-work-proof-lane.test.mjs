@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { setChecks, setSafety } from '../src/cli/work/build-settings.mjs';
 import { runWorkCommand } from '../src/cli/work/commands.mjs';
 import { evidenceAt, recordEvidence, treeOf } from '../src/cli/work/evidence.mjs';
-import { isProofWork, proofPass, proofWaits, runTestFile } from '../src/cli/work/proof-lane.mjs';
+import { isProofWork, proofPass, proofWaitOf, proofWaits, runTestFile } from '../src/cli/work/proof-lane.mjs';
 import { pauseWork, setPrMode } from '../src/cli/work/controls.mjs';
 import { fileItem, readItems, updateItem, writeMode, writeOwnerView } from '../src/cli/work/store.mjs';
 import { landBranch, mergeCandidate } from '../src/cli/work/tree.mjs';
@@ -40,10 +40,17 @@ const proofFiles = (proof = true) => ({ [MODEL]: modelText(proof), [CONFIG]: 'IN
 
 const sha256 = file => createHash('sha256').update(readFileSync(file)).digest('hex');
 
-/** A branch from `main` holding these files in one commit, with the checkout back on `main`. */
+/** A script that writes one word to a file as it runs, named in it by its path, since its environment would not say. */
+const writes = (file, word) => `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(file)}, "${word}\\n");\n`;
+
+/** A branch from `main` holding these files in one commit, with the checkout back on `main`. A file with no text is one it deletes. */
 function branchWith(checkout, branch, files) {
   git(checkout, 'switch', '-qc', branch);
   for (const [path, text] of Object.entries(files)) {
+    if (text === null) {
+      rmSync(join(checkout, path));
+      continue;
+    }
     mkdirSync(dirname(join(checkout, path)), { recursive: true });
     writeFileSync(join(checkout, path), text);
   }
@@ -94,7 +101,7 @@ function tools(change = {}, tests = {}) {
   };
   const runTest = async asked => {
     tested.push(asked);
-    return tests[asked.path] ?? null;
+    return tests[asked.path] ? { why: tests[asked.path] } : null;
   };
   return { check, test: runTest, checked, tested };
 }
@@ -353,6 +360,35 @@ test('Hobkin runs a changed test itself with Node\'s own runner at the commit th
   assert.match(waits.waiting[0].why, /Hobkin cannot run its test host\/test\/routine-conformance\.test\.mjs itself/);
 });
 
+test('a changed test and its type check are told of no key, database or SSH agent of the user\'s', async t => {
+  const theirs = { MADE_UP_API_KEY: 'spends-money', DATABASE_URL: 'postgres://nowhere/app', SSH_AUTH_SOCK: '/nowhere/agent' };
+  const before = { ...process.env };
+  t.after(() => {
+    for (const name of Object.keys(theirs)) {
+      if (name in before) process.env[name] = before[name];
+      else delete process.env[name];
+    }
+  });
+  Object.assign(process.env, theirs);
+
+  const asks = `const told = ${JSON.stringify(Object.keys(theirs))}.filter(name => name in process.env);\nif (told.length) throw Error(told.join(' and '));\n`;
+  const typed = TEST.replace(/\.mjs$/, '.ts');
+  for (const [script, runner] of [['node --test', 'node:test'], ['bun test', 'bun:test']]) {
+    const h = workspace(t);
+    setSafety(h.root, 'on');
+    branchWith(h.checkouts.api, 'base', {
+      'package.json': JSON.stringify({ type: 'module', scripts: { test: script, typecheck: 'node typecheck.mjs' } }),
+      'typecheck.mjs': asks,
+    });
+    git(h.checkouts.api, 'merge', '-q', '--ff-only', 'base');
+    proofWork(h, 'Pin the app', { files: { [typed]: `import { test } from "${runner}";\ntest("is told of none", () => {\n${asks}});\n` } });
+    await survey(h);
+
+    const { merged, waiting } = await pass(h, { check: tools().check });
+    assert.deepEqual([merged.length, waiting.map(({ why }) => why)], [1, []], script);
+  }
+});
+
 test('a changed Bun test runs with its package\'s own runner', async t => {
   const manifest = '{ "type": "module", "scripts": { "test": "bun test --timeout 20000" } }\n';
   const bunTest = body => `import { expect, test } from "bun:test";\n${body}\n`;
@@ -389,33 +425,77 @@ test('a changed Bun test runs with its package\'s own runner', async t => {
   assert.equal(noBun.waiting[0].why, `Hobkin cannot run its test ${TEST} itself, since Bun is not installed where Hobkin runs`);
 });
 
+test('a change of tests alone that the lane does not land or cannot run goes the usual rated way, and any other still waits for the lane', async t => {
+  const bun = '{ "type": "module", "scripts": { "test": "bun test" } }\n';
+  const vitest = '{ "type": "module", "scripts": { "test": "vitest run" } }\n';
+  const pins = body => `import { expect, test } from "bun:test";\ntest("fires once", () => ${body});\n`;
+  const [passes, fails] = [pins('expect(1).toBe(1)'), pins('expect(1).toBe(2)')];
+  const other = 'web/test/pins.test.mjs';
+  const later = 'Hobkin checks it on its next pass';
+
+  // What YOLO mode's pass hears of a change with these files, before the lane read it, after, and once its branch moved.
+  const heard = async (files, { has = {}, lane = {} } = {}) => {
+    const h = workspace(t);
+    setSafety(h.root, 'on');
+    branchWith(h.checkouts.api, 'base', { 'package.json': bun, ...has });
+    git(h.checkouts.api, 'merge', '-q', '--ff-only', 'base');
+    const work = proofWork(h, 'Pin the app', { files });
+    await survey(h);
+    const word = (sha = work.head) => proofWaitOf(h.root, 'api', itemOf(h, work), { sha, paths: Object.keys(files) });
+    const before = word();
+    const read = () => pass(h, { check: tools().check, ...lane });
+    const { merged, waiting } = await read();
+    assert.deepEqual(merged, [], 'the lane never lands it');
+    const after = word();
+    await read();
+    assert.equal(word(), after, 'and says the same on its next pass');
+    return { why: waiting[0].why, before, after, moved: word('f'.repeat(40)) };
+  };
+
+  const usual = {
+    'a test rewritten': [await heard({ [TEST]: passes }, { has: { [TEST]: fails } }), /rewrites host\/test/],
+    'a test deleted': [await heard({ [TEST]: null }, { has: { [TEST]: passes } }), /deletes host\/test/],
+    'no runner Hobkin knows': [await heard({ [TEST]: passes }, { has: { 'host/package.json': vitest } }), /runs neither Node's test runner nor Bun's/],
+    'no Bun here': [await heard({ [TEST]: passes }, { lane: { test: asked => runTestFile({ ...asked, bun: join(asked.tree, 'no-bun-here') }) } }), /Bun is not installed/],
+  };
+  for (const [name, [{ why, before, after, moved }, said]] of Object.entries(usual)) {
+    assert.match(why, said, name);
+    assert.deepEqual([before, after, moved], [later, null, later], name);
+  }
+
+  const waits = {
+    'a test that fails': await heard({ [TEST]: fails }),
+    'a test that fails beside one Hobkin cannot run': await heard({ [TEST]: passes, [other]: fails }, { has: { 'host/package.json': vitest } }),
+    'a test rewritten beside a model': await heard({ ...proofFiles(), [TEST]: passes }, { has: { [TEST]: fails } }),
+    'a test Hobkin cannot run beside a model': await heard({ ...proofFiles(), [TEST]: passes }, { has: { 'host/package.json': vitest } }),
+  };
+  for (const [name, { why, before, after }] of Object.entries(waits)) assert.deepEqual([before, after], [later, why], name);
+  assert.match(waits['a test that fails beside one Hobkin cannot run'].why, /its test web\/test\/pins\.test\.mjs fails at this commit: fires once/);
+});
+
 test('a candidate tree already answered is not checked again', async t => {
   const typed = TEST.replace(/\.mjs$/, '.ts');
-  // The type check and the test each write a word as they run, so the runs can be counted.
-  const tracked = {
-    'package.json': '{ "type": "module", "scripts": { "test": "node --test", "typecheck": "node typecheck.mjs" } }\n',
-    'typecheck.mjs': 'import { appendFileSync } from "node:fs";\nappendFileSync(process.env.LANE_RUNS, "typecheck\\n");\n',
-  };
-  const pins = 'import { appendFileSync } from "node:fs";\nimport { test } from "node:test";\nappendFileSync(process.env.LANE_RUNS, "test\\n");\ntest("pins", () => {});\n';
-  t.after(() => delete process.env.LANE_RUNS);
-
   const twice = async mode => {
     const h = workspace(t);
-    process.env.LANE_RUNS = join(h.base, 'runs.txt');
+    // The type check and the test each write a word as they run, so the runs can be counted.
+    const counted = join(h.base, 'runs.txt');
     setChecks(h.root, mode);
     setSafety(h.root, 'on');
-    branchWith(h.checkouts.api, 'base', tracked);
+    branchWith(h.checkouts.api, 'base', {
+      'package.json': '{ "type": "module", "scripts": { "test": "node --test", "typecheck": "node typecheck.mjs" } }\n',
+      'typecheck.mjs': writes(counted, 'typecheck'),
+    });
     git(h.checkouts.api, 'merge', '-q', '--ff-only', 'base');
-    proofWork(h, 'Pin the app', { files: { [typed]: pins } });
+    proofWork(h, 'Pin the app', { files: { [typed]: `${writes(counted, 'test')}import { test } from "node:test";\ntest("pins", () => {});\n` } });
     await survey(h);
     // The default branch moves while the first pass checks, by a commit that changes nothing: the next commit that would land is
     // another commit, made again after a restart, with the very same content.
     let moved = false;
     const test = async asked => {
-      const why = await runTestFile(asked);
+      const held = await runTestFile(asked);
       if (!moved) git(h.checkouts.api, 'commit', '-q', '--allow-empty', '-m', 'Nothing changes');
       moved = true;
-      return why;
+      return held;
     };
 
     const first = await pass(h, { check: tools().check, test });
@@ -423,7 +503,7 @@ test('a candidate tree already answered is not checked again', async t => {
     assert.match(first.waiting[0].why, /moved while "Pin the app" was checked/);
     const second = await pass(h, { check: tools().check, test });
     assert.equal(second.merged.length, 1);
-    return { h, runs: readFileSync(process.env.LANE_RUNS, 'utf8').trim().split('\n') };
+    return { h, runs: readFileSync(counted, 'utf8').trim().split('\n') };
   };
 
   const once = await twice('once');
@@ -439,12 +519,11 @@ test('a candidate tree already answered is not checked again', async t => {
 });
 
 test('a whole suite that passed for the candidate, such as a paired machine\'s, does not spare a changed test file its own run', async t => {
-  t.after(() => delete process.env.LANE_RUNS);
   const h = workspace(t);
-  process.env.LANE_RUNS = join(h.base, 'runs.txt');
+  const counted = join(h.base, 'runs.txt');
   setChecks(h.root, 'once');
   commit(h.checkouts.api, 'package.json', '{ "type": "module", "scripts": { "test": "node --test" } }\n');
-  const pins = 'import { appendFileSync } from "node:fs";\nimport { test } from "node:test";\nappendFileSync(process.env.LANE_RUNS, "test\\n");\ntest("pins", () => {});\n';
+  const pins = `${writes(counted, 'test')}import { test } from "node:test";\ntest("pins", () => {});\n`;
   proofWork(h, 'Model the schedule', { files: { ...proofFiles(), [TEST]: pins } });
   await survey(h);
   // The whole suite passed for this very content: it names no file, and a suite can leave a folder out.
@@ -454,7 +533,7 @@ test('a whole suite that passed for the candidate, such as a paired machine\'s, 
   };
 
   assert.equal((await pass(h, { check: tools().check, test })).merged.length, 1);
-  assert.deepEqual(readFileSync(process.env.LANE_RUNS, 'utf8').trim().split('\n'), ['test'], 'the file ran itself');
+  assert.deepEqual(readFileSync(counted, 'utf8').trim().split('\n'), ['test'], 'the file ran itself');
 });
 
 test('a TypeScript test also has to pass its package\'s own typecheck, which Node\'s runner never asks', async t => {
