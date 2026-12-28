@@ -1,7 +1,8 @@
 import { worldAvailable } from './world-projects.ts'
-import { Map as MapIcon, Rocket, Zap } from 'lucide-react'
+import { FolderKanban, Map as MapIcon, Rocket, Zap } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { lazyScreen } from '@/app/lazy-screen.ts'
 import { requestCanvasFocus } from '@/app/focus.ts'
 import { useView } from '@/app/view-store.ts'
 import { Hero, Rise } from '@/app/Reveal.tsx'
@@ -66,6 +67,8 @@ const Numbers = memo(NumbersTab)
 const Sheet = memo(WorkloadSheet)
 const QueueAll = memo(QueueSheet)
 const NewSheet = memo(NewProjectSheet)
+// Keep the creative workspace and its local example out of packaged builds.
+const ProjectsPreview = import.meta.env?.DEV ? lazyScreen(() => import('../projects/Projects.tsx')) : null
 
 /**
  * Work: agents, queue, finished changes and projects, with Statistics on the second tab. Spec: 011-work.
@@ -157,7 +160,15 @@ export function WorkScreen() {
 
   // Discovery slides over the screen: the main stops wait under it, and its trigger gets the keyboard back.
   const [discovering, setDiscovering] = useState(false)
-  const covered = discovering || listing !== null
+  const [preview, setPreview] = useState(false)
+  const previewButton = useRef<HTMLButtonElement>(null)
+  const closePreview = useCallback(() => setPreview(false), [])
+  const previewEntry = useMemo(() => ProjectsPreview && (
+    <Button ref={previewButton} variant="outline" data-stop="" data-opens="projects" aria-haspopup="dialog" onClick={() => setPreview(true)}>
+      <FolderKanban aria-hidden="true" /> Projects preview
+    </Button>
+  ), [])
+  const covered = preview || discovering || listing !== null
   // The workload sheet, opened by the button at the end of the status line or by W, at one setting or at the top (053).
   const [sheet, setSheet] = useState<{ at: WorkloadSetting | null } | null>(null)
   const sheetButton = useRef<HTMLButtonElement | null>(null)
@@ -181,6 +192,7 @@ export function WorkScreen() {
   const { onFocus, onBlur, rowsLeft } = useRowFocus(main, work, covered)
 
   const onKeyDownCapture = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (preview) return // The portalled workspace owns its keyboard, including W, N and Q.
     const target = event.target
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || !(target instanceof HTMLElement)) return
     if (target.matches('input, textarea, [contenteditable="true"]')) return
@@ -227,7 +239,7 @@ export function WorkScreen() {
       <div className={SCREEN_COLUMN}>
       <div className="ml-3.5 flex flex-col gap-10 [--work-rail:calc(var(--spacing)*3.5)]">
         <Hero>
-          <Header work={work} live={live} working={activeAgentCount(agents)} tiles={tiles} onSheet={openSheet} sheetButton={sheetButton} onOpenWorld={canOpenWorld ? openWorld : undefined} />
+          <Header work={work} live={live} working={activeAgentCount(agents)} tiles={tiles} previewEntry={previewEntry} onSheet={openSheet} sheetButton={sheetButton} onOpenWorld={canOpenWorld ? openWorld : undefined} />
         </Hero>
         <div className="flex flex-col">
           <div className="min-w-0">
@@ -276,6 +288,9 @@ export function WorkScreen() {
       <AnimatePresence>{discovering && work ? <Discovery work={work} live={live} variants={variants} onClose={closeDiscovery} /> : null}</AnimatePresence>
       <AnimatePresence>{listing ? <DecidedPanel key="decided" listing={listing} /> : null}</AnimatePresence>
       <NewSheet open={adding} from="work" live={live} onClose={closeNewProject} returnTo={newProjectButton} />
+      {preview && ProjectsPreview && <Suspense fallback={<p role="status">Opening Projects…</p>}>
+        <ProjectsPreview reviews={reviewList} onClose={closePreview} returnTo={previewButton} />
+      </Suspense>}
       {queueWork ? <QueueAll open={queueOpen} work={queueWork} only={only && view?.name ? { slug: only, name: view.name } : null} live={live} onClose={closeQueue} /> : null}
       {work ? <Sheet open={sheet !== null} at={sheet?.at ?? null} work={work} live={live} onClose={closeSheet} returnTo={sheetButton} /> : null}
     </div>
@@ -391,6 +406,7 @@ const Header = memo(function Header({
   live,
   working,
   tiles,
+  previewEntry,
   onSheet,
   sheetButton,
   onOpenWorld,
@@ -399,6 +415,7 @@ const Header = memo(function Header({
   live: boolean
   working: number
   tiles: ReactNode
+  previewEntry: ReactNode
   onSheet: (at: WorkloadSetting | null) => void
   sheetButton: RefObject<HTMLButtonElement | null>
   onOpenWorld?: () => void
@@ -424,6 +441,7 @@ const Header = memo(function Header({
         <p className="max-w-[68ch] text-[13.5px] leading-relaxed text-muted-foreground">
           This host has not said anything about work mode yet.
         </p>
+        {previewEntry}
         <div className="mt-3">{tiles}</div>
       </header>
     )
@@ -441,6 +459,7 @@ const Header = memo(function Header({
           {title}
         </p>
         <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
+          {previewEntry}
           {yolo ? (
             <Button variant="outline" data-stop="" data-opens="yolo" onClick={openYolo} className="h-auto min-h-8 max-w-full flex-wrap py-1 whitespace-normal">
               <Zap aria-hidden="true" />
