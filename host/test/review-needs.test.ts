@@ -38,6 +38,53 @@ test("the change review's ratings take Hobkin's general rate and floors by Hobki
   assert.equal(withHobkinRate({ scores: {}, head: HEAD, by: 'change-review' }).rate, undefined)
 })
 
+// ───────────────────────── What would raise a score, and whose rule set it, on the way to Work (spec 106) ─────────────────────────
+
+const ITEM = { do: 'Add a test that calls total([]) and expects 0.', why: 'No test runs the empty cart.', gain: 2, effort: 'small' }
+/** An item as the engine writes it: with marks of its own that Work is not sent. */
+const raise = (at: string, more: object = {}) => ({ at, ...ITEM, by: 'reviewer', ...more })
+const PARTS = [
+  { id: 'n1', path: 'src/total.ts', lines: [10, 20], changed_lines: [14, 15], change: 'modified' },
+  { id: 'n2', path: 'db/migrate/1_add.rb', lines: [3, 9], changed_lines: [], change: 'added' },
+  { id: 'n3', path: 'src/gone.ts', lines: [5, 8], changed_lines: [], change: 'removed' },
+  { id: 'n4', path: `src/${'deep/'.repeat(70)}total.ts`, lines: [1, 2], changed_lines: [1], change: 'modified' },
+]
+const withItems = (items: unknown, nodes: unknown = PARTS) => {
+  const scores = { ...ENGINE_NEEDS.scores, coverage: { ...answer(5), items } }
+  return engineNeeds({ nodes, needs: { ...ENGINE_NEEDS, scores } })!.scores.coverage!
+}
+
+test('what would raise a score goes with it at a line anyone can open, and what has no line at the commit as the project', () => {
+  const placed = (at: string, nodes?: unknown) => withItems([raise(at)], nodes).items?.[0]?.at
+  assert.deepEqual(withItems([raise('n1', { lifts: { most: 3, why: 'x' } })]).items, [{ at: 'src/total.ts:14', ...ITEM }], 'at its first changed line')
+  assert.equal(placed('n2'), 'db/migrate/1_add.rb:3', 'else its first')
+  assert.equal(placed('src/total.ts:15'), 'src/total.ts:15')
+  assert.equal(placed('project'), 'project')
+  assert.equal(placed('n3'), 'project', 'a removed part has its lines at the base')
+  assert.equal(placed('n4'), 'project', 'a place too long to keep')
+  assert.equal(placed('n9'), 'project', 'a part the graph lacks')
+  assert.equal(placed('../../etc/passwd:3'), 'project')
+  assert.equal(placed('n1', null), 'project', 'a graph with no parts')
+})
+
+test('at most five items go with a score, one that does not hold is left out, and a score with none says nothing of them', () => {
+  assert.equal(withItems(Array.from({ length: 7 }, () => raise('n1'))).items?.length, 5)
+  const wrong = [{ do: ' ' }, { why: 7 }, { gain: 0 }, { gain: 2.5 }, { gain: 10 }, { effort: 'huge' }]
+  const broken = [null, 'x', ...wrong.map((more) => raise('n1', more))]
+  assert.deepEqual(withItems([...broken, raise('n2')]).items?.map(({ at }) => at), ['db/migrate/1_add.rb:3'])
+  assert.equal(withItems([raise('n1', { do: 'One\nline.' })]).items?.[0]?.do, 'One line.')
+  for (const none of [undefined, [], broken, 'x']) assert.equal('items' in withItems(none), false)
+})
+
+test('a score a rule set says so, and only by that very mark', () => {
+  const marked = (byRule: unknown) => {
+    const scores = { ...ENGINE_NEEDS.scores, visibility: { ...answer(3), byRule } }
+    return engineNeeds({ needs: { ...ENGINE_NEEDS, scores } })!.scores.visibility!
+  }
+  assert.equal(marked(true).byRule, true)
+  for (const other of [undefined, false, 'true', 1]) assert.equal('byRule' in marked(other), false, String(other))
+})
+
 test("Hobkin's own scores are named as Hobkin's, with what is still missing and the commit they were made at", () => {
   const review = { kind: 'feature', rate: 8.2, scores: { coverage: answer(9), proof: answer(8), safety: answer(9), visibility: answer(7), rollback: answer(8) }, floors: [], missing: 'A request test.', head: HEAD, stale: false }
 
@@ -59,6 +106,66 @@ test("the project's monitoring and way back, from Hobkin's readiness record, are
   assert.deepEqual(monitoringLines({ at: '2026-11-20T10:00:00.000Z', parts }, words), ['Error tracking: Sentry gets every exception.', 'Alerts: not in place: No alert reaches the user.', 'Rollback: Revert the merge and deploy: ten minutes.'])
   assert.equal(monitoringLines({ at: null, parts }, words), undefined, 'never recorded: nothing is known of it')
   assert.equal(monitoringLines(null, words), undefined)
+})
+
+const PART_WORDS = {
+  errors: 'Error tracking', slowQueries: 'Slow queries', performance: 'Performance metrics', logs: 'Searchable logs', alerts: 'Alerts',
+  rollback: 'Rollback', deploy: 'Deploy', tests: 'Tests',
+}
+const READ_AT = '2026-12-28T10:00:00.000Z'
+/** The parts of a project no readiness run looked at, with what Hobkin found itself: its tests and its way back. */
+const unread = { state: 'todo', line: 'Not checked yet.' }
+const ownBar = {
+  tests: { state: 'done', line: '3,944 tests and the type check pass at 1e451a3.', by: 'hobkin' },
+  errors: unread, slowQueries: unread, performance: { state: 'doing', line: 'Its readiness run sets this up.' }, logs: unread, alerts: unread,
+  rollback: { state: 'done', line: 'Reverting its last merge comes out clean.', by: 'hobkin' },
+  deploy: unread,
+}
+
+test("a project's monitoring is known only once a readiness run recorded a part of it, whatever Hobkin found of its tests and its way back", () => {
+  const lines = (more: object = {}) => monitoringLines({ at: READ_AT, parts: { ...ownBar, ...more } }, PART_WORDS)
+  const tests = { ...ownBar.tests, recorded: true }
+  assert.equal(lines(), undefined)
+  assert.equal(lines({ tests, deploy: { state: 'done', line: 'Kamal, from main.', recorded: true } }), undefined, 'nor by a record of the rest')
+  const said = { state: 'doing', line: 'A run is at work on it.' }
+  assert.equal(lines({ tests, errors: said }), undefined, 'nor by what is said of a part no run recorded')
+
+  const errors = { state: 'done', line: 'Sentry gets every exception.', recorded: true }
+  assert.deepEqual(lines({ errors }), [
+    'Error tracking: Sentry gets every exception.',
+    'Slow queries: not checked yet.',
+    'Performance metrics: not checked yet.',
+    'Searchable logs: not checked yet.',
+    'Alerts: not checked yet.',
+    'Rollback: Reverting its last merge comes out clean.',
+    'Deploy: not checked yet.',
+  ])
+  // An older Hobkin marks no part, so its lines say which were recorded.
+  const { recorded: _recorded, ...unmarked } = errors
+  assert.equal(lines({ errors: unmarked })?.[0], 'Error tracking: Sentry gets every exception.')
+})
+
+test('the Reviewer is told which monitoring the change itself puts in place, and a part the project has no use for is said as not needed', () => {
+  const parts = {
+    errors: { state: 'pr', line: 'Sentry in config/initializers/sentry.rb.', branch: 'hobkin/a1-sentry', item: 'a1', recorded: true },
+    slowQueries: { state: 'done', line: 'It has no database.', notApplicable: true, recorded: true },
+    performance: { state: 'doing', line: 'A timer on each job.', branch: 'hobkin/b2-timers', item: 'b2', recorded: true },
+    alerts: { state: 'user', line: 'Add the Sentry key', branch: 'hobkin/a1-sentry', item: 'a1', recorded: true },
+  }
+  const told = (item?: string) => monitoringLines({ at: READ_AT, parts }, PART_WORDS, item)
+  assert.deepEqual(told('a1'), [
+    'Error tracking: this change puts it in place: Sentry in config/initializers/sentry.rb.',
+    'Slow queries: not needed: It has no database.',
+    'Performance metrics: not in place: A timer on each job.',
+    'Alerts: this change puts it in place, once the user takes one step: Add the Sentry key',
+  ])
+  assert.deepEqual(told('b2')?.slice(0, 3), [
+    'Error tracking: not in place: Sentry in config/initializers/sentry.rb.',
+    'Slow queries: not needed: It has no database.',
+    'Performance metrics: this change puts it in place: A timer on each job.',
+  ])
+  assert.equal(told()?.[0], 'Error tracking: not in place: Sentry in config/initializers/sentry.rb.', 'a change of no item puts nothing in place')
+  assert.ok(monitoringLines({ at: READ_AT, parts: { errors: { ...parts.errors, line: 'x'.repeat(400) } } }, PART_WORDS, 'a1')![0]!.length <= 200)
 })
 
 /** A home with a review of the shop's change at HEAD, its change review finished with `graph`. */
@@ -131,6 +238,16 @@ test('a legacy baseline without a runner verdict cannot answer a review or publi
   }
 })
 
+test('what would raise a score goes to Work alone: a window, which has no place for it, is not sent it', (t) => {
+  const scores = { ...ENGINE_NEEDS.scores, coverage: { ...answer(5), items: [raise('n1')] } }
+  const reviews = reviewed(t, { nodes: PARTS, needs: { ...ENGINE_NEEDS, scores } })
+  const kept = reviews.assessments.needsOf({ kind: 'change', slug: 'shop', item: 'a1' }, HEAD)!
+  assert.equal(kept.scores.coverage?.items?.length, 1)
+  for (const needs of [reviews.status('change:shop:a1').needs, reviews.list().reviews[0]?.needs]) {
+    assert.deepEqual(needs, [{ ...kept, scores: { ...kept.scores, coverage: answer(5) } }])
+  }
+})
+
 test('a replacement that has not reached its checkout cannot republish the previous grade', async (t) => {
   const target = { kind: 'change' as const, slug: 'shop', item: 'a1' }
   const base = 'b'.repeat(40)
@@ -183,7 +300,7 @@ test('a change review whose tests did not run holds back no verdict: a pull requ
     const sent: unknown[][] = []
     const reviews = new Reviews({
       store: reviewStore(root),
-      sources: { change: { head: async () => head, read: async () => Promise.reject(new Error('no')) }, pull: { head: async () => null, read: async () => Promise.reject(new Error('no')) } },
+      sources: { change: { head: async () => head, read: async () => Promise.reject(new Error('no')) }, pull: { head: async () => head, start: async () => base, read: async () => Promise.reject(new Error('no')) } },
       work: () => ({ workAction: async (...args: unknown[]) => (sent.push(args), { message: 'Hobkin merged it.' }) }),
       card: () => ({ landing: 'merge', yes: 'Merge it on this machine.', branch: null, pr: null }),
       gh: async (args): Promise<GhOutcome> => {

@@ -6,8 +6,8 @@
  */
 import { readFileSync } from 'node:fs'
 import { evaluateProofDecision, type ProofDecisionInput } from './decision.ts'
-import { isTestPath } from './triage.ts'
-import { changesOnlyModels, isModelFile, modelsOf, modelCheckWords } from './tla.ts'
+import { isDocument, isTestPath } from './triage.ts'
+import { changesOnlyModels, isModelCompanion, isModelFile, modelsOf, modelCheckWords } from './tla.ts'
 import { readRatings } from './model.ts'
 import { NEED_CRITERIA, NEED_KINDS } from './types.ts'
 import type { Answered, ChangedFile, CiPass, ModelCheck, NeedCriterion, NeedKind, NeedScore, NotRated, Proof, ReviewNeeds, ReviewNode, ScorePathItem, TestRun } from './types.ts'
@@ -52,6 +52,11 @@ export interface NeedsFacts {
   conformance?: boolean
   /** Every changed file is documentation and nothing that runs, builds or generates names it: nothing runs differently. */
   onlyUnread: boolean
+  /**
+   * The files of a change of only tests, or of only models, that something else may load: a helper, a fixture or a config in a
+   * test folder, code kept in a folder named like one, or an agent's prompt. With one of them, what runs may have changed.
+   */
+  mayRun?: string[]
   /** Models of the change whose check broke a rule at this commit. */
   brokenModels: string[]
   /** Models of the change with no check that held or broke at this commit. */
@@ -101,6 +106,8 @@ const PROVEN = new Set(['lifecycle-observed', 'lifecycle', 'isolated'])
  * clearing floors or eligibility without local revert-tested proof.
  */
 const CI_CAP = 4
+/** A test by its own name, or its snapshot. `isTestPath` takes every file a test folder holds, and code may load some of those. */
+const NAMED_TEST = /\.(test|spec)\.[cm]?[jt]sx?(\.snap)?$|_(test|spec)\.rb$|(^|\/)test_[^/]+\.py$|_test\.(py|go|exs)$|(^|\/)tests\/[^/]+\.rs$/
 const PARSER_UNAVAILABLE = /parser unavailable|nothing here can check that .+ still parses|does not parse here|no parser/i
 const fileOf = (path: string) => path.split('/').filter(Boolean).at(-1) ?? path
 
@@ -118,6 +125,10 @@ function named(names: readonly string[]): string {
 /** Whether names that are said as `named` says them are more than one. */
 const several = (names: readonly string[]) => names.map(oneLine).filter(Boolean).length > 1
 
+/** Whether nothing that runs changed: tests, models or notes alone, with no file among them that something else may load. */
+const nothingRuns = ({ onlyTests, onlyModels, onlyUnread, mayRun }: Pick<NeedsFacts, 'onlyTests' | 'onlyModels' | 'onlyUnread' | 'mayRun'>) =>
+  (Boolean(onlyTests) || onlyModels || onlyUnread) && !mayRun?.length
+
 /** What the caps read, from the review's parts as rated, the change's files, the model checks and the monitoring given. */
 export function needsFacts({ nodes, files, checks, monitoring, onlyUnread = false, runs = [], passedInCi = [], proofCoverage, specs: atHead = [] }: { specs?: readonly string[]; proofCoverage?: ReviewNeeds['proofCoverage']; nodes: readonly ReviewNode[]; runs?: readonly TestRun[]; /** The test files left to CI, which ran and passed each at this commit (spec 098). */ passedInCi?: readonly CiPass[]; files: readonly ChangedFile[]; checks: readonly ModelCheck[]; monitoring: boolean; onlyUnread?: boolean }): NeedsFacts {
   const paths = files.map((file) => file.path)
@@ -128,6 +139,11 @@ export function needsFacts({ nodes, files, checks, monitoring, onlyUnread = fals
   const checkOf = (spec: string) => checks.find((check) => check.spec === spec)
   const onlyTests = paths.length > 0 && paths.every(isTestPath)
   const onlyModels = changesOnlyModels(paths, modelPaths)
+  // A renamed file was something else before, so that counts too, and one whose old place nobody says may have been anything.
+  const touched = files.flatMap((file) => (file.status === 'renamed' ? [file.path, file.oldPath ?? ''] : [file.path]))
+  const runsNothing = (path: string) =>
+    onlyTests ? NAMED_TEST.test(path) : isModelFile(path, modelPaths) || isModelCompanion(path, modelPaths) || isDocument(path)
+  const mayRun = onlyTests || onlyModels ? touched.filter((path) => !runsNothing(path)) : []
   const evidence: NonNullable<NeedsFacts['evidence']> = Object.create(null)
   for (const node of parts) {
     evidence[`${node.id}:proof`] = { criteria: ['coverage', 'proof'], text: `${node.symbol}: ${node.facts.proof.value}; ${node.facts.proof.evidence}` }
@@ -151,7 +167,9 @@ export function needsFacts({ nodes, files, checks, monitoring, onlyUnread = fals
     evidence[path] = { criteria: onlyTests || onlyModels ? ['coverage', 'proof', 'safety', 'rollback'] : isTestPath(path) ? ['coverage', 'proof'] : [], uncertain: !check && !inCi && (Boolean(own?.not_run) || (own?.outcome !== 'passed' && own?.outcome !== 'failed')), text: `${path}: ${result}; ${onlyModels ? 'model evidence, not an implementation test' : 'test changes, not branch coverage'}. Reverting restores the previous check.` }
   }
   if (proofCoverage) evidence.conformance = { criteria: ['coverage', 'proof'], text: `Native Review matched ${proofCoverage.spec} to ${proofCoverage.models.join(', ')} and observed passing real trace and negative-control cases in ${proofCoverage.tests.join(', ')}.` }
-  if (monitoring) evidence.monitoring = { criteria: ['visibility'], text: 'Use the supplied project monitoring, not CI results.' }
+  if (monitoring && !nothingRuns({ onlyTests, onlyModels, onlyUnread, mayRun })) {
+    evidence.monitoring = { criteria: ['visibility'], text: 'Use the supplied project monitoring, not CI results.' }
+  }
   if (onlyUnread) evidence.unread = { criteria: ['coverage', 'proof', 'safety', 'rollback'], text: `No runtime, build or generator consumer found for ${paths.join(', ')}.` }
   const placeOf = ({ id, symbol, path, lines, changed_lines }: ReviewNode): GapPlace => ({ id, symbol, path, lines, changed_lines })
   const byChange = definitions.filter((node) => !(PROVEN.has(node.facts.proof.value) && node.extras.testChangedWithIt))
@@ -211,6 +229,7 @@ export function needsFacts({ nodes, files, checks, monitoring, onlyUnread = fals
     ...(proofCoverage ? { conformance: true } : {}),
     onlyTests,
     onlyUnread,
+    ...(mayRun.length ? { mayRun } : {}),
     brokenModels: specs.filter((spec) => checkOf(spec)?.result === 'violated').map(fileOf),
     uncheckedModels: specs.filter((spec) => !['holds', 'violated'].includes(checkOf(spec)?.result ?? '')).map(fileOf),
     ...(broken.length ? { broken } : {}),
@@ -242,14 +261,14 @@ function capsOf(facts: NeedsFacts): Partial<Record<NeedCriterion, { most: number
   }
   if (facts.high.length) caps.safety = { most: 5, why: `${named(facts.high)} ${several(facts.high) ? 'are' : 'is'} rated high` }
   if (facts.undoNone.length) caps.rollback = { most: 4, why: `nothing undoes ${named(facts.undoNone)}` }
-  // With no monitoring known visibility is set by rule (`capNeeds`). With monitoring given, whether it covers
-  // a part that writes data or runs at load is the Reviewer's to judge: the prompt asks for 4 or less where it does not.
+  // Where nothing that runs changed, or no monitoring is known, visibility is set by rule (`visibilityByRule`). Else whether the monitoring
+  // covers a part that writes data or runs at load is the Reviewer's to judge: the prompt asks for 4 or less where it does not.
   return caps
 }
 
 /** Refuse unsupported numbers, rather than inventing a replacement for a false premise. */
 function unsupportedScore(criterion: NeedCriterion, score: NeedScore, facts: NeedsFacts): string | null {
-  if (!facts.evidence || (criterion === 'visibility' && !facts.monitoring)) return null
+  if (!facts.evidence || (criterion === 'visibility' && visibilityByRule(facts))) return null
   const cited = (score.facts ?? []).map((id) => Object.hasOwn(facts.evidence!, id) ? facts.evidence![id] : undefined)
   if (!cited.length || cited.some((fact) => !fact?.criteria.includes(criterion))) return 'cite measured rating_evidence for this criterion; CI or an unaccepted finding is not proof'
   if (criterion === 'safety' && score.score <= 5 && !cited.some((fact) => fact?.highRisk || fact?.uncertain)) return 'a safety score of 5 or less needs an established break, irreversible effect, or explicitly cited uncertainty; not an invented failure'
@@ -271,6 +290,12 @@ function heldTo(kept: NeedScore, cap: { most: number; why: string } | undefined)
 
 /** The rating visibility gets when no monitoring is known: a stated rule, never the Reviewer's guess (spec 063). */
 export const VISIBILITY_BY_RULE: NeedScore = { score: 3, evidence: 'no monitoring is known for this project, so a regression would not show', byRule: true }
+/** The rating visibility gets when nothing that runs changed, whatever is known of the monitoring (spec 106). */
+const NOTHING_TO_SHOW: NeedScore = { score: 10, evidence: 'nothing that runs changed, so there is no regression to show', byRule: true }
+
+/** Visibility where a rule sets it, so the Reviewer is neither asked for it nor listened to. None where the Reviewer rates it. */
+const visibilityByRule = (facts: NeedsFacts): NeedScore | undefined =>
+  nothingRuns(facts) ? NOTHING_TO_SHOW : facts.monitoring ? undefined : VISIBILITY_BY_RULE
 
 /** The most items a score's path to 10 has. */
 export const MOST_ITEMS = 5
@@ -324,7 +349,7 @@ function gapsOf(facts: NeedsFacts, caps: ReturnType<typeof capsOf>): Partial<Rec
       words: (names) => ({ do: clipped(`Give ${named(names)} a way back: a reverse migration, a flag or a step that undoes ${several(names) ? 'them' : 'it'}.`), why: clipped(`Nothing undoes ${named(names)}, so a bad deploy cannot be rolled back.`) }),
     }
   }
-  if (!facts.monitoring) {
+  if (!facts.monitoring && !nothingRuns(facts)) {
     gaps.visibility = {
       cap: { most: VISIBILITY_BY_RULE.score, why: VISIBILITY_BY_RULE.evidence },
       places: [PROJECT],
@@ -393,13 +418,16 @@ export const DEFAULT_RATING_TRIES = 3
 /**
  * The Reviewer's answers to the user's questions, held to what the review measured, at the review's commit. With no
  * monitoring known a visibility score the Reviewer gave is a guess: it is not kept, and `problems` says so. Visibility
- * is then 3 by rule and says so, which keeps the general rate. Every other rating is the Reviewer's, never invented.
+ * is then 3 by rule and says so, which keeps the general rate. Where nothing that runs changed it is 10 by rule, for the
+ * question does not apply. Every other rating is the Reviewer's, never invented.
  */
 export function capNeeds(answered: Answered, facts: NeedsFacts, head: string, problems: string[] = [], decisionContext?: DecisionContext): ReviewNeeds {
   const caps = capsOf(facts)
+  const ruled = visibilityByRule(facts)
   const given = Object.entries(answered.scores).filter(([criterion, score]) => {
-    if (criterion === 'visibility' && !facts.monitoring) {
-      problems.push('needs.scores.visibility: a visibility rating was given with no monitoring known, and was not kept')
+    if (criterion === 'visibility' && ruled) {
+      const where = nothingRuns(facts) ? 'where nothing that runs changed' : 'with no monitoring known'
+      problems.push(`needs.scores.visibility: a visibility rating was given ${where}, and was not kept`)
       return false
     }
     const reason = unsupportedScore(criterion as NeedCriterion, score!, facts)
@@ -409,15 +437,28 @@ export function capNeeds(answered: Answered, facts: NeedsFacts, head: string, pr
   })
   const gaps = gapsOf(facts, caps)
   const held = given.map(([criterion, kept]) => [criterion, pathOf(heldTo(kept!, caps[criterion as NeedCriterion]), gaps[criterion as NeedCriterion])] as const)
-  const byRule = facts.monitoring ? [] : ([['visibility', pathOf(VISIBILITY_BY_RULE, gaps.visibility)]] as const)
+  const byRule = ruled ? ([['visibility', pathOf(ruled, gaps.visibility)]] as const) : []
   const scores = Object.fromEntries(NEED_CRITERIA.flatMap((criterion) => [...held, ...byRule].filter(([name]) => name === criterion)))
   const decision = evaluateProofDecision({ head, facts, ...(answered.missing ? { missing: answered.missing } : {}), ...decisionContext })
   return { ...answered, scores, head, by: 'change-review', monitoring: facts.monitoring ? 'given' : 'unknown', decision }
 }
 
-/** Strips a prior cap suffix so an already-accepted score can be re-capped cleanly after CI check refresh or revocation. */
+/**
+ * What the Reviewer and the lanes wrote would raise a score, without what Hobkin's rule made of it. The rule's own items go, since they are written
+ * anew, and one that took the place of a gap the review measured is worth its share of what the score itself lost again.
+ */
+function writtenItems({ items = [], score, capped }: NeedScore): ScorePathItem[] {
+  const written = items.filter(({ by }) => by !== 'rule')
+  const tookOver = written.filter(({ lifts }) => lifts)
+  const left = 10 - (capped?.from ?? score) - gainOf(written.filter(({ lifts }) => !lifts))
+  return written.map(({ lifts, ...item }) => (lifts ? { ...item, gain: Math.max(1, Math.floor(left / tookOver.length)) } : item))
+}
+
+/** An already-accepted score as it was before any cap, so it can be capped anew after its CI checks came in or were revoked. */
 function unwrapScore(kept: NeedScore): NeedScore {
-  const { capped, items: _items, explains: _explains, byRule: _byRule, ...rest } = kept
+  const { capped, items: _items, explains: _explains, byRule: _byRule, ...bare } = kept
+  const items = writtenItems(kept)
+  const rest = items.length ? { ...bare, items } : bare
   if (!capped) return rest
   const suffix = ` Capped at ${kept.score}: ${oneLine(capped.why)}.`
   const evidence = rest.evidence.endsWith(suffix) ? rest.evidence.slice(0, -suffix.length).trimEnd() : rest.evidence.replace(/\s+Capped at \d+: .*\.$/, '').trimEnd()
@@ -428,16 +469,20 @@ function unwrapScore(kept: NeedScore): NeedScore {
  * Re-applies measured caps, paths to 10, and deterministic `ProofDecision` onto an existing saved `ReviewNeeds`
  * without calling a model (for example, after hosted CI checks settle or revoke `ci-passed`).
  */
-export function reapplyNeedsCaps(existing: ReviewNeeds, facts: NeedsFacts, decisionContext?: DecisionContext): ReviewNeeds {
+export function reapplyNeedsCaps(existing: ReviewNeeds, seen: NeedsFacts, decisionContext?: DecisionContext): ReviewNeeds {
+  // The commit is the same, so what the review found of its files still holds, though the caller does not search again for who reads them.
+  const ranNothing = existing.scores.visibility?.byRule && existing.scores.visibility.score === NOTHING_TO_SHOW.score
+  const facts = ranNothing && !seen.onlyTests && !seen.onlyModels ? { ...seen, onlyUnread: true } : seen
   const caps = capsOf(facts)
   const gaps = gapsOf(facts, caps)
   const scores: Partial<Record<NeedCriterion, NeedScore>> = {}
   for (const criterion of NEED_CRITERIA) {
-    if (criterion === 'visibility' && !facts.monitoring) {
-      scores.visibility = pathOf(VISIBILITY_BY_RULE, gaps.visibility)
+    const kept = existing.scores[criterion]
+    const ruled = criterion !== 'visibility' ? undefined : ranNothing ? kept : visibilityByRule(facts)
+    if (ruled) {
+      scores[criterion] = pathOf(ruled, gaps[criterion])
       continue
     }
-    const kept = existing.scores[criterion]
     if (!kept) continue
     const raw = unwrapScore(kept)
     const cap = caps[criterion] ?? (criterion === 'coverage' && raw.score >= 9 && (facts.unproven.length || facts.coverageGaps?.length) ? { most: 8, why: `unproven parts or branch gaps remain: ${named([...facts.unproven, ...(facts.coverageGaps ?? [])])}` } : undefined)
@@ -457,12 +502,15 @@ export function reapplyNeedsCaps(existing: ReviewNeeds, facts: NeedsFacts, decis
   }
 }
 
-/** The ratings a review needs from the Reviewer: all five, or four when no monitoring is known and visibility is set by rule. */
-const requiredOf = (facts: NeedsFacts): NeedCriterion[] => NEED_CRITERIA.filter((criterion) => criterion !== 'visibility' || facts.monitoring)
+/** The ratings a review needs from the Reviewer: all five, or four where visibility is set by rule. */
+const requiredOf = (facts: NeedsFacts): NeedCriterion[] => NEED_CRITERIA.filter((criterion) => criterion !== 'visibility' || !visibilityByRule(facts))
 
 const MOST_OF_REVIEW = 30_000
 /** How the Reviewer writes a score's path to 10 (spec 088), read only by this code, so `review.md` stays as it was. */
 const TO_TEN = () => readFileSync(new URL('../prompts/to-ten.md', import.meta.url), 'utf8')
+/** How `review.md` has the Reviewer rate visibility. What a project watches is read many ways, and a narrow call has none of `review.md`. */
+const VISIBILITY = () =>
+  readFileSync(new URL('../prompts/review.md', import.meta.url), 'utf8').split('\n').filter((line) => line.startsWith('- `visibility`'))
 
 /** What the narrow call is told, and what it asks for: only the ratings that are missing. */
 function ratingsRequest({ held, missing, paths, kind, review, monitoring, attempt, of, facts, locations }: { facts: NeedsFacts; held: Answered['scores']; missing: readonly ('kind' | NeedCriterion)[]; paths: readonly NeedCriterion[]; kind?: NeedKind; review: string; monitoring?: readonly string[]; attempt: number; of: number; locations?: ReadonlySet<string> }) {
@@ -472,6 +520,7 @@ function ratingsRequest({ held, missing, paths, kind, review, monitoring, attemp
     'For each name in `paths`, give the score and evidence you gave in `given` again, with its `items`: what would make it 10. The number you gave first is kept.',
     'Never give a rating that is not in `missing` or `paths`. Answer with one JSON object: {"needs":{"kind":"<one of ' + NEED_KINDS.join(', ') + '>","scores":{"<name>":{"score":7,"evidence":"one line","facts":["rating_evidence key"],"items":[{"at":"' + examplePlace + '","do":"one line","why":"one line","gain":2,"effort":"small"}]}}}}. The kind is needed only when `missing` names it.',
     ...(facts.evidence ? ['For each score in `missing`, cite `rating_evidence` keys whose `criteria` include that score.'] : []),
+    ...(missing.includes('visibility') || paths.includes('visibility') ? VISIBILITY() : []),
     TO_TEN(),
     ...(!locations?.size ? ['There are no mapped item locations. Only `at: "project"` is accepted. Use it for genuine project-level items; never invent a location or item.'] : []),
   ].join('\n')
@@ -492,8 +541,8 @@ export type AskRatings = (call: { attempt: number; of: number; system: string; p
  * The five ratings of a review, always (spec 063). What the Reviewer's answer lacks, a missing score or one that did
  * not hold, is asked again if it can be supported, in a narrow call at most `tries` times and never once more than
  * needed. A score the Reviewer gave is never replaced. After the last try what is missing stays
- * missing and `notRated` says how many tries and why: never a guessed number. Only visibility with no monitoring
- * known is set by rule, and says so.
+ * missing and `notRated` says how many tries and why: never a guessed number. Only visibility is set by rule, with no
+ * monitoring known or where nothing that runs changed, and says so.
  */
 export async function rateNeeds(input: {
   answered?: Answered
@@ -593,4 +642,23 @@ export async function rateNeeds(input: {
   const whyUnasked = unsupported.length ? `no measured rating evidence supports ${lacking(unsupported)}` : ''
   const why = [whyAsked, whyUnasked].filter(Boolean).join('; ')
   return { ...(needs ? { needs } : {}), notRated: { tries: tried, missing, why } }
+}
+
+/**
+ * Visibility alone, for a finished review made while nothing was known of its project's monitoring, now that something is
+ * (spec 106): the narrow call, told what the review found, at most `tries` times. `facts` are the review's with the monitoring
+ * handed in. Where nothing that runs changed the rule answers and nobody is asked. Null when no answer held.
+ */
+export async function rateVisibility({
+  kind,
+  facts,
+  ...call
+}: { kind: NeedKind; facts: NeedsFacts; monitoring: readonly string[] } & Pick<
+  Parameters<typeof rateNeeds>[0],
+  'head' | 'review' | 'tries' | 'ask' | 'problems' | 'locations'
+>): Promise<NeedScore | null> {
+  // Only what has measured evidence is ever asked for, so with that of visibility alone no other rating is.
+  const evidence = Object.fromEntries(Object.entries(facts.evidence ?? {}).filter(([, { criteria }]) => criteria.includes('visibility')))
+  const { needs } = await rateNeeds({ ...call, answered: { kind, scores: {} }, facts: { ...facts, evidence } })
+  return needs?.scores.visibility ?? null
 }

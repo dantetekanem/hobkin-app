@@ -50,3 +50,6 @@ export function sampleReviewSource(): ReviewSource {
     },
   }
 }
+
+/** The sample as a pull request's own source, which also says where the change starts: an approval is sent for that comparison alone. */
+export const samplePullSource = (): ReviewSource => ({ ...sampleReviewSource(), start: async () => load().change.base })

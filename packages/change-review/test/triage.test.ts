@@ -81,6 +81,31 @@ test('every file lands in exactly one bucket with its treatment', () => {
   assert.equal(locales.paths.length, 3)
 })
 
+test('code is read as code whatever its folder or its name, and what a build reads is no document', () => {
+  const said: Record<string, [string, string]> = {
+    'docs/app.js': ['code', 'scan'],
+    'apps/docs/src/checkout.ts': ['code', 'scan'],
+    'documentation/build.py': ['code', 'scan'],
+    'src/notice.tsx': ['code', 'scan'],
+    'lib/license.rb': ['code', 'scan'],
+    'docs/_config.yml': ['config', 'scan'],
+    'CMakeLists.txt': ['config', 'scan'],
+    'runtime.txt': ['config', 'scan'],
+    'constraints.txt': ['dependency', 'scan'],
+    'requirements-dev.txt': ['dependency', 'scan'],
+    'docs/index.html': ['docs', 'skip'],
+    'docs/site.css': ['docs', 'skip'],
+    'docs/guide.md': ['docs', 'skip'],
+    'notes.txt': ['docs', 'skip'],
+    'LICENSE': ['docs', 'skip'],
+  }
+  const result = triage(meta(Object.keys(said).map((path) => file(path, 5, 1))))
+  for (const [path, [kind, treatment]] of Object.entries(said)) {
+    const [bucket] = bucketOf(result, path)
+    assert.deepEqual([bucket!.kind, bucket!.treatment], [kind, treatment], path)
+  }
+})
+
 test('a folder deleted ten times over is a removal bucket, never read', () => {
   const files = [
     ...Array.from({ length: 12 }, (_, index) => file(`app/legacy/tax_engine/part_${index}.rb`, 0, 400, { status: 'deleted' })),

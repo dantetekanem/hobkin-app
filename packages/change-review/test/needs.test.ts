@@ -105,6 +105,96 @@ test('a pull request is rated the same way, with monitoring unknown when none is
   assert.deepEqual(problems, ['needs.scores.visibility: a visibility rating was given with no monitoring known, and was not kept'])
 })
 
+// ───────────────────────── Nothing that runs changed (spec 106 A10) ─────────────────────────
+
+const nothingToShow = { score: 10, evidence: 'nothing that runs changed, so there is no regression to show', byRule: true }
+
+test('where nothing that runs changed, visibility is 10 by rule with no items, whatever is known of the monitoring and whatever the Reviewer said', () => {
+  for (const only of [{ onlyTests: true }, { onlyModels: true }, { onlyUnread: true }]) {
+    for (const monitoring of [true, false]) {
+      const measured = facts({ ...only, monitoring, proven: 0 })
+      const problems: string[] = []
+      const needs = capNeeds(answered(), measured, HEAD, problems)
+      assert.deepEqual(needs.scores.visibility, nothingToShow)
+      assert.deepEqual(problems, ['needs.scores.visibility: a visibility rating was given where nothing that runs changed, and was not kept'])
+      assert.deepEqual(Object.keys(needs.scores), ['coverage', 'proof', 'safety', 'visibility', 'rollback'])
+      assert.equal(needs.monitoring, monitoring ? 'given' : 'unknown', 'it still says what was known')
+      assert.deepEqual(reapplyNeedsCaps(needs, measured).scores.visibility, nothingToShow, 'as when its checks settle')
+    }
+  }
+})
+
+test('a rule that found nothing to run still holds when the facts are read again without all the review knew', () => {
+  const unread = capNeeds(answered(), facts({ onlyUnread: true, monitoring: false }), HEAD)
+  assert.deepEqual(reapplyNeedsCaps(unread, facts({ monitoring: false })).scores.visibility, nothingToShow, 'the host reads no search of who names the files')
+  const unwatched = capNeeds(answered(), facts({ monitoring: false }), HEAD)
+  assert.equal(reapplyNeedsCaps(unwatched, facts({ monitoring: false })).scores.visibility!.score, 3, 'a change of code stays at the other rule')
+})
+
+test('notes nothing reads are held to no test of their own when their checks settle, as when they were reviewed', () => {
+  const notes = { onlyUnread: true, proven: 0, testsChanged: 0, monitoring: false }
+  const reviewed = capNeeds(answered(), facts(notes), HEAD)
+  const { onlyUnread: _unknown, ...seen } = notes
+  const settled = reapplyNeedsCaps(reviewed, facts(seen))
+  assert.deepEqual(settled.scores, reviewed.scores)
+  assert.equal(settled.decision?.proof, reviewed.decision?.proof)
+  // A change of code with no test is held to it however often its checks are read.
+  const code = capNeeds(answered(), facts(seen), HEAD)
+  assert.equal(reapplyNeedsCaps(code, facts(seen)).scores.proof!.score, 4)
+})
+
+test('what the Reviewer wrote would raise a score stays when its checks come in, and what Hobkin itself wrote is written anew', () => {
+  const total = { id: 'n1', symbol: 'total', path: 'src/total.js', lines: [1, 9] as [number, number] }
+  const places = { unproven: [total], unprovenByChange: [], undoNone: [] }
+  const written = (at: string, what: string) => ({ at, do: what, why: 'Nothing covers it.', gain: 1, effort: 'small' as const, by: 'reviewer' as const })
+  const items = [written('project', 'Test an empty cart.'), written('src/total.js:4', 'Test a refund.')]
+  const unproven = facts({ unproven: ['total'], proven: 0, places })
+  const saw = (needs: ReturnType<typeof capNeeds>) => needs.scores.coverage!.items!.map(({ do: what, gain, by, lifts }) => [what, gain, by, lifts?.most])
+
+  const capped = capNeeds(answered({ ...five, coverage: { ...score(8), items } }), unproven, HEAD)
+  assert.deepEqual(saw(capped), [['Test a refund.', 5, 'reviewer', 3], ['Test an empty cart.', 1, 'reviewer', undefined]])
+
+  // CI ran a test of it, which lifts the cap a little, then the review's own runs prove it, which takes the cap away.
+  const inCi = reapplyNeedsCaps(capped, { ...unproven, ciPassed: 1 })
+  assert.deepEqual(saw(inCi), [['Test a refund.', 4, 'reviewer', 4], ['Test an empty cart.', 1, 'reviewer', undefined]])
+  const proven = reapplyNeedsCaps(inCi, facts())
+  assert.deepEqual([proven.scores.coverage!.score, saw(proven)], [8, [['Test a refund.', 1, 'reviewer', undefined], ['Test an empty cart.', 1, 'reviewer', undefined]]])
+
+  // Where the Reviewer wrote nothing on a part, Hobkin's item says what closes its gap, and goes once the gap is closed.
+  const ruled = capNeeds(answered({ ...five, coverage: { ...score(8), items: [items[0]!] } }), unproven, HEAD)
+  assert.deepEqual(ruled.scores.coverage!.items!.map(({ by }) => by), ['rule', 'reviewer'])
+  assert.deepEqual(saw(reapplyNeedsCaps(ruled, facts())), [['Test an empty cart.', 1, 'reviewer', undefined]])
+})
+
+test('a change of tests, or of models and notes, alone has nothing that runs; one that also touches a helper, a fixture, a config or a prompt does', () => {
+  const rated = (...files: (string | { path: string; oldPath?: string })[]) => {
+    const changed = files.map((file) => {
+      const renamed = typeof file !== 'string' && 'oldPath' in file
+      const status = renamed ? ('renamed' as const) : ('modified' as const)
+      return { status, added: 1, deleted: 1, binary: false, ...(typeof file === 'string' ? { path: file } : file) }
+    })
+    const measured = needsFacts({ nodes: [], files: changed, checks: [], monitoring: true })
+    const { visibility } = capNeeds(answered({ ...five, visibility: { ...score(6), facts: ['monitoring'] } }), measured, HEAD).scores
+    assert.equal(Boolean(measured.evidence!.monitoring), !visibility?.byRule, 'the monitoring is evidence only where the Reviewer rates by it')
+    return visibility?.score
+  }
+  for (const alone of [
+    ['test/cart.test.ts', 'src/cart.spec.tsx', 'spec/models/cart_spec.rb', 'tests/test_cart.py', 'cart/cart_test.go', 'crate/tests/cart.rs'],
+    ['test/cart.test.ts', 'test/__snapshots__/cart.test.ts.snap'],
+    [{ path: 'test/cart.test.ts', oldPath: 'test/basket.test.ts' }],
+    ['_specs/tla/Review.tla', '_specs/tla/Review.cfg', 'docs/review.md'],
+  ]) assert.equal(rated(...alone), 10, JSON.stringify(alone))
+
+  for (const more of [
+    'src/cart.ts', 'test/helpers/cart.ts', 'spec/rails_helper.rb', 'test/fixtures/orders.json', 'test/tsconfig.json', 'vitest.config.ts',
+    'shared/spec/parse.ts',
+  ]) assert.equal(rated('test/cart.test.ts', more), 6, more)
+  assert.equal(rated('_specs/tla/Review.tla', 'src/prompts/review.md'), 6, "an agent's prompt runs, though it is Markdown")
+  assert.equal(rated({ path: 'test/cart.test.ts', oldPath: 'src/cart.ts' }), 6, 'code that became a test ran before')
+  assert.equal(rated({ path: 'test/cart.test.ts', oldPath: '' }), 6, 'nobody says what it was')
+  assert.equal(rated(), 6, 'no file named is not a change of tests')
+})
+
 test("a cap's words join the evidence as one clean line, whatever the names it gives look like", () => {
   const capped = capNeeds(answered(), facts({ high: [''], undoNone: ['', 'DropColumn\n  #change', '  '] }), 'abc123')!
   assert.equal(capped.scores.rollback!.capped!.why, 'nothing undoes DropColumn #change')

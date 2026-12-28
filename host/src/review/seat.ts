@@ -50,7 +50,7 @@ import { findGh, type GhCall } from './gh.ts'
 import { pullCheckout, pullHeadFetch, type PullTarget, type Say } from './pull-checkout.ts'
 import { Reviews, type Watched } from './reviews.ts'
 import type { RiskWork } from './risk-fix.ts'
-import { sampleReviewSource } from './sample-source.ts'
+import { samplePullSource } from './sample-source.ts'
 import { gitPublisher } from './publish.ts'
 import { changeSource, pullSource } from './sources.ts'
 import { reviewStore } from './store.ts'
@@ -287,6 +287,15 @@ export function hostReviews(seat: ReviewSeat): Reviews {
     const repo = `${target.owner}/${target.repo}`.toLowerCase()
     return seat.work()?.projects.find((project) => project.repo?.toLowerCase() === repo)?.slug ?? null
   }
+  /** The models a review asks, with each call's tokens kept in that review's folder (spec 058). */
+  const modelFor = (folder: string) =>
+    piModelRunner({
+      root: seat.root,
+      data: seat.data,
+      runtime: seat.runtime,
+      onAgentRequestFailure: seat.onAgentRequestFailure,
+      onUsage: (call) => recordUsage(folder, call),
+    })
   // The change review of each finished change and each pull request asked for (spec 032): their own tests run in a
   // review worktree, and the Reviewer and the blind check go to the tiers. Only a live host runs it: the scripted one
   // runs no tests and asks no model.
@@ -306,13 +315,14 @@ export function hostReviews(seat: ReviewSeat): Reviews {
         ...(checkout ? { pullRepo: (target, head, say) => checkout.repoFor(target, head, say) } : {}),
         // A code host's own tree, for a repository too large to check out whole (entry 15).
         hostTree: hosts.treeOf,
+        // A review made before anything was known of its project's monitoring has its visibility asked for again once something is (spec 106).
+        visibility: { monitoring: (target) => projectMonitoring(seat, target), model: modelFor, tries: () => triesOf(seat.work()?.yolo?.rules) },
         run: async (request) => {
-          // Each model call's tokens are kept beside the review it is for (spec 058).
-          const model = piModelRunner({ root: seat.root, data: seat.data, runtime: seat.runtime, onAgentRequestFailure: seat.onAgentRequestFailure, onUsage: (call) => recordUsage(request.out, call) })
+          const model = modelFor(request.out)
           // Hobkin's TLC runs at the head of the change's models, which the Reviewer weighs like tests that ran (050-tla-proofs).
           const modelChecks = await reviewModelChecks(request, { data: seat.data, log: seat.log })
           // What Hobkin's readiness record says of the project's monitoring and its way back, for the visibility rating (spec 058).
-          const monitoring = request.target.kind === 'change' ? projectMonitoring(seat, request.target.slug) : undefined
+          const monitoring = projectMonitoring(seat, request.target)
           const tries = triesOf(seat.work()?.yolo?.rules)
           // A named code host's checks are read through its own API, as the code host file names it. Hobkin's own change
           // whose branch has a pull request has its CI read through that pull request, at the change's commit (spec 087).
@@ -407,7 +417,7 @@ export function hostReviews(seat: ReviewSeat): Reviews {
         // The call-graph scan runs only where reviews are real, never for the scripted host.
         ...(assessments ? { vicinity: pullVicinity(assessments) } : {}),
       })
-    : sampleReviewSource()
+    : samplePullSource()
   // A published change merges on its host. The local branch can still point at a previous version.
   const changeHead = async (target: ReviewTarget) => {
     const change = target.kind === 'change' ? find(target.slug, target.item) : null
@@ -567,12 +577,15 @@ export function hostReviews(seat: ReviewSeat): Reviews {
 }
 
 /**
- * What Hobkin's readiness record says of a project's monitoring and its way back, in the lines the Reviewer is handed,
- * or undefined when Hobkin has no record of it. One that cannot be read is no monitoring known, and the log says why.
+ * What Hobkin's readiness record says of the monitoring and the way back of a change's project, in the lines its Reviewer is
+ * handed, or undefined when Hobkin has no record of it, as for a pull request. One that cannot be read is no monitoring known, and the
+ * log says why.
  */
-function projectMonitoring(seat: { data: () => string; log?: (line: string) => void }, slug: string): string[] | undefined {
+function projectMonitoring(seat: { data: () => string; log?: (line: string) => void }, target: ReviewTarget): string[] | undefined {
+  if (target.kind !== 'change') return undefined
+  const { slug, item } = target
   try {
-    return monitoringLines(readinessOf(seat.data(), slug), partWords)
+    return monitoringLines(readinessOf(seat.data(), slug), partWords, item)
   } catch (error) {
     seat.log?.(`Change review of ${slug}: its monitoring could not be read, so none is handed in: ${error instanceof Error ? error.message : String(error)}`)
     return undefined

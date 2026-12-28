@@ -46,6 +46,18 @@ test('a change that conflicts, is being brought up to date or is back at work is
   assert.deepEqual(line.waits.get('change:shop:c3'), { ahead: 0, why: 'An agent is working on it again, so its review waits until it finishes.' })
 })
 
+test('a reviewed change that has nothing to do until tomorrow stands behind the others, and keeps its place where nobody waits', () => {
+  const tried = (index: number) => (index < 3 ? { reviewed: true, tried: true } : {})
+
+  const line = lineOf(finished(5, tried), { now: NOW })
+  assert.deepEqual([...line.current], ['change:shop:c4', 'change:shop:c5', 'change:shop:c1'])
+  assert.deepEqual(line.waits.get('change:shop:c2'), { ahead: 3, why: 'Waits its turn: 3 ahead in Shop.' })
+
+  const urgent = lineOf(finished(4, (index) => ({ ...tried(index), grade: 'P0' })), { now: NOW, keep: 1 })
+  assert.deepEqual([...urgent.current], ['change:shop:c4'], 'being urgent gives it nothing to do either')
+  assert.deepEqual([...lineOf(finished(3, tried), { now: NOW }).current], ['change:shop:c1', 'change:shop:c2', 'change:shop:c3'])
+})
+
 test('a change that waited two days is taken next', () => {
   const changes = finished(6, (index) => (index === 5 ? { at: new Date(NOW - 49 * HOUR).toISOString() } : {}))
 

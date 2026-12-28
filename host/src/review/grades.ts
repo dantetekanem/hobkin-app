@@ -5,11 +5,14 @@
  * command takes none, and no command or tool of this app names the door, which only the host walks through.
  */
 import { withdrawGrades } from 'hobkin/src/cli/work/review-grades.mjs'
-import { NEED_LINE_LIMIT, NEED_NAMES, type NeedKind, type NeedName, type NeedScore, type ProofDecision, type ReviewNeeds } from '#shared/review/needs.ts'
+import { NEED_LINE_LIMIT, NEED_NAMES, type NeedItem, type NeedKind, type NeedName, type NeedScore, type ProofDecision, type ReviewNeeds } from '#shared/review/needs.ts'
 import { reviewIdOf, type ReviewTarget } from '#shared/review/ids.ts'
 import { cleanProse } from '#shared/review/prose.ts'
 
-/** What `recordGrades` takes (`assertReview` in Hobkin's `classified.mjs`): a kind, the full commit, each score with its line and facts, optional missing gap and deterministic proof decision. No rate. */
+/**
+ * What `recordGrades` takes (`assertReview` in Hobkin's `classified.mjs`): a kind, the full commit, each score with its line and facts, what would
+ * raise it and whether a rule set it, optional missing gap and deterministic proof decision. No rate.
+ */
 export interface Grades {
   base: string
   kind: NeedKind
@@ -27,6 +30,10 @@ export interface GradesRuntime {
 
 /** How a send ended: recorded, refused in the runtime's words, no door in this Hobkin, or not a record the host sends at all. */
 export type GradeOutcome = { state: 'recorded' } | { state: 'refused'; why: string } | { state: 'unavailable' } | { state: 'skipped'; why: string }
+
+/** The most things that would raise a score that Hobkin keeps of it. */
+const MOST_ITEMS = 5
+const raiseOf = ({ at, do: action, why, gain, effort }: NeedItem): NeedItem => ({ at, do: action, why, gain, effort })
 
 /** The ratings as the runtime takes them, or null when they are not the change review's own, complete, and at this commit. */
 export function gradesOf(needs: ReviewNeeds | null | undefined, head: string | null): Grades | null {
@@ -48,7 +55,14 @@ export function gradesOf(needs: ReviewNeeds | null | undefined, head: string | n
           })
           .slice(0, 64)
       : []
-    scores[name] = { score: given.score, evidence: given.evidence, ...(facts.length ? { facts } : {}) }
+    const items = (given.items ?? []).slice(0, MOST_ITEMS).map(raiseOf)
+    scores[name] = {
+      score: given.score,
+      evidence: given.evidence,
+      ...(facts.length ? { facts } : {}),
+      ...(items.length ? { items } : {}),
+      ...(given.byRule === true ? { byRule: true } : {}),
+    }
   }
   const missing = needs.missing ? cleanProse(needs.missing, NEED_LINE_LIMIT) : ''
   const proofCoverage = needs.kind === 'state-machine' && needs.proofCoverage && !missing && !needs.atOtherCommit && needs.decision?.eligibility !== 'held' ? needs.proofCoverage : undefined

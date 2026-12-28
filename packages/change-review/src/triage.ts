@@ -17,11 +17,14 @@ const LOCALE_FOLDER = /(^|\/)(locales?|i18n|lang|langs|translations?)\//
 const LOCALE_FILE = /\.(po|pot|xliff|xlf|arb|strings)$|(^|\/)res\/values-[^/]+\/strings\.xml$/
 const TEST = /(^|\/)(test|tests|spec|specs|__tests__|e2e)\/|\.(test|spec)\.[cm]?[jt]sx?$|_(test|spec)\.rb$|(^|\/)test_[^/]+\.py$|_test\.py$|_test\.go$/
 const MIGRATION = /(^|\/)db\/(migrate|data)\/|(^|\/)migrations?\/|(^|\/)db\/(schema\.rb|structure\.sql)$|(^|\/)schema\.prisma$/
-const DEPENDENCY = /(^|\/)(Gemfile|package\.json|requirements[^/]*\.txt|pyproject\.toml|setup\.py|setup\.cfg|go\.mod|Cargo\.toml|composer\.json|Podfile|mix\.exs|build\.gradle(\.kts)?|pom\.xml|[^/]+\.gemspec|[^/]+\.csproj)$/
+const DEPENDENCY = /(^|\/)(Gemfile|package\.json|(requirements|constraints)[^/]*\.txt|pyproject\.toml|setup\.py|setup\.cfg|go\.mod|Cargo\.toml|composer\.json|Podfile|mix\.exs|build\.gradle(\.kts)?|pom\.xml|[^/]+\.gemspec|[^/]+\.csproj)$/
 /** Agent instructions change what an agent does, so they are read like configuration, not skipped like prose. */
 const AGENT_TEXT = /(^|\/)(prompts?|skills?)\/.+\.md$|(^|\/)(SKILL|AGENTS|CLAUDE|GEMINI)\.md$/
-const DOCS = /\.(md|mdx|markdown|rst|adoc|txt)$|(^|\/)(docs?|documentation)\/|(^|\/)(LICENSE|CHANGELOG|README|NOTICE|AUTHORS|CONTRIBUTING)(\.[a-z]+)?$/i
-const CONFIG = /(^|\/)config\/|(^|\/)\.github\/workflows\/|(^|\/)\.[^/]*rc(\.[a-z]+)?$|\.(ya?ml|toml|ini|env|properties|conf)$|\.conf\.json$|(^|\/)(Dockerfile|docker-compose[^/]*|Procfile|Makefile|tsconfig[^/]*\.json)$|(^|\/)[^/]+\.config\.[cm]?[jt]s$/
+/** Prose by its own name. The name alone makes none of code: `notice.tsx` is a component, and a build reads `CMakeLists.txt`. */
+const DOCUMENT = /\.(md|mdx|markdown|rst|adoc|asciidoc|textile|rdoc|org)$|(?<!(^|\/)(CMakeLists|runtime))\.txt$|(^|\/)(LICENSE|CHANGELOG|README|NOTICE|AUTHORS|CONTRIBUTING)$/i
+/** The pages, styles and data a documentation folder shows. Code, scripts and settings kept there run like any other. */
+const DOCS_PAGE = /(^|\/)(docs?|documentation)\/.*\.(html?|css|json|csv|xml|tex)$/i
+const CONFIG = /(^|\/)config\/|(^|\/)\.github\/workflows\/|(^|\/)\.[^/]*rc(\.[a-z]+)?$|\.(ya?ml|toml|ini|env|properties|conf)$|\.conf\.json$|(^|\/)(Dockerfile|docker-compose[^/]*|Procfile|Makefile|CMakeLists\.txt|runtime\.txt|tsconfig[^/]*\.json)$|(^|\/)[^/]+\.config\.[cm]?[jt]s$/
 /** Words in a path that make a folder the one to read first among identical sites. */
 const SENSITIVE = /money|price|amount|tax|pay|charge|refund|billing|invoice|auth|password|token|secret|session|permission|tenant|account/i
 
@@ -33,6 +36,9 @@ export const isLockfile = (path: string): boolean => LOCKFILE.test(path)
 
 /** A test file by its path: a test folder, or a test's name such as `orders_spec.rb` or `cart.test.ts`. */
 export const isTestPath = (path: string): boolean => TEST.test(path)
+
+/** Prose by its path alone, which nothing runs unless something names it. An agent's prompt is Markdown too, and an agent runs by it. */
+export const isDocument = (path: string): boolean => DOCUMENT.test(path) && classify({ path, status: 'modified', added: 0, deleted: 0, binary: false }).kind === 'docs'
 
 interface Kinded {
   kind: BucketKind
@@ -60,7 +66,7 @@ function kindOfPath(path: string): BucketKind {
   if (MIGRATION.test(path)) return 'migration'
   if (DEPENDENCY.test(path)) return 'dependency'
   if (AGENT_TEXT.test(path)) return 'config'
-  if (DOCS.test(path)) return 'docs'
+  if (DOCUMENT.test(path) || DOCS_PAGE.test(path)) return 'docs'
   if (CONFIG.test(path)) return 'config'
   return 'code'
 }

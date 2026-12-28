@@ -49,12 +49,27 @@ export interface ProofDecision {
   exception?: { by: string; scope: string; reason: string; expiresAt: string }
 }
 
+/** One thing that would raise a score (spec 106). */
+export interface NeedItem {
+  /** `path:line` at the rated commit, or `project`. */
+  at: string
+  do: string
+  why: string
+  /** The points it adds, 1 to 9. */
+  gain: number
+  effort: 'small' | 'medium' | 'large'
+}
+
 /** One answer: a whole number from 1 to 10, and the one line of evidence it rests on, empty when none was given. */
 export interface NeedScore {
   score: number
   evidence: string
   /** Measured fact references cited for this score, when supplied by Change Review. */
   facts?: string[]
+  /** What would raise it. Only Work reads these, so a window is sent none. */
+  items?: NeedItem[]
+  /** A rule set it, and not the Reviewer. Only Work reads this. */
+  byRule?: true
 }
 
 export interface ReviewNeeds {

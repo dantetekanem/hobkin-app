@@ -7,6 +7,7 @@ import * as hobkinControls from 'hobkin/src/cli/work/controls.mjs'
 import * as hobkinStore from 'hobkin/src/cli/work/store.mjs'
 import type { ReviewNeeds } from '#shared/review/needs.ts'
 import { GradesBridge, gradesOf } from '../src/review/grades.ts'
+import { engineNeeds } from '../src/review/ratings.ts'
 import { temporaryDirectory } from './support.ts'
 
 /**
@@ -15,7 +16,8 @@ import { temporaryDirectory } from './support.ts'
  * ratings are handed in as a finished review holds them.
  */
 
-type Item = { id: string; review?: { by?: string; kind?: string; head?: string; scores?: Record<string, { score: number; evidence: string }> } }
+type Score = { score: number; evidence: string; items?: unknown; byRule?: unknown }
+type Item = { id: string; review?: { by?: string; kind?: string; head?: string; scores?: Record<string, Score> } }
 interface Store {
   fileItem: (root: string, slug: string, item: Record<string, unknown>) => { id: string }
   updateItem: (root: string, slug: string, id: string, change: Record<string, unknown>) => unknown
@@ -72,6 +74,27 @@ test('a finished review’s five ratings are kept by Hobkin as the change’s re
   const kept = itemNow()?.review
   assert.deepEqual({ by: kept?.by, kind: kept?.kind, head: kept?.head }, { by: 'change-review', kind: 'bug-fix', head })
   assert.deepEqual(Object.fromEntries(Object.entries(kept?.scores ?? {}).map(([name, { score }]) => [name, score])), { coverage: 9, proof: 8, safety: 9, visibility: 7, rollback: 9 })
+})
+
+test('what a review wrote would raise each score, and whose rule set one, reach the item from the graph the engine wrote', async (t) => {
+  const { root, slug, id, head, start, itemNow } = await world(t)
+  const score = (value: number, more: object = {}) => ({ score: value, evidence: 'Because.', ...more })
+  const kept = { do: 'Add a test of the empty cart.', why: 'No test runs it.', gain: 3, effort: 'small' }
+  const items = (at: string) => [{ at, ...kept, by: 'rule', lifts: { most: 5, why: 'no test' } }]
+  const visible = score(3, { byRule: true, items: items('project') })
+  const scores = { coverage: score(5, { items: items('n1') }), proof: score(8), safety: score(9), visibility: visible, rollback: score(9) }
+  const graph = {
+    nodes: [{ id: 'n1', path: 'cart.txt', lines: [1, 4], changed_lines: [2], change: 'modified' }],
+    needs: { kind: 'bug-fix', head, by: 'change-review', monitoring: 'unknown', scores },
+  }
+
+  const outcome = await new GradesBridge({ root: () => root }).send({ kind: 'change', slug, item: id }, { ...engineNeeds(graph)!, base: start }, head)
+
+  assert.deepEqual(outcome, { state: 'recorded' })
+  const { coverage, proof, visibility } = itemNow()!.review!.scores!
+  assert.deepEqual(coverage, score(5, { items: [{ at: 'cart.txt:2', ...kept }] }))
+  assert.deepEqual(visibility, score(3, { byRule: true, items: [{ at: 'project', ...kept }] }))
+  assert.deepEqual(proof, score(8))
 })
 
 test('starting a replacement review withdraws the old grade until that exact range is verified again', async t => {

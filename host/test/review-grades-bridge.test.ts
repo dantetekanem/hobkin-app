@@ -41,7 +41,7 @@ test('a finished review at the commit the change is at is recorded once, as the 
   assert.deepEqual([root, slug, item], ['/home/none', 'shop', 'c1'])
   // No rate, no floors, no marks of the engine: Hobkin works the rate out from the five.
   assert.deepEqual(Object.keys(sent as object).sort(), ['base', 'head', 'kind', 'scores'])
-  assert.deepEqual((sent as { scores: Record<string, unknown> }).scores.visibility, score(3))
+  assert.deepEqual((sent as { scores: Record<string, unknown> }).scores.visibility, { ...score(3), byRule: true }, 'but for the mark that a rule set it')
   assert.equal((sent as { head: string }).head, HEAD)
 
   // Looked at again at every refresh, it is told once.
@@ -81,6 +81,21 @@ test('a fresh review with different evidence at the same head replaces its previ
   const rebuilt = rated({ scores: { ...original.scores, proof: score(9) } })
   for (const needs of [original, rebuilt, rebuilt]) await grades.send(target, needs, HEAD)
   assert.deepEqual(runtime.calls.map(call => (call[3] as ReviewNeeds).scores.proof), [score(7), score(9)])
+})
+
+test('what would raise a score goes with it, at most five and only what Work reads of each, and new items are new evidence', async () => {
+  const item = (change: string) => ({ at: 'src/total.ts:12', do: change, why: 'No test runs it.', gain: 1, effort: 'small' as const })
+  const withItems = (...items: object[]) => rated({ scores: { ...rated().scores, coverage: { ...score(5), items: items as never } } })
+  const many = Array.from({ length: 7 }, (_, index) => ({ ...item(`Add test ${index}.`), by: 'reviewer', lifts: { most: 3, why: 'x' } }))
+  const firstFive = [0, 1, 2, 3, 4].map((index) => item(`Add test ${index}.`))
+  assert.deepEqual(gradesOf(withItems(...many), HEAD)!.scores.coverage, { ...score(5), items: firstFive })
+  assert.deepEqual(gradesOf(withItems(), HEAD)!.scores.coverage, score(5), 'a review with none is as before')
+  assert.deepEqual(gradesOf(rated({ scores: { ...rated().scores, safety: { ...score(9), byRule: 'yes' as never } } }), HEAD)!.scores.safety, score(9))
+
+  const runtime = fakeRuntime()
+  const grades = bridge(runtime)
+  for (const needs of [withItems(item('Add one.')), withItems(item('Add one.')), withItems(item('Add another.'))]) await grades.send(target, needs, HEAD)
+  assert.equal(runtime.calls.length, 2)
 })
 
 test('only ratings the host itself built, complete, for the commit the change is at, and for a change, go to the runtime', async () => {

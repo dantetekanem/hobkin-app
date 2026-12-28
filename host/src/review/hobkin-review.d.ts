@@ -90,8 +90,18 @@ declare module 'hobkin/src/cli/work/classified.mjs' {
 }
 
 declare module 'hobkin/src/cli/work/yolo.mjs' {
-  /** A project's readiness for YOLO mode as its last record and its readiness work say: each part with its state and line. `at` is null before any record. */
-  export function readinessOf(root: string, slug: string): { ready: boolean; needs: string[]; parts: Record<string, { state: string; line?: string; [key: string]: unknown }>; at: string | null; item: string | null }
+  /**
+   * A project's readiness for YOLO mode as its last record, its readiness work and Hobkin's own checks say: each part with its state and line.
+   * `recorded` marks one a readiness run recorded, `notApplicable` one the project has no use for, and `item` is the one whose change sets it
+   * up. `at` is null before any record.
+   */
+  export function readinessOf(root: string, slug: string): {
+    ready: boolean
+    needs: string[]
+    parts: Record<string, { state: string; line?: string; recorded?: boolean; notApplicable?: boolean; item?: string; [key: string]: unknown }>
+    at: string | null
+    item: string | null
+  }
 }
 
 declare module 'hobkin/src/cli/work/yolo-parts.mjs' {

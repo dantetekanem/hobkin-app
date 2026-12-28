@@ -20,11 +20,14 @@ import { attentionOf, fileBuckets, pathBucket, rankAttention } from '#shared/rev
 import type { ReviewNeeds } from '#shared/review/needs.ts'
 import { cleanProse, count, isSafePath, listed } from '#shared/review/prose.ts'
 import { PROSE_LIMIT, type NodeBucket, type Review, type ReviewFileContents, type ReviewNode } from '#shared/review/types.ts'
-import { STEP_IDS, type ChangedFile, type CiPass, type Effect, type Exposure, type HostedChecks, type ModelCheck, type Proof, type ReviewNeeds as EngineNeeds, type ReviewNode as EngineNode, type TestRun, type Undo, type Unit as EngineUnit } from '../../../packages/change-review/src/types.ts'
+import { STEP_IDS, type ChangedFile, type CiPass, type Effect, type Exposure, type HostedChecks, type ModelCheck, type ModelRunner, type Proof, type ReviewNeeds as EngineNeeds, type ReviewNode as EngineNode, type TestRun, type Undo, type Unit as EngineUnit } from '../../../packages/change-review/src/types.ts'
+import { gitRepo } from '../../../packages/change-review/src/git.ts'
 import { applyCiPassed, checksPending, hasBadConclusion, isStaleSuccessOverFailure, passedAtHead } from '../../../packages/change-review/src/hosted-checks.ts'
-import { needsFacts, reapplyNeedsCaps } from '../../../packages/change-review/src/needs.ts'
+import { placesIn } from '../../../packages/change-review/src/model.ts'
+import { DEFAULT_RATING_TRIES, needsFacts, rateVisibility, reapplyNeedsCaps } from '../../../packages/change-review/src/needs.ts'
 import { savedSuggestions } from '../../../packages/change-review/src/suggestions.ts'
 import type { ReviewSnapshot } from '../../../packages/change-review/src/learning.ts'
+import { changesOnlyUnread } from '../../../packages/change-review/src/unread.ts'
 import type { HostTree } from './code-hosts.ts'
 import { citedPrediction } from './comparison.ts'
 import { readEngineFacts, withEngineFacts } from './engine-facts.ts'
@@ -40,6 +43,7 @@ import {
 import { engineNeeds } from './ratings.ts'
 import { errorOnlyCount } from '../../../packages/change-review/src/run-evidence.ts'
 import { assessTestEvidence, runWords, type TestGraph } from '../../../packages/change-review/src/test-evidence.ts'
+import { FAILED_WAITS_MS } from './turns.ts'
 import { tokensIn } from './usage.ts'
 import { gitCommonDirectory, readyHostTree } from './host-tree.ts'
 import { isolatedRunnerErrors, testsNotRun, unitStory, unitWords, type UnitPlace, type UnitRun } from './unit-story.ts'
@@ -728,6 +732,15 @@ export interface AssessmentsOptions {
   onReady?: (ready: { target: ReviewTarget; head: string; summary: AssessmentSummary; request?: AssessmentRequest }) => void
   /** Read-only exact-head property verification evidence for a target revision; never writes or waits. */
   propertyEvidence?: (target: ReviewTarget, head: string) => readonly PropertyEvidence[]
+  /** What asks for the visibility of a finished review again (`visibilityDue`). Without it that score stays as it is. */
+  visibility?: {
+    /** What is known of the project's monitoring, as its Reviewer is handed it, or undefined while nothing is. */
+    monitoring: (target: ReviewTarget) => readonly string[] | undefined
+    /** The Reviewer, with what its calls took kept in the review's folder. */
+    model: (folder: string) => ModelRunner
+    /** The tries the rules allow, when they say. */
+    tries: () => number | undefined
+  }
   log?: (line: string) => void
   now?: () => number
 }
@@ -822,6 +835,8 @@ const NOT_RUN = 'tests were not run: '
 const FAILED_FILE = 'failed.json'
 /** Written when a run that was cut short is started again, so that happens once for each commit. */
 const RESTARTED_FILE = 'restarted.json'
+/** When the Reviewer was last asked for the visibility alone and gave none, so it is asked again a day later. */
+const UNRATED_FILE = 'visibility-unrated.json'
 /** A run that was cut short, and has not been started again yet. */
 const CUT_SHORT = 'An earlier review of this commit stopped before it finished.'
 /** A run that was cut short again after it was started again. */
@@ -836,6 +851,25 @@ const STOPPED_BY_USER = 'Stopped before it finished, as you asked.'
  * checkout (two changes of one project) still take turns there, while reviews of different projects run together.
  */
 const AT_ONCE = 4
+
+/** A file a change touched, as the host says it. */
+export interface TouchedFile {
+  path: string
+  status: string
+  oldPath?: string
+}
+
+const ENGINE_STATUSES: readonly string[] = ['added', 'modified', 'deleted', 'renamed', 'copied'] satisfies ChangedFile['status'][]
+/** The files of a change as the engine's facts read them, for a finished review whose diff is not read again. */
+const engineFiles = (files: readonly TouchedFile[]): ChangedFile[] =>
+  files.map(({ path, status, oldPath }) => ({
+    path,
+    ...(oldPath ? { oldPath } : {}),
+    status: (ENGINE_STATUSES.includes(status) ? status : 'modified') as ChangedFile['status'],
+    added: 0,
+    deleted: 0,
+    binary: false,
+  }))
 
 /** Every change review this host has run or is running, several at a time, each commit once. */
 export class Assessments {
@@ -856,6 +890,8 @@ export class Assessments {
   /** The last one waiting for each review tree, so a tree has one user at a time. */
   private readonly turns = new Map<string, Promise<void>>()
   private readonly controller = new AbortController()
+  /** The one finished review whose visibility is asked for again now. */
+  private rating: Promise<boolean> | null = null
   /** The reviews under way, each with the way to stop that one alone. */
   private readonly active = new Map<string, { run: Promise<void>; stop: AbortController; target: ReviewTarget; why?: string }>()
   private readonly options: AssessmentsOptions
@@ -1473,18 +1509,11 @@ export class Assessments {
 
     let nextNeeds = graph.needs
     if (graph.needs && (nodesChanged || hasBadConclusion(fresh, head) !== hasBadConclusion(graph.hostedChecks, head))) {
-      const changedFiles: ChangedFile[] = files.map((file) => ({
-        path: file.path,
-        status: (['added', 'modified', 'deleted', 'renamed', 'copied'].includes(file.status) ? file.status : 'modified') as ChangedFile['status'],
-        added: 0,
-        deleted: 0,
-        binary: false,
-      }))
       const facts = needsFacts({
         nodes,
         runs: graph.runs ?? [],
         passedInCi: nextPassedInCi ?? [],
-        files: changedFiles,
+        files: engineFiles(files),
         checks: graph.model_checks ?? [],
         monitoring: graph.needs.monitoring === 'given',
         ...(graph.needs.proofCoverage ? { proofCoverage: graph.needs.proofCoverage } : {}),
@@ -1515,6 +1544,80 @@ export class Assessments {
       revoked.length ? `${count(revoked.length, 'part')} lost ci-passed` : '',
     ].filter(Boolean).join(', ')
     this.options.log?.(`Change review of ${reviewIdOf(target)} at ${head.slice(0, 7)}: its hosted checks came in${partsNote ? `, and ${partsNote}` : ''}.`)
+    return true
+  }
+
+  /**
+   * Whether the visibility of a finished review at this commit is to be asked for again (spec 106): it was made while nothing was known of the
+   * project's monitoring, and something is now. One review at a time, and one that was asked and gave nothing waits a day.
+   */
+  visibilityDue(target: ReviewTarget, head: string, base?: string): boolean {
+    const { visibility } = this.options
+    const needs = visibility && !this.rating ? this.needsOf(target, head, base) : null
+    if (needs?.monitoring !== 'unknown' || needs.scores.visibility?.score === 10 || this.triedToday(target, head)) return false
+    return visibility!.monitoring(target) != null
+  }
+
+  /** Whether the review at this commit was asked for its visibility alone in the last day and gave none. */
+  triedToday(target: ReviewTarget, head: string): boolean {
+    const unrated = readJson<{ at: string }>(join(assessmentFolder(this.options.root, target, head), UNRATED_FILE))
+    return Boolean(unrated) && (this.options.now ?? Date.now)() - Date.parse(unrated!.at) < FAILED_WAITS_MS
+  }
+
+  /**
+   * Asks for the visibility of a finished review again and for nothing else of it: one narrow question about what it found, with no checkout and no
+   * test run. Answers whether it was rated. `files` are those the change touched.
+   */
+  rateVisibility(target: ReviewTarget, head: string, files: readonly TouchedFile[]): Promise<boolean> {
+    this.rating = this.askVisibility(target, head, engineFiles(files)).finally(() => (this.rating = null))
+    return this.rating
+  }
+
+  private async askVisibility(target: ReviewTarget, head: string, files: readonly ChangedFile[]): Promise<boolean> {
+    const { visibility, root } = this.options
+    const folder = assessmentFolder(root, target, head)
+    const read = () => ({
+      graph: readJson<{ nodes?: EngineNode[]; model_checks?: ModelCheck[]; needs?: EngineNeeds }>(join(folder, 'graph.json')),
+      at: readJson<AssessmentSummary>(join(folder, 'summary.json'))?.at,
+    })
+    const { graph, at } = read()
+    const monitoring = visibility?.monitoring(target)
+    if (!graph?.needs || !monitoring) return false
+    const repo = target.kind === 'change' ? this.options.repoOf(target.slug) : null
+    const onlyUnread = repo != null && (await changesOnlyUnread(files, gitRepo(repo), head).catch(() => false))
+    const model = visibility!.model(folder)
+    const story = join(folder, 'story.md')
+    const problems: string[] = []
+    const visible = await rateVisibility({
+      kind: graph.needs.kind,
+      facts: needsFacts({ nodes: graph.nodes ?? [], files, checks: graph.model_checks ?? [], monitoring: true, onlyUnread }),
+      head,
+      review: existsSync(story) ? readFileSync(story, 'utf8') : '',
+      monitoring,
+      tries: visibility!.tries() ?? DEFAULT_RATING_TRIES,
+      ask: ({ system, prompt }) =>
+        model({ pass: 'review', system, prompt, signal: this.controller.signal }).then(
+          (text) => ({ text }),
+          (error: unknown) => ({ failed: messageOf(error) }),
+        ),
+      locations: placesIn(graph.nodes ?? []),
+      problems,
+    })
+    const say = (text: string) => this.options.log?.(`Change review of ${reviewIdOf(target)} at ${head.slice(0, 7)}: ${text}`)
+    if (!visible) {
+      // One that this host's close stopped is asked again by the next host.
+      if (this.controller.signal.aborted) return false
+      writeWhole(join(folder, UNRATED_FILE), JSON.stringify({ at: this.clockIso() }))
+      say(`its visibility could not be rated again: ${problems.join(' ')}`)
+      return false
+    }
+    // Read again: its CI may have come in meanwhile, which stays, and one that was built again has scores of its own.
+    const now = read()
+    if (!now.graph?.needs || now.at !== at) return false
+    const needs: EngineNeeds = { ...now.graph.needs, monitoring: 'given', scores: { ...now.graph.needs.scores, visibility: visible } }
+    writeWhole(join(folder, 'graph.json'), JSON.stringify({ ...now.graph, needs }))
+    this.ratings.delete(this.key(target, head))
+    say(`its visibility was rated again with what is known of the monitoring: ${visible.score}.`)
     return true
   }
 
@@ -1607,6 +1710,7 @@ export class Assessments {
     for (;;) {
       if (this.active.size) await Promise.allSettled([...this.active.values()].map(({ run }) => run))
       else if (this.fetching.size) await Promise.allSettled(this.fetching.values())
+      else if (this.rating) await Promise.allSettled([this.rating])
       else if (this.queue.length && !this.controller.signal.aborted) await new Promise((resolve) => setImmediate(resolve))
       else return
     }

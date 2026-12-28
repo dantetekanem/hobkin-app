@@ -7,7 +7,8 @@
  * so each is reviewed once in time, one at a time, and a home full of old changes still builds only its few. A change
  * that conflicts, is being brought up to date to merge, that an agent works on again, or whose build failed in the last
  * day is not in the line, and says why; a failed one comes back to its turn a day after it failed, so it is tried at
- * most once a day. What the user asks for is not in here at all: it is always built, and pushes nothing out. Pure, and worked out again from what is there on every look, so a host that
+ * most once a day. A finished review that was asked in the last day for the one score it still owes, and gave none (spec 106),
+ * has nothing to do until that day is over, so it stands behind the others. What the user asks for is not in here at all: it is always built, and pushes nothing out. Pure, and worked out again from what is there on every look, so a host that
  * reloads its code loses nothing.
  */
 import type { Grade } from '#shared/protocol/work.ts'
@@ -33,6 +34,8 @@ export interface LineChange {
   reviewed?: boolean
   /** When its last build at this commit failed, as an ISO time. */
   failedAt?: string
+  /** Its finished review was asked today for the score it still owes and gave none, so it has nothing to do until tomorrow. */
+  tried?: boolean
 }
 
 export interface Line {
@@ -85,10 +88,11 @@ export function lineOf(changes: readonly LineChange[], { keep = KEPT_CURRENT, no
 
   for (const inRepo of repos.values()) {
     const inLine: LineChange[] = []
+    const tried: LineChange[] = []
     for (const change of inRepo) {
       const why = outOfLine(change, now)
       if (why) waits.set(change.id, { ahead: 0, why })
-      else inLine.push(change)
+      else (change.tried ? tried : inLine).push(change)
     }
     const urgent = inLine.filter((change) => change.grade === 'P0')
     // Work's order would take these anyway, so the place for the longest wait is not spent on one of them.
@@ -98,7 +102,7 @@ export function lineOf(changes: readonly LineChange[], { keep = KEPT_CURRENT, no
       .filter((change) => change.grade !== 'P0' && !taken.has(change) && !change.reviewed && waitedTooLong(change, now))
       .reduce<LineChange | undefined>((oldest, change) => (!oldest || Date.parse(change.at!) < Date.parse(oldest.at!) ? change : oldest), undefined)
     const rest = inLine.filter((change) => !urgent.includes(change) && change !== longest)
-    const ordered = [...urgent, ...(longest ? [longest] : []), ...rest]
+    const ordered = [...urgent, ...(longest ? [longest] : []), ...rest, ...tried]
     ordered.forEach((change, ahead) => {
       if (ahead < kept) current.add(change.id)
       else waits.set(change.id, { ahead, why: `Waits its turn: ${ahead} ahead in ${change.name}.` })

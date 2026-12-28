@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { readReviewAnswer } from '../src/model.ts'
-import { DEFAULT_RATING_TRIES, needsFacts, rateNeeds, type NeedsFacts } from '../src/needs.ts'
+import { DEFAULT_RATING_TRIES, needsFacts, rateNeeds, rateVisibility, type NeedsFacts } from '../src/needs.ts'
 import type { Answered, NeedScore } from '../src/types.ts'
 
 /** A score as the Reviewer gives it, with its path to 10 when under 10 (spec 088), so no call is made for a path. */
@@ -13,12 +14,14 @@ const answered = (scores: Answered['scores'] = five): Answered => ({ kind: 'bug-
 /** A fake Reviewer that answers each narrow call from a list, and keeps what it was asked. */
 function reviewer(...answers: (string | null | { failed: string })[]) {
   const prompts: string[] = []
-  const ask = async ({ prompt }: { system: string; prompt: string }) => {
+  const systems: string[] = []
+  const ask = async ({ system, prompt }: { system: string; prompt: string }) => {
     prompts.push(prompt)
+    systems.push(system)
     const next = answers[prompts.length - 1] ?? null
     return typeof next === 'object' && next ? next : { text: next }
   }
-  return { ask, prompts }
+  return { ask, prompts, systems }
 }
 const ratings = (scores: Answered['scores']) => JSON.stringify({ needs: { scores } })
 const asked = (prompt: string) => JSON.parse(prompt.slice(prompt.indexOf('\n') + 1)) as { missing: string[]; paths: string[]; given: Record<string, unknown>; try: number; of: number }
@@ -96,6 +99,69 @@ test('with no monitoring known visibility is 3 by rule, says so, is not asked fo
   const mixed = await rateNeeds({ ...base, facts: facts({ monitoring: false }), answered: answered(rest), tries: 3, ask: asking.ask })
   assert.deepEqual(asked(asking.prompts[0]!).missing, ['coverage'])
   assert.equal(mixed.needs!.scores.visibility!.score, 3)
+})
+
+test('where nothing that runs changed visibility is not asked for, with monitoring known or not, and the Reviewer is not listened to on it', async () => {
+  const { visibility: _v, ...four } = five
+  for (const only of [{ onlyTests: true }, { onlyModels: true }, { onlyUnread: true }]) {
+    for (const monitoring of [true, false]) {
+      const none = reviewer()
+      const done = await rateNeeds({ ...base, facts: facts({ ...only, monitoring }), answered: answered(four), tries: 3, ask: none.ask })
+      assert.equal(none.prompts.length, 0)
+      const { visibility } = done.needs!.scores
+      assert.deepEqual([visibility!.score, visibility!.byRule, visibility!.items], [10, true, undefined])
+      assert.equal(done.notRated, undefined)
+      // One it gives anyway, with no path to 10, costs no call either.
+      const guessed = answered({ ...four, visibility: { score: 2, evidence: 'nothing is watched' } })
+      const given = await rateNeeds({ ...base, facts: facts({ ...only, monitoring }), answered: guessed, tries: 3, ask: none.ask })
+      assert.deepEqual([none.prompts.length, given.needs!.scores.visibility!.score], [0, 10])
+    }
+  }
+})
+
+/** What a finished review measured, with the project's monitoring handed in now: evidence for every score. */
+const seen = facts({
+  evidence: {
+    monitoring: { criteria: ['visibility'], text: 'Use the supplied project monitoring, not CI results.' },
+    'n1:proof': { criteria: ['coverage', 'proof'], text: 'total: isolated' },
+    'n1:risk': { criteria: ['safety'], text: 'total: mid' },
+    'n1:undo': { criteria: ['rollback'], text: 'total: rollback' },
+  },
+})
+const MONITORING = ['Error tracking: its log shows an error at once.', 'Alerts: not needed: one person runs it.']
+const rateAgain = (facts: NeedsFacts, ask: ReturnType<typeof reviewer>['ask'], problems: string[] = []) =>
+  rateVisibility({ kind: 'bug-fix', facts, head: 'abc123', review: 'The review says things.', monitoring: MONITORING, tries: 2, ask, problems })
+
+test("a finished review's visibility alone is asked for once its monitoring is known, told how to rate it, the lines and what the review found", async () => {
+  const rated = { ...score(8), facts: ['monitoring'] }
+  const one = reviewer(ratings({ visibility: rated, coverage: score(1), rollback: score(1) }))
+  assert.deepEqual(await rateAgain(seen, one.ask), rated)
+  assert.equal(one.prompts.length, 1)
+  const question = asked(one.prompts[0]!) as ReturnType<typeof asked> & Record<string, unknown>
+  assert.deepEqual([question.missing, question.paths, question.given], [['visibility'], [], {}])
+  assert.deepEqual([question.monitoring, question.review], [MONITORING, 'The review says things.'])
+  assert.deepEqual(Object.keys(question.rating_evidence as object), ['monitoring'], 'nothing it could rate another score by')
+
+  // The narrow call has none of `review.md` but what it says of this one score, and only when it is asked for.
+  const rule = readFileSync(new URL('../prompts/review.md', import.meta.url), 'utf8').split('\n').find((line) => line.startsWith('- `visibility`'))!
+  assert.ok(one.systems[0]!.includes(rule))
+  const { coverage: _c, ...rest } = five
+  const other = reviewer(ratings({ coverage: score(7) }))
+  await rateNeeds({ ...base, answered: answered(rest), tries: 1, ask: other.ask })
+  assert.ok(!other.systems[0]!.includes(rule))
+})
+
+test('visibility asked for alone is null when no answer holds within the tries, and a rule answers it with nobody asked where nothing that runs changed', async () => {
+  const problems: string[] = []
+  const lost = reviewer({ failed: 'timeout' }, ratings({ visibility: score(8) }), ratings({ visibility: { ...score(8), facts: ['monitoring'] } }))
+  assert.equal(await rateAgain(seen, lost.ask, problems), null)
+  assert.equal(lost.prompts.length, 2, 'the second cited nothing measured, and there is no third')
+  assert.ok(problems.some((problem) => problem.includes('timeout')), problems.join('\n'))
+
+  const none = reviewer()
+  const byRule = { score: 10, evidence: 'nothing that runs changed, so there is no regression to show', byRule: true }
+  assert.deepEqual(await rateAgain({ ...seen, onlyTests: true }, none.ask), byRule)
+  assert.equal(none.prompts.length, 0)
 })
 
 test('a lockfile-only review with no measured rating facts does not ask for scores it cannot keep', async () => {

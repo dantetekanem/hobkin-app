@@ -665,7 +665,7 @@ export interface NeedScore {
   facts?: string[]
   /** The Reviewer's own number, and why the facts the review measured hold it lower, when a cap bit. */
   capped?: { from: number; why: string }
-  /** Set by Hobkin's rule, not given by the Reviewer: visibility when no monitoring is known. */
+  /** Set by Hobkin's rule, not given by the Reviewer: visibility, 3 when no monitoring is known and 10 where nothing that runs changed. */
   byRule?: true
 }
 

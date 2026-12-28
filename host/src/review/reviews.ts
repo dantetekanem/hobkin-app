@@ -3353,7 +3353,9 @@ export class Reviews {
         const at = this.options.finishedAt?.(target, entry.head ?? null) ?? entry.at
         const reviewed = this.reviewFinished(target, entry.head ?? null)
         const failedAt = this.failedBuild(target, entry.head ?? null)?.at
-        return [{ id: entry.id, repo: target.slug, name: entry.project ?? target.slug, grade: entry.grade ?? null, conflict: entry.conflict ?? null, refreshing, reviewed, ...(at ? { at } : {}), ...(failedAt ? { failedAt } : {}) }]
+        const asked = entry.reviewHead ?? entry.head
+        const tried = Boolean(reviewed && asked && this.options.assessments?.triedToday?.(target, asked))
+        return [{ id: entry.id, repo: target.slug, name: entry.project ?? target.slug, grade: entry.grade ?? null, conflict: entry.conflict ?? null, refreshing, reviewed, tried, ...(at ? { at } : {}), ...(failedAt ? { failedAt } : {}) }]
       })
       const kept = this.options.keepCurrent?.()
       return lineOf(weighed, { keep: kept === undefined ? KEPT_CURRENT : kept, now: this.now() })
@@ -3410,7 +3412,7 @@ export class Reviews {
     // A change review of an older host, or a stand-in, may not answer it: then the review is not rated by it.
     const own = head ? (this.options.assessments?.needsOf?.(target, head, this.startFor(reviewIdOf(target), head)?.start) ?? null) : null
     const hobkins = target.kind === 'change' ? (this.options.card(target.slug, target.item)?.hobkinNeeds ?? null) : null
-    return [own, hobkins].filter((needs): needs is ReviewNeeds => needs != null).map((needs) => {
+    return [own && withoutItems(own), hobkins].filter((needs): needs is ReviewNeeds => needs != null).map((needs) => {
       // A rating always names the commit it was made at; one made at another than its row's says which (spec 058).
       if (!shownAt || needs.head === shownAt) return needs
       const [rated, now] = [needs.head.slice(0, 7), shownAt.slice(0, 7)]
@@ -3597,7 +3599,8 @@ export class Reviews {
       // A build that failed here is tried again once a day has passed, in its turn, and not before.
       const failed = this.failedBuild(target, head)
       if (failed && this.now() - Date.parse(failed.at) < FAILED_WAITS_MS) return
-      if (this.watched.get(id) === version && !failed) return
+      const unseen = this.visibilityDue(target, head)
+      if (this.watched.get(id) === version && !failed && !unseen) return
       // Wait until an update has returned. Closed pulls and commits already ordered for merge do not need preparation.
       if (this.landingOf(target) || this.closedOn(target) || this.mergeOrdered(target, head)) return
       // A pull request of Hobkin's own change is reviewed as that change, never again by itself; one that cannot be told yet waits.
@@ -3605,6 +3608,7 @@ export class Reviews {
       if (own === null) return
       const retargeted = this.startFor(id, head)?.stale === true
       if (target.kind === 'change' && retargeted && !reviewHead) return
+      if (unseen) return this.rateVisibility(target, head!)
       this.watched.set(id, version)
       if (own) return
       const comparison = this.comparisonOf(target, head)
@@ -3625,6 +3629,24 @@ export class Reviews {
     }
   }
 
+  /** Whether a finished change's review rated its visibility before anything was known of its project's monitoring, and can ask for it now (spec 106). */
+  private visibilityDue(target: ReviewTarget, head: string | null): boolean {
+    if (target.kind !== 'change' || !head || !this.decisionRange(target, head)) return false
+    return this.options.assessments?.visibilityDue?.(target, head, this.startFor(reviewIdOf(target), head)?.start) ?? false
+  }
+
+  /** Asks for that one score, which costs one short question where building the review again costs a whole one. */
+  private rateVisibility(target: ReviewTarget, head: string): void {
+    const files = (this.options.store.read(target, head)?.review.files ?? []).filter(({ status }) => status !== 'unchanged')
+    void this.options.assessments!.rateVisibility(target, head, files)
+      .then((rated) => {
+        if (rated) this.notify()
+        // This look sends Work the new ratings, and asks for the next change that waits for the same.
+        this.watch(this.latestWatch, this.watchLimit)
+      })
+      .catch((error: unknown) => this.options.log?.(`Review ${reviewIdOf(target)}: its visibility could not be rated again: ${messageOf(error)}`))
+  }
+
   close(): void {
     for (const wake of [...this.wakes.values(), ...this.mergeAgain.values()]) clearTimeout(wake)
     this.wakes.clear()
@@ -3638,6 +3660,12 @@ export class Reviews {
 /** Whether `step` is a step of the review, numbered from 1. */
 function isStepNumber(step: number, review: Review): boolean {
   return Number.isInteger(step) && step >= 1 && step <= review.story.length
+}
+
+/** The ratings as a window is sent them: what would raise each score is for Work alone (spec 106), and a list is read again and again. */
+function withoutItems(needs: ReviewNeeds): ReviewNeeds {
+  const scores = Object.entries(needs.scores).map(([name, { items: _items, ...score }]) => [name, score])
+  return { ...needs, scores: Object.fromEntries(scores) as ReviewNeeds['scores'] }
 }
 
 /** A change review's status as a list shows it: the steps and the log are for the review that is open. */
