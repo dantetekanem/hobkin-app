@@ -1,6 +1,6 @@
 import { senderName } from '#shared/hobkins/sender.ts'
 import type { ActivityEntry } from '#shared/protocol/activity.ts'
-import type { HobkinConversation, HobkinSummary, HobkinTurn } from '#shared/protocol/hobkins.ts'
+import type { HobkinConversation, HobkinIncoming, HobkinSummary, HobkinTurn } from '#shared/protocol/hobkins.ts'
 import type { WireSnapshot } from '#shared/protocol/snapshot.ts'
 import { exchangeOf, pauseOf, type ExchangeItem, type Step } from '../agent-activity/steps.ts'
 import type { Attachment } from '../chat/draft.ts'
@@ -70,9 +70,9 @@ export interface ShownTurn extends Omit<HobkinTurn, 'notes'> {
 /** The key of a message's row: when the user pressed Enter. The same on its way, once sent, and once read. */
 const saidKey = (at: number) => `said:${at}`
 
-/** Changes whenever the conversation itself may have changed: a turn begun or ended, or what it said last. Null with no Hobkin. */
+/** Refresh for a turn boundary, a new answer or an agent message delivered within a turn. */
 export function reloadKey(hobkin: HobkinSummary | undefined): string | null {
-  return hobkin ? JSON.stringify([hobkin.id, hobkin.turns, hobkin.state, hobkin.last?.at ?? null]) : null
+  return hobkin ? JSON.stringify([hobkin.id, hobkin.turns, hobkin.state, hobkin.last?.at ?? null, hobkin.lastIncoming]) : null
 }
 
 /** Reads numbered as they begin. An answer is taken only when no later read has answered first. */
@@ -180,6 +180,8 @@ export function newestToDress(rows: readonly { readonly kind: string; readonly k
 
 /** A message the page shows from this window: on its way, or sent to a turn. */
 type PageNote = SendingNote & Partial<SentNote>
+type TimelineNote = PageNote | HobkinIncoming
+const noteKey = (note: TimelineNote) => 'from' in note ? `mail:${note.id}` : saidKey(note.at)
 
 /**
  * How far what the user added to a turn has got. The words Hobkin answered for are with it until the turn's receipt says
@@ -320,21 +322,25 @@ export function pageRows(turns: readonly ShownTurn[], { sending, activity, finis
   })
 
   const rows: PageRow[] = []
-  const saidIn = (turn: ShownTurn, note: PageNote): PageRow => {
+  const saidIn = (turn: ShownTurn, note: TimelineNote): PageRow => {
+    if ('from' in note) {
+      return { kind: 'said', key: noteKey(note), text: note.text, from: senderName(note.from), delivery: null, at: note.at, run: turn.run }
+    }
     const delivery = note === pending ? 'sending' : addedDelivery(turn, note)
     return { ...said(note, delivery), run: turn.run, ...(note.noteId && note.storedCount ? { stored: { run: turn.run, row: note.noteId, count: note.storedCount } } : {}) }
   }
-  // A turn's steps, with what the user added where it was sent.
-  const exchange = (turn: ShownTurn, notes: readonly PageNote[], steps: TurnActivity, ended: boolean) => {
+  // Agent messages and user notes can arrive in the same millisecond. Match by identity, not time.
+  const exchange = (turn: ShownTurn, notes: readonly TimelineNote[], steps: TurnActivity, ended: boolean) => {
     const options = { seenAt: steps.seenAt, ended, cwd: steps.cwd, tasksOnLine: true }
-    const items = exchangeOf(steps.entries, notes.map((note) => ({ ...note, id: saidKey(note.at) })), options)
+    const byKey = new Map(notes.map(note => [noteKey(note), note]))
+    const items = exchangeOf(steps.entries, notes.map(note => ({ ...note, id: noteKey(note) })), options)
     const answered = !turn.live && Boolean(turn.reply)
     for (const item of answered ? beforeAnswer(items, turn.reply!) : items) {
       if (item.kind !== 'note') {
         rows.push({ kind: 'step', key: `${turn.run}:${item.key}`, step: item, ended, run: turn.run })
         continue
       }
-      const note = notes.find((each) => each.at === item.note.at)
+      const note = byKey.get(item.note.id)
       if (note) rows.push(saidIn(turn, note))
     }
   }
@@ -351,12 +357,16 @@ export function pageRows(turns: readonly ShownTurn[], { sending, activity, finis
       rows.push({ kind: 'said', key: turn.askedKey, text: turn.asked, delivery: askedDelivery, from, at: turn.askedWhen, ...images, ...(turn.images ? { stored: { run: turn.run, row: 'asked', count: turn.images } } : {}), run: turn.run })
     }
 
-    const notes: readonly PageNote[] = turn === into && pending ? [...turn.notes, pending] : turn.notes
+    const userNotes = turn === into && pending ? [...turn.notes, pending] : turn.notes
+    const notes = turn.incoming?.length ? [...userNotes, ...turn.incoming] : userNotes
     const steps = turn.live ? activity : (finished[turn.run] ?? null)
     const ended = !turn.live || turn.ending
     const shownSteps = steps?.entries.length ? steps : earlierReplySteps(turn)
     if (shownSteps) exchange(turn, notes, shownSteps, ended)
-    else rows.push(...notes.map((note) => saidIn(turn, note)))
+    else {
+      const ordered = turn.incoming?.length ? notes.toSorted((a, b) => a.at - b.at) : notes
+      rows.push(...ordered.map((note) => saidIn(turn, note)))
+    }
     if (!turn.live) rows.push({ kind: 'answer', key: `${turn.run}:answer`, turn, at: timeOf(turn.endedAt), run: turn.run })
   }
   if (pending && !into) rows.push(said(pending, 'sending'))

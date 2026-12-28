@@ -73,6 +73,8 @@ export interface HobkinSummary {
   turns: number
   /** The run of the turn in flight, or null while it waits. Its activity is `jobActivity[run]`. */
   run: string | null
+  /** Changes when a message arrives inside an existing turn, even if the turn just finished. */
+  lastIncoming?: string
   /** How the last finished turn ended and the start of what it said. Null before the first turn ends. */
   last: { status: HobkinTurnEnd; said: string; at: string } | null
   /** Since when it waits, and whether the user has looked. Null while it works. */
@@ -134,6 +136,14 @@ export interface HobkinAntigravityHandoff {
   effort: HobkinAntigravityEffort
 }
 
+/** A message another Hobkin sent into a running turn. Never a user note or a new turn. */
+export interface HobkinIncoming {
+  id: string
+  from: Extract<HobkinSender, { kind: 'main' | 'hobkin' }>
+  text: string
+  at: number
+}
+
 /** One turn: what was asked, by whom, and what the Hobkin answered. */
 export interface HobkinTurn {
   /** 1 for the first turn. */
@@ -157,6 +167,7 @@ export interface HobkinTurn {
   effectiveEffort?: ChatEffort | null
   /** What the user added to it while it worked, oldest first. None when they added nothing, and from a runtime from before. */
   notes?: KeptNote[]
+  incoming?: readonly HobkinIncoming[]
   /** Completed replies emitted earlier in this turn before a queued note triggered another response, for turns whose steps are not saved. */
   earlierReplies?: readonly EarlierReply[]
   /** Present only on the latest waiting failed Pi turn eligible to hand off to Antigravity CLI. */

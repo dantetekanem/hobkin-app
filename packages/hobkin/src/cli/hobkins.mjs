@@ -423,6 +423,7 @@ function turnOf(run) {
     ...(effectiveEffort !== undefined ? { effectiveEffort } : {}),
     // What the user added to it while it worked, as its run keeps it (`HobkinRunner.keepNotes`).
     ...(run.notes?.length ? { notes: run.notes } : {}),
+    ...(run.incoming?.length ? { incoming: run.incoming } : {}),
     ...(Array.isArray(run.result?.earlierReplies) && run.result.earlierReplies.length ? { earlierReplies: run.result.earlierReplies } : {}),
   };
 }
@@ -455,6 +456,7 @@ const summaryOf = (record, runs, now) => {
     state: record.state,
     turns: record.turns,
     run: record.run,
+    ...(record.lastIncoming ? { lastIncoming: record.lastIncoming } : {}),
     last: record.last ? { status: record.last.status, said: record.last.said, at: record.last.at } : null,
     waiting: record.waiting ? { since: record.waiting.since, seen: record.waiting.seen } : null,
     createdAt: record.createdAt,
@@ -2099,8 +2101,16 @@ export class Hobkins {
       }
       // Remove from durable mail only once the active run accepted it, while holding the per-Hobkin lock so post-turn
       // delivery never replays the same message.
-      await this.change((_, state) => {
-        delete state.hobkinMail?.[mail.id];
+      await this.change((hobkins, state) => {
+        if (!state.hobkinMail?.[mail.id]) return;
+        delete state.hobkinMail[mail.id];
+        // The turn may have finished during send. Keep the sender on the accepting run,
+        // never in the user's steering notes or on a newer turn.
+        const run = state.runs[runId];
+        if (run?.hobkin?.id !== to || !hobkins[to]) return;
+        const message = { id: mail.id, from: mail.from, text: mail.text, at: Date.parse(mail.at) };
+        run.incoming = [...(run.incoming ?? []), message];
+        hobkins[to].lastIncoming = mail.id;
       });
       const item = { record, mail, started: false, steered: true, run: runId };
       this.#recordOutcome(mail.id, item);

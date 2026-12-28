@@ -1004,6 +1004,14 @@ test('a durable Hobkin messages another mid-turn, and messages on a runner witho
   answer(writing, 'Included v2 and v2.1.');
   await waitingNow(app, notes.id);
   assert.equal(live.calls.length, 2, 'no post-turn replay after mid-turn delivery');
+  const { turns: [saved] } = await app.hobkins.read(notes.id);
+  assert.deepEqual(saved.incoming.map(({ from, text }) => [from, text]), [
+    [{ kind: 'hobkin', id: changelog.id, title: 'Changelog' }, 'The changelog misses v2.'],
+    [{ kind: 'hobkin', id: changelog.id, title: 'Changelog' }, 'And v2.1, from standard input.'],
+  ]);
+  await app.close();
+  app = await h.openApp({ runHarness: fakeTurns().runHarness });
+  assert.deepEqual((await app.hobkins.read(notes.id)).turns[0].incoming, saved.incoming);
   await app.close();
 
   // On a runner that lacks mid-turn injection (never calls `onReady`), messages queue and survive a restart.
@@ -1020,6 +1028,7 @@ test('a durable Hobkin messages another mid-turn, and messages on a runner witho
   assert.match(queued.note, /starts its next turn as soon as the one in flight ends/);
   await tell(app, h2.root, env2, [notes2.id, '-'], 'And v2.1, from standard input.');
   assert.deepEqual(writing2.heard, [], 'unsupported runner queues instead of steering');
+  assert.equal((await app.hobkins.read(notes2.id)).turns[0].incoming, undefined);
   assert.equal(noMidTurn.calls.length, 2);
 
   // Hobkin restarts before Notes is done. Its turn is cut off, and the messages start the turns after it.
@@ -1072,6 +1081,11 @@ test('three rapid hobkin tell messages during an active turn deliver mid-turn in
   ]);
   assert.deepEqual((await app.runtime.state()).hobkinMail, {});
   assert.equal((await app.runtime.state()).runs[run].notes, undefined);
+  const { turns: [current] } = await app.hobkins.read(id);
+  assert.deepEqual(current.incoming.map(({ text }) => text), ['First mid-turn note.', injectionAttempt, maxEscaped]);
+  assert.ok(current.incoming.every(item => item.from.kind === 'main' && Number.isFinite(item.at)));
+  assert.equal(new Set(current.incoming.map(item => item.id)).size, 3);
+  assert.equal((await listed(app, id)).lastIncoming, current.incoming.at(-1).id);
 
   // Finishing the turn spawns no duplicate follow-up turns.
   answer(working, 'Handled all three notes.');
@@ -1134,6 +1148,10 @@ test('a tell sent before onReady flushes mid-turn on ready, and finish races nev
   turns2[1].end.resolve({ status: 'completed', text: 'Turn 2 done.', cost: null, sessionId: null });
   await waitingNow(app2, racer.id);
   assert.equal(turns2.length, 2, 'delivered once as Turn 2');
+  const fallback = await app2.hobkins.read(racer.id);
+  assert.deepEqual(fallback.turns.map(turn => [turn.asked, turn.incoming]), [
+    ['Finishing turn.', undefined], ['Do not lose me.', undefined],
+  ]);
 
   // Subcase C: turn finishes right after `send` accepts the message, before mail delete -> serialized lock prevents replay.
   const h3 = fixture(t);
@@ -1168,6 +1186,9 @@ test('a tell sent before onReady flushes mid-turn on ready, and finish races nev
   assert.deepEqual(heard3.map(parsedMessageBlock), [{ from: 'main', title: 'the main Hobkin', text: 'Accepted right at finish.' }]);
   assert.equal(turns3.length, 1, 'no duplicate Turn 2 after Turn 1 finished mid-cleanup');
   assert.deepEqual((await app3.runtime.state()).hobkinMail, {});
+  const received = await app3.hobkins.read(overlap.id);
+  assert.deepEqual(received.turns[0].incoming.map(item => item.text), ['Accepted right at finish.']);
+  assert.equal(received.hobkin.lastIncoming, received.turns[0].incoming[0].id);
 });
 
 test('a turn cannot send as another Hobkin, and nothing outside a running turn sends', async t => {

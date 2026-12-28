@@ -93,6 +93,31 @@ test('the page orders the turns and keeps the talk box until the Hobkin is ended
   assert.deepEqual((['live', 'starting', 'ended'] as const).map(talkOpen), [true, true, false])
 })
 
+test('agent messages refresh the live page and stay attributed among steps, even at the same time as user notes', () => {
+  const incoming = [
+    { id: 'one', at: 2, text: 'Update', from: { kind: 'hobkin', id: '12345678', title: 'Docs' } },
+    { id: 'two', at: 2, text: 'Check', from: { kind: 'main' } },
+  ] as const
+  const updated = { ...summary, lastIncoming: 'two' }
+  assert.notEqual(reloadKey(summary), reloadKey(updated))
+  const user = { text: 'Mine', at: 2, started: false, run: summary.run! }
+  const steps = { entries: [1, 3].map(at => ({ id: String(at), kind: 'notice' as const, text: 'Step', at })), seenAt: () => undefined }
+  for (const live of [true, false]) {
+    const hobkin = live ? updated : { ...updated, state: 'waiting' as const, run: null }
+    const conversation = { hobkin, turns: [{ ...turn(3, live ? 'running' : 'completed'), incoming }] }
+    const turns = pageTurns(conversation, hobkin, [user])
+    const rows = pageRows(turns, { sending: null, activity: live ? steps : null })
+    const messages = rows.flatMap(row => row.kind === 'said' && row.at === 2 ? [[row.text, row.from, row.delivery, row.key]] : [])
+    assert.deepEqual(messages, [
+      ['Mine', null, 'waiting', 'said:2'],
+      ['Update', 'Docs', null, 'mail:one'],
+      ['Check', 'the main Hobkin', null, 'mail:two'],
+    ])
+    if (live) assert.deepEqual(rows.slice(1, 6).map(row => row.kind), ['step', 'said', 'said', 'said', 'step'])
+    assert.deepEqual(withKept([], conversation.turns), [], 'agent messages never enter the user’s send queue')
+  }
+})
+
 test('live updates reuse only unchanged, timestamped history and always place pending notes once', () => {
   const first = turn(1, 'completed', 'Done.')
   const conversation = { hobkin: summary, turns: [first, turn(3, 'running')] }

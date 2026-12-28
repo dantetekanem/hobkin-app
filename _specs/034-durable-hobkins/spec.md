@@ -5,7 +5,7 @@
   "kind": "work",
   "status": "doing",
   "depends": ["011-work", "017-model-tiers", "019-keyboard", "021-agent-rendering", "033-claude-code-agents"],
-  "updated": "2026-12-25"
+  "updated": "2026-12-27"
 }
 ---
 # Durable Hobkins: a Hobkin of your own with Command+N
@@ -119,7 +119,7 @@ The user, 2026-11-13: a durable Hobkin asked to tell the main Hobkin something r
 - A16. A Claude Hobkin's own model and thinking level are what Claude Code is started with, `default` passes neither, and anything that is not one of Claude Code's own words is never passed on.
 - A17. A Hobkin named only by its first message takes a title made for it once, and a name the user gave is never replaced.
 - A18. A durable Hobkin's `hobkin tell main` reaches the main Hobkin once, as a wake turn of its own while the main Hobkin is free and right after its turn while it is busy, with the sender's id, title and words. A restart before it went still delivers it.
-- A19. The main Hobkin's `hobkin.tell` starts a waiting Hobkin's turn as the main Hobkin. A working Hobkin receives the message once in flight when supported, or from the queue after its turn, including after restart. `hobkin tell <id>` between durable Hobkins does the same with the sender's identity.
+- A19. The main Hobkin's `hobkin.tell` starts a waiting Hobkin's turn as the main Hobkin. A working Hobkin receives the message once in flight when supported, or from the queue after its turn, including after restart. `hobkin tell <id>` between durable Hobkins does the same with the sender's identity. An accepted mid-turn message appears once in the recipient's conversation under its sender's name, among the turn's steps and after a restart. It is not a user note. The same write removes queued mail, records it on the accepting run and changes the conversation's refresh key, even if that run just finished.
 - A20. The sender is the turn Hobkin gave the token to. A Pi turn's process gets its token and home. A command outside any turn, a made-up token, a token of a turn that has ended, and any message while Hobkin is not running are refused and send nothing.
 - A21. A message to a Hobkin that is not there or has ended, to itself, with no words or too many, or a fourth waiting from one sender for one recipient, is refused with the reason and sends nothing.
 - A22. Fan-out, peer handoffs and replies work across origins and restarts, including chains with an exhausted legacy balance. Duplicate and burst refusals are local to a single direction and never enqueue mail. Concurrent sends cannot overrun a route's limit.
@@ -160,7 +160,7 @@ Formal occupancy model: [`DurableLifecycle.tla`](../tla/durable/DurableLifecycle
 - A16. `host/test/hobkins-claude.test.ts` › "a Claude Hobkin's own model and thinking are what Claude Code gets, and default passes neither"
 - A17. `hobkin/test/cli-hobkins.test.mjs` › "a Hobkin named from its first message can be given a better title once, and never over a name the user gave"; `host/test/titles.test.ts` › "a Hobkin named from its first message takes the title made for it"
 - A18. `hobkin/test/cli-hobkins.test.mjs` › "a durable Hobkin's message reaches the main Hobkin once, right after a busy turn, and after a restart"
-- A19. `hobkin/test/cli-hobkins.test.mjs` › "the main Hobkin's message starts a turn when waiting, injects mid-turn while working without replay, and queues when unsupported" and › "a durable Hobkin messages another mid-turn, and messages on a runner without mid-turn injection survive a restart"
+- A19. `_specs/tla/durable/TellTimeline.tla` models delivery racing turn completion. `ui/test/hobkins-page.test.ts` covers placement and attribution. `packages/hobkin/test/cli-hobkins.test.mjs` › "the main Hobkin's message starts a turn when waiting, injects mid-turn while working without replay, and queues when unsupported" and › "a durable Hobkin messages another mid-turn, and messages on a runner without mid-turn injection survive a restart"
 - A20. `hobkin/test/cli-hobkins.test.mjs` › "a turn cannot send as another Hobkin, and nothing outside a running turn sends"
 - A21. `hobkin/test/cli-hobkins.test.mjs` › "a message to nobody, to an ended Hobkin, to itself or past three waiting is refused"
 - A22. `packages/hobkin/test/cli-hobkins.test.mjs` covers one leader with eight workers, capped legacy mail, concurrent duplicates, changing-text loops, expiry and fresh user input. `_specs/tla/durable/TellRoutes.tla` models route admission.
