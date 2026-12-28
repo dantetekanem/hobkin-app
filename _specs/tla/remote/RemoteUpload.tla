@@ -46,7 +46,7 @@ Init ==
   /\ boot = 1 /\ handedAt = 0 /\ given = FALSE /\ back = FALSE /\ forgot = FALSE
 
 \* words: The phone has a connection and asks how much of the file the Mac has. A message that this start of the host may have goes out once more instead.
-\* code: ../hobkin-ios/Sources/HobkinRemoteCore/MessagingEngine.swift:276
+\* code: ../hobkin-ios/Sources/HobkinRemoteCore/MessagingEngine.swift:293
 Connect ==
   /\ phone = "away"
   /\ IF handedAt = boot
@@ -119,7 +119,7 @@ PhoneHearsBroken ==
   /\ UNCHANGED <<cancel, message, said, store, boot, handedAt, given, back, forgot>>
 
 \* words: The Mac has the file, so the message goes out and names it.
-\* code: ../hobkin-ios/Sources/HobkinRemoteCore/MessagingEngine.swift:758
+\* code: ../hobkin-ios/Sources/HobkinRemoteCore/MessagingEngine.swift:818
 PhoneHands ==
   /\ phone = "knows" /\ phone' = "hands" /\ message' = TRUE /\ handedAt' = boot
   /\ UNCHANGED <<asked, first, next, cancel, verdict, said, known, store, boot, given, back, forgot>>
@@ -131,13 +131,13 @@ MacGives ==
   /\ UNCHANGED <<phone, asked, first, next, cancel, verdict, said, known, store, boot, handedAt, back, forgot>>
 
 \* words: The phone hears that the agent has it.
-\* code: ../hobkin-ios/Sources/HobkinRemoteCore/MessagingEngine.swift:787
+\* code: ../hobkin-ios/Sources/HobkinRemoteCore/MessagingEngine.swift:847
 PhoneDone ==
   /\ phone = "hands" /\ ~message /\ given /\ phone' = "over"
   /\ UNCHANGED <<line, store, boot, handedAt, given, back, forgot>>
 
 \* words: The user takes the file back before the message has gone out.
-\* code: ../hobkin-ios/Sources/HobkinRemoteCore/MessagingEngine.swift:775
+\* code: ../hobkin-ios/Sources/HobkinRemoteCore/MessagingEngine.swift:835
 TakeBack ==
   /\ phone \in {"away", "asks", "brings", "knows"} /\ handedAt = 0
   /\ back' = TRUE /\ phone' = "over" /\ cancel' = (phone # "away")

@@ -1,14 +1,14 @@
 ---- MODULE RemoteClose ----
-\* models: _specs/102-remote-messaging/spec.md, ../hobkin-ios/_specs/002-messaging/spec.md (pre-implementation design)
-\* words: An agent at work is closed from the phone only after the user was told that it works and said yes. Each time the user asks closes it once at most, and nothing asked over one connection closes anything once there is the next.
+\* models: host/src/remote/closing.ts, packages/hobkin/src/cli/hobkins.mjs, ../hobkin-ios/Sources/HobkinRemoteCore/ClosingAgents.swift
+\* words: An agent at work is closed from the phone only after the user was told what that cuts off and said yes. Each time the user asks closes it once at most, and nothing asked over one connection closes anything once there is the next.
 EXTENDS Naturals, TLAPS
 CONSTANTS MaxAsked, MaxOpened
 
 \* One agent: each has requests and answers of its own.
 \* On the Mac, agent is what it does, and opened how often it came back from History.
 \* On the phone, row is what the list last said of it, and says what stands there: nothing, the question
-\* whether to close an agent that works, or that it is closing. asked counts the requests, and yes the times
-\* the user said yes to that question.
+\* whether to close it although that cuts something off, or that it is closing. asked counts the requests, and
+\* yes the times the user said yes to that question.
 \* A request is <<n, stops>>: the n-th, and whether the agent may be at work. An answer is <<n, what>>.
 \* late is a request the phone has given up with its connection, while the Mac may not have noticed that yet.
 \* closed and stopped count what the requests did: closed it, and closed it at work.
@@ -27,7 +27,7 @@ TypeOK ==
   /\ asked \in Nat /\ yes \in Nat /\ closed \in Nat /\ stopped \in Nat
   /\ up \in BOOLEAN
   /\ requests \subseteq Nat \X BOOLEAN /\ late \subseteq Nat \X BOOLEAN
-  /\ answers \subseteq Nat \X {"closed", "working"}
+  /\ answers \subseteq Nat \X {"closed", "working", "failed"}
 
 Init ==
   /\ agent = "waiting" /\ row = "waiting" /\ opened = 0
@@ -51,7 +51,7 @@ Reopen ==
 \* words: The phone has a connection again. The Mac takes only one at a time, so the one before is over by then, and what came over it ends nothing any more.
 Connect == ~up /\ up' = TRUE /\ late' = {} /\ UNCHANGED <<requests, answers, mac, phone, done>>
 
-\* code: ../hobkin-ios/_specs/002-messaging/spec.md
+\* code: ../hobkin-ios/Sources/HobkinRemoteCore/ClosingAgents.swift:59
 \* words: The connection is lost. The phone never asks again by itself, and stops saying that the agent is closing. What it asked for may still reach the Mac.
 Drop ==
   /\ up /\ up' = FALSE /\ requests' = {} /\ late' = requests /\ answers' = {}
@@ -65,22 +65,23 @@ Ask(stops) ==
   /\ asked' = asked + 1 /\ says' = "closing"
   /\ requests' = requests \cup {<<asked + 1, stops>>} /\ UNCHANGED late
 
-\* code: ../hobkin-ios/_specs/002-messaging/spec.md
+\* code: ../hobkin-ios/Sources/HobkinRemoteCore/ClosingAgents.swift:33
 \* words: The user closes an agent that does nothing, as far as the phone knows. The request says that it must not be at work.
 Close ==
   /\ up /\ says = "nothing" /\ row = "waiting" /\ Ask(FALSE)
   /\ UNCHANGED <<row, yes, up, answers, mac, done>>
 
-\* code: ../hobkin-ios/_specs/002-messaging/spec.md
-\* words: The user wants to close one that works. The phone says so and asks.
+\* code: ../hobkin-ios/Sources/HobkinRemoteCore/ClosingAgents.swift:34
+\* words: The user wants to close one that works, as far as the phone knows, or one that has not got their last message. The phone says so and asks.
 Question ==
-  /\ says = "nothing" /\ row = "working" /\ says' = "question"
+  /\ says = "nothing" /\ row # "closed" /\ says' = "question"
   /\ UNCHANGED <<row, asked, yes, wire, mac, done>>
 
+\* code: ../hobkin-ios/Sources/HobkinRemoteCore/ClosingAgents.swift:43
 \* words: The user keeps it.
 No == says = "question" /\ says' = "nothing" /\ UNCHANGED <<row, asked, yes, wire, mac, done>>
 
-\* code: ../hobkin-ios/_specs/002-messaging/spec.md
+\* code: ../hobkin-ios/Sources/HobkinRemoteCore/ClosingAgents.swift:38
 \* words: The user closes it all the same.
 Yes ==
   /\ up /\ says = "question" /\ yes' = yes + 1 /\ Ask(TRUE)
@@ -103,6 +104,13 @@ Take ==
     /\ answers' = answers \cup {<<q[1], IF agent = "working" /\ ~q[2] THEN "working" ELSE "closed">>}
     /\ UNCHANGED <<opened, phone, up, late>>
 
+\* code: host/src/remote/closing.ts:50
+\* words: The Mac cannot close it. It stays as it is, and the phone is told.
+Refuse ==
+  \E q \in requests :
+    /\ requests' = requests \ {q} /\ answers' = answers \cup {<<q[1], "failed">>}
+    /\ UNCHANGED <<mac, phone, up, late, done>>
+
 \* code: packages/hobkin/src/cli/hobkins.mjs:1682
 \* words: The Mac takes one whose connection the phone has lost, for as long as it has not noticed. Nobody hears the answer.
 TakeLate ==
@@ -110,8 +118,8 @@ TakeLate ==
     /\ late' = late \ {q} /\ Do(q)
     /\ UNCHANGED <<opened, phone, up, requests, answers>>
 
-\* code: ../hobkin-ios/_specs/002-messaging/spec.md
-\* words: The answer reaches the phone. The agent is closed, or it has begun to work and the phone asks.
+\* code: ../hobkin-ios/Sources/HobkinRemoteCore/ClosingAgents.swift:53
+\* words: The answer reaches the phone. The agent is closed, or it has begun to work and the phone asks, or the Mac could not close it and the phone says so.
 Hear ==
   \E a \in answers :
     /\ answers' = answers \ {a}
@@ -120,9 +128,9 @@ Hear ==
 
 Next ==
   \/ Begin \/ Finish \/ CloseHere \/ Reopen \/ Connect \/ Drop \/ HearList
-  \/ Close \/ Question \/ No \/ Yes \/ Take \/ TakeLate \/ Hear
+  \/ Close \/ Question \/ No \/ Yes \/ Take \/ Refuse \/ TakeLate \/ Hear
 
-Spec == Init /\ [][Next]_vars /\ WF_vars(Take) /\ WF_vars(Hear)
+Spec == Init /\ [][Next]_vars /\ WF_vars(Take \/ Refuse) /\ WF_vars(Hear)
 
 \* words: How far TLC looks. The proof has no such limits.
 SmallWorld == asked <= MaxAsked /\ opened <= MaxOpened
@@ -192,14 +200,16 @@ LEMMA Inductive == Inv /\ [Next]_vars => Inv' /\ StopStep
   BY <1>11, SMTT(30) DEF Yes, Ask
 <1>12. CASE Take
   BY <1>12, SMTT(30) DEF Take, Do
-<1>13. CASE TakeLate
-  BY <1>13, SMTT(30) DEF TakeLate, Do
-<1>14. CASE Hear
-  BY <1>14, SMTT(30) DEF Hear
-<1>15. CASE UNCHANGED vars
-  BY <1>15, SMTT(30) DEF vars
-<1>16. QED
-  BY <1>1, <1>2, <1>3, <1>4, <1>5, <1>6, <1>7, <1>8, <1>9, <1>10, <1>11, <1>12, <1>13, <1>14, <1>15 DEF Next
+<1>13. CASE Refuse
+  BY <1>13, SMTT(30) DEF Refuse
+<1>14. CASE TakeLate
+  BY <1>14, SMTT(30) DEF TakeLate, Do
+<1>15. CASE Hear
+  BY <1>15, SMTT(30) DEF Hear
+<1>16. CASE UNCHANGED vars
+  BY <1>16, SMTT(30) DEF vars
+<1>17. QED
+  BY <1>1, <1>2, <1>3, <1>4, <1>5, <1>6, <1>7, <1>8, <1>9, <1>10, <1>11, <1>12, <1>13, <1>14, <1>15, <1>16 DEF Next
 
 THEOREM AlwaysInv == Spec => []Inv
   BY Initially, Inductive, PTL DEF Spec
