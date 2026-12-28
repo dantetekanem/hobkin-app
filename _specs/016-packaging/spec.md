@@ -93,6 +93,12 @@ Both QA and release builds need a logged-in Mac with Finder automation available
 
 Before distributing, check the mounted image on another Mac. Finder can save the builder's local path in the background bookmark, so use a nonpersonal build account and inspect the resulting metadata.
 
+## Bundled prerequisites
+
+Both installer builds check the committed Pi family against npm's stable `latest` tag once, before frozen installation. A stale pin or failed registry lookup stops packaging. Run `bun scripts/package/pi.ts` to check without building. Installed copies receive Pi with the signed Hobkin update, never through a global install or a write inside the app.
+
+The Apple silicon builder needs the pinned Hex 3.7.0 executable and notices under `/Applications/Hex.app` and Whisper large-v3-turbo Q8_0 and Silero VAD 6.2 F32 in Hex's models directory. The source revisions are in `scripts/package/hex-licenses.txt`. Stage only these verified assets and licenses, not a profile, driver, logs, config or recording. The app ships its own signed command and both models in `Resources/dictation`. Dictation needs no separate Hex app, model download or account on the user's Mac. A clip gets a private temporary support directory for its WAV, model links and verification receipts. No input device is added to the QA guest.
+
 ## Local QA
 
 `bun run qa` builds committed HEAD for a prepared Apple silicon test Mac. It needs no developer credentials or updater key. It checks the stage, UI assets, local signatures, architecture and DMG contents without opening Hobkin on the host. Only the DMG goes onto the guest's read-only media. The viewer uses a fixed test bundle and never restores or boots the clean snapshot.

@@ -5,8 +5,10 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { refusalFor } from '../access.ts'
+import { bundledHex, hexEnvironment, WEIGHTS } from './hex.ts'
 
-const hex = '/Applications/Hex.app/Contents/MacOS/hex'
+const bundled = bundledHex(import.meta.dirname)
+const hex = bundled ? join(bundled, 'hex') : '/Applications/Hex.app/Contents/MacOS/hex'
 const model = 'whisper_large_v3_turbo'
 const sampleRate = 16_000
 const maxBytes = 90 * sampleRate * 2
@@ -33,11 +35,11 @@ function wav(pcm: Buffer): Buffer {
   return Buffer.concat([header, pcm])
 }
 
-function runHex(path: string, signal: AbortSignal): Promise<string> {
+function runHex(path: string, signal: AbortSignal, env?: NodeJS.ProcessEnv): Promise<string> {
   signal.throwIfAborted()
   return new Promise((resolve, reject) => {
     const child = execFile(hex, ['transcribe', path, '--model', model, '--language', 'auto', '--json'], {
-      timeout: 75_000, killSignal: 'SIGKILL', maxBuffer: 64 * 1024,
+      env, timeout: 75_000, killSignal: 'SIGKILL', maxBuffer: 64 * 1024,
     }, (error, stdout) => {
       signal.removeEventListener('abort', stop)
       try {
@@ -64,10 +66,15 @@ function runHex(path: string, signal: AbortSignal): Promise<string> {
 const localHex: DictationEngine = {
   async available() {
     if (process.platform !== 'darwin') return false
-    const weights = join(homedir(), 'Library/Application Support/hex/models/whisper-large-v3-turbo-Q8_0.gguf')
+    const folder = bundled ?? join(homedir(), 'Library/Application Support/hex/models')
     try {
-      const [file] = await Promise.all([stat(weights), access(weights, constants.R_OK), access(hex, constants.X_OK)])
-      return file.isFile() && file.size > 0
+      const models = bundled ? WEIGHTS : WEIGHTS.slice(0, 1)
+      const [files] = await Promise.all([
+        Promise.all(models.map(({ name }) => stat(join(folder, name)))),
+        access(hex, constants.X_OK),
+        ...models.map(({ name }) => access(join(folder, name), constants.R_OK)),
+      ])
+      return files.every((file, i) => file.isFile() && (bundled ? file.size === models[i]!.size : file.size > 0))
     } catch { return false }
   },
   async transcribe(pcm, signal) {
@@ -76,7 +83,7 @@ const localHex: DictationEngine = {
     try {
       const file = join(dir, 'audio.wav')
       await writeFile(file, wav(pcm), { mode: 0o600, flag: 'wx', signal })
-      return await runHex(file, signal)
+      return await runHex(file, signal, bundled ? await hexEnvironment(bundled, dir) : undefined)
     } finally {
       await rm(dir, { recursive: true, force: true })
     }

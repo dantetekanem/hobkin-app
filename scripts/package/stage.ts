@@ -39,6 +39,7 @@ import {
   type StagedCommit,
   type StagedFrom,
 } from './rules.ts'
+import { stageHex } from './hex.ts'
 import { coversChip, foreignPlatformFolder, type BinaryFormat } from './binaries.ts'
 import type { Chip } from './feed.ts'
 import { bytesUnder, entriesUnder, formatOf, isInside, linksUnder, megabytes } from './tree.ts'
@@ -362,6 +363,7 @@ function stage(args: readonly string[]): void {
 
   dropBookkeeping(MODULES)
   dropBookkeeping(join(RUNTIME_OUT, 'node_modules'))
+  stageHex(OUT)
   const links = linksUnder(OUT)
   if (links.length) throw Error(`The staged tree still holds links:\n- ${links.join('\n- ')}`)
   const natives = stageNativeCode(options.chip)

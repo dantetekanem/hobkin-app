@@ -10,7 +10,8 @@
     "createUpdaterArtifacts": true,
     "resources": {
       "../dist/package/app/": "app/",
-      "../dist/package/bun/": "bun/"
+      "../dist/package/bun/": "bun/",
+      "../dist/package/dictation/": "dictation/"
     },
     "macOS": {
       "minimumSystemVersion": "14.0",
