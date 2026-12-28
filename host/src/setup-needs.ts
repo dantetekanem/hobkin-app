@@ -9,7 +9,7 @@ import type { AntigravityTiers } from '#shared/tiers/antigravity.ts'
 import type { ClaudeTiers } from '#shared/tiers/claude-code.ts'
 import { hasUsableModel, type ModelsState } from '#shared/protocol/models.ts'
 import type { ProofTools } from '#shared/protocol/proofs.ts'
-import { PI_MIN_MAJOR, type PiSetup, type SetupFix, type SetupNeed, type SetupNeeds, type SetupProgram, type SignInProgram } from '#shared/protocol/setup.ts'
+import { hexNeed, PI_MIN_MAJOR, type HexState, type PiSetup, type SetupFix, type SetupNeed, type SetupNeeds, type SetupProgram, type SignInProgram } from '#shared/protocol/setup.ts'
 import { PI_NODE } from '#shared/setup/agent-prompt.ts'
 import { PI_PACKAGES } from '#shared/setup/pi-packages.ts'
 import type { HostHandlers } from './commands.ts'
@@ -18,7 +18,6 @@ import { findGh } from './review/gh.ts'
 import { findAgenticSearch } from './review/vicinity-scan.ts'
 import { GH_VERSION } from './setup/gh.ts'
 import { QMD_VERSION } from './setup/programs.ts'
-import type { HexState } from './voice/install-hex.ts'
 
 /**
  * The setup's review of everything hobkin needs on this Mac (025-onboarding): one row each, with what needs it,
@@ -46,8 +45,8 @@ export interface AntigravityFound {
 }
 
 export interface SetupNeedsOptions {
-  /** Only the installed Mac app owns the background Hex setup. */
-  hex?: () => HexState
+  /** Check for existing dictation files without downloading them. */
+  hex?: () => Promise<HexState>
   /** Pi, its packages and the Node npm runs on, as `setup.pi` answers. */
   pi: () => Promise<PiSetup>
   /** The providers Pi reaches, as `models.list` answers. */
@@ -357,13 +356,6 @@ function antigravityNeeds(antigravity: AntigravityFound | null): SetupNeed[] {
   return [found(ANTIGRAVITY, version)]
 }
 
-function hexNeed(state: HexState): SetupNeed {
-  const need: Need = { id: 'hex', group: 'features', name: 'Hex', neededBy: 'Dictation on this Mac' }
-  if (state === 'ready') return found(need)
-  if (state === 'installing') return { ...need, found: false, version: null, problem: 'Installing in the background', fix: null }
-  return missing(need, 'Download failed', { kind: 'install', what: 'hex' })
-}
-
 /** Everything hobkin needs, read at once, in the order the review shows it. */
 export async function readSetupNeeds({
   find = findDefault,
@@ -378,7 +370,7 @@ export async function readSetupNeeds({
 }: SetupNeedsOptions): Promise<SetupNeeds> {
   const ask = askFor(find, exec)
   const lines = linesOn(find, ownNode, userHome)
-  const [pi, models, tools, claude, antigravity, git, gh, search, qmd] = await Promise.all([
+  const [pi, models, tools, claude, antigravity, git, gh, search, qmd, hex] = await Promise.all([
     settled(read.pi, timeoutMs),
     settled(read.models, timeoutMs),
     settled(read.proofTools, timeoutMs),
@@ -388,6 +380,7 @@ export async function readSetupNeeds({
     ghNeed(ask, lines, presses),
     ask(SEARCH.id, ['--version']),
     ask(QMD.id, ['--version']),
+    read.hex ? settled(read.hex, timeoutMs) : null,
   ])
 
   const needs = [
@@ -400,9 +393,9 @@ export async function readSetupNeeds({
     tlaNeed(tools, platform === 'darwin' && arch === 'arm64'),
     // Pi keeps the program in its own folder with its package, where Change Review looks for it.
     programNeed(SEARCH, search, packageFix(pi, 'pi-agentic-search')),
-    ...(read.hex ? [hexNeed(read.hex())] : []),
     ...claudeNeeds(claude, presses),
     ...antigravityNeeds(antigravity),
+    ...(read.hex ? [hexNeed(hex ?? 'unchecked')] : []),
     programNeed(QMD, qmd, () => qmdInstall(pi, lines, presses)),
   ]
   return { needs }

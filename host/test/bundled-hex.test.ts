@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { COMMANDS } from '../../shared/commands/registry.ts'
+import { runCommand } from '../src/commands.ts'
 import { hexEnvironment, hexFiles, hexLocations, type HexCatalog } from '../src/voice/hex.ts'
 import { HexSetup, installHex, packagedHex, type HexInstallOptions } from '../src/voice/install-hex.ts'
 
@@ -43,7 +44,7 @@ function fixture(t: TestContext) {
 
 const install = (options: HexInstallOptions) => installHex(new AbortController().signal, options)
 
-test('only a real, live packaged Apple silicon Mac provisions Hex; no agent can trigger the retry', () => {
+test('only the installed Mac window can request an optional Hex download', async () => {
   const release = { repo: '/Applications/hobkin.app/Contents/Resources/app', live: true, real: true, dev: false, platform: 'darwin', arch: 'arm64' }
   assert.ok(packagedHex(release))
   for (const change of [{ live: false }, { real: false }, { dev: true }, { repo: '/checkout' }, { repo: '/stage/app' }, { arch: 'x64' }, { platform: 'linux' }]) {
@@ -51,6 +52,66 @@ test('only a real, live packaged Apple silicon Mac provisions Hex; no agent can 
   }
   assert.equal(COMMANDS['setup.install-hex'].outside, true)
   assert.equal('hobkin' in COMMANDS['setup.install-hex'], false)
+  const handlers = { 'setup.install-hex': () => assert.fail('not a window press') }
+  const attempt = await runCommand(handlers, 'setup.install-hex', {})
+  assert.ok(!attempt.ok && attempt.error.code === 'unavailable')
+})
+
+test('setup, skipping, relaunch and checking existing files never start Hex', async t => {
+  const { root, locations, options, requested } = fixture(t)
+  const events: string[] = []
+  const open = () => new HexSetup({
+    available: async () => Boolean(await hexFiles(locations, catalog)),
+    install: signal => installHex(signal, options),
+    changed: state => events.push(state),
+  })
+  const setup = open()
+  assert.equal(setup.state, 'unchecked')
+  assert.equal(await setup.check(), 'missing')
+  await setup.close()
+  const settings = open()
+  assert.equal(await settings.check(), 'missing')
+  assert.deepEqual(requested, [])
+  assert.deepEqual(readdirSync(root), [])
+  await settings.start()
+  await settings.close()
+  const again = open()
+  assert.equal(await again.check(), 'ready')
+  await again.close()
+  assert.deepEqual(events, ['missing', 'missing', 'installing', 'ready', 'ready'])
+  assert.deepEqual(requested, ['archive', 'speech', 'vad'])
+})
+
+test('a late read cannot override a press, completion or shutdown, and concurrent reads share one check', async () => {
+  const reads: ReturnType<typeof Promise.withResolvers<boolean>>[] = []
+  const events: string[] = []
+  const done = Promise.withResolvers<void>()
+  const setup = new HexSetup({
+    available: () => {
+      const read = Promise.withResolvers<boolean>()
+      reads.push(read)
+      return read.promise
+    },
+    install: () => done.promise,
+    changed: state => events.push(state),
+  })
+  const first = setup.check()
+  const second = setup.check()
+  assert.equal(reads.length, 1)
+  reads[0]!.resolve(false)
+  assert.deepEqual(await Promise.all([first, second]), ['missing', 'missing'])
+  const stale = setup.check()
+  const installing = setup.start()
+  assert.equal(await setup.check(), 'installing')
+  done.resolve()
+  await installing
+  reads[1]!.resolve(false)
+  assert.equal(await stale, 'ready')
+  const last = setup.check()
+  await setup.close()
+  reads[2]!.resolve(false)
+  await last
+  assert.deepEqual(events, ['missing', 'installing', 'ready'])
 })
 
 test('a clean Mac gets Hex once, then runs from verified files without any download or profile access', async t => {
@@ -109,18 +170,23 @@ test('a corrupt archive never unpacks, and a failed signature check never publis
 test('offline or corrupt model download keeps completed parts private and retries only what is missing', async t => {
   const { locations, options, requested } = fixture(t)
   let attempt = 0
-  const setup = new HexSetup(signal => installHex(signal, { ...options, get: async url => {
-    requested.push(url)
-    if (url === 'vad' && ++attempt === 1) return new Response('offline', { status: 503 })
-    if (url === 'vad' && attempt === 2) return new Response('bad')
-    return new Response(url)
-  } }))
+  const setup = new HexSetup({
+    available: async () => Boolean(await hexFiles(locations, catalog)),
+    install: signal => installHex(signal, { ...options, get: async url => {
+      requested.push(url)
+      if (url === 'vad' && ++attempt === 1) return new Response('offline', { status: 503 })
+      if (url === 'vad' && attempt === 2) return new Response('bad')
+      return new Response(url)
+    } }),
+  })
+  await setup.check()
   for (let i = 0; i < 2; i++) {
     const result = setup.start()
     assert.equal(setup.start(), result)
     assert.equal(setup.state, 'installing')
     await result
-    assert.equal(setup.state, 'failed')
+    assert.equal(await setup.check(), 'failed')
+    assert.equal(attempt, i + 1)
     assert.equal(await hexFiles(locations, catalog), null)
     assert.deepEqual(readdirSync(locations.managed).sort(), ['Hex.app', 'speech.gguf'])
   }
@@ -134,11 +200,15 @@ test('closing the host aborts the download, cleans the transfer and prevents a r
   const { options, locations } = fixture(t)
   const fetching = Promise.withResolvers<void>()
   let requests = 0
-  const setup = new HexSetup(signal => installHex(signal, { ...options, get: async (_url, stop) => {
-    requests++
-    fetching.resolve()
-    return new Promise((_resolve, reject) => stop.addEventListener('abort', () => reject(stop.reason), { once: true }))
-  } }))
+  const setup = new HexSetup({
+    available: async () => false,
+    install: signal => installHex(signal, { ...options, get: async (_url, stop) => {
+      requests++
+      fetching.resolve()
+      return new Promise((_resolve, reject) => stop.addEventListener('abort', () => reject(stop.reason), { once: true }))
+    } }),
+  })
+  await setup.check()
   const running = setup.start()
   await fetching.promise
   await setup.close()

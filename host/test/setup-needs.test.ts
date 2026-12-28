@@ -78,12 +78,15 @@ function mac({ programs = {}, prints = {}, ...readers }: MacChanges = {}) {
   return { options, calls }
 }
 
-test('the separate Hex install is optional, and only a failed download offers a retry', async () => {
-  for (const state of ['installing', 'ready', 'failed'] as const) {
-    const { needs } = await review({ hex: () => state })
-    assert.equal(needs.hex?.group, 'features')
+test('optional Hex offers an install or retry only when needed, without blocking setup', async () => {
+  for (const state of ['missing', 'installing', 'ready', 'failed'] as const) {
+    let checks = 0
+    const { needs } = await review({ hex: async () => { checks++; return state } })
+    assert.equal(checks, 1)
+    assert.equal(needs.hex?.group, 'optional')
     assert.equal(needs.hex?.found, state === 'ready')
-    assert.deepEqual(needs.hex?.fix, state === 'failed' ? { kind: 'install', what: 'hex' } : null)
+    assert.deepEqual(needs.hex?.fix, state === 'missing' || state === 'failed' ? { kind: 'install', what: 'hex' } : null)
+    if (state === 'missing') assert.equal(needs.hex?.problem, null)
   }
 })
 

@@ -12,6 +12,7 @@ import type { LudicrousState } from '#shared/protocol/ludicrous.ts'
 import type { WidgetsState } from '#shared/protocol/widgets.ts'
 import type { RepliesFacts } from '#shared/protocol/replies.ts'
 import type { PendingQuestion } from '#shared/protocol/question.ts'
+import type { HexState } from '#shared/protocol/setup.ts'
 import type { SignInState } from '#shared/protocol/signin.ts'
 import type { ChatMessage, WireSnapshot } from '#shared/protocol/snapshot.ts'
 import type { WorkState } from '#shared/protocol/work.ts'
@@ -81,6 +82,8 @@ export interface HostState {
   watching?: boolean
   /** This host's hello said local remote-voice owner controls are eligible on this runtime. Forgotten when the connection goes. */
   remoteVoice?: boolean
+  /** The optional dictation install belongs to this Mac, never to a saved setting. */
+  hex?: HexState
 }
 
 export const initialHostState: HostState = {
@@ -231,7 +234,10 @@ export function applyHostMessage(state: HostState, message: HostMessage): HostSt
         timings: message.timings === true,
         watching: message.watch === true,
         remoteVoice: message.remoteVoice === true,
+        hex: message.hex,
       }
+    case 'hex':
+      return { ...state, hex: message.state }
     case 'state':
       return applyState(state, message)
     case 'turn':
@@ -250,7 +256,7 @@ export function applyLink(state: HostState, link: Link): HostState {
   if (state.link === link) return state
   // Without the host nothing is being written and nobody waits for an answer.
   // The next host says again what it takes, in its own hello.
-  return link === 'open' ? { ...state, link } : { ...state, link, reviewedScreens: undefined, reviewAction: undefined, live: null, question: null, timings: false, watching: false, remoteVoice: false }
+  return link === 'open' ? { ...state, link } : { ...state, link, reviewedScreens: undefined, reviewAction: undefined, live: null, question: null, timings: false, watching: false, remoteVoice: false, hex: undefined }
 }
 
 /** `sentAt` for a send, only to a host that said it takes it: a host from before refuses an argument it does not know. */

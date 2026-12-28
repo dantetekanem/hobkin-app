@@ -57,6 +57,7 @@ import {
   SETUP_PROGRAMS,
   SIGN_IN_CODE_MAX,
   SIGN_IN_PROGRAMS,
+  type HexState,
   type PiSetup,
   type ProgramInstalled,
   type ProgramSignIn,
@@ -796,7 +797,7 @@ export const COMMANDS = {
   },
   'setup.needs': {
     description:
-      "Read everything Hobkin needs on this Mac, for the setup's review: Node, Pi and a model sign-in to run; git and gh for code work; Pi's packages, the TLA+ tools, agentic-search and, while its agents are on, Claude Code; and qmd for memory search. Each says what needs it, whether it was found, its version, and how to fix it. It only reads, and only `gh auth status` reaches the network.",
+      "Read everything Hobkin needs on this Mac, for the setup's review: Node, Pi and a model sign-in to run; git and gh for code work; Pi's packages, the TLA+ tools, agentic-search and, while its agents are on, Claude Code; and optional Hex dictation and qmd memory search. Each says what needs it, whether it was found, its version, and how to fix it. It only reads, and only `gh auth status` reaches the network.",
     runs: 'host',
     args: nothing,
   },
@@ -885,11 +886,18 @@ export const COMMANDS = {
     args: nothing,
     outside: true,
   },
+  'setup.hex-status': {
+    description: 'Check local Hex dictation files without downloading anything.',
+    runs: 'host',
+    args: nothing,
+    privateWindow: true,
+  },
   'setup.install-hex': {
-    description: 'Retry the separate Hex download for local dictation in the installed Mac app. Setup continues in the background.',
+    description: 'Start or retry the optional Hex download when the user presses Install in setup or Settings.',
     runs: 'host',
     args: nothing,
     outside: true,
+    privateWindow: true,
   },
   // The first-run setup runs it by default (050-tla-proofs), so it is the window's alone.
   'setup.install-proof-tools': {
@@ -2489,6 +2497,7 @@ export interface CommandResults {
   'setup.install-pi': PiSetup
   'setup.install-package': PiSetup
   'setup.install-node': PiSetup
+  'setup.hex-status': HexState | null
   'setup.install-hex': { started: true }
   /** Whether the TLA+ tools are ready, and what Hobkin said, in a line. */
   'setup.install-proof-tools': { ok: boolean; partial?: true; message: string }

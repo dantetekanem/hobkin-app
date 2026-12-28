@@ -99,11 +99,11 @@ Both installer builds check the committed Pi family against npm's stable `latest
 
 ### Separate Hex installation
 
-A Finder copy cannot run an installer. On the first live launch of the installed Apple silicon app, the host prepares Hex in the background. This also covers upgrades. A source checkout, simulated Mac, test home or package check never installs it. The builder needs neither Hex nor speech files. Neither travels in the app or DMG.
+Hex is optional. Only a press of Install Hex or Retry during setup or in Settings starts a download in the installed Apple silicon app. Launch, upgrades, opening the panels, checking the Mac and using the microphone never install it. A source checkout, simulated Mac, test home or package check never installs it. The builder needs neither Hex nor speech files. Neither travels in the app or DMG.
 
 Reuse verified parts in the system or user Applications folder and the user's Hex model folder. Download only missing parts into `~/Library/Application Support/Hobkin/Hex/3.7.0`. Pin the upstream archive, executable and model revisions by size and SHA-256; verify the app's signed developer identity before publishing it. Do not launch the GUI, install a driver, switch models or write to a separate Hex profile. Model notices are in `scripts/package/hex-licenses.txt`. Each clip keeps its own temporary support directory and receipts.
 
-A failed or interrupted download leaves completed parts ready for retry from Check this Mac or the next launch. Chat remains usable. The microphone checks readiness without installing anything. See [HexInstall](../tla/setup/HexInstall.tla) and `host/test/bundled-hex.test.ts`.
+One background attempt serves both panels. A failed or interrupted download leaves completed parts ready for a manual retry, never an automatic restart. Chat remains usable. See [HexInstall](../tla/setup/HexInstall.tla) and `host/test/bundled-hex.test.ts`.
 
 ## Local QA
 

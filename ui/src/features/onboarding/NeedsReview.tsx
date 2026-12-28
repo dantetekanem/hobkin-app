@@ -1,10 +1,10 @@
 import { Check, Circle, Copy, X } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { SETUP_NEED_GROUPS, type ProgramSignIn, type SetupFix, type SetupNeed, type SetupNeedGroup } from '#shared/protocol/setup.ts'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { hexNeed, SETUP_NEED_GROUPS, type ProgramSignIn, type SetupFix, type SetupNeed, type SetupNeedGroup } from '#shared/protocol/setup.ts'
 import { bindSetupMacRecord } from '@/app/setup-mac-window.ts'
 import { Button } from '@/components/ui/button.tsx'
 import { Input } from '@/components/ui/input.tsx'
-import { runCommand } from '@/lib/host/index.ts'
+import { runCommand, useHost } from '@/lib/host/index.ts'
 import { openAddress } from '@/lib/open-link.ts'
 import { cn } from '@/lib/utils.ts'
 import { copyText, useCopied } from './copy.ts'
@@ -164,9 +164,10 @@ function FixControl({ need, fixing, waiting, failed, signingIn, onFix, onPaste, 
   if (failed && isProgramFix(fix)) return <TextToCopy remedy={need.id} text={fix.byHand} label={`Copy ${fix.byHand}`} className="max-w-[210px]" />
 
   const [idle, busy] = PRESS_WORDS[fix.kind]
+  const label = need.id === 'hex' ? (need.problem ? 'Retry' : 'Install Hex') : idle
   return (
     <Button variant="outline" size="sm" className="min-w-[76px]" data-setup-mac-remedy={need.id} data-setup-mac-control={fix.kind === 'sign-in' ? 'connect' : fix.kind === 'sign-in-program' ? 'sign-in' : 'install'} disabled={fixing || waiting} onClick={() => onFix(need)}>
-      {fixing ? busy : idle}
+      {fixing ? busy : label}
     </Button>
   )
 }
@@ -176,7 +177,7 @@ function NeedRow(props: NeedRowProps) {
   const { need } = props
   const about = aboutLine(props)
   return (
-    <li className="flex h-[58px] items-center gap-3 px-2">
+    <li className="flex h-[58px] items-center gap-3 px-2" aria-live={need.id === 'hex' ? 'polite' : undefined}>
       <span className="grid size-5 shrink-0 place-items-center">
         <NeedMark need={need} />
       </span>
@@ -224,7 +225,12 @@ const withId = (ids: ReadonlySet<string>, id: string) => new Set([...ids, id])
  */
 export function NeedsReview({ onboarding = false, onSignIn, onBusy, children, listClassName }: NeedsReviewProps) {
   const review = useRef<HTMLDivElement>(null)
-  const [needs, setNeeds] = useState<SetupNeed[] | null>(null)
+  const [measured, setNeeds] = useState<SetupNeed[] | null>(null)
+  const hex = useHost(state => state.hex)
+  // The host sends progress independently of the slower, whole-Mac review.
+  const needs = useMemo(() => measured?.flatMap(need =>
+    need.id !== 'hex' ? [need] : hex ? [hexNeed(hex)] : [],
+  ) ?? null, [measured, hex])
   const [reading, setReading] = useState(false)
   const [fixing, setFixing] = useState<string | null>(null)
   // What the last read or install said when it failed. One line at the foot, so nothing above it moves.
@@ -324,7 +330,8 @@ export function NeedsReview({ onboarding = false, onSignIn, onBusy, children, li
       setFixing(null)
       onBusy?.(false)
     }
-    await read()
+    // Hex reports through the live connection. Rechecking every other program would also contact GitHub.
+    if (need.id !== 'hex') await read()
   }
 
   const paste = (code: string) => {
@@ -359,6 +366,7 @@ export function NeedsReview({ onboarding = false, onSignIn, onBusy, children, li
   return (
     <NeedsView
       review={review}
+      onboarding={onboarding}
       needs={needs}
       reading={reading}
       fixing={fixing}
@@ -377,7 +385,7 @@ export function NeedsReview({ onboarding = false, onSignIn, onBusy, children, li
   )
 }
 
-interface NeedsViewProps extends Pick<NeedsReviewProps, 'children' | 'listClassName'> {
+interface NeedsViewProps extends Pick<NeedsReviewProps, 'children' | 'listClassName' | 'onboarding'> {
   review?: React.Ref<HTMLDivElement>
   /** Null until the first read answers. */
   needs: SetupNeed[] | null
@@ -397,33 +405,34 @@ interface NeedsViewProps extends Pick<NeedsReviewProps, 'children' | 'listClassN
 const NONE: ReadonlySet<string> = new Set()
 
 /** The review as it stands, with nothing of its own to keep. */
-export function NeedsView({ review, needs, reading, fixing, trouble, failed = NONE, opened = NONE, signingIn = null, onFix, onPaste = () => {}, onCancel = () => {}, onLookAgain, children, listClassName }: NeedsViewProps) {
+export function NeedsView({ review, onboarding, needs, reading, fixing, trouble, failed = NONE, opened = NONE, signingIn = null, onFix, onPaste = () => {}, onCancel = () => {}, onLookAgain, children, listClassName }: NeedsViewProps) {
+  // Keep the optional choice in sight next to Go on, even when the list of developer tools scrolls.
+  const optionalHex = onboarding ? needs?.find(need => need.id === 'hex') : undefined
+  const row = (need: SetupNeed) => (
+    <NeedRow
+      key={need.id}
+      need={need}
+      fixing={fixing === need.id}
+      waiting={signingIn !== null || (fixing !== null && fixing !== need.id)}
+      failed={failed.has(need.id)}
+      opened={opened.has(need.id)}
+      signingIn={signingIn?.id === need.id && !need.found ? signingIn.prompt : null}
+      onFix={onFix}
+      onPaste={onPaste}
+      onCancel={onCancel}
+    />
+  )
   return (
     <div ref={review} data-setup-mac-review="" className="flex min-h-0 min-w-0 flex-col gap-3">
       {needs ? (
         <div className={cn('scroll-quiet flex min-h-0 flex-col gap-2 overflow-y-auto', listClassName)}>
           {SETUP_NEED_GROUPS.map((group) => {
-            const inGroup = needs.filter((need) => need.group === group)
+            const inGroup = needs.filter((need) => need.group === group && need !== optionalHex)
             if (!inGroup.length) return null
             return (
               <section key={group} aria-label={GROUP_NAMES[group]}>
                 <h3 className="eyebrow px-2 pb-0.5">{GROUP_NAMES[group]}</h3>
-                <ul>
-                  {inGroup.map((need) => (
-                    <NeedRow
-                      key={need.id}
-                      need={need}
-                      fixing={fixing === need.id}
-                      waiting={signingIn !== null || (fixing !== null && fixing !== need.id)}
-                      failed={failed.has(need.id)}
-                      opened={opened.has(need.id)}
-                      signingIn={signingIn?.id === need.id && !need.found ? signingIn.prompt : null}
-                      onFix={onFix}
-                      onPaste={onPaste}
-                      onCancel={onCancel}
-                    />
-                  ))}
-                </ul>
+                <ul>{inGroup.map(row)}</ul>
               </section>
             )
           })}
@@ -432,6 +441,11 @@ export function NeedsView({ review, needs, reading, fixing, trouble, failed = NO
         <p className="px-2 text-[13px] text-muted-foreground">{reading ? 'Looking at this Mac.' : 'Nothing to show yet.'}</p>
       )}
 
+      {optionalHex && (
+        <ul aria-label="Optional dictation" className="shrink-0 border-t border-border pt-1">
+          {row(optionalHex)}
+        </ul>
+      )}
       <div className="flex items-center gap-2">
         <p role={trouble ? 'alert' : undefined} className="min-w-0 flex-1 truncate px-2 text-[12.5px] text-destructive select-text" title={trouble ?? undefined}>
           {trouble}

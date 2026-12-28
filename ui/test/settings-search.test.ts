@@ -27,6 +27,9 @@ test('synonyms find the right blocks and sub-blocks across categories', () => {
   assert.ok(mic.matchedBlockIds.has('voice-mode'))
   assert.equal(mic.categoryMatchCounts.audio, 1)
 
+  const hex = searchSettings('hex')
+  assert.deepEqual(hex.matchedSubBlockIds.get('voice-mode'), ['hex-dictation'])
+
   const fps = searchSettings('fps')
   assert.ok(fps.matchedBlockIds.has('voice-mode'))
   assert.deepEqual(fps.matchedSubBlockIds.get('voice-mode'), ['dictation-capture'])

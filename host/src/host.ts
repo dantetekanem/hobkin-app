@@ -432,7 +432,6 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
   // The app keeps this host when it starts another once this one ends, so this one can restart onto newer code.
   const desktop = (dev || (live && real)) && keptByApp(parentCommand())
   const kept = dev && desktop
-  const hex = packagedHex({ live, real, dev, repo: REPO, platform: process.platform, arch: process.arch }) ? new HexSetup() : null
   // A copy run from git hears of a new version on GitHub (077-new-version).
   const versions = new NewVersion({ repo: REPO, looks: live })
   const sourceUpdater = new SourceUpdaterRecord(versions.repo)
@@ -454,6 +453,8 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     const text = JSON.stringify(message)
     for (const socket of open) socket.send(text)
   }
+  const hex = packagedHex({ live, real, dev, repo: REPO, platform: process.platform, arch: process.arch })
+    ? new HexSetup({ changed: state => broadcast({ type: 'hex', state }) }) : null
   const onAgentRequestFailure = () => broadcast({ type: 'agent-request-failed' })
   // The integrations the host runs, loaded below once what they read is there. Until then there are none.
   let integrationHost: IntegrationHost | null = null
@@ -1744,14 +1745,16 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       install: options.installProofTools,
       found: () => proofs.findTools(),
     }),
+    'setup.hex-status': () => hex?.check() ?? null,
     'setup.install-hex': () => {
       if (!hex) throw new Unavailable('Hex setup needs the installed Mac app.')
+      if (hex.state === 'unchecked') throw new Unavailable('Check Hex in Settings before installing.')
       void hex.start()
       return { started: true }
     },
     // Everything Hobkin needs on this Mac, for the setup's review. Pi and the models are read as their own commands read them.
     ...setupNeedsHandlers({
-      hex: hex ? () => hex.state : undefined,
+      hex: hex ? () => hex.check() : undefined,
       pi: async () => handlers['setup.pi']!({}),
       models: async () => handlers['models.list']!({}),
       proofTools: async () => {
@@ -3158,6 +3161,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     timings: true,
     watch: true,
     ...(remoteVoiceEligible ? { remoteVoice: true as const } : {}),
+    ...(hex ? { hex: hex.state } : {}),
   })
 
   const receive = async (socket: WebSocket, data: RawData) => {
@@ -3474,8 +3478,6 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     },
   })
 
-  // Finish the Finder install without holding the first conversation or asking for microphone access.
-  void hex?.start()
   if (options.remoteRelay) void options.remoteRelay.start().catch(() => log('Remote voice relay unavailable'))
   let closing: Promise<void> | null = null
   return {

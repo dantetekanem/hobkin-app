@@ -364,9 +364,16 @@ export const SETTINGS_BLOCKS: readonly SettingsBlockMeta[] = [
     category: 'audio',
     label: 'Voice mode',
     sectionKeys: ['voice'],
-    summary: 'Gemini Live voice, 1Password key, remote iPhone voice, dictation screen capture, and persona.',
+    summary: 'Hex dictation, Gemini Live voice, 1Password key, remote iPhone voice, screen capture, and persona.',
     keywords: ['microphone', 'mic', 'voice', 'gemini', 'gemini live', 'dictation', 'hex', 'speak', 'talk', '1password', 'op://', 'iphone', 'qr', 'relay', 'face id', 'tars', 'personality', 'transcript', 'screenshot', 'fps'],
     subBlocks: [
+      {
+        id: 'hex-dictation',
+        label: 'Hex dictation',
+        summary: 'Install Hex for optional local dictation on this Mac.',
+        keywords: ['hex', 'install hex', 'dictation', 'dictate', 'speech to text'],
+        anchor: 'hex-dictation',
+      },
       {
         id: 'voice-credentials',
         label: 'Gemini key & 1Password',
@@ -392,7 +399,7 @@ export const SETTINGS_BLOCKS: readonly SettingsBlockMeta[] = [
         id: 'dictation-capture',
         label: 'Dictation screen capture',
         summary: 'Mouse-tracked screenshot rate (fps) and auto-cleanup window for ⇧⌃⌘V dictation.',
-        keywords: ['dictation', 'screen capture', 'screenshot', 'fps', 'auto-cleanup', 'cleanup', 'webp', 'hex'],
+        keywords: ['dictation', 'screen capture', 'screenshot', 'fps', 'auto-cleanup', 'cleanup', 'webp'],
         anchor: 'dictation-capture',
       },
       {

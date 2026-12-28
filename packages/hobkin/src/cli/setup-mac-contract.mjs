@@ -1,6 +1,6 @@
 // Setup Mac is a mounted review. It has no authority to install or run a launcher.
 const shape = (v, fields) => v !== null && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === fields.length && fields.every(k=>Object.hasOwn(v,k));
-const ids = ['bun','node','pi','sign-in','git','gh','tla','agentic-search','claude','antigravity','qmd','package:pi-extended-teams','package:pi-agentic-search','package:pi-solid-tasks','package:pi-autoresearch','package:pi-search-hub'];
+const ids = ['bun','node','pi','sign-in','git','gh','tla','agentic-search','claude','antigravity','hex','qmd','package:pi-extended-teams','package:pi-agentic-search','package:pi-solid-tasks','package:pi-autoresearch','package:pi-search-hub'];
 const piControls = ['install','retry','look-again','copy-command','prompt'];
 const fixes = ['install','install-package','sign-in','command','install-program','sign-in-program'];
 const base = ['kind','op'];
@@ -27,7 +27,12 @@ export function parseSetupMacArgs(args) {
   if(words.length||!isSetupMacAction(action))throw Error(SETUP_MAC_HELP);
   return {action,json};
 }
-const row = r => shape(r,['id','group','found','fix'])&&ids.includes(r.id)&&['run','code','features','optional'].includes(r.group)&&typeof r.found==='boolean'&&(r.found?r.fix===null:fixes.includes(r.fix));
+function row(r) {
+  if (!shape(r, ['id','group','found','fix']) || !ids.includes(r.id) || typeof r.found !== 'boolean') return false;
+  // A background download is not ready yet, but it has no action until it fails.
+  if (r.id === 'hex') return r.group === 'optional' && (r.fix === null || (!r.found && r.fix === 'install'));
+  return ['run','code','features','optional'].includes(r.group) && (r.found ? r.fix === null : fixes.includes(r.fix));
+}
 function isReceipt(r){
   if(!isSetupMacAction(r?.action))return false;
   const {op}=r.action;

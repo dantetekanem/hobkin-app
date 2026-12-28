@@ -14,6 +14,7 @@ import type { LudicrousState } from './ludicrous.ts'
 import type { WidgetsState } from './widgets.ts'
 import type { RepliesFacts } from './replies.ts'
 import type { SignInState } from './signin.ts'
+import type { HexState } from './setup.ts'
 import type { WireSnapshot } from './snapshot.ts'
 import type { ShownMessage } from './timings.ts'
 import type { TurnEvent } from './turn.ts'
@@ -75,6 +76,8 @@ export interface HelloMessage {
   watch?: true
   /** This host can serve local owner controls for remote voice (`POST /remote-voice/owner`). */
   remoteVoice?: true
+  /** Only the installed Mac app offers optional Hex dictation. */
+  hex?: HexState
 }
 
 /**
@@ -192,7 +195,7 @@ export interface AgentRequestFailedMessage {
   type: 'agent-request-failed'
 }
 
-export type HostMessage = HelloMessage | StateMessage | TurnMessage | AskMessage | ResultMessage | ReviewActionMessage | AgentRequestFailedMessage | UiDriveRequest
+export type HostMessage = HelloMessage | { type: 'hex'; state: HexState } | StateMessage | TurnMessage | AskMessage | ResultMessage | ReviewActionMessage | AgentRequestFailedMessage | UiDriveRequest
 export type ClientMessage = CommandMessage | PresenceMessage | ShownMessage | WatchMessage | UiDriveReceipt
 
 /** Close codes the host uses. 4000 to 4999 are free for applications. */

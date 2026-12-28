@@ -140,10 +140,24 @@ export interface SetupNeed {
   found: boolean
   /** Its version, where one applies and it said. */
   version: string | null
-  /** Why it is missing, in a few words. Null when it is found. */
+  /** A problem or progress note. An optional choice awaiting its first press has no problem. */
   problem: string | null
-  /** How to fix it. Null when it is found. */
+  /** How to fix it. Null when it is found or there is no action while a download runs. */
   fix: SetupFix | null
+}
+
+/** Local dictation is optional. An unchecked Mac has not even looked for an existing installation. */
+export type HexState = 'unchecked' | 'missing' | 'installing' | 'ready' | 'failed'
+
+/** Used for both the initial review and changes while it is open. */
+export function hexNeed(state: HexState): SetupNeed {
+  const offered = state === 'missing' || state === 'failed'
+  return {
+    id: 'hex', group: 'optional', name: 'Hex dictation', version: null, found: state === 'ready',
+    neededBy: offered ? 'Optional · Up to 933 MB. You can install it later in Settings.' : 'Turn speech into text on this Mac.',
+    problem: state === 'installing' ? 'Installing in the background' : state === 'failed' ? 'Download failed' : state === 'unchecked' ? 'Checking…' : null,
+    fix: offered ? { kind: 'install', what: 'hex' } : null,
+  }
 }
 
 /** What `setup.needs` read: every need, in the order the review shows them. */

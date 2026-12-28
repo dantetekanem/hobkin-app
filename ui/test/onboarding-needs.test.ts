@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createElement, type ReactNode } from 'react'
-import type { ProgramSignIn, ProgramSignInEnd, SetupNeed } from '../../shared/protocol/setup.ts'
-import { mountView, readViews } from './view-draws.ts'
+import { createElement, useSyncExternalStore, type ReactNode } from 'react'
+import { applyHostMessage, applyLink, initialHostState, type HostState } from '../src/lib/host/state.ts'
+import { hexNeed, type ProgramSignIn, type ProgramSignInEnd, type SetupNeed } from '../../shared/protocol/setup.ts'
+import { mountView, readViews, stillMotion } from './view-draws.ts'
 
 const need = (over: Partial<SetupNeed> & Pick<SetupNeed, 'id' | 'name' | 'fix'>): SetupNeed => ({
   group: 'code',
@@ -28,11 +29,29 @@ const opened: string[] = []
 /** What the host answers, by command, and every command the review ran, with its arguments. */
 let host: Record<string, (args: Record<string, unknown>) => unknown> = {}
 const asked: string[] = []
+let client = initialHostState
+const listeners = new Set<() => void>()
+function publish(next: HostState) {
+  client = next
+  for (const listener of listeners) listener()
+}
+function connect(hex: HostState['hex']) {
+  publish(applyHostMessage(client, {
+    type: 'hello', protocol: 1, home: '/fixture', model: 'live', viewState: null, models: null,
+    signIn: { status: 'signed-in' }, owner: { state: 'live', limits: { images: 4, imageBytes: 1024 } }, hex,
+  }))
+}
+function notify(state: NonNullable<HostState['hex']>) {
+  publish(applyHostMessage(client, { type: 'hex', state }))
+}
 
 readViews({
+  'motion/react': { motion: stillMotion },
+  'features/onboarding/ConnectPanel.tsx': { ConnectPanel: () => null },
   'components/ui/button.tsx': {
     Button: ({ onClick, children, disabled }: { onClick: () => void; children: ReactNode; disabled?: boolean }) => {
-      if (!disabled) presses[String(children)] = onClick
+      if (disabled) delete presses[String(children)]
+      else presses[String(children)] = onClick
       return createElement('button', null, children)
     },
   },
@@ -43,6 +62,10 @@ readViews({
     },
   },
   'lib/host/index.ts': {
+    useHost: <T>(select: (state: HostState) => T) => useSyncExternalStore(
+      listener => { listeners.add(listener); return () => listeners.delete(listener) },
+      () => select(client),
+    ),
     runCommand: async (name: string, args: Record<string, unknown> = {}) => {
       asked.push(Object.keys(args).length ? `${name} ${JSON.stringify(args)}` : name)
       const answer = host[name]
@@ -88,16 +111,80 @@ async function review(needs: () => SetupNeed[], answers: typeof host, onboarding
   }
 }
 
-test('retry starts Hex in the background and refreshes its row without waiting on the download', async () => {
-  let started = false
-  const { view, press } = await review(() => [need({
-    id: 'hex', name: 'Hex', group: 'features', fix: started ? null : { kind: 'install', what: 'hex' },
-  })], { 'setup.install-hex': () => { started = true; return {} } }, true)
+test('Go on leaves Hex alone, whether skipped, already installed or still downloading', async () => {
+  const { NeedsPanel } = await import('../src/features/onboarding/NeedsPanel.tsx')
+  for (const state of ['missing', 'ready', 'installing', 'failed'] as const) {
+    asked.length = 0
+    presses = {}
+    connect(state)
+    let continued = false
+    host = { 'setup.needs': () => ({ needs: [GIT, hexNeed(state)] }) }
+    const view = await mountView(() => createElement(NeedsPanel, {
+      top: 50, still: true, onDone: () => { continued = true }, onBusy: () => assert.fail('no install requested'),
+    }))
+    try {
+      assert.equal(Boolean(presses['Install Hex']), state === 'missing')
+      assert.equal(Boolean(presses.Retry), state === 'failed')
+      assert.ok(presses['Go on'])
+      await view.change(presses['Go on'])
+      assert.equal(continued, true)
+      assert.deepEqual(asked, ['setup.needs'])
+    } finally { await view.unmount(); client = initialHostState }
+  }
+})
+
+test('setup offers Hex without starting it; the button alone installs and the row updates without rechecking every program', async () => {
+  connect('missing')
+  const { view, press, text } = await review(() => [hexNeed('missing')], {
+    'setup.install-hex': () => { notify('installing'); return { started: true } },
+  }, true)
   try {
-    await press('Install')
-    assert.deepEqual(asked, ['setup.needs', 'setup.install-hex', 'setup.needs'])
-    assert.equal(presses.Install, undefined)
-  } finally { await view.unmount() }
+    assert.deepEqual(asked, ['setup.needs'])
+    assert.ok(presses['Install Hex'])
+    await press('Install Hex')
+    assert.match(text(), /Installing/)
+    assert.equal(presses['Install Hex'], undefined)
+    await view.change(() => notify('ready'))
+    assert.doesNotMatch(text(), /Installing/)
+    assert.match(text(), /found/)
+    assert.deepEqual(asked, ['setup.needs', 'setup.install-hex'])
+  } finally { await view.unmount(); client = initialHostState }
+})
+
+test('Settings can install after skipping setup, shows failure and retries on a press only, then forgets a disconnected Mac', async () => {
+  const { HexDictation } = await import('../src/features/settings/HexDictation.tsx')
+  asked.length = 0
+  presses = {}
+  connect('unchecked')
+  host = {
+    'setup.hex-status': () => { notify('missing'); return 'missing' },
+    'setup.install-hex': () => { notify('installing'); return { started: true } },
+  }
+  const view = await mountView(() => createElement(HexDictation))
+  const press = async (label: string) => {
+    const click = presses[label]
+    assert.ok(click, label)
+    presses = {}
+    await view.change(() => click())
+  }
+  try {
+    assert.deepEqual(asked, ['setup.hex-status'])
+    assert.match(view.container.textContent, /933 MB/)
+    await press('Install Hex')
+    assert.match(view.container.textContent, /Installing/)
+    await view.change(() => notify('failed'))
+    assert.deepEqual(asked, ['setup.hex-status', 'setup.install-hex'])
+    await press('Retry')
+    await view.change(() => notify('ready'))
+    assert.match(view.container.textContent, /Ready/)
+    assert.equal(presses['Install Hex'], undefined)
+    assert.deepEqual(asked, ['setup.hex-status', 'setup.install-hex', 'setup.install-hex'])
+    await view.change(() => publish(applyLink(client, 'lost')))
+    assert.equal(view.container.textContent, '')
+    await view.change(() => connect(undefined))
+    assert.equal(view.container.textContent, '')
+    assert.equal(asked.length, 3)
+  } finally { await view.unmount(); client = initialHostState }
 })
 
 test('an install is a press, and only after it fails does the row offer the line to copy, until Look again', async () => {

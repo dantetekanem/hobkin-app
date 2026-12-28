@@ -21,6 +21,7 @@ import { runCommand, useHasHost } from '@/lib/host/index.ts'
 import { useVoice } from '@/features/voice/store.ts'
 import { cn } from '@/lib/utils.ts'
 import { RemoteVoiceSection } from './RemoteVoiceSection.tsx'
+import { HexDictation } from './HexDictation.tsx'
 
 const AI_STUDIO_KEY_URL = 'https://aistudio.google.com/apikey'
 
@@ -136,8 +137,7 @@ export function VoiceTile() {
               <Kbd>⌃⌘E</Kbd>
             </div>
             <p className="text-[12.5px] text-muted-foreground">
-              Press <Kbd>⌃⌘E</Kbd> to talk with Gemini Live. To dictate without sending, press <Kbd>⌃⌘V</Kbd> (or <Kbd>⇧⌃⌘V</Kbd> to capture mouse-tracked screenshots alongside your words).
-              Hex handles dictation on this Mac, even when Voice mode is off.
+              Talk with Gemini Live using <Kbd>⌃⌘E</Kbd>. Dictate with <Kbd>⌃⌘V</Kbd> or add screenshots with <Kbd>⇧⌃⌘V</Kbd>, even when Voice mode is off.
             </p>
           </div>
           <label className="flex items-center gap-2 text-[13px] font-medium">
@@ -152,6 +152,8 @@ export function VoiceTile() {
             />
           </label>
         </header>
+
+        <HexDictation />
 
         <div className="grid grid-cols-2 gap-3 @max-[720px]:grid-cols-1">
           {/* Cell 1: Gemini API key */}

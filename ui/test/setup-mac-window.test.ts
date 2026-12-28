@@ -8,10 +8,10 @@ import type { SetupNeed } from '#shared/protocol/setup.ts'
 const need: SetupNeed = { id:'git', group:'code', name:'git', neededBy:'Work', found:false, version:null, problem:'Missing', fix:{kind:'install-program',name:'git',says:'Install tools',byHand:'xcode-select --install'} }
 const parsed = (...args:string[]) => { const p=parseSetupMacArgs(args); assert.ok(p); return p.action }
 const observation = {visible:true,overlay:'setup',overlayStack:['setup'],screen:'home',routeKey:'home',owner:null,focus:null,selection:null,controls:[]} as UiDriveObservation
-function mount() {
+function mount(initial = need) {
   let active:unknown=null, clicks=0, shown=true, offered:'needs'|'pi'|'launcher'='needs'
   const elem=(attrs:Record<string,string>, click=()=>{})=>{const node={attrs,isConnected:true,disabled:false,getAttribute:(key:string)=>attrs[key]??null,matches:()=>node.disabled,focus:()=>{active=node},click};return node}
-  const node=elem({});const review=elem({});const button=elem({'data-setup-mac-remedy':'git','data-setup-mac-control':'install'},()=>assert.fail('install clicked'))
+  const node=elem({});const review=elem({});const button=elem({'data-setup-mac-remedy':initial.id,'data-setup-mac-control':'install'},()=>assert.fail('install clicked'))
   const look=elem({'data-setup-mac-control':'look-again'},()=>{clicks++})
   const launcher=elem({},()=>assert.fail('launcher clicked'))
   const pi=elem({'data-setup-mac-pi-control':'retry'},()=>assert.fail('retry clicked'))
@@ -19,7 +19,7 @@ function mount() {
   Object.assign(review,{querySelectorAll:(s:string)=>s==='[data-setup-mac-remedy]'?[button]:s==='[data-setup-mac-control]'?[look]:[]})
   const page={querySelectorAll:()=>shown?[root]:[],get activeElement(){return active}} as unknown as Document
   const record=(needs:SetupNeed[]|null,reading=false,failed=false,opened=new Set<string>())=>bindSetupMacRecord(review as unknown as HTMLElement,{needs,reading,busy:false,failed,opened})
-  let unbind=record([need]);const set=(needs:SetupNeed[]|null,reading=false,failed=false,opened=new Set<string>())=>{unbind();unbind=record(needs,reading,failed,opened)}
+  let unbind=record([initial]);const set=(needs:SetupNeed[]|null,reading=false,failed=false,opened=new Set<string>())=>{unbind();unbind=record(needs,reading,failed,opened)}
   return {open:(...args:string[])=>openSetupMac(parsed(...args),observation,page,()=>true,()=>true),set,hide:()=>{shown=false},clicks:()=>clicks,offer:(next:typeof offered)=>{offered=next},fallback:()=>{button.attrs['data-setup-mac-control']='copy'},disable:()=>{button.disabled=true}}
 }
 
@@ -39,6 +39,21 @@ test('passive record does not measure; remedy only focuses; recheck attests a ne
   assert.equal(m.open('needs','remedy','git'),undefined)
   const view={screen:'setup',revision:0,visible:true,focus:null,overlay:'setup',selection:null,overlayStack:['setup'],setupMac:measured};assert.equal(matchesSetupMacView(parsed('needs','recheck'),view),true);assert.equal(matchesSetupMacView(parsed('needs'),view),false)
   m.hide();assert.equal(landing?.(observation),undefined)
+})
+
+test('optional Hex is readable before, during and after install; the CLI can only focus its install control', () => {
+  const action = parsed('needs')
+  const hex: SetupNeed = { ...need, id: 'hex', name: 'Hex', group: 'optional', fix: { kind: 'install', what: 'hex' } }
+  const m = mount(hex)
+  assert.equal(m.open('needs', 'remedy', 'hex')?.(observation)?.effect, 'awaiting-human')
+  for (const row of [hex, { ...hex, fix: null }, { ...hex, found: true, fix: null }]) {
+    m.set([row])
+    const view = { screen: 'setup', revision: 0, visible: true, focus: null, overlay: 'setup', selection: null, overlayStack: ['setup'], setupMac: m.open('needs')?.(observation) }
+    assert.equal(matchesSetupMacView(action, view), true)
+  }
+  assert.equal(m.open('needs', 'remedy', 'hex'), undefined)
+  assert.throws(() => parseSetupMacArgs(['needs', 'install', 'hex']))
+  assert.equal(m.clicks(), 0)
 })
 
 test('fallback, launcher and Pi handoffs confirm only the exact offered control',()=>{

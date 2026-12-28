@@ -5,11 +5,12 @@ import { copyFile, mkdir, mkdtemp, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { promisify } from 'node:util'
+import type { HexState } from '#shared/protocol/setup.ts'
 import { checkCommand, findCommand, findModel, HEX, hexFiles, hexLocations, type Download, type HexCatalog, type HexLocations } from './hex.ts'
 
 interface InstallHost { live: boolean; real: boolean; dev: boolean; repo: string; platform: string; arch: string }
 
-/** Finder copies the app without running code. Its first live launch finishes installation, including upgrades. */
+/** Only the installed Mac app offers the opt-in download. Eligibility alone never starts it. */
 export function packagedHex(host: InstallHost): boolean {
   return host.live && host.real && !host.dev && host.platform === 'darwin' && host.arch === 'arm64'
     && host.repo.endsWith('.app/Contents/Resources/app')
@@ -93,33 +94,66 @@ export async function installHex(signal: AbortSignal, {
   }
 }
 
-export type HexState = 'installing' | 'ready' | 'failed'
+interface HexSetupOptions {
+  available?: () => Promise<boolean>
+  install?: (signal: AbortSignal) => Promise<void>
+  changed?: (state: HexState) => void
+}
 
-/** One host owns the setup download. Reopening the review joins it; closing stops it before cleanup. */
+/** One installer per host. Looking at setup or Settings can only check local files. */
 export class HexSetup {
   private readonly stop = new AbortController()
+  private checking?: Promise<HexState>
   private running?: Promise<void>
-  state: HexState = 'installing'
+  private current: HexState = 'unchecked'
 
-  private readonly install: (signal: AbortSignal) => Promise<void>
+  private readonly options: HexSetupOptions
 
-  constructor(install: (signal: AbortSignal) => Promise<void> = installHex) {
-    this.install = install
+  constructor(options: HexSetupOptions = {}) {
+    this.options = options
   }
 
+  get state(): HexState { return this.current }
+
+  private set(state: HexState) {
+    if (this.current === state || this.stop.signal.aborted) return
+    this.current = state
+    this.options.changed?.(state)
+  }
+
+  check(): Promise<HexState> {
+    if (this.stop.signal.aborted || this.running) return Promise.resolve(this.state)
+    if (this.checking) return this.checking
+    const available = this.options.available?.() ?? hexFiles().then(Boolean)
+    // A click, a later check or shutdown can invalidate this read before hashing finishes.
+    const read = available.then(ready => {
+      if (this.checking === read) {
+        if (ready) this.set('ready')
+        else if (this.state !== 'failed') this.set('missing')
+      }
+      return this.state
+    }).finally(() => { if (this.checking === read) this.checking = undefined })
+    this.checking = read
+    return read
+  }
+
+  /** A press in either panel starts one attempt. Neither a failed attempt nor reopening a panel retries it. */
   start(): Promise<void> {
     if (this.running) return this.running
-    if (this.stop.signal.aborted || this.state === 'ready') return Promise.resolve()
-    this.state = 'installing'
-    this.running = this.install(this.stop.signal).then(
-      () => { this.state = this.stop.signal.aborted ? 'failed' : 'ready' },
-      () => { this.state = 'failed' },
+    if (this.stop.signal.aborted || (this.state !== 'missing' && this.state !== 'failed')) return Promise.resolve()
+    this.checking = undefined
+    this.set('installing')
+    const install = this.options.install ?? installHex
+    this.running = install(this.stop.signal).then(
+      () => this.set('ready'),
+      () => this.set('failed'),
     ).finally(() => { this.running = undefined })
     return this.running
   }
 
   async close() {
     this.stop.abort()
+    this.checking = undefined
     await this.running
   }
 }
