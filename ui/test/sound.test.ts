@@ -191,7 +191,7 @@ test('a sound asked for again too soon is skipped, so notices that arrive togeth
   assert.equal(mayPlay('talk', 1045, 1000), true, 'one word every 45 ms')
 })
 
-test('a new line hobkin says in its bubble babbles once, and what it is doing stays quiet', () => {
+test('a new line Hobkin says in its bubble babbles once, and what it is doing stays quiet', () => {
   const hello: Bubble = { kind: 'greeting', text: 'Hello again!' }
   const doing: Bubble = { kind: 'doing', text: "I'm thinking…" }
 
@@ -209,7 +209,7 @@ test('what cannot wait chimes, and what can wait a little nudges: one bell, soft
   assert.ok(soundLength(tonesOf('nudge')) < soundLength(tonesOf('chime')))
 })
 
-test('hobkin chirps once as its mood turns to one it hops in, and not while it holds still', () => {
+test('Hobkin chirps once as its mood turns to one it hops in, and not while it holds still', () => {
   assert.deepEqual(hopCue('idle', 'happy', false), { name: 'hop' })
   assert.deepEqual(hopCue('thinking', 'celebrating', false), { name: 'hop' })
   assert.equal(hopCue('happy', 'happy', false), null)
