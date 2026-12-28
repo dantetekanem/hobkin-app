@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createElement } from 'react'
 import { isCommand, isScreen } from '#shared/commands/registry.ts'
+import conference from '../../integrations/conference-room/integration.ts'
 import { fixturePart } from './integration-fixture.ts'
 import { mountCounting } from './render-count.ts'
 import { loadWindowParts } from '../src/integration/load-parts.ts'
@@ -9,35 +10,33 @@ import { partScreens } from '../src/integration/screens.ts'
 import { homeContributions } from '../src/integration/home.ts'
 import { usePullRequests } from '../src/integration/use-pulls.ts'
 import { useSpotlightTargets } from '../src/app/spotlight-entries.ts'
-import { inMenu } from '../src/app/screens.ts'
+import { inMenu, walkScreens } from '../src/app/screens.ts'
 import { hostStore } from '../src/lib/host/client.ts'
 
 const row = (running: boolean) => [{ id: 'github', name: 'Forge', line: 'Tracks projects', running }, { id: 'studio', name: 'Studio', line: '', running: true }]
 
-test('experimental windows and commands require an opted-in host, after ordinary and reviewed integrations', async () => {
+test('Conference Room requires opt-in and appears immediately before GitHub in the menu and shortcuts', async () => {
   const before = hostStore.getState()
-  const trial = { ...fixturePart,
-    manifest: { ...fixturePart.manifest, id:'trial', experimental:true as const,
-      commands: { 'trial.refresh':fixturePart.manifest.commands['github.refresh']! },
-      screens: [{id:'trial',label:'Trial',line:'Opt in',keywords:[]}] },
-    screens:[{...fixturePart.screens![0]!,id:'trial'}],
-  }
-  const reviewed = { id:'notes', integration:'studio', label:'Notes', line:'', keywords:[], url:`http://127.0.0.1:1234/reviewed-window/${'a'.repeat(64)}#notes` }
-  const setting = (running:boolean) => ({ id:'trial', name:'Trial', line:'', running, experimental:true as const })
+  const { id, name, line, experimental } = conference
+  const room = { ...fixturePart, manifest: conference, screens: [{ ...fixturePart.screens![0]!, id }] }
+  const reviewed = { id: 'notes', integration: 'studio', label: 'Notes', line: '', keywords: [], url: `http://127.0.0.1:1234/reviewed-window/${'a'.repeat(64)}#notes` }
   try {
-    hostStore.setState({integrationCatalog:null,reviewedScreens:[]})
-    await loadWindowParts({a: async()=>({default:trial}),b:async()=>({default:fixturePart})})
-    assert.deepEqual(partScreens().map(s=>s.id),['github'])
-    assert.equal(isCommand('trial.refresh'),false)
-    hostStore.setState({integrationCatalog:[...row(true),{...setting(true),experimental:undefined}],reviewedScreens:[reviewed]})
-    assert.equal(inMenu('trial'),false,'a legacy registration with the same id is not an opt-in')
-    for (const running of [false,true,false,true]) {
-      hostStore.setState({integrationCatalog:[...row(true),setting(running)]})
-      assert.equal(isCommand('trial.refresh'),running)
-      assert.equal(isScreen('trial'),running)
-      assert.equal(inMenu('trial'),running)
-      assert.equal(inMenu('trial',['trial']),false)
-      assert.deepEqual(partScreens().map(s=>s.id),running?['github','notes','trial']:['github','notes'])
+    hostStore.setState({ integrationCatalog: null, reviewedScreens: [] })
+    await loadWindowParts({ github: async () => ({ default: fixturePart }), room: async () => ({ default: room }) })
+    assert.deepEqual(partScreens().map(s => s.id), ['github'])
+    assert.equal(isCommand('conference-room.watch'), false)
+    hostStore.setState({ integrationCatalog: [...row(true), { id, name, line, running: true }], reviewedScreens: [reviewed] })
+    assert.equal(inMenu(id), false, 'a legacy registration with the same id is not an opt-in')
+    for (const running of [false, true, false, true]) {
+      hostStore.setState({ integrationCatalog: [...row(true), { id, name, line, experimental, running }] })
+      assert.equal(isCommand('conference-room.watch'), running)
+      assert.equal(isScreen(id), running)
+      assert.equal(inMenu(id), running)
+      assert.equal(inMenu(id, [id]), false)
+      const expected = running ? [id, 'github', 'notes'] : ['github', 'notes']
+      assert.deepEqual(partScreens().map(s => s.id), expected)
+      const walk = walkScreens({ screen: 'home', reviewOpen: false })
+      assert.deepEqual(walk.slice(walk.indexOf('work') + 1), expected)
     }
   } finally {
     await loadWindowParts({})

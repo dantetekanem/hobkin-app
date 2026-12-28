@@ -14,7 +14,7 @@ test('empty query shows all blocks across all categories without auto-expanding 
 })
 
 test('Finder locates Conference Room by name or Experimental category', () => {
-  for (const query of ['conference room', 'experimental']) {
+  for (const query of ['conference room', 'experimental', 'experimental feature']) {
     const result = searchSettings(query)
     assert.equal(result.orderedBlockIds[0], 'conference-room')
     assert.equal(result.categoryMatchCounts.experimental, 1)

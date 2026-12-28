@@ -191,9 +191,6 @@ export function partScreens(): readonly PartScreen[] {
     frames.set(key, component)
     screens.push({ ...screen, icon: Puzzle, component, reviewedUrl: screen.url })
   }
-  // Opt-in features follow installed pages, preserving both groups' existing order.
-  const trials = new Set(active.filter(part => part.manifest.experimental).map(part => part.manifest.id))
-  if (trials.size) screens.sort((a, b) => Number(trials.has(a.integration)) - Number(trials.has(b.integration)))
   held = { parts, reviewed, catalog, frames, screens }
   return screens
 }

@@ -438,7 +438,7 @@ export const SETTINGS_BLOCKS: readonly SettingsBlockMeta[] = [
     label: 'Conference Room',
     sectionKeys: [],
     summary: 'Let existing agents have read-only discussions from their chats.',
-    keywords: ['conference', 'agent discussion', 'read-only', 'opt in'],
+    keywords: ['conference', 'agent discussion', 'read-only', 'opt in', 'experimental feature'],
   },
 ]
 

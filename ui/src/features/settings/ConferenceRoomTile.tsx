@@ -11,7 +11,7 @@ export function ConferenceRoomTile() {
       <section aria-label="Conference Room" tabIndex={-1} data-part="card" className="flex flex-col gap-3 rounded-3xl bg-background p-5">
         <header>
           <h2 className="eyebrow">Conference Room</h2>
-          <p className="mt-1 font-heading text-[20px] leading-tight font-semibold tracking-[-0.022em]">Read-only agent discussions</p>
+          <p className="mt-1 font-heading text-[20px] leading-tight font-semibold tracking-[-0.022em]">Experimental feature</p>
         </header>
         <p className="text-[13px] text-muted-foreground">
           Agents discuss a topic without editing files. After a decision, each can resume work you’ve already approved in its own chat. Finish or stop the conference before turning this off. Your history stays here.
