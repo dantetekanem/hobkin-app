@@ -330,7 +330,8 @@
 [data-chat-side] > * {
   transition: opacity 500ms var(--ease-out);
 }
-[data-chat-side][data-under-page] > * {
+/* A browser leaves a clipped, clickable strip instead of covering the entire sidebar. */
+[data-chat-side][data-under-page=""] > * {
   opacity: 0;
 }
 :root[data-motion='still'] [data-chat-side] > * {

@@ -6,7 +6,6 @@ import { DigestScreen } from '@/features/chat/DigestScreen.tsx'
 import { ReportsScreen } from '@/features/reports/ReportsScreen.tsx'
 import { RoutinesScreen } from '@/features/routines/RoutinesScreen.tsx'
 import { SettingsScreen } from '@/features/settings/SettingsScreen.tsx'
-import { useNeedsSignIn } from '@/features/signin/SignInGate.tsx'
 import { useHasHost, useHost } from '@/lib/host/index.ts'
 import { SignInScreen } from '@/features/signin/SignInScreen.tsx'
 import { agentEntry, entryTransition } from '@/features/work/agent-entry.ts'
@@ -21,11 +20,9 @@ import { ProofScreen } from '@/features/proofs/ProofScreen.tsx'
 import { ActionsScreen } from '@/features/actions/ActionsScreen.tsx'
 import { CanvasPane } from '@/features/canvas-panel/CanvasPane.tsx'
 import { CanvasScreen } from '@/features/canvas-panel/CanvasScreen.tsx'
-import { useSplit, useSplitSizes } from '@/features/canvas-panel/use-board.ts'
-import { useAgentBesideReview } from '@/features/review/agent/agent-store.ts'
+import type { ActiveSplit } from '@/features/canvas-panel/use-board.ts'
 import { useCanvasPlace } from '@/features/canvas-panel/use-place.ts'
 import { HobkinScreen } from '@/features/hobkins/HobkinScreen.tsx'
-import { useVoice } from '@/features/voice/store.ts'
 import { NotWiredYet } from './NotWiredYet.tsx'
 import { AgentDragLayer } from './AgentDragLayer.tsx'
 import { Divider, GridCanvasDivider } from './Divider.tsx'
@@ -44,7 +41,7 @@ import { partScreen, type PartScreen } from '@/integration/screens.ts'
 import { mountedIntegrationContent } from './integration-window.ts'
 import { lazyScreen } from './lazy-screen.ts'
 import { type CoreScreenId, type ScreenId } from './screens.ts'
-import { canvasGrowth, DIVIDER_WIDTH, pageInsetMove, useView, type ScreenMotion } from './view-store.ts'
+import { DIVIDER_WIDTH, pageInsetMove, splitSizes, useView, type ScreenMotion } from './view-store.ts'
 
 // The menu's screens load with the frame. A screen loaded on demand slides in empty, and React shows it only once its
 // fallback has been up for a while, so its content would appear in place after the slide instead of sliding in.
@@ -189,21 +186,24 @@ function usePageInset(onPage: boolean, split: boolean, canvasWidth: number, stil
  * The screen menu floats over its top. A screen fills it edge to edge, so its content may pass under the menu.
  *
  * The main Hobkin's canvas is a screen of its own here, `canvas` (040-canvas-board). A durable Hobkin's canvas forms a
- * split with its page instead: the right side grows over the whole chat, the page takes the chat's place, and the
- * canvas slides in at the right side's usual width. The menu, the drag strip and the page's top-right control keep
+ * split with its page instead. A browser leaves a strip of chat at the left; a drawing takes the whole window.
+ * The menu, the drag strip and the page's top-right control keep
  * their places over the canvas, on the same spring.
  */
-export function Canvas() {
+export function Canvas({ split, besideReview, needsModel, grow, availableWidth }: {
+  split: ActiveSplit | null
+  besideReview: boolean
+  needsModel: boolean
+  grow: number
+  availableWidth: number
+}) {
   useHost(state => state.reviewedScreens)
   const catalog = useHost(state => state.snapshotReady && state.link === 'open' ? state.integrationCatalog : null)
   const screen = useView((view) => view.screen)
   const motionOf = useView((view) => view.screenMotion)
   const openAgent = useView((view) => view.openAgent)
-  const engaged = useView((view) => view.canvasEngaged)
   const engageCanvas = useView((view) => view.engageCanvas)
   const conversationWidth = useView((view) => view.conversationWidth)
-  // Model setup replaces ordinary screens, but never the screens holding agent controls.
-  const needsModel = useNeedsSignIn()
   const hasHost = useHasHost()
   const still = useStill()
   const enteringAgent = screen === 'agent' && !needsModel
@@ -218,26 +218,18 @@ export function Canvas() {
     if (catalog && !page && useView.getState().screen === screen) useView.getState().openMenuScreen('work')
   }, [catalog, page, screen])
   const View = needsModel ? SignInScreen : page ?? WorkScreen
-  const splitNow = useSplit()
-  const split = needsModel ? null : splitNow
   const shownGrid = useShownGrid()
   const gridColumns = columnsOf(shownGrid)
   const multiColumnSplit = split !== null && gridColumns > 1
-  // A review with its own agent open beside it covers the chat the way a split does: the agent takes the chat's place,
-  // inside the review's screen, and the review the rest (086-review-rework).
-  const besideReview = useAgentBesideReview() && !needsModel
   const splitting = split !== null || besideReview
-  const sizes = useSplitSizes()
-  const trail = useView((view) => view.trail)
-  const voiceOpen = useVoice((state) => state.open)
-  // Keep a Review side-by-side beside Voice Mode instead of sliding under the left voice pane.
-  const grow = canvasGrowth({ screen, canvasEngaged: engaged && !voiceOpen, conversationWidth, trail, split: splitting })
+  const share = useView(view => view.gridCanvasShare)
+  const sizes = splitSizes(availableWidth, conversationWidth, gridColumns, share)
   // The main canvas moves the view, unless the right side covers the chat right then.
   useCanvasPlace({ covered: grow > 0, split: split ? { owner: split.owner, revision: split.canvas.revision } : null })
   const growth = useGrowth(splitting, enteringAgent, still, motionOf)
   const pageInset = usePageInset(enteringAgent, split !== null, sizes.canvasWidth, still)
-  // Single-column splits keep the floating menu over the wide right canvas; multi-column splits (e.g. 2 verticals + canvas = 3 screens) center it across the full window.
-  const shift = splitting && !multiColumnSplit ? grow : 0
+  // Keep the menu over a single agent's canvas or center it across a grid and its canvas.
+  const shift = multiColumnSplit ? 0 : split ? sizes.pageWidth : besideReview ? grow : 0
   const dragEdge = useDragEdge((state) => state.edge)
   // Each agent has a key of its own, which focus and the keys go by. The agents share one section, though: moving from
   // one agent to the next, a durable Hobkin or a run, keeps the canvas and its controls in place, and only the agent's
@@ -283,7 +275,7 @@ export function Canvas() {
         />
         {/* Keep the grip at the visible seam, above the panes, including when an agent's canvas covers the sidebar. */}
         {multiColumnSplit ? (
-          <GridCanvasDivider columns={gridColumns} canvasWidth={sizes.canvasWidth} />
+          <GridCanvasDivider columns={gridColumns} canvasWidth={sizes.canvasWidth} availableWidth={availableWidth} />
         ) : grow === 0 || split ? (
           <Divider style={{ right: split ? sizes.canvasWidth : '100%' }} />
         ) : null}

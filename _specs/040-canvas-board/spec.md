@@ -24,7 +24,8 @@ The canvas becomes a real drawing surface and whiteboard, as big as the right si
 - It closes by Close, by Escape while the keyboard is in it, or by Hobkin's `canvas.close`. Closing returns to the place it was opened over, Settings or an agent's page included. Command+R on the canvas comes back to it while it is open; a new launch comes back on the place under it.
 
 ### A durable Hobkin's canvas: the split
-- On a durable Hobkin's page while its canvas is open, the right side grows over the chat by the chat's width and the 10-point divider, the page takes the chat's place, and the canvas slides in from the right edge at the right side's usual width (the window's width less the chat and the divider). One spring moves all three; the chat dims under it as it does for a review.
+- A visible browser leaves the same dim strip of chat as a focused Change Review (2% of the window, rounded to a pixel). Clip the sidebar at that edge in the same render, even when a grid reopens on an existing browser or the window is translucent. The strip brings the conversation back without resetting its width or closing the browser session. A background page does not take space.
+- An agent's page and browser share the remaining width. A drawing keeps the original full split, covering the chat and the 10-point divider. Sign-in replaces either split.
 - The menu, the window-drag strip and the top-right controls stay where they are, over the canvas: their offset follows the growth on the same spring.
 - The menu's second row shows the agents, then that Hobkin's canvas group.
 - Leaving the page undoes the split; coming back forms it again. Closing the canvas reverses it.
@@ -67,7 +68,7 @@ The canvas becomes a real drawing surface and whiteboard, as big as the right si
 - A2. The canvas place fills the right side below the menu, and the menu's second row shows the canvas group: the title, Reload, Save for a drawing, Open in the browser, Close.
 - A3. Another screen leaves the canvas open with its pill in the second row, dotted after an unseen redraw; the pill and its number go back to it.
 - A4. Closing returns to the place it was opened over, Settings or an agent's page included; Command+R on the canvas comes back to it while it is open.
-- A5. On a durable Hobkin's page with its canvas open, the right side grows by the chat's width and the divider, the page takes the chat's width and the canvas the right side's usual width; the menu's offset is the growth.
+- A5. An agent and drawing share the window. With a browser they share the window minus the 2% chat strip, with the divider and menu aligned to the visible panes. See [BrowserSidebar](../tla/canvas/BrowserSidebar.tla) and `ui/test/grid-canvas-split.test.ts`.
 - A6. Escape closes the canvas only when the keyboard is in it; in the message input or elsewhere it leaves the canvas.
 - A7. Command+S saves a drawing from the canvas.
 - A8. A key from a drawing reaches the app only from the set above, only from the window's own frame and only while that frame has the keyboard.

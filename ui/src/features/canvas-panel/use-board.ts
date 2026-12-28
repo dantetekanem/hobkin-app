@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import { CANVAS_CLOSED, MAIN_CANVAS, type CanvasState } from '#shared/protocol/canvas.ts'
 import { useGrids } from '@/app/grid-store.ts'
-import { agentsOf, columnsOf, gridOf } from '@/app/grids.ts'
+import { agentsOf, gridOf } from '@/app/grids.ts'
 import { useStill } from '@/app/still.ts'
-import { splitSizes, useView } from '@/app/view-store.ts'
+import { useView } from '@/app/view-store.ts'
 import { useHasHost, useHost } from '@/lib/host/index.ts'
 import { splitCandidates, splitOwner, windowCanvas, type SplitCandidate } from './rules.ts'
 import { useCanvasBoards, type Board } from './store.ts'
@@ -82,23 +82,15 @@ export function useSplit(): ActiveSplit | null {
   }, [screen, openAgent, grid, canvases, boards, preferredOwner, hasHost])
 }
 
-/** The split's sizes now, from the window's width, the chat's width, and the active grid's column count. */
-export function useSplitSizes(): ReturnType<typeof splitSizes> {
-  const conversationWidth = useView((view) => view.conversationWidth)
-  const gridCanvasShare = useView((view) => view.gridCanvasShare)
-  const screen = useView((view) => view.screen)
-  const openAgent = useView((view) => view.openAgent)
-  const columns = useGrids((state) => columnsOf(screen === 'agent' ? gridOf(state.grids, openAgent) : null))
+/** The sidebar clip, split widths and drag handles all use the same window measurement. */
+export function useBoardWidth(): number {
   const [width, setWidth] = useState(() => (typeof innerWidth === 'number' ? innerWidth : 0))
   useEffect(() => {
     const resize = () => setWidth(innerWidth)
     addEventListener('resize', resize)
     return () => removeEventListener('resize', resize)
   }, [])
-  return useMemo(
-    () => splitSizes(width, conversationWidth, columns, gridCanvasShare),
-    [width, conversationWidth, columns, gridCanvasShare],
-  )
+  return width
 }
 
 /**

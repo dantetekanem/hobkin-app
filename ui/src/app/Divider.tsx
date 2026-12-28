@@ -77,11 +77,10 @@ export function Divider({ style }: { style: CSSProperties }) {
  * The seam between a multi-column agent grid and the split canvas on its right (e.g. 2 verticals + canvas = 3 screens).
  * Dragging left widens the canvas, dragging right widens the agents; double-clicking shares the window evenly again.
  */
-export function GridCanvasDivider({ columns, canvasWidth }: { columns: number; canvasWidth: number }) {
+export function GridCanvasDivider({ columns, canvasWidth, availableWidth }: { columns: number; canvasWidth: number; availableWidth: number }) {
   const resize = useView((view) => view.resizeGridCanvas)
   const drag = useRef<{ startX: number; startCanvas: number; windowWidth: number } | null>(null)
-  const windowWidth = typeof innerWidth === 'number' ? innerWidth : 0
-  const bounds = gridCanvasBounds(windowWidth, columns)
+  const bounds = gridCanvasBounds(availableWidth, columns)
 
   const setPx = (nextCanvas: number, total: number) => {
     if (total <= 0) return
@@ -101,7 +100,7 @@ export function GridCanvasDivider({ columns, canvasWidth }: { columns: number; c
       aria-valuenow={canvasWidth}
       className="group absolute inset-y-0 z-20 w-2.5 touch-none outline-none"
       onPointerDown={(event) => {
-        drag.current = { startX: event.clientX, startCanvas: canvasWidth, windowWidth: innerWidth }
+        drag.current = { startX: event.clientX, startCanvas: canvasWidth, windowWidth: availableWidth }
       }}
       onPointerMove={(event) => {
         const held = drag.current
@@ -112,10 +111,10 @@ export function GridCanvasDivider({ columns, canvasWidth }: { columns: number; c
       onLostPointerCapture={() => (drag.current = null)}
       onDoubleClick={() => resize(null)}
       onKeyDown={(event) => {
-        if (event.key === 'ArrowLeft') setPx(canvasWidth + CANVAS_KEY_STEP, windowWidth)
-        else if (event.key === 'ArrowRight') setPx(canvasWidth - CANVAS_KEY_STEP, windowWidth)
-        else if (event.key === 'Home') setPx(bounds.max, windowWidth)
-        else if (event.key === 'End') setPx(bounds.min, windowWidth)
+        if (event.key === 'ArrowLeft') setPx(canvasWidth + CANVAS_KEY_STEP, availableWidth)
+        else if (event.key === 'ArrowRight') setPx(canvasWidth - CANVAS_KEY_STEP, availableWidth)
+        else if (event.key === 'Home') setPx(bounds.max, availableWidth)
+        else if (event.key === 'End') setPx(bounds.min, availableWidth)
         else return
         event.preventDefault()
       }}

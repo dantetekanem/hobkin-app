@@ -16,6 +16,7 @@ import { AgentsDock } from './AgentsDock.tsx'
 import { Canvas } from './Canvas.tsx'
 import { ChatBoundary } from './ChatBoundary.tsx'
 import { ChatDim } from './ChatDim.tsx'
+import { sidebarLayout } from './chat-back.ts'
 import { ChatHeader } from './ChatHeader.tsx'
 import { ChatVeil } from './ChatVeil.tsx'
 import { useWantedOnce } from './first-use.ts'
@@ -33,7 +34,8 @@ import './away.ts'
 import { TiersLightbox } from '@/features/tiers/TiersLightbox.tsx'
 import { NewHobkin } from '@/features/hobkins/NewHobkin.tsx'
 import { NerdStatsPanel } from '@/features/settings/NerdStats.tsx'
-import { useSplit } from '@/features/canvas-panel/use-board.ts'
+import { MAIN_CANVAS } from '#shared/protocol/canvas.ts'
+import { useBoard, useBoardWidth, useSplit } from '@/features/canvas-panel/use-board.ts'
 import { watchSplitOwner } from '@/features/canvas-panel/controls.ts'
 import { BackgroundDictation } from '@/features/voice/DictationButton.tsx'
 import { RemoteVoiceBanner } from '@/features/voice/RemoteVoiceBanner.tsx'
@@ -53,11 +55,16 @@ const FirstRunSetup = lazyScreen(() => import('@/features/onboarding/FirstRunSet
  */
 export function Frame() {
   const conversationWidth = useView((view) => view.conversationWidth)
-  const split = useSplit()
-  const besideReview = useAgentBesideReview()
-  const review = useView((view) => view.openReview)
+  const screen = useView(view => view.screen)
+  const trail = useView(view => view.trail)
+  const canvasEngaged = useView(view => view.canvasEngaged)
   const needsModel = useNeedsSignIn()
-  const pageOwner = needsModel ? null : split ? `split:${split.owner}` : besideReview ? `review:${review}` : null
+  const splitNow = useSplit()
+  const split = needsModel ? null : splitNow
+  const main = useBoard(screen === 'canvas' ? MAIN_CANVAS : null)
+  const besideReview = useAgentBesideReview() && !needsModel
+  const review = useView((view) => view.openReview)
+  const pageOwner = split ? `split:${split.owner}` : besideReview ? `review:${review}` : null
   const pageWidth = conversationWidth + DIVIDER_WIDTH
   const fallbackWidth = !pageOwner ? conversationWidth : besideReview ? reviewAgentWidth(pageWidth) : pageWidth
   const [seat, setSeat] = useState<{ owner: string | null; node: HTMLDivElement } | null>(null)
@@ -70,6 +77,10 @@ export function Frame() {
   }, [pageOwner])
   const voicePane = useMemo(() => ({ owner: pageOwner, ref: attach }), [pageOwner, attach])
   const voiceOpen = useVoice((state) => state.open)
+  const windowWidth = useBoardWidth()
+  const { grow, strip, back, underPage, availableWidth } = sidebarLayout({
+    screen, trail, canvasEngaged, conversationWidth, windowWidth, voiceOpen, needsModel, besideReview, canvas: split?.canvas ?? main,
+  })
   const noPet = useSettings(state => state.pet === 'none')
   const movement = useSettings((state) => state.movement)
   const chatSide = useRef<HTMLDivElement | null>(null)
@@ -113,9 +124,11 @@ export function Frame() {
       <div
         ref={attachChatSide}
         data-chat-side
+        data-under-page={underPage}
         data-no-pet={noPet || undefined}
         className={`relative flex h-full shrink-0 flex-col${voiceOpen && !pageOwner ? ' z-40' : ''}`}
-        style={{ width: conversationWidth }}
+        // Clip the chat itself: translucent pages must not reveal the transcript behind them.
+        style={{ width: conversationWidth, clipPath: strip === null ? undefined : `inset(0 calc(100% - ${strip}px) 0 0)` }}
       >
         <ChatBoundary>
           <ChatHeader />
@@ -127,15 +140,15 @@ export function Frame() {
             <KeyHints />
             <ChatVeil />
           </section>
-          <ChatDim side={chatSide} />
+          <ChatDim side={chatSide} growth={grow} dim={back === 'dim'} agentBrowser={underPage === 'browser'} />
         </ChatBoundary>
       </div>
       <VoicePaneContext.Provider value={voicePane}>
-        <Canvas />
+        <Canvas split={split} besideReview={besideReview} needsModel={needsModel} grow={grow} availableWidth={availableWidth} />
       </VoicePaneContext.Provider>
       {/* One logical sheet: move its DOM to the active pane, retaining its draft and controls across navigation. */}
       <VoiceOverlay topInset mount={seat?.owner === pageOwner ? seat.node : undefined} fallbackWidth={fallbackWidth} />
-      <BackgroundDictation mainCovered={pageOwner !== null} />
+      <BackgroundDictation mainCovered={pageOwner !== null || strip !== null} />
       <RemoteVoiceBanner />
       <TiersLightbox />
       <NewHobkin />

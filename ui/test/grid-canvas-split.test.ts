@@ -5,7 +5,8 @@ import type { CanvasState } from '#shared/protocol/canvas.ts'
 import type { HobkinSummary } from '#shared/protocol/hobkins.ts'
 import { applyPlan, openPane, separateAgent, useGrids } from '../src/app/grid-store.ts'
 import { columnsOf, planDrop, type Grid } from '../src/app/grids.ts'
-import { gridCanvasBounds, splitSizes, useView } from '../src/app/view-store.ts'
+import { canvasGrowth, gridCanvasBounds, splitSizes, useView } from '../src/app/view-store.ts'
+import { sidebarLayout } from '../src/app/chat-back.ts'
 import { CanvasOwnerBar } from '../src/features/canvas-panel/CanvasPane.tsx'
 import { canvasShowingNow, closeCanvas, mainCanvasInMenu, watchSplitOwner } from '../src/features/canvas-panel/controls.ts'
 import { nextPreferredSplitOwner, showingCanvas, splitCandidates, splitOwner } from '../src/features/canvas-panel/rules.ts'
@@ -19,6 +20,48 @@ const PAGE_A: CanvasState = { open: true, url: 'https://alpha.example.com/', tit
 const PAGE_B: CanvasState = { open: true, url: 'https://beta.example.com/', title: 'Beta App', kind: 'page', revision: 1 }
 const DRAWING_C: CanvasState = { open: true, url: 'http://127.0.0.1:9/canvas/c?r=1', title: 'Architecture', kind: 'drawing', revision: 2 }
 const CLOSED: CanvasState = { open: false, url: null, title: null }
+
+test('a browser leaves only the review strip, including an already-open browser in an agent grid', () => {
+  for (const windowWidth of [1250, 1440, 1450, 1900]) {
+    for (const conversationWidth of [360, 460, 720]) {
+      const view = { windowWidth, conversationWidth, voiceOpen: false, needsModel: false, besideReview: false, trail: [] }
+      const grow = canvasGrowth({ ...view, screen: 'review', canvasEngaged: true })
+      for (const screen of ['agent', 'canvas'] as const) {
+        const options = { ...view, screen, canvasEngaged: screen === 'canvas', canvas: PAGE_A }
+        const layout = sidebarLayout(options)
+        const rail = Math.round(windowWidth / 50)
+        assert.equal(layout.grow, grow)
+        assert.equal(layout.strip, rail)
+        assert.equal(layout.back, 'dim')
+        assert.equal(layout.underPage, screen === 'agent' ? 'browser' : undefined)
+        for (const columns of [1, 2, 3]) {
+          const sizes = splitSizes(layout.availableWidth, conversationWidth, columns)
+          assert.equal(rail + sizes.pageWidth + sizes.canvasWidth, windowWidth)
+        }
+        assert.equal(sidebarLayout({ ...options, canvas: CLOSED }).grow, 0)
+        assert.equal(sidebarLayout({ ...options, needsModel: true }).grow, 0)
+        const drawing = sidebarLayout({ ...options, canvas: DRAWING_C })
+        assert.equal(drawing.strip, null)
+        assert.equal(drawing.back, screen === 'agent' ? 'gone' : null)
+      }
+    }
+  }
+})
+
+test('only the visible page can minimize the main chat, and returning to chat preserves its saved width', () => {
+  const view = useView.getState()
+  useView.setState({ screen: 'work', conversationWidth: 513, canvasEngaged: false })
+  const layout = () => sidebarLayout({ ...useView.getState(), needsModel: false, besideReview: false, windowWidth: 1440, voiceOpen: false, canvas: PAGE_A })
+  assert.equal(layout().grow, 0)
+  view.openCanvasPlace()
+  assert.equal(layout().strip, 29)
+  view.disengageCanvas()
+  assert.equal(layout().strip, null)
+  assert.equal(layout().grow, 0)
+  view.closeCanvasPlace()
+  assert.equal(useView.getState().conversationWidth, 513)
+  useView.setState(view)
+})
 
 const one = (agent: string) => ({ size: 1, cells: [{ agent, size: 1 }] })
 const line = (agents: readonly string[]) => ({ size: 1, cells: agents.map((agent) => ({ agent, size: 1 })) })

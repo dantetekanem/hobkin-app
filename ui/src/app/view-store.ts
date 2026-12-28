@@ -22,9 +22,8 @@ export const DIVIDER_WIDTH = 10
 
 /**
  * How far the canvas slides over the chat, in pixels. A review that has the user's attention covers 98% of the window,
- * and a durable Hobkin's split takes all of it: its page lies where the chat was. Every other screen, an agent's however
- * it was opened, leaves the chat its room. The canvas starts after the chat and the divider, so its growth is what moves
- * that edge to the review's share. `windowWidth` is the window's, read where it is not given.
+ * as does a visible browser. Agent drawings and review agents take the whole chat. The canvas starts after the chat
+ * and divider, so its growth moves that edge to the review's share. Other screens leave the chat its room.
  */
 export function canvasGrowth({
   screen,
@@ -32,12 +31,13 @@ export function canvasGrowth({
   conversationWidth,
   trail = [],
   split = false,
+  browser = false,
   windowWidth = typeof innerWidth === 'number' ? innerWidth : 1440,
-}: Pick<ViewState, 'screen' | 'canvasEngaged' | 'conversationWidth'> & { trail?: readonly Stop[]; split?: boolean; windowWidth?: number }): number {
-  if (split) return conversationWidth + DIVIDER_WIDTH
+}: Pick<ViewState, 'screen' | 'canvasEngaged' | 'conversationWidth'> & { trail?: readonly Stop[]; split?: boolean; browser?: boolean; windowWidth?: number }): number {
+  if (split && !browser) return conversationWidth + DIVIDER_WIDTH
   // A TLA+ run opened from a review is part of reading it, so it keeps the review's room.
   const reviewing = screen === 'review' || (screen === 'proof' && trail.at(-1)?.screen === 'review')
-  if (!reviewing || !canvasEngaged) return 0
+  if (!browser && (!reviewing || !canvasEngaged)) return 0
   const keeps = Math.round(windowWidth * (1 - REVIEW_SHARE))
   return Math.max(0, conversationWidth + DIVIDER_WIDTH - keeps)
 }
@@ -535,7 +535,7 @@ export const useView = create<ViewState>()(
         const back = ground(view) === 'canvas' && view.canvasReturn ? view.canvasReturn : placeOf(view)
         // The canvas keeps its own way back, and the trail stays as it was under it.
         arrive('canvas')
-        set({ screen: 'canvas', canvasReturn: back, settingsReturn: null, previewReturn: null, previewFrom: null, screenMotion: { axis: 'x', direction: 1 } })
+        set({ screen: 'canvas', canvasEngaged: true, canvasReturn: back, settingsReturn: null, previewReturn: null, previewFrom: null, screenMotion: { axis: 'x', direction: 1 } })
       },
       closeCanvasPlace: () => {
         const { screen, canvasReturn } = get()
