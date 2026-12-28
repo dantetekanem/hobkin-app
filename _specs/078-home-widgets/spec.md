@@ -17,7 +17,7 @@ Home is made of widgets: hobkin's own sections, as they are today, and new ones 
 ## Decisions
 
 - The user, 2026-11-28: "the dashboard should be built of blocks, widgets, they can be refreshed, using data hobkin controls (like now) or external things. I can make a clock if I want, get my computer stats in there or even the weather. this should also be simple, with our current design and have great instructions for hobkin to customize it. it should also connect to all data hobkin owns, so anyone can ask anything in the side agent and get it done".
-- The dashboard is Home. The board is one file in hobkin's home, `widgets/board.json`: the widgets in the order Home draws them. Without the file, Home is today's Home: the stage, Today, Needs you, YOLO mode, Problems, This week and Projects, in that order and at today's sizes. The first change writes the whole board.
+- The dashboard is Home. The board is one file in hobkin's home, `widgets/board.json`: the widgets in the order Home draws them. Without the file, Home pairs Today with Subscriptions below the stage. Subscriptions runs `hobkin usage --widget` every five minutes. Scripted and temporary hosts start with only the built-in sections, so they do not query personal accounts. The first change writes the whole board.
 - A widget has an `id`, a `kind` and a `size`: a percentage greater than 0 through 100% of Home's width, or a preset (`full`, `half`, `third`, `sixth`). A narrow window draws preset sizes full width; explicit percentages keep their share.
 - The user, 2026-12-22, about the empty space rows left under short widgets: "I'll maybe change the dashboard so it stacks vertically". So preset widgets that fill half of Home's width, one alone or a third beside a sixth, stack in two columns, and a tall one leaves no empty space beside it. Full-width widgets, rows of thirds and percentage widths keep a row of their own.
 - Which column a widget goes to is chosen from the cards' heights so both columns end near each other, and a widget leaves the side its row gives it only when that saves space. It is chosen when Home opens, when the board changes and when the window gets wide or narrow, then stays, so no card jumps across while the user reads. Each column keeps the board's order from the top, and a narrow window keeps the board's order in one column.
@@ -44,9 +44,9 @@ Home is made of widgets: hobkin's own sections, as they are today, and new ones 
 
 ## Acceptance
 
-- A1. With no board file, Home shows the stage, Today, Needs you, YOLO mode, Problems, This week and Projects, in that order and at their sizes. The halves stack in two columns with no empty space between them.
+- A1. With no board file, Home shows the stage, Today, Subscriptions, Needs you, YOLO mode, Problems, This week and Projects, in that order. The halves stack in two columns with no empty space between them.
 - A2. A widget added with `hobkin widgets add` shows on Home in the place and at the size asked. A clock shows the time in its zone and keeps ticking. A widget that is not right is refused with what is wrong, and the board stays as it was.
-- A3. `hobkin widgets change`, `move`, `remove` and `reset` change Home to match: a new size or title, a new place, a widget gone, or the board back to hobkin's own sections.
+- A3. `hobkin widgets change`, `move`, `remove` and `reset` change Home to match: a new size or title, a new place, a widget gone, or the board back to its defaults, including Subscriptions.
 - A4. A command widget runs when it is added and then on its schedule, in hobkin's home with `HOBKIN_HOME` set, and Home draws what it printed: each of the seven views, and plain output as text.
 - A5. A command that fails, takes over 30 seconds or prints too much shows why in its widget and keeps its last good value. Its "Ask hobkin" puts a message naming the widget and the error in the composer, and sends nothing.
 - A6. Refresh on a command widget runs it now, as `hobkin widgets refresh <id>` does from a shell, and the widget says how long ago it was updated.

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { atomicJson } from './config.mjs';
 import { copyJson, readVersioned } from './file-version.mjs';
 import { executeShell } from './shell.mjs';
-import { bodyFromValue, bodyOf, checkBoard, checkWidget, commandKey, ID, MOST_WIDGETS, OWN_BOARD } from './widget-shapes.mjs';
+import { bodyFromValue, bodyOf, checkBoard, checkWidget, commandKey, ID, MOST_WIDGETS, OWN_BOARD, SECTIONS_ONLY } from './widget-shapes.mjs';
 
 /**
  * Home's widgets (078-home-widgets): the board in `widgets/board.json`, and each command widget's last result in
@@ -21,7 +21,7 @@ const INPUT_MOST_BYTES = 64 * 1024;
 const ERROR_LENGTH = 300;
 
 const valueFile = (root, id) => join(root, VALUES, `${id}.json`);
-const ownBoard = () => OWN_BOARD.map(widget => ({ ...widget }));
+const ownBoard = (commands = true) => (commands ? OWN_BOARD : SECTIONS_ONLY).map(widget => ({ ...widget }));
 
 const boardCache = new Map();
 const valueCache = new Map();
@@ -31,22 +31,23 @@ const valueCache = new Map();
  * what is wrong. A widget that is not right is left out and named. `broken` says the file itself can't be read, and
  * `saved` is its list as written, what a removal keeps of the widgets it leaves.
  */
-export function readBoard(root) {
+export function readBoard(root, { defaultCommands = true } = {}) {
   const file = join(root, BOARD);
   const cached = readVersioned(boardCache, file, () => {
     let saved;
     try {
       saved = JSON.parse(readFileSync(file, 'utf8'));
     } catch (error) {
-      if (error.code === 'ENOENT') return { widgets: ownBoard(), problem: null, broken: false, file };
+      if (error.code === 'ENOENT') return null;
       const why = error instanceof SyntaxError ? 'it is not JSON' : error.message;
-      return { widgets: ownBoard(), problem: `The widgets file can't be read: ${why}.`, broken: true, file };
+      return { widgets: ownBoard(false), problem: `The widgets file can't be read: ${why}.`, broken: true, file };
     }
     if (!Array.isArray(saved?.widgets)) {
-      return { widgets: ownBoard(), problem: 'The widgets file has no list of widgets.', broken: true, file };
+      return { widgets: ownBoard(false), problem: 'The widgets file has no list of widgets.', broken: true, file };
     }
     return { ...checkBoard(saved.widgets), broken: false, file, saved: saved.widgets };
   }, 64);
+  if (cached === null) return { widgets: ownBoard(defaultCommands), problem: null, broken: false, file };
   return copyJson(cached);
 }
 

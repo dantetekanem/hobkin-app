@@ -1,6 +1,6 @@
 import { lstatSync } from 'node:fs'
 import { join } from 'node:path'
-import { commandKey, everyMs, OWN_BOARD, type BoardWidget, type CommandWidget } from 'hobkin/src/cli/widget-shapes.mjs'
+import { commandKey, everyMs, SECTIONS_ONLY, type BoardWidget, type CommandWidget } from 'hobkin/src/cli/widget-shapes.mjs'
 import { BOARD, type Board, type KeptWidgetRun, type WidgetRun } from 'hobkin/src/cli/widgets.mjs'
 import type { WidgetsState, WidgetValue } from '#shared/protocol/widgets.ts'
 import type { HostHandlers } from './commands.ts'
@@ -31,7 +31,7 @@ const MOST_AT_ONCE = 3
 const RETRY_MOST_MS = 5 * 60_000
 const TICK_MS = 2000
 
-const ownBoard = (): BoardWidget[] => OWN_BOARD.map((widget) => ({ ...widget }))
+const ownBoard = (): BoardWidget[] => SECTIONS_ONLY.map((widget) => ({ ...widget }))
 const commandOf = (widget: BoardWidget): CommandWidget | null => (widget.kind === 'command' ? widget : null)
 const words = (error: unknown) => (error instanceof Error ? error.message : String(error))
 /** A kept result as the window gets it, without the key of its command. */

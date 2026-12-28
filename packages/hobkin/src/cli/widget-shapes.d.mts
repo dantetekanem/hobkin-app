@@ -41,7 +41,8 @@ export const SIZES: readonly WidgetSize[]
 export const VIEWS: readonly WidgetView[]
 export const TONES: readonly WidgetTone[]
 export const FRESHNESS: readonly WidgetFreshness[]
-export const OWN_BOARD: readonly OwnWidget[]
+export const OWN_BOARD: readonly BoardWidget[]
+export const SECTIONS_ONLY: readonly OwnWidget[]
 export const MOST_WIDGETS: number
 export const ID: RegExp
 export const EVERY_DEFAULT: string

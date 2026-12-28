@@ -731,7 +731,10 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
   // Home's widgets: the board hobkin keeps under the home, where `hobkin widgets` writes it too, with each command
   // widget run on its schedule and on Refresh (078-home-widgets).
   const homeWidgets = new HomeWidgets({
-    store: widgetStore,
+    store: {
+      ...widgetStore,
+      readBoard: (home) => widgetStore.readBoard(home, { defaultCommands: live && real }),
+    },
     root: () => {
       if (!owner.app) throw new Unavailable(whyNotLive(owner.state))
       return owner.app.runtime.directory

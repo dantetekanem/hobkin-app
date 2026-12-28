@@ -39,9 +39,19 @@ function placed(markup: string): [string, string][] {
 
 test("with no board Home is hobkin's own sections at their sizes", () => {
   assert.deepEqual(placed(draw(boardOf(null))), [
-    ['stage', 'full'], ['today', 'full'], ['needs', 'column'], ['problems', 'column'], ['yolo', 'column'], ['week', 'column'], ['projects', 'full'],
+    ['stage', 'full'], ['today', 'column'], ['needs', 'column'], ['problems', 'column'], ['yolo', 'column'], ['week', 'column'], ['projects', 'full'],
   ], 'the halves stack in two columns, the left one first')
-  const markup = draw(boardOf(null))
+  const at = new Date(NOW).toISOString()
+  const markup = draw({
+    ...boardOf(null),
+    values: {
+      plans: {
+        id: 'plans', at, bodyAt: at, ms: 1, error: null,
+        body: { view: 'gauges', columns: [{ label: '7 days' }], rows: [{ label: 'OpenAI', cells: [{ value: 92, max: 100 }] }] },
+      },
+    },
+  })
+  assert.match(markup, /aria-label="OpenAI, 7 days"[^>]*aria-valuenow="92"/)
   assert.match(markup, /data-section="chips"/, 'the chips ride under the stage')
   assert.match(markup, /Ask for a widget/, 'and the end of Home says how to have more')
 

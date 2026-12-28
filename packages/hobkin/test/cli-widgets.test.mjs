@@ -38,6 +38,9 @@ test('a widget is added where it is asked and a wrong one is refused with the bo
   const { folder, run } = home();
   const listed = JSON.parse(run([]).stdout);
   assert.deepEqual(listed.widgets.map(widget => widget.id), own, 'without a board, Home is hobkin\'s own sections');
+  assert.deepEqual(listed.widgets[2], {
+    id: 'plans', kind: 'command', size: 'half', title: 'Subscriptions', run: 'hobkin usage --widget', every: '5m', last: null,
+  }, 'a fresh setup has the Subscriptions gauges beside Today');
   assert.equal(existsSync(join(folder, BOARD)), false);
 
   const added = run(['add', '--after', 'stage'], JSON.stringify({ id: 'lisbon', kind: 'clock', zone: 'Europe/Lisbon', title: 'Lisbon' }));
@@ -76,6 +79,13 @@ test('a widget is added where it is asked and a wrong one is refused with the bo
   assert.equal(readFileSync(join(folder, BOARD), 'utf8'), before, 'nothing refused changed the board');
 });
 
+test('a saved Today without a size keeps its full row, even though new boards pair it with Subscriptions', () => {
+  const root = temp();
+  mkdirSync(join(root, 'widgets'));
+  writeFileSync(join(root, BOARD), JSON.stringify({ version: 1, widgets: [{ kind: 'today' }] }));
+  assert.deepEqual(readBoard(root).widgets, [{ id: 'today', kind: 'today', size: 'full' }]);
+});
+
 test('widget rules accept custom percentage widths without snapping to a preset', () => {
   for (const size of ['.5%', '37.5%', '62.5%', '100%']) {
     assert.equal(checkWidget({ kind: 'week', size }).size, size);
@@ -111,6 +121,8 @@ test('change, move, remove and reset change the board', async () => {
   await widgets(root, ['add', '--after', 'needs'], { kind: 'yolo' });
   assert.equal(ids(root)[ids(root).indexOf('needs') + 1], 'yolo', 'and shown again');
 
+  await widgets(root, ['remove', 'plans']);
+  assert.ok(!ids(root).includes('plans'), 'a saved layout can leave Subscriptions out');
   assert.deepEqual((await widgets(root, ['reset'])).board, own);
   assert.deepEqual(ids(root), own);
   assert.equal(existsSync(join(root, BOARD)), false);
@@ -250,7 +262,7 @@ test("a board that can't be read is hobkin's own sections, with its problem", as
   mkdirSync(join(root, 'widgets'));
   writeFileSync(join(root, BOARD), '{"widgets": [');
   const broken = readBoard(root);
-  assert.deepEqual(broken.widgets.map(widget => widget.id), own);
+  assert.deepEqual(broken.widgets.map(widget => widget.id), own.filter(id => id !== 'plans'));
   assert.match(broken.problem, /can't be read: it is not JSON/);
   await assert.rejects(widgets(root, ['add'], { id: 'c', kind: 'clock' }), /reset/);
   await assert.rejects(widgets(root, ['remove', 'stage']), /reset/);

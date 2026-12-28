@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { StateMessage } from '#shared/protocol/messages.ts'
 import type { WidgetsState, WidgetValue } from '#shared/protocol/widgets.ts'
-import { checkWidget, type CommandWidget } from 'hobkin/src/cli/widget-shapes.mjs'
+import { checkWidget, commandKey, type CommandWidget } from 'hobkin/src/cli/widget-shapes.mjs'
 import * as store from 'hobkin/src/cli/widgets.mjs'
 import { HomeWidgets, type WidgetsStore } from '../src/home-widgets.ts'
 import { afterTest, Client, hostFor, temporaryDirectory } from './support.ts'
@@ -41,6 +41,37 @@ const shows = (state: WidgetsState, id: string) => {
   const body = state.values[id]?.body
   return body?.view === 'stat' ? body.value : body ?? null
 }
+
+test('a new Home runs Subscriptions immediately, then every five minutes until the user chooses a different board', async (t) => {
+  const root = temporaryDirectory(t)
+  let now = Date.now()
+  const runs: string[] = []
+  const widgets = new HomeWidgets({
+    root: () => root, now: () => now, onChange() {},
+    store: {
+      ...store,
+      async runWidget(_home, widget) {
+        runs.push(widget.run)
+        return { id: widget.id, key: commandKey(widget.run), at: new Date(now).toISOString(), ms: 1, error: null,
+          body: { view: 'gauges', columns: [{ label: '7 days' }], rows: [{ label: 'OpenAI', cells: [{ value: 92, max: 100 }] }] } }
+      },
+    },
+  })
+  const tick = async () => { widgets.tick(); await widgets.idle() }
+  await tick()
+  assert.equal(widgets.state.values.plans?.body?.view, 'gauges')
+  now += 5 * MINUTE - 1
+  await tick()
+  assert.deepEqual(runs, ['hobkin usage --widget'])
+  now++
+  await tick()
+  assert.deepEqual(runs, ['hobkin usage --widget', 'hobkin usage --widget'])
+  writeBoard(root, [{ kind: 'today' }])
+  now += 5 * MINUTE
+  await tick()
+  assert.deepEqual(widgets.state.widgets.map(widget => widget.id), ['today'])
+  assert.equal(runs.length, 2)
+})
 
 test('the host runs a command widget on its schedule and tells the window', async (t) => {
   const { root, runs, widgets, settle, changes, later } = keeper(t)
@@ -96,7 +127,7 @@ test('Refresh runs a widget now and a refresh from a shell reaches the window', 
   const client = await Client.connect(host)
   afterTest(t, () => client.close())
   await client.live()
-  assert.deepEqual(heldWidgets(client)?.widgets.map(({ id }) => id).slice(0, 2), ['stage', 'today'])
+  assert.deepEqual(heldWidgets(client)?.widgets.map(({ id }) => id).slice(0, 3), ['stage', 'today', 'needs'], 'a scripted host does not read personal subscriptions')
 
   writeBoard(host.root, [counter('count', { every: '1d' }), { id: 'mac', kind: 'computer' }])
   const shown = (value: string) => client.until(() => heldWidgets(client)?.values.count?.body?.view === 'stat' && shows(heldWidgets(client)!, 'count') === value, `the widget showing ${value}`)

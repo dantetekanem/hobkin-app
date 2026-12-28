@@ -9,16 +9,21 @@ export const VIEWS = ['stat', 'facts', 'list', 'meters', 'gauges', 'bars', 'text
 export const TONES = ['ok', 'warn', 'bad', 'info', 'accent', 'quiet'];
 export const FRESHNESS = ['partial', 'stale', 'unavailable'];
 
-/** Home with no board of its own: today's sections, in today's order and sizes. */
+/** Home before the first edit. Today and the subscription gauges share a row. */
 export const OWN_BOARD = Object.freeze([
   { id: 'stage', kind: 'stage', size: 'full' },
-  { id: 'today', kind: 'today', size: 'full' },
+  { id: 'today', kind: 'today', size: 'half' },
+  { id: 'plans', kind: 'command', size: 'half', title: 'Subscriptions', run: 'hobkin usage --widget', every: '5m' },
   { id: 'needs', kind: 'needs', size: 'half' },
   { id: 'yolo', kind: 'yolo', size: 'half' },
   { id: 'problems', kind: 'problems', size: 'half' },
   { id: 'week', kind: 'week', size: 'half' },
   { id: 'projects', kind: 'projects', size: 'full' },
 ].map(widget => Object.freeze(widget)));
+
+/** A broken board or a simulated home should not start commands or read personal usage. */
+export const SECTIONS_ONLY = Object.freeze(OWN_BOARD.filter(widget => widget.kind !== 'command')
+  .map(widget => widget.kind === 'today' ? Object.freeze({ ...widget, size: 'full' }) : widget));
 
 /** The size each of the user's kinds of widget takes when it names none. */
 const SIZE_OF = { clock: 'third', computer: 'third', command: 'half' };
@@ -110,7 +115,7 @@ export function checkWidget(asked) {
   if (own && id !== kind) throw Error(`hobkin's own ${kind} section has the id "${kind}".`);
   if (!own && OWN_KINDS.includes(id)) throw Error(`"${id}" is the id of hobkin's own ${id} section. Pick another.`);
 
-  const size = asked.size ?? (own ? OWN_BOARD.find(widget => widget.kind === kind).size : SIZE_OF[kind]);
+  const size = asked.size ?? (own ? SECTIONS_ONLY.find(widget => widget.kind === kind).size : SIZE_OF[kind]);
   if (!SIZES.includes(size)) {
     const percent = typeof size === 'string' && /^(?:\d+(?:\.\d+)?|\.\d+)%$/.test(size) ? parseFloat(size) : NaN;
     if (!(percent > 0 && percent <= 100)) throw Error(`size is one of ${SIZES.join(', ')}, or a percentage greater than 0 and up to 100%, such as "37.5%".`);
@@ -139,7 +144,7 @@ export function checkWidget(asked) {
  * a second widget with an id already used, or one past the most a board holds.
  */
 export function checkBoard(widgets) {
-  if (!Array.isArray(widgets)) return { widgets: [...OWN_BOARD], problem: 'The widgets file has no list of widgets.' };
+  if (!Array.isArray(widgets)) return { widgets: [...SECTIONS_ONLY], problem: 'The widgets file has no list of widgets.' };
   const kept = [];
   const seenIds = new Set();
   let problem = null;

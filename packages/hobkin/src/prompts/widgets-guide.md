@@ -11,7 +11,7 @@ Home is the first screen of the user's window. It draws the widgets on its board
 - `hobkin widgets move <id> --first | --last | --before <id> | --after <id>` moves one.
 - `hobkin widgets remove <id>` takes one off Home. Removing one of hobkin's own sections hides it; adding it back shows it again.
 - `hobkin widgets refresh <id>` runs a command widget now and keeps what it printed, so Home shows it at once.
-- `hobkin widgets reset` puts Home back to hobkin's own sections.
+- `hobkin widgets reset` restores the default board, including Subscriptions (`plans`), which runs `hobkin usage --widget` every five minutes.
 
 Send the JSON with a quoted heredoc, so the shell leaves it alone:
 
@@ -63,7 +63,7 @@ Every `hobkin` command reads the home the widget runs in. These print JSON:
 | `hobkin pending` | What waits on the user: `total`, and `groups` with each `label` and `count` |
 | `hobkin reports` | Every report: `id`, `title`, `at`, `short`, `outcome`, and `read`: `unread`; `read`, opened; or `caught-up`, not opened but covered by a catch-up report. It takes a few seconds, so run it every few minutes at most. |
 | `hobkin wins --days 7` | Work merged and decisions made each day: `today`, `streak`, and `days` with `day`, `merged`, `decided` and `good` |
-| `hobkin usage --json` | What is left of each subscription, Claude, OpenAI (through Pi) and Antigravity, in its five-hour and seven-day windows. `hobkin usage --widget` prints it as meters. It spends no tokens. |
+| `hobkin usage --json` | What is left of each subscription, Claude, OpenAI (through Pi) and Antigravity, in its five-hour and seven-day windows. `hobkin usage --widget` prints it as gauges. It spends no tokens. |
 | `hobkin work status` | Work mode: `on`, `paused`, `running`, `queued`, `tokens` (`today`, `thisHour`) and `next` |
 | `hobkin work running`, `hobkin work queue`, `hobkin work attention` | The agents at work, the queue, and what is left for the user |
 | `hobkin telemetry --days 7` | What happened in hobkin, counted |

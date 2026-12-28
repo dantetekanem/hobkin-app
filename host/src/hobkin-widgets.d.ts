@@ -30,7 +30,7 @@ declare module 'hobkin/src/cli/widgets.mjs' {
   export const BOARD: string
   export const VALUES: string
   export const RUN_TIMEOUT_MS: number
-  export function readBoard(root: string): Board
+  export function readBoard(root: string, options?: { defaultCommands?: boolean }): Board
   export function readValues(root: string): Record<string, KeptWidgetRun>
   export function readValue(root: string, id: string): KeptWidgetRun | null
   /** When each kept result's file last changed, by id. */
