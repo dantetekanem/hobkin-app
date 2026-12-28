@@ -815,7 +815,7 @@ function chipParts(input: HomeInput): { first: Chips; rest: Chips } {
   if (yolo?.on) {
     const readiness = yolo.projects.length ? ` · ${yolo.ready} of ${yolo.projects.length} ready` : ''
     first.push({ tone: 'accent', label: `YOLO on${readiness}`, target: screen('yolo') })
-  } else if (yolo) {
+  } else if (yolo?.projects.length) {
     first.push({ tone: 'quiet', label: 'YOLO off', target: screen('yolo') })
   }
   if (next) {

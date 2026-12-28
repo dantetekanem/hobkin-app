@@ -749,6 +749,8 @@ test('YOLO mode shows as hobkin reports it: a chip to its page, and each project
   const off = homeModel(input({ work: { ...work(), yolo: yolo({ on: false }) } }))
   assert.deepEqual(off.header.chips[0], { tone: 'quiet', label: 'YOLO off', target: workScreen })
   assert.match(off.yolo?.says ?? '', /merges nothing/)
+  const fresh = homeModel(input({ work: { ...work(), yolo: yolo({ on: false, projects: [], ready: 0 }) } }))
+  assert.equal(fresh.header.chips.some(chip => chip.target.to === 'screen' && chip.target.screen === 'yolo'), false)
   assert.equal(homeModel(input({ work: { ...work(), yolo: yolo({ projects: [], ready: 0 }) } })).header.chips[0]?.label, 'YOLO on')
 
   // An older host sends no YOLO state, and an unavailable home knows nothing: no chip, and Home says it does not know yet.

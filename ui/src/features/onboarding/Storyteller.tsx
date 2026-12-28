@@ -12,6 +12,7 @@ import { Kbd } from '@/components/ui/kbd.tsx'
 import { useChat } from '@/features/chat/chat-store.ts'
 import { useSettings, type Movement } from '@/features/settings/store.ts'
 import { chooseStorySound, playStory, wakeCharacter } from './sound.ts'
+import { firstVisit, useFirstVisit } from './welcome.ts'
 import { useTour } from '@/features/tour/store.ts'
 import { answerQuestion, hostStore, isLive, runCommand, useHasHost, useHost, useModels, usePendingQuestion, type QuestionReply } from '@/lib/host/index.ts'
 import { spring, tween } from '@/lib/motion.ts'
@@ -1003,6 +1004,7 @@ export function Storyteller() {
     const ended = tale.ended === 'done' ? 'done' : 'skipped'
     const as = endedAs(ended, facts.connected.length > 0, (!hasHost || facts.pi !== null) && !piBlocks(facts.pi))
     const handOver = () => {
+      if (as === 'finished') useFirstVisit.setState(firstVisit(origin, hostStore.getState()), true)
       close(as)
       if (!tourFollows(ended, as)) return
 

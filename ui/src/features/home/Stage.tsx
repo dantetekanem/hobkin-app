@@ -2,6 +2,8 @@ import { memo, useEffect, useRef, useState, type RefObject } from 'react'
 import { AnimatePresence, motion, type Variants } from 'motion/react'
 import { ArrowUpRight, ChevronLeft, ChevronRight } from 'lucide-react'
 import { Hob } from '@/avatar/Hob.tsx'
+import { focusInput } from '@/app/focus.ts'
+import { showWelcome, useWelcome } from '../onboarding/welcome.ts'
 import { usePetChoice } from '@/avatar/use-pet.ts'
 import { AgentHood } from '@/components/Mark.tsx'
 import { Button } from '@/components/ui/button.tsx'
@@ -87,6 +89,14 @@ const WAITING_WORDS: Words = {
   label: 'Waiting for hobkin',
   title: 'Home fills in once hobkin says what it knows',
   detail: null,
+  chips: [],
+}
+
+const WELCOME_WORDS: Words = {
+  tone: 'ok',
+  label: 'Ready when you are',
+  title: 'What would you like to do first?',
+  detail: 'Tell me what you’re working on, or ask me to show you around.',
   chips: [],
 }
 
@@ -184,7 +194,8 @@ function CardActions({ card, unavailable, saving, onResolve, onLater }: {
  * Its text sits in a box of fixed height, so paging never moves a button: the actions keep their widths on the left,
  * the pager its place on the right. "Later" puts a card away; a choice holds for a while, then the top card leads again.
  */
-const StageCard = memo(function StageCard({ cards, title, now, unavailable, onDismiss, className }: {
+const StageCard = memo(function StageCard({ cards, title, now, unavailable, welcome, onDismiss, className }: {
+  welcome: boolean
   cards: HomeModel['stack']
   title: string
   now: number
@@ -233,7 +244,7 @@ const StageCard = memo(function StageCard({ cards, title, now, unavailable, onDi
   }
 
   const after = cards.length > 1 ? cards[(index + 1) % cards.length] : undefined
-  let words = unavailable ? WAITING_WORDS : CALM_WORDS
+  let words = unavailable ? WAITING_WORDS : welcome ? WELCOME_WORDS : CALM_WORDS
   if (card) words = { tone: card.tone, label: card.label, title: card.title, ...cardText(card) }
 
   return (
@@ -275,13 +286,15 @@ const StageCard = memo(function StageCard({ cards, title, now, unavailable, onDi
       </div>
       <div className="flex h-11 min-w-0 items-center gap-2.5">
         <div className="flex min-w-0 flex-1 items-center gap-2.5 overflow-hidden">
-          <CardActions
+          {welcome ? (
+            <Button onClick={() => focusInput()} className="h-11 rounded-xl px-4">Start a conversation</Button>
+          ) : <CardActions
             card={card}
             unavailable={unavailable}
             saving={saving !== null}
             onResolve={(status) => void resolveReminder(status)}
             onLater={onDismiss}
-          />
+          />}
         </div>
         {cards.length > 1 ? (
           <div className="flex shrink-0 items-center gap-1.5">
@@ -373,17 +386,19 @@ export function Stage({ model, unavailable, onDismiss }: { model: HomeModel; una
   const still = useStill()
   const stage = useRef<HTMLElement | null>(null)
   const pet = usePetChoice() !== 'none'
-  const card = { cards: model.stack, title: model.header.title, now: model.upcoming.day.now, unavailable, onDismiss }
+  const welcome = showWelcome(useWelcome(), unavailable, model.stack.length, model.needs.rows.length + model.needs.more)
+  const card = { cards: model.stack, title: welcome ? 'Welcome to Hobkin' : model.header.title, now: model.upcoming.day.now, unavailable, onDismiss, welcome }
+  const showingWork = !welcome || model.running.rows.length > 0 || !!model.running.held
   if (!pet) {
     const { rows, more, held, slots } = model.running
     return (
       <section aria-label="hobkin right now" className="@container">
         <div className="grid gap-3 @min-[760px]:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
           <StageCard {...card} />
-          <Section title="Agents at work" aside={<span className="text-xs text-muted-foreground">{slots}</span>}>
-            {rows.length ? <ul>{rows.map(row => <Row key={row.id} row={row} lead={<ToneDot tone={row.tone} />} />)}</ul> : <p className="text-sm text-muted-foreground">{unavailable ? 'Waiting for hobkin.' : held ? `Work held: ${held}` : 'No agents are working.'}</p>}
+          {showingWork && <Section title="Agents at work" aside={<span className="text-xs text-muted-foreground">{slots}</span>}>
+            {rows.length ? <ul>{rows.map(row => <Row key={row.id} row={row} lead={<ToneDot tone={row.tone} />} />)}</ul> : <p className="text-sm text-muted-foreground">{unavailable ? 'Waiting for Hobkin.' : held ? `Work held: ${held}` : 'No agents are working.'}</p>}
             <More count={more} target={WORK} />
-          </Section>
+          </Section>}
         </div>
       </section>
     )
@@ -399,7 +414,7 @@ export function Stage({ model, unavailable, onDismiss }: { model: HomeModel; una
       >
         <HobColumn mood={model.header.mood} still={still} within={stage} />
         <StageCard {...card} className="self-center @max-[760px]:col-span-full @max-[760px]:row-start-1" />
-        <Lane running={model.running} unavailable={unavailable} still={still} className="self-stretch @max-[760px]:row-start-2" />
+        {showingWork && <Lane running={model.running} unavailable={unavailable} still={still} className="self-stretch @max-[760px]:row-start-2" />}
       </div>
     </section>
   )
@@ -408,7 +423,8 @@ export function Stage({ model, unavailable, onDismiss }: { model: HomeModel; una
 /** The status chips under the stage, never over it: each goes where it names. */
 export function StatusChips({ header }: { header: HomeModel['header'] }) {
   const catchUp = useReports((state) => catchUpOffered(state.inbox.reports, state.inbox.read))
-  const chips = [...header.chips]
+  const welcome = useWelcome()
+  const chips = header.chips.filter(chip => !(welcome && chip.tone === 'quiet' && chip.target.to === 'screen' && chip.target.screen === 'yolo'))
   if (header.line) chips.push({ tone: 'info', label: header.line, target: { to: 'screen', screen: 'reports' } })
   if (!chips.length && !catchUp) return null
   return (
