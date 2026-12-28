@@ -141,7 +141,7 @@ export function Yolo({ yolo }: { yolo: HomeYolo | null }) {
             <>
               <p className="text-sm">
                 <span className="font-semibold">{allReady ? 'Every project is ready.' : 'Getting projects ready first.'}</span>{' '}
-                <span className="text-muted-foreground">{yolo.summary}. Only ready projects merge and deploy by themselves.</span>
+                <span className="text-muted-foreground">{yolo.summary}. Until a project is ready, only Hobkin’s own work to improve it merges by itself.</span>
               </p>
               {yolo.projects.length ? (
                 <ul aria-label="Projects in YOLO mode" className="flex flex-col gap-2">

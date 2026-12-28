@@ -37,18 +37,22 @@ import {
   gates,
   GATES_COUNTS,
   hasSwitch,
+  improvingWork,
   inPlace,
+  inPlaceTip,
   isOn,
   mergedDays,
   mergedLine,
   offLine,
   projectOpens,
   projectOrder,
+  ratingsDown,
   readinessRow,
   reviewsOf,
   sampleReadiness,
   pullsSay,
   sampleSwitch,
+  setAsideIn,
   stillToSetUp,
   switchesSay,
   trustTiles,
@@ -56,9 +60,11 @@ import {
   yoloReportId,
   type ByItselfBars,
   type Gates,
+  type ImprovingWork,
   type MergedRow,
   type PartOpen,
   type PartRow,
+  type RatingsDown,
   type ReadinessPress,
   type ReviewRatings,
   type TrustTile,
@@ -123,8 +129,9 @@ function useSetting(live: boolean, setSample: SetSample): Setting {
 /**
  * YOLO mode, a page of its own opened from Work's header, as World is (049-yolo-mode). Each project says first what YOLO
  * mode does there: whether it merges and deploys, and if not, Hobkin's exact reason and the one press that moves it. Then
- * what waits to merge at what rate, what merged by itself and how its deploy held, and the readiness parts still to set
- * up. The switch and the lowest rate sit on top. Without a host it shows sample data, and a click changes only that.
+ * what waits to merge at what rate, what pulls its ratings down and what Hobkin builds to raise them, what merged by itself
+ * and how its deploy held, and the readiness parts still to set up. The switch and the lowest rate sit on top. Without a
+ * host it shows sample data, and a click changes only that.
  */
 export function YoloScreen() {
   const root = useRef<HTMLDivElement | null>(null)
@@ -166,6 +173,8 @@ export function YoloScreen() {
   const pausedSlugs = (work?.projects ?? []).filter((project) => project.paused).map(({ slug }) => slug).join(' ')
   const paused = useMemo(() => new Set(pausedSlugs.split(' ').filter(Boolean)), [pausedSlugs])
   const counted = useMemo(() => (yolo ? gates(yolo, { waits, paused }) : null), [yolo, waits, paused])
+  const queue = work?.queue
+  const setAside = useMemo(() => setAsideIn(queue ?? []), [queue])
 
   return (
     <div ref={root} data-yolo-page="" onKeyDownCapture={onKeyDownCapture} className={SCREEN_SCROLLER}>
@@ -182,7 +191,7 @@ export function YoloScreen() {
             <TrustRow tiles={trust} loading={reading} />
             {counted ? <GatesRow counted={counted} rate={yolo.rate} merged={merged} /> : null}
             <ByItselfChart bars={bars} reading={reading} note={READ_WORDS[state] ?? undefined} />
-            <Projects yolo={yolo} live={live} workOn={workOn} workProjects={work?.projects ?? []} finished={work?.finished ?? []} reviews={reviews} currentReviews={live && !!reviewList && !reviewError} setting={setting} setSample={setSample} onSetting={openSetting} onNewProject={openNewProject} newProjectRef={newProjectButton} />
+            <Projects yolo={yolo} live={live} workOn={workOn} workProjects={work?.projects ?? []} finished={work?.finished ?? []} setAside={setAside} reviews={reviews} currentReviews={live && !!reviewList && !reviewError} setting={setting} setSample={setSample} onSetting={openSetting} onNewProject={openNewProject} newProjectRef={newProjectButton} />
           </>
         ) : (
           <p className="text-[13.5px] text-muted-foreground">This Hobkin has not said how YOLO mode stands yet.</p>
@@ -336,6 +345,8 @@ interface CardContext {
   live: boolean
   workOn: boolean
   finished: FinishedGroup[]
+  /** The rows of Work's queue that are set aside, by their keys. */
+  setAside: ReadonlySet<string>
   setting: Setting
   setSample: SetSample
   /** Opens a setting in the Settings popup, for the project that holds a change. */
@@ -406,13 +417,13 @@ interface Said {
 
 /**
  * One project, in the order the user reads it: whether changes merge there by themselves, the few things that stop them
- * each with its press, the changes waiting one line each, what merged by itself, then its readiness in one closed line.
- * The switch and the verdict keep their place whatever the data says.
+ * each with its press, the changes waiting one line each, what pulls its ratings down and what is built to raise them, what
+ * merged by itself, then its readiness in one closed line. The switch and the verdict keep their place whatever the data says.
  */
-function ProjectCard({ project, workProject, yolo, live, workOn, finished, reviews, currentReviews, setting, setSample, onSetting, initiallyOpen = false }: CardContext & { project: YoloProject; workProject: WorkProject | undefined; initiallyOpen?: boolean }) {
+export function ProjectCard({ project, workProject, yolo, live, workOn, finished, setAside, reviews, currentReviews, setting, setSample, onSetting, initiallyOpen = false }: CardContext & { project: YoloProject; workProject: WorkProject | undefined; initiallyOpen?: boolean }) {
   // The card says when readiness was last checked, so it follows the clock itself: the page around it does not.
   const now = useNow(true, 30_000)
-  const readiness = readinessRow(project, { workOn, now, zone: ZONE, waiting: waitingChange(project, finished) })
+  const readiness = readinessRow(project, { workOn, now, zone: ZONE, waiting: waitingChange(project, finished), setAside })
   const context = {
     on: yolo.on,
     rate: yolo.rate,
@@ -558,7 +569,7 @@ function ProjectCard({ project, workProject, yolo, live, workOn, finished, revie
             <ul className="flex flex-col">{rows.map((row) => <PartLine key={row.name} row={row} />)}</ul>
           </section>
         ))}
-        {placed ? <p title={placed} className="truncate pt-1 text-[12.5px] text-muted-foreground">{placed}</p> : null}
+        {placed ? <p title={inPlaceTip(project) ?? undefined} className="pt-1 text-[12.5px] text-muted-foreground">{placed}</p> : null}
         <div data-models="" className="empty:hidden"><ProjectModels models={project.models ?? []} live={live} /></div>
       </>) : null}
     </section>
@@ -580,6 +591,8 @@ function ProjectCard({ project, workProject, yolo, live, workOn, finished, revie
   }
 
   const days = mergedDays(project, { zone: ZONE, now })
+  const ratings = ratingsDown(project)
+  const improving = improvingWork(project, { on: yolo.on, waits: context.waits, paused: context.paused, setAside, live })
 
   return (
     <li aria-label={project.name} data-yolo-card={project.slug} tabIndex={-1} className="flex flex-col gap-2 rounded-2xl bg-background px-4 py-3">
@@ -603,6 +616,8 @@ function ProjectCard({ project, workProject, yolo, live, workOn, finished, revie
           ))}
         </Part>
       ) : null}
+      {ratings ? <RatingsPart ratings={ratings} /> : null}
+      {improving ? <ImprovingPart work={improving} /> : null}
       {days.length ? (
         <Part heading="Merged by itself" count={project.merged?.length ?? 0}>
           {days.map(({ day, rows }) => (
@@ -694,15 +709,62 @@ function BlockerLine({ blocker, name, busy, onPress, markers }: { blocker: Block
   )
 }
 
-function Part({ heading, count, children }: { heading: string; count: number; children: ReactNode }) {
+/** One part of a card under its heading, which wraps where the card is narrow, with how many it lists when it lists some. */
+function Part({ heading, count, children }: { heading: string; count?: number; children: ReactNode }) {
   return (
     <section aria-label={heading} className="flex flex-col gap-0.5">
-      <h4 className="eyebrow flex h-6 items-center gap-2">
+      <h4 className="eyebrow flex min-h-6 items-center gap-2">
         {heading}
-        <span className="tabular-nums">{count}</span>
+        {count === undefined ? null : <span className="tabular-nums">{count}</span>}
       </h4>
       <ul className="flex flex-col">{children}</ul>
     </section>
+  )
+}
+
+/** How many of the last ratings met the user's bar, then each score that missed, and under the worst one what its reviews asked for most. */
+function RatingsPart({ ratings }: { ratings: RatingsDown }) {
+  return (
+    <Part heading="What pulls its ratings down">
+      <li className="text-[13px] leading-5">{ratings.met}</li>
+      {ratings.misses.map(({ name, line, ask }) => (
+        <li key={name} className="flex gap-2 pt-1 text-[12.5px] leading-5">
+          <span aria-hidden="true" className="mt-[7px] size-1.5 shrink-0 rounded-full bg-warn-fg" />
+          <div className="min-w-0">
+            <p>{line}</p>
+            {/* The review's own words can be long, so they wrap, and past three lines the rest is the tooltip's. */}
+            {ask ? (
+              <p title={ask.tip} className="line-clamp-3 text-muted-foreground [overflow-wrap:anywhere]">
+                {ask.line}
+              </p>
+            ) : null}
+          </div>
+        </li>
+      ))}
+    </Part>
+  )
+}
+
+/** The work under way to raise the project, one line each with where it stands, which opens it. With none, what comes next. */
+function ImprovingPart({ work: { heading, rows, next } }: { work: ImprovingWork }) {
+  return (
+    <Part heading={heading} count={rows.length || undefined}>
+      {next ? <li className="text-[12.5px] leading-5 text-muted-foreground">{next}</li> : null}
+      {rows.map((row) => (
+        <li key={row.item} className="border-t border-border/60 first:border-t-0">
+          <div
+            {...pressProps(() => go(row.open))}
+            title={row.title}
+            aria-label={row.label}
+            className="pressable -mx-2 grid h-8 grid-cols-[minmax(0,1fr)_104px_16px] items-center gap-x-3 rounded-lg px-2 outline-offset-[-2px]"
+          >
+            <span className="truncate text-[13px] font-medium">{row.title}</span>
+            <Mark tone={row.tone}>{row.state}</Mark>
+            <OpenArrow className="justify-self-end" />
+          </div>
+        </li>
+      ))}
+    </Part>
   )
 }
 

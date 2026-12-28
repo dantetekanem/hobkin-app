@@ -89,7 +89,7 @@ export function yoloOn(form: Pick<NewProjectForm, 'folder' | 'looked' | 'picked'
 export function yoloLine(form: Pick<NewProjectForm, 'folder' | 'looked' | 'picked' | 'yoloChoice' | 'from'>): string {
   if (kindOf(form) === 'goal') return 'A goal has nothing to merge, so YOLO mode has nothing to do there.'
   return yoloOn(form)
-    ? 'After the add, YOLO mode is switched on for this project. It merges only what is ready.'
+    ? 'On after the add. Until the project is ready, only Hobkin’s own work to improve it merges.'
     : 'Off: finished changes wait for your yes. You can switch it on later.'
 }
 

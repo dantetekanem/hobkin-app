@@ -1,3 +1,5 @@
+import type { NeedName } from '../review/needs.ts'
+
 /**
  * Work mode as the Work screen draws it. The host reads it from Hobkin's snapshot (`work` and `waiting`) with
  * Hobkin's own rules (`src/cli/work/groups.mjs`), so the screen draws it and adds no rule of its own.
@@ -331,14 +333,13 @@ export interface FinishedChange {
 
 /**
  * Where a project's readiness work stands (`workOf` in Hobkin's `src/cli/work/yolo.mjs`): none filed yet, queued to run,
- * running, waiting for the user's yes on its branch, landed, or closed without landing.
+ * running, finished on a branch that waits to merge, landed, or closed without landing.
  */
 export type YoloWork = 'none' | 'queued' | 'running' | 'waiting' | 'landed' | 'closed'
 
 /**
- * Where one part of a project's readiness stands (`partsOf` in Hobkin's `src/cli/work/yolo-parts.mjs`): done, its change in a
- * PR (or on a branch whose PR could not open) for the user's merge, waiting on a step only the user can take, in progress,
- * or still to do.
+ * Where one part of a project's readiness stands (`partsOf` in Hobkin's `src/cli/work/yolo-parts.mjs`): done, its change on a
+ * branch or in a PR that waits to merge, waiting on a step only the user can take, in progress, or still to do.
  */
 export type YoloPartState = 'done' | 'pr' | 'user' | 'doing' | 'todo'
 
@@ -366,6 +367,8 @@ export interface YoloPart {
   action?: string
   /** On the deploy part, false when nothing deploys on the project. */
   deploys?: boolean
+  /** Set when Hobkin checked this part itself (106-self-improvement), not a readiness run. A Hobkin older than that does not send it. */
+  by?: 'hobkin'
 }
 
 /**
@@ -409,7 +412,7 @@ export interface YoloChange {
   setting?: string | null
   /** Exact surveyed commit when a missing or stale native review is the sole known change hold. */
   reviewHead?: string
-  /** The project's own readiness work, which is rated and merges while its project is still getting ready. An older Hobkin does not send it. */
+  /** Work Hobkin filed to improve the project itself, which is rated and merges while the project is still getting ready. An older Hobkin does not send it. */
   readiness?: boolean
 }
 
@@ -427,6 +430,50 @@ export interface YoloMerge {
   deploy: string
   /** Whether the latest reading after its deploy held: false on a regression, null with no reading yet. */
   held: boolean | null
+}
+
+/** One thing a project's reviews wrote would raise a score, in their words (106-self-improvement). */
+export interface YoloAsk {
+  do: string
+  why: string
+  /** Where: `path:line` at the change's commit, or `project` for what no one line can answer. */
+  at: string
+  /** How many times the last reviews asked for it. */
+  times: number
+}
+
+/** A score that missed the lowest the user takes for it, over a project's last ratings. */
+export interface YoloMiss {
+  name: NeedName
+  /** The lowest the user takes for it. */
+  needs: number
+  /** How many of the last ratings missed it. */
+  missed: number
+  average: number
+  /** What the reviews wrote would raise it, the most asked for first, at most five. */
+  asks: YoloAsk[]
+}
+
+/** How a project's last ratings stand against the user's rate and lowest scores (`ratingsView` in Hobkin's `src/cli/work/raise.mjs`). */
+export interface YoloRatings {
+  /** How many ratings this counts, the newest 20 at most. */
+  rated: number
+  /** How many of those met the rate and every lowest score. */
+  clear: number
+  /** The scores that missed, the one that missed most often first. */
+  criteria: YoloMiss[]
+}
+
+/** Work under way to improve a project, which Hobkin filed itself (`improvingOn` in Hobkin's `src/cli/work/raise.mjs`). */
+export interface YoloImproving {
+  item: string
+  title: string
+  /** Where its item stands, by Hobkin's name for it: `open`, `doing`, `branch`. */
+  state: string
+  /** The key Hobkin filed it under, which says what it is for. */
+  key: string
+  /** Whether it is left to the user (`leftToTheUser` in Hobkin's `src/cli/work/improve.mjs`). Without it the page goes by why its change waits. */
+  yours?: boolean
 }
 
 /** One project's place in YOLO mode: whether changes may merge there by themselves, and what holds it back when not. */
@@ -460,6 +507,10 @@ export interface YoloProject {
   overrides?: string[]
   /** The names of the switches that hold the whole project, none when nothing does. */
   holds?: string[]
+  /** What pulls its ratings down, and null with none yet. A Hobkin older than 106-self-improvement does not send it. */
+  ratings?: YoloRatings | null
+  /** The work under way to improve it, none when there is none. A Hobkin older than 106-self-improvement does not send it. */
+  improving?: YoloImproving[]
 }
 
 /**

@@ -68,6 +68,7 @@ const PAUSED = 'its project is paused'
 const NOT_READY = 'its project is not ready for YOLO mode'
 const UNDER = /^its general rate is (\d+(?:\.\d+)?), under (\d+(?:\.\d+)?)$/
 const NOTE = /^it still has work left\b/
+const PROOF = /^it is proof work\b/
 const OFF = /^YOLO mode is off\b/
 
 type Reason = { key: string; state: string; tone: VerdictTone }
@@ -80,6 +81,7 @@ function reasonOf(why: string): Reason {
   if (why === NOT_READY) return { key: 'not-ready', state: 'Waits for readiness', tone: 'quiet' }
   if (OFF.test(why)) return { key: 'off', state: 'Off', tone: 'quiet' }
   if (NOTE.test(why)) return { key: 'note', state: 'Left you a note', tone: 'warn' }
+  if (PROOF.test(why)) return { key: 'proof', state: 'Waits for checks', tone: 'quiet' }
   const under = UNDER.exec(why)
   if (under) return { key: 'rate', state: `Rate ${under[1]}, under ${under[2]}`, tone: 'warn' }
   return { key: why, state: 'Held', tone: 'warn' }
@@ -115,7 +117,7 @@ function partBlocker(project: YoloProject, part: YoloPart, readiness: ReadinessR
     const whole = open.map((model) => `${specName(model.spec)}${model.why ? `: ${model.why}` : ''}`).join('\n')
     return { key, text: `${said.join(', ')}: ${names[0]}${more}`, detail: names.length > 1 ? names.join(', ') + (whole.includes(':') ? `\n${whole}` : '') : whole, count, press }
   }
-  const stand = { done: 'done', pr: 'waiting for your merge', user: 'waiting on you', doing: 'in progress', todo: 'to do' }[part.state]
+  const stand = { done: 'done', pr: 'waiting to merge', user: 'waiting on you', doing: 'in progress', todo: 'to do' }[part.state]
   return { key, text: `${part.label}: ${stand}`, detail: part.line, count, press }
 }
 
@@ -142,10 +144,12 @@ function ordered(changes: readonly YoloChange[]): YoloChange[] {
 
 /**
  * One project's card: whether changes merge there by themselves and, when none can, the distinct things that stop them, each
- * once with how many changes it holds. `reviews` are the reviews by change, for the tooltip.
+ * once with how many changes it holds. A project that is not ready holds every change but Hobkin's own work to improve it
+ * (106-self-improvement). `reviews` are the reviews by change, for the tooltip.
  */
 export function projectCard(project: YoloProject, read: CardRead, reviews: ReadonlyMap<string, ReviewRatings>): ProjectCard {
   const changes = ordered(project.changes ?? [])
+  const others = changes.filter(({ readiness }) => !readiness).length
   const projectOn = read.on && isOn(project)
   // What holds every change on this project whatever it says, first the one that holds most.
   const holds: Blocker[] = []
@@ -160,12 +164,12 @@ export function projectCard(project: YoloProject, read: CardRead, reviews: Reado
     holds.push(
       ...named.map((name): Blocker => {
         const part = (project.parts ?? []).find((one) => one.name === partOf[name])
-        const said = part ? partBlocker(project, part, read.readiness, changes.length) : null
+        const said = part ? partBlocker(project, part, read.readiness, others) : null
         return {
           key: `setting:${name}`,
           text: settingLabel(name),
           detail: said ? [said.text, said.detail].filter(Boolean).join('\n') : undefined,
-          count: changes.length,
+          count: others,
           press: openSetting(project, name),
           short: settingHeld(name),
         }
@@ -173,10 +177,10 @@ export function projectCard(project: YoloProject, read: CardRead, reviews: Reado
     )
   } else if (!project.ready) {
     const parts = (project.parts ?? []).filter(({ needed, blocks }) => needed && blocks)
-    if (parts.length) holds.push(...parts.map((part) => partBlocker(project, part, read.readiness, changes.length)))
+    if (parts.length) holds.push(...parts.map((part) => partBlocker(project, part, read.readiness, others)))
     else {
       const press = read.readiness.canRun ? ({ label: read.readiness.action === 'Check again' ? 'Check readiness' : read.readiness.action, press: { do: 'readiness' } } as const) : null
-      holds.push({ key: 'not-ready', text: `Not ready for YOLO mode: ${project.needs.join(' ') || 'its readiness is not done'}`, count: changes.length, press })
+      holds.push({ key: 'not-ready', text: `Not ready for YOLO mode: ${project.needs.join(' ') || 'its readiness is not done'}`, count: others, press })
     }
   }
   const heldKeys = new Set(holds.map(({ key }) => key))
@@ -206,6 +210,8 @@ export function projectCard(project: YoloProject, read: CardRead, reviews: Reado
           return { ...rest, text: 'Pull requests do not merge by themselves yet: switched off in Hobkin' }
         case 'unrated':
           return { ...rest, text: 'Needs a rating for automatic merge', press: only ? { label: 'Open review', press: { do: 'review', slug: project.slug, item: only } } : null }
+        case 'proof':
+          return { ...rest, text: "Proof work lands once Hobkin's own checks pass", detail: sentence(capital(first.why ?? '')) }
         case 'note':
           return { ...rest, text: 'A run left a note for you', press: { label: only ? 'Open on Work' : 'Open Work', press: { do: 'work', key: workKey } } }
         case 'rate': {
@@ -222,12 +228,15 @@ export function projectCard(project: YoloProject, read: CardRead, reviews: Reado
   own.sort((a, b) => (order.indexOf(a.key) + 1 || 99) - (order.indexOf(b.key) + 1 || 99) || b.count - a.count)
   const list = [...holds, ...own]
 
-  const heldNow = read.waits ? 'Waits for work mode' : read.paused ? 'Paused' : named.length ? settingHeld(named[0]!) : !project.ready ? 'Waits for readiness' : null
+  const everyHeld = read.waits ? 'Waits for work mode' : read.paused ? 'Paused' : null
+  const settingUp = named.length ? settingHeld(named[0]!) : !project.ready ? 'Waits for readiness' : null
+  const heldNowOf = ({ readiness }: YoloChange) => everyHeld ?? (readiness ? null : settingUp)
   const rows = changes.map((change): CardChange => {
     const reason = change.why ? reasonFor(change, rules) : null
+    const heldNow = heldNowOf(change)
     const state = reason?.state ?? heldNow ?? 'Would merge'
     const tone: VerdictTone = reason ? reason.tone : heldNow ? 'quiet' : 'ok'
-    const why = change.why ? sentence(capital(change.why)) : heldNow ? `It passes every rule, but ${heldNow.toLowerCase()}.` : 'It passes every rule and merges on the next pass.'
+    const why = change.why ? sentence(capital(change.why)) : heldNow ? `It passes every rule, but ${heldNow.toLowerCase()}.` : 'It passes every rule, so the next pass tries to merge it.'
     const sent = reviews.get(change.item)
     const numbers = sent ? needNumbers(sent.needs, sent.head ?? undefined) : null
     const rating = ratingCell(sent?.rating, numbers)
@@ -235,21 +244,21 @@ export function projectCard(project: YoloProject, read: CardRead, reviews: Reado
     return { item: change.item, title: change.title, rating, state: projectOn ? state : 'Off', tone, tip }
   })
 
-  const can = projectOn && !heldNow ? changes.filter(({ why }) => !why).length : 0
+  const can = projectOn ? changes.filter((change) => !change.why && !heldNowOf(change)).length : 0
   // With the rules in hand the verdict says them: what merges, or how many are held and by which settings.
   const lowest = typeof rules?.lowestRate === 'number' ? rules.lowestRate : null
-  const merges = lowest === null ? 'Merges by itself' : `Merges changes rated ${lowest} or more`
+  const merges = settingUp ? 'Merges only work to improve it' : lowest === null ? 'Merges by itself' : `Merges changes rated ${lowest} or more`
   const why = list.flatMap(({ short }) => (short ? [short.charAt(0).toLowerCase() + short.slice(1)] : [])).slice(0, 2).join(', ')
   const verdict: CardVerdict = !projectOn
     ? { kind: 'off', text: isOn(project) ? 'Off while YOLO mode is off' : 'Off', tone: 'quiet' }
     : can > 0 || (!changes.length && !list.length)
-      ? { kind: 'merges', text: can > 0 && can < changes.length ? `${merges}: ${can} of ${changes.length} can merge` : merges, tone: 'ok' }
+      ? { kind: 'merges', text: can > 0 && can < changes.length ? `${merges}: ${can} of ${changes.length} can merge` : merges, tone: settingUp ? 'warn' : 'ok' }
       : { kind: 'nothing', text: rules ? `Holding ${changes.length}${why ? `: ${why}` : ''}` : changes.length ? `Merging nothing: 0 of ${changes.length} can merge` : 'Merging nothing', tone: 'warn' }
   return { verdict, blockers: projectOn ? list : [], changes: rows }
 }
 
 const STILL: [YoloPart['state'], (count: number) => string][] = [
-  ['pr', (count) => `${count} waiting for your merge`],
+  ['pr', (count) => `${count} waiting to merge`],
   ['user', (count) => `${count} waiting on you`],
   ['doing', (count) => `${count} in progress`],
   ['todo', (count) => `${count} to do`],

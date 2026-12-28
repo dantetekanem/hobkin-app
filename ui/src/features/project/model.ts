@@ -10,7 +10,7 @@ import { stateOf } from '../work/ai-reviews.ts'
 import { needsFirst } from '../work/finished-cards.ts'
 import { isGoal } from '../work/projects.ts'
 import { oldestAtOf } from '../work/work-tiles.ts'
-import { inPlace, readinessRow, stillToSetUp, waitingChange, type PartRow, type ReadinessTone } from '../work/yolo-page.ts'
+import { inPlace, readinessRow, setAsideIn, stillToSetUp, waitingChange, type PartRow, type ReadinessTone } from '../work/yolo-page.ts'
 import type { GuideRead } from './run-guide.ts'
 
 /**
@@ -259,9 +259,9 @@ function yoloChipOf(readiness: ReturnType<typeof readinessOf>, yoloOn: boolean):
   }
 }
 
-function headingOf(project: WorkProject, yolo: YoloState | null, workOn: boolean, finished: WorkState['finished']): Heading {
+function headingOf(project: WorkProject, yolo: YoloState | null, work: WorkState): Heading {
   const ready = yolo?.projects.find(({ slug }) => slug === project.slug)
-  const chip = ready ? yoloChipOf(readinessOf(ready, workOn, finished), Boolean(yolo?.on)) : null
+  const chip = ready ? yoloChipOf(readinessOf(ready, work), Boolean(yolo?.on)) : null
   return {
     slug: project.slug,
     name: project.name,
@@ -277,8 +277,8 @@ function headingOf(project: WorkProject, yolo: YoloState | null, workOn: boolean
 }
 
 /** Where its readiness stands, as the YOLO page's row says it. The time it was checked is the section's to say, as it follows the clock. */
-function readinessOf(project: YoloProject, workOn: boolean, finished: WorkState['finished']) {
-  const { state, tone, detail } = readinessRow(project, { workOn, now: 0, zone: 'UTC', waiting: waitingChange(project, finished) })
+function readinessOf(project: YoloProject, { enabled, finished, queue }: WorkState) {
+  const { state, tone, detail } = readinessRow(project, { workOn: enabled, now: 0, zone: 'UTC', waiting: waitingChange(project, finished), setAside: setAsideIn(queue) })
   return { state, tone, detail }
 }
 
@@ -407,12 +407,12 @@ function tilesNote(state: MetricsReadState, metrics: WorkMetrics | null): string
   return null
 }
 
-function readinessSectionOf(yolo: YoloState | null, project: YoloProject | undefined, workOn: boolean, finished: WorkState['finished']): ReadinessSection {
+function readinessSectionOf(yolo: YoloState | null, project: YoloProject | undefined, work: WorkState): ReadinessSection {
   if (!yolo) return { known: false, empty: 'This Hobkin does not say how YOLO mode stands.' }
   if (!project) return { known: false, empty: 'YOLO mode has not looked at this project yet.' }
   return {
     known: true,
-    ...readinessOf(project, workOn, finished),
+    ...readinessOf(project, work),
     checkedAt: project.checkedAt ?? null,
     groups: stillToSetUp(project),
     inPlace: inPlace(project),
@@ -459,7 +459,7 @@ export function projectPage(input: ProjectInput): ProjectPage {
 
   return {
     kind: 'taken',
-    heading: headingOf(project, yolo, work.enabled, work.finished),
+    heading: headingOf(project, yolo, work),
     tiles: tilesOf(input, waiting),
     flow: {
       queued: queue.rows.filter(({ skipped }) => !skipped).length,
@@ -473,7 +473,7 @@ export function projectPage(input: ProjectInput): ProjectPage {
     queue,
     merged,
     models: { facts: [...models], empty: 'No TLA+ models on its default branch.' },
-    readiness: readinessSectionOf(yolo, ready, work.enabled, work.finished),
+    readiness: readinessSectionOf(yolo, ready, work),
     runGuide: isGoal(project) ? null : (input.runGuide ?? { state: 'reading' }),
   }
 }

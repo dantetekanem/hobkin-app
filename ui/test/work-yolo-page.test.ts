@@ -54,7 +54,7 @@ const PARTS: YoloPart[] = [
 
 test('a ready project says what is still being set up, and each part says where it stands with its PR or its Action Item', () => {
   const ready = rowOf({ ready: true, needs: [], work: 'landed', checkedAt: '2026-11-20T09:30:00Z', parts: PARTS })
-  assert.deepEqual([ready.state, ready.tone, ready.detail], ['Ready', 'ok', 'YOLO mode can run here. Still being set up: 2 waiting for your merge, 1 step for you, 2 in progress, 1 to do.'])
+  assert.deepEqual([ready.state, ready.tone, ready.detail], ['Ready', 'ok', 'YOLO mode can run here. Still being set up: 2 waiting to merge, 1 step for you, 2 in progress, 1 to do.'])
   assert.equal(rowOf({ ready: true, needs: [], work: 'landed', parts: [part('tests', 'done')] }).detail, 'Every part is in place.')
 
   const groups = partGroups(project({ work: 'landed', checkedAt: '2026-11-20T09:30:00Z', parts: PARTS }))
@@ -84,6 +84,26 @@ test("readiness that runs or waits for the user's yes cannot be started again, a
   const queued = rowOf({ work: 'queued' })
   assert.deepEqual([queued.state, queued.canRun], ['Queued', true])
   assert.match(rowOf({ work: 'queued' }, false).detail, /once work mode is on/)
+})
+
+test('readiness work set aside in the queue waits for the user, who puts it back, and one the project switch set aside waits for the switch', () => {
+  const asideOf = (change: Partial<YoloProject>, setAside: string[]) => readinessRow(project({ work: 'queued', item: 'r1', ...change }), { workOn: true, now: NOW, zone: 'UTC', setAside: new Set(setAside) })
+  const aside = asideOf({ checkedAt: '2026-11-19T09:30:00Z' }, ['item:api:r1'])
+  assert.deepEqual([aside.state, aside.tone, aside.action, aside.canRun], ['Waits for you', 'warn', 'Check again', true])
+  assert.equal(aside.detail, 'It is set aside in the queue, so nobody is on it. Check again puts it back.')
+
+  // The project's own switch sets it aside as it goes off, and nothing can put it back until it is on.
+  const off = asideOf({ on: false }, ['item:api:r1'])
+  assert.deepEqual([off.state, off.tone, off.detail], ['Set aside', 'quiet', 'It is set aside while YOLO mode is off here.'])
+
+  // Another item's row, or the same item of another project, sets nothing aside here, and work no longer queued stands where it stands.
+  assert.equal(asideOf({}, ['item:api:r2', 'item:web:r1']).state, 'Queued')
+  assert.equal(asideOf({ work: 'running' }, ['item:api:r1']).state, 'Running')
+
+  // A project that is ready already stays Ready, and its detail says nobody is on the work.
+  const ready = asideOf({ ready: true, needs: [] }, ['item:api:r1'])
+  assert.deepEqual([ready.state, ready.detail], ['Ready', 'Every part is in place. Its readiness work is set aside in the queue, so nobody is on it.'])
+  assert.equal(asideOf({ ready: true, needs: [] }, []).detail, 'Every part is in place. Its readiness work is in the queue.')
 })
 
 test('an older Hobkin that does not say where readiness work stands still offers to run it', () => {
@@ -229,7 +249,7 @@ test('a switch that holds the whole project is one line by its setting, with the
   })
   assert.equal(card.verdict.text, 'Holding 2: tests failing')
   assert.deepEqual(card.blockers.map(({ key, text, count }) => [key, text, count]), [['setting:testsPass', 'Tests pass on the default branch', 2]])
-  assert.match(card.blockers[0]!.detail ?? '', /Tests: waiting for your merge/)
+  assert.match(card.blockers[0]!.detail ?? '', /Tests: waiting to merge/)
   assert.deepEqual(card.changes.map(({ state }) => state), ['Tests failing', 'Tests failing'])
 })
 

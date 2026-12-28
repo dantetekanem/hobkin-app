@@ -30,9 +30,10 @@ const sampleParts = (change: Record<string, Partial<YoloPart>> = {}): YoloPart[]
 const SAMPLE_PR = 'https://github.com/acme/billing-api/pull/42'
 
 const STEP_TAKEN = 'You took its step, "Verify the Sentry alert route", and the next check confirms it.'
+const TESTS_FAIL = '2 tests fail at 77c1d0e: invoice totals round once, each receipt is sent once.'
 const WORK_LEFT = 'it still has work left: The independent review still needs to cover the committed range.'
 
-/** What the page draws with no host: a few projects, so what YOLO mode does on each, what holds it back and each part can be seen. */
+/** What the page draws with no host: a few projects, so what YOLO mode does on each, what holds it back, what raises it and each part can be seen. */
 export const SAMPLE_YOLO: YoloState = {
   on: true,
   rate: 8,
@@ -50,10 +51,32 @@ export const SAMPLE_YOLO: YoloState = {
       work: 'landed',
       checkedAt: '2026-11-18T16:20:00Z',
       parts: sampleParts({
+        tests: { line: '1,284 tests and the type check pass at 5e1c0a7.', by: 'hobkin' },
         errors: { state: 'doing', line: STEP_TAKEN, action: 'sample-action' },
         alerts: { state: 'doing', line: STEP_TAKEN, action: 'sample-action' },
+        rollback: { line: 'YOLO mode deploys nothing here, so a change is taken back by reverting it. Hobkin rehearsed that on the last merge, 5e1c0a7, in no checkout.', by: 'hobkin' },
         deploy: { state: 'user', line: 'Make space for the release build', action: 'sample-action' },
       }),
+      ratings: {
+        rated: 20,
+        clear: 4,
+        criteria: [
+          {
+            name: 'visibility',
+            needs: 7,
+            missed: 17,
+            average: 3.1,
+            asks: [{ do: 'Log each order sync with its job name and how many orders it sent', why: 'A sync that stops halfway shows nowhere until a shopper asks.', at: 'src/jobs/order-sync.ts:41', times: 6 }],
+          },
+          { name: 'coverage', needs: 5, missed: 12, average: 4.6, asks: [] },
+          { name: 'proof', needs: 5, missed: 11, average: 4.4, asks: [] },
+        ],
+      },
+      // The second is a row of the sample's own queue on Work, so its line has somewhere to go.
+      improving: [
+        { item: 's7', title: 'Make a regression on storefront show sooner', state: 'doing', key: 'yolo:raise:visibility:2026-11-19' },
+        { item: '7a31c2', title: 'Tighten the checkout tests', state: 'open', key: 'safety:tests:2026-11-18' },
+      ],
       // Hobkin's own rate and its AI review's (s2), Hobkin's alone (s3), the review's alone on a pull request (s4), and neither (s5).
       changes: [
         { item: 's2', title: 'Selling more than owned returns an error', kind: 'a bug fix', rate: 7.6, why: WORK_LEFT },
@@ -71,7 +94,12 @@ export const SAMPLE_YOLO: YoloState = {
       needs: [],
       work: 'landed',
       checkedAt: '2026-11-19T08:10:00Z',
-      parts: sampleParts({ performance: { state: 'pr', line: 'Request timings with last week as the baseline.', pr: 'https://github.com/acme/search-api/pull/12', branch: 'hobkin/q1-metrics', item: 'q1' } }),
+      parts: sampleParts({
+        tests: { line: '412 tests pass at 4be71c2.', by: 'hobkin' },
+        performance: { state: 'pr', line: 'Request timings with last week as the baseline.', pr: 'https://github.com/acme/search-api/pull/12', branch: 'hobkin/q1-metrics', item: 'q1' },
+      }),
+      ratings: { rated: 12, clear: 12, criteria: [] },
+      improving: [],
       changes: [{ item: 'q4', title: 'Cache the facet counts', kind: 'performance work', rate: 9.2, why: null }],
       merged: [
         { at: '2026-11-19T15:30:00Z', item: 'q3', title: 'Drop the N+1 on saved searches', kind: 'performance work', rate: 9, head: '4be71c2', deploy: 'It deployed and held for 30 minutes: No new errors. No slow queries. p95 112 ms against a baseline of 140 ms.', held: true },
@@ -83,14 +111,16 @@ export const SAMPLE_YOLO: YoloState = {
       name: 'billing-api',
       on: true,
       ready: false,
-      needs: ['Tests: its PR waits for your merge.'],
+      needs: [`Tests: ${TESTS_FAIL}`],
       work: 'landed',
       checkedAt: '2026-11-19T10:05:00Z',
       parts: sampleParts({
-        tests: { state: 'pr', line: 'bin/test runs the suite again.', pr: SAMPLE_PR, branch: 'hobkin/b1-tests', item: 'b1' },
-        slowQueries: { state: 'pr', line: 'Queries over 100 ms are logged, and the suite fails on an N+1.', pr: SAMPLE_PR, branch: 'hobkin/b1-tests', item: 'b1' },
+        tests: { state: 'todo', line: TESTS_FAIL, by: 'hobkin' },
+        slowQueries: { state: 'pr', line: 'Queries over 100 ms are logged, and the suite fails on an N+1.', pr: SAMPLE_PR, branch: 'hobkin/b1-queries', item: 'b1' },
         deploy: { state: 'todo', line: 'No deploy path is written down yet.' },
       }),
+      ratings: null,
+      improving: [{ item: 'b6', title: 'Fix the failing tests on billing-api', state: 'doing', key: 'yolo:raise:suite:77c1d0e00000' }],
       changes: [{ item: 'b4', title: 'Round invoice totals once', kind: 'a bug fix', rate: 8.8, why: null }],
       merged: [],
     },
@@ -100,7 +130,7 @@ export const SAMPLE_YOLO: YoloState = {
       // The user turned YOLO mode off here, so the page shows it as one line.
       on: false,
       ready: false,
-      needs: ['Tests: its branch waits for your merge.'],
+      needs: ['Tests: its branch waits to merge.'],
       work: 'waiting',
       checkedAt: '2026-11-19T14:40:00Z',
       parts: sampleParts({
@@ -173,10 +203,10 @@ export function readyCount({ ready, projects }: YoloState): string {
 /** The tile's heading: off, or how far along the projects are. */
 export const yoloValue = (yolo: YoloState): string => (yolo.on ? `On · ${readyCount(yolo)}` : 'Off')
 
-/** What the switch means as it stands. */
+/** What the switch means as it stands. Work Hobkin files to improve a project is what makes it ready, so it merges by its rating before that. */
 export function yoloSays(yolo: YoloState): string {
-  if (!yolo.on) return 'Every merge and deploy asks you. Turning this on merges nothing: Hobkin first files one feature on each project it is on for to get it ready.'
-  return `On a ready project it is on for, a small change its review rates ${yolo.rate} or more merges and deploys by itself, and Hobkin reports it. Features and everything else still ask you.`
+  if (!yolo.on) return 'Every merge and deploy asks you. Turning this on merges nothing: Hobkin first checks each project it is on for and sets up what is missing.'
+  return `On a ready project it is on for, a small change its review rates ${yolo.rate} or more merges and deploys by itself, and Hobkin reports it. Hobkin's own work to improve a project merges by the same rating, even before it is ready. Everything else still asks you.`
 }
 
 /** The rates the user may pick, lowest first. */

@@ -32,7 +32,7 @@ test('the sentence says the rules in force in one sentence built from the values
   const rules = sample.rules!
   assert.equal(
     rulesSentence(rules),
-    'Merges changes rated 8 or more, except features and unclear changes, up to 300 lines and in 2 areas or fewer, on projects where tests pass, a way back is known, no model breaks and the last deploy did not regress. Pull requests: off.',
+    'Merges changes rated 8 or more, except features and unclear changes, up to 300 lines and in 2 areas or fewer, on projects where tests pass, a way back is known, no model breaks and the last deploy did not regress. On other projects only Hobkin’s own work to improve them merges. Pull requests: off.',
   )
   const looser = { ...rules, lowestRate: 7.5, kinds: ['bug-fix', 'feature'], mostLines: null, mostAreas: 1, testsPass: false, wayBackKnown: false, noModelBreaks: false, holdAfterRegression: false, mergePulls: true }
   assert.equal(rulesSentence(looser), 'Merges changes rated 7.5 or more, only bug fixes and features, of any size and in 1 area or fewer, on any project. Pull requests: on.')

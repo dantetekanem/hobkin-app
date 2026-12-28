@@ -29,8 +29,8 @@ export type RuleDef = RuleBase &
   )
 
 export const GROUPS: readonly { group: RuleGroup; title: string; line: string }[] = [
-  { group: 'project', title: 'The project', line: 'What a project must have before anything merges there.' },
-  { group: 'change', title: 'The change', line: 'What a change must be to merge by itself.' },
+  { group: 'project', title: 'The project', line: 'Until a project has these, only Hobkin’s own work to improve it merges there.' },
+  { group: 'change', title: 'The change', line: 'What a change must be to merge by itself. If its own agent can put it right, it goes back there first, twice at most.' },
   { group: 'ratings', title: 'Ratings', line: 'How changes and pull requests get their five ratings.' },
 ]
 
@@ -60,11 +60,11 @@ const floor = (name: string, question: string, label: string, held: string): Rul
 
 /** Every rule, in the order the popup shows them. */
 export const RULES: readonly RuleDef[] = [
-  { name: 'testsPass', group: 'project', label: 'Tests pass on the default branch', line: 'Nothing merges while the tests fail there.', held: 'Tests failing', kind: 'switch' },
-  { name: 'wayBackKnown', group: 'project', label: 'A way back is known', line: 'Nothing merges until Hobkin knows how to roll the project back.', held: 'No way back', kind: 'switch' },
-  { name: 'noModelBreaks', group: 'project', label: 'No model breaks on the default branch', line: 'Nothing merges while one of the project’s models breaks there.', held: 'A model breaks', kind: 'switch' },
+  { name: 'testsPass', group: 'project', label: 'Tests pass on the default branch', line: 'While they fail, only Hobkin’s own work to improve the project merges.', held: 'Tests failing', kind: 'switch' },
+  { name: 'wayBackKnown', group: 'project', label: 'A way back is known', line: 'Until Hobkin can roll the project back, only its own work to improve it merges.', held: 'No way back', kind: 'switch' },
+  { name: 'noModelBreaks', group: 'project', label: 'No model breaks on the default branch', line: 'While one breaks, only Hobkin’s own work to improve the project merges.', held: 'A model breaks', kind: 'switch' },
   { name: 'brokenModelFixMayMerge', group: 'project', label: 'A change that makes a broken model hold may merge', line: 'Lets that change merge while the model still breaks on the default branch.', held: 'Model still breaks', kind: 'switch' },
-  { name: 'holdAfterRegression', group: 'project', label: 'Hold a project after a regression', line: 'Stops merging where a deploy showed a regression, until it is checked again.', held: 'Regression', kind: 'switch' },
+  { name: 'holdAfterRegression', group: 'project', label: 'Hold a project after a regression', line: 'Until it is checked again, only Hobkin’s own work to improve the project merges.', held: 'Regression', kind: 'switch' },
   { name: 'mergePulls', group: 'project', label: 'Merge Hobkin’s own pull requests', line: 'Lets YOLO mode merge a pull request Hobkin opened, when GitHub allows it.', held: 'Pull requests off', kind: 'switch' },
   { name: 'mergeWhenChecksUnlisted', group: 'project', label: 'Merge when GitHub’s required checks cannot be listed', line: 'Merges a pull request even when Hobkin cannot read which checks are required.', held: 'Checks not listed', kind: 'switch' },
 
@@ -77,7 +77,7 @@ export const RULES: readonly RuleDef[] = [
   { name: 'kinds', group: 'change', label: 'Kinds that may merge', line: 'A change of any other kind waits for your yes. At least one stays on.', held: 'Kind not allowed', kind: 'kinds' },
   { name: 'mostLines', group: 'change', label: 'Largest change, in changed lines', line: 'A bigger change waits for your yes. None lifts the limit.', held: 'Too large', kind: 'number', min: 1, step: 1, none: true },
   { name: 'mostAreas', group: 'change', label: 'Most areas a change may touch', line: 'A change that touches more waits for your yes. None lifts the limit.', held: 'Too many areas', kind: 'number', min: 1, step: 1, none: true },
-  { name: 'deletedTestsMayMerge', group: 'change', label: 'A change that deletes tests may merge', line: 'Off, a change that removes tests waits for your yes.', held: 'Deletes tests', kind: 'switch' },
+  { name: 'deletedTestsMayMerge', group: 'change', label: 'A change that deletes tests may merge', line: 'Off, a change that removes tests, or edits what the project’s checks run by, waits for your yes.', held: 'Weakens tests', kind: 'switch' },
   { name: 'oneWayUndoMayMerge', group: 'change', label: 'A change whose way back is one way may merge', line: 'Off, a change that cannot be undone cleanly waits for your yes.', held: 'One-way undo', kind: 'switch' },
   { name: 'earlierBranchesMayMerge', group: 'change', label: 'A change that brings earlier branches may merge', line: 'Off, a change that carries other branches with it waits for your yes.', held: 'Brings branches', kind: 'switch' },
   { name: 'leftNoteMayMerge', group: 'change', label: 'A change whose run left a note for me may merge', line: 'Off, a change with a note from its run waits for your yes first.', held: 'Left a note', kind: 'switch' },
@@ -147,8 +147,10 @@ export function rulesSentence(rules: YoloRules): string {
   const kept = CONDITIONS.filter(([name]) => rules[name] === true).map(([, words]) => words)
   const where = rules.testsPass === undefined && !kept.length ? '' : kept.length ? `, on projects where ${join(kept)}` : ', on any project'
   const first = `Merges changes${rate}${kinds}${size.length ? `, ${size.join(' and ')}` : ''}${where}.`
+  // A project that lacks one of these still merges the work Hobkin files to improve it (106-self-improvement).
+  const elsewhere = kept.length ? ' On other projects only Hobkin’s own work to improve them merges.' : ''
   const pulls = typeof rules.mergePulls === 'boolean' ? ` Pull requests: ${rules.mergePulls ? 'on' : 'off'}.` : ''
-  return first + pulls
+  return first + elsewhere + pulls
 }
 
 /** The rules a scope shows: every project's, or one project's own over them. */

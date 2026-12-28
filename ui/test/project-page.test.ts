@@ -178,7 +178,18 @@ test('merged lately lists its changes merged or declined, newest first, saying w
     page.readiness.groups.map(({ heading, rows }) => [heading, rows.map(({ name }) => name)]),
     [['Improvements', ['errors', 'alerts', 'deploy']]],
   )
-  assert.match(page.readiness.inPlace ?? '', /^In place: Tests, Slow queries/)
+  assert.match(page.readiness.inPlace ?? '', /^In place: Tests \(checked by Hobkin\), Slow queries/)
+})
+
+test('readiness work set aside in the queue waits for the user in the heading and in its section, as the YOLO page says it', () => {
+  const queued: YoloState = { ...YOLO, projects: YOLO.projects.map((project) => (project.slug === 'storefront' ? { ...project, ready: false, work: 'queued', item: '91f0aa' } : project)) }
+  const said = (skipped: boolean) => {
+    const page = taken({ yolo: queued, work: work((state) => ({ ...state, queue: state.queue.map((row) => (row.item === '91f0aa' ? { ...row, skipped } : row)) })) })
+    return [page.readiness.known && page.readiness.state, page.readiness.known && page.readiness.tone, page.heading.yolo?.label, page.heading.yolo?.tone]
+  }
+
+  assert.deepEqual(said(true), ['Waits for you', 'warn', 'YOLO waits for you', 'warn'])
+  assert.deepEqual(said(false), ['Queued', 'live', 'YOLO queued', 'live'])
 })
 
 test('with a change that does not say when Hobkin last wrote it, the waiting tile says how many need the user and how many are ready', () => {

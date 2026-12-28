@@ -1772,7 +1772,7 @@ export const COMMANDS = {
   // YOLO mode lets small, well-reviewed changes merge and deploy with no yes, so only the user's click in the window changes it (049-yolo-mode).
   'work.yolo': {
     description:
-      "Turn YOLO mode on or off, or set the lowest general rate it accepts, from 6 to 10. Turning it on merges nothing: Hobkin first files one feature on each project it is on for to get it ready, and only on a ready project does a small change its review rated at or above that rate merge and deploy by itself.",
+      "Turn YOLO mode on or off, or set the lowest general rate it accepts, from 6 to 10. Turning it on merges nothing: Hobkin first files one feature on each project it is on for to get it ready. On a ready project, a small change its review rated at or above that rate merges and deploys by itself. On one that is not ready yet, only the work Hobkin files to improve it merges, by the same rate and rules, and nothing deploys.",
     runs: 'host',
     args: Type.Object({ on: Type.Optional(Type.Boolean()), rate: Type.Optional(Type.Integer({ minimum: 6, maximum: 10 })) }, { additionalProperties: false }),
     rule: ({ on, rate }) => (on === undefined && rate === undefined ? 'need on or rate' : null),
@@ -1781,7 +1781,7 @@ export const COMMANDS = {
   // It spends an agent's run, so only the user's click in the window starts it.
   'work.yolo.ready': {
     description:
-      "Run one project's readiness for YOLO mode now, whether YOLO mode is on or off: Hobkin files its readiness work when it has none, opens it again for a fresh check once it landed or closed, and starts it at once, as Start now starts a queue row. Work that waits for the user's yes on its branch is refused, and so is a project YOLO mode is off on. It merges and deploys nothing.",
+      "Run one project's readiness for YOLO mode now, whether YOLO mode is on or off: Hobkin files its readiness work when it has none, opens it again for a fresh check once it landed or closed, and starts it at once, as Start now starts a queue row. Work whose branch still waits to merge is refused, and so is a project YOLO mode is off on. It merges and deploys nothing.",
     runs: 'host',
     args: Type.Object({ slug: projectSlug }, { additionalProperties: false }),
   },

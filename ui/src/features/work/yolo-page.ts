@@ -1,16 +1,18 @@
 import type { MetricsDay } from '#shared/protocol/metrics.ts'
-import type { ChangeChoice, FinishedChange, FinishedGroup, FinishedGroupName, Landing, YoloChange, YoloPart, YoloPartState, YoloProject, YoloState } from '#shared/protocol/work.ts'
+import type { ChangeChoice, FinishedChange, FinishedGroup, FinishedGroupName, Landing, QueueRow, YoloAsk, YoloChange, YoloImproving, YoloMiss, YoloPart, YoloPartState, YoloProject, YoloRatings, YoloState } from '#shared/protocol/work.ts'
 import { SERIES_COLOR, type DaySeries, type FunnelStep } from '../numbers/chart-kit.ts'
 import { countWords, lastDays, NO_DATA, shareWords, sumDays, TILE_DAYS } from '../numbers/format.ts'
 import { finishedReviewId } from '../review/entry.ts'
+import { PANEL_WORDS } from '../review/panel/needs.ts'
 import { reviewIdOf } from '#shared/review/ids.ts'
+import type { NeedName } from '#shared/review/needs.ts'
 import type { ChangeRating } from '#shared/review/status.ts'
 import { dateLabel, dayName, whenText } from '../routines/words.ts'
 
 /**
  * What the YOLO mode page and the button that opens it say (049-yolo-mode). Where each project's readiness work stands,
- * what holds it back and where each of its parts stands are Hobkin's, read from its work status. These are only the words,
- * and which button can be pressed.
+ * what holds it back, where each of its parts stands, what pulls its ratings down and what Hobkin builds to raise them are
+ * Hobkin's, read from its work status. These are only the words, and which button can be pressed.
  */
 
 /** Whether Hobkin sends this project's own switch. One older than the switch sends none, and the page then shows none. */
@@ -89,7 +91,27 @@ export interface WaitingChange {
   group: FinishedGroupName
 }
 
-/** The finished card of a project's readiness work that waits for the user's yes. A Hobkin older than `item` does not say which it is. */
+// What Hobkin says of a change its review has still to rate, and of proof work, which lands on Hobkin's own checks (`whyLeftOut` in
+// its reads.mjs, `holdsOf` in its yolo-pass.mjs).
+const HOBKINS_TURN = /^(no review has scored it|its review has not rated it|it is proof work)/
+const YOLO_OFF = /^YOLO mode is off/
+
+/**
+ * Whether finished work Hobkin filed itself waits for the user. YOLO mode lands it by its rating (106-self-improvement), so
+ * while only its review is missing it waits for Hobkin. One that rated too low goes back to its agent before it is the user's,
+ * and only Hobkin knows which, so what it says of that comes first. When it does not say, any other reason is the user's to
+ * decide, as each one is with YOLO mode off. Work not listed yet has still to be rated. A Hobkin that lists no changes at all is
+ * older than this, and lands none of it by itself.
+ */
+function waitsForUser({ changes, improving }: YoloProject, item: string | null | undefined): boolean {
+  if (!changes) return true
+  const change = changes.find((one) => one.item === item)
+  if (!change?.why || change.reviewHead) return false
+  if (YOLO_OFF.test(change.why)) return true
+  return improving?.find((work) => work.item === item)?.yours ?? !HOBKINS_TURN.test(change.why)
+}
+
+/** The finished card of a project's readiness work while its branch waits. A Hobkin older than `item` does not say which it is. */
 export function waitingChange(project: YoloProject, finished: FinishedGroup[]): WaitingChange | null {
   if (project.work !== 'waiting' || !project.item) return null
   for (const { name, changes } of finished) {
@@ -97,6 +119,18 @@ export function waitingChange(project: YoloProject, finished: FinishedGroup[]): 
     if (change) return { change, group: name }
   }
   return null
+}
+
+/** Hobkin's key for an item's row in Work's queue. */
+const queueKey = (slug: string, item: string | null | undefined): string => `item:${slug}:${item}`
+
+/** The rows of Work's queue that are set aside, by the user or by Hobkin after runs that made no progress. Nobody moves one until the user puts it back. */
+export const setAsideIn = (queue: readonly QueueRow[]): ReadonlySet<string> => new Set(queue.filter(({ skipped }) => skipped).map(({ key }) => key))
+
+/** Why nobody starts a project's queued readiness work, or null while it only waits its turn. The project's own switch sets it aside as it goes off. */
+function asideWhy(project: YoloProject, setAside?: ReadonlySet<string>): string | null {
+  if (!setAside?.has(queueKey(project.slug, project.item))) return null
+  return isOn(project) ? 'set aside in the queue, so nobody is on it' : 'set aside while YOLO mode is off here'
 }
 
 /** The row's button for each yes that lands a branch, short enough for it. Its card's own words are the button's title. */
@@ -124,11 +158,26 @@ export interface ReadinessRow {
   canRun: boolean
 }
 
-/** A project's row. A Hobkin older than the page does not say where the work stands, and its row can still start it. */
-export function readinessRow(
-  project: YoloProject,
-  { workOn, now, zone, waiting = null }: { workOn: boolean; now: number; zone: string; waiting?: WaitingChange | null },
-): ReadinessRow {
+interface ReadinessRead {
+  workOn: boolean
+  now: number
+  zone: string
+  waiting?: WaitingChange | null
+  /** The rows of Work's queue that are set aside (`setAsideIn`). */
+  setAside?: ReadonlySet<string>
+}
+
+/**
+ * A project's row. Hobkin checks the bar itself (106-self-improvement), so a project can be ready while its readiness work is
+ * still queued, running or waiting to merge, or was never filed. The row then says Ready, and its press stays that work's own.
+ */
+export function readinessRow(project: YoloProject, read: ReadinessRead): ReadinessRow {
+  const row = readinessWorkRow(project, read)
+  return project.ready ? { ...row, state: 'Ready', tone: 'ok', detail: readyDetail(project, read.setAside) } : row
+}
+
+/** The row of a project's readiness work. A Hobkin older than the page does not say where it stands, and its row can still start it. */
+function readinessWorkRow(project: YoloProject, { workOn, now, zone, waiting = null, setAside }: ReadinessRead): ReadinessRow {
   const checked = project.checkedAt ? `Checked ${whenText(Date.parse(project.checkedAt), zone, now)}` : 'Not checked yet'
   const action = project.checkedAt ? 'Check again' : 'Run readiness'
   const base = { checked, action, press: { do: 'run' }, canRun: true } as const
@@ -138,35 +187,41 @@ export function readinessRow(
         ...base,
         state: 'Running',
         tone: 'live',
-        detail: 'An agent is setting it up now: a PR for each part it builds, and an Action Item for what only you can give. Nothing merges or deploys.',
+        detail: 'An agent is setting it up now: a branch for each part it builds, and an Action Item for what only you can give. Nothing deploys.',
         canRun: false,
       }
-    case 'queued':
+    case 'queued': {
+      const aside = asideWhy(project, setAside)
+      // Only the switch that set it aside puts it back, so it asks nothing of the user.
+      if (aside && !isOn(project)) return { ...base, state: 'Set aside', tone: 'quiet', detail: `It is ${aside}.` }
+      if (aside) return { ...base, state: 'Waits for you', tone: 'warn', detail: `It is ${aside}. ${action} puts it back.` }
       return {
         ...base,
         state: 'Queued',
         tone: 'live',
         detail: workOn ? `In the queue. ${action} starts it now.` : 'In the queue. It starts once work mode is on.',
       }
-    case 'waiting':
-      return { ...base, state: 'Waits for your yes', tone: 'warn', ...waitingYes(waiting) }
+    }
+    case 'waiting': {
+      const yours = waitsForUser(project, project.item)
+      return { ...base, state: yours ? 'Waits for your yes' : 'Waits to merge', tone: yours ? 'warn' : 'live', ...waitingYes(waiting) }
+    }
     case 'none':
       return {
         ...base,
         state: 'Not started',
         tone: 'quiet',
-        detail: 'An agent sets up its tests, monitoring, way back and deploy, opens a PR for each part, and asks you only for what you alone can give.',
+        detail: 'An agent sets up what is missing of its tests, monitoring, way back and deploy, each on a branch of its own, and asks you only for what you alone can give.',
       }
   }
 
   // Landed, closed, or a Hobkin that does not say: the last check's result stands.
-  if (project.ready) return { ...base, state: 'Ready', tone: 'ok', detail: stillSetUp(project.parts ?? []) }
   return { ...base, state: 'Being set up', tone: 'warn', detail: project.needs.join(' ') }
 }
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
 const STILL: [YoloPartState, (count: number) => string][] = [
-  ['pr', (count) => `${count} waiting for your merge`],
+  ['pr', (count) => `${count} waiting to merge`],
   ['user', (count) => plural(count, 'step for you', 'steps for you')],
   ['doing', (count) => `${count} in progress`],
   ['todo', (count) => `${count} to do`],
@@ -181,6 +236,13 @@ function stillSetUp(parts: readonly YoloPart[]): string {
   return said.length ? `YOLO mode can run here. Still being set up: ${said.join(', ')}.` : 'Every part is in place.'
 }
 
+/** A ready project's detail: what is still being set up, and where its unfinished readiness work stands, which its state no longer says. */
+function readyDetail(project: YoloProject, setAside?: ReadonlySet<string>): string {
+  const { parts = [], work } = project
+  const underWay = work === 'running' ? 'Its readiness work is running now.' : work === 'queued' ? `Its readiness work is ${asideWhy(project, setAside) ?? 'in the queue'}.` : ''
+  return [stillSetUp(parts), underWay].filter(Boolean).join(' ')
+}
+
 /** Where a part's button goes: its PR on GitHub, its Action Item, or its branch's card on Work. */
 export type PartOpen = { to: 'pr'; url: string; label: 'Open PR' } | { to: 'action'; id: string; label: 'Open item' } | { to: 'work'; key: string; label: 'On Work' }
 
@@ -191,21 +253,24 @@ export interface PartRow {
   /** Where it stands, in a word or three. */
   state: string
   tone: ReadinessTone
-  /** Hobkin's line for it, or why its PR did not open. */
+  /** Hobkin's line for it, saying so when Hobkin checked it itself, or why its PR did not open. */
   line: string
   open: PartOpen | null
 }
 
 const prOf = ({ pr }: YoloPart): PartOpen | null => (pr ? { to: 'pr', url: pr, label: 'Open PR' } : null)
 
-function partRow(slug: string, part: YoloPart): PartRow {
-  const row = { name: part.name, label: part.label, line: part.line }
+function partRow(project: YoloProject, part: YoloPart): PartRow {
+  const row = { name: part.name, label: part.label, line: part.by ? `Checked by Hobkin: ${part.line}` : part.line }
   switch (part.state) {
     case 'done':
       return { ...row, state: 'Done', tone: 'ok', open: null }
-    case 'pr':
+    case 'pr': {
       if (part.pr) return { ...row, state: 'PR open', tone: 'live', open: prOf(part) }
-      return { ...row, state: 'Branch for your yes', tone: 'warn', line: part.problem ?? part.line, open: part.item ? { to: 'work', key: `${slug}:${part.item}`, label: 'On Work' } : null }
+      const yours = waitsForUser(project, part.item)
+      const open: PartOpen | null = part.item ? { to: 'work', key: `${project.slug}:${part.item}`, label: 'On Work' } : null
+      return { ...row, state: yours ? 'Branch for your yes' : 'Waits to merge', tone: yours ? 'warn' : 'live', line: part.problem ?? row.line, open }
+    }
     case 'user':
       return { ...row, state: 'Waiting on you', tone: 'warn', open: part.action ? { to: 'action', id: part.action, label: 'Open item' } : prOf(part) }
     case 'doing':
@@ -223,7 +288,7 @@ export function partGroups(project: YoloProject): { heading: string; rows: PartR
   const parts = project.parts ?? []
   const underWay = project.work === 'running' || project.work === 'queued'
   if (!parts.length || (!project.checkedAt && !underWay)) return []
-  const rows = (needed: boolean) => parts.filter((part) => part.needed === needed).map((part) => partRow(project.slug, part))
+  const rows = (needed: boolean) => parts.filter((part) => part.needed === needed).map((part) => partRow(project, part))
   return [
     { heading: 'Needed for YOLO mode', rows: rows(true) },
     { heading: 'Improvements', rows: rows(false) },
@@ -238,11 +303,23 @@ export function stillToSetUp(project: YoloProject): { heading: string; rows: Par
     .filter(({ rows }) => rows.length)
 }
 
-/** The parts in place, in a line: "In place: Tests, Slow queries and Rollback." Null when none is. */
-export function inPlace({ parts = [] }: YoloProject): string | null {
-  const labels = parts.filter(({ state }) => state === 'done').map(({ label }) => label)
+const partsInPlace = ({ parts = [] }: YoloProject) => parts.filter(({ state }) => state === 'done')
+
+/**
+ * The parts in place, in a line, with the ones Hobkin checked itself saying so: "In place: Tests (checked by Hobkin), Slow
+ * queries and Rollback." Null when none is.
+ */
+export function inPlace(project: YoloProject): string | null {
+  const labels = partsInPlace(project).map(({ label, by }) => (by ? `${label} (checked by Hobkin)` : label))
   if (!labels.length) return null
   return `In place: ${labels.length > 1 ? `${labels.slice(0, -1).join(', ')} and ${labels.at(-1)}` : labels[0]}.`
+}
+
+/** The line of the parts in place for a tooltip, with what Hobkin found of each one it checked itself. */
+export function inPlaceTip(project: YoloProject): string | null {
+  const line = inPlace(project)
+  const found = partsInPlace(project).flatMap((part) => (part.by ? [`${part.label}: ${part.line}`] : []))
+  return line && [line, ...found].join('\n')
 }
 
 /**
@@ -250,7 +327,7 @@ export function inPlace({ parts = [] }: YoloProject): string | null {
  * its card needs the user, or the window cannot find it, the button opens it on Work to be read there first.
  */
 function waitingYes(waiting: WaitingChange | null): Pick<ReadinessRow, 'action' | 'press' | 'detail' | 'title'> {
-  if (!waiting) return { action: 'Open on Work', press: { do: 'open', key: null }, detail: 'Its branch is under Finished changes on Work, and it counts once you merge it.' }
+  if (!waiting) return { action: 'Open on Work', press: { do: 'open', key: null }, detail: 'Its branch is under Finished changes on Work, and it counts once it merges.' }
   const { change, group } = waiting
   const yes = group === 'merge' || group === 'refresh' ? change.choices.find(landsIt) : undefined
   if (!yes) return { action: 'Open on Work', press: { do: 'open', key: change.key }, detail: change.reason }
@@ -284,8 +361,12 @@ const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`)
 // The readiness row's own press, named apart from a model's Check again on the same card.
 const readinessLabel = ({ action }: ReadinessRow) => (action === 'Check again' ? 'Check readiness' : action)
 
-/** The press that sets a part up: its Action Item, its PR, its branch's card on Work, or readiness itself to confirm a step or redo it. */
+/**
+ * The press that sets a part up: its Action Item, its PR, its branch's card on Work, or readiness itself to confirm a step or
+ * redo it. A part Hobkin checks itself has none: Hobkin checks it again by itself, and a readiness run leaves it alone.
+ */
 export function partPress(project: YoloProject, part: YoloPart, readiness: ReadinessRow): VerdictAction | null {
+  if (part.by) return null
   if (part.state === 'user' && part.action) return { label: 'Open item', press: { do: 'action', id: part.action } }
   if (part.pr) return { label: 'Open PR', press: { do: 'pr', url: part.pr } }
   if (part.state === 'pr' && part.item) return { label: 'Open on Work', press: { do: 'work', key: `${project.slug}:${part.item}` } }
@@ -321,6 +402,137 @@ export function mergesHeld(project: YoloProject, { on, waits, paused }: { on: bo
   if (!on) return 'YOLO mode is off'
   if (waits) return waits
   return paused ? `${project.name} is paused on Work` : null
+}
+
+/** One score that pulls a project's ratings down. */
+export interface MissLine {
+  name: NeedName
+  /** "Visibility missed its 7 in 17 of 20, averaging 3.1." */
+  line: string
+  /** On the worst one, what its reviews asked for most, in their words, with why and where in `tip`. Null when they asked for nothing. */
+  ask: { line: string; tip: string } | null
+}
+
+/** What pulls a project's ratings down: how many of its last ratings met the user's bar, then the scores that missed, worst first. */
+export interface RatingsDown {
+  met: string
+  misses: MissLine[]
+}
+
+function metLine({ rated, clear, criteria }: YoloRatings): string {
+  if (rated === 1) return clear ? 'Nothing: the one change rated so far met your bar.' : 'The one change rated so far did not meet your bar.'
+  if (clear >= rated) return `Nothing: all of the last ${rated} changes rated met your bar.`
+  const met = `${clear || 'None'} of the last ${rated} changes rated met your bar.`
+  return criteria.length ? met : `${met} No score was too low by itself, only the general rate.`
+}
+
+function missLine({ name, needs, missed, average }: YoloMiss, rated: number): string {
+  if (rated === 1) return `${PANEL_WORDS[name]} scored ${average}, under its ${needs}.`
+  return `${PANEL_WORDS[name]} missed its ${needs} in ${missed} of ${rated}, averaging ${average}.`
+}
+
+/** What its reviews asked for, not who did: the Reviewer wrote some of it, and Hobkin's own rules the rest. */
+function askLine({ do: what, why, at, times }: YoloAsk, missed: number): { line: string; tip: string } {
+  const raised = missed === 1 ? 'it' : `${times > 1 ? times : 'one'} of them`
+  const line = `What would raise ${raised}: ${sentence(what)}`
+  // `project` is a place no one line of the code is at.
+  const where = at && at !== 'project' ? `At ${at}.` : ''
+  return { line, tip: [line, why, where].filter(Boolean).join('\n') }
+}
+
+/** What pulls a project's ratings down, in Hobkin's order. Null before its first rating, and from a Hobkin that does not say. */
+export function ratingsDown({ ratings }: YoloProject): RatingsDown | null {
+  if (!ratings?.rated) return null
+  const misses = ratings.criteria.map((miss, index): MissLine => {
+    const asked = index === 0 ? miss.asks[0] : undefined
+    return { name: miss.name, line: missLine(miss, ratings.rated), ask: asked ? askLine(asked, miss.missed) : null }
+  })
+  return { met: metLine(ratings), misses }
+}
+
+/** One piece of the work Hobkin has under way to raise a project. */
+export interface ImprovingRow {
+  item: string
+  title: string
+  /** Where it stands, in a word or three. */
+  state: string
+  tone: ReadinessTone
+  open: YoloOpen
+  /** The whole row for a reader, with what its press opens. Hobkin's titles name the project already. */
+  label: string
+}
+
+/** What Hobkin is building to raise a project's ratings, or with nothing under way, what comes next in one line. */
+export interface ImprovingWork {
+  heading: string
+  rows: ImprovingRow[]
+  next: string | null
+}
+
+/** What the block reads besides the project. */
+interface ImprovingRead {
+  /** What `mergesHeld` reads, since what holds every merge on a project holds new work there too. */
+  on: boolean
+  waits: string | null
+  paused: boolean
+  /** The rows of Work's queue that are set aside (`setAsideIn`). */
+  setAside: ReadonlySet<string>
+  live: boolean
+}
+
+/** Where improvement work stands, by its item's state in Hobkin (`store.mjs`). Nobody moves work that is set aside until the user puts it back. */
+function improvingStand(project: YoloProject, { item, state }: YoloImproving, setAside: boolean): Pick<ImprovingRow, 'state' | 'tone'> {
+  const yours = { state: 'Waits for you', tone: 'warn' } as const
+  switch (state) {
+    case 'open':
+    case 'stuck': // An older record's word for open work, which runs again like it.
+      return setAside ? yours : { state: 'Queued', tone: 'quiet' }
+    case 'doing':
+      return { state: 'Being built', tone: 'live' }
+    case 'waiting':
+      return yours
+    case 'branch':
+    case 'pr':
+      return waitsForUser(project, item) ? yours : { state: 'Waiting to land', tone: 'live' }
+    default:
+      return { state: 'Under way', tone: 'quiet' }
+  }
+}
+
+function improvingRow(project: YoloProject, work: YoloImproving, { setAside, live }: ImprovingRead): ImprovingRow {
+  const { slug } = project
+  const { item, title } = work
+  const row = queueKey(slug, item)
+  const stand = improvingStand(project, work, setAside.has(row))
+  // Finished work opens as any change on the page does. Before that there is no review to open, so its row on Work opens.
+  const finished = work.state === 'branch' || work.state === 'pr'
+  const open: YoloOpen = finished ? changeOpens(slug, item, live) : { to: 'work', target: `[data-queue-row="${row}"]` }
+  const opens = open.to === 'review' ? 'Opens its review.' : 'Opens it on Work.'
+  return { item, title, ...stand, open, label: `${title}: ${stand.state}. ${opens}` }
+}
+
+/** What comes next with no improvement work under way, or why nothing does. It says where the next one comes from, not that one will. */
+function nextImprovement(project: YoloProject, held: string | null): string {
+  if (held) return `Nothing right now, and Hobkin files nothing new while ${held}.`
+  if (project.work === 'none') return 'Nothing yet. Hobkin files its readiness work on the next pass.'
+  if (!project.ready) return 'Nothing right now. Hobkin files the next one from what holds the project or its ratings down.'
+  return 'Nothing right now. Hobkin files the next one from a test or model that fails on the default branch, or from a score that three new ratings missed.'
+}
+
+/**
+ * The work under way to raise a project (106-self-improvement). With none, it says what comes next, only while YOLO mode is on
+ * there. Null when there is nothing to say, and from a Hobkin that does not send it.
+ */
+export function improvingWork(project: YoloProject, read: ImprovingRead): ImprovingWork | null {
+  const { improving } = project
+  if (!improving) return null
+  if (!improving.length && !(read.on && isOn(project))) return null
+  return {
+    // With no ratings said over it, "them" would be nothing the card named.
+    heading: `What Hobkin is building to raise ${project.ratings?.rated ? 'them' : 'its ratings'}`,
+    rows: improving.map((work) => improvingRow(project, work, read)),
+    next: improving.length ? null : nextImprovement(project, mergesHeld(project, read)),
+  }
 }
 
 export interface MergedRow {
@@ -457,9 +669,10 @@ function shownHolds(holds: GateHold[]): GateHold[] {
  * How the changes finished now pass YOLO mode's gates (053, "YOLO mode"). The window knows each waiting change's rate and
  * what holds it, not a history of each gate, so this counts now: the changes finished, those rated at or above the user's
  * rate, and those of them nothing holds. What holds the rest is counted in the words the state gives: what holds every
- * merge first (YOLO mode off, work mode waiting, the project paused on Work), then a project still being set up, then the
- * change's own reason. A rate under the user's is one reason, whatever the rate. A project YOLO mode is off for passes no
- * gate, so its changes are not counted here: its own line on the page says how many wait.
+ * merge first (YOLO mode off, work mode waiting, the project paused on Work), then a project still being set up, which holds
+ * every change but Hobkin's own work to improve it, then the change's own reason. A rate under the user's is one reason,
+ * whatever the rate. A project YOLO mode is off for passes no gate, so its changes are not counted here: its own line on the
+ * page says how many wait.
  */
 export function gates(yolo: YoloState, { waits, paused }: { waits: string | null; paused: ReadonlySet<string> }): Gates {
   const counts = new Map<string, number>()
@@ -467,15 +680,15 @@ export function gates(yolo: YoloState, { waits, paused }: { waits: string | null
   let rated = 0
   let free = 0
   for (const project of yolo.projects.filter(isOn)) {
-    // What holds every change of the project comes before a change's own reason.
-    const projectHold =
-      mergesHeld(project, { on: yolo.on, waits, paused: paused.has(project.slug) }) ?? (project.ready ? null : `${project.name} is still being set up`)
+    // What holds the project's changes comes before a change's own reason.
+    const held = mergesHeld(project, { on: yolo.on, waits, paused: paused.has(project.slug) })
+    const settingUp = project.ready ? null : `${project.name} is still being set up`
     for (const change of project.changes ?? []) {
       finished += 1
       const passes = change.rate !== null && change.rate >= yolo.rate
       if (passes) rated += 1
 
-      const reason = projectHold ?? ownReason(change, passes, yolo.rate)
+      const reason = held ?? (change.readiness ? null : settingUp) ?? ownReason(change, passes, yolo.rate)
       if (reason === null) {
         free += 1
         continue
