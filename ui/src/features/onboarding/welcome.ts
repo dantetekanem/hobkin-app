@@ -26,6 +26,9 @@ export function showWelcome(first: boolean, unavailable: boolean, cards: number,
   return first && !unavailable && cards === 0 && needs === 0
 }
 
+/** An example the user can put into the ordinary chat input, not a setup command. */
+export const SETUP_PROMPT = 'Which Hobkin settings would work best for me, and why?'
+
 // Ephemeral by design: a reload or another home never inherits a first encounter.
 export const useFirstVisit = create<Visit | null>(() => null)
 export function useWelcome() {

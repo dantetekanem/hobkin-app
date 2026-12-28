@@ -1,17 +1,42 @@
 import { motion, type Variants } from 'motion/react'
-import { useRef } from 'react'
+import { ChevronDown } from 'lucide-react'
+import { useMemo, useRef } from 'react'
+import type { ModelsState } from '#shared/protocol/models.ts'
+import { qualifiedId } from '#shared/tiers/from-pi.ts'
 import { useStops } from '@/app/stops.ts'
 import { Hob } from '@/avatar/Hob.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { useHost, useModels } from '@/lib/host/index.ts'
 import { spring, tween } from '@/lib/motion.ts'
-import { AvailableModels } from '@/features/onboarding/SetupChoices.tsx'
 import { ConnectModels } from './ConnectModels.tsx'
 import { readFirstModelsNote, useFirstModelsNote, type FirstModelsNote } from './first-models.ts'
 
 const rise: Variants = {
   hidden: { opacity: 0, transform: 'translateY(22px) scale(0.98)' },
   shown: { opacity: 1, transform: 'translateY(0px) scale(1)', transition: { transform: spring.rise, opacity: tween.enter } },
+}
+
+/** Only for a later, explicit connection outside the first-run story. */
+function AvailableModels({ catalog }: { catalog: ModelsState }) {
+  const providers = useMemo(() => new Map(catalog.providers.map(provider => [provider.id, provider.name])), [catalog.providers])
+  const { models } = catalog
+  if (!models.length) return null
+  return (
+    <details className="group text-[13px]">
+      <summary className="flex cursor-default list-none items-center gap-1 py-1.5 font-medium hover:text-muted-foreground">
+        {models.length === 1 ? '1 available model' : `All ${models.length} models`}
+        <ChevronDown size={14} className="group-open:rotate-180" />
+      </summary>
+      <ul>
+        {models.map(model => (
+          <li key={`${model.accountId ?? model.provider}:${qualifiedId(model)}`} className="flex justify-between gap-2 border-t border-border py-1.5">
+            <span>{model.name}</span>
+            <span className="text-right text-xs text-muted-foreground">{providers.get(model.accountId ?? model.provider) ?? model.provider}</span>
+          </li>
+        ))}
+      </ul>
+    </details>
+  )
 }
 
 function setSaid({ provider, lead, tiers, applied }: Extract<FirstModelsNote, { state: 'said' }>['set']): string {

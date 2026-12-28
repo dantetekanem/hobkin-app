@@ -25,11 +25,11 @@ Submit == /\ phase = "cards" /\ opted /\ kept /\ sent' = TRUE /\ phase' = "writi
 \* code: ui/src/features/chat/chat-store.ts:241
 Settle == /\ phase = "writing" /\ outcome' \in {"accepted", "unknown", "refused"}
           /\ phase' = "settled" /\ UNCHANGED edited /\ UNCHANGED <<offered, kept, opted, sent, retried, sameVisit>>
-\* code: ui/src/features/onboarding/Storyteller.tsx:1015
+\* code: ui/src/features/onboarding/Storyteller.tsx:1016
 Replace == /\ sameVisit /\ sent /\ phase # "end" /\ sameVisit' = FALSE /\ UNCHANGED edited
            /\ UNCHANGED <<offered, kept, opted, phase, outcome, sent, retried>>
-\* Hand-off awaits delivery even if the person left writing before a reply.
-\* code: ui/src/features/onboarding/Storyteller.tsx:1016
+\* The completed handoff retries a definite refusal independently of whether the first chat or a tour opens.
+\* code: ui/src/features/onboarding/Storyteller.tsx:1023
 Finish == /\ phase \in {"choice", "cards", "settled"} /\ phase' = "end" /\ UNCHANGED edited
           /\ retried' = (outcome = "refused" /\ sameVisit)
           /\ UNCHANGED <<offered, kept, opted, outcome, sent, sameVisit>>

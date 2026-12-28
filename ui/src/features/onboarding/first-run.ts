@@ -30,8 +30,9 @@ export function endedAs(ended: Ended, account: boolean, piReady = true): 'finish
   return ended === 'done' && !account ? 'unfinished' : 'finished'
 }
 
-/** The tour starts only for a setup that was told to the end and is finished. */
-export const tourFollows = (ended: Ended, as: 'finished' | 'unfinished'): boolean => ended === 'done' && as === 'finished'
+/** Leave the first chat usable. A completed replay still walks through the app. */
+export const tourFollows = (ended: Ended, as: 'finished' | 'unfinished', firstChat: boolean): boolean =>
+  ended === 'done' && as === 'finished' && !firstChat
 
 /** What is kept for how the setup ended. An unfinished one keeps whether the computer is personal or work. */
 export function setupMark(as: 'finished' | 'unfinished', computer: ComputerKind | undefined): string {

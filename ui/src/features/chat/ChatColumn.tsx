@@ -66,7 +66,7 @@ export function ChatColumn() {
           epoch={hasHost ? epoch : -1}
           scroll={scroll}
           empty={connecting ? 'Connecting to Hobkin…' : welcome
-            ? 'I can open pages for you and show you how to use them. Try “Show me how to set up a routine.”'
+            ? 'Tell me what you want to do. We can work out the settings together.'
             : 'Nothing has been said yet. Write to Hobkin below.'}
           label={hasHost ? undefined : 'Sample data'}
         />

@@ -235,8 +235,8 @@ function useThisMac() {
 /**
  * hobkin's first model and tiers, set once the story reaches an account it found or signed in to (`tiers.first`, in
  * 017-model-tiers). Asked once per setup. A scripted host saves nothing and refuses, which is not said, unless it plays
- * a simulated new Mac, which keeps them in memory so the bubble shows. A home where a model was chosen before keeps
- * it, so the host answers that it set nothing. Null until the host said.
+ * a simulated new Mac, which keeps the result in memory. A home where a model was chosen before keeps it.
+ * The story only needs to mention a problem switching the live chat.
  */
 function useFirstModels(ready: boolean, onTrouble: (words: string) => void): FirstModels | null {
   const open = useHost((state) => state.link === 'open')
@@ -550,7 +550,7 @@ function useGoalCards(hasHost: boolean, earlier: SetupSaved | null, onTrouble: (
  * mountains rise, and hobkin hops in from behind them to the middle and talks in speech bubbles. It installs Pi when it
  * is missing and finds an account or signs in to one, then asks the person's name and email, what they are working
  * toward and whose computer this is when that matters, and offers routines for the goals: each goal's question, its cards,
- * main hobkin writing the kept ones, and a first run. Then it hands over to the app, where a short tour follows. See
+ * main hobkin writing the kept ones, and a first run. It hands a new user straight to chat. See
  * _specs/025-onboarding and _specs/044-goal-first-setup.
  *
  * While it is open the frame behind it takes no keyboard and no pointer.
@@ -571,7 +571,7 @@ export function Storyteller() {
   const viewport = useViewport()
   const hasHost = useHasHost()
   const signingIn = useHost((state) => state.signIn.status === 'signing-in')
-  const { providers, ready: canStart, models: available } = useModels()
+  const { providers, ready: canStart } = useModels()
   const root = useRef<HTMLDivElement | null>(null)
   const reach = useRef<((side: 'left' | 'right') => void) | null>(null)
 
@@ -604,8 +604,8 @@ export function Storyteller() {
   // An install is running: nothing goes back from it, and at the Pi step hobkin says what it installs.
   const [busy, setBusy] = useState(false)
   const facts: Facts = useMemo(
-    () => ({ pi, connected: canStart ? connectedNames(providers) : [], claude, smart, asked: followUpOf(pending), host: hasHost, worked, cards, written, models, availableModels: hasHost ? available.length : 0, folderMissing, installing: busy }),
-    [pi, providers, canStart, claude, smart, pending, hasHost, worked, cards, written, models, available.length, folderMissing, busy],
+    () => ({ pi, connected: canStart ? connectedNames(providers) : [], claude, smart, asked: followUpOf(pending), host: hasHost, worked, cards, written, models, folderMissing, installing: busy }),
+    [pi, providers, canStart, claude, smart, pending, hasHost, worked, cards, written, models, folderMissing, busy],
   )
   const beat = beatOf(tale.at, answers, facts)
   const lastLine = tale.line >= beat.lines.length - 1
@@ -999,8 +999,7 @@ export function Storyteller() {
     on()
   }
 
-  // The hand-off. The character flies to its place by the message input while the setup fades away around it. Told
-  // to the end, the answers to the questions go to hobkin in the chat, and the tour of the app starts.
+  // The character flies to the message input. A first conversation gets the keyboard instead of a tour.
   const [home, setHome] = useState<Seat | null>(null)
   useEffect(() => {
     if (!leaving) return
@@ -1011,18 +1010,25 @@ export function Storyteller() {
     // and the account are, and no tour starts.
     const ended = tale.ended === 'done' ? 'done' : 'skipped'
     const as = endedAs(ended, facts.connected.length > 0, (!hasHost || facts.pi !== null) && !piBlocks(facts.pi))
+    const { home: leavingHome, epoch } = hostStore.getState()
     const handOver = () => {
-      if (as === 'finished') useFirstVisit.setState(firstVisit(origin, hostStore.getState(), writing.sent.current), true)
+      const current = hostStore.getState()
+      const sameHost = current.home === leavingHome && current.epoch === epoch
+      const visit = sameHost && as === 'finished' ? firstVisit(origin, current, writing.sent.current) : null
+      useFirstVisit.setState(visit, true)
       close(as)
-      if (!tourFollows(ended, as)) return
+      if (!sameHost) return
 
-      // Never reconstruct a request from earlier picks. Only retry the exact message the host refused this run.
-      void writing.retry.current?.then((retry) => {
-        const host = hostStore.getState()
-        if (retry && retry.run === useSetup.getState().run && retry.home === host.home && isLive(host) && host.model === 'live') {
-          void useChat.getState().send(retry.text)
-        }
-      })
+      // Retrying a refused routine request belongs to setup, not to the optional tour.
+      if (ended === 'done' && as === 'finished') {
+        void writing.retry.current?.then((retry) => {
+          const host = hostStore.getState()
+          if (retry && retry.run === useSetup.getState().run && retry.home === host.home && isLive(host) && host.model === 'live') {
+            void useChat.getState().send(retry.text)
+          }
+        })
+      }
+      if (!tourFollows(ended, as, visit !== null)) return
       const workFolder = worked !== null && worked !== 'failed' && worked.folder.saved !== null
       useTour.getState().startWith({ work: goals.includes('code') || workFolder, firstRun: firstRun.current })
     }

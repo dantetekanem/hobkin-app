@@ -6,17 +6,15 @@ import { useView } from '@/app/view-store.ts'
 import { DictationButton, DictationStatus, useDictating } from '@/features/voice/DictationButton.tsx'
 import { AudioNoteDraft } from '@/features/voice/AudioNoteDraft.tsx'
 import { enterAudioConversation, useAudioNote } from '@/features/voice/audio-note.ts'
+import { audioNoteState } from '@/features/voice/audio-note-state.ts'
+import { useDictation } from '@/features/voice/dictation-window.ts'
 import { inMacWindow } from '@/lib/native.ts'
 import { splitAudioNote } from '#shared/protocol/audio-note.ts'
 import { ScreenCaptureChips } from '@/features/voice/ScreenCaptureChips.tsx'
 import { screenCapturesOf, useScreenCaptures } from '@/features/voice/screen-capture.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
-import { useHost } from '@/lib/host/index.ts'
-import { useFirstVisit, useWelcome } from '@/features/onboarding/welcome.ts'
-import { SetupChoices } from '@/features/onboarding/SetupChoices.tsx'
-import { useSettingsNav } from '@/features/settings/settings-nav-store.ts'
-import { useTiers } from '@/features/tiers/store.ts'
-import { tierSource } from '@/features/tiers/use-host-tiers.ts'
+import { hostStore, useHost } from '@/lib/host/index.ts'
+import { SETUP_PROMPT, useFirstVisit, useWelcome, welcomeStillFits } from '@/features/onboarding/welcome.ts'
 import { quotesOf, useQuotes } from '@/features/selection/quotes.ts'
 import { launchBlogIllustration } from '@/lib/host/client.ts'
 import { isBlogIllustrationCommand } from '#shared/protocol/blog-illustration.ts'
@@ -44,23 +42,6 @@ import { imagesLine, QueuedRows, SendButton } from './TalkControls.tsx'
 import { STOP_ARMED_MS, stopKey } from './stop-key.ts'
 import { armedAt, shownTurn, type ArmedStop } from './stop-turn.ts'
 import type { PinnedScroll } from './use-pinned-scroll.ts'
-
-/** This is a local shortcut, not a message. The model list comes from this connection, never the sample home. */
-function FirstSetup({ onDismiss }: { onDismiss: () => void }) {
-  const catalog = useHost(state => state.models)
-  const source = useHost(tierSource)
-  const config = useTiers(state => state.source?.identity === source && state.source.hasLead ? state.config : null)
-  if (!catalog?.models.length) return null
-
-  return <SetupChoices catalog={catalog} config={config} onDismiss={onDismiss}
-    onModels={() => useTiers.getState().openTiers('max')}
-    onTheme={() => {
-      useSettingsNav.getState().requestJump('Day and night')
-      const view = useView.getState()
-      if (view.screen !== 'settings') view.toggleSettings()
-    }}
-  />
-}
 
 /** The input stops growing here and scrolls instead. */
 const MAX_INPUT_HEIGHT = 200
@@ -153,12 +134,25 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
   const quoted = useQuotes(state => quotesOf(state, 'main').length > 0)
   const offer = welcome && ready && !turnRunning && !sent.length && !text && !attachments.length && !report && !quoted
     && !dictating && !audioBusy && !audio.ready && !screenCaptures.length
-  const dismissSetup = () => {
+  const input = useRef<HTMLTextAreaElement | null>(null)
+  const dismissSuggestion = () => {
     useFirstVisit.setState(null, true)
     input.current?.focus({ preventScroll: true })
   }
+  const takeSuggestion = () => {
+    // A reply, a reconnect or an edit may have arrived since the button was drawn.
+    const host = hostStore.getState()
+    const { draft, outbox } = useChat.getState()
+    if (!welcomeStillFits(useFirstVisit.getState(), host) || !availabilityOf(host).ready || shownTurn(host) !== null) return
+    if (draft.text || draft.attachments.length || draft.place !== 'input' || outbox.entries.length) return
+    if (useReportReply.getState().report || quotesOf(useQuotes.getState(), 'main').length || screenCapturesOf(useScreenCaptures.getState(), 'main').length) return
+    const note = audioNoteState('main')
+    const mic = useDictation.getState()
+    if (note.ready || note.recording || note.sending || (mic.target === 'main' && mic.phase !== 'idle')) return
+    change({ type: 'typed', text: SETUP_PROMPT })
+    dismissSuggestion()
+  }
 
-  const input = useRef<HTMLTextAreaElement | null>(null)
   const picker = useRef<HTMLInputElement | null>(null)
   const listId = useId()
   const [dropping, setDropping] = useState(false)
@@ -310,7 +304,19 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
 
   return (
     <div className="shrink-0 pb-2">
-      {offer && <FirstSetup onDismiss={dismissSetup} />}
+      {offer && (
+        <div className="mx-3 mb-2 flex items-start gap-1">
+          <button type="button" data-setup-suggestion="" onClick={takeSuggestion}
+            className="min-w-0 flex-1 rounded-xl border border-border bg-surface px-3 py-2 text-left text-[13px] leading-snug hover:bg-accent">
+            <span className="mb-1 block text-xs text-muted-foreground">Try asking · Edit before sending</span>
+            {SETUP_PROMPT}
+          </button>
+          <button type="button" aria-label="Dismiss suggestion" onClick={dismissSuggestion}
+            className="rounded-full p-2 text-muted-foreground hover:bg-accent">
+            <X size={15} />
+          </button>
+        </div>
+      )}
       <ChatLoginStrip screen={screen} />
       <div className="mx-2"><QuotaWaitStrip conversation="main" /></div>
       {/* Two columns on four rows. A tip runs across both. Under it, beside Hobkin's face and from the top: what waits

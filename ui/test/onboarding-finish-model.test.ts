@@ -2,10 +2,10 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { endedAs, setupMark, setupWanted, tourFollows } from '../src/features/onboarding/first-run.ts'
 
-function compare(pi: boolean, account: boolean, skipped: boolean, seen: boolean, tour: boolean) {
+function compare(pi: boolean, account: boolean, skipped: boolean, firstChat: boolean, seen: boolean, tour: boolean) {
   const finished = pi && (skipped || account)
   assert.equal(seen, finished)
-  assert.equal(tour, finished && !skipped)
+  assert.equal(tour, finished && !skipped && !firstChat)
 }
 
 test('setup finish and tour projection matches every readiness observation', () => {
@@ -13,8 +13,10 @@ test('setup finish and tour projection matches every readiness observation', () 
     const ended = skipped ? 'skipped' : 'done'
     const state = endedAs(ended, account, pi)
     const mark = setupMark(state, undefined)
-    compare(pi, account, skipped, !setupWanted(mark, ''), tourFollows(ended, state))
+    for (const firstChat of [false, true]) {
+      compare(pi, account, skipped, firstChat, !setupWanted(mark, ''), tourFollows(ended, state, firstChat))
+    }
     assert.equal(setupWanted(mark, '?setup=1'), true)
   }
-  assert.throws(() => compare(false, true, false, true, true))
+  assert.throws(() => compare(false, true, false, false, true, true))
 })

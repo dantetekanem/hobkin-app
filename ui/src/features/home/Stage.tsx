@@ -95,8 +95,8 @@ const WAITING_WORDS: Words = {
 const WELCOME_WORDS: Words = {
   tone: 'ok',
   label: 'Ready when you are',
-  title: 'What would you like to do first?',
-  detail: 'Tell me what you’re working on, or ask me to show you around.',
+  title: 'Let’s get started in chat',
+  detail: 'I can recommend settings for what you want to do. You decide what changes.',
   chips: [],
 }
 

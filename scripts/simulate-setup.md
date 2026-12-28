@@ -8,7 +8,9 @@ setup can be walked in a browser without a download, an install or a real sign-i
 bun host/src/main.ts --dev --home <a new folder> --port 5199 --origin http://localhost:5187 --simulate-new-mac
 ```
 
-Then open http://localhost:5187/?host=5199&setup=1.
+For a first visit, use a fresh window profile and open http://localhost:5187/?host=5199. The first chat offers
+an editable question about settings. Adding `&setup=1` forces a replay instead: it shows the tour, not the
+first-chat suggestion.
 
 What the setup finds:
 
@@ -17,8 +19,8 @@ What the setup finds:
 - Claude Code is not installed. As on a real Mac, its row in the review shows only once Claude Code is turned on in
   Settings.
 - No model is connected. The setup's sign-in connects the OpenAI subscription a moment later, with no page and no
-  question. hobkin's first models are then picked from it and kept with the pretend Mac, so the account step says
-  what it picked, while the home's config and Settings keep the models as Pi picks them.
+  question. The account step picks the first models silently. Those choices stay with the pretend Mac, not in
+  the home's config.
 
 Each install and each program sign-in takes 1 to 3 seconds, and the next read, Look again included, finds what it
 brought. The setup's own readers and installers run on pretend programs, so an install out of order is refused as on a

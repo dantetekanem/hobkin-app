@@ -83,7 +83,6 @@ export interface Facts {
   written?: readonly Written[]
   /** What the host set hobkin's model and tiers to once an account was found or connected (`tiers.first`). Left out or null until it said. */
   models?: FirstModels | null
-  availableModels?: number
   /** The folder typed for where the projects live, when it is not on this Mac. The folder question says so and asks again. */
   folderMissing?: string | null
   /** An install the Pi step started is running. */
@@ -217,27 +216,12 @@ const CONNECTED = "You're connected."
 const CLAUDE_TOO = 'I also see Claude Code on this Mac. My agents can run on it, and Settings turns that on.'
 const withClaude = (lines: string[], { claude }: Facts) => (claude ? [...lines, CLAUDE_TOO] : lines)
 
-/** Name each selected model once, including a stronger model chosen for High and Max. */
-function modelsSaid({ lead, tiers, applied }: Extract<FirstModels, { set: true }>, available = 0): string {
-  if (applied === false) return `I saved ${lead.name} and the other model choices, but couldn't confirm this chat switched. Check Models in Settings.`
-  const groups = new Map<string, { name: string; jobs: string[] }>()
-  for (const [job, pick] of [['Chat', lead], ['Fast', tiers.fast], ['Mid', tiers.mid], ['High', tiers.high], ['Max', tiers.max]] as const) {
-    const group = groups.get(pick.model)
-    if (group) group.jobs.push(job)
-    else groups.set(pick.model, { name: pick.name, jobs: [job] })
-  }
-  const choices = [...groups.values()].map(({ jobs, name }) => `${listed(jobs)}: ${name}.`)
-  const edit = available > 1 ? `Choose from all ${available} models in Settings.` : 'You can change these in Settings.'
-  return `${choices.join(' ')} ${edit}`
-}
-
-/**
- * The account's bubbles, then what hobkin picked to think with once the host said. It comes last, so a pick that lands
- * while the beat is up adds a bubble and moves none.
- */
-const accountLines = (lines: string[], facts: Facts) => {
+/** A successful save needs no extra step. Surface an unconfirmed live switch after the account bubbles. */
+function accountLines(lines: string[], facts: Facts) {
   const told = withClaude(lines, facts)
-  return facts.models?.set ? [...told, modelsSaid(facts.models, facts.availableModels)] : told
+  return facts.models?.set && facts.models.applied === false
+    ? [...told, "I saved your settings, but couldn't confirm this chat switched. Check Models in Settings."]
+    : told
 }
 
 /** One thing to install: a Node of hobkin's own, Pi itself, or a package of Pi's, by its name as its id. */
@@ -604,10 +588,10 @@ function wordsOf(id: BeatId, answers: Answers, facts: Facts): Omit<Beat, 'id'> {
     case 'settings':
       return {
         mood: 'wink',
-        lines: ['I also have many settings of my own. You start with the best ones.', 'To change any of them, at any time, just press `⌘,`'],
+        lines: ['Ask me about any setting, or open Settings with `⌘,`.'],
       }
     case 'tour':
-      return { mood: 'happy', lines: ["Now come with me. I'll show you around."] }
+      return { mood: 'happy', lines: ["Let's start in chat."] }
   }
 }
 

@@ -1,5 +1,11 @@
 # Hobkin's own settings
 
+## Recommending a setup in chat
+
+Use the user's goals and anything they already told you during setup. Check what is actually connected and configured with `model_settings` (`action: inspect`, scope `main` for chat and `max` for all four agent tiers). Do not assume every model is available. If you cannot check, say what you could not verify.
+
+Lead with one concrete recommendation, even if it is to keep the current settings. Explain the tradeoff with a short example of something the user wants to do. If one missing detail would change your advice, ask one natural follow-up in chat, then listen. Skip the model list, theme survey, routine suggestions and feature tour unless requested. Advice alone never changes a setting or opens a decision card.
+
 ## CLI identity and settings
 
 Model and effort requests concern this CLI, whose preferences live in the supplied root's `config.json`. Use its settings tool when available; do not ask which application, open another model-selection screen or edit source code.

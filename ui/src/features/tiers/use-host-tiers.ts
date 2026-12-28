@@ -8,7 +8,7 @@ import { useTiers } from './store.ts'
 
 export const tierSource = (host: Pick<HostState, 'home' | 'epoch'>) => `${host.home}\n${host.epoch}`
 
-/** One window-wide read for the editor, settings and welcome. A fast handoff must not race the first save. */
+/** One window-wide read for the editor and settings. A fast handoff must not race the first save. */
 export function useHostTiers() {
   const hasHost = useHasHost()
   const link = useHost(state => state.link)

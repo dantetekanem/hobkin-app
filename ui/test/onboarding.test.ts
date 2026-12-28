@@ -32,7 +32,7 @@ test("a setup that ends while Pi is missing is unfinished, told to the end or sk
   // "if pi is not installed it cant move": Pi is the one step the setup cannot do without.
   for (const ended of ['done', 'skipped'] as const) {
     for (const account of [true, false]) assert.equal(endedAs(ended, account, false), 'unfinished', `${ended}, account ${account}`)
-    assert.equal(tourFollows(ended, endedAs(ended, true, false)), false)
+    assert.equal(tourFollows(ended, endedAs(ended, true, false), false), false)
   }
   // With Pi there, the account decides as before.
   assert.equal(endedAs('done', true, true), 'finished')
@@ -48,8 +48,9 @@ test('an unfinished setup opens again at the account step, with the kind of comp
   assert.equal(unfinishedStart('unfinished:other'), null, 'a mark that is not the setup\'s own is not trusted')
 })
 
-test('the tour starts only for a finished setup that was told to the end', () => {
-  assert.equal(tourFollows('done', 'finished'), true)
-  assert.equal(tourFollows('done', 'unfinished'), false)
-  assert.equal(tourFollows('skipped', 'finished'), false)
+test('only a completed replay goes on to the tour; the first chat is ready to use', () => {
+  assert.equal(tourFollows('done', 'finished', true), false)
+  assert.equal(tourFollows('done', 'finished', false), true)
+  assert.equal(tourFollows('done', 'unfinished', false), false)
+  assert.equal(tourFollows('skipped', 'finished', false), false)
 })

@@ -2,21 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { mountView, readViews } from './view-draws.ts'
 import { create } from 'zustand'
-import { DEFAULT_REVIEW_TIERS, type HostTiers } from '#shared/tiers/tiers.ts'
-import { SetupChoices } from '../src/features/onboarding/SetupChoices.tsx'
-import type { ModelsState } from '#shared/protocol/models.ts'
-import type { TiersConfig } from '#shared/tiers/tiers.ts'
+import { DEFAULT_REVIEW_TIERS, type HostTiers, type TiersConfig } from '#shared/tiers/tiers.ts'
 
-const catalog: ModelsState = {
-  providers: [
-    { id: 'openai-codex', name: 'OpenAI Codex', connected: true },
-    { id: 'other', name: 'Other account', connected: true },
-  ],
-  models: ['Luna', 'Sol', 'Astra', 'Terra'].map(name => ({
-    provider: name === 'Terra' ? 'other' : 'openai-codex', name, id: name.toLowerCase(),
-    thinking: ['low', 'medium', 'high', 'max'], contextWindow: null,
-  })),
-}
 const config = {
   lead: { model: 'openai-codex/sol', effort: 'medium' },
   tiers: {
@@ -27,45 +14,13 @@ const config = {
   },
 } satisfies TiersConfig
 
-test('the new-user card shows the saved roles, discloses unused models too, and opens controls only on request', async () => {
-  const actions: string[] = []
-  const view = await mountView(() => <SetupChoices catalog={catalog} config={config}
-    onModels={() => actions.push('models')} onTheme={() => actions.push('theme')} onDismiss={() => actions.push('dismiss')} />)
-  try {
-    const panel = view.container
-    const roles = panel.querySelector('dl')!
-    assert.match(roles.textContent, /Chat.*Mid.*Sol/)
-    assert.match(roles.textContent, /Fast.*Luna/)
-    assert.match(roles.textContent, /High.*Astra.*high/)
-    assert.match(roles.textContent, /Max.*Astra.*max/)
-    const list = panel.querySelector('details')!
-    await view.change(() => list.querySelector('summary')!.click())
-    assert.ok(list.hasAttribute('open'))
-    for (const { name } of [...catalog.providers, ...catalog.models]) assert.ok(list.textContent.includes(name), name)
-    assert.deepEqual(actions, [])
-    for (const name of ['Edit models', 'Change theme', 'Dismiss setup']) {
-      await view.change(() => panel.querySelector(`button[aria-label="${name}"]`)!.click())
-    }
-    assert.deepEqual(actions, ['models', 'theme', 'dismiss'])
-  } finally {
-    await view.unmount()
-  }
-})
-
-test('while a save is pending, the catalog is visible but the editor cannot open on sample defaults', async () => {
-  const view = await mountView(() => <SetupChoices catalog={catalog} config={null}
-    onModels={() => assert.fail('sample settings are not editable')} onTheme={() => {}} onDismiss={() => {}} />)
-  try {
-    const panel = view.container
-    assert.match(panel.querySelector('details')!.textContent, /Astra/)
-    assert.equal(panel.querySelector('dl'), null)
-    assert.ok(panel.querySelector('button[aria-label="Edit models"]')?.hasAttribute('disabled'))
-  } finally {
-    await view.unmount()
-  }
-})
-
-test('one read after setup, never a sample or a previous connection’s late reply', async () => {
+test('one read after setup, never a sample or a previous connection’s late reply', async t => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { localStorage: { getItem: () => null } } })
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'window', previous)
+    else Reflect.deleteProperty(globalThis, 'window')
+  })
   const host = create(() => ({ home: '/test', epoch: 1, link: 'open' }))
   const setup = create(() => ({ open: true, choosingModels: true }))
   const later = create(() => ({ state: 'idle' }))

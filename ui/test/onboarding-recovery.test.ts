@@ -85,6 +85,7 @@ readViews({
 })
 const { useSetup } = await import('../src/features/onboarding/store.ts')
 const { Storyteller } = await import('../src/features/onboarding/Storyteller.tsx')
+const { useFirstVisit } = await import('../src/features/onboarding/welcome.ts')
 const state = useSetup.getState
 const facts = (): Facts => ({ pi: state().pi, connected: ['A'], host: true, smart: true, asked: null, claude: false })
 let view: Awaited<ReturnType<typeof mountView>>
@@ -104,6 +105,7 @@ beforeEach(() => {
   tours = 0
   cards = undefined
   storage.clear()
+  useFirstVisit.setState(null, true)
   useSetup.setState({ pi: null })
 })
 afterEach(async () => { await view?.unmount() })
@@ -153,6 +155,15 @@ function previousCards(goals: Goal[], count: number) {
   return { goals, cards: cardPicksOf(groups, picks), answers: [], projects: [], computer: null, savedAt: '2026-01-01T00:00:00Z' }
 }
 
+test('a new installation hands the user straight to chat without sending a setup request', async () => {
+  await start('usage')
+  await view.change(() => useSetup.setState({ origin: 'first-run' }))
+  await finish()
+  assert.equal(useFirstVisit.getState()?.home, home.home)
+  assert.equal(tours, 0)
+  assert.deepEqual(sends, [])
+})
+
 test('skipping before the account step on a new Mac still saves once without opening a chat or starting the tour', async () => {
   const choice = Promise.withResolvers<unknown>()
   firstModels = choice.promise
@@ -165,6 +176,18 @@ test('skipping before the account step on a new Mac still saves once without ope
   await view.change(() => choice.resolve({ set: false }))
   assert.equal(state().choosingModels, false)
   assert.equal(saves, 1)
+  assert.equal(useFirstVisit.getState()?.home, home.home)
+  assert.equal(tours, 0)
+  assert.deepEqual(sends, [])
+})
+
+test('another home cannot inherit the welcome during the handoff animation', async () => {
+  await start('tour')
+  await view.change(() => useSetup.setState({ origin: 'first-run' }))
+  await go()
+  home.home = 'second'
+  await view.change(() => { mock.timers.tick(300) })
+  assert.equal(useFirstVisit.getState(), null)
   assert.equal(tours, 0)
   assert.deepEqual(sends, [])
 })
@@ -274,6 +297,7 @@ for (const result of [false, 'unknown', true] as const) {
   test('writing retries only a definite refusal: ' + result, async () => {
     outcome = result
     await start()
+    await view.change(() => useSetup.setState({ origin: 'first-run' }))
     await keepOne()
     await view.change(() => cards!.onDone())
     await go()
