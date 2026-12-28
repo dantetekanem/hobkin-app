@@ -23,6 +23,7 @@ test('local packaging passes a small environment and cannot request production u
   assert.equal(local.APPLE_SIGNING_IDENTITY, '-')
   assert.equal(local.CARGO_TARGET_DIR, '/local build/target')
   assert.equal(local.CARGO_NET_OFFLINE, 'true')
+  assert.equal(local.TAURI_BUNDLER_DMG_IGNORE_CI, 'true', 'non-interactive QA still lays out the Finder window')
   assert.equal(local.HOME, '/home/test')
   for (const key of ['APPLE_ID', 'APPLE_API_KEY', 'APPLE_PASSWORD', 'TAURI_SIGNING_PRIVATE_KEY', 'HOBKIN_HOME', 'OTHER']) {
     assert.equal(local[key], undefined)

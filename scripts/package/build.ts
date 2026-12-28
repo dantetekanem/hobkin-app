@@ -41,6 +41,8 @@ const REPO = resolve(import.meta.dirname, '..', '..')
 const USAGE = 'Usage: bun scripts/package/build.ts --chip aarch64 --commit <sha> [--work <folder>]'
 const NOTARY_VARS = ['APPLE_API_KEY', 'APPLE_API_ISSUER', 'APPLE_API_KEY_PATH', 'APPLE_ID', 'APPLE_PASSWORD', 'APPLE_TEAM_ID']
 const SECRET_VARS = ['TAURI_SIGNING_PRIVATE_KEY', 'TAURI_SIGNING_PRIVATE_KEY_PASSWORD', 'APPLE_CERTIFICATE', 'APPLE_CERTIFICATE_PASSWORD']
+// CI suppresses prompts but also skips Finder's DMG layout unless Tauri is told to keep it.
+const MAC_BUNDLE_ENV = { CI: 'true', TAURI_BUNDLER_DMG_IGNORE_CI: 'true' } as const
 const OPEN_MS = 90_000
 const STOP_MS = 15_000
 
@@ -152,7 +154,7 @@ function withoutSecrets(): NodeJS.ProcessEnv {
 /** The environment `tauri build` gets: the identity, the updater key, and the chosen notary route only, never for an ad hoc build. */
 function tauriEnvironment(signing: ReleaseSigning, work: string): NodeJS.ProcessEnv {
   // A certificate in the environment would make Tauri sign from a keychain of its own, apart from the staged files'.
-  const env: NodeJS.ProcessEnv = { ...withoutSecrets(), CI: 'true', CARGO_TARGET_DIR: join(work, 'target'), APPLE_SIGNING_IDENTITY: signing.identity! }
+  const env: NodeJS.ProcessEnv = { ...withoutSecrets(), ...MAC_BUNDLE_ENV, CARGO_TARGET_DIR: join(work, 'target'), APPLE_SIGNING_IDENTITY: signing.identity! }
   for (const name of ['TAURI_SIGNING_PRIVATE_KEY', 'TAURI_SIGNING_PRIVATE_KEY_PASSWORD']) if (process.env[name] !== undefined) env[name] = process.env[name]
   const notary = signing.notary
   if (notary?.route === 'api-key') Object.assign(env, { APPLE_API_KEY: notary.keyId, APPLE_API_ISSUER: notary.issuer, APPLE_API_KEY_PATH: notary.keyPath })
@@ -355,7 +357,7 @@ export function qaEnvironment(work: string, parent: NodeJS.ProcessEnv = process.
     if (parent[key]) env[key] = parent[key]
   }
   return {
-    ...env, APPLE_SIGNING_IDENTITY: '-', CI: 'true', PI_OFFLINE: '1',
+    ...env, ...MAC_BUNDLE_ENV, APPLE_SIGNING_IDENTITY: '-', PI_OFFLINE: '1',
     CARGO_TARGET_DIR: join(work, 'target'), CARGO_BUILD_JOBS: '5', CARGO_NET_OFFLINE: 'true',
   }
 }

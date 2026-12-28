@@ -87,6 +87,12 @@ The remaining A1–A10, A12–A13 criteria need separate checks or model extensi
 - [x] S6 (A10, A12). Releases on GitHub. 48fb547. `package-release.test.ts` 5 of 5. Seen in a scratch copy: `release.ts` on stand-in files for both chips wrote a feed whose links name release v0.2.2, and printed the `gh release create v0.2.2 ... --latest` command. Nothing was published. Not checked: an app reading the feed, which waits for a public repository and a first release.
 - [ ] S7 (A13). The TLAPS pre-release, once the user runs the command below. Then `tools.mjs` links to it, after the repository is public.
 
+## Sunrise installer
+
+Both QA and release builds need a logged-in Mac with Finder automation available. Tauri must lay out the DMG even in noninteractive mode. The 660 × 348 point window uses the 1× and 2× representations in `scripts/package/sunrise.tiff`. Only the artwork, instruction and dotted arrow are printed. Finder places the real app at (160, 172) and the Applications link at (500, 172).
+
+Before distributing, check the mounted image on another Mac. Finder can save the builder's local path in the background bookmark, so use a nonpersonal build account and inspect the resulting metadata.
+
 ## Local QA
 
 `bun run qa` builds committed HEAD for a prepared Apple silicon test Mac. It needs no developer credentials or updater key. It checks the stage, UI assets, local signatures, architecture and DMG contents without opening Hobkin on the host. Only the DMG goes onto the guest's read-only media. The viewer uses a fixed test bundle and never restores or boots the clean snapshot.

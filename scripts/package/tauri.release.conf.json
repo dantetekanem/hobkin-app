@@ -13,7 +13,13 @@
       "../dist/package/bun/": "bun/"
     },
     "macOS": {
-      "minimumSystemVersion": "14.0"
+      "minimumSystemVersion": "14.0",
+      "dmg": {
+        "background": "../scripts/package/sunrise.tiff",
+        "windowSize": { "width": 660, "height": 348 },
+        "appPosition": { "x": 160, "y": 172 },
+        "applicationFolderPosition": { "x": 500, "y": 172 }
+      }
     }
   },
   "plugins": {
