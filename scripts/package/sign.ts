@@ -13,7 +13,7 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { nodeArch } from './binaries.ts'
-import type { Chip } from './feed.ts'
+import { isBuildChip, type Chip } from './feed.ts'
 import { codesignArguments, signatureProblems } from './signing.ts'
 import { machOFilesUnder } from './tree.ts'
 
@@ -49,8 +49,8 @@ export interface SignedFile {
 
 /** Signs and verifies every Mach-O file under a staged package. It throws, naming each file, when any fails. */
 export function signPackage(root: string, identity: string): SignedFile[] {
-  const { chip } = JSON.parse(readFileSync(join(root, 'manifest.json'), 'utf8')) as { chip?: Chip }
-  if (!chip) throw Error(`${root}/manifest.json names no chip. Stage it again with this version of stage.ts.`)
+  const { chip } = JSON.parse(readFileSync(join(root, 'manifest.json'), 'utf8')) as { chip?: unknown }
+  if (!isBuildChip(chip)) throw Error(`${root}/manifest.json names a missing or unsupported Mac chip. Stage it again.`)
   const files = machOFilesUnder(root)
   if (!files.includes(BUN)) throw Error(`${root} has no ${BUN} to sign.`)
   const problems: string[] = []

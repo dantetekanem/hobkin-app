@@ -33,7 +33,8 @@ function builtFor(chip: Chip): Built | null {
   const folder = path.join(built, chip)
   const record = path.join(folder, 'build.json')
   if (!existsSync(record)) return null
-  const { version, commit, dmg, notarized } = JSON.parse(readFileSync(record, 'utf8')) as { version: string; commit: string; dmg: string; notarized?: boolean }
+  const { version, commit, dmg, notarized, chip: target } = JSON.parse(readFileSync(record, 'utf8')) as { version: string; commit: string; dmg: string; notarized?: boolean; chip?: unknown }
+  if (target !== chip) throw Error(`The recorded target does not match the ${chip} build folder. Rebuild it before gathering.`)
   if (notarized !== true) throw Error(`The ${chip} build of ${version} was not notarized, so it cannot go out.`)
 
   const files = {

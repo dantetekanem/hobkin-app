@@ -8,14 +8,13 @@ You talk to hobkin on the left side of the window. The right side shows its work
 
 hobkin's main chat runs on the [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) coding agent using your OpenAI (ChatGPT) subscription or an API key. Its other agents (Work, delegated jobs, and routines) can also run on Claude Code or Antigravity once you turn them on in Settings. Everything it keeps lives in one folder on your Mac, `~/.hobkin`.
 
-hobkin is in early release and runs on macOS 14 or newer (Apple Silicon and Intel). Windows and Linux aren't supported yet.
+hobkin requires an Apple silicon Mac running macOS 14 or newer. New builds and updates are not available for Intel Macs, Windows or Linux.
 
 ## Install
 
 ### Download for macOS
 
-- **Apple Silicon (M1–M4):** [hobkin-macos-arm-0.7.4.dmg](https://downloads.hobkin.dev/hobkin-macos-arm-0.7.4.dmg)
-- **Intel Mac:** [hobkin-macos-intel-0.7.4.dmg](https://downloads.hobkin.dev/hobkin-macos-intel-0.7.4.dmg)
+- **Apple silicon:** [hobkin-macos-arm-0.7.4.dmg](https://downloads.hobkin.dev/hobkin-macos-arm-0.7.4.dmg)
 
 Open the `.dmg`, drag **hobkin** into **Applications**, and launch it.
 

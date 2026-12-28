@@ -1,7 +1,7 @@
 /**
  * Builds the Mac app for one chip from one commit, signed with a Developer ID, notarized and stapled:
  *
- *   bun scripts/package/build.ts --chip aarch64|x86_64 --commit <sha> [--work <folder, dist/build.noindex by default>]
+ *   bun scripts/package/build.ts --chip aarch64 --commit <sha> [--work <folder, dist/build.noindex by default>]
  *
  * From the environment, never printed:
  *   APPLE_SIGNING_IDENTITY        "Developer ID Application: <name> (<team id>)", or - for an ad hoc proof run
@@ -12,8 +12,8 @@
  *   TAURI_SIGNING_PRIVATE_KEY     the updater key file's path, or its content
  *
  * The commit is exported with `git archive` and built with its own scripts, so the working folder never reaches a
- * release: install its packages from the store, download the official Node for the chip and check it against
- * SHASUMS256.txt, stage, sign every Mach-O file, check the stage runs alone, `tauri build` (which signs the app,
+ * release: install its packages from the store, obtain the pinned Bun and verify its
+ * signature, architecture and version, stage, sign every Mach-O file, check the stage runs alone, `tauri build` (which signs the app,
  * notarizes and staples it, and makes the DMG and the updater archive from the stapled app), check every Mach-O file
  * in the app, the updater archive and its signature, open the app on a throwaway home, notarize and staple the DMG,
  * and check what Gatekeeper says. Only then are the DMG and the archive copied to dist/built/<chip>, where
@@ -31,14 +31,14 @@ import { join, relative, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import { clearCodegenAssets, verifyCodegenAssets } from './codegen-assets.ts'
-import { BUILD_CHIPS, type Chip } from './feed.ts'
+import { BUILD_CHIPS, isBuildChip, type Chip } from './feed.ts'
 import { describeSignature, signatureSummary } from './sign.ts'
 import { notarizationVerdict, notarytoolCredentials, releaseSigning, signatureProblems, type NotaryAuth, type ReleaseSigning } from './signing.ts'
 import { isInside, machOFilesUnder } from './tree.ts'
 import { updaterSignatureProblems } from './updater-signature.ts'
 
 const REPO = resolve(import.meta.dirname, '..', '..')
-const USAGE = 'Usage: bun scripts/package/build.ts --chip aarch64|x86_64 --commit <sha> [--work <folder>]'
+const USAGE = 'Usage: bun scripts/package/build.ts --chip aarch64 --commit <sha> [--work <folder>]'
 const NOTARY_VARS = ['APPLE_API_KEY', 'APPLE_API_ISSUER', 'APPLE_API_KEY_PATH', 'APPLE_ID', 'APPLE_PASSWORD', 'APPLE_TEAM_ID']
 const SECRET_VARS = ['TAURI_SIGNING_PRIVATE_KEY', 'TAURI_SIGNING_PRIVATE_KEY_PASSWORD', 'APPLE_CERTIFICATE', 'APPLE_CERTIFICATE_PASSWORD']
 const OPEN_MS = 90_000
@@ -77,9 +77,9 @@ export function buildArguments(args: readonly string[]): { chip: Chip; commit: s
     if (!value || value.startsWith('--')) throw new Stop(`${flag} needs a value.\n${USAGE}`)
     values.set(flag, value)
   }
-  const chip = values.get('--chip') as Chip | undefined
+  const chip = values.get('--chip')
   const commit = values.get('--commit')
-  if (!chip || !BUILD_CHIPS.includes(chip)) throw new Stop(`--chip is ${BUILD_CHIPS.join(' or ')}.\n${USAGE}`)
+  if (!isBuildChip(chip)) throw new Stop(`--chip is ${BUILD_CHIPS.join(' or ')}.\n${USAGE}`)
   if (!commit) throw new Stop(`--commit names the commit to build.\n${USAGE}`)
   return { chip, commit, work: resolve(values.get('--work') ?? WORK) }
 }

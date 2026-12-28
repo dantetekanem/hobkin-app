@@ -1,8 +1,8 @@
 /**
  * The names a release is published under, and the feed Tauri's updater reads to learn there is a newer one
  * (`latest.json`). Pure rules. The one setting is the updater endpoint in `tauri.release.conf.json`: the feed of the
- * latest release on a GitHub repository. Each version is that repository's release `v<version>`, with both DMGs, both
- * update archives and the feed as its assets, so the feed's archive links name that release.
+ * latest release on a GitHub repository. Each version is that repository's release `v<version>`, with the DMG, its
+ * update archive and the feed as its assets, so the feed's archive links name that release.
  */
 import releaseConfig from './tauri.release.conf.json' with { type: 'json' }
 
@@ -28,13 +28,15 @@ export function repositoryFrom(config: UpdaterConfig): string {
 
 export const REPOSITORY = repositoryFrom(releaseConfig)
 
-/** The chips the app is built for, as Rust and the updater name them: Apple silicon and Intel. */
+/** Architectures in native dependencies and older Mac package records, not a list of release targets. */
 export type Chip = 'aarch64' | 'x86_64'
 
-export const CHIPS: readonly Chip[] = ['aarch64', 'x86_64']
+/** Enabled macOS builds. Other platforms have their own packaging and updater conventions. */
+export const BUILD_CHIPS = ['aarch64'] as const satisfies readonly Chip[]
 
-/** Chips built and published for macOS releases: Apple silicon and Intel. */
-export const BUILD_CHIPS: readonly Chip[] = ['aarch64', 'x86_64']
+export function isBuildChip(value: unknown): value is (typeof BUILD_CHIPS)[number] {
+  return BUILD_CHIPS.some(chip => chip === value)
+}
 
 /** A version is three numbers, as in package.json. It becomes part of a file name, so nothing else is taken. */
 function checked(version: string): string {
@@ -91,7 +93,7 @@ interface Published {
 export function updateFeed({ repository, version, notes, publishedAt, signatures }: Published): UpdateFeed {
   const platforms: UpdateFeed['platforms'] = {}
 
-  for (const chip of CHIPS) {
+  for (const chip of BUILD_CHIPS) {
     const signature = signatures[chip]
     if (signature === undefined) continue
 
@@ -112,7 +114,7 @@ interface ReleaseFiles {
   /** The commit the version was built from, which the release's tag is made at. */
   commit: string
   notesFile: string
-  /** Both DMGs, both update archives, and the feed. */
+  /** The DMG, update archive and feed. */
   files: readonly string[]
 }
 

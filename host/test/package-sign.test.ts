@@ -1,8 +1,19 @@
 import assert from 'node:assert/strict'
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
+import { signPackage } from '../../scripts/package/sign.ts'
 import { codesignArguments, notarizationVerdict, notarytoolCredentials, releaseSigning, signatureProblems } from '../../scripts/package/signing.ts'
 import { updaterSignatureProblems } from '../../scripts/package/updater-signature.ts'
+
+test('signing checks the staged target before doing any work', (t) => {
+  const stage = mkdtempSync(join(tmpdir(), 'sign-target-'))
+  t.after(() => rmSync(stage, { recursive: true, force: true }))
+  writeFileSync(join(stage, 'manifest.json'), JSON.stringify({ chip: 'x86_64' }))
+  assert.throws(() => signPackage(stage, '-'), /unsupported.*chip/i)
+})
 
 const IDENTITY = 'Developer ID Application: Some Maker (ABCDE12345)'
 const API_KEY = { APPLE_API_KEY: 'KEY123', APPLE_API_ISSUER: 'issuer-uuid', APPLE_API_KEY_PATH: '/keys/AuthKey_KEY123.p8' }

@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { BUILD_CHIPS, FEED, releaseCommand, releaseNames, releaseTag, REPOSITORY, repositoryFrom, shellLine, updateFeed } from '../../scripts/package/feed.ts'
 
-test('new builds and releases target Apple silicon and Intel', () => {
-  assert.deepEqual(BUILD_CHIPS, ['aarch64', 'x86_64'])
+test('new macOS builds and releases target Apple silicon', () => {
+  assert.deepEqual(BUILD_CHIPS, ['aarch64'])
 })
 
 test('a release is published under names that carry its chip and version', () => {
@@ -28,7 +32,6 @@ test("the feed names the version and, for each chip built, where its archive is 
     pub_date: '2026-11-14T03:00:00.000Z',
     platforms: {
       'darwin-aarch64': { url: `${assets}/hobkin-0.1.19-aarch64.app.tar.gz`, signature: 'c2lnLWFybQ==' },
-      'darwin-x86_64': { url: `${assets}/hobkin-0.1.19-x86_64.app.tar.gz`, signature: 'c2lnLWludGVs' },
     },
   })
   assert.deepEqual(Object.keys(updateFeed({ ...published, signatures: { aarch64: 'c2ln' } }).platforms), ['darwin-aarch64'], 'a chip that was not built is left out')
@@ -41,6 +44,7 @@ test('a feed is never written for a version that is not three numbers, with an e
   assert.throws(() => releaseNames('../0.1.19', 'aarch64'), /version/)
   assert.throws(() => updateFeed({ ...good, signatures: { aarch64: '  ' } }), /signature/)
   assert.throws(() => updateFeed({ ...good, signatures: {} }), /no chip/)
+  assert.throws(() => updateFeed({ ...good, signatures: { x86_64: 'old' } }), /no chip/)
 })
 
 test("the updater's one endpoint names the GitHub repository whose latest release carries the feed", () => {
@@ -52,6 +56,35 @@ test("the updater's one endpoint names the GitHub repository whose latest releas
   const two = { plugins: { updater: { endpoints: ['https://github.com/a/b/releases/latest/download/latest.json', 'https://github.com/c/d/releases/latest/download/latest.json'] } } }
   assert.throws(() => repositoryFrom(two), /one endpoint/)
   assert.throws(() => repositoryFrom({}), /one endpoint/)
+})
+
+test('release gathering ignores old Intel builds and checks the recorded target before replacing files', (t) => {
+  const repo = mkdtempSync(join(tmpdir(), 'release-fixture-'))
+  t.after(() => rmSync(repo, { recursive: true, force: true }))
+  const scripts = join(repo, 'scripts/package')
+  mkdirSync(scripts, { recursive: true })
+  for (const file of ['release.ts', 'feed.ts', 'tauri.release.conf.json']) {
+    copyFileSync(join(import.meta.dirname, '../../scripts/package', file), join(scripts, file))
+  }
+  const out = join(repo, 'dist/release')
+  const gather = () => spawnSync(process.execPath, [join(scripts, 'release.ts')], { cwd: repo, encoding: 'utf8' })
+  const stage = (folder: string, chip: string) => {
+    const path = join(repo, 'dist/built', folder)
+    mkdirSync(path, { recursive: true })
+    const record = { chip, version: '1.2.3', commit: 'abc123', dmg: 'test.dmg', notarized: true }
+    writeFileSync(join(path, 'build.json'), JSON.stringify(record))
+    for (const name of [record.dmg, 'hobkin.app.tar.gz', 'hobkin.app.tar.gz.sig']) writeFileSync(join(path, name), chip)
+  }
+  stage('x86_64', 'x86_64')
+  stage('aarch64', 'aarch64')
+  const result = gather()
+  assert.equal(result.status, 0, result.stderr)
+  assert.deepEqual(readdirSync(out).sort(), ['hobkin-1.2.3-aarch64.app.tar.gz', 'hobkin-macos-arm-1.2.3.dmg', 'latest.json', 'notes.md'])
+  stage('aarch64', 'x86_64')
+  const mismatch = gather()
+  assert.notEqual(mismatch.status, 0)
+  assert.match(mismatch.stderr, /target/)
+  assert.equal(readFileSync(join(out, 'hobkin-macos-arm-1.2.3.dmg'), 'utf8'), 'aarch64')
 })
 
 test('a version is released as tag v<version>, by a gh command that marks it the latest release', () => {

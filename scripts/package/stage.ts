@@ -2,7 +2,7 @@
  * Stages what the host needs to run inside the Mac app into dist/package/, from scratch each time:
  *
  *   bun scripts/package/stage.ts [--time <ISO time>] [--client <dir> --client-commit <sha>] [--runtime <dir> --runtime-commit <sha>]
- *                                 [--chip aarch64|x86_64] [--bun <official Bun binary>]
+ *                                 [--chip aarch64] [--bun <official Bun binary>]
  *
  *   app/             the host's files, found by following its imports from host/src/main.ts, a package.json for
  *                    them, and node_modules: the host's own packages, and hobkin with its own node_modules (Pi).
@@ -16,7 +16,7 @@
  *
  * The Tauri build copies dist/package into the app as resources. `sign.ts` signs its Mach-O files, and `check.ts`
  * proves that a copy of it runs alone. Packages come from the Bun store with --offline, so staging never reaches the
- * network: an Intel Bun is downloaded beforehand (`build.ts`) and named with `--bun`.
+ * network: the pinned Bun is obtained beforehand (`build.ts`) and named with `--bun`.
  */
 import { spawnSync, type SpawnSyncOptions } from 'node:child_process'
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'

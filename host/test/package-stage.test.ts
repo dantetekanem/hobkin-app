@@ -145,15 +145,15 @@ test('a folder to stage from comes with the commit it holds', () => {
   assert.throws(() => stageArguments(['--check']), /Unknown option/)
 })
 
-test('a stage is for one Mac chip, and can carry a Bun the caller downloaded for it', () => {
-  assert.deepEqual(stageArguments(['--chip', 'x86_64', '--bun', '/tmp/bun-x64/bin/bun']), {
+test('a stage requires an active Mac chip, and can carry a Bun the caller downloaded for it', () => {
+  assert.deepEqual(stageArguments(['--chip', 'aarch64', '--bun', '/tmp/bun-arm64/bin/bun']), {
     time: null,
     client: null,
     runtime: null,
-    chip: 'x86_64',
-    bun: '/tmp/bun-x64/bin/bun',
+    chip: 'aarch64',
+    bun: '/tmp/bun-arm64/bin/bun',
   })
-  assert.throws(() => stageArguments(['--chip', 'x64']), /--chip is aarch64 or x86_64/)
+  assert.throws(() => stageArguments(['--chip', 'x86_64']), /--chip is aarch64,/)
 })
 
 const OFFICIAL = {

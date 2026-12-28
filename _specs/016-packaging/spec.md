@@ -12,20 +12,20 @@
 
 ## Outcome
 
-One command per chip builds hobkin for Apple silicon or Intel from one commit. It makes an app and a DMG that open on any Mac without a Gatekeeper warning: every Mach-O file in them is signed with a Developer ID, the hardened runtime and a secure timestamp, and both are notarized and stapled. The updater archive is made from that same app. The app carries its host, hobkin's runtime and its own Node, and updates itself from one feed.
+A production build makes an app and DMG for Apple silicon Macs on macOS 14 or newer, from one commit. Every Mach-O file is signed with a Developer ID, the hardened runtime and a secure timestamp. Both app and DMG are notarized and stapled. The updater archive is made from that same app.
 
 ## Decisions
 
-- The app carries everything its host runs: the host's code, hobkin's runtime (`packages/hobkin`) with Pi, and the official Node that hobkin pins in `devEngines.runtime.version`, built for the app's chip. `src-tauri` starts the host on that Node (`bundled_node`). 025-onboarding covers npm and the Pi command line.
+- The app carries its host, hobkin's runtime (`packages/hobkin`), Pi and the official Bun pinned by `engines.bun`.
 - A release build opens `~/.hobkin`. `HOBKIN_CLIENT_HOME` points it elsewhere.
-- Two DMGs, as the user chose on 2026-11-13: `hobkin-alpha-<version>.dmg` for Apple silicon and `hobkin-alpha-<version>-intel.dmg`. Each chip has its updater archive, `hobkin-<version>-<chip>.app.tar.gz`, and one `latest.json` lists both.
-- Builds come from commits, never from the working folder. `scripts/package/build.ts` exports the commit with `git archive`, installs its packages from the pnpm store offline, and runs that commit's own `stage.ts`, `sign.ts`, `check.ts` and `tauri build`.
-- The stage keeps only native code for its chip. A package's prebuilt modules sit in folders named for a platform (`prebuilds/darwin-x64/`), and its loader picks one by the platform it runs on, so every other platform's and the other chip's are left out. Today that leaves two Mach-O files besides the app's own executable: the carried Node and pi-tui's clipboard helper (`darwin-platform.node`). pi-tui's Linux and Windows builds and its other Mac chip's are dropped.
+- `BUILD_CHIPS` in `scripts/package/feed.ts` selects Apple silicon only. The DMG is `hobkin-macos-arm-<version>.dmg`. The updater reads `darwin-aarch64` from `latest.json` and downloads `hobkin-<version>-aarch64.app.tar.gz`. Prior Intel artifacts may remain on disk but are not gathered or advertised.
+- Builds come from commits, never from the working folder. `scripts/package/build.ts` exports the commit with `git archive`, installs its packages from frozen Bun lockfiles offline, and runs that commit's own `stage.ts`, `sign.ts`, `check.ts` and `tauri build`.
+- The stage keeps only native code for its chip. A package's prebuilt modules sit in folders named for a platform (`prebuilds/darwin-x64/`), and its loader picks one by the platform it runs on, so every other platform's and the other chip's are left out. Today that leaves two Mach-O files besides the app's own executable: the carried Bun and pi-tui's clipboard helper (`darwin-platform.node`). pi-tui's Linux and Windows builds and its other Mac chip's are dropped.
 - Tauri signs only the app's executable and the bundle, and copies resources as they are. Notarization rejects an app with any Mach-O file that lacks a Developer ID signature, the hardened runtime or a secure timestamp. So `sign.ts` signs the staged Mach-O files before `tauri build` seals them into the app.
-- Node's own release asks for six entitlements, `get-task-allow` among them, which notarization rejects. The carried Node is signed with the fewest that run it (`scripts/package/node-<arch>.entitlements.plist`). `allow-jit` is for V8's compiled code. `disable-library-validation` is needed because the hardened runtime otherwise loads only native modules signed by the same team, and the carried Node loads Pi extensions from the user's folders and runs checks in the user's projects (`packages/hobkin/src/cli/pi-extensions.mjs`, `work/proof-checks.mjs`), whose modules nobody here signs. Intel also needs `allow-unsigned-executable-memory`. The app's own executable needs no entitlement.
+- The carried Bun uses `scripts/package/bun-arm64.entitlements.plist` for JIT, executable memory and loading third-party native extensions. The app's own executable needs no entitlement.
 - Tauri notarizes and staples the app inside `tauri build` when the credentials are in its environment. It then makes the DMG and the updater archive from the stapled app. `build.ts` signs the DMG, has Apple notarize it, and staples it. The credentials come from the environment: an App Store Connect API key (recommended), or an Apple ID with an app-specific password. Tauri takes the Apple ID when both are whole, so `build.ts` does too, and hands Tauri only that route's variables.
 - An identity of `-` is a proof run. It signs everything ad hoc and runs every step but notarization, then stops with what notarization is missing. Nothing signed ad hoc is ever sent to Apple, and nothing of it reaches `dist/built/`, the only place `release.ts` reads.
-- Every download is a GitHub release of `dantetekanem/hobkin-app` (the user's call, 2026-11-26). The repository was named `hobkin-client` until 2026-11-27. Each version is release `v<version>`, made at the commit it was built from, and its assets are both DMGs, both update archives and `latest.json`. The feed's archive links name that release: `https://github.com/dantetekanem/hobkin-app/releases/download/v<version>/<file>`.
+- Every download is a GitHub release of `dantetekanem/hobkin-app` (the user's call, 2026-11-26). The repository was named `hobkin-client` until 2026-11-27. Each version is release `v<version>`, made at the commit it was built from, and its assets are the DMG, its update archive and `latest.json`. The feed's archive links name that release: `https://github.com/dantetekanem/hobkin-app/releases/download/v<version>/<file>`.
 - The updater endpoint in `scripts/package/tauri.release.conf.json` is the one setting: `https://github.com/dantetekanem/hobkin-app/releases/latest/download/latest.json`. `feed.ts` reads the repository from it. GitHub answers `/releases/latest` with the newest release that is neither a draft nor a pre-release, so each app release is marked latest (`gh release create --latest`).
 - Every other release on the repository is a pre-release, so it never becomes the latest. A release that is not the app's, but is marked latest, would leave every installed app without a feed until the next app release.
 - `release.ts` uploads nothing. It writes the files and `notes.md` to `dist/release/` and prints the `gh release create` command that publishes them. gh uploads the assets to a draft and publishes it once they are all there, so no app reads a feed whose archives are missing.
@@ -35,37 +35,37 @@ One command per chip builds hobkin for Apple silicon or Intel from one commit. I
 
 ## Out of scope
 
-- A universal binary: the user chose two DMGs.
+- Intel releases and universal macOS binaries.
 - Windows and Linux (073-windows-linux).
 - Publishing a release, and a download page. The user runs the `gh` command `release.ts` prints.
 
 ## Acceptance
 
-- A1. `build.ts --chip aarch64` and `build.ts --chip x86_64` each build the app and the DMG from an exported commit, with that commit's scripts and packages.
+- A1. `bun scripts/package/build.ts --chip aarch64 --commit <sha>` builds the app and DMG from an exported commit, with that commit's scripts and packages. Staging, signing and building accept only supported targets.
 - A2. A stage carries native code only for its chip: what sits in another platform's folder is left out, every Mach-O file left is built for the chip, and every package with native modules keeps one for it.
-- A3. The carried Node is the official build for the chip at the version hobkin pins. Its download matches nodejs.org's SHASUMS256.txt, and it has the Node.js project's Developer ID signature before it is staged.
+- A3. The carried Bun is the pinned official Apple silicon executable. The stage checks its architecture, version and developer signature before re-signing it.
 - A4. Every Mach-O file in `hobkin.app` is signed with `APPLE_SIGNING_IDENTITY` and the hardened runtime, and a Developer ID one has a secure timestamp. The app passes `codesign --verify --deep --strict`.
-- A5. The signed Node runs the host. The signed stage passes `check.ts`. The built app, opened on a throwaway home, starts its host on the Node inside it, and the host stops when the app quits.
+- A5. The signed Bun runs the host. The signed stage passes `check.ts`. The built app, opened on a throwaway home, starts its host on the Bun inside it, and the host stops when the app quits.
 - A6. With a Developer ID and notary credentials, the app and the DMG are notarized and stapled. `spctl -a -t exec` accepts the app and `spctl -a -t open --context context:primary-signature` accepts the DMG, and `xcrun stapler validate` passes on both.
 - A7. The updater archive holds the signed, stapled app (the same CDHash, and a stapled ticket), and its `.sig` verifies against the release config's public key.
 - A8. A missing identity, credential or tool stops the build before anything is built and names the variables, never their values. An ad hoc identity runs every step but notarization and then stops with what is missing.
-- A9. The carried Node has only the entitlements it needs on its chip.
+- A9. The carried Bun has only the entitlements it needs on its chip.
 - A10. The updater endpoint is the one setting: the feed, every archive link and the publish command take the repository from it.
-- A11. `release.ts` gathers only notarized builds, of one version and one commit.
+- A11. `release.ts` gathers only notarized builds for enabled targets, of one version and one commit. The recorded chip must match its folder.
 - A12. `release.ts` uploads nothing. It prints the command that publishes the files as release `v<version>` at the built commit, marked latest.
 - A13. No release on the repository but an app's is ever marked latest: every other one is a pre-release.
 
 ## Proof
 
-The release-record gate is modeled in [Packaging.tla](../tla/packaging/Packaging.tla) with [Packaging.cfg](../tla/packaging/Packaging.cfg). `RecordBuild` and `ProofBuild` represent A8 and A11; `Gather` and `Reject` represent A11. `InitialSafety` and `StepSafety` establish that a gathered snapshot contains only verified records from one revision (a version/commit pair). This assumes trusted `build.json` records, complete files, serialized invocations and successful filesystem writes. It does not prove the underlying signatures, notarization or archive contents.
+The release-record gate is modeled in [Packaging.tla](../tla/packaging/Packaging.tla) with [Packaging.cfg](../tla/packaging/Packaging.cfg). `RecordBuild` and `ProofBuild` represent A8 and A11; `Gather` and `Reject` represent A11. `InitialSafety` and `StepSafety` establish that a gathered snapshot contains only enabled, verified records from one revision (a version/commit pair). This assumes trusted `build.json` records, complete files, serialized invocations and successful filesystem writes. It does not prove the underlying signatures, notarization or archive contents.
 
 A2's per-Mach-O classification is modeled by [NativeClassification.tla](../tla/packaging/NativeClassification.tla) and [NativeClassification.cfg](../tla/packaging/NativeClassification.cfg). `Observe`, `InitialSafety` and `StepSafety` cover representative folders and slice lists for both chips, assuming correct format detection and lipo output. `host/test/package-native-traces.test.ts` compares the pure implementation rules with all 30 bounded observations and checks an incompatible classification. Package-owner completeness and actual staged files remain unverified by this model.
 
-The remaining A1–A10, A12–A13 criteria need separate checks or model extensions. In particular, host startup/shutdown (002-host), home selection (014-continuity), and bundled runtime setup (025-onboarding) cross model boundaries; joint invariants are not yet proved. Developer ID, Gatekeeper, actual Intel hardware and public-feed access need empirical evidence. A4–A7 cannot be established by an ad hoc build alone.
+The remaining A1–A10, A12–A13 criteria need separate checks or model extensions. In particular, host startup/shutdown (002-host), home selection (014-continuity), and bundled runtime setup (025-onboarding) cross model boundaries; joint invariants are not yet proved. Developer ID, Gatekeeper, Apple silicon hardware and public-feed access need empirical evidence. A4–A7 cannot be established by an ad hoc build alone.
 
-- A1. check: the ad hoc proof run of `build.ts` for each chip.
+- A1. `host/test/package-build.test.ts` checks target selection. Test the locally signed DMG on Apple silicon.
 - A2. `host/test/package-binaries.test.ts` › "drops a native binary only from a folder named for another platform or the other Mac chip", "a Mach-O file runs on a chip when lipo lists its architecture", "tells Mach-O files ... from everything else"; check: the stage's list of kept and dropped files.
-- A3. `host/test/package-stage.test.ts` › "accepts only a standalone official Node for the stage's chip"; check: the build's checksum line.
+- A3. `host/test/package-stage.test.ts` › "accepts only a standalone official Bun for the stage's chip"; check: the stage's Bun verification.
 - A4. `host/test/package-sign.test.ts` › "a signature passes with the hardened runtime ...", "signs with the hardened runtime and a secure timestamp ..."; check: the build's list of Mach-O files and its `codesign --verify` output.
 - A5. check: `check.ts` and the build's open check on a throwaway home.
 - A6. check: the build's `spctl` and `stapler` output, once there is a Developer ID.
@@ -96,15 +96,14 @@ With the Developer ID Application certificate in the login keychain and an App S
 export APPLE_SIGNING_IDENTITY="Developer ID Application: <name> (<team id>)"
 export APPLE_API_KEY=<key id> APPLE_API_ISSUER=<issuer id> APPLE_API_KEY_PATH=<path to AuthKey_<key id>.p8>
 export TAURI_SIGNING_PRIVATE_KEY=<path to the updater key>
-node scripts/package/build.ts --chip aarch64 --commit <sha>
-node scripts/package/build.ts --chip x86_64 --commit <sha>
-node scripts/package/release.ts "What changed."
+bun scripts/package/build.ts --chip aarch64 --commit <sha>
+bun scripts/package/release.ts "What changed."
 ```
 
 `release.ts` ends with the command that publishes the release, to run from the repository folder, such as:
 
 ```
-gh release create v<version> --repo dantetekanem/hobkin-app --target <commit> --title 'hobkin <version>' --notes-file dist/release/notes.md --latest dist/release/hobkin-alpha-<version>.dmg dist/release/hobkin-<version>-aarch64.app.tar.gz dist/release/hobkin-alpha-<version>-intel.dmg dist/release/hobkin-<version>-x86_64.app.tar.gz dist/release/latest.json
+gh release create v<version> --repo dantetekanem/hobkin-app --target <commit> --title 'hobkin <version>' --notes-file dist/release/notes.md --latest dist/release/hobkin-macos-arm-<version>.dmg dist/release/hobkin-<version>-aarch64.app.tar.gz dist/release/latest.json
 ```
 
 The Apple ID route takes `APPLE_ID`, `APPLE_PASSWORD` (an app-specific password) and `APPLE_TEAM_ID` in place of the three `APPLE_API_*` variables.
