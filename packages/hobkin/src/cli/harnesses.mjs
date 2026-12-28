@@ -12,6 +12,7 @@ import { keptEffort } from './model-settings.mjs';
 import { astraExtension, observedBinding, persistentFailure, piSelection } from './astra-persistent-extension.mjs';
 import { extensionArguments, extensionPaths, LEFT_OUT_FOR_HOBKINS_OWN, LEFT_OUT_OF_DURABLE_CHAT, LEFT_OUT_WITH_MEMORIES } from './pi-extensions.mjs';
 import { FORCE_AT_PERCENT } from './compaction.mjs';
+import { compactionLog } from './pi-compaction.mjs';
 import { providerExtensionBinding } from './provider-extensions.mjs';
 import { clean, startRpcProcess } from './rpc-process.mjs';
 import { createTurnMetrics } from './turn-metrics.mjs';
@@ -640,6 +641,8 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
   // every agent the run spawns follow the user's directions (`agent-directions-extension.mjs`).
   const providerEnv = request.launcher ? {} : providerExtensionBinding(request.providerExtensions, request.model, usesTools(request.purpose) ? request.extensions : []).env;
   const env = { ...piEnvironment(request.launcher), ...AGENTS_ENVIRONMENT, ...request.env, ...providerEnv, ...(launcherOffer ? integrationEnvironment(launcherOffer) : {}), ...(durable ? { PI_TEAMS_PARENT_CONTROLS: '1' } : {}) };
+  // Explicit extension lists can bypass namingExtensions; the local RPC child still needs the chat kind.
+  if (durable && !request.launcher) env[RUN_KIND_ENV] = 'durable';
   const nativeApproval = durable && !request.launcher && typeof confirmAgySlotEdit === 'function' ? confirmAgySlotEdit : undefined;
   delete env[AGY_APPROVAL_ENV];
   delete env.PI_TEAMS_AGY_SLOTS;
@@ -706,6 +709,9 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
   let truncatedBatch = false;
   let metrics;
   let meter;
+  const logCompaction = durable && metricsRoot ? compactionLog((type, facts) => {
+    recordEvent(metricsRoot, type, { id: request.id, sessionId: result.sessionId, ...facts });
+  }) : null;
   let finalStats = null;
   let metricIdentity;
   let streamingMessage;
@@ -876,6 +882,7 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
       }
       truncatedBatch = refused;
     }
+    logCompaction?.(record);
     attempt?.observe(record);
     if ((attempt || assistant?.stopReason === 'error') && (record.type === 'auto_retry_start' || (record.type === 'message_start' && record.message?.role === 'assistant'))) assistant = undefined;
     if (metrics) {

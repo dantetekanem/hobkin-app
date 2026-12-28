@@ -1,5 +1,6 @@
 import { plugin } from 'bun';
 import { fileURLToPath } from 'node:url';
+import { durableCompaction } from './pi-compaction.mjs';
 
 const image = part => part?.type === 'image' && typeof part.data === 'string';
 
@@ -31,12 +32,16 @@ export function activityEvent(event) {
 }
 
 if (import.meta.main) {
-  // Pi 1.10 has no CLI event filter. Its unbundled CLI exposes the same JSON event
-  // converter as a module. Adapt only the RPC writer's import in this child, never
-  // the host, extensions, provider, session store, RPC replies or extension dialogs.
+  // Pi's unbundled CLI lets this child scope its adapters to the RPC writer and
+  // AgentSession without modifying Pi's installation or the host's SDK.
   const sdk = import.meta.resolve('@earendil-works/pi-coding-agent');
   const rpc = fileURLToPath(new URL('./modes/rpc/rpc-mode.js', sdk));
   const { toJsonEvent } = await import(new URL('./modes/json-event.js', sdk).href);
+  const session = fileURLToPath(new URL('./core/agent-session.js', sdk));
+  // Voice lookups share the durable run kind, but only durable chats own team controls.
+  const localChat = process.env.HOBKIN_RUN_KIND === 'durable' && process.env.PI_TEAMS_PARENT_CONTROLS === '1';
+  const pi = localChat && await import(new URL('./core/compaction/index.js', sdk).href);
+  const guard = pi ? durableCompaction(pi) : null;
   plugin({
     name: 'hobkin-pi-activity',
     setup(build) {
@@ -44,7 +49,17 @@ if (import.meta.main) {
         if (importer === rpc) return { namespace: 'hobkin', path: 'activity' };
       });
       build.onLoad({ namespace: 'hobkin', filter: /^activity$/ }, () => ({
-        loader: 'object', exports: { toJsonEvent: event => activityEvent(toJsonEvent(event)) },
+        loader: 'object', exports: { toJsonEvent(event) {
+          guard?.observe(event);
+          return activityEvent(toJsonEvent(event));
+        } },
+      }));
+      if (!guard) return;
+      build.onResolve({ filter: /^\.\/compaction\/index\.js$/ }, ({ importer }) => {
+        if (importer === session) return { namespace: 'hobkin', path: 'compaction' };
+      });
+      build.onLoad({ namespace: 'hobkin', filter: /^compaction$/ }, () => ({
+        loader: 'object', exports: { ...pi, compact: guard.compact, shouldCompact: guard.shouldCompact },
       }));
     },
   });

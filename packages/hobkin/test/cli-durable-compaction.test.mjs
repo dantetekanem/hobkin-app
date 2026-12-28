@@ -6,6 +6,7 @@ import test from 'node:test';
 import { createAssistantMessageEventStream } from '@earendil-works/pi-ai';
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent';
 import { closeKept, namingExtensions, runHarness } from '../src/cli/harnesses.mjs';
+import { readEvents } from '../src/cli/events.mjs';
 import { isolatePiHome } from './helpers/pi-session.mjs';
 
 const model = { provider: 'test', id: 'model', contextWindow: 272000 };
@@ -204,6 +205,79 @@ test('real Pi reopens cache-heavy history, appends a checkpoint and recovers a r
   assert.equal(events.filter(e => e.type === 'turn_end' && e.message.stopReason === 'length').length, 1);
   assert.equal(calls.filter(kind => kind === 'reply').length, 2);
   assert.equal(saved.at(-1).message.stopReason, 'stop');
+});
+
+// Real durable RPC child, isolated local provider. Its first summary stream drops after the
+// tool, with a user message in flight. Neither the message nor the tool should replay.
+for (const recover of [true, false]) test(`a stalled summary takes one retry, delivers steering and logs only facts; recovery=${recover}`, { timeout: 15000 }, async t => {
+  const input = fixture(t);
+  const { cwd } = input;
+  const extension = join(cwd, 'provider.mjs');
+  writeFileSync(join(cwd, 'settings.json'), JSON.stringify({ compaction: { keepRecentTokens: 1 }, retry: { baseDelayMs: 1 } }));
+  writeFileSync(join(cwd, 'sample.txt'), 'Fixture data.');
+  writeFileSync(extension, `
+    import { createAssistantMessageEventStream } from '@earendil-works/pi-ai';
+    export default function(pi) {
+      let replies = 0, summaries = 0;
+      const steering = Promise.withResolvers();
+      pi.on('input', event => { if (event.text === 'Correction') steering.resolve(); });
+      pi.registerProvider('openai-codex', {
+        api: 'openai-codex-responses', apiKey: 'fixture', baseUrl: 'http://127.0.0.1:1',
+        models: [{ id: 'local', name: 'Local', reasoning: false, input: ['text'],
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 272000, maxTokens: 4096 }],
+        streamSimple(model, context, options) {
+          const stream = createAssistantMessageEventStream();
+          const summary = options.cacheRetention === 'none';
+          if (summary) {
+            summaries++;
+            options.onProviderStreamEvent({ type: 'response.output_text.delta' }, model);
+          } else replies++;
+          const fail = summary && (!${recover} || options.transport !== 'sse');
+          const tool = !summary && replies <= 2;
+          const part = tool ? { type: 'toolCall', id: 'call-' + replies, name: 'read', arguments: { path: 'sample.txt' } }
+            : { type: 'text', text: summary ? 'Private checkpoint' : replies + ':' + summaries };
+          const tokens = tool && replies === 1 ? 256173 : tool && !${recover} ? 258350 : 100;
+          const message = { role: 'assistant', api: model.api, provider: model.provider, model: model.id,
+            timestamp: Date.now(), content: [part], stopReason: fail ? 'error' : tool ? 'toolUse' : 'stop',
+            ...(fail && { errorMessage: 'WebSocket idle timeout: private provider payload' }),
+            usage: { input: tokens - 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: tokens,
+              cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
+          const finish = () => {
+            stream.push(fail ? { type: 'error', reason: 'error', error: message } : { type: 'done', reason: message.stopReason, message });
+            stream.end();
+          };
+          if (summary && summaries === 1) steering.promise.then(finish); else finish();
+          return stream;
+        },
+      });
+    }`);
+  const ready = Promise.withResolvers();
+  const indicator = [];
+  let queued;
+  const result = await runHarness({ ...input, model: 'openai-codex/local', effort: 'off', extensions: [extension],
+    signal: AbortSignal.timeout(12000), env: { HOME: cwd, PI_CODING_AGENT_DIR: cwd, TMPDIR: cwd } }, {
+    metricsRoot: cwd, onReady: ready.resolve,
+    onEvent(event) {
+      if (event.type === 'compaction_start') queued ??= ready.promise.then(send => send('Correction'));
+      if (event.type === 'hobkin_context' && Boolean(event.context.compacting) !== indicator.at(-1)) indicator.push(Boolean(event.context.compacting));
+    },
+  });
+  assert.equal(result.status, 'completed', result.error);
+  assert.equal((await queued).disposition, 'queued');
+  assert.equal(result.text, '3:2');
+  assert.deepEqual(indicator, [false, true, false]);
+  const entries = SessionManager.open(input.sessionFile).getEntries();
+  assert.equal(entries.filter(e => e.type === 'compaction').length, recover ? 1 : 0);
+  assert.deepEqual(entries.filter(e => e.message?.role === 'toolResult').map(e => e.message.toolCallId), ['call-1', 'call-2']);
+  assert.equal(entries.filter(e => e.message?.role === 'user' && JSON.stringify(e.message.content).includes('Correction')).length, 1);
+  const log = readEvents(cwd).filter(e => e.type.startsWith('durable_compaction_'));
+  assert.deepEqual(log.map(e => e.type), ['durable_compaction_started', 'durable_compaction_retry', 'durable_compaction_finished']);
+  assert.ok(log.every(e => e.id === input.id && e.reason === 'threshold' && e.attempt === 1));
+  assert.equal(log[1].cause, 'timeout');
+  assert.equal(log[2].status, recover ? 'completed' : 'failed');
+  if (!recover) assert.equal(log[2].cause, 'timeout');
+  assert.ok(log[2].ms >= 0);
+  assert.doesNotMatch(JSON.stringify(log), /private|sample|payload|only the new/i);
 });
 
 test('one truncated tool batch can recover naturally, two in succession stop without replay', async t => {
