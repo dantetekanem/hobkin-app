@@ -185,8 +185,8 @@ test('the report stop comes after a first run and names the routine once its rep
   const first: FirstRunStop = { routineId: 'roles', title: 'Roles that fit', startedAt: Date.parse('2026-11-26T10:00:00Z') }
 
   const plain = ids({ work: false, firstRun: null })
-  assert.deepEqual(plain, ['chat', 'memory', 'mind', 'home', 'reports', 'routines', 'actions', 'settings', 'end'])
-  assert.deepEqual(ids({ work: true, firstRun: null }), ['chat', 'memory', 'mind', 'home', 'reports', 'routines', 'actions', 'work', 'settings', 'end'])
+  assert.deepEqual(plain, ['chat', 'memory', 'mind', 'home', 'reports', 'routines', 'actions', 'reviews', 'settings', 'end'])
+  assert.deepEqual(ids({ work: true, firstRun: null }), ['chat', 'memory', 'mind', 'home', 'reports', 'routines', 'actions', 'work', 'reviews', 'settings', 'end'])
   assert.deepEqual(ids({ work: false, firstRun: first }).slice(-2), ['first-report', 'end'], 'the report stop comes before the last')
 
   // The tour never waits for the run: the stop says the report is on its way, then names the routine once it lands.

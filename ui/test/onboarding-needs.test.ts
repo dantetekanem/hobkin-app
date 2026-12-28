@@ -56,13 +56,21 @@ const { NeedsReview } = await import('../src/features/onboarding/NeedsReview.tsx
 
 const settled = () => new Promise((resolve) => setImmediate(resolve))
 
-async function review(needs: () => SetupNeed[], answers: typeof host) {
+test('first setup leaves GitHub for Check this Mac without losing other tools', async () => {
+  const { view, text } = await review(() => [GIT, GH], {}, true)
+  try {
+    assert.match(text(), /git/i)
+    assert.doesNotMatch(text(), /GitHub/)
+  } finally { await view.unmount() }
+})
+
+async function review(needs: () => SetupNeed[], answers: typeof host, onboarding = false) {
   presses = {}
   field = {}
   asked.length = 0
   opened.length = 0
   host = { 'setup.needs': () => ({ needs: needs() }), ...answers }
-  const view = await mountView(() => createElement(NeedsReview, { onSignIn() {} }))
+  const view = await mountView(() => createElement(NeedsReview, { onboarding, onSignIn() {} }))
   await view.change(settled)
   return {
     view,

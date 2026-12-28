@@ -3,6 +3,11 @@ import assert from 'node:assert/strict'
 import { readFilePreferences, pickFilePreferences } from '../src/features/settings/file-preferences.ts'
 import { useSettings } from '../src/features/settings/store.ts'
 
+test('a fresh menu hides GitHub but honors a saved decision to show it', () => {
+  assert.deepEqual(readFilePreferences({}).screensOutOfMenu, ['github'])
+  assert.deepEqual(readFilePreferences({ screensOutOfMenu: [] }).screensOutOfMenu, [])
+})
+
 test('editable preferences contain choices, never appearance receipts, host state, store actions or credentials', () => {
   const clean = readFilePreferences({ sound: 'yes', fontSize: 'large', agents: 'many', movement: {},
     screensOutOfMenu: 42, openByDefault: { shell: true, change: 'yes' }, workingVerbs: { thinking: 'Hatching' },
@@ -11,7 +16,7 @@ test('editable preferences contain choices, never appearance receipts, host stat
   assert.equal(clean.fontSize, 'large')
   assert.equal(clean.agents, 2)
   assert.equal(clean.movement, 'system')
-  assert.deepEqual(clean.screensOutOfMenu, [])
+  assert.deepEqual(clean.screensOutOfMenu, ['github'])
   assert.deepEqual(clean.openByDefault, { shell: true, change: false, looks: false, other: false })
   assert.equal(clean.workingVerbs.thinking, 'Hatching')
   assert.deepEqual(clean.toolColors, { bash: '#aabbcc' })

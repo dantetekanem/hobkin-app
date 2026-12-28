@@ -77,6 +77,13 @@ export const TOUR_STEPS: readonly TourStep[] = [
     mood: 'working',
   },
   {
+    id: 'reviews',
+    target: `${MENU} button[aria-label="Change Review"]`,
+    title: 'Change Review',
+    text: 'See what changed and why, step by step. Ask me about a line of code or leave a note before you approve.',
+    mood: 'focused',
+  },
+  {
     id: 'settings',
     target: MENU,
     title: 'Settings',

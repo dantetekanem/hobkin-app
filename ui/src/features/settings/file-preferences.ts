@@ -33,7 +33,7 @@ export function readFilePreferences(value: Record<string, unknown>) {
     agents: typeof value.agents === 'number' && Number.isFinite(value.agents) ? clampAgents(value.agents, AGENTS.max) : AGENTS.initial,
     dailyTokens: typeof value.dailyTokens === 'number' && Number.isFinite(value.dailyTokens) ? stepBudget(value.dailyTokens, 0) : BUDGET.initial,
     usageEvents: bool(value.usageEvents, true), feedback: bool(value.feedback, true),
-    screensOutOfMenu: Array.isArray(value.screensOutOfMenu) ? value.screensOutOfMenu.filter((id): id is string => typeof id === 'string') : [],
+    screensOutOfMenu: Array.isArray(value.screensOutOfMenu) ? value.screensOutOfMenu.filter((id): id is string => typeof id === 'string') : ['github'],
     backgroundOpacity: stepOpacity(typeof value.backgroundOpacity === 'number' ? value.backgroundOpacity : 1, 0),
     openByDefault,
     reviewView: readLook(value.reviewView), reviewGraphFlow: readFlow(value.reviewGraphFlow),

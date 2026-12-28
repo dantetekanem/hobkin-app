@@ -199,6 +199,8 @@ function NeedRow(props: NeedRowProps) {
 }
 
 interface NeedsReviewProps {
+  /** GitHub is available later through Check this Mac, not part of first setup. */
+  onboarding?: boolean
   /** The sign-in's fix: the setup's own sign-in in the story, the app's Connect a model elsewhere. */
   onSignIn: () => void
   /** An install is running. */
@@ -217,7 +219,7 @@ const withId = (ids: ReadonlySet<string>, id: string) => new Set([...ids, id])
  * a command to copy. A program's press keeps its line to copy for when it fails. Nothing installs but on a press. Look
  * again reads it all again. See _specs/025-onboarding.
  */
-export function NeedsReview({ onSignIn, onBusy, children, listClassName }: NeedsReviewProps) {
+export function NeedsReview({ onboarding = false, onSignIn, onBusy, children, listClassName }: NeedsReviewProps) {
   const review = useRef<HTMLDivElement>(null)
   const [needs, setNeeds] = useState<SetupNeed[] | null>(null)
   const [reading, setReading] = useState(false)
@@ -245,13 +247,14 @@ export function NeedsReview({ onSignIn, onBusy, children, listClassName }: Needs
   const read = useCallback(async () => {
     setReading(true)
     try {
-      setNeeds((await runCommand('setup.needs')).needs)
+      const { needs } = await runCommand('setup.needs')
+      setNeeds(onboarding ? needs.filter(need => need.id !== 'gh') : needs)
     } catch (error) {
       setTrouble(`I could not look: ${reasonOf(error)}`)
     } finally {
       setReading(false)
     }
-  }, [])
+  }, [onboarding])
 
   useEffect(() => {
     void read()

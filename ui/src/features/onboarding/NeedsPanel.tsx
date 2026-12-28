@@ -55,7 +55,7 @@ export function NeedsPanel({ top, onDone, onBusy, still }: NeedsPanelProps) {
       className="tale-glassy tale-glass absolute bottom-[5vh] left-1/2 z-[80] flex w-[min(560px,calc(100vw-48px))] flex-col rounded-3xl p-4"
       style={{ maxHeight: `calc(95vh - ${top}px)` }}
     >
-      <NeedsReview key={round} onSignIn={() => setSigningIn(true)} onBusy={busyNow}>
+      <NeedsReview onboarding key={round} onSignIn={() => setSigningIn(true)} onBusy={busyNow}>
         <Button ref={primary} size="lg" className="min-w-[112px] px-4 text-[14px]" disabled={busy} onClick={onDone}>
           Go on
         </Button>
