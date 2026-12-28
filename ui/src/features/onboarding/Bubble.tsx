@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, type CSSProperties } from 'react'
 import { Kbd } from '@/components/ui/kbd.tsx'
-import { play } from '@/features/sound/index.ts'
+import { playStory } from './sound.ts'
 import { spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import { piecesOf } from './story.ts'
@@ -42,7 +42,7 @@ export function Bubble({ id, line, said, waits, above, maxWidth, still }: Bubble
   // With sound on, each word babbles as it arrives. Words that are simply there, said at once or held still, say nothing.
   useEffect(() => {
     if (said || still) return
-    const babble = piecesOf(line).map((piece, index) => setTimeout(() => play('talk', { word: piece.text }), WORDS.wait + index * WORDS.gap))
+    const babble = piecesOf(line).map((piece, index) => setTimeout(() => playStory('talk', { word: piece.text }), WORDS.wait + index * WORDS.gap))
     return () => babble.forEach(clearTimeout)
     // For each new bubble, until it is said.
   }, [id, said, still])

@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { useChat } from '@/features/chat/chat-store.ts'
 import { useSettings, type Movement } from '@/features/settings/store.ts'
-import { play } from '@/features/sound/index.ts'
+import { chooseStorySound, playStory, wakeCharacter } from './sound.ts'
 import { useTour } from '@/features/tour/store.ts'
 import { answerQuestion, hostStore, isLive, runCommand, useHasHost, useHost, useModels, usePendingQuestion, type QuestionReply } from '@/lib/host/index.ts'
 import { spring, tween } from '@/lib/motion.ts'
@@ -812,11 +812,7 @@ export function Storyteller() {
     if (ask.field === 'more') return answer({ more: value === 'yes' }, facts)
     if (ask.field === 'usage') return usageChosen(value)
     if (ask.field === 'first-run') return void runFirst(value)
-    if (ask.field === 'sound') {
-      const heard = value === 'sound-on'
-      useSettings.getState().setSound(heard)
-      return answer({ sound: heard }, facts)
-    }
+    if (ask.field === 'sound') return answer({ sound: value === 'sound-on' }, facts)
     // One of the questions, answered with one of its two words.
     if (typeof ask.field === 'object') return replied(ask.field.reply, value)
 
@@ -971,6 +967,7 @@ export function Storyteller() {
 
   // Read before anything inside the setup sees the key, so a control that owns a key is told apart here, not by luck.
   const onKeyDownCapture = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    wakeCharacter()
     if (event.nativeEvent.isComposing || !(event.target instanceof Element)) return
 
     const press = {
@@ -1034,7 +1031,7 @@ export function Storyteller() {
   // Good news is cheered: an account found or connected, Pi ready.
   const cheering = beat.mood === 'celebrating' && talking && !leaving
   useEffect(() => {
-    if (cheering) play('cheer')
+    if (cheering) playStory('cheer')
   }, [cheering, tale.at])
 
   // While the cards are up hobkin stands on the hill at the side, and its bubble fits between the window's edge and them.
@@ -1064,6 +1061,7 @@ export function Storyteller() {
         data-setup-ready={String(talking && !leaving && !busy && !signingIn && said)}
         data-setup-project-question={projectQuestion}
         tabIndex={-1}
+        onPointerDownCapture={wakeCharacter}
         onKeyDownCapture={onKeyDownCapture}
         onClick={onClick}
         className={cn('fixed inset-0 z-[45] overflow-hidden text-foreground outline-none select-none-chrome', leaving && 'pointer-events-none')}
@@ -1106,8 +1104,7 @@ export function Storyteller() {
             around={choicesAt}
             apart={choicesApart}
             onChoose={(value) => chosen(asking, value)}
-            // Quiet is quiet from the pick itself: the setting changes before the pick's own sound would play.
-            onPicked={asking.field === 'sound' ? (value) => useSettings.getState().setSound(value === 'sound-on') : undefined}
+            onPicked={asking.field === 'sound' ? (value) => { if (currentStep()) chooseStorySound(value === 'sound-on') } : undefined}
             still={still}
             reach={reach}
           />

@@ -7,8 +7,8 @@ import { mayPlay, tonesOf, type SoundName } from './sounds.ts'
 export type { SoundName } from './sounds.ts'
 
 /**
- * hobkin's sounds in the page: one Web Audio context, made on the first sound that may play, and only while the user
- * has sound on (Settings › Sound). What each sound is lives in `sounds.ts`; how a sound is played, in `player.ts`.
+ * Hobkin's sounds share one Web Audio context. Only the setup character can demonstrate sound before
+ * the user chooses. Tones live in `sounds.ts`; their player is in `player.ts`.
  */
 
 const page = globalThis as typeof globalThis & { webkitAudioContext?: typeof AudioContext }
@@ -29,8 +29,16 @@ export function isSoundAllowed(
   return alert(name) || (state.soundStyle === 'lively' && (typeof document === 'undefined' || (document.visibilityState === 'visible' && document.hasFocus())))
 }
 
-function allowed(name: SoundName): boolean {
-  return isSoundAllowed(name, useSettings.getState())
+interface SoundDetail {
+  word?: string
+  /** Only the setup character may demonstrate its voice. Recheck ownership after audio resumes. */
+  story?: (enabled: boolean) => boolean
+}
+
+function allowed(name: SoundName, detail?: SoundDetail, now = Date.now()): boolean {
+  const state = useSettings.getState()
+  if (!detail?.story) return isSoundAllowed(name, state, now)
+  return detail.story(state.sound) && isSoundAllowed(name, { sound: true, soundStyle: 'lively', soundQuietHours: state.soundQuietHours }, now)
 }
 
 /**
@@ -48,8 +56,8 @@ function contextNow(): AudioContext | null {
   return context
 }
 
-function sound(audio: AudioContext, name: SoundName, detail: { word?: string } | undefined, at: number, now = Date.now()): boolean {
-  if (!isSoundAllowed(name, useSettings.getState(), now)) return false
+function sound(audio: AudioContext, name: SoundName, detail: SoundDetail | undefined, at: number, now = Date.now()): boolean {
+  if (!allowed(name, detail, now)) return false
   const key = alert(name) ? 'chime' : name
   if (!mayPlay(name, at, playedAt.get(key))) return false
   playedAt.set(key, at)
@@ -82,9 +90,9 @@ export function previewSound(humanPress = false): SoundPreviewResult {
 }
 
 /** Plays a sound if sound is on and the page may play audio. Never throws, and does nothing on a server or in a test. */
-export function play(name: SoundName, detail?: { word?: string }): void {
+export function play(name: SoundName, detail?: SoundDetail): void {
   try {
-    if (!allowed(name)) return
+    if (!allowed(name, detail)) return
     const audio = contextNow()
     if (!audio) return
     const asked = performance.now()
@@ -108,8 +116,15 @@ export function play(name: SoundName, detail?: { word?: string }): void {
  * if there is none yet and starts it if it is not running, and the next sound plays.
  */
 function wake(): void {
+  if (useSettings.getState().sound) resumeAudio()
+}
+
+export function wakeStory(story: NonNullable<SoundDetail['story']>): void {
+  if (!useSettings.getState().sound && allowed('talk', { story })) resumeAudio()
+}
+
+function resumeAudio(): void {
   try {
-    if (!useSettings.getState().sound) return
     const audio = contextNow()
     if (audio && audio.state !== 'running') audio.resume().catch(() => {})
   } catch {

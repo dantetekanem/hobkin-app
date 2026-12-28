@@ -401,6 +401,7 @@ test('a sound asked for in the press that starts audio still plays, when audio b
   play('cheer')
   await new Promise((done) => setTimeout(done, 5))
   assert.equal(context.oscillators.length, tonesOf('cheer').length)
+  context.state = 'closed'
   useSettings.getState().setSound(false)
 })
 
@@ -451,4 +452,68 @@ test('native chat pet reacts to a human click without playing sound in quiet hou
       assert.equal(context.oscillators.length,0)
     }finally{await view.unmount()}
   }finally{useSettings.setState(settings,true);Reflect.deleteProperty(page,'AudioContext')}
+})
+
+test('the setup character is audible on first run and with Basic, but Quiet and closing still win', async () => {
+  const before = useSettings.getState()
+  const location = Object.getOwnPropertyDescriptor(globalThis, 'location')
+  Object.defineProperty(globalThis, 'location', { configurable: true, value: { search: '' } })
+  const { useSetup } = await import('../src/features/onboarding/store.ts')
+  const { playStory, chooseStorySound, wakeCharacter } = await import('../src/features/onboarding/sound.ts')
+  const initial = useSetup.getState()
+  const context = fakeContext()
+  const originalClock = Object.getOwnPropertyDescriptor(performance, 'now')
+  let tick = 1_000_000
+  try {
+    Object.defineProperty(performance, 'now', { configurable: true, value: () => tick += 1000 })
+    page.AudioContext = contextClass(context)
+    useSettings.setState({ sound: false, soundStyle: 'basic', soundQuietHours: { enabled: false, start: '00:00', end: '23:59' } })
+    useSetup.getState().openSetup()
+    context.state = 'suspended'
+    context.resume = async () => void (context.state = 'running')
+    wakeCharacter()
+    assert.equal(context.state, 'running')
+    playStory('talk', { word: 'Hello' })
+    assert.equal(context.oscillators.length, tonesOf('talk', { word: 'Hello' }).length)
+    assert.equal(useSettings.getState().sound, false, 'a greeting does not change the saved preference')
+    const greeting = context.oscillators.length
+    chooseStorySound(false)
+    playStory('hop')
+    assert.equal(context.oscillators.length, greeting, 'Quiet takes effect before the choice animation ends')
+    chooseStorySound(true)
+    assert.equal(useSettings.getState().soundStyle, 'basic')
+    assert.equal(context.oscillators.length, greeting + tonesOf('cheer').length)
+    playStory('hop')
+    const heard = context.oscillators.length
+    assert.equal(heard, greeting + tonesOf('cheer').length + tonesOf('hop').length)
+    play('talk')
+    assert.equal(context.oscillators.length, heard, 'unrelated activity is still Basic')
+    const now = new Date()
+    const clock = (offset: number) => String((now.getHours() + 24 + offset) % 24).padStart(2, '0') + ':00'
+    useSettings.setState({ soundQuietHours: { enabled: true, start: clock(-1), end: clock(1) } })
+    playStory('talk')
+    assert.equal(context.oscillators.length, heard, 'quiet hours still apply')
+    useSettings.setState({ soundQuietHours: before.soundQuietHours })
+    context.state = 'suspended'
+    let resume!: () => void
+    context.resume = () => new Promise<void>(done => { resume = done })
+    Object.defineProperty(performance, 'now', { configurable: true, value: () => tick })
+    playStory('land')
+    useSetup.getState().openSetup()
+    context.state = 'running'
+    resume()
+    await Promise.resolve()
+    useSetup.setState({ open: false })
+    playStory('talk')
+    assert.equal(context.oscillators.length, heard, 'late audio is not played into a later setup or after close')
+  } finally {
+    context.state = 'closed'
+    Reflect.deleteProperty(page, 'AudioContext')
+    useSetup.setState(initial)
+    useSettings.setState(before)
+    if (originalClock) Object.defineProperty(performance, 'now', originalClock)
+    else Reflect.deleteProperty(performance, 'now')
+    if (location) Object.defineProperty(globalThis, 'location', location)
+    else Reflect.deleteProperty(globalThis, 'location')
+  }
 })

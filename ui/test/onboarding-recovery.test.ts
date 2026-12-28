@@ -62,7 +62,7 @@ readViews({
   'components/ui/button.tsx': { Button: ({ children, onClick }: ComponentProps<'button'>) => h('button', { onClick }, children) },
   'features/chat/chat-store.ts': { useChat: { getState: () => ({ send, sendPlain: send }) } },
   'features/settings/store.ts': { useSettings: Object.assign(() => 'still', { getState: () => ({ setSound() {}, setUsageEvents() {} }) }) },
-  'features/sound/index.ts': { play() {} }, 'features/tour/store.ts': { useTour: { getState: () => ({ startWith: () => ++tours }) } },
+  'features/sound/index.ts': { play() {}, wakeStory() {} }, 'features/tour/store.ts': { useTour: { getState: () => ({ startWith: () => ++tours }) } },
   'lib/host/index.ts': {
     answerQuestion(...args: unknown[]) { answered = args }, hostStore: { getState: () => home }, isLive: () => true, runCommand: async (key: string, args: SetupSaved) => reply(key, args),
     useHasHost: () => true, useHost: (read: (state: typeof home) => unknown) => read(home),
@@ -135,8 +135,8 @@ async function keepOne() {
 }
 async function finish() {
   await reach('usage')
-  await go()
-  await go()
+  const last = beatOf('usage', state().answers, facts()).lines.length - 1
+  for (let line = state().tale.line; line < last; line++) await go()
   await view.change(() => choose('no'))
   await view.change(() => done())
   await reach('tour')
