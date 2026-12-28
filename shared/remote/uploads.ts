@@ -9,6 +9,8 @@ import { check, uuid } from './canonical.ts'
 
 /** In `voice_grant`'s `features` from a host that takes files from the phone. */
 export const UPLOADS_FEATURE = 'uploads-1'
+/** Also there from a host that takes `UPLOADS_PER_MESSAGE` of them. One without it takes ten. */
+export const MANY_UPLOADS_FEATURE = 'many-uploads-1'
 
 /** The most one file may be. */
 export const MAX_UPLOAD_BYTES = 100 * 1024 * 1024
@@ -19,7 +21,7 @@ export const UPLOAD_WINDOW = 32
 /** The Mac says how many it has after every so many. */
 export const UPLOAD_REPORT = 8
 /** The most files one message may name. */
-export const UPLOADS_PER_MESSAGE = 10
+export const UPLOADS_PER_MESSAGE = 30
 
 /** A file as the phone says it is. */
 export interface UploadFile {

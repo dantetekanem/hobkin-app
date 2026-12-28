@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, truncateSyn
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { ChatItem } from '#shared/remote/messaging.ts'
-import { messageWithFiles, MAX_UPLOAD_BYTES, UPLOAD_PIECE_BYTES, UPLOAD_REPORT, UPLOAD_WINDOW, UPLOADS_PER_MESSAGE } from '#shared/remote/uploads.ts'
+import { filesInMessage, messageWithFiles, MAX_UPLOAD_BYTES, UPLOAD_PIECE_BYTES, UPLOAD_REPORT, UPLOAD_WINDOW, UPLOADS_PER_MESSAGE } from '#shared/remote/uploads.ts'
 import { RelayDay } from '../src/remote/allowance.ts'
 import { RemoteContents } from '../src/remote/contents.ts'
 import { RemoteFiles } from '../src/remote/files.ts'
@@ -70,7 +70,8 @@ const words = ({ type, state, have, error_code }: RemoteControl) => [type, state
 test('a file comes in pieces, and an agent gets it only with the message that names it', async (t) => {
   const { folder, sent, session: connect } = await mac(t)
   const session = await connect(), file = onPhone('Q3 plan (final).pdf', 100)
-  assert.ok((session.controls.find(({ type }) => type === 'voice_grant')!.features as string[]).includes('uploads-1'))
+  const features = session.controls.find(({ type }) => type === 'voice_grant')!.features as string[]
+  assert.ok(features.includes('uploads-1') && features.includes('many-uploads-1'))
 
   assert.deepEqual(words(await bring(session, file)), ['upload_state', 'whole', 100])
   const said = session.controls.filter(({ type, state }) => type === 'upload_state' && state === 'part').map(({ have }) => Number(have))
@@ -90,6 +91,17 @@ test('a file comes in pieces, and an agent gets it only with the message that na
   session.send({ type: 'agent_start', request_id: randomUUID(), text: '', files: [file.id] })
   await session.next('agent_start_result', ({ status }) => status === 'started')
   assert.deepEqual(sent[1], { agent: 'new', text: `Files from my iPhone:\n- [Q3-plan-final.pdf](${path}), 1.2 MB` })
+})
+
+test('thirty files go with one message, in the order in which it names them', async (t) => {
+  const { sent, session: connect } = await mac(t)
+  const session = await connect(), files = Array.from({ length: 30 }, (_, n) => onPhone(`IMG_${n}.jpg`, 1))
+  for (const file of files) assert.equal((await bring(session, file)).state, 'whole')
+  session.send({ type: 'agent_send', agent_id: 'main', message_id: randomUUID(), text: 'Which one is best?', files: files.map(({ id }) => id) })
+  await session.next('agent_send_result', ({ status }) => status === 'sent')
+  const got = filesInMessage(sent[0]!.text)
+  assert.equal(got?.words, 'Which one is best?')
+  assert.deepEqual(got?.files.map(({ name }) => name), files.map(({ name }) => name))
 })
 
 test('after a lost connection and after a restart the phone goes on from what the Mac has', async (t) => {

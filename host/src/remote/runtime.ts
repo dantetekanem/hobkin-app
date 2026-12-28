@@ -2,7 +2,7 @@ import { CONFERENCES_FEATURE, FILES_FEATURE, MESSAGING } from '#shared/remote/me
 import { CALLS_FEATURE } from '#shared/remote/calls.ts'
 import { HISTORY_FEATURE } from '#shared/remote/history.ts'
 import { NOTICES_FEATURE } from '#shared/remote/notices.ts'
-import { UPLOADS_FEATURE } from '#shared/remote/uploads.ts'
+import { MANY_UPLOADS_FEATURE, UPLOADS_FEATURE } from '#shared/remote/uploads.ts'
 import { HOST_BOOT } from './phone.ts'
 import { tierOne } from './principal.ts'
 export { tierOne }
@@ -113,7 +113,7 @@ export class SessionChannel extends Lifetime {
         ...(this.transport.notices ? [NOTICES_FEATURE] : []),
         ...(this.transport.calls ? [CALLS_FEATURE] : []),
         ...(this.lease.principal.grants.includes('agents_read') && this.transport.conferences?.() ? [CONFERENCES_FEATURE] : []),
-        ...(this.lease.principal.grants.includes('agents_read') && this.lease.principal.grants.includes('chat') && this.transport.uploads ? [UPLOADS_FEATURE] : []),
+        ...(this.lease.principal.grants.includes('agents_read') && this.lease.principal.grants.includes('chat') && this.transport.uploads ? [UPLOADS_FEATURE, MANY_UPLOADS_FEATURE] : []),
         ...(this.lease.principal.grants.includes('agents_read') && this.lease.principal.grants.includes('chat') && this.transport.history ? [HISTORY_FEATURE] : []),
       ],
       host_boot: HOST_BOOT,
