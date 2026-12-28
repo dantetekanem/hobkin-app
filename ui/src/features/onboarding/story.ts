@@ -426,7 +426,7 @@ function wordsOf(id: BeatId, answers: Answers, facts: Facts): Omit<Beat, 'id'> {
 
   switch (id) {
     case 'hello':
-      return { mood: 'hello', lines: ["Hi there! I'm a hobkin.", 'Yes, all lowercase. Nice to meet you!'] }
+      return { mood: 'hello', lines: ["Hi, I'm Hobkin. Nice to meet you!", "Let's get you set up."] }
     case 'sound':
       return {
         mood: 'wink',

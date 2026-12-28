@@ -162,7 +162,7 @@ function TourLayer() {
       ref={root}
       role="dialog"
       aria-modal="true"
-      aria-label="A tour of hobkin"
+      aria-label="A tour of Hobkin"
       data-ui-drive-overlay="tour"
       data-ui-home-tour={step.id}
       data-ui-home-tour-title={step.title}

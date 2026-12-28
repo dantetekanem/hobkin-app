@@ -21,7 +21,7 @@ export const USAGE_LINES: readonly string[] = [
   'These stats tell me which features you use and whether tasks finish or fail.',
   'They never include your messages, reports, name or file paths.',
   'You can turn sharing on or off anytime in Settings.',
-  "Can I send these stats to hobkin's server?",
+  "Can I send these stats to Hobkin's server?",
 ]
 
 /** No sits where the person's eye lands first, so saying nothing is never a yes. */

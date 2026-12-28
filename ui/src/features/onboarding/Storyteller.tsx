@@ -1053,7 +1053,7 @@ export function Storyteller() {
         ref={root}
         role="dialog"
         aria-modal="true"
-        aria-label="Set up hobkin"
+        aria-label="Set up Hobkin"
         data-ui-drive-overlay="setup"
         data-setup-step={tale.at}
         data-setup-line={tale.line}

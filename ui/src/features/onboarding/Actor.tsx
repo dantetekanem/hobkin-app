@@ -286,7 +286,7 @@ export function Actor({ act, arrival, seat, home, mood, beat, still, followWithi
       <div ref={riser}>
         <div ref={body} style={{ transformOrigin: '50% 100%' }}>
           {/* Poking it is play, as by the message input. It takes no keyboard. */}
-          <button type="button" tabIndex={-1} aria-label="hobkin" data-own="" className="pointer-events-auto block cursor-default rounded-full outline-none" {...face.handlers}>
+          <button type="button" tabIndex={-1} aria-label="Hobkin" data-own="" className="pointer-events-auto block cursor-default rounded-full outline-none" {...face.handlers}>
             <Hob pet={pet} mood={face.mood} size={FACE} still={still} followWithin={followWithin} />
           </button>
         </div>

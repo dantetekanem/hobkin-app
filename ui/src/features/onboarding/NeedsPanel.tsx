@@ -48,7 +48,7 @@ export function NeedsPanel({ top, onDone, onBusy, still }: NeedsPanelProps) {
 
   return (
     <motion.section
-      aria-label="What hobkin needs"
+      aria-label="What Hobkin needs"
       initial={{ opacity: 0, transform: still ? LANDED : 'translateX(-50%) translateY(28px) scale(0.96)' }}
       animate={{ opacity: 1, transform: LANDED, transition: { transform: spring.rise, opacity: tween.enter } }}
       exit={{ opacity: 0, transform: still ? LANDED : 'translateX(-50%) translateY(14px) scale(0.98)', transition: tween.exit }}
