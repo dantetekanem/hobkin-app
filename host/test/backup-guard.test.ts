@@ -24,7 +24,7 @@ const sources = (folder: string, ending: RegExp) =>
 /** The expressions that stand for the home itself (or its data root, the same folder unless the home was migrated). */
 const HOME = /^(?:await\s+)?(?:(?:this\.|value\.|options\.|this\.options\.|admitted\.)?(?:root|home|dataRoot|resolvedRoot)(?:\(\))?|this\.dataRoot\(\)|resolveDataRoot\([^()]*\))$/
 /** What the code joins to `home` where `home` is the user's own folder (`homedir()`), not Hobkin's. */
-const THE_USERS_OWN = new Set(['.agents', '.bun', '.claude', '.gemini', '.hobkin', '.hobkin-notes', '.hobkin-reports-updates.md', '.hobkin-schedules.md', '.local', '.npm-global', '.pi', 'Downloads', 'Library'])
+const THE_USERS_OWN = new Set(['.agents', '.bun', '.claude', '.gemini', '.hobkin', '.hobkin-backups', '.hobkin-notes', '.hobkin-reports-updates.md', '.hobkin-schedules.md', '.local', '.npm-global', '.pi', 'Downloads', 'Library'])
 /**
  * The files whose `root` and `home` are never Hobkin's home: a compute pool worker has a home of its own, and on a Mac that
  * agents work on they are the copy an agent works in and the folder of that Mac's user.

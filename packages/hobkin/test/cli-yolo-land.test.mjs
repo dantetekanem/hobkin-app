@@ -386,6 +386,14 @@ test('fewer tests than when the default branch was last checked is held against 
   assert.deepEqual([runs.length, stateOf(h, change)], [2, 'merged']);
 });
 
+test('a change whose tests pass with no count of them lands, as nothing says that fewer ran', async t => {
+  const { h, change } = await checkedChange(t);
+  const { suite, runs } = suiteSaying(() => ({ said: 'passed', passed: null, failed: null }));
+
+  assert.equal((await yoloPass(h.root, { now: NOW, suite })).length, 1);
+  assert.deepEqual([runs.length, stateOf(h, change)], [1, 'merged']);
+});
+
 test('a change to what its project\'s checks run by waits for the user, with no test run for it', async t => {
   const manifest = scripts => `${JSON.stringify({ name: 'api', scripts })}\n`;
   const scripts = { test: 'bun test', typecheck: 'tsc --noEmit' };

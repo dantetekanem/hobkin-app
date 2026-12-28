@@ -80,7 +80,8 @@ test('B36: every core screen in ui/src/app/screens.ts is covered by the packaged
   t.after(() => rmSync(temp, { recursive: true, force: true }))
   const home = join(temp, 'home')
 
-  const source = readFileSync(screensFile, 'utf8')
+  // A screen that only the development app shows, on a line of its own there, is no screen of the packaged one.
+  const source = readFileSync(screensFile, 'utf8').split('\n').filter(line => !line.includes('import.meta.env?.DEV')).join('\n')
   const screenIds = [...source.matchAll(/\{\s*id:\s*'([a-z0-9-]+)',\s*label:/g)].map(match => match[1]!)
   assert.deepEqual(screenIds.toSorted(), Object.keys(SCREEN_OPENER_TOKENS).toSorted())
 
