@@ -53,7 +53,9 @@ struct Guest {
         screen.displays = [VZMacGraphicsDisplayConfiguration(widthInPixels: 2560, heightInPixels: 1600, pixelsPerInch: 220)]
         config.graphicsDevices = [screen]
         config.keyboards = [VZMacKeyboardConfiguration()]
-        config.pointingDevices = [VZUSBScreenCoordinatePointingDeviceConfiguration(), VZMacTrackpadConfiguration()]
+        // Newer macOS guests prefer the virtual trackpad when both are present.
+        // Use the USB pointer for physical mouse wheels, without capturing the host pointer.
+        config.pointingDevices = [VZUSBScreenCoordinatePointingDeviceConfiguration()]
         let adapter = VZVirtioNetworkDeviceConfiguration()
         adapter.macAddress = address
         adapter.attachment = VZNATNetworkDeviceAttachment()
@@ -106,6 +108,12 @@ final class TestMac: NSObject, NSApplicationDelegate, NSWindowDelegate, VZVirtua
         let mainItem = NSMenuItem()
         mainItem.submenu = appMenu
         bar.addItem(mainItem)
+        let viewMenu = NSMenu(title: "View")
+        let fullscreen = viewMenu.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+        fullscreen.keyEquivalentModifierMask = [.command, .control]
+        let viewItem = NSMenuItem()
+        viewItem.submenu = viewMenu
+        bar.addItem(viewItem)
         NSApp.mainMenu = bar
         let frame = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1280, height: 840)
         let content = NSRect(x: 0, y: 0, width: min(1280, frame.width * 0.9), height: min(800, frame.height * 0.88))
@@ -114,6 +122,7 @@ final class TestMac: NSObject, NSApplicationDelegate, NSWindowDelegate, VZVirtua
         window.delegate = self
         window.title = "Hobkin QA — Starting Test Mac"
         window.contentMinSize = NSSize(width: 720, height: 480)
+        window.collectionBehavior.insert(.fullScreenPrimary)
         window.isReleasedWhenClosed = false
         window.center()
         let view = VZVirtualMachineView(frame: content)

@@ -32,9 +32,15 @@ test('local packaging passes a small environment and cannot request production u
   const base = ['--bun', '/src/node_modules/@tauri-apps/cli/tauri.js', 'build', '--config', 'scripts/package/tauri.release.conf.json']
   const target = ['--target', 'aarch64-apple-darwin']
   assert.deepEqual(tauriArguments('/src', 'aarch64-apple-darwin', 'release'), [...base, ...target])
-  assert.deepEqual(tauriArguments('/src', 'aarch64-apple-darwin', 'qa'), [
-    ...base, '--ci', '--config', '{"bundle":{"createUpdaterArtifacts":false}}', ...target, '--', '--offline', '--locked',
-  ])
+  const windows = [{ label: 'main', width: 1440, transparent: true }, { label: 'other' }]
+  const args = tauriArguments('/src', 'aarch64-apple-darwin', 'qa', windows)
+  const override = args[args.lastIndexOf('--config') + 1]!
+  assert.deepEqual(args, [...base, '--ci', '--config', override, ...target, '--', '--offline', '--locked'])
+  assert.deepEqual(JSON.parse(override), {
+    bundle: { createUpdaterArtifacts: false },
+    app: { windows: [{ label: 'main', width: 1440, transparent: true, fullscreen: true }, { label: 'other' }] },
+  })
+  assert.deepEqual(windows[0], { label: 'main', width: 1440, transparent: true })
 })
 
 test('a QA stage must contain both archives from the pinned commit and the expected build', () => {

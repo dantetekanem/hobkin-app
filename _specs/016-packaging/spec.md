@@ -101,7 +101,7 @@ The Apple silicon builder needs the pinned Hex 3.7.0 executable and notices unde
 
 ## Local QA
 
-`bun run qa` builds committed HEAD for a prepared Apple silicon test Mac. It needs no developer credentials or updater key. It checks the stage, UI assets, local signatures, architecture and DMG contents without opening Hobkin on the host. Only the DMG goes onto the guest's read-only media. The viewer uses a fixed test bundle and never restores or boots the clean snapshot.
+`bun run qa` builds committed HEAD for a prepared Apple silicon test Mac. It needs no developer credentials or updater key. It checks the stage, UI assets, local signatures, architecture and DMG contents without opening Hobkin on the host. Only the DMG goes onto the guest's read-only media. The viewer uses a fixed test bundle and never restores or boots the clean snapshot. It uses a USB pointer for mouse wheels rather than presenting a multi-touch trackpad. View → Enter Full Screen lets the user hide host window chrome. Only the QA build starts Hobkin full screen in the guest for recording; neither Mac’s Dock preferences change.
 
 [QAHandoff.tla](../tla/packaging/QAHandoff.tla) models two local runs competing for the viewer's exclusive guest lock after verification and media creation. It assumes a working filesystem lock and trusted local workspace. It does not establish what the guest displays, that login succeeds, or that a production download passes Gatekeeper.
 
