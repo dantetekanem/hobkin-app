@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { atomicJson, initialize, loadConfig } from '../src/cli/config.mjs';
 import { clientNotice, clientNoticesToPost } from '../src/cli/client-notices.mjs';
 import { Desk } from '../src/cli/desk-queue.mjs';
-import { answerDecision, openDecisions } from '../src/cli/decisions.mjs';
+import { answerDecision, fileDecision, openDecisions } from '../src/cli/decisions.mjs';
 import { applyDreamPass, readDreamJournal } from '../src/cli/dream/apply.mjs';
 import { scheduleDefinition } from '../src/cli/checks.mjs';
 import { loadSchedules } from '../src/cli/schedules.mjs';
@@ -972,4 +972,53 @@ test('first dream auto-upgrades to foundation mode on high tier, includes routin
   assert.ok(activityEvents.some(e => e.type === 'tool_execution_start' && e.toolName === 'dream_batch'));
   assert.ok(activityEvents.some(e => e.type === 'tool_execution_end' && e.toolName === 'dream_batch' && e.isError === false));
   assert.ok(activityEvents.some(e => e.type === 'message_end' && e.message?.role === 'assistant'));
+});
+
+test('Deep Dream shared pass filters out open and answered decisions owned by private-category or deleted routines', t => {
+  const root = makeHome(t);
+  addRoutine(root, 'daily', 'mail-triage', { title: 'Email triage', body: 'Check mail.' });
+  mkdirSync(join(root, 'routines', 'monthly'), { recursive: true, mode: 0o700 });
+  writeFileSync(
+    join(root, 'routines', 'monthly', 'fincol.md'),
+    `---\n${JSON.stringify({ id: 'fincol', title: 'Morning fincol collection', category: 'finances', enabled: true, at: '09:00', day: 1, timezone: 'America/Toronto', harness: 'pi', effort: 'low', cwd: root, context: [] }, null, 2)}\n---\nCollect balances.\n`,
+  );
+
+  // Shared routine decision -> included
+  const sharedOpen = fileDecision(root, {
+    from: 'Routine mail-triage',
+    question: 'Archive weekly newsletter?',
+    choices: [{ value: 'yes', label: 'Yes' }, { value: 'no', label: 'No' }],
+    answerTo: { kind: 'routine', id: 'mail-triage' },
+  }, NOW - 1000);
+  // Private routine open decision -> MUST be excluded
+  fileDecision(root, {
+    from: 'Morning fincol collection',
+    question: 'Move $12,000 savings to GIC?',
+    choices: [{ value: 'yes', label: 'Yes' }, { value: 'no', label: 'No' }],
+    answerTo: { kind: 'routine', id: 'fincol' },
+  }, NOW - 1000);
+  // Private routine answered decision -> MUST be excluded
+  const privAnswered = fileDecision(root, {
+    from: 'Routine fincol',
+    key: 'routine:fincol:transfer',
+    question: 'Approve brokerage transfer?',
+    choices: [{ value: 'yes', label: 'Yes' }, { value: 'no', label: 'No' }],
+    answerTo: { kind: 'routine', id: 'fincol' },
+  }, NOW - 2000);
+  answerDecision(root, privAnswered.id, 'yes', NOW - 500);
+  // Deleted/unknown routine decision -> fail closed (excluded)
+  fileDecision(root, {
+    from: 'Routine deleted-health-check',
+    key: 'routine:deleted-health-check:labs',
+    question: 'Schedule lab follow-up?',
+    choices: [{ value: 'yes', label: 'Yes' }, { value: 'no', label: 'No' }],
+    answerTo: { kind: 'routine', id: 'deleted-health-check' },
+  }, NOW - 1000);
+
+  const { payload } = gatherSharedMaterial(root, { listedReports: [], settings: readDream(root).settings, now: NOW });
+  assert.equal(payload.decisions.liveOpenCount, 1);
+  assert.deepEqual(payload.decisions.open.map(d => d.id), [sharedOpen.id]);
+  assert.equal(payload.decisions.recentAnswered.length, 0);
+  const serialized = JSON.stringify(payload.decisions);
+  assert.doesNotMatch(serialized, /12,000|brokerage|lab follow-up|fincol/);
 });

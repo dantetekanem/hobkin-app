@@ -1638,3 +1638,30 @@ test('Pi harness exposes requested vs effective effort on success, runtime clamp
   assert.equal(cancelled.effectiveEffort, null);
   assert.equal(cancelled.effort, undefined);
 });
+
+test('Pi harness redacts credentials from child stderr and extension_error records', { timeout: 5000 }, async t => {
+  // 1. Secret leaked in child stderr on crash is redacted before reaching result.error.
+  const crashInput = request(t);
+  const crashProgram = `
+    process.stderr.write('fatal: Authorization: Bearer sk-live-secret9876543210987654 token=mysecret123\\n');
+    process.exit(2);
+  `;
+  const crashed = await runHarness(crashInput, { spawnProcess: fake(crashProgram) });
+  assert.equal(crashed.status, 'failed');
+  assert.equal(crashed.error.includes('sk-live-secret9876543210987654'), false, 'API key in stderr must be redacted');
+  assert.equal(crashed.error.includes('mysecret123'), false, 'token= in stderr must be redacted');
+
+  // 2. Secret leaked in extension_error is redacted before appending to result.text.
+  const extInput = request(t);
+  const extProgram = rpc(`
+    send({ type: 'extension_error', extensionPath: 'ext.mjs', event: 'turn', error: '401 https://user:pw123@api.example.invalid/?api_key=abc999 ghp_1234567890123456789012345' });
+    send({ type: 'message_end', message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'Finished.' }] } });
+    send({ type: 'agent_settled' });
+  `);
+  const extRes = await runHarness(extInput, { spawnProcess: fake(extProgram) });
+  assert.equal(extRes.status, 'completed');
+  assert.match(extRes.text, /Extension errors during this run/);
+  assert.equal(extRes.text.includes('pw123'), false, 'URL password in extension_error must be redacted');
+  assert.equal(extRes.text.includes('abc999'), false, 'query api_key in extension_error must be redacted');
+  assert.equal(extRes.text.includes('ghp_1234567890123456789012345'), false, 'GitHub PAT in extension_error must be redacted');
+});

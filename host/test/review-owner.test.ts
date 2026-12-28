@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { whosePull } from '../src/review/owner.ts'
+import { requestedBy, whosePull } from '../src/review/owner.ts'
 
 const ME = { viewer: 'Dev', emails: ['dev@example.invalid'], agents: ['helper-bot[bot]'] }
+
+test('requestedBy rejects leading-dash flag-like email addresses', () => {
+  assert.deepEqual(requestedBy('Requested by --help@example.invalid and -x@example.invalid'), [])
+  assert.deepEqual(requestedBy('Requested by --flag@example.invalid and dev@example.invalid'), ['dev@example.invalid'])
+})
 
 test('a pull request is the user’s when they wrote it, by their login or one of their addresses', () => {
   assert.deepEqual(whosePull({ author: 'dev', description: '' }, ME), { author: 'dev', mine: true }, 'logins do not care about case')

@@ -35,13 +35,31 @@ export function fill(text: string, values: Record<string, string>): string {
   return filled
 }
 
+/**
+ * Collapses newlines, control characters and backticks in untrusted PR/change metadata so a value cannot break out of
+ * a single prompt line, forge Markdown headings or close inline code spans.
+ */
+export function untrustedInline(value: string, maxLength = 500): string {
+  return value
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .replace(/`/g, "'")
+    .trim()
+    .slice(0, maxLength)
+}
+
+/** True only for a single safe git remote/ref token that cannot inject shell metacharacters or flags into `git fetch`. */
+export function safeGitArg(value: string): boolean {
+  return value.length > 0 && value.length <= 256 && !value.startsWith('-') && !/[\s\u0000-\u001f\u007f;&|`$<>\\'"]/.test(value)
+}
+
 /** A title with a lead, cut to the title's limit. */
-export const titled = (lead: string, title: string): string => `${lead}: ${title}`.slice(0, HOBKIN_TITLE_MAX).trim()
+export const titled = (lead: string, title: string): string => `${lead}: ${untrustedInline(title)}`.slice(0, HOBKIN_TITLE_MAX).trim()
 
 /** The code host a change's pull request is on, in words: GitHub, or the one the code host file names. With no pull request, any. */
 export function codeHostWords(pull: { host?: string } | undefined): string {
   if (!pull) return 'any code host'
-  return pull.host ?? 'GitHub'
+  return pull.host ? untrustedInline(pull.host, 120) : 'GitHub'
 }
 
 export interface Started {

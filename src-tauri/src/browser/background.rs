@@ -320,7 +320,12 @@ fn create_canvas_window<R: Runtime>(
     match builder.build().map_err(text) {
         Ok(win) => {
             super::background_window::activate(&win, DEFAULT_WIDTH, DEFAULT_HEIGHT);
-            ui_delegate::install(win.as_ref(), true, true, app.config().build.dev_url.clone());
+            ui_delegate::install(
+                win.as_ref(),
+                true,
+                ROUTINE_ALLOW_POPUPS,
+                app.config().build.dev_url.clone(),
+            );
             Ok(win)
         }
         Err(err) => {
@@ -329,6 +334,10 @@ fn create_canvas_window<R: Runtime>(
         }
     }
 }
+
+/// Unattended routine browsers stay inside their approved HTTPS origins via wry's
+/// `on_new_window` handler and never spawn unmanaged popup windows.
+const ROUTINE_ALLOW_POPUPS: bool = false;
 
 fn create_routine_window<R: Runtime>(
     app: &AppHandle<R>,
@@ -389,7 +398,12 @@ fn create_routine_window<R: Runtime>(
     match builder.build().map_err(text) {
         Ok(win) => {
             super::background_window::activate(&win, DEFAULT_WIDTH, DEFAULT_HEIGHT);
-            ui_delegate::install(win.as_ref(), true, true, app.config().build.dev_url.clone());
+            ui_delegate::install(
+                win.as_ref(),
+                true,
+                ROUTINE_ALLOW_POPUPS,
+                app.config().build.dev_url.clone(),
+            );
             Ok(win)
         }
         Err(err) => {
@@ -442,6 +456,7 @@ fn ensure_canvas_window<R: Runtime>(
     }
 
     if let Some(stale) = app.get_webview_window(&label) {
+        ui_delegate::uninstall(stale.as_ref());
         let _ = stale.destroy();
     }
 
@@ -1056,6 +1071,7 @@ pub async fn browser_routine_step<R: Runtime>(
                 }
             } else {
                 if let Some(stale) = app.get_webview_window(&label) {
+                    ui_delegate::uninstall(stale.as_ref());
                     let _ = stale.destroy();
                 }
                 let nav = Arc::new(NavTracker::default());
@@ -1081,6 +1097,7 @@ pub async fn browser_routine_step<R: Runtime>(
             let removed = app.state::<BackgroundBrowsers>().routines().remove(&lease);
             if let Some(entry) = removed {
                 if let Some(win) = app.get_webview_window(&entry.label) {
+                    ui_delegate::uninstall(win.as_ref());
                     let _ = win.destroy();
                 }
             }
@@ -1242,6 +1259,7 @@ pub async fn browser_routine_close<R: Runtime>(
     let removed = app.state::<BackgroundBrowsers>().routines().remove(&lease);
     if let Some(entry) = removed {
         if let Some(win) = app.get_webview_window(&entry.label) {
+            ui_delegate::uninstall(win.as_ref());
             let _ = win.destroy();
         }
     }
@@ -1273,6 +1291,7 @@ pub fn close_all<R: Runtime>(app: &AppHandle<R>) {
     }
     for label in routine_labels {
         if let Some(win) = app.get_webview_window(&label) {
+            ui_delegate::uninstall(win.as_ref());
             let _ = win.destroy();
         }
     }
@@ -1376,5 +1395,10 @@ mod tests {
         ] {
             assert!(serde_json::from_str::<RoutineStep>(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn routine_windows_forbid_popups_so_origin_allowlist_cannot_be_bypassed() {
+        assert!(!ROUTINE_ALLOW_POPUPS);
     }
 }

@@ -423,9 +423,43 @@ export function gatherSharedMaterial(root, {
     : [];
 
   const scheduleCategory = new Map();
+  const privateRoutineTitles = new Set();
   for (const s of loaded.schedules) {
     if (!scheduleCategory.has(s.id)) scheduleCategory.set(s.id, s.category);
+    if (PRIVATE_CATEGORIES.has(s.category) && typeof s.title === 'string' && s.title.trim()) {
+      privateRoutineTitles.add(s.title.trim().toLowerCase());
+    }
   }
+  const isPrivateDecision = d => {
+    if (!d || typeof d !== 'object') return false;
+    if (d.private === true) return true;
+    const answerTo = d.answerTo;
+    if (
+      answerTo?.kind === 'routine'
+      || answerTo?.kind === 'action'
+      || (answerTo?.kind === 'routines' && answerTo?.subject === 'routine')
+    ) {
+      const rid = typeof answerTo.id === 'string' ? answerTo.id.trim() : '';
+      if (!rid || !scheduleCategory.has(rid) || PRIVATE_CATEGORIES.has(scheduleCategory.get(rid))) return true;
+    }
+    if (typeof d.key === 'string') {
+      const keyMatch = /^(?:care:)?routine:([^:]+)/i.exec(d.key.trim());
+      if (keyMatch) {
+        const rid = keyMatch[1];
+        if (!scheduleCategory.has(rid) || PRIVATE_CATEGORIES.has(scheduleCategory.get(rid))) return true;
+      }
+    }
+    if (typeof d.from === 'string') {
+      const trimmedFrom = d.from.trim();
+      const fromMatch = /^Routine\s+(\S+)/i.exec(trimmedFrom);
+      if (fromMatch) {
+        const rid = fromMatch[1];
+        if (!scheduleCategory.has(rid) || PRIVATE_CATEGORIES.has(scheduleCategory.get(rid))) return true;
+      }
+      if (privateRoutineTitles.has(trimmedFrom.toLowerCase())) return true;
+    }
+    return false;
+  };
   const attention = settings.sources.routines && includeSignals
     ? readAttention(root).filter(row => !PRIVATE_CATEGORIES.has(scheduleCategory.get(row.routineId)))
     : [];
@@ -453,7 +487,7 @@ export function gatherSharedMaterial(root, {
   let decisions = { liveOpenCount: 0, open: [], recentAnswered: [], dismissedCount: 0, standingRulesCount: 0 };
   if (wantTelemetry) {
     try {
-      const allOpen = openDecisions(root);
+      const allOpen = openDecisions(root).filter(d => !isPrivateDecision(d));
       const open = allOpen.slice(-15).map(d => ({
         evidenceId: addId(`dec:${d.id}`),
         id: d.id,
@@ -461,13 +495,16 @@ export function gatherSharedMaterial(root, {
         tldr: excerpt(d.tldr ?? d.question, 160),
         kind: d.kind ?? null,
       }));
-      const answered = answeredByUser(root, telemetrySince, windowedEvents).slice(-15).map(d => ({
-        evidenceId: addId(`dec:${d.id}`),
-        id: d.id,
-        from: d.from,
-        tldr: excerpt(d.tldr ?? d.question, 140),
-        answer: d.answer,
-      }));
+      const answered = answeredByUser(root, telemetrySince, windowedEvents)
+        .filter(d => !isPrivateDecision(d))
+        .slice(-15)
+        .map(d => ({
+          evidenceId: addId(`dec:${d.id}`),
+          id: d.id,
+          from: d.from,
+          tldr: excerpt(d.tldr ?? d.question, 140),
+          answer: d.answer,
+        }));
       const dismissed = readDismissedActionIds(root);
       const rules = readStandingRules(root);
       decisions = {

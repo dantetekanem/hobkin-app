@@ -1,5 +1,5 @@
 import { Unavailable, type HostHandlers } from '../commands.ts'
-import { codeHostWords, fill, oneAgentAtATime, readPromptFile, titled } from './agent-prompt.ts'
+import { codeHostWords, fill, oneAgentAtATime, readPromptFile, safeGitArg, titled, untrustedInline } from './agent-prompt.ts'
 
 /**
  * Make it a stack (060-make-it-a-stack). Hobkin's code plans nothing: it gathers what it knows of the change, fills the
@@ -43,7 +43,10 @@ export interface StackPull {
 /** How the agent fetches a pull request's head that is not in the repository yet, in the prompt's words. */
 function fetchWords(pull: StackPull): string {
   if (!pull.host) return fill(part('fetch'), { remote: 'origin', ref: `pull/${pull.number}/head` })
-  return pull.fetch ? fill(part('fetch'), pull.fetch) : fill(part('fetch unknown'), { host: pull.host })
+  if (pull.fetch && safeGitArg(pull.fetch.remote) && safeGitArg(pull.fetch.ref)) {
+    return fill(part('fetch'), pull.fetch)
+  }
+  return fill(part('fetch unknown'), { host: codeHostWords(pull) })
 }
 
 export interface StackSeat {
@@ -62,16 +65,16 @@ const NOT_KNOWN = 'not known to Hobkin: work it out with git'
 
 /** The prompt for a change, with every place filled. */
 export function stackPrompt(facts: StackFacts): string {
-  const known = (value: string | null) => value ?? NOT_KNOWN
+  const known = (value: string | null) => (value == null ? NOT_KNOWN : untrustedInline(value))
   const host = codeHostWords(facts.pull)
   const pull = facts.pull
-    ? fill(part('pull'), { number: String(facts.pull.number), address: facts.pull.address, author: facts.pull.author ?? `an author ${host} did not name`, fetch: fetchWords(facts.pull) })
+    ? fill(part('pull'), { number: String(facts.pull.number), address: untrustedInline(facts.pull.address), author: facts.pull.author ? untrustedInline(facts.pull.author) : `an author ${host} did not name`, fetch: fetchWords(facts.pull) })
     : part('no pull')
-  const ending = fill(part(facts.kind), { project: facts.project ?? '' })
+  const ending = fill(part(facts.kind), { project: untrustedInline(facts.project ?? '', 128) })
   return fill(template.main, {
-    title: facts.title,
-    repository: facts.repository,
-    folder: known(facts.folder),
+    title: untrustedInline(facts.title),
+    repository: untrustedInline(facts.repository),
+    folder: facts.folder ?? NOT_KNOWN,
     start: known(facts.start),
     head: known(facts.head),
     branch: known(facts.branch),

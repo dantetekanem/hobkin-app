@@ -20,7 +20,7 @@ export function requestedBy(description: string): string[] {
   const line = description.split('\n').find((entry) => /requested by/i.test(entry))
   if (!line) return []
   const asked = line.slice(line.search(/requested by/i)).split(/modified by/i)[0]!
-  return asked.match(EMAIL) ?? []
+  return (asked.match(EMAIL) ?? []).filter((address) => !address.startsWith('-'))
 }
 
 export function whosePull({ author, description }: { author: string | null; description: string }, { viewer, emails = [], agents = [] }: WhoIsMe): PullOwner {

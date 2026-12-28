@@ -49,6 +49,8 @@ test('a lookup that cannot run keeps nothing; none is made without a finder or f
   assert.equal(await none.find('ana@example.invalid'), null)
   const plain = finder(t, { 'odd@example.invalid': { id: 'a/../b', name: 'Odd' } })
   assert.equal(await plain.find('not an email'), null)
+  assert.equal(await plain.find('--help@example.invalid'), null)
+  assert.equal(await plain.find('-o@example.invalid'), null)
   assert.deepEqual([none.asked, plain.asked], [[], []])
   assert.deepEqual(await plain.find('odd@example.invalid'), { name: 'Odd' })
 })

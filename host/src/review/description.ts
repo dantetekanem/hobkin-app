@@ -1,7 +1,10 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { lookup } from 'node:dns/promises'
-import { BlockList, isIP } from 'node:net'
+import http from 'node:http'
+import https from 'node:https'
+import net, { BlockList, isIP } from 'node:net'
 import { join } from 'node:path'
+import tls from 'node:tls'
 import { describedMarkdown, descriptionImages } from '#shared/review/description.ts'
 import { reviewFolder, targetOfReviewId } from '#shared/review/ids.ts'
 import { sha256 } from '#shared/review/sha256.ts'
@@ -95,8 +98,151 @@ function publicAddress(address: string): boolean {
   return version === 6 && globalV6.check(address, 'ipv6') && !nonPublic.check(address, 'ipv6')
 }
 
+function pinnedRequest(
+  url: URL,
+  ip: string,
+  headers: Record<string, string>,
+  signal?: AbortSignal,
+): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason ?? new DOMException('The operation was aborted.', 'AbortError'))
+      return
+    }
+    const isHttps = url.protocol === 'https:'
+    const hostname = url.hostname.replace(/^\[|\]$/g, '')
+    const port = url.port ? Number(url.port) : (isHttps ? 443 : 80)
+    const hostHeader = url.port ? `${url.hostname}:${url.port}` : url.hostname
+    const requestFn = isHttps ? https.request : http.request
+    const req = requestFn(
+      {
+        hostname,
+        port,
+        path: `${url.pathname}${url.search}`,
+        method: 'GET',
+        headers: { ...headers, host: hostHeader },
+        createConnection: isHttps
+          ? () => tls.connect({ host: ip, port, ...(isIP(hostname) ? {} : { servername: hostname }) })
+          : () => net.connect({ host: ip, port }),
+      },
+      (res) => {
+        const outHeaders = new Headers()
+        for (const [key, value] of Object.entries(res.headers)) {
+          if (Array.isArray(value)) {
+            for (const item of value) outHeaders.append(key, item)
+          } else if (value !== undefined) {
+            outHeaders.set(key, value)
+          }
+        }
+        const status = res.statusCode ?? 502
+        if (status === 204 || status === 304) {
+          signal?.removeEventListener('abort', onAbort)
+          res.destroy()
+          resolve(new Response(null, { status, headers: outHeaders }))
+          return
+        }
+        let settled = false
+        let streamController: ReadableStreamDefaultController<Uint8Array> | null = null
+        const finishError = (err: unknown) => {
+          if (settled) return
+          settled = true
+          signal?.removeEventListener('abort', onAbort)
+          streamController?.error(err)
+          res.destroy()
+          req.destroy()
+        }
+        const onStreamAbort = () => finishError(signal?.reason ?? new DOMException('The operation was aborted.', 'AbortError'))
+        signal?.removeEventListener('abort', onAbort)
+        signal?.addEventListener('abort', onStreamAbort, { once: true })
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            streamController = controller
+            res.on('data', (chunk: Buffer | Uint8Array) => {
+              if (!settled) controller.enqueue(chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk))
+            })
+            res.on('end', () => {
+              if (settled) return
+              settled = true
+              signal?.removeEventListener('abort', onStreamAbort)
+              controller.close()
+            })
+            res.on('error', finishError)
+            res.on('close', () => {
+              if (!settled && !res.complete) finishError(new Error('Image response closed before completion.'))
+            })
+          },
+          cancel() {
+            if (settled) return
+            settled = true
+            signal?.removeEventListener('abort', onStreamAbort)
+            res.destroy()
+            req.destroy()
+          },
+        })
+        resolve(new Response(stream, { status, headers: outHeaders }))
+      },
+    )
+    const onAbort = () => {
+      const reason = signal?.reason ?? new DOMException('The operation was aborted.', 'AbortError')
+      req.destroy(reason instanceof Error ? reason : new Error(String(reason)))
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+    req.on('error', (err) => {
+      signal?.removeEventListener('abort', onAbort)
+      reject(err)
+    })
+    req.end()
+  })
+}
+
+/**
+ * Fetches `url` by connecting directly to one of its pre-validated IP `addresses` so DNS cannot rebind between
+ * validation and socket connection. Preserves the original `Host` header and TLS SNI/certificate hostname.
+ */
+export async function pinnedFetch(
+  url: URL,
+  addresses: readonly string[],
+  init: { headers: Record<string, string>; signal?: AbortSignal },
+): Promise<Response> {
+  let lastError: unknown
+  for (const ip of addresses) {
+    try {
+      return await pinnedRequest(url, ip, init.headers, init.signal)
+    } catch (error) {
+      lastError = error
+      if (init.signal?.aborted) throw error
+    }
+  }
+  throw lastError ?? new Unavailable('The image could not be fetched.')
+}
+
+async function readCappedBytes(answer: Response, limit: number): Promise<Buffer> {
+  if (!answer.body) {
+    const bytes = Buffer.from(await answer.arrayBuffer())
+    if (bytes.length > limit) throw new Unavailable('The image is too large to show here.')
+    return bytes
+  }
+  const reader = answer.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > limit) {
+        await reader.cancel().catch(() => {})
+        throw new Unavailable('The image is too large to show here.')
+      }
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  return Buffer.concat(chunks, total)
+}
+
 export function descriptionHandlers(seat: DescriptionSeat): Pick<HostHandlers, 'review.description-brief' | 'review.description-image'> {
-  const doFetch = seat.fetch ?? fetch
   const resolve = seat.resolve ?? (async (hostname: string) => (await lookup(hostname, { all: true })).map(({ address }) => address))
   /** Briefs being made now, by review, so two presses ask the model once. */
   const making = new Map<string, Promise<{ text: string; at: string; cached: boolean }>>()
@@ -151,20 +297,32 @@ export function descriptionHandlers(seat: DescriptionSeat): Pick<HostHandlers, '
       const headers: Record<string, string> = { accept: 'image/*' }
       const token = githubs(url) ? await seat.token?.() : null
       if (token) headers.authorization = `token ${token}`
-      const answer = await doFetch(url.href, { headers, redirect: 'manual', signal: AbortSignal.timeout(30_000) })
+      const signal = AbortSignal.timeout(30_000)
+      const answer = seat.fetch
+        ? await seat.fetch(url.href, { headers, redirect: 'manual', signal })
+        : await pinnedFetch(url, addresses, { headers, signal })
       const next = answer.status >= 300 && answer.status < 400 ? answer.headers.get('location') : null
       if (next) {
+        await answer.body?.cancel().catch(() => {})
         url = new URL(next, url)
         if (url.protocol !== 'https:' && url.protocol !== 'http:') break
         continue
       }
-      if (!answer.ok) throw new Unavailable(`The image could not be fetched: its server answered ${answer.status}.`)
+      if (!answer.ok) {
+        await answer.body?.cancel().catch(() => {})
+        throw new Unavailable(`The image could not be fetched: its server answered ${answer.status}.`)
+      }
       const type = (answer.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase()
-      if (!type.startsWith('image/')) throw new Unavailable('That address is not an image.')
+      if (!type.startsWith('image/')) {
+        await answer.body?.cancel().catch(() => {})
+        throw new Unavailable('That address is not an image.')
+      }
       const size = Number(answer.headers.get('content-length') ?? 0)
-      if (size > IMAGE_MOST) throw new Unavailable('The image is too large to show here.')
-      const bytes = Buffer.from(await answer.arrayBuffer())
-      if (bytes.length > IMAGE_MOST) throw new Unavailable('The image is too large to show here.')
+      if (size > IMAGE_MOST) {
+        await answer.body?.cancel().catch(() => {})
+        throw new Unavailable('The image is too large to show here.')
+      }
+      const bytes = await readCappedBytes(answer, IMAGE_MOST)
       return `data:${type};base64,${bytes.toString('base64')}`
     }
     throw new Unavailable('The image could not be fetched: it moved too many times.')

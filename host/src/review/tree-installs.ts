@@ -17,15 +17,27 @@ import { runProgram, type ProgramRun, type RunOptions } from '../../../packages/
 export type GitRun = (cwd: string, ...args: string[]) => Promise<string>
 export type ProgramRunner = (program: string, args: readonly string[], options: RunOptions) => Promise<ProgramRun>
 
-/** A JavaScript lockfile, and the frozen install its own package manager does. The first a folder holds is the one. */
+/** A JavaScript lockfile, and the frozen install its own package manager does, with lifecycle scripts disabled. */
 export const JS_LOCKFILES: readonly { file: string; command: readonly string[] }[] = [
-  { file: 'bun.lock', command: ['bun', 'install', '--frozen-lockfile'] },
-  { file: 'bun.lockb', command: ['bun', 'install', '--frozen-lockfile'] },
-  { file: 'package-lock.json', command: ['npm', 'ci'] },
-  { file: 'pnpm-lock.yaml', command: ['pnpm', 'install', '--frozen-lockfile'] },
+  { file: 'bun.lock', command: ['bun', 'install', '--frozen-lockfile', '--ignore-scripts'] },
+  { file: 'bun.lockb', command: ['bun', 'install', '--frozen-lockfile', '--ignore-scripts'] },
+  { file: 'package-lock.json', command: ['npm', 'ci', '--ignore-scripts'] },
+  { file: 'pnpm-lock.yaml', command: ['pnpm', 'install', '--frozen-lockfile', '--ignore-scripts'] },
   { file: 'yarn.lock', command: ['yarn', 'install', '--immutable'] },
 ]
-const GEMFILE_LOCK = 'Gemfile.lock'
+
+const SENSITIVE_INSTALL_ENV = /^(?:HOBKIN_|GH_TOKEN$|GITHUB_TOKEN$|NPM_TOKEN$|NODE_AUTH_TOKEN$|SSH_AUTH_SOCK$|AWS_ACCESS_KEY_ID$|AWS_SECRET_ACCESS_KEY$|AWS_SESSION_TOKEN$|GOOGLE_APPLICATION_CREDENTIALS$)|(?:^|_)(?:API_KEY|ACCESS_TOKEN|AUTH_TOKEN|REFRESH_TOKEN|SECRET|PASSWORD|PRIVATE_KEY)$/i
+
+/** Scrubs Hobkin control tokens and host credentials before running a package manager, and disables lifecycle scripts. */
+export function installEnv(inherited: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const clean: NodeJS.ProcessEnv = {}
+  for (const [key, value] of Object.entries(inherited)) {
+    if (value !== undefined && !SENSITIVE_INSTALL_ENV.test(key)) clean[key] = value
+  }
+  clean.npm_config_ignore_scripts = 'true'
+  clean.YARN_ENABLE_SCRIPTS = 'false'
+  return clean
+}
 
 /** How long one install may take. */
 export const INSTALL_TIMEOUT_MS = 5 * 60_000
@@ -57,7 +69,6 @@ export async function lockfilesIn(root: string, depth = DEPTH): Promise<{ dir: s
     const names = new Set(entries.map(entry => entry.name))
     const js = JS_LOCKFILES.find(({ file }) => names.has(file))
     if (js) found.push({ dir, file: js.file })
-    if (names.has(GEMFILE_LOCK)) found.push({ dir, file: GEMFILE_LOCK })
     if (left === 0) return
     const folders = entries.filter(entry => entry.isDirectory()).map(entry => entry.name).sort()
     for (const name of folders) {
@@ -98,21 +109,13 @@ export async function readyInstalls({ repo, tree, kept, git, run = runProgram, e
 
   const lockfiles = await lockfilesIn(tree)
   // A project with no JavaScript lockfile at its top still borrows the folder's install there, as it always has.
-  if (!lockfiles.some(({ dir, file }) => dir === '' && file !== GEMFILE_LOCK)) await linkModules({ from: join(repo, 'node_modules'), to: join(tree, 'node_modules'), tree, dir: '', git })
+  if (!lockfiles.some(({ dir }) => dir === '')) await linkModules({ from: join(repo, 'node_modules'), to: join(tree, 'node_modules'), tree, dir: '', git })
 
+  const scrubbedEnv = installEnv(env)
   for (const { dir, file } of lockfiles) {
     const key = dir ? `${dir}/${file}` : file
     const hash = await hashOf(join(tree, dir, file))
     if (!hash) continue
-
-    if (file === GEMFILE_LOCK) {
-      const result = await bundle({ tree, dir, hash, before: done[key], run, env })
-      if (result) {
-        done[key] = result
-        tell(result.line)
-      }
-      continue
-    }
 
     const modules = join(tree, dir, 'node_modules')
     const lends = await hashOf(join(repo, dir, file)) === hash && await exists(join(repo, dir, 'node_modules'))
@@ -129,29 +132,12 @@ export async function readyInstalls({ repo, tree, kept, git, run = runProgram, e
       continue
     }
     const command = JS_LOCKFILES.find((lockfile) => lockfile.file === file)!.command
-    done[key] = await install({ tree, dir, file, hash, command, modules, run, env, git })
+    done[key] = await install({ tree, dir, file, hash, command, modules, run, env: scrubbedEnv, git })
     tell(done[key].line)
   }
 
   await writeKept(kept, done)
   return lines
-}
-
-/** Ruby: what the change's lockfile names is in the Ruby's gems, or `bundle install` puts in what is missing, once per lockfile. */
-async function bundle({ tree, dir, hash, before, run, env }: { tree: string; dir: string; hash: string; before: Done | undefined; run: ProgramRunner; env: NodeJS.ProcessEnv }): Promise<Done | null> {
-  const cwd = join(tree, dir)
-  const bundled = { ...env, BUNDLE_GEMFILE: join(cwd, 'Gemfile'), BUNDLE_FROZEN: 'true' }
-  const checked = await run('bundle', ['check'], { cwd, env: bundled, timeoutMs: 60_000, group: true })
-  if (checked.started && checked.code === 0) return null
-  if (!checked.started) return { hash, installed: false, ok: false, line: `The change's gems could not be checked: bundle is not on this host's PATH (${checked.reason}).` }
-  if (before?.hash === hash && !before.ok) return before
-
-  const ran = await run('bundle', ['install'], { cwd, env: bundled, timeoutMs: INSTALL_TIMEOUT_MS, group: true, maxBytes: 200_000, overflow: 'tail' })
-  const where = dir ? ` in ${dir}` : ''
-  if (!ran.started) return { hash, installed: false, ok: false, line: `The change's gems could not be installed${where}: ${ran.reason}.` }
-  if (ran.timedOut) return { hash, installed: false, ok: false, line: `Installing the change's gems${where} (bundle install) stopped after ${INSTALL_TIMEOUT_MS / 60_000} minutes.` }
-  if (ran.code !== 0) return { hash, installed: false, ok: false, line: `Installing the change's gems${where} (bundle install) failed: ${lastWords(ran.tail)}` }
-  return { hash, installed: false, ok: true, line: `Installed the change's gems${where} (bundle install, ${Math.round(ran.seconds)} s).` }
 }
 
 /** The checkout's own install of one folder's packages, from its lockfile, frozen. A lockfile the install changed is put back. */

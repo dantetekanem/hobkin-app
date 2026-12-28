@@ -157,7 +157,62 @@ test('a request says a width that a picture can have, or none', () => {
   const request = { type: 'file_request', file_id: '0123456789abcdef' }
   checkFileControl(request)
   checkFileControl({ ...request, width: 1_320 })
-  for (const width of [0, -1, 1.5, '1320', null]) assert.throws(() => checkFileControl({ ...request, width }))
+  for (const width of [0, -1, 1.5, 4_097, Number.MAX_SAFE_INTEGER, '1320', null]) assert.throws(() => checkFileControl({ ...request, width }))
+})
+
+test('user-authored phone messages cannot mint host file capabilities and CLI/backup credentials are denied', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'hobkin-remote-sec-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const customHome = join(root, 'custom-hobkin-data')
+  const customBackups = join(root, 'custom-hobkin-backups')
+  for (const rel of [
+    '.pi/agent/auth.json',
+    '.codex/auth.json',
+    '.gemini/oauth_creds.json',
+    '.claude.json',
+    '.hobkin-backups/snap.zip',
+    'custom-hobkin-data/voice.json',
+    'custom-hobkin-data/client/host.json',
+    'custom-hobkin-backups/snap.zip',
+    'Docs/notes.txt',
+  ]) {
+    const p = join(root, rel)
+    mkdirSync(join(p, '..'), { recursive: true })
+    writeFileSync(p, '{"secret":true}')
+  }
+  const files = new RemoteFiles({ home: root, dataRoot: customHome, backupsDir: customBackups })
+  for (const blocked of [
+    '~/.pi/agent/auth.json',
+    '~/.codex/auth.json',
+    '~/.gemini/oauth_creds.json',
+    '~/.claude.json',
+    '~/.hobkin-backups/snap.zip',
+    join(customHome, 'voice.json'),
+    join(customHome, 'client/host.json'),
+    join(customBackups, 'snap.zip'),
+  ]) {
+    assert.equal(files.authorizePath(blocked), null, `expected sensitive path denied: ${blocked}`)
+  }
+  assert.ok(files.authorizePath('~/Docs/notes.txt'), 'normal doc stays allowed for assistant replies')
+
+  const contents = new RemoteContents({
+    snapshot: () => ({
+      messages: [
+        { id: 'u1', role: 'user', content: 'Please read [notes](~/Docs/notes.txt) and ~/.pi/agent/auth.json' },
+        { id: 'a1', role: 'assistant', content: 'Shared [notes](~/Docs/notes.txt) and [nope](~/.pi/agent/auth.json)' },
+      ],
+    }),
+    mainThread: () => 't1',
+    activity: () => [],
+    readHobkin: async () => ({ hobkin: {} as never, turns: [] }),
+    readLaunch: async () => ({ id: 'launch', tiers: [], folders: [] }),
+    changed: () => {},
+    files,
+  })
+  const [userItem, assistantItem] = contents.read('chat/main')!.items as readonly ChatItem[]
+  assert.equal(userItem?.files, undefined, 'user-authored message must never mint host file tokens')
+  assert.equal(assistantItem?.files?.length, 1, 'assistant message mints only non-sensitive file')
+  assert.equal(assistantItem?.files?.[0]?.name, 'notes.txt')
 })
 
 test('paced file transfers enforce the 8-chunk in-flight window and stop on cancel', async (t) => {

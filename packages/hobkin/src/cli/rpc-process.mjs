@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { redactSecrets } from './feedback/draft.mjs';
 import { atUtilityPriority, canRun } from './priority.mjs';
 
 export const clean = value => String(value ?? '').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '');
@@ -167,7 +168,7 @@ export function startRpcProcess({
       fail(error);
     }
   });
-  child.stderr.on('data', chunk => { stderr = (stderr + clean(chunk)).slice(-2000); });
+  child.stderr.on('data', chunk => { stderr = redactSecrets((stderr + clean(chunk)).slice(-2000)); });
   child.stdin.on('error', error => { if (!stopping) fail(error); });
   child.on('error', fail);
   if (ipc) child.on('message', record => {
@@ -187,7 +188,7 @@ export function startRpcProcess({
   child.on('exit', markExited);
   child.on('close', (code, signal) => {
     markExited();
-    const error = failure ?? Error(`${name} exited before completion (${code ?? signal}). ${stderr}`);
+    const error = failure ?? Error(`${name} exited before completion (${code ?? signal}). ${redactSecrets(stderr)}`);
     for (const waiter of pending.values()) waiter.reject(error);
     pending.clear();
     closed.resolve({ code, signal, error });

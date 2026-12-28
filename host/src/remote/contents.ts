@@ -376,7 +376,9 @@ export class RemoteContents {
     if (known?.raw === words) return known.item
     const said = role === 'user' ? senderIn(words) : null
     const brought = role === 'user' && !said ? this.#brought(words) : null
-    const text = remoteText(brought?.words ?? said?.text ?? words, this.files)
+    // User-authored messages from the phone may only attach files the phone itself uploaded (#brought),
+    // never mint new host file capabilities from arbitrary paths typed into the message.
+    const text = remoteText(brought?.words ?? said?.text ?? words, role !== 'user' || said !== null ? this.files : undefined)
     const files = [...(brought?.files ?? []), ...(text?.files ?? [])]
     const own = role === 'user' && !said ? this.sent.of(agent, id, words, more.at, more.images, noteId) : undefined
     const content: Said = { id, role: said?.role ?? role, text: text?.text ?? '' }

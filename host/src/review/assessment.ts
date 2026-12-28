@@ -528,7 +528,7 @@ function lostReviewLink(tree: string, common: string): boolean {
  * own trees do. Then it gets the packages the change needs (`tree-installs.ts`): the folder's own installs where its
  * lockfiles are the change's, and an install of its own where they are not, with what was installed said.
  */
-export async function readyReviewTree({ repo, tree, head, git = gitIn, log, say }: { repo: string; tree: string; head: string; git?: GitRun; log?: (line: string) => void; say?: (line: string) => void }): Promise<string> {
+export async function readyReviewTree({ repo, tree, head, git = gitIn, log, say, skipInstalls = false }: { repo: string; tree: string; head: string; git?: GitRun; log?: (line: string) => void; say?: (line: string) => void; skipInstalls?: boolean }): Promise<string> {
   if (resolve(tree) === resolve(repo)) throw new Error('A review tree is never the project’s own folder.')
   if (existsSync(tree) && !isLinkedTree(tree)) throw new Error(`${tree} is not a review worktree, so it is left alone.`)
   const atHead = async () => {
@@ -564,7 +564,9 @@ export async function readyReviewTree({ repo, tree, head, git = gitIn, log, say 
     await git(repo, 'worktree', 'add', '--quiet', '--detach', tree, head)
     await atHead()
   }
-  for (const line of await readyInstalls({ repo, tree, kept: `${tree}.installs.json`, git, say })) log?.(`Review tree ${tree}: ${line}`)
+  if (!skipInstalls) {
+    for (const line of await readyInstalls({ repo, tree, kept: `${tree}.installs.json`, git, say })) log?.(`Review tree ${tree}: ${line}`)
+  }
   return tree
 }
 
@@ -1105,7 +1107,7 @@ export class Assessments {
       if (hosted) {
         if (!base) throw new Error("The code host's review tree is fitted to the change, so it needs the commit the change starts from.")
         await readyHostTree({ tree: hosted, repo: from, base, head })
-      } else await readyReviewTree({ repo: from, tree, head, git: this.options.git ?? gitIn, log: this.options.log, ...(say ? { say } : {}) })
+      } else await readyReviewTree({ repo: from, tree, head, git: this.options.git ?? gitIn, log: this.options.log, skipInstalls: target.kind === 'pull', ...(say ? { say } : {}) })
       return await use(tree)
     } finally {
       release()

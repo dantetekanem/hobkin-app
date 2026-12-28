@@ -59,7 +59,8 @@ export function listNamed(name: unknown): ListName | null {
 export const chatList = (agentId: string): string => `chat/${agentId}`
 export const reportList = (reportId: string): string => `report/${reportId}`
 
-const isCount = (value: unknown, least = 0): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= least
+const isCount = (value: unknown, least = 0, most = Number.MAX_SAFE_INTEGER): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= least && value <= most
 const isWord = (value: unknown, most: number): value is string => typeof value === 'string' && value.length > 0 && value.length <= most && !/[\u0000-\u001f\u007f]/.test(value)
 
 /** Keys written one after another with nothing between them, as `have` and `order` are. */
@@ -97,7 +98,7 @@ const FILE_ERROR_CODES = new Set(['not_found', 'denied', 'too_large', 'unavailab
 export function checkFileControl(m: Record<string, unknown>): void {
   switch (m.type) {
     case 'file_request':
-      check(isFileId(m.file_id) && (m.width === undefined || isCount(m.width, 1)))
+      check(isFileId(m.file_id) && (m.width === undefined || isCount(m.width, 1, 4096)))
       break
     case 'file_cancel':
       break

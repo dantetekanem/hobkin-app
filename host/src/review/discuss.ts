@@ -5,7 +5,7 @@ import { conflictKey, conflictRequest, type ConflictRequest } from '#shared/revi
 import { reviewIdOf, targetOfReviewId } from '#shared/review/ids.ts'
 import type { ReviewStatus } from '#shared/review/status.ts'
 import { Unavailable, type HostHandlers } from '../commands.ts'
-import { codeHostWords, fill, readPromptFile, titled } from './agent-prompt.ts'
+import { codeHostWords, fill, readPromptFile, titled, untrustedInline } from './agent-prompt.ts'
 import { assessmentFolder } from './assessment.ts'
 import type { Reviews } from './reviews.ts'
 
@@ -72,22 +72,22 @@ function scoutsFile(root: string, id: string, head: string | null): string {
 
 /** The brief a review's agent starts with, for the review kept in the home at `root`, with every place filled. */
 export function discussBrief(id: string, facts: DiscussFacts, root: string): string {
-  const known = (value: string | null) => value ?? NOT_KNOWN
+  const known = (value: string | null) => (value == null ? NOT_KNOWN : untrustedInline(value))
   const host = codeHostWords(facts.pull)
   const pull = facts.pull
     ? fill(template.part('pull'), {
         number: String(facts.pull.number),
-        address: facts.pull.address,
-        author: facts.pull.author ?? `an author ${host} did not name`,
+        address: untrustedInline(facts.pull.address),
+        author: facts.pull.author ? untrustedInline(facts.pull.author) : `an author ${host} did not name`,
       })
     : template.part('no pull')
   const whose = facts.kind === 'own' && facts.pull ? 'own with pull' : facts.kind
   const ending = template.part(whose)
   return fill(template.main, {
     id,
-    title: facts.title,
-    repository: facts.repository,
-    folder: known(facts.folder),
+    title: untrustedInline(facts.title),
+    repository: untrustedInline(facts.repository),
+    folder: facts.folder ?? NOT_KNOWN,
     branch: known(facts.branch),
     head: known(facts.head),
     start: known(facts.start),

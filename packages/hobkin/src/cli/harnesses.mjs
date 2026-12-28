@@ -15,6 +15,7 @@ import { FORCE_AT_PERCENT } from './compaction.mjs';
 import { compactionLog } from './pi-compaction.mjs';
 import { providerExtensionBinding } from './provider-extensions.mjs';
 import { clean, startRpcProcess } from './rpc-process.mjs';
+import { redactSecrets } from './feedback/draft.mjs';
 import { createTurnMetrics } from './turn-metrics.mjs';
 import { googleAiUltraAllowance, isRoutineAttempt, quotaWait, routineAttempt } from './routine-failure.mjs';
 import { quotaSignal } from './quota-signal.mjs';
@@ -993,7 +994,7 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
     }
     // A side extension's bug says nothing about the work, so it goes in the report instead of ending the run.
     if (record.type === 'extension_error') {
-      extensionErrors.add(clean(`${record.extensionPath ?? 'An extension'} (${record.event ?? 'event'}): ${record.error ?? 'handler failed'}`));
+      extensionErrors.add(redactSecrets(clean(`${record.extensionPath ?? 'An extension'} (${record.event ?? 'event'}): ${record.error ?? 'handler failed'}`)));
     }
     if (record.type === 'agent_start' || record.type === 'agent_settled') {
       leadSettled = record.type === 'agent_settled';
@@ -1219,7 +1220,7 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
     }
   } catch (error) {
     result.status = (child.failure ?? error).interrupted ? 'interrupted' : 'failed';
-    result.error = clean((child.failure ?? error).message).slice(0, 2000);
+    result.error = redactSecrets(clean((child.failure ?? error).message)).slice(0, 2000);
     if (child.failure || result.status !== 'failed') delete result.handoff;
     else if (modelFailed && assistant?.stopReason === 'error' && !request.signal?.aborted) {
       const signal = quotaSignal(assistant, now());

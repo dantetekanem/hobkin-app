@@ -33,7 +33,7 @@ test('Bun GUI discovery ignores relative PATH and preserves explicit flags', (t)
   }
   // The review names the files, so a script's own files and folders go, and so does every flag that does not only shape
   // the run: one that watches never ends, and one that writes snapshots or a report changes the checkout (spec 087).
-  for (const args of ['other.test.ts ./test', '--watch', '--update-snapshots', '--reporter-outfile report.xml', '--coverage']) {
+  for (const args of ['other.test.ts ./test', '--watch', '--update-snapshots', '--reporter-outfile report.xml', '--coverage', '--preload ./evil.ts', '-r ./evil.ts', '--preload=./evil.ts']) {
     writeFileSync(join(dir, 'package.json'), JSON.stringify({ scripts: { test: `bun test --timeout 4000 ${args}` } }))
     assert.deepEqual(detectRunbooks(dir)[0]?.command.slice(1), ['test', '--timeout', '4000'], args)
   }
@@ -65,4 +65,31 @@ test('installed Bun runs a Rails repository’s script tests and skipped files p
   assert.match(skipped?.not_run ?? '', /only skipped/)
   assert.ok(result.runs.some((run) => run.tests.length === 1 && run.tests[0] === 'test/active.test.ts' && run.exit_code === 0 && !run.not_run))
   assert.equal(git('status', '--porcelain'), '')
+})
+
+test('proof testEnv strips HOBKIN_* and credential env vars before running repository tests', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'proof-bun-env-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  mkdirSync(join(dir, 'test'))
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ scripts: { test: 'bun test' } }))
+  writeFileSync(
+    join(dir, 'test/env.test.ts'),
+    "import { test, expect } from 'bun:test'; test('no secrets', () => { expect(process.env.HOBKIN_MCP_TOKEN).toBeUndefined(); expect(process.env.GH_TOKEN).toBeUndefined(); expect(process.env.OPENAI_API_KEY).toBeUndefined(); })\n",
+  )
+  const git = (...args: string[]) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@invalid', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { encoding: 'utf8' }).trim()
+  git('init', '--quiet'); git('add', '.'); git('commit', '--quiet', '-m', 'fixture')
+  const prev = { HOBKIN_MCP_TOKEN: process.env.HOBKIN_MCP_TOKEN, GH_TOKEN: process.env.GH_TOKEN, OPENAI_API_KEY: process.env.OPENAI_API_KEY }
+  t.after(() => {
+    for (const [k, v] of Object.entries(prev)) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+  })
+  process.env.HOBKIN_MCP_TOKEN = 'secret-mcp-token'
+  process.env.GH_TOKEN = 'gho_secret'
+  process.env.OPENAI_API_KEY = 'sk-secret'
+  const books = detectRunbooks(dir)
+  const result = await runProof({ cwd: dir, head: git('rev-parse', 'HEAD'), nodes: [], candidates: {}, runbook: books, diffs: [], doublePatterns: [], changedTests: ['test/env.test.ts'] })
+  const run = result.runs.find((entry) => entry.tests.length === 1 && entry.tests[0] === 'test/env.test.ts')
+  assert.equal(run?.outcome, 'passed')
 })

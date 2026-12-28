@@ -43,13 +43,12 @@ import { isOut, Subagents } from './remote/subagents.ts'
 import { RemoteFiles } from './remote/files.ts'
 import { PhoneFiles } from './remote/uploads.ts'
 import { RelayDay } from './remote/allowance.ts'
-import { launchItem, startFor, type LaunchSources } from './remote/launch.ts'
+import { launchItem, legacyStartFolder, startFor, type LaunchSources } from './remote/launch.ts'
 import { Once } from './remote/once.ts'
 import type { PhoneSeat } from './remote/phone.ts'
 import type { ApplePush } from './remote/apple-push.ts'
 import { PhoneNotices, type PhoneNoticesOptions } from './remote/notices.ts'
-import { join, sep } from 'node:path'
-import { readProjects } from 'hobkin/src/cli/work/store.mjs'
+import { join } from 'node:path'
 import { offlineVerifier } from 'hobkin/src/cli/work/offline-readiness.mjs'
 import { loadConfig, nativeBrowserEnabled, setNativeBrowser } from 'hobkin/src/cli/config.mjs'
 import { routineBrowserForAgent, routineBrowserForToken } from 'hobkin/src/cli/routine-browser.mjs'
@@ -2236,7 +2235,12 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       changed: () => voiceBridge?.phoneListsChanged(),
     }),
     changed: () => voiceBridge?.phoneListsChanged(),
-    files: new RemoteFiles({ secret: () => remoteOwner?.identity.fileSecret ?? null, fromPhone: () => phoneFiles.folder }),
+    files: new RemoteFiles({
+      dataRoot: dataRootPath,
+      backupsDir: options.backupsDir ?? `${root}-backups`,
+      secret: () => remoteOwner?.identity.fileSecret ?? null,
+      fromPhone: () => phoneFiles.folder,
+    }),
   })
   const phoneSeat: PhoneSeat = {
     read: (list) => phoneContents.read(list),
@@ -2399,27 +2403,9 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     const homePath = homedir()
     const homeReal = realpathSync(homePath)
     let candidateCwd = homeReal
-    const rawCwd = args.cwd?.trim()
-    if (rawCwd) {
-      let resolvedInput = rawCwd
-      if (rawCwd === '~') {
-        resolvedInput = homePath
-      } else if (rawCwd.startsWith('~/')) {
-        resolvedInput = join(homePath, rawCwd.slice(2))
-      } else if (!rawCwd.startsWith('/')) {
-        let matchedProject: string | null = null
-        try {
-          const match = readProjects(dataRootPath).find(
-            (proj) => proj.state === 'chosen' && proj.path && proj.slug.toLowerCase() === rawCwd.toLowerCase(),
-          )
-          if (match?.path) matchedProject = match.path
-        } catch { /* ignore empty project store */ }
-        resolvedInput = matchedProject ?? join(homePath, rawCwd)
-      }
-      const real = realpathSync(resolvedInput)
-      if (real !== homeReal && !real.startsWith(`${homeReal}${sep}`)) {
-        throw Error('Folder must be inside home directory')
-      }
+    const resolvedFolder = legacyStartFolder(args.cwd, (await launchSources()).projects)
+    if (resolvedFolder !== '~') {
+      const real = realpathSync(resolvedFolder)
       if (!statSync(real).isDirectory()) {
         throw Error('Folder does not exist')
       }

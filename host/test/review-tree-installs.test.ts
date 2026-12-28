@@ -4,7 +4,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'n
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { ProgramRun } from '../../packages/change-review/src/git.ts'
-import { lockfilesIn, readyInstalls, type ProgramRunner } from '../src/review/tree-installs.ts'
+import { installEnv, lockfilesIn, readyInstalls, type ProgramRunner } from '../src/review/tree-installs.ts'
 import { temporaryDirectory } from './support.ts'
 
 const git = async (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
@@ -75,8 +75,8 @@ test('a change that updates a dependency gets its packages installed in the chec
   })
   const { run, ran } = programs()
   const said = await readyInstalls({ repo, tree, kept, git, run })
-  assert.deepEqual(ran, ['bun install --frozen-lockfile'])
-  assert.deepEqual(said, ["Installed the change's packages in the review's checkout (bun install --frozen-lockfile, 14 s)."])
+  assert.deepEqual(ran, ['bun install --frozen-lockfile --ignore-scripts'])
+  assert.deepEqual(said, ["Installed the change's packages in the review's checkout (bun install --frozen-lockfile --ignore-scripts, 14 s)."])
   // The nested package's lockfile is the folder's, so it still borrows.
   assert.ok(lstatSync(join(tree, 'packages/inner/node_modules/zod')).isSymbolicLink())
 
@@ -91,7 +91,7 @@ test('an install that fails, or runs out of time, says so with its last words, a
     execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qam', 'bump'], { cwd: tree })
   })
   const { run, ran } = programs(() => ({ code: 1, tail: 'resolving...\nerror: lockfile had changes, but lockfile is frozen' }))
-  const failed = ["Installing the change's packages (bun install --frozen-lockfile) failed: resolving... error: lockfile had changes, but lockfile is frozen"]
+  const failed = ["Installing the change's packages (bun install --frozen-lockfile --ignore-scripts) failed: resolving... error: lockfile had changes, but lockfile is frozen"]
   assert.deepEqual(await readyInstalls({ repo, tree, kept, git, run }), failed)
   // Said again for the review that needs it, and not run again.
   assert.deepEqual(await readyInstalls({ repo, tree, kept, git, run }), failed)
@@ -102,7 +102,7 @@ test('an install that fails, or runs out of time, says so with its last words, a
     execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qam', 'bump'], { cwd: tree })
   })
   const timing = programs(() => ({ timedOut: true, code: 143 }))
-  assert.deepEqual(await readyInstalls({ ...slow, git, run: timing.run }), ["Installing the change's packages (bun install --frozen-lockfile) stopped after 5 minutes."])
+  assert.deepEqual(await readyInstalls({ ...slow, git, run: timing.run }), ["Installing the change's packages (bun install --frozen-lockfile --ignore-scripts) stopped after 5 minutes."])
 })
 
 test("an install that changes the change's lockfile has it put back, and says so", async (t) => {
@@ -119,19 +119,32 @@ test("an install that changes the change's lockfile has it put back, and says so
   assert.equal(readFileSync(join(tree, 'bun.lock'), 'utf8'), 'lock: top 5')
 })
 
-test('Ruby: gems the change needs that are missing are installed once, and a bundle already complete runs nothing more', async (t) => {
+test('Gemfile.lock does not execute unsandboxed bundle during tree setup, and installEnv strips host credentials and disables lifecycle scripts', async (t) => {
   const { repo, tree, kept } = project(t, (tree) => {
     writeFileSync(join(tree, 'Gemfile'), "source 'https://rubygems.org'\n")
     writeFileSync(join(tree, 'Gemfile.lock'), 'GEM\n  specs:\n    rack (3.2.4)\n')
     execFileSync('git', ['add', '.'], { cwd: tree })
     execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'gems'], { cwd: tree })
   })
-  let complete = false
-  const { run, ran } = programs((_, args) => (args[0] === 'check' ? { code: complete ? 0 : 1 } : {}))
-  assert.deepEqual(await readyInstalls({ repo, tree, kept, git, run }), ["Installed the change's gems (bundle install, 14 s)."])
-  assert.deepEqual(ran, ['bundle check', 'bundle install'])
-  complete = true
+  const { run, ran } = programs()
   assert.deepEqual(await readyInstalls({ repo, tree, kept, git, run }), [])
-  assert.deepEqual(ran, ['bundle check', 'bundle install', 'bundle check'])
+  assert.deepEqual(ran, [])
   assert.equal(existsSync(join(tree, 'Gemfile.lock')), true)
+
+  const scrubbed = installEnv({
+    PATH: '/usr/bin',
+    HOBKIN_MCP_TOKEN: 'secret-mcp',
+    HOBKIN_HOME: '/Users/someone/.hobkin',
+    GH_TOKEN: 'gho_secret',
+    OPENAI_API_KEY: 'sk-secret',
+    SSH_AUTH_SOCK: '/tmp/ssh.sock',
+    LANG: 'en_US.UTF-8',
+  })
+  assert.equal(scrubbed.PATH, '/usr/bin')
+  assert.equal(scrubbed.LANG, 'en_US.UTF-8')
+  assert.equal(scrubbed.npm_config_ignore_scripts, 'true')
+  assert.equal(scrubbed.YARN_ENABLE_SCRIPTS, 'false')
+  for (const key of ['HOBKIN_MCP_TOKEN', 'HOBKIN_HOME', 'GH_TOKEN', 'OPENAI_API_KEY', 'SSH_AUTH_SOCK']) {
+    assert.equal(key in scrubbed, false, `${key} must be stripped from install env`)
+  }
 })

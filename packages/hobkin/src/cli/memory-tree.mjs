@@ -358,6 +358,9 @@ export function formatRoutineMemory(root, routineId, { private: includePrivate =
   } catch {
     schedule = null;
   }
+  if (!schedule && !includePrivate) {
+    return `Unknown routine id "${id}".`;
+  }
   const category = String(schedule?.category ?? 'general').trim().toLowerCase();
   if (PRIVATE_CATEGORIES.has(category) && !includePrivate) {
     return `Routine "${id}" is in private category "${category}" and is not available in this run.`;

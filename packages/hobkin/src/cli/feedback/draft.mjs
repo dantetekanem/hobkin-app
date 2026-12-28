@@ -39,6 +39,24 @@ const SECRET_PATTERNS = [
 ];
 /** The same shapes but the email's: what a memory is refused for (`memories.mjs`), where an email is not a secret. */
 export const SECRET_SHAPES = Object.freeze(SECRET_PATTERNS.filter(([, replacement]) => replacement !== '[email removed]').map(([pattern]) => pattern));
+
+const ERROR_SECRET_PATTERNS = [
+  [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, '[private key removed]'],
+  [/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+:[^\s/@]*@/gi, '$1[redacted]@'],
+  [/([?&](?:access_token|token|key|api_key|apikey|secret|password|passwd|signature|sig|auth|code)=)[^&#\s]+/gi, '$1[redacted]'],
+  [/\b(?:[\w-]*(?:password|passwd|pwd|secret|token|api[-_]?key|apikey|authorization|cookie|set-cookie|credential|private[-_]?key|access[-_]?key)[\w-]*)\s*[:=]\s*(?:(?:bearer|basic)\s+)?[^\s&,;"']+/gi, '[secret redacted]'],
+  [/\b(?:bearer|basic)\s+[A-Za-z0-9+/_=.-]{8,}/gi, '[token redacted]'],
+  [KNOWN_KEYS, '[key redacted]'],
+  [/\b(?:ya29\.[0-9A-Za-z_-]{10,}|[sprk]k_(?:live|test)_[A-Za-z0-9]{8,}|(?:sntrys|lin_api|ntn|secret)_[A-Za-z0-9_]{12,})/g, '[key redacted]'],
+  [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, '[token redacted]'],
+];
+
+/** Scrubs credential values from child stderr, extension errors, and failure text without altering paths, emails, or SHAs. */
+export function redactSecrets(text) {
+  let result = String(text ?? '');
+  for (const [pattern, replacement] of ERROR_SECRET_PATTERNS) result = result.replace(pattern, replacement);
+  return result;
+}
 // Someone else's home folder names them too.
 const ANY_HOME = /(?:\/Users|\/home)\/[^/\s]+|[A-Za-z]:\\Users\\[^\\\s]+/g;
 const KIND_FIRST = /^(bug|crash|template|idea)(?::\s*|\s+|$)([\s\S]*)$/;

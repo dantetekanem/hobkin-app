@@ -197,10 +197,10 @@ const BUN_VALUE_FLAGS = new Set(['--timeout', '--preload', '-r', '--rerun-each',
 const BUN_FILTER_FLAGS = new Set(['--test-name-pattern', '-t'])
 /**
  * Bun's flags that only shape a run, which the review keeps: how long a test may take, when to stop, how many run at
- * once, what loads first. Every other goes: one that watches never ends, and one that writes snapshots, coverage or a
- * report changes the checkout.
+ * once. Every other goes: `--preload`/`-r` can execute arbitrary repository scripts outside the named test files, one
+ * that watches never ends, and one that writes snapshots, coverage or a report changes the checkout.
  */
-const BUN_RUN_FLAGS = new Set(['--timeout', '--bail', '--parallel', '--preload', '-r', '--max-concurrency', '--seed', '--smol', '--conditions'])
+const BUN_RUN_FLAGS = new Set(['--timeout', '--bail', '--parallel', '--max-concurrency', '--seed', '--smol', '--conditions'])
 
 /** The flags of a `bun test` script that only shape its run, in order, without its folders, files and other flags. */
 function bunTestFlags(words: readonly string[]): string[] {
@@ -1194,9 +1194,15 @@ export function failuresIn(output: string, files: readonly string[]): { path: st
 /** The files a run records as failed: none when it passed, was stopped, or ran no test. */
 const failedIn = (run: Started, files: readonly string[]): string[] => (run.evidence === 'failed' ? [...files] : [])
 
-/** The tests run as the repository runs them, quietly, and not as children of whatever runner started this proof. */
+const SENSITIVE_TEST_ENV = /^(?:HOBKIN_|GH_TOKEN$|GITHUB_TOKEN$|NPM_TOKEN$|NODE_AUTH_TOKEN$|SSH_AUTH_SOCK$|AWS_ACCESS_KEY_ID$|AWS_SECRET_ACCESS_KEY$|AWS_SESSION_TOKEN$|GOOGLE_APPLICATION_CREDENTIALS$)|(?:^|_)(?:API_KEY|ACCESS_TOKEN|AUTH_TOKEN|REFRESH_TOKEN|SECRET|PASSWORD|PRIVATE_KEY)$/i
+
+/** The tests run as the repository runs them, quietly, without host secrets or Hobkin control tokens. */
 function testEnv(extra: Record<string, string>): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env, CI: '1', NO_COLOR: '1', DISABLE_SPRING: '1', BROWSER: 'none', ...extra }
+  const inherited: NodeJS.ProcessEnv = {}
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value !== undefined && !SENSITIVE_TEST_ENV.test(key)) inherited[key] = value
+  }
+  const env: NodeJS.ProcessEnv = { ...inherited, CI: '1', NO_COLOR: '1', DISABLE_SPRING: '1', BROWSER: 'none', ...extra }
   delete env.NODE_TEST_CONTEXT
   // FORCE_COLOR wins over NO_COLOR.
   delete env.FORCE_COLOR

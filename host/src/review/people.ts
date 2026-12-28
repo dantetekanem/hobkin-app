@@ -20,7 +20,7 @@ export type Person = ReviewPerson
 /** The people a pull request's by-line names. */
 export type PullPeople = ReviewPeople
 
-const EMAIL = /^[^\s@<>()",;:]+@[^\s@<>()",;:]+\.[a-z]{2,}$/i
+const EMAIL = /^(?!-)[^\s@<>()",;:]+@(?!-)[^\s@<>()",;:]+\.[a-z]{2,}$/i
 /** Only an id made of these goes in a link. */
 const PLAIN_ID = /^[A-Za-z0-9._-]{1,100}$/
 const DAY = 24 * 60 * 60_000

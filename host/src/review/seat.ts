@@ -319,11 +319,11 @@ export function hostReviews(seat: ReviewSeat): Reviews {
           const linked = request.target.kind === 'change' ? targetOfReviewId(find(request.target.slug, request.target.item)?.pr ?? '') : null
           const ciTarget = request.target.kind === 'pull' ? request.target : linked?.kind === 'pull' ? linked : null
           const hostedChecks = ciTarget ? await pullChecks({ target: ciTarget, head: request.head, gh: seat.gh, apiOf: hosts.apiOf }) : undefined
-          // How much of the project's checks the review runs itself (spec 098): the project's own choice, else Work's.
-          // A review of no project Hobkin knows checks as all of Work does.
+          // Pull requests never execute untrusted repository tests locally on this host; they rely on hosted CI checks.
+          // Local finished changes honor the project's or Work's checks mode (spec 098).
           const data = dataNow()
           const project = data ? await projectOfReview(data, request.target).catch(() => null) : null
-          const checks = data ? reviewChecks(data, project) : 'again'
+          const checks = request.target.kind === 'pull' ? 'hosted' : (data ? reviewChecks(data, project) : 'again')
           const propertyChecks = data && project ? reviewPropertyChecks({ slug: project, head: request.head }, { data: () => data, log: seat.log }) : []
           const result = await changeReview({ ...request, model, modelChecks, checkModel: checkerForReview(request.target, seat.data), verifyCoverage: request.target.kind === 'change', ...(propertyChecks.length ? { propertyChecks: { head: request.head, rows: propertyChecks } } : {}), ...(hostedChecks ? { hostedChecks } : {}), ...(checks === 'again' ? {} : { checks }), ...(monitoring ? { monitoring } : {}), ...(tries ? { ratingTries: tries } : {}) })
           for (const problem of result.problems) seat.log?.(`Change review at ${request.head.slice(0, 7)}: ${problem}`)

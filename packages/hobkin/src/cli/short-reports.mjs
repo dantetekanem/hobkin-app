@@ -161,8 +161,9 @@ export class ShortReports {
 
   want(reports) {
     if (this.closed) return;
-    // Dream reports lead with the saved outcome. Never ask another model to retell it.
-    const fresh = reports.filter(({ id, at, short, scheduleId }) => scheduleId !== 'catch-up' && scheduleId !== 'dream'
+    // Dream reports and failed/crash reports keep their exact wording and never go to a summary model.
+    const fresh = reports.filter(({ id, at, short, scheduleId, outcome }) => scheduleId !== 'catch-up' && scheduleId !== 'dream'
+      && outcome !== 'failed'
       && !short && typeof at === 'string' && !this.considered.has(id));
     if (!fresh.length) return;
     const { on, since } = readShortReports(this.root);

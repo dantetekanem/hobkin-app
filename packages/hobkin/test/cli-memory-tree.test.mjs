@@ -115,4 +115,13 @@ test('Unified Hot Memory Tree organizes memories and compiled routines by branch
 
   const cliRoutine = await runMemoryCommand(root, ['routine', 'harness-reading'], { env: {}, now: NOW });
   assert.match(cliRoutine.text, /empirical papers on agent delegation/);
+
+  // 6. Deleted or unparsed private routine memory fails closed for shared/background runs (never falls back to 'general').
+  rmSync(join(root, 'routines', 'monthly', 'financial-freedom.md'));
+  const deletedPrivateRun = runHandler.recall({ routine: 'financial-freedom' });
+  assert.match(deletedPrivateRun.text, /Unknown routine id/);
+  assert.doesNotMatch(deletedPrivateRun.text, /Track monthly ledger observations privately/);
+  const deletedPrivateCli = await runMemoryCommand(root, ['routine', 'financial-freedom'], { env: {}, now: NOW });
+  assert.match(deletedPrivateCli.text, /Unknown routine id/);
+  assert.doesNotMatch(deletedPrivateCli.text, /Track monthly ledger observations privately/);
 });

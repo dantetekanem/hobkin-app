@@ -1,12 +1,13 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { accessSync, appendFileSync, constants, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { accessSync, appendFileSync, chmodSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
 import { delimiter, dirname, join, resolve } from 'node:path'
 import type { Readable } from 'node:stream'
 import { stripVTControlCharacters } from 'node:util'
 import type { ImageContent } from 'hobkin/src/cli/application.mjs'
 import { recordEvent } from 'hobkin/src/cli/events.mjs'
+import { redactSecrets } from 'hobkin/src/cli/feedback/draft.mjs'
 import { quotaSignal, type QuotaSignal } from 'hobkin/src/cli/quota-signal.mjs'
 import { atUtilityPriority } from 'hobkin/src/cli/priority.mjs'
 import { PERMISSION_MODE, type ClaudeCodeSettings } from '#shared/protocol/claude-code.ts'
@@ -357,9 +358,38 @@ function startFailure(error: unknown, claude: string, cwd: string): string {
 }
 
 function exitedEarly({ code, signal }: { code: number | null; signal: string | null }, stderr: string): string {
-  const said = clean(stderr).trim().slice(-1500)
+  const said = redactSecrets(clean(stderr)).trim().slice(-1500)
   const how = signal ? `was ended by ${signal}` : `exited with code ${code}`
   return `Claude Code ${how} before finishing${said ? `: ${said}` : '.'}`
+}
+
+/**
+ * Writes Claude's MCP server configuration (including the per-run bearer token) to a private `0600` file inside a
+ * `0700` temp directory so the secret never appears in `argv` (`ps`), and cleans it up on run completion or host exit.
+ */
+function writeMcpConfigFile(json: string): { path: string; cleanup: () => void } {
+  const dir = mkdtempSync(join(tmpdir(), 'hobkin-mcp-'))
+  chmodSync(dir, 0o700)
+  const path = join(dir, 'mcp.json')
+  writeFileSync(path, json, { mode: 0o600 })
+  let cleaned = false
+  const remove = () => {
+    if (cleaned) return
+    cleaned = true
+    try {
+      rmSync(dir, { recursive: true, force: true })
+    } catch {
+      // Best effort cleanup on exit.
+    }
+  }
+  const unregister = killAtExit(remove)
+  return {
+    path,
+    cleanup: () => {
+      unregister()
+      remove()
+    },
+  }
 }
 
 /** How a run ended, by its last result. Claude's own words for a failure are what Work's usage-limit check reads. */
@@ -424,10 +454,12 @@ async function runTurn(request: ClaudeHarnessRequest, options: ClaudeHarnessOpti
   const mcpPrep = !request.conferenceTurn && setup.mcp
     ? await setup.mcp.prepare({ agent: setup.durable ? 'durable' : 'runs', id: mcpScopeId }).catch(() => null)
     : null
-  const mcpConfig = mcpPrep ? claudeMcpConfig(mcpPrep.servers) : null
+  const mcpConfigJson = mcpPrep ? claudeMcpConfig(mcpPrep.servers) : null
+  const mcpConfigFile = mcpConfigJson ? writeMcpConfigFile(mcpConfigJson) : null
   try {
-    return await runClaudeProcess(request, options, setup, timing, result, sessionId, mcpConfig)
+    return await runClaudeProcess(request, options, setup, timing, result, sessionId, mcpConfigFile?.path ?? null)
   } finally {
+    mcpConfigFile?.cleanup()
     mcpPrep?.release()
   }
 }

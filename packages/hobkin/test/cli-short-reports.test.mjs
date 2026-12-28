@@ -79,6 +79,16 @@ test('a long Dream follow-up keeps its verified wording without asking a model f
   assert.equal(requests.length, 0);
 });
 
+test('a failed report is never sent to the short-report summary model', async t => {
+  const root = home(t);
+  setShortReports(root, true, ON_AT);
+  const { shorts, requests } = queue(t, root);
+  const failed = { ...report('fail:1', ON_AT + HOUR), outcome: 'failed' };
+  assert.deepEqual(shorts.carry([failed]), [failed]);
+  await shorts.idle();
+  assert.equal(requests.length, 0);
+});
+
 test('a new report gets a short version on the fast tier, saved beside it and carried in the list', async t => {
   const root = home(t);
   setShortReports(root, true, ON_AT);

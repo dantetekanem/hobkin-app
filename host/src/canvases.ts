@@ -47,8 +47,25 @@ const KEYED_PATH = /^\/canvas\/([0-9a-f]{32})$/
 const KEYED_PAGE_PATH = /^\/canvas-page\/([0-9a-f]{32})$/
 const KEYED_FILE_PATH = /^\/canvas-file\/([0-9a-f]{32})(?:\/(.*))?$/
 const SANDBOX = 'sandbox allow-scripts allow-forms allow-popups allow-modals'
-const INTERACTIVE_PAGE_CSP = "frame-ancestors 'none'; connect-src https: wss:"
+const INTERACTIVE_PAGE_CSP = "default-src 'self' 'unsafe-inline' data: blob:; img-src 'self' data: blob:; connect-src 'none'; form-action 'none'; frame-ancestors 'none'"
+const LOCAL_HTML_CSP = "default-src 'self' 'unsafe-inline' data: blob:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self'; form-action 'none'; frame-ancestors 'none'"
+const LOCAL_STATIC_CSP = "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; media-src 'self'; frame-ancestors 'none'"
 const MAX_LOCAL_FILE_BYTES = 100 * 1024 * 1024
+
+function validLoopbackHost(request: IncomingMessage, fallbackPort: number): boolean {
+  const host = request.headers?.host
+  if (!host) return false
+  const port = request.socket?.localPort ?? fallbackPort
+  return host === `127.0.0.1:${port}` || host === `localhost:${port}`
+}
+
+function hasHiddenSegment(relPath: string): boolean {
+  return relPath.split('/').filter(Boolean).some((segment) => segment.startsWith('.'))
+}
+
+function resolveRealOrLiteral(path: string): string {
+  try { return realpathSync(path) } catch { return path }
+}
 
 const LOCAL_MIME: Readonly<Record<string, string>> = {
   '.html': 'text/html; charset=utf-8',
@@ -119,7 +136,7 @@ function insideRoot(rootDir: string, candidate: string): boolean {
 
 function renderDirectoryHtml(dirPath: string, key: string, relDir: string): Buffer {
   const entries = readdirSync(dirPath, { withFileTypes: true })
-    .filter((entry) => entry.name !== '.DS_Store')
+    .filter((entry) => !entry.name.startsWith('.'))
     .sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name))
   const prefix = relDir ? `${relDir.replace(/\/+$/, '')}/` : ''
   const rows = entries.map((entry) => {
@@ -265,13 +282,18 @@ export class Canvases {
     if (stat.size > MAX_LOCAL_FILE_BYTES) throw Error('Local file exceeds the 100 MiB viewer limit.')
     const fileName = basename(realPath)
     const isHtml = /\.(?:html?|xhtml)$/i.test(fileName)
+    const parentDir = dirname(realPath)
+    const realHome = resolveRealOrLiteral(homeDir)
+    const realDownloads = resolveRealOrLiteral(this.options.downloads ?? join(homeDir, 'Downloads'))
+    // Opening an HTML file directly in $HOME or ~/Downloads must not expose every sibling file there.
+    const allowSiblings = isHtml && parentDir !== realHome && parentDir !== realDownloads
     this.localFiles.set(key, {
       owner,
       kind: 'file',
       filePath: realPath,
       fileName,
-      rootDir: dirname(realPath),
-      allowSiblings: isHtml,
+      rootDir: parentDir,
+      allowSiblings,
     })
     const url = `http://127.0.0.1:${this.options.port()}/canvas-file/${key}/${encodeURIComponent(fileName)}`
     return this.change((root) => this.options.store.showPage(root, owner, { url, title: title?.trim() || fileName }))
@@ -371,6 +393,10 @@ export class Canvases {
     const pathname = new URL(request.url ?? '/', 'http://127.0.0.1').pathname
     const fileMatch = KEYED_FILE_PATH.exec(pathname)
     if (fileMatch) {
+      if (!validLoopbackHost(request, this.options.port())) {
+        response.writeHead(403).end()
+        return true
+      }
       const fileKey = fileMatch[1]!
       const rawTail = fileMatch[2] ?? ''
       let matched: LocalFileEntry | null = null
@@ -387,9 +413,12 @@ export class Canvases {
         if (matched.kind === 'file' && (!decodedTail || decodedTail === matched.fileName)) {
           targetPath = matched.filePath!
         } else if (matched.allowSiblings) {
+          if (hasHiddenSegment(decodedTail)) return false
           const candidate = resolve(matched.rootDir, decodedTail)
           const realCandidate = realpathSync(candidate)
           if (!insideRoot(matched.rootDir, realCandidate)) return false
+          const relReal = realCandidate.slice(matched.rootDir.length).replace(/^\/+/, '')
+          if (hasHiddenSegment(relReal)) return false
           targetPath = realCandidate
         } else {
           return false
@@ -405,13 +434,16 @@ export class Canvases {
             'x-content-type-options': 'nosniff',
             'referrer-policy': 'no-referrer',
             'x-frame-options': 'DENY',
+            'content-security-policy': LOCAL_HTML_CSP,
           })
           response.end(listing)
           return true
         }
         if (!stat.isFile() || stat.size > MAX_LOCAL_FILE_BYTES) return false
         const body = readFileSync(targetPath)
-        const mime = LOCAL_MIME[extname(targetPath).toLowerCase()] ?? 'application/octet-stream'
+        const ext = extname(targetPath).toLowerCase()
+        const mime = LOCAL_MIME[ext] ?? 'application/octet-stream'
+        const csp = ext === '.html' || ext === '.htm' || ext === '.xhtml' ? LOCAL_HTML_CSP : LOCAL_STATIC_CSP
         response.writeHead(200, {
           'content-type': mime,
           'content-length': body.length,
@@ -419,6 +451,7 @@ export class Canvases {
           'x-content-type-options': 'nosniff',
           'referrer-policy': 'no-referrer',
           'x-frame-options': 'DENY',
+          'content-security-policy': csp,
         })
         response.end(body)
         return true
@@ -428,6 +461,10 @@ export class Canvases {
     }
     const pageKey = KEYED_PAGE_PATH.exec(pathname)?.[1]
     if (pageKey) {
+      if (!validLoopbackHost(request, this.options.port())) {
+        response.writeHead(403).end()
+        return true
+      }
       let matched: Buffer | null = null
       for (const [storedKey, entry] of this.interactivePages) {
         if (sameKey(storedKey, pageKey)) {

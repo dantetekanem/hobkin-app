@@ -27,7 +27,7 @@ const offersOf = ({ tiers, models, claude, antigravity }: LaunchSources) =>
   })
 
 /** The projects the phone may name, each with its folder, which never leaves this Mac. */
-function foldersOf(projects: readonly unknown[]): Map<string, { label: string; path: string }> {
+export function foldersOf(projects: readonly unknown[]): Map<string, { label: string; path: string }> {
   const folders = new Map([[HOME_FOLDER, { label: 'Home', path: HOME_FOLDER }]])
   for (const project of projects) {
     if (typeof project !== 'object' || !project) continue
@@ -36,6 +36,20 @@ function foldersOf(projects: readonly unknown[]): Map<string, { label: string; p
     folders.set(slug, { label: remoteLine(name, slug), path })
   }
   return folders
+}
+
+/**
+ * Resolves the folder for a legacy phone `agent_start` (without an explicit `engine`) strictly against the configured
+ * project allowlist (`~` or a non-dropped project slug), rejecting arbitrary paths under `$HOME`.
+ */
+export function legacyStartFolder(folder: string | undefined, projects: readonly unknown[]): string {
+  const raw = folder?.trim()
+  if (!raw || raw === HOME_FOLDER) return HOME_FOLDER
+  const allowed = foldersOf(projects)
+  const matched = allowed.get(raw)
+    ?? [...allowed.entries()].find(([slug]) => slug.toLowerCase() === raw.toLowerCase())?.[1]
+  if (!matched) throw Error('Unknown folder')
+  return matched.path
 }
 
 const named = ({ value, label }: { value: string; label: string }) => ({ id: value, label })

@@ -54,3 +54,8 @@ declare module 'hobkin/src/cli/work/store.mjs' {
   /** What stopped a run, in the provider's own words, or null. */
   export function sessionError(file: string): string | null
 }
+
+declare module 'hobkin/src/cli/feedback/draft.mjs' {
+  /** Scrubs credential values from child stderr, extension errors, and failure text without altering paths, emails, or SHAs. */
+  export function redactSecrets(text: unknown): string
+}

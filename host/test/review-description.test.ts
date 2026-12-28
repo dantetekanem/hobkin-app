@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import http from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { reviewFolder, targetOfReviewId } from '#shared/review/ids.ts'
-import { descriptionHandlers, type DescriptionSeat } from '../src/review/description.ts'
+import { descriptionHandlers, pinnedFetch, type DescriptionSeat } from '../src/review/description.ts'
 
 const PULL = 'https://github.com/dantetekanem/rpgmenace/pull/200'
 const DESCRIPTION = [
@@ -166,5 +167,59 @@ test('an image the description does not show, or an answer that is not an image,
     await assert.rejects(async () => handlers['review.description-image']!({ id: PULL, url: 'https://example.com/chart.png' }), /not an image/)
   } finally {
     done()
+  }
+})
+
+test('a streamed image without Content-Length aborts as soon as it exceeds 8 MiB instead of buffering unboundedly', async () => {
+  let chunksPulled = 0
+  let cancelled = false
+  const chunk = new Uint8Array(1024 * 1024) // 1 MiB per chunk
+  const fetch: DescriptionSeat['fetch'] = async () => {
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        chunksPulled += 1
+        if (chunksPulled > 50) {
+          controller.close()
+          return
+        }
+        controller.enqueue(chunk)
+      },
+      cancel() {
+        cancelled = true
+      },
+    })
+    return new Response(stream, { status: 200, headers: { 'content-type': 'image/png' } })
+  }
+  const { handlers, done } = seatWith({ fetch })
+  try {
+    await assert.rejects(
+      async () => handlers['review.description-image']!({ id: PULL, url: 'https://example.com/chart.png' }),
+      /too large/,
+    )
+    assert.equal(cancelled, true, 'oversized response stream must be cancelled')
+    assert.ok(chunksPulled <= 10, `expected early abort near 8 MiB, pulled ${chunksPulled} MiB`)
+  } finally {
+    done()
+  }
+})
+
+test('pinnedFetch connects directly to the pre-validated IP without performing a second DNS lookup', async () => {
+  let seenHost: string | undefined
+  const server = http.createServer((req, res) => {
+    seenHost = req.headers.host
+    res.writeHead(200, { 'content-type': 'image/png' })
+    res.end(Buffer.from('PINNED-PNG'))
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()))
+  const address = server.address()
+  assert.ok(address && typeof address === 'object')
+  try {
+    const url = new URL(`http://dns-rebind.invalid:${address.port}/chart.png`)
+    const response = await pinnedFetch(url, ['127.0.0.1'], { headers: { accept: 'image/*' } })
+    assert.equal(response.status, 200)
+    assert.equal(seenHost, `dns-rebind.invalid:${address.port}`)
+    assert.equal(await response.text(), 'PINNED-PNG')
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()))
   }
 })

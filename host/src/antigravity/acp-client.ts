@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { accessSync, constants, statSync } from 'node:fs'
 import { delimiter, resolve } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
+import { redactSecrets } from 'hobkin/src/cli/feedback/draft.mjs'
 import { atUtilityPriority } from 'hobkin/src/cli/priority.mjs'
 import { readLines } from '../claude-code/harness.ts'
 
@@ -171,7 +172,7 @@ export class AcpClient {
   }
 
   private exitMessage(code: number | null, signal: string | null): string {
-    const said = clean(this.stderr).trim().slice(-1500)
+    const said = redactSecrets(clean(this.stderr)).trim().slice(-1500)
     const how = signal ? `was ended by ${signal}` : `exited with code ${code}`
     return `Antigravity CLI ${how} before finishing${said ? `: ${said}` : '.'}`
   }

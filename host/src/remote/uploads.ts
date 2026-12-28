@@ -20,6 +20,9 @@ const COMING = '.coming'
 /** What is here of a file, until all of it is. */
 const PART = '.part'
 const UNSENT_MS = 24 * 60 * 60 * 1000
+const SWEEP_INTERVAL_MS = 60 * 60 * 1000
+/** Aggregate cap on pending/unsent files waiting in `.coming`, preventing disk exhaustion across concurrent opens. */
+export const MAX_PENDING_UPLOAD_BYTES = 512 * 1024 * 1024
 const READ_BYTES = 1024 * 1024
 
 const STEM_MOST = 60
@@ -55,13 +58,18 @@ interface Coming {
  */
 export class PhoneFiles {
   readonly #root: () => string
+  readonly #maxPendingBytes: number
+  readonly #now: () => number
   readonly #coming = new Map<string, Coming>()
   /** The last thing asked for each file. The next one waits for it, whichever session asks. */
   readonly #last = new Map<string, Promise<unknown>>()
-  #swept: Promise<void> | null = null
+  #sweeping: Promise<void> | null = null
+  #lastSweepAt = 0
 
-  constructor(root: () => string) {
+  constructor(root: () => string, { maxPendingBytes = MAX_PENDING_UPLOAD_BYTES, now = Date.now }: { maxPendingBytes?: number; now?: () => number } = {}) {
     this.#root = root
+    this.#maxPendingBytes = maxPendingBytes
+    this.#now = now
   }
 
   get folder(): string {
@@ -133,11 +141,13 @@ export class PhoneFiles {
   }
 
   async #find(id: string, file: UploadFile): Promise<UploadState> {
-    await (this.#swept ??= this.#sweep().catch(() => {}))
+    await this.#maybeSweep()
     await this.#close(id)
     const pieces = piecesOf(file), folder = this.#waiting(id)
     // An agent may have changed what it got, and has it all the same.
     if ((await wholeIn(folder)) || (await wholeIn(this.#given(id)))) return { state: 'whole', have: pieces }
+    const otherPending = await this.#pendingBytes(id)
+    if (otherPending + file.bytes > this.#maxPendingBytes) throw Object.assign(Error('Pending uploads limit reached'), { code: 'ENOSPC' })
     await mkdir(folder, { recursive: true, mode: 0o700 })
     const handle = await open(join(folder, PART), constants.O_RDWR | constants.O_CREAT | constants.O_NOFOLLOW, 0o600)
     const coming: Coming = { file, handle, have: 0 }
@@ -147,6 +157,37 @@ export class PhoneFiles {
     else coming.have = size === file.bytes ? pieces : Math.floor(size / UPLOAD_PIECE_BYTES)
     if (coming.have < pieces) return { state: 'part', have: coming.have }
     return (await this.#isRight(id, coming)) ? { state: 'whole', have: pieces } : this.#find(id, file)
+  }
+
+  async #maybeSweep(): Promise<void> {
+    if (this.#sweeping) return this.#sweeping
+    const now = this.#now()
+    if (this.#lastSweepAt > 0 && now - this.#lastSweepAt < SWEEP_INTERVAL_MS) return
+    this.#lastSweepAt = now
+    const job = this.#sweep().catch(() => {}).finally(() => {
+      if (this.#sweeping === job) this.#sweeping = null
+    })
+    this.#sweeping = job
+    return job
+  }
+
+  async #pendingBytes(excludeId: string): Promise<number> {
+    let total = 0
+    const accounted = new Set<string>([excludeId])
+    for (const [id, coming] of this.#coming) {
+      if (id === excludeId) continue
+      accounted.add(id)
+      total += coming.file.bytes
+    }
+    const place = join(this.folder, COMING)
+    for (const id of await namesIn(place)) {
+      if (accounted.has(id)) continue
+      const folder = join(place, id)
+      for (const name of await namesIn(folder)) {
+        try { total += (await lstat(join(folder, name))).size } catch { /* gone */ }
+      }
+    }
+    return total
   }
 
   /** Whether the file is what the phone said it is. It gets its name then, and is gone otherwise. */
@@ -185,7 +226,7 @@ export class PhoneFiles {
   }
 
   async #sweep(): Promise<void> {
-    const place = join(this.folder, COMING), before = Date.now() - UNSENT_MS
+    const place = join(this.folder, COMING), before = this.#now() - UNSENT_MS
     for (const id of await namesIn(place)) {
       const folder = join(place, id)
       const changed = await Promise.all([folder, ...(await namesIn(folder)).map((name) => join(folder, name))].map(async (path) => (await lstat(path)).mtimeMs))
@@ -203,16 +244,18 @@ export interface RemoteUploadsOptions {
   send: (control: Record<string, unknown>) => void
 }
 
-/** The part of the phone in one session: `told` is how many pieces it heard are here, `waiting` how many are not written yet. */
+/** The part of the phone in one session: `told` is how many pieces it heard are here, `waiting` how many are not written yet, `reserved` the remaining bytes held against the daily cap. */
 interface Open {
   told: number
   waiting: number
+  reserved: number
 }
 
 /** What the phone brings over one session. It asks for each file first, and pieces of any other go nowhere. */
 export class RemoteUploads {
   readonly #options: RemoteUploadsOptions
   readonly #open = new Map<string, Open>()
+  #admitting: Promise<void> = Promise.resolve()
   #isOver = false
 
   constructor(options: RemoteUploadsOptions) {
@@ -221,18 +264,41 @@ export class RemoteUploads {
     if (options.signal.aborted) this.#end()
   }
 
+  #reservedBytes(): number {
+    let total = 0
+    for (const row of this.#open.values()) total += row.reserved
+    return total
+  }
+
   open(id: string, file: UploadFile): void {
-    const row: Open = { told: 0, waiting: 0 }, isMore = !this.#open.has(id)
     if (this.#isOver) return
+    const isMore = !this.#open.has(id)
+    const row: Open = { told: 0, waiting: 0, reserved: 0 }
     this.#open.set(id, row)
     if (file.bytes > MAX_UPLOAD_BYTES) return this.#fail(id, row, 'too_large')
     if (isMore && this.#open.size > UPLOADS_PER_MESSAGE) return this.#fail(id, row, 'unavailable')
     const { files, hasRoomFor } = this.#options
-    void files.open(id, file).then(async (state) => {
+    // Serialize quota admission so concurrent opens never race past the daily cap or mutually reject each other.
+    const check = this.#admitting.then(async () => {
+      if (this.#open.get(id) !== row) return
+      const state = await files.open(id, file)
+      if (this.#open.get(id) !== row) return
       row.told = state.have
-      if (state.state === 'part' && !(await hasRoomFor(file.bytes - state.have * UPLOAD_PIECE_BYTES))) this.#fail(id, row, 'too_much_today')
-      else this.#say(id, row, state)
+      if (state.state !== 'part') {
+        row.reserved = 0
+        this.#say(id, row, state)
+        return
+      }
+      const need = Math.max(0, file.bytes - state.have * UPLOAD_PIECE_BYTES)
+      if (!(await hasRoomFor(this.#reservedBytes() + need))) {
+        this.#fail(id, row, 'too_much_today')
+        return
+      }
+      if (this.#open.get(id) !== row) return
+      row.reserved = need
+      this.#say(id, row, state)
     }).catch((error: unknown) => this.#fail(id, row, errorOf(error)))
+    this.#admitting = check.then(() => {}, () => {})
   }
 
   take(id: string, index: number, piece: Uint8Array): void {
@@ -241,6 +307,7 @@ export class RemoteUploads {
     if (!row) return
     if (row.waiting === UPLOAD_WINDOW) return this.#fail(id, row, 'unavailable')
     row.waiting++
+    row.reserved = Math.max(0, row.reserved - piece.length)
     void this.#options.files.take(id, index, piece).then((state) => {
       row.waiting--
       if (state.state !== 'part' || state.have >= row.told + UPLOAD_REPORT) this.#say(id, row, state)

@@ -192,6 +192,28 @@ test('the Mac refuses what is too large, too much for the day, or out of step, a
   assert.deepEqual(words(await bring(session, file)), ['upload_state', 'whole', 80])
 })
 
+test('concurrent upload_open calls reserve bytes against the daily cap and pending disk cap', async (t) => {
+  const a = onPhone('a.bin', 10), b = onPhone('b.bin', 10), c = onPhone('c.bin', 10)
+  const cap = a.data.length + b.data.length - 1
+  const asked: number[] = []
+  const { session: connect } = await mac(t, { hasRoomFor: async (bytes) => (asked.push(bytes), bytes <= cap) })
+  const session = await connect()
+  // Open two uploads concurrently before sending any pieces: the second sees both reservations and is refused.
+  session.send({ type: 'upload_open', upload_id: a.id, ...facts(a) })
+  session.send({ type: 'upload_open', upload_id: b.id, ...facts(b) })
+  const [resA, resB] = await Promise.all([heard(session, a), heard(session, b)])
+  const states = [words(resA), words(resB)]
+  assert.equal(states.filter((w) => w[1] === 'part').length, 1, 'only one concurrent upload fits in the cap')
+  assert.equal(states.filter((w) => w[1] === 'failed' && w[3] === 'too_much_today').length, 1, 'second concurrent upload is refused')
+
+  // PhoneFiles enforces its aggregate pending cap in .coming.
+  const folder = temporaryDirectory(t)
+  const limited = new PhoneFiles(() => folder, { maxPendingBytes: c.data.length + 10 })
+  assert.equal((await limited.open(c.id, facts(c))).state, 'part')
+  await assert.rejects(limited.open(a.id, facts(a)), (err: { code?: string }) => err.code === 'ENOSPC')
+  await limited.rest(c.id)
+})
+
 test('a phone that sends more than the window allows is stopped', async (t) => {
   const { files, session: connect } = await mac(t)
   const session = await connect(), file = onPhone('clip.mov', 80)

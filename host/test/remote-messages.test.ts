@@ -6,7 +6,7 @@ import type { ChatItem, LaunchItem, RemoteActionItem, RemoteActivityItem, Remote
 import { isRemoteId } from '#shared/remote/messaging.ts'
 import { fromHost } from '#shared/tiers/host-tiers.ts'
 import { phoneRows, RemoteContents, usageItemFromReading, type PhoneSnapshot } from '../src/remote/contents.ts'
-import { launchItem, startFor, type LaunchSources } from '../src/remote/launch.ts'
+import { launchItem, legacyStartFolder, startFor, type LaunchSources } from '../src/remote/launch.ts'
 import { RemoteVoiceLeases } from '../src/remote/leases.ts'
 import { Once } from '../src/remote/once.ts'
 import type { RemoteAgentRow } from '../src/remote/principal.ts'
@@ -206,6 +206,13 @@ test('an agent starts only on what this Mac offers, in a folder it knows', async
     [{ kind: 'tier', tier: 'high' }, 'old'],
   ] as const) assert.throws(() => startFor(engine, folder, 'Go', sources()), /Unknown/, JSON.stringify([engine, folder]))
   assert.throws(() => startFor({ kind: 'claude', model: 'opus', effort: 'high' }, '~', '', { ...sources(), claude: { ...sources().claude, isInstalled: false } }), /Unknown/)
+  assert.equal(legacyStartFolder(undefined, sources().projects), '~')
+  assert.equal(legacyStartFolder('~', sources().projects), '~')
+  assert.equal(legacyStartFolder('shop', sources().projects), '/Users/someone/Poetry/shop')
+  assert.equal(legacyStartFolder('SHOP', sources().projects), '/Users/someone/Poetry/shop')
+  for (const bad of ['~/.ssh', '/Users/someone/.ssh', '~/Poetry/shop', '/etc', '../../etc', 'old']) {
+    assert.throws(() => legacyStartFolder(bad, sources().projects), /Unknown folder/, bad)
+  }
 })
 
 test('a request of the phone has its effect once for each device and id', async () => {

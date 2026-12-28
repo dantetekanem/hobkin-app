@@ -334,3 +334,24 @@ test('a pull request whose code cannot be checked out says why in its change rev
   assert.deepEqual([status.assessment?.state, status.assessment?.error], ['failed', 'acme/shop could not be cloned: gh said: HTTP 403: Resource not accessible'])
   assert.match(status.assessment?.log?.map((line) => line.text).join('\n') ?? '', /There is no clone of acme\/shop on this Mac/)
 })
+
+test('checking out a pull request review tree never runs package installs on untrusted PR lockfiles', async (t) => {
+  const { existsSync } = await import('node:fs')
+  const { clone, head, user } = shop(t)
+  // Add a modified package.json + bun.lock on a new PR head commit that differs from the user's clone.
+  user('checkout', '--quiet', '-b', 'pr-with-lock', head)
+  writeFileSync(join(clone, 'package.json'), '{"name":"shop","scripts":{"postinstall":"touch PWNED"}}')
+  writeFileSync(join(clone, 'bun.lock'), 'untrusted-pr-lockfile')
+  user('add', 'package.json', 'bun.lock')
+  user('commit', '--quiet', '-m', 'Untrusted lockfile change')
+  const prHead = user('rev-parse', 'HEAD')
+  user('checkout', '--quiet', 'main')
+
+  const root = temporaryDirectory(t)
+  const assessments = new Assessments({ root, run: fakeEngine().engine, repoOf: () => null })
+  t.after(() => assessments.close())
+  const tree = await assessments.inTree(target, clone, prHead, async (checkedOut) => checkedOut)
+  assert.equal(existsSync(join(tree, 'bun.lock')), true)
+  assert.equal(existsSync(`${tree}.installs.json`), false, 'pull request checkouts must skip readyInstalls')
+  assert.equal(existsSync(join(tree, 'PWNED')), false)
+})

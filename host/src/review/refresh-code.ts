@@ -1,6 +1,6 @@
 import type { ReviewStatus } from '#shared/review/status.ts'
 import { Unavailable, type HostHandlers } from '../commands.ts'
-import { codeHostWords, fill, oneAgentAtATime, readPromptFile, titled } from './agent-prompt.ts'
+import { codeHostWords, fill, oneAgentAtATime, readPromptFile, titled, untrustedInline } from './agent-prompt.ts'
 
 /**
  * Code stale, refresh (the button beside Make it a stack). Hobkin's code merges nothing: it gathers what it knows of the
@@ -54,7 +54,7 @@ const NOT_KNOWN = 'not known to Hobkin: work it out with git'
 
 /** What Hobkin knew of the branch, in a sentence. */
 function stateWords({ behind, conflict, base }: RefreshFacts['code']): string {
-  const into = base ?? 'the branch it merges into'
+  const into = base ? untrustedInline(base) : 'the branch it merges into'
   const far = behind == null ? null : `${behind} ${behind === 1 ? 'commit' : 'commits'} behind ${into}`
   const meets = conflict == null ? null : conflict ? `it conflicts with ${into}` : `it does not conflict with ${into}`
   const said = [far, meets].filter((part) => part != null)
@@ -65,15 +65,15 @@ function stateWords({ behind, conflict, base }: RefreshFacts['code']): string {
 export function refreshPrompt(facts: RefreshFacts): string {
   const host = codeHostWords(facts.pull)
   const pull = facts.pull
-    ? fill(template.part('pull'), { number: String(facts.pull.number), address: facts.pull.address, author: facts.pull.author ?? `an author ${host} did not name` })
+    ? fill(template.part('pull'), { number: String(facts.pull.number), address: untrustedInline(facts.pull.address), author: facts.pull.author ? untrustedInline(facts.pull.author) : `an author ${host} did not name` })
     : template.part('no pull')
   const ending = template.part(facts.kind === 'own' ? (facts.pull ? 'own with pull' : 'own') : facts.kind)
   return fill(template.main, {
-    title: facts.title,
-    repository: facts.repository,
+    title: untrustedInline(facts.title),
+    repository: untrustedInline(facts.repository),
     folder: facts.folder ?? NOT_KNOWN,
-    branch: facts.branch ?? NOT_KNOWN,
-    base: facts.code.base ?? NOT_KNOWN,
+    branch: facts.branch ? untrustedInline(facts.branch) : NOT_KNOWN,
+    base: facts.code.base ? untrustedInline(facts.code.base) : NOT_KNOWN,
     state: stateWords(facts.code),
     pull,
     host,

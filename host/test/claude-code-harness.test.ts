@@ -285,7 +285,9 @@ test('a run given Claude in Chrome starts with --chrome, and a run without it ne
   assert.deepEqual(turnedOff, unset)
 })
 
-test('a run on Claude Code given the integration MCP bridge passes --mcp-config and releases its token on exit', async (t) => {
+test('a run on Claude Code given the integration MCP bridge passes --mcp-config via a private file and releases its token on exit', async (t) => {
+  const { existsSync, readFileSync, statSync } = await import('node:fs')
+  const { dirname } = await import('node:path')
   const { AntigravityMcpBridge } = await import('../src/antigravity/mcp-bridge.ts')
   const bridge = new AntigravityMcpBridge(() => ({
     tools: () => [{ name: 'browser_run', description: 'Browser', parameters: { type: 'object', properties: {} } }],
@@ -302,9 +304,15 @@ test('a run on Claude Code given the integration MCP bridge passes --mcp-config 
   const args = run.spawned[0]!.args
   const flagIndex = args.indexOf('--mcp-config')
   assert.ok(flagIndex >= 0, 'expected --mcp-config argument')
-  const config = JSON.parse(args[flagIndex + 1]!) as { mcpServers: { hobkin: { env: Record<string, string> } } }
+  const configPath = args[flagIndex + 1]!
+  assert.equal(configPath.includes('HOBKIN_MCP_TOKEN'), false, 'MCP token must not appear in argv')
+  assert.equal(existsSync(configPath), true, 'MCP config file must exist while Claude runs')
+  assert.equal(statSync(configPath).mode & 0o777, 0o600, 'MCP config file must be owner-only (0600)')
+  assert.equal(statSync(dirname(configPath)).mode & 0o777, 0o700, 'MCP config directory must be 0700')
+  const config = JSON.parse(readFileSync(configPath, 'utf8')) as { mcpServers: { hobkin: { env: Record<string, string> } } }
   const { HOBKIN_MCP_URL: url, HOBKIN_MCP_TOKEN: token } = config.mcpServers.hobkin.env
   assert.ok(url && token)
+  assert.equal(args.some((arg) => arg.includes(token)), false, 'raw MCP token must never appear in process argv')
 
   // Token is live while the run is active.
   const active = await fetch(url, {
@@ -314,8 +322,14 @@ test('a run on Claude Code given the integration MCP bridge passes --mcp-config 
   })
   assert.equal(active.status, 200)
 
-  run.fake.exit(0)
-  await run.finished
+  run.fake.stderr.write('Error: Authorization: Bearer sk-ant-secret1234567890123456 token=supersecret999\n')
+  run.fake.exit(1)
+  const outcome = await run.finished
+  assert.equal(outcome.status, 'failed')
+  assert.equal(outcome.error?.includes('sk-ant-secret1234567890123456'), false, 'stderr API key must be redacted')
+  assert.equal(outcome.error?.includes('supersecret999'), false, 'stderr token value must be redacted')
+  assert.equal(existsSync(configPath), false, 'MCP config file must be deleted on exit')
+  assert.equal(existsSync(dirname(configPath)), false, 'MCP config temp directory must be deleted on exit')
 
   // Token is released once the Claude run ends.
   const closed = await fetch(url, {

@@ -61,11 +61,12 @@ const ANY_TYPE = { mime: 'application/octet-stream', kind: 'file' } as const
 
 const SENSITIVE_SEGMENTS = new Set([
   '.ssh', '.aws', '.gnupg', '.gpg', '.kube', '.docker', '.npmrc', '.netrc', '.pypirc',
+  '.pi', '.codex', '.gemini', '.claude', '.hobkin-backups',
   'keychains', 'cookies', 'credentials',
 ])
 
 const SENSITIVE_FILE_PATTERN =
-  /^(?:\.env(?:\..+)?|id_(?:rsa|dsa|ecdsa|ed25519).*|known_hosts|authorized_keys|remote-vault.*|.*\.pem|.*\.key|.*\.p12|.*\.pfx|.*\.kdbx|.*\.keystore|.*credentials.*\.json|.*secrets?.*\.json|.*token.*\.json)$/i
+  /^(?:\.env(?:\..+)?|\.claude\.json|id_(?:rsa|dsa|ecdsa|ed25519).*|known_hosts|authorized_keys|remote-vault.*|remote-auth\..*|voice\.json|host\.json|.*\.pem|.*\.key|.*\.p12|.*\.pfx|.*\.kdbx|.*\.keystore|.*credentials.*\.json|.*secrets?.*\.json|.*token.*\.json|.*auth.*\.json|.*oauth.*\.json)$/i
 
 const MAX_AUTHORIZED_ENTRIES = 2048
 const IN_FLIGHT_CHUNKS = 8
@@ -82,7 +83,11 @@ const shownOf = ({ id, name, mime, bytes, kind, width, height }: AuthorizedFile)
   id, name, mime, bytes, kind, ...(width && height && { width, height }),
 })
 
-function isSensitivePath(realPath: string, home: string): boolean {
+function isInside(dir: string, candidate: string): boolean {
+  return candidate === dir || candidate.startsWith(`${dir}${sep}`)
+}
+
+function isSensitivePath(realPath: string, home: string, dataRoot: string | null = null, backupsDir: string | null = null): boolean {
   const parts = realPath.split(sep).filter(Boolean)
   const file = parts.at(-1) ?? ''
   if (SENSITIVE_FILE_PATTERN.test(file)) return true
@@ -92,12 +97,18 @@ function isSensitivePath(realPath: string, home: string): boolean {
     // Refuse user-level Private folders (e.g. ~/Private), without rejecting macOS /private/tmp or /private/var.
     if (seg === 'private' && i > 0) return true
   }
-  const hobkinDir = join(home, '.hobkin')
-  if (realPath === hobkinDir || realPath.startsWith(`${hobkinDir}${sep}`)) {
-    // Never expose Hobkin internal config, vault, or private memory/state files.
-    const rel = realPath.slice(hobkinDir.length + 1)
-    if (!rel.startsWith(`canvas${sep}`) && !rel.startsWith(`exports${sep}`) && !rel.startsWith(`reports${sep}`)) {
-      return true
+  const backupRoots = [join(home, '.hobkin-backups'), ...(dataRoot ? [`${dataRoot}-backups`] : []), ...(backupsDir ? [backupsDir] : [])]
+  for (const backupRoot of backupRoots) {
+    if (isInside(backupRoot, realPath)) return true
+  }
+  const hobkinRoots = [join(home, '.hobkin'), ...(dataRoot ? [dataRoot] : [])]
+  for (const hobkinDir of hobkinRoots) {
+    if (isInside(hobkinDir, realPath)) {
+      // Never expose Hobkin internal config, vault, or private memory/state files.
+      const rel = realPath.slice(hobkinDir.length + 1)
+      if (!rel.startsWith(`canvas${sep}`) && !rel.startsWith(`exports${sep}`) && !rel.startsWith(`reports${sep}`)) {
+        return true
+      }
     }
   }
   const hobkinIdx = parts.indexOf('.hobkin')
@@ -189,6 +200,8 @@ const INLINE_PATH_RE = new RegExp(
  */
 export class RemoteFiles {
   readonly #home: string
+  readonly #dataRoot: string | null
+  readonly #backupsDir: string | null
   readonly #secret: () => Buffer | null
   readonly #untilRestart = randomBytes(32)
   readonly #maxBytes: number
@@ -200,15 +213,21 @@ export class RemoteFiles {
    * there is none the ids last until the restart. `fromPhone` is where the files are that the phone brought: it may
    * know of each one again, whatever it is.
    */
-  constructor({ home = homedir(), secret = () => null, maxBytes = MAX_REMOTE_FILE_BYTES, fromPhone = () => null }: {
+  constructor({ home = homedir(), dataRoot = null, backupsDir = null, secret = () => null, maxBytes = MAX_REMOTE_FILE_BYTES, fromPhone = () => null }: {
     home?: string
+    dataRoot?: string | null
+    backupsDir?: string | null
     secret?: () => Buffer | null
     maxBytes?: number
     fromPhone?: () => string | null
   } = {}) {
-    let resolvedHome = home
-    try { resolvedHome = realpathSync(home) } catch { /* keep literal */ }
-    this.#home = resolvedHome
+    const resolveOptional = (path: string | null): string | null => {
+      if (!path) return null
+      try { return realpathSync(path) } catch { return path }
+    }
+    this.#home = resolveOptional(home) ?? home
+    this.#dataRoot = resolveOptional(dataRoot)
+    this.#backupsDir = resolveOptional(backupsDir)
     this.#secret = secret
     this.#maxBytes = maxBytes
     this.#fromPhone = fromPhone
@@ -230,7 +249,7 @@ export class RemoteFiles {
       return null
     }
     const isItsOwn = this.#isFromPhone(realPath)
-    if (!isItsOwn && isSensitivePath(realPath, this.#home)) return null
+    if (!isItsOwn && isSensitivePath(realPath, this.#home, this.#dataRoot, this.#backupsDir)) return null
     let fd: number | null = null
     try {
       fd = openSync(realPath, constants.O_RDONLY | constants.O_NONBLOCK)
