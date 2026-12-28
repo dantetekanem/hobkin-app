@@ -214,9 +214,14 @@ export function withModelChecks(scores, models = []) {
   return { ...scores, proof };
 }
 
+// What the rule writes for visibility where nothing is known of a project's monitoring (`VISIBILITY_BY_RULE`, change-review). A rating kept before
+// 28 December 2026 has these words and not the mark.
+const NOTHING_KNOWN = 'no monitoring is known for this project, so a regression would not show';
+const withRuleMark = scores => (scores.visibility.evidence === NOTHING_KNOWN ? { ...scores, visibility: { ...scores.visibility, byRule: true } } : scores);
+
 /** A kept review with what Hobkin works out from it, and from its own model checks at the change's head. */
 export function scoresOf({ kind, scores: reviewed, head, missing = null, decision = null, by }, models = [], floors = USUAL_FLOORS) {
-  const scores = withModelChecks(reviewed, models);
+  const scores = withRuleMark(withModelChecks(reviewed, models));
   // Whose grades they are goes with them, so a reader never takes Change Review's grades for a run of Hobkin's own.
   return { kind, scores, rate: generalRate(scores), floors: brokenFloors(scores, floors), missing, ...(decision ? { decision } : {}), head, ...(by ? { by } : {}) };
 }

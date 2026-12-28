@@ -8,6 +8,7 @@ import { workStatus } from '../src/cli/work/commands.mjs';
 import { WorkDirector } from '../src/cli/work/director.mjs';
 import { countsAgainst, ideasWanted, itemGrade, planWork } from '../src/cli/work/plan.mjs';
 import { itemsView, queueView, searchView } from '../src/cli/work/reads.mjs';
+import { recordSignals } from '../src/cli/work/signals.mjs';
 import {
   chooseProject, fileItem, lenses, nextLookAt, paths, pickNext, pickNow, proposeProject, readMode, readProject, setAgents, recordDiscovery, recordTokens, setProjectPaused, setProjectPriority, skipInQueue, updateItem, writeMode, writeState,
 } from '../src/cli/work/store.mjs';
@@ -791,6 +792,40 @@ test('what was marked by hand stays where it was marked, with the project shippi
 
   assert.deepEqual(['graded', 'urgent', 'max'].map(title => gradeOf(root, title)), ['P1', 'P0', 'P1']);
   assert.ok(plan(root).entries.every(entry => !entry.why.includes('shipping first')));
+});
+
+test('what gets a project to land its finished work by itself starts ahead of new work there while YOLO mode works on it, whatever waits or goes unseen', t => {
+  const root = dataRoot(t);
+  project(root, 'site', 'casual');
+  ranRecently(root, 'site');
+  waitingToMerge(root, { site: 5 });
+  recordSignals(root, 'site', { type: 'service' }, now);
+  fileItem(root, 'site', item('older fix', { impact: 'high', effort: 'small' }), now - HOUR);
+  fileItem(root, 'site', item('older feature', { kind: 'feature', impact: 'high', effort: 'small' }), now - HOUR);
+  const unblocks = ['yolo:ready', 'yolo:raise:visibility:2026-06-01'];
+  for (const key of unblocks) fileItem(root, 'site', item(key, { kind: 'improvement', impact: 'high', effort: 'medium' }), now);
+  const rows = () => plan(root).entries.filter(row => row.item).map(({ title, grade }) => [title, grade]);
+
+  const steppedDown = [['older fix', 'P2'], ['older feature', 'P3'], ...unblocks.map(key => [key, 'P3'])];
+  assert.deepEqual(rows(), steppedDown, 'with YOLO mode off nothing of it lands by itself');
+  writeMode(root, { yolo: { on: true, rate: 8 }, yoloProjects: { site: true } });
+  assert.deepEqual(rows(), [...unblocks.map(key => [key, 'P1']), ['older fix', 'P2'], ['older feature', 'P3']]);
+  assert.equal(plan(root).next.why, 'high impact, medium');
+  assert.deepEqual(itemsView(root, 'site', 'open').filter(({ title }) => unblocks.includes(title)).map(({ grade }) => grade), ['P1', 'P1'], 'the items say the same grade');
+
+  writeMode(root, { yoloProjects: { site: false } });
+  assert.deepEqual(rows(), steppedDown);
+});
+
+test('what gets a project to land its finished work takes its project\'s place at P1 or better, each failed try takes it down one, and a grade set by hand stays', () => {
+  const site = { level: 'casual', pending: 9, underSignal: true, yoloOn: true };
+  const raise = { key: 'yolo:raise:coverage:2026-06-01', kind: 'improvement', impact: 'high' };
+
+  assert.equal(itemGrade(site, raise), 'P1');
+  assert.equal(itemGrade({ ...site, level: 'critical' }, raise), 'P0');
+  assert.equal(itemGrade(site, { ...raise, attempts: 1 }), 'P2');
+  assert.equal(itemGrade(site, { ...raise, grade: 'P3' }), 'P3');
+  assert.equal(itemGrade(site, { ...raise, key: 'safety:tests:orders' }), 'P3', 'an area of the safety net is new work like any other');
 });
 
 test('a feature already at P3 has no lower to go, and still starts', t => {

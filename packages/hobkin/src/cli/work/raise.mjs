@@ -313,7 +313,7 @@ function scoreRaise(project, { name: score, needs, ratings, missed }, day) {
   const saw = missed.slice(0, MOST_ITEMS).map(({ scores, ...change }) => `${changeSaid(change)} scored ${scores[score].score}: ${oneLine(scores[score].evidence)}`);
   const wrote = asks.length ? 'This is what their reviews wrote would raise it, the most asked for first:' : 'Their reviews wrote nothing to do for it, so this is what they saw:';
   const found = section('score', { name, score, question, needs, wrote, rated: ratings.length, missed: missed.length, asks: bullets(asks.length ? asks : saw) });
-  return { of, key: `${of}${day}`, kind: 'improvement', impact: 'medium', title: title(name), said: [found, section(work)] };
+  return { of, key: `${of}${day}`, kind: 'improvement', impact: 'high', title: title(name), said: [found, section(work)] };
 }
 
 /**

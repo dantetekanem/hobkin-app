@@ -10,6 +10,7 @@ import { assertReview, brokenFloors, generalRate, keptReview, scoresOf } from '.
 import { readyItems } from '../src/cli/work/reads.mjs';
 import { chooseProject, fileItem, readItems, updateItem, writeMode } from '../src/cli/work/store.mjs';
 import { surveyUnmerged } from '../src/cli/work/unmerged.mjs';
+import { VISIBILITY_BY_RULE } from '../../change-review/src/needs.ts';
 import { branched, commit, git, repository, writeJson } from './helpers/work-fixture.mjs';
 
 const NOW = Date.parse('2026-06-01T12:00:00Z');
@@ -96,6 +97,15 @@ test('what would raise the scores, and a rule\'s mark, stay on them through Hobk
   assert.deepEqual(proof, { score: 6, evidence: 'WorkItem.tla: TLC: 4 of 4 hold', items, by: 'hobkin', run: 'held' });
   assert.deepEqual(visibility, { ...scores.visibility, items, byRule: true });
   assert.deepEqual(scoresOf(kept).scores, kept.scores);
+});
+
+test('a visibility kept before the mark was is known as the rule\'s by its words, the ones the rule writes, and any other stays its review\'s', () => {
+  const read = visibility => scoresOf(keptReview(review({ scores: { ...scored(), visibility } }))).scores.visibility;
+  const { byRule, ...before } = VISIBILITY_BY_RULE;
+  assert.equal(byRule, true);
+  assert.deepEqual(read(before), VISIBILITY_BY_RULE);
+  const seen = { score: 3, evidence: 'No alert covers this job.' };
+  assert.deepEqual(read(seen), seen);
 });
 
 test('the general rate is the average cut to one decimal, and a floor holds a change whatever its average', () => {

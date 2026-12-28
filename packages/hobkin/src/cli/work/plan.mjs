@@ -15,7 +15,7 @@ import { BRANCH_PREFIX } from './tree.mjs';
 import { aheadOfPace, readSubscription, usageWindows } from './usage.mjs';
 import {
   chosenProjects, DISCOVERY_EVERY_MS, doableKinds, folderSearched, grades, hasWorkToShow, isGoal, lenses, levels, lookEveryHours, movesFinishedWork, paths, priorityOf, roomToFill,
-  readDiscovery, readItems, readLaunches, readMode, readState, runnableStates, tokenEvents, tokenLabel, workHoursAt, workloadOf, workName, yoloWorksOn,
+  readDiscovery, readItems, readLaunches, readMode, readModeFrozen, readState, runnableStates, tokenEvents, tokenLabel, workHoursAt, workloadOf, workName, yoloWorksOn,
 } from './store.mjs';
 import { pendingMerges, readUnmerged, SHIP_KIND } from './unmerged.mjs';
 
@@ -76,14 +76,14 @@ const impactOf = item => item.impact ?? impactOfKind[item.kind];
 // What brings finished work closer to landing goes ahead of making more, because it is the shortest way to something shipped.
 const CLOSING_GRADE = 'P1';
 const closesASignalGap = ({ key }) => Boolean(key?.startsWith('signal:'));
-const closesAGap = item => movesFinishedWork(item) || closesASignalGap(item);
+// What gets a project YOLO mode works on to land its finished work by itself (106-self-improvement). It ends both the pile of finished work and
+// the changes nobody can watch, so neither puts it lower: behind the work it is there to free, it would never start.
+const getsItToLand = (yoloOn, item) => Boolean(yoloOn) && unblocksLanding(item?.key);
+const closesAGap = ({ yoloOn }, item) => movesFinishedWork(item) || closesASignalGap(item) || getsItToLand(yoloOn, item);
 const stillRuns = item => item.state === 'doing' || item.urgent || item.kind === 'attention' || movesFinishedWork(item);
 
 /** What the pile holds back: anything that adds to it. A pick is the user's own word, and a watch looks after what already landed. */
 export const startsNewWork = ({ picked, focus, item }) => !picked && focus !== 'watch' && !(item && stillRuns(item));
-
-// What gets a project to land its finished work by itself is no addition to the pile: held behind it, neither would ever move (106-self-improvement).
-const shrinksThePile = (mode, { slug, item }) => unblocksLanding(item?.key) && yoloWorksOn(mode, slug);
 
 /** Work that finishes what is already done: a review, the user's note or a fix that gets a branch merged. It is not new work, so it goes ahead of new work and starts with auto-pick off. */
 export const finishesWork = ({ item }) => Boolean(item && movesFinishedWork(item));
@@ -106,20 +106,21 @@ export function startBudgetWait({ mode, spent }, row) {
   return spent[priority] ?? null;
 }
 
-/** A project as the plan grades it, with how much of its finished work is waiting on a merge and whether it sees less than it wants to. */
-export const withPending = (root, project, signals = readSignals(root, project.slug)) => ({
+/** A project as the plan grades it: how much of its finished work waits on a merge, whether it sees less than it wants to, and whether YOLO mode works on it. */
+export const withPending = (root, project, { signals = readSignals(root, project.slug), mode = readModeFrozen(root) } = {}) => ({
   ...project,
   pending: pendingMerges(root, project.slug).length,
   underSignal: belowWanted(signals),
+  yoloOn: yoloWorksOn(mode, project.slug),
 });
 
-const canStepDown = item => newWorkKinds.includes(item.kind) && !item.grade && !item.urgent && !item.max;
+const canStepDown = ({ yoloOn }, item) => newWorkKinds.includes(item.kind) && !item.grade && !item.urgent && !item.max && !getsItToLand(yoloOn, item);
 
 /** New work steps down a grade on a project with plenty to merge, unless someone marked it by hand. This moves a row. What stops new work is the pile across every project, in `startsNewWork`. */
-const shippingFirst = ({ pending = 0 }, item) => pending >= SHIPPING_FIRST_AT && canStepDown(item);
+const shippingFirst = (project, item) => (project.pending ?? 0) >= SHIPPING_FIRST_AT && canStepDown(project, item);
 
 /** The same on a project that cannot see what it wants to, because more changes there are changes nobody can watch. This only ever moves a row too. */
-const seeingFirst = ({ underSignal }, item) => Boolean(underSignal) && canStepDown(item) && !closesASignalGap(item);
+const seeingFirst = (project, item) => Boolean(project.underSignal) && canStepDown(project, item) && !closesASignalGap(item);
 
 /**
  * The user's grade wins. Urgent and attention work go first, and everything else follows its project down by its impact.
@@ -130,7 +131,7 @@ export function itemGrade(project, item) {
   const first = item.urgent || item.kind === 'attention';
   const steps = impactSteps[impactOf(item)] + (shippingFirst(project, item) ? 1 : 0) + (seeingFirst(project, item) ? 1 : 0);
   const ranked = first ? 'P0' : gradeBelow(item.max ? 'P0' : priorityOf(project), steps);
-  const graded = closesAGap(item) ? bestGrade([ranked, CLOSING_GRADE]) : ranked;
+  const graded = closesAGap(project, item) ? bestGrade([ranked, CLOSING_GRADE]) : ranked;
   return gradeBelow(graded, item.attempts ?? 0);
 }
 
@@ -681,7 +682,7 @@ function planOf(root, { mode = readMode(root), now = Date.now(), running = [], c
   const chosen = chosenProjects(root);
   const projectData = chosen.map(project => {
     const signals = readSignals(root, project.slug);
-    return { project: withPending(root, project, signals), signals };
+    return { project: withPending(root, project, { signals, mode }), signals };
   });
   const shipping = shipFirst(readyItems(root, Infinity), mode, now);
   const sorted = [...discoveryEntry(context), ...projectData.flatMap(({ project, signals }) => projectEntries(context, project, signals))]
@@ -697,7 +698,8 @@ function planOf(root, { mode = readMode(root), now = Date.now(), running = [], c
         pickedNow: picked && queueNowSet.has(entry.key),
         estimate: estimateOf(entry.lane === 'do' ? 'do' : entry.kind, entry.level),
       };
-      return { ...row, held: holdsProject(shipping, row.slug) && startsNewWork(row) && !shrinksThePile(mode, row) };
+      // What gets a project to land by itself is no addition to its pile.
+      return { ...row, held: holdsProject(shipping, row.slug) && startsNewWork(row) && !getsItToLand(yoloWorksOn(mode, row.slug), row.item) };
     })
     .toSorted(byGrade);
   const lastRun = lastRuns(context);

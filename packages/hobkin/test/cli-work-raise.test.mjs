@@ -342,7 +342,7 @@ test('failing tests come first, then a broken model, then the score that misses 
   assert.deepEqual([key, kind, impact], ['yolo:raise:model:Login.tla:2026-06-01', 'fix', 'high']);
   settle(root, model);
   const score = itemOf(root, raise(root, down)[0].id);
-  assert.deepEqual([score.key, score.kind, score.impact], ['yolo:raise:visibility:2026-06-01', 'improvement', 'medium']);
+  assert.deepEqual([score.key, score.kind, score.impact], ['yolo:raise:visibility:2026-06-01', 'improvement', 'high']);
   settle(root, score);
 
   assert.equal(MOST_RAISES_A_DAY, 3);
