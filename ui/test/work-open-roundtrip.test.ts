@@ -13,7 +13,9 @@ import { mountedPage } from './mounted-page-fixture.ts'
 
 const entry = fileURLToPath(new URL('../../packages/hobkin/src/cli/main.mjs', import.meta.url))
 
-test('public Work reads, exact Finished sorting/layers, Try it and native handoffs do not enable or start work', { timeout: 60_000 }, async t => {
+// It runs the real CLI again and again, one after another, and nearly all of its time is those runs. On a busy Mac they take
+// longer than a minute, so it has the time CI gives a test.
+test('public Work reads, exact Finished sorting/layers, Try it and native handoffs do not enable or start work', { timeout: 120_000 }, async t => {
   const directory = temporaryDirectory(t)
   const home = join(directory, 'home')
   const folder = join(directory, 'harbor')

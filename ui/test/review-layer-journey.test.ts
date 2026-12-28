@@ -34,7 +34,7 @@ if(process.env.HOBKIN_LAYER_FIXTURE!=='1')test('isolated native layer journey',a
   try{const result=await promisify(execFile)(process.execPath,['test','--timeout','5000',fileURLToPath(import.meta.url)],{timeout:10000,env:{HOME:temp,XDG_CONFIG_HOME:temp,HOBKIN_HOME:join(temp,'home'),PATH:process.env.PATH??'',HOBKIN_LAYER_FIXTURE:'1'}});assert.match(result.stdout+result.stderr,/1 pass/)}finally{rmSync(temp,{recursive:true,force:true})}
 })
 else test('public exact layer grammar and mounted native scope, prepared-only navigation',async()=>{
-  const home='/synthetic-layer-fixture',store=createStore(()=>({...initialHostState,home,work,snapshotReady:true,snapshot:{...initialHostState.snapshot,connection:'connected' as const}}))
+  const home='/synthetic-layer-fixture',store=createStore(()=>({...initialHostState,home,work,link:'open' as const,owner:{state:'live' as const,limits:{images:0,imageBytes:0}},snapshotReady:true,snapshot:{...initialHostState.snapshot,connection:'connected' as const}}))
   const calls:string[]=[];let fresh=list
   Object.assign(globalThis,{__hobkinHost:{store,connection:{command:async(name:string)=>{calls.push(name);assert.equal(name,'review.list');return fresh}},holds:0}})
   const {dispatchReviewJourney,exactReadHead}=await import('../src/features/review/review-journey-drive.ts')

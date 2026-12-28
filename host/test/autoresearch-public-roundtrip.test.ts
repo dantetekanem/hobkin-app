@@ -55,8 +55,8 @@ test('public autoresearch new uses the authenticated mounted adapter and focuses
   }
   // Two independently registered code projects deliberately share a display name.
   writeFileSync(join(root, 'work', 'projects.jsonl'), [
-    { slug: 'alpha', name: 'Twin fixture', state: 'chosen', path: first, kind: 'code' },
-    { slug: 'beta', name: 'Twin fixture', state: 'chosen', path: second, kind: 'code' },
+    { slug: 'alpha', name: 'Twin fixture', level: 'important', state: 'chosen', path: first, kind: 'code' },
+    { slug: 'beta', name: 'Twin fixture', level: 'important', state: 'chosen', path: second, kind: 'code' },
   ].map(project => JSON.stringify(project)).join('\n') + '\n')
   const discussionGoal = join(base, 'discussion-goal.txt'), projectGoal = join(base, 'project-goal.txt')
   writeFileSync(discussionGoal, 'Talk through whether this goal is worth pursuing.')

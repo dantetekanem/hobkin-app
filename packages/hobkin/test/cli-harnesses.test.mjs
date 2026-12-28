@@ -673,6 +673,26 @@ test('a Pi interrupt racing a normal agent_settled still runs the interrupting m
   assert.equal(result.text, 'New: do this instead');
 });
 
+/** The same fake Pi, with all it says to one command in one write, so that it is read here in one go. */
+const inOneWrite = program => program.replace("const send = event => process.stdout.write(JSON.stringify(event) + '\\n');", () => `let said = '';
+const send = event => {
+  if (!said) queueMicrotask(() => { process.stdout.write(said); said = ''; });
+  said += JSON.stringify(event) + '\\n';
+};`);
+
+test('the turn of an interrupting message ends the run also when it ends in the same read as the answer to the message', async t => {
+  const program = inOneWrite(workingPi(`if (cmd.message === 'do this instead') { say('Now: ' + cmd.message); settled(); }`,
+    { queue: { steering: ['only weekdays'], followUp: [] }, abort: "send({ type: 'agent_settled', aborted: true }); reply();" }));
+  assert.match(program, /queueMicrotask/, 'it writes once a command');
+  let interrupted;
+
+  const result = await runHarness(request(t), { spawnProcess: fake(program), onReady: send => { interrupted = send('do this instead', undefined, 'interrupt'); } });
+
+  assert.deepEqual(await interrupted, { disposition: 'started', unsent: ['only weekdays'] });
+  assert.equal(result.status, 'completed');
+  assert.equal(result.text, 'Now: do this instead');
+});
+
 test('images the user attached go to Pi with the first prompt and with a steer', async t => {
   const chart = { type: 'image', data: 'aW1hZ2U=', mimeType: 'image/png' };
   const photo = { type: 'image', data: 'cGhvdG8=', mimeType: 'image/jpeg' };

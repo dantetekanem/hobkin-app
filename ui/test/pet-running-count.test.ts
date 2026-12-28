@@ -68,7 +68,7 @@ test('ChatAvatar shows the total listed agents count badge near the pet when 4 o
       assert.ok('data-chat-pet' in pet.attributes)
       assert.ok('data-mood' in (pet.firstChild?.attributes ?? {}), 'Hob stays the first child of the pet button')
       assert.equal(findBadge(pet), null, 'hidden when fewer than 4 agents are listed')
-      assert.equal(pet.attributes['aria-label'], 'hobkin')
+      assert.equal(pet.attributes['aria-label'], 'Hobkin')
 
       // 3 working + 3 waiting = 6 listed -> shows 6 (counts waiting agents in the dock too).
       await view.change(() =>

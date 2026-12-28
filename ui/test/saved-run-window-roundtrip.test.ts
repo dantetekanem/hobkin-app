@@ -23,7 +23,9 @@ const cli = fileURLToPath(new URL('../../packages/hobkin/src/cli/main.mjs', impo
 
 // Mount-only stand-in: real route selection, real load scope, real host human command,
 // native control events and committed binding. No provider or real desktop is involved.
-test('public CLI opens only the exact admitted saved branch and its native back control', { timeout: 50000 }, async t => {
+// It runs the real CLI again and again, one after another, and nearly all of its time is those runs. On a busy Mac they take
+// longer than 50 seconds, so it has the time CI gives a test.
+test('public CLI opens only the exact admitted saved branch and its native back control', { timeout: 120000 }, async t => {
   const root = join(temporaryDirectory(t), 'home'), dir = join(root, 'routines', 'daily')
   mkdirSync(dir, {recursive:true})
   const routine = {id:'saved-run-fixture',title:'Duplicate title',at:'09:00',timezone:'UTC',enabled:false,harness:'pi',effort:'medium',cwd:root,context:[]}

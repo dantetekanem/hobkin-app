@@ -173,7 +173,7 @@ test('the brief names the code host the pull request is on, and a fact Hobkin do
 
   assert.match(brief, /Comment on corp, or open/)
   assert.match(brief, /written by an author corp did not name/)
-  assert.match(brief, /Its folder on this Mac: not known to hobkin: work it out with git/)
+  assert.match(brief, /Its folder on this Mac: not known to Hobkin: work it out with git/)
   assert.doesNotMatch(brief, /GitHub/)
   assert.match(discussBrief(ID, OWN, HOME), /Comment on any code host, or open/)
 })

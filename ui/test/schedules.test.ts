@@ -245,7 +245,7 @@ test('what a schedule does and whose it is', () => {
   assert.deepEqual(doesWords({ ...watch, command: 'cd web\n  gh pr checks 412\n' }), { kind: 'command', text: 'cd web ↵ gh pr checks 412' })
   assert.deepEqual(doesWords({ id: 'w', does: 'wake', note: 'Look at the deploy' }), { kind: 'wake', text: 'Look at the deploy' })
   assert.equal(ownerWords(watch), 'Ship 412')
-  assert.equal(ownerWords({ id: 'm', owner: { kind: 'main' } }), 'hobkin')
+  assert.equal(ownerWords({ id: 'm', owner: { kind: 'main' } }), 'Hobkin')
   assert.equal(ownerWords({ id: 'h', owner: { kind: 'hobkin', id: 'hb1' } }), 'a durable Hobkin')
   assert.equal(ownerWords({ id: 'x' }), 'an agent')
 })

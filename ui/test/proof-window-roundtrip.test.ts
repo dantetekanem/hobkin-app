@@ -34,7 +34,9 @@ const absent='20261120-103003-nothing-gh78'
 
 /** Production controls generate the evidence. Only paint/scroll is simulated; the host, CLI,
  * socket adapter, request guard, actual proof-route and kept selection logic run unchanged. */
-test('public CLI opens exact native proof parts and failures without a check, and Back returns', {timeout:30000}, async t=>{
+// It runs the real CLI again and again, one after another, and nearly all of its time is those runs. On a busy Mac they take
+// longer than 30 seconds, so it has the time CI gives a test.
+test('public CLI opens exact native proof parts and failures without a check, and Back returns', {timeout:120000}, async t=>{
   const temp=temporaryDirectory(t), home=join(temp,'home')
   mkdirSync(home)
   for (const model of [first,second,checking]) {

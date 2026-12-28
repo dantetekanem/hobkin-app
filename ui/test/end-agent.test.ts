@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { hobkinAgentId, type HobkinSummary } from '#shared/protocol/hobkins.ts'
-import type { StopExecutionArgs } from '#shared/commands/registry.ts'
+import type { StopExecutionArgs, StopExecutionReceipt } from '#shared/commands/registry.ts'
 import { HostConnection } from '../src/lib/host/connection.ts'
 import { hostStore } from '../src/lib/host/client.ts'
 
@@ -20,7 +20,8 @@ test('confirming End leaves a temporary agent once the host confirms the force s
   const stop = t.mock.method(HostConnection.prototype, 'command', async (name: string, args: StopExecutionArgs) => {
     assert.equal(name, 'execution.stop')
     return { ...args, stop: { status: 'confirmed' }, closure: { status: 'confirmed' },
-      descendants: { status: 'confirmed', cleanupScope: 'none', detachedCleanup: 'unknown' } }
+      descendants: { status: 'confirmed', agents: [], cleanupScope: 'none', detachedCleanup: 'unknown' },
+      queueRecovery: { status: 'not-attempted' } } satisfies StopExecutionReceipt
   })
   useView.getState().openAgentCanvas(runId)
   pressEndOf(runId)

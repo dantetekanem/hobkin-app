@@ -95,7 +95,7 @@ test('a report names its routine or source', () => {
   assert.equal(sourceOf(report('a', { scheduleId: 'work.session' })), 'Another session', 'a session that ended with a report')
   assert.equal(sourceOf(report('a', { scheduleId: 'session.alex' })), 'Another session', 'a native session report')
   assert.equal(sourceOf(report('a', { scheduleId: 'sessionary' })), 'sessionary', 'only the session. prefix counts')
-  assert.equal(sourceOf(report('a', { scheduleId: undefined })), 'hobkin')
+  assert.equal(sourceOf(report('a', { scheduleId: undefined })), 'Hobkin')
 })
 
 test('lists newest first', () => {

@@ -153,7 +153,7 @@ test('a failed widget asks Hobkin in the composer', (t) => {
   const markup = renderToStaticMarkup(createElement(Command, { widget, value: failed, running: false }))
   assert.match(markup, /12°/, 'what it showed last stays')
   assert.match(markup, /The last run failed: curl: \(6\) Could not resolve host/)
-  assert.match(markup, /Ask hobkin/)
+  assert.match(markup, /Ask Hobkin/)
   assert.match(markup, /aria-label="Refresh Weather"/)
 
   const words = askAboutWidget(widget.title, widget.id, failed.error)
@@ -172,6 +172,6 @@ test('a failed widget asks Hobkin in the composer', (t) => {
 test('a board with a problem says so on Home', () => {
   const markup = draw({ ...boardOf(null), problem: 'The widgets file can\'t be read: it is not JSON.' })
   assert.match(markup, /role="status"[^>]*><p[^>]*>The widgets file can(&#x27;|')t be read: it is not JSON\.<\/p>/)
-  assert.match(markup, /Ask hobkin/)
+  assert.match(markup, /Ask Hobkin/)
   assert.equal(placed(markup).length, 7, 'with Hobkin\'s own sections under it')
 })

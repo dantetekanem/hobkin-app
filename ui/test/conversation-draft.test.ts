@@ -165,7 +165,7 @@ test('a file Hobkin would not take is refused before it is sent anywhere, with t
   assert.match(attachmentRefusal(file('vector.svg', 'image/svg+xml'), 0, limits) ?? '', /PNG, JPEG, GIF and WebP/)
   assert.match(attachmentRefusal(file('fifth.png', 'image/png'), 4, limits) ?? '', /4 images/)
   // Without a live Hobkin there are no limits to go by, and nothing to attach to.
-  assert.match(attachmentRefusal(file('picture.png', 'image/png'), 0, null) ?? '', /hobkin/)
+  assert.match(attachmentRefusal(file('picture.png', 'image/png'), 0, null) ?? '', /Hobkin/)
 })
 
 test('an image is part of the draft from the moment it is chosen, and can go once Hobkin holds it', () => {

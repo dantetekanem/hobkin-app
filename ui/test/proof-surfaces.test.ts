@@ -67,8 +67,8 @@ test("the page's eyebrow and title come from work mode", () => {
   assert.equal(itemTitle({ project: 'hobkin', item: '4f2c' }, work), 'YOLO merges wait for a review at the final head')
   assert.equal(itemTitle({ project: 'hobkin', item: '9999' }, work, [{ work: { slug: 'hobkin', item: '9999' }, title: 'Model the review queue' }]), 'Model the review queue')
   assert.equal(itemTitle({ project: 'hobkin' }, work), null)
-  assert.equal(placeOf({ project: 'hobkin', item: '4f2c' }, work), 'Work · Hobkin · item 4f2c')
-  assert.equal(placeOf({ project: 'hobkin' }, null), 'Work · Hobkin · on main')
+  assert.equal(placeOf({ project: 'hobkin', item: '4f2c' }, work), 'Work · hobkin · item 4f2c')
+  assert.equal(placeOf({ project: 'hobkin' }, null), 'Work · hobkin · on main')
   assert.equal(placeOf({}, null), 'Proof run')
 })
 
@@ -118,7 +118,7 @@ test("Home's Problems says a model broke on main, and opens its run", () => {
 
   assert.deepEqual(
     rows.map(({ title, detail, tone, action }) => [title, detail, tone, action.target]),
-    [['A model broke on main', 'Hobkin · ReviewQueue.tla: NoLostReview breaks', 'bad', { to: 'proof', id: 'run-queue' }]],
+    [['A model broke on main', 'hobkin · ReviewQueue.tla: NoLostReview breaks', 'bad', { to: 'proof', id: 'run-queue' }]],
   )
   assert.deepEqual(brokenModels(work([holds])), [])
   // A Hobkin from before models sends none.

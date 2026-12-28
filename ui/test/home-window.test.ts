@@ -78,7 +78,9 @@ test('a real HomeView commit is observable only until unmount', async () => {
   expect(observedHome(mounted.container)).toBeUndefined()
 })
 
-nodeTest('real CLI through scripted host uses the mounted Home card, not the title, revokes prior refs and returns Home', {timeout:60000}, async t => {
+// It runs the real CLI more than eighty times, one after another, and nearly all of its time is those runs. On a busy Mac they
+// take longer than a minute, so it has the time CI gives a test.
+nodeTest('real CLI through scripted host uses the mounted Home card, not the title, revokes prior refs and returns Home', {timeout:120000}, async t => {
   const home=temporaryDirectory(t)
   let modelCalls=0
   const host=await hostFor(t,{root:home,keychain:false,integrationFolder:[],scripted:{reply:()=>{modelCalls++;return {text:'unexpected'}}}})

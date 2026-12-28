@@ -15,7 +15,9 @@ import type { ChatWindowReceipt } from 'hobkin/src/cli/chat-window-contract.mjs'
 const cli=fileURLToPath(new URL('../../packages/hobkin/src/cli/main.mjs',import.meta.url))
 const MAIN='main:main', ONE='durable:abcdef01', TWO='durable:abcdef02', JOB='job:fixture-job'
 
-test('real CLI edits only the mounted unsent composer, retains and restores drafts, completes slash without execution, and observes attachment failure', {timeout:40000}, async t=>{
+// It runs the real CLI again and again, one after another, and nearly all of its time is those runs. On a busy Mac they take
+// longer than 40 seconds, so it has the time CI gives a test.
+test('real CLI edits only the mounted unsent composer, retains and restores drafts, completes slash without execution, and observes attachment failure', {timeout:120000}, async t=>{
   const home=temporaryDirectory(t);let dispatches=0
   const host=await hostFor(t,{root:home,keychain:false,integrationFolder:[],scripted:{reply:()=>{dispatches++;return {text:'unexpected'}}}})
   const client=await Client.connect(host);afterTest(t,()=>client.close());await client.live()

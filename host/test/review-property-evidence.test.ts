@@ -363,7 +363,7 @@ test('confirmed property violation never triggers automatic fixRisk via settleRi
     work: () => ({
       async workAction(action) {
         workActions.push(action)
-        return { merged: true }
+        return { ok: true, message: 'Hobkin merged it.' }
       },
     }),
   })

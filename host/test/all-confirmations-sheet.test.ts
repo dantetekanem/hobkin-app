@@ -55,16 +55,19 @@ test('zero Hobkin-initiated native confirmation dialogs exist anywhere in produc
     /\bconfirmNativeChange\b/,
     /\bconfirmIntegrationChange\b/,
     /native-confirmation\.ts/,
-    /\bNSAlert\b/,
     /\bCFUserNotification\b/,
     /\bwindow\.(?:confirm|alert|prompt)\s*\(/,
   ]
+  // Each was read and asks the user to confirm nothing. The patterns above are still looked for in all of them.
   const allowedOsascript = new Set([
-    'host/src/folder-pick.ts',
-    'host/src/remote/access.ts',
-    'host/src/remote/identity.ts',
-    'packages/hobkin/src/cli/outward.mjs',
+    'host/src/folder-pick.ts', // the Mac's own folder chooser
+    'host/src/open.ts', // asks AppKit which app opens web pages, and shows nothing
+    'host/src/remote/access.ts', // draws a QR code into the output, on this Mac
+    'host/src/remote/identity.ts', // keeps a key in the Keychain, and marks its folder as left out of Time Machine
+    'packages/hobkin/src/cli/outward.mjs', // runs none: a pattern that spots one in a command
   ])
+  // A web page's own alert(), confirm() and prompt() in the Canvas browser, which every browser shows. Hobkin asks nothing with it.
+  const pageDialogs = 'src-tauri/src/browser/ui_delegate.rs'
 
   for (const file of files) {
     const rel = relative(REPO, file)
@@ -75,6 +78,7 @@ test('zero Hobkin-initiated native confirmation dialogs exist anywhere in produc
     if (/\bosascript\b/.test(content)) {
       assert.ok(allowedOsascript.has(rel), `Unexpected osascript reference in ${rel}`)
     }
+    if (/\bNSAlert\b/.test(content)) assert.equal(rel, pageDialogs, `Unexpected NSAlert reference in ${rel}`)
   }
 })
 

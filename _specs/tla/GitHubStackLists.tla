@@ -24,9 +24,11 @@ Inv == /\ location \in [Layers -> Lists]
        /\ requested = Projection(location, "requested")
        /\ mine \cup requested = Layers /\ mine \cap requested = {}
 
+\* SMTT("r5") limits the solver by the work it does. Plain SMT also gives up on a step after 5 seconds of wall clock, so a
+\* Mac that slept or stalled during a check failed both steps here, which take a tenth of a second.
 THEOREM Initialization == Init => Inv
-BY SMT DEF Init, Inv, Projection, Layers, Lists
+BY SMTT("r5") DEF Init, Inv, Projection, Layers, Lists
 
 THEOREM Preservation == Inv /\ Observe => Inv'
-BY SMT DEF Inv, Observe, Projection, Layers, Lists
+BY SMTT("r5") DEF Inv, Observe, Projection, Layers, Lists
 ====

@@ -423,10 +423,14 @@ async function twoStepsAtOnce(t, claims, { wrote = {}, others = {} } = {}) {
   const h = director(t);
   const folder = await addedGoal(h);
   const gates = {};
+  // A step looks at what is changed in the folder before its agent begins, so neither agent writes there until both have begun.
+  const begun = { one: Promise.withResolvers(), two: Promise.withResolvers() };
   h.agent = async request => {
     const { project, item: filed } = h.work(request);
     if (!filed) return;
     const mine = filed.title === 'Draft chapter three' ? 'one' : 'two';
+    begun[mine].resolve();
+    await Promise.all([begun.one.promise, begun.two.promise]);
     for (const [name, text] of Object.entries(wrote[mine] ?? {})) {
       mkdirSync(dirname(join(request.cwd, name)), { recursive: true });
       writeFileSync(join(request.cwd, name), text);
@@ -453,7 +457,7 @@ async function twoStepsAtOnce(t, claims, { wrote = {}, others = {} } = {}) {
     gates[mine].resolve();
     await settled[mine === 'one' ? first.id : second.id].promise;
   };
-  t.after(() => Object.values(gates).forEach(gate => gate.resolve()));
+  t.after(() => [...Object.values(begun), ...Object.values(gates)].forEach(gate => gate.resolve()));
   const item = id => readItems(h.root, 'novel').find(entry => entry.id === id);
   return { h, folder, first, second, settle, item };
 }

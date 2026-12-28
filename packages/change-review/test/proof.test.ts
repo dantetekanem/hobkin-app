@@ -92,7 +92,8 @@ test('a bun test script with flags and folders runs the review\'s files with the
   const dir = tempDir(t, 'bun-script')
   writeIn(dir, { 'package.json': JSON.stringify({ scripts: { test: 'bun test --timeout 30000 --parallel=4 --preload ./test/setup.ts --coverage ./shared/test ./host/test ./integrations/*/test' } }) })
   const book = detectRunbook(dir)!
-  assert.deepEqual(book.command.slice(1), ['test', '--timeout', '30000', '--parallel=4', '--preload', './test/setup.ts'])
+  // What loads first can run any script of the repository, so it is left out with the rest.
+  assert.deepEqual(book.command.slice(1), ['test', '--timeout', '30000', '--parallel=4'])
   assert.equal(book.report?.runner, 'bun')
   assert.equal(book.filesAt, 'end')
 })

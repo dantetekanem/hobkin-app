@@ -219,7 +219,12 @@ test('from /work to a PR: told what it looks at, asked in Chat, answered in Chat
       return 'Useful: Studied it.';
     }
     if (run.purpose === 'work-do') {
-      await pipeTo(work.commands.item, { id: work.item.id, state: 'pr', pr: 'local branch' });
+      // Work counts an item as finished only with a commit of its own on its branch, and a PR by its web address.
+      writeFileSync(join(run.cwd, 'job.yml'), 'fixed\n');
+      const git = (...args) => execFileSync('git', ['-C', run.cwd, ...args]);
+      git('add', '.');
+      git('commit', '-qm', 'Fix the job spec');
+      await pipeTo(work.commands.item, { id: work.item.id, state: 'pr', pr: 'https://example.com/pull/1' });
       return 'Useful: Opened a PR.';
     }
     return 'Nothing new.';

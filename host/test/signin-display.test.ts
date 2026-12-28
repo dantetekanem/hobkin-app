@@ -41,12 +41,13 @@ test('an older catalog failure leaves the newer sign-in display visible', async 
   await settle()
   try {
     assert.equal(lists, 2)
-    assert.deepEqual(signIn.state, { status: 'signing-in', provider: 'fake', lines: [] })
+    assert.deepEqual(signIn.state, { status: 'signing-in', provider: 'fake', finishing: true, lines: ['Refreshing model access…'] })
     await assert.rejects(signIn.start('fake'), /already under way/)
     assert.equal(logins, 1)
     rejectList(Error('Old catalog failed'))
     await settle()
-    assert.deepEqual(signIn.state, { status: 'signed-out' })
+    // Pi did sign in, so what failed is the read after it: the user is told to check again, not to sign in twice.
+    assert.deepEqual(signIn.state, { status: 'signed-out', problem: { code: 'catalog', provider: 'fake', message: 'Pi signed in, but I could not confirm model access. Check again to refresh without signing in twice.' } })
 
     await signIn.start('fake')
     await settle()

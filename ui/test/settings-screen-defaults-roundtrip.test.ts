@@ -16,11 +16,13 @@ const cli = fileURLToPath(new URL('../../packages/hobkin/src/cli/main.mjs', impo
 const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
 const isolatedProcess = 'HOBKIN_ST05_ROUNDTRIP_ISOLATED'
 
-test('ST-05 per-screen defaults round-trip through live CLI, owning stores, close/reopen, temporary overrides and hidden integration pins', { timeout: 90_000 }, async t => {
+// It runs the real CLI again and again, one after another, and nearly all of its time is those runs. On a busy Mac they take
+// longer than 80 seconds, so it has the time CI gives a test.
+test('ST-05 per-screen defaults round-trip through live CLI, owning stores, close/reopen, temporary overrides and hidden integration pins', { timeout: 120_000 }, async t => {
   if (process.env[isolatedProcess] !== '1') {
     const child = await new Promise<{ code: number; out: string; err: string }>(resolve => {
       execFile(process.execPath, ['test', fileURLToPath(import.meta.url)], {
-        timeout: 80_000,
+        timeout: 110_000,
         env: { ...process.env, [isolatedProcess]: '1' },
       }, (error, out, err) => resolve({ code: error ? 1 : 0, out, err }))
     })

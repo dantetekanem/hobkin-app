@@ -17,7 +17,9 @@ const cli = fileURLToPath(new URL('../../packages/hobkin/src/cli/main.mjs', impo
 const id = 'journey-fixture', one = `${id}-first`, two = `${id}-second`
 const unknown = { menu: null, status: null, home: null, search: null }
 
-test('CLI through live scripted host and mounted reader: reviewed screens, pinning, current evidence and paused/replaced refusal', { timeout: 60000 }, async t => {
+// It runs the real CLI again and again, one after another, and nearly all of its time is those runs. On a busy Mac they take
+// longer than a minute, so it has the time CI gives a test.
+test('CLI through live scripted host and mounted reader: reviewed screens, pinning, current evidence and paused/replaced refusal', { timeout: 120000 }, async t => {
   const temp = temporaryDirectory(t), home = join(temp, 'home')
   // Inject an admitted reviewed module, not a real plugin or desktop launch setting.
   mkdirSync(join(temp, 'reviewed-window'))

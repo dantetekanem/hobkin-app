@@ -19,7 +19,7 @@ test('AR-02 real CLI prepares a completed planning turn; only independent script
   mkdirSync(root); mkdirSync(cwd)
   execFileSync('git',['-C',cwd,'init','-q']);execFileSync('git',['-C',cwd,'-c','user.name=Fixture','-c','user.email=fixture@local.invalid','commit','--allow-empty','-qm','base'])
   execFileSync('git',['-C',cwd,'worktree','add','-q','-b','fixture-linked',linked]);mkdirSync(join(root,'work'))
-  writeFileSync(join(root,'work','projects.jsonl'),JSON.stringify({slug:'project',name:'Twin',state:'chosen',path:cwd})+'\n'+JSON.stringify({slug:'linked',name:'Twin',state:'chosen',path:linked})+'\n')
+  writeFileSync(join(root,'work','projects.jsonl'),JSON.stringify({slug:'project',name:'Twin',level:'important',state:'chosen',path:cwd})+'\n'+JSON.stringify({slug:'linked',name:'Twin',level:'important',state:'chosen',path:linked})+'\n')
   const host=await hostFor(t,{root,keychain:false,integrationFolder:[],scripted:{reply:()=>{throw Error('unexpected model')}}})
   const observer=await Client.connect(host);afterTest(t,()=>observer.close());await observer.live()
   const id='abcdef01', run=`hobkin:${id}:2`, target=`durable:${id}`, task='Measure the fixture accurately.\n'

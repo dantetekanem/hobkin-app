@@ -76,7 +76,7 @@ test('Change Review keeps its controls and last rows during reads, errors and re
     const beforeDisconnect = reads
     const late = resolve
     await back.change(() => hostStore.setState({ link: 'lost' }))
-    assert.match(back.container.textContent, /Disconnected from hobkin/)
+    assert.match(back.container.textContent, /Disconnected from Hobkin/)
     await back.change(refresh)
     assert.equal(reads, beforeDisconnect, 'a toolbar refresh does not send to a lost connection')
     await back.change(() => hostStore.setState({ link: 'open', snapshotReady: false }))

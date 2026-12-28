@@ -225,7 +225,7 @@ test('the public command reads the mounted report rather than the title, request
   writeFileSync(saved,JSON.stringify({version:1,reports:[{id:'routine:fixture',title:'Routine fixture',scheduleId:'fixture',outcome:'completed',at:new Date().toISOString(),body:'Useful: fixture only'}]}))
   // Only queue into the disposable offline home: there is no host to consume it.
   const queued=await new Promise<{code:number,out:string,err:string}>(resolve=>execFile(process.execPath,[cli,'reports','catch-up','--home',requestHome],{cwd:temp,timeout:12000,env:{HOME:temp,XDG_CONFIG_HOME:temp,HOBKIN_HOME:requestHome,PATH:process.env.PATH??''}},(error,out,err)=>resolve({code:error?1:0,out,err})))
-  assert.equal(queued.code,0,queued.err);assert.match(JSON.parse(queued.out).message,/Asked hobkin/)
+  assert.equal(queued.code,0,queued.err);assert.match(JSON.parse(queued.out).message,/Asked Hobkin/)
   const queuedBytes=readFileSync(queue,'utf8'), request=JSON.parse(queuedBytes)
   assert.equal((await readStatus()).state,'pending');assert.equal(readFileSync(queue,'utf8'),queuedBytes)
   const malformed=await run('reports','catch-up','status','--title','oops','--home',requestHome)

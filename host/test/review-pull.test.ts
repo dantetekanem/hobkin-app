@@ -254,7 +254,7 @@ test('a pull request’s review is told as its units, in the order the story wal
 
   // The nodes speak the change review's words: code what its unit says of it, a test how the runs went.
   assert.equal(nodeOf('total').summary, 'The total is rounded before anyone sees it.')
-  assert.deepEqual([nodeOf('total is rounded').status, nodeOf('total is rounded').summary], ['proves-change', 'Covers total. It proves the change: it fails when Cart#total is put back.'])
+  assert.deepEqual([nodeOf('total is rounded').status, nodeOf('total is rounded').summary], ['proves-change', 'Covers total. It passes at head and fails when Hobkin alters Cart#total.'])
 })
 
 test('a pull request’s change review says what it reviews and logs what it did, from the moment it is asked for', async (t) => {

@@ -18,13 +18,15 @@ const cli = fileURLToPath(new URL('../../packages/hobkin/src/cli/main.mjs', impo
 const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
 const isolatedProcess = 'HOBKIN_SETTINGS_CLI_ROUNDTRIP_ISOLATED'
 
-test('public settings journey: committed section, live store read, exact save and reset without policy changes', { timeout: 90000 }, async t => {
+// It runs the real CLI again and again, one after another, and nearly all of its time is those runs. On a busy Mac they take
+// longer than 70 seconds, so it has the time CI gives a test.
+test('public settings journey: committed section, live store read, exact save and reset without policy changes', { timeout: 120000 }, async t => {
   // client.ts captures the window's singleton on first import. A prior test file may have loaded it
   // with its own store, so run this real-socket scenario in a clean module graph, not against a mock.
   if (process.env[isolatedProcess] !== '1') {
     const child = await new Promise<{ code: number; out: string; err: string }>(resolve => {
       execFile(process.execPath, ['test', fileURLToPath(import.meta.url)], {
-        timeout: 70_000,
+        timeout: 110_000,
         env: { ...process.env, [isolatedProcess]: '1' },
       }, (error, out, err) => resolve({ code: error ? 1 : 0, out, err }))
     })

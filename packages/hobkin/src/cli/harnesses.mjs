@@ -1098,15 +1098,17 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
         quietReceipt = undefined;
         stoppedItself = false;
         truncatedBatch = false;
-        const response = await child.request('prompt', { message, ...(images?.length ? { images } : {}) });
-        prompted = true;
-        if (response?.disposition === 'handled' && !agents.size && leadSettled && interrupting === 1) {
-          settledDuringInterrupt = 'normal';
-          prompted = false;
-        }
+        // Records after this answer belong to the message's own turn, so the interrupt ends as the answer is read. When that
+        // turn ends at once, its settle is in the same read, before this function goes on: if it were taken for the
+        // interrupted turn's, the run would wait for good.
+        const response = await child.request('prompt', { message, ...(images?.length ? { images } : {}) }, answer => {
+          prompted = !(answer?.disposition === 'handled' && !agents.size && leadSettled && interrupting === 1);
+          settledDuringInterrupt = prompted ? null : 'normal';
+          if (prompted) interrupting--;
+        });
         return { ...response, unsent: [...(queue?.steering ?? []), ...(queue?.followUp ?? [])] };
       } finally {
-        interrupting--;
+        if (!prompted) interrupting--;
         if (!prompted && interrupting === 0 && settledDuringInterrupt) {
           const kind = settledDuringInterrupt;
           settledDuringInterrupt = null;
@@ -1116,8 +1118,6 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
           } else if (!agents.size) {
             void finishUnlessOut();
           }
-        } else if (prompted) {
-          settledDuringInterrupt = null;
         }
       }
     };
