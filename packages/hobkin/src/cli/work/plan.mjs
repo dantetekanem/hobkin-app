@@ -7,6 +7,7 @@ import { oneRead } from './one-read.mjs';
 import { belowWanted, canWatch, readSignals, signalsDue } from './signals.mjs';
 // `reads.mjs` imports this file too. Neither calls the other while loading, so the cycle is safe.
 import { heldGoals } from './goals.mjs';
+import { unblocksLanding } from './improvement-keys.mjs';
 import { readyItems } from './reads.mjs';
 import { holdsProject, shipFirst } from './ship.mjs';
 import { weightedTurns } from './turns.mjs';
@@ -14,12 +15,15 @@ import { BRANCH_PREFIX } from './tree.mjs';
 import { aheadOfPace, readSubscription, usageWindows } from './usage.mjs';
 import {
   chosenProjects, DISCOVERY_EVERY_MS, doableKinds, folderSearched, grades, hasWorkToShow, isGoal, lenses, levels, lookEveryHours, movesFinishedWork, paths, priorityOf, roomToFill,
-  readDiscovery, readItems, readLaunches, readMode, readState, runnableStates, tokenEvents, tokenLabel, workHoursAt, workloadOf, workName,
+  readDiscovery, readItems, readLaunches, readMode, readState, runnableStates, tokenEvents, tokenLabel, workHoursAt, workloadOf, workName, yoloWorksOn,
 } from './store.mjs';
 import { pendingMerges, readUnmerged, SHIP_KIND } from './unmerged.mjs';
 
-/** The queued worker has no job on this item other than reviewing its finished branch. */
-export const queuedReviewOnly = item => Boolean(item.branch && item.reviewAsked && !item.workNote && !item.modelAsked && item.kind !== SHIP_KIND && runnableStates.includes(item.state));
+/** Finished work back in the queue only for what Hobkin wants of it: its review, a model, or what would raise it. The user's own order may merge it as it is. */
+export const queuedByHobkin = item => runnableStates.includes(item.state) && item.kind !== SHIP_KIND && Boolean(item.branch && !item.workNote)
+  && Boolean(item.reviewAsked || item.modelAsked || item.raiseAsked);
+/** What takes that want back from a change the user merges as it is. */
+export const NOTHING_WANTED = Object.freeze({ reviewAsked: false, modelAsked: null, raiseAsked: null });
 
 const HOUR_MS = 3600000;
 const STUDY_RETRY_MS = HOUR_MS / 4;
@@ -77,6 +81,9 @@ const stillRuns = item => item.state === 'doing' || item.urgent || item.kind ===
 
 /** What the pile holds back: anything that adds to it. A pick is the user's own word, and a watch looks after what already landed. */
 export const startsNewWork = ({ picked, focus, item }) => !picked && focus !== 'watch' && !(item && stillRuns(item));
+
+// What gets a project to land its finished work by itself is no addition to the pile: held behind it, neither would ever move (106-self-improvement).
+const shrinksThePile = (mode, { slug, item }) => unblocksLanding(item?.key) && yoloWorksOn(mode, slug);
 
 /** Work that finishes what is already done: a review, the user's note or a fix that gets a branch merged. It is not new work, so it goes ahead of new work and starts with auto-pick off. */
 export const finishesWork = ({ item }) => Boolean(item && movesFinishedWork(item));
@@ -138,6 +145,14 @@ export function ideasWanted(root, slug, { used, limit }) {
 
 const levelWord = level => (['max', 'critical'].includes(level) ? level : '');
 const triedWords = (attempts = 0) => (attempts > 0 && `tried ${attempts} ${attempts === 1 ? 'time' : 'times'}`);
+// What a finished change sent back to be raised starts with: its low scores, the tests that fail with it, or its rate, which is null for one a run
+// of Hobkin's own found wrong before anyone rated it (`raise.mjs`).
+function raiseFirst({ rate, scores, failing }) {
+  if (!scores.length && failing.length) return 'make its tests pass first';
+  if (!scores.length) return rate === null ? 'put right what Hobkin found first' : 'raise its rating first';
+  const named = scores.length > 1 ? `${scores.slice(0, -1).join(', ')} and ${scores.at(-1)}` : scores[0];
+  return `raise its ${named} first`;
+}
 const ofProject = project => {
   const { slug, name = slug, level } = project;
   return { slug, project: name, level, priority: priorityOf(project) };
@@ -173,6 +188,7 @@ function itemEntry(project, item) {
       triedWords(item.attempts),
       // A finished change sent back for the model of a state machine it touches (`yolo-pass.mjs`).
       item.modelAsked && `model of ${item.modelAsked.machines.map(({ name }) => name).join(', ')} first`,
+      item.raiseAsked && raiseFirst(item.raiseAsked),
     ]),
   };
 }
@@ -360,7 +376,7 @@ function projectEntries(context, project, signals) {
   const openUnits = unmergedProjects[slug]?.open ?? [];
   const items = readItems(root, slug)
     .filter(item => runnableStates.includes(item.state) && doableKinds.includes(item.kind))
-    .filter(item => !(item.explicitMergeHead && queuedReviewOnly(item)
+    .filter(item => !(item.explicitMergeHead && queuedByHobkin(item)
       && openUnits.some(unit => unit.branch === item.branch && unit.sha === item.explicitMergeHead)))
     .filter(item => !runningKeys.has(`${slug}\0${item.id}`))
     .filter(item => goals.get(item.goal) !== 'removed')
@@ -681,7 +697,7 @@ function planOf(root, { mode = readMode(root), now = Date.now(), running = [], c
         pickedNow: picked && queueNowSet.has(entry.key),
         estimate: estimateOf(entry.lane === 'do' ? 'do' : entry.kind, entry.level),
       };
-      return { ...row, held: holdsProject(shipping, row.slug) && startsNewWork(row) };
+      return { ...row, held: holdsProject(shipping, row.slug) && startsNewWork(row) && !shrinksThePile(mode, row) };
     })
     .toSorted(byGrade);
   const lastRun = lastRuns(context);

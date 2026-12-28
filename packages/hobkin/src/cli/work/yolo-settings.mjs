@@ -85,10 +85,10 @@ export function inspectYoloSettings(root, request) {
   if (request.action === 'switch') {
     const readiness = p => readItems(root,p.slug).find(item=>item.key === READY_KEY);
     const preparing = nextOn && (!project || request.on) ? projects.filter(p=>!isGoal(p) && yolo.yoloOnProject(root,p.slug,nextMode) && !readiness(p)).map(p=>p.slug) : [];
-    const item = project && readiness(project);
-    const rowKey = item && `item:${project.slug}:${item.id}`;
-    const row = item && (!request.on && ['open','stuck'].includes(item.state) ? ` Set aside pending readiness for ${project.slug}.` : request.on && mode.queueSkipped.includes(rowKey) ? ` Return pending readiness for ${project.slug} to the queue.` : '');
-    effect = `Native switch: ${preparing.length ? `File readiness work for ${JSON.stringify(preparing)}.` : 'No new readiness work expected.'}${row || ''} Running work is not stopped. With Work and YOLO on, future eligible changes may merge and deploy automatically.`;
+    const queued = project ? yolo.queuedToImprove(root,project.slug,{on:request.on},mode).length : 0;
+    const work = `the queued work to improve ${project?.slug} (${queued})`;
+    const row = !queued ? '' : request.on ? ` Return ${work} to the queue.` : ` Set aside ${work}.`;
+    effect = `Native switch: ${preparing.length ? `File readiness work for ${JSON.stringify(preparing)}.` : 'No new readiness work expected.'}${row} Running work is not stopped. With Work and YOLO on, future eligible changes may merge and deploy automatically.`;
   }
   const homeIdentity = folderIdentity({path:root});
   if (!homeIdentity) return {status:'unsupported',reason:'The selected Work data root cannot be identified exactly.'};

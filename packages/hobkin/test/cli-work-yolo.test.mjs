@@ -123,7 +123,7 @@ test('YOLO mode may run once tests and rollback are in place on the default bran
 
   // Tests that pass only on a branch count once that branch merges.
   recordReadiness(h.root, 'api', allReady({ tests: onBranch('hobkin/ready-tests', 'bin/test runs 40 tests in 3 s.') }), NOW);
-  assert.deepEqual(bar(h), [false, ['Tests: its branch waits for your merge.']]);
+  assert.deepEqual(bar(h), [false, ['Tests: its branch waits to merge.']]);
   const tests = itemsOf(h).find(({ key }) => key === 'yolo:pr:hobkin/ready-tests');
   updateItem(h.root, 'api', tests.id, { state: 'merged' }, NOW);
   assert.deepEqual([...bar(h), readinessOf(h.root, 'api').parts.tests.state], [true, [], 'done']);
@@ -171,7 +171,7 @@ test('rpsleague\'s record: its readiness branch is offered as a PR on its own, a
   updateItem(h.root, 'rpsleague', id, { state: 'branch', branch, proof: 'bin/test passes on the branch.' }, NOW);
 
   // What it set up waits on its branch, and what it found missing is still to do. Neither is a verdict on the project.
-  assert.deepEqual(bar(h, 'rpsleague'), [false, ['Tests: its branch waits for your merge.', 'Rollback: its branch waits for your merge.']]);
+  assert.deepEqual(bar(h, 'rpsleague'), [false, ['Tests: its branch waits to merge.', 'Rollback: its branch waits to merge.']]);
   assert.deepEqual(statesOf(h, 'rpsleague'), { tests: 'pr', errors: 'todo', slowQueries: 'pr', performance: 'pr', logs: 'pr', alerts: 'todo', rollback: 'pr', deploy: 'todo', models: 'doing' });
   assert.equal(readinessOf(h.root, 'rpsleague').parts.errors.line, 'bin/production-errors has no valid scoped reader');
 
@@ -185,7 +185,7 @@ test('rpsleague\'s record: its readiness branch is offered as a PR on its own, a
   assert.ok(calls.some(args => args[1] === 'create' && args.includes(branch)));
   assert.equal(git(origin, 'rev-parse', branch), git(h.checkouts.rpsleague, 'rev-parse', branch));
   assert.deepEqual(readinessOf(h.root, 'rpsleague').parts.tests, {
-    state: 'pr', line: RPSLEAGUE.tests.how, needed: true, blocks: true, pr: PR_URL, branch, item: id,
+    state: 'pr', line: RPSLEAGUE.tests.how, recorded: true, needed: true, blocks: true, pr: PR_URL, branch, item: id,
   });
 
   // Merging it is the user's one yes, and the rest stay improvements.
@@ -233,7 +233,7 @@ test('each part a readiness run set up goes in a PR Hobkin opens, and each step 
   assert.equal(git(origin, 'rev-parse', 'hobkin/ready-monitoring'), git(h.checkouts.api, 'rev-parse', 'hobkin/ready-monitoring'));
   assert.deepEqual(calls.map(args => args.slice(0, 2)), [['pr', 'list'], ['pr', 'create']]);
   const { errors, alerts, deploy } = readinessOf(h.root, 'api').parts;
-  assert.deepEqual(errors, { state: 'user', line: dsn.title, needed: false, blocks: false, pr: PR_URL, branch: 'hobkin/ready-monitoring', item: pull.id, action: asked[0].id });
+  assert.deepEqual(errors, { state: 'user', line: dsn.title, recorded: true, needed: false, blocks: false, pr: PR_URL, branch: 'hobkin/ready-monitoring', item: pull.id, action: asked[0].id });
   assert.deepEqual([alerts.state, alerts.action, deploy.state, deploy.action], ['user', asked[0].id, 'user', asked[1].id]);
 
   // Once the user did a step, a part waits on its PR, and a part with nothing else to wait on is the next check's to confirm.
@@ -257,7 +257,7 @@ test('a part whose PR cannot open from the readiness run waits on its branch and
   const { message, ready } = await runWorkCommand(h.root, ['yolo', 'api'], Readable.from([JSON.stringify(allReady({ tests: onBranch('hobkin/ready-tests', 'bin/test runs 40 tests in 3 s.') }))]));
 
   assert.equal(ready, false);
-  assert.match(message, /^Recorded the readiness of api\. YOLO mode waits on: Tests: its branch waits for your merge\./);
+  assert.match(message, /^Recorded the readiness of api\. YOLO mode waits on: Tests: its branch waits to merge\./);
   const { tests } = readinessOf(h.root, 'api').parts;
   assert.deepEqual([tests.state, tests.pr, tests.problem], ['pr', undefined, 'api has no origin to push to, so no PR was opened.']);
 
@@ -477,10 +477,8 @@ test('monitoring and a deploy path still being set up hold no change back, and w
   setYolo(h.root, { on: true, rate: 6 }, NOW);
   const { id } = readinessItem(h);
   updateItem(h.root, 'api', id, { state: 'doing' }, NOW);
-  const { errors, slowQueries, performance, logs, alerts, ...withoutMonitoring } = allReady();
 
-  // Each part is still said, one way or another.
-  assert.throws(() => recordReadiness(h.root, 'api', withoutMonitoring, NOW), /errors needs ready: true with how it works/);
+  // Each part sent is said one way or another.
   assert.throws(() => recordReadiness(h.root, 'api', allReady({ slowQueries: { notApplicable: ' ' } }), NOW), /slowQueries needs/);
   assert.throws(() => recordReadiness(h.root, 'api', allReady({ tests: { notApplicable: 'It has none.' } }), NOW), /tests needs/);
 
@@ -490,7 +488,7 @@ test('monitoring and a deploy path still being set up hold no change back, and w
     deploy: { user: { title: 'Say how this project deploys', step: 'Write the deploy command and the one that takes it back in docs/deploy.md.' } },
   }), NOW);
   updateItem(h.root, 'api', id, { state: 'done' }, NOW);
-  assert.deepEqual(readinessOf(h.root, 'api').parts.slowQueries, { state: 'done', line: 'It has no database.', needed: false, blocks: false });
+  assert.deepEqual(readinessOf(h.root, 'api').parts.slowQueries, { state: 'done', line: 'It has no database.', recorded: true, notApplicable: true, needed: false, blocks: false });
   assert.deepEqual(bar(h), [true, []]);
 
   const perfect = finished(h, 'Fix login');
@@ -511,11 +509,15 @@ test('a change whose regression would not show in the monitoring never merges by
   const unseen = finished(h, 'Speed up search', { kind: 'performance', numbers: { visibility: 6 } });
   await survey(h);
 
-  assert.deepEqual(await yoloPass(h.root, { now: NOW }), []);
-
-  assert.equal(stateOf(h, unseen), 'branch');
   assert.equal(readyItems(h.root)[0].review.rate, 9.2, 'the average alone would pass');
   assert.deepEqual(readyItems(h.root)[0].review.floors, [{ criterion: 'visibility', score: 6, needs: 7 }]);
+
+  assert.deepEqual(await yoloPass(h.root, { now: NOW }), []);
+
+  // Its own agent can make it show, so it goes back for that (106-self-improvement).
+  const { state, raiseAsked } = itemsOf(h).find(({ id }) => id === unseen.id);
+  assert.deepEqual([state, raiseAsked.needs], ['open', ['visibility scored 6, under 7']]);
+  assert.equal(onMain(h, unseen), false);
 });
 
 test('after a deploy the report says what the monitoring showed, and a regression is a problem at once', async t => {
@@ -593,10 +595,12 @@ test('YOLO mode keeps a report on each project: whether it is ready, the plan, w
 ## The plan
 
 - Hobkin merges a small change on api by itself once its review rates it 8 or more: performance work, a bug fix, a state machine fix, a package update or a small change.
+- Hobkin could not run its tests itself, so one lands by its rating and the readiness record. There is no package.json at its top, so Hobkin knows no tests to run.
+- One that waits only for what its own agent can put right, such as a low score or a failing test, goes back to it, twice at most.
 - At most one change merges on api a pass, at the commit its review scored.
 - The main agent deploys each one by its deploy path and watches the monitoring for 30 minutes: bin/deploy from main, undone by bin/deploy rollback.
-- A regression after a deploy stops merges on api until its readiness is checked again.
-- Still asks you: a feature, a change its review could not place, one under 8 or under a floor, and every PR.
+- After a deploy that shows a regression, only Hobkin's own work to improve api merges until its readiness is checked again.
+- Still asks you: a feature, a change its review could not place, one still under 8 or under a floor after that, and every PR.
 
 ## Changes waiting to merge
 
@@ -604,6 +608,14 @@ Your rate is 8.
 
 - "Fix login": a bug fix rated 10. Eligible subject to the final merge checks and pass limit.
 - "Fix logout": a bug fix rated 7.6. Not eligible for automatic merge: its general rate is 7.6, under 8.
+
+## What pulls its ratings down
+
+2 of the last 3 changes rated met your rate and every floor.
+
+## What Hobkin is building to raise it
+
+Nothing right now. Hobkin files the next one from a test or a model that fails on the default branch, or from a score that three new ratings missed.
 
 ## Merged and deployed
 
@@ -617,7 +629,8 @@ Your rate is 8.
   const web = yoloReportOf(h, 'web').body;
   assert.match(web, /^Useful: YOLO mode is on for web; web is not ready\.\n\n## What holds it\n\n- Its readiness has not been checked yet\.\n\nIts readiness work is queued to run\.\n\n## The plan when active\n/);
   assert.match(web, /- Nothing is deployed until its deploy path is set up\. Its readiness run sets this up\.\n/);
-  assert.match(web, /## Changes waiting to merge\n\nYour rate is 8\.\n\nNothing waits to merge on web\.\n\n## Merged and deployed\n\nNothing has merged by itself on web yet\.\n$/);
+  assert.match(web, /## Changes waiting to merge\n\nYour rate is 8\.\n\nNothing waits to merge on web\.\n\n## What pulls its ratings down\n\nNo change was rated here yet\.\n/);
+  assert.match(web, /## What Hobkin is building to raise it\n\n- "Get web ready for YOLO mode": queued to be built\.\n\n## Merged and deployed\n\nNothing has merged by itself on web yet\.\n$/);
   assert.doesNotMatch(yoloReportOf(h).body, /not ready/);
 
   // While work mode waits, the report says nothing merges.
@@ -772,14 +785,16 @@ test('on a ready project a change whose model broke at its head never merges by 
   await survey(h);
   writeRun(h, 'broke', { head: broke.head, item: broke.id, ...brokenRun });
   writeRun(h, 'held', { head: held.head, item: held.id });
+  assert.deepEqual(readyItems(h.root).find(({ item }) => item === broke.id).review.scores.proof, {
+    score: 3, evidence: `WorkItem.tla: TLC: MergedAtReviewedHead breaks in 5 steps · at ${broke.head.slice(0, 7)}`, by: 'hobkin', run: 'broke',
+  });
 
   const reports = await yoloPass(h.root, { now: NOW });
 
   assert.deepEqual(reports.map(({ item }) => item), [held.id]);
-  assert.deepEqual([stateOf(h, broke), stateOf(h, held)], ['branch', 'merged']);
-  assert.deepEqual(readyItems(h.root).find(({ item }) => item === broke.id).review.scores.proof, {
-    score: 3, evidence: `WorkItem.tla: TLC: MergedAtReviewedHead breaks in 5 steps · at ${broke.head.slice(0, 7)}`, by: 'hobkin', run: 'broke',
-  });
+  // The one that breaks its model goes back to its agent, which can make it hold again.
+  assert.deepEqual([stateOf(h, broke), stateOf(h, held)], ['open', 'merged']);
+  assert.equal(onMain(h, broke), false);
 });
 
 test('readiness has a models part: each spec on the default branch holds there', async t => {

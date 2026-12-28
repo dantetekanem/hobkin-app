@@ -432,7 +432,7 @@ function runProgram(command, args, { cwd, env, place, endsAt, signal, end }) {
 
     child.stdout.setEncoding('utf8').on('data', chunk => {
       const lines = (rest + chunk).split('\n');
-      rest = lines.pop();
+      rest = lines.pop().slice(0, LONGEST_LINE);
       lines.forEach(reader.line);
     });
     child.once('error', () => finish(null));
@@ -621,7 +621,8 @@ async function runTests(run, { script }) {
     total.unsteady = said.unsteady;
     if (said.outcome === 'failed') return { ...said, ...total, failingCount: said.failed || said.failing.length };
   }
-  return total.passed ? { outcome: 'passed', ...total } : unknown('The test script ended well but counted no test that passed.');
+  if (total.passed) return { outcome: 'passed', ...total };
+  return { ...unknown('The test script ended well but counted no test that passed.'), endedWell: true };
 }
 
 async function runTypecheck(run, { script }) {
@@ -655,6 +656,7 @@ const resultOf = ({ check, command }, { at, tree, from, durationMs = null, outco
   failingCount: said.failingCount ?? 0,
   unsteady: said.unsteady ?? [],
   why: said.why ?? null,
+  ...(said.endedWell ? { endedWell: true } : {}),
 });
 
 const keptPath = (root, slug) => join(paths(root, slug).trees, `${TREE}.json`);
@@ -740,6 +742,7 @@ function answerOf({ commit, tree, now, plan }, results) {
     failingCount: failure?.failingCount ?? 0,
     unsteady,
     why,
+    ...(doubt?.endedWell ? { endedWell: true } : {}),
     line: why ?? (failure ? failedLine(failure, short(commit)) : passedLine(results, unsteady, short(commit))),
   };
 }
@@ -832,8 +835,9 @@ function waitFor(run, about, signal) {
  * What the project's own suite and type check say of one commit: `passed`, `failed` or `unknown`, with each suite's counts, the tests that fail and
  * one plain sentence in `line`. What is known already is answered at once. One run goes on at a time in this process, and a second call for the
  * same commit shares it. It never throws for a check that could not run. No `suites` at all means that Hobkin cannot speak for this project, and
- * `why` says so. One that is there and could not run is listed, as unknown. `limitMs` is what each script gets, second tries and all, and `end`
- * is what ends a program cut short, which a test hands in so that it signals nothing.
+ * `why` says so. One that is there and could not run is listed, as unknown, and `endedWell` says of an unknown answer that the test script itself
+ * ended well, with no test in it that Hobkin could count. `limitMs` is what each script gets, second tries and all, and `end` is what ends a
+ * program cut short, which a test hands in so that it signals nothing.
  */
 export async function checkSuites(root, options) {
   const { slug, repo, commit, now = Date.now(), signal = null, limitMs = LIMIT_MS, end = endProgram } = options;

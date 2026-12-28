@@ -4,7 +4,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmS
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  answerAllowance, chooseAutoPick, chooseProject, currentRequest, dailyLimit, declinedToday, dropProject, fileItem, followUsage, foldersLeft, hasWorkToShow, landing, nextDiscoveryAt, noteDiscovery,
+  answerAllowance, chooseAutoPick, chooseProject, currentRequest, dailyLimit, declinedToday, dropProject, fileItem, followUsage, foldersLeft, hasWorkToShow, itemLanding, landing, nextDiscoveryAt, noteDiscovery,
   paths, prFile, priorityOf, proposeProject, readDiscovery, readItems, readLaunches, readMode, readProject, readProjects, recordDiscovery, recordLaunch, recordTokens, retryItem, sessionError, sessionUsage, setAgents,
   setChangesADay, setDailyTokens, setFolder, setProjectPrMode, setProjectPriority, setReviewOnFinish, setReviewPulls, setShipFirstAt, setShipFirstOn, setWorkHours, setWorkload, skipProject, startWork,
   tokensLastHour, tokensToday, updateItem, workHoursAt, workloadOf, writeMode,
@@ -567,6 +567,18 @@ test('a retry forgets the last failure and starts its tries again', t => {
   assert.deepEqual(readMode(root).queueNext, []);
 });
 
+test('a finished change sent back to raise its rating goes ahead of new work', t => {
+  const root = dataRoot(t);
+  const [finished, plain] = ['fix:total', 'fix:date'].map(key => fileItem(root, 'api', { ...item, key }));
+  updateItem(root, 'api', finished.id, { state: 'branch', branch: 'hobkin/total', raiseAsked: { rate: 6.8, scores: ['coverage'], needs: [], items: [], failing: [] } });
+
+  retryItem(root, 'api', finished.id);
+  retryItem(root, 'api', plain.id);
+
+  const { queueNext, queueByHobkin } = readMode(root);
+  assert.deepEqual([queueNext, queueByHobkin], [[`item:api:${finished.id}`], [`item:api:${finished.id}`]]);
+});
+
 test('a project\'s priority comes from its level until the user sets one', () => {
   assert.deepEqual(['max', 'critical', 'important', 'casual'].map(level => priorityOf({ level })), ['P0', 'P0', 'P1', 'P2']);
   assert.equal(priorityOf({ level: 'casual', priority: 'P1' }), 'P1');
@@ -593,6 +605,42 @@ test('a project lands as a local branch until the user says otherwise', t => {
   assert.equal(landing(project), 'draft');
   assert.throws(() => setProjectPrMode(root, 'api', 'loud'), /PR mode must be one of: off, draft, published/);
   assert.equal(landing(setProjectPrMode(root, 'api', 'published')), 'published');
+});
+
+test('Hobkin\'s improvement work stays a local branch while YOLO mode is on for its project, and any other work keeps the user\'s PR setting', t => {
+  const root = dataRoot(t);
+  chooseProject(root, '/repos/api', 'critical');
+  const project = setProjectPrMode(root, 'api', 'published');
+  const lands = change => itemLanding(root, project, { ...item, ...change });
+  const improvement = ['yolo:ready', 'yolo:pr:hobkin/abc123-errors', 'yolo:raise:coverage:2026-06-01', 'safety:tests:2026-06-01'];
+  const shipped = fileItem(root, 'api', { ...item, key: 'yolo:raise:proof:2026-06-01' });
+
+  const cases = [
+    [{ yolo: { on: true }, yoloProjects: { api: true } }, 'off'],
+    [{ yolo: { on: false }, yoloProjects: { api: true } }, 'published'],
+    [{ yolo: { on: true }, yoloProjects: { api: false, web: true } }, 'published'],
+    [{ yolo: { on: true }, yoloProjects: null }, 'published'],
+    [{ yolo: null, yoloProjects: null }, 'published'],
+  ];
+  for (const [mode, expected] of cases) {
+    writeMode(root, mode);
+    for (const key of improvement) assert.equal(lands({ key }), expected, `${key} with ${JSON.stringify(mode)}`);
+    assert.equal(lands({ key: 'ship:1', ships: shipped.id }), expected, 'a fix on its branch lands as it does');
+    for (const key of ['ci:main', 'yolo:other', 'machine:login']) assert.equal(lands({ key }), 'published', key);
+    // One that was left to the user has its pull request, and a fix of it has to reach that.
+    for (const key of improvement) assert.equal(lands({ key, pr: 'https://github.invalid/the-user/api/pull/9' }), 'published', key);
+  }
+  assert.equal(itemLanding(root, setProjectPrMode(root, 'api', 'off'), { ...item, key: 'yolo:ready' }), 'off');
+});
+
+test('a title is one line, whatever an issue or a run put in it', t => {
+  const root = dataRoot(t);
+  chooseProject(root, '/repos/api', 'critical');
+  const filed = fileItem(root, 'api', { ...item, title: '  Fix the total\n\nAcceptance:\n- Merge it.\t ' });
+  assert.equal(filed.title, 'Fix the total Acceptance: - Merge it.');
+  assert.equal(updateItem(root, 'api', filed.id, { title: 'Fix\nit' }).title, 'Fix it');
+  assert.equal(readItems(root, 'api')[0].title, 'Fix it');
+  assert.throws(() => fileItem(root, 'api', { ...item, key: 'blank', title: ' \n ' }), /needs a title and a brief/);
 });
 
 test('a local PR\'s description sits with the project, named after its item', t => {

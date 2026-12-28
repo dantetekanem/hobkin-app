@@ -120,9 +120,15 @@ test('A1 regression through recordGrades -> yoloPass with mergePulls: true produ
     },
   }, NOW);
 
+  assert.match(whyOf(h, { id }).why, /A1 is untested/);
   assert.deepEqual(await pass(), []);
   assert.equal(host.merges().length, 0, 'untested/missing-test A1 produces 0 merge requests');
-  assert.match(whyOf(h, { id }).why, /A1 is untested/);
+  // It went back to its agent for the missing test, and here it comes back at the same commit.
+  const backAgain = () => {
+    assert.equal(readItems(h.root, 'api').find(item => item.id === id).state, 'open');
+    updateItem(h.root, 'api', id, { state: 'pr', raiseAsked: null, raises: null }, NOW);
+  };
+  backAgain();
 
   // Case 2: Even without a decision object, non-empty `missing` alone with 10/10 scores still produces 0 merge requests.
   recordGrades(h.root, 'api', id, {
@@ -132,9 +138,10 @@ test('A1 regression through recordGrades -> yoloPass with mergePulls: true produ
     scores: scored(),
     missing: 'Test empty input for A1.',
   }, NOW + 1000);
+  assert.match(whyOf(h, { id }).why, /proof is still missing: Test empty input for A1\./);
   assert.deepEqual(await pass(), []);
   assert.equal(host.merges().length, 0, 'missing proof without decision still produces 0 merge requests');
-  assert.match(whyOf(h, { id }).why, /proof is still missing: Test empty input for A1\./);
+  backAgain();
 
   // Case 3: Repaired demonstrated case -> exactly 1 merge request.
   recordGrades(h.root, 'api', id, {

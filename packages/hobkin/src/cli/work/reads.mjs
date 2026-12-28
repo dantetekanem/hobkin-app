@@ -8,12 +8,12 @@ import { knownSoFar, launchSince, openLaunches } from './launches.mjs';
 import { findItem, findProject, nameOf } from './names.mjs';
 import { oneRead, readOnce } from './one-read.mjs';
 import { offerFor, trackRecords } from './patterns.mjs';
-import { canStart, itemGrade, planWork, queuedReviewOnly, rowWait, withPending } from './plan.mjs';
+import { canStart, itemGrade, NOTHING_WANTED, planWork, queuedByHobkin, rowWait, withPending } from './plan.mjs';
 import { GRADED_BY, gradesMatch } from './review-grades.mjs';
 import { changeModels, scoresHoldAt } from './proofs.mjs';
 import {
-  byPriority, byRank, chosenProjects, currentRequest, issueMode, itemStates, landing, nextLookAt, ownerView, prFile, priorityOf, readItems, readLaunches, readMode, readProjects, readTrust, runnableStates,
-  tokenLabel,
+  byPriority, byRank, chosenProjects, currentRequest, issueMode, itemStates, landing, movesFinishedWork, nextLookAt, ownerView, prFile, priorityOf, readItems, readLaunches, readMode, readProjects, readTrust,
+  runnableStates, tokenLabel,
 } from './store.mjs';
 import { stackPlaces } from './stacks.mjs';
 import { BRANCH_PREFIX } from './tree.mjs';
@@ -216,8 +216,7 @@ const nextToMerge = (first, second) => Number(Boolean(first.conflict)) - Number(
 
 /** Finished work the user chose on a card while work mode could not start it is a session's, through the main agent, until its time runs out. */
 const withMainAgent = item => Date.parse(item.withMainAgent?.until ?? '') > Date.now();
-const closingNow = item => withMainAgent(item)
-  || (runnableStates.includes(item.state) && (item.kind === SHIP_KIND || item.reviewAsked || item.workNote));
+const closingNow = item => withMainAgent(item) || (runnableStates.includes(item.state) && movesFinishedWork(item));
 
 function gapOf(item, unit, items, stack, closingBranches = null) {
   if (item.kind === 'yours') return 'yours';
@@ -589,9 +588,9 @@ function landingRows(root, explicit = false) {
       const items = readItems(root, project.slug);
       const units = surveyed[project.slug]?.open ?? [];
       return items
-        .filter(item => queuedReviewOnly(item) && !runningKeys.has(`${project.slug}\0${item.id}`))
+        .filter(item => queuedByHobkin(item) && !runningKeys.has(`${project.slug}\0${item.id}`))
         .map(item => {
-          const ready = { ...item, reviewAsked: false, state: item.pr ? 'pr' : 'branch' };
+          const ready = { ...item, ...NOTHING_WANTED, state: item.pr ? 'pr' : 'branch' };
           const rest = items.map(other => other.id === item.id ? ready : other);
           return ready.pr ? prRow(root, project, ready, rest, units) : readyRow(root, project, ready, rest, units);
         });
@@ -628,7 +627,10 @@ const closingWords = item => {
   if (withMainAgent(item)) return refreshHandOff(item.withMainAgent) ? REFRESH_HANDED_OFF : item.withMainAgent.doing;
   if (item.refreshForReview || item.mergeWhenFresh) return REFRESH_HANDED_OFF;
   if (item.kind === SHIP_KIND) return 'getting it ready to merge';
-  return item.reviewAsked ? 'reviewing it' : 'working on your note';
+  if (item.reviewAsked) return 'reviewing it';
+  if (item.workNote) return 'working on your note';
+  // Hobkin sent these back by itself while YOLO mode is on (`yolo-pass.mjs`).
+  return item.modelAsked ? 'writing the model of what it changes' : 'putting right what holds it back';
 };
 
 /** Finished work an agent has gone back to, so the user can see it is not forgotten. */

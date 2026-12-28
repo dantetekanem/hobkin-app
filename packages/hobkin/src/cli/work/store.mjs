@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { atomicJson } from '../config.mjs';
 import { copyJson, deepFreeze, fileVersion, readVersioned } from '../file-version.mjs';
+import { isImprovementKey } from './improvement-keys.mjs';
 import { forgetRead, readOnce } from './one-read.mjs';
 
 // A level names the tier of each kind of run (`tiers.mjs`): a look reads, and a do writes what gets merged, so a do is
@@ -775,11 +776,14 @@ function assertSize({ impact, effort }) {
 // A TLA+ model's path in its project, as the state machines look files it with its machine.
 const isSpecPath = spec => typeof spec === 'string' && /^_specs\/tla\/[\w./-]+\.tla$/.test(spec) && !spec.split('/').includes('..');
 
+/** Text as the one line it is shown or quoted on, whatever it holds. */
+export const oneLine = text => String(text ?? '').replace(/\s+/g, ' ').trim();
+
 function assertItem(item) {
   const { key, kind, title, brief, spec, goal } = item;
   if (!key) throw Error('An item needs a stable key.');
   if (!itemKinds.includes(kind)) throw Error(`kind must be one of: ${itemKinds.join(', ')}`);
-  if (!title || !brief) throw Error('An item needs a title and a brief.');
+  if (!oneLine(title) || !brief) throw Error('An item needs a title and a brief.');
   if (spec !== undefined && !isSpecPath(spec)) throw Error('spec is the model\'s path in the project, under _specs/tla/ and ending in .tla.');
   if (goal !== undefined && !GOAL_ID.test(goal)) throw Error('goal is the id of one of the project\'s goals: six letters and digits.');
   assertSize(item);
@@ -870,7 +874,7 @@ export function fileManyItems(root, slug, items, now = Date.now()) {
       continue;
     }
     const id = known?.id ?? createHash('sha256').update(key).digest('hex').slice(0, 6);
-    const filed = { id, key, kind, title, brief, urgent, state: 'open', attempts: 0, at };
+    const filed = { id, key, kind, title: oneLine(title), brief, urgent, state: 'open', attempts: 0, at };
     const sized = { ...filed, ...(impact ? { impact } : {}), ...(effort ? { effort } : {}), ...(causedBy ? { causedBy } : {}), ...(issue ? { issue } : {}), ...(spec ? { spec } : {}), ...(goal ? { goal } : {}) };
     const event = reopen ? { ...sized, reopen } : sized;
     const raw = JSON.stringify(event);
@@ -897,7 +901,7 @@ export function updateManyItems(root, slug, updates, now = Date.now()) {
     if (!byId.has(id)) throw Error(`Unknown item: ${id}`);
     assertSize(change);
     if (change.grade != null && !grades.includes(change.grade)) throw Error(`grade must be one of: ${grades.join(', ')}`);
-    const raw = JSON.stringify({ ...change, id, updatedAt });
+    const raw = JSON.stringify({ ...change, ...(change.title === undefined ? {} : { title: oneLine(change.title) }), id, updatedAt });
     prepared.push({ id, raw });
   }
   appendRaw(paths(root, slug).items, prepared.map(({ raw }) => `${raw}\n`).join(''));
@@ -911,7 +915,8 @@ export function updateManyItems(root, slug, updates, now = Date.now()) {
 }
 
 /** A review or a fix on work already finished. It brings that work closer to landing, so it goes ahead of making more. */
-export const movesFinishedWork = ({ kind, reviewAsked, workNote, modelAsked }) => kind === 'pr-fix' || reviewAsked || workNote || Boolean(modelAsked);
+export const movesFinishedWork = ({ kind, reviewAsked, workNote, modelAsked, raiseAsked }) =>
+  kind === 'pr-fix' || reviewAsked || workNote || Boolean(modelAsked || raiseAsked);
 
 /**
  * An item goes back in the queue with its count of tries back at zero. One already started stays started, so it still goes before the rest of its project.
@@ -944,17 +949,24 @@ export const setTrust = (root, pattern, on, now = Date.now()) => appendEvent(tru
 /** How a finished item leaves its branch. `off` opens no PR: the branch and its description are a local PR for the user to review. */
 export const landing = project => project.prMode ?? 'off';
 
-/** Local dependency checks produce local changes, including repairs to the same branch. Explicit publication is separate. */
+/** Whether YOLO mode works on a project, read from the mode itself: YOLO mode's own module imports this one. */
+export const yoloWorksOn = ({ yolo, yoloProjects }, slug) => yolo?.on === true && yoloProjects?.[slug] === true;
+
+/**
+ * Local dependency checks produce local changes, including repairs to the same branch. So does the work Hobkin files to raise a project while
+ * YOLO mode works on it, since that lands there by its rating (106-self-improvement), until it is left to the user as a pull request, which every
+ * later fix of it has to reach. Explicit publication is separate.
+ */
 export function itemLanding(root, project, item, items) {
   const mode = landing(project);
   if (mode === 'off') return mode;
   const original = item.ships ? (items ?? readItems(root, project.slug)).find(other => other.id === item.ships) : item;
   if (!original) return 'off';
-  const { key = '', kind } = original;
+  const { key = '', kind, pr } = original;
   // Earlier checks used update: and advisory:GHSA- before grouping dependencies by workspace.
   if (key.startsWith('dependency:') || (kind === 'update' && key.startsWith('update:')) ||
       (kind === 'security' && key.startsWith('advisory:GHSA-'))) return 'off';
-  return mode;
+  return isImprovementKey(key) && !pr && yoloWorksOn(readModeFrozen(root), project.slug) ? 'off' : mode;
 }
 
 export const prFile = (root, slug, id) => join(paths(root, slug).prs, `${id}.md`);

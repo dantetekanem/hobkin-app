@@ -16,7 +16,7 @@ import { forecastWork } from './forecast.mjs';
 import { offeredIn } from './land-offer.mjs';
 import { userTrouble } from './launches.mjs';
 import { findItem, findProject, nameOf, projectNamed, runsNamed, stoppedSentence } from './names.mjs';
-import { itemGrade, planWork, queuedReviewOnly, rowWait, withPending } from './plan.mjs';
+import { itemGrade, NOTHING_WANTED, planWork, queuedByHobkin, rowWait, withPending } from './plan.mjs';
 import { NEEDS_AN_OWNER, weighedRows } from './reads.mjs';
 import { riskComparison } from './risk-check.mjs';
 import { layerUnder } from './stacks.mjs';
@@ -387,7 +387,7 @@ export function cancelRuns(root, reference, { decline = false } = {}) {
   const { owner, running } = ownerView(root);
   const runs = runsNamed(root, running, reference);
   if (!owner) throw Error('Nothing is running, because no dashboard is open.');
-  if (!runs.length) throw Error(`Nothing is running on ${reference}. Hobkin work running lists what is.`);
+  if (!runs.length) throw Error(`Nothing is running on ${reference}. hobkin work running lists what is.`);
   const withItems = decline ? runs.filter(run => run.item) : [];
   if (withItems.length > 1) throw Error(`More than one item is running on ${reference}. Name the item to say no to: ${withItems.map(run => run.item).join(', ')}.`);
   const notApproved = withItems[0] ?? null;
@@ -566,15 +566,17 @@ const assertSameHead = (title, offered, head) => {
 /**
  * The only merge in work mode. It is the user's word, or, by their standing word, YOLO mode's pass and the verified proof lane's. It stays on this
  * machine: pushing is a separate step. `head` is the commit the yes was given for, and `route`, `read` and `readMs` say how it came, for what
- * `landed` records. `checked` is `{ tip, target }` from the proof lane: the commit Hobkin checked itself, made of this branch on that tip, which
- * lands as it is or not at all. Only a checked commit lands for an item still in the queue, as a part of its work the item carries on from.
+ * `landed` records. `checked` is `{ tip, target }`: the commit Hobkin checked itself, made of this branch on that tip, which lands as it is or
+ * not at all. Only the proof lane's lands for an item still in the queue, as a part of its work the item carries on from. `mayStart` lets a merge
+ * nobody is looking at ask once more, right before the branch moves, whether it still may: with a no, nothing merges and the answer is null.
  */
-export async function mergeItem(root, reference, id, { route = 'chat', read = 'none', readMs = 0, head = null, checked = null, keepEdits = null, expectedTip = null, now = Date.now() } = {}) {
+export async function mergeItem(root, reference, id, { route = 'chat', read = 'none', readMs = 0, head = null, checked = null, keepEdits = null, expectedTip = null, mayStart = null, now = Date.now() } = {}) {
   const project = findProject(root, reference);
   const item = findItem(root, project, id);
   const { title, branch, state } = item;
   assertNotRunning(root, project, item);
-  const part = Boolean(checked) && statesThatCarryOn.includes(state);
+  const byLane = Boolean(checked) && route === 'proof';
+  const part = byLane && statesThatCarryOn.includes(state);
   if ((!statesThatMerge.includes(state) && !part) || !branch) throw Error(`"${title}" is ${state}, so there is no local branch to merge.`);
   assertLandsFirst(root, project, item);
 
@@ -586,7 +588,7 @@ export async function mergeItem(root, reference, id, { route = 'chat', read = 'n
   if (expectedTip && expectedTip !== tip) throw Error(`${base} moved since the preview. Check the merge again.`);
   const candidate = await gitOrNothing(repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`);
   assertSameHead(title, head, candidate);
-  if (!checked) {
+  if (!byLane) {
     const gap = await reviewBranchGap(repo, branch, candidate);
     if (gap) throw Error(gap);
   }
@@ -597,8 +599,9 @@ export async function mergeItem(root, reference, id, { route = 'chat', read = 'n
   const { offer } = learningEnabled(root)
     ? (weighedRows(root, now).find(({ row }) => row.slug === project.slug && row.item === item.id) ?? {})
     : {};
-  const target = await landBranch({ repo, base, branch, tip, expectedHead: head ?? candidate, expectedBase: localBase, message: `Merge: ${title}`, checked: checked?.target ?? null, keepEdits })
+  const target = await landBranch({ repo, base, branch, tip, expectedHead: head ?? candidate, expectedBase: localBase, message: `Merge: ${title}`, checked: checked?.target ?? null, keepEdits, mayStart })
     .catch(error => { throw Error(whyNoMerge(error, base, title)); });
+  if (!target) return null;
   const landing = { ...facts, base: tip, route, read, readMs, spot: Boolean(offer?.spot) };
   const closed = await closeWhatLanded({ root, repo, slug: project.slug, merged: item, target, landing, now, part });
   const reviewed = readMs > 0 ? { reviewMinutes: readMs / 60000 } : {};
@@ -688,7 +691,7 @@ function recordExplicitHead(root, project, item, head, now, verified = false) {
   updateItem(root, project.slug, item.id, { explicitMergeHead: head }, now);
   if (!verified) return;
   const current = findItem(root, project, item.id);
-  if (queuedReviewOnly(current)) updateItem(root, project.slug, item.id, { reviewAsked: false, state: current.pr ? 'pr' : 'branch' }, now);
+  if (queuedByHobkin(current)) updateItem(root, project.slug, item.id, { ...NOTHING_WANTED, state: current.pr ? 'pr' : 'branch' }, now);
 }
 
 /** A hold of `explicitPullHolds` that is only Hobkin failing to read its host, with what it could not read. */
@@ -701,7 +704,7 @@ export async function mergeExplicit(root, reference, id, { head = null, requireP
   assertNotRunning(root, project, item);
   assertLandsFirst(root, project, item);
   const repo = project.path ?? paths(root, project.slug).clone;
-  const queued = queuedReviewOnly(item);
+  const queued = queuedByHobkin(item);
   if (requirePr && (!item.pr || (item.state !== 'pr' && !queued) || (expectedPr && expectedPr !== item.pr))) {
     throw Error(`The pull request for "${item.title}" changed. Nothing merged.`);
   }

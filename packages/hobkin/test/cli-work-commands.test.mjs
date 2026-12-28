@@ -39,6 +39,58 @@ test('an agent cannot ask for a review of its own work: that is only ever the us
   assert.equal(readItems(root, 'api')[0].reviewAsked, undefined);
 });
 
+test('what Hobkin records of a change it sent back, or ran the tests of, never arrives from an agent', async t => {
+  const root = dataRoot(t);
+  await work(root, ['choose', '/repos/api', 'important']);
+  const own = { raiseAsked: { rate: 9 }, raises: { count: 0 }, yoloCheck: { outcome: 'passed' } };
+
+  const { result: filed } = await work(root, ['item', 'api'], { ...item, ...own });
+  await work(root, ['item', 'api'], { id: filed.id, state: 'open', ...own });
+
+  const [kept] = readItems(root, 'api');
+  assert.deepEqual([kept.raiseAsked, kept.raises, kept.yoloCheck], [undefined, undefined, undefined]);
+});
+
+// Improvement work lands on a project that is not ready yet, and it goes by its key, so no agent may give its own work such a key.
+test('a key that is Hobkin\'s own is refused for new work however it is written, and an update never changes a key', async t => {
+  const root = dataRoot(t);
+  await work(root, ['choose', '/repos/api', 'important']);
+  const own = ['yolo:ready', 'yolo:pr:errors', 'yolo:raise:coverage:2026-06-01', 'safety:tests:2026-06-01', 'yolo:anything',
+    'YOLO:Raise:coverage:2026-06-01', '  safety:tests:2026-06-01', '\n\tYolo:Ready'];
+  for (const key of own) {
+    const { code, result } = await work(root, ['item', 'api'], { ...item, key });
+    assert.deepEqual([code, result.ok, result.message], [1, false, 'Keys that start with yolo: or safety: are Hobkin\'s own, so give this work another key.'], JSON.stringify(key));
+  }
+  assert.deepEqual(readItems(root, 'api'), []);
+
+  // Neither may a project an agent proposes start with work named so.
+  for (const key of own) {
+    const { code, result } = await work(root, ['propose'], { ...proposal, name: 'site', path: '/repos/site', first: [item, { ...item, key }] });
+    assert.deepEqual([code, result.message], [1, 'Keys that start with yolo: or safety: are Hobkin\'s own, so give this work another key.'], JSON.stringify(key));
+  }
+  assert.deepEqual(readProjects(root).map(({ slug }) => slug), ['api']);
+
+  const { result: filed } = await work(root, ['item', 'api'], { ...item, key: 'yolo-mode:its-own' });
+  for (const key of own) assert.equal((await work(root, ['item', 'api'], { id: filed.id, key, state: 'open' })).code, 0, JSON.stringify(key));
+  assert.deepEqual(readItems(root, 'api').map(({ key }) => key), ['yolo-mode:its-own']);
+});
+
+test('a run that finds improvement work no longer true ends it as done, and only the user\'s no drops it', async t => {
+  const root = dataRoot(t);
+  await work(root, ['choose', '/repos/api', 'important']);
+  const keys = ['yolo:ready', 'yolo:raise:coverage:2026-06-01', 'safety:tests:2026-06-01', 'fix:total'];
+  const filed = keys.map(key => fileItem(root, 'api', { ...item, key }));
+  // What an earlier run left to do is over with it.
+  for (const { id } of filed) updateItem(root, 'api', id, { state: 'open', left: 'Cover the refusal.' });
+
+  for (const { id } of filed) await work(root, ['item', 'api'], { id, state: 'dropped', reason: 'Its tests are there already.' });
+
+  assert.deepEqual(readItems(root, 'api').map(({ key, state, reason }) => [key, state, reason]), keys.map((key, index) =>
+    [key, index < 3 ? 'done' : 'dropped', 'Its tests are there already.']));
+  await work(root, ['drop', 'api', filed[1].id]);
+  assert.equal(readItems(root, 'api')[1].state, 'dropped');
+});
+
 async function refused(root, args, reason) {
   const { code, result } = await work(root, args);
   assert.deepEqual([code, result.ok], [1, false]);

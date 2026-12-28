@@ -63,6 +63,18 @@ test('only a real branch holding work the default branch lacks is registered, an
   assert.equal(readItems(h.root, 'api').length, 1);
 });
 
+test("a branch is not registered under a key that is Hobkin's own, however the key is written", async t => {
+  const h = workspace(t);
+  branched(h.checkout, 'fix/login', 'login.txt', 'login\n');
+  for (const key of ['yolo:raise:coverage:2026-06-01', 'YOLO:ready', '  Safety:tests:2026-06-01']) {
+    await assert.rejects(register(h, { ...finished('fix/login'), key }), { message: "Keys that start with yolo: or safety: are Hobkin's own, so give this work another key." }, key);
+  }
+  assert.deepEqual(readItems(h.root, 'api'), []);
+
+  const { id } = await register(h, { ...finished('fix/login'), key: 'login' });
+  assert.match(read(h, id).key, /^adopted:fix\/login:/, 'and any other key it is sent with counts for nothing');
+});
+
 test("an issue the branch is for puts it on Hobkin's own item for that issue, and an agent never names an issue on a new item", async t => {
   const h = workspace(t);
   branched(h.checkout, 'fix/login', 'login.txt', 'login\n');

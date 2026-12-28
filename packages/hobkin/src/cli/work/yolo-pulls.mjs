@@ -414,9 +414,10 @@ export const pullNoted = (item, unit) => (item.yoloPull && item.yoloPull.head ==
  * commit the default branch got there (null when the host did not say it) with the pull request, or null when it did not merge, with why noted
  * on its item. `user` reads the signed-in user once a pass. `route` is whose word merged it: YOLO mode's, or the verified proof lane's.
  * `mayRely` says whether a merge may stand on the host's own state where the checks its branch requires cannot be listed: the project's
- * setting for YOLO mode, which then waits a pass saying so, and yes at once for the proof lane, which checked the change itself.
+ * setting for YOLO mode, which then waits a pass saying so, and yes at once for the proof lane, which checked the change itself. `mayStart` is
+ * asked once the host was read and right before it is asked to merge, since those reads take time: with a no, nothing is asked of it.
  */
-export async function mergeOwnPull(root, { row, item, unit, gh, user, route = 'yolo', mayRely = null, now }) {
+export async function mergeOwnPull(root, { row, item, unit, gh, user, route = 'yolo', mayRely = null, mayStart = null, now }) {
   // A merge asked for at this commit that did not happen is not asked for again until the pull request moves, or a day after a refusal.
   if (askedAlready(item, unit.sha, now)) return null;
   const project = readProject(root, row.slug);
@@ -436,6 +437,7 @@ export async function mergeOwnPull(root, { row, item, unit, gh, user, route = 'y
     return null;
   }
 
+  if (mayStart && !mayStart()) return null;
   try {
     // The address the fresh read checked, and only it, whatever the item says by now.
     await mergePullRequest(root, row.slug, item.id, { head: unit.sha, url: unit.url, gh, now });

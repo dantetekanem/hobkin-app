@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 
 import { browserSection } from '../browser-prompt.mjs';
+import { RAISE_KEY, READY_KEY } from './improvement-keys.mjs';
 
 /*
  * The directions of a build in the `pulse` arm (097-build-pulse). Today's two prompts say everything to every run. Here a
@@ -15,10 +16,13 @@ export const BUILD_GUIDES = Object.freeze(['ask', 'model', 'proofs', 'stack', 'f
 const GUIDE_PARTS = ['model', 'proofs'];
 
 /** Every part an item can add after the ground and the core. */
-export const BUILD_PARTS = Object.freeze(['order', 'item', 'review', 'note', 'resume', 'issue', 'acceptance', 'pr-fix', 'yolo-ready', 'model-asked', ...GUIDE_PARTS]);
+export const BUILD_PARTS = Object.freeze([
+  'order', 'item', 'review', 'note', 'resume', 'issue', 'acceptance', 'pr-fix', 'yolo-ready', 'model-asked', 'raise-asked', ...GUIDE_PARTS,
+]);
 
-// The readiness item's key (`READY_KEY`, yolo-parts.mjs), kept as its words so the harness loads none of Work's store for it.
-const READY_KEY = 'yolo:ready';
+// What the start of a key says the work is: a state machine's model, or tests. Hobkin files both kinds to raise a project too (106-self-improvement).
+const MODEL_WORK = ['machine:', `${RAISE_KEY}model:`];
+const TEST_WORK = ['safety:', `${RAISE_KEY}coverage:`, `${RAISE_KEY}proof:`];
 
 const texts = new Map();
 
@@ -43,24 +47,27 @@ export function buildPartsFor(item = {}, { checklist = false } = {}) {
   if (given(item.modelAsked)) return ['model-asked', 'model'];
 
   const resumed = item.attempts > 0 || given(item.workCheckpoint) ? ['resume'] : [];
+  // A finished change that came back to be raised. The readiness item can hold one too, on its own branch, and then its run checks no readiness.
+  const raise = given(item.raiseAsked) ? ['raise-asked'] : [];
   // These two are jobs of their own, with their own way of ending.
-  if (item.key === READY_KEY) return ['yolo-ready', ...resumed];
+  if (item.key === READY_KEY && !raise.length) return ['yolo-ready', ...resumed];
   if (item.kind === 'pr-fix') return ['pr-fix', ...resumed];
 
   const closing = [...(given(item.issue) ? ['issue'] : []), ...(checklist ? ['acceptance'] : [])];
   // A review builds nothing new, so it reads no order of building and nothing about an earlier build's attempts.
-  if (item.reviewAsked === true) return ['item', 'review', ...closing];
+  if (item.reviewAsked === true) return ['item', 'review', ...raise, ...closing];
 
-  const key = String(item.key ?? '');
-  const machine = key.startsWith('machine:');
+  const isFor = work => work.some(own => String(item.key ?? '').startsWith(own));
+  const models = isFor(MODEL_WORK);
   return [
     'order', 'item',
     ...(given(item.workNote) ? ['note'] : []),
+    ...raise,
     ...resumed,
     ...closing,
-    ...(machine ? ['model'] : []),
+    ...(models ? ['model'] : []),
     // Work that is only models and tests lands by itself, so its run reads how (050-proof-lane, 099-safety-work).
-    ...(machine || key.startsWith('safety:') ? ['proofs'] : []),
+    ...(models || isFor(TEST_WORK) ? ['proofs'] : []),
   ];
 }
 

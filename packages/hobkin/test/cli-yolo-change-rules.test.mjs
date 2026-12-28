@@ -30,7 +30,7 @@ function asks({ numbers, kind = 'bug-fix', unit = {}, item = {}, row = {}, rules
 test('the lowest rate takes one decimal between 1 and 10', () => {
   const numbers = { coverage: 8, proof: 8, safety: 9, visibility: 9, rollback: 8 };
   assert.equal(asks({ numbers, rate: 8.4 }), null, 'rated 8.4 merges at 8.4');
-  assert.deepEqual(asks({ numbers, rate: 8.5 }), { why: 'its general rate is 8.4, under 8.5', setting: 'lowestRate' });
+  assert.deepEqual(asks({ numbers, rate: 8.5 }), { why: 'its general rate is 8.4, under 8.5', setting: 'lowestRate', raise: true });
   assert.equal(asks({ numbers: { coverage: 5, proof: 5, safety: 8, visibility: 7, rollback: 7 }, rate: 1 }), null, 'a rate of 1 asks for nothing beyond the floors');
 });
 

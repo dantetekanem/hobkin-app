@@ -1676,6 +1676,10 @@ test('an inherited failure waits for its base file to change, then continues the
   h.agent = async request => {
     if (request.purpose !== 'work-do') return;
     assert.equal(h.work(request).item.left, left);
+    // Work counts an item as finished only with a commit of its own on its branch.
+    writeFileSync(join(request.cwd, 'fix.txt'), 'fixed\n');
+    git(request.cwd, 'add', '.');
+    git(request.cwd, 'commit', '-qm', 'Fix the item');
     await reportItem(h, { id, state: 'branch', left: null, proof: 'Check now passes.' });
   };
   await h.ticks(2);

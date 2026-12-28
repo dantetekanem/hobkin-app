@@ -452,14 +452,36 @@ export async function changesOnlyDocs(repo, base, branch) {
 /** Whether the default branch already holds `sha`, for a branch that is gone. */
 export const isMerged = (repo, sha, base) => git(repo, 'merge-base', '--is-ancestor', sha, base).then(() => true, () => false);
 
-/** The folder that has a branch checked out, the project's own or a linked worktree, as git names it, or null when none has. */
-export async function worktreeOn(repo, base) {
+/** Each checkout of a repository, the project's own and its linked worktrees, as git names its folder, with what git says of it, line by line. */
+async function checkoutsOf(repo) {
   const records = (await git(repo, 'worktree', 'list', '--porcelain')).split('\n\n');
-  const holder = records.find(record => record.split('\n').includes(`branch refs/heads/${base}`));
-  return holder?.split('\n')[0].replace(/^worktree /, '') ?? null;
+  return records.map(record => {
+    const [first, ...said] = record.split('\n');
+    return { folder: first.replace(/^worktree /, ''), said };
+  });
 }
 
-async function mergeCommit({ repo, tip, head, message }) {
+const holderOf = (checkouts, base) => checkouts.find(({ said }) => said.includes(`branch refs/heads/${base}`))?.folder ?? null;
+
+/** The folder that has a branch checked out, the project's own or a linked worktree, as git names it, or null when none has. */
+export const worktreeOn = async (repo, base) => holderOf(await checkoutsOf(repo), base);
+
+// Where a rebase that stopped names each branch it writes once it ends: the one it is of, and with `--update-refs` those along the way.
+const REBASED_BRANCHES = ['rebase-merge/head-name', 'rebase-apply/head-name', 'rebase-merge/update-refs'];
+
+function isRebasing(folder, branch) {
+  try {
+    const kept = gitFolder(folder);
+    const files = REBASED_BRANCHES.map(name => join(kept, name)).filter(file => existsSync(file));
+    return files.some(file => readFileSync(file, 'utf8').split('\n').includes(`refs/heads/${branch}`));
+  } catch {
+    // A checkout that is gone, and a repository with none, has no rebase in it.
+    return false;
+  }
+}
+
+/** One commit that merges `head` into `tip`, on no branch yet and in no folder, even where `head` already holds the tip. A conflict throws. */
+export async function mergeCommit({ repo, tip, head, message }) {
   const tree = await git(repo, 'merge-tree', '--write-tree', tip, head).catch(error => {
     if (error.code === 1) throw Error('conflict');
     throw error;
@@ -525,9 +547,11 @@ const movedRef = error => /cannot lock ref|but expected|not possible to fast-for
  * moves the default branch forward only. A folder holding that branch moves with it by fast-forward, so git refuses rather than touch uncommitted work.
  * `tip` is where the default branch really stands, and nothing here pushes. `checked` is a commit `mergeCandidate` already made of this branch on
  * this tip, landed as it is, so what was checked is what lands. When no worktree holds `base`, `update-ref` compare-and-swaps against the
- * observed local ref OID so concurrent commits on an unheld default branch are never clobbered.
+ * observed local ref OID so concurrent commits on an unheld default branch are never clobbered. A folder in the middle of a rebase of `base` holds
+ * no branch, and the end of that rebase puts `base` where the rebase leaves it, without what landed meanwhile, so nothing lands until then.
+ * `mayStart` is asked last, once every read is done and right before the branch moves: when it says no, nothing moves and the answer is null.
  */
-export async function landBranch({ repo, base, branch, tip, message, expectedHead = null, expectedBase = null, checked = null, keepEdits = null }) {
+export async function landBranch({ repo, base, branch, tip, message, expectedHead = null, expectedBase = null, checked = null, keepEdits = null, mayStart = null }) {
   const head = await git(repo, 'rev-parse', '--verify', `refs/heads/${branch}`);
   if (expectedHead && head !== expectedHead) throw Error('The branch moved since it was offered, so nothing merged.');
   const localBase = await gitOrNothing(repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${base}`);
@@ -536,7 +560,11 @@ export async function landBranch({ repo, base, branch, tip, message, expectedHea
   if (checked && !(await isMerged(repo, tip, checked) && await isMerged(repo, head, checked))) throw Error('The commit that was checked is not this branch on the default branch, so nothing merged.');
   const target = checked ?? await mergeCandidate({ repo, tip, head, message });
   if (localBase && !await isMerged(repo, localBase, target)) throw Error(`${base} moved since it was read, so nothing merged.`);
-  const holder = await worktreeOn(repo, base);
+  const checkouts = await checkoutsOf(repo);
+  const holder = holderOf(checkouts, base);
+  const rebasing = checkouts.find(({ folder }) => isRebasing(folder, base));
+  if (rebasing) throw Error(`${base} is in the middle of a rebase in ${rebasing.folder}, so nothing merged. Finish or abort that rebase first.`);
+  if (mayStart && !mayStart()) return null;
   if (keepEdits) {
     if (!expectedHead || !localBase || !holder || checked) throw Error('The local merge changed. Check it again.');
     await keepLocalEdits({ repo, holder, base, head, tip, target, keepEdits });

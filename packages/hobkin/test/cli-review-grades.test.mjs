@@ -44,6 +44,22 @@ test('recordGrades refuses fewer than five scores, an unknown or unfinished item
   assert.deepEqual(itemOf(h, change.id).review, kept);
 });
 
+test('the same rating sent again keeps the time it was made, and a new one gets its own', async t => {
+  const h = workspace(t);
+  const change = ungraded(h, 'Fix login');
+  const sent = grades(change.head, { base: change.base, missing: 'A request test.' });
+  const first = recordGrades(h.root, 'api', change.id, sent, NOW);
+  const before = itemOf(h, change.id);
+
+  // Hobkin sends every rating again after it starts: the change was not rated anew by that.
+  assert.deepEqual(recordGrades(h.root, 'api', change.id, sent, NOW + 3_600_000), first);
+  assert.deepEqual(itemOf(h, change.id), before, 'nothing about the change moved');
+
+  const other = recordGrades(h.root, 'api', change.id, { ...sent, scores: scored({ safety: 8 }) }, NOW + 7_200_000);
+  assert.equal(other.at, new Date(NOW + 7_200_000).toISOString());
+  assert.deepEqual(itemOf(h, change.id).review, other);
+});
+
 test('the item command takes no review from a run', async t => {
   const h = workspace(t);
   const change = ungraded(h, 'Fix login');

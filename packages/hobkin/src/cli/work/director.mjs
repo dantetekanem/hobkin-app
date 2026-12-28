@@ -15,6 +15,7 @@ import { keepsMemories, runIndex } from '../memories.mjs';
 import { reportTriage, startupFailureLine } from '../reports.mjs';
 import { tierBinding } from '../tiers.mjs';
 import { afterMerges } from './after-merge.mjs';
+import { checkBar } from './bar.mjs';
 import { budgetFor, fitsDay, fitsHour, hourShareOf, withStart } from './budget.mjs';
 import { buildPartsFor } from './build-directions.mjs';
 import { armOf } from './build-settings.mjs';
@@ -23,7 +24,8 @@ import { discoveryMessage, hobkinCommand } from './chat.mjs';
 import { queuedIssue } from './closed-issues.mjs';
 import { admitWorkResult } from './checkpoint.mjs';
 import { retireClosedTrees, surveyAndClose } from './closing.mjs';
-import { declineStopped, toldStop } from './controls.mjs';
+import { declineStopped, toldStop, whyWorkModeWaits } from './controls.mjs';
+import { fileImprovements, leftToTheUser } from './improve.mjs';
 import { fileOpenIssues } from './issues.mjs';
 import { watchBrief } from './launches.mjs';
 import { toolsHere } from './machines.mjs';
@@ -32,6 +34,7 @@ import { watchPile } from './pairs.mjs';
 import { countsAgainst, ideasWanted, planWork, skipsTheHour } from './plan.mjs';
 import { checkChangeModels, recheckModels } from './proof-checks.mjs';
 import { isProofWorkOn, proofPass } from './proof-lane.mjs';
+import { giveBack, gotNowhere } from './raise.mjs';
 import { reviewDue, reviewMessage, reviewView } from './review.mjs';
 import { fileSafetyWork } from './safety.mjs';
 import { offerVerification } from './verification/background.mjs';
@@ -52,6 +55,7 @@ import { readWatch, watchFolder } from './watcher.mjs';
 import { openReadinessPulls } from './yolo-parts.mjs';
 import { yoloPass } from './yolo-pass.mjs';
 import { writeYoloReports } from './yolo-report.mjs';
+import { yoloProjects } from './yolo.mjs';
 
 function withSessionCost(result, sessionFile) {
   const { usd, sessionId } = sessionUsage(sessionFile);
@@ -105,9 +109,11 @@ const declineMutations = new WeakMap();
 
 /** Decides what runs next. Everything it knows lives in `work/`, so it can restart at any time. Every agent is a Pi job of the runner's, recorded with the other runs. */
 export class WorkDirector {
-  constructor({ root, config, runtime, runner, runHarness = defaultRunHarness, now = Date.now, onChange = () => {}, onDraftDone = () => {}, onHandOff, gh, fetch, ownFolder = HOBKIN_FOLDER, proofTools }) {
-    // `proofTools` stands in for the proof lane's checker and test runner, as `gh` does for the code host.
-    Object.assign(this, { root, config, runtime, runner, runHarness, now, onChange, onDraftDone, onHandOff, gh, fetch, ownFolder, proofTools });
+  constructor({ root, config, runtime, runner, runHarness = defaultRunHarness, now = Date.now, onChange = () => {}, onDraftDone = () => {}, onHandOff, gh, fetch, ownFolder = HOBKIN_FOLDER, proofTools, suite = null }) {
+    // `proofTools` stands in for the proof lane's checker and test runner, and `suite` for the runner of a project's own tests, as `gh` does for the code host.
+    Object.assign(this, { root, config, runtime, runner, runHarness, now, onChange, onDraftDone, onHandOff, gh, fetch, ownFolder, proofTools, suite });
+    // Ends what the survey runs for minutes, a project's own tests, as Hobkin closes.
+    this.closed = new AbortController();
     this.planWork = planWork;
     this.active = new Map();
     // The projects a run just left proof work on, each surveyed for the proof lane on a tick of its own (`surveyWork`), and the items that
@@ -119,6 +125,9 @@ export class WorkDirector {
   }
 
   running() { return [...this.active.values()]; }
+
+  /** Hobkin is closing: the tests a survey is running end now, and nothing lands or is written for them. */
+  close() { this.closed.abort(); }
 
   /** What only the owner can know, for the plan and for the tab. A check takes a place, because it shares the same subscription. */
   outlook() {
@@ -508,21 +517,34 @@ export class WorkDirector {
         if (merged.length) this.onChange();
       })
       .catch(() => {})
+      // The lane had its pass, checked or not, so the items it covers may start again. The tests below take minutes and read none of those branches.
+      .then(() => {
+        for (const key of passed) this.proofItems.delete(key);
+      })
+      // Hobkin's own check of the tests of a project YOLO mode is on for, one project a survey and only while Work mode runs (`bar.mjs`).
+      .then(() => (regular ? this.checkTests() : null))
+      .then(checked => {
+        if (checked) this.onChange();
+      })
+      .catch(() => {})
       // Only this survey, the owner's own, lets a rated change merge by itself, and only while the user has YOLO mode on (`yolo-pass.mjs`).
-      .then(() => (regular ? yoloPass(this.root, { now: this.now(), ...(this.gh ? { gh: this.gh } : {}), ...(this.onHandOff ? { handOff: this.onHandOff } : {}) }) : []))
-      // Each project's YOLO report says what the pass found and did, written only where its words changed (`yolo-report.mjs`).
+      .then(() => (regular ? yoloPass(this.root, { now: this.now(), ...this.suiteWith(), ...(this.gh ? { gh: this.gh } : {}), ...(this.onHandOff ? { handOff: this.onHandOff } : {}) }) : []))
       .then(merged => {
-        const reported = writeYoloReports(this.root, { now: this.now() });
-        if (merged.length || reported.length) this.onChange();
+        if (merged.length) this.onChange();
       })
       .catch(() => {})
-      // Each branch readiness made is offered as a PR by itself, YOLO mode on or off, since the user asked readiness to open them (`yolo-parts.mjs`).
-      .then(() => regular ? openReadinessPulls(this.root, { now: this.now(), ...(this.gh ? { gh: this.gh } : {}) }) : [])
-      .then(opened => {
-        if (opened.length) this.onChange();
+      // The next improvement of each project YOLO mode is on for, and what is left to the user of the ones that are finished (`improve.mjs`).
+      .then(() => (regular ? this.improve() : []))
+      .then(filed => {
+        if (filed.length) this.onChange();
       })
       .catch(() => {})
-      // Safety work where the user turned it on, on each code project that is not ready, YOLO mode on or off (`safety.mjs`).
+      // Each project's YOLO report says what the pass found and did and what is being built, written only where its words changed (`yolo-report.mjs`).
+      .then(() => {
+        if (writeYoloReports(this.root, { now: this.now() }).length) this.onChange();
+      })
+      .catch(() => {})
+      // Safety work, on each code project it is on for that is not ready (`safety.mjs`).
       .then(() => (regular ? fileSafetyWork(this.root, { now: this.now() }) : []))
       .then(filed => {
         if (filed.length) this.onChange();
@@ -539,10 +561,31 @@ export class WorkDirector {
       .catch(() => {})
       .then(() => retireClosedTrees(this.root, { running: this.running() }))
       .catch(() => {})
-      .finally(() => {
-        for (const key of passed) this.proofItems.delete(key);
-        this.surveying = null;
-      });
+      .finally(() => { this.surveying = null; });
+  }
+
+  // What runs a project's own tests, and what ends that as Hobkin closes.
+  suiteWith() {
+    return { signal: this.closed.signal, ...(this.suite ? { suite: this.suite } : {}) };
+  }
+
+  /** Runs the tests of the project YOLO mode is on for that was checked longest ago, while Work mode runs. Answers it, or null when none was due. */
+  checkTests() {
+    const now = this.now();
+    const mode = readMode(this.root);
+    if (whyWorkModeWaits(mode, now)) return null;
+    return checkBar(this.root, { projects: yoloProjects(this.root, mode), now, ...this.suiteWith() });
+  }
+
+  /**
+   * Files each project's next improvement, and offers a branch as a pull request once it is the user's to answer: one that Hobkin made to raise a
+   * project and may not land itself, or, with YOLO mode off, each one readiness made, since the user asked readiness to open them (`yolo-parts.mjs`).
+   */
+  async improve() {
+    const now = this.now();
+    const left = leftToTheUser(this.root, now);
+    const opened = await openReadinessPulls(this.root, { now, waits: left, ...(this.gh ? { gh: this.gh } : {}) }).catch(() => []);
+    return [...opened, ...fileImprovements(this.root, { left, now })];
   }
 
   // Once for each pause, in Chat. The tab keeps the live numbers, and a daily pause speaks through its question.
@@ -1079,8 +1122,10 @@ export class WorkDirector {
   // The item goes straight back in the queue, and the next run carries on from the branch with what this one said.
   // No review starts here: Change Review rates a finished change itself, and Hobkin's own scored run starts only from a card's Review button.
   async itemFinished(slug, item) {
-    const { id, title, kind, state, reviewAsked, workNote, modelAsked } = item;
-    if (reviewAsked || workNote || modelAsked || item.workCheckpoint) updateItem(this.root, slug, id, { reviewAsked: false, workNote: null, modelAsked: null, workCheckpoint: null }, this.now());
+    const { id, title, kind, state, reviewAsked, workNote, modelAsked, raiseAsked, workCheckpoint } = item;
+    if (reviewAsked || workNote || modelAsked || raiseAsked || workCheckpoint) {
+      updateItem(this.root, slug, id, { reviewAsked: false, workNote: null, modelAsked: null, raiseAsked: null, workCheckpoint: null }, this.now());
+    }
     if (!['branch', 'pr'].includes(state) || kind === 'pr-fix') return;
 
     this.onDraftDone({ slug, id, title, project: nameOf(readProject(this.root, slug)) });
@@ -1100,6 +1145,15 @@ export class WorkDirector {
     if (!isProofWorkOn(this.root, slug, changed.split('\n').filter(Boolean))) return;
     this.proofsDue.add(slug);
     this.proofItems.add(`${slug}:${item}`);
+  }
+
+  /**
+   * A finished change that went back to its agent and got nowhere is the finished change it was again. Its tree lets go of the branch as after any run
+   * that finished, and what its runs left uncommitted there is kept on a branch of its own.
+   */
+  async handBack(slug, item) {
+    giveBack(this.root, slug, item, this.now());
+    await releaseTree(itemTree(this.root, slug, item), { finished: true });
   }
 
   settleItem(slug, id, run, { moved = false, stalled = false, declined = false } = {}) {
@@ -1127,9 +1181,11 @@ export class WorkDirector {
       skipInQueue(this.root, `item:${slug}:${id}`);
       return;
     }
+    const attempts = checkpoint ? checkpoint.misses : (item.attempts ?? 0) + 1;
+    if (gotNowhere(item, { checkpoint, attempts })) return this.handBack(slug, item);
     if (checkpoint) {
       updateItem(this.root, slug, id, {
-        state: checkpoint.misses || checkpoint.held ? 'open' : 'doing', attempts: checkpoint.misses,
+        state: attempts || checkpoint.held ? 'open' : 'doing', attempts,
         lastError: checkpoint.lastError, workCheckpoint: checkpoint,
       }, this.now());
       // A dependency holds the row in the plan; it must never remove a user's separate skip.
@@ -1137,7 +1193,7 @@ export class WorkDirector {
       return;
     }
     const lastError = stalled ? QUIET_REASON : runError(run) || firstLine(run?.result?.text) || 'The run ended without recording an outcome.';
-    updateItem(this.root, slug, id, { state: 'open', attempts: (item.attempts ?? 0) + 1, lastError }, this.now());
+    updateItem(this.root, slug, id, { state: 'open', attempts, lastError }, this.now());
   }
 
   // Pi only reports that a run did not finish, so its own words come from the session. Only the first line of an error counts.

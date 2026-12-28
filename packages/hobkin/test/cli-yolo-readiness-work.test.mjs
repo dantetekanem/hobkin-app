@@ -5,7 +5,7 @@ import { recordGrades } from '../src/cli/work/review-grades.mjs';
 import { updateItem } from '../src/cli/work/store.mjs';
 import { yoloPass } from '../src/cli/work/yolo-pass.mjs';
 import { yoloStatus } from '../src/cli/work/yolo-report.mjs';
-import { isReadinessWork, readinessOf, recordReadiness, setYolo } from '../src/cli/work/yolo.mjs';
+import { isImprovementWork, readinessOf, recordReadiness, setYolo } from '../src/cli/work/yolo.mjs';
 import { branched, git } from './helpers/work-fixture.mjs';
 import { allReady, finished, itemsOf, NOW, readinessItem, scored, stateOf, survey, workspace } from './helpers/yolo-fixture.mjs';
 
@@ -30,8 +30,8 @@ const changeOf = (h, { id }) => yoloStatus(h.root, NOW).projects.find(({ slug })
 test('the branch a readiness run set tests up on merges by its rating while its project is still getting ready, and then the project is ready', async t => {
   const { h, tests } = gettingReady(t);
   await survey(h);
-  assert.deepEqual(readinessOf(h.root, 'api').needs, ['Tests: its branch waits for your merge.']);
-  assert.equal(isReadinessWork(h.root, 'api', tests), true);
+  assert.deepEqual(readinessOf(h.root, 'api').needs, ['Tests: its branch waits to merge.']);
+  assert.equal(isImprovementWork(h.root, 'api', tests), true);
 
   // Until it is rated it asks for its rating, at the commit the survey read, and says it is the project's own readiness work.
   const unrated = changeOf(h, tests);
@@ -49,13 +49,17 @@ test('the branch a readiness run set tests up on merges by its rating while its 
   assert.deepEqual([readinessOf(h.root, 'api').ready, readinessOf(h.root, 'api').parts.tests.state], [true, 'done']);
 });
 
-test('readiness work under the user\'s rate or a floor still asks, like any change', async t => {
+test('readiness work under the user\'s rate or a floor does not merge, like any change', async t => {
   const { h, tests } = gettingReady(t);
   await survey(h);
   rate(h, tests, BRANCH, { safety: 7 });
-  assert.deepEqual(await yoloPass(h.root, { now: NOW }), []);
   assert.equal(changeOf(h, tests).why, 'safety scored 7, under 8');
-  assert.equal(stateOf(h, tests), 'branch');
+  assert.deepEqual(await yoloPass(h.root, { now: NOW }), []);
+
+  // Its own agent can raise that, so it goes back to it, and its project still waits for it.
+  const { state, raiseAsked } = itemsOf(h).find(({ id }) => id === tests.id);
+  assert.deepEqual([state, raiseAsked.needs], ['open', ['safety scored 7, under 8']]);
+  assert.equal(readinessOf(h.root, 'api').ready, false);
 });
 
 test('any other change waits for the project to be ready, and no key a run gives an item makes it readiness work', async t => {
@@ -64,7 +68,7 @@ test('any other change waits for the project to be ready, and no key a run gives
   const forged = finished(h, 'Forged readiness', { item: { key: 'yolo:pr:hobkin/forged-readiness' } });
   await survey(h);
 
-  assert.equal(isReadinessWork(h.root, 'api', itemsOf(h).find(({ id }) => id === forged.id)), false);
+  assert.equal(isImprovementWork(h.root, 'api', itemsOf(h).find(({ id }) => id === forged.id)), false);
   assert.deepEqual(await yoloPass(h.root, { now: NOW }), []);
   assert.deepEqual([stateOf(h, fix), stateOf(h, forged)], ['branch', 'branch']);
   assert.equal(changeOf(h, forged).readiness, undefined);

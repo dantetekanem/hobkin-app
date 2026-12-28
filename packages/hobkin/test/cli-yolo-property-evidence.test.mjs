@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mergeItem } from '../src/cli/work/controls.mjs';
+import { updateItem } from '../src/cli/work/store.mjs';
 import { setApproval } from '../src/cli/work/verification/catalog.mjs';
 import { writeVerification } from '../src/cli/work/verification/evidence.mjs';
 import { holdOf, holdsOf, whyItAsks, yoloPass } from '../src/cli/work/yolo-pass.mjs';
@@ -61,7 +62,7 @@ test('holdsOf blocks automatic merge ONLY for confirmed exact-head property viol
     exception: { by: 'leo', scope: 'all', reason: 'waive review', expiresAt: new Date(NOW + 3600000).toISOString() },
   };
   const held = holdOf(asked({ head, rows: [{ id: 'retry', state: 'violated', durationMs: 20 }] }, head, { decision: waivedDecision }));
-  assert.deepEqual(held, { why: 'its property retry is violated at this commit', setting: null });
+  assert.deepEqual(held, { why: 'its property retry is violated at this commit', setting: null, raise: true });
 
   // Non-violated states never hold automatic merge.
   for (const state of ['pending', 'running', 'stalled', 'interrupted', 'unavailable', 'passed']) {
@@ -88,12 +89,6 @@ test('yoloPass prevents automatic merge of exact-head confirmed violation while 
 
   seedApproved(h.root, 'api', change.head, [{ id: 'retry', state: 'violated', trace: ['step1', 'boom'] }]);
 
-  // YOLO automatic merge is held.
-  const merged = await yoloPass(h.root, { now: NOW });
-  assert.deepEqual(merged, []);
-  assert.equal(stateOf(h, change), 'branch');
-  assert.equal(onMain(h, change), false);
-
   // YOLO status and report surface the confirmed violation and do not ask for a new LLM review.
   const status = yoloStatus(h.root, NOW);
   const row = status.projects[0].changes.find(c => c.item === change.id);
@@ -102,6 +97,12 @@ test('yoloPass prevents automatic merge of exact-head confirmed violation while 
   const reports = writeYoloReports(h.root, { slug: 'api', now: NOW });
   assert.equal(reports.length, 1);
   assert.match(readReport(h.root, reports[0].id, ''), /its property retry is violated at this commit/);
+
+  // YOLO automatic merge is held, and the change goes back to its agent, which can make the property hold.
+  assert.deepEqual(await yoloPass(h.root, { now: NOW }), []);
+  assert.equal(onMain(h, change), false);
+  assert.equal(stateOf(h, change), 'open');
+  updateItem(h.root, 'api', change.id, { state: 'branch', raiseAsked: null }, NOW);
 
   // Explicit/manual merge is completely preserved even with a confirmed property violation.
   const manual = await mergeItem(h.root, 'api', change.id, { route: 'chat', head: change.head, now: NOW });
@@ -155,7 +156,8 @@ test('yoloPass supports injected readProperties seam and passes exact full git S
   });
   assert.deepEqual(held, []);
   assert.deepEqual(calls, [{ root: h.root, slug: 'api', head: change.head }]);
-  assert.equal(stateOf(h, change), 'branch');
+  assert.equal(stateOf(h, change), 'open', 'its agent can make it hold');
+  updateItem(h.root, 'api', change.id, { state: 'branch', raiseAsked: null }, NOW);
 
   // Stalled state via seam does NOT hold automatic merge.
   const allowed = await yoloPass(h.root, {

@@ -3033,6 +3033,8 @@ export class HobkinApplication {
       this.runtime.abandonTurns();
       this.closing = (async () => {
         const drainedJobs = this.background.close();
+        // The tests a survey runs on a project take minutes, so they end now.
+        this.director?.close();
         this.shortReports?.close();
         this.dreamSteps?.close();
         this.moods?.stop();

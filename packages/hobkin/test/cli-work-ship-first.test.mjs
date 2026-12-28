@@ -7,7 +7,7 @@ import { Readable } from 'node:stream';
 import { answerDecision, fileDecision, openDecisions } from '../src/cli/decisions.mjs';
 import { main } from '../src/cli/main.mjs';
 import { answerPair, bringPair, setShipFirst, watchPile } from '../src/cli/work/pairs.mjs';
-import { planWork, startsNewWork } from '../src/cli/work/plan.mjs';
+import { newWorkByItself, planWork, startsNewWork } from '../src/cli/work/plan.mjs';
 import { readyItems, statusView } from '../src/cli/work/reads.mjs';
 import { pileOf, SHIP_FIRST_AT, shipFirst } from '../src/cli/work/ship.mjs';
 import { chooseProject, fileItem, paths, pickNext, readItems, readMode, recordTokens, setProjectPaused, updateItem, writeMode, writeOwnerView, writeState } from '../src/cli/work/store.mjs';
@@ -130,6 +130,25 @@ test('what closes a gap, urgent work and attention still start at the bar', t =>
 
     assert.equal(plan(root).next?.title, 'Keeps going', JSON.stringify(details));
   }
+});
+
+test('what gets a project to land its finished work by itself starts at the bar while YOLO mode works on it, since held behind the pile it would never shrink it', t => {
+  const root = dataRoot(t);
+  project(root, 'api');
+  finishedOn(root, 'api', SHIP_FIRST_AT);
+  const unblocks = ['yolo:ready', 'yolo:pr:hobkin/logs', 'yolo:raise:suite:1e451a3c7000:2026-06-01', 'yolo:raise:visibility:2026-06-01'];
+  const adds = ['safety:tests:orders', 'any other fix'];
+  for (const key of [...unblocks, ...adds]) fileItem(root, 'api', item(key), now);
+  const held = () => plan(root).entries.filter(row => row.held && row.item).map(({ title }) => title).toSorted();
+
+  assert.deepEqual(held(), [...unblocks, ...adds].toSorted(), 'with YOLO mode off nothing of it lands by itself');
+  writeMode(root, { yolo: { on: true, rate: 8 }, yoloProjects: { api: true } });
+  assert.deepEqual(held(), adds.toSorted());
+  assert.ok(unblocks.includes(plan(root).next.title));
+  writeMode(root, { yoloProjects: { api: false } });
+  assert.equal(held().length, 6);
+
+  assert.ok(plan(root).entries.filter(({ title }) => unblocks.includes(title)).every(newWorkByItself), 'it is new work to the user\'s own hours and cap all the same');
 });
 
 test('a review the user asked for and a note sent back still start at the bar', t => {

@@ -11,6 +11,7 @@ import { BUILD_GUIDES, BUILD_PARTS, buildDirectionsOf, buildPartsFor, partText }
 import { initialize } from '../src/cli/config.mjs';
 import { pulseFile } from '../src/cli/work/build-pulse-run.mjs';
 import { startBuild } from '../src/cli/work/build-start.mjs';
+import { RAISE_KEY } from '../src/cli/work/improvement-keys.mjs';
 import { agentStates, chooseProject, readProject } from '../src/cli/work/store.mjs';
 import { repository } from './helpers/work-fixture.mjs';
 import { READY_KEY, RECORDED } from '../src/cli/work/yolo-parts.mjs';
@@ -26,6 +27,8 @@ function request(t, extra = {}) {
 
 const appended = ({ args }) => args.flatMap((arg, index) => (arg === '--append-system-prompt' ? [args[index + 1]] : []));
 const ordinary = { id: 'a1', kind: 'fix', title: 'A fix', brief: 'What is wrong.' };
+const issue = { repo: 'owner/name', number: 3 };
+const raiseAsked = { rate: 6.2, scores: ['coverage'], needs: ['coverage scored 3, under 5'], items: [], failing: [], limits: null };
 
 /** Each kind of item, with the parts its run reads after the ground and the core. */
 const KINDS = [
@@ -44,6 +47,17 @@ const KINDS = [
   [{ ...ordinary, key: 'machine:Checkout' }, {}, ['order', 'item', 'model', 'proofs']],
   [{ ...ordinary, key: 'safety:tests' }, {}, ['order', 'item', 'proofs']],
   [{ ...ordinary, workNote: 'Rename it.', attempts: 3, issue: { repo: 'owner/name', number: 3 } }, { checklist: true }, ['order', 'item', 'note', 'resume', 'issue', 'acceptance']],
+  [{ ...ordinary, raiseAsked }, {}, ['order', 'item', 'raise-asked']],
+  [{ ...ordinary, raiseAsked, workNote: 'Rename it.', attempts: 1, issue }, { checklist: true }, ['order', 'item', 'note', 'raise-asked', 'resume', 'issue', 'acceptance']],
+  // What the readiness work left on its own branch comes back as a change to raise, not as another readiness check.
+  [{ ...ordinary, key: READY_KEY, raiseAsked }, {}, ['order', 'item', 'raise-asked']],
+  // The user can ask for a review of a change on its way back, and that run is both.
+  [{ ...ordinary, raiseAsked, reviewAsked: true }, {}, ['item', 'review', 'raise-asked']],
+  [{ ...ordinary, key: `${RAISE_KEY}suite:0123456789ab` }, {}, ['order', 'item']],
+  [{ ...ordinary, key: `${RAISE_KEY}visibility:2026-12-28` }, {}, ['order', 'item']],
+  [{ ...ordinary, key: `${RAISE_KEY}model:Checkout.tla:2026-12-28` }, {}, ['order', 'item', 'model', 'proofs']],
+  [{ ...ordinary, key: `${RAISE_KEY}coverage:2026-12-28` }, {}, ['order', 'item', 'proofs']],
+  [{ ...ordinary, key: `${RAISE_KEY}proof:2026-12-28`, raiseAsked }, {}, ['order', 'item', 'raise-asked', 'proofs']],
 ];
 
 /** What a run of this item can read: its directions, and each guide they name. */
@@ -63,7 +77,8 @@ test('classic is the two prompts, whole for a run that does not say what it is a
 
 test("a classic run that says what it is about reads its own kind's sections and no other's", t => {
   const own = {
-    review: 'go through the branch with it', 'model-asked': '## A model Hobkin sent back for', 'yolo-ready': '## A YOLO readiness item',
+    review: 'go through the branch with it', 'model-asked': '## A model Hobkin sent back for', 'raise-asked': '## A change Hobkin sent back to raise',
+    'yolo-ready': '## A YOLO readiness item',
     'pr-fix': '## A `pr-fix` item', proofs: '### Proof work lands by itself',
   };
   for (const [item] of KINDS) {
@@ -139,6 +154,8 @@ test('every field a command checks is named where its kind of item can read it',
     [{ ...ordinary, key: READY_KEY }, {}, [...RECORDED, 'ready', 'how', 'notApplicable', 'branch', 'proof', 'user', 'title', 'step', 'deploys', 'done', 'summary']],
     [{ ...ordinary, kind: 'pr-fix' }, {}, ['work.item.ships', 'proof', 'done', 'summary', 'dropped', 'reason']],
     [{ ...ordinary, modelAsked: { machines: [] } }, {}, ['work.item.modelAsked.machines', 'branch', 'summary', 'proof', 'left']],
+    [{ ...ordinary, raiseAsked }, {}, ['work.item.raiseAsked', 'needs', 'scores', 'items', 'criterion', 'at', 'do', 'why', 'failing', 'limits', 'mostLines', 'mostAreas',
+      'checksStay', 'rate', 'work.item.review.scores', 'branch', 'pr', 'summary', 'proof']],
     [ordinary, { checklist: true }, ['acceptance', 'head', 'checks', 'criterion', 'status', 'evidence', 'passed', 'failed', 'pending']],
   ];
   for (const [item, facts, fields] of needs) {

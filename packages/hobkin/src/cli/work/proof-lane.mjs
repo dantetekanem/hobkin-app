@@ -116,14 +116,19 @@ export const proofWaits = (root, slug, branch) => readWaits(root)[waitKey(slug, 
 const isTestsAlone = (changed = []) => !isProofWork(changed) && isProofWork(changed, { tests: true });
 
 /**
- * For YOLO mode's own pass and report: the lane's word on a change that is proof work, or null for any other change. A change of tests alone that
- * the lane read at this very head and neither lands nor can run is null too: it goes the usual rated way, as with safety work off.
+ * For YOLO mode's own pass and report: the lane's word on a change that is proof work, or null for any other change. `whose` is as that pass flags
+ * its own reasons: `raise` where a check failed, which the change's own agent can put right, `hobkin` while the lane looks again by itself, and null
+ * for a change the lane leaves to the user. One of tests alone that the lane neither lands nor can run is null too: it goes the usual rated way, as
+ * with safety work off.
  */
 export function proofWaitOf(root, slug, item, unit = {}) {
-  if (!isProofWorkOn(root, slug, unit.paths ?? [])) return null;
+  const changed = unit.paths ?? [];
+  if (!isProofWorkOn(root, slug, changed)) return null;
   const wait = readWaits(root)[waitKey(slug, item.branch)];
-  if (wait?.usual) return wait.head === unit.sha ? null : NEXT_PASS;
-  return wait?.why ?? NEXT_PASS;
+  // What the lane found at another commit says nothing of this one.
+  if (!wait || wait.head !== unit.sha) return { why: NEXT_PASS, whose: 'hobkin' };
+  if (wait.refused) return isTestsAlone(changed) ? null : { why: wait.why, whose: null };
+  return { why: wait.why, whose: wait.failed ? 'raise' : 'hobkin' };
 }
 
 const proofLaneLedgerCache = new Map();
@@ -446,7 +451,7 @@ function whyModelFails(found, { spec, specHash, cfgHash, proves }, candidate) {
 async function verify({ root, project, item, repo, candidate, changed, check, test }) {
   const { models, tests } = proofParts(pathsOf(changed));
   const committed = await modelsAt(repo, candidate, models);
-  if (committed.why) return committed;
+  if (committed.why) return { ...committed, failed: true };
 
   const tree = await treeAt(root, project.slug, repo, candidate);
   const runs = [];
@@ -553,7 +558,7 @@ async function landPullWork(root, { project, item, unit }, { check, test, gh, us
 function knownFailure(known, unit, now) {
   const failedHere = known?.failed && known.head === unit.sha;
   const tooSoon = failedHere && now - Date.parse(known.at) < RETRY_FAILED_MS;
-  return tooSoon ? { why: known.why, failed: true, refused: known.usual === true, at: known.at } : null;
+  return tooSoon ? { why: known.why, failed: true, refused: known.refused === true, at: known.at } : null;
 }
 
 /** What becomes of one change this pass: what landed, or why it waits. It never throws, so one change cannot cost the rest their pass. */
@@ -621,8 +626,8 @@ export async function proofPass(root, { now = Date.now(), explicit = false, only
 
       if (!outcome.landed) {
         const failed = outcome.failed ? { failed: true } : {};
-        const usual = outcome.refused && isTestsAlone(unit.paths) ? { usual: true } : {};
-        waits[key] = { item: item.id, title: item.title, head: unit.sha, why: outcome.why, at: outcome.at ?? at, ...failed, ...usual };
+        const refused = outcome.refused ? { refused: true } : {};
+        waits[key] = { item: item.id, title: item.title, head: unit.sha, why: outcome.why, at: outcome.at ?? at, ...failed, ...refused };
         waiting.push({ ...facts, why: outcome.why });
         continue;
       }

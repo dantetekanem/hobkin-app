@@ -10,6 +10,7 @@ import {
 import { deployNow, recordDeployed } from './deploys.mjs';
 import { lookAheadEachMinute } from './forecast.mjs';
 import { goalRows, openGoal } from './goals.mjs';
+import { isHobkinsKey, isImprovementKey } from './improvement-keys.mjs';
 import { offersView } from './land-offer.mjs';
 import { assertLaunch, recordWatch } from './launches.mjs';
 import { readMachines, recordMachines, toolsFound } from './machines.mjs';
@@ -56,7 +57,7 @@ const HELP = `Usage: hobkin work [command] [--home folder]. Reads print JSON.
   metrics --days 7|30|90, pulse [--project P] [--days N]  figures; build arms
   review [project item], search <text>  recent/requested review; find work
   attention, offers, watching, signals <project>  user steps, offers and signals
-  yolo [project], proofs [land]        YOLO mode; proof work, or land it now
+  yolo [project], proofs [land], verify help  YOLO mode; proof work; properties
   yolo propose|settings|readiness ...  switch, rules, readiness, by the user
 Change, printing ok and message. Project: name, slug or path. Item: id start.
   start [folder] [--auto], stop, pause, resume [project]  agents finish if held
@@ -86,7 +87,6 @@ Used by agents inside a run, with JSON on stdin:
   evidence <project> [commit]          what is known of a commit's checks
 Live Work, projects and goals, by exact key:
   discovery, issues, queue-row, start-now, workload, project, discover, goal
-  verify help                          discover, approve, inspect and replay properties
     hobkin work help all: each command's flags, keys and confirmations.
 `;
 
@@ -139,7 +139,7 @@ Used by agents inside a run, with JSON on stdin:
   yolo <project> [item], deployed <project> <commit>  readiness; live check
   machines, guide <project> [study]    a look's state machines; a run guide
   evidence <project> [commit]          what is known of a commit's checks
-  ${VERIFY_HELP}
+  ${VERIFY_HELP.replaceAll('hobkin work ', '')}
 ${NAMED_WORK_HELP}
   project inspect PATH | project new PATH --kind code|goal [--wants-file -] [--yolo] [--confirm VERSION]
   discover FOLDER --list | setup FOLDER --pick PATH [--pick PATH ...] [--confirm VERSION]
@@ -418,6 +418,11 @@ async function treeFor(root, slug) {
 
 const GOAL_HAS_NO_BRANCHES = 'A goal has no branches or pull requests. Finish a step with the state done, a summary and what shows it.';
 
+/** Work under one of Hobkin's own keys may land on a project that is not ready yet, so no agent can name its work that, however it writes the key. */
+function refuseOwnKey(item) {
+  if (isHobkinsKey(String(item?.key ?? '').trim().toLowerCase())) throw Error('Keys that start with yolo: or safety: are Hobkin\'s own, so give this work another key.');
+}
+
 /**
  * `hobkin work proofs` reads what the verified proof lane landed and what waits with why. `proofs land [project]` is the user's own order: it
  * lands now, work mode on or off, every proof change that passes Hobkin's own checks, as the last survey read them (`hobkin work sync` reads
@@ -551,12 +556,14 @@ export async function runWorkCommand(requestedRoot, [action, ...args], input, { 
     case 'propose': {
       // A level is only a suggestion the user answers, but `priority`, `prMode`, `issues` and `kind` would pass unseen, and they are only ever the user's word.
       const { priority, prMode, issues, kind, ...proposal } = await readJson(input);
+      (Array.isArray(proposal.first) ? proposal.first : []).forEach(refuseOwnKey);
       return proposeProject(root, proposal);
     }
     case 'item': {
-      // Agents file work through this, and `max`, `grade`, `review` (Change Review's ratings come in through `recordGrades`, never from a run), `reviewAsked`, `reviewAskedFor`, `modelAsked`, `modelAskedFor`, `workNote`, the issue an item came from and what a merge, an offer or a deploy records are only ever Hobkin's or the user's word, so none can arrive here. `stack` is read only when a branch is registered.
-      const { max, grade, review, reviewAsked, reviewAskedFor, explicitMergeHead, mergeWhenFresh, refreshForReview, modelAsked, modelAskedFor, workNote, landed, completedHead, closedByUser, offerHeldUntil, pushbacks, withMainAgent, issue, deploy, stack, workCheckpoint, ...item } = await readJson(input);
+      // Agents file work through this, and `max`, `grade`, `review` (Change Review's ratings come in through `recordGrades`, never from a run), `reviewAsked`, `reviewAskedFor`, `modelAsked`, `modelAskedFor`, `raiseAsked`, `raises`, `yoloCheck`, `yoloRefused`, `workNote`, the issue an item came from and what a merge, an offer or a deploy records are only ever Hobkin's or the user's word, so none can arrive here. `stack` is read only when a branch is registered.
+      const { max, grade, review, reviewAsked, reviewAskedFor, explicitMergeHead, mergeWhenFresh, refreshForReview, modelAsked, modelAskedFor, modelAsks, raiseAsked, raises, yoloCheck, yoloRefused, workNote, landed, completedHead, closedByUser, offerHeldUntil, pushbacks, withMainAgent, issue, deploy, stack, workCheckpoint, ...item } = await readJson(input);
       if (isGoal(readProject(root, args[0])) && (item.branch !== undefined || item.pr !== undefined || ['branch', 'pr'].includes(item.state))) throw Error(GOAL_HAS_NO_BRANCHES);
+      if (!item.id) refuseOwnKey(item);
       // A branch an agent already made, with no item yet, is registered as finished work. Its `issue` only finds Hobkin's own item for that issue.
       if (!item.id && item.branch !== undefined) return adoptBranch(root, args[0], { ...item, ...(issue === undefined ? {} : { issue }), stack });
       // A task names a goal its project has and did not remove (080-project-goals).
@@ -565,6 +572,8 @@ export async function runWorkCommand(requestedRoot, [action, ...args], input, { 
       // An item's key is given once, as it is filed. A run that could change it could name its own work the project's readiness work.
       delete item.key;
       assertState(item.state, agentStates);
+      // A drop ends that kind of improvement work on the project, which only the user's own no may do. A run that finds one no longer true is done with it.
+      if (item.state === 'dropped' && isImprovementKey(readItems(root, args[0]).find(({ id }) => id === item.id)?.key)) Object.assign(item, { state: 'done', left: null });
       if (item.launch) assertLaunch(item.launch);
       if (item.files !== undefined && !(Array.isArray(item.files) && item.files.every(file => typeof file === 'string'))) throw Error('files must be a list of paths relative to the project\'s folder.');
       // A session the main agent was handed this work by has said how it went, so its card comes back now, not when the hand-off runs out.

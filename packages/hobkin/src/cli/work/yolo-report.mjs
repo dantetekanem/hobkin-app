@@ -3,23 +3,30 @@ import { join } from 'node:path';
 import { atomicJson } from '../config.mjs';
 import { openDecisions } from '../decisions.mjs';
 import { dropReport, readReport, saveReport } from '../reports.mjs';
+import { readBar } from './bar.mjs';
 import { scoresOf } from './classified.mjs';
 import { whyWorkModeWaits } from './controls.mjs';
+import { leftToTheUser } from './improve.mjs';
 import { oneRead } from './one-read.mjs';
-import { readJson, readMode, readProject } from './store.mjs';
+import { improvingOn, raiseWords, ratingsView } from './raise.mjs';
+import { readItems, readJson, readMode, readProject } from './store.mjs';
 import { needOf } from './yolo-parts.mjs';
-import { AFTER_DEPLOY_MINUTES, askedOf, deployOf, deployWords, holdsOf, kindWords, landingReasons, READINGS, readLedger, waitingToMerge } from './yolo-pass.mjs';
+import { AFTER_DEPLOY_MINUTES, askedOf, deployOf, deployWords, holdsOf, kindWords, landingReasons, READINGS, readLedger, waitingToMerge, whoseTurn } from './yolo-pass.mjs';
+import { landingRefused } from './yolo-land.mjs';
 import { pullNoted } from './yolo-pulls.mjs';
+import { floorsOf } from './yolo-rules.mjs';
 import { readYolo, yoloView } from './yolo.mjs';
 
 /**
  * YOLO mode's report on each project, in Reports beside the routines' reports: whether the project is ready, or what holds it and what Hobkin
- * is doing about it, the plan, what will merge at what rate and why the rest asks the user, and what merged and deployed, by day, from the
- * ledger. Each project has one. It is written after the owner's pass and after a deploy's reading, and only when its words changed.
- * A change writes it under a new id, so it reads as new and gets a short version of its own, and the one it replaces goes.
+ * is doing about it, the plan, what will merge at what rate and why the rest asks the user, what pulls its ratings down and what Hobkin is
+ * building to raise them, and what merged and deployed, by day, from the ledger. Each project has one. It is written after the owner's pass and
+ * after a deploy's reading, and only when its words changed. A change writes it under a new id, so it reads as new and gets a short version of
+ * its own, and the one it replaces goes.
  */
 
 const SHORT_SHA = 7;
+const FINISHED = ['branch', 'pr'];
 const indexPath = root => join(root, 'work', 'yolo-reports.json');
 const readIndex = root => readJson(indexPath(root), null)?.projects ?? {};
 const digestOf = body => createHash('sha256').update(body).digest('hex');
@@ -38,8 +45,9 @@ const workWords = {
   none: 'Hobkin files its readiness work on the next pass.',
   queued: 'Its readiness work is queued to run.',
   running: 'Its readiness work is running now.',
-  waiting: 'Its readiness work waits for your yes on its branch.',
+  waiting: 'Its readiness work is finished, and its branch waits to merge.',
   closed: 'Its readiness work closed without landing. Check again on the YOLO page to run it once more.',
+  held: 'Its readiness work is held, since its runs made no progress. Check again on the YOLO page starts it once more.',
 };
 
 const handedStep = (part, handed) => part.state === 'user' && handed.has(part.action);
@@ -47,9 +55,9 @@ const partNeed = (part, handed) => handedStep(part, handed) ? `${part.line} — 
 const partLine = (part, handed) => `${part.label}: ${partNeed(part, handed)}${part.pr ? ` ${part.pr}` : ''}`;
 const listed = lines => lines.map(line => `- ${line}`).join('\n');
 
-function readinessBlocks({ ready, needs, parts, work, checkedAt }, handed) {
-  // Before a check every part is only waiting for it, so the parts say nothing yet.
-  const pending = checkedAt ? parts.filter(part => part.state !== 'done' && !part.blocks) : [];
+function readinessBlocks({ ready, needs, parts, work }, { handed, readinessHeld }) {
+  // A part no readiness run recorded only waits for one, so it says nothing yet, and Hobkin works the models part out itself.
+  const pending = parts.filter(part => (part.recorded || part.name === 'models') && part.state !== 'done' && !part.blocks);
   // Several parts may wait on one action. Do not repeat the action or hide a separate gap (or a different PR).
   const grouped = Map.groupBy(pending, part => part.action ? JSON.stringify([part.action, part.state, part.line, part.pr]) : part.name);
   const improving = [...grouped.values()].map(group => {
@@ -58,7 +66,7 @@ function readinessBlocks({ ready, needs, parts, work, checkedAt }, handed) {
   });
   const still = improving.length ? [`Optional setup as last recorded, holding nothing back:\n\n${listed(improving)}`] : [];
   if (ready) return still;
-  const doing = workWords[work];
+  const doing = workWords[work === 'queued' && readinessHeld ? 'held' : work];
   const holding = needs.map(need => {
     const part = parts.find(part => `${part.label}: ${needOf(part)}` === need);
     return part ? `${part.label}: ${partNeed(part, handed)}` : need;
@@ -73,11 +81,18 @@ function deployWaits(part, handed) {
   const { state, line, pr } = part;
   if (handedStep(part, handed)) return partNeed(part, handed);
   if (state === 'user') return `It waits on you: ${sentence(line)}`;
-  if (state === 'pr') return pr ? `Its PR waits for your merge: ${pr}` : 'Its branch waits for your merge.';
+  if (state === 'pr') return pr ? `Its PR waits for your merge: ${pr}` : 'Its branch waits to merge.';
   return sentence(line);
 }
 
-function planBlock({ name, active, parts, rules }, handed) {
+// What a change is held to before it lands, by whether Hobkin can run the project's own tests itself.
+function testsPlan(tests) {
+  if (tests?.state === 'unknown' && tests.endedWell) return 'Hobkin can count no test in what its test script prints, so one lands by its rating and the readiness record, once that script ends well on the very commit that would land.';
+  if (tests?.state === 'unknown') return `Hobkin could not run its tests itself, so one lands by its rating and the readiness record. ${tests.line}`;
+  return 'Before one lands, Hobkin runs the project\'s own tests on the very commit that would land, and one that fails lands nothing.';
+}
+
+function planBlock({ name, active, parts, rules }, { handed, tests }) {
   const deploy = parts.find(part => part.name === 'deploy');
   const deploys = {
     'handed on': `The main agent deploys each one by its deploy path and watches the monitoring for ${AFTER_DEPLOY_MINUTES} minutes: ${deploy.line}`,
@@ -86,41 +101,85 @@ function planBlock({ name, active, parts, rules }, handed) {
   };
   const plan = [
     `Hobkin merges a small change on ${name} by itself once its review rates it ${rules.lowestRate} or more: ${kindsWords(rules.kinds)}.`,
+    testsPlan(tests),
+    'One that waits only for what its own agent can put right, such as a low score or a failing test, goes back to it, twice at most.',
     `At most ${rules.mergesAPass === 1 ? 'one change merges' : `${rules.mergesAPass} changes merge`} on ${name} a pass, at the commit its review scored.`,
     deploys[deployOf({ parts: { deploy } }, true)],
-    `A regression after a deploy stops merges on ${name} until its readiness is checked again.`,
+    rules.holdAfterRegression
+      ? `After a deploy that shows a regression, only Hobkin's own work to improve ${name} merges until its readiness is checked again.`
+      : 'A deploy that shows a regression holds nothing back, since you turned that hold off.',
     ...(rules.mergePulls
       ? [
         'A change waiting on its own pull request merges there the same way, once every check on its commit passed and nothing on the code host holds it.',
-        `Still asks you: a feature, a change its review could not place, one under ${rules.lowestRate} or under a floor, and a pull request someone else opened.`,
+        `Still asks you: a feature, a change its review could not place, one still under ${rules.lowestRate} or under a floor after that, and a pull request someone else opened.`,
       ]
-      : [`Still asks you: a feature, a change its review could not place, one under ${rules.lowestRate} or under a floor, and every PR.`]),
+      : [`Still asks you: a feature, a change its review could not place, one still under ${rules.lowestRate} or under a floor after that, and every PR.`]),
   ];
   return `## ${active ? 'The plan' : 'The plan when active'}\n\n${listed(plan)}`;
 }
 
-function nextFor({ reasons, lastPull, item }, { active }) {
+function nextFor({ reasons, lastPull, refused, item }, { active }) {
   const known = [...reasons, ...(lastPull && !reasons.includes(lastPull) ? [`last code-host check: ${lastPull}`] : [])];
   if (known.length) return `Not eligible for automatic merge: ${sentence(known.join('; '))}`;
   if (!active) return 'Meets recorded change requirements, but YOLO mode is not active.';
+  if (refused) return `Each pass tries to land it, and ${sentence(refused)}`;
   return item.state === 'pr' ? 'Eligible subject to fresh code-host checks and the pass limit.' : 'Eligible subject to the final merge checks and pass limit.';
 }
 
 function changeLine(change, project) {
-  const { item, models } = change;
+  const { item, models, turn } = change;
   const { kind, rate } = item.review?.scores ? scoresOf(item.review, models) : {};
   const what = kind ? `${kindWords[kind]} rated ${rate}` : 'no review yet';
-  return `"${item.title}": ${what}. ${nextFor(change, project)}`;
+  return [`"${item.title}": ${what}.`, nextFor(change, project), raiseWords(item, turn)].filter(Boolean).join(' ');
 }
 
-// What may merge first, then what cannot and every known reason why.
-function changesBlock(project, { waits, changes }) {
-  const heading = '## Changes waiting to merge';
-  const rate = `Your rate is ${project.rules.lowestRate}.${waits ? ` Nothing merges while ${waits}.` : ''}`;
-  if (!changes.length) return `${heading}\n\n${rate}\n\nNothing waits to merge on ${project.name}.`;
-  const blocked = change => change.reasons.length || change.lastPull;
+// What may merge first, then what cannot and every known reason why, then what is back with its agent, which waits for nobody else meanwhile.
+function changesBlock(project, { waits, changes, back }) {
+  const blocked = change => change.reasons.length || change.lastPull || change.refused;
   const ordered = [...changes.filter(change => !blocked(change)), ...changes.filter(blocked)];
-  return `${heading}\n\n${rate}\n\n${listed(ordered.map(change => changeLine(change, project)))}`;
+  return [
+    '## Changes waiting to merge',
+    `Your rate is ${project.rules.lowestRate}.${waits ? ` Nothing merges while ${waits}.` : ''}`,
+    changes.length ? listed(ordered.map(change => changeLine(change, project))) : `Nothing waits to merge on ${project.name}.`,
+    ...(back.length ? [`Back with ${back.length === 1 ? 'its agent' : 'their agents'} to be raised:`, listed(back.map(({ title, raiseAsked }) => `"${title}": ${sentence(raiseAsked.needs.join('; '))}`))] : []),
+  ].join('\n\n');
+}
+
+const capital = word => word[0].toUpperCase() + word.slice(1);
+/** What its reviews asked for, not who did: the Reviewer wrote some of it, and Hobkin's own rules the rest. */
+function askWords({ do: what, times }, missed) {
+  if (missed === 1) return ` What would raise it: ${sentence(what)}`;
+  return ` What would raise ${times > 1 ? times : 'one'} of them: ${sentence(what)}`;
+}
+
+/** Each score that missed the lowest the user takes, the most missed first, with what its reviews asked for most. */
+function ratingsBlock({ ratings }) {
+  const heading = '## What pulls its ratings down';
+  if (!ratings) return `${heading}\n\nNo change was rated here yet.`;
+  const { rated, clear, criteria } = ratings;
+  const met = `${clear || 'None'} of the last ${rated === 1 ? 'one change' : `${rated} changes`} rated met your rate and every floor.`;
+  if (!criteria.length) return `${heading}\n\n${met}`;
+  const lines = criteria.map(({ name, needs, missed, average, asks: [most] }) =>
+    `${capital(name)} missed its floor of ${needs} in ${missed} of ${rated}, averaging ${average}.${most ? askWords(most, missed) : ''}`);
+  return `${heading}\n\n${met}\n\n${listed(lines)}`;
+}
+
+const improvingWords = {
+  open: 'queued to be built',
+  stuck: 'queued to be built', // An older record's word for open work, which runs again like it.
+  doing: 'an agent is building it now',
+  waiting: 'it waits on you',
+  branch: 'finished, and Changes waiting to merge says what it waits for',
+  pr: 'finished, and Changes waiting to merge says what it waits for',
+};
+const NEXT_RAISE = 'Nothing right now. Hobkin files the next one from a test or a model that fails on the default branch, or from a score that three new ratings missed.';
+
+/** The work Hobkin filed to raise the project that has not landed yet, and with none, where the next comes from or why none does. */
+function improvingBlock({ slug, improving }, { waits, skipped }) {
+  const heading = '## What Hobkin is building to raise it';
+  if (!improving.length) return `${heading}\n\n${waits ? `Nothing right now, and Hobkin files nothing new while ${waits}.` : NEXT_RAISE}`;
+  const stands = ({ item, state }) => (state === 'open' && skipped.includes(`item:${slug}:${item}`) ? 'set aside in the queue, so nobody is on it' : improvingWords[state]);
+  return `${heading}\n\n${listed(improving.map(work => `"${work.title}": ${stands(work)}.`))}`;
 }
 
 // The latest reading of the monitoring after the merge's deploy says how it went, and with none yet, where its deploy stands.
@@ -173,9 +232,11 @@ function reportText(project, facts) {
   const headline = `Useful: YOLO mode is ${status}; ${readiness}${paused}.`;
   const blocks = [
     headline,
-    ...readinessBlocks(project, facts.handed),
-    planBlock(project, facts.handed),
+    ...readinessBlocks(project, facts),
+    planBlock(project, facts),
     changesBlock(project, facts),
+    ratingsBlock(project),
+    improvingBlock(project, facts),
     mergedBlock(name, facts.ledger),
   ];
   return `${blocks.join('\n\n')}\n`;
@@ -190,23 +251,25 @@ function waitingChanges(root, yolo, now, { report = false } = {}) {
   return waitingToMerge(root, now)
     .filter(({ item }) => ['branch', 'pr'].includes(item.state))
     .map(({ row, item, unit }) => {
-      const { asked, models } = askedOf(root, { yolo, landing, row, item, unit });
+      const { asked, models } = askedOf(root, { yolo, landing, row, item, unit, now });
       const readiness = { ...asked.readiness, ready: true };
       // A pull request the code host held back at the last pass says why, while the survey reads the same commit.
       const lastPull = item.state === 'pr' ? pullNoted(item, unit) : null;
+      const refused = item.state === 'branch' ? landingRefused(item, unit) : null;
       // The project's own readiness work is rated and merges while its project is still getting ready, so it says that it is.
       const change = { slug: row.slug, item: row.review ? item : { ...item, review: null }, models, ...(asked.ownReadiness ? { readiness: true } : {}) };
       if (!report) {
         const holds = holdsOf({ ...asked, models, readiness });
         const held = holds.next().value;
-        const needsReview = held?.needsReview && !lastPull && Array.from(holds).every(hold => hold.needsReview);
+        // A machine with no model yet is asked for once the change is rated, so it keeps no rating away.
+        const needsReview = held?.needsReview && !lastPull && (held.again || Array.from(holds).every(hold => hold.needsReview || hold.model));
         const reviewHead = needsReview && /^[0-9a-f]{40}$/.test(unit?.sha ?? '') ? unit.sha : undefined;
-        return { ...change, why: held?.why ?? lastPull, setting: held?.setting ?? null, reviewHead };
+        return { ...change, why: held?.why ?? lastPull ?? refused, setting: held?.setting ?? null, reviewHead };
       }
       // Project-wide conditions are shown once at the top. Read every change-specific reason, even when the first is the PR switch.
       const changeOnly = { ...asked, yolo: { ...yolo, on: true }, on: true, project: { prMode: asked.project?.prMode }, models, readiness };
-      const reasons = [...holdsOf(changeOnly)].map(hold => hold.why);
-      return { ...change, reasons: [...new Set(reasons)], lastPull };
+      const holds = [...holdsOf(changeOnly)];
+      return { ...change, reasons: [...new Set(holds.map(hold => hold.why))], turn: whoseTurn({ asked: changeOnly, models, holds }), lastPull, refused };
     });
 }
 
@@ -224,14 +287,25 @@ function mergeFact(merge, readingByItem) {
 }
 
 /**
+ * What pulls a project's ratings down, and the work under way to raise it. Work that is finished says whether it is the user's now (`yours`), so
+ * the window does not have to tell that from the words of what it waits for.
+ */
+function raisingOn(root, { slug, rules }, left) {
+  const improving = improvingOn(root, slug).map(work => (FINISHED.includes(work.state) ? { ...work, yours: left.has(`${slug}:${work.item}`) } : work));
+  return { ratings: ratingsView(root, slug, { floors: floorsOf(rules), lowestRate: rules.lowestRate }), improving };
+}
+
+/**
  * YOLO mode as Work status carries it: `yoloView`, and on each project what waits to merge there, as its report says it, with its kind, its rate
- * and why it asks the user, or null when it merges on the next pass, and what merged by itself, newest first, with what became of its deploy.
- * `waits` says why nothing merges by itself anywhere while work mode is off or paused.
+ * and why it asks the user, or null when it merges on the next pass, what pulls its ratings down, the work under way to raise it, and what merged
+ * by itself, newest first, with what became of its deploy. `waits` says why nothing merges by itself anywhere while work mode is off or paused.
  */
 export function yoloStatus(root, now = Date.now()) {
   const { view, changes, mode } = oneRead(() => {
     const mode = readMode(root);
-    const view = yoloView(root);
+    const { projects, ...rest } = yoloView(root);
+    const left = leftToTheUser(root, now);
+    const view = { ...rest, projects: projects.map(project => ({ ...project, ...raisingOn(root, project, left) })) };
     return { view, changes: waitingChanges(root, view, now), mode };
   });
   const ledger = readLedger(root);
@@ -270,7 +344,7 @@ export function writeYoloReports(root, { slug = null, now = Date.now() } = {}) {
     const projects = yoloView(root).projects.filter(project => {
       const named = !slug || project.slug === slug;
       return named && ((yolo.on && project.on) || before[project.slug]);
-    });
+    }).map(project => ({ ...project, ...raisingOn(root, project, new Set()) }));
     return { projects, changes: projects.length ? waitingChanges(root, yolo, now, { report: true }) : [] };
   });
   if (!projects.length) return [];
@@ -284,11 +358,16 @@ export function writeYoloReports(root, { slug = null, now = Date.now() } = {}) {
   for (const project of projects) {
     const hold = waits ?? (readProject(root, project.slug)?.paused ? `${project.name} is paused` : null);
     const active = yolo.on && project.on && project.ready && !hold;
+    const items = readItems(root, project.slug);
     const facts = {
       yolo,
       waits: hold,
       handed,
+      skipped: mode.queueSkipped,
+      tests: readBar(root, project.slug)?.tests,
+      readinessHeld: items.find(({ id }) => id === project.item)?.workCheckpoint?.held === true,
       changes: changesBySlug.get(project.slug) ?? [],
+      back: items.filter(({ raiseAsked, state }) => raiseAsked && ['open', 'doing'].includes(state)),
       ledger: ledgerBySlug.get(project.slug) ?? [],
     };
     const body = reportText({ ...project, active }, facts);

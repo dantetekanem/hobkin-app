@@ -25,6 +25,12 @@ const MAX_FACTS = 64;
 const MAX_REQUIREMENTS = 100;
 const MAX_EVIDENCE_IDS = 200;
 const MAX_BLOCKING_REASONS = 100;
+// What a review wrote would raise a score, in the limits it writes them in.
+const MOST_ITEMS = 5;
+const LONGEST_ITEM_LINE = 200;
+const LONGEST_PLACE = 300;
+const HIGHEST_GAIN = 9;
+const EFFORTS = ['small', 'medium', 'large'];
 const DECISION_RISKS = ['safe', 'risky', 'unknown'];
 const DECISION_PROOFS = ['demonstrated', 'missing', 'contradicted', 'not-applicable'];
 const DECISION_ELIGIBILITIES = ['eligible', 'held'];
@@ -39,6 +45,21 @@ function keptLineList(list, label, max) {
     throw Error(`${label} must be an array of non-empty one-line strings.`);
   }
   return [...new Set(list.map(item => item.trim()))].slice(0, max);
+}
+
+const isItemLine = (text, longest = LONGEST_ITEM_LINE) => isOneLine(text) && text.trim().length <= longest;
+/** `path:line` at the change's head, or `project`. */
+const isPlace = at => isItemLine(at, LONGEST_PLACE) && /^(?:project|.+:[1-9]\d*)$/.test(at.trim());
+const isGain = gain => Number.isInteger(gain) && gain >= 1 && gain <= HIGHEST_GAIN;
+
+/** What would raise a score, the first five that hold. A malformed one is left out and refuses nothing: the scores stand without it. */
+function keptItems(items) {
+  if (!Array.isArray(items)) return [];
+  return items.flatMap(item => {
+    const { at, do: action, why, gain, effort } = item ?? {};
+    const holds = isPlace(at) && isItemLine(action) && isItemLine(why) && isGain(gain) && EFFORTS.includes(effort);
+    return holds ? [{ at: at.trim(), do: action.trim(), why: why.trim(), gain, effort }] : [];
+  }).slice(0, MOST_ITEMS);
 }
 
 function keptRequirement(requirement) {
@@ -126,11 +147,19 @@ function normalizeReview(review) {
   if (rate !== undefined) throw Error('A review sends no rate: Hobkin works it out from the scores.');
   const kept = {};
   for (const criterion of CRITERIA) {
-    const { score, evidence, facts } = scores?.[criterion] ?? {};
+    const { score, evidence, facts, items, byRule } = scores?.[criterion] ?? {};
     if (!isScore(score)) throw Error(`${criterion} needs a whole score from 1 to 10.`);
     if (!isOneLine(evidence)) throw Error(`${criterion} needs one line of evidence, at most ${LONGEST_LINE} characters.`);
     const keptFacts = facts !== undefined ? keptLineList(facts, `${criterion} facts`, MAX_FACTS) : [];
-    kept[criterion] = { score, evidence: evidence.trim(), ...(keptFacts.length ? { facts: keptFacts } : {}) };
+    const raising = keptItems(items);
+    kept[criterion] = {
+      score,
+      evidence: evidence.trim(),
+      ...(keptFacts.length ? { facts: keptFacts } : {}),
+      ...(raising.length ? { items: raising } : {}),
+      // A rule set it, so nothing the change's agent does alone moves it.
+      ...(byRule === true ? { byRule } : {}),
+    };
   }
   if (missing !== undefined && !isOneLine(missing)) throw Error('missing is one line saying what proof is still wanted, or left out.');
   const keptDec = decision !== undefined ? keptDecision(decision, head) : null;
@@ -173,11 +202,12 @@ export function withModelChecks(scores, models = []) {
   const ran = models.filter(({ run }) => run);
   if (!ran.length) return scores;
   const broken = ran.find(({ state }) => state === 'broken');
-  const { score, facts } = scores.proof;
+  const { score, facts, items } = scores.proof;
   const proof = {
     score: broken ? Math.min(score, BROKEN_MODEL_PROOF) : score,
     evidence: ran.map(({ spec, line }) => `${specName(spec)}: ${line}`).join('; ').slice(0, LONGEST_LINE),
     ...(facts?.length ? { facts } : {}),
+    ...(items?.length ? { items } : {}),
     by: 'hobkin',
     run: (broken ?? ran[0]).run,
   };

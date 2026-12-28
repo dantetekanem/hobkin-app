@@ -431,7 +431,7 @@ test('a change of tests alone that the lane does not land or cannot run goes the
   const pins = body => `import { expect, test } from "bun:test";\ntest("fires once", () => ${body});\n`;
   const [passes, fails] = [pins('expect(1).toBe(1)'), pins('expect(1).toBe(2)')];
   const other = 'web/test/pins.test.mjs';
-  const later = 'Hobkin checks it on its next pass';
+  const later = { why: 'Hobkin checks it on its next pass', whose: 'hobkin' };
 
   // What YOLO mode's pass hears of a change with these files, before the lane read it, after, and once its branch moved.
   const heard = async (files, { has = {}, lane = {} } = {}) => {
@@ -448,7 +448,7 @@ test('a change of tests alone that the lane does not land or cannot run goes the
     assert.deepEqual(merged, [], 'the lane never lands it');
     const after = word();
     await read();
-    assert.equal(word(), after, 'and says the same on its next pass');
+    assert.deepEqual(word(), after, 'and says the same on its next pass');
     return { why: waiting[0].why, before, after, moved: word('f'.repeat(40)) };
   };
 
@@ -463,14 +463,15 @@ test('a change of tests alone that the lane does not land or cannot run goes the
     assert.deepEqual([before, after, moved], [later, null, later], name);
   }
 
+  // What fails is its own agent's to put right, and what the lane does not land is the user's.
   const waits = {
-    'a test that fails': await heard({ [TEST]: fails }),
-    'a test that fails beside one Hobkin cannot run': await heard({ [TEST]: passes, [other]: fails }, { has: { 'host/package.json': vitest } }),
-    'a test rewritten beside a model': await heard({ ...proofFiles(), [TEST]: passes }, { has: { [TEST]: fails } }),
-    'a test Hobkin cannot run beside a model': await heard({ ...proofFiles(), [TEST]: passes }, { has: { 'host/package.json': vitest } }),
+    'a test that fails': [await heard({ [TEST]: fails }), 'raise'],
+    'a test that fails beside one Hobkin cannot run': [await heard({ [TEST]: passes, [other]: fails }, { has: { 'host/package.json': vitest } }), 'raise'],
+    'a test rewritten beside a model': [await heard({ ...proofFiles(), [TEST]: passes }, { has: { [TEST]: fails } }), null],
+    'a test Hobkin cannot run beside a model': [await heard({ ...proofFiles(), [TEST]: passes }, { has: { 'host/package.json': vitest } }), null],
   };
-  for (const [name, { why, before, after }] of Object.entries(waits)) assert.deepEqual([before, after], [later, why], name);
-  assert.match(waits['a test that fails beside one Hobkin cannot run'].why, /its test web\/test\/pins\.test\.mjs fails at this commit: fires once/);
+  for (const [name, [{ why, before, after }, whose]] of Object.entries(waits)) assert.deepEqual([before, after], [later, { why, whose }], name);
+  assert.match(waits['a test that fails beside one Hobkin cannot run'][0].why, /its test web\/test\/pins\.test\.mjs fails at this commit: fires once/);
 });
 
 test('a candidate tree already answered is not checked again', async t => {
@@ -772,13 +773,15 @@ test('YOLO mode asks no rating of proof work and never merges it by one: it is t
   const head = 'a'.repeat(40);
   const asked = {
     yolo: { on: true, rate: 8 }, on: true, readiness: { ready: true }, landable: true, row: {},
-    proof: 'Hobkin checks it on its next pass',
+    proof: { why: 'Hobkin checks it on its next pass', whose: 'hobkin' },
     unit: { kind: 'branch', sha: head, diffBase: 'b'.repeat(40), paths: [MODEL, CONFIG, NOTE], size: { files: 3, additions: 30 }, area: '_specs/tla' },
     item: { state: 'branch', kind: 'improvement', review: { by: 'change-review', head, base: 'b'.repeat(40), kind: 'state-machine', scores } },
   };
   const holds = [...holdsOf(asked)];
   assert.deepEqual(holds.map(({ why }) => why), ['it is proof work, which lands once Hobkin\'s own checks pass: Hobkin checks it on its next pass']);
   assert.ok(holds.every(hold => !hold.needsReview));
+  const flags = whose => [...holdsOf({ ...asked, proof: { why: 'as the lane says', whose } })].map(({ why, setting, ...flag }) => flag);
+  assert.deepEqual([flags('hobkin'), flags('raise'), flags(null)], [[{ hobkin: true }], [{ raise: true }], [{}]], 'and it says whose it is');
 });
 
 test('hobkin work proofs says what waits and why, and with land it lands what passes on the user\'s word', async t => {

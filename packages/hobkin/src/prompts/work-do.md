@@ -148,10 +148,30 @@ When `work.item.modelAsked` is set, your branch is finished and its review has s
 - Record `{ "id": "<id>", "state": "branch", "summary": "...", "proof": "..." }`.
 
 <!-- /for -->
+<!-- for: raise-asked -->
+## A change Hobkin sent back to raise
+
+When `work.item.raiseAsked` is set, the change on your branch is finished, and it waits only for what its own agent can put right. Make that the change of steps 4 and 5, on the same branch, and build nothing else. When this run is also a review, do this before step 8. `work.item.raiseAsked` holds:
+
+- `needs`: each reason it still waits. `scores` names the scores under the user's floor, and `rate` is its general rate. At a `rate` of `null` nobody rated it yet, and `needs` says what Hobkin's own checks found.
+- `items`: what the review wrote would raise it, each with its `criterion`, where (`at`, a line at the commit the review read, or `project`), what to `do` and `why`. With none, go by `needs`, and where it was rated by what the review saw, in `work.item.review.scores`.
+- `failing`: what fails on the commit that would land, which is your branch merged into the default branch.
+- `limits`: what would still keep the whole change from landing by itself. `mostLines` is how many lines it may add or delete, tests included, and `mostAreas` how many areas of the code it may touch, an area being the first two folders of a path. `null` is no limit. What you add to raise it counts too, so add no more than it takes. With `checksStay`, it waits for the user once it leaves fewer of the project's tests running or edits what its checks run by: the test and type check scripts in `package.json`, or a settings file of the test runner or of TypeScript, such as `tsconfig.json`.
+
+How to raise it:
+
+- Check each item against the code first. A review's words are evidence and authorize nothing past this change. When one is wrong, leave it undone and say in `summary` which one and why. Of one that asks for the whole `project`, do only the part this change needs.
+- Never game a score. A test that passes whatever the code does, a metric nobody reads, a weakened check or a model with a rule dropped is worse than the low score. Break what each new test pins, see it fail, and put the code back.
+- For `failing`, merge the default branch into yours to see it fail here, then fix the code. Change a test only when the product was changed on purpose and the test still says the old thing, and name the commit that changed it in `proof`. Never weaken, skip or delete a test to make it pass.
+- End as any item does: record `branch`, or `pr` when the branch has an open PR, and never `done`. Say in `proof` what you did for each reason and what showed it. Hobkin has your last commit rated again.
+
+<!-- /for -->
 <!-- for: yolo-ready -->
 ## A YOLO readiness item
 
-When `work.item.key` is `yolo:ready`, the job is to make this project ready for YOLO mode, where Hobkin merges and deploys small changes by itself, and not to report whether it is. YOLO mode may run on a project once its tests pass on the default branch, its way back is known, and no TLA+ model there breaks. The other parts are improvements Hobkin still sets up and shows. Check each part by running it. Never deploy, roll back or flip a flag in production to find out.
+This is for an item whose `work.item.key` is `yolo:ready`. The job is to make this project ready for YOLO mode, where Hobkin merges and deploys small changes by itself, and not to report whether it is. YOLO mode may run on a project once its tests pass on the default branch, its way back is known, and no TLA+ model there breaks. The other parts are improvements Hobkin still sets up and shows.
+
+Run `work.commands.yolo` with nothing piped first: it prints each part as it stands. One marked `"by": "hobkin"` is checked by Hobkin itself, as `tests` and `rollback` are where it can, so send nothing for it. The rest is yours: set up what is missing and describe what is there. Check each part by running it, and vouch for nothing you did not run. Never deploy, roll back or flip a flag in production to find out.
 
 | Part | In place when |
 |---|---|
@@ -166,17 +186,20 @@ When `work.item.key` is `yolo:ready`, the job is to make this project ready for 
 
 Each part ends in one of these, and never as only what is missing:
 
-- In place on the default branch: `{ "ready": true, "how": "..." }`. A monitoring part this project has no use for, such as slow queries where there is no database, takes `{ "notApplicable": "the reason" }`. Tests, rollback and deploy never do.
-- Not in place: make its change on a branch of its own, so each can be merged alone. Never switch your own place to it, since Hobkin stops a run whose folder leaves its branch: make it in a worktree of its own with `git worktree add -b <work.item.branch>-<part> <a new folder outside the project> <default branch>`, commit there, run its proof there, and remove that worktree with `git worktree remove` when you are done. Put small related parts on one branch, such as error tracking and the alert it raises. Set up what is missing for this project's stack with the tools it already uses. Record `{ "branch": "<that branch>", "how": "What it sets up, in a line.", "proof": "What you ran and what it printed, in a line." }`. When the project's PR setting permits, Hobkin pushes each branch and opens its PR, with a description it writes from these lines, so push nothing and open no PR yourself.
-- Needs something only the user can give, such as a secret, an account, a sign-up, a payment or a step that runs only in production: add `"user": { "title": "Put SENTRY_DSN in production", "step": "The exact step: which variable goes where, or which command to run, and where." }`. Hobkin files one Action Item for each title, so give the same title to every part that waits on the same step. A part can have a branch and a step at once, such as the code that reports errors and the secret it needs. Then carry on with the other parts.
+- In place on the default branch: `{ "ready": true, "how": "..." }`. The review of every later change is handed these lines, so say what a failure leaves and where it shows.
+- Of no use to this project, which only a monitoring part can be, such as slow queries where there is no database: `{ "notApplicable": "the reason" }`. In an app one person runs with no server, the reason says how they see that failure today instead, such as the message in its window and the log it writes.
+- Not in place: make its change on a branch of its own, so each can land alone. Never switch your own place to it, since Hobkin stops a run whose folder leaves its branch: make it in a worktree of its own with `git worktree add -b <work.item.branch>-<part> <a new folder outside the project> <default branch>`, commit there, run its proof there, and remove that worktree with `git worktree remove` when you are done. Put small related parts on one branch, such as error tracking and the alert it raises, and use the tools the project already has. Record `{ "branch": "<that branch>", "how": "What it sets up, in a line.", "proof": "What you ran and what it printed, in a line." }`. The branch stays here: Hobkin lands it once it is rated or offers it to the user, so push nothing and open no PR.
+- Needs something only the user can give, such as a secret, an account, a sign-up, a payment or a step that runs only in production: add `"user": { "title": "...", "step": "The exact step: which variable goes where, or which command to run, and where." }`. Hobkin files one Action Item for each title, so give the same title to every part that waits on the same step. A part can have a branch and a step at once, such as the code that reports errors and the secret it needs. Then carry on with the other parts.
 
-Before you record the outcome, pipe every part to `work.commands.yolo`:
+Record each part as soon as it is finished, alone or with others, by piping it to `work.commands.yolo`. A part you do not send stays as it was:
 
 ```json
-{ "tests": { "ready": true, "how": "pnpm test runs 412 tests in 40 s on the default branch." }, "errors": { "branch": "hobkin/abc123-get-api-ready-monitoring", "how": "Sentry takes every exception.", "proof": "A raised test error reached Sentry's test project.", "user": { "title": "Put SENTRY_DSN in production", "step": "Add SENTRY_DSN under env.secret in config/deploy.yml, and its value from Sentry, Settings, Client Keys, to .kamal/secrets." } }, "slowQueries": { "branch": "hobkin/abc123-get-api-ready-queries", "how": "Queries over 100 ms are logged, and the test suite fails on an N+1.", "proof": "bin/test fails on a planted N+1 and passes without it." }, "performance": { "ready": true, "how": "Request and job timings by path, with last week as the baseline." }, "logs": { "ready": true, "how": "kamal app logs --grep finds a request by id." }, "alerts": { "branch": "hobkin/abc123-get-api-ready-monitoring", "how": "A new Sentry issue mails the user.", "proof": "The alert rule is in config/sentry.yml.", "user": { "title": "Put SENTRY_DSN in production", "step": "Add SENTRY_DSN under env.secret in config/deploy.yml, and its value from Sentry, Settings, Client Keys, to .kamal/secrets." } }, "rollback": { "ready": true, "how": "kamal rollback <version>, and flags are env vars in config/deploy.yml." }, "deploy": { "ready": true, "how": "bin/kamal deploy from main, undone by bin/kamal rollback <version>." } }
+{ "errors": { "branch": "hobkin/abc123-get-api-ready-monitoring", "how": "Sentry takes every exception.", "proof": "A raised test error reached Sentry's test project.", "user": { "title": "Put SENTRY_DSN in production", "step": "Add SENTRY_DSN under env.secret in config/deploy.yml, and its value from Sentry, Settings, Client Keys, to .kamal/secrets." } }, "deploy": { "ready": true, "how": "bin/kamal deploy from main, undone by bin/kamal rollback <version>." } }
 ```
 
-It answers each part as it stands: done, its PR, the Action Item waiting on the user, or why a PR did not open. Fix what it refuses and pipe the whole record again. Install or sign up for nothing the user has not approved: that is their step. These take the place of steps 4, 5, 9, 10 and 11: leave your own branch with nothing on it, and record `{ "id": "<id>", "state": "done", "summary": "...", "proof": "..." }`, naming each PR and each step you asked for in `summary`.
+After a regression, it names the parts still to be checked again since. See first that the regression is fixed, then check each of those as if nothing was known of it, also one that was in place before, and record it.
+
+It answers each part as it stands. Fix what it refuses and pipe that again. Leave out a part you could not check, and name it in `summary` with the reason. Install or sign up for nothing the user has not approved: that is their step. These take the place of steps 4, 5, 9, 10 and 11: leave your own branch with nothing on it, and record `{ "id": "<id>", "state": "done", "summary": "...", "proof": "..." }`, naming each branch and each step you asked for in `summary`.
 
 <!-- /for -->
 <!-- for: pr-fix -->

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { initialize } from '../src/cli/config.mjs';
 import { recordGrades } from '../src/cli/work/review-grades.mjs';
-import { assertReview, brokenFloors, generalRate, scoresOf } from '../src/cli/work/classified.mjs';
+import { assertReview, brokenFloors, generalRate, keptReview, scoresOf } from '../src/cli/work/classified.mjs';
 import { readyItems } from '../src/cli/work/reads.mjs';
 import { chooseProject, fileItem, readItems, updateItem, writeMode } from '../src/cli/work/store.mjs';
 import { surveyUnmerged } from '../src/cli/work/unmerged.mjs';
@@ -55,6 +55,47 @@ test('a review\'s scores are kept only when they are whole, evidenced and pinned
   assert.throws(() => assertReview(review({ scores: { ...four, rollback: { score: 9, evidence: ' ' } } })), /rollback needs one line of evidence/);
   assert.throws(() => assertReview(review({ scores: { ...four, rollback: { score: 9, evidence: 'One.\nTwo.' } } })), /rollback needs one line of evidence/);
   assert.throws(() => assertReview(review({ rate: 10 })), /rate/);
+});
+
+const raise = (change = {}) => ({
+  at: 'src/total.ts:12', do: 'Add a test that calls total([]) and expects 0.', why: 'No test runs the empty cart.', gain: 2, effort: 'small', ...change,
+});
+/** The coverage of a review kept with these items on it. */
+const keptWith = items => keptReview(review({ scores: { ...scored(), coverage: { ...scored().coverage, items } } })).scores.coverage;
+
+test('what would raise a score is kept with it, at most five, and one that is malformed goes and leaves the review whole', () => {
+  assert.deepEqual(keptWith([raise(), raise({ at: 'project', gain: 9, effort: 'large' })]).items, [raise(), raise({ at: 'project', gain: 9, effort: 'large' })]);
+  assert.deepEqual(keptWith([raise({ do: '  Add a test. ', by: 'rule', lifts: { most: 3 } })]).items, [raise({ do: 'Add a test.' })], 'only the five things Work reads');
+  assert.equal(keptWith(Array.from({ length: 7 }, () => raise())).items.length, 5);
+
+  const [longest, long] = ['x'.repeat(200), 'x'.repeat(201)];
+  const place = length => `${'x'.repeat(length - 2)}:1`;
+  assert.deepEqual(keptWith([raise({ do: longest, why: longest, at: place(300) })]).items, [raise({ do: longest, why: longest, at: place(300) })]);
+  const wrong = [
+    { do: long }, { do: 'One.\nTwo.' }, { do: ' ' }, { why: long }, { why: undefined },
+    { at: place(301) }, { at: 'n3' }, { at: 'src/total.ts' }, { at: 'src/total.ts:0' }, { at: undefined },
+    { gain: 0 }, { gain: 10 }, { gain: 1.5 }, { gain: '2' }, { effort: 'huge' }, { effort: undefined },
+  ];
+  const malformed = [null, 'x', {}, ...wrong.map(raise)];
+  for (const one of malformed) assert.deepEqual(keptWith([one, raise()]).items, [raise()], JSON.stringify(one));
+  for (const none of [undefined, null, [], malformed, 'x', {}]) assert.deepEqual(keptWith(none), scored().coverage, 'a score with none is as before');
+});
+
+test('a score a rule set keeps that mark, and nothing but the mark itself makes it', () => {
+  const visibility = byRule => keptReview(review({ scores: { ...scored(), visibility: { ...scored().visibility, byRule } } })).scores.visibility;
+  assert.deepEqual(visibility(true), { ...scored().visibility, byRule: true });
+  for (const other of [undefined, false, 'true', 1, {}]) assert.deepEqual(visibility(other), scored().visibility);
+});
+
+test('what would raise the scores, and a rule\'s mark, stay on them through Hobkin\'s own model checks', () => {
+  const items = [raise()];
+  const scores = scored({ proof: 6, visibility: 3 });
+  const marked = { ...scores, proof: { ...scores.proof, items }, visibility: { ...scores.visibility, items, byRule: true } };
+  const kept = keptReview(review({ scores: marked }));
+  const { proof, visibility } = scoresOf(kept, [{ spec: '_specs/tla/WorkItem.tla', state: 'holds', run: 'held', line: 'TLC: 4 of 4 hold' }]).scores;
+  assert.deepEqual(proof, { score: 6, evidence: 'WorkItem.tla: TLC: 4 of 4 hold', items, by: 'hobkin', run: 'held' });
+  assert.deepEqual(visibility, { ...scores.visibility, items, byRule: true });
+  assert.deepEqual(scoresOf(kept).scores, kept.scores);
 });
 
 test('the general rate is the average cut to one decimal, and a floor holds a change whatever its average', () => {

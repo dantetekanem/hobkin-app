@@ -372,15 +372,15 @@ test('a run that counted no test, or ended before one was counted, is unknown', 
   });
   const saying = async scripts => {
     app.save({ 'package.json': manifest(scripts) });
-    const { outcome, suites, why, line } = await app.check();
+    const { outcome, endedWell, suites, why, line } = await app.check();
     assert.equal(line, why);
-    return [outcome, suites[0].outcome, why];
+    return [outcome, suites[0].outcome, Boolean(endedWell), why];
   };
 
-  assert.deepEqual(await saying({ test: 'echo done' }), ['unknown', 'unknown', 'The test script ended well but counted no test that passed.']);
-  assert.deepEqual(await saying({ test: 'bun test' }), ['unknown', 'unknown', 'The test script ended well but counted no test that passed.']);
+  assert.deepEqual(await saying({ test: 'echo done' }), ['unknown', 'unknown', true, 'The test script ended well but counted no test that passed.']);
+  assert.deepEqual(await saying({ test: 'bun test' }), ['unknown', 'unknown', true, 'The test script ended well but counted no test that passed.']);
   assert.deepEqual(await saying({ test: 'echo "error: the build broke"; exit 1' }), [
-    'unknown', 'unknown', 'The test script ended before its tests were counted: error: the build broke.',
+    'unknown', 'unknown', false, 'The test script ended before its tests were counted: error: the build broke.',
   ]);
   // Bun's runner ends well when a test ends it, with the rest never run, and what comes after it counts for itself alone.
   app.save({
@@ -388,9 +388,19 @@ test('a run that counted no test, or ended before one was counted, is unknown', 
     'test/fine.test.js': testFile('fine'),
   });
   assert.deepEqual(await saying({ test: 'bun test test/quits.test.js && bun test test/fine.test.js' }), [
-    'unknown', 'unknown', 'The test script ended before its tests were counted.',
+    'unknown', 'unknown', false, 'The test script ended before its tests were counted.',
   ]);
   assert.deepEqual(evidenceAt(app.root, 'api', treeOf(app.repo)), [], 'nothing is kept of it');
+});
+
+test('a line that never ends costs no more than what is read of it, and what comes after it counts', async t => {
+  const app = project(t, {
+    'package.json': manifest({ test: 'bun dots.mjs && bun test' }),
+    'dots.mjs': "const dots = '.'.repeat(4e6);\nfor (let times = 0; times < 100; times += 1) await Bun.write(Bun.stdout, dots);\nconsole.log();\n",
+    'one.test.js': testFile('one'),
+  });
+  const { outcome, line } = await app.check({ limitMs: 15000 });
+  assert.deepEqual([outcome, line], ['passed', `1 test passes at ${app.at()}.`]);
 });
 
 test('a command or a package that is not here is unknown, never a failure', async t => {

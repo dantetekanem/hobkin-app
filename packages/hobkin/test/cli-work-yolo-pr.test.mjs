@@ -215,6 +215,22 @@ test('a pull request someone else opened, or from another repository, is never m
   assert.deepEqual(host.merges(), []);
 });
 
+test('a switch the user turns off while the code host is read merges no pull request', async t => {
+  const switches = [root => setYolo(root, { on: false }, NOW), root => setYoloProject(root, 'api', false, NOW), root => writeMode(root, { enabled: false })];
+  for (const turnOff of switches) {
+    const h = workspace(t);
+    const change = openedAsPull(h, 'Fix login');
+    await survey(h, change.host.gh);
+    const gh = async args => {
+      if (args.join(' ').startsWith('pr checks')) turnOff(h.root);
+      return change.host.gh(args);
+    };
+    const reports = await yoloPass(h.root, { now: NOW, gh });
+    assert.ok(change.host.calls.some(([group, verb]) => group === 'pr' && verb === 'checks'), 'the host was being read');
+    assert.deepEqual([change.host.merges(), reports, itemOf(h, change).state], [[], [], 'pr']);
+  }
+});
+
 test('a project YOLO mode is off on never has its pull request merged, and a local branch still merges as before', async t => {
   const h = workspace(t, ['api', 'web']);
   const change = openedAsPull(h, 'Fix login');
@@ -462,7 +478,7 @@ test('a pull request whose branch merges through a queue is never asked to merge
   assert.deepEqual(host.merges(), []);
 });
 
-test('the merge goes to the pull request that was checked, whatever its item says by the time of the call, and Chat and the ledger name that one', async t => {
+test('the merge goes to the pull request that was checked and no other: an item that names another one by the time of the call merges nothing', async t => {
   const h = workspace(t);
   const change = openedAsPull(h, 'Fix login');
   const { host } = change;
@@ -474,7 +490,12 @@ test('the merge goes to the pull request that was checked, whatever its item say
     return host.gh(args);
   };
 
-  const [merged] = await yoloPass(h.root, { now: NOW, gh: checkedThen, handOff: () => {} });
+  assert.deepEqual(await yoloPass(h.root, { now: NOW, gh: checkedThen, handOff: () => {} }), []);
+  assert.deepEqual(host.merges(), []);
+  assert.match(whyOf(h, change), /^its item names https:\/\/github\.invalid\/the-user\/other-repo\/pull\/7, not the pull request the survey found/);
+
+  updateItem(h.root, 'api', change.id, { pr: host.url }, NOW);
+  const [merged] = await yoloPass(h.root, { now: NOW, gh: host.gh, handOff: () => {} });
 
   assert.deepEqual(host.merges().map(args => args[2]), [host.url]);
   assert.equal(merged.pr, host.url);

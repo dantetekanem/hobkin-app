@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { initialize } from '../../src/cli/config.mjs';
 import { recordMachines } from '../../src/cli/work/machines.mjs';
-import { chooseProject, fileItem, readItems, updateItem, writeMode } from '../../src/cli/work/store.mjs';
+import { chooseProject, fileItem, prFile, readItems, updateItem, writeMode } from '../../src/cli/work/store.mjs';
 import { surveyUnmerged } from '../../src/cli/work/unmerged.mjs';
 import { recordReadiness, setYolo } from '../../src/cli/work/yolo.mjs';
 import { branched, commit, git, repository, writeJson } from './work-fixture.mjs';
@@ -58,6 +58,23 @@ export function finished(h, title, { slug = 'api', kind = 'bug-fix', numbers, it
   return { id, branch, head };
 }
 
+/** A change that went back to its agent, as its run leaves it: one more commit on its branch, rated at that head. */
+export function reworked(h, { id, branch }, file, { slug = 'api', kind = 'bug-fix', numbers } = {}) {
+  const repo = h.checkouts[slug];
+  git(repo, 'switch', '-q', branch);
+  commit(repo, file, `${file}\n`);
+  git(repo, 'switch', '-q', 'main');
+  const head = git(repo, 'rev-parse', branch);
+  const review = { kind, scores: scored(numbers), head, base: git(repo, 'merge-base', 'main', head), by: 'change-review' };
+  updateItem(h.root, slug, id, { state: 'branch', raiseAsked: null, review }, NOW);
+}
+
+/** The description a run saves for its branch. Without one the owner's survey sends an agent to write it, and the branch waits for that. */
+export function describe(h, { id }, slug = 'api') {
+  mkdirSync(dirname(prFile(h.root, slug, id)), { recursive: true });
+  writeFileSync(prFile(h.root, slug, id), 'What changed and why.\n');
+}
+
 /** A project the user's yes made ready: every part recorded as in place, and the readiness work merged. */
 export function makeReady(h, slug = 'api', parts = allReady()) {
   setYolo(h.root, { on: true }, NOW);
@@ -97,4 +114,30 @@ export function modeledChange(h, title) {
   const { id } = fileItem(h.root, 'api', { key: title, kind: 'fix', title, brief: 'Evidence and first change.' }, NOW);
   updateItem(h.root, 'api', id, { state: 'branch', branch, proof: 'The spec passes.', review: { kind: 'bug-fix', scores: scored(), head, base: git(h.checkouts.api, 'merge-base', 'main', head), by: 'change-review' } }, NOW);
   return { id, branch, head };
+}
+
+const SAID = {
+  passed: { line: '40 tests pass.', failing: [], passed: 40, failed: 0 },
+  failed: { line: '2 tests fail: refunds, totals.', failing: ['refunds', 'totals'], passed: 38, failed: 2 },
+  unknown: { line: 'Its install is not there.', failing: [], passed: 0, failed: 0, why: 'Its install is not there.' },
+};
+
+/**
+ * A project's own suite, as a test answers for it. `say` gets the commit it would run on and answers `passed`, `failed`, `unknown` or `none`, for a
+ * project Hobkin knows no suite of, or `{ said: 'passed', passed: 38 }` where how many passed matters. It may do something meanwhile, as other work
+ * does in the minutes a real one takes. `runs` is what it ran on.
+ */
+export function suiteSaying(say) {
+  const runs = [];
+  const suite = async (root, { slug, repo, commit, signal }) => {
+    const answer = await say({ slug, repo, commit, signal });
+    const { said, ...counts } = answer.said ? answer : { said: answer };
+    if (said === 'none') return { ...SAID.unknown, outcome: 'unknown', commit, suites: [], failingCount: 0, unsteady: [], line: 'It has no package.json at its top.' };
+    runs.push(commit);
+    const { failing, ...rest } = { ...SAID[said], ...counts };
+    const { passed, failed } = rest;
+    const suites = [{ check: 'suite:test', command: 'bun run test', outcome: said, passed, failed, skipped: 0, durationMs: 1000, from: 'run' }];
+    return { ...rest, outcome: said, commit, suites, failing, failingCount: failing.length, unsteady: [] };
+  };
+  return { suite, runs };
 }

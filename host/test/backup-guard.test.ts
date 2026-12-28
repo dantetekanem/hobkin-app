@@ -24,18 +24,37 @@ const sources = (folder: string, ending: RegExp) =>
 /** The expressions that stand for the home itself (or its data root, the same folder unless the home was migrated). */
 const HOME = /^(?:await\s+)?(?:(?:this\.|value\.|options\.|this\.options\.|admitted\.)?(?:root|home|dataRoot|resolvedRoot)(?:\(\))?|this\.dataRoot\(\)|resolveDataRoot\([^()]*\))$/
 /** What the code joins to `home` where `home` is the user's own folder (`homedir()`), not Hobkin's. */
-const THE_USERS_OWN = new Set(['.agents', '.bun', '.claude', '.gemini', '.hobkin-notes', '.hobkin-reports-updates.md', '.hobkin-schedules.md', '.local', '.npm-global', '.pi', 'Downloads', 'Library'])
+const THE_USERS_OWN = new Set(['.agents', '.bun', '.claude', '.gemini', '.hobkin', '.hobkin-notes', '.hobkin-reports-updates.md', '.hobkin-schedules.md', '.local', '.npm-global', '.pi', 'Downloads', 'Library'])
+/**
+ * The files whose `root` and `home` are never Hobkin's home: a compute pool worker has a home of its own, and on a Mac that
+ * agents work on they are the copy an agent works in and the folder of that Mac's user.
+ */
+const NOT_THE_HOME = new Set(['src/cli/pool/worker-home.mjs', 'src/cli/native-mac/agent.mjs', 'src/cli/native-mac/source.mjs'])
 /** A project's folder, as Hobkin's work store names it. */
 const PROJECT = /^paths\(root, \w+\)\.directory$/
+/** The same folder, taken out of what the store gives: `const { directory } = paths(root, slug)`. */
+const PROJECT_TAKEN = /\{[^{}]*\bdirectory\b[^{}]*\} = paths\(root, \w+\)/
 /** A check's folder, as Hobkin's check and routine-memory modules name it. */
 const CHECK = /^(?:checkDirectory|checkDir)\(\s*root\s*,\s*[^)]+\)$/
 
-/** `join(<first argument>, 'a', 'b/c', …)`: the first argument, and the plain strings that follow it. */
-const JOIN = /join\(\s*([^,()]*(?:\([^()]*\))?[^,()]*?)\s*,\s*((?:'[^'\n]*'\s*,?\s*)+)/g
+/** `join(<first argument>, 'a', 'b/c', NAME, …)`: the first argument, and the plain strings and constants that follow it. */
+const JOIN = /join\(\s*([^,()]*(?:\([^()]*\))?[^,()]*?)\s*,\s*((?:(?:'[^'\n]*'|[A-Z][A-Z_]+\b)\s*,?\s*)+)/g
+/** A constant that holds a name: `const LINKS_FOLDER = 'links'`, or `export const BOARD = join('widgets', 'board.json')`. */
+const CONSTANT = /^(export )?const ([A-Z][A-Z_]+) = (?:join\()?((?:'[^'\n]*'(?:, )?)+)\)?;?$/gm
+
+/** The names in a join's plain strings and constants. A constant that `held` does not have keeps its own name, so the test tells it. */
+const partsOf = (args: string, held = new Map<string, string[]>()) =>
+  [...args.matchAll(/'([^'\n]*)'|([A-Z][A-Z_]+)/g)]
+    .flatMap(([, text, constant]) => (constant ? held.get(constant) ?? [constant] : text!.split('/')))
+    .filter(Boolean)
+
+/** Each constant in `text` that holds a name, only those other files can import when `exported`. */
+const constantsIn = (text: string, exported = false) =>
+  [...text.matchAll(CONSTANT)].filter(([, shared]) => shared || !exported).map(([, , name, args]) => [name!, partsOf(args!)] as const)
 
 /** The entry a join names at the root, in `runtime/`, in a project's folder, or in a check's folder, by path in the home; null when it joins onto something else. */
-function entryJoined(first: string, parts: string[]): string | null {
-  if (PROJECT.test(first)) return `work/app/${parts[0]}`
+function entryJoined(first: string, parts: string[], projectTaken: boolean): string | null {
+  if (PROJECT.test(first) || (projectTaken && first === 'directory')) return `work/app/${parts[0]}`
   if (CHECK.test(first)) return `checks/app/${parts[0]}`
   if (!HOME.test(first) || THE_USERS_OWN.has(parts[0]!)) return null
   if (parts[0] === 'runtime' && parts[1]) return `runtime/${parts[1]}`
@@ -47,12 +66,16 @@ function namesTheCodeWrites(): Map<string, Set<string>> {
   const found = new Map<string, Set<string>>()
   const note = (path: string, file: string) => found.set(path, (found.get(path) ?? new Set()).add(file))
 
-  for (const file of [...sources(join(HOBKIN, 'src/cli'), /\.mjs$/), ...sources(join(CLIENT, 'src'), /\.ts$/)]) {
-    const repository = file.startsWith(HOBKIN) ? HOBKIN : CLIENT
-    for (const [, first, strings] of readFileSync(file, 'utf8').matchAll(JOIN)) {
-      const parts = [...strings!.matchAll(/'([^'\n]*)'/g)].flatMap(([, part]) => part!.split('/')).filter(Boolean)
-      const path = entryJoined(first!.trim(), parts)
-      if (path) note(path, relative(repository, file))
+  const files = [...sources(join(HOBKIN, 'src/cli'), /\.mjs$/), ...sources(join(CLIENT, 'src'), /\.ts$/)]
+    .map((path) => ({ file: relative(path.startsWith(HOBKIN) ? HOBKIN : CLIENT, path), text: readFileSync(path, 'utf8') }))
+    .filter(({ file }) => !NOT_THE_HOME.has(file))
+  const shared = files.flatMap(({ text }) => constantsIn(text, true))
+  for (const { file, text } of files) {
+    // A file's own constant is the one it means, over another file's of the same name.
+    const held = new Map([...shared, ...constantsIn(text)])
+    for (const [, first, args] of text.matchAll(JOIN)) {
+      const path = entryJoined(first!.trim(), partsOf(args!, held), PROJECT_TAKEN.test(text))
+      if (path) note(path, file)
     }
   }
 
@@ -65,8 +88,8 @@ function namesTheCodeWrites(): Map<string, Set<string>> {
 
 test("every name Hobkin and this host write at the home's root, in runtime/ and in a project's folder is Hobkin's own to a backup", () => {
   const found = namesTheCodeWrites()
-  // The scan reads what it should: names from both repositories and at all four levels.
-  for (const path of ['AGENTS.md', 'client', 'runtime/brief.json', 'work/app/items.jsonl', 'work/app/yolo.json', 'checks/app/log.md', 'checks/app/dream.md']) assert.ok(found.has(path), path)
+  // The scan reads what it should: names from both repositories, at all four levels, and held in a constant.
+  for (const path of ['AGENTS.md', 'client', 'runtime/brief.json', 'work/app/items.jsonl', 'work/app/yolo.json', 'checks/app/log.md', 'checks/app/dream.md', 'widgets', 'links', 'runtime/agent-schedules.json', 'work/app/verification-approvals.json']) assert.ok(found.has(path), path)
   const unnamed = [...found].filter(([path]) => notHobkins(path)).map(([path, files]) => `${path} (${[...files].join(', ')})`)
   assert.deepEqual(unnamed, [], "Name these in host/src/backup.ts as Hobkin's own, or leave them out on purpose there")
 })

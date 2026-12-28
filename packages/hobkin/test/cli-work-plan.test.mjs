@@ -847,6 +847,31 @@ test('work that finishes what is already done goes ahead of new work, but not an
   assert.deepEqual(titles(plan(root).entries), ['main is broken', 'Describe hobkin/abc at P2', 'a note sent back at P3', 'new work at P1']);
 });
 
+test('a change sent back to be raised goes ahead of new work, and its row says what to raise first', t => {
+  const root = dataRoot(t);
+  project(root, 'api');
+  ranRecently(root, 'api');
+  fileItem(root, 'api', item('new work'), now);
+  const { id } = fileItem(root, 'api', item('finished once', { impact: 'low' }), now);
+
+  const cases = [
+    [{ scores: ['coverage'], failing: [] }, 'raise its coverage first'],
+    [{ scores: ['coverage', 'proof'], failing: [] }, 'raise its coverage and proof first'],
+    [{ scores: ['coverage', 'proof', 'visibility'], failing: ['refunds'] }, 'raise its coverage, proof and visibility first'],
+    [{ scores: [], failing: ['refunds'] }, 'make its tests pass first'],
+    [{ rate: 7.9, scores: [], failing: [] }, 'raise its rating first'],
+    [{ rate: null, scores: [], failing: [] }, 'put right what Hobkin found first'],
+  ];
+  for (const [raiseAsked, words] of cases) {
+    updateItem(root, 'api', id, { raiseAsked }, now);
+    const [first] = plan(root).entries;
+    assert.deepEqual([first.title, first.why.endsWith(`, ${words}`)], ['finished once', true], `${first.why} should end with ${words}`);
+  }
+
+  updateItem(root, 'api', id, { raiseAsked: null }, now);
+  assert.deepEqual(titles(plan(root).entries), ['new work', 'finished once']);
+});
+
 test('with auto-pick off, work that finishes what is already done still starts by itself, and new work waits for a pick', t => {
   const root = dataRoot(t);
   project(root, 'site', 'casual');

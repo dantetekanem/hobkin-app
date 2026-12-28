@@ -2834,6 +2834,16 @@ test('images nothing is waiting for go when Hobkin opens and when it closes', as
   assert.equal(existsSync(image.file), false);
 });
 
+test('closing ends the tests a survey is running, before it waits for anything', async t => {
+  const h = fixture(t);
+  const app = await h.openApp({ intervalMs: 60000 });
+  const { signal } = app.director.suiteWith();
+  assert.equal(signal.aborted, false);
+  const closed = app.close();
+  assert.equal(signal.aborted, true);
+  await closed;
+});
+
 test('a message counts its turn from when the user sent it, when told when that was', async t => {
   const h = fixture(t);
   const app = await h.openApp({ intervalMs: 60000 });

@@ -224,8 +224,8 @@ test('a finished change to a machine no model covers goes back to its branch for
   assert.equal(readMode(h.root).queueNext[0], `item:api:${touches.id}`, 'it goes ahead of new work, as a review does');
   assert.match(planWork(h.root, { now: NOW }).entries.find(({ key }) => key === `item:api:${touches.id}`).why, /model of Checkout first/);
   assert.equal(onMain(h, touches, touches.head), false);
-  // Only a change nothing else stops goes back: a model would not lift a safety score under its floor.
-  assert.deepEqual([itemOf(h, unsafe).state, itemOf(h, unsafe).modelAsked], ['branch', undefined]);
+  // Only a change nothing else stops goes back for its model: that would not lift a safety score under its floor, so this one goes back for the score.
+  assert.deepEqual([itemOf(h, unsafe).state, itemOf(h, unsafe).modelAsked, itemOf(h, unsafe).raiseAsked.needs], ['open', undefined, ['safety scored 7, under 8']]);
 
   const asked = { yolo: { on: true, rate: 8 }, project: {}, readiness: { ready: true }, landable: true, row: { holds: 0 }, unit: { sha: touches.head, diffBase: git(h.checkouts.api, 'merge-base', 'main', touches.head) } };
   const review = { kind: 'bug-fix', scores: scored(), head: touches.head, base: asked.unit.diffBase, by: 'change-review' };
@@ -236,6 +236,24 @@ test('a finished change to a machine no model covers goes back to its branch for
   await survey(h);
   assert.deepEqual(await yoloPass(h.root, { now: NOW + 60000 }), []);
   assert.deepEqual([itemOf(h, touches).state, onMain(h, touches, touches.head)], ['branch', false]);
+});
+
+test('a change whose runs commit anything but the model is asked for it twice at most, however often it is rated anew', async t => {
+  const h = readyWithAMachine(t);
+  const change = finished(h, 'Fix checkout');
+  const asks = [];
+  for (const file of ['one.txt', 'two.txt', 'three.txt']) {
+    await survey(h);
+    await yoloPass(h.root, { now: NOW });
+    asks.push(itemOf(h, change).state === 'open');
+    git(h.checkouts.api, 'switch', '-q', change.branch);
+    commit(h.checkouts.api, file, 'not a model\n');
+    git(h.checkouts.api, 'switch', '-q', 'main');
+    const head = git(h.checkouts.api, 'rev-parse', change.branch);
+    const review = { kind: 'bug-fix', scores: scored(), head, base: git(h.checkouts.api, 'merge-base', 'main', head), by: 'change-review' };
+    updateItem(h.root, 'api', change.id, { state: 'branch', modelAsked: null, review }, NOW);
+  }
+  assert.deepEqual(asks, [true, true, false]);
 });
 
 test('a model written after the review needs a new grade, and the change merges by itself once the model holds', async t => {
@@ -273,12 +291,15 @@ test('a model written after the review needs a new grade, and the change merges 
 
   writeRun(h, 'checkout-held', { project: 'api', item: holds.id, head: heads.get(holds.id) });
   writeRun(h, 'payment-broke', { project: 'web', item: breaks.id, head: heads.get(breaks.id), outcome: 'broken', broken: 'PaidOnce', traceLength: 5 });
+  const asItWaited = rowOf(h, breaks);
   const reports = await yoloPass(h.root, { now: NOW + 60000 });
 
   assert.deepEqual(reports.map(({ item, head }) => [item, head]), [[holds.id, heads.get(holds.id)]]);
   assert.deepEqual([itemOf(h, holds).state, onMain(h, holds, heads.get(holds.id))], ['merged', true]);
-  assert.deepEqual([itemOf(h, breaks).state, onMain(h, breaks, heads.get(breaks.id))], ['branch', false]);
-  assert.deepEqual(rowOf(h, breaks).review.scores.proof, {
+  // One whose model breaks at its commit is its agent's to put right.
+  assert.deepEqual([itemOf(h, breaks).state, onMain(h, breaks, heads.get(breaks.id))], ['open', false]);
+  assert.match(itemOf(h, breaks).raiseAsked.needs[0], /^its model Checkout\.tla breaks at this commit: PaidOnce$/);
+  assert.deepEqual(asItWaited.review.scores.proof, {
     score: 3, evidence: `Checkout.tla: TLC: PaidOnce breaks in 5 steps · at ${heads.get(breaks.id).slice(0, 7)}`, by: 'hobkin', run: 'payment-broke',
   }, 'the broken model is the floor, and the proof score line names it and its run');
 });

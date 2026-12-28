@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { keptReview } from './classified.mjs';
 import { readItems, updateItem } from './store.mjs';
 import { readUnmerged } from './unmerged.mjs';
@@ -46,7 +47,8 @@ export function withdrawGrades(root, slug, id, head, base) {
 /**
  * Keeps a change's five scores, its kind and the commit they were made at, as the review of the change at that commit. The answer must carry
  * every score with a line of evidence, a kind and a full commit (`assertReview`). The item must exist and be finished work, and the commit must
- * be the one the survey last read for it, unless the survey has read none. Answers the review as kept, with `by` and `at`.
+ * be the one the survey last read for it, unless the survey has read none. Answers the review as kept, with `by` and `at`. The host sends every
+ * rating again after it starts, so one the item holds already is left as it is, with the time it was made.
  */
 export function recordGrades(root, slug, id, grades, now = Date.now()) {
   const kept = keptReview(grades);
@@ -62,6 +64,7 @@ export function recordGrades(root, slug, id, grades, now = Date.now()) {
   const decisionBlocksProof = kept.decision && (kept.decision.proof === 'missing' || kept.decision.proof === 'contradicted');
   const coverage = isProofCoverage(grades.proofCoverage) && !kept.missing && !decisionBlocksProof ? { proofCoverage: grades.proofCoverage } : {};
   const review = { ...kept, base: grades.base, ...coverage, by: GRADED_BY, at: new Date(now).toISOString() };
+  if (isDeepStrictEqual({ ...item.review, at: review.at }, review)) return item.review;
   updateItem(root, slug, id, { review }, now);
   return review;
 }

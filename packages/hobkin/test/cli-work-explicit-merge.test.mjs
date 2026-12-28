@@ -103,6 +103,27 @@ test('explicit merge clears a queued review of its named head even if a check fa
   assert.deepEqual(host.merges(), []);
 });
 
+test('the user\'s own order merges a change Hobkin sent back by itself, on its host or here, while nobody is on it', async t => {
+  const raiseAsked = { rate: 6, scores: ['coverage'], needs: ['coverage scored 3, under 5'], items: [], failing: [], limits: null };
+  const modelAsked = { machines: [{ name: 'Login', files: ['login.js'] }] };
+  for (const asked of [{ raiseAsked }, { modelAsked }, { raiseAsked, reviewAsked: true }]) {
+    for (const own of [{}, { pr: null }]) {
+      const { root, id, host, head, merge, change } = fixture(t);
+      updateItem(root, 'api', id, { state: 'open', ...own, ...asked });
+      await merge(head);
+      const { state, reviewAsked = false, ...now } = change();
+      assert.deepEqual([state, reviewAsked, now.raiseAsked ?? null, now.modelAsked ?? null], ['merged', false, null, null]);
+      assert.equal(host.merges().length, own.pr === null ? 0 : 1);
+    }
+  }
+
+  // What the user themselves asked of it first is still to be done.
+  const { root, id, head, merge, state } = fixture(t);
+  updateItem(root, 'api', id, { state: 'open', pr: null, workNote: 'Name it better.', raiseAsked });
+  await assert.rejects(merge(head), /is open/);
+  assert.equal(state(), 'open');
+});
+
 test('checks can start when a draft becomes ready, but the new head still needs its own merge order', async t => {
   const { host, head, merge } = fixture(t);
   host.view.isDraft = true;

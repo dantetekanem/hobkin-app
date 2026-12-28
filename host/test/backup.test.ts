@@ -243,6 +243,10 @@ function fullHome(t: import('node:test').TestContext) {
     'work/app/items.jsonl', 'work/app/project.md', 'work/app/prs/1.json', 'runtime/catch-up-request.json',
     // The memories every agent shares (057), a private one and one forgotten that can still come back, and their changes.
     'memories/lives-in-lisbon.md', 'memories/private/partner-name.md', 'memories/forgotten/old-car-2026-11-01T09-00-00Z.md', 'memories/changes.jsonl',
+    // What the user made, sent, dismissed or approved, and what agents keep for themselves and show in a conversation.
+    'widgets/board.json', 'widgets/scripts/weather.sh', 'audio-notes/6fba1b22-4803-408b-b987-c49063380f0f/input.wav', 'links/card.json', 'links/card.png',
+    'runtime/action-item-dismissals.jsonl', 'runtime/report-receipts.json', 'runtime/learning-generation.json', 'work/app/verification-approvals.json',
+    'runtime/agent-schedules.json', 'runtime/agent-schedule-runs/s1.json', 'runtime/swarm-history/main.json', 'runtime/memory-requests/r1.json', 'runtime/schedule-requests/r1.json',
   ]
   const leftOutOfIt = [
     'work/app/trees/3fa9c1/node_modules/big.js', 'work/app/trees/3fa9c1/src/app.ts', 'work/app/runs/r1/home/file', 'work/app/reviews/c1/file',
@@ -252,6 +256,9 @@ function fullHome(t: import('node:test').TestContext) {
     'client/reviews/pr+acme+app+1/change-review/graph.json', 'client/reviews/pr+acme+app+1/history/files-123456abcdef.json',
     'jobs/1.jsonl', 'hobkins/a1b2c3d4.jsonl', 'tools/java/Contents/Home/lib/modules', 'tools/tlaps/bin/tlapm', 'proofs/20261130-010101-spec-ab12/states.dot', 'proofs/20261130-010101-spec-ab12/result.json', 'config-write/lock.sqlite',
     'phone-files/6fba1b22-4803-408b-b987-c49063380f0f/film.mov',
+    'audio-notes/.upload-a1B2c3/input.wav', 'audio-notes/.preview-a1B2c3/input.wav', 'cache/report-pdf/bin/html2pdf-0a1b2c3d4e5f', 'runtime/swarm-sessions/one.jsonl',
+    'runtime/native-mac/studio.json', 'runtime/native-mac/studio.json.delegate', 'work/app/verification/timings.json', 'work/app/verification-approvals.lock.sqlite',
+    'work/app/bar.json',
   ]
   for (const path of [...records, ...leftOutOfIt]) put(path, `was ${path}`)
   mkdirSync(join(made.source, 'schedules'), { recursive: true })

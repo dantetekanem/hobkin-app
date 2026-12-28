@@ -53,18 +53,28 @@ const NOT_RECORDS: readonly RegExp[] = [
   /^(?:voice-sessions|client\/voice-transcripts)$/,
   // Files and videos the iPhone brought (remote/uploads.ts): up to 100 MB each, and the phone has them.
   /^phone-files$/,
+  // A recording still on its way to a chat, or only being listened to (audio-notes.ts). One that was sent is a record.
+  /^audio-notes\/\.(?:upload|preview)-[^/]+$/,
   // Raw Pi agent transcripts (one-shot jobs and durable Hobkin execution logs, which carry tool dumps, thinking and
   // screenshots). Durable Hobkin titles, asks, notes and replies stay records in `runtime/hobkin.sqlite`.
   /^(?:jobs|hobkins)$/,
+  // The same of the subagents a leading agent spawned (swarm-restore.mjs), up to 32 MB each. What each was asked and did stays a
+  // record in `runtime/swarm-history`, and one whose transcript is missing is told as one that cannot be started again.
+  /^runtime\/swarm-sessions$/,
   // Downloaded tool binaries (Java JDK, TLAPS/Isabelle/Z3, `tla2tools.jar`, `agent-browser`), installed again when missing.
   /^tools$/,
   // Reproducible TLA+/TLAPS proof check runs and state graphs (specs live in each project's git repository).
   /^proofs$/,
+  // The program that prints a report as a PDF (reports/export-pdf.ts), compiled again when it is missing.
+  /^cache$/,
   // The search index over the notes, built again when it is missing.
   /^runtime\/\.qmd$/,
   // The compute pool's pairings, with the tokens its machines know, and its jobs (085-compute-pool): a restore pairs again
   // rather than carry the tokens.
   /^runtime\/pool$/,
+  // The Macs agents may work on, each by its address and identity, and which of them the user lets agents use by themselves
+  // (native-mac/registry.mjs): a restore pairs again too, and never gives back what the user took away.
+  /^runtime\/native-mac$/,
   // A Ludicrous run's agent transcripts and logs, the unfinished project code Stop saved as patches, its tools and its check logs.
   // The run's record, its counts and its report stay records.
   /^ludicrous\/[^/]+\/(?:sessions|logs|unfinished|bin|tools|shells|locks|checks|leaders)$/,
@@ -75,6 +85,12 @@ const NOT_RECORDS: readonly RegExp[] = [
   // A project's check results by the content they ran on (098-check-evidence): read again from the code host, or run
   // again, when missing. Each names a git tree, so one carried over would still be true, but none is needed.
   /^work\/[^/]+\/evidence\.jsonl$/,
+  // A project's property checks by commit and how long they take (work/verification/), run again when missing, and the SQLite
+  // lock on what the user approved, which holds no data. The approvals are a record.
+  /^work\/[^/]+\/(?:verification|verification-approvals\.lock\.sqlite)$/,
+  // What Hobkin last found of a project's own tests and its way back on the default branch (work/bar.mjs), and at which commit. It
+  // looks again when that is missing.
+  /^work\/[^/]+\/bar\.json$/,
 ]
 
 /**
@@ -91,6 +107,7 @@ const OWN_AT_HOME: Names = [
   'ui-settings.json', // host/src/ui-settings-file.ts: the window's preferences, which the user can edit as JSON
   'AGENTS.md', // directions.mjs; host/src/directions.ts
   'answers.jsonl', // questions.mjs
+  'audio-notes', // host/src/audio-notes.ts: what the user recorded and sent in a chat, kept nowhere else
   'canvas', // canvas.mjs; host/src/canvases.ts
   'checks', // checks.mjs, holds.mjs, memory.mjs
   'client', // this client: host-file.ts, slash.ts, reminders.ts, review/, pi/node.ts and the rest
@@ -99,6 +116,7 @@ const OWN_AT_HOME: Names = [
   'dreams', // dream.mjs, dream/: dream consolidation journals, micro-dream candidates, and recalibration briefs
   'feedback', // feedback/outbox.mjs
   'imported', // history.mjs, delivery.mjs, pi-session.mjs: what `hobkin import` brought
+  'links', // link.mjs: the web pages an agent showed as cards, with their pictures and the agent's own words
   'ludicrous', // ludicrous/run.mjs, ludicrous/compile.mjs: each Ludicrous run's record, counts and report, and which run is the page's
   'memory.md', // memory.mjs
   'memories', // memories.mjs: one memory a file, with its `private/` and `forgotten/` folders and `changes.jsonl`
@@ -115,11 +133,15 @@ const OWN_AT_HOME: Names = [
   'sessions', // pi-session.mjs, main-session-child.mjs
   'setup.json', // setup-facts.mjs
   'telemetry', // telemetry/sender.mjs
+  'widgets', // widgets.mjs: Home's board, the scripts its widgets run and what each showed last
   'work', // work/store.mjs
   // No code writes it: a dated copy of `AGENTS.md`, taken as a file at the root until someone decides.
   /^AGENTS\.before-\d{4}-\d\d-\d\d\.md$/,
 ]
 const OWN_IN_RUNTIME: Names = [
+  'action-item-dismissals.jsonl', // action-dismissal.mjs: the Action Items the user dismissed or answered, and how each answer ended
+  'agent-schedules.json', // agent-schedule-runner.mjs: the schedules agents keep for themselves
+  'agent-schedule-runs', // agent-schedule-runs.mjs: each schedule's runs, as its agent's conversation shows them
   'answers.md', // decided.mjs
   'autonomy.json', // autonomy.mjs: each task class's autonomy level and its clean runs
   'brief.json', // brief.mjs
@@ -140,17 +162,22 @@ const OWN_IN_RUNTIME: Names = [
   'inbox.jsonl', // inbox.mjs
   'learning.json', // learning/store.mjs
   'learning-actions.jsonl', // learning/store.mjs
+  'learning-generation.json', // learning/store.mjs: which clearing of `learning.json` it is, so an index of an earlier one is not used
   'lessons.md', // learning/store.mjs
   'memory-index.json', // memory-index.mjs
+  'memory-requests', // memory-command.mjs, hobkins.mjs: what an agent asks of the user's memory, until the running Hobkin answers
   'memory-use.jsonl', // memory-use.mjs: recalls and index builds
   'pasted', // paste-image.mjs
   'pi-directions.json', // retired with Hobkin's copy of Pi's AGENTS.md rules; kept so an older backup still restores
   'presentation.json', // view.mjs
   'remote.json', // remote/credentials.mjs: a known name (and its temp names); NOT_RECORDS excludes the credential.
   'report-attention.json', // telemetry.mjs
+  'report-receipts.json', // telemetry.mjs: which reports the user read or caught up on, once the log no longer says
   'review-requests', // review-command.mjs: what a review's own agent asks of its review (host/src/review/agent-requests.ts)
+  'schedule-requests', // agent-schedule-command.mjs: what an agent asks of its schedules, until the running Hobkin answers
   'session-requests', // session.mjs, session-jobs.mjs
   'standing-rules.json', // standing-rules.mjs, outward-guard-extension.mjs: the user's standing decision rules
+  'swarm-history', // swarm-restore.mjs: what each subagent was asked and did, so the user can be offered it again
   'telemetry.jsonl', // telemetry.mjs
   'tell-requests', // hobkin-tell.mjs
   'templates-seen.json', // routine-templates.mjs
@@ -179,6 +206,7 @@ const OWN_IN_PROJECT: Names = [
   'run-guide.jsonl', // when the run guide was written and run
   'yolo.json', // work/yolo.mjs
   'machines.json', // work/machines.mjs
+  'verification-approvals.json', // work/verification/catalog.mjs: the properties the user approved, each by its exact content
   'pulse', // work/build-pulse-run.mjs: what each build's pulse saw, the only record the two ways of building are compared by
   'runs', // work/director.mjs, until Hobkin's cd6f3cc of 2026-11-10: the briefs and reports of runs
 ]

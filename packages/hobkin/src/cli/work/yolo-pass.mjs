@@ -2,8 +2,9 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { postClientNotice } from '../client-notices.mjs';
 import { readVersioned } from '../file-version.mjs';
+import { readBar } from './bar.mjs';
 import { CRITERIA, scoresOf } from './classified.mjs';
-import { mergeItem, whyWorkModeWaits } from './controls.mjs';
+import { whyWorkModeWaits } from './controls.mjs';
 import { AFTER_DEPLOY_MINUTES, deployHeld, READINGS, readingFrom, sawIn } from './deploys.mjs';
 import { userTrouble } from './launches.mjs';
 import { readMachines, unmodeledIn } from './machines.mjs';
@@ -14,20 +15,27 @@ import { GRADED_BY, gradesMatch } from './review-grades.mjs';
 import { nameOf } from './names.mjs';
 import { changeHoldsWith } from './patterns.mjs';
 import { changeModels, specName } from './proofs.mjs';
+import { askToRaise, canGoBack, MOST_RAISES } from './raise.mjs';
 import { heldByItsGrade, landingList, ratingWords, weighedRows } from './reads.mjs';
-import { readMode, readProject, retryItem, updateItem } from './store.mjs';
+import { readMode, readItems, readProject, retryItem, updateItem } from './store.mjs';
+import { checkSuites } from './suite.mjs';
 import { readUnmerged } from './unmerged.mjs';
 import { fullHead, readVerification } from './verification/evidence.mjs';
-import { holdProject, isReadinessWork, prepareProjects, readinessOf, readYolo, settleSwitches, yoloOnProject } from './yolo.mjs';
-import { FLOOR_RULES, floorsOf, projectRulesOf, RULE_DEFAULTS, rulesOf } from './yolo-rules.mjs';
+import { holdProject, isImprovementWork, prepareProjects, readinessOf, readYolo, settleSwitches, yoloOnProject } from './yolo.mjs';
+import { fixesTheSuite, landChecked, suiteHold } from './yolo-land.mjs';
+import { MONITORING } from './yolo-parts.mjs';
+import { FLOOR_RULES, floorsOf, HIGHEST_RATE, projectRulesOf, RULE_DEFAULTS, rulesOf } from './yolo-rules.mjs';
 import { defaultPullGh, mergeOwnPull, pullCandidates, PULLS_OFF, pullSurveyHolds, signedInUser } from './yolo-pulls.mjs';
 
 /**
  * The one place a change merges with no yes from the user. It runs after the director's own survey and returns at once while YOLO mode is off.
  * A change goes only on a project that is ready and that YOLO mode is on for, as a finished local branch or its own open pull request the
- * landing list would let go, scored by its review for the exact pending comparison the survey read, of a small kind, with no floor broken and at or above the user's rate. A local branch merges by Hobkin's own merge,
- * pinned to the commit the survey read, and a pull request on the code host, pinned the same way, once the host says it may (`yolo-pulls.mjs`).
- * Every merge is written down and said in Chat. Code never deploys: a deploy is handed to the main agent.
+ * landing list would let go, scored by its review for the exact pending comparison the survey read, of a small kind, with no floor broken and at
+ * or above the user's rate. Work Hobkin filed to make its project better goes on one that is not ready yet, since it is what makes it ready
+ * (106-self-improvement). A local branch lands as the very commit Hobkin's own run of its project's tests passed on (`yolo-land.mjs`), and a pull
+ * request on the code host, pinned to the commit the survey read, once the host says it may (`yolo-pulls.mjs`). One that waits only for what its
+ * own agent can put right goes back to it (`raise.mjs`). Every merge is written down and said in Chat. Code never deploys: a deploy is handed to
+ * the main agent.
  */
 
 const SHORT_SHA = 7;
@@ -58,6 +66,9 @@ const modelWords = {
   unchecked: ({ spec }) => `its model ${specName(spec)} has not been checked at this commit yet`,
 };
 
+// A model the change breaks is its agent's to put right, one nobody ran yet is Hobkin's to run, and one that did not end is the user's to look at.
+const modelIsFor = { broken: 'raise', unchecked: 'hobkin' };
+
 const ledgerCache = new Map();
 
 function readJsonLines(file) {
@@ -74,7 +85,12 @@ function readJsonLines(file) {
   }, 64);
 }
 
-const asks = (why, setting = null) => ({ why, setting });
+/**
+ * One reason a change waits, with the setting that lets go of it, if any. Unless it says otherwise the reason is the user's to decide. `raise` is
+ * one the change's own agent can take away, so the change goes back to it (`raise.mjs`). `model` goes back for its model first (`askForModel`),
+ * and `hobkin` ends with Hobkin's own next look or work, with nothing for anyone to do.
+ */
+const asks = (why, setting = null, whose = null) => ({ why, setting, ...(whose ? { [whose]: true } : {}) });
 
 const brokenVerb = specs => (specs.length > 1 ? 'break' : 'breaks');
 
@@ -100,15 +116,20 @@ function otherLeftOut(row) {
   return row.holds ? 'it brings earlier branches with it' : null;
 }
 
+// What Hobkin does something about by itself: a survey reads the branch again, files a rebase for one that conflicts, and lands the layer under it,
+// and a branch an agent is on is not finished yet.
+const HOBKINS_GAPS = ['closing', 'rebase', 'stacked'];
+const whoseLanding = row => (HOBKINS_GAPS.includes(row.gap) || !row.head ? 'hobkin' : null);
+
 // The landing list's own reason for leaving a change out, unless it is a run's note the user let go and nothing else holds it.
 function landingHold({ landable, leftOut, row, rules }) {
   if (landable) return null;
   const note = LEFT_NOTE.test(String(leftOut));
   if (note && rules.leftNoteMayMerge) {
     const other = otherLeftOut(row);
-    return other ? asks(other) : null;
+    return other ? asks(other, null, whoseLanding(row)) : null;
   }
-  return asks(leftOut ?? 'the last survey did not list it to land, and hobkin work sync reads it again', note ? 'leftNoteMayMerge' : null);
+  return asks(leftOut ?? 'the last survey did not list it to land, and hobkin work sync reads it again', note ? 'leftNoteMayMerge' : null, whoseLanding(row));
 }
 
 /**
@@ -117,8 +138,10 @@ function landingHold({ landable, leftOut, row, rules }) {
  * with the rate of `yolo`. `models` is what Hobkin's own runs say of each TLA+ model covering the change, at its head (`changeModels`), and
  * `unmodeled` the machines the state machines look found that it touches with no model naming those files (`unmodeledIn`). `leftOut` is why the landing list leaves it out, in that list's words, when it does.
  * `proof` is the verified proof lane's word on a change that is proof work: that lane lands it on Hobkin's own checks, so no rating is asked
- * of it here and none lets it through. `ownReadiness` marks the project's own readiness work, which is what makes a project ready, so a
+ * of it here and none lets it through. `ownReadiness` marks the project's own improvement work, which is what makes a project ready, so a
  * project that is not ready yet does not hold it, and neither does its having been filed as a feature: its rating and every other rule do.
+ * `tested` is what Hobkin's own run of the project's suite on the commit that would land found wrong (`suiteHold`), and `monitored` says
+ * whether anything of the project's monitoring was recorded, which a visibility no monitoring was known for has to be rated again with.
  */
 function waivesRequirements(decision, rawScope, states) {
   const failing = (decision.requirements ?? []).filter(req => req.mandatory && states.includes(req.state));
@@ -172,13 +195,16 @@ function* decisionHolds(scores, { unit, base, now }) {
 
     if (contradictedBlocked || missingBlocked || riskyBlocked || heldBlocked) {
       yielded = true;
+      // Its agent can add a proof that is missing and fix what a test contradicts, which is what makes such a change risky. A change that is risky
+      // for what it touches, and one whose tests the review could not run, are not its agent's to settle.
+      const whose = contradictedBlocked || (missingBlocked && decision.risk === 'safe') ? 'raise' : null;
       const reasons = Array.isArray(decision.blockingReasons) ? decision.blockingReasons.filter(reason => typeof reason === 'string' && reason.trim()) : [];
       if (reasons.length) {
-        for (const reason of reasons) yield asks(reason.trim());
+        for (const reason of reasons) yield asks(reason.trim(), null, whose);
       } else if (contradictedBlocked) {
-        yield asks('its review found proof contradicted at this commit');
+        yield asks('its review found proof contradicted at this commit', null, whose);
       } else if (missingBlocked) {
-        yield asks(missing ? `its review says proof is still missing: ${missing}` : 'its review says proof is still missing');
+        yield asks(missing ? `its review says proof is still missing: ${missing}` : 'its review says proof is still missing', null, whose);
       } else if (riskyBlocked) {
         yield asks('its review found this change risky');
       } else {
@@ -187,7 +213,7 @@ function* decisionHolds(scores, { unit, base, now }) {
     }
   }
   if (!yielded && !waivedMissing && typeof missing === 'string' && missing.trim()) {
-    yield asks(`its review says proof is still missing: ${missing.trim()}`);
+    yield asks(`its review says proof is still missing: ${missing.trim()}`, null, 'raise');
   }
 }
 
@@ -209,9 +235,9 @@ function violatedProperties(properties, head) {
   return violated;
 }
 
-export function* holdsOf({ yolo, on, project, readiness, landable, leftOut = null, row, item, unit = {}, models = [], unmodeled = [], properties = [], proof = null, ownReadiness = false, rules = { ...RULE_DEFAULTS, lowestRate: yolo.rate }, now = Date.now() }) {
+export function* holdsOf({ yolo, on, project, readiness, landable, leftOut = null, row, item, unit = {}, models = [], unmodeled = [], properties = [], proof = null, ownReadiness = false, tested = null, monitored = false, rules = { ...RULE_DEFAULTS, lowestRate: yolo.rate }, now = Date.now() }) {
   if (proof) {
-    yield asks(`it is proof work, which lands once Hobkin's own checks pass: ${proof}`);
+    yield asks(`it is proof work, which lands once Hobkin's own checks pass: ${proof.why}`, null, proof.whose);
     return;
   }
   if (!yolo.on) yield asks('YOLO mode is off');
@@ -243,20 +269,29 @@ export function* holdsOf({ yolo, on, project, readiness, landable, leftOut = nul
     }
     yield { ...asks(why), needsReview: true };
   } else if (!rules.kinds.includes(scores.kind)) yield asks(`its review calls it ${scores.kind}`, 'kinds');
+  const ruled = scores?.scores.visibility;
+  if (current && monitored && ruled.byRule && ruled.score < HIGHEST_RATE) {
+    // Whatever else holds it, only its reviewer can score this again, and it goes back to its agent for the rest only once that is done.
+    yield { ...asks('its visibility was scored before anything was known of its project\'s monitoring'), needsReview: true, again: true };
+  }
   // Readiness work is filed as a feature only so it shows as one. What it is, is its review's to say, like any change.
   if (item.kind === 'feature' && !rules.kinds.includes('feature') && !ownReadiness) yield asks('its item is a feature', 'kinds');
   // A broken model is a floor, said before the proof score of 3 it leaves.
-  for (const model of [...models.filter(({ state }) => state === 'broken'), ...models.filter(({ state }) => !['broken', 'holds'].includes(state))]) yield asks(modelWords[model.state](model));
-  for (const machine of unmodeled) yield asks(`it changes ${machine.name}, a state machine no model covers yet`);
-  for (const property of violatedProperties(properties, unit?.sha)) yield asks(`its property ${property.id} is violated at this commit`);
+  for (const model of [...models.filter(({ state }) => state === 'broken'), ...models.filter(({ state }) => !['broken', 'holds'].includes(state))]) yield asks(modelWords[model.state](model), null, modelIsFor[model.state]);
+  for (const machine of unmodeled) yield asks(`it changes ${machine.name}, a state machine no model covers yet`, null, 'model');
+  for (const property of violatedProperties(properties, unit?.sha)) yield asks(`its property ${property.id} is violated at this commit`, null, 'raise');
   if (current) {
     yield* decisionHolds(scores, { unit, base: item.review?.base ?? null, now });
-    for (const floor of scores.floors) yield asks(`${floor.criterion} scored ${floor.score}, under ${floor.needs}`, FLOOR_RULES[floor.criterion]);
-    if (scores.rate < rules.lowestRate) yield asks(`its general rate is ${scores.rate}, under ${rules.lowestRate}`, 'lowestRate');
+    // A visibility a rule set, with no monitoring known, is raised by the project's readiness work and by nothing in this change.
+    const whoseFloor = criterion => (scores.scores[criterion].byRule ? 'hobkin' : 'raise');
+    for (const { criterion, score, needs } of scores.floors) yield asks(`${criterion} scored ${score}, under ${needs}`, FLOOR_RULES[criterion], whoseFloor(criterion));
+    if (scores.rate < rules.lowestRate) yield asks(`its general rate is ${scores.rate}, under ${rules.lowestRate}`, 'lowestRate', 'raise');
   }
   // What the survey read of a pull request comes first, since the change rules can only read a head this repository holds.
   if (item.state === 'pr') for (const reason of pullSurveyHolds(item, unit)) yield asks(reason);
   yield* changeHoldsWith(item, unit, rules);
+  // Said last: the suite runs only on a change nothing else holds.
+  if (tested) yield { setting: null, ...tested };
 }
 
 export const holdOf = asked => holdsOf(asked).next().value ?? null;
@@ -368,31 +403,57 @@ function report(root, { project, item, head, target, pr = null, relied = null, r
   return merged;
 }
 
-/**
- * A merge that cannot go, as when the branch moved since the survey read it, changes nothing, and the change keeps asking the user. It is pinned
- * to the head the survey read, whose scores `whyItAsks` found still count.
- */
-async function mergeAlone(root, { row, unit, now }) {
-  try {
-    return await mergeItem(root, row.slug, row.item, { route: 'yolo', head: unit.sha, now });
-  } catch {
-    return null;
-  }
-}
+// Asked once for each review, and no more often than a change goes back to be raised, since a run that commits something else is rated anew.
+const mayAskForModel = ({ modelAskedFor, modelAsks = 0, review }) => modelAsks < MOST_RAISES && modelAskedFor !== review?.head;
 
 /**
  * A change heading to a merge by itself that waits only for the model of a machine it touches goes back to its own item and branch for that
- * model, once for each review. Its run commits the model and nothing else, so the review's scores still count, and Hobkin checks the model at
- * the new head itself, with any model nobody ran yet. Like a review, it goes ahead of new work.
+ * model. Its run commits the model and nothing else, and Hobkin checks the model at the new head itself, with any model nobody ran yet. Like a
+ * review, it goes ahead of new work.
  */
 function askForModel(root, { asked, models, now }) {
   const { row, item, unmodeled } = asked;
   const checked = models.filter(({ state }) => state !== 'unchecked');
   if (!unmodeled.length || whyItAsks({ ...asked, models: checked, unmodeled: [] })) return;
-  if (item.modelAskedFor === item.review.head) return;
+  if (!mayAskForModel(item)) return;
 
-  updateItem(root, row.slug, item.id, { modelAsked: { machines: unmodeled }, modelAskedFor: item.review.head }, now);
+  updateItem(root, row.slug, item.id, { modelAsked: { machines: unmodeled }, modelAskedFor: item.review.head, modelAsks: (item.modelAsks ?? 0) + 1 }, now);
   retryItem(root, row.slug, item.id, now);
+}
+
+/** What keeps a change waiting for the user however it is rated, which the agent that builds it is told: its size, and what it does to the checks. */
+export const limitsOf = ({ mostLines, mostAreas, deletedTestsMayMerge }) => ({ mostLines, mostAreas, checksStay: !deletedTestsMayMerge });
+
+/** What Hobkin makes of a finished change now, which says whether it may go back once more (`canGoBack`). A review of another commit rates nothing here. */
+const foundOf = ({ item, unit, row, rules, tested }, models) => ({
+  head: unit.sha,
+  scores: gradesMatch(item.review, unit, row.stack) ? scoresOf(item.review, models, floorsOf(rules)) : null,
+  suite: tested?.raise ? item.yoloCheck : null,
+});
+
+/**
+ * Whose a finished change is now, by everything that holds it: `hobkin`, which looks at it, checks, rates or rebases it next, its own `agent`, which
+ * it goes back to, the `user`, who decides, or null when nothing holds it, so it merges on the next pass. What Hobkin ends by itself comes first,
+ * since it may be all there is. Then what is the user's, rated or not, since no rating is spent on a change that waits for them anyway, and none on
+ * one already known to be wrong: that goes back to its agent before anyone rates it.
+ */
+export function whoseTurn({ asked, models, holds = [...holdsOf({ ...asked, models })] }) {
+  if (!holds.length) return null;
+  if (holds.some(({ hobkin, again }) => hobkin || again)) return 'hobkin';
+  if (holds.some(({ raise, model, needsReview }) => !raise && !model && !needsReview)) return 'user';
+  if (holds.some(({ raise }) => raise)) return canGoBack(asked.item, foundOf(asked, models)) ? 'agent' : 'user';
+  if (holds.some(({ needsReview }) => needsReview)) return 'hobkin';
+  return mayAskForModel(asked.item) ? 'agent' : 'user';
+}
+
+/**
+ * A change that waits only for what its own agent can put right goes back to it with those reasons (`raise.mjs`). A machine no model covers yet is
+ * asked for by itself once nothing else holds the change (`askForModel`), and its rating comes once it is back, so neither is among them.
+ */
+function sendBack(root, { asked, models, holds, now }) {
+  const own = holds.filter(({ raise }) => raise);
+  if (!own.length || asked.on === false || asked.project?.paused || whoseTurn({ asked, models, holds }) !== 'agent') return;
+  askToRaise(root, { slug: asked.row.slug, item: asked.item, holds: own, found: foundOf(asked, models), limits: limitsOf(asked.rules), now });
 }
 
 /** Each change the landing list names, as `<project>:<item>`: null for one it would let go, and otherwise why it leaves it out. */
@@ -433,7 +494,9 @@ export function askedOf(root, { yolo, landing, row, item, unit, now = Date.now()
     unmodeled: unmodeledIn(ctx.machines, unit),
     properties,
     proof: proofWaitOf(root, row.slug, item, unit),
-    ownReadiness: isReadinessWork(root, row.slug, item),
+    ownReadiness: isImprovementWork(root, row.slug, item),
+    tested: item.state === 'branch' ? suiteHold(item, unit, { tests: readBar(root, row.slug)?.tests, mayLoseTests: ctx.rules.deletedTestsMayMerge, now }) : null,
+    monitored: MONITORING.some(name => ctx.readiness.parts[name].recorded),
     rules: ctx.rules,
     now,
   };
@@ -443,42 +506,101 @@ export function askedOf(root, { yolo, landing, row, item, unit, now = Date.now()
 /** Every finished change that may merge by itself, as the pass and YOLO mode's report read them: local branches first, then pull requests. */
 export const waitingToMerge = (root, now) => [...weighedRows(root, now), ...pullCandidates(root)];
 
+// While the tests of a default branch fail, only the change that makes them pass can land there, so it is tried first.
+const suiteFixesFirst = rows => rows.toSorted((first, second) => Number(fixesTheSuite(second.item)) - Number(fixesTheSuite(first.item)));
+
+/** YOLO mode's switch while anything may merge by itself at all, with Work mode running, or null. */
+function yoloNow(root, now) {
+  const mode = readMode(root);
+  const yolo = readYolo(root, mode);
+  return yolo.on && !whyWorkModeWaits(mode, now) ? yolo : null;
+}
+
+/** A listed change as its item is now, or null when it is that change no more: the user merged it or said no, or an agent is back on it. */
+function asItIsNow(root, { row, item }) {
+  const fresh = readItems(root, row.slug).find(({ id }) => id === item.id);
+  return fresh?.state === item.state && fresh.branch === item.branch ? fresh : null;
+}
+
 /**
- * Merges what may merge by itself, as many changes a project as its settings allow (one by default), and answers a report of each. `handOff` gives a deploy to the main agent, and
- * `gh` reaches the code host. While YOLO mode is on it also files the readiness work of any project that has none yet. A pull request whose
- * merge commit the host did not say hands on no deploy, so that merge is asked about like any other.
+ * A change with everything that says whether it may merge read again, or null when nothing merges any more or it is another change now. The checks
+ * before a merge take minutes, and the user may have turned a switch off, changed a rule or answered the change meanwhile.
  */
-export async function yoloPass(root, { now = Date.now(), handOff, gh = defaultPullGh, only = null, readProperties = readVerification } = {}) {
+function readAgain(root, { row, item, unit, now, readProperties }) {
+  const yolo = yoloNow(root, now);
+  const fresh = asItIsNow(root, { row, item });
+  if (!yolo || !fresh) return null;
+  const { asked, models } = askedOf(root, { yolo, landing: landingReasons(root), row, item: fresh, unit, now, readProperties });
+  return { asked, models, holds: [...holdsOf({ ...asked, models })] };
+}
+
+const counted = (counts, slug) => counts.get(slug) ?? 0;
+const countOne = (counts, slug) => counts.set(slug, counted(counts, slug) + 1);
+
+/**
+ * Merges what may merge by itself, as many changes a project as its settings allow (one by default), and answers a report of each. `handOff` gives
+ * a deploy to the main agent, `gh` reaches the code host, `suite` runs a project's own tests on a commit, and `signal` ends such a run as Hobkin
+ * closes. The tests take minutes, so they run for as many changes of a project as may merge there in a pass, whether those pass or not, and the
+ * switches are read again for each change and right before it merges. While YOLO mode is on it also files the readiness work of any project that
+ * has none yet. A merge on a project still getting ready hands on no deploy, and neither does a pull request whose merge commit the host did not
+ * say, so that merge is asked about like any other.
+ */
+export async function yoloPass(root, { now = Date.now(), handOff, gh = defaultPullGh, only = null, readProperties = readVerification, suite = checkSuites, signal = null } = {}) {
   // From the first pass on, each project's switch is written down, so one taken on Work later starts off.
   settleSwitches(root);
-  const yolo = readYolo(root);
-  if (!yolo.on) return [];
+  if (!readYolo(root).on) return [];
   if (!only) prepareProjects(root, now);
-  if (whyWorkModeWaits(readMode(root), now)) return [];
+  if (!yoloNow(root, now)) return [];
 
-  const landing = landingReasons(root);
+  let landing = null;
   const reports = [];
   const mergedOn = new Map();
+  const testedOn = new Map();
   let signedIn = null;
   const user = () => (signedIn ??= signedInUser(gh));
-  for (const { row, item, unit } of waitingToMerge(root, now)) {
-    if (only && !only.some(wake => wake.slug === row.slug && wake.item === item.id && wake.head === unit?.sha)) continue;
+  for (const { row, item: listed, unit } of suiteFixesFirst(waitingToMerge(root, now))) {
+    const yolo = yoloNow(root, now);
+    if (!yolo || signal?.aborted) break;
+    const { slug } = row;
+    if (only && !only.some(wake => wake.slug === slug && wake.item === listed.id && wake.head === unit?.sha)) continue;
+    // The one before it may have taken minutes, and the user may have answered this one meanwhile.
+    const item = asItIsNow(root, { row, item: listed });
+    if (!item) continue;
+    landing ??= landingReasons(root);
     const { asked, models } = askedOf(root, { yolo, landing, row, item, unit, now, readProperties });
-    if ((mergedOn.get(row.slug) ?? 0) >= asked.rules.mergesAPass) continue;
-    if (whyItAsks({ ...asked, models })) {
+    if (counted(mergedOn, slug) >= asked.rules.mergesAPass) continue;
+    const holds = [...holdsOf({ ...asked, models })];
+    if (holds.length) {
       askForModel(root, { asked, models, now });
+      sendBack(root, { asked, models, holds, now });
       continue;
     }
 
-    const landed = item.state === 'pr' ? await mergeOwnPull(root, { row, item, unit, gh, user, now }) : await mergeAlone(root, { row, unit, now });
-    if (!landed) continue;
-    mergedOn.set(row.slug, (mergedOn.get(row.slug) ?? 0) + 1);
+    const lookAgain = () => readAgain(root, { row, item, unit, now, readProperties });
+    const mayStart = () => lookAgain()?.holds.length === 0;
+    landing = null;
+    let landed;
+    if (item.state === 'pr') {
+      landed = await mergeOwnPull(root, { row, item, unit, gh, user, mayStart, now });
+    } else if (counted(testedOn, slug) < asked.rules.mergesAPass) {
+      const mayLoseTests = asked.rules.deletedTestsMayMerge;
+      const checked = await landChecked(root, { slug, item, head: unit.sha, suite, mayStart, mayLoseTests, signal, now });
+      if (checked.ran) countOne(testedOn, slug);
+      ({ landed } = checked);
+    }
+    if (!landed) {
+      // Its agent hears at once what its tests just said, and not half an hour later at the next survey.
+      const left = lookAgain();
+      if (left) sendBack(root, { ...left, now });
+      continue;
+    }
+    countOne(mergedOn, slug);
     const { project, readiness } = asked;
     // A merge that made every broken model hold has the default branch checked again at once, and does not wait the week.
-    if (readiness.brokenModels?.length) askRecheck(root, row.slug, readiness.brokenModels, readUnmerged(root).projects[row.slug]?.models?.head);
-    const known = Boolean(landed.target);
+    if (readiness.brokenModels?.length) askRecheck(root, slug, readiness.brokenModels, readUnmerged(root).projects[slug]?.models?.head);
+    const deploys = Boolean(landed.target) && readiness.ready;
     const { pr = null, relied = null } = landed;
-    reports.push(report(root, { project, item, head: unit.sha, target: landed.target ?? unit.sha, pr, relied, readiness, handOff: known ? handOff : undefined, now }));
+    reports.push(report(root, { project, item, head: unit.sha, target: landed.target ?? unit.sha, pr, relied, readiness, handOff: deploys ? handOff : undefined, now }));
   }
   return reports;
 }
