@@ -11,7 +11,9 @@ import { splitAudioNote } from '#shared/protocol/audio-note.ts'
 import { ScreenCaptureChips } from '@/features/voice/ScreenCaptureChips.tsx'
 import { screenCapturesOf, useScreenCaptures } from '@/features/voice/screen-capture.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
-import { useHost } from '@/lib/host/index.ts'
+import { hostStore, useHost } from '@/lib/host/index.ts'
+import { SETUP_PROMPT, setupSuggestion, useFirstVisit, useWelcome } from '@/features/onboarding/welcome.ts'
+import { quotesOf, useQuotes } from '@/features/selection/quotes.ts'
 import { launchBlogIllustration } from '@/lib/host/client.ts'
 import { isBlogIllustrationCommand } from '#shared/protocol/blog-illustration.ts'
 import { illustrationSubmit } from './illustration-submit.ts'
@@ -126,6 +128,19 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
   // The report the next message is about, chosen with r on a report.
   const report = useReportReply((reply) => reply.report)
   const dropReport = useReportReply((reply) => reply.clear)
+  const welcome = useWelcome()
+  const quoted = useQuotes(state => quotesOf(state, 'main').length > 0)
+  const offer = welcome && ready && !turnRunning && !sent.length && !text && !attachments.length && !report && !quoted
+    && !dictating && !audioBusy && !audio.ready && !screenCaptures.length
+  const finishOffer = (accept: boolean) => {
+    if (accept) {
+      const next = setupSuggestion(useFirstVisit.getState(), hostStore.getState(), useChat.getState().draft)
+      if (!next) return
+      change(next)
+    }
+    useFirstVisit.setState(null, true)
+    input.current?.focus({ preventScroll: true })
+  }
 
   const input = useRef<HTMLTextAreaElement | null>(null)
   const picker = useRef<HTMLInputElement | null>(null)
@@ -279,6 +294,15 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
 
   return (
     <div className="shrink-0 pb-2">
+      {offer && (
+        <div className="mx-3 mb-2 flex items-start gap-1 rounded-2xl border border-border bg-surface p-1.5 shadow-panel">
+          <button type="button" className="min-w-0 flex-1 rounded-xl px-3 py-2 text-left text-[13px] leading-snug hover:bg-accent" onClick={() => finishOffer(true)}>
+            <span className="mb-1 block text-xs font-medium text-muted-foreground">Suggested message · Edit before sending</span>
+            {SETUP_PROMPT}
+          </button>
+          <button type="button" aria-label="Dismiss setup suggestion" onClick={() => finishOffer(false)} className="rounded-full p-2 text-muted-foreground hover:bg-accent"><X size={15} /></button>
+        </div>
+      )}
       <ChatLoginStrip screen={screen} />
       <div className="mx-2"><QuotaWaitStrip conversation="main" /></div>
       {/* Two columns on four rows. A tip runs across both. Under it, beside Hobkin's face and from the top: what waits
