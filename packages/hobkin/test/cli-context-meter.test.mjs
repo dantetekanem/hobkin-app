@@ -87,6 +87,65 @@ test('a compaction shows while it runs, and after it the count is unknown until 
   assert.equal(told.at(-1).tokens, 31000);
 });
 
+test('a successful compaction clears immediately, even with an old read pending and a missing refresh', async () => {
+  const { ask, waiting, answer } = asking();
+  const told = [];
+  const meter = piContextMeter({ ask, settings, emit: reading => told.push(reading) });
+  meter.start();
+  await answer({ contextUsage: usage(250000), cost: 2 });
+  meter.observe({ type: 'message_end', message: { role: 'assistant' } });
+  meter.observe({ type: 'compaction_start' });
+  meter.observe({ type: 'compaction_end', aborted: false });
+  assert.deepEqual(told.at(-1), { ...told[0], tokens: null });
+  assert.equal(waiting.length, 1);
+  await answer({ contextUsage: usage(258338) });
+  assert.equal(waiting.length, 1, 'one refresh follows the old read');
+  await answer(null);
+  assert.equal(told.length, 3, 'neither reply restores the pre-compaction count');
+  assert.deepEqual(await meter.finish(null), { ...told[0], tokens: null });
+});
+
+test('cancelled and failed compactions restore the last count without waiting for stats', async () => {
+  for (const outcome of [{ aborted: true }, { aborted: false, errorMessage: 'Timed out' }]) {
+    const { ask, waiting, answer } = asking();
+    const told = [];
+    const meter = piContextMeter({ ask, settings, emit: reading => told.push(reading) });
+    meter.start();
+    await answer({ contextUsage: usage(258338), cost: 2 });
+    meter.observe({ type: 'compaction_start' });
+    meter.observe({ type: 'compaction_end', ...outcome });
+    assert.deepEqual(told.at(-1), told[0]);
+    waiting.shift().reject(Error('No stats'));
+    await settle();
+    assert.deepEqual(await meter.finish(null), told[0]);
+  }
+});
+
+test('a late refresh cannot clear the next compaction or survive its successful end', async () => {
+  const { ask, answer } = asking();
+  const told = [];
+  const meter = piContextMeter({ ask, settings, emit: reading => told.push(reading) });
+  meter.start();
+  await answer({ contextUsage: usage(258338) });
+  meter.observe({ type: 'compaction_start' });
+  meter.observe({ type: 'compaction_end', aborted: true });
+  meter.observe({ type: 'compaction_start' });
+  await answer({ contextUsage: usage(259000) });
+  assert.deepEqual(told.at(-1), { ...told[0], tokens: 259000, compacting: true });
+  meter.observe({ type: 'compaction_end', aborted: false });
+  await answer(null);
+  assert.deepEqual(told.at(-1), { ...told[0], tokens: null });
+});
+
+test('finishing during compaction never saves a live indicator on the turn', async () => {
+  const told = [];
+  const meter = piContextMeter({ ask: async () => ({ contextUsage: usage(258338) }), settings, emit: reading => told.push(reading) });
+  await meter.start();
+  meter.observe({ type: 'compaction_start' });
+  assert.deepEqual(await meter.finish(null), told[0]);
+  assert.equal(told.length, 2, 'finishing does not emit another live reading');
+});
+
 test('an ask that fails or finds nothing changes nothing and fails nothing', async () => {
   let calls = 0;
   const told = [];

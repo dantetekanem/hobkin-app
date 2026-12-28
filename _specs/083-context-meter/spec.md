@@ -5,7 +5,7 @@
   "kind": "work",
   "status": "doing",
   "depends": ["034-durable-hobkins", "054-working-line"],
-  "updated": "2026-12-03"
+  "updated": "2026-12-27"
 }
 ---
 # Every agent's context meter beside End, with how it compacts
@@ -52,7 +52,7 @@ A durable hobkin's page and the page of an agent hobkin started show how full th
 
 ## Acceptance
 
-- A1. A Pi run's reading is Pi's own `contextUsage`: at its turn's start, after each reply and after each compaction, with `compacting` while one runs, `auto` from Pi's state, and `compactAt` and `keepRecent` from Pi's compaction settings. Its result keeps the last reading. A stats answer for another session, or none, changes nothing and fails nothing.
+- A1. A Pi run's reading is Pi's own `contextUsage`: at its turn's start, after each reply and after each compaction, with `compacting` while one runs, `auto` from Pi's state, and `compactAt` and `keepRecent` from Pi's compaction settings. The end event clears the indicator immediately, even if the stats refresh fails. Success clears the old count and invalidates outstanding reads; cancellation or failure keeps the last count. A finished turn never saves a live indicator. A stats answer for another session, or none, changes nothing and fails nothing.
 - A2. A Claude Code run's reading has the latest reply's tokens, the window from the turn's result for its model, `compacting` from a `compacting` status until the compaction boundary, unknown tokens after the boundary until the next reply, and `auto` from Claude Code's setting. Its result keeps the last reading.
 - A3. While a run works, the snapshot carries its reading under `contexts`, by run id, and none once it no longer runs. A finished or waiting run's row carries its last reading as `context`, and a durable hobkin's summary carries its last turn's.
 - A4. A reading reads as Pi's footer: `45.2%/272k`, `?/272k` after a compaction, `Compacting…`, `123k` with no window, plain to 70%, a warning above 70% and trouble above 90%. The bar shows the fraction used, capped at full. An unknown count does not show a measured fill.
@@ -61,7 +61,7 @@ A durable hobkin's page and the page of an agent hobkin started show how full th
 
 ## Proof
 
-- A1. `packages/hobkin/test/cli-context-meter.test.mjs`, every test in it; `packages/hobkin/test/cli-harnesses.test.mjs` › "a Pi run reads its context as Pi's footer does, and its result keeps the last reading".
+- A1. `_specs/tla/durable/PiContextMeter.tla` models compaction events racing with stats reads and turn completion. `packages/hobkin/test/cli-context-meter.test.mjs`, every test in it; `packages/hobkin/test/cli-harnesses.test.mjs` › "a Pi run reads its context as Pi's footer does, and its result keeps the last reading".
 - A2. `host/test/claude-code-stream.test.ts` › "Claude's stream reads its context: each reply's tokens, the window from its result and each compaction"; `host/test/claude-code-harness.test.ts` › "a finished run reports its text, cost and tokens, and records its usage" and › "Claude Code compacts by itself unless its environment or its config turns it off".
 - A3. `packages/hobkin/test/cli-context-meter.test.mjs` › "the runtime keeps each working run's reading and lets it go when the run stops"; `packages/hobkin/test/cli-hobkins.test.mjs` › "a durable hobkin keeps its last turn's context reading, and its turn's reading is live while it works"; `packages/hobkin/test/cli-run-waits.test.mjs` › "a waiting run's row keeps how full its context was when it went to wait".
 - A4. `shared/test/context.test.ts`, every test in it.

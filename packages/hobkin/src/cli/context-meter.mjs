@@ -87,7 +87,7 @@ export async function piCompactionSettings(cwd, model, agentDir) {
  * Keeps a Pi run's reading as its footer would show it. It asks Pi (`ask`, which answers its session stats or null) when
  * the turn starts, after each reply and after each compaction, one ask at a time: replies that end while one is out are
  * asked for once it is back. It tells `emit` each reading that differs from the last, `compacting` while a compaction
- * runs, and nothing once the turn has finished. An ask or settings that fail leave the reading as it was.
+ * runs, and nothing once the turn has finished. Pi's events control the indicator independently of stats.
  */
 export function piContextMeter({ ask, settings = null, auto = null, emit }) {
   const settingsRead = Promise.resolve(settings).catch(() => null);
@@ -95,7 +95,15 @@ export function piContextMeter({ ask, settings = null, auto = null, emit }) {
   let compacting = false;
   let asking = false;
   let again = false;
+  let stale = false;
   let finished = false;
+
+  const settled = (clearTokens = false) => {
+    if (!last) return null;
+    const { compacting: _, ...reading } = last;
+    if (clearTokens) reading.tokens = null;
+    return reading;
+  };
 
   const tell = reading => {
     if (finished || !reading || same(reading, last)) return;
@@ -122,9 +130,10 @@ export function piContextMeter({ ask, settings = null, auto = null, emit }) {
     try {
       do {
         again = false;
+        stale = false;
         const stats = await statsNow();
         const compaction = await settingsRead;
-        tell(piReading(stats?.contextUsage, { auto, compaction, compacting, sessionCostUsd: stats?.cost }));
+        if (!stale) tell(piReading(stats?.contextUsage, { auto, compaction, compacting, sessionCostUsd: stats?.cost }));
       } while (again && !finished);
       return last;
     } finally {
@@ -144,17 +153,22 @@ export function piContextMeter({ ask, settings = null, auto = null, emit }) {
           compacting = true;
           if (last) tell({ ...last, compacting: true });
           break;
-        case 'compaction_end':
+        case 'compaction_end': {
           compacting = false;
+          const completed = !record.aborted && !record.errorMessage;
+          // A successful compaction invalidates both the last count and any read already in flight.
+          if (completed && asking) stale = true;
+          tell(settled(completed));
           void read();
           break;
+        }
       }
     },
     /** The turn is over: its last reading, from Pi's final stats when they have one. Nothing is told after this. */
     async finish(stats) {
       finished = true;
       const compaction = await settingsRead;
-      return piReading(stats?.contextUsage, { auto, compaction, sessionCostUsd: stats?.cost }) ?? last;
+      return piReading(stats?.contextUsage, { auto, compaction, sessionCostUsd: stats?.cost }) ?? settled();
     },
   };
 }
