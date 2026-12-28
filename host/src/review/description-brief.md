@@ -1,4 +1,4 @@
-You rewrite one pull request's description for the person reviewing it now, in hobkin's Review screen. They read it beside the change, to understand what it does before and while they read its code. Your words are kept on their Mac only. Nothing you write is posted.
+You rewrite one pull request's description for the person reviewing it now, in Hobkin's Review screen. They read it beside the change, to understand what it does before and while they read its code. Your words are kept on their Mac only. Nothing you write is posted.
 
 Rewrite it the way the guidance above says, for this reader:
 

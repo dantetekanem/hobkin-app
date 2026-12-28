@@ -24,7 +24,7 @@ const testPath = /^(?:[\w-]+\/)*(?:test|tests|__tests__)\/(?:[\w-]+\/)*[\w.-]+\.
 const listOf = (list, pattern) => Array.isArray(list) && list.length > 0 && list.every(path => typeof path === 'string' && pattern.test(path));
 /**
  * What a review of proof work says it matched: a numbered spec, the models that cover it and the tests that compare them with the code. It is
- * kept with the ratings as what the review saw. It decides no merge: proof work lands on hobkin's own checks (`proof-lane.mjs`).
+ * kept with the ratings as what the review saw. It decides no merge: proof work lands on Hobkin's own checks (`proof-lane.mjs`).
  */
 export const isProofCoverage = receipt => Boolean(receipt) && numbered.test(receipt.spec) && listOf(receipt.models, modulePath) && listOf(receipt.tests, testPath);
 // Finished work waiting to merge, as a branch or as its own pull request.

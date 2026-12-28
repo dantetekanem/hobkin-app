@@ -77,8 +77,6 @@ export function stageMacDevApp(
     CFBundleIdentifier: identifier,
     CFBundleExecutable: executable,
     CFBundlePackageType: 'APPL',
-    CFBundleName: 'hobkin',
-    CFBundleDisplayName: 'hobkin',
   }
   for (const [key, value] of Object.entries(metadata)) {
     run(['/usr/bin/plutil', '-insert', key, '-string', value, plist])

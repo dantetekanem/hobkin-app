@@ -54,7 +54,7 @@ test("the prompt fetches a pull request's head the way its code host keeps it", 
   const named: StackFacts = { ...OTHER, pull: { number: 183, address: 'https://code.example.invalid/them/rpg/pull/183', author: 'them', host: 'corp', fetch } }
   assert.match(stackPrompt(named), /fetch it with `git fetch ssh:\/\/git@code\.example\.invalid\/them\/rpg\.git refs\/changes\/183\/head`, which changes no branch/)
   assert.doesNotMatch(stackPrompt(named), /pull\/183\/head|git fetch origin/)
-  // A host whose ref hobkin cannot fill names no command.
+  // A host whose ref Hobkin cannot fill names no command.
   const unknown = stackPrompt({ ...named, pull: { ...named.pull!, fetch: null } })
   assert.match(unknown, /fetch it from corp with git, which changes no branch and no file/)
   assert.doesNotMatch(unknown, /git fetch/)
@@ -137,7 +137,7 @@ test('new stack requests obey the recorded admission model for every ownership a
   assert.equal(matchesAdmission(true, true, 1), false, 'a start after a recorded merge is incompatible')
 })
 
-test("only the window sends it: hobkin's own client tool neither lists nor runs it", async () => {
+test("only the window sends it: Hobkin's own client tool neither lists nor runs it", async () => {
   const { seat, started } = fakeSeat()
   const handlers = stackHandlers(seat)
   assert.equal('hobkin' in COMMANDS['review.stack'], false)

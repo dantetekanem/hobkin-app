@@ -27,7 +27,7 @@ const boardCache = new Map();
 const valueCache = new Map();
 
 /**
- * The board as the home holds it: hobkin's own sections when there is no file, and when the file can't be read, with
+ * The board as the home holds it: Hobkin's own sections when there is no file, and when the file can't be read, with
  * what is wrong. A widget that is not right is left out and named. `broken` says the file itself can't be read, and
  * `saved` is its list as written, what a removal keeps of the widgets it leaves.
  */
@@ -127,7 +127,7 @@ export function valueStamps(root) {
   return stamps;
 }
 
-/** The environment a widget's command gets: the caller's, with none of hobkin's own tokens, and hobkin's home. */
+/** The environment a widget's command gets: the caller's, with none of Hobkin's own tokens, and Hobkin's home. */
 export function widgetEnv(root, env = process.env, { fresh = false } = {}) {
   const theirs = Object.entries(env).filter(([name]) => !name.startsWith('HOBKIN_'));
   return { ...Object.fromEntries(theirs), HOBKIN_HOME: root, ...(fresh ? { HOBKIN_WIDGET_REFRESH: '1' } : {}) };
@@ -136,7 +136,7 @@ export function widgetEnv(root, env = process.env, { fresh = false } = {}) {
 const shellWord = value => `'${String(value).replaceAll("'", "'\\''")}'`;
 
 /**
- * A widget's command as bash runs it: with the Bun hobkin runs on, first on the PATH, so `hobkin` and
+ * A widget's command as bash runs it: with the Bun Hobkin runs on, first on the PATH, so `hobkin` and
  * `bun` in a widget never run on an older Bun a version manager put first. It is set in the command because a login
  * shell's profile puts its own folders first.
  */
@@ -155,7 +155,7 @@ function failureOf(result, { timedOut, timeoutMs }) {
 }
 
 /**
- * Runs a command widget once with `bash -lc`, in hobkin's home or its own folder, and gives what Home would show:
+ * Runs a command widget once with `bash -lc`, in Hobkin's home or its own folder, and gives what Home would show:
  * the body its output draws, or why it failed. Never throws for a command that fails.
  */
 export async function runWidget(root, widget, options = {}) {
@@ -405,7 +405,7 @@ const prompt = name => {
   return readVersioned(promptCache, file, () => readFileSync(file, 'utf8'), 16);
 };
 
-/** What every main and durable hobkin is told about Home's widgets. */
+/** What every main and durable Hobkin is told about Home's widgets. */
 export const widgetsPrompt = () => prompt('widgets');
 
 /** The whole guide `hobkin widgets guide` prints. */

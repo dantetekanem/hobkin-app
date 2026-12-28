@@ -3,12 +3,12 @@
  *
  * A note is taken on a step, and is about that step or about something more particular the reviewer was
  * on: a node, a wire, or a few lines in the code panel. It is a comment, kept for the verdict, or a
- * question, to discuss with hobkin. Everything here is pure, and the host can keep the same log.
+ * question, to discuss with Hobkin. Everything here is pure, and the host can keep the same log.
  */
 import { hashLines, indexLines, type LineSlice } from './lines.ts'
 import { WIRE_PHRASE, type AnchorSide, type Review, type ReviewEdge, type ReviewNode } from './types.ts'
 
-/** A comment is review feedback, kept for the verdict. A question is saved to discuss with hobkin. */
+/** A comment is review feedback, kept for the verdict. A question is saved to discuss with Hobkin. */
 export type NoteIntent = 'comment' | 'question'
 
 export type NoteTarget =
@@ -28,7 +28,7 @@ export interface Note {
   author: 'user' | 'hobkin'
   /** When it was written, in milliseconds. */
   at: number
-  /** When it was handed to hobkin, for a question. */
+  /** When it was handed to Hobkin, for a question. */
   sent?: number
 }
 
@@ -191,7 +191,7 @@ export function whereInWordsWith(index: ReviewWordIndex, note: Pick<Note, 'step'
 
 /**
  * Where a note was taken and what it is about, in words, so the note can be read without the graph:
- * by hobkin in the conversation, and by a work agent in a request for changes.
+ * by Hobkin in the conversation, and by a work agent in a request for changes.
  */
 export function whereInWords(review: Review, note: Pick<Note, 'step' | 'target'>): string {
   const at = review.story.findIndex((step) => step.id === note.step)
@@ -218,7 +218,7 @@ export function whereInWords(review: Review, note: Pick<Note, 'step' | 'target'>
 const NUMBER_WORD = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten']
 
 /**
- * The message that hands the reviewer's questions to hobkin: one message, the questions in the order of
+ * The message that hands the reviewer's questions to Hobkin: one message, the questions in the order of
  * the story, each with its step and target written out. Null when there is no question left to hand over.
  * Comments are not in it. They stay for the verdict.
  */

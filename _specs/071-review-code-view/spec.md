@@ -12,7 +12,7 @@
 
 ## Outcome
 
-A review can be read two ways. Graph is the review as it is today, with Story and Free Roam, its panel and hobkin's change review, and it is how a new installation opens reviews. Code is the change as a diff, one file at a time, the way pi-coder's `/diff` shows it: the changed files beside the diff, a cursor that walks the changed lines, comments and questions on lines, and the verdict along its bottom line. Code needs no change review: it opens on the diff, and only Graph starts hobkin's review. Both looks share the review's notes, so a comment written in one is there in the other. Settings › Reviews chooses the look a review opens in, and inside a review one key or the switch at the bottom moves between them. A review the user is in covers 98% of the window's width.
+A review can be read two ways. Graph is the review as it is today, with Story and Free Roam, its panel and Hobkin's change review, and it is how a new installation opens reviews. Code is the change as a diff, one file at a time, the way pi-coder's `/diff` shows it: the changed files beside the diff, a cursor that walks the changed lines, comments and questions on lines, and the verdict along its bottom line. Code needs no change review: it opens on the diff, and only Graph starts Hobkin's review. Both looks share the review's notes, so a comment written in one is there in the other. Settings › Reviews chooses the look a review opens in, and inside a review one key or the switch at the bottom moves between them. A review the user is in covers 98% of the window's width.
 
 The user, 2026-11-24: "i love the current review system that use graph, but i want it to be option a (default in new installations), option b should be a code diff like pi-coder do, with /diff, see how it works right now, the code is fantastic. will be comment/discuss, same UI, basically, and features. the setting will set the default in review, but from graph you can also open the code mode. and the review should even be larger in the left when open, right now it doesnt cover everything, should go to 98%".
 
@@ -31,11 +31,11 @@ The user, 2026-11-25, after trying it: "review should be only triggered in graph
 - I is free in the review: no key of the graph, the code panel, the panel or the proof uses it.
 - Escape in a code view opened from the graph goes back to the graph, where it was, once the note, the finder, the proof and a selection of several lines are closed. A code view the review opened in closes the review. A review left for another page keeps which it was.
 
-### What starts hobkin's review
+### What starts Hobkin's review
 
-- Graph starts hobkin's change review, as it always has: a review opened in Graph waits for it and shows its progress. Code opens on the diff as soon as the host has built the review's files, which asks no model, and starts no change review. A pull request opened in Code builds its diff by itself, with no "Start AI review" to press.
+- Graph starts Hobkin's change review, as it always has: a review opened in Graph waits for it and shows its progress. Code opens on the diff as soon as the host has built the review's files, which asks no model, and starts no change review. A pull request opened in Code builds its diff by itself, with no "Start AI review" to press.
 - Going from Code to Graph starts the change review of a finished change when none is ready or under way at the review's commit, and the graph shows its progress, beside the panel and over the switch's own row, until it is ready. On a pull request the graph offers Start AI review instead, as opening one in the graph does: a pull request is reviewed only once the user asks. While the graph waits, only I, O and P act. A change review already made, as the background makes one for each finished change, shows in both looks.
-- The host builds a review's graph and files alone with `review.prepare` and `changeReview: false`. A full ask joins such a build, queued or running, and starts the change review when the graph is drawn. The window's graph-only ask counts as the user's, so the line never drops it, and hobkin says nothing of it in the chat.
+- The host builds a review's graph and files alone with `review.prepare` and `changeReview: false`. A full ask joins such a build, queued or running, and starts the change review when the graph is drawn. The window's graph-only ask counts as the user's, so the line never drops it, and Hobkin says nothing of it in the chat.
 - In Code nothing sits in the corner over the code: no Refresh review, no run card, no Make it a stack. Refresh review would start the change review.
 
 ### The code view
@@ -62,15 +62,15 @@ The model is pi-coder 0.9.10's `/diff` (`src/ui/review-app.ts`, read on 2026-11-
 
 ### Notes
 
-- A note is a comment (C or N), a question to discuss with the agent (D) or a question asked of hobkin at once (H), in both looks. A comment and a question to discuss are kept for Talk to agent, as pi-coder's COMMENT and DISCUSS wait for its submit; a question for hobkin goes to hobkin's chat on Enter, as before. pi-coder's MODIFY is left out, since a review does not edit code (spec 008).
-- In the diff a note is about the selected lines, or the cursor's line when nothing more is selected. With the files focused it is about the file, through the review's first part in it. Its step, which says where it was taken when hobkin or an agent reads it, is the first step that shows those lines or that file, else the step the story is on.
-- The review's input, the same one as at the bottom of the graph, opens right under the lines, where pi-coder opens its editor: Comment, Discuss or Ask hobkin. Enter keeps a comment or a question to discuss, or asks hobkin; Shift+Enter starts a new line; Escape goes back to the code with the words kept. A note about the file opens it over the diff's first line, and in a code view that has not moved yet, that is the first file it shows. The input starts on Comment when nothing is being written.
+- A note is a comment (C or N), a question to discuss with the agent (D) or a question asked of Hobkin at once (H), in both looks. A comment and a question to discuss are kept for Talk to agent, as pi-coder's COMMENT and DISCUSS wait for its submit; a question for Hobkin goes to Hobkin's chat on Enter, as before. pi-coder's MODIFY is left out, since a review does not edit code (spec 008).
+- In the diff a note is about the selected lines, or the cursor's line when nothing more is selected. With the files focused it is about the file, through the review's first part in it. Its step, which says where it was taken when Hobkin or an agent reads it, is the first step that shows those lines or that file, else the step the story is on.
+- The review's input, the same one as at the bottom of the graph, opens right under the lines, where pi-coder opens its editor: Comment, Discuss or Ask Hobkin. Enter keeps a comment or a question to discuss, or asks Hobkin; Shift+Enter starts a new line; Escape goes back to the code with the words kept. A note about the file opens it over the diff's first line, and in a code view that has not moved yet, that is the first file it shows. The input starts on Comment when nothing is being written.
 - A saved note shows beside its first line, in a column of the gutter that is always kept: a square for a comment, a diamond in the question color for a question. C or D with the cursor in lines that carry a note of that kind opens that note to change. The graph's panel still lists every note, and choosing one there shows its lines in the code view.
 
 ### The verdict
 
 - Send fixes is Talk to agent (X). On a finished change it gives the change's agent the comments and the questions to discuss, numbered through, each kind under its own heading when there are both (comments to act on, questions to answer in words), as pi-coder's local review goes to its agent. Both are marked sent.
-- A pull request offers Approve, Approve and merge, Publish comments, Request changes, Talk to agent and Remove, someone else's too but for merging and closing. Publish comments and Request changes post one review on GitHub with the user's comments, their grammar checked first by the host's two passes, as pi-coder's: a correction that is only grammar is made, and one that could change the meaning is shown apart, with Use it to change the user's comment to it and show the choice again. Talk to agent hands the questions to discuss to hobkin in one message, at once; the comments stay for the pull request.
+- A pull request offers Approve, Approve and merge, Publish comments, Request changes, Talk to agent and Remove, someone else's too but for merging and closing. Publish comments and Request changes post one review on GitHub with the user's comments, their grammar checked first by the host's two passes, as pi-coder's: a correction that is only grammar is made, and one that could change the meaning is shown apart, with Use it to change the user's comment to it and show the choice again. Talk to agent hands the questions to discuss to Hobkin in one message, at once; the comments stay for the pull request.
 - X presses Talk to agent wherever the verdict is. In the code view the verdict is the panel's own, in a row at the right of the bottom line, and what a choice will do shows over the line.
 
 ### Seen
@@ -88,7 +88,7 @@ The model is pi-coder 0.9.10's `/diff` (`src/ui/review-app.ts`, read on 2026-11-
 ## Out of scope
 
 - pi-coder's MODIFY, canned comments (`t`), search inside the diff (`/` here is the finder), line wrap, the tree of folders and the order switch, hidden locale files, the panes toggled by digits, and pull request threads.
-- How notes leave with a verdict, and what hobkin is told: unchanged but for Talk to agent, above.
+- How notes leave with a verdict, and what Hobkin is told: unchanged but for Talk to agent, above.
 - The host's background reviews (spec 058): they still review each finished change in its turn, whatever look the window opens in.
 - The graph's code panel: unchanged.
 
@@ -104,10 +104,10 @@ The model is pi-coder 0.9.10's `/diff` (`src/ui/review-app.ts`, read on 2026-11-
 - A8. A review the user is in covers 98% of the window's width, in both looks, with a strip of the chat left in view.
 - A9. A review left for another page comes back in the same look, on the same file.
 - A10. Escape in a code view opened from the graph goes back to the graph; in one the review opened in, it closes the review.
-- A11. C keeps a comment, D keeps a question to discuss, H asks hobkin at once. Talk to agent on a finished change sends the comments and the questions to discuss, and both are marked sent.
-- A12. The code view shows no review panel. Its bottom line has the verdict at its right; on a pull request, there and in the graph's panel, Publish comments and Request changes are offered, and Talk to agent hands the questions to hobkin.
+- A11. C keeps a comment, D keeps a question to discuss, H asks Hobkin at once. Talk to agent on a finished change sends the comments and the questions to discuss, and both are marked sent.
+- A12. The code view shows no review panel. Its bottom line has the verdict at its right; on a pull request, there and in the graph's panel, Publish comments and Request changes are offered, and Talk to agent hands the questions to Hobkin.
 - A13. Publish comments shows the grammar corrections it did not make, and Use it changes the user's comment to one.
-- A14. A review opened in Code shows the diff without starting hobkin's change review. Opened in Graph, or switched to it, the review starts it when none is ready or under way.
+- A14. A review opened in Code shows the diff without starting Hobkin's change review. Opened in Graph, or switched to it, the review starts it when none is ready or under way.
 
 ## Proof
 

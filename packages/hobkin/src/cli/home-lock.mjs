@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import lockfile from 'proper-lockfile';
 
 /**
- * hobkin's lock on a home, so one process runs hobkin in it at a time. The holder refreshes it every 10 seconds, and a
+ * Hobkin's lock on a home, so one process runs Hobkin in it at a time. The holder refreshes it every 10 seconds, and a
  * lock nobody refreshed for 5 minutes is free. A holder killed outright, as a host is when it does not close in time,
  * never lets go, and its home used to stay shut for those 5 minutes. So the holder writes down its process and which
  * lock it took, and a lock whose holder no longer runs is taken over at once.

@@ -226,9 +226,9 @@ export interface VoiceState {
   setAgentReadback: (readback: AgentReadback) => void
   readAgentReply: () => void
   togglePause: () => void
-  /** Stops hobkin's voice. What the user asked for goes on. */
+  /** Stops Hobkin's voice. What the user asked for goes on. */
   interrupt: () => void
-  /** Stops hobkin's voice and the work the user asked for. */
+  /** Stops Hobkin's voice and the work the user asked for. */
   cancel: () => void
   end: () => void
   setVoice: (voice: VoiceName) => void

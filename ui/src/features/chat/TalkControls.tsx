@@ -20,7 +20,7 @@ export interface SendButtonProps {
   onDirectSend?: (event: MouseEvent<HTMLButtonElement>) => void
   /** What the box's sending keys do (`composer-keys.ts`), for the list's entries: Enter steers, Alt+Enter follows up, Control+Command+Enter interrupts. */
   onSendKey: (action: 'send' | 'follow-up' | 'interrupt') => void
-  /** What the button sends to and stops, for a screen reader: "Send", "Stop hobkin", "Stop this agent". */
+  /** What the button sends to and stops, for a screen reader: "Send", "Stop Hobkin", "Stop this agent". */
   sendLabel?: string
   stopLabel?: string
   /** The button's size, where a page's box is larger than the main chat's. */
@@ -41,7 +41,7 @@ const LOOK = {
  * Send, and Stop while a turn runs, in the same place and size, so nothing moves when it swaps. Its hover lists the keys
  * for each, and while a turn runs each entry of that list does what its keys do.
  */
-export function SendButton({ turnRunning, canSend, stopping, onStop, onSendKey, onDirectSend, sendLabel = 'Send', stopLabel = 'Stop hobkin', className }: SendButtonProps) {
+export function SendButton({ turnRunning, canSend, stopping, onStop, onSendKey, onDirectSend, sendLabel = 'Send', stopLabel = 'Stop Hobkin', className }: SendButtonProps) {
   const icon = 'col-start-1 row-start-1 transition-[opacity,transform] duration-[140ms] ease-out'
   const look = turnRunning ? 'stop' : canSend ? 'ready' : 'empty'
   return (

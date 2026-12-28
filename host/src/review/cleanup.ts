@@ -2,7 +2,7 @@
  * Cleaning up the reviews the home keeps (spec 058, A9). Of each change, the review at the commit the change is at stays
  * whole, and so does the next newest by when it was built; an older one keeps its change review's summary, progress and
  * usage, which the numbers read, and loses its review, its files, its meta and the change review's other known files. A
- * change hobkin closed or merged loses all of that once nothing of it was written for thirty days. A review tree the host
+ * change Hobkin closed or merged loses all of that once nothing of it was written for thirty days. A review tree the host
  * moved aside as broken goes after seven days, through git when git still has it, and only when git removes it without
  * losing anything: one with changes or untracked files, or locked, is left and the log says git's reason. Nothing being
  * built, or read in the last day, is touched. It never follows a link, never leaves the home's reviews and review-trees folders, and leaves
@@ -138,7 +138,7 @@ async function refusalOf(tree: string, locked: boolean): Promise<string | null> 
 export interface CleanUp {
   root: string
   now: number
-  /** Whether hobkin closed or merged a change, or no longer has it. */
+  /** Whether Hobkin closed or merged a change, or no longer has it. */
   closed: (target: ReviewTarget) => boolean | Promise<boolean>
   /** The commit a change is at now, whose review always stays whole. */
   headOf?: (target: ReviewTarget) => string | null | Promise<string | null>

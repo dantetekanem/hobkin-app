@@ -31,7 +31,7 @@ test('a project never checked offers Run readiness, and one checked offers Check
   const ready = rowOf({ ready: true, needs: [], work: 'landed', checkedAt: '2026-11-20T09:30:00Z' })
   assert.deepEqual([ready.state, ready.tone, ready.action, ready.canRun, ready.checked], ['Ready', 'ok', 'Check again', true, 'Checked today 09:30'])
 
-  // What holds YOLO mode back is hobkin's own words.
+  // What holds YOLO mode back is Hobkin's own words.
   const held = rowOf({ needs: ['Tests: its PR waits for your merge.', 'Rollback: waits on you: Keep two releases.'], work: 'landed', checkedAt: '2026-11-19T09:30:00Z' })
   assert.deepEqual([held.state, held.tone, held.detail, held.action, held.canRun], ['Being set up', 'warn', 'Tests: its PR waits for your merge. Rollback: waits on you: Keep two releases.', 'Check again', true])
 
@@ -86,7 +86,7 @@ test("readiness that runs or waits for the user's yes cannot be started again, a
   assert.match(rowOf({ work: 'queued' }, false).detail, /once work mode is on/)
 })
 
-test('an older hobkin that does not say where readiness work stands still offers to run it', () => {
+test('an older Hobkin that does not say where readiness work stands still offers to run it', () => {
   const { work: _work, checkedAt: _checkedAt, ...older } = project()
   const row = readinessRow(older, { workOn: true, now: NOW, zone: 'UTC' })
   assert.deepEqual([row.action, row.canRun], ['Run readiness', true])
@@ -104,7 +104,7 @@ const card = (choices: FinishedChange['choices'], change: Partial<FinishedChange
 const groups = (name: FinishedGroupName, change: FinishedChange): FinishedGroup[] => [{ name, heading: '', why: null, action: null, changes: [change] }]
 const MERGE = [{ value: 'diff', label: 'Show the diff' }, { value: 'merge', label: 'Merge it' }] as FinishedChange['choices']
 
-test("readiness that waits for the user's yes says it on its own row when hobkin rates its branch ready to merge", () => {
+test("readiness that waits for the user's yes says it on its own row when Hobkin rates its branch ready to merge", () => {
   const waits = project({ work: 'waiting', item: 'r1' })
   const change = card(MERGE)
   const found = waitingChange(waits, groups('merge', change))
@@ -127,7 +127,7 @@ test('readiness whose branch needs the user opens its card on Work instead of me
   }
 })
 
-test("a project's YOLO report is the one hobkin lists as that project's yolo work", () => {
+test("a project's YOLO report is the one Hobkin lists as that project's yolo work", () => {
   const reports = [
     { id: 'run:1', scheduleId: 'work.api.do' },
     { id: 'yolo:web:1', scheduleId: 'work.web.yolo' },
@@ -211,7 +211,7 @@ test('a card says its verdict in a line, each holding setting once with its coun
   })
   assert.equal(card.verdict.text, 'Holding 4: pull requests off, left a note')
   assert.deepEqual(card.blockers.map(({ key, text, count }) => [key, text, count]), [
-    ['setting:mergePulls', "Merge hobkin's own pull requests: off", 2],
+    ['setting:mergePulls', "Merge Hobkin's own pull requests: off", 2],
     ['setting:leftNoteMayMerge', 'A change whose run left a note for me may merge: off', 1],
     ['setting:lowestRate', 'Lowest general rate: 8', 1],
   ].map(([key, text, count]) => [key, String(text).replace("'", '\u2019'), count]))

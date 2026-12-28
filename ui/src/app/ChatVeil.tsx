@@ -99,7 +99,7 @@ export function ChatVeil() {
   )
 }
 
-/** A row of the list. `when` says "Now" for the conversation hobkin is in, which holds what `/clear` hid. */
+/** A row of the list. `when` says "Now" for the conversation Hobkin is in, which holds what `/clear` hid. */
 interface Listed {
   source?: HistoryEntry['source']
   id: string
@@ -111,7 +111,7 @@ interface Listed {
 const reason = (error: unknown) => (error instanceof Error ? error.message : String(error))
 /** A host started before History existed refuses its commands by name. Say what to do instead of the refusal. */
 const listingRefusal = (error: unknown) =>
-  /no command named "?history\./i.test(reason(error)) ? 'History needs hobkin to restart once: the running host is older than History.' : reason(error)
+  /no command named "?history\./i.test(reason(error)) ? 'History needs Hobkin to restart once: the running host is older than History.' : reason(error)
 
 /** With no host, a row opens the chat's own sample conversation. */
 const SAMPLE: HistoryViewProps['conversation'] = {
@@ -191,7 +191,7 @@ function Conversations({ onClose }: { onClose: () => void }) {
         if (!stillSelected()) return
         // An unavailable session remains readable from History.
         const message = reason(error)
-        settle({ error: /no command named "?hobkin\.reopen/i.test(message) ? 'Restart hobkin to continue this conversation from History.' : message })
+        settle({ error: /no command named "?hobkin\.reopen/i.test(message) ? 'Restart Hobkin to continue this conversation from History.' : message })
       }
     }
     runCommand('history.open', { id: chosen.id, ...(readOnly ? { discoveryOnly: true } : {}) }).then(

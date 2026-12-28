@@ -25,21 +25,21 @@ function world(overrides: CatchUpRuntime = {}) {
   return { calls, refreshed, handlers: make(runtime), without: make({}) }
 }
 
-test("a read passes hobkin's settings through", async () => {
+test("a read passes Hobkin's settings through", async () => {
   const { handlers, calls, refreshed } = world()
   assert.deepEqual(await runCommand(handlers, 'reports.catchup.read', {}), { ok: true, value: state })
   assert.deepEqual(calls, [['read', '/root']])
   assert.deepEqual(refreshed, [])
 })
 
-test("a change passes the user's words to hobkin, answers hobkin's settings and reads hobkin again", async () => {
+test("a change passes the user's words to Hobkin, answers Hobkin's settings and reads Hobkin again", async () => {
   const { handlers, calls, refreshed } = world()
   assert.deepEqual(await runCommand(handlers, 'reports.catchup.set', { daily: null, pileUp: 12 }), { ok: true, value: { ...state, daily: null, pileUp: 12 } })
   assert.deepEqual(calls, [['set', '/root', { daily: null, pileUp: 12 }]])
   assert.deepEqual(refreshed, ['refresh'])
 })
 
-test("a change hobkin refuses is passed on in its words, and refreshes nothing", async () => {
+test("a change Hobkin refuses is passed on in its words, and refreshes nothing", async () => {
   const { handlers, refreshed } = world({
     setCatchUp: () => {
       throw Error('The daily time is HH:MM, such as 08:00.')
@@ -49,14 +49,14 @@ test("a change hobkin refuses is passed on in its words, and refreshes nothing",
   assert.deepEqual(refreshed, [])
 })
 
-test("a run hands hobkin its application, passes hobkin's line on and reads hobkin again", async () => {
+test("a run hands Hobkin its application, passes Hobkin's line on and reads Hobkin again", async () => {
   const { handlers, calls, refreshed } = world()
   assert.deepEqual(await runCommand(handlers, 'reports.catchup.run', {}), { ok: true, value: { message: 'Catching up on 3 reports.' } })
   assert.deepEqual(calls, [['start', '/root', true]])
   assert.deepEqual(refreshed, ['refresh'])
 })
 
-test("a run hobkin refuses is passed on in its words", async () => {
+test("a run Hobkin refuses is passed on in its words", async () => {
   const { handlers } = world({
     startCatchUp: () => {
       throw Error('The fast tier has no model yet.')
@@ -65,15 +65,15 @@ test("a run hobkin refuses is passed on in its words", async () => {
   assert.deepEqual(await runCommand(handlers, 'reports.catchup.run', {}), { ok: false, error: { code: 'failed', message: 'The fast tier has no model yet.' } })
 })
 
-test('a hobkin without the module answers unavailable for all three', async () => {
+test('a Hobkin without the module answers unavailable for all three', async () => {
   const { without } = world()
-  const unavailable = { ok: false, error: { code: 'unavailable', message: 'This hobkin cannot write a catch-up yet. Update hobkin.' } }
+  const unavailable = { ok: false, error: { code: 'unavailable', message: 'This Hobkin cannot write a catch-up yet. Update Hobkin.' } }
   assert.deepEqual(await runCommand(without, 'reports.catchup.read', {}), unavailable)
   assert.deepEqual(await runCommand(without, 'reports.catchup.set', { pileUp: 8 }), unavailable)
   assert.deepEqual(await runCommand(without, 'reports.catchup.run', {}), unavailable)
 })
 
-test("hobkin's client tool lists the read and the run, never the change, and runs them through the host", async () => {
+test("Hobkin's client tool lists the read and the run, never the change, and runs them through the host", async () => {
   const { handlers, calls } = world()
   const tool = createClientTool({ run: (name, args) => runCommand(handlers, name, args) })
   const listed = ((await tool.execute('1', { action: 'list' })).details as { name: string }[]).map((command) => command.name)

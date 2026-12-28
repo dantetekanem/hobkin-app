@@ -74,7 +74,7 @@ test('kept drafts wait in a list, newest first, and one opened again is the one 
   assert.deepEqual(draft.kept.map(({ id }) => id), ['a'])
   assert.equal(after(draft, { type: 'draft-opened', id: 'gone', at: 700, keepAs: 'f' }), draft, 'a draft that is not there opens nothing')
 
-  // Only the words survive a reload: images are files hobkin holds for this session.
+  // Only the words survive a reload: images are files Hobkin holds for this session.
   const withPicture = { ...draft, kept: [{ id: 'x', text: 'With a picture', at: 1, attachments: [picture] }] }
   assert.deepEqual(storedDraft(withPicture).kept, [{ id: 'x', text: 'With a picture', at: 1, attachments: [] }])
 
@@ -111,7 +111,7 @@ test('up in an empty message walks back through what the user sent', () => {
   assert.deepEqual(after(emptyDraft, ...write('Again'), ...write('Again')).sent, ['Again'])
 })
 
-test('what hobkin kept of the words it never read goes ahead of the draft once, and a reload does not add it again', () => {
+test('what Hobkin kept of the words it never read goes ahead of the draft once, and a reload does not add it again', () => {
   const words = [{ id: 'u1', text: 'Check the budget' }, { id: 'u2', text: 'And the taxes' }]
   const back = after({ ...emptyDraft, text: 'half a thought' }, { type: 'returned', words })
   assert.equal(back.text, 'Check the budget\n\nAnd the taxes\n\nhalf a thought')
@@ -123,7 +123,7 @@ test('what hobkin kept of the words it never read goes ahead of the draft once, 
   assert.equal(later.text, `Then the rent\n\n${back.text}`)
 })
 
-test('what hobkin never read returns to the input, and what it stored leaves the outbox', () => {
+test('what Hobkin never read returns to the input, and what it stored leaves the outbox', () => {
   assert.equal(draftAfterStop(['Only weekdays', 'And skip Friday'], 'half a thought'), 'Only weekdays\n\nAnd skip Friday\n\nhalf a thought')
   assert.equal(draftAfterStop([], 'half a thought'), 'half a thought')
 
@@ -131,7 +131,7 @@ test('what hobkin never read returns to the input, and what it stored leaves the
   assert.equal(stopped.text, 'Only weekdays\n\nhalf a thought')
 
   const sentAt = Date.parse('2026-11-09T14:00:00Z')
-  const stored = (id: string, at: string): ChatMessage => ({ id, role: 'user', content: 'whatever hobkin kept of it', at })
+  const stored = (id: string, at: string): ChatMessage => ({ id, role: 'user', content: 'whatever Hobkin kept of it', at })
   const waiting: Outbox = {
     entries: [
       { id: 1, text: 'One', at: sentAt, accepted: true },
@@ -148,13 +148,13 @@ test('what hobkin never read returns to the input, and what it stored leaves the
   assert.deepEqual(one.entries.map(({ text }) => text), ['Two'])
   assert.deepEqual(one.delivered, ['u1'])
 
-  // A message hobkin took that never showed leaves when the turn ends. One it has not taken yet stays.
+  // A message Hobkin took that never showed leaves when the turn ends. One it has not taken yet stays.
   const ended = settleOutbox({ entries: waiting.entries, delivered: [] }, [], false)
   assert.deepEqual(ended.entries.map(({ text }) => text), ['Two'])
   assert.equal(settleOutbox(emptyOutbox, [stored('u1', '2026-11-09T14:00:02Z')], false), emptyOutbox)
 })
 
-test('a file hobkin would not take is refused before it is sent anywhere, with the limit in the message', async () => {
+test('a file Hobkin would not take is refused before it is sent anywhere, with the limit in the message', async () => {
   const { attachmentRefusal } = await import('../src/features/chat/attachments.ts')
   const limits = { images: 4, imageBytes: 64 * 1024 * 1024 }
   const file = (name: string, type: string, size = 1000) => ({ name, type, size })
@@ -164,14 +164,14 @@ test('a file hobkin would not take is refused before it is sent anywhere, with t
   assert.match(attachmentRefusal(file('notes.pdf', 'application/pdf'), 0, limits) ?? '', /PNG, JPEG, GIF and WebP/)
   assert.match(attachmentRefusal(file('vector.svg', 'image/svg+xml'), 0, limits) ?? '', /PNG, JPEG, GIF and WebP/)
   assert.match(attachmentRefusal(file('fifth.png', 'image/png'), 4, limits) ?? '', /4 images/)
-  // Without a live hobkin there are no limits to go by, and nothing to attach to.
+  // Without a live Hobkin there are no limits to go by, and nothing to attach to.
   assert.match(attachmentRefusal(file('picture.png', 'image/png'), 0, null) ?? '', /hobkin/)
 })
 
-test('an image is part of the draft from the moment it is chosen, and can go once hobkin holds it', () => {
+test('an image is part of the draft from the moment it is chosen, and can go once Hobkin holds it', () => {
   const chosen: Attachment = { id: 'local:1', name: 'chart.png', mimeType: 'image/png', preview: 'blob:chart' }
   let draft = after(emptyDraft, { type: 'attached', attachment: chosen })
-  assert.equal(draft.attachments[0]?.handle, undefined, 'still on its way to hobkin')
+  assert.equal(draft.attachments[0]?.handle, undefined, 'still on its way to Hobkin')
 
   draft = after(draft, { type: 'uploaded', id: 'local:1', handle: 'host-7' })
   assert.deepEqual(draft.attachments, [{ ...chosen, handle: 'host-7' }])

@@ -64,9 +64,9 @@ function Trigger({ name, on, disabled, onTurn, children, says }: { name: string;
 }
 
 /**
- * Catch-up (069-report-catch-up): hobkin writes one short report over the unread reports no catch-up has covered,
- * daily at a time and when they pile up. Both triggers are hobkin's, read when the tile mounts; with no host the tile
- * shows hobkin's defaults. A trigger that is off keeps its value, so turning it on again brings it back. The line under
+ * Catch-up (069-report-catch-up): Hobkin writes one short report over the unread reports no catch-up has covered,
+ * daily at a time and when they pile up. Both triggers are Hobkin's, read when the tile mounts; with no host the tile
+ * shows Hobkin's defaults. A trigger that is off keeps its value, so turning it on again brings it back. The line under
  * the triggers always holds one line, so a problem that shows there moves nothing.
  */
 export function CatchUpTile() {
@@ -82,7 +82,7 @@ export function CatchUpTile() {
   const shown = hasHost && read ? read : SAMPLE_CATCH_UP
   const disabled = !hasHost || read === null
   const { change, turnDaily, turnPile } = useCatchUp.getState()
-  const line = !hasHost ? 'Sample values. hobkin keeps these, and the host is not connected.' : problem ?? (read ? statusLine(read) : "Reading hobkin's catch-up…")
+  const line = !hasHost ? 'Sample values. Hobkin keeps these, and the host is not connected.' : problem ?? (read ? statusLine(read) : "Reading Hobkin's catch-up…")
 
   return (
     <Tile name="Catch-up" value={catchUpValue(shown)} className="col-span-3 @max-[820px]:col-span-2">
@@ -100,7 +100,7 @@ export function CatchUpTile() {
             onSave={(daily) => void change({ daily })}
           />
         </Trigger>
-        <Trigger name="Catch-up when reports pile up" on={shown.pileUp !== null} disabled={disabled} onTurn={(on) => void turnPile(on)} says="hobkin counts them each time a report finishes.">
+        <Trigger name="Catch-up when reports pile up" on={shown.pileUp !== null} disabled={disabled} onTurn={(on) => void turnPile(on)} says="Hobkin counts them each time a report finishes.">
           When
           <Field
             label="Unread reports that start a catch-up"

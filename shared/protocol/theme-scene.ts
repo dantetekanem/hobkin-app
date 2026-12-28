@@ -94,5 +94,5 @@ export interface SceneReport {
   words?: string
 }
 
-/** What became of the scene of the theme on now, for hobkin to read after it set one. Null when the theme has none. */
+/** What became of the scene of the theme on now, for Hobkin to read after it set one. Null when the theme has none. */
 export type SceneState = { id: string; state: 'waiting' | 'drawing' | 'stopped'; words: string | null } | null

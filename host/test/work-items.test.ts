@@ -19,17 +19,17 @@ function homeWithProject(t: TestContext) {
   return { root, slug }
 }
 
-/** An item hobkin filed from a GitHub issue, by its own issue action, and one filed by hand. */
+/** An item Hobkin filed from a GitHub issue, by its own issue action, and one filed by hand. */
 function fileBoth(root: string, slug: string) {
   const { id: fromIssue } = addIssue(root, slug, { repo: 'acme/web', number: 75, title: 'Idle then hide sends no stop', url: 'https://github.com/acme/web/issues/75' })
   const { id: byHand } = fileItem(root, slug, { key: 'by-hand', kind: 'improvement', title: 'Tidy the cart', brief: 'Tidy the cart.' })
   return { fromIssue, byHand }
 }
 
-/** hobkin's work status as its snapshot carries it, with only what a test needs to say. */
+/** Hobkin's work status as its snapshot carries it, with only what a test needs to say. */
 const status = (rest: Record<string, unknown> = {}) => ({ enabled: true, folder: '/Users/someone/code', agents: 2, agentsAllowed: 2, queued: 0, plan: [], projects: [], ...rest })
 
-/** A row of hobkin's finished work (`readyRow` in its `src/cli/work/reads.mjs`), as `waiting.branches` and `waiting.yours` carry it. */
+/** A row of Hobkin's finished work (`readyRow` in its `src/cli/work/reads.mjs`), as `waiting.branches` and `waiting.yours` carry it. */
 const finished = (slug: string, item: string, rest: Record<string, unknown> = {}) => ({
   slug,
   project: 'web',
@@ -130,7 +130,7 @@ test('a finished branch whose run left a note is a Left for you card: the note w
   assert.match(card!.yes, /nothing merges/i, 'the card says what closing it does')
   assert.equal(card!.head, leftOne.head, 'Review opens it at the commit the card shows')
 
-  // With a pull request, it can be opened there too. A branch hobkin already lists in a group is not shown twice.
+  // With a pull request, it can be opened there too. A branch Hobkin already lists in a group is not shown twice.
   const withPr = workReader(() => root)({
     work: status(),
     waiting: {
@@ -163,7 +163,7 @@ test('ordinary finished cards, including a Left for you card, stay observable wi
   )
 })
 
-test('a stack is sent whole: a layer hobkin did not list, such as one an agent went back to, is a card made from its item, with no merge', (t) => {
+test('a stack is sent whole: a layer Hobkin did not list, such as one an agent went back to, is a card made from its item, with no merge', (t) => {
   const { root, slug } = homeWithProject(t)
   const { id: bottom } = fileItem(root, slug, { key: 'layer-1', kind: 'fix', title: 'Remove the dead planner', brief: 'Evidence.' })
   updateItem(root, slug, bottom, { state: 'branch', branch: 'stack/split/1-remove', summary: 'Removes the planner nothing calls.', proof: 'pnpm test passes', pr: 'https://github.com/acme/web/pull/196' })
@@ -187,14 +187,14 @@ test('a stack is sent whole: a layer hobkin did not list, such as one an agent w
     { title: first!.title, branch: first!.branch, pr: first!.pr, about: first!.about, proof: first!.proof },
     { title: 'Remove the dead planner', branch: 'stack/split/1-remove', pr: 'https://github.com/acme/web/pull/196', about: 'Removes the planner nothing calls.', proof: 'pnpm test passes' },
   )
-  assert.equal(first!.reason, 'hobkin is getting it ready to merge.')
-  assert.deepEqual(first!.choices.map(({ value }) => value), ['diff', 'open'], 'it can be read, and has no yes while hobkin does not offer it')
+  assert.equal(first!.reason, 'Hobkin is getting it ready to merge.')
+  assert.deepEqual(first!.choices.map(({ value }) => value), ['diff', 'open'], 'it can be read, and has no yes while Hobkin does not offer it')
   assert.deepEqual(toPrepare(work).map(({ id }) => id).toSorted(), [`change:${slug}:${bottom}`, `change:${slug}:${above}`, `change:${slug}:${top}`].toSorted(), 'and existing review results can be read for every layer')
 
-  // A layer hobkin lists itself is never made twice, and a stack with every layer listed is left as it came.
+  // A layer Hobkin lists itself is never made twice, and a stack with every layer listed is left as it came.
   const whole = workReader(() => root)({ work: status(), waiting: { branches: [finished(slug, bottom, { stack: place(1, null) }), ...layersAbove], yours: [] } })
   assert.deepEqual(cards(whole).map(({ item }) => item), [bottom, above, top])
-  assert.equal(cards(whole)[0]!.reason.startsWith('hobkin is'), false)
+  assert.equal(cards(whole)[0]!.reason.startsWith('Hobkin is'), false)
 
   // A layer being updated is represented by the update row, not twice.
   const handedOff = workReader(() => root)({ work: status({ closing: [{ ...closing[0]!, doing: 'refreshing it for review' }] }), waiting: { branches: layersAbove, yours: [] } })
@@ -206,7 +206,7 @@ test('a stack is sent whole: a layer hobkin did not list, such as one an agent w
 
   // With nothing said of what is being done to it, the card still says why it has no merge.
   const unsaid = workReader(() => root)({ work: status(), waiting: { branches: layersAbove, yours: [] } })
-  assert.equal(cards(unsaid)[0]!.reason, 'hobkin is not offering it to merge right now.')
+  assert.equal(cards(unsaid)[0]!.reason, 'Hobkin is not offering it to merge right now.')
 })
 
 test('updates for review stay visible while a worker or the main agent owns them', (t) => {
@@ -232,10 +232,10 @@ test('updates for review stay visible while a worker or the main agent owns them
       [`${slug}:${byHand}`, null, true, null],
     ],
   )
-  assert.deepEqual(workReader(() => root)({ work: status(), waiting: null })!.merging, [], 'a hobkin that lists nothing closing has nothing merging')
+  assert.deepEqual(workReader(() => root)({ work: status(), waiting: null })!.merging, [], 'a Hobkin that lists nothing closing has nothing merging')
 })
 
-test('the items are read once for each snapshot of the work, and a home that cannot be read leaves the work as hobkin drew it', (t) => {
+test('the items are read once for each snapshot of the work, and a home that cannot be read leaves the work as Hobkin drew it', (t) => {
   const { root, slug } = homeWithProject(t)
   const { fromIssue } = fileBoth(root, slug)
   let reads = 0
@@ -251,7 +251,7 @@ test('the items are read once for each snapshot of the work, and a home that can
   assert.notEqual(read({ ...snapshot, work: status({ plan: [planRow(slug, fromIssue)] }) }), first, 'new work is read again')
 
   const unreadable = workReader(() => {
-    throw new Error('hobkin is not open')
+    throw new Error('Hobkin is not open')
   })(snapshot)
   assert.deepEqual(
     unreadable!.finished.map(({ name, changes }) => [name, changes.map(({ key }) => key)]),

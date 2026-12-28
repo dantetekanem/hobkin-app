@@ -153,7 +153,7 @@ test('the weekly review shows in Chat as Hobkin speaking, once', async t => {
 test('a repeated harness failure shows in Chat as one quiet line, once, and never folds into finished work', async t => {
   const h = fixture(t);
   const { app } = await openApp(t, h);
-  const line = 'hobkin\'s own harness: errors on screen from Send, 3 times in a day.';
+  const line = 'Hobkin\'s own harness: errors on screen from Send, 3 times in a day.';
   writeMode(h.root, { harnessLines: [{ key: 'harness:error:send', line, at: new Date().toISOString() }] });
 
   await app.refresh();

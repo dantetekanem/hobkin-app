@@ -40,9 +40,9 @@ The site defines status colors for dark terminal panels only. Light mode needs d
 
 ### Mapping to shadcn tokens
 
-shadcn's `accent` means a quiet hover surface, which is not hobkin's yellow. The yellow maps to `primary`.
+shadcn's `accent` means a quiet hover surface, which is not Hobkin's yellow. The yellow maps to `primary`.
 
-| shadcn token | hobkin token |
+| shadcn token | Hobkin token |
 | --- | --- |
 | `background` / `foreground` | `bg` / `text` |
 | `card`, `popover` (and their foregrounds) | `surface` / `text` |
@@ -104,7 +104,7 @@ shadcn/ui components, added as they are needed: button, input, textarea, tabs, t
 - Named speeds: press 140ms, hover and small exits 160ms, small enters 220ms, theme color 450ms as on the site. Small feedback stays under 300ms. Things that travel, such as screens, panels and the camera, take 400 to 650ms and ride springs. An exit is faster than its enter.
 - Curves for non-spring movement: a strong ease-out `cubic-bezier(0.23, 1, 0.32, 1)` for things entering or leaving, a strong ease-in-out `cubic-bezier(0.77, 0, 0.175, 1)` for things moving on screen, and `cubic-bezier(0.32, 0.72, 0, 1)` for sheets. Nothing eases in.
 - Nothing enters from nothing. An entrance starts at 96% size and transparent.
-- Movement is generous. The user rejected a small shift and fade as lacking movement. A screen crosses the whole canvas and settles on a spring: sideways along the menu, up and down into and out of an agent from the agents list. Moving from one agent to another keeps the canvas and its Stop Agent and Force Stop buttons in place: the hobkin passes sideways, as the menu's marker does, and the agent's name and work cross-fade (the user, 2026-11-12). The screen that comes pushes the one leaving off the canvas, and that one goes as it was: nothing on it fades or is drawn again. The pieces of the new screen land one after another, the largest first.
+- Movement is generous. The user rejected a small shift and fade as lacking movement. A screen crosses the whole canvas and settles on a spring: sideways along the menu, up and down into and out of an agent from the agents list. Moving from one agent to another keeps the canvas and its Stop Agent and Force Stop buttons in place: the Hobkin passes sideways, as the menu's marker does, and the agent's name and work cross-fade (the user, 2026-11-12). The screen that comes pushes the one leaving off the canvas, and that one goes as it was: nothing on it fades or is drawn again. The pieces of the new screen land one after another, the largest first.
 - A slide between screens never stumbles (the user, 2026-12-26: "when in an agent and moving away the animation is not 60fps fixed fluid anymore, it should be"). Both screens wait at their start until the new one is painted, then leave together, and from there the Mac's compositor carries them, whatever the page is busy with (`ui/src/app/painted-slides.ts`, `ui/src/lib/compositor-springs.ts`).
 - Keyboard navigation moves the same way the mouse does. Springs retarget, so quick key presses never queue and never wait.
 - The veil slides only its list, and its blur and tint grow in the same movement as the list arrives. A blurred backdrop does not fade with a parent's opacity, so the blur radius itself is what animates.
@@ -119,10 +119,10 @@ shadcn/ui components, added as they are needed: button, input, textarea, tabs, t
 The hood and eyes from hobkin.dev, drawn as one inline SVG. Art source: `packages/hobkin/assets/animations/{light,dark}/01-idle.svg` to `18-sleepy.svg`.
 
 - Moods: idle, hello, listening, thinking, searching, working, focused, happy, celebrating, love, wink, surprised, confused, sad, grumpy, error, dizzy, sleepy.
-- The mood comes from hobkin (`src/cli/mood.mjs`), so the avatar matches the terminal face.
+- The mood comes from Hobkin (`src/cli/mood.mjs`), so the avatar matches the terminal face.
 - The eyes follow the pointer while it is over the conversation.
 - Pointer reactions match the terminal face: a click wakes a sleeping avatar, repeated pokes escalate, fast hovering makes it dizzy.
-- It stands at the left of the message input, in a 104px box whose empty margins hang past its column: its body on the conversation's left edge, its feet on the input's bottom line, and its head rising over the input's row, beside the line that says what hobkin is doing. Small hoods in other hues stand for delegated agents, under it in the same column, each beside a box with the input's own edges (the user, 2026-11-29: "input and agents below should align in the right and left").
+- It stands at the left of the message input, in a 104px box whose empty margins hang past its column: its body on the conversation's left edge, its feet on the input's bottom line, and its head rising over the input's row, beside the line that says what Hobkin is doing. Small hoods in other hues stand for delegated agents, under it in the same column, each beside a box with the input's own edges (the user, 2026-11-29: "input and agents below should align in the right and left").
 
 ## Node graph language
 

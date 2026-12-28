@@ -3,7 +3,7 @@ import { Unavailable, type HostHandlers } from './commands.ts'
 
 /**
  * Host RPC bridge for Hobkin Dreaming (`dream.read`, `dream.set`, `dream.run`, `dream.undo`).
- * Loaded lazily so older hobkin packages without `dream.mjs` still allow the host to start cleanly.
+ * Loaded lazily so older Hobkin packages without `dream.mjs` still allow the host to start cleanly.
  */
 
 export interface DreamRuntime {
@@ -31,7 +31,7 @@ export interface DreamSeat {
   runtime?: () => Promise<DreamRuntime> | DreamRuntime
 }
 
-const UNAVAILABLE = 'This hobkin does not support dreaming yet. Update hobkin.'
+const UNAVAILABLE = 'This Hobkin does not support dreaming yet. Update Hobkin.'
 
 export function dreamHandlers({ app, runtime = loadHobkinDream }: DreamSeat): Pick<HostHandlers, 'dream.read' | 'dream.set' | 'dream.run' | 'dream.undo'> {
   const refresh = (current: DreamApp) => current.refresh?.().catch(() => {})

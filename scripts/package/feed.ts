@@ -128,7 +128,7 @@ export function releaseCommand({ repository, version, commit, notesFile, files }
     ...['gh', 'release', 'create', releaseTag(version)],
     ...['--repo', repository],
     ...['--target', commit],
-    ...['--title', `hobkin ${version}`],
+    ...['--title', `Hobkin ${version}`],
     ...['--notes-file', notesFile],
     '--latest',
     ...files,

@@ -4,7 +4,7 @@ import { cardText } from '../src/features/home/scene.ts'
 import type { StackCard } from '../src/features/home/types.ts'
 
 const card = (rest: Partial<StackCard> = {}): StackCard => ({
-  id: 'decision:x', kind: 'decision', label: 'Decision · hobkin', reason: 'Waiting 2 hours', tone: 'accent', mood: 'listening',
+  id: 'decision:x', kind: 'decision', label: 'Decision · Hobkin', reason: 'Waiting 2 hours', tone: 'accent', mood: 'listening',
   title: 'Take the update?', detail: null, next: null, facts: [], choices: [], pick: null, why: null,
   primary: { label: 'Decide', target: { to: 'action', id: 'x' } }, secondary: null,
   ...rest,
@@ -19,7 +19,7 @@ test('a stage card says its detail and next step in one passage, and its facts, 
     choices: ['Take it now', 'Hold it'],
   })), {
     detail: 'It changes how invoices round. Next: Run the billing tests.',
-    chips: ['Size 3 lines · 1 file', 'Behind 2 commits', 'hobkin suggests Hold it', 'You choose from: Take it now · Hold it'],
+    chips: ['Size 3 lines · 1 file', 'Behind 2 commits', 'Hobkin suggests Hold it', 'You choose from: Take it now · Hold it'],
   })
 })
 

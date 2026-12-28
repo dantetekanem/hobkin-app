@@ -22,11 +22,11 @@ import { parseDot, parseState } from './values.mjs';
  */
 
 const DEFAULT_MINUTES = 20;
-/** The most distinct states hobkin draws. A bigger model gets no graph. */
+/** The most distinct states Hobkin draws. A bigger model gets no graph. */
 const MOST_GRAPH_STATES = 50000;
-/** The most generated transitions hobkin dumps to DOT; dense graphs can otherwise write multi-gigabyte dumps. */
+/** The most generated transitions Hobkin dumps to DOT; dense graphs can otherwise write multi-gigabyte dumps. */
 const MOST_GRAPH_TRANSITIONS = 1_000_000;
-/** The largest raw DOT dump hobkin reads into memory for parsing. */
+/** The largest raw DOT dump Hobkin reads into memory for parsing. */
 const MAX_GRAPH_DOT_BYTES = 64 * 1024 * 1024;
 /** After SIGTERM, Java gets this long before SIGKILL, so a stop ends it inside 2 seconds. */
 const JAVA_GRACE_MS = 1000;
@@ -583,12 +583,12 @@ export async function runCheck({
   const drawGraph = async heap => {
     const { distinct, generated } = run.stats;
     if (distinct > MOST_GRAPH_STATES) {
-      extra.graphNote = `The model has ${plural(distinct, 'state')}, more than the ${MOST_GRAPH_STATES.toLocaleString('en-US')} hobkin draws, so there is no state graph.`;
+      extra.graphNote = `The model has ${plural(distinct, 'state')}, more than the ${MOST_GRAPH_STATES.toLocaleString('en-US')} Hobkin draws, so there is no state graph.`;
       log(extra.graphNote, 'done');
       return;
     }
     if (generated > MOST_GRAPH_TRANSITIONS) {
-      extra.graphNote = `The model has ${plural(generated, 'transition')}, more than the ${MOST_GRAPH_TRANSITIONS.toLocaleString('en-US')} hobkin draws, so there is no state graph.`;
+      extra.graphNote = `The model has ${plural(generated, 'transition')}, more than the ${MOST_GRAPH_TRANSITIONS.toLocaleString('en-US')} Hobkin draws, so there is no state graph.`;
       log(extra.graphNote, 'done');
       return;
     }
@@ -614,7 +614,7 @@ export async function runCheck({
     }
     const dotBytes = statSync(dot).size;
     if (dotBytes > MAX_GRAPH_DOT_BYTES) {
-      extra.graphNote = `The state graph dump was ${Math.round(dotBytes / (1024 * 1024))} MB, larger than the ${Math.round(MAX_GRAPH_DOT_BYTES / (1024 * 1024))} MB hobkin parses, so there is no state graph.`;
+      extra.graphNote = `The state graph dump was ${Math.round(dotBytes / (1024 * 1024))} MB, larger than the ${Math.round(MAX_GRAPH_DOT_BYTES / (1024 * 1024))} MB Hobkin parses, so there is no state graph.`;
       log(extra.graphNote, 'done');
       return;
     }

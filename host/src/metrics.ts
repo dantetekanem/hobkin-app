@@ -1,6 +1,6 @@
 /**
- * Work in numbers (_specs/053-work-control-room): hobkin folds its own records by local day (`src/cli/work/metrics.mjs`
- * in hobkin), and the host adds what only it keeps, the AI reviews, then keeps each period's answer for a minute.
+ * Work in numbers (_specs/053-work-control-room): Hobkin folds its own records by local day (`src/cli/work/metrics.mjs`
+ * in Hobkin), and the host adds what only it keeps, the AI reviews, then keeps each period's answer for a minute.
  * Neither reads the other's files. Read with `work.metrics`.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs'
@@ -17,12 +17,12 @@ import { reviewStore, type ReviewStore } from './review/store.ts'
 /** How long one answer stands. The window asks again at most once a minute while a page with numbers shows. */
 export const METRICS_KEPT_MS = 60_000
 
-/** What `work.metrics` says when the hobkin on this Mac is older than its numbers. */
+/** What `work.metrics` says when the Hobkin on this Mac is older than its numbers. */
 export const OLDER_RUNTIME = METRICS_OLDER_RUNTIME
 
 type MetricsModule = typeof import('hobkin/src/cli/work/metrics.mjs')
 
-/** hobkin's own fold and its rules for days and spans, each present only when the hobkin on this Mac has it. */
+/** Hobkin's own fold and its rules for days and spans, each present only when the Hobkin on this Mac has it. */
 export type MetricsRuntime = Partial<Pick<MetricsModule, 'workMetrics' | 'dayOf' | 'spanOf'>>
 
 const METRICS_MODULE = 'hobkin/src/cli/work/metrics.mjs'
@@ -30,7 +30,7 @@ const FUNCTIONS = ['workMetrics', 'dayOf', 'spanOf'] as const
 
 const runtimeCache = new Map<string, Promise<MetricsRuntime>>()
 
-/** hobkin's metrics functions through a dynamic import, so a hobkin without them leaves the host working. */
+/** Hobkin's metrics functions through a dynamic import, so a Hobkin without them leaves the host working. */
 export function loadMetricsRuntime(specifier: string = METRICS_MODULE): Promise<MetricsRuntime> {
   const cached = runtimeCache.get(specifier)
   if (cached) return cached
@@ -49,13 +49,13 @@ export function loadMetricsRuntime(specifier: string = METRICS_MODULE): Promise<
 }
 
 export interface MetricsSeat {
-  /** hobkin's data folder, where its records are. Throws, with the reason, while hobkin is not open in this host. */
+  /** Hobkin's data folder, where its records are. Throws, with the reason, while Hobkin is not open in this host. */
   data: () => string
   /** The host's root, where the window's reviews are kept, under `client/reviews/`. */
   root: string
   /** The reviews as AI Reviews lists them, to tell a change review under way from one that stopped before its answer. */
   reviews?: { list(): ReviewList }
-  /** hobkin's own functions. A fake fold in tests. */
+  /** Hobkin's own functions. A fake fold in tests. */
   runtime?: () => Promise<MetricsRuntime>
   now?: () => number
 }
@@ -71,7 +71,7 @@ interface ReviewProgress {
 type ReviewCount = 'reviewsSafe' | 'reviewsRisky' | 'reviewsFailed'
 
 /**
- * A day with the fresh tokens the AI reviews' model calls took that day (spec 058, A7), beside hobkin's own `tokens`,
+ * A day with the fresh tokens the AI reviews' model calls took that day (spec 058, A7), beside Hobkin's own `tokens`,
  * which they are not counted in. Not in the protocol's day yet, so a window reads it as optional.
  */
 export type ReviewTokensDay = MetricsDay & { reviewTokens?: number }
@@ -141,7 +141,7 @@ function readHeadMetrics(headFolder: string, cache: Map<string, CachedHeadMetric
 }
 
 /**
- * The AI reviews laid onto hobkin's fold, in place: each answer on the local day it came, each review that stopped
+ * The AI reviews laid onto Hobkin's fold, in place: each answer on the local day it came, each review that stopped
  * before one and that nothing runs now on the day it last moved, and, for each answer, how long it took from its start.
  * A finished change counts for its project, and a pull request only for all projects together.
  */
@@ -221,7 +221,7 @@ function addReviews(
 
 /**
  * Work's numbers for the last `days` local days. Each period asked for keeps its own answer for a minute, so a window
- * that switches between periods folds each at most once a minute. Throws `Unavailable` when hobkin has no fold.
+ * that switches between periods folds each at most once a minute. Throws `Unavailable` when Hobkin has no fold.
  */
 export function metricsReader(seat: MetricsSeat): (days?: number) => Promise<WorkMetrics> {
   const now = seat.now ?? Date.now

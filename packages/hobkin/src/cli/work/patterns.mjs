@@ -278,7 +278,7 @@ const isSpotCheck = id => createHash('sha256').update(String(id)).digest().readU
 
 /**
  * What one finished branch can be offered, and why not. `unit` is what the survey says of its branch, and `beneath` the branches it would bring with it.
- * A spot check qualifies and still goes through the normal walk, with no precedent to lean on, so hobkin can compare what offers cost.
+ * A spot check qualifies and still goes through the normal walk, with no precedent to lean on, so Hobkin can compare what offers cost.
  */
 export function offerFor({ slug, item, unit = {}, gap, records, beneath = [] }) {
   const { kind, id } = item;

@@ -79,7 +79,7 @@ interface Page {
   read: boolean
 }
 
-/** What a durable hobkin's page reads to draw its turns, as the page and its preparation do. */
+/** What a durable Hobkin's page reads to draw its turns, as the page and its preparation do. */
 function usePage(id: string, hobkin: HobkinSummary): Page {
   const { conversation } = useConversation(id, hobkin, true)
   const turns = useMemo(() => pageTurns(conversation, hobkin, []), [conversation, hobkin])

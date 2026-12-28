@@ -19,7 +19,7 @@ export function chooseFolder(run: PickRun = execFile as PickRun, platform: NodeJ
     run('osascript', ['-e', SCRIPT], (error, stdout, stderr) => {
       if (error) {
         if (error.code === 1 && /-128/.test(stderr)) return resolve(null)
-        return reject(new Unavailable("hobkin could not show the folder chooser. Type the folder's path instead."))
+        return reject(new Unavailable("Hobkin could not show the folder chooser. Type the folder's path instead."))
       }
       const picked = stdout.trim().replace(/(?<=.)\/+$/, '')
       if (!picked) return reject(new Unavailable('The chooser answered with no folder. Type the folder\'s path instead.'))

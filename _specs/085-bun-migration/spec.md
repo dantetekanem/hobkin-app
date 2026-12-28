@@ -1,14 +1,14 @@
 ---
 {
   "id": "085-bun-migration",
-  "title": "Run and install hobkin with Bun",
+  "title": "Run and install Hobkin with Bun",
   "kind": "work",
   "status": "doing",
   "depends": [],
   "updated": "2026-12-01"
 }
 ---
-# Run and install hobkin with Bun
+# Run and install Hobkin with Bun
 
 ## Outcome
 

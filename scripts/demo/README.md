@@ -29,17 +29,17 @@ scripts/demo/shoot.sh stop               # quit Safari, stop everything, remove 
 
 - The window is hobkin-client's own UI in a production build. `page/hook.ts`, loaded first, hands it the demo host's
   address as the Mac shell does, and lets no socket open anywhere else. The build takes the usual host's port out
-  of the bundle, so the page cannot reach the user's own hobkin.
+  of the bundle, so the page cannot reach the user's own Hobkin.
 - The host is `host/src/main.ts` with the scripted model, on its own home and port, with `HOME` and `PATH` pointing at
   the demo folder: it never reads the real `~/.hobkin`, `~/.pi`, `~/.claude` or git settings. The `claude` it finds is
   a stub that reports a version and a sign-in and runs nothing.
-- `seed.ts` writes the home with hobkin's own code: projects with their study notes and recent looks (so the queue
+- `seed.ts` writes the home with Hobkin's own code: projects with their study notes and recent looks (so the queue
   holds their work, not looks that are due), their queues, grades, finished branches in throwaway git repositories
-  (made-up author), the change reviews' grades of most of those branches through hobkin's own door for them
-  (`recordGrades`), token use, memories and routine files. It then opens hobkin itself on the home with a scripted
+  (made-up author), the change reviews' grades of most of those branches through Hobkin's own door for them
+  (`recordGrades`), token use, memories and routine files. It then opens Hobkin itself on the home with a scripted
   model whose words it supplies: the routines run and report (with the clock set back, so each report has its own
   time) and the chat has one exchange.
-- `page/agents.ts` adds the agents at work: two durable hobkins (one on Claude Code) and four runs, one on each
+- `page/agents.ts` adds the agents at work: two durable Hobkins (one on Claude Code) and four runs, one on each
   project, with their steps, tasks and loaded skills, in the host's own wire shapes. A scripted host runs no agent and
   no change review, so these, and the finished change review it adds to the host's answer for each change the seed
   graded (at the commit graded), are the only parts of a shot that do not come from the host.

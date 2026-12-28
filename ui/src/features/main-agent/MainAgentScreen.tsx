@@ -27,7 +27,7 @@ import { sampleTimeOf, useMainHead, useMainSteps, useSampleStart } from './main-
 import { quietLine, quietSince } from './mind.ts'
 import { SAMPLE_MAIN } from './sample.ts'
 
-/** hobkin's own hue, as its helpers' faces take their colors from it. */
+/** Hobkin's own hue, as its helpers' faces take their colors from it. */
 const HUE = 42
 
 const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1)
@@ -84,20 +84,20 @@ export function MainAgentScreen() {
           agent's page has the same lines. */}
       <AgentLines agentId={MAIN_ACTIVITY} hue={HUE} className="mx-[10%]" />
       {head === null ? (
-        <Blank>Hobkin's mind needs hobkin to restart once: the running hobkin is older than this view and does not send its main agent's steps.</Blank>
+        <Blank>Hobkin's mind needs Hobkin to restart once: the running Hobkin is older than this view and does not send its main agent's steps.</Blank>
       ) : !head.any ? (
-        <Blank>{busy ? `${capital(word ?? 'thinking')}. Its steps draw here as it works.` : 'No steps yet. They draw here as hobkin works on your next message.'}</Blank>
+        <Blank>{busy ? `${capital(word ?? 'thinking')}. Its steps draw here as it works.` : 'No steps yet. They draw here as Hobkin works on your next message.'}</Blank>
       ) : (
         <Exchange timeOf={timeOf} turnStart={turnStart} ended={!busy} cwd={cwd} word={busy && head.thinking ? (word ?? 'thinking') : null} sample={!live} />
       )}
       {/* Its helpers at the page's foot, where an agent's input has them (046). The chat is its input, so no key opens them here. */}
-      <SubagentActivity agentId={MAIN_ACTIVITY} hue={HUE} name="hobkin" keys={false} className="mx-[10%] shrink-0 pb-4" />
+      <SubagentActivity agentId={MAIN_ACTIVITY} hue={HUE} name="Hobkin" keys={false} className="mx-[10%] shrink-0 pb-4" />
     </div>
   )
 }
 
 /**
- * Between steps the mind says what hobkin is doing and, from two seconds on, how long it has been quiet: since its last
+ * Between steps the mind says what Hobkin is doing and, from two seconds on, how long it has been quiet: since its last
  * step, or since its turn began when that came later (mind.ts), as an agent's canvas counts its Thinking.
  */
 function Quiet({ word, entries, timeOf, turnStart }: { word: string; entries: readonly ActivityEntry[]; timeOf: (id: string) => EntryTime | undefined; turnStart: number | null }) {
@@ -164,7 +164,7 @@ function WholeExchange({ timeOf, turnStart, ended, cwd, word, sample }: Exchange
         tabIndex={-1}
         className="scroll-quiet relative flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-[10%] outline-none"
       >
-        <ol ref={scroll.content} aria-label="What hobkin has done" className="mt-auto flex flex-col gap-3 pt-2 pb-10">
+        <ol ref={scroll.content} aria-label="What Hobkin has done" className="mt-auto flex flex-col gap-3 pt-2 pb-10">
           <ShowStamps>
             {/* The steps drawn with the mind are simply there. Later ones arrive, and nothing leaves with a motion. */}
             <Arrivals>
@@ -174,7 +174,7 @@ function WholeExchange({ timeOf, turnStart, ended, cwd, word, sample }: Exchange
             </Arrivals>
             {word ? <Quiet word={word} entries={entries} timeOf={timeOf} turnStart={turnStart} /> : null}
           </ShowStamps>
-          {sample ? <li className="self-center text-[12px] text-muted-foreground">Sample activity. With a host this is hobkin's own main agent, as it works.</li> : null}
+          {sample ? <li className="self-center text-[12px] text-muted-foreground">Sample activity. With a host this is Hobkin's own main agent, as it works.</li> : null}
         </ol>
         <ToNewest pinned={scroll.pinned} onJump={scroll.jumpToLatest} still={still} />
       </div>
@@ -236,13 +236,13 @@ function WindowedExchange({ timeOf, turnStart, ended, cwd, word, sample }: Excha
         // WebKit anchors no scroll here today; one that will must not move the view a second time (windowed-list.tsx).
         className="scroll-quiet relative flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-[10%] outline-none [overflow-anchor:none]"
       >
-        <ol ref={scroll.content} aria-label="What hobkin has done" className="mt-auto flex flex-col gap-3 pt-2 pb-10">
+        <ol ref={scroll.content} aria-label="What Hobkin has done" className="mt-auto flex flex-col gap-3 pt-2 pb-10">
           <ShowStamps>
             {/* The steps drawn with the mind are simply there. A step new to it arrives, and one scrolled back to does not. */}
             <WindowedRows list={list} draw={draw} />
             {word ? <Quiet word={word} entries={entries} timeOf={timeOf} turnStart={turnStart} /> : null}
           </ShowStamps>
-          {sample ? <li className="self-center text-[12px] text-muted-foreground">Sample activity. With a host this is hobkin's own main agent, as it works.</li> : null}
+          {sample ? <li className="self-center text-[12px] text-muted-foreground">Sample activity. With a host this is Hobkin's own main agent, as it works.</li> : null}
         </ol>
         <ToNewest pinned={scroll.pinned} onJump={scroll.jumpToLatest} still={still} />
       </div>

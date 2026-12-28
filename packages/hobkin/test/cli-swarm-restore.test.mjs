@@ -240,7 +240,7 @@ test('resolving checks every key now, against the agent that spawned it', () => 
   assert.throws(() => resolveRestorableSwarm(at.root, LEAD, [one, running], at), /busy: Agent is still running/);
 });
 
-test('a Claude model a hobkin cannot name is left to Claude Code, and its thinking level kept', () => {
+test('a Claude model a Hobkin cannot name is left to Claude Code, and its thinking level kept', () => {
   assert.deepEqual(restoredEngine({ engine: 'claude', model: 'claude-opus-5-6', effort: 'high' }), { kind: 'claude', model: 'opus', effort: 'high' });
   assert.deepEqual(restoredEngine({ engine: 'claude', model: 'profile:mine', effort: '' }), { kind: 'claude' });
 });
@@ -306,7 +306,7 @@ test('agents seen at work are kept for the agent that leads them, and are restor
   assert.equal(resolveRestorableSwarm(at.root, LEAD, [rows.art.key], at)[0].claudeSessionId, id);
 });
 
-test('restores real Pi and Claude Code sessions as waiting hobkins that go on from them', async t => {
+test('restores real Pi and Claude Code sessions as waiting Hobkins that go on from them', async t => {
   const { root, cwd, claudeProjectsDir, teamsDir, h, bridge, requests, keep, keepPi } = await setup(t);
   const claude = claudeFile({ claudeProjectsDir, cwd });
   const source = piFile({ teamsDir, cwd }, 'lights'), original = readFileSync(source, 'utf8');
@@ -350,7 +350,7 @@ test('restores real Pi and Claude Code sessions as waiting hobkins that go on fr
   assert.equal((await bridge.restoreSwarm(LEAD, keys, never())).length, 3);
 });
 
-test('one agent that cannot be restored, or a wrong choice, creates no hobkin at all', async t => {
+test('one agent that cannot be restored, or a wrong choice, creates no Hobkin at all', async t => {
   const { h, root, bridge, lifetime, keep, keepPi, cwd, claudeProjectsDir } = await setup(t);
   const good = ['one', 'two', 'three'].map(name => keepPi(name));
   const refuse = async (keys, why, parent = LEAD, signal = never()) => {
@@ -380,7 +380,7 @@ test('one agent that cannot be restored, or a wrong choice, creates no hobkin at
   await assert.rejects(bridge.listSwarm(LEAD), /abort/i);
 });
 
-test('a restore that fails midway ends the hobkins it had already created', async t => {
+test('a restore that fails midway ends the Hobkins it had already created', async t => {
   const { h, bridge, keepPi } = await setup(t);
   const keys = ['one', 'two', 'three'].map(name => keepPi(name));
   const restore = h.restoreFromSubagent.bind(h);

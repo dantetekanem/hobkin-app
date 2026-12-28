@@ -2,8 +2,8 @@ import type { AppearanceRequest, BorderColors, Palette } from './appearance.ts'
 import type { ThemeStyle } from './theme-style.ts'
 
 /**
- * The custom themes the app keeps (020-settings). Every theme hobkin makes joins the list, newest first, so the user
- * can put an earlier one back on from Settings or by asking hobkin. The host keeps it beside the active theme.
+ * The custom themes the app keeps (020-settings). Every theme Hobkin makes joins the list, newest first, so the user
+ * can put an earlier one back on from Settings or by asking Hobkin. The host keeps it beside the active theme.
  */
 
 /** How many custom themes are kept. A new one past this pushes the oldest out. */
@@ -15,12 +15,12 @@ export const KEPT_ASKED_MAX = 200
 /** A kept theme's id: eight lowercase hex digits. */
 export const KEPT_ID_PATTERN = '^[0-9a-f]{8}$'
 
-/** One custom theme hobkin made. */
+/** One custom theme Hobkin made. */
 export interface KeptTheme extends BorderColors {
   id: string
-  /** What hobkin called it, or what the user renamed it to. Null for an unnamed one. */
+  /** What Hobkin called it, or what the user renamed it to. Null for an unnamed one. */
   name: string | null
-  /** What the user asked for, in their words, when hobkin passed them on. */
+  /** What the user asked for, in their words, when Hobkin passed them on. */
   asked: string | null
   palette: Palette
   /** The bundled photo behind this theme, when one was chosen for it. */
@@ -31,7 +31,7 @@ export interface KeptTheme extends BorderColors {
   at: string
 }
 
-/** The kept themes as the window and hobkin read them. */
+/** The kept themes as the window and Hobkin read them. */
 export const THEME_SNAPSHOT_PATTERN = '^[0-9a-f]{64}$'
 export const STALE_THEME_SNAPSHOT = 'The saved themes changed. List them again before editing.'
 

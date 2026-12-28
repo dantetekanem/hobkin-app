@@ -10,7 +10,7 @@ import { readViews } from './view-draws.ts'
 mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
 after(() => mock.timers.reset())
 
-// hobkin's own sections stand in as one marker each, so the board's order and sizes read from the markup.
+// Hobkin's own sections stand in as one marker each, so the board's order and sizes read from the markup.
 const marker = (name: string) => () => createElement('i', { 'data-section': name })
 readViews({
   'features/home/Stage.tsx': { Stage: marker('stage'), StatusChips: marker('chips') },
@@ -37,7 +37,7 @@ function placed(markup: string): [string, string][] {
   return [...cells].map(([, cell, style, name]) => [name!, sizeOf(cell!, style!)])
 }
 
-test("with no board Home is hobkin's own sections at their sizes", () => {
+test("with no board Home is Hobkin's own sections at their sizes", () => {
   assert.deepEqual(placed(draw(boardOf(null))), [
     ['stage', 'full'], ['today', 'column'], ['needs', 'column'], ['problems', 'column'], ['yolo', 'column'], ['week', 'column'], ['projects', 'full'],
   ], 'the halves stack in two columns, the left one first')
@@ -147,7 +147,7 @@ test('a gauges widget draws one line a row, with a bar and its words for each co
   assert.match(partialMarkup, /aria-valuetext="10% left \(as of 11:00\)"/)
 })
 
-test('a failed widget asks hobkin in the composer', (t) => {
+test('a failed widget asks Hobkin in the composer', (t) => {
   const widget = { id: 'weather', kind: 'command', size: 'third', title: 'Weather', run: 'bash widgets/scripts/weather.sh', every: '15m' } as const
   const failed = { id: 'weather', at: new Date(NOW).toISOString(), ms: 40, error: 'curl: (6) Could not resolve host', body: { view: 'stat', value: '12°' } as const, bodyAt: new Date(NOW - 600_000).toISOString() }
   const markup = renderToStaticMarkup(createElement(Command, { widget, value: failed, running: false }))
@@ -173,5 +173,5 @@ test('a board with a problem says so on Home', () => {
   const markup = draw({ ...boardOf(null), problem: 'The widgets file can\'t be read: it is not JSON.' })
   assert.match(markup, /role="status"[^>]*><p[^>]*>The widgets file can(&#x27;|')t be read: it is not JSON\.<\/p>/)
   assert.match(markup, /Ask hobkin/)
-  assert.equal(placed(markup).length, 7, 'with hobkin\'s own sections under it')
+  assert.equal(placed(markup).length, 7, 'with Hobkin\'s own sections under it')
 })

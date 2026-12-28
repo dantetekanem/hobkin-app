@@ -3,8 +3,8 @@ import { clockTime, dayLabel, timeOf } from '../reports/time.ts'
 import type { Choice, Question } from './queue.ts'
 
 /**
- * What a card says of itself, in the words the sheet and Action Items show (075 S7): how sure hobkin is of its pick,
- * whether it can be undone, what hobkin does if nobody answers, and the rule a learn card's last choice keeps.
+ * What a card says of itself, in the words the sheet and Action Items show (075 S7): how sure Hobkin is of its pick,
+ * whether it can be undone, what Hobkin does if nobody answers, and the rule a learn card's last choice keeps.
  */
 
 const SURE_WORDS: Record<Sure, string> = { high: 'sure', medium: 'fairly sure', low: 'not sure' }
@@ -27,7 +27,7 @@ export function factsOf(question: Question, now: number): string[] {
   const pick = question.choices.find(({ value }) => value === question.recommended)
   const takenAt = timeOf(question.defaultsAt)
   if (pick && takenAt !== null) {
-    facts.push(`If you don't answer by ${byWhen(takenAt, now)}, hobkin picks ${pick.label}`)
+    facts.push(`If you don't answer by ${byWhen(takenAt, now)}, Hobkin picks ${pick.label}`)
   }
   return facts
 }

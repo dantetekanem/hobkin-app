@@ -16,7 +16,7 @@ const scopeOf = (state: HostState, slug: string) => JSON.stringify([
 ])
 
 /**
- * What a finished change's row can do besides open: carry out one of hobkin's choices for it, and run its change
+ * What a finished change's row can do besides open: carry out one of Hobkin's choices for it, and run its change
  * review again. A row, its "⋯" menu and a stack's layer line share it. `onDone` runs when a choice was carried out.
  */
 export function useChangeActions({ change, live, onLeaving, again, onDone }: { change: FinishedChange; live: boolean; onLeaving: (leaving: Leaving) => void; again: () => Promise<void>; onDone?: () => void }) {
@@ -40,13 +40,13 @@ export function useChangeActions({ change, live, onLeaving, again, onDone }: { c
     const result = await runWork({ do: 'change', change, choice, ...(source.snapshot.stopControls && source.home ? { source: { version, home: source.home, ownerEpoch: source.snapshot.stopControls.epoch } } : {}), ...(note === undefined ? {} : { note }) }, { live, place: change.key })
     setChosen(null)
     if (result.tone !== 'done') return
-    // The row leaves with its answer, so what hobkin said goes to the section.
+    // The row leaves with its answer, so what Hobkin said goes to the section.
     onDone?.()
     useWorkUi.getState().forget(change.key)
     if (result.text) useWorkUi.getState().note('finished', result)
   }
 
-  // "Review again" runs the change review once more in the host. hobkin's own review, an agent run, is never asked for.
+  // "Review again" runs the change review once more in the host. Hobkin's own review, an agent run, is never asked for.
   const reviewAgain = async () => {
     if (!live) {
       useWorkUi.getState().note(change.key, { tone: 'refused', text: SAMPLE_REVIEW_AGAIN })

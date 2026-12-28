@@ -25,7 +25,7 @@ const ENGINE_NEEDS = {
   monitoring: 'given',
 }
 
-test("the change review's ratings take hobkin's general rate and floors by hobkin's own formula, and only what it needs is there", () => {
+test("the change review's ratings take Hobkin's general rate and floors by Hobkin's own formula, and only what it needs is there", () => {
   const rated = engineNeeds({ needs: ENGINE_NEEDS })!
 
   assert.deepEqual(rated, { kind: 'bug-fix', scores: ENGINE_NEEDS.scores, missing: 'A test of the empty cart.', rate: 7.4, floors: [{ name: 'safety', score: 6, needs: 8 }], head: HEAD, by: 'change-review', monitoring: 'given' })
@@ -38,7 +38,7 @@ test("the change review's ratings take hobkin's general rate and floors by hobki
   assert.equal(withHobkinRate({ scores: {}, head: HEAD, by: 'change-review' }).rate, undefined)
 })
 
-test("hobkin's own scores are named as hobkin's, with what is still missing and the commit they were made at", () => {
+test("Hobkin's own scores are named as Hobkin's, with what is still missing and the commit they were made at", () => {
   const review = { kind: 'feature', rate: 8.2, scores: { coverage: answer(9), proof: answer(8), safety: answer(9), visibility: answer(7), rollback: answer(8) }, floors: [], missing: 'A request test.', head: HEAD, stale: false }
 
   const needs = hobkinNeedsOf({ slug: 'shop', item: 'a1', title: 'A', review })
@@ -47,7 +47,7 @@ test("hobkin's own scores are named as hobkin's, with what is still missing and 
   assert.equal(hobkinNeedsOf({ slug: 'shop', item: 'a1', title: 'A', review: null }), undefined)
 })
 
-test("the project's monitoring and way back, from hobkin's readiness record, are the lines handed to the Reviewer", () => {
+test("the project's monitoring and way back, from Hobkin's readiness record, are the lines handed to the Reviewer", () => {
   const words = { errors: 'Error tracking', slowQueries: 'Slow queries', performance: 'Performance metrics', logs: 'Searchable logs', alerts: 'Alerts', rollback: 'Rollback', deploy: 'Deploy', tests: 'Tests' }
   const parts = {
     tests: { state: 'done', line: 'bin/rails test passes on main.' },
@@ -87,7 +87,7 @@ function reviewed(t: TestContext, graph: object, card: () => { hobkinNeeds?: Rev
   return Object.assign(reviews, { root, folder, assessments })
 }
 
-test("a review's status and row carry its ratings, the commit they were made at and hobkin's rate and floors", (t) => {
+test("a review's status and row carry its ratings, the commit they were made at and Hobkin's rate and floors", (t) => {
   const hobkins: ReviewNeeds = { kind: 'feature', scores: { coverage: answer(9) }, head: HEAD, by: 'hobkin' }
   const reviews = reviewed(t, { nodes: [], needs: ENGINE_NEEDS }, () => ({ hobkinNeeds: hobkins }))
 
@@ -184,7 +184,7 @@ test('a change review whose tests did not run holds back no verdict: a pull requ
     const reviews = new Reviews({
       store: reviewStore(root),
       sources: { change: { head: async () => head, read: async () => Promise.reject(new Error('no')) }, pull: { head: async () => null, read: async () => Promise.reject(new Error('no')) } },
-      work: () => ({ workAction: async (...args: unknown[]) => (sent.push(args), { message: 'hobkin merged it.' }) }),
+      work: () => ({ workAction: async (...args: unknown[]) => (sent.push(args), { message: 'Hobkin merged it.' }) }),
       card: () => ({ landing: 'merge', yes: 'Merge it on this machine.', branch: null, pr: null }),
       gh: async (args): Promise<GhOutcome> => {
         // The pull request is still at the commit that was reviewed.
@@ -206,7 +206,7 @@ test('a change review whose tests did not run holds back no verdict: a pull requ
       assert.deepEqual(sent, [['POST', 'repos/acme/shop/pulls/482/reviews']])
     } else {
       assert.equal(preview.lines[0], 'Merge it on this machine.')
-      assert.equal(message, 'hobkin merged it.')
+      assert.equal(message, 'Hobkin merged it.')
       assert.deepEqual(sent, [['merge', 'shop', 'a1', { head }]])
     }
   }

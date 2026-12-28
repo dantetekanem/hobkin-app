@@ -1,9 +1,9 @@
 import type { ActivityEntry } from '#shared/protocol/activity.ts'
 
 /**
- * The skills an agent loaded (_specs/070-load-skill), read from its activity alone: a call to hobkin's `load_skill` tool
+ * The skills an agent loaded (_specs/070-load-skill), read from its activity alone: a call to Hobkin's `load_skill` tool
  * with the skill's `name`, a read of a file named `SKILL.md` (named by its folder), and Claude Code's own `Skill` tool
- * with its `skill`, as a run on Claude Code reaches hobkin (host/src/claude-code/stream.ts keeps its tool names and
+ * with its `skill`, as a run on Claude Code reaches Hobkin (host/src/claude-code/stream.ts keeps its tool names and
  * inputs). A failed load counts for nothing. One still running counts, as a task call does, so it never shows as a step
  * and then leaves the transcript.
  *

@@ -4,7 +4,7 @@
  * synthetic Pi events into N real work agents while a fake window (`window.ts`, another process) counts what it gets.
  *
  * The one seam: `HobkinApplication.open` is wrapped so the application gets this lab's job runner, which a live host
- * gets from Pi. Each agent event enters where the real harness hands it on (`options.onEvent(record)` in hobkin's
+ * gets from Pi. Each agent event enters where the real harness hands it on (`options.onEvent(record)` in Hobkin's
  * `src/cli/harnesses.mjs`), so the runner, JobActivity, the 25 ms batch, `publishActivity`, the host's `publish()`,
  * `StateSync.update` and the socket send are all the real code.
  *
@@ -47,10 +47,10 @@ const NO_CLIENT = flag('--no-client')
 // A window from before tails gets every feed whole. Otherwise the window reads tails and watches this many jobs.
 const OLD_WINDOW = flag('--old-window')
 const WATCHED = Number(value('--watch', '1'))
-// Pi writes each finished message to the run's session file, with its usage, and hobkin's director meters tokens from
+// Pi writes each finished message to the run's session file, with its usage, and Hobkin's director meters tokens from
 // it every tick. The lab does the same at each message end, unless --no-session.
 const SESSION = !flag('--no-session')
-// --pi real: the agents are real `pi --mode rpc` children started through hobkin's own harness, streaming from the fake
+// --pi real: the agents are real `pi --mode rpc` children started through Hobkin's own harness, streaming from the fake
 // model on this machine (`model.ts`). The run stops once their memory or CPU passes these limits.
 const REAL_PI = value('--pi', 'lab') === 'real'
 const LIMIT_RSS_MB = Number(value('--limit-rss-mb', '16384'))
@@ -81,7 +81,7 @@ const harness = async (request: Request, options: Callbacks) => {
     model: request.model, effort: request.effort, sessionId: request.id, freshSession: true,
   })
   options.onReady?.(async () => {})
-  // Only the lab's own agents stream. hobkin's other model calls (short reports, report edits) answer at once.
+  // Only the lab's own agents stream. Hobkin's other model calls (short reports, report edits) answer at once.
   if (request.purpose !== 'work-do') {
     const purpose = request.purpose ?? 'none'
     otherCalls[purpose] = (otherCalls[purpose] ?? 0) + 1
@@ -210,7 +210,7 @@ async function openHost(root: string) {
   const scripted = SEED ? { reply: (call: Parameters<typeof builtInReply>[0]) => ({ ...builtInReply(call), chunkMs: 0 }) } : undefined
   const host = opened.host = await startHost({ root, scripted, port: 0, origins: [DEV_UI_ORIGIN], backupsDir: BACKUPS, log: (line: string) => log(`host: ${line}`) })
   if (host.port === 5188) throw Error('The lab host must never take the live port.')
-  await until(() => Boolean(app?.runtime?.main) && app.snapshot?.connection === 'connected', 'hobkin to open')
+  await until(() => Boolean(app?.runtime?.main) && app.snapshot?.connection === 'connected', 'Hobkin to open')
   return host
 }
 

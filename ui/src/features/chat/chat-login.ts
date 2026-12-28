@@ -16,7 +16,7 @@ export function chatLoginAvailable(state: Pick<HostState, 'link' | 'home' | 'mod
 }
 
 export function chatLoginBlock(state: HostState, pending: boolean): string | null {
-  if (!chatLoginAvailable(state)) return 'Connect to a live hobkin host first.'
+  if (!chatLoginAvailable(state)) return 'Connect to a live Hobkin host first.'
   if (pending || state.signIn.status === 'signing-in') return 'A sign-in is already in progress.'
   if (state.snapshot.busy === true) return 'Wait for the current reply to finish.'
   return null

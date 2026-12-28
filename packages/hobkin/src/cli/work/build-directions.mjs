@@ -39,7 +39,7 @@ const given = value => value !== undefined && value !== null && value !== false 
  * brief holds an acceptance checklist, which only the caller can tell (`acceptanceCriteria`, controls.mjs).
  */
 export function buildPartsFor(item = {}, { checklist = false } = {}) {
-  // A model hobkin sent back for is the whole run: nothing else is built in it.
+  // A model Hobkin sent back for is the whole run: nothing else is built in it.
   if (given(item.modelAsked)) return ['model-asked', 'model'];
 
   const resumed = item.attempts > 0 || given(item.workCheckpoint) ? ['resume'] : [];

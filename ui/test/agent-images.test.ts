@@ -46,7 +46,7 @@ function prepare(t: TestContext) {
 
 const tray = (agent = AGENT) => useAgentImages.getState().trays[agent] ?? []
 
-test("an image for an agent goes to hobkin for that agent's message, under the main input's limits", async (t) => {
+test("an image for an agent goes to Hobkin for that agent's message, under the main input's limits", async (t) => {
   const { named } = prepare(t)
   useAgentImages.getState().attach(AGENT, [picture()])
   await flush()
@@ -59,7 +59,7 @@ test("an image for an agent goes to hobkin for that agent's message, under the m
   assert.equal(tray()[0]?.handle, 'host-chart')
   assert.equal(imagesReady(tray()), true)
 
-  // Each agent's message holds hobkin's number of images, and one more is turned away with the reason.
+  // Each agent's message holds Hobkin's number of images, and one more is turned away with the reason.
   useAgentImages.getState().attach(AGENT, [picture('two.png'), picture('three.png')])
   assert.equal(tray().length, 2)
   assert.match(useAgentImages.getState().problems[AGENT] ?? '', /2 images/)
@@ -67,7 +67,7 @@ test("an image for an agent goes to hobkin for that agent's message, under the m
   assert.equal(tray('hobkin:a1b2c3d4').length, 1, "another agent's message has room of its own")
 })
 
-test('an image taken out is let go of by hobkin, and a failed upload leaves with its reason', async (t) => {
+test('an image taken out is let go of by Hobkin, and a failed upload leaves with its reason', async (t) => {
   const { named, revoked } = prepare(t)
   useAgentImages.getState().attach(AGENT, [picture()])
   await flush()
@@ -105,10 +105,10 @@ test('sent images go with the note and stay drawn there, and a message that did 
   assert.deepEqual(useAgentThreads.getState().notes[AGENT]![0]!.images, images)
   assert.deepEqual(revoked, [], 'the note still draws them')
 
-  // A durable hobkin's page puts the images of a message that failed back in the empty tray.
+  // A durable Hobkin's page puts the images of a message that failed back in the empty tray.
   useAgentImages.getState().restore('hobkin:a1b2c3d4', images)
   assert.deepEqual(tray('hobkin:a1b2c3d4'), images)
-  // With other images attached since, hobkin lets go of them instead.
+  // With other images attached since, Hobkin lets go of them instead.
   useAgentImages.getState().restore('hobkin:a1b2c3d4', [{ id: 'local:old', name: 'old.png', mimeType: 'image/png', preview: 'blob:old', handle: 'host-old' }])
   assert.deepEqual(tray('hobkin:a1b2c3d4'), images)
   assert.deepEqual(named('conversation.detach').at(-1)?.args, { id: 'host-old' })

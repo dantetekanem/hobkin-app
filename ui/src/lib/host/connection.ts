@@ -133,7 +133,7 @@ export class HostConnection {
       this.revokeUiDrive = undefined
       this.socket = null
       this.confirmed = null
-      for (const { reject } of this.waiting.values()) reject(new CommandError('disconnected', 'Disconnected from hobkin.', true))
+      for (const { reject } of this.waiting.values()) reject(new CommandError('disconnected', 'Disconnected from Hobkin.', true))
       this.waiting.clear()
       if (this.current(run)) this.retry(run)
     }
@@ -212,7 +212,7 @@ export class HostConnection {
 
   waitForNativeResult(id: string, submit: () => Promise<void>, unconfirmed: string, timeoutMs: number): Promise<unknown> {
     if (!this.getLiveHostAddress() || this.waiting.has(id)) {
-      return Promise.reject(new CommandError('disconnected', 'Not submitted: no available connection to hobkin.'))
+      return Promise.reject(new CommandError('disconnected', 'Not submitted: no available connection to Hobkin.'))
     }
     return new Promise((resolve, reject) => {
       const uncertain = () => new CommandError('disconnected', unconfirmed, true)
@@ -240,7 +240,7 @@ export class HostConnection {
   command<Name extends CommandName>(name: Name, args: CommandArgs<Name>): Promise<CommandResults[Name]> {
     return new Promise((resolve, reject) => {
       const id = `c${++this.commands}`
-      if (!this.send({ type: 'command', id, name, args })) return reject(new CommandError('disconnected', 'Disconnected from hobkin.'))
+      if (!this.send({ type: 'command', id, name, args })) return reject(new CommandError('disconnected', 'Disconnected from Hobkin.'))
       this.waiting.set(id, { resolve: resolve as (value: unknown) => void, reject })
     })
   }

@@ -1,12 +1,12 @@
 /**
- * Where hobkin moves the reviewer's view (`review.show`): a step, by its number from 1, or a node. The window shows each
- * place once, whether the review was on screen when hobkin pointed or is opened afterwards, from Work, Home, a report or
+ * Where Hobkin moves the reviewer's view (`review.show`): a step, by its number from 1, or a node. The window shows each
+ * place once, whether the review was on screen when Hobkin pointed or is opened afterwards, from Work, Home, a report or
  * the chat. A place already shown is not shown again, so opening the review later keeps the reviewer's own walk.
  */
 import type { ReviewCursor } from '#shared/review/status.ts'
 import type { SessionStore } from './session.ts'
 
-/** The newest place shown in each review, by the time hobkin pointed there. */
+/** The newest place shown in each review, by the time Hobkin pointed there. */
 export interface ShownPlaces {
   shown(review: string): number
   mark(review: string, at: number): void
@@ -27,7 +27,7 @@ export function shownPlaces(storage: PlaceStorage | null): ShownPlaces {
     const saved: unknown = JSON.parse(storage?.getItem(STORAGE_NAME) ?? '{}')
     if (saved && typeof saved === 'object' && !Array.isArray(saved)) places = saved as Record<string, number>
   } catch {
-    // Unreadable: every place hobkin points to from now on is still shown once.
+    // Unreadable: every place Hobkin points to from now on is still shown once.
   }
   return {
     shown: (review) => {
@@ -47,7 +47,7 @@ export function shownPlaces(storage: PlaceStorage | null): ShownPlaces {
 
 /**
  * Takes the reviewer to a step or a node, and frames it even when they are on it already. False when the review has none
- * such. hobkin counts the review's own steps, and the screen tells steps that land on one card of tests as one, so its
+ * such. Hobkin counts the review's own steps, and the screen tells steps that land on one card of tests as one, so its
  * step is found where the screen tells it.
  */
 export function showPlace(session: SessionStore, place: { step?: number; node?: string }): boolean {
@@ -64,7 +64,7 @@ export function showPlace(session: SessionStore, place: { step?: number; node?: 
   return true
 }
 
-/** Goes where hobkin last pointed in this review, when the window has not shown it yet. True when the view moved. */
+/** Goes where Hobkin last pointed in this review, when the window has not shown it yet. True when the view moved. */
 export function followCursor(session: SessionStore, places: ShownPlaces, review: string, cursor: ReviewCursor | null | undefined): boolean {
   if (!cursor || cursor.at <= places.shown(review)) return false
   places.mark(review, cursor.at)

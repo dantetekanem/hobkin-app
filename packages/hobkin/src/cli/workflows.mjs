@@ -6,7 +6,7 @@ import { parseSchedule } from './schedules.mjs';
 
 /**
  * Workflows (065-integration-drops): each integration's folder of `<name>.md` files, a second source of routines that
- * hobkin only reads. A file is a routine's: JSON front matter between --- lines and the directions as its body, with
+ * Hobkin only reads. A file is a routine's: JSON front matter between --- lines and the directions as its body, with
  * these differences. Its id is `<integration id>/<file name>`, so it says none or that name. Its schedule (`at` or
  * `window`, with `timezone` and a `weekday`, `day` or `date`) may be left out, and its cadence follows from what it gives:
  * weekly with `weekday`, monthly with `day`, once with `date`, daily otherwise. `on` lists what else starts it:
@@ -315,5 +315,5 @@ export async function runWorkflows(root, args) {
   const observed = JSON.parse(await runUiDrive(home, { action: target, json: true }));
   if (observed.home !== home || !matchesWorkflowTarget(target, observed.view)) invalid();
   const receipt = observed.view.workflowTarget;
-  return json ? print(receipt) : `${id}: ${action} control focused for your decision. Not run or changed by the CLI.${receipt.handoff ? ` Read outcome: hobkin workflows outcome ${receipt.handoff}` : ''}\n`;
+  return json ? print(receipt) : `${id}: ${action} control focused for your decision. Not run or changed by the CLI.${receipt.handoff ? ` Read outcome: Hobkin workflows outcome ${receipt.handoff}` : ''}\n`;
 }

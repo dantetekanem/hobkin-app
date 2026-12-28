@@ -1469,7 +1469,7 @@ test('help shows every command on one screen, and a wrong command prints the sam
   assert.deepEqual(readdirSync(root), []);
 });
 
-test('every command the help names is one hobkin work knows, in the short help and in help all', async t => {
+test('every command the help names is one Hobkin work knows, in the short help and in help all', async t => {
   const root = home(t);
   const { text: help } = await hobkin(root, 'help');
   const { text: all } = await hobkin(root, 'help', 'all');

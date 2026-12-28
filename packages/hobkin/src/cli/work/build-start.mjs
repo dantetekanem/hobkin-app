@@ -14,7 +14,7 @@ import { gitOrNothing, knownDefaultBranch } from './tree.mjs';
 
 /*
  * What a build is started with beyond its request (097-build-pulse). Every build is watched: its run gets a record the pulse keeps as it
- * works, so the two arms are compared by what hobkin saw and not by what a report says. Only a build in the `pulse` arm reads the directions
+ * works, so the two arms are compared by what Hobkin saw and not by what a report says. Only a build in the `pulse` arm reads the directions
  * in parts, and only an ordinary one is spoken to.
  */
 

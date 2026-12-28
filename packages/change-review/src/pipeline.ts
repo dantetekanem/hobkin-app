@@ -1,6 +1,6 @@
 /**
  * A whole change review, end to end (skills/change-review): triage, the map by search, proof by the repository's own
- * tests and by the TLA+ model checks hobkin ran at the head, the floor, the units, one model call that reviews and
+ * tests and by the TLA+ model checks Hobkin ran at the head, the floor, the units, one model call that reviews and
  * reorganizes the map, the story and one blind check. Every step is tracked in
  * progress.json, and everything a step decides is written beside it, so the story never says what the files do not.
  *
@@ -103,7 +103,7 @@ export interface ReviewChangeOptions {
   /** How this repository runs one test file, when detection gets it wrong. */
   runbook?: RunbookOverride
   /**
-   * What TLC said at `head` of the TLA+ models the change adds, edits or touches a file of, from the runs hobkin made
+   * What TLC said at `head` of the TLA+ models the change adds, edits or touches a file of, from the runs Hobkin made
    * itself (050-tla-proofs). Evidence like a test that ran: the Reviewer is given each one, a model's own lines are
    * rated by it, and each file a model names hears what it showed in its level's reasons.
    */
@@ -121,7 +121,7 @@ export interface ReviewChangeOptions {
    */
   checks?: ChecksMode
   /**
-   * What the project's monitoring covers and its way back, as lines hobkin's readiness record holds (spec 058), handed
+   * What the project's monitoring covers and its way back, as lines Hobkin's readiness record holds (spec 058), handed
    * to the Reviewer for the user's visibility question. Absent: monitoring is unknown, and no visibility score is asked for.
    */
   monitoring?: readonly string[]

@@ -33,8 +33,8 @@ test('explicit CLI merge lands an ungraded PR on its host at the named commit', 
   assert.equal(state(), 'merged');
 });
 
-// What hobkin could not read of its host is hobkin's problem, not the user's: an explicit order goes on the host's own
-// clean state, which the host enforces at the merge, and the reply says what hobkin could not read.
+// What Hobkin could not read of its host is Hobkin's problem, not the user's: an explicit order goes on the host's own
+// clean state, which the host enforces at the merge, and the reply says what Hobkin could not read.
 const unreadRules = host => {
   host.view.statusCheckRollup = [];
   host.checksError = Object.assign(Error('gh'), { code: 1, stdout: '', stderr: `no checks reported on the '${host.view.headRefName}' branch` });
@@ -51,13 +51,13 @@ const unreadRules = host => {
     .map(([branch, rules]) => probe(branch, rules));
 };
 
-test('an explicit merge hobkin cannot read the branch rules of goes on its host\'s clean state, and says so', async t => {
+test('an explicit merge Hobkin cannot read the branch rules of goes on its host\'s clean state, and says so', async t => {
   for (const index of [0, 1, 2, 3]) {
     const { host, head, merge, state } = fixture(t);
     const done = await merge(head, unreadRules(host)[index]);
     assert.deepEqual(host.merges(), [['pr', 'merge', host.url, '--merge', '--match-head-commit', head]]);
     assert.equal(state(), 'merged');
-    assert.match(done.message, /hobkin could not read its required checks or branch protection, so its host's own state decided the merge\./);
+    assert.match(done.message, /Hobkin could not read its required checks or branch protection, so its host's own state decided the merge\./);
   }
 });
 
@@ -68,11 +68,11 @@ test('unrecognized branch rules and unreadable check app pins leave a green PR t
     const done = await merge(head, gh);
     assert.deepEqual(host.merges(), [['pr', 'merge', host.url, '--merge', '--match-head-commit', head]]);
     assert.equal(state(), 'merged');
-    assert.match(done.message, /hobkin could not read/);
+    assert.match(done.message, /Hobkin could not read/);
   }
 });
 
-test('what hobkin could not read never lets through a PR its host does not call clean', async t => {
+test('what Hobkin could not read never lets through a PR its host does not call clean', async t => {
   const { host, head, merge, state } = fixture(t);
   host.view.mergeStateStatus = 'BLOCKED';
   await assert.rejects(merge(head, unreadRules(host)[0]), /has not confirmed it is ready and clean to merge \(BLOCKED\)/);

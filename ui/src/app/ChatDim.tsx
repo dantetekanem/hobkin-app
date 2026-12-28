@@ -15,7 +15,7 @@ import { canvasGrowth, covered, useView } from './view-store.ts'
 /**
  * While the canvas has grown over the chat, the chat steps back (`chatBack`). Over a review that has the user's attention
  * it darkens and blurs a little, in the same movement as the canvas growing, and a click on it gives the chat its room
- * back. Under a durable hobkin's split, whose page lies where the chat was, and under a review's own agent, which lies
+ * back. Under a durable Hobkin's split, whose page lies where the chat was, and under a review's own agent, which lies
  * there too, `side` is marked under the page and the chat fades out (globals.css). Once the canvas covers all of the
  * chat, `side` is marked covered.
  */
@@ -83,7 +83,7 @@ const GROW_MS = spring.screen.duration * 1000
  * While the canvas covers the whole chat (`covered` in view-store.ts), the chat's endless loops hold still (holdLoops in
  * away.ts) and `side` is marked `data-covered`, which takes the blur over it away (globals.css). Animations that run
  * once still run. It all comes once the canvas has grown, and goes in the same draw that starts it shrinking, or as soon
- * as the keyboard goes into the chat. `splitShown`: a durable hobkin's split is drawn.
+ * as the keyboard goes into the chat. `splitShown`: a durable Hobkin's split is drawn.
  */
 function useCoveredChat(side: RefObject<HTMLElement | null> | undefined, still: boolean, splitShown: boolean, voiceOpen: boolean) {
   // The canvas's own growth, with the same inputs Canvas.tsx gives it.

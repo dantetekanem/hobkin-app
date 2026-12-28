@@ -80,7 +80,7 @@ test('the result says what was found, and its first button steps through a count
     tone: 'quiet',
     icon: 'clock',
     title: 'Nothing broken yet',
-    line: '61,950 states looked at, 3,112 still waiting. You can leave: hobkin keeps checking and tells you what it finds.',
+    line: '61,950 states looked at, 3,112 still waiting. You can leave: Hobkin keeps checking and tells you what it finds.',
     primary: { label: 'Watch the graph grow', strong: false },
   })
   const broken = resultOf(run('broken'))

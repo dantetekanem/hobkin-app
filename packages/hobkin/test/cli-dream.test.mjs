@@ -295,7 +295,7 @@ test('Deep Dream enforces grounding, secret safety, privacy partition, rollback 
   assert.equal(privAdded?.private, true);
   assert.equal(allMems.find(m => m.name === 'private-savings')?.description, 'Keeps emergency fund in high-interest account');
 
-  // 1 proposal (< threshold 3) filed as an Action Item, NOT a recalibration hobkin.
+  // 1 proposal (< threshold 3) filed as an Action Item, NOT a recalibration Hobkin.
   assert.equal(openDecisions(root).length, 1);
   assert.equal(app.startedHobkins.length, 0);
 
@@ -625,7 +625,7 @@ test('Dreaming keeps concrete findings, not readership reviews or a suggestion t
   assert.deepEqual(review().proposals, []);
 });
 
-test('Morning Recalibration respects quiet hours, spawns gently outside quiet hours, and deduplicates open recalibration hobkins', async t => {
+test('Morning Recalibration respects quiet hours, spawns gently outside quiet hours, and deduplicates open recalibration Hobkins', async t => {
   const root = makeHome(t);
   const settings = setDream(root, { enabled: true, recalibration: true, recalibrationThreshold: 3 }).settings;
 
@@ -663,7 +663,7 @@ test('Morning Recalibration respects quiet hours, spawns gently outside quiet ho
   assert.equal(nightAttempt.deferred, true);
   assert.equal(nightApp.startedHobkins.length, 0);
 
-  // 2. At 08:30 local, delivery spawns ONE durable hobkin with origin: 'dream'.
+  // 2. At 08:30 local, delivery spawns ONE durable Hobkin with origin: 'dream'.
   const morningApp = fakeApp(root, { now: morningTime });
   const morningAttempt = await deliverPendingRecalibration(root, morningApp, { now: morningTime, immediate: false });
   assert.equal(morningAttempt.delivered, true);
@@ -673,7 +673,7 @@ test('Morning Recalibration respects quiet hours, spawns gently outside quiet ho
   assert.equal(readDreamState(root).pendingRecalibration, null);
   assert.equal(readDreamState(root).openRecalibrationHobkinId, morningAttempt.hobkinId);
 
-  // 3. Staging a second recalibration while the first hobkin is still open reuses it instead of duplicating!
+  // 3. Staging a second recalibration while the first Hobkin is still open reuses it instead of duplicating!
   writeDreamState(root, {
     pendingRecalibration: { ...routed.recalibration, dreamId: 'dream-2026-12-07-bbbb2222' },
   });

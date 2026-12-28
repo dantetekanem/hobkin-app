@@ -52,7 +52,7 @@ async function until(check, ms = 5000) {
   }
 }
 
-test("a durable hobkin's directions carry the index with private memories, it remembers as itself, and a change reaches its next turn as a note", { timeout: 10000 }, async t => {
+test("a durable Hobkin's directions carry the index with private memories, it remembers as itself, and a change reaches its next turn as a note", { timeout: 10000 }, async t => {
   const h = home(t);
   addMemory(h.root, { name: 'lives-in-lisbon', kind: 'user', description: 'Lives in Lisbon' }, as);
   addMemory(h.root, { name: 'partner-name', kind: 'user', description: 'Partner is called Ana', private: true }, as);
@@ -61,7 +61,7 @@ test("a durable hobkin's directions carry the index with private memories, it re
   await until(() => h.calls.length === 1);
   const [first] = h.calls;
   assert.ok(first.request.directions.startsWith(durableDirections(id).trimEnd()), 'its own directions come first');
-  assert.match(first.request.directions, /\n## What hobkin remembers\n[\s\S]*- lives-in-lisbon: Lives in Lisbon\n/);
+  assert.match(first.request.directions, /\n## What Hobkin remembers\n[\s\S]*- lives-in-lisbon: Lives in Lisbon\n/);
   assert.match(first.request.directions, /- partner-name: Partner is called Ana \(private\)/);
   assert.match(first.request.directions, /hobkin_recall/);
   assert.equal(first.request.memories, 'keeper');
@@ -107,7 +107,7 @@ test('a durable slash command defers a memory note until a normal turn', { timeo
   h.calls[2].end.resolve({ status: 'completed', text: 'Done', cost: null });
 });
 
-test('a durable hobkin on Claude Code reads and saves with hobkin memory in its turn, private ones too, and its token names it only while the turn runs', { timeout: 10000 }, async t => {
+test('a durable Hobkin on Claude Code reads and saves with hobkin memory in its turn, private ones too, and its token names it only while the turn runs', { timeout: 10000 }, async t => {
   const h = home(t);
   addMemory(h.root, { name: 'partner-name', kind: 'user', description: 'Partner is called Ana', private: true }, as);
   const app = await h.open();
@@ -130,10 +130,10 @@ test('a durable hobkin on Claude Code reads and saves with hobkin memory in its 
   assert.deepEqual(readMemories(h.root).memories.find(memory => memory.name === 'reviews-short').added.by, { kind: 'hobkin', id, title: 'Reviewer' });
   h.calls[0].end.resolve({ status: 'completed', text: 'Reviewed.', cost: null });
   await until(async () => (await app.hobkins.read(id)).hobkin.state === 'waiting');
-  await assert.rejects(command(['list']), /not a turn hobkin is running now/);
+  await assert.rejects(command(['list']), /not a turn Hobkin is running now/);
 });
 
-test("a durable hobkin's directions carry the user's own directions with their name line, and one that cannot be read costs only that part", { timeout: 10000 }, async t => {
+test("a durable Hobkin's directions carry the user's own directions with their name line, and one that cannot be read costs only that part", { timeout: 10000 }, async t => {
   const { updateProfile } = await import('../src/cli/profile.mjs');
   const { writeFileSync, mkdirSync } = await import('node:fs');
   const h = home(t);
@@ -156,7 +156,7 @@ test("a durable hobkin's directions carry the user's own directions with their n
   h.calls[1].end.resolve({ status: 'completed', text: 'Done.', cost: null });
 });
 
-test('a durable hobkin on Pi in a home with no memories yet gets the tools to save the first one, and no folder is made until it does', { timeout: 10000 }, async t => {
+test('a durable Hobkin on Pi in a home with no memories yet gets the tools to save the first one, and no folder is made until it does', { timeout: 10000 }, async t => {
   const { existsSync } = await import('node:fs');
   const h = home(t);
   const app = await h.open();

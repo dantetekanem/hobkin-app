@@ -305,7 +305,7 @@ export interface Scan {
 /** Most severe first: `data` and `interface` over `load` over `behaviour` over `text`. */
 export type Effect = 'text' | 'behaviour' | 'interface' | 'data' | 'load'
 /**
- * `ci-passed`: no test hobkin ran shows it, and the code host's CI passed at this exact commit, with a test file in the
+ * `ci-passed`: no test Hobkin ran shows it, and the code host's CI passed at this exact commit, with a test file in the
  * change. Tests ran there; what they reach is not shown, so it is never local proof and never safe on its own.
  */
 export type Proof = 'lifecycle-observed' | 'lifecycle' | 'isolated' | 'mocked' | 'none' | 'unknown' | 'not-applicable' | 'ci-passed'
@@ -453,7 +453,7 @@ export interface FloorExtras {
 export type NodeExtras = FloorExtras
 
 /**
- * What TLC said of a TLA+ model at the reviewed head (050-tla-proofs), from a check hobkin ran itself: evidence, like a
+ * What TLC said of a TLA+ model at the reviewed head (050-tla-proofs), from a check Hobkin ran itself: evidence, like a
  * test that ran. The host hands it in; the review runs no checker.
  */
 export interface ModelRequest {
@@ -469,7 +469,7 @@ export type ModelChecker = (request: ModelRequest) => Promise<ModelCheck | undef
 export interface ModelCheck {
   /** The spec, `_specs/tla/<area>/<Machine>.tla`. Its `.cfg` sits beside it. */
   spec: string
-  /** The run that says so, in hobkin's proofs. */
+  /** The run that says so, in Hobkin's proofs. */
   run: string
   /** `holds`: every rule held in every state TLC reached. `violated`: a rule broke. `error`: TLC could not finish. */
   result: 'holds' | 'violated' | 'error'
@@ -630,7 +630,7 @@ export interface RemovedTest {
 
 // ───────────────────────── The user's questions (spec 058 A11) ─────────────────────────
 
-/** What a change is, in hobkin's words: the kind its scores are read with. */
+/** What a change is, in Hobkin's words: the kind its scores are read with. */
 export const NEED_KINDS = ['performance', 'bug-fix', 'state-machine', 'package-update', 'small-change', 'feature', 'unclear'] as const
 export type NeedKind = (typeof NEED_KINDS)[number]
 
@@ -665,7 +665,7 @@ export interface NeedScore {
   facts?: string[]
   /** The Reviewer's own number, and why the facts the review measured hold it lower, when a cap bit. */
   capped?: { from: number; why: string }
-  /** Set by hobkin's rule, not given by the Reviewer: visibility when no monitoring is known. */
+  /** Set by Hobkin's rule, not given by the Reviewer: visibility when no monitoring is known. */
   byRule?: true
 }
 
@@ -679,7 +679,7 @@ export interface Answered {
 
 /**
  * The user's questions answered for one review, capped by the facts it measured (spec 058 A11). A score that did not
- * hold is left out, never guessed. The general rate and the floors are hobkin's formula, worked out by the host.
+ * hold is left out, never guessed. The general rate and the floors are Hobkin's formula, worked out by the host.
  */
 export interface ReviewNeeds extends Answered {
   /** Native coverage verifier's exact-head result; never part of the model's ratings answer. */

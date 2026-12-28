@@ -20,15 +20,15 @@ function homeWith(t: Parameters<typeof temporaryDirectory>[0], text?: string): {
   return { root, file }
 }
 
-test("the directions read whole from AGENTS.md in hobkin's home, with a version made of their bytes", async (t) => {
+test("the directions read whole from AGENTS.md in Hobkin's home, with a version made of their bytes", async (t) => {
   const { root, file } = homeWith(t, '# Directions\n\nBe brief. Café first.\n')
   assert.deepEqual(readDirections(root), { path: file, text: '# Directions\n\nBe brief. Café first.\n', version: sha('# Directions\n\nBe brief. Café first.\n'), exists: true })
 })
 
-test("a home with no AGENTS.md yet shows hobkin's default, says so, and writes nothing", async (t) => {
+test("a home with no AGENTS.md yet shows Hobkin's default, says so, and writes nothing", async (t) => {
   const { root, file } = homeWith(t)
   assert.deepEqual(readDirections(root), { path: file, text: hobkinDefault(), version: 'missing', exists: false })
-  assert.equal(existsSync(file), false, 'hobkin writes the default itself the first time it reads it')
+  assert.equal(existsSync(file), false, 'Hobkin writes the default itself the first time it reads it')
 })
 
 test("a save replaces the file in one rename, keeps its mode, and reads back as the version it answers", async (t) => {
@@ -75,9 +75,9 @@ test('a save never overwrites a copy written since it was read, and saves once r
 test('a save refuses when the file appeared, or went, since it was read', async (t) => {
   const appeared = homeWith(t)
   const missing = readDirections(appeared.root)
-  writeFileSync(appeared.file, 'hobkin wrote its default.\n')
+  writeFileSync(appeared.file, 'Hobkin wrote its default.\n')
   assert.equal(saveDirections(appeared.root, { text: 'Mine.\n', version: missing.version }).saved, false)
-  assert.equal(readFileSync(appeared.file, 'utf8'), 'hobkin wrote its default.\n')
+  assert.equal(readFileSync(appeared.file, 'utf8'), 'Hobkin wrote its default.\n')
 
   const went = homeWith(t, 'Here.\n')
   const opened = readDirections(went.root)
@@ -99,7 +99,7 @@ test('a save over the cap in UTF-8 bytes is refused with its size, and the cap i
   assert.equal(readFileSync(file, 'utf8'), full)
 })
 
-test('a file over the cap does not open, since hobkin refuses it whole too', async (t) => {
+test('a file over the cap does not open, since Hobkin refuses it whole too', async (t) => {
   const { root } = homeWith(t, 'a'.repeat(DIRECTIONS_MAX_BYTES + 1))
   assert.throws(() => readDirections(root), refusedWith(/65,537 bytes.*65,536/))
 })

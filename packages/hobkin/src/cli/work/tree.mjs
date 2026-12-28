@@ -70,10 +70,10 @@ export async function startRepository(folder, name) {
   try {
     await git(folder, 'init', '--quiet');
     await git(folder, 'add', '--all', '--', '.', ...NEVER_KEPT);
-    await git(folder, ...OWN_COMMIT, '--allow-empty', '-m', `Start tracking ${name} with hobkin`);
+    await git(folder, ...OWN_COMMIT, '--allow-empty', '-m', `Start tracking ${name} with Hobkin`);
   } catch (error) {
     rmSync(join(folder, '.git'), { recursive: true, force: true });
-    throw Error(`hobkin could not start a git repository in ${folder}: ${firstLine(error)}`);
+    throw Error(`Hobkin could not start a git repository in ${folder}: ${firstLine(error)}`);
   }
   return true;
 }

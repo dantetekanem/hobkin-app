@@ -96,7 +96,7 @@ export function useRunningCount(): number {
   return useAgents().length
 }
 
-/** The model hobkin's main conversation uses, and how hard it thinks. */
+/** The model Hobkin's main conversation uses, and how hard it thinks. */
 export function useMainModel(): { model: string; effort: string } {
   const live = useHasHost()
   const main = useHost((state) => state.snapshot.main)
@@ -138,7 +138,7 @@ export function useModels(): Models {
 }
 
 /**
- * The question hobkin is asking now, or null. hobkin asks one at a time, oldest first, so this is always the
+ * The question Hobkin is asking now, or null. Hobkin asks one at a time, oldest first, so this is always the
  * oldest one unanswered. Answer it with `answerQuestion` or put it off with `deferQuestion`.
  */
 export function usePendingQuestion(): PendingQuestion | null {
@@ -154,16 +154,16 @@ export function useActionItemCount(): number {
 }
 
 /**
- * Work mode as the host reads it from hobkin's snapshot, with hobkin's own rules: its switch, its queue, its
+ * Work mode as the host reads it from Hobkin's snapshot, with Hobkin's own rules: its switch, its queue, its
  * projects and the finished changes in its groups (011-work). Null without a host, from a host that has not said,
- * and while hobkin's snapshot has none. The Work screen draws its own sample when there is no host at all.
+ * and while Hobkin's snapshot has none. The Work screen draws its own sample when there is no host at all.
  */
 export function useWork(): WorkState | null {
   return useHost((state) => state.work)
 }
 
 /**
- * TLA+ proof runs as the host reads them from hobkin's home (050-tla-proofs): the ones running and the 20 most recent,
+ * TLA+ proof runs as the host reads them from Hobkin's home (050-tla-proofs): the ones running and the 20 most recent,
  * newest first, with their latest counts, and the tools found. Null without a host and from a host from before them.
  * The whole of a run comes from `proof.get`.
  */

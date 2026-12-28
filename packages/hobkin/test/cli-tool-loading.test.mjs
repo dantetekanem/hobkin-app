@@ -41,7 +41,7 @@ const people = pi => {
 };
 const withScripts = pi => pi.on('session_start', () => pi.setActiveTools([...pi.getActiveTools(), 'codemode']));
 
-/** A real Pi session with Pi's own code and search tools, the given extensions, then hobkin's tool loading last. */
+/** A real Pi session with Pi's own code and search tools, the given extensions, then Hobkin's tool loading last. */
 async function piWith(t, { extensions = [people], root = mkdtempSync(join(tmpdir(), 'hobkin-tool-loading-')), sessionManager, instructions, tools, on = model, compaction = { enabled: false } } = {}) {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const agentDir = join(root, 'agent');

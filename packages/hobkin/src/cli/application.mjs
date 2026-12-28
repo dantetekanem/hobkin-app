@@ -155,7 +155,7 @@ const splitScreenDictation = text => {
   });
   return { text: cleaned.trim(), screenCaptures };
 };
-// What the user typed, and the report it was about, without the notes hobkin sends ahead of it.
+// What the user typed, and the report it was about, without the notes Hobkin sends ahead of it.
 const typedPart = text => {
   const { text: stripped, screenCaptures } = splitScreenDictation(text);
   const split = splitReportReference(withoutSinceNote(withoutBriefNote(withoutLearningNote(withoutWorkNote(stripped)))));
@@ -188,7 +188,7 @@ const visibleChatMessages = messages => messages
   .filter(message => !isQuietScheduledRun(message))
   .slice(-100);
 const MAX_PREVIEW_BYTES = 5 * 1024 * 1024;
-// A durable hobkin's turn answers on its own page, so it is never a report, a notice or an attention row.
+// A durable Hobkin's turn answers on its own page, so it is never a report, a notice or an attention row.
 const isVisibleScheduledReport = run => run.kind === 'background' && !run.hobkin
   && typeof run.scheduleId === 'string' && run.scheduleId.length > 0
   && run.status !== 'running' && run.status !== WAITING && (run.status !== 'no_change' || run.trigger === 'manual');
@@ -217,9 +217,9 @@ const isOwnPost = message => message.role === 'notice' || message.id?.startsWith
 // What Chat says when an agent changed a memory (057-shared-memory), by what it did, with the change so the line offers Undo.
 const MEMORY_DID = { added: 'remembered', changed: 'changed', forgot: 'forgot', restored: 'restored' };
 // A memory another session handed over, kept by the main chat: a change by its record, and a keep in what Chat says (`kept`).
-const keptWords = (who, what) => `${who} kept: ${what}${/[.!?]$/.test(what) ? '' : '.'} Every agent hobkin runs reads it now.`;
+const keptWords = (who, what) => `${who} kept: ${what}${/[.!?]$/.test(what) ? '' : '.'} Every agent Hobkin runs reads it now.`;
 function memoryLine(owner, { change, name, did, description, by, kept }, at) {
-  const who = owner.kind === 'hobkin' ? owner.title ?? `hobkin ${owner.id}` : 'hobkin';
+  const who = owner.kind === 'hobkin' ? owner.title ?? `Hobkin ${owner.id}` : 'Hobkin';
   const what = description ?? name;
   const said = kept ? keptWords(who, what) : `${who} ${MEMORY_DID[did] ?? did}: ${what}`;
   const content = by?.kind === 'suggested' ? `${who} remembered what ${by.title ?? 'a run'} suggested: ${what}` : said;
@@ -243,7 +243,7 @@ const CONTINUE_WORDS = 'Continue';
 const REFRESH_DELAY_MS = 25;
 // The window shows growing words every 100 ms, so activity goes out no oftener than this.
 const ACTIVITY_EVERY_MS = 100;
-// How long hobkin waits before it tries again to tell the main agent of a durable hobkin, after a try that failed.
+// How long Hobkin waits before it tries again to tell the main agent of a durable Hobkin, after a try that failed.
 const HOBKIN_WAKE_RETRY_MS = 5 * 60000;
 // How many living jobs' replies one wake carries, so it stays well under what a message can hold. The rest go with the next.
 const JOBS_TOLD_MOST = 5;
@@ -263,16 +263,16 @@ const aboutDecision = ({ tldr, question, choices }) => ({ title: tldr, body: [qu
 const MAIN_WAKE_MOST = 32768;
 const STEER_MOST = 4096;
 
-const NOT_A_RUN = 'Nothing was done: that is not a run hobkin is running now. hobkin schedule works only from a run hobkin started, while it runs.';
-const NO_COMMANDS = 'This run\'s Claude Code permissions are not "all", so hobkin runs no command for it: a scheduled command would run without the prompt Claude Code would have shown. Schedule a plain wake instead, with no command, and look yourself when it wakes you.';
+const NOT_A_RUN = 'Nothing was done: that is not a run Hobkin is running now. hobkin schedule works only from a run Hobkin started, while it runs.';
+const NO_COMMANDS = 'This run\'s Claude Code permissions are not "all", so Hobkin runs no command for it: a scheduled command would run without the prompt Claude Code would have shown. Schedule a plain wake instead, with no command, and look yourself when it wakes you.';
 
-/** Who a run's schedules belong to: a durable hobkin for its turn, the run itself for a session, and nobody else. */
+/** Who a run's schedules belong to: a durable Hobkin for its turn, the run itself for a session, and nobody else. */
 function scheduleOwnerOf(runId) {
   if (isTurnRunId(runId)) return { kind: 'hobkin', id: runId.split(':')[1] };
   return String(runId).startsWith('session:') ? { kind: 'run', id: runId } : null;
 }
 
-/** The schedules agents keep, as the home holds them. One that cannot be read costs only the schedules: hobkin opens without them. */
+/** The schedules agents keep, as the home holds them. One that cannot be read costs only the schedules: Hobkin opens without them. */
 function openAgentSchedules(app) {
   const schedules = new AgentScheduleRunner({ root: app.runtime.directory, now: app.now, onChange: () => app.requestRefresh() });
   try {
@@ -457,7 +457,7 @@ export class HobkinApplication {
     app.reminderAccess = reminders;
     app.now = () => new Date(now?.() ?? Date.now()).getTime();
     app.config = loadConfig(root);
-    // hobkin's own harness starts a durable hobkin's process ahead of its turn when asked. One that is given says whether it does.
+    // Hobkin's own harness starts a durable Hobkin's process ahead of its turn when asked. One that is given says whether it does.
     const warms = harnessWarms ?? runHarness === undefined;
     // Every job starts its Pi through the configured launcher, which owns Pi's extensions; without one Hobkin names them.
     // Beside it goes what the user lists for each kind of agent to leave out of the tools those extensions bring (`launcher-profile.mjs`).
@@ -574,7 +574,7 @@ export class HobkinApplication {
       });
       // What the main chat chooses a job's model by, and what became of each choice (101-model-routing).
       app.agentChoices = new AgentChoices({ root: app.runtime.directory, home: teamsHome, now: app.now });
-      // pi-extended-teams' tiers kept equal to hobkin's, in the home whose settings teams reads; only when one is named (`teams-tiers.mjs`).
+      // pi-extended-teams' tiers kept equal to Hobkin's, in the home whose settings teams reads; only when one is named (`teams-tiers.mjs`).
       app.teamsTiers = teamsHome ? new TeamsTiers({ root: app.runtime.directory, home: teamsHome }) : null;
       app.tierLists = teamsHome ? new TierLists({ root: app.runtime.directory, home: teamsHome }) : null;
       app.ledger = UsageLedger.open(app.runtime.directory, app.config.initializedAt);
@@ -632,7 +632,7 @@ export class HobkinApplication {
       });
       app.hobkins = new Hobkins({ runtime: app.runtime, runner: app.runner, root: app.runtime.directory, config: () => app.config, now: app.now, warms,
         canDispatchWindowGrant: canDispatchWindowGrant && (() => canDispatchWindowGrant(app)),
-        // What a durable hobkin's `hobkin memory` reaches in its turn, as that hobkin (057-shared-memory).
+        // What a durable Hobkin's `hobkin memory` reaches in its turn, as that Hobkin (057-shared-memory).
         memoryKeeper: owner => app.memoryKeeper(owner),
         phone });
       Object.assign(app, { askQuestion, showDone, showRow, presence });
@@ -661,13 +661,13 @@ export class HobkinApplication {
         // The deploy of a change YOLO mode merged by itself, for the main agent to hand to one session.
         onHandOff: job => app.handOff(job),
       });
-      // Ludicrous mode's one run (076). Its agents are its own processes, never hobkin's runs, so no list of agents shows them. What a
-      // run that was building left running when hobkin stopped is killed here, and the next tick builds again from its trails.
+      // Ludicrous mode's one run (076). Its agents are its own processes, never Hobkin's runs, so no list of agents shows them. What a
+      // run that was building left running when Hobkin stopped is killed here, and the next tick builds again from its trails.
       app.ludicrous = new LudicrousConductor({ root: app.runtime.directory, config: () => app.config, now: app.now, onChange: () => app.onLudicrousChange?.() });
       await app.ludicrous.open();
       app.ludicrousHoldsAt = app.now();
       signal?.throwIfAborted();
-      // Before anything starts: a durable hobkin's turn that was running when hobkin stopped is over.
+      // Before anything starts: a durable Hobkin's turn that was running when Hobkin stopped is over.
       await app.hobkins.open();
       app.idleWork = new IdleWorkRefresh(app.runtime.directory);
       app.runner.start({ intervalMs });
@@ -686,7 +686,7 @@ export class HobkinApplication {
       } catch {
         app.decisionsWatcher = null;
       }
-      // `hobkin tell` runs in a durable hobkin's own shell and waits for the answer, so its message is taken as soon as
+      // `hobkin tell` runs in a durable Hobkin's own shell and waits for the answer, so its message is taken as soon as
       // it is written. The tick looks too, for a change the watcher missed.
       app.tellWatcher = watch(tellRequests(app.runtime.directory), (_event, name) => app.tellChanged(name));
       app.tellWatcher.unref();
@@ -752,19 +752,19 @@ export class HobkinApplication {
       const macs = admission && !external ? await app.runtime.macDelegation?.forTurn(app.runtime, admission.id, request) : undefined;
       const warmMac = !admission && request.warm && request.purpose === 'durable' && request.harness === 'pi' && app.runtime.macDelegation?.available();
       const ownedScope = admission && app.runtime.ownedLifecycle.register({ id: scopeId, allowHelpers: Boolean(external), external, macs, binding, beforeSpawn: options?.beforeSpawn });
-      // A session run and a durable hobkin's turn keep schedules for themselves (056-agent-schedules).
+      // A session run and a durable Hobkin's turn keep schedules for themselves (056-agent-schedules).
       const owner = admission && request.schedules === true ? scheduleOwnerOf(admission.id) : null;
       const schedules = owner ? app.scheduleHandler(owner, request.cwd, { waits: request.waits, lives: request.untilDone === true }) : undefined;
-      // A run that reads hobkin's memories reaches them as hobkin knows it by its run, never by what its request says
-      // (057-shared-memory): a durable hobkin's turn as that hobkin, any other run as itself.
+      // A run that reads Hobkin's memories reaches them as Hobkin knows it by its run, never by what its request says
+      // (057-shared-memory): a durable Hobkin's turn as that Hobkin, any other run as itself.
       const turnRun = Boolean(admission) && isTurnRunId(admission.id);
       const title = admission && (request.memories || !turnRun) ? await app.runTitle(admission.id) : undefined;
       const memories = admission && request.memories ? app.memoryKeeper(app.memoryOwnerOf({ ...admission, title })) : undefined;
-      // Every run but a durable hobkin's turn carries its title in its environment, so `hobkin remember` typed in its
+      // Every run but a durable Hobkin's turn carries its title in its environment, so `hobkin remember` typed in its
       // shell is only that run's suggestion.
       const started = admission && !turnRun ? { ...request, env: { ...request.env, [RUN_MARKER]: (title ?? admission.id).replace(/[\x00-\x1f\x7f]+/g, ' ').slice(0, 80) } } : request;
-      // What integrations offer this kind of agent (065-integration-drops), run in the host as the run hobkin knows. A
-      // durable hobkin's process started ahead of its turn is given the same, so the turn can take it.
+      // What integrations offer this kind of agent (065-integration-drops), run in the host as the run Hobkin knows. A
+      // durable Hobkin's process started ahead of its turn is given the same, so the turn can take it.
       const kind = agentKindOf(request.purpose);
       // A workflow's run (`<integration>/<name>`) is offered its integration's tools alone.
       const workflow = admission?.scheduleId?.includes('/') ? admission.scheduleId.split('/')[0] : null;
@@ -1252,7 +1252,7 @@ export class HobkinApplication {
       pulses: this.publishedPulses(),
       contexts: this.contexts.published(),
       ...helpers,
-      // The main chat runs as long as hobkin does, so its teams agents are never taken for those of a run that ended.
+      // The main chat runs as long as Hobkin does, so its teams agents are never taken for those of a run that ended.
       teamsAgents: this.agentRows(this.teamsAgents?.snapshot(new Set([...active, MAIN_AGENT])), this.claudeAgents?.snapshot(active)),
       stopControls: this.stopControls(),
       steeringReceipts: this.runner.steeringReceipts(),
@@ -1413,7 +1413,7 @@ export class HobkinApplication {
   }
 
   /**
-   * What the user sent that the model never read before hobkin closed or crashed, as they typed it, for the window to put back in its
+   * What the user sent that the model never read before Hobkin closed or crashed, as they typed it, for the window to put back in its
    * input (014-continuity A11). Undefined when there is none. It stays until the user's next message goes.
    */
   loadUnread() {
@@ -1473,7 +1473,7 @@ export class HobkinApplication {
         return await this.runtime.send(message, undefined, images, turn, onRead, queue, undefined, { chat: true });
       } catch (error) {
         if (error.message !== MAIN_BUSY) throw error;
-        // Only a turn, or a chat too full to wait, holds what the user sent. A compaction hobkin began early gives way.
+        // Only a turn, or a chat too full to wait, holds what the user sent. A compaction Hobkin began early gives way.
         this.runtime.yieldCompaction();
         await wait(BUSY_RETRY_MS);
       }
@@ -1509,7 +1509,7 @@ export class HobkinApplication {
   /**
    * The window's own commands for a schedule an agent keeps for itself (056-agent-schedules): cancel it, hold it or let
    * it go on, or run it now. Each answers `{ ok: true }`, or `{ ok: false, reason }` in plain words for an unknown or
-   * ended schedule. hobkin's own agents change theirs with their tools, never with these.
+   * ended schedule. Hobkin's own agents change theirs with their tools, never with these.
    */
   async cancelAgentSchedule(id) { return this.scheduleCommand(id, schedules => schedules.cancel(id, 'user')); }
 
@@ -1541,7 +1541,7 @@ export class HobkinApplication {
   async runAgentSchedule(id) { return this.scheduleCommand(id, schedules => schedules.runNow(id)); }
 
   scheduleCommand(id, command) {
-    if (!this.agentSchedules) return { ok: false, reason: 'This hobkin keeps no schedules yet.' };
+    if (!this.agentSchedules) return { ok: false, reason: 'This Hobkin keeps no schedules yet.' };
     if (typeof id !== 'string' || !id) return { ok: false, reason: 'There is no schedule with that id.' };
     try {
       const answer = command(this.agentSchedules);
@@ -1645,7 +1645,7 @@ export class HobkinApplication {
    * agent says it is done, whose schedules start a turn on its own process (072-jobs-live-until-done).
    */
   /**
-   * What an agent's memory tools reach (057-shared-memory), by who it is: the main chat and a durable hobkin read
+   * What an agent's memory tools reach (057-shared-memory), by who it is: the main chat and a durable Hobkin read
    * private memories and save at once, a run reads shared ones and suggests. A change one makes is posted in Chat.
    */
   memoryKeeper(owner, root = this.runtime.directory) {
@@ -1670,7 +1670,7 @@ export class HobkinApplication {
     }
   }
 
-  /** Who a run is to its memory tools: a durable hobkin's turn is that hobkin, any other run is itself, by its title. */
+  /** Who a run is to its memory tools: a durable Hobkin's turn is that Hobkin, any other run is itself, by its title. */
   memoryOwnerOf(run) {
     if (isTurnRunId(run.id)) {
       const id = run.id.split(':')[1];
@@ -1710,7 +1710,7 @@ export class HobkinApplication {
   }
 
   /**
-   * Delivers what schedules found, each to its own agent: a durable hobkin as a turn while it waits or a message into the
+   * Delivers what schedules found, each to its own agent: a durable Hobkin as a turn while it waits or a message into the
    * turn it is on, and a running run as a message steered in. The main chat's wait for it to be free (`tickWakes`), and
    * a waiting run's for a place to start in (`tickSessions`). A wake stays until it is delivered.
    */
@@ -1734,7 +1734,7 @@ export class HobkinApplication {
     }
   }
 
-  /** A durable hobkin hears its schedules: a turn of its own while it waits, the turn it is on while it works. */
+  /** A durable Hobkin hears its schedules: a turn of its own while it waits, the turn it is on while it works. */
   async wakeHobkin(id, wakes) {
     const from = { kind: 'schedule', id: wakes[0].scheduleId, title: wakes.length === 1 ? wakes[0].name : `${wakes.length} schedules` };
     return Boolean(await this.hobkins.wake(id, { text: scheduleWakeBlock(wakes), short: scheduleWakeBlock(wakes, STEER_MOST), from }));
@@ -1763,7 +1763,7 @@ export class HobkinApplication {
 
   /**
    * The environment a run on Claude Code keeps its schedules with (`hobkin schedule`, 056-agent-schedules), for the host
-   * to start that run's process with: a token of the run's own and the home. `commands` says whether hobkin may run a
+   * to start that run's process with: a token of the run's own and the home. `commands` says whether Hobkin may run a
    * command for it, which only a run whose Claude Code permissions are "all" may; any other may schedule plain wakes.
    * Null for a run that keeps no schedules, such as a Work run or a routine, and when the runs cannot be read: the run
    * then goes on without them. The token names the run only while it runs. It never rejects.
@@ -1799,7 +1799,7 @@ export class HobkinApplication {
       try {
         answerRequest(this.runtime.directory, SCHEDULE_REQUESTS, id, answer);
       } catch {
-        // The command then says hobkin did not answer.
+        // The command then says Hobkin did not answer.
       }
     }
   }
@@ -1816,7 +1816,7 @@ export class HobkinApplication {
     return handler.manage({ action: request.action, ...(request.id === undefined ? {} : { id: request.id }) });
   }
 
-  /** The main chat lives as long as hobkin does, a durable hobkin until it is ended, and a run while it runs or waits. */
+  /** The main chat lives as long as Hobkin does, a durable Hobkin until it is ended, and a run while it runs or waits. */
   scheduleOwnerAlive(owner, runs) {
     if (owner.kind === 'main') return true;
     if (owner.kind === 'hobkin') {
@@ -1828,7 +1828,7 @@ export class HobkinApplication {
 
   /**
    * One agent's schedules with each run they made, for its conversation in the window: `owner` is the main chat, a
-   * durable hobkin or a run. None when hobkin keeps no schedules or they cannot be read.
+   * durable Hobkin or a run. None when Hobkin keeps no schedules or they cannot be read.
    */
   agentScheduleRuns(owner) {
     try {
@@ -1841,7 +1841,7 @@ export class HobkinApplication {
   /** Every schedule as the window shows it, each with its owner's name. None when they cannot be read. */
   agentScheduleView(state) {
     try {
-      return this.agentSchedules?.view(owner => (owner.kind === 'main' ? 'hobkin'
+      return this.agentSchedules?.view(owner => (owner.kind === 'main' ? 'Hobkin'
         : owner.kind === 'hobkin' ? state.hobkins?.[owner.id]?.title : state.runs?.[owner.id]?.title)) ?? [];
     } catch {
       return [];
@@ -2346,7 +2346,7 @@ export class HobkinApplication {
 
   /**
    * A session the agent started with `--wake` ended, or a command it scheduled failed. Each is told once, as soon as the agent is free, and
-   * nothing waits for the turn. A failure counts only from this open on, because one from before it was told by the hobkin that saw it.
+   * nothing waits for the turn. A failure counts only from this open on, because one from before it was told by the Hobkin that saw it.
    */
   tickWakes() {
     if (this.waking || !this.canStartHoldTurn()) return;
@@ -2359,7 +2359,7 @@ export class HobkinApplication {
     const root = this.runtime.directory;
     // Admitting the turn is not telling the sessions. One that ended on its own without completing, as when its provider
     // failed, leaves them due, and they wait five minutes so a failing provider is not asked on every tick. A turn the
-    // user or hobkin stopped told them as far as it got, and a send that was turned away is tried on the next tick.
+    // user or Hobkin stopped told them as far as it got, and a send that was turned away is tried on the next tick.
     const sessions = this.now() >= (this.sessionsWakeAfter ?? 0) ? sessionsToWake(root) : [];
     if (sessions.length) {
       this.waking = true;
@@ -2391,7 +2391,7 @@ export class HobkinApplication {
       }).catch(error => { if (error?.message !== MAIN_BUSY) this.jobsWakeAfter = this.now() + HOBKIN_WAKE_RETRY_MS; })
         .finally(() => { this.waking = false; });
     }
-    // Messages durable hobkins sent the main agent with `hobkin tell`, delivered once, as soon as it is free. They leave
+    // Messages durable Hobkins sent the main agent with `hobkin tell`, delivered once, as soon as it is free. They leave
     // the store only once it took the turn. One the main agent cannot take, as with a sign-in that ran out, waits five minutes.
     const messages = this.now() >= (this.messagesWakeAfter ?? 0) ? this.hobkins.forMain() : [];
     if (messages.length) {
@@ -2417,7 +2417,7 @@ export class HobkinApplication {
 
   /**
    * Sessions `hobkin session` asked for start here as background jobs, each on the model of the tier its work was
-   * given (`tiers.mjs`), and a kept one as a durable hobkin on that tier, which needs no free place. The tiers are read
+   * given (`tiers.mjs`), and a kept one as a durable Hobkin on that tier, which needs no free place. The tiers are read
    * as they stand now, so one the user just set is used by the next job.
    * A session that waited and whose time has come starts again first, earliest first, by the same rule of a free place
    * (053-run-waits), and one with no place keeps waiting for a later tick. Resolves once they have all ended.
@@ -2447,7 +2447,7 @@ export class HobkinApplication {
       try {
         if (requests.length) config = loadConfig(root);
       } catch {
-        // A configuration that cannot be read just now leaves the tiers as hobkin last knew them.
+        // A configuration that cannot be read just now leaves the tiers as Hobkin last knew them.
       }
       for (const session of requests) {
         const { model, effort: tierEffort, tier } = tierBinding(config, session.tier);
@@ -2566,7 +2566,7 @@ export class HobkinApplication {
       // `k` on an agent at work names the run, and how it stops: `decline` or `later`.
       stop: () => this.director.stopFromScreen(slug, value),
       ask: () => extra?.head ? exact() : askAgent(root, slug, value, extra),
-      // The client's AI review found hobkin's own finished change risky: an agent goes back to make it safe, or the user hears what is left.
+      // The client's AI review found Hobkin's own finished change risky: an agent goes back to make it safe, or the user hears what is left.
       fixRisk: () => fixRisk(root, slug, value, extra, this.now()),
       riskStays: () => riskStays(root, slug, value, extra, this.now()),
       pr: () => prView(root, slug, value),
@@ -2725,7 +2725,7 @@ export class HobkinApplication {
     const { id, tldr, question, why, links = [], from, at, answerTo } = decision;
     const file = answerTo?.file && `${answerTo.subject === 'template' ? 'Template' : 'Routine'} file: ${answerTo.file}`;
     const body = [
-      `${from ?? 'hobkin'}: ${tldr}`,
+      `${from && from !== 'hobkin' ? from : 'Hobkin'}: ${tldr}`,
       question !== tldr && question,
       why && `Why the user: ${why}`,
       ...links.map(({ label, url }) => `${label}: ${url}`),
@@ -2808,8 +2808,8 @@ export class HobkinApplication {
   }
 
   /**
-   * Someone back after a while finds what came in, so hobkin offers a brief, once for each return, in a line that asks nothing. When the user
-   * was last here is kept on disk, so a restart, or a night with hobkin closed, still counts as time away. Any trouble costs one look.
+   * Someone back after a while finds what came in, so Hobkin offers a brief, once for each return, in a line that asks nothing. When the user
+   * was last here is kept on disk, so a restart, or a night with Hobkin closed, still counts as time away. Any trouble costs one look.
    */
   lookForReturn() {
     const now = this.now();
@@ -2925,7 +2925,7 @@ export class HobkinApplication {
     try {
       const draft = crashToOffer(root);
       if (!draft || !this.askQuestion) return;
-      const intro = "hobkin stopped on an uncaught error last time and wrote this crash report. Send it to hobkin's developers?";
+      const intro = "Hobkin stopped on an uncaught error last time and wrote this crash report. Send it to Hobkin's developers?";
       const answer = await this.askQuestion({ ...feedbackQuestion(draft, { intro }), whenQuiet: true });
       if (answer === 'keep') discardDraft(root, draft.id);
       if (answer !== 'send') return;
@@ -3047,10 +3047,10 @@ export class HobkinApplication {
           const children = this.runtime.ownedLifecycle?.close();
           // A scheduled command running now stops too, and the next start counts its run as cut off.
           await Promise.all([children, this.runtime.quitMain(), this.runner?.stop(), this.confirmRoutines?.close(), this.memoryIndex?.stop(), this.agentSchedules?.close(), this.ludicrous?.close()]);
-          // A durable hobkin's turn stopped here reads as cut off, so its record is written before the store closes.
+          // A durable Hobkin's turn stopped here reads as cut off, so its record is written before the store closes.
           await drainedJobs;
           await this.hobkins?.idle();
-          // No turn runs now, so the processes kept for the hobkins' next turns close too.
+          // No turn runs now, so the processes kept for the Hobkins' next turns close too.
           await this.hobkins?.closeKept();
           await this.delivery?.close();
           await this.runtime.idle();

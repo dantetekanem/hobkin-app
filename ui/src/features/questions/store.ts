@@ -17,7 +17,7 @@ interface QuestionsState {
 
 let sampleCount = 0
 
-/** A question such as a work agent might send through hobkin, for trying the sheet before the host is connected. */
+/** A question such as a work agent might send through Hobkin, for trying the sheet before the host is connected. */
 function sampleQuestion(): Question {
   sampleCount += 1
   return {
@@ -35,7 +35,7 @@ function sampleQuestion(): Question {
   }
 }
 
-/** The questions waiting on the user. Sample questions until the host supplies hobkin's (022-questions, S4). */
+/** The questions waiting on the user. Sample questions until the host supplies Hobkin's (022-questions, S4). */
 export const useQuestions = create<QuestionsState>()((set, get) => ({
   queue: emptyQueue,
   raise: (question) => set({ queue: raise(get().queue, question) }),

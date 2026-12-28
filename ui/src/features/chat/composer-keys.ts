@@ -19,7 +19,7 @@ export interface ComposerKeyPress {
 export interface ComposerKeyContext {
   /** A turn of the main chat runs, and can be stopped. */
   turnRunning: boolean
-  /** The draft can go: it has words or images, and hobkin holds every image. */
+  /** The draft can go: it has words or images, and Hobkin holds every image. */
   canSend: boolean
   /** The input holds nothing: no words and no image. */
   empty: boolean

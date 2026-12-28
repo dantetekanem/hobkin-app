@@ -9,7 +9,7 @@ import './schedule-ring.css'
 /**
  * The ring around an agent's face in the agents list, lit in the sun while the agent keeps a live schedule
  * (`056-agent-schedules` A14), and breathing only while one runs or is due (`faceRing`). Its title says "Has schedules".
- * `agentId` names the agent as the window does (`placeOfAgent`), a run's or a durable hobkin's alike.
+ * `agentId` names the agent as the window does (`placeOfAgent`), a run's or a durable Hobkin's alike.
  *
  * It reads only its own agent's schedules, kept while they say the same (`useSchedules`), so a host message that leaves
  * them alone does not draw it again. The face it holds is drawn by the row, so a change here does not draw the face.

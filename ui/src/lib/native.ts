@@ -9,17 +9,17 @@ import type { HostAddress } from './host/connection.ts'
  * it does without them. What uses them takes these shapes, so tests hand it fakes.
  */
 
-/** What the Mac allows hobkin: asked and allowed, refused, not asked yet, or unknown. */
+/** What the Mac allows Hobkin: asked and allowed, refused, not asked yet, or unknown. */
 export type ShellPermission = 'granted' | 'denied' | 'prompt' | 'unknown'
 
 export type NativeFocusAction = 'still-on-task' | 'snooze' | 'end'
 
 export interface NoticeShell {
-  /** With `ask`, the Mac's own prompt shows when hobkin has not asked before. */
+  /** With `ask`, the Mac's own prompt shows when Hobkin has not asked before. */
   permission(ask: boolean): Promise<ShellPermission>
   /** `key` comes back with a click, and nothing else of the notification does. */
   send(notice: { key: string; title: string; body: string; chime?: boolean; focusCheck?: boolean }): Promise<void>
-  /** A click on one of hobkin's notifications, once the shell has brought the window to the front. */
+  /** A click on one of Hobkin's notifications, once the shell has brought the window to the front. */
   onOpen(open: (key: string, action?: NativeFocusAction) => void): Promise<() => void>
 }
 

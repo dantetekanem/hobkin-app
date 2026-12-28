@@ -38,7 +38,7 @@ const ClockSection = memo(Clock)
 const ComputerSection = memo(Computer)
 const CommandSection = memo(Command)
 
-/** One widget, drawn by its kind: one of hobkin's own sections from the model, or a widget of the user's. */
+/** One widget, drawn by its kind: one of Hobkin's own sections from the model, or a widget of the user's. */
 function WidgetView({ widget, model, board, unavailable }: { widget: BoardWidget; model: HomeModel; board: WidgetsState; unavailable: boolean }) {
   switch (widget.kind) {
     case 'stage':
@@ -62,7 +62,7 @@ function WidgetView({ widget, model, board, unavailable }: { widget: BoardWidget
 }
 
 /**
- * A widget's place on the board. One that was there when Home arrived rides its entrance; one added later, by hobkin
+ * A widget's place on the board. One that was there when Home arrived rides its entrance; one added later, by Hobkin
  * while Home is open, fades in on its own, as a piece that waited for an entrance already over would stay hidden.
  */
 function Piece({ arrived, size, className: width = SPAN[size], order, children }: { arrived: boolean; size: BoardWidget['size']; className?: string; order?: number; children: ReactNode }) {
@@ -73,8 +73,8 @@ function Piece({ arrived, size, className: width = SPAN[size], order, children }
 }
 
 /**
- * Home, drawn from its model and its board: the widgets in the board's order, each at its size, hobkin's own sections
- * among them. hobkin changes the board on the user's word, so the end of Home says how to ask for a widget.
+ * Home, drawn from its model and its board: the widgets in the board's order, each at its size, Hobkin's own sections
+ * among them. Hobkin changes the board on the user's word, so the end of Home says how to ask for a widget.
  */
 export const HomeView = memo(function HomeView({ model, board }: { model: HomeModel; board: WidgetsState }) {
   // An available model always supplies seven days, including when there are no runs.
@@ -114,7 +114,7 @@ export const HomeView = memo(function HomeView({ model, board }: { model: HomeMo
         </div>
         {unavailable ? null : (
           <footer data-ui-home-widget="ask-for-widget" className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-center text-[13px] text-muted-foreground">
-            <span>Home is made of widgets. Ask hobkin for one: a clock, this Mac, the weather, or anything hobkin keeps.</span>
+            <span>Home is made of widgets. Ask Hobkin for one: a clock, this Mac, the weather, or anything Hobkin keeps.</span>
             <AskButton text={ASK_FOR_WIDGET} homeKey={controlKey("ask-for-widget", "draft:unsent")}>Ask for a widget</AskButton>
           </footer>
         )}

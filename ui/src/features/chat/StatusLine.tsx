@@ -24,12 +24,12 @@ export interface StatusLineProps {
   typing: boolean
   /** The first Escape of a stop was pressed, and the second is waited for. */
   stopArmed?: boolean
-  /** A stop waits for hobkin's answer, which can take up to half a minute. */
+  /** A stop waits for Hobkin's answer, which can take up to half a minute. */
   stopping?: boolean
 }
 
 /**
- * The row above the input. hobkin speaks there in a bubble from its face: what its turn is doing and how to stop it,
+ * The row above the input. Hobkin speaks there in a bubble from its face: what its turn is doing and how to stop it,
  * or, while it waits, the terminal app's greeting and tips. A problem, what a command said, or why nothing can be sent
  * show there as a plain line.
  */
@@ -58,7 +58,7 @@ export function StatusLine({ reason, problem, said, turnRunning, typing, stopArm
             or tokens (the user, 2026-12-03: "this is duplicated. we dont need the second working and tokens here"). */}
         {bubble?.kind === 'doing' || stopArmed ? (
           <span className="ml-auto flex shrink-0 items-center gap-2 text-[12px] text-muted-foreground">
-            {/* One Escape never stops hobkin: the first asks, and this says how to go on. */}
+            {/* One Escape never stops Hobkin: the first asks, and this says how to go on. */}
             {stopArmed ? (
               <span role="status" className="flex items-center gap-1 text-foreground">
                 <Kbd>esc</Kbd> again to stop, or <Kbd>ctrl</Kbd>

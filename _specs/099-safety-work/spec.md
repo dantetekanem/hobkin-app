@@ -12,7 +12,7 @@
 
 ## Outcome
 
-A project that is not ready for changes to merge by themselves does not have to wait. Work writes the tests and the models that pin what the project does today, one area a day, and that work lands by itself: hobkin checks the commit that would land, merges it, and nothing deploys. Each day the net is a little wider, so more can be built on it safely.
+A project that is not ready for changes to merge by themselves does not have to wait. Work writes the tests and the models that pin what the project does today, one area a day, and that work lands by itself: Hobkin checks the commit that would land, merges it, and nothing deploys. Each day the net is a little wider, so more can be built on it safely.
 
 The user, 2026-12-11: "i also just thought that work mode in the case of not being ready, can still start working, producing TLA+ and tests to cover everything, so work mode can start working right away in building itself safe to build more" and "that would be automerge, btw, no deploy".
 
@@ -34,7 +34,7 @@ Nothing is filed until the user says `hobkin work safety on`, for all of Work or
 - Where safety work is off, as it starts, a change of tests alone is not proof work and waits for the user's yes, as before. A test file runs nowhere in the product, but one that lands pins what the code does today, bugs included, so the user's yes to that comes with the switch. With it on, a test an ordinary item adds alone lands the same way.
 - The lane's rules against taking anything away stay as they are. A deleted file, lines taken out of a test, a rule taken out of a cfg, and a file that is a link or an executable each wait for the user.
 - A run's end notes a tests-alone branch for the lane at once, since the owner asks the lane's own rule (`isProofWork`).
-- A pull request of tests alone has no model for hobkin to check, so the lane runs its changed tests itself at the pull request's head. Its host's checks still have to pass before its host is asked to merge, as for any proof pull request. One with a model is as before: its models are checked here and its tests are its host's checks.
+- A pull request of tests alone has no model for Hobkin to check, so the lane runs its changed tests itself at the pull request's head. Its host's checks still have to pass before its host is asked to merge, as for any proof pull request. One with a model is as before: its models are checked here and its tests are its host's checks.
 - The landing's merge commit and its line in Chat name the tests when there is no model.
 
 ### The lane runs a test with its package's own runner
@@ -64,7 +64,7 @@ Nothing is filed until the user says `hobkin work safety on`, for all of Work or
 ### The item
 
 - With safety work on, each survey files the next area of safety work on each code project Work runs (chosen, not paused, not a goal) that is not ready (`readinessOf`). A project whose readiness was never checked is not ready, so it gets the work. A ready project gets none.
-- One area is one item, with the key `safety:tests:<the UTC day it was filed>` and the title "Pin one area of <project> with tests". It is a `chore` of low impact and large effort: two grades under its project's priority, and last among the work of that grade. Its grade stays the user's to set (`hobkin work grade`), so hobkin writes none.
+- One area is one item, with the key `safety:tests:<the UTC day it was filed>` and the title "Pin one area of <project> with tests". It is a `chore` of low impact and large effort: two grades under its project's priority, and last among the work of that grade. Its grade stays the user's to set (`hobkin work grade`), so Hobkin writes none.
 - As new work it waits for the user's work hours and counts against the cap on changes a day. With auto-pick off it waits in the queue for the user to start it, like any item.
 - What bounds a run that comes back: nothing, in the plan. An item that records `open` with progress is a started item, which goes before the rest of its project, is held by neither the hours nor the cap, starts with auto-pick off, and has its tries put back at zero by each part the lane lands. An item with no end could run until the day's tokens were gone.
 - So each run takes one area and ends at `branch`, and the filer paces the rest:
@@ -88,23 +88,23 @@ Nothing is filed until the user says `hobkin work safety on`, for all of Work or
 - Landing code. A branch with any other file in it goes the usual way.
 - Deleting or rewriting a test. The lane only adds.
 - Runners other than Node's and Bun's. A test for Vitest, Jest, pytest, RSpec, cargo or go still waits for the user.
-- Measuring coverage. The run reads the code and the tests it has. hobkin installs and runs no coverage tool.
+- Measuring coverage. The run reads the code and the tests it has. Hobkin installs and runs no coverage tool.
 - Pacing a started item in the plan. The brief and the filer keep safety work out of that state; the plan is left as it is.
 - The models the state machines look writes. They already land by the lane, whatever the readiness.
 
 ## Acceptance
 
 - A1. With safety work on for its project, a change of test files alone, with or without spec notes, is proof work; with it off, it is not, and waits for the user's yes. One with code, or with a helper other tests load, is never proof work.
-- A2. With safety work on, a branch of tests with no model lands by the proof lane at the commit hobkin checked, with the route `proof`, so no deploy is asked for, and its merge commit is named for its tests.
+- A2. With safety work on, a branch of tests with no model lands by the proof lane at the commit Hobkin checked, with the route `proof`, so no deploy is asked for, and its merge commit is named for its tests.
 - A3. The lane still only adds: a tests-alone branch that takes lines out of a test waits for the user.
-- A4. hobkin runs the tests of a pull request of tests alone at its head before its host is asked to merge it, and a test that fails there keeps it unmerged.
+- A4. Hobkin runs the tests of a pull request of tests alone at its head before its host is asked to merge it, and a test that fails there keeps it unmerged.
 - A5. A changed test in a package whose scripts run `bun test` and not Node's runner is run with Bun at the commit that would land, with the timeout its script names. It counts only when Bun's summary counts a test that passed and none that failed. A package that runs neither runner keeps the change waiting, and so does a machine with no Bun, each saying so.
 - A6. Where the user's checks setting is `once`, a test file or a type check that a clean checkout already passed for the tree of the commit that would land is not run again, and each run the lane makes is kept with source `lane`. With `again`, everything runs.
 - A7. Safety work is off until the user says on, for all of Work or one project, and a project's own choice wins.
 - A8. With safety work on, a survey files one area for a code project that is not ready, as a chore of low impact and large effort two grades under its project, and no second one while that one is at work.
 - A9. A ready project, a paused one and a goal project get none.
 - A10. The next area comes only once the last one landed and a day after it was filed. None comes after `done`, `declined` or `dropped`.
-- A11. The model of the lane holds with every action fired, and TLAPS proves that what landed passed hobkin's check at that very commit, is proof work, tests alone included, and that a test read from the ledger passed there.
+- A11. The model of the lane holds with every action fired, and TLAPS proves that what landed passed Hobkin's check at that very commit, is proof work, tests alone included, and that a test read from the ledger passed there.
 - A12. The owner's survey calls the filer outside YOLO mode's switch, and `hobkin work safety` is listed with Work's commands.
 
 ## Proof
@@ -112,7 +112,7 @@ Nothing is filed until the user says `hobkin work safety on`, for all of Work or
 - A1. `packages/hobkin/test/cli-work-proof-lane.test.mjs` › "proof work is models, their configs, spec notes and tests, with at least one model, or one test where safety work is on" and › "a branch of tests with no model is proof work where safety work is on, and waits for the user where it is off"
 - A2. `packages/hobkin/test/cli-work-proof-lane.test.mjs` › "a branch of tests with no model is proof work where safety work is on, and waits for the user where it is off"
 - A3. `packages/hobkin/test/cli-work-proof-lane.test.mjs` › "a branch of tests with no model is proof work where safety work is on, and waits for the user where it is off"
-- A4. `packages/hobkin/test/cli-work-proof-lane.test.mjs` › "a pull request of tests alone is run by hobkin at its head before its host is asked to merge it"
+- A4. `packages/hobkin/test/cli-work-proof-lane.test.mjs` › "a pull request of tests alone is run by Hobkin at its head before its host is asked to merge it"
 - A5. `packages/hobkin/test/cli-work-proof-lane.test.mjs` › "a changed Bun test runs with its package's own runner"
 - A6. `packages/hobkin/test/cli-work-proof-lane.test.mjs` › "a candidate tree already answered is not checked again"
 - A7. `packages/hobkin/test/cli-work-safety.test.mjs` › "safety is off until the user says on, for all of Work or one project"
@@ -134,6 +134,6 @@ Nothing is filed until the user says `hobkin work safety on`, for all of Work or
 
 - One area a day is a guess. Should an empty queue let it come more often?
 - Should the lane also ask that a new test fails when the code it covers is changed, as the review's probes do (`087-review-test-coverage`), before it lands a test alone? That would catch a weak test, at the cost of a run for each one.
-- Should the plan pace an item hobkin filed by itself, so a run that records `open` cannot go before the rest of its project?
+- Should the plan pace an item Hobkin filed by itself, so a run that records `open` cannot go before the rest of its project?
 - After `done`, `declined` or `dropped`, nothing more is filed on that project. Should turning the switch on again start it over?
 - A project whose tests run on another runner gets areas that can never land by themselves, one waiting at a time. Should the filer leave such a project out?

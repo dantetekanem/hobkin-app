@@ -20,16 +20,16 @@ export type Availability = { ready: true } | { ready: false; reason: string }
 
 export function availabilityOf(state: Pick<HostState, 'link' | 'home' | 'owner' | 'signIn' | 'models'>, macWindow = IN_MAC_WINDOW): Availability {
   if (!hasHost(state, macWindow)) {
-    return { ready: false, reason: state.link === 'connecting' ? 'Looking for hobkin.' : 'This is sample data. Start the host to talk to hobkin.' }
+    return { ready: false, reason: state.link === 'connecting' ? 'Looking for Hobkin.' : 'This is sample data. Start the host to talk to Hobkin.' }
   }
-  if (state.home === null) return { ready: false, reason: 'Connecting to hobkin…' }
-  if (state.link !== 'open') return { ready: false, reason: 'Reconnecting to hobkin. You can send again once it is back.' }
+  if (state.home === null) return { ready: false, reason: 'Connecting to Hobkin…' }
+  if (state.link !== 'open') return { ready: false, reason: 'Reconnecting to Hobkin. You can send again once it is back.' }
 
   const { owner } = state
   // A sign-in under way for a second provider takes nothing away: the first one still answers.
   const known = state.models !== null || state.signIn.status !== 'unknown'
-  if (known && !canUseModel(state)) return { ready: false, reason: 'Connect a model to talk to hobkin.' }
-  if (owner?.state === 'failed') return { ready: false, reason: `hobkin could not start: ${owner.message}` }
-  if (owner?.state !== 'live') return { ready: false, reason: 'hobkin is starting.' }
+  if (known && !canUseModel(state)) return { ready: false, reason: 'Connect a model to talk to Hobkin.' }
+  if (owner?.state === 'failed') return { ready: false, reason: `Hobkin could not start: ${owner.message}` }
+  if (owner?.state !== 'live') return { ready: false, reason: 'Hobkin is starting.' }
   return { ready: true }
 }

@@ -93,7 +93,7 @@ test('authorized PDFs and images in visible chat messages become opaque capabili
   assert.ok(!item.text.includes('id_ed25519') || item.text.includes('[path]'))
   assert.equal(files.authorizePath(execPath), null, 'executables are refused')
   assert.equal(files.authorizePath(secretKey), null, 'ssh keys are refused')
-  assert.equal(files.authorizePath(vaultFile), null, 'hobkin config is refused')
+  assert.equal(files.authorizePath(vaultFile), null, 'Hobkin config is refused')
 })
 
 test('authorized files transfer over E2EE in paced chunks with SHA-256 verification and unauthorized ids are denied', async (t) => {
@@ -305,7 +305,7 @@ test('of two files, the one with less left to send goes first', async (t) => {
   assert.deepEqual(sent.slice(30).map((control) => control.transfer_id), [...Array(5).fill(TRANSFER_2), ...Array(8).fill(TRANSFER_1)])
 })
 
-test('a file keeps its id when hobkin starts again, and gets another when it changes', (t) => {
+test('a file keeps its id when Hobkin starts again, and gets another when it changes', (t) => {
   const { keep } = desk(t), path = keep('chart.png', PNG_BYTES), secret = Buffer.alloc(32, 3)
   const idAfterAStart = (kept: Buffer | null = secret) => new RemoteFiles({ secret: () => kept }).authorizePath(path)!.id
   const id = idAfterAStart()

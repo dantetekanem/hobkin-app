@@ -3,8 +3,8 @@ import { dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 
 /**
- * The runs the host sent to Claude Code (033-claude-code-agents), so the window can tell them apart. hobkin's own record
- * of a run says Pi, because the host routes inside the harness hobkin is given (`route.ts`), so the host marks each such
+ * The runs the host sent to Claude Code (033-claude-code-agents), so the window can tell them apart. Hobkin's own record
+ * of a run says Pi, because the host routes inside the harness Hobkin is given (`route.ts`), so the host marks each such
  * run of the snapshot `onClaudeCode` on its way to the window, by the harness id the route was given. When given a
  * `file` path, the bounded map persists across host restarts.
  */
@@ -104,7 +104,7 @@ export class ClaudeRuns {
 
   /**
    * The snapshot with each run the host sent to Claude Code marked. The same snapshot while none of its runs is, and the
-   * same rows while hobkin's rows and the routed runs stay the same, so the window is not sent them again.
+   * same rows while Hobkin's rows and the routed runs stay the same, so the window is not sent them again.
    */
   mark<Snapshot extends object>(snapshot: Snapshot): Snapshot {
     const { runs } = snapshot as { runs?: unknown }

@@ -2,24 +2,24 @@ import { create } from 'zustand'
 import { runCommand } from '../../lib/host/client.ts'
 
 /**
- * The opt-in "Use native Hobkin browser" switch. hobkin keeps it in config.json (off by default) so fresh setups
+ * The opt-in "Use native Hobkin browser" switch. Hobkin keeps it in config.json (off by default) so fresh setups
  * and other machines let Pi and other agents fall back to Chrome and their own default tooling.
  */
 
 export const NATIVE_BROWSER_SAYS =
   'Let agents browse, sign in, and inspect pages in Hobkin’s built-in Canvas browser. When off, Pi and other agents fall back to Chrome and their own default tooling.'
 
-/** The tile's heading. Until hobkin answers it reads as off, which is how every home starts. */
+/** The tile's heading. Until Hobkin answers it reads as off, which is how every home starts. */
 export const nativeBrowserValue = (on: boolean | null): string => (on ? 'On' : 'Off')
 
 interface NativeBrowserState {
-  /** hobkin's switch, or null until it has been read. */
+  /** Hobkin's switch, or null until it has been read. */
   on: boolean | null
   saving: boolean
   /** Why the last read or save did not work, or null. */
   problem: string | null
   load: () => Promise<void>
-  /** Moves the switch at once, and back when hobkin does not save it. */
+  /** Moves the switch at once, and back when Hobkin does not save it. */
   turn: (on: boolean) => Promise<void>
 }
 

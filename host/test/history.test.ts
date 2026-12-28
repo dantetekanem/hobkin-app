@@ -21,7 +21,7 @@ test('lists earlier main sessions', async (t) => {
 
   await client.run('conversation.send', { text: 'Plan the trip\nwith the details' })
   await answered('**First** answer')
-  // hobkin's own /reset starts a new conversation file, and its /clear hides what Chat shows.
+  // Hobkin's own /reset starts a new conversation file, and its /clear hides what Chat shows.
   await client.run('slash.run', { name: '/reset' })
   await client.run('conversation.send', { text: 'After the reset' })
   await answered('Second answer')
@@ -89,7 +89,7 @@ test('History lists main conversations and continues ended Agent and Claude Code
   }
 })
 
-test("reads only hobkin's main session files, within its bounds", async (t) => {
+test("reads only Hobkin's main session files, within its bounds", async (t) => {
   const home = temporaryDirectory(t)
   const sessions = join(home, 'sessions')
   mkdirSync(sessions)
@@ -144,7 +144,7 @@ test("reads only hobkin's main session files, within its bounds", async (t) => {
   assert.deepEqual(said(await history.open(B)), ['user: Big start'])
 
   for (const id of ['notes.jsonl', 'main-22222222-2222-4222-8222-222222222222.jsonl', 'main-44444444-4444-4444-8444-444444444444.jsonl']) {
-    await assert.rejects(history.open(id), /not one of hobkin's conversations/)
+    await assert.rejects(history.open(id), /not one of Hobkin's conversations/)
   }
   assert.deepEqual(filesIn(sessions), before)
 })

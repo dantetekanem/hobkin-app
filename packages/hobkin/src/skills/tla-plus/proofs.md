@@ -1,6 +1,6 @@
 # Proofs with TLAPS
 
-hobkin runs `tlapm --strict` on the spec file itself, after TLC, and only when the model, if there is one, held. The proof therefore lives in the same file as the model, below the definitions it uses. TLC skips the theorems, so they do not change the model check.
+Hobkin runs `tlapm --strict` on the spec file itself, after TLC, and only when the model, if there is one, held. The proof therefore lives in the same file as the model, below the definitions it uses. TLC skips the theorems, so they do not change the model check.
 
 ## Module layout
 
@@ -40,7 +40,7 @@ A proof is a leaf or a list of steps. A leaf proof is one of:
 
 - `OBVIOUS`: the goal follows from the facts already usable. No definition is expanded unless a `USE` expanded it earlier.
 - `BY f1, f2 DEF d1, d2`: use these facts, and expand these definitions, for this step only.
-- `OMITTED`: no proof. hobkin's `--strict` run counts this as not proved, so use it only while you work on other steps.
+- `OMITTED`: no proof. Hobkin's `--strict` run counts this as not proved, so use it only while you work on other steps.
 
 A step list numbers each step with its level and a name: `<1>1.`, `<1>2.`, or `<1>a.`. A step's own proof can be a deeper list, `<2>1.` and so on. A bare `<1>` is an unnamed step. Every list ends with a `QED` step, whose goal is the goal of the whole list. A step written with no proof under it is a missing proof, which `--strict` also fails.
 
@@ -138,7 +138,7 @@ TLAPS sends each obligation to backends in turn. With no backend named, it tries
 
 ## Reading a failed obligation
 
-For each failed step, hobkin records its `id` (such as `<1>2`), its `label`, the `backend` tried last, `seconds`, the `goal` and the `known` facts. Go through these causes in order:
+For each failed step, Hobkin records its `id` (such as `<1>2`), its `label`, the `backend` tried last, `seconds`, the `goal` and the `known` facts. Go through these causes in order:
 
 1. The goal or a known fact still shows a definition's name, such as `Inv'` or `Claim(w, j)`, where you meant its body. Add that definition to `DEF`.
 2. A fact the step needs is not among the known facts. Cite the step, lemma or ASSUME that gives it.

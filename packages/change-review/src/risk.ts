@@ -8,7 +8,7 @@ const ASPECTS = ['behaviour', 'performance', 'failure']
 const CONFIDENCES = ['low', 'medium', 'high']
 const SUGGEST_KINDS = ['add-flag', 'resolve-callers', 'restructure', 'add-test']
 const MIN_EVIDENCE = 20
-/** Proof that is no test hobkin ran through the change: missing, mocked, direct tests only, not run, or run only in CI. */
+/** Proof that is no test Hobkin ran through the change: missing, mocked, direct tests only, not run, or run only in CI. */
 const NO_LOCAL_TEST: ReadonlySet<string> = new Set(['none', 'mocked', 'isolated', 'unknown', 'ci-passed'])
 /** Findings that name a break that search or a test run found. */
 const BREAK_RULES: ReadonlySet<string> = new Set(['dangling-reference', 'breaks-test', 'failing-test', 'test-timeout'])
@@ -195,7 +195,7 @@ function mergeWatch(into: Watch | null, from: Watch | undefined): Watch | null {
  * Applies the risk events to the nodes. Every node starts again from its floor, so applying the same events twice, or
  * to a graph that already has them, gives the same graph (FOUNDATION 14). Model raises need source witnesses. A lowering needs an
  * evidence kind, nothing lowers a node below its floor while that floor is rule 5 or 6 (no test showed it, or direct
- * tests alone: that mid never becomes safe on an argument), nothing makes a rule 4 contract safe while no test hobkin ran
+ * tests alone: that mid never becomes safe on an argument), nothing makes a rule 4 contract safe while no test Hobkin ran
  * shows it, nothing lowers a break that search or a test run found
  * (rule 1): an argument is not a search result or a test run. Events that break a rule are returned in `rejected` with the reason and change
  * nothing.
@@ -262,9 +262,9 @@ export function applyRiskEvents(nodes: readonly ReviewNode[], events: readonly R
         rejected.push({ event, reason: `floor rule ${f.rule} is ${missing}: only a test that runs lowers it` })
         continue
       }
-      // Rule 4 is a changed contract or stored data: without a test hobkin ran through it, an argument never makes it safe.
+      // Rule 4 is a changed contract or stored data: without a test Hobkin ran through it, an argument never makes it safe.
       if (f.rule === 4 && event.level === 'safe' && NO_LOCAL_TEST.has(node.facts.proof.value)) {
-        rejected.push({ event, reason: 'floor rule 4 is a changed contract no test hobkin ran shows working: only a test that runs makes it safe' })
+        rejected.push({ event, reason: 'floor rule 4 is a changed contract no test Hobkin ran shows working: only a test that runs makes it safe' })
         continue
       }
       const hold = held.get(event.node)

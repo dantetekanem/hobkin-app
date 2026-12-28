@@ -10,7 +10,7 @@ const KEYS_SETTLE_MS = 350
  * How many work agents may run at once: the number between a minus and a plus, for Work and for Settings. The number
  * keeps a width of three digits, so nothing moves as it grows. Left and Right step by one, by ten with Shift, Home and
  * End go to one and the most, and a held button repeats. What the user sets shows at once and is saved once they stop,
- * one save at a time, so a held button or a run of keys asks hobkin once. `onDraft` hears each number on the way and
+ * one save at a time, so a held button or a run of keys asks Hobkin once. `onDraft` hears each number on the way and
  * null once the save is in.
  */
 export function AgentsStepper({

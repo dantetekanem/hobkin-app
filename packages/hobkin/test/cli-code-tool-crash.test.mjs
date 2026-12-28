@@ -54,13 +54,13 @@ for (const escape of ['listener', 'rejection']) {
     assert.doesNotMatch(pi.stdout, /still running/);
   });
 
-  test(`the guard every hobkin run loads keeps Pi going after its code tool abort escapes from a ${escape}, and says so in one line`, { timeout: 15000 }, t => {
+  test(`the guard every Hobkin run loads keeps Pi going after its code tool abort escapes from a ${escape}, and says so in one line`, { timeout: 15000 }, t => {
     const pi = piProcess(t, ['code-tool-crash.mjs'], crash(codeTool(t), escape));
 
     assert.equal(pi.status, 0, pi.stderr);
     assert.match(pi.stdout, /still running/);
     assert.equal(pi.stderr.trim().split('\n').length, 1);
-    assert.match(pi.stderr, /^hobkin: .*code tool/);
+    assert.match(pi.stderr, /^Hobkin: .*code tool/);
   });
 }
 
@@ -161,7 +161,7 @@ test('with no session saved yet, the restarted run is given the whole task again
   assert.deepEqual(asked[1].request.images, request.images);
 });
 
-test('hobkin restarts a run once: a second crash ends it failed', async t => {
+test('Hobkin restarts a run once: a second crash ends it failed', async t => {
   const { restartingAfterCodeToolCrash } = await import(source('code-tool-crash.mjs'));
   const { run, asked } = attempts([{ status: 'failed', error: crashed }, { status: 'failed', error: crashed }, { status: 'completed', text: 'never' }]);
 

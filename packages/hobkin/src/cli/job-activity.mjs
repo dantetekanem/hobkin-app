@@ -193,7 +193,7 @@ function unloggedFacts(details) {
   return facts;
 }
 
-/** What hobkin keeps of a run_experiment or log_experiment result's details for its row, or undefined for nothing. */
+/** What Hobkin keeps of a run_experiment or log_experiment result's details for its row, or undefined for nothing. */
 function experimentFacts(details) {
   if (!isRecord(details)) return undefined;
   const { experiment, state } = details;

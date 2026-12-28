@@ -12,7 +12,7 @@ import { useReviewAgent } from './agent-store.ts'
 
 /**
  * The review's own agent beside the review (086-review-rework): on the left of the window, at the chat's place and the
- * chat's width plus 10%, the way a durable hobkin's page lies beside its canvas (040-canvas-board). The review stays on the
+ * chat's width plus 10%, the way a durable Hobkin's page lies beside its canvas (040-canvas-board). The review stays on the
  * right, a little narrower, and keeps its place. It slides in and out on the spring the right side grows on, so the
  * two move as one.
  *

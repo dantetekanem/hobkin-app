@@ -1,7 +1,7 @@
 import { TIER_IDS, type TierId } from '#shared/tiers/tiers.ts'
 import type { RunFacts } from './route.ts'
 
-/** The parts of hobkin's work store (`src/cli/work/store.mjs`) that say which tier a Work run runs at. */
+/** The parts of Hobkin's work store (`src/cli/work/store.mjs`) that say which tier a Work run runs at. */
 export interface WorkTiers {
   levels: Record<string, { lookTier: string; doTier: string; [key: string]: unknown }>
   readProject(root: string, slug: string): { name?: string; [key: string]: unknown } | null
@@ -12,9 +12,9 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
 const isTier = (value: unknown): value is TierId => TIER_IDS.includes(value as TierId)
 
 /**
- * The tier of a Work look or do, for an older runtime whose Work runs do not name their tier (hobkin names it since its
- * commit 1c74964). It is worked out as hobkin's work mode binds it when it starts the run (`bindingFor` and `startLook`
- * in hobkin's `src/cli/work/director.mjs`): the one the project's level gives that kind of run, max for an item made
+ * The tier of a Work look or do, for an older runtime whose Work runs do not name their tier (Hobkin names it since its
+ * commit 1c74964). It is worked out as Hobkin's work mode binds it when it starts the run (`bindingFor` and `startLook`
+ * in Hobkin's `src/cli/work/director.mjs`): the one the project's level gives that kind of run, max for an item made
  * max, and max for the state-machines look. Null for discover, which runs on no tier, and for a run whose project
  * cannot be read.
  */

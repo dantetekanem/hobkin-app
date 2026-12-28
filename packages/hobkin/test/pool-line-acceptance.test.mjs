@@ -51,7 +51,7 @@ async function stopRunners(home) {
   }
 }
 
-/** A hobkin home, a project with one commit, and the files the jobs count, wait and note their times in. */
+/** A Hobkin home, a project with one commit, and the files the jobs count, wait and note their times in. */
 function scratch(t) {
   const base = mkdtempSync(join(tmpdir(), 'hobkin-pool-line-'));
   const homes = [];
@@ -125,7 +125,7 @@ async function paired(s, link, name, { slots = 1, line } = {}) {
   return made;
 }
 
-/** A tick as the running hobkin makes it, with every caller told through `told`, by job id. */
+/** A tick as the running Hobkin makes it, with every caller told through `told`, by job id. */
 function ticker(s, link) {
   const told = {};
   const onEnd = job => {
@@ -413,7 +413,7 @@ test('A11: a worker from before the line gets nothing beyond its slots and the j
   const waiting = job(s, second.id);
   assert.equal(waiting.state, 'queued');
   assert.match(waiting.reason, /every slot is busy \(1\/1\)/);
-  assert.match(waiting.reason, /cannot hold waiting jobs.*[Uu]pdate hobkin on vm1/);
+  assert.match(waiting.reason, /cannot hold waiting jobs.*[Uu]pdate Hobkin on vm1/);
   assert.equal(accepts(link, second.id).length, 0, 'the old worker was sent nothing beyond its slot');
   assert.equal(link.calls.some(call => call.line), false);
 

@@ -23,11 +23,11 @@ import { applyHostTiers, readHostTiers, readGuardedHostTiers, type AgySlotOption
 import { selectedTeamsSlotPackage } from './teams-slot-runtime.ts'
 import { createScriptedModel, type ScriptedOptions, type SessionTool } from './scripted.ts'
 
-/** What hobkin says when another process holds the home's lock (`src/cli/runtime.mjs`). */
+/** What Hobkin says when another process holds the home's lock (`src/cli/runtime.mjs`). */
 const LOCKED = 'Hobkin is already running for this home.'
 /** What the owner says while that lasts. */
-const HELD = 'Another process holds this home. hobkin opens it here once that process stops.'
-/** hobkin's lock is this folder, and it goes stale when its owner stops refreshing it. */
+const HELD = 'Another process holds this home. Hobkin opens it here once that process stops.'
+/** Hobkin's lock is this folder, and it goes stale when its owner stops refreshing it. */
 const LOCK_STALE_MS = 300000
 const RETRY_MS = 1500
 
@@ -44,36 +44,36 @@ export interface OwnerOptions {
   /** Each event of the main session, as Pi emitted it. */
   onSessionEvent: (event: PiSessionEvent) => void
   onAgentRequestFailure?: () => void
-  /** hobkin's other calls into its front end: questions, presence, what to show, reminders, the user's iPhone, and where images come from. */
+  /** Hobkin's other calls into its front end: questions, presence, what to show, reminders, the user's iPhone, and where images come from. */
   frontEnd?: Pick<OpenOptions, 'askQuestion' | 'presence' | 'showDone' | 'showRow' | 'clipboard' | 'reminders' | 'phone'>
-  /** What the integrations give agents (tools, hooks, workflows), read each time hobkin opens. Nothing when it gives none. */
+  /** What the integrations give agents (tools, hooks, workflows), read each time Hobkin opens. Nothing when it gives none. */
   integrations?: () => object | null
-  /** Tools the app adds to hobkin's main session, such as `client`. */
+  /** Tools the app adds to Hobkin's main session, such as `client`. */
   tools?: readonly SessionTool[]
   /** UI model access when no live main session can provide its own catalog. */
   modelRuntime?: () => Promise<unknown>
   /** Current authenticated native observation, not Pi's catalog or a provider probe at save time. */
   antigravitySlotModels?: AgySlotOptions['antigravityModels']
-  /** Lets a live home run hobkin's other agents on Claude Code where its settings say so (033-claude-code-agents). */
+  /** Lets a live home run Hobkin's other agents on Claude Code where its settings say so (033-claude-code-agents). */
   claudeCode?: ClaudeCodeHooks
 }
 
-/** hobkin's only use of `fetch` is its own server: enrolling a home, then sending usage and approved feedback. */
+/** Hobkin's only use of `fetch` is its own server: enrolling a home, then sending usage and approved feedback. */
 const refuseNetwork: typeof fetch = async () => {
-  throw Error("This home sends nothing to hobkin's server.")
+  throw Error("This home sends nothing to Hobkin's server.")
 }
 
 /**
- * Herdr is not used: every agent runs as a Pi job in the background. pi-extended-teams, which hobkin's Pi sessions
+ * Herdr is not used: every agent runs as a Pi job in the background. pi-extended-teams, which Hobkin's Pi sessions
  * load, still has a legacy mode that starts agents in Herdr panes and closes them, and it picks that mode from the
  * `HERDR_*` variables a process inherits. So no home passes them on, the real one included.
  *
  * Every `hobkin` command an agent runs works on the home `HOBKIN_HOME` names, or on `~/.hobkin`. A run that is not
  * the real home, live, is kept to its own home. A turn's token and a schedule token this host inherited belong to the
- * agent that started it, never to this host's own runs, so they go too. All of it holds for hobkin in this process and
+ * agent that started it, never to this host's own runs, so they go too. All of it holds for Hobkin in this process and
  * for every process it starts.
  */
-/** Tokens that make a process act as a hobkin's turn or schedule for it, given by whoever started it. */
+/** Tokens that make a process act as a Hobkin's turn or schedule for it, given by whoever started it. */
 const INHERITED_TOKENS = ['HOBKIN_TURN', 'HOBKIN_SCHEDULE_TOKEN']
 
 export function keepToSurroundings({ root, live, real }: { root: string; live: boolean; real: boolean }, env: Record<string, string | undefined> = process.env): void {
@@ -84,7 +84,7 @@ export function keepToSurroundings({ root, live, real }: { root: string; live: b
 }
 
 /**
- * The user's own folders hobkin reads while it runs: the home whose pi-extended-teams tiers it keeps equal to its own,
+ * The user's own folders Hobkin reads while it runs: the home whose pi-extended-teams tiers it keeps equal to its own,
  * and Pi's folder, whose AGENTS.md it learns from (038-resources, A23). Only the real home is given them, so a home
  * started for development or a test never reads ~/.pi/agent.
  */
@@ -93,7 +93,7 @@ export async function usersFolders(real: boolean, loadPi: () => Promise<Pick<PiC
   try {
     return { teamsHome: homedir(), piAgentDir: (await loadPi()).getAgentDir() }
   } catch {
-    // Without Pi's folder hobkin learns nothing from it, and still starts.
+    // Without Pi's folder Hobkin learns nothing from it, and still starts.
     return { teamsHome: homedir() }
   }
 }
@@ -110,9 +110,9 @@ interface PiMainSession extends MainSession {
 }
 
 /**
- * Takes hobkin's lock on a home and keeps hobkin running in it. One process owns a home at a time: while another
+ * Takes Hobkin's lock on a home and keeps Hobkin running in it. One process owns a home at a time: while another
  * holds the lock that is a fault, and this looks again until the lock is free and opens by itself. It never takes
- * a held lock: only hobkin takes one over, once its owner stopped refreshing it.
+ * a held lock: only Hobkin takes one over, once its owner stopped refreshing it.
  */
 interface StartupSlot {
   target: StartupTarget
@@ -129,7 +129,7 @@ export class HomeOwner {
   snapshot: HobkinSnapshot | null = null
   app: HobkinApplication | null = null
   private execution: { app: HobkinApplication; home: string; epoch: string } | null = null
-  /** hobkin's stop controls as the window last got them, kept while hobkin's and the execution stay the same. */
+  /** Hobkin's stop controls as the window last got them, kept while Hobkin's and the execution stay the same. */
   private stops: { source: unknown; execution: object; wired: NonNullable<WireSnapshot['stopControls']> } | null = null
   private wiredSnapshot: { snapshot: HobkinSnapshot; stops: NonNullable<WireSnapshot['stopControls']> | null; wired: HobkinSnapshot & Pick<WireSnapshot, 'stopControls'> } | null = null
   private wiredOwnerState: {
@@ -163,7 +163,7 @@ export class HomeOwner {
   /** The main conversation's adopted Pi session. */
   private main: PiMainSession | null = null
   private selectingModel = false
-  /** What hobkin sends as the words of a message that is only pictures. */
+  /** What Hobkin sends as the words of a message that is only pictures. */
   imageOnlyText = ''
 
   constructor(options: OwnerOptions) {
@@ -285,7 +285,7 @@ export class HomeOwner {
   }
 
   private retainStartup(runtime: MainStartup, lifecycle: object): void {
-    // hobkin opens the conversation again by itself after the last startup is done and cleaned up: that startup gets
+    // Hobkin opens the conversation again by itself after the last startup is done and cleaned up: that startup gets
     // a slot of its own, as a reset's does, and once it is installed its conversation is the one the window hears.
     const last = this.startup
     const reopening = Boolean(last.runtime && last.runtime !== runtime && last.runtime.done && last.cleanupSettled && this.app && !this.closed && this.lifecycle === lifecycle)
@@ -445,7 +445,7 @@ export class HomeOwner {
     const includeStops = Boolean(captured && this.snapshot === captured.app.snapshot && this.snapshot.connection === 'connected' && stopControls)
     let wiredStops: NonNullable<WireSnapshot['stopControls']> | null = null
     if (includeStops && captured && stopControls) {
-      // An activity publish keeps hobkin's stop controls, so they keep their object and are not encoded again.
+      // An activity publish keeps Hobkin's stop controls, so they keep their object and are not encoded again.
       if (this.stops?.source !== stopControls || this.stops.execution !== captured) {
         this.stops = { source: stopControls, execution: captured, wired: { home: captured.home, epoch: captured.epoch, targets: stopControls.targets } }
       }
@@ -460,7 +460,7 @@ export class HomeOwner {
   }
 
   /**
-   * A question on file that has not had its moment on screen, found by its words. hobkin asks such a question
+   * A question on file that has not had its moment on screen, found by its words. Hobkin asks such a question
    * with its words and choices only, in the same tick it finds it, so the snapshot does not have it yet.
    */
   filedQuestion(question: string): Decision | null {
@@ -474,8 +474,8 @@ export class HomeOwner {
   }
 
   /**
-   * Starts opening, unless hobkin is already open, opening, or waiting for another process to let go.
-   * It is safe to ask again whenever something changed that could let hobkin open. The owner state says how it went.
+   * Starts opening, unless Hobkin is already open, opening, or waiting for another process to let go.
+   * It is safe to ask again whenever something changed that could let Hobkin open. The owner state says how it went.
    */
   start(): void {
     if (this.closed || this.restoring || this.stopped || this.app || this.opening || this.held || (this.startup.child && !this.startup.runtime?.closed)) return
@@ -539,7 +539,7 @@ export class HomeOwner {
     }
   }
 
-  /** Where hobkin keeps this home's data. A home upgraded in place keeps it in a folder of its own. */
+  /** Where Hobkin keeps this home's data. A home upgraded in place keeps it in a folder of its own. */
   private async dataRoot(): Promise<string> {
     const { resolveDataRoot } = await import('hobkin/src/cli/migration/admission.mjs')
     return resolveDataRoot(this.options.root)
@@ -552,7 +552,7 @@ export class HomeOwner {
     // The main agent works in the home itself until the user points it somewhere.
     if (!existsSync(join(await this.dataRoot(), 'config.json'))) initialize(root, { cwd: root })
     // Upload is on unless a home turns it off. A home that is not the real one has no business enrolling with
-    // hobkin's server or sending usage to it, whoever made it.
+    // Hobkin's server or sending usage to it, whoever made it.
     if (!real && telemetryUploadEnabled(root)) setTelemetryUpload(root, false)
   }
 
@@ -560,7 +560,7 @@ export class HomeOwner {
     const { root, live, real, scripted, tools = [] } = this.options
     // No home passes Herdr's variables on to pi-extended-teams, and only the real home, live, may act on the real home.
     keepToSurroundings({ root, live, real })
-    // hobkin enrolls a home with its server on its first tick unless upload is off or the network is taken away.
+    // Hobkin enrolls a home with its server on its first tick unless upload is off or the network is taken away.
     const offline = real ? {} : { fetch: refuseNetwork }
 
     if (live) {
@@ -582,8 +582,8 @@ export class HomeOwner {
   }
 
   /**
-   * The harness hobkin starts its other agents with: its own, except where the Claude Code settings send them to
-   * Claude Code. Should that fail to come together, hobkin builds its own as it always has, and every agent runs on Pi.
+   * The harness Hobkin starts its other agents with: its own, except where the Claude Code settings send them to
+   * Claude Code. Should that fail to come together, Hobkin builds its own as it always has, and every agent runs on Pi.
    */
   private async agentHarness(folders?: Pick<OpenOptions, 'teamsHome' | 'piAgentDir'>): Promise<Pick<OpenOptions, 'runHarness' | 'harnessWarms' | 'claudeSessionPins' | 'sessionEnginePins' | 'resolveKeptEngine'>> {
     if (!this.options.claudeCode) return {}
@@ -628,7 +628,7 @@ export class HomeOwner {
           ? { antigravity: { ...this.options.claudeCode.antigravity, sharedPi: sharedPiAgy, skills: skillsAgy } }
           : {}),
       }
-      // A durable hobkin on Pi goes to hobkin's own harness untouched, so this one starts its process ahead as that one does.
+      // A durable Hobkin on Pi goes to Hobkin's own harness untouched, so this one starts its process ahead as that one does.
       return {
         harnessWarms: true,
         claudeSessionPins: true,
@@ -642,7 +642,7 @@ export class HomeOwner {
   }
 
   /**
-   * hobkin's record of the run a harness id belongs to. One that starts while hobkin is still opening waits for it, for
+   * Hobkin's record of the run a harness id belongs to. One that starts while Hobkin is still opening waits for it, for
    * up to a minute, and stops waiting once the run is stopped.
    */
   private async runFor(harnessId: string, signal?: AbortSignal): Promise<RunFacts | undefined> {
@@ -653,7 +653,7 @@ export class HomeOwner {
     return Object.values((await this.app.runtime.state()).runs).find((run) => run.harnessId === harnessId)
   }
 
-  /** hobkin reduces the main session's events to one word. The host listens to the session itself for the rest. */
+  /** Hobkin reduces the main session's events to one word. The host listens to the session itself for the rest. */
   private tapped(createMain: (options: MainSessionOptions) => Promise<MainSession>) {
     return async (options: MainSessionOptions) => {
       const slot = this.startup
@@ -693,7 +693,7 @@ export class HomeOwner {
     }
   }
 
-  /** The lock is held while its holder refreshes it and still runs. hobkin takes over the lock of one that was killed. */
+  /** The lock is held while its holder refreshes it and still runs. Hobkin takes over the lock of one that was killed. */
   private async lockIsHeld(): Promise<boolean> {
     const runtime = join(await this.dataRoot(), 'runtime')
     const lock = statSync(`${runtime}.lock`, { throwIfNoEntry: false })
@@ -708,7 +708,7 @@ export class HomeOwner {
     clearTimeout(this.timer)
     this.timer = setTimeout(() => {
       if (this.closed || this.stopped) return
-      // Looking at the lock is cheap. Opening is tried only once the lock looks free, and hobkin has the last word.
+      // Looking at the lock is cheap. Opening is tried only once the lock looks free, and Hobkin has the last word.
       const look = async () => {
         if (await this.lockIsHeld()) return this.retryLater()
         if (this.closed || this.restoring || this.stopped) return
@@ -721,7 +721,7 @@ export class HomeOwner {
   }
 
   /**
-   * The main conversation's model, chosen the way hobkin's own `model_settings` tool chooses it: hobkin checks it
+   * The main conversation's model, chosen the way Hobkin's own `model_settings` tool chooses it: Hobkin checks it
    * against Pi's catalog and credentials and saves it in `config.json`, and the open conversation goes on with it.
    * Without an open conversation, the next one starts on it.
    */
@@ -760,11 +760,11 @@ export class HomeOwner {
     const result = await updateSettings(this.options.root, { scope: 'main', model, effort }, { modelRuntime, applyCurrent, ...(guard ? { guard: requireSameSession } : {}) })
     const saved = result.persisted.settings?.main
     if (result.persisted.status !== 'complete' || !saved?.model) {
-      throw Error(`hobkin could not save the choice: ${result.error ?? result.persisted.failed?.error ?? result.persisted.status}`)
+      throw Error(`Hobkin could not save the choice: ${result.error ?? result.persisted.failed?.error ?? result.persisted.status}`)
     }
 
     if (app) {
-      // hobkin reconnects with the configuration it holds, so it learns the choice too, as after its own tool.
+      // Hobkin reconnects with the configuration it holds, so it learns the choice too, as after its own tool.
       Object.assign(app.config.main, saved)
       await app.refresh()
     } else {
@@ -823,7 +823,7 @@ export class HomeOwner {
     }
   }
 
-  /** hobkin's tiers for delegated work and the two a change review uses, as its `config.json` holds them now. */
+  /** Hobkin's tiers for delegated work and the two a change review uses, as its `config.json` holds them now. */
   async tiers(): Promise<HostTiers> {
     return readHostTiers(this.options.root, this.teamsHome, await this.agySlots())
   }
@@ -833,7 +833,7 @@ export class HomeOwner {
   }
 
   /**
-   * Saves tiers through hobkin's own code, in one write or not at all, checked against the model catalog the open
+   * Saves tiers through Hobkin's own code, in one write or not at all, checked against the model catalog the open
    * conversation has. Nothing running changes: the next delegated job and the next review read them.
    */
   async applyTiers(change: TiersChange, guard: TierGuard): Promise<GuardedHostTiers>
@@ -908,7 +908,7 @@ export class HomeOwner {
     }
   }
 
-  /** Stops hobkin and releases the home. A turn that is running ends as interrupted. */
+  /** Stops Hobkin and releases the home. A turn that is running ends as interrupted. */
   async close(): Promise<void> {
     this.closed = true
     clearTimeout(this.timer)

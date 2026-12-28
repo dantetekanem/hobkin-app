@@ -1,6 +1,6 @@
 /**
- * What a job does, as hobkin keeps it for display (`src/cli/job-activity.mjs`): the agent's words, and each tool
- * call with its arguments, its output and how it ended. hobkin never keeps the agent's thinking or a tool's
+ * What a job does, as Hobkin keeps it for display (`src/cli/job-activity.mjs`): the agent's words, and each tool
+ * call with its arguments, its output and how it ended. Hobkin never keeps the agent's thinking or a tool's
  * private details. The snapshot's `jobActivity` holds one list per run id.
  */
 export interface CodemodeMetadata {
@@ -9,8 +9,8 @@ export interface CodemodeMetadata {
 }
 
 /**
- * pi-autoresearch's facts about one of its runs, as hobkin keeps them for the row the window draws as pi-autoresearch's own
- * renderers do (_specs/080-autoresearch, `experimentFacts` in hobkin's `src/cli/job-activity.mjs`): from `run_experiment`,
+ * pi-autoresearch's facts about one of its runs, as Hobkin keeps them for the row the window draws as pi-autoresearch's own
+ * renderers do (_specs/080-autoresearch, `experimentFacts` in Hobkin's `src/cli/job-activity.mjs`): from `run_experiment`,
  * which in pi-autoresearch 2.0 runs, decides and logs, and in 1.9 only runs, and from 1.9's `log_experiment`. Never the
  * session's state.
  */
@@ -76,13 +76,13 @@ export interface ActivityEntry {
    * (`tool:<call id>`). Left out for a call the model made, and by a runtime from before 2026-11-25.
    */
   parent?: string
-  /** When hobkin first saw it, in milliseconds since the epoch: when the agent began saying it, or made the call. A runtime from before 2026-11-15 leaves it out. */
+  /** When Hobkin first saw it, in milliseconds since the epoch: when the agent began saying it, or made the call. A runtime from before 2026-11-15 leaves it out. */
   at?: number
 }
 
 /**
  * The `name` of a `tool` entry that is not a call the agent made: a report one of its own agents sent back
- * (`pi-extended-teams-report`), which hobkin keeps as a step of its own (`AGENT_REPORT` in `src/cli/job-activity.mjs`).
+ * (`pi-extended-teams-report`), which Hobkin keeps as a step of its own (`AGENT_REPORT` in `src/cli/job-activity.mjs`).
  * Its `input` holds who sent it, whether it says it went well and its summary (`{ name, ok, summary }`), its `output`
  * the report, and its state is `failed` when the report says it failed.
  */
@@ -92,7 +92,7 @@ export const AGENT_REPORT = 'agent_report'
 export type JobActivity = Record<string, readonly ActivityEntry[]>
 
 /**
- * The most steps a background run's feed keeps (hobkin's `MOST_STEPS`). A feed this long may have let older steps go,
+ * The most steps a background run's feed keeps (Hobkin's `MOST_STEPS`). A feed this long may have let older steps go,
  * which its run's saved session still has (`activity.before`).
  */
 export const FEED_STEPS = 200
@@ -104,7 +104,7 @@ export const FEED_STEPS = 200
 export const MAIN_ACTIVITY = '#main'
 
 /**
- * How job activity changes on the wire. hobkin rebuilds every job's whole list on each refresh, which is many
+ * How job activity changes on the wire. Hobkin rebuilds every job's whole list on each refresh, which is many
  * times a second while an agent writes, so the host sends only what differs: entries added at the end, an entry
  * changed in place, entries or a whole job gone. Anything else resends that one job.
  */
@@ -121,7 +121,7 @@ export type ActivityStep =
 
 export type ActivitySteps = ActivityStep[]
 
-/** Two entries say the same. hobkin copies them on every refresh, but a field that did not change is the same string. */
+/** Two entries say the same. Hobkin copies them on every refresh, but a field that did not change is the same string. */
 export function sameEntry(left: ActivityEntry, right: ActivityEntry): boolean {
   if (left === right) return true
   const keys = Object.keys(left) as (keyof ActivityEntry)[]
@@ -169,7 +169,7 @@ function changedStep(job: string, before: ActivityEntry, after: ActivityEntry, e
 }
 
 /**
- * Lists known to hold each id once. hobkin never changes a list or an entry it handed out (`JobActivity.snapshot`),
+ * Lists known to hold each id once. Hobkin never changes a list or an entry it handed out (`JobActivity.snapshot`),
  * so a list checked once stays checked, and so does one that only grew from a checked list with new ids at its end.
  */
 const distinct = new WeakSet<readonly ActivityEntry[]>()
@@ -218,7 +218,7 @@ function diffEntry(job: string, before: ActivityEntry, after: ActivityEntry, ext
 }
 
 /**
- * The steps of the usual change, found by identity. hobkin keeps an entry it did not change as the same copy, so the
+ * The steps of the usual change, found by identity. Hobkin keeps an entry it did not change as the same copy, so the
  * walk skips it without reading it, updates an entry whose id lines up and whose fields changed, and appends the new
  * entries at the end. Null for any other shape (a shorter list, an id out of line, a repeated id), which `comparedSteps`
  * works out the same way as for any change.
@@ -274,7 +274,7 @@ function comparedSteps(job: string, previous: readonly ActivityEntry[], next: re
   for (let i = 0; i < next.length; i++) after.add(next[i]!.id)
   if (after.size !== next.length) return reset()
 
-  // hobkin only adds at the end and sometimes drops a text, so what both hold leads the new list in the same order.
+  // Hobkin only adds at the end and sometimes drops a text, so what both hold leads the new list in the same order.
   const kept: ActivityEntry[] = []
   const removed: string[] = []
   for (let i = 0; i < previous.length; i++) {

@@ -37,7 +37,7 @@ On code, also write the run guide to `work.runGuideFile`, as the `guide` focus b
 <!-- for: guide, study -->
 ## When the focus is `guide`
 
-The user pressed for a run guide: the steps to run this project end to end on their Mac, so they can try a change. Read the project's own docs and scripts again, such as `README.md`, `bin/setup`, `Procfile.dev`, `docker-compose.yml`, `.env.example` and the scripts in `package.json`. Write the guide to `work.runGuideFile`, follow it in this tree, and record the run. That file is in hobkin's home, so write nothing about the guide into the project.
+The user pressed for a run guide: the steps to run this project end to end on their Mac, so they can try a change. Read the project's own docs and scripts again, such as `README.md`, `bin/setup`, `Procfile.dev`, `docker-compose.yml`, `.env.example` and the scripts in `package.json`. Write the guide to `work.runGuideFile`, follow it in this tree, and record the run. That file is in Hobkin's home, so write nothing about the guide into the project.
 
 Write it for the user, in their own checkout at `work.project.checkout`, with the project's own names, ports and addresses, not the ones you used. Keep it under 8 KB, with these headings:
 
@@ -107,16 +107,16 @@ Then pipe the same machines to `work.commands.machines`, each with the files it 
 { "machines": [{ "name": "Checkout", "files": ["app/models/order.rb", "app/jobs/charge_job.rb"] }] }
 ```
 
-Pipe `{ "machines": [] }` when you found none. hobkin reads this list, not your notes: a change to one of these files that no model names waits for its model before it merges by itself. So name every file whose code sets or reads the machine's state.
+Pipe `{ "machines": [] }` when you found none. Hobkin reads this list, not your notes: a change to one of these files that no model names waits for its model before it merges by itself. So name every file whose code sets or reads the machine's state.
 
 ### Model each machine
 
-Write a TLA+ model of each machine so hobkin can check it. Write it in a tree (run `work.commands.tree` if you are in the folder) at `_specs/tla/<area>/<Machine>.tla`, with its `<Machine>.cfg` beside it. `<area>` is the part of the product the machine belongs to, as a short lowercase folder name such as `accounts`, `checkout` or `notifications`. Group the machines you find into a few areas, and use an area folder that is already there when one fits. A spec already on the default branch is where you start: bring it in line with the code instead of writing another, and leave it where it is.
+Write a TLA+ model of each machine so Hobkin can check it. Write it in a tree (run `work.commands.tree` if you are in the folder) at `_specs/tla/<area>/<Machine>.tla`, with its `<Machine>.cfg` beside it. `<area>` is the part of the product the machine belongs to, as a short lowercase folder name such as `accounts`, `checkout` or `notifications`. Group the machines you find into a few areas, and use an area folder that is already there when one fits. A spec already on the default branch is where you start: bring it in line with the code instead of writing another, and leave it where it is.
 
 - Model the code as it is, small enough to check in minutes: two or three of each thing, and a bound on anything that counts up.
 - Near the top, `\* models: <path>, <path>` names the files the machine lives in. Above each action, `\* code: <path>:<line>` names the code it stands for. Above each definition, `\* words:` says what it means in one plain sentence.
-- Put what must stay true in the cfg as invariants, and make every action able to fire. hobkin does not count a run where an action never fired, because that run checked nothing the action guards.
-- Run `work.commands.proof` with the spec's path and `--head "$(git rev-parse HEAD)"`. hobkin parses and checks it itself and prints the run's id and how it ended. Never run `java` or TLC yourself, and install nothing for it. If it says its tools are missing, say so in your report and carry on.
+- Put what must stay true in the cfg as invariants, and make every action able to fire. Hobkin does not count a run where an action never fired, because that run checked nothing the action guards.
+- Run `work.commands.proof` with the spec's path and `--head "$(git rev-parse HEAD)"`. Hobkin parses and checks it itself and prints the run's id and how it ended. Never run `java` or TLC yourself, and install nothing for it. If it says its tools are missing, say so in your report and carry on.
 
 A model that breaks is evidence for the finding: cite its run id and the steps of its counterexample.
 
@@ -129,10 +129,10 @@ Beyond those models, file only what is wrong. Something is worth filing when a p
 Each finding that is a bug goes to the project's own GitHub issues, so it is tracked where the project is. Work out the repository from `git remote get-url origin` in `work.project.checkout`.
 
 - **The project is on github.com and `gh` is signed in:** open one issue for each finding with `gh issue create --repo <owner>/<name>`. The title is a claim a person can check ("A stored \"true\" setting reads as false"). The body holds the four brief points below, with files and lines. Search the open and closed issues first (`gh issue list --repo <owner>/<name> --state all --search "<words of the title>"`) and file none that is already there.
-  - When `work.project.issues` is `all`, the issue is enough: hobkin picks it up by itself and files its own work for it. When it is `labeled`, add the label `hobkin` to the issue for the same result. Pipe no item for it.
+  - When `work.project.issues` is `all`, the issue is enough: Hobkin picks it up by itself and files its own work for it. When it is `labeled`, add the label `hobkin` to the issue for the same result. Pipe no item for it.
   - When `work.project.issues` is `off`, also pipe the item as below, with the key `issue:<number>`, so the work is in the queue.
 - **A finding someone could use to attack the project** (access, secrets, another user's data) never goes on a public repository. Check with `gh repo view <owner>/<name> --json isPrivate`. On a public one, pipe the item only, as `security`, and say in your report that it was kept out of the public issues.
-- **The project is not on github.com, or `gh` cannot reach it:** there is nowhere shared to file it, so hobkin tracks it. Pipe the item as below with the key `machine:<a-short-name>` and its `spec`, as a `fix`: its run commits the model with the fix, and the model holds once the fix is in. It waits in the queue like any other item and is picked up the same way.
+- **The project is not on github.com, or `gh` cannot reach it:** there is nowhere shared to file it, so Hobkin tracks it. Pipe the item as below with the key `machine:<a-short-name>` and its `spec`, as a `fix`: its run commits the model with the fix, and the model holds once the fix is in. It waits in the queue like any other item and is picked up the same way.
 
 Keep any credential, key or personal detail out of every title and body. Never file on another repository than this project's own.
 
@@ -148,7 +148,7 @@ Start from `projectNotes` and `items`, then the direction of the user's recent c
 <!-- for: watch -->
 ## When the focus is `watch`
 
-Changes have landed, and you say what became of them. Change nothing: you never deploy, roll back or flip a flag, and you file no work here, because hobkin does.
+Changes have landed, and you say what became of them. Change nothing: you never deploy, roll back or flip a flag, and you file no work here, because Hobkin does.
 
 `work.watch.launches` lists each open launch with its `item`, `title`, `sha`, `files`, `stage`, `since`, `mergedAt`, what the pulse read as `ci` and `health`, and `review`, which names the risk and where to look first. `work.watch.signals` says how this project shows what is live, with the commands an earlier look proved. Run those and other commands that only read.
 
@@ -164,7 +164,7 @@ Kamal logs roll over at about 10 MB, so `note` is the record of what you saw. Pi
 { "launches": [{ "item": "<id>", "live": true, "exercised": 40, "newErrors": [], "note": "What you read, and what it showed, in a sentence or two." }] }
 ```
 
-`newErrors` holds only classes that are new since the merge. Add `"severe": true` for data loss or an outage. A new error records trouble by itself: hobkin files the urgent fix, which fixes forward or prepares a revert branch. What you cannot read is a gap to say in `note`, never a clean result, so leave out `exercised` rather than guess.
+`newErrors` holds only classes that are new since the merge. Add `"severe": true` for data loss or an outage. A new error records trouble by itself: Hobkin files the urgent fix, which fixes forward or prepares a revert branch. What you cannot read is a gap to say in `note`, never a clean result, so leave out `exercised` rather than guess.
 
 Open your report with `Critical:` on trouble, naming the change and the error. Open it with `Nothing new.` when nothing is wrong, even when the news is good.
 
@@ -191,7 +191,7 @@ Set `type`, which sets what is wanted: `service` and `app` want 4, `site` wants 
 { "type": "service", "deploy": { "command": "kamal app version", "saw": "abc1234" }, "logs": { "command": "...", "saw": "..." }, "health": { "url": "https://example.com/pricing", "status": 200, "page": true }, "rollback": "kamal rollback" }
 ```
 
-hobkin works out the signal from that and prints it, with `gaps`, the keys that would take this project up to what it wants: `signal:deploy`, `signal:logs`, `signal:probe` and `signal:errors`. File one `chore` for each with that key, in the same way as any item. They go ahead of new work, and nothing waits for them.
+Hobkin works out the signal from that and prints it, with `gaps`, the keys that would take this project up to what it wants: `signal:deploy`, `signal:logs`, `signal:probe` and `signal:errors`. File one `chore` for each with that key, in the same way as any item. They go ahead of new work, and nothing waits for them.
 
 For a Kamal project, the brief names what needs no install: kamal-proxy already logs every request as JSON, the `post-deploy` hook can mark a release, and `KAMAL_VERSION` names it. For grouped errors it names Sentry's free tier, Solid Errors and Bugsink.
 

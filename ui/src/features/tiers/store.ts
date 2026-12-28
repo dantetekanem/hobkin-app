@@ -17,9 +17,9 @@ interface TiersState extends TiersView {
   closeTiers: () => void
   /** Keeps tiers in the window only, as without a host, and closes the lightbox. */
   applyTiers: (config: TiersConfig, review?: ReviewTiers, edits?: TierModelEdits | null) => void
-  /** Shows hobkin's tiers as its host answered them, from `tiers.read` or `tiers.apply`. */
+  /** Shows Hobkin's tiers as its host answered them, from `tiers.read` or `tiers.apply`. */
   receiveHostTiers: (host: HostTiers) => void
-  /** Shows what hobkin holds once part of an Apply went through, such as the lead it took before its tiers were refused. */
+  /** Shows what Hobkin holds once part of an Apply went through, such as the lead it took before its tiers were refused. */
   receiveTiers: (view: TiersView) => void
 }
 
@@ -27,7 +27,7 @@ const withEdits = (offers: TierModels | undefined, edits: TierModelEdits): TierM
   Object.fromEntries(TIER_IDS.map((tier) => [tier, edits[tier]?.map((model) => ({ ...model, name: model.model })) ?? offers?.[tier] ?? []])) as TierModels
 
 /**
- * The tiers and whether their lightbox is open. With a host they are hobkin's own, read when the connection opens
+ * The tiers and whether their lightbox is open. With a host they are Hobkin's own, read when the connection opens
  * (see TiersLightbox). Without one they are sample values, and applied ones are kept in the app's storage
  * (017-model-tiers, S3), so the ones the first-run setup proposes hold.
  */

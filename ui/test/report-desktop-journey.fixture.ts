@@ -165,7 +165,7 @@ test('the public command reads the mounted report rather than the title, request
     mountedReport=report.id;mountedPublication=report;expanded=false;root.dataset.uiDriveSelection=report.id;root.dataset.uiDriveEntityId=report.id
     reader=append(root,{reader:report.id});
     const at=list.findIndex(row=>row.id===report!.id);for(const [delta,label] of [[-1,'Newer report'],[1,'Older report']] as const){const button=append(reader,{});button.attrs.set('aria-label',label);button.disabled=at<0||!list[at+delta];Object.assign(button,{click:()=>{const next=list[at+delta];if(next)state.open(next.id)}})}
-    const discuss=append(reader,{});discuss.attrs.set('title','Discuss with hobkin (r)');Object.assign(discuss,{click:()=>replyToReport(report)});const close=append(reader,{});close.attrs.set('aria-label','Close the report');Object.assign(close,{click:()=>{state.close();queueMicrotask(()=>reportCloseRow(root as unknown as HTMLElement,report.id)?.focus())}});const readerPage=append(reader,{readerPage:report.id})
+    const discuss=append(reader,{});discuss.attrs.set('title','Discuss with Hobkin (r)');Object.assign(discuss,{click:()=>replyToReport(report)});const close=append(reader,{});close.attrs.set('aria-label','Close the report');Object.assign(close,{click:()=>{state.close();queueMicrotask(()=>reportCloseRow(root as unknown as HTMLElement,report.id)?.focus())}});const readerPage=append(reader,{readerPage:report.id})
     article=append(readerPage,{reportDrivePage:''})
     const nativeShort=shortOf(report)
     if(nativeShort) {

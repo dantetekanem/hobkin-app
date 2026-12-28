@@ -12,15 +12,15 @@
 
 ## Outcome
 
-Two screens for what hobkin brought back. Reports holds what finished runs found. Action items holds everything waiting on the user: questions, finished branches, steps only a person can take, and reports with a call to make.
+Two screens for what Hobkin brought back. Reports holds what finished runs found. Action items holds everything waiting on the user: questions, finished branches, steps only a person can take, and reports with a call to make.
 
 ## Decisions
 
-- Both screens render hobkin's snapshot (`reports`, `decisions`, `waiting`) and call hobkin's actions.
+- Both screens render Hobkin's snapshot (`reports`, `decisions`, `waiting`) and call Hobkin's actions.
 - The top of the Reports list narrows it. All and Unread come first, with how many are unread, and the list starts on All. One menu chooses a type: Everything, Routines, Work or Catch-ups. Under Routines a second menu chooses a category. The search looks in each report's title and in what it found. The counts stay inside the menus, so the closed list says only what is chosen.
 - Under Unread a report keeps its row after it is read, so the list never moves under the reader. The next visit to Reports, or choosing Unread again, lists only what is unread.
 - A row shows the report's name, its time and two lines of what it found. A gold ball marks it unread. A critical report has a red ball and a blocked one an orange ball, which reading empties to a ring. No word on screen repeats that; a screen reader is told. Reports opens on the newest unread report (or newest if all are read) in a full-width plain-text reader beside the list with no separate overview screen or close button. One top line carries the source mark, name, time, duration, cost and "How it ran" alongside Next unread (`n`), Discuss (`r`) and Delete (which asks inline first with Keep it under the pointer). The finding is the headline directly, tinted subtly for critical/blocked reports with no boxes or "Useful"/"Critical" labels; "Next:" opens the body as plain text; short versions lead only on genuinely long non-critical reports behind gold "See more"/"See less" disclosures; "How it ran" replaces the raw JSON overlay with an opaque full-width step log; and "Catch me up" lives on Home beside the status chips.
-- A report may fold a part away with `<details>` and `<summary>` (the user, 2026-11-23: "report rendering should support markdown and these html tags"). The reader draws the block as an unboxed fold, starting open when it says `open` or holds only a small plain-text note (and closed for longer notes, code blocks, tables, nested folds, or error details), with generic "Verification"/"Details" labels reading "See more"/"See less" and the Markdown inside it set as the rest of the report is. A fold may hold another. Every other HTML tag still shows as the text it is, and so does a fold written inside code, one with anything but `open` in its tag, and one that is never closed. The raw error hobkin puts at the end of a failed run's report is such a fold. The list's one line for a report never shows the two tags.
+- A report may fold a part away with `<details>` and `<summary>` (the user, 2026-11-23: "report rendering should support markdown and these html tags"). The reader draws the block as an unboxed fold, starting open when it says `open` or holds only a small plain-text note (and closed for longer notes, code blocks, tables, nested folds, or error details), with generic "Verification"/"Details" labels reading "See more"/"See less" and the Markdown inside it set as the rest of the report is. A fold may hold another. Every other HTML tag still shows as the text it is, and so does a fold written inside code, one with anything but `open` in its tag, and one that is never closed. The raw error Hobkin puts at the end of a failed run's report is such a fold. The list's one line for a report never shows the two tags.
 - A report's first line carries its triage (nothing new, useful, critical, blocked). The list shows it as a tone, as the conversation does for notices.
 - "Reply in chat" attaches the report to the next message, as `r` does in the terminal app.
 - An action item opens the way a question does: each thing it can do is written out in words, with arrow keys to choose and Enter to pick. Number keys answer directly.
@@ -28,7 +28,7 @@ Two screens for what hobkin brought back. Reports holds what finished runs found
 - The top bar counts decisions on Action Items and unread reports on Reports. The Reports count covers the whole inbox, regardless of its filters and pages. It leaves out deleted reports, including one waiting for Undo. Neither tab shows a zero.
 - The Conversation sidebar can show one sentence from a completed, unread report marked Critical or Blocked in the last 24 hours. It uses the original finding, not an inferred failure or a rewrite. Critical comes first, then newest. It skips historical catch-ups, automatic worker tallies, repeated headlines and matches already in Chat, a digest or Action Items. It posts nothing and takes no focus.
 - Dismissing the sentence puts away the current batch for this home, not the reports. Only new findings can take its place. Opening it goes to that exact published report.
-- Discuss (2026-11-13). Every action item and every report has one control, Discuss, in place of "Reply in chat". It takes the road a report reply already takes (`reports/reply.ts`, then `conversation.send` with `item` or `report`): the item goes on the next message as context, beside whatever is written and never over it, and the keyboard goes to the message input. It sends, answers, approves and completes nothing, the item stays open, and its words to hobkin say so. `conversation.draft` is not used, because it replaces the draft. The context names the item exactly (`actions/discuss.ts`): its kind, its id as hobkin holds it, its title, where it came from, and all its card says. A report goes by its id, and the host sends hobkin's own record of it. Keys: `r` or `m` on an item, as on a report; Right reaches it on a card, Up and Down in the open card.
+- Discuss (2026-11-13). Every action item and every report has one control, Discuss, in place of "Reply in chat". It takes the road a report reply already takes (`reports/reply.ts`, then `conversation.send` with `item` or `report`): the item goes on the next message as context, beside whatever is written and never over it, and the keyboard goes to the message input. It sends, answers, approves and completes nothing, the item stays open, and its words to Hobkin say so. `conversation.draft` is not used, because it replaces the draft. The context names the item exactly (`actions/discuss.ts`): its kind, its id as Hobkin holds it, its title, where it came from, and all its card says. A report goes by its id, and the host sends Hobkin's own record of it. Keys: `r` or `m` on an item, as on a report; Right reaches it on a card, Up and Down in the open card.
 
 ### What the two screens show, and what Discuss sends for each
 
@@ -36,14 +36,14 @@ Action Items lists only rows that decide something here (`isActionItem`). The ro
 
 | Row | From | Listed | Offers besides Discuss | Identity Discuss sends |
 | --- | --- | --- | --- | --- |
-| A routine's question | decision, `answerTo.kind` `routine` | yes | choices, own words, hobkin's pick and why | `Decision: <id> (routine)`, `Routine: <id>` |
+| A routine's question | decision, `answerTo.kind` `routine` | yes | choices, own words, Hobkin's pick and why | `Decision: <id> (routine)`, `Routine: <id>` |
 | A to-do a routine found | decision, `action` | yes | the same | `Decision: <id> (action)`, `Routine: <id>` |
-| hobkin asking about a routine or a template | decision, `routines` | yes | the same | `Routine:` or `Template: <id>`, `File:` |
+| Hobkin asking about a routine or a template | decision, `routines` | yes | the same | `Routine:` or `Template: <id>`, `File:` |
 | A work item's question | decision, `work` | yes | the same | `Project: <slug>`, `Work item: <item>` |
 | A step only the user can take | decision, `yours` | yes | the same | `Project:`, `Work item:` |
 | A finished branch | decision, `merge` | yes | the same, and Review | `Project:`, `Work item:`, `Branch head:`, `Review: change:<slug>:<item>` |
 | What work mode starts | decision, `pickup` | yes | the same | `Queue: <keys>` |
-| Any other decision (`chat`, `reminder`, `outside`, `pair`, `subscription`, none) | decision | yes | the same | `Decision: <id> (<kind>)`, `Filed for: <hobkin's record>` |
+| Any other decision (`chat`, `reminder`, `outside`, `pair`, `subscription`, none) | decision | yes | the same | `Decision: <id> (<kind>)`, `Filed for: <Hobkin's record>` |
 | A learning proposal | `waiting.proposals`, a six-hex id | yes | its three choices | `Learning proposal: <id>` |
 | A project proposal | `waiting.asks`, kind `proposal` | yes | Take it, Skip | `Project proposal: <slug>` |
 | A sample, with no host | `actions/sample.ts` | with samples | choices, answered in the window | `Decision: <id> (<kind>)` and a `Sample:` line |
@@ -59,8 +59,8 @@ Before Discuss, only the last row had a way to chat ("Reply in chat", while work
 | Work done in a project | `work.<project>.<lane>` | Work done · the project | the report id |
 | Work mode looking for projects | `work.discover` | Work mode | the report id |
 | Another session | `work.session`, `session.<name>` | Another session | the report id |
-| hobkin's own | none | hobkin | the report id |
-| A finished agent's report, opened from its run | `completedJobReports` | as its source | the report id. hobkin finds it only while it is in hobkin's report list too |
+| Hobkin's own | none | Hobkin | the report id |
+| A finished agent's report, opened from its run | `completedJobReports` | as its source | the report id. Hobkin finds it only while it is in Hobkin's report list too |
 
 ## Out of scope
 
@@ -69,16 +69,16 @@ Before Discuss, only the last row had a way to chat ("Reply in chat", while work
 
 ## Acceptance
 
-- A1. Reports lists hobkin's reports newest first with title, what each found, and time. All or Unread, a type, a category of routines and a search narrow it together. They never hide an unread report that the type, the category and the search let through, and reading the open report never takes its row away.
+- A1. Reports lists Hobkin's reports newest first with title, what each found, and time. All or Unread, a type, a category of routines and a search narrow it together. They never hide an unread report that the type, the category and the search let through, and reading the open report never takes its row away.
 - A2. An automatic visit default or programmatic selection does not count as a read. Explicitly clicking or opening a report, using Mark all as read, staying three seconds in an automatically opened reader, or an accepted discussion persists the read, clears the unread mark, and updates the menu count; if the host refuses a click or batch read, the unread mark is restored. Catch-up coverage clears the mark without claiming a read. Both survive restart and log rotation.
-- A3. "Reply in chat" puts the report on the conversation input as an attachment, and the sent message reaches hobkin with that report.
+- A3. "Reply in chat" puts the report on the conversation input as an attachment, and the sent message reaches Hobkin with that report.
 - A4. Action items lists every waiting item with a one-line summary and its source. The tab's count equals the number of rows.
-- A5. Answering an item by number, by arrows and Enter, or by typing another answer resolves it in hobkin, and it leaves the list. If the selection cannot be carried out, the desktop saves the actual choice and posts one Chat notice naming the card and the safe reason or unknown outcome. Only that card leaves the list, without marking its operation successful or repeating it.
+- A5. Answering an item by number, by arrows and Enter, or by typing another answer resolves it in Hobkin, and it leaves the list. If the selection cannot be carried out, the desktop saves the actual choice and posts one Chat notice naming the card and the safe reason or unknown outcome. Only that card leaves the list, without marking its operation successful or repeating it.
 - A6. A question that timed out of the conversation is listed here with the same choices.
 - A7. Deleting a report removes it from the list and from the terminal app's list.
 - A8. With nothing waiting, Action items says so in one line.
 - A9. Every action item of every kind above, and every report, has one Discuss control where its other actions are: last on the right of an item's card, first among the open card's buttons, and in the report reader's toolbar. No item says "Nothing to answer here".
-- A10. Discuss puts the item on the next message with its kind, its id as hobkin holds it, its title and where it came from: the routine, the project and work item, the branch and its review, the queue, the report. A report goes by its id. The context always fits what `conversation.send` takes.
+- A10. Discuss puts the item on the next message with its kind, its id as Hobkin holds it, its title and where it came from: the routine, the project and work item, the branch and its review, the queue, the report. A report goes by its id. The context always fits what `conversation.send` takes.
 - A11. Discuss keeps the words already written, moves the keyboard to the message input, and sends, answers, approves or completes nothing. The item stays open. The next message the user sends carries it, once.
 - A12. Discuss works from the keyboard: `r` or `m` on an item's card or open card, as on a report, but not while typing in the answer field or with a modifier. Right reaches it on a card, and Up and Down in the open card.
 - A13. A report's `<details>` block is a fold in the reader, closed unless it says `open`, with its `<summary>` as the label and its Markdown rendered inside, folds inside folds too. Any other HTML, a fold inside code, and a fold that is never closed stay text.
@@ -109,10 +109,10 @@ Formal checkpoint for A5 selection lifecycle: `_specs/tla/sessions/ActionSelecti
 - A6. `host/test/actions.test.ts` › "a timed-out question is listed"
 Formal checkpoint for the local A7 undo boundary: `_specs/tla/reports/ReportUndo.tla` and `_specs/tla/reports/ReportUndo.cfg`. `Remove`, `Undo`, `Expire`, `StepPartition` and `StepPermanent` preserve the exclusive listed/pending/settled partition and prevent restoring a settled report. Assumes a fixed inventory, no host refresh, and an abstract expiry event; an empty settled inbox is terminal. `ui/test/report-undo-conformance.test.ts` walks bounded real inbox traces. Host deletion and durable persistence are not established by this model.
 
-- A7. `host/test/reports.test.ts` › "delete uses hobkin's deleted list"
+- A7. `host/test/reports.test.ts` › "delete uses Hobkin's deleted list"
 - A8. check: open Action items on a home with nothing waiting.
-- A9. check: open Action Items, with samples and with hobkin, and Reports. Each item's card, each open card and the report reader show Discuss.
-- A10. `ui/test/actions-discuss.test.ts` › "every kind of action item is discussed by its own identity, and where it came from, as hobkin files it", "an item is discussed with everything its card says, and is told to stay open", "a context longer than hobkin's command takes is cut to fit", "a report of every kind is discussed by its own id, which hobkin looks up in its own list"
+- A9. check: open Action Items, with samples and with Hobkin, and Reports. Each item's card, each open card and the report reader show Discuss.
+- A10. `ui/test/actions-discuss.test.ts` › "every kind of action item is discussed by its own identity, and where it came from, as Hobkin files it", "an item is discussed with everything its card says, and is told to stay open", "a context longer than Hobkin's command takes is cut to fit", "a report of every kind is discussed by its own id, which Hobkin looks up in its own list"
 - A11. `ui/test/actions-discuss.test.ts` › "discussing an item keeps the words already written, sends nothing and answers nothing, and the next message carries it"
 - A12. `ui/test/actions-discuss.test.ts` › "r, or m as on Reports, discusses the item that has the keyboard, never while typing or with a modifier"; check: Right to Discuss on a card and Up and Down to it on an open card, then Enter.
 - A13. `ui/test/reports-folds.test.ts`, every test in it; check: a still render of a report with a fold, closed and open.
@@ -124,7 +124,7 @@ A13 is separately checked by the parser fixtures in `ui/test/reports-folds.test.
 
 ## Steps
 
-- [ ] S1 (A1, A2, A3, A7). Reports: list, filters, reader, reply, delete. Client side built on sample data (2026-11-09, 31 UI tests). Left: recording reads in hobkin, the composer sending the report with the next message, and hobkin's deleted list.
-- [ ] S2 (A4, A5, A6, A8). Action items: list, answer flows, empty state, the tab count. Client side built on sample data (2026-11-09); the menu badge counts the screen's own rows. Left: answers going back to hobkin.
+- [ ] S1 (A1, A2, A3, A7). Reports: list, filters, reader, reply, delete. Client side built on sample data (2026-11-09, 31 UI tests). Left: recording reads in Hobkin, the composer sending the report with the next message, and Hobkin's deleted list.
+- [ ] S2 (A4, A5, A6, A8). Action items: list, answer flows, empty state, the tab count. Client side built on sample data (2026-11-09); the menu badge counts the screen's own rows. Left: answers going back to Hobkin.
 - [ ] S3 (A9, A10, A11, A12). Discuss on every item and every report (2026-11-13): the context rules and the keys with tests, the controls on both screens. Left: the A9 and A12 checks in the window.
 - [x] S4 (A13). The reader folds `<details>` with its `<summary>`. Window 167e40f. Seen only as a still render: not yet in the live window.

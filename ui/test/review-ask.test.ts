@@ -73,7 +73,7 @@ test("a quick Ask link sends the unit's question, or what would change its level
   assert.deepEqual(session.getState().asks.map((ask) => [ask.text, ask.state]), [[question, 'taken'], ['Why here?', 'taken']])
 })
 
-test("a message from the review opens the review's agent beside it and leaves hobkin's chat where it is, and nothing without words does", async () => {
+test("a message from the review opens the review's agent beside it and leaves Hobkin's chat where it is, and nothing without words does", async () => {
   const { session } = reviewing()
   const { command, calls } = host()
   assert.equal(await askHobkin(session, command, '   '), false)
@@ -83,19 +83,19 @@ test("a message from the review opens the review's agent beside it and leaves ho
   assert.equal(await askHobkin(session, command, 'Is this safe?'), true)
   assert.deepEqual(useReviewAgent.getState().of(review.id), { hobkin: 'h1', open: true, busy: false, error: null })
   // The user, 2026-12-03: "the main hobkin is bad for this, and the moving experience of jumping to left and keeping it up is the worst".
-  assert.equal(chatInView(), false, "hobkin's chat stays covered: the review's own agent answers")
+  assert.equal(chatInView(), false, "Hobkin's chat stays covered: the review's own agent answers")
 })
 
 test("a message the review's agent cannot take says why, and the agent shows beside the review with the reason", async () => {
   const { session } = reviewing()
   const failing: AskCommand = async () => {
-    throw new Error('hobkin is not running.')
+    throw new Error('Hobkin is not running.')
   }
   const reasons: string[] = []
   assert.equal(await askHobkin(session, failing, 'Is this safe?', { onError: (why) => reasons.push(why) }), false)
-  assert.deepEqual(session.getState().asks.map(({ text, state, error }) => ({ text, state, error })), [{ text: 'Is this safe?', state: 'failed', error: 'hobkin is not running.' }])
-  assert.deepEqual(reasons, ['hobkin is not running.'])
-  assert.deepEqual(useReviewAgent.getState().of(review.id), { hobkin: null, open: true, busy: false, error: 'hobkin is not running.' })
+  assert.deepEqual(session.getState().asks.map(({ text, state, error }) => ({ text, state, error })), [{ text: 'Is this safe?', state: 'failed', error: 'Hobkin is not running.' }])
+  assert.deepEqual(reasons, ['Hobkin is not running.'])
+  assert.deepEqual(useReviewAgent.getState().of(review.id), { hobkin: null, open: true, busy: false, error: 'Hobkin is not running.' })
 })
 
 test("a quick link in what matters sends its words to the review's agent with the step and the node", async () => {
@@ -191,18 +191,18 @@ test("C writes a comment, D a question to discuss with the agent, and H a questi
   assert.deepEqual(['c', 'n', 'd', 'h', 'H'].map(modeAfter), ['kept', 'kept', 'kept', 'ask', 'ask'])
 })
 
-test("a question the review's agent cannot take waits as a question not asked yet, and so does one where hobkin is not connected", async () => {
+test("a question the review's agent cannot take waits as a question not asked yet, and so does one where Hobkin is not connected", async () => {
   const { memory, session } = reviewing()
   const failing: AskCommand = async () => {
-    throw new Error('hobkin is not running.')
+    throw new Error('Hobkin is not running.')
   }
   session.getState().startNote('question', { ask: true })
   memory.getState().setDraft(review, { intent: 'question', text: 'Is this tested?' })
   assert.equal(await submitNote(session, memory, (text) => askHobkin(session, failing, text)), 'input')
   assert.deepEqual(session.getState().notes.map((note) => [note.intent, note.text, note.sent ?? null]), [['question', 'Is this tested?', null]])
-  assert.equal(session.getState().asks.at(-1)?.error, 'hobkin is not running.')
+  assert.equal(session.getState().asks.at(-1)?.error, 'Hobkin is not running.')
 
-  // A sample review has no hobkin to send to: the question is kept, and the keyboard goes back to the review.
+  // A sample review has no Hobkin to send to: the question is kept, and the keyboard goes back to the review.
   useView.setState({ canvasEngaged: true })
   session.getState().startNote('question', { ask: true })
   memory.getState().setDraft(review, { intent: 'question', text: 'And this one?' })
@@ -288,7 +288,7 @@ test('working through PR drafts uses both authors’ unsent comments, never ques
   assert.match(draftWorkRequest(review, notes, { pr: 'https://github.com/me/project/pull/1' })!, /Fix the first issue/)
 })
 
-test("a comment just kept is placed by hobkin on the line it is about, in tidied words, unless it changed meanwhile; questions and edits are not placed", async () => {
+test("a comment just kept is placed by Hobkin on the line it is about, in tidied words, unless it changed meanwhile; questions and edits are not placed", async () => {
   const { memory, session } = reviewing()
   session.getState().goTo(4)
   const asked: string[] = []
@@ -302,13 +302,13 @@ test("a comment just kept is placed by hobkin on the line it is about, in tidied
 
   session.getState().startNote('comment')
   memory.getState().setDraft(review, { intent: 'comment', text: 'name the field after what it hold' })
-  assert.equal(await submitNote(session, memory, null, place), 'review', 'the keyboard goes back to the review at once, while hobkin places it')
+  assert.equal(await submitNote(session, memory, null, place), 'review', 'the keyboard goes back to the review at once, while Hobkin places it')
   assert.deepEqual(asked, ['name the field after what it hold'])
   answer!()
   await settled()
   assert.deepEqual(memory.getState().notesOf(review).map((note) => [note.intent, note.text, note.target]), [['comment', 'Name the field after what it holds.', line]])
 
-  // A comment the user changed before hobkin answered keeps the user's change.
+  // A comment the user changed before Hobkin answered keeps the user's change.
   session.getState().startNote('comment')
   memory.getState().setDraft(review, { intent: 'comment', text: 'second thought' })
   await submitNote(session, memory, null, place)

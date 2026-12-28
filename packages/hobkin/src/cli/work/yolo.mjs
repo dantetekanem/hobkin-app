@@ -33,11 +33,11 @@ const modelOnMain = {
 const LANDED = ['merged', 'done'];
 
 // The user may run it before turning YOLO mode on, so it never says the switch is on.
-const READY_BRIEF = 'With YOLO mode on, hobkin merges and deploys small changes by itself, on a project whose tests pass on the default branch, whose '
+const READY_BRIEF = 'With YOLO mode on, Hobkin merges and deploys small changes by itself, on a project whose tests pass on the default branch, whose '
   + 'way back is known and whose models there hold. Make this project ready rather than report on it: tests that can cover a change, monitoring a '
   + 'regression would show up in (error tracking that reaches an alert, slow query and N+1 detection, request and job timings with a baseline, logs '
-  + 'that can be searched, alerts that reach the user), a way back with a flag mechanism where one makes sense, and a deploy path hobkin can run and '
-  + 'undo. Set up each part that is missing on a branch of its own, let hobkin follow the project PR setting, ask the user for each step only they can take, and '
+  + 'that can be searched, alerts that reach the user), a way back with a flag mechanism where one makes sense, and a deploy path Hobkin can run and '
+  + 'undo. Set up each part that is missing on a branch of its own, let Hobkin follow the project PR setting, ask the user for each step only they can take, and '
   + 'record every part as the YOLO readiness section of your directions says.';
 
 const goalMerges = 'A goal has nothing to merge, so YOLO mode does nothing there.';
@@ -85,7 +85,7 @@ const settledSwitches = (root, mode) => projectSwitches(mode)
 
 /**
  * Writes every chosen project's switch down as it stands, once, in a home with none written yet. The owner's pass does it, so from the first
- * pass of a hobkin that has the switches, which is when the window can show them, a project taken on Work later starts off.
+ * pass of a Hobkin that has the switches, which is when the window can show them, a project taken on Work later starts off.
  */
 export function settleSwitches(root) {
   const mode = readMode(root);
@@ -198,7 +198,7 @@ export function setYoloProject(root, slug, on, now = Date.now()) {
 }
 
 /**
- * What a readiness run found and did, part by part. hobkin keeps it only from the run of that project's readiness item, and the date is hobkin's.
+ * What a readiness run found and did, part by part. Hobkin keeps it only from the run of that project's readiness item, and the date is Hobkin's.
  * Every part is checked before anything is filed, then each branch becomes finished work for a PR and each step for the user one action item.
  */
 export function recordReadiness(root, slug, report, now = Date.now()) {
@@ -223,7 +223,7 @@ export function holdProject(root, slug, { item, title }, now = Date.now()) {
 // Each TLA+ spec on the project's default branch as the last survey found it, with the files it models.
 const mainSpecs = (root, slug) => readUnmerged(root).projects[slug]?.models?.specs ?? [];
 
-/** What hobkin's latest run of each TLA+ spec on the project's default branch says of it, as the last survey found them there. */
+/** What Hobkin's latest run of each TLA+ spec on the project's default branch says of it, as the last survey found them there. */
 export const mainModels = (root, slug) => readOnce(`mainModels:${root}:${slug}`, () => {
   const specs = mainSpecs(root, slug);
   return specs.length ? mainFacts(readRuns(root), { slug, specs }) : [];
@@ -237,7 +237,7 @@ const machineCount = count => (count === 1 ? '1 machine has' : `${count} machine
 /**
  * In progress until a state machines look ran with Java and TLC found and recorded what it found (`machines.mjs`), since a look without them
  * could check no model. Then done when each spec on the default branch holds there, and when the look found no machine and no spec is there.
- * Only a spec that breaks on the default branch holds YOLO mode back. One hobkin has not checked there yet is in progress, since its own weekly
+ * Only a spec that breaks on the default branch holds YOLO mode back. One Hobkin has not checked there yet is in progress, since its own weekly
  * check runs it, and one that did not hold is to do. A machine with no model yet holds nothing back: a change to it is sent back for its model
  * first (`yolo-pass.mjs`).
  */
@@ -349,7 +349,7 @@ export function yoloProjectView(root, project, { mode = readMode(root), runs = n
 /**
  * YOLO mode as the window and Home read it: the switch, the rate, how many projects are ready, what holds each of the others back, every part of
  * each project as it stands with its PR or action item, where each project's readiness work stands and its item, so the window can offer the yes
- * to its branch, when its readiness was last recorded, what hobkin's runs say of its models on the default branch, and its own switch as `on`.
+ * to its branch, when its readiness was last recorded, what Hobkin's runs say of its models on the default branch, and its own switch as `on`.
  */
 export function yoloView(root) {
   return oneRead(() => readYoloView(root));

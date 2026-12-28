@@ -1,7 +1,7 @@
 import { choiceForOffer, offerKey, type EngineChoice, type EngineOffer } from './rules.ts'
 
 /**
- * Where the New hobkin sheet's keyboard goes (`NewHobkin.tsx`). Command+N and Enter start a hobkin, so the keyboard belongs
+ * Where the New Hobkin sheet's keyboard goes (`NewHobkin.tsx`). Command+N and Enter start a Hobkin, so the keyboard belongs
  * on Start. If the selected destination is unavailable, a disabled Start button cannot take the
  * keyboard: it would stay on the page behind the sheet, where Enter sends that page's message.
  */

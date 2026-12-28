@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { SourceUpdaterRecord } from '../src/source-updater-owner.ts'
 import type { HobkinSummary, HobkinConversation } from '#shared/protocol/hobkins.ts'
 
-const row = { id: '01234567', title: 'Update hobkin to 1.0.0', cwd: '/copy', createdAt: '2026-12-03T00:00:00Z', state: 'working', run: 'first' } as HobkinSummary
+const row = { id: '01234567', title: 'Update Hobkin to 1.0.0', cwd: '/copy', createdAt: '2026-12-03T00:00:00Z', state: 'working', run: 'first' } as HobkinSummary
 const birth = { id: row.id, run: row.run, createdAt: row.createdAt }
 const begin = (created: (proof: typeof birth) => void) => { created(birth); return { id: row.id, run: row.run } }
 const conversation = { hobkin: row, turns: [{ n: 1, run: 'first', from: { kind: 'user' } }] } as HobkinConversation

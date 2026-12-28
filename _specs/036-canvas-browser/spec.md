@@ -11,15 +11,15 @@
 # Canvas: a real browser for pages
 
 ## Outcome
-A canvas that shows a web page is a real browser pane. The page loads in a native webview laid exactly over the panel's page area, so a site that refuses to be framed loads too. The bar has Back, Forward, Reload, an address field the user can type in, Open in the browser and Close. hobkin still opens pages with `canvas.show`; where the user goes from there is theirs. A drawing stays exactly as it is, in its sandboxed frame. Without the shell's browser the panel frames pages as before.
+A canvas that shows a web page is a real browser pane. The page loads in a native webview laid exactly over the panel's page area, so a site that refuses to be framed loads too. The bar has Back, Forward, Reload, an address field the user can type in, Open in the browser and Close. Hobkin still opens pages with `canvas.show`; where the user goes from there is theirs. A drawing stays exactly as it is, in its sandboxed frame. Without the shell's browser the panel frames pages as before.
 
 ## What changes from 030
-`030-canvas-panel` left out "a real in-app browser: an address bar the user types in, back and forward, tabs, history, and a native Tauri child webview that is not bound by frame rules". This spec brings the address field, Back and Forward and the native child webview. Tabs, a history list and bookmarks stay out. 030's other rules hold: hobkin opens and closes the canvas, only http and https pages, the panel's width and edge, Escape, Still movement.
+`030-canvas-panel` left out "a real in-app browser: an address bar the user types in, back and forward, tabs, history, and a native Tauri child webview that is not bound by frame rules". This spec brings the address field, Back and Forward and the native child webview. Tabs, a history list and bookmarks stay out. 030's other rules hold: Hobkin opens and closes the canvas, only http and https pages, the panel's width and edge, Escape, Still movement.
 
 ## Decisions
 
 ### The native view
-- One webview, a child of the main window (Tauri's multi-webview API, behind its `unstable` cargo feature), named `canvas-browser-<n>`, a new number each time it opens. It is created the first time the page area shows and closed when the panel goes, when the panel moves to another hobkin's canvas, and when the window's own page loads again.
+- One webview, a child of the main window (Tauri's multi-webview API, behind its `unstable` cargo feature), named `canvas-browser-<n>`, a new number each time it opens. It is created the first time the page area shows and closed when the panel goes, when the panel moves to another Hobkin's canvas, and when the window's own page loads again.
 - The window sends the page area's rectangle, in the window's points, each frame it changes: the panel sliding in, its edge dragged, the window resized. Only the part inside the window is sent, in whole points; less than 24 points is hidden.
 - A native view draws over everything in the window, so it is hidden whenever the panel is closed or leaving, or anything covers the page area: a dialog, a sheet, the spotlight, another screen's overlay. The window looks at nine points of the area; when any of them shows something else, the view hides. The edge's drag shield does not count.
 - A page in it is a stranger. No capability names its label, so Tauri's and the plugins' commands refuse it, and every command of the shell's own answers the main window's webview only. It keeps its own cookies and storage, apart from the app's (macOS 14 and later). It gets no camera, microphone or location. A link that would open a window opens in the pane instead.
@@ -29,14 +29,14 @@ A canvas that shows a web page is a real browser pane. The page loads in a nativ
 
 ### The bar
 - Back, Forward, Reload, the page's name, the address field, Open in the browser. Close is in the menu's canvas group since `040-canvas-board`. Back and Forward are dimmed when they cannot go. Reload turns while the page loads, and stays still under Still movement.
-- The name is the page's own title. Before it has one: hobkin's name for its page, or the host of any other.
+- The name is the page's own title. Before it has one: Hobkin's name for its page, or the host of any other.
 - The field shows the address on screen. Clicking it selects it to type over.
 - What is typed is an address, never a search. Without a scheme it gets https, or http on this Mac (`localhost`, `127.0.0.1`) and on an IP address; `localhost:5173` is a host and a port. Words, a lone word, or an address the canvas does not take are refused with a plain line under the bar, and nothing loads.
 - Enter loads it. Escape puts back the address on screen and the keyboard in the panel, without closing it; a second Escape closes the panel, as in 030. The field's other keys are a text field's (`019-keyboard`). While the page has the keyboard its keys are its own, except that the shell tells the window about Escape, which closes the canvas without being taken from the page (`040-canvas-board` A14).
-- Open in the browser opens the page on screen, or hobkin's page when the pane shows no web page.
+- Open in the browser opens the page on screen, or Hobkin's page when the pane shows no web page.
 
-### What stays hobkin's
-- hobkin's canvas keeps the page hobkin showed. What the user browses to is not written to hobkin's store: only the bar shows it. hobkin showing a page again (a new revision) takes the pane back to it.
+### What stays Hobkin's
+- Hobkin's canvas keeps the page Hobkin showed. What the user browses to is not written to Hobkin's store: only the bar shows it. Hobkin showing a page again (a new revision) takes the pane back to it.
 
 ### Where it lives
 - `ui/src/features/canvas-panel/browser.ts`: the rules: a typed address, the bar, when the view shows, the rectangle, what goes to the shell. Pure.
@@ -46,8 +46,8 @@ A canvas that shows a web page is a real browser pane. The page loads in a nativ
 
 ## Out of scope
 - Tabs, a history list, bookmarks, a search from the address field, zoom, find in page.
-- hobkin reading or driving the page: no screenshots, DOM or clicks, as in 030.
-- Writing the user's navigation back to hobkin's canvas.
+- Hobkin reading or driving the page: no screenshots, DOM or clicks, as in 030.
+- Writing the user's navigation back to Hobkin's canvas.
 - Showing a drawing in the native view: a drawing keeps its sandboxed frame (035).
 - Drawing over a covered page: the view hides instead.
 
@@ -56,7 +56,7 @@ A canvas that shows a web page is a real browser pane. The page loads in a nativ
 - A2. The bar shows the address on screen, the page's title or else a name for it, whether it loads, and whether Back and Forward can go. While the user types, the field holds what they typed. Open in the browser opens only a web page.
 - A3. The native view shows only over an open panel that nothing covers. Anything over any part of the page area hides it.
 - A4. The rectangle sent is the page area in whole points, inside the window, and none when too little shows.
-- A5. The view opens the first time the area shows, at the page an address typed before then names, or hobkin's page. It is told only what changed, a page hobkin shows again takes it back there, and it closes once. The bar's actions reach it in order, and none reach it before it exists.
+- A5. The view opens the first time the area shows, at the page an address typed before then names, or Hobkin's page. It is told only what changed, a page Hobkin shows again takes it back there, and it closes once. The bar's actions reach it in order, and none reach it before it exists.
 - A6. Only http and https pages by the canvas's rule load in the pane, never the app's own address; blank, data and blob frames inside a page work.
 - A7. A page that refuses frames, such as `https://github.com`, loads in the pane, and Back, Forward, Reload and the address field work. (Native patch needed.)
 - A8. The pane follows the canvas as it travels in and as the window is resized, and hides under the question sheet, the spotlight and a dialog. (Native patch needed.) Changed on 2026-11-14: the canvas has no edge to drag since `040-canvas-board`.
@@ -89,4 +89,4 @@ A3 (sampled visibility guard): [BrowserVisibility.tla](../tla/canvas/BrowserVisi
 ## Open questions
 - WebKit's own user agent names no browser, and some sites treat it as an embedded view (sign-in pages most of all). A Safari user agent would make more sites work, at the price of saying the pane is Safari.
 - The window looks for covers at nine points. Something small over the area between them, such as a tooltip, can be drawn under the pane. More points cost more each frame.
-- While the page has the keyboard, the window's presence report says the window is not focused (`use-presence.ts` reads `document.hasFocus()`), so hobkin may count the user as away while they browse in the pane.
+- While the page has the keyboard, the window's presence report says the window is not focused (`use-presence.ts` reads `document.hasFocus()`), so Hobkin may count the user as away while they browse in the pane.

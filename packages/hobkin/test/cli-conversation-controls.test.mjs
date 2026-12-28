@@ -11,7 +11,7 @@ import { isolatePiHome } from './helpers/pi-session.mjs';
 import { HobkinRuntime } from '../src/cli/runtime.mjs';
 import { UsageLedger } from '../src/cli/usage.mjs';
 
-// Real SDK, session storage and Durable; no authentication or network. The main has hobkin's own tools, which hobkin
+// Real SDK, session storage and Durable; no authentication or network. The main has Hobkin's own tools, which Hobkin
 // checks, and the synthetic model calls none of them.
 async function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'hobkin-controls-'));

@@ -8,7 +8,7 @@ import { Unavailable, type HostHandlers } from './commands.ts'
 import { fill, oneAgentAtATime, readPromptFile } from './review/agent-prompt.ts'
 
 /**
- * A copy of hobkin run from its git repository, as the README installs it, hears of a newer version on GitHub, and
+ * A copy of Hobkin run from its git repository, as the README installs it, hears of a newer version on GitHub, and
  * Update opens an agent that brings it up to date (`077-new-version`). A release build updates itself through the
  * shell (`src-tauri/src/updates.rs`), and its host is not a git checkout, so it never looks here.
  *
@@ -158,8 +158,8 @@ export class NewVersion {
 
   /** Why this host never looks, or null when it does. */
   private off(): string | null {
-    if (!this.looks) return 'Only a live hobkin looks for a new version.'
-    if (!existsSync(join(this.repo, '.git'))) return 'This hobkin is not run from a git checkout, so it does not look here. A release build updates itself.'
+    if (!this.looks) return 'Only a live Hobkin looks for a new version.'
+    if (!existsSync(join(this.repo, '.git'))) return 'This Hobkin is not run from a git checkout, so it does not look here. A release build updates itself.'
     return null
   }
 
@@ -239,11 +239,11 @@ export class NewVersion {
 
 export interface VersionSeat {
   versions: NewVersion
-  /** The app starts this host again when it ends, so hobkin restarts into an update by itself (`code-age.ts`). */
+  /** The app starts this host again when it ends, so Hobkin restarts into an update by itself (`code-age.ts`). */
   restarts: boolean
-  /** Starts a durable hobkin in `cwd` with `text` as its first message, on the tier for ordinary coding work. */
+  /** Starts a durable Hobkin in `cwd` with `text` as its first message, on the tier for ordinary coding work. */
   start: (hobkin: { cwd: string; title: string; text: string }) => Promise<{ id: string; run: string | null }>
-  /** Whether that hobkin is still there: not ended. */
+  /** Whether that Hobkin is still there: not ended. */
   exists: (hobkin: string) => Promise<boolean>
 }
 
@@ -277,7 +277,7 @@ export function versionHandlers({ versions, restarts, start, exists }: VersionSe
       throw new Unavailable(`This copy is at ${status.current ?? 'an unknown version'}, the newest on GitHub.`)
     }
     const text = updatePrompt({ ...status, newest: status.newest, branch: status.branch }, { repo: versions.repo, restarts })
-    return start({ cwd: versions.repo, title: `Update hobkin to ${status.newest}`, text })
+    return start({ cwd: versions.repo, title: `Update Hobkin to ${status.newest}`, text })
   }
 
   return {

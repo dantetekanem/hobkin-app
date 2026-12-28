@@ -11,7 +11,7 @@ import { chooseProject, fileItem, readItems, updateItem } from '../src/cli/work/
 import { readUnmerged, surveyUnmerged } from '../src/cli/work/unmerged.mjs';
 import { branched, git, repository } from './helpers/work-fixture.mjs';
 
-// A branch an agent made outside work mode, such as a `hobkin session`'s, is registered as finished work, so it goes the way hobkin's own work
+// A branch an agent made outside work mode, such as a `hobkin session`'s, is registered as finished work, so it goes the way Hobkin's own work
 // does: the survey reads it, it is reviewed and merged on the user's yes, and its issue closes. Nothing here reaches GitHub.
 
 const NOW = Date.parse('2026-06-01T12:00:00Z');
@@ -63,7 +63,7 @@ test('only a real branch holding work the default branch lacks is registered, an
   assert.equal(readItems(h.root, 'api').length, 1);
 });
 
-test("an issue the branch is for puts it on hobkin's own item for that issue, and an agent never names an issue on a new item", async t => {
+test("an issue the branch is for puts it on Hobkin's own item for that issue, and an agent never names an issue on a new item", async t => {
   const h = workspace(t);
   branched(h.checkout, 'fix/login', 'login.txt', 'login\n');
   branched(h.checkout, 'fix/signup', 'signup.txt', 'signup\n');
@@ -76,7 +76,7 @@ test("an issue the branch is for puts it on hobkin's own item for that issue, an
   assert.equal(onIssue.id, id);
   assert.deepEqual([read(h, id).state, read(h, id).branch, read(h, id).issue], ['branch', 'fix/login', issue]);
   assert.equal(read(h, noItem.id).issue, undefined);
-  assert.match(noItem.message, /hobkin has no item for acme\/api#99, so it is not linked/);
+  assert.match(noItem.message, /Hobkin has no item for acme\/api#99, so it is not linked/);
 });
 
 test('an issue item an agent is already working on, or that has a branch of its own, keeps it', async t => {

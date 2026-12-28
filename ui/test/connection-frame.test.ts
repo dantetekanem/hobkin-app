@@ -4,14 +4,14 @@ import type { WireSnapshot } from '#shared/protocol/snapshot.ts'
 import { actionItemCountFrom, agentsFrom, connectionFrom, mainModelFrom, projectsFrom } from '../src/lib/host/frame.ts'
 import { initialHostState } from '../src/lib/host/state.ts'
 
-test('the agents are the runs going on now, without hobkin itself', () => {
+test('the agents are the runs going on now, without Hobkin itself', () => {
   const snapshot: WireSnapshot = {
     runs: [
       { id: 'main', title: 'Conversation', state: 'running', kind: 'main' },
       { id: 'w1', title: 'Fix the login redirect', state: 'running', kind: 'background', effort: 'high', work: { slug: 'storefront', item: '3fa9c1' }, scheduleId: 'work' },
       { id: 'r1', title: 'Morning recap', state: 'running', kind: 'background', effort: 'low', scheduleId: 'morning-recap' },
       { id: 's1', title: 'Look into the flaky test', state: 'running', kind: 'background', cwd: '/Users/someone/code/billing-api' },
-      // A session hobkin ran as a job carries a schedule id of its own, and is still a session.
+      // A session Hobkin ran as a job carries a schedule id of its own, and is still a session.
       { id: 'session:hobkin-review-1a2b', title: 'Review routines', state: 'running', kind: 'background', effort: 'medium', scheduleId: 'session.hobkin-review-1a2b', cwd: '/Users/someone/.hobkin' },
       { id: 'old', title: 'Yesterday', state: 'completed', kind: 'background' },
       { title: 'routines/daily/broken.md: Invalid', state: 'invalid' },

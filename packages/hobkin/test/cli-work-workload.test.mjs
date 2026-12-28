@@ -287,7 +287,7 @@ test('the work state publishes the workload as it stands, what holds it, the out
 
 const proof = { command: 'kamal app version', saw: 'abc1234' };
 
-/** A project hobkin can watch, with a change that went live at 18:30 and trouble suspected after it. */
+/** A project Hobkin can watch, with a change that went live at 18:30 and trouble suspected after it. */
 function watchedHome(t) {
   const root = dataRoot(t);
   const morning = new Date(2026, 5, 1, 8).getTime();
@@ -298,7 +298,7 @@ function watchedHome(t) {
   return root;
 }
 
-test('the hours and the cap hold only new work that starts by itself: a watch, work on finished changes, urgent work and the user\'s pick go, and a pick hobkin made does not', t => {
+test('the hours and the cap hold only new work that starts by itself: a watch, work on finished changes, urgent work and the user\'s pick go, and a pick Hobkin made does not', t => {
   const root = watchedHome(t);
   setWorkHours(root, { from: '09:00', to: '18:00' });
   const feature = fileItem(root, 'api', item('Add export', { kind: 'feature' }), evening - HOUR);
@@ -313,13 +313,13 @@ test('the hours and the cap hold only new work that starts by itself: a watch, w
   assert.equal(rows()['watch look'], null);
   assert.equal(rows()['Add export'], 'outside work hours until 09:00 tomorrow');
 
-  // hobkin puts the review of a finished change first itself, and that pick is its own: it starts as finishing work, never as the user's word.
+  // Hobkin puts the review of a finished change first itself, and that pick is its own: it starts as finishing work, never as the user's word.
   retryItem(root, 'api', finished.id, evening);
   assert.deepEqual(readMode(root).queueByHobkin, [`item:api:${finished.id}`]);
   assert.notEqual(rows()['Fix login'], 'outside work hours until 09:00 tomorrow');
   assert.notEqual(rows()['Fix the outage'], 'outside work hours until 09:00 tomorrow');
 
-  // A pick of new work hobkin made waits for the hours. The user's own pick of it starts.
+  // A pick of new work Hobkin made waits for the hours. The user's own pick of it starts.
   pickNext(root, `item:api:${feature.id}`, { by: 'hobkin' });
   assert.equal(rows()['Add export'], 'outside work hours until 09:00 tomorrow');
   pickNext(root, `item:api:${feature.id}`);

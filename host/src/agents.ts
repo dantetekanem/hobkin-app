@@ -11,12 +11,12 @@ import { Unavailable, type HostHandlers } from './commands.ts'
 import { changeFrom } from './model-name.ts'
 
 /**
- * The agents and routines hobkin runs, stopped or told something while they work, through hobkin's own ways of
+ * The agents and routines Hobkin runs, stopped or told something while they work, through Hobkin's own ways of
  * doing both. They are the snapshot's runs, the same ones the window lists (`agentsFrom` in the UI), by run id.
  * Spec: 011-work.
  */
 
-/** What the host needs of hobkin's application for its agents. */
+/** What the host needs of Hobkin's application for its agents. */
 export interface AgentsApp {
   workAction(action: string, slug?: unknown, value?: unknown, extra?: unknown): Promise<unknown>
   kill(runId: string): Promise<boolean>
@@ -33,9 +33,9 @@ export interface AgentsApp {
 }
 
 export interface AgentsSeat {
-  /** hobkin's application. Throws, with the reason, while hobkin is not open in this host. */
+  /** Hobkin's application. Throws, with the reason, while Hobkin is not open in this host. */
   app: () => AgentsApp
-  /** hobkin's runs as its snapshot lists them now. */
+  /** Hobkin's runs as its snapshot lists them now. */
   runs: () => readonly RunSummary[]
   /** The models Pi can use now, read again, or null while it has not listed them. */
   models?: () => Promise<ModelsState | null>
@@ -73,13 +73,13 @@ const STOPS = { 'for-now': 'later', 'not-approved': 'decline' } as const
 const messageOf = (result: unknown) => String((result as { message?: unknown } | null)?.message ?? '')
 
 /**
- * An agent as the window lists one (`isAgentRun` in the UI): a run that works or waits, neither hobkin's own
- * conversation nor a durable hobkin's turn, which `hobkin.list` lists by the hobkin's id.
+ * An agent as the window lists one (`isAgentRun` in the UI): a run that works or waits, neither Hobkin's own
+ * conversation nor a durable Hobkin's turn, which `hobkin.list` lists by the Hobkin's id.
  */
 const isAgent = (run: RunSummary): run is RunSummary & { id: string } =>
   (run.state === 'running' || run.state === 'waiting') && run.kind !== 'main' && typeof run.id === 'string' && !isHobkinTurn(run)
 
-/** What hobkin needs to find the agent the user names, and what it runs on. */
+/** What Hobkin needs to find the agent the user names, and what it runs on. */
 const listed = ({ id, title, state, model, effort, tier, work, onClaudeCode, onAntigravity }: RunSummary & { id: string }): ListedAgent => ({
   run: id,
   title,
@@ -94,12 +94,12 @@ const listed = ({ id, title, state, model, effort, tier, work, onClaudeCode, onA
 
 export function agentHandlers({ app, runs, models, images: attached, schedules, onClaudeCode, onAntigravity, antigravityModels }: AgentsSeat): Pick<HostHandlers, 'agent.list' | 'agent.stop' | 'agent.say' | 'agent.change' | 'agent.dequeue' | 'agent.notes'> {
   /**
-   * The run, while it runs, or also while it waits for its time when `waits` says so (spec 053). hobkin's own
+   * The run, while it runs, or also while it waits for its time when `waits` says so (spec 053). Hobkin's own
    * conversation is no agent: its turn stops from the input.
    */
   const running = (id: string, ended: string, { waits = false }: { waits?: boolean } = {}): RunSummary => {
     const run = runs().find((entry) => entry.id === id)
-    if (run?.kind === 'main') throw new Unavailable("That is hobkin's own conversation. Its turn stops from the input.")
+    if (run?.kind === 'main') throw new Unavailable("That is Hobkin's own conversation. Its turn stops from the input.")
     if (waits && run?.state === 'waiting') return run
     if (run?.state === 'waiting') throw new Unavailable(waitingWords(run, schedules?.()))
     if (!run || run.state !== 'running') throw new Unavailable(ended)
@@ -116,10 +116,10 @@ export function agentHandlers({ app, runs, models, images: attached, schedules, 
     'agent.list': () => ({ agents: runs().filter(isAgent).map(listed) }),
     'agent.change': async ({ run: id, model, effort }) => {
       const run = runs().find((entry) => entry.id === id)
-      if (run?.kind === 'main') throw new Unavailable("hobkin's own conversation changes its model in Settings.")
+      if (run?.kind === 'main') throw new Unavailable("Hobkin's own conversation changes its model in Settings.")
       if (!run || run.state !== 'running') throw new Unavailable('That agent is not working.')
       const changeRun = app().runtime?.changeRun
-      if (!changeRun) throw new Unavailable('This hobkin cannot change a working agent yet. Restart the app to load it.')
+      if (!changeRun) throw new Unavailable('This Hobkin cannot change a working agent yet. Restart the app to load it.')
 
       const asked =
         onClaudeCode?.(run)
@@ -136,7 +136,7 @@ export function agentHandlers({ app, runs, models, images: attached, schedules, 
       }
     },
     'agent.stop': async ({ run: id, how = 'for-now', wait }) => {
-      // A run that waits holds no process, and hobkin's kill ends it as it ends a running one.
+      // A run that waits holds no process, and Hobkin's kill ends it as it ends a running one.
       const run = running(id, 'It had already finished, so nothing was stopped.', { waits: true })
 
       // A work agent stops as k stops it in the terminal, and what the user picked is told the way a card's choice is.
@@ -162,9 +162,9 @@ export function agentHandlers({ app, runs, models, images: attached, schedules, 
 
       // The exact run is checked again by the runner, so a schedule rollover cannot redirect the note.
       const reachable = run.scheduleId !== undefined && (await takingMessages()).includes(run.scheduleId)
-      if (!reachable) throw new Unavailable('hobkin cannot pass a message to this agent while it runs.')
+      if (!reachable) throw new Unavailable('Hobkin cannot pass a message to this agent while it runs.')
 
-      // The images attached for it go with the words, and a message of pictures alone gets hobkin's own words.
+      // The images attached for it go with the words, and a message of pictures alone gets Hobkin's own words.
       const pictures = images.length ? { images: imageContents(attached, images) } : {}
       const message = text?.trim() ? text : attached?.wordsAlone() ?? ''
       try {
@@ -187,8 +187,8 @@ export function agentHandlers({ app, runs, models, images: attached, schedules, 
     'agent.dequeue': async ({ run: id }) => {
       const run = running(id, 'It has finished, so nothing waits for it.')
       const takeBack = app().runner.takeBack
-      if (!takeBack) throw new Unavailable('This hobkin cannot take messages back from an agent yet. Restart the app to load it.')
-      if (run.scheduleId === undefined) throw new Unavailable('hobkin cannot pass a message to this agent while it runs.')
+      if (!takeBack) throw new Unavailable('This Hobkin cannot take messages back from an agent yet. Restart the app to load it.')
+      if (run.scheduleId === undefined) throw new Unavailable('Hobkin cannot pass a message to this agent while it runs.')
       try {
         const { unsent } = await takeBack.call(app().runner, { scheduleId: run.scheduleId, runId: id })
         return { unsent }

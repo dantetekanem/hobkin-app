@@ -23,7 +23,7 @@ function chosen(decision, value) {
   return choice;
 }
 
-/** What hobkin's own questions do with a choice. Each says what came of it, or nothing. */
+/** What Hobkin's own questions do with a choice. Each says what came of it, or nothing. */
 function carryOutChoice(root, decision, value, now, { onConfirmRoutine } = {}) {
   const { answerTo } = decision;
   if (answerTo?.kind === 'reminder' && value === 'tomorrow') return remindTomorrow(root, answerTo.id, now);
@@ -104,10 +104,10 @@ export async function carryOutAnswer(root, id, { value = null, typed = null, del
     const accepted = await deliverMain(...args);
     if (recordDelivery) recordDelivery(acceptedActionDelivery(accepted));
   };
-  // Doing it with hobkin keeps an action item open while the main agent helps, so it is handed on, not answered. It no longer waits on the user.
+  // Doing it with Hobkin keeps an action item open while the main agent helps, so it is handed on, not answered. It no longer waits on the user.
   const asked = words ? null : ROUTINE_ASKS[value];
   if (!words && value === 'hobkin' && isActionItem(decision)) {
-    if (decision.handedAt) return { ok: true, message: 'hobkin already has it in Chat.' };
+    if (decision.handedAt) return { ok: true, message: 'Hobkin already has it in Chat.' };
     if (deliverMain) await main(decision, 'Help me do this.', true);
     handDecision(root, id, now);
     recordEvent(root, 'action_handed', { id, routine: answerTo?.id }, now);

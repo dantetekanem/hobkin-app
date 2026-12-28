@@ -12,7 +12,7 @@ const live = (snapshot: HostState['snapshot'], epoch = 1): HostState => ({
   epoch,
 })
 
-test('what hobkin kept of the words it never read goes into the input once it is open, and a new connection does not add it again', async () => {
+test('what Hobkin kept of the words it never read goes into the input once it is open, and a new connection does not add it again', async () => {
   const { useChat } = await import('../src/features/chat/chat-store.ts')
   const { hostStore } = await import('../src/lib/host/client.ts')
   try {
@@ -20,7 +20,7 @@ test('what hobkin kept of the words it never read goes into the input once it is
     const words = [{ id: 'u1', text: 'Check the budget' }]
 
     hostStore.setState({ ...initialHostState, snapshot: { unread: words } }, true)
-    assert.equal(useChat.getState().draft.text, 'half a thought', 'not before hobkin is open')
+    assert.equal(useChat.getState().draft.text, 'half a thought', 'not before Hobkin is open')
 
     hostStore.setState(live({ unread: words }), true)
     assert.equal(useChat.getState().draft.text, 'Check the budget\n\nhalf a thought')

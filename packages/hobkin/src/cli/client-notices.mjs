@@ -84,7 +84,7 @@ export const mergedClientNotices = root => readLog(root).filter(entry => readyRe
 /** What Chat has yet to say. */
 export const clientNoticesToPost = root => readLog(root).filter(({ posted, line }) => !posted && line);
 
-/** A notice line in hobkin's own place in Chat, with the review it names, if any. */
+/** A notice line in Hobkin's own place in Chat, with the review it names, if any. */
 export const clientNotice = ({ key, line, tone, review, reviewMerged, asked, at }) => ({
   id: `notice:client:${key}`,
   role: 'notice',

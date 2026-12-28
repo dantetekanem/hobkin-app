@@ -11,7 +11,7 @@ export function isCommandEntry(entry: PiServerEntry): entry is CommandServerEntr
 
 /**
  * The entry turned off or on. Off keeps it with `enabled: false`. On takes that key away, so the entry reads
- * as it did before. Every other field, known to hobkin or not, is kept as written.
+ * as it did before. Every other field, known to Hobkin or not, is kept as written.
  */
 export function withEnabled(entry: PiServerEntry, on: boolean): PiServerEntry {
   if (!on) return { ...entry, enabled: false }

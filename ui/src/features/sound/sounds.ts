@@ -1,5 +1,5 @@
 /**
- * hobkin's sounds, as data. Each is a few tones made with nothing but oscillators, which `player.ts` plays. Pure, so
+ * Hobkin's sounds, as data. Each is a few tones made with nothing but oscillators, which `player.ts` plays. Pure, so
  * how loud, how long and how high each one is can be tested, and tuned here in one place. Small and soft, like a little
  * creature, never a system alert.
  */

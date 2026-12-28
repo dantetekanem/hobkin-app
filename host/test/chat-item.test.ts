@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { initialize } from 'hobkin/src/cli/config.mjs'
 import { afterTest, Client, hostFor, temporaryDirectory } from './support.ts'
 
-test('a reply to an action item carries the item to hobkin, as a reply to a report does', async (t) => {
+test('a reply to an action item carries the item to Hobkin, as a reply to a report does', async (t) => {
   const root = join(temporaryDirectory(t), 'home')
   initialize(root, { cwd: root })
   const prompts: string[] = []
@@ -21,7 +21,7 @@ test('a reply to an action item carries the item to hobkin, as a reply to a repo
   await client.run('conversation.send', { text: 'Do it with work mode off.', item })
   const replied = await client.until((now) => now.snapshot.busy === false && now.messages.length === 2, 'the reply')
 
-  // hobkin gets the item ahead of the words, the way it gets a report.
+  // Hobkin gets the item ahead of the words, the way it gets a report.
   assert.equal(prompts.length, 1)
   assert.match(prompts[0]!, /<hobkin-report>[\s\S]*"title":"Action item: Fix what[\s\S]*Return HTTP 400 for conflicting client-IP headers\.[\s\S]*<\/hobkin-report>[\s\S]*Do it with work mode off\.$/)
   // The conversation shows the words and what they were about, not the item itself.

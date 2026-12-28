@@ -9,8 +9,8 @@ import { drawNext, withDrawnTurns, type ShownTurn, type TurnActivity } from './c
 import { askOnce, keepPage, useKeptPage, type TurnRead } from './page-store.ts'
 
 /**
- * The steps of a durable hobkin's turns that are over, for its page (`034-durable-hobkins`): what the host still holds of
- * each turn's run, after what was read from the hobkin's conversation for the steps it holds none of (`activity.before`,
+ * The steps of a durable Hobkin's turns that are over, for its page (`034-durable-hobkins`): what the host still holds of
+ * each turn's run, after what was read from the Hobkin's conversation for the steps it holds none of (`activity.before`,
  * which reads only that turn's part of it). The host keeps a finished turn's steps for a while, and its newest 200 at most.
  * The page draws its turns newest first (`useNewestFirst`), and what it read and had of each is kept with it (`page-store.ts`).
  */
@@ -36,7 +36,7 @@ function joinsOf(feed: Feed): string | null | undefined {
 }
 
 /**
- * A turn's steps from the hobkin's conversation: the ones right before `oldest`, the host's oldest step of it, or its
+ * A turn's steps from the Hobkin's conversation: the ones right before `oldest`, the host's oldest step of it, or its
  * newest with none. None when the host cannot read them, as for a turn on Claude Code, and null when the connection
  * went, so the page asks again once the host is back.
  */
@@ -200,7 +200,7 @@ export interface DrawnSteps {
 }
 
 /**
- * The steps of each of `runs`, the turns a durable hobkin's page draws, by run, while it is mounted. Each is watched, so
+ * The steps of each of `runs`, the turns a durable Hobkin's page draws, by run, while it is mounted. Each is watched, so
  * the host sends its whole steps, and each the host holds too few of is read once from the conversation, again only when
  * the host lets go of what the read joined. The turn in flight, `live`, is watched and not read: its page reads its own.
  * A turn the host cannot read for, as one on Claude Code or a host from before, has only what the host holds.

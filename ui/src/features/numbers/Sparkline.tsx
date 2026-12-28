@@ -13,7 +13,7 @@ export interface SparklineProps {
 }
 
 /**
- * A row of thin day bars, as in the Work sketch (▁▂▃▅): the newest in hobkin's yellow, the rest quiet, a day of zero a
+ * A row of thin day bars, as in the Work sketch (▁▂▃▅): the newest in Hobkin's yellow, the rest quiet, a day of zero a
  * hairline at the base. It fills its box, which keeps its height whatever the values are.
  */
 export const Sparkline = memo(function Sparkline({ values, most, label, className }: SparklineProps) {

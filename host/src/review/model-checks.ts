@@ -1,6 +1,6 @@
 /**
- * The TLC checks a change review is given (050-tla-proofs in Change Review): hobkin's own runs, at the reviewed head, of
- * each TLA+ model the change adds, edits or touches a file of. They are matched as work mode matches them (hobkin's
+ * The TLC checks a change review is given (050-tla-proofs in Change Review): Hobkin's own runs, at the reviewed head, of
+ * each TLA+ model the change adds, edits or touches a file of. They are matched as work mode matches them (Hobkin's
  * `modelFacts`): that commit, the spec as committed there, and a run that broke before one that held. A run belongs to
  * a project for work evidence. Changed models can also be checked directly for a change or pull request.
  */
@@ -106,7 +106,7 @@ export function checkerForReview(target: AssessRequest['target'], data: () => st
   }
 }
 
-/** What hobkin's runs say at `head` of the models the change from `base` adds, edits or touches a file of. */
+/** What Hobkin's runs say at `head` of the models the change from `base` adds, edits or touches a file of. */
 export async function modelChecksAt({ data, slug, repo, base, head, git = gitIn }: { data: string; slug: string; repo: string; base: string; head: string; git?: GitRun }): Promise<ModelCheck[]> {
   // A run records the whole commit it checked.
   const at = await git(repo, 'rev-parse', '--verify', `${head}^{commit}`)
@@ -128,7 +128,7 @@ export async function modelChecksAt({ data, slug, repo, base, head, git = gitIn 
 }
 
 /**
- * The checks one review is given: a hobkin change's, read from hobkin's home. None for a pull request, and none when
+ * The checks one review is given: a Hobkin change's, read from Hobkin's home. None for a pull request, and none when
  * they cannot be read, which is logged: the review then goes on as a review of a change with no TLA+ model does.
  */
 export async function reviewModelChecks(

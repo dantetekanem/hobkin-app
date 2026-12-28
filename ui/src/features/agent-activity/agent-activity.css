@@ -31,7 +31,7 @@
 }
 
 /*
- * An edit's place in its file is not known (hobkin keeps the text the agent replaced, not the line it was on),
+ * An edit's place in its file is not known (Hobkin keeps the text the agent replaced, not the line it was on),
  * so its lines carry no numbers rather than wrong ones.
  */
 .aa-diff[data-numbers='none'] .dv {
@@ -210,7 +210,7 @@
   --aa-top: 2px;
   --aa-line: 19.5px;
 }
-/* Another hobkin's words: an outlined bubble that opens with who sent them, in small type. */
+/* Another Hobkin's words: an outlined bubble that opens with who sent them, in small type. */
 [data-aa-line='from'] {
   --aa-top: 9px;
   --aa-line: 16.5px;

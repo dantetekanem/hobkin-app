@@ -1,36 +1,36 @@
 ---
 {
   "id": "003-chat",
-  "title": "Conversation with hobkin",
+  "title": "Conversation with Hobkin",
   "kind": "work",
   "status": "doing",
   "depends": ["002-host"],
   "updated": "2026-11-14"
 }
 ---
-# Conversation with hobkin
+# Conversation with Hobkin
 
 ## Outcome
 
-The conversation column is the real, persistent hobkin conversation. The user reads the history, sends messages with images, watches the reply arrive, stops a turn, and answers hobkin's questions. The avatar beside the input reacts to what hobkin is doing.
+The conversation column is the real, persistent Hobkin conversation. The user reads the history, sends messages with images, watches the reply arrive, stops a turn, and answers Hobkin's questions. The avatar beside the input reacts to what Hobkin is doing.
 
 ## Decisions
 
-- History, sending, steering and stopping use hobkin's application methods unchanged (`send`, `interrupt`, `clear`, `reset`). hobkin stays the owner of the conversation and its file.
+- History, sending, steering and stopping use Hobkin's application methods unchanged (`send`, `interrupt`, `clear`, `reset`). Hobkin stays the owner of the conversation and its file.
 - Live text comes from the `turn` events of `002-host`. The stored message replaces the live text when the turn ends.
 - A reply being written shows its finished lines, and the line still being written up to its last whole word (`ui/src/features/chat/stream-buffer.ts`). It grows by at most one step every 100 ms, and its first step shows at once. What would draw as something else once more arrives waits. A blank line waits for what follows it. A code block's opening waits for its first word of code. A table's lines show only once whole, and its header only with its divider. A heading, list item or quote waits for its first word. An emphasis, code span or link that is still open holds back the rest of its line until it closes or the line ends. A new block rises once and new words fade in once, so what already shows stays still.
-- Tool calls and thinking are not printed in the conversation. The line above the input says what hobkin is doing, with the elapsed time, as the terminal app does (`src/cli/doing.mjs`). A click on that line opens the turn's activity on the canvas.
+- Tool calls and thinking are not printed in the conversation. The line above the input says what Hobkin is doing, with the elapsed time, as the terminal app does (`src/cli/doing.mjs`). A click on that line opens the turn's activity on the canvas.
 - Markdown is rendered with a sanitizer. Raw HTML shows as text. Code blocks use the Shiki setup from `008-review-code`.
-- Images are pasted, dropped or picked with a button, and sent as bytes. hobkin's limits on count and size apply.
+- Images are pasted, dropped or picked with a button, and sent as bytes. Hobkin's limits on count and size apply.
 - The input grows with its text. Enter sends and Shift+Enter adds a line.
 - Ctrl+Option+P opens full prompt focus: a large editor over the window that takes the current draft, modeled on pi-prompt's prompt editor (`~/Poetry/pi-prompt/README.md`). In it, Enter adds a line, Ctrl+Enter sends, Escape asks whether to keep the draft or discard it, and Ctrl+Option+P returns the text to the small input.
 - The prompt editor shows the Markdown it will send, rendered live beside the text.
 - Down in an empty input moves the keyboard to the running agents under it (`011-work`).
 - A message that starts with a slash shows the commands in a short list above the input, on a blurred backing so it reads over the conversation. It shows five at most. With nothing typed after the slash they are the five the user runs most. As the user types, the list narrows to the commands that match, best match first.
 - In that list Tab completes the input to the selected command, Up and Down move the selection, Enter runs it, and Escape closes the list and leaves the text. While the list is open the message input is a combobox with its list expanded, which is how the frame knows to leave Tab alone (`019-keyboard`).
-- The commands are hobkin's own (`/setup`, `/clear`, `/reset`, `/work`, `/learning`, `/feedback`, `/help`) and whatever Pi reports for the session (prompt templates, skills, extension commands). Each shows its name and one line on what it does. How often each is run is counted in the home, so the most used follow the user to the terminal app's data.
-- A question from hobkin opens as a card above the input for 30 seconds, then waits under Action items. This is hobkin's rule (`src/cli/decisions.mjs:7`).
-- The avatar's mood is the `mood` in hobkin's snapshot. Pointer reactions are handled in the UI with the same rules as `src/cli/face-reactions.mjs`.
+- The commands are Hobkin's own (`/setup`, `/clear`, `/reset`, `/work`, `/learning`, `/feedback`, `/help`) and whatever Pi reports for the session (prompt templates, skills, extension commands). Each shows its name and one line on what it does. How often each is run is counted in the home, so the most used follow the user to the terminal app's data.
+- A question from Hobkin opens as a card above the input for 30 seconds, then waits under Action items. This is Hobkin's rule (`src/cli/decisions.mjs:7`).
+- The avatar's mood is the `mood` in Hobkin's snapshot. Pointer reactions are handled in the UI with the same rules as `src/cli/face-reactions.mjs`.
 - Slash commands (`/setup`, `/clear`, `/reset`, `/work`, `/learning`, `/feedback`) behave as in the terminal app.
 
 ## Out of scope
@@ -40,15 +40,15 @@ The conversation column is the real, persistent hobkin conversation. The user re
 
 ## Acceptance
 
-- A1. The conversation shows hobkin's stored messages grouped by day. It opens at the newest message.
+- A1. The conversation shows Hobkin's stored messages grouped by day. It opens at the newest message.
 - A2. While a reply streams, text appears as it arrives. The view stays pinned to the bottom unless the user has scrolled up, and a control then offers to jump back down.
-- A3. The line above the input names what hobkin is doing (thinking, writing, working, researching, delegating, retrying, compacting) and the elapsed time. Esc pressed twice stops the turn, and so does Control+C at once: the first Esc only asks, and the line says "esc again to stop, or ctrl c" (changed by the user on 2026-11-12, since one press stopped runs by mistake). Any text that was queued but not sent returns to the input. A stop waits for hobkin's answer, up to thirty seconds, and never ends hobkin's process: while it waits the line says "stopping…" and the stop button is disabled. One still unconfirmed says so, and Esc twice asks again. A new message while hobkin holds one it had not read is refused with "Stop hobkin again to get back what it had not read."
-- A4. A message sent while a turn is running is shown as queued, steers the turn, and loses the queued mark once hobkin accepts it.
+- A3. The line above the input names what Hobkin is doing (thinking, writing, working, researching, delegating, retrying, compacting) and the elapsed time. Esc pressed twice stops the turn, and so does Control+C at once: the first Esc only asks, and the line says "esc again to stop, or ctrl c" (changed by the user on 2026-11-12, since one press stopped runs by mistake). Any text that was queued but not sent returns to the input. A stop waits for Hobkin's answer, up to thirty seconds, and never ends Hobkin's process: while it waits the line says "stopping…" and the stop button is disabled. One still unconfirmed says so, and Esc twice asks again. A new message while Hobkin holds one it had not read is refused with "Stop Hobkin again to get back what it had not read."
+- A4. A message sent while a turn is running is shown as queued, steers the turn, and loses the queued mark once Hobkin accepts it.
 - A5. Notices from background runs appear with their tone (critical, blocked, useful, quiet). Identical notices in a row collapse into one with a count.
-- A6. A question from hobkin shows its numbered choices and a field for another answer. A number key or a click answers it. After 30 seconds without an answer it leaves the conversation and appears under Action items.
-- A7. A pasted or dropped PNG, JPEG, GIF or WebP shows as a thumbnail that can be removed before sending, and the model receives it. A file over hobkin's limit is refused with the limit in the message.
+- A6. A question from Hobkin shows its numbered choices and a field for another answer. A number key or a click answers it. After 30 seconds without an answer it leaves the conversation and appears under Action items.
+- A7. A pasted or dropped PNG, JPEG, GIF or WebP shows as a thumbnail that can be removed before sending, and the model receives it. A file over Hobkin's limit is refused with the limit in the message.
 - A8. Markdown renders headings, lists, tables, links and highlighted code. A link opens in the system browser. A message that contains `<script>` or an inline event handler shows it as text and runs nothing.
-- A9. The avatar's mood changes with hobkin's, and clicking or hovering it triggers the reactions listed in `000-product/design.md`.
+- A9. The avatar's mood changes with Hobkin's, and clicking or hovering it triggers the reactions listed in `000-product/design.md`.
 - A10. When the host is read-only or disconnected, the input is disabled and says why.
 - A11. The input grows from one line up to a maximum height as text is added, then scrolls. Enter sends, and Shift+Enter adds a line.
 - A12. An image can be attached with a button as well as by paste and drop, and each attachment shows a thumbnail with a remove control.
@@ -60,7 +60,7 @@ The conversation column is the real, persistent hobkin conversation. The user re
 - A18. Running a command adds to its count, and the count survives a restart.
 - A19. A message that arrives while the user is looking rises into place on the same spring as the pieces of a canvas screen, and the messages above make room without a jump. Each new block of a streaming reply rises the same way, and text inside a block appears smoothly as it grows. History that was already there when the app opened does not move.
 - A20. A reply's first whole word shows within one step of reaching the window, before the reply ends, and the reply then grows a few words at a time, the line still being written included. A code block's opening, a table's header before its divider, a heading or list item with no word yet, and an emphasis, code span or link still open never show half drawn. Words already shown do not rise or fade in again as the reply grows, and the view keeps following it.
-- A21. A digest from hobkin's desk (075-chief-of-staff S4) is one row: its first line, its time and a chevron at the end. A click or keyboard activation opens that digest on the right canvas without expanding Chat. The page shows its date, notes and ordered items. Each item opens its exact available report, review or memory, or says when no detail is available. Opening the digest does not read its reports or run its next steps. Two digests never fold into one. A hobkin that sends no `digest` shows its lines as before.
+- A21. A digest from Hobkin's desk (075-chief-of-staff S4) is one row: its first line, its time and a chevron at the end. A click or keyboard activation opens that digest on the right canvas without expanding Chat. The page shows its date, notes and ordered items. Each item opens its exact available report, review or memory, or says when no detail is available. Opening the digest does not read its reports or run its next steps. Two digests never fold into one. A Hobkin that sends no `digest` shows its lines as before.
 
 ## Proof
 
@@ -86,7 +86,7 @@ Partial formal model for A2 and A21 follow-state behavior: `_specs/tla/ChatFollo
 - A18. `host/test/commands.test.ts` › "running a command counts it, across restarts"
 - A19. check: send a message to the scripted model and watch the reply stream in. Reload and see the history stay still.
 - A20. `ui/test/stream-buffer.test.ts` › "the line still being written shows up to its last whole word", "a paragraph grows a word at a time, and what showed stays", "a heading, list item or quote waits for its first whole word", "a code block waits for its first word of code, then grows as it arrives until it closes", "a table appears with its header and divider together, then a whole row at a time", "emphasis, code and links still open hold the rest of their line back", "no character is lost and the order holds, however the text arrives"; check: ask for a one paragraph answer and watch its first words show before it ends, the earlier words stay still while new ones fade in, and the view follow it. Not yet seen.
-- A21. `ui/test/conversation.test.ts` › "a digest is one row: its point, what hobkin says to move, and each line it held with its level and its own action" and "two digests with the same words stay two rows, and a host that sends no digest shows its lines as before"; `ui/test/chat-follow.test.ts` › "a row opened in place holds the view where the user reads it, and follows again only once the end is back in view"; check: still renders of a closed and an open digest, light and dark (2026-11-26), then the live window. Not yet seen live.
+- A21. `ui/test/conversation.test.ts` › "a digest is one row: its point, what Hobkin says to move, and each line it held with its level and its own action" and "two digests with the same words stay two rows, and a host that sends no digest shows its lines as before"; `ui/test/chat-follow.test.ts` › "a row opened in place holds the view where the user reads it, and follows again only once the end is back in view"; check: still renders of a closed and an open digest, light and dark (2026-11-26), then the live window. Not yet seen live.
 
 ## Steps
 
@@ -94,8 +94,8 @@ Partial formal model for A2 and A21 follow-state behavior: `_specs/tla/ChatFollo
 - [ ] S2 (A3, A4, A10). Input: send, queue and steer, stop, the doing line, disabled states.
 - [ ] S3 (A8). Markdown renderer with sanitizing and code highlighting.
 - [ ] S4 (A6). Question card and its hand-off to Action items.
-- [ ] S5 (A7). Images: paste, drop, thumbnails, upload. hobkin branch `client-host`: accept image bytes without the clipboard.
+- [ ] S5 (A7). Images: paste, drop, thumbnails, upload. Hobkin branch `client-host`: accept image bytes without the clipboard.
 - [ ] S6 (A9). Avatar wired to the snapshot's mood, plus pointer reactions.
 - [ ] S7 (A11, A12). The growing input and the attach button.
 - [ ] S8 (A13, A14). Full prompt focus with its live Markdown preview.
-- [ ] S9 (A15, A16, A17, A18). The slash list: commands from hobkin and Pi, most used first, matching, completion, and the count.
+- [ ] S9 (A15, A16, A17, A18). The slash list: commands from Hobkin and Pi, most used first, matching, completion, and the count.

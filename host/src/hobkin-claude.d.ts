@@ -1,11 +1,11 @@
 /**
- * The parts of hobkin that running its other agents on Claude Code touches (`033-claude-code-agents`), typed here
- * because hobkin ships plain JavaScript. hobkin stays the owner of all of it.
+ * The parts of Hobkin that running its other agents on Claude Code touches (`033-claude-code-agents`), typed here
+ * because Hobkin ships plain JavaScript. Hobkin stays the owner of all of it.
  */
 
 declare module 'hobkin/src/cli/harnesses.mjs' {
   type Harness = (request: Record<string, unknown>, options?: unknown) => Promise<unknown>
-  /** hobkin's Pi harness: runs one job request on Pi and resolves its result. */
+  /** Hobkin's Pi harness: runs one job request on Pi and resolves its result. */
   export const runHarness: Harness
   /** A job that loads tools gets its extensions named up front. */
   export function namingExtensions(run: Harness): Harness

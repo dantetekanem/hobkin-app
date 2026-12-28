@@ -56,7 +56,7 @@ test('the view goes to the canvas when it opens, and never for a redraw, a launc
   assert.equal(placeMove({ before: false, now: true, onPlace: false, covered: true }), null, 'a review the user is in, or a split')
   assert.equal(placeMove({ before: false, now: null, onPlace: false, covered: false }), null, 'the host has not said')
 
-  // What covers the chat: a review the user is in, and a durable hobkin's split.
+  // What covers the chat: a review the user is in, and a durable Hobkin's split.
   const width = { conversationWidth: 460 }
   assert.ok(canvasGrowth({ screen: 'review', canvasEngaged: true, ...width }) > 0)
   assert.ok(canvasGrowth({ screen: 'agent', canvasEngaged: false, split: true, ...width }) > 0)
@@ -82,7 +82,7 @@ test('another screen leaves the canvas open with its pill, dotted after a redraw
   assert.deepEqual(mainPill({ screen: 'home', split: false, main: DRAWING, seen: view().canvasSeen.main }), { dot: false })
   assert.deepEqual(mainPill({ screen: 'home', split: false, main: { ...DRAWING, revision: 2 }, seen: view().canvasSeen.main }), { dot: true }, 'redrawn since')
   assert.equal(mainPill({ screen: 'canvas', split: false, main: DRAWING, seen: 1 }), null, 'on the canvas the group shows instead')
-  assert.equal(mainPill({ screen: 'agent', split: true, main: DRAWING, seen: 1 }), null, "left out while a durable hobkin's split shows")
+  assert.equal(mainPill({ screen: 'agent', split: true, main: DRAWING, seen: 1 }), null, "left out while a durable Hobkin's split shows")
   assert.equal(mainPill({ screen: 'home', split: false, main: CLOSED, seen: 1 }), null, 'a closed canvas has none')
   assert.equal(mainPill({ screen: 'home', split: false, main: null, seen: 1 }), null, 'nor one the host has not told')
 
@@ -134,7 +134,7 @@ test('the window shows what the host says, a canvas closed here reads closed unt
   assert.equal(windowCanvas(null, {}), null, 'nothing known yet')
   assert.equal(windowCanvas(DRAWING, {}), DRAWING)
   assert.equal(windowCanvas(DRAWING, { closed: canvasKey(DRAWING) })?.open, false, 'closed at once, before the host answers')
-  assert.equal(windowCanvas({ ...DRAWING, revision: 2 }, { closed: canvasKey(DRAWING) })?.open, true, 'hobkin drew again')
+  assert.equal(windowCanvas({ ...DRAWING, revision: 2 }, { closed: canvasKey(DRAWING) })?.open, true, 'Hobkin drew again')
 
   const byHand: CanvasState = { open: true, url: 'https://dev.invalid/', title: null }
   assert.equal(windowCanvas(null, { dev: { canvas: byHand, over: canvasKey(null) } }), byHand, 'without a host')
@@ -167,7 +167,7 @@ test('page inset movement agrees with the bounded PageInsetProjection', () => {
   assert.throws(() => check(() => 'travel'), assert.AssertionError)
 })
 
-test("a hobkin's page narrows beside its sketch, and a draw puts it right when it was missed", () => {
+test("a Hobkin's page narrows beside its sketch, and a draw puts it right when it was missed", () => {
   const at = { onPage: true, wasOnPage: true, split: true, wasSplit: false, sent: 0, canvasWidth: 400, still: false }
   assert.equal(pageInsetMove(at), 'travel', 'the split forming on the page travels')
   assert.equal(pageInsetMove({ ...at, split: false, wasSplit: true, sent: 400 }), 'travel', 'the split undoing travels')

@@ -13,16 +13,16 @@ import { dreamPaths, readDreamSettings, readDreamState, writeDreamState } from '
  * Friction-minimizing Decision Router and Quiet-Hours-Safe Morning Recalibration handoff.
  *
  * Routing contract:
- * - 0 proposals → silent (no action items, no durable hobkin; caller posts 1 quiet Chat summary).
+ * - 0 proposals → silent (no action items, no durable Hobkin; caller posts 1 quiet Chat summary).
  * - 1..(threshold - 1) proposals (or recalibration disabled) → file standard Action Item cards.
  * - >= threshold proposals (with recalibration enabled) → write `<home>/dreams/recalibration-<day>.md`
  *   and stage `pendingRecalibration` in `runtime/dream.json`.
  *
  * Quiet-hours safety:
- * - Overnight scheduled dreams NEVER spawn a durable hobkin during quiet hours (neither learned quiet hours
+ * - Overnight scheduled dreams NEVER spawn a durable Hobkin during quiet hours (neither learned quiet hours
  *   nor configured `ui-settings.json` `soundQuietHours`).
  * - Once morning arrives (outside quiet hours) or on explicit manual run, `deliverPendingRecalibration`
- *   spawns (or deduplicates into an already-open) recalibration durable hobkin with `origin: 'dream'`
+ *   spawns (or deduplicates into an already-open) recalibration durable Hobkin with `origin: 'dream'`
  *   so notifications arrive softly (`reach: 'soft'`).
  */
 
@@ -154,7 +154,7 @@ export function routeDreamProposals(root, proposals, { settings, dreamId, mode =
           why: proposal.why,
           answerTo: { kind: 'action' },
           choices: [
-            { value: 'hobkin', label: 'Apply with hobkin' },
+            { value: 'hobkin', label: 'Apply with Hobkin' },
             { value: 'done', label: 'Already handled' },
             { value: 'drop', label: 'Skip' },
           ],
@@ -212,7 +212,7 @@ export function canDeliverRecalibration(root, app, pending, { now = Date.now(), 
 }
 
 /**
- * Materializes a staged `pendingRecalibration` into a durable hobkin (deduplicating against any open recalibration hobkin).
+ * Materializes a staged `pendingRecalibration` into a durable Hobkin (deduplicating against any open recalibration Hobkin).
  */
 export async function deliverPendingRecalibration(root, app, { now = Date.now(), immediate = false } = {}) {
   const state = readDreamState(root);
@@ -243,7 +243,7 @@ export async function deliverPendingRecalibration(root, app, { now = Date.now(),
   };
   const briefPrompt = `<hobkin-dream>\n${JSON.stringify(dreamBlockPayload).replaceAll('</', '<\\/')}\n</hobkin-dream>`;
 
-  // Deduplicate: if an earlier recalibration hobkin is still open, reuse it instead of spawning a second one.
+  // Deduplicate: if an earlier recalibration Hobkin is still open, reuse it instead of spawning a second one.
   const existingId = state.openRecalibrationHobkinId;
   const existing = existingId ? app.hobkins.records?.[existingId] : null;
   if (existing && existing.state !== 'ended') {

@@ -17,7 +17,7 @@ import { occurrencesBetween } from './timeline.ts'
 import type { Recurrence, RoutinesData, RoutineTemplate } from './types.ts'
 
 /**
- * With a host, Run now, the switch and new times are hobkin's own commands, and its snapshot then shows what it did.
+ * With a host, Run now, the switch and new times are Hobkin's own commands, and its snapshot then shows what it did.
  * Without a host, the explicit sample keeps its simulated actions. Only the view is persisted; a host snapshot always
  * owns the routine data.
  *
@@ -31,7 +31,7 @@ export type RoutinesView = 'all' | 'week'
 /** The user's own timezone. The screen counts its days in it. */
 export const VIEW_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone
 
-/** A Run now, switch or change of times hobkin is making. The switch shows where it is going meanwhile. */
+/** A Run now, switch or change of times Hobkin is making. The switch shows where it is going meanwhile. */
 export type Pending = { action: 'run' } | { action: 'enable'; enabled: boolean } | { action: 'times' }
 
 /** The host's commands, through the window's connection. A test hands in a host of its own. */
@@ -68,9 +68,9 @@ interface RoutinesState {
   openMark: string | null
   /** The routine the pointer or the keyboard is on. Its times light up in the sky. */
   lit: string | null
-  /** What hobkin is doing for a routine now. One thing at a time for each routine. */
+  /** What Hobkin is doing for a routine now. One thing at a time for each routine. */
   pending: Record<string, Pending>
-  /** Why hobkin did not do a routine's last Run now or switch, in its words, until the next action on it. */
+  /** Why Hobkin did not do a routine's last Run now or switch, in its words, until the next action on it. */
   refused: Record<string, string>
 
   setView: (view: RoutinesView) => void
@@ -78,7 +78,7 @@ interface RoutinesState {
   open: (id: string, from: string, mark?: string) => void
   close: () => void
   light: (id: string | null) => void
-  /** Each answers with null once done, or with the reason it was not, in hobkin's words. */
+  /** Each answers with null once done, or with the reason it was not, in Hobkin's words. */
   runNow: (id: string, observed?: NativeRoutineObservation) => Promise<string | null>
   setEnabled: (id: string, enabled: boolean, observed?: NativeRoutineObservation) => Promise<string | null>
   saveEvents: (edit: CommandArgs<'routine.events'>) => Promise<string | null>
@@ -112,13 +112,13 @@ function finishLater(id: string, afterMs: number, outcome: RunOutcome): void {
 const nativeResponseFailure = (error:unknown): 'refused'|'unobserved' =>
   error instanceof Error && 'code' in error && ['unknown-command','invalid-arguments','unavailable','failed'].includes(String(error.code)) ? 'refused' : 'unobserved'
 
-/** One action on a host routine. It is pending until hobkin answers, and by then hobkin's snapshot has the change. */
+/** One action on a host routine. It is pending until Hobkin answers, and by then Hobkin's snapshot has the change. */
 async function onHost(id: string, pending: Pending, call: () => Promise<unknown>, observed?: NativeRoutineObservation): Promise<string | null> {
   const before = useRoutines.getState()
   const observedDefinition = observed && (pending.action==='run'||pending.action==='enable') ? definitionOf(id) : undefined
   if (before.pending[id] || before.deletion?.pending && before.deletion.id === id) {
     observed?.({status:'refused'})
-    return 'hobkin is still busy with this routine.'
+    return 'Hobkin is still busy with this routine.'
   }
   const { [id]: _last, ...refused } = before.refused
   useRoutines.setState({ pending: { ...before.pending, [id]: pending }, refused })
@@ -175,7 +175,7 @@ function emptySample(): RoutinesData {
     reports: {},
     running: {},
     changedAt: {},
-    // hobkin's templates ship with hobkin, so even an empty home has them.
+    // Hobkin's templates ship with Hobkin, so even an empty home has them.
     templates: buildSample(Date.now(), VIEW_ZONE).templates,
   }
 }
@@ -235,7 +235,7 @@ export const useRoutines = create<RoutinesState>()(
       confirmDelete: async (observed) => {
         const pinned = get().deletion
         if (!pinned) { observed?.({status:'refused'}); return 'Confirm this routine first.' }
-        if (pinned.pending) { observed?.({status:'refused'}); return 'hobkin is still deleting this routine.' }
+        if (pinned.pending) { observed?.({status:'refused'}); return 'Hobkin is still deleting this routine.' }
         const host = hostStore.getState()
         if (host.home !== pinned.home || host.epoch !== pinned.epoch || get().navigation !== pinned.navigation ||
           definitionOf(pinned.id) !== pinned.expectedDefinition || host.link !== 'open' || get().sample !== null ||
@@ -252,7 +252,7 @@ export const useRoutines = create<RoutinesState>()(
         let outcome: 'deleted'|'refused'|'unobserved' = 'deleted'
         try {
           const receipt = await routinesHost.run('routine.delete', { id: pinned.id, expectedDefinition: pinned.expectedDefinition })
-          if (receipt?.id !== pinned.id || receipt.deleted !== true) throw Error('hobkin did not confirm deletion of this routine.')
+          if (receipt?.id !== pinned.id || receipt.deleted !== true) throw Error('Hobkin did not confirm deletion of this routine.')
         } catch (error) { refusal = error instanceof Error ? error.message : String(error); outcome=nativeResponseFailure(error) }
         if (get().deletion !== operation) { observed?.({status:'unobserved'}); return refusal }
         observed?.({status:outcome})
@@ -315,12 +315,12 @@ export const useRoutines = create<RoutinesState>()(
   ),
 )
 
-/** hobkin's templates for the home this window shows, asked once for each home and connection. */
+/** Hobkin's templates for the home this window shows, asked once for each home and connection. */
 let hostTemplates: { key: string; rows: RoutineTemplate[] } | null = null
 
 /**
- * The templates known for this home and connection. The first look asks hobkin for them and answers with none; they
- * join the screen's data once hobkin answers. A host that cannot list them leaves the screen without templates.
+ * The templates known for this home and connection. The first look asks Hobkin for them and answers with none; they
+ * join the screen's data once Hobkin answers. A host that cannot list them leaves the screen without templates.
  */
 function templatesFor(state: HostState): RoutineTemplate[] {
   const key = `${state.home} ${state.epoch}`

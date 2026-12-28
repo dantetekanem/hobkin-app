@@ -82,7 +82,7 @@ test("in Chat only the newest finished reply and the user's newest message ask, 
   assert.deepEqual([...newestInChat([])], [])
 })
 
-test("on a durable hobkin's page the newest finished words ask, a mid-turn message or the answer, and the user's newest message", () => {
+test("on a durable Hobkin's page the newest finished words ask, a mid-turn message or the answer, and the user's newest message", () => {
   const said = (key: string, from: string | null = null) => ({ kind: 'said', key, text: key, delivery: null, from, at: null })
   const says = (key: string, writing = false) => ({ kind: 'step', key, run: 'r', ended: !writing, step: { kind: 'says', key, entries: [], text: key, writing } })
   const shell = (key: string) => ({ kind: 'step', key, run: 'r', ended: true, step: { kind: 'shell', key, entries: [] } })

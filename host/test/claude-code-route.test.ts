@@ -7,7 +7,7 @@ import { scheduleDirections } from '../src/claude-code/directions.ts'
 import { routeHarness, type ClaudeLaunch, type HarnessRoute, type RunFacts } from '../src/claude-code/route.ts'
 
 // These tests exercise launches with no inherited turn token by default. Bun's
-// parallel workers may inherit one from the parent when tests run in a hobkin turn.
+// parallel workers may inherit one from the parent when tests run in a Hobkin turn.
 let inheritedTurn: string | undefined
 beforeEach(() => {
   inheritedTurn = process.env.HOBKIN_TURN
@@ -25,7 +25,7 @@ interface Call {
   launch?: ClaudeLaunch
 }
 
-/** A router over fake harnesses, with the runs hobkin has admitted by harness id. */
+/** A router over fake harnesses, with the runs Hobkin has admitted by harness id. */
 function router(
   settings: ClaudeCodeSettings & { tiers?: ClaudeTiers },
   runs: Record<string, RunFacts> = {},
@@ -77,7 +77,7 @@ test('with Claude Code off every run goes to Pi', async () => {
     assert.deepEqual(await run(request, options), { status: 'completed', via: 'pi' })
   }
   assert.deepEqual(calls.map((call) => call.harness), ['pi', 'pi', 'pi', 'pi'])
-  // Pi gets the very request and options hobkin gave, so nothing about a Pi run changes.
+  // Pi gets the very request and options Hobkin gave, so nothing about a Pi run changes.
   assert.equal(calls[0].request, work)
   assert.equal(calls[0].options, options)
   assert.deepEqual(lookups, [], 'with it off, no run is even looked up')
@@ -98,7 +98,7 @@ test("a run's kind decides its route", async () => {
   for (const purpose of ['reflection', 'compatibility-check', 'humanizer', 'migration-repair', 'session-patterns']) {
     await everything.run({ ...routine, id: `p-${purpose}`, purpose }, {})
   }
-  // A run hobkin has no record of stays on Pi, since its kind is unknown.
+  // A run Hobkin has no record of stays on Pi, since its kind is unknown.
   await everything.run({ ...routine, id: 'unknown' }, {})
   assert.deepEqual(
     everything.calls.map((call) => call.harness),
@@ -169,8 +169,8 @@ test('Claude Code missing fails the run with a reason instead of moving it to Pi
   assert.deepEqual(calls, [], 'neither harness started')
 })
 
-test("a request to start a durable hobkin's Pi process ahead of its turn goes to Pi as given, whatever the settings", async () => {
-  // hobkin admits no run for it, so looking one up would wait for a run that never comes.
+test("a request to start a durable Hobkin's Pi process ahead of its turn goes to Pi as given, whatever the settings", async () => {
+  // Hobkin admits no run for it, so looking one up would wait for a run that never comes.
   const ahead = { id: 'a1', harness: 'pi', purpose: 'durable', warm: true, cwd: '/tmp/project', sessionFile: '/tmp/a1.jsonl' }
   for (const settings of [CLAUDE_CODE_DEFAULTS, changeClaudeCode(CLAUDE_CODE_DEFAULTS, { enabled: true })]) {
     const { run, calls, lookups } = router(settings, runs)
@@ -180,7 +180,7 @@ test("a request to start a durable hobkin's Pi process ahead of its turn goes to
   }
 })
 
-/** As hobkin's levels say for an important project: a look on mid and a do on high. Discover has no tier. */
+/** As Hobkin's levels say for an important project: a look on mid and a do on high. Discover has no tier. */
 const importantProject = (roots: (string | undefined)[]) => (run: RunFacts, root: string | undefined): TierId | null => {
   roots.push(root)
   const lane = (run.work as { lane?: string } | undefined)?.lane
@@ -201,7 +201,7 @@ test("a run at a tier on Claude Code goes there with the tier's model and level"
   }
   const roots: (string | undefined)[] = []
   const { run, calls } = router(settings, tiered, '/usr/local/bin/claude', importantProject(roots))
-  // hobkin gives every run its data root, where Work keeps its projects.
+  // Hobkin gives every run its data root, where Work keeps its projects.
   const options = { metricsRoot: '/home/data' }
   await run({ ...session, id: 's1' }, options)
   await run({ ...session, id: 's2' }, options)
@@ -293,7 +293,7 @@ function schedulingRouter(settings: ClaudeCodeSettings, scheduling: HarnessRoute
 }
 
 const SCHEDULING = { HOBKIN_SCHEDULE_TOKEN: 'c'.repeat(32), HOBKIN_HOME: '/home/data' }
-const durableTurn = { id: 'd1', harness: 'claude', purpose: 'durable', cwd: '/tmp/project', prompt: 'Go.', directions: 'You are a durable hobkin.', env: { HOBKIN_TURN: 'a'.repeat(32), HOBKIN_HOME: '/home/data' }, sessionFile: '/tmp/d1.jsonl' }
+const durableTurn = { id: 'd1', harness: 'claude', purpose: 'durable', cwd: '/tmp/project', prompt: 'Go.', directions: 'You are a durable Hobkin.', env: { HOBKIN_TURN: 'a'.repeat(32), HOBKIN_HOME: '/home/data' }, sessionFile: '/tmp/d1.jsonl' }
 
 test('durable turns use the authorized harness and explicit Claude model and effort across settings changes', async () => {
   const piTurn = { ...durableTurn, harness: 'pi', tier: 'high' }
@@ -320,10 +320,10 @@ test('durable turns use the authorized harness and explicit Claude model and eff
   assert.deepEqual(missing.calls, [])
 })
 
-test("a durable hobkin on Claude Code gets Pi's AGENTS.md after its own directions, when hobkin gives it", async () => {
+test("a durable Hobkin on Claude Code gets Pi's AGENTS.md after its own directions, when Hobkin gives it", async () => {
   for (const [shared, expected] of [
-    ['- Prove claims.\n', 'You are a durable hobkin.\n\n## Shared Pi Directions\n\n- Prove claims.'],
-    ['', 'You are a durable hobkin.'],
+    ['- Prove claims.\n', 'You are a durable Hobkin.\n\n## Shared Pi Directions\n\n- Prove claims.'],
+    ['', 'You are a durable Hobkin.'],
   ] as const) {
     const launches: ClaudeLaunch[] = []
     const run = routeHarness({
@@ -340,7 +340,7 @@ test("a durable hobkin on Claude Code gets Pi's AGENTS.md after its own directio
   }
 })
 
-test('only the agents the user talks to get Claude in Chrome: a durable hobkin and a session, not a Work run or a routine', async () => {
+test('only the agents the user talks to get Claude in Chrome: a durable Hobkin and a session, not a Work run or a routine', async () => {
   const { run, calls } = router(changeClaudeCode(CLAUDE_CODE_DEFAULTS, { enabled: true }), runs)
 
   for (const request of [durableTurn, session, work, routine]) await run(request, {})
@@ -405,7 +405,7 @@ test("a durable turn on Claude Code gets its schedule token beside its own, and 
   const { launch } = calls[0]!
   assert.deepEqual(asked, [['d1', { commands: true }]], 'a durable turn runs with every permission')
   assert.deepEqual([launch?.env?.HOBKIN_TURN, launch?.env?.HOBKIN_SCHEDULE_TOKEN, launch?.env?.HOBKIN_HOME], ['a'.repeat(32), SCHEDULING.HOBKIN_SCHEDULE_TOKEN, '/home/data'])
-  assert.equal(launch?.directions, `You are a durable hobkin.\n\n${scheduleDirections({ durable: true, commands: true })}`)
+  assert.equal(launch?.directions, `You are a durable Hobkin.\n\n${scheduleDirections({ durable: true, commands: true })}`)
   assert.match(launch!.directions, /wake starts your next turn/)
 })
 
@@ -442,9 +442,9 @@ test('a runtime without schedules, one that keeps none for the run, or one that 
   assert.deepEqual(asked, [])
 })
 
-test("a run on Claude Code carries the name hobkin's runtime gave it, and only a durable turn carries a turn's token", async () => {
+test("a run on Claude Code carries the name Hobkin's runtime gave it, and only a durable turn carries a turn's token", async () => {
   const { run, calls } = router(changeClaudeCode(CLAUDE_CODE_DEFAULTS, { enabled: true }), runs)
-  // hobkin names every run it starts but a durable turn in HOBKIN_RUN (057-shared-memory), so `hobkin memory` and
+  // Hobkin names every run it starts but a durable turn in HOBKIN_RUN (057-shared-memory), so `hobkin memory` and
   // `hobkin remember` typed in its shell are known as that run's, and only suggest.
   const named = [
     { ...session, env: { HOBKIN_RUN: 'Research the move' } },
@@ -457,7 +457,7 @@ test("a run on Claude Code carries the name hobkin's runtime gave it, and only a
   const [sessionRun, workRun, routineRun, turn] = calls.map((call) => call.launch?.env)
   assert.deepEqual([sessionRun?.HOBKIN_RUN, workRun?.HOBKIN_RUN, routineRun?.HOBKIN_RUN], ['Research the move', 'Fix the login redirect', 'Inbox check'])
   assert.equal(sessionRun?.PATH, process.env.PATH, 'with the rest of the host environment')
-  assert.deepEqual([sessionRun?.HOBKIN_TURN, workRun?.HOBKIN_TURN, routineRun?.HOBKIN_TURN], [undefined, undefined, undefined], 'a run that is not a turn never reads as a hobkin')
+  assert.deepEqual([sessionRun?.HOBKIN_TURN, workRun?.HOBKIN_TURN, routineRun?.HOBKIN_TURN], [undefined, undefined, undefined], 'a run that is not a turn never reads as a Hobkin')
   assert.equal(turn?.HOBKIN_TURN, 'a'.repeat(32), "a durable turn's token lets hobkin memory read its private memories")
   assert.equal(turn?.HOBKIN_RUN, undefined)
 })

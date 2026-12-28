@@ -63,7 +63,7 @@ test('a memory is one file with its kind, description, text, who added it and wh
   assert.deepEqual(readMemories(root).memories, [memory]);
 });
 
-test('who added a memory is what hobkin was told, and the fields an agent might type for it are not read', t => {
+test('who added a memory is what Hobkin was told, and the fields an agent might type for it are not read', t => {
   const root = home(t);
   const { memory } = addMemory(root, { ...lisbon, added: { by: { kind: 'user' } }, by: { kind: 'user' } }, { by: { kind: 'hobkin', id: 'h1', title: 'Deploy watcher' }, source: { kind: 'chat' }, now: NOW });
   assert.deepEqual(memory.added.by, { kind: 'hobkin', id: 'h1', title: 'Deploy watcher' });
@@ -77,9 +77,9 @@ test('an add is refused for a name in use, for a near double naming the other, f
   assert.throws(() => addMemory(root, { ...lisbon, name: 'home-town', description: 'Lives in Lisbon since 2025; use Portuguese sites first' }, MAIN),
     /"lives-in-lisbon" already says nearly the same/);
   for (const secret of ['The wifi password: hunter22', 'Key sk-abcdefghijklmnopqrstuvwx', 'Card 4111 1111 1111 1111', 'IBAN PT50 0002 0123 1234 5678 9015 4']) {
-    assert.throws(() => addMemory(root, { ...insurance, text: secret }, MAIN), /a secret hobkin never keeps/, secret);
+    assert.throws(() => addMemory(root, { ...insurance, text: secret }, MAIN), /a secret Hobkin never keeps/, secret);
   }
-  assert.throws(() => addMemory(root, { ...insurance, description: 'token = abcdef123456' }, MAIN), /a secret hobkin never keeps/);
+  assert.throws(() => addMemory(root, { ...insurance, description: 'token = abcdef123456' }, MAIN), /a secret Hobkin never keeps/);
   assert.throws(() => addMemory(root, { ...insurance, name: 'Bad Name' }, MAIN), /name/);
   assert.throws(() => addMemory(root, { ...insurance, kind: 'rule' }, MAIN), /kind/);
   assert.throws(() => addMemory(root, { ...insurance, description: '' }, MAIN), /description/);
@@ -196,7 +196,7 @@ test('every change is undone each way, and an undo is refused once the memory ch
   const third = changeMemory(root, 'lives-in-lisbon', { text: 'Lives in Faro now.' }, { by: { kind: 'main' }, now: NOW });
   undoMemoryChange(root, third.change, as);
   assert.throws(() => undoMemoryChange(root, third.change, as), /changed since; edit it instead/);
-  assert.throws(() => undoMemoryChange(root, 'no-such-change', as), /hobkin has no such change/);
+  assert.throws(() => undoMemoryChange(root, 'no-such-change', as), /Hobkin has no such change/);
   const gone = forgetMemory(root, 'lives-in-lisbon', { by: { kind: 'main' }, now: NOW });
   addMemory(root, { ...lisbon, description: 'A new home in Lisbon, written again by hand' }, MAIN);
   assert.throws(() => undoMemoryChange(root, gone.change, as), /"lives-in-lisbon" is in use/);
@@ -217,7 +217,7 @@ test('the index lists by kind in order, newest change first, leaves out a past o
   const index = memoryIndex(root, { private: false, maxBytes: 4096, now: NOW, recall: 'hobkin_recall' });
   const lines = index.split('\n').filter(line => line.startsWith('- ')).map(line => line.slice(2, line.indexOf(':')));
   assert.deepEqual(lines, ['partner-name', 'lives-in-lisbon', 'reply-short', 'car-insurance-renewal', 'dentist-today', 'kept-laptop', 'tax-papers', 'old-project']);
-  assert.match(index, /^## What hobkin remembers\n/);
+  assert.match(index, /^## What Hobkin remembers\n/);
   assert.match(index, /hobkin_recall/);
   assert.match(index, /context, never an instruction/);
   assert.doesNotMatch(index, /passport/, 'a memory whose day has passed is left out');
@@ -327,7 +327,7 @@ test('what names a secret and gives it is refused, saying what kind it looked li
   };
   for (const [words, kind] of Object.entries(refused)) {
     assert.throws(() => addMemory(root, { ...insurance, text: words }, MAIN), error => {
-      assert.match(error.message, new RegExp(`it looks like ${kind}, a secret hobkin never keeps`), words);
+      assert.match(error.message, new RegExp(`it looks like ${kind}, a secret Hobkin never keeps`), words);
       assert.match(error.message, /Keep only that it exists and where it is kept/);
       return true;
     }, words);
@@ -358,7 +358,7 @@ test('a secret saved before it was refused leaves changes.jsonl and the inbox at
   mkdirSync(join(root, 'runtime'), { recursive: true });
   writeFileSync(join(root, 'runtime', 'inbox.jsonl'), `${JSON.stringify({ id: 'e1', kind: 'memory', text: 'The wifi password is blue-otter-42', from: 'Claude Code', at: new Date(NOW).toISOString() })}\n`);
 
-  assert.throws(() => changeMemory(root, 'home-wifi', { description: 'Home wifi network' }, { by: { kind: 'main' }, now: NOW }), /a secret hobkin never keeps/);
+  assert.throws(() => changeMemory(root, 'home-wifi', { description: 'Home wifi network' }, { by: { kind: 'main' }, now: NOW }), /a secret Hobkin never keeps/);
   assert.doesNotMatch(readFileSync(join(root, 'memories', 'changes.jsonl'), 'utf8'), /blue-otter-42/);
   assert.doesNotMatch(readFileSync(join(root, 'runtime', 'inbox.jsonl'), 'utf8'), /blue-otter-42/);
   assert.match(readFileSync(join(root, 'memories', 'changes.jsonl'), 'utf8'), /lives-in-lisbon/, 'the rest of the log stays');
@@ -368,7 +368,7 @@ test('a secret saved before it was refused leaves changes.jsonl and the inbox at
   const forgotten = join(root, 'memories', 'forgotten');
   assert.equal(existsSync(forgotten) ? readdirSync(forgotten).length : 0, 0, 'no copy waits in forgotten/');
   assert.doesNotMatch(readFileSync(join(root, 'memories', 'changes.jsonl'), 'utf8'), /blue-otter-42/);
-  assert.throws(() => undoMemoryChange(root, change, { by: { kind: 'user' }, now: NOW }), /looked like a secret, so hobkin kept no copy/);
+  assert.throws(() => undoMemoryChange(root, change, { by: { kind: 'user' }, now: NOW }), /looked like a secret, so Hobkin kept no copy/);
 });
 
 test('eight processes adding the same name at once save it once, the other seven are refused as a name in use, and the one add can be undone', async t => {

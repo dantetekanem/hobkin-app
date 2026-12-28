@@ -3,7 +3,7 @@ import type { ClaudeTier } from './claude-code.ts'
 
 /**
  * Model tiers for delegated work. A tier has a model and a thinking level of its own, and may offer others, from any
- * subscription: hobkin names the tier when it starts an agent, and may name one of its models. See _specs/017-model-tiers
+ * subscription: Hobkin names the tier when it starts an agent, and may name one of its models. See _specs/017-model-tiers
  * and _specs/101-model-routing.
  *
  * Pure rules only, shared by the host and the UI.
@@ -13,7 +13,7 @@ export const TIER_IDS = ['fast', 'mid', 'high', 'max'] as const
 export type TierId = (typeof TIER_IDS)[number]
 
 /**
- * Thinking levels, weakest first: Pi's own (MODEL_THINKING_LEVELS in pi-ai), which are also the ones hobkin accepts
+ * Thinking levels, weakest first: Pi's own (MODEL_THINKING_LEVELS in pi-ai), which are also the ones Hobkin accepts
  * for its main model and its tiers (MAIN_EFFORTS in shared/commands/registry.ts). A model has only some of them, and
  * only those are offered for it. The order is what "nearest" means when a level has to move.
  */
@@ -68,7 +68,7 @@ export const REVIEW_ROLE_INFO: Record<ReviewRole, { label: string; meantFor: str
   quick: { label: 'Quick', meantFor: 'Checks the finished review once, as a reader who knows nothing else' },
 }
 
-/** One tier as hobkin runs it now. `follows`: whose model it uses while it has none of its own, the chat's (`main`) or the checks' (`background`); null once it has its own. */
+/** One tier as Hobkin runs it now. `follows`: whose model it uses while it has none of its own, the chat's (`main`) or the checks' (`background`); null once it has its own. */
 export interface HostTier {
   /** Pi's `provider/id`, or null when what it follows runs on Pi's own default. */
   model: string | null
@@ -76,7 +76,7 @@ export interface HostTier {
   follows: 'main' | 'background' | null
 }
 
-/** hobkin's own tiers, as its `config.json` holds them and its host hands them to the window (`tiers.read`, `tiers.apply`). */
+/** Hobkin's own tiers, as its `config.json` holds them and its host hands them to the window (`tiers.read`, `tiers.apply`). */
 export interface HostTiers {
   /** The main chat's model and effort. It is changed with `models.select`, not here. */
   lead: { model: string | null; effort: Effort }

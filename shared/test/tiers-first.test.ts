@@ -40,7 +40,7 @@ const COPILOT_MODELS = [
   model('github-copilot', 'gpt-6.1-sol', 'GPT-6.1 Sol', ['low', 'medium', 'high', 'xhigh', 'max'], [2, 10]),
 ]
 
-/** A pick as `provider/id level` for hobkin and each tier, so a whole pick reads on a few lines. */
+/** A pick as `provider/id level` for Hobkin and each tier, so a whole pick reads on a few lines. */
 const said = ({ model, effort }: { model: string; effort: string }) => `${model} ${effort}`
 
 function picked(state: ModelsState) {
@@ -58,7 +58,7 @@ function picked(state: ModelsState) {
   }
 }
 
-test("one subscription: hobkin and its tiers start on Pi's default for it, fast on the cheapest model of its kind, each thinking a little more", () => {
+test("one subscription: Hobkin and its tiers start on Pi's default for it, fast on the cheapest model of its kind, each thinking a little more", () => {
   assert.deepEqual(picked({ providers: [CODEX], models: CODEX_MODELS }), {
     provider: 'openai-codex',
     lead: 'openai-codex/gpt-6.1-sol medium',
@@ -132,7 +132,7 @@ test('fast stays on the default when nothing cheaper of its kind thinks as hard,
 })
 
 test("several accounts: the OpenAI subscription first, then keys with OpenAI's first, and other subscriptions last, each in Pi's order", () => {
-  // The user, 2026-11-26: hobkin supports OpenAI and Claude Code, and Pi is required, so it needs an API key or the
+  // The user, 2026-11-26: Hobkin supports OpenAI and Claude Code, and Pi is required, so it needs an API key or the
   // OpenAI subscription. Claude's subscription is used through Claude Code agents, not through Pi.
   const byKey = (provider: ProviderAccess): ProviderAccess => ({ ...provider, connectedBy: 'key' })
   const OPENAI: ProviderAccess = { id: 'openai', name: 'OpenAI', signIn: subscription, connected: true, connectedBy: 'sign-in', defaultModel: 'gpt-6.1-sol' }
@@ -195,7 +195,7 @@ test('a provider whose models cannot think gets its first model on every tier, t
   })
 })
 
-// hobkin's tiers on a home where nothing was chosen: every tier follows the chat or the checks, at their levels.
+// Hobkin's tiers on a home where nothing was chosen: every tier follows the chat or the checks, at their levels.
 const UNCHOSEN: HostTiers = {
   lead: { model: null, effort: 'medium' },
   tiers: {

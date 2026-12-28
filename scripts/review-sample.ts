@@ -4,7 +4,7 @@
  *   node scripts/review-sample.ts              write the sample review and the stress review
  *   node scripts/review-sample.ts --request    print what the model would be sent, to write the model pass from
  *
- * The sample is one real hobkin commit. hobkin commits carry no spec, so the spec in the sample folder was
+ * The sample is one real Hobkin commit. Hobkin commits carry no spec, so the spec in the sample folder was
  * written after the fact, and the model pass there was written by hand. Both are sample input: the review
  * is built from them and from the commit's bytes by the same passes the host will run.
  * It can be run again at any time and writes the same files.
@@ -20,7 +20,7 @@ import { gitReader } from './review-git.ts'
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 const SAMPLE = path.join(ROOT, 'ui/src/features/review/sample')
-// hobkin's history is part of this repository's, so the sample commit is read from here.
+// Hobkin's history is part of this repository's, so the sample commit is read from here.
 const REPOSITORY = process.env.HOBKIN_REPOSITORY ?? ROOT
 /** "Say what the main agent is doing, above the input": nine files, code and tests, about fifteen units. */
 const COMMIT = '7d02c99f8c61be4291e0c2046d29787cbc1c010a'
@@ -53,7 +53,7 @@ async function buildSample(printRequest: boolean) {
     spec: { path: specPath, text: specText },
     readHead: (file) => git.text(commit.hash, file),
   })
-  draft.notices.push(`Sample data. This review was built from hobkin commit ${commit.hash.slice(0, 7)}. Its spec was written after the fact and its story by hand.`)
+  draft.notices.push(`Sample data. This review was built from Hobkin commit ${commit.hash.slice(0, 7)}. Its spec was written after the fact and its story by hand.`)
 
   if (printRequest) {
     console.log(JSON.stringify(modelRequest(draft), null, 2))

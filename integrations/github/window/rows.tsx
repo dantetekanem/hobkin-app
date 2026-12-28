@@ -433,7 +433,7 @@ function AiReview({ id, ai, live, title }: { id: string; ai: PullAi; live: boole
 
 /**
  * An issue, with why it is on the list: assigned to the user, opened by them, or both. It opens on github.com. On its
- * right, Add to queue files it as work on the project whose repository it is in, and once hobkin has work filed for it
+ * right, Add to queue files it as work on the project whose repository it is in, and once Hobkin has work filed for it
  * a chip says where that work stands. Close issue closes it on GitHub, after a second click.
  */
 export function IssueRow({ issue, live, now, ...placed }: Placed & { issue: GitHubIssue; live: boolean; now: number }) {
@@ -492,7 +492,7 @@ const CHIP_ICON: Record<string, LucideIcon> = {
 const CHIP = 'inline-flex h-7 items-center gap-1.5 rounded-full px-3 font-heading text-[13px] font-medium whitespace-nowrap'
 
 /**
- * What a chip's tooltip says of the item hobkin filed for an issue. A merged one reads Done, so its tooltip says it merged, and one whose
+ * What a chip's tooltip says of the item Hobkin filed for an issue. A merged one reads Done, so its tooltip says it merged, and one whose
  * deploy is still to hold says why GitHub lists the issue open.
  */
 function filedWords({ state, project, item, deploy }: IssueWork): string {
@@ -501,7 +501,7 @@ function filedWords({ state, project, item, deploy }: IssueWork): string {
   const merged = `Merged on ${project} as ${item}.`
   const deployStillToHold = Boolean(deploy) && deploy !== 'live'
   if (!deployStillToHold) return merged
-  return `${merged} ${project} deploys, so hobkin closes the issue once a deploy that carries it held.`
+  return `${merged} ${project} deploys, so Hobkin closes the issue once a deploy that carries it held.`
 }
 
 /** Its pull request's address, to open while it is open and once it merged. */
@@ -532,10 +532,10 @@ const MENU_LABELS: Record<IssueMenuItem, string> = {
 }
 
 /**
- * Where an issue's work stands: Add to queue while hobkin has nothing filed for it, and then a chip that says what it
- * waits on. Right after Add to queue the chip says so, with hobkin's whole answer in its tooltip. A chip whose item the
+ * Where an issue's work stands: Add to queue while Hobkin has nothing filed for it, and then a chip that says what it
+ * waits on. Right after Add to queue the chip says so, with Hobkin's whole answer in its tooltip. A chip whose item the
  * Work screen shows opens it there, where the user can act on it, and a PR's chip comes with the PR's link. Once that
- * work is over, Work on it again files a follow-up, and what hobkin answers shows under it. A refusal says why, in a
+ * work is over, Work on it again files a follow-up, and what Hobkin answers shows under it. A refusal says why, in a
  * line or two. The ⋯ menu at the end of the first line holds every action the row has.
  */
 function IssueWorkStanding({ issue, live, close }: { issue: GitHubIssue; live: boolean; close: IssueClose }) {
@@ -550,7 +550,7 @@ function IssueWorkStanding({ issue, live, close }: { issue: GitHubIssue; live: b
   const filingAgain = useWorkUi((state) => Boolean(state.busy[againAt]))
   const again = useWorkUi((state) => state.said[againAt])
   const armed = useStore(close, (state) => state.armed)
-  // Once hobkin filed the follow-up, which reaches the page with its next view, it is not offered twice.
+  // Once Hobkin filed the follow-up, which reaches the page with its next view, it is not offered twice.
   const offer = again?.tone === 'done' ? null : workAgain(work)
 
   const chip = work ? issueChip(work, placeOnWork(shown, work.slug, work.item), added) : added ? JUST_ADDED : null
@@ -623,7 +623,7 @@ function IssueWorkStanding({ issue, live, close }: { issue: GitHubIssue; live: b
   )
 }
 
-/** What hobkin said of a press on the row, in a line or two: its answer, or why it refused. */
+/** What Hobkin said of a press on the row, in a line or two: its answer, or why it refused. */
 function SaidLine({ said }: { said: HobkinSaid }) {
   const refused = said.tone === 'refused'
   return (
@@ -680,7 +680,7 @@ function useIssueClose(issue: GitHubIssue, live: boolean): IssueClose {
 /**
  * Close issue, confirmed in place as a verdict in Review is (`issue-close.ts`): the first click turns the button into
  * "Click again to close" for ten seconds, a line along its foot running out over them, with the reason to close it
- * as, Completed or Not planned, and what becomes of hobkin's item for it. The second click closes it through the
+ * as, Completed or Not planned, and what becomes of Hobkin's item for it. The second click closes it through the
  * host's gh; Escape, leaving the button or the ten seconds running out take the first click back. With no host it
  * answers that this is sample data.
  */

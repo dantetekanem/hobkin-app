@@ -27,10 +27,10 @@ Your trail: `{{trail}}`. {{fix}}{{patch}}
 
 Compile the run of {{name}}. It {{ended}}. Write the report to `{{report}}`.
 
-What hobkin counted:
+What Hobkin counted:
 {{facts}}
 
-Unfinished work hobkin saved as patches, which is not in the branch:
+Unfinished work Hobkin saved as patches, which is not in the branch:
 {{unfinished}}
 
 ## final

@@ -5,8 +5,8 @@ import { askRunning, TURN_TOKEN } from './hobkin-tell.mjs';
 
 /**
  * `hobkin review`: how a review's own agent reads and acts on its review from its turn's shell (the client's
- * `_specs/086-review-rework`). A durable hobkin has no client tool, so the command hands the request to the running
- * hobkin, whose host answers it only for the review that hobkin is the agent of. Which hobkin asks is never typed: the
+ * `_specs/086-review-rework`). A durable Hobkin has no client tool, so the command hands the request to the running
+ * Hobkin, whose host answers it only for the review that Hobkin is the agent of. Which Hobkin asks is never typed: the
  * host names it from the turn's token (`HOBKIN_TURN`).
  */
 
@@ -50,7 +50,7 @@ export function reviewActionGuidance(root, hobkin) {
 
 const TOKEN = /^[0-9a-f]{32}$/;
 const MOST_INPUT = 16384;
-const OUTSIDE = "Nothing was done: hobkin review works only inside a durable hobkin's turn, which tells hobkin who is asking.";
+const OUTSIDE = "Nothing was done: hobkin review works only inside a durable Hobkin's turn, which tells Hobkin who is asking.";
 
 async function readAll(input) {
   const pieces = [];

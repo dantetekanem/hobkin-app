@@ -74,7 +74,7 @@ test('a work pair names what approval does and does not guess when the step is u
   assert.equal(pair(['land', 'unknown']), 'Get the next two moving')
 })
 
-test('a manual deadline remains visible without implying hobkin will answer for the user', () => {
+test('a manual deadline remains visible without implying Hobkin will answer for the user', () => {
   const deadline = '2026-11-09T12:00:00Z'
   const now = Date.parse('2026-11-09T10:00:00Z')
   const make = (over: Partial<ActionItem>) => waiting([item('timed', { deadline, reversible: true, recommended: 'yes', ...over })], emptyQueue)[0]!
@@ -95,6 +95,8 @@ test('a deferred question uses its own ask and never invents a recommendation or
   const question = { id: 'deferred', from: 'hobkin', question: 'Which calendar should I use?', choices: CHOICES }
   const [row] = waiting([], defer(raise(emptyQueue, question), question.id))
   assert.deepEqual(decisionBrief(row!), { call: question.question, reason: null, risk: null })
+  assert.equal(row!.from, 'Hobkin')
+  assert.equal(row!.question.from, 'hobkin')
 })
 
 test('lists waiting items and counts them', () => {
@@ -146,7 +148,7 @@ test('an item asks the way a question does', () => {
   assert.equal(asked.question, 'storefront: Fix the login redirect loop')
   assert.equal(asked.tldr, 'storefront: Fix the login redirect loop · safe · 42 lines Risk: Expired sessions return to the page they came from. Undo: Revert the merge commit.')
   assert.deepEqual(asked.choices, merge.choices, 'with every choice it has')
-  assert.equal('recommended' in asked, false, 'nothing is recommended unless hobkin said so')
+  assert.equal('recommended' in asked, false, 'nothing is recommended unless Hobkin said so')
 
   // So is one long line, such as the detail of a to-do a routine filed.
   const detail = 'The registrar sent three reminders and the card on file expired in October, so the renewal will not go through by itself.'
@@ -162,14 +164,14 @@ test('an item asks the way a question does', () => {
   assert.equal(toQuestion(item('a', { changed: 'It now arrives twice a day.' })).tldr, 'Changed: It now arrives twice a day.')
   assert.equal(toQuestion(item('a', { from: '' })).from, 'hobkin')
 
-  // The sheet shows a reason under hobkin's pick. With no pick to hang it on, it goes with the summary, so it is not lost.
+  // The sheet shows a reason under Hobkin's pick. With no pick to hang it on, it goes with the summary, so it is not lost.
   const reasoned = toQuestion(item('a', { why: 'It has not been opened in 9 weeks.' }))
   assert.equal('why' in reasoned, false)
   assert.equal(reasoned.tldr, 'It has not been opened in 9 weeks.')
   assert.equal('recommended' in toQuestion(item('a', { recommended: 'maybe' })), false, 'a pick that is not one of its choices is no pick')
 })
 
-test("hobkin's pick comes first, so 1 answers with it, and the card keeps what it says of itself", () => {
+test("Hobkin's pick comes first, so 1 answers with it, and the card keeps what it says of itself", () => {
   const always = { value: 'always', label: 'Always: From now on, unsubscribe from newsletters nobody opens.' }
   const card = item('a', {
     choices: [...CHOICES, { value: 'later', label: 'Ask me next week' }],
@@ -256,7 +258,7 @@ test('a finished branch offers its review', () => {
   assert.deepEqual(rows.map(({ branch }) => branch), [false, true])
 })
 
-test('a row carries hobkin\'s pick and its links', () => {
+test('a row carries Hobkin\'s pick and its links', () => {
   const [row] = waiting(
     [
       item('a', {

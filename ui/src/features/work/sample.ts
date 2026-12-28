@@ -5,13 +5,13 @@ import { clockTime } from '../reports/time.ts'
 
 /**
  * Work mode for a window with no host, in the shape the host sends (`shared/protocol/work.ts`), with the words
- * hobkin uses. The projects are the frame's sample projects, and two of the finished changes are the sample GitHub
- * pull requests, so a card can show where its PR stands. Nothing here came from hobkin.
+ * Hobkin uses. The projects are the frame's sample projects, and two of the finished changes are the sample GitHub
+ * pull requests, so a card can show where its PR stands. Nothing here came from Hobkin.
  */
 
 const HOUR_MS = 3_600_000
 
-/** hobkin's words for a group of finished work (`groupWords` in its `src/cli/work/groups.mjs`), for the sample alone. */
+/** Hobkin's words for a group of finished work (`groupWords` in its `src/cli/work/groups.mjs`), for the sample alone. */
 const GROUP_WORDS = {
   merge: {
     name: 'Ready to merge',
@@ -33,7 +33,7 @@ const GROUP_WORDS = {
   },
 } as const
 
-/** What a group's page lists, numbered in the order the rows go, under their projects (`groupPlan` in hobkin). */
+/** What a group's page lists, numbered in the order the rows go, under their projects (`groupPlan` in Hobkin). */
 function planOf(name: 'merge' | 'refresh', changes: readonly FinishedChange[]): GroupPlan {
   const projects: GroupPlan['projects'] = []
   changes.forEach((change, index) => {
@@ -47,7 +47,7 @@ function planOf(name: 'merge' | 'refresh', changes: readonly FinishedChange[]): 
   return { name: GROUP_WORDS[name].name, about: GROUP_WORDS[name].about, projects }
 }
 
-/** A group of the sample, with hobkin's words for however many changes it holds. */
+/** A group of the sample, with Hobkin's words for however many changes it holds. */
 export function groupOf(name: FinishedGroupName, changes: FinishedChange[]): FinishedGroup {
   if (name === 'needs') return { name, heading: 'Needs you', why: null, action: null, changes }
   // The host's words for what runs left for the user (`host/src/work-items.ts`).
@@ -239,7 +239,7 @@ const NEEDS: FinishedChange[] = [
     head: sha('c0ffee12'),
     pr: null,
     about: 'The cart lived in three files that each kept part of its state. It is one module now, with one place that writes it.',
-    // A long proof, which hobkin sends whole up to 2000 characters (`LONGEST_PROOF` in its `src/cli/work/reads.mjs`): two lines show, and all of it on Show all.
+    // A long proof, which Hobkin sends whole up to 2000 characters (`LONGEST_PROOF` in its `src/cli/work/reads.mjs`): two lines show, and all of it on Show all.
     proof:
       'pnpm test: 214 pass, with new tests for adding, removing and merging cart lines in the one module. pnpm typecheck passes. Checkout was run by hand with a guest and a signed-in customer: the totals, the shipping and the saved cart matched before and after the move. The three files that each kept part of the cart are gone, and nothing imports them any more. A cart saved by the old code loads in the new module, checked against a copy of 120 carts from last week, with 0 differences.',
     yes: 'It conflicts with the default branch, so it cannot merge until an agent rebases it.',
@@ -403,7 +403,7 @@ const MORE_LEFT: FinishedChange[] = [
   }),
 ]
 
-/** What the user said yes to that an agent is bringing up to date before hobkin merges it. */
+/** What the user said yes to that an agent is bringing up to date before Hobkin merges it. */
 const MERGING = (now: number): MergingRow[] => [
   {
     key: 'billing-api:b71d42',
@@ -540,9 +540,9 @@ function hoursAt(hours: WorkHours, now: number): { open: boolean; opensAt: numbe
 }
 
 /**
- * What holds the sample's work mode and what it sees for the rest of today, for its workload as it stands, in hobkin's
+ * What holds the sample's work mode and what it sees for the rest of today, for its workload as it stands, in Hobkin's
  * words (`holdingOf` in its `src/cli/work/plan.mjs`), so changing a setting with no host changes the line and the
- * forecast as it would with one. A short copy of hobkin's rules, for the sample alone.
+ * forecast as it would with one. A short copy of Hobkin's rules, for the sample alone.
  */
 export function samplePlan(work: WorkState, now = Date.now()): Pick<WorkState, 'holding' | 'outlook'> {
   const workload = work.workload ?? SAMPLE_WORKLOAD
@@ -578,7 +578,7 @@ export function samplePlan(work: WorkState, now = Date.now()): Pick<WorkState, '
   }
 }
 
-/** How long ago hobkin last wrote each sample change's item, in hours: the oldest needs the user and has waited a day. */
+/** How long ago Hobkin last wrote each sample change's item, in hours: the oldest needs the user and has waited a day. */
 const WRITTEN_HOURS_AGO: Record<string, number> = {
   'storefront:d2c4e8': 26,
   'docs-site:a7f3b9': 9,
@@ -591,7 +591,7 @@ const WRITTEN_HOURS_AGO: Record<string, number> = {
 
 const SCORE_NAMES = ['coverage', 'proof', 'deploy and data', 'visibility', 'rollback'] as const
 
-/** The five scores hobkin's review gave some of the sample's changes, in the card's order. Changes not listed here are not scored. */
+/** The five scores Hobkin's review gave some of the sample's changes, in the card's order. Changes not listed here are not scored. */
 const SAMPLE_SCORES: Record<string, { kind: string; scores: [number, number, number, number | null, number]; floor?: number }> = {
   'billing-api:5e7c21': { kind: 'Bug fix', scores: [9, 9, 9, 8, 10] },
   'storefront:4c9e21': { kind: 'Feature', scores: [9, 8, 9, 8, 9] },

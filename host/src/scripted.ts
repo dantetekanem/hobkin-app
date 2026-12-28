@@ -8,12 +8,12 @@ import { loadPiAi, loadPiCodingAgent, type PiEventStream } from './pi.ts'
 
 /**
  * The development model. It is Pi's real session, with its storage, steering queue and events, and only the
- * call to a provider replaced by a script. hobkin's own tests replace the same call (`test/cli-conversation-controls.test.mjs`).
+ * call to a provider replaced by a script. Hobkin's own tests replace the same call (`test/cli-conversation-controls.test.mjs`).
  * Nothing here reads a credential or opens a connection.
  */
 
 export interface ScriptedCall {
-  /** The newest user message, with any note hobkin put ahead of the user's words. */
+  /** The newest user message, with any note Hobkin put ahead of the user's words. */
   prompt: string
   /** The images that came with it, as the model gets them: base64 and a type. */
   images: { mimeType: string; data: string }[]
@@ -47,7 +47,7 @@ export interface ScriptedOptions {
   reply?: (call: ScriptedCall) => ScriptedReply | Promise<ScriptedReply>
   /**
    * Tools the app adds to the scripted child's session: the captured client tool, the only tool it can run. A main
-   * answered by an injected reply runs in this process with hobkin's own tools instead, which the reply calls only
+   * answered by an injected reply runs in this process with Hobkin's own tools instead, which the reply calls only
    * when a test says so.
    */
   tools?: readonly SessionTool[]
@@ -77,10 +77,10 @@ const MARKDOWN_SAMPLE = [
 
 const SLOW_TEXT = 'This reply arrives slowly, one word at a time, so there is time to scroll up, send another message to steer it, or stop it.'
 
-/** The last thing the user typed, which follows any note hobkin sent ahead of it. */
+/** The last thing the user typed, which follows any note Hobkin sent ahead of it. */
 const typedPart = (prompt: string) => prompt.trim().split('\n').at(-1)?.trim() ?? ''
 
-/** Words for a provider, as someone asking hobkin to connect it would say them. */
+/** Words for a provider, as someone asking Hobkin to connect it would say them. */
 const PROVIDER_WORDS: [words: RegExp, id: string, name: string][] = [
   [/\b(claude|anthropic)\b/, 'anthropic', 'Anthropic'],
   [/\b(chatgpt|openai|codex)\b/, 'openai', 'OpenAI'],
@@ -119,7 +119,7 @@ export function builtInReply({ prompt, images, toolResult }: ScriptedCall): Scri
   if (toolResult) return afterTool(toolResult, lower)
   if (images.length) return { text: `The scripted model got ${images.length === 1 ? '1 image' : `${images.length} images`} with: "${typed.slice(0, 200)}".`, chunkMs: 30 }
 
-  // The script uses the app's `client` tool the way a real model would, for the two things hobkin helps set up.
+  // The script uses the app's `client` tool the way a real model would, for the two things Hobkin helps set up.
   const connect = connectCue(lower)
   if (connect) return { text: '', toolCall: { name: 'client', arguments: { action: 'run', name: 'signin.start', args: { provider: connect[1] } } } }
   if (listCue(lower)) return { text: '', toolCall: { name: 'client', arguments: { action: 'run', name: 'models.list' } } }
@@ -130,7 +130,7 @@ export function builtInReply({ prompt, images, toolResult }: ScriptedCall): Scri
   if (cue === 'think') return { thinking: 'Weighing what to say.', text: 'That took a moment of thought.', chunkMs: 60 }
 
   return {
-    text: `This is the scripted model, so nothing was spent. You said: "${typed.slice(0, 200)}". Try "markdown", "slow", "hold", "think" or "fail" to see how the conversation handles each, or "connect my Claude subscription" and "which providers are connected" to see hobkin use the app.`,
+    text: `This is the scripted model, so nothing was spent. You said: "${typed.slice(0, 200)}". Try "markdown", "slow", "hold", "think" or "fail" to see how the conversation handles each, or "connect my Claude subscription" and "which providers are connected" to see Hobkin use the app.`,
     chunkMs: 30,
   }
 }
@@ -226,9 +226,9 @@ async function play(stream: PiEventStream, message: ScriptedMessage, reply: Prom
 }
 
 export interface ScriptedModel {
-  /** hobkin's `createMain`: its own Pi session, answered by the script. */
+  /** Hobkin's `createMain`: its own Pi session, answered by the script. */
   createMain: (options: MainSessionOptions) => Promise<MainSession>
-  /** The same seam for any other session hobkin opens in this process. */
+  /** The same seam for any other session Hobkin opens in this process. */
   dependencies: { agentDir: string; createSession: (options: Record<string, unknown>) => Promise<{ session: unknown }> }
   /** The job runner for routines and work. It runs nothing and says so. */
   runHarness: (request: HarnessRequest) => Promise<unknown>
@@ -314,7 +314,7 @@ export async function createScriptedModel(root: string, { reply, tools = [] }: S
   let factory: ReturnType<typeof createScriptedSessionFactory> | undefined
   const dependencies: ScriptedModel['dependencies'] = {
     agentDir,
-    // hobkin refuses a main session whose tools differ from the ones it gave, so they pass through as they are.
+    // Hobkin refuses a main session whose tools differ from the ones it gave, so they pass through as they are.
     createSession: async options => {
       const pi = await loadPiCodingAgent()
       factory ??= createScriptedSessionFactory(agentDir, reply)

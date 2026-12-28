@@ -7,7 +7,7 @@ const SENT_AT = Date.parse('2026-11-13T03:34:40Z')
 const turn = (startedAt: string): RunSummary => ({ id: 'turn', kind: 'main', title: 'Conversation', state: 'running', startedAt })
 const workAgent: RunSummary = { id: 'work:rpsleague:do', kind: 'background', title: 'rpsleague', state: 'running', startedAt: '2026-11-13T03:29:13Z' }
 
-test('a message sent while hobkin compacts the conversation, with no turn running, waits behind the compaction', () => {
+test('a message sent while Hobkin compacts the conversation, with no turn running, waits behind the compaction', () => {
   const snapshot: WireSnapshot = { busy: true, context: { compacting: true }, runs: [workAgent] }
 
   assert.equal(heldBy(snapshot, SENT_AT), 'compacting')

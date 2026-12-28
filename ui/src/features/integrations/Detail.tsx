@@ -237,9 +237,9 @@ function Effect({ effect }: { effect: ServerTool['effect'] }) {
 function CanDo({ server }: { server: ConfiguredServer }) {
   const reads = server.tools.filter((tool) => tool.effect === 'reads').length
   return (
-    <Block label="What hobkin can do with it">
+    <Block label="What Hobkin can do with it">
       <p className="text-[13px] text-muted-foreground">
-        hobkin knows a server by its tools: {reads} that read, and {server.tools.length - reads} that change something.
+        Hobkin knows a server by its tools: {reads} that read, and {server.tools.length - reads} that change something.
       </p>
     </Block>
   )

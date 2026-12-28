@@ -18,7 +18,7 @@ The user, 2026-12-03: "why some tests do not run? we need a better way of coveri
 
 ## What the data showed (2026-12-03)
 
-Across the 333 change reviews kept in the home (286 of hobkin's own changes, 47 pull requests), 985 changed parts ended with no known proof (`unknown`). Their recorded reasons:
+Across the 333 change reviews kept in the home (286 of Hobkin's own changes, 47 pull requests), 985 changed parts ended with no known proof (`unknown`). Their recorded reasons:
 
 - About 560: "the test command could not start here", for a package or gem the review's checkout did not have: `sassc` (221), `fastpriorityqueue` (131), `@earendil-works/pi-coding-agent` (110), `rack`, `sprockets-rails`, `puma`, `httparty`. The review's checkout (`client/review-trees/<project>`) links the project folder's top-level `node_modules` and installs nothing, so a dependency the change adds or updates, a nested package's own `node_modules` (hobkin-app's `packages/hobkin`), and gems not yet installed in the project's Ruby are missing.
 - About 230: "no definition was mapped, so no test was looked for".
@@ -42,7 +42,7 @@ Across the 333 change reviews kept in the home (286 of hobkin's own changes, 47 
 
 ### Tests in CI
 
-- For a review whose commit is on GitHub with completed GitHub Actions checks (a pull request, or hobkin's own change once its branch has a pull request), the review reads each completed job's log at that commit and the workflow file that ran it.
+- For a review whose commit is on GitHub with completed GitHub Actions checks (a pull request, or Hobkin's own change once its branch has a pull request), the review reads each completed job's log at that commit and the workflow file that ran it.
 - From a log, it takes which test files ran and how each went, from the runner's own output: Bun's and Node's per-file results, Jest's and Vitest's `PASS` and `FAIL` lines, Minitest's and RSpec's summary and the files its failures name. A job that ran a whole suite with no file filter and passed counts every test file of that runner as passed.
 - A test file that ran in CI reads "Passed in CI (javascript-tests)" or "Failed in CI", with the run's link. A changed part whose own tests passed only in CI is `ci-passed`, as today: worth a look, never safe, because CI shows the tests ran, not which lines they reach.
 - Only the user's own access reads logs, through gh. A log over 5 MB is read from its end. Logs are read once per job and kept beside the review.

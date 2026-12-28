@@ -26,13 +26,13 @@ test('refuses the real home without --home', async (t) => {
 
   // A development home that is the real home under another name is refused.
   symlinkSync(realHome, join(repoRoot, '.dev-home'))
-  assert.throws(() => resolveHome(place), /real hobkin home.*--home/s)
+  assert.throws(() => resolveHome(place), /real Hobkin home.*--home/s)
 
   // Naming the real home is allowed, and the host says which home it is using.
   const named = resolveHome({ ...place, home: realHome })
   assert.equal(named.root, realHome)
   assert.equal(named.real, true)
-  assert.match(named.notice ?? '', /real hobkin home/)
+  assert.match(named.notice ?? '', /real Hobkin home/)
   assert.equal(resolveHome({ ...place, home: elsewhere, env: { HOBKIN_HOME: elsewhere } }).real, true, 'HOBKIN_HOME names a real home too')
   assert.equal(resolveHome({ ...place, home: join(base, 'another') }).real, false)
 
@@ -44,7 +44,7 @@ test('refuses the real home without --home', async (t) => {
 
   // The whole host, started the way the shell starts it: the line is printed before anything opens.
   const host = await runHostProcess(t, ['--home', realHome], { HOME: userHome })
-  assert.match(host.output(), /Using the real hobkin home at .*\.hobkin/)
+  assert.match(host.output(), /Using the real Hobkin home at .*\.hobkin/)
 })
 
 test('--origin adds one page on this Mac, and a host on the real model is refused it by default', (t) => {
@@ -91,7 +91,7 @@ test('a live host talks to --origin only on a throwaway home and a throwaway Pi 
 
   assert.equal(verdict(throwawayHome, ownPi), null, 'a throwaway home and a throwaway Pi folder')
 
-  assert.match(verdict(realHome, ownPi) ?? '', /is the real hobkin home/)
+  assert.match(verdict(realHome, ownPi) ?? '', /is the real Hobkin home/)
   assert.match(verdict(null, ownPi) ?? '', /Name a new folder with --home/)
   assert.match(verdict(throwawayHome, {}) ?? '', /Set PI_CODING_AGENT_DIR/)
   assert.match(verdict(throwawayHome, { PI_CODING_AGENT_DIR: '' }) ?? '', /Set PI_CODING_AGENT_DIR/, 'empty is unset, as Pi reads it')

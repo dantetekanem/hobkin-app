@@ -5,7 +5,7 @@ export const MERGE_COMMIT = 'f'.repeat(40);
 export const USER = 'the-user';
 
 /**
- * The code host as a test plays it, for one pull request of hobkin's own: what the survey lists, what a fresh read of it says, its required
+ * The code host as a test plays it, for one pull request of Hobkin's own: what the survey lists, what a fresh read of it says, its required
  * checks, the signed-in user, and a merge that records how it was asked for. Nothing reaches a real host.
  */
 export function codeHost({ number, branch, head, baseRefOid }) {

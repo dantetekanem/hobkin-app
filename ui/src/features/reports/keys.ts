@@ -3,7 +3,7 @@
  * go in, and what the screen should do comes out. `ReportsScreen.tsx` reads the page and carries the answer out.
  *
  * Tab and the Command keys are the frame's (`app/key-map.ts`). Up and Down between controls are the walk
- * every screen shares (`app/stops.ts`). The rest follows hobkin's terminal app: Enter reads, `/` searches,
+ * every screen shares (`app/stops.ts`). The rest follows Hobkin's terminal app: Enter reads, `/` searches,
  * `r` replies, Escape steps back.
  */
 

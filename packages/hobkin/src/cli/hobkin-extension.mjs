@@ -35,7 +35,7 @@ function recognizeHandshakeFailure(pi) {
   });
 }
 
-/** hobkin's memories for the prompt. A host from before has none to give, and that costs the index, never the turn. */
+/** Hobkin's memories for the prompt. A host from before has none to give, and that costs the index, never the turn. */
 async function memoriesSection(ctx) {
   try {
     const index = await callBridge(ctx, { op: 'memories' });
@@ -71,7 +71,7 @@ export default function hobkin(pi) {
   pi.registerTool(ownedTool);
   // Ahead of the prompt below, so a Pi that takes that prompt whole from it still has the list of skills load_skill words.
   tools.push(loadSkill(pi));
-  // hobkin's part of the prompt goes to Pi as sections of their own where Pi gives them (`applyHobkinSections`).
+  // Hobkin's part of the prompt goes to Pi as sections of their own where Pi gives them (`applyHobkinSections`).
   pi.on('before_agent_start', async (event, ctx) => {
     const persona = await callBridge(ctx, { op: 'persona' });
     const sections = [

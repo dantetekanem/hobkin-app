@@ -65,7 +65,7 @@ const focusEnclosingBoard = (from: Element) => from.closest<HTMLElement>('[data-
  * A page canvas as a real browser (_specs/036-canvas-browser): the bar has Back, Forward, Reload, an address field and
  * Open in the browser, and the page shows in a native webview the shell lays exactly over the page area. Close is in the
  * menu's canvas group (040-canvas-board). A native view draws over everything, so it hides whenever anything covers the
- * area or the canvas is leaving. What the user browses to stays here: hobkin's canvas keeps the page hobkin showed.
+ * area or the canvas is leaving. What the user browses to stays here: Hobkin's canvas keeps the page Hobkin showed.
  */
 export function BrowserPane({ owner, agent, browser, url, title, revision, onEscape, onOpenInBrowser }: {
   owner: string
@@ -203,7 +203,7 @@ export function BrowserPane({ owner, agent, browser, url, title, revision, onEsc
   }, [browser])
 
   // Comment on words selected in the page, from the menu the shell draws over them there (097-canvas-selection-comments):
-  // they wait above the message box of the hobkin whose canvas this is, which takes the keyboard. The shell has already
+  // they wait above the message box of the Hobkin whose canvas this is, which takes the keyboard. The shell has already
   // moved the keyboard out of the page. A shell from before it never tells.
   const whose = useRef(owner)
   whose.current = owner

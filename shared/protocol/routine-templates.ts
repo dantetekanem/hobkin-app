@@ -1,13 +1,13 @@
 /**
- * hobkin's routine templates as the Routines screen offers them (010-routines): hobkin's own and the user's own, one
- * per name, the user's winning, as `listTemplates` in hobkin's `src/cli/routine-templates.mjs` reads them. Where a
+ * Hobkin's routine templates as the Routines screen offers them (010-routines): Hobkin's own and the user's own, one
+ * per name, the user's winning, as `listTemplates` in Hobkin's `src/cli/routine-templates.mjs` reads them. Where a
  * template lives on this Mac stays in the host.
  */
 
 export interface RoutineTemplateRow {
   id: string
   version: number
-  /** hobkin's own, or one in the user's routines/templates folder. */
+  /** Hobkin's own, or one in the user's routines/templates folder. */
   source: 'hobkin' | 'yours'
   title: string
   summary: string

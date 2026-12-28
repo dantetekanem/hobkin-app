@@ -41,7 +41,7 @@ const hobkin: HobkinSummary = {
   id: 'a1b2c3d4', title: 'Fix the tests', cwd: '/tmp', engine: { kind: 'tier', tier: 'mid' }, state: 'working', turns: 2, run: 'hobkin:a1b2c3d4:2',
   last: null, waiting: null, createdAt: '2026-11-25T09:00:00.000Z',
 }
-// The main chat, a run and a durable hobkin, each in a turn that can be stopped.
+// The main chat, a run and a durable Hobkin, each in a turn that can be stopped.
 hostStore.setState({
   home: '/h', epoch: 1, link: 'open', owner: { state: 'live', limits: { images: 4, imageBytes: 1 } },
   snapshot: { stopControls: { home: '/h', epoch: 'e', targets: [turn('main', 'turn:A'), turn('run', 'once:recap'), turn('run', hobkin.run!)] }, hobkins: [hobkin] },
@@ -111,7 +111,7 @@ function agentBox(agent: TalkAgent, draft: string) {
 
 const agents: [string, TalkAgent, string][] = [
   ['a run', { kind: 'run', run: 'once:recap' }, 'once:recap'],
-  ['a durable hobkin', { kind: 'hobkin', id: hobkin.id }, hobkin.run!],
+  ['a durable Hobkin', { kind: 'hobkin', id: hobkin.id }, hobkin.run!],
 ]
 for (const [who, agent, run] of agents) {
   test(`in ${who}'s talk box Stop stops its turn, and each other entry sends the words as its key does in that box`, async () => {

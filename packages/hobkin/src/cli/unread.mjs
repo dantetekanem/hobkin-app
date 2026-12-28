@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import { atomicJson } from './config.mjs';
 
 /**
- * What the user sent that the main agent never read, kept when hobkin closes or crashes, so it can go back into the window's input
- * when hobkin opens again (014-continuity A11). hobkin never sends these words to the model by itself.
+ * What the user sent that the main agent never read, kept when Hobkin closes or crashes, so it can go back into the window's input
+ * when Hobkin opens again (014-continuity A11). Hobkin never sends these words to the model by itself.
  */
 const fileOf = root => join(root, 'runtime', 'unread.json');
 // Far more than ever waits in one turn, so a file nobody takes stays small.

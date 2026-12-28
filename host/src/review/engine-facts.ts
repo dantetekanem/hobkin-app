@@ -283,7 +283,7 @@ export function withEngineFacts(review: Review, facts: EngineFacts, files: reado
       delete node.testError
       node.status = ci.outcome
       node.ranIn = { place: 'ci', job: ci.job, url: ci.url }
-      const went = `It ${ci.outcome} in CI (${ci.job}) at the change's commit; hobkin did not run it here.`
+      const went = `It ${ci.outcome} in CI (${ci.job}) at the change's commit; Hobkin did not run it here.`
       node.summary = cleanProse(`${cleanProse(node.summary, PROSE_LIMIT.summary - went.length - 1)} ${went}`, PROSE_LIMIT.summary)
     }
     if (result) {

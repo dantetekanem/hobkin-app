@@ -80,7 +80,7 @@ function enterText(target: Node, value: string): void {
   props.onChange({ currentTarget: target, target })
 }
 function field(root: Node): Node {
-  const found = find(root, node => node.tagName === 'TEXTAREA' && node.attributes['aria-label'] === "hobkin's directions")
+  const found = find(root, node => node.tagName === 'TEXTAREA' && node.attributes['aria-label'] === "Hobkin's directions")
   if (!found) throw Error('Cannot find the mounted directions editor')
   return found
 }

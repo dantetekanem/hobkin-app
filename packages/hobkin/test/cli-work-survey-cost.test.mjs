@@ -217,7 +217,7 @@ test('hobkin work sync with a project it does not know says so', async t => {
   await assert.rejects(runWorkCommand(h.root, ['sync', 'nope']), /Unknown project: nope/);
 });
 
-test('hobkin work sync with a goal, or a project hobkin does not work on, says there is nothing to survey', async t => {
+test('hobkin work sync with a goal, or a project Hobkin does not work on, says there is nothing to survey', async t => {
   const h = workspace(t);
   const novel = join(h.base, 'novel');
   mkdirSync(novel);
@@ -226,7 +226,7 @@ test('hobkin work sync with a goal, or a project hobkin does not work on, says t
   proposeProject(h.root, { name: 'web', path: repository(h.base, 'web'), level: 'casual' });
 
   await assert.rejects(runWorkCommand(h.root, ['sync', 'novel']), /novel is a goal/);
-  await assert.rejects(runWorkCommand(h.root, ['sync', 'web']), /web is not a project hobkin works on/);
+  await assert.rejects(runWorkCommand(h.root, ['sync', 'web']), /web is not a project Hobkin works on/);
 });
 
 test('two surveys of one home take turns', async t => {

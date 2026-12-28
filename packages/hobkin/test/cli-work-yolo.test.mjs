@@ -41,7 +41,7 @@ const allReady = (change = {}) => ({
   ...change,
 });
 
-/** A part a readiness run set up on a branch of its own, for hobkin to open a PR for. */
+/** A part a readiness run set up on a branch of its own, for Hobkin to open a PR for. */
 const onBranch = (branch, how) => ({ branch, how, proof: `${how} Shown on ${branch}.` });
 const PR_URL = 'https://example.com/pull/7';
 
@@ -194,7 +194,7 @@ test('rpsleague\'s record: its readiness branch is offered as a PR on its own, a
   assert.deepEqual(statesOf(h, 'rpsleague'), { tests: 'done', errors: 'todo', slowQueries: 'done', performance: 'done', logs: 'done', alerts: 'todo', rollback: 'done', deploy: 'todo', models: 'doing' });
 });
 
-test('each part a readiness run set up goes in a PR hobkin opens, and each step only the user can take is one action item', async t => {
+test('each part a readiness run set up goes in a PR Hobkin opens, and each step only the user can take is one action item', async t => {
   const h = workspace(t);
   setProjectPrMode(h.root, 'api', 'published');
   const origin = withOrigin(h.base, h.checkouts.api);
@@ -592,7 +592,7 @@ test('YOLO mode keeps a report on each project: whether it is ready, the plan, w
 
 ## The plan
 
-- hobkin merges a small change on api by itself once its review rates it 8 or more: performance work, a bug fix, a state machine fix, a package update or a small change.
+- Hobkin merges a small change on api by itself once its review rates it 8 or more: performance work, a bug fix, a state machine fix, a package update or a small change.
 - At most one change merges on api a pass, at the commit its review scored.
 - The main agent deploys each one by its deploy path and watches the monitoring for 30 minutes: bin/deploy from main, undone by bin/deploy rollback.
 - A regression after a deploy stops merges on api until its readiness is checked again.
@@ -613,7 +613,7 @@ Your rate is 8.
 `);
   assert.deepEqual([stateOf(h, due), stateOf(h, underRate)], ['branch', 'branch'], 'a report merges nothing');
 
-  // A project still getting ready says what holds it and what hobkin is doing about it, and what each change would meet once it is ready.
+  // A project still getting ready says what holds it and what Hobkin is doing about it, and what each change would meet once it is ready.
   const web = yoloReportOf(h, 'web').body;
   assert.match(web, /^Useful: YOLO mode is on for web; web is not ready\.\n\n## What holds it\n\n- Its readiness has not been checked yet\.\n\nIts readiness work is queued to run\.\n\n## The plan when active\n/);
   assert.match(web, /- Nothing is deployed until its deploy path is set up\. Its readiness run sets this up\.\n/);
@@ -795,7 +795,7 @@ test('readiness has a models part: each spec on the default branch holds there',
   assert.throws(() => fileItem(h.root, 'api', { ...machine, key: 'machine:other', spec: '../outside.tla' }, NOW), /spec is the model's path/);
   const needs = () => [readinessOf(h.root, 'api').ready, readinessOf(h.root, 'api').needs];
 
-  // A model nobody has checked there yet is hobkin's to check, and holds nothing back; only a broken one does.
+  // A model nobody has checked there yet is Hobkin's to check, and holds nothing back; only a broken one does.
   withSpec(h);
   await survey(h);
   assert.deepEqual(needs(), [true, []]);
@@ -908,7 +908,7 @@ test('readiness waiting for the user\'s yes or running is not started again, clo
   assert.equal(readinessItem(h, 'web'), undefined);
 });
 
-test('the window\'s Run readiness is hobkin\'s own work action, and its run starts at once', async t => {
+test('the window\'s Run readiness is Hobkin\'s own work action, and its run starts at once', async t => {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-yolo-app-')));
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const root = join(base, 'home');

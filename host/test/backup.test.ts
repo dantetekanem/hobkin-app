@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto'
 import { backupName, backupNow, Backups, backupTime, homeContents, leftOut, listBackups, nextRunAt, pruneBackups, readBackupConfig, restoreBackup, writeBackupConfig, zipArchiver, type Archiver } from '../src/backup.ts'
 import { Client, hostFor, temporaryDirectory } from './support.ts'
 
-// Every path here is a temp directory. Nothing touches a real hobkin home.
+// Every path here is a temp directory. Nothing touches a real Hobkin home.
 const AT = Date.UTC(2026, 10, 12, 22, 30, 0)
 
 function home(t: import('node:test').TestContext) {
@@ -228,7 +228,7 @@ test('the commands work through the host, and restore needs its confirmation', a
   assert.equal(archiver.extracted.length, 0)
 })
 
-/** A home with hobkin's own records, and beside them everything a backup leaves out. */
+/** A home with Hobkin's own records, and beside them everything a backup leaves out. */
 function fullHome(t: import('node:test').TestContext) {
   const made = home(t)
   const put = (path: string, text = 'x') => {
@@ -258,14 +258,14 @@ function fullHome(t: import('node:test').TestContext) {
   return { ...made, put, records, leftOutOfIt }
 }
 
-test("a backup holds hobkin's own records, and leaves out working copies, artifacts, run transcripts and indexes", async (t) => {
+test("a backup holds Hobkin's own records, and leaves out working copies, artifacts, run transcripts and indexes", async (t) => {
   const { source, directory, records, leftOutOfIt } = fullHome(t)
   const entry = await backupNow(source, directory, AT)
   const inside = execFileSync('unzip', ['-Z1', join(directory, entry.name)], { encoding: 'utf8' }).split('\n').filter(Boolean)
   for (const path of records) assert.ok(inside.includes(`home/${path}`), `${path} is a record`)
   for (const path of leftOutOfIt) assert.equal(inside.includes(`home/${path}`), false, `${path} is left out`)
   assert.equal(inside.some((name) => /node_modules|review-trees|\.qmd|jobs\//.test(name)), false)
-  // An empty folder hobkin made is a record of nothing, and still comes back.
+  // An empty folder Hobkin made is a record of nothing, and still comes back.
   assert.ok(inside.includes('home/schedules/'))
   // The two files of the running process stay out, as before.
   assert.equal(inside.some((name) => name === 'home/client/host.json' || name.startsWith('home/runtime.lock')), false)
@@ -556,7 +556,7 @@ const gitIn = (cwd: string, ...args: string[]) =>
   execFileSync('git', ['-C', cwd, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' }).trim()
 const archived = (archive: string) => execFileSync('unzip', ['-Z1', archive], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\n').filter(Boolean)
 
-test("hobkin's own clones and every other git checkout in the home stay out, and a tree made after the backup still works after a restore", async (t) => {
+test("Hobkin's own clones and every other git checkout in the home stay out, and a tree made after the backup still works after a restore", async (t) => {
   const { source, directory } = home(t)
   const repo = join(source, 'work/app/repo')
   mkdirSync(repo, { recursive: true })
@@ -654,7 +654,7 @@ function copyingArchiver(base: string, between: (path: string, source: string) =
   }
 }
 
-/** hobkin's store as it is while hobkin runs: its write-ahead log on, with rows in it not yet checkpointed. */
+/** Hobkin's store as it is while Hobkin runs: its write-ahead log on, with rows in it not yet checkpointed. */
 function liveStore(t: TestContext, source: string) {
   mkdirSync(join(source, 'runtime'), { recursive: true })
   const live = new DatabaseSync(join(source, 'runtime/hobkin.sqlite'))
@@ -690,7 +690,7 @@ test('a backup takes each SQLite store whole even when a checkpoint falls while 
   const { base, source, directory } = home(t)
   const { live, write } = liveStore(t, source)
   const archiver = copyingArchiver(base, (path, from) => {
-    // A checkpoint lands just after the store's main file is read, and hobkin writes on.
+    // A checkpoint lands just after the store's main file is read, and Hobkin writes on.
     if (from === source && path === 'runtime/hobkin.sqlite') live.exec('PRAGMA wal_checkpoint(RESTART)'), write(300)
   })
   const entry = await backupNow(source, directory, AT, archiver)
@@ -761,7 +761,7 @@ test('a name zip cannot take, and a file it cannot read, are said, and a restore
   assert.equal(readFileSync(join(notes, 'locked.md'), 'utf8'), 'nobody may read this')
 })
 
-test("only hobkin's own evidence and artifact folders are left out, not the user's folders named like them", () => {
+test("only Hobkin's own evidence and artifact folders are left out, not the user's folders named like them", () => {
   for (const path of ['memory/tax-evidence', 'notes/project.artifacts', 'notes/a/b-evidence', 'reports/x.evidence']) assert.equal(leftOut(path), false, path)
   for (const path of ['runtime/handoffs/job.evidence', 'runtime/handoffs/no-f9f3-evidence', 'runtime/handoffs/job.artifacts', 'runtime/handoffs/job-artifacts', 'work/app/release-1-evidence', 'work/app/prs/1-evidence']) {
     assert.equal(leftOut(path), true, path)

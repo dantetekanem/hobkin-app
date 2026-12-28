@@ -3,7 +3,7 @@ import type { TierModels } from './tier-models.ts'
 
 /**
  * Sample models and tiers, so the lightbox can be used before the host supplies the real ones.
- * The host will send the models Pi reports as available and hobkin's saved tiers (017-model-tiers).
+ * The host will send the models Pi reports as available and Hobkin's saved tiers (017-model-tiers).
  */
 export const sampleModels: ModelChoice[] = [
   { id: 'openai-codex/gpt-6-luna', name: 'gpt-6-luna', provider: 'OpenAI', efforts: ['minimal', 'low', 'medium', 'high', 'xhigh'] },
@@ -25,7 +25,7 @@ export const sampleTiers: TiersConfig = {
   },
 }
 
-/** Other models hobkin may pick from, on the scripted home. */
+/** Other models Hobkin may pick from, on the scripted home. */
 export const sampleOffers: TierModels = {
   fast: [{ name: 'haiku', engine: 'pi', model: 'anthropic/claude-haiku-5-5', effort: 'low' }],
   mid: [{ name: 'sonnet', engine: 'pi', model: 'anthropic/claude-sonnet-5-5', effort: 'medium' }],

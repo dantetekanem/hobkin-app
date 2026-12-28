@@ -24,7 +24,7 @@ function home(t) {
   return root;
 }
 
-/** A running hobkin that knows one durable hobkin's token and answers its memory requests as that hobkin. */
+/** A running Hobkin that knows one durable Hobkin's token and answers its memory requests as that Hobkin. */
 async function runningHobkin(t, root) {
   mkdirSync(join(root, 'runtime'), { recursive: true });
   const release = await lockfile.lock(join(root, 'runtime'), { stale: 300000 });
@@ -35,7 +35,7 @@ async function runningHobkin(t, root) {
       asked.push(request);
       let answer;
       try {
-        if (request?.token !== TOKEN) throw Error('Not a turn hobkin is running now.');
+        if (request?.token !== TOKEN) throw Error('Not a turn Hobkin is running now.');
         answer = { ok: true, value: answerMemoryRequest(root, handler, request, { now: NOW }) };
       } catch (error) {
         answer = { ok: false, error: error.message };
@@ -64,7 +64,7 @@ test('outside a durable turn, hobkin memory reads shared memories from the home 
   await assert.rejects(runMemoryCommand(root, ['get'], { env }), /^Error: Usage: hobkin memory/);
 });
 
-test('the whole list counts as a durable hobkin\'s use inside its turn and as a run\'s outside one', t => {
+test('the whole list counts as a durable Hobkin\'s use inside its turn and as a run\'s outside one', t => {
   const root = home(t);
   const hobkin = memoryHandler(root, { kind: 'hobkin', id: 'a1b2c3d4', title: 'Deploy watcher' }, { now: () => NOW });
   answerMemoryRequest(root, hobkin, { action: 'list' }, { now: NOW, private: true });
@@ -83,7 +83,7 @@ test('outside a durable turn, a save is refused and points at hobkin remember', 
   assert.equal(readMemories(root).memories.length, 2);
 });
 
-test('inside a durable turn, hobkin memory asks the running hobkin, which reads private ones and saves as that hobkin', async t => {
+test('inside a durable turn, hobkin memory asks the running Hobkin, which reads private ones and saves as that Hobkin', async t => {
   const root = home(t);
   const asked = await runningHobkin(t, root);
   const env = { [TURN_TOKEN]: TOKEN };
@@ -94,7 +94,7 @@ test('inside a durable turn, hobkin memory asks the running hobkin, which reads 
   assert.deepEqual(readMemories(root).memories.find(memory => memory.name === 'tax-papers').added.by, { kind: 'hobkin', id: 'a1b2c3d4', title: 'Deploy watcher' });
   assert.match((await runMemoryCommand(root, ['forget', 'tax-papers'], { env, waitMs: 3000 })).text, /^Forgot "tax-papers"/);
   assert.deepEqual(asked.map(request => [request.token, request.action]), [[TOKEN, 'get'], [TOKEN, 'list'], [TOKEN, 'add'], [TOKEN, 'forget']]);
-  await assert.rejects(runMemoryCommand(root, ['list'], { env: { [TURN_TOKEN]: 'f'.repeat(32) }, waitMs: 3000 }), /Not a turn hobkin is running now/);
+  await assert.rejects(runMemoryCommand(root, ['list'], { env: { [TURN_TOKEN]: 'f'.repeat(32) }, waitMs: 3000 }), /Not a turn Hobkin is running now/);
 });
 
 test('hobkin memory suggest files an entry in the inbox from the run that typed it', async t => {

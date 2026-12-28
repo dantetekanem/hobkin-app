@@ -61,17 +61,17 @@ const isListed = (current: ReportApp, id: string) =>
 
 export function reportHandlers({ app }: { app: () => ReportApp }): HostHandlers {
   return {
-    // hobkin's own `reports delete`: the report leaves every list, and hobkin's watcher refreshes the snapshot.
+    // Hobkin's own `reports delete`: the report leaves every list, and Hobkin's watcher refreshes the snapshot.
     'report.delete': ({ id }) => {
       const current = app()
-      if (!isListed(current, id)) throw new Unavailable("That report is not in hobkin's list any more.")
+      if (!isListed(current, id)) throw new Unavailable("That report is not in Hobkin's list any more.")
       deleteReports(current.runtime.directory, [id])
       return { id, deleted: true }
     },
     'report.exportPdf': async ({ id, path }) => {
       const current = app()
       const row = listedReports(current).find(report => report.id === id)
-      if (!row) throw new Unavailable("That report is not in hobkin's list any more.")
+      if (!row) throw new Unavailable("That report is not in Hobkin's list any more.")
       const root = current.runtime.directory
       const markdown = readReport(root, id, typeof row.body === 'string' ? row.body : '')
       if (!markdown.trim()) throw new Unavailable('That report has no content to export.')
@@ -94,7 +94,7 @@ export function reportHandlers({ app }: { app: () => ReportApp }): HostHandlers 
     },
     'report.read': ({ id, dwellMs }) => {
       const current = app()
-      if (!isListed(current, id)) throw new Unavailable("That report is not in hobkin's list any more.")
+      if (!isListed(current, id)) throw new Unavailable("That report is not in Hobkin's list any more.")
       current.recordReportRead({ id, dwellMs })
       return { ok: true }
     },
@@ -124,7 +124,7 @@ export function reportHandlers({ app }: { app: () => ReportApp }): HostHandlers 
       for (const id of candidates) current.recordReportRead({ id, dwellMs: READ_MS })
       return { marked: candidates.length }
     },
-    // Short reports (051-short-reports): hobkin keeps the switch in its config.json and reads it for each new report.
+    // Short reports (051-short-reports): Hobkin keeps the switch in its config.json and reads it for each new report.
     'short-reports.read': () => ({ on: readShortReports(app().runtime.directory).on }),
     'short-reports.set': ({ on }) => setShortReports(app().runtime.directory, on),
   }

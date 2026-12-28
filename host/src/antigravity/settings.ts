@@ -9,7 +9,7 @@ import {
 } from '#shared/tiers/antigravity.ts'
 
 /**
- * How hobkin's other agents use Antigravity CLI, and which tiers run there, kept in `<data root>/client/antigravity.json`.
+ * How Hobkin's other agents use Antigravity CLI, and which tiers run there, kept in `<data root>/client/antigravity.json`.
  * Only the window changes it (`outside: true`).
  */
 export class AntigravitySettingsFile {

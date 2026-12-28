@@ -23,7 +23,7 @@ const MOST_PRS = 200;
 const DAY_MS = 24 * 3600000;
 // One survey runs at a time, so a `gh` that never answers would stop every survey after it until Hobkin restarts.
 const GH_TIMEOUT_MS = 2 * 60000;
-// The line hobkin's own commits start with, which says who made them and is never what the change is.
+// The line Hobkin's own commits start with, which says who made them and is never what the change is.
 const ATTRIBUTION = /^\W*\[?\s*made by hobkin\b/i;
 
 /** A commit's summary as a title: its first line that says something, past the attribution line, blank lines and markup. */
@@ -329,7 +329,7 @@ async function holdersOf(repo, sha) {
     .map(line => line.split('\t'));
 }
 
-// A branch a finished item names is that item's work, read like a hobkin branch, so it is no place for other work to have landed.
+// A branch a finished item names is that item's work, read like a Hobkin branch, so it is no place for other work to have landed.
 async function usersBranches(repo, base, named = new Set()) {
   const listed = await gitOrNothing(repo, 'for-each-ref', '--sort=-committerdate', '--format=%(refname:short)%09%(objectname)', 'refs/heads');
   const newestFirst = lines(listed).map(line => {
@@ -554,7 +554,7 @@ async function surveyProject({ repo, trees, previous = {}, now, gh, grades, fini
   const samePatch = await patchLandings({ repo, tip, branches: listed, settling });
   const branches = listed.map(branch => (samePatch.has(branch.name) ? { ...branch, merged: true } : branch));
   const { pulls, unknown: pullsUnknown } = await pullRequests(repo, gh);
-  // Count hobkin heads and explicitly adopted branches whose recorded PR matches the host's URL and head name.
+  // Count Hobkin heads and explicitly adopted branches whose recorded PR matches the host's URL and head name.
   const ownPulls = pulls.filter(pr => pr.headRefName?.startsWith(BRANCH_PREFIX)
     || adoptedPulls.some(item => item.branch === pr.headRefName && item.pr === pr.url));
   // A closed PR leaves its branch as the record of the work, so only an open or merged one speaks for that branch.
@@ -654,7 +654,7 @@ function sameChangeOf(item, { samePatch, tips, before }, items) {
   return { sha: commits[0], sameChange: { commit: commits[0], item: null } };
 }
 
-/** A merge on the remote, so all hobkin can say of it is what its host and the last survey know. A fix on a branch is no change of its own. */
+/** A merge on the remote, so all Hobkin can say of it is what its host and the last survey know. A fix on a branch is no change of its own. */
 function landedElsewhere(item, pull, found, at, items) {
   if (item.kind === SHIP_KIND) return {};
   const { tips, before, beforeByBranch } = found;
@@ -859,7 +859,7 @@ async function releaseBaseBlockers(root, slug, repo, tip, now) {
 
 const strayBrief = branch => `${branch} holds work no item names, so the survey filed this to keep it in sight.`;
 
-/** Nothing waiting stays out of sight, so a hobkin branch no item names gets one, once. An item keeps its branch whatever becomes of it. */
+/** Nothing waiting stays out of sight, so a Hobkin branch no item names gets one, once. An item keeps its branch whatever becomes of it. */
 function adoptStrayBranches(root, slug, { survey }, now) {
   const items = readItems(root, slug);
   const knownBranches = new Set(items.map(item => item.branch).filter(Boolean));
@@ -902,7 +902,7 @@ async function lockSurvey(root) {
  * Only projects still being worked on count, and with `only`, that one project, while the others keep what the last survey said and when. Work that
  * has landed closes its item here, and `settled` names them. Work that cannot merge gets an item, and `filed` names those. A branch nothing named
  * gets an item, and `adopted` names those. What was filed for a backup is dropped, and `retired` names those.
- * This writes only hobkin's own records, and it never writes to a repository.
+ * This writes only Hobkin's own records, and it never writes to a repository.
  */
 export async function surveyUnmerged(root, options = {}) {
   const release = await lockSurvey(root);

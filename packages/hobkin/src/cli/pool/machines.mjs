@@ -6,11 +6,11 @@ import { poolFolder, readJson, stamp, storedJobs, writePrivate } from './jobs.mj
 import { WORKER_BIN, WORKER_OP, checkLinkSpec, createLink, linkWords } from './link.mjs';
 
 /**
- * The machines the user paired with this hobkin (085-compute-pool). `machines.json` holds what the user decided: each
+ * The machines the user paired with this Hobkin (085-compute-pool). `machines.json` holds what the user decided: each
  * machine's link, the worker id it answered with when paired, the token it knows by its hash, the slots the user allows,
  * the projects it may work on and whether it was revoked. Only the user's own commands write it. `contact.json` holds what
  * the coordinator last heard from each, which only the tick writes, so neither can undo the other's change. The tokens stay
- * in this Mac's hobkin home, readable by the user alone, and are never printed.
+ * in this Mac's Hobkin home, readable by the user alone, and are never printed.
  */
 
 const MACHINES = 'machines.json';
@@ -27,7 +27,7 @@ export function pairedCoordinatorId(root) {
   return UUID.test(id ?? '') ? id : null;
 }
 
-/** This hobkin's id as its workers know it, made once and kept. */
+/** This Hobkin's id as its workers know it, made once and kept. */
 export function coordinatorIdentity(root) {
   const file = join(poolFolder(root), COORDINATOR);
   const known = pairedCoordinatorId(root);
@@ -51,7 +51,7 @@ export const readContact = root => readJson(contactFile(root)) ?? {};
 export const writeContact = (root, contact) => writePrivate(contactFile(root), `${JSON.stringify(contact, null, 2)}\n`);
 
 function machineOf(machines, name) {
-  if (!Object.hasOwn(machines, name)) throw Error(`No machine named ${name} is paired with this hobkin. hobkin pool lists them.`);
+  if (!Object.hasOwn(machines, name)) throw Error(`No machine named ${name} is paired with this Hobkin. hobkin pool lists them.`);
   return machines[name];
 }
 
@@ -213,7 +213,7 @@ export const revokeMachine = (root, name, now = Date.now()) => change(root, name
 });
 
 /**
- * Forgets a machine: its worker is asked to forget this hobkin, then its record goes. Refused while a job may still run
+ * Forgets a machine: its worker is asked to forget this Hobkin, then its record goes. Refused while a job may still run
  * there, since its outcome would be lost; cancel it or let it end first. A worker that cannot be reached is forgotten here
  * anyway, and says so, so the user can reset it with `hobkin worker init --reset`.
  */

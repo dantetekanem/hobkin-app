@@ -167,7 +167,7 @@ test('a host with no proofs folder has no runs, and the keeper finds one made la
   assert.deepEqual((keeper.state as ProofsState).runs.map((run) => run.id), ['late'])
 })
 
-test('with no hobkin home at all the keeper holds an empty slice', async (t) => {
+test('with no Hobkin home at all the keeper holds an empty slice', async (t) => {
   const keeper = new ProofsKeeper({ home: () => null, onChange: () => {}, pollMs: 20 })
   t.after(() => keeper.close())
   await pause(100)
@@ -343,7 +343,7 @@ test('the tools are found where hobkin proof setup puts them', (t) => {
   const found = findTools(home, { PATH: '' })
   assert.equal(found.tlc, join(home, 'tools', 'tla', 'tla2tools.jar'))
   assert.equal(found.tlaps, join(home, 'tools', 'tlaps', 'bin', 'tlapm'))
-  // With none in hobkin's tools, Java is what this machine has where Homebrew keeps it, or none.
+  // With none in Hobkin's tools, Java is what this machine has where Homebrew keeps it, or none.
   assert.equal(found.java, ['/opt/homebrew/opt/openjdk/bin/java', '/usr/local/opt/openjdk/bin/java'].find((path) => existsSync(path)) ?? null)
 
   // The Java runtime it installs on a Mac without one.

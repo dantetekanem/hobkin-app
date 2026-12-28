@@ -23,9 +23,9 @@ import { changeFrom } from './model-name.ts'
 import { rasterImage } from './message-images.ts'
 
 /**
- * The durable hobkins' commands (034-durable-hobkins), passed to hobkin's runtime as they are. The window starts,
- * talks to and ends them. hobkin may read, list and message them (`hobkin: true` on `hobkin.read`, `hobkin.list` and
- * `hobkin.tell`): a message through its `client` tool is the main hobkin's, never the user's. The runtime keeps the
+ * The durable Hobkins' commands (034-durable-hobkins), passed to Hobkin's runtime as they are. The window starts,
+ * talks to and ends them. Hobkin may read, list and message them (`hobkin: true` on `hobkin.read`, `hobkin.list` and
+ * `hobkin.tell`): a message through its `client` tool is the main Hobkin's, never the user's. The runtime keeps the
  * conversations and starts each turn as a run, so this checks only what the host knows: the folder and what can run.
  */
 
@@ -34,7 +34,7 @@ export interface HobkinsSeat {
   externalCompute?: boolean
   /** Data directory of this live home's project registry. */
   data?: () => string
-  /** hobkin's application. Throws, with the reason, while hobkin is not open in this host. */
+  /** Hobkin's application. Throws, with the reason, while Hobkin is not open in this host. */
   app: () => { hobkins?: DurableHobkins }
   /** Why Claude Code cannot run now, in plain words, or null when it can. */
   claudeMissing: () => Promise<string | null>
@@ -42,7 +42,7 @@ export interface HobkinsSeat {
   antigravityMissing?: () => Promise<string | null>
   /** Live models reported by Antigravity CLI, for `/model` matching and display labels. */
   antigravityModels?: () => Promise<readonly AntigravityModelOption[]>
-  /** Called when a durable hobkin ends so warm external sessions (e.g. `KeptAcpSessions`) close cleanly. */
+  /** Called when a durable Hobkin ends so warm external sessions (e.g. `KeptAcpSessions`) close cleanly. */
   onEnd?: (sessionFile: string) => void
   /** Why Pi cannot run this model at this thinking level now, or null when it can. */
   modelProblem: (model: string, effort: string) => Promise<string | null> | string | null
@@ -56,7 +56,7 @@ export interface HobkinsSeat {
   home?: string
   /** The images attached to the messages being written. Without them a message can only be words. */
   images?: AgentImages
-  /** Reads or generates a cached two-line brief for a durable hobkin (`agent-briefs.ts`). */
+  /** Reads or generates a cached two-line brief for a durable Hobkin (`agent-briefs.ts`). */
   brief?: (id: string, again?: boolean) => Promise<HobkinBrief | null>
 }
 
@@ -65,8 +65,8 @@ type HobkinHandlers = Pick<HostHandlers, Exclude<Names, 'hobkin.start'>> & {
   'hobkin.start': (args: CommandArgs<'hobkin.start'>, onCreated?: (creation: HobkinCreation) => void) => Promise<CommandResults['hobkin.start']>
 }
 
-const OLD_RUNTIME = 'This hobkin does not have durable hobkins yet. Restart the app to load them.'
-const NO_MESSAGES = 'This hobkin cannot pass messages between hobkins yet. Restart the app to load them.'
+const OLD_RUNTIME = 'This Hobkin does not have durable Hobkins yet. Restart the app to load them.'
+const NO_MESSAGES = 'This Hobkin cannot pass messages between Hobkins yet. Restart the app to load them.'
 const TIER_ROUTE_CHANGED = "This tier's harness, model, or effort changed while the launch sheet was open. Refresh the tier choices and try again. Nothing started."
 
 const PERSISTENT_LOCAL = 'Persistent is only available in local Pi chats, without external compute.'
@@ -228,7 +228,7 @@ export function hobkinHandlers({ app, data, externalCompute = false, claudeMissi
     },
     'hobkin.start': async ({ text, cwd, engine, title, selectedTier, mode, machine, subagentMachine, workspace, autoresearchProject }, onCreated) => {
       const hobkins = durable()
-      if (selectedTier !== undefined && !hobkins.change) throw new Unavailable('This hobkin cannot save the launch selection yet. Restart the app to load it.')
+      if (selectedTier !== undefined && !hobkins.change) throw new Unavailable('This Hobkin cannot save the launch selection yet. Restart the app to load it.')
       if (mode !== 'autoresearch' && tierOverrides) {
         const tier = engine.kind === 'tier'
           ? engine.tier
@@ -320,16 +320,16 @@ export function hobkinHandlers({ app, data, externalCompute = false, claudeMissi
           const saved = records[started.id]?.engine
           if ((saved?.kind === 'claude' || saved?.kind === 'antigravity') && selectedTier !== null) saved.tier = selectedTier
           else if (saved?.kind === 'pi' && selectedTier === null) saved.tier = null
-          else throw new Error('The created hobkin no longer has the selected engine.')
+          else throw new Error('The created Hobkin no longer has the selected engine.')
         })
       } catch (error) {
-        // The hobkin already exists. Return its receipt so the caller never launches a duplicate.
-        return { ...started, warning: `The hobkin started, but its launch selection could not be saved: ${error instanceof Error ? error.message : String(error)}` }
+        // The Hobkin already exists. Return its receipt so the caller never launches a duplicate.
+        return { ...started, warning: `The Hobkin started, but its launch selection could not be saved: ${error instanceof Error ? error.message : String(error)}` }
       }
       return started
     },
     'hobkin.say': ({ id, text, images = [], screenCaptures = [], noteId, sentAt, queue, expectedWorker }) => ask(async (hobkins) => {
-      // The images attached for it go with the words, and a message of pictures alone gets hobkin's own words.
+      // The images attached for it go with the words, and a message of pictures alone gets Hobkin's own words.
       const pictures = images.length ? { images: imageContents(attached, images) } : {}
       const baseWords = text?.trim() ? text : pictures.images ? attached?.wordsAlone() ?? '' : ''
       const withCaptures = appendScreenDictationContext(baseWords, screenCaptures, undefined, { maxChars: HOBKIN_MESSAGE_MAX, maxBytes: 65536 })
@@ -344,7 +344,7 @@ export function hobkinHandlers({ app, data, externalCompute = false, claudeMissi
         ...(queue === undefined ? {} : { queue }),
       }
       const said = expectedWorker ? await hobkins.sayOnCompute!(id, args, expectedWorker) : await hobkins.say(id, args)
-      // The hobkin has them now, so they leave the draft.
+      // The Hobkin has them now, so they leave the draft.
       if (images.length) attached?.given(images)
       return said
     }),
@@ -361,7 +361,7 @@ export function hobkinHandlers({ app, data, externalCompute = false, claudeMissi
       return { ok: true }
     }),
     'hobkin.dequeue': ({ id }) => ask(async (hobkins) => {
-      if (!hobkins.takeBack) throw new Unavailable('This hobkin cannot take messages back from a hobkin yet. Restart the app to load it.')
+      if (!hobkins.takeBack) throw new Unavailable('This Hobkin cannot take messages back from a Hobkin yet. Restart the app to load it.')
       const taken = await hobkins.takeBack(id)
       return {
         unsent: taken.unsent.map(entry => ({ ...entry, text: splitScreenDictationBlocks(entry.text).text })),
@@ -371,9 +371,9 @@ export function hobkinHandlers({ app, data, externalCompute = false, claudeMissi
     'hobkin.seen': ({ id }) => ask((hobkins) => hobkins.seen(id)),
     'hobkin.change': async ({ id, model, effort }) => {
       const hobkins = durable()
-      if (!hobkins.changeEngine) throw new Unavailable("This hobkin cannot change a hobkin's model yet. Restart the app to load it.")
+      if (!hobkins.changeEngine) throw new Unavailable("This Hobkin cannot change a Hobkin's model yet. Restart the app to load it.")
       // One on Claude Code moves among Claude Code's own (079-claude-code-commands). A level alone is checked against
-      // the model the hobkin runs on now, when it has one of its own.
+      // the model the Hobkin runs on now, when it has one of its own.
       const { hobkin } = await ask((all) => all.read(id))
       const { engine } = hobkin
       if (effort === 'persistent' && !isLocalPiChat(hobkin)) throw new Unavailable(PERSISTENT_LOCAL)

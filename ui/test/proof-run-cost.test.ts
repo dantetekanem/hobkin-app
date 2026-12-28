@@ -15,7 +15,7 @@ Object.defineProperty(globalThis, 'window', { configurable: true, value: {
 
 mock.timers.enable({ apis: ['setInterval'] })
 
-/** The whole runs hobkin would answer `proof.get` with, and every id the window asked for. */
+/** The whole runs Hobkin would answer `proof.get` with, and every id the window asked for. */
 const whole = new Map<string, ProofRun>()
 const asked: string[] = []
 const { HostConnection } = await import('../src/lib/host/connection.ts')

@@ -13,7 +13,7 @@ const ABORTED_BY_FINISH = /at AbortController\.abort \([^\n]*\n\s+at Execution\.
 /** Whether an error is exactly that abort: an AbortError made by `Execution.finish` aborting its controller. */
 export const isCodeToolAbort = error => error?.name === 'AbortError' && ABORTED_BY_FINISH.test(String(error?.stack ?? ''));
 
-/** The path Pi loads with `--extension` for every hobkin run with tools (`namingExtensions` in `harnesses.mjs`). */
+/** The path Pi loads with `--extension` for every Hobkin run with tools (`namingExtensions` in `harnesses.mjs`). */
 export const codeToolGuardExtension = fileURLToPath(import.meta.url);
 
 const GUARDED = Symbol.for('hobkin.code-tool-abort-guard');
@@ -29,7 +29,7 @@ export function guardCodeToolAbort(target = process) {
   target[GUARDED] = true;
   const handle = (error, event) => {
     if (isCodeToolAbort(error)) {
-      target.stderr.write("hobkin: Pi's code tool threw its own abort after a script finished; ignored so the run goes on.\n");
+      target.stderr.write("Hobkin: Pi's code tool threw its own abort after a script finished; ignored so the run goes on.\n");
       return;
     }
     if (target.listenerCount(event) > 1) return;
@@ -46,7 +46,7 @@ export function guardCodeToolAbort(target = process) {
   return true;
 }
 
-/** Loaded into each hobkin run's Pi, and installed by hobkin's other extensions, so every Pi it starts has the guard. */
+/** Loaded into each Hobkin run's Pi, and installed by Hobkin's other extensions, so every Pi it starts has the guard. */
 export default function codeToolGuard() {
   guardCodeToolAbort();
 }
@@ -55,7 +55,7 @@ export default function codeToolGuard() {
 export const crashedInCodeTool = error => /exited before completion/.test(error ?? '')
   && /Th(?:is|e) operation was aborted/.test(error) && ABORTED_BY_FINISH.test(error);
 
-const RESTART_NOTE = 'Your previous attempt at this task stopped because Pi crashed in its code tool, and hobkin restarted you on the same session. Carry on from where you stopped and finish the task.';
+const RESTART_NOTE = 'Your previous attempt at this task stopped because Pi crashed in its code tool, and Hobkin restarted you on the same session. Carry on from where you stopped and finish the task.';
 
 /**
  * A run whose Pi still exits on that abort (a Pi without the guard, or another way out) starts again once, on its own

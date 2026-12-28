@@ -321,7 +321,7 @@ test('a routine turns on or off and takes new times in its own file, and the res
   assert.deepEqual(loadSchedules(root).schedules, [parseSchedule(source, 'daily', path)]);
   assert.ok(source.endsWith(`\n---\n${body}\n`), 'its instructions stay as written');
 
-  // A change hobkin would not load is refused in its own words, and the file stays as it was.
+  // A change Hobkin would not load is refused in its own words, and the file stays as it was.
   assert.throws(() => changeSchedule(root, 'recap', { window: { ...window, everyMinutes: 1 } }), { message: 'window may contain at most 48 checks per day' });
   assert.throws(() => changeSchedule(root, 'recap', { at: '25:00' }), { message: 'at must be HH:mm or a list of 1–48 unique HH:mm times' });
   assert.throws(() => changeSchedule(root, 'recap', { title: 'Other' }), { message: 'Only enabled, at, window, category or memoryPolicy change here.' });

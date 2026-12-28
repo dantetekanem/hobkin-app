@@ -5,7 +5,7 @@ EXTENDS Naturals, TLAPS
 CONSTANTS Phones, Grace, Keep, None, Mac
 
 \* The lease is the only authority a phone has here. It ends the moment its connection is lost.
-\* The conversation is only memory: hobkin's own session, what was said, the voice service's
+\* The conversation is only memory: Hobkin's own session, what was said, the voice service's
 \* socket and the sound the phone has not heard yet. This model says when that memory may stay.
 \* Not covered: a phone or a Mac that restricts the remote caller, where a conversation ends with
 \* its lease as before, and a call that goes straight to Google.
@@ -13,7 +13,7 @@ CONSTANTS Phones, Grace, Keep, None, Mac
 \* user, or None, and made counts the leases. owner is whose conversation this Mac keeps, talks
 \* counts them, on is the number of the lease it is on, 0 while its phone is away, and away counts
 \* the time since. called says that the phone opened a call in it, voice that the voice service may be
-\* open for it, and work what hobkin does for its last question.
+\* open for it, and work what Hobkin does for its last question.
 VARIABLES paired, holder, made, owner, talks, on, away, called, voice, work
 lease == <<paired, holder, made>>
 talk == <<owner, talks, on, away, called, voice, work>>
@@ -71,7 +71,7 @@ Return ==
   /\ UNCHANGED <<lease, owner, talks, called, work>>
 
 \* code: host/src/voice/bridge.ts:847
-\* words: The phone hangs up, and the voice service is closed. hobkin still finishes what it was asked last, as long as the lease lives. A call that waits for its phone is just over.
+\* words: The phone hangs up, and the voice service is closed. Hobkin still finishes what it was asked last, as long as the lease lives. A call that waits for its phone is just over.
 HangUp ==
   /\ holder \in Phones /\ owner = holder /\ called
   /\ IF Attached
@@ -103,7 +103,7 @@ Ask ==
   /\ work' = "thinking" /\ UNCHANGED <<lease, owner, talks, on, away, called, voice>>
 
 \* code: host/src/voice/remote-talk.ts:344
-\* words: hobkin uses a tool. While the phone is away it waits here instead.
+\* words: Hobkin uses a tool. While the phone is away it waits here instead.
 StartTool ==
   /\ work = "thinking" /\ Attached
   /\ work' = "tool" /\ UNCHANGED <<lease, owner, talks, on, away, called, voice>>
@@ -115,7 +115,7 @@ EndTool ==
   /\ work' = "thinking" /\ UNCHANGED <<lease, owner, talks, on, away, called, voice>>
 
 \* code: host/src/voice/remote-talk.ts:440
-\* words: hobkin has its answer. While the phone is away it is kept.
+\* words: Hobkin has its answer. While the phone is away it is kept.
 Answer ==
   /\ work = "thinking"
   /\ work' = "none" /\ UNCHANGED <<lease, owner, talks, on, away, called, voice>>
@@ -124,13 +124,13 @@ Answer ==
 Waiting == owner # None /\ ~Attached
 
 \* code: host/src/voice/bridge.ts:923
-\* words: The phone stays away. hobkin's work does not go on past the time its lease had left.
+\* words: The phone stays away. Hobkin's work does not go on past the time its lease had left.
 Tick ==
   /\ Waiting /\ away < Keep /\ ~(away = Grace /\ work # "none")
   /\ away' = away + 1 /\ UNCHANGED <<lease, owner, talks, on, called, voice, work>>
 
 \* code: host/src/voice/remote-talk.ts:476
-\* words: The lease would have run out by now, so hobkin stops what it does.
+\* words: The lease would have run out by now, so Hobkin stops what it does.
 StopWork ==
   /\ Waiting /\ away = Grace /\ work # "none"
   /\ work' = "none" /\ UNCHANGED <<lease, owner, talks, on, away, called, voice>>
@@ -140,7 +140,7 @@ StopWork ==
 GiveUp == Waiting /\ away = Keep /\ Forget /\ UNCHANGED lease
 
 \* code: host/src/remote/leases.ts:109
-\* words: The user talks to hobkin on the Mac itself. That takes the lease, and no conversation of a phone is kept beside it.
+\* words: The user talks to Hobkin on the Mac itself. That takes the lease, and no conversation of a phone is kept beside it.
 TakeOver ==
   /\ holder # Mac /\ holder' = Mac /\ made' = made + 1 /\ UNCHANGED paired
   /\ Forget
@@ -188,7 +188,7 @@ OnlyPaired == owner \in paired \cup {None} /\ holder \in paired \cup {None, Mac}
 \* words: While the user talks on the Mac there is no conversation of a phone.
 MacIsAlone == holder = Mac => owner = None
 
-\* words: Without a lease hobkin works for no longer than the lease would have lasted.
+\* words: Without a lease Hobkin works for no longer than the lease would have lasted.
 WorkIsShort == Waiting /\ work # "none" => away <= Grace
 
 \* words: A lease has a number of its own, counted from 1.
@@ -207,7 +207,7 @@ OverStep == /\ talks' >= talks
 StaysOver == [][OverStep]_vars
 
 QuietStep == called /\ (~called' \/ talks' # talks) => (voice' => talks' # talks) /\ (owner' # owner => work' = "none")
-\* words: When a call ends, for whatever reason, the voice service closes in the same step. When the conversation is over too, so is hobkin's work.
+\* words: When a call ends, for whatever reason, the voice service closes in the same step. When the conversation is over too, so is Hobkin's work.
 EndsAtOnce == [][QuietStep]_vars
 
 \* Checked by TLC, not proved.

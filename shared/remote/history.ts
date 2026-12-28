@@ -14,9 +14,9 @@ export const HISTORY_FEATURE = 'history-1'
 export type CloseStatus = 'closed' | 'working' | 'denied' | 'error'
 export type ReopenStatus = 'open' | 'denied' | 'error'
 /**
- * - `not_found`: hobkin has no such agent, or none that the phone may see
+ * - `not_found`: Hobkin has no such agent, or none that the phone may see
  * - `closing`: its last turn still ends. It can be opened again in a moment
- * - `full`: hobkin has as many agents open as it takes
+ * - `full`: Hobkin has as many agents open as it takes
  * - `unavailable`: its saved conversation is gone, or something went wrong here
  */
 export type AgentError = 'not_found' | 'closing' | 'full' | 'unavailable'

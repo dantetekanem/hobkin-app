@@ -11,8 +11,8 @@ import { temporaryDirectory } from '../../../host/test/support.ts'
 import type { GitHubSource } from '../host/github.ts'
 import { partFor, run, takes } from './host-support.ts'
 
-// Close issue on the GitHub page, through the GitHub part with a fake context: gh closes it as the user, and hobkin declines its item when that work is not finished.
-// gh is always the test's and never reaches GitHub, and hobkin's application is a stand-in that writes down what it was asked.
+// Close issue on the GitHub page, through the GitHub part with a fake context: gh closes it as the user, and Hobkin declines its item when that work is not finished.
+// gh is always the test's and never reaches GitHub, and Hobkin's application is a stand-in that writes down what it was asked.
 
 /** A home of the test's with one project taken, in a folder whose origin is acme/web on GitHub. Nothing ever fetches it. */
 function homeWithProject(t: TestContext) {
@@ -36,14 +36,14 @@ function fakeGh(outcome: GhOutcome = { kind: 'done', stdout: '' }) {
   return { gh, asked }
 }
 
-/** hobkin's application as the test plays it: every work action it is asked for, answered in hobkin's words or as told. */
+/** Hobkin's application as the test plays it: every work action it is asked for, answered in Hobkin's words or as told. */
 function fakeHobkin(answers: Record<string, () => unknown> = {}) {
   const calls: unknown[][] = []
   const app: WorkApp = {
     workAction: async (...args: unknown[]) => {
       calls.push(args)
       const answer = answers[String(args[0])]
-      return answer ? answer() : { ok: true, message: `hobkin did ${String(args[0])}.` }
+      return answer ? answer() : { ok: true, message: `Hobkin did ${String(args[0])}.` }
     },
     refresh: async () => {},
   }
@@ -71,7 +71,7 @@ async function closeIssueOn(root: string, { app, gh, refreshes = [] }: Seat, arg
 
 const filed = (root: string, slug: string, number: number) => addIssue(root, slug, { repo: 'acme/web', number, title: `Issue ${number}` }).id
 
-test('Close issue closes it through gh with the reason the user chose, then reads GitHub again, and asks hobkin nothing for an issue it has no work for', async (t) => {
+test('Close issue closes it through gh with the reason the user chose, then reads GitHub again, and asks Hobkin nothing for an issue it has no work for', async (t) => {
   const { root } = homeWithProject(t)
   const { app, calls } = fakeHobkin()
   const { gh, asked } = fakeGh()
@@ -92,15 +92,15 @@ test('Close issue closes it through gh with the reason the user chose, then read
   assert.deepEqual(calls, [])
 })
 
-test("an issue whose hobkin item is not finished closes, and hobkin declines the item with its own work action, in hobkin's words", async (t) => {
+test("an issue whose Hobkin item is not finished closes, and Hobkin declines the item with its own work action, in Hobkin's words", async (t) => {
   const { root, slug } = homeWithProject(t)
   const id = filed(root, slug, 12)
-  const { app, calls } = fakeHobkin({ decline: () => ({ ok: true, message: 'Said no to "Issue 12" on web. Its branch stays, and hobkin learns from this.' }) })
+  const { app, calls } = fakeHobkin({ decline: () => ({ ok: true, message: 'Said no to "Issue 12" on web. Its branch stays, and Hobkin learns from this.' }) })
 
   const result = await closeIssueOn(root, { app, gh: fakeGh().gh }, { repo: 'Acme/Web', number: 12, reason: 'not-planned' })
 
   assert.deepEqual(calls, [['decline', slug, id]])
-  assert.deepEqual(result, { ok: true, value: { message: 'Closed Acme/Web#12 on GitHub as not planned. Said no to "Issue 12" on web. Its branch stays, and hobkin learns from this.' } })
+  assert.deepEqual(result, { ok: true, value: { message: 'Closed Acme/Web#12 on GitHub as not planned. Said no to "Issue 12" on web. Its branch stays, and Hobkin learns from this.' } })
 })
 
 test('an item running for the issue stops as not approved, and finished work is left as it is', async (t) => {
@@ -120,7 +120,7 @@ test('an item running for the issue stops as not approved, and finished work is 
   assert.deepEqual(calls, [['stop', 'work:web:do:1', 'decline']])
 })
 
-test('a gh that cannot close the issue says why, and hobkin is asked nothing', async (t) => {
+test('a gh that cannot close the issue says why, and Hobkin is asked nothing', async (t) => {
   const { root, slug } = homeWithProject(t)
   filed(root, slug, 12)
   const { app, calls } = fakeHobkin()
@@ -132,7 +132,7 @@ test('a gh that cannot close the issue says why, and hobkin is asked nothing', a
   assert.deepEqual(calls, [])
 })
 
-test('an item hobkin cannot decline leaves the issue closed, and says why', async (t) => {
+test('an item Hobkin cannot decline leaves the issue closed, and says why', async (t) => {
   const { root, slug } = homeWithProject(t)
   filed(root, slug, 12)
   const { app } = fakeHobkin({
@@ -145,7 +145,7 @@ test('an item hobkin cannot decline leaves the issue closed, and says why', asyn
 
   assert.deepEqual(result, {
     ok: true,
-    value: { message: 'Closed acme/web#12 on GitHub as completed, and hobkin could not decline its item: "Issue 12" is already running. hobkin work cancel 3fa9c1 stops it.' },
+    value: { message: 'Closed acme/web#12 on GitHub as completed, and Hobkin could not decline its item: "Issue 12" is already running. hobkin work cancel 3fa9c1 stops it.' },
   })
 })
 

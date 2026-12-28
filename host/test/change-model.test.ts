@@ -39,7 +39,7 @@ test('an exact id wins over a longer one, several matches are listed up to five,
 
 const RUNS = [
   { id: 'work:a', kind: 'work', state: 'running', title: 'A', model: 'anthropic/claude-sonnet-5', effort: 'medium' },
-  { id: 'main', kind: 'main', state: 'running', title: 'hobkin' },
+  { id: 'main', kind: 'main', state: 'running', title: 'Hobkin' },
   { id: 'done', kind: 'job', state: 'completed', title: 'Old' },
 ] as unknown as RunSummary[]
 
@@ -66,11 +66,11 @@ test('a level is checked against the model asked for, or the model the agent is 
   assert.deepEqual(calls, [['work:a', { model: 'anthropic/claude-opus-5', effort: 'max' }]])
 })
 
-test('a finished agent, hobkin\'s own conversation, an unknown model and nothing asked reach nothing', async () => {
+test('a finished agent, Hobkin\'s own conversation, an unknown model and nothing asked reach nothing', async () => {
   const { handlers, calls } = agents(async () => ({}))
   const refusal = async (args: Record<string, unknown>) => ((await runCommand(handlers, 'agent.change', args)) as { error?: { message: string } }).error?.message
   assert.equal(await refusal({ run: 'done', effort: 'low' }), 'That agent is not working.')
-  assert.equal(await refusal({ run: 'main', effort: 'low' }), "hobkin's own conversation changes its model in Settings.")
+  assert.equal(await refusal({ run: 'main', effort: 'low' }), "Hobkin's own conversation changes its model in Settings.")
   assert.equal(await refusal({ run: 'work:a', model: 'zzz' }), 'Pi can use no model that matches "zzz".')
   assert.equal(await refusal({ run: 'work:a' }), 'agent.change: arguments need a model or a thinking level to change.')
   assert.deepEqual(calls, [])
@@ -78,7 +78,7 @@ test('a finished agent, hobkin\'s own conversation, an unknown model and nothing
 
 test('a runtime from before says to restart the app, and a runtime refusal is the reason', async () => {
   const { handlers } = agents()
-  assert.deepEqual(await runCommand(handlers, 'agent.change', { run: 'work:a', effort: 'low' }), { ok: false, error: { code: 'unavailable', message: 'This hobkin cannot change a working agent yet. Restart the app to load it.' } })
+  assert.deepEqual(await runCommand(handlers, 'agent.change', { run: 'work:a', effort: 'low' }), { ok: false, error: { code: 'unavailable', message: 'This Hobkin cannot change a working agent yet. Restart the app to load it.' } })
   const { handlers: closed } = agents(async () => { throw Error('Its process has closed.') })
   assert.deepEqual(await runCommand(closed, 'agent.change', { run: 'work:a', effort: 'low' }), { ok: false, error: { code: 'unavailable', message: 'Its process has closed.' } })
 })
@@ -94,7 +94,7 @@ function hobkins(changeEngine?: (id: string, change: unknown) => Promise<unknown
 }
 const ENGINE = { kind: 'pi', model: 'anthropic/claude-opus-5', effort: 'low' }
 
-test('a durable hobkin is changed through the hobkin, and the answer tells whether its turn took it', async () => {
+test('a durable Hobkin is changed through the Hobkin, and the answer tells whether its turn took it', async () => {
   const id = 'a1b2c3d4'
   for (const [turn, message] of [
     [null, 'It will work on anthropic/claude-opus-5 at low from its next turn.'],
@@ -107,16 +107,16 @@ test('a durable hobkin is changed through the hobkin, and the answer tells wheth
   }
 })
 
-test('a hobkin level is checked against its own model, and a runtime from before says to restart', async () => {
+test('a Hobkin level is checked against its own model, and a runtime from before says to restart', async () => {
   const { handlers, calls } = hobkins(async () => ({ engine: ENGINE, turn: null }))
   const refused = await runCommand(handlers, 'hobkin.change', { id: 'a1b2c3d4', effort: 'max' })
   assert.equal(refused.ok, false)
   assert.deepEqual(calls, [])
   const { handlers: old } = hobkins()
-  assert.deepEqual(await runCommand(old, 'hobkin.change', { id: 'a1b2c3d4', model: 'opus' }), { ok: false, error: { code: 'unavailable', message: 'This hobkin cannot change a hobkin\'s model yet. Restart the app to load it.' } })
+  assert.deepEqual(await runCommand(old, 'hobkin.change', { id: 'a1b2c3d4', model: 'opus' }), { ok: false, error: { code: 'unavailable', message: 'This Hobkin cannot change a Hobkin\'s model yet. Restart the app to load it.' } })
 })
 
-test("a page shown reaches the runtime with the id, a runtime from before answers yes, and the main hobkin neither lists nor runs it", async () => {
+test("a page shown reaches the runtime with the id, a runtime from before answers yes, and the main Hobkin neither lists nor runs it", async () => {
   const { createClientTool } = await import('../src/client-tool.ts')
   const calls: string[] = []
   const handlers = hobkinHandlers({ app: () => ({ hobkins: { pageShown: async (id: string) => (calls.push(id), { ok: true as const }) } }) as never, claudeMissing: async () => null, modelProblem: () => null })
@@ -128,12 +128,12 @@ test("a page shown reaches the runtime with the id, a runtime from before answer
   assert.deepEqual(await runCommand(none, 'hobkin.shown', { id: 'a1b2c3d4' }), { ok: true, value: { ok: true } })
   const tool = createClientTool({ run: (name, args) => runCommand(handlers, name, args) })
   const listed = (await tool.execute('1', { action: 'list' })).details as { name: string }[]
-  assert.ok(!listed.some((command) => command.name === 'hobkin.shown'), 'hobkin.shown is not listed for hobkin')
+  assert.ok(!listed.some((command) => command.name === 'hobkin.shown'), 'hobkin.shown is not listed for Hobkin')
   await assert.rejects(tool.execute('2', { action: 'run', name: 'hobkin.shown', args: { id: 'a1b2c3d4' } }), /cannot run/)
 })
 
 // 079-claude-code-commands: /model and /effort on an agent on Claude Code take Claude Code's own models and levels.
-test("a durable hobkin on Claude Code is changed among Claude Code's models and levels", async () => {
+test("a durable Hobkin on Claude Code is changed among Claude Code's models and levels", async () => {
   const id = 'a1b2c3d4'
   const calls: unknown[][] = []
   const saved = { kind: 'claude', model: 'sonnet', effort: 'high' }

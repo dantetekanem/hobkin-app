@@ -13,7 +13,7 @@ import { newProjectArgs } from '../../ui/src/features/work/new-project.ts'
 type Known = { slug: string; name?: string; path?: string; remote?: string; state?: string }
 type Added = { root: string; path: string; kind: string; wants?: string; level: string }
 
-/** A home of the test's own with a repository, a plain folder, a file and a link, and a fake hobkin that records what it is asked. */
+/** A home of the test's own with a repository, a plain folder, a file and a link, and a fake Hobkin that records what it is asked. */
 function world(t: Parameters<typeof temporaryDirectory>[0], projects: (paths: Record<string, string>) => Known[] = () => []) {
   const base = temporaryDirectory(t)
   const home = join(base, 'home')
@@ -89,7 +89,7 @@ test('the look finds the project Work has for this very folder by any spelling, 
   assert.equal(notes.namesake, '/elsewhere/notes')
 })
 
-test('the look reads only: it never calls hobkin to add and never refreshes', async (t) => {
+test('the look reads only: it never calls Hobkin to add and never refreshes', async (t) => {
   const { paths, look, added, refreshed } = world(t)
   await look(paths.repo)
   assert.deepEqual([added, refreshed], [[], []])
@@ -110,7 +110,7 @@ test('a previously available folder is refused if it becomes known before Add', 
   assert.throws(() => check([true, 1]), { name: 'AssertionError' })
 })
 
-test('an add passes hobkin the real folder, the kind and the words, then reads hobkin again', async (t) => {
+test('an add passes Hobkin the real folder, the kind and the words, then reads Hobkin again', async (t) => {
   const { paths, add, added, refreshed } = world(t)
   const outcome = await add({ folder: '~/code/alias', kind: 'code', wants: '  Make checkout faster.  ' })
   assert.deepEqual(outcome, { ok: true, value: { slug: 'storefront', name: 'storefront', kind: 'code', message: `Took ${paths.repo}.` } satisfies NewProjectDone })
@@ -123,7 +123,7 @@ test('an add passes hobkin the real folder, the kind and the words, then reads h
   assert.equal(added[2]?.kind, 'goal')
 })
 
-test('an add refuses in plain words what cannot be added, and calls hobkin for none of it', async (t) => {
+test('an add refuses in plain words what cannot be added, and calls Hobkin for none of it', async (t) => {
   const { paths, add, added, refreshed } = world(t, ({ repo }) => [{ slug: 'storefront', path: repo, state: 'chosen' }, { slug: 'notes', path: '/elsewhere/notes', state: 'chosen' }])
   assert.ok(refusedWith(await add({ folder: join(paths.home, 'nothing'), kind: 'goal', wants: 'x' }) as never, /There is no folder at/))
   assert.ok(refusedWith(await add({ folder: paths.file, kind: 'goal', wants: 'x' }) as never, /is a file, not a folder/))
@@ -132,7 +132,7 @@ test('an add refuses in plain words what cannot be added, and calls hobkin for n
   assert.deepEqual([added, refreshed], [[], []])
 })
 
-test('a folder with no repository is handed to hobkin as code or as a goal, since hobkin starts one there', async (t) => {
+test('a folder with no repository is handed to Hobkin as code or as a goal, since Hobkin starts one there', async (t) => {
   const { paths, add, added } = world(t)
 
   const asCode = await add({ folder: paths.plain, kind: 'code' })
@@ -152,7 +152,7 @@ test('a goal needs words that are not blank, before any handler runs', async (t)
   assert.deepEqual(added, [])
 })
 
-test("hobkin's refusal is passed on in its words, and nothing is refreshed", async (t) => {
+test("Hobkin's refusal is passed on in its words, and nothing is refreshed", async (t) => {
   const { paths, add, answerWith, refreshed } = world(t)
   answerWith(() => {
     throw Error('Work mode needs a folder first.')
@@ -162,15 +162,15 @@ test("hobkin's refusal is passed on in its words, and nothing is refreshed", asy
   assert.deepEqual(refreshed, [])
 })
 
-test('a hobkin without the function says it cannot add from here yet', async (t) => {
+test('a Hobkin without the function says it cannot add from here yet', async (t) => {
   const { paths, withoutFunction } = world(t)
   const outcome = await runCommand(withoutFunction, 'work.project.new', { folder: paths.repo, kind: 'code' })
-  assert.deepEqual(outcome, { ok: false, error: { code: 'unavailable', message: 'This hobkin cannot add a project from here yet. Update hobkin.' } })
+  assert.deepEqual(outcome, { ok: false, error: { code: 'unavailable', message: 'This Hobkin cannot add a project from here yet. Update Hobkin.' } })
   // The look still works without it.
   assert.equal((await runCommand(withoutFunction, 'work.project.look', { folder: paths.repo })).ok, true)
 })
 
-test("hobkin's client tool lists the look and the add, and runs them through the host", async (t) => {
+test("Hobkin's client tool lists the look and the add, and runs them through the host", async (t) => {
   const { paths, handlers } = world(t)
   const tool = createClientTool({ run: (name, args) => runCommand(handlers, name, args) })
   const listed = ((await tool.execute('1', { action: 'list' })).details as { name: string }[]).map((command) => command.name)

@@ -62,11 +62,11 @@ async function schedule(app, env, args, input) {
 }
 
 test('hobkin schedule works only with a run\'s own token and says how to use it', async () => {
-  await assert.rejects(runScheduleCommand('/nowhere', ['list'], { env: {} }), /works only inside a run hobkin started/);
+  await assert.rejects(runScheduleCommand('/nowhere', ['list'], { env: {} }), /works only inside a run Hobkin started/);
   const env = { [SCHEDULE_ENVIRONMENT.token]: 'a'.repeat(32) };
   await assert.rejects(runScheduleCommand('/nowhere', ['cancel'], { env }), /^Error: Usage: hobkin schedule/);
   await assert.rejects(runScheduleCommand('/nowhere', ['make'], { env, input: Readable.from(['not json']) }), /one JSON object on standard input/);
-  await assert.rejects(runScheduleCommand('/nowhere', ['list'], { env }), /hobkin is not running/);
+  await assert.rejects(runScheduleCommand('/nowhere', ['list'], { env }), /Hobkin is not running/);
 });
 
 test('a run on Claude Code schedules with hobkin schedule and its own token, and one whose permissions are not "all" is refused a command and allowed a wake', async t => {
@@ -79,7 +79,7 @@ test('a run on Claude Code schedules with hobkin schedule and its own token, and
   const [{ request }] = h.calls;
   const forged = { [SCHEDULE_ENVIRONMENT.token]: 'f'.repeat(32), [SCHEDULE_ENVIRONMENT.home]: h.root };
   const unknownAt = Date.now();
-  await assert.rejects(schedule(app, forged, ['list']), /not a run hobkin is running now/, 'a made-up token is refused before any token was given');
+  await assert.rejects(schedule(app, forged, ['list']), /not a run Hobkin is running now/, 'a made-up token is refused before any token was given');
   assert.ok(Date.now() - unknownAt < 2000, 'at once, not after the answer time');
 
   const asked = await app.agentScheduleEnvironment(request.id, { commands: false });
@@ -98,7 +98,7 @@ test('a run on Claude Code schedules with hobkin schedule and its own token, and
   const { schedules } = await schedule(app, asked, ['list']);
   assert.deepEqual(schedules.map(item => item.name), ['Look again']);
   assert.equal((await schedule(app, asked, ['cancel', made.schedule.id])).schedule.state, 'cancelled');
-  await assert.rejects(schedule(app, forged, ['list']), /not a run hobkin is running now/);
+  await assert.rejects(schedule(app, forged, ['list']), /not a run Hobkin is running now/);
 
   const all = await app.agentScheduleEnvironment(request.id, { commands: true });
   const watch = await schedule(app, all, ['make'], json({ name: 'Watch CI', command: 'gh pr checks 412', every: '2m', pendingExit: [8], note: 'Read the checks.' }));
@@ -109,7 +109,7 @@ test('a run on Claude Code schedules with hobkin schedule and its own token, and
   // The tick that drops the ended run's token comes before the command asks, as it did when this test was flaky.
   await app.tickAgentSchedules();
   const endedAt = Date.now();
-  await assert.rejects(schedule(app, all, ['list']), /not a run hobkin is running now/, 'the token names the run only while it runs');
+  await assert.rejects(schedule(app, all, ['list']), /not a run Hobkin is running now/, 'the token names the run only while it runs');
   assert.ok(Date.now() - endedAt < 2000, 'at once, not after the answer time');
 });
 

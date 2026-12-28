@@ -44,7 +44,7 @@ function home(t) {
   return { base, root };
 }
 
-/** A project taken by its remote on GitHub, which hobkin would clone on its first run. Nothing here clones or fetches it. */
+/** A project taken by its remote on GitHub, which Hobkin would clone on its first run. Nothing here clones or fetches it. */
 function taken(root, name, remote = `https://github.com/acme/${name}.git`) {
   proposeProject(root, { name, remote, level: 'important' });
   return chooseProject(root, name);
@@ -98,7 +98,7 @@ test('the work filed for an issue is found by the issue, in any case, with its p
   assert.equal(filedFor({ repo: 'acme/web', number: 12 }), null, 'the same number on another repository');
 });
 
-// Working on an issue again: the issue the user had worked on once, and the item hobkin filed for it, read back.
+// Working on an issue again: the issue the user had worked on once, and the item Hobkin filed for it, read back.
 const loginAfterReset = { title: 'Login fails after a password reset', body: 'Steps.' };
 const workOnAgain = (root, number = 12) => addIssue(root, 'api', issue(number, { ...loginAfterReset, again: true }));
 const itemOf = (root, id) => readItems(root, 'api').find(item => item.id === id);
@@ -180,7 +180,7 @@ test('an issue on a project not taken yet is filed, and waits until it is taken'
   assert.deepEqual(readMode(root).queueNext, []);
 });
 
-test('an issue needs its repository, its number and its title, and a project hobkin knows', t => {
+test('an issue needs its repository, its number and its title, and a project Hobkin knows', t => {
   const { root } = home(t);
   taken(root, 'api');
 
@@ -191,7 +191,7 @@ test('an issue needs its repository, its number and its title, and a project hob
   assert.deepEqual(readItems(root, 'api'), []);
 });
 
-test("a project is found by its repository on GitHub, from its folder's origin or the remote hobkin clones, in any case", async t => {
+test("a project is found by its repository on GitHub, from its folder's origin or the remote Hobkin clones, in any case", async t => {
   const { base, root } = home(t);
   const checkout = repository(base, 'web');
   git(checkout, 'remote', 'add', 'origin', 'git@github.com:Acme/Web.git');
@@ -417,7 +417,7 @@ test('nothing is picked up while the setting is off, work mode is off or paused,
   assert.equal(asked.length, 1, 'once nothing holds it, it reads them');
 });
 
-test("the client sets a project to pick up issues and adds one through hobkin's own work actions", async t => {
+test("the client sets a project to pick up issues and adds one through Hobkin's own work actions", async t => {
   const { base, root } = home(t);
   const config = initialize(root, { cwd: base, now: '2026-01-01T00:00:00Z' });
   config.main.model = 'fixture/local';

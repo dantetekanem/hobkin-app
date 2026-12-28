@@ -211,7 +211,7 @@ test('a runner given no workflows loads the routines alone', async t => {
   await assert.rejects(made.startWorkflow('github/triage'), /Unknown workflow/);
 });
 
-test("hobkin's application runs a workflow its integration starts, as a run in Reports offered only that integration's tools", async t => {
+test("Hobkin's application runs a workflow its integration starts, as a run in Reports offered only that integration's tools", async t => {
   const h = home(t);
   const config = initialize(h.root, { cwd: h.root, now: '2026-01-01T00:00:00Z' });
   config.main.model = 'fixture/local';

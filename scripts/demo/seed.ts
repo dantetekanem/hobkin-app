@@ -1,7 +1,7 @@
 /**
- * Seeds the demo home for the website shots with made-up work, in the formats hobkin itself writes, by hobkin's own
+ * Seeds the demo home for the website shots with made-up work, in the formats Hobkin itself writes, by Hobkin's own
  * code: its work store for projects and their queue, its memory store, routine files as its README describes, and
- * then hobkin itself, opened on the home with a scripted model, runs the routines (their reports) and answers a few
+ * then Hobkin itself, opened on the home with a scripted model, runs the routines (their reports) and answers a few
  * chat messages. The model's words are written here, so nothing reaches a provider. Every name, project, path and
  * line is invented.
  *
@@ -21,7 +21,7 @@ import * as unmerged from 'hobkin/src/cli/work/unmerged.mjs'
 import { createScriptedModel, type ScriptedCall, type ScriptedReply } from '../../host/src/scripted.ts'
 import { after as refundAfter, before as refundBefore } from './refund-change.ts'
 
-/** The parts of hobkin's work and memory stores the seed writes with. The host's declarations name only what it uses. */
+/** The parts of Hobkin's work and memory stores the seed writes with. The host's declarations name only what it uses. */
 interface WorkStore {
   proposeProject(root: string, proposal: Record<string, unknown>, now?: number): unknown
   chooseProject(root: string, slug: string, level: string, now?: number): unknown
@@ -116,7 +116,7 @@ function makeRepos() {
 
 type Kind = 'security' | 'fix' | 'update' | 'chore' | 'improvement' | 'feature'
 
-/** A change review's answer as hobkin keeps it (`assertReview` in its `classified.mjs`): a kind and five scores with their evidence. */
+/** A change review's answer as Hobkin keeps it (`assertReview` in its `classified.mjs`): a kind and five scores with their evidence. */
 interface Review {
   kind: 'performance' | 'bug-fix' | 'state-machine' | 'package-update' | 'small-change' | 'feature' | 'unclear'
   scores: Record<'coverage' | 'proof' | 'safety' | 'visibility' | 'rollback', { score: number; evidence: string }>
@@ -142,7 +142,7 @@ type Score = [score: number, evidence: string]
 
 const scoreOf = ([score, evidence]: Score) => ({ score, evidence })
 
-/** Five scores in hobkin's order: coverage, proof, deploy and data, visibility, rollback. */
+/** Five scores in Hobkin's order: coverage, proof, deploy and data, visibility, rollback. */
 const scored = (kind: Review['kind'], ...[coverage, proof, safety, visibility, rollback]: [Score, Score, Score, Score, Score]): Omit<Review, 'head'> => ({
   kind,
   scores: {
@@ -155,7 +155,7 @@ const scored = (kind: Review['kind'], ...[coverage, proof, safety, visibility, r
 })
 
 /**
- * What hobkin's study of each project wrote, and its looks are recent, so the queue holds the projects' own work and
+ * What Hobkin's study of each project wrote, and its looks are recent, so the queue holds the projects' own work and
  * no look is due. The agent at work on each project is not in its items: a scripted host runs nothing, so a started
  * item would stay in the queue beside the agent that has it.
  */
@@ -345,10 +345,10 @@ const PROJECTS: { slug: string; level: 'critical' | 'important' | 'casual'; prio
   },
 ]
 
-/** The grades to record once the survey has read each branch's commit: hobkin takes them only for the commit it last read. */
+/** The grades to record once the survey has read each branch's commit: Hobkin takes them only for the commit it last read. */
 const toGrade: { slug: string; id: string; review: Omit<Review, 'head'>; branch: string; path: string; at: number }[] = []
 
-/** A time this many hours before the seed's now, as hobkin stamps its state. */
+/** A time this many hours before the seed's now, as Hobkin stamps its state. */
 const stamp = (hoursAgo: number) => new Date(NOW - hoursAgo * HOUR).toISOString()
 
 function seedWork() {
@@ -357,7 +357,7 @@ function seedWork() {
     proposeProject(HOME, { slug: project.slug, name: project.slug, path, level: project.level, first: [] }, NOW - (40 - index) * HOUR)
     chooseProject(HOME, project.slug, project.level, NOW - (39 - index) * HOUR)
     setProjectPriority(HOME, project.slug, project.priority)
-    // Its study, and the looks after it, as hobkin stamps them when a look starts (`startLook` in its `director.mjs`).
+    // Its study, and the looks after it, as Hobkin stamps them when a look starts (`startLook` in its `director.mjs`).
     const notes = paths(HOME, project.slug).project
     mkdirSync(join(notes, '..'), { recursive: true })
     writeFileSync(notes, `# ${project.slug}\n\n${project.studied}\n`)
@@ -375,7 +375,7 @@ function seedWork() {
       const filed = fileItem(HOME, project.slug, { key: item.key, kind: item.kind, title: item.title, brief: item.brief, impact: item.impact, effort: item.effort }, NOW - (30 - at) * HOUR)
       updateItem(HOME, project.slug, filed.id, { grade: item.grade }, NOW - (29 - at) * HOUR)
       if (!item.finished) continue
-      // The finished work is a real branch in the throwaway repository, named as hobkin names its branches.
+      // The finished work is a real branch in the throwaway repository, named as Hobkin names its branches.
       const branch = `hobkin/${workName(filed)}`
       git(path, 'checkout', '-q', '-b', branch)
       for (const [file, content] of Object.entries(item.finished.files)) {
@@ -391,7 +391,7 @@ function seedWork() {
         // Its change review finished a quarter of an hour after the change did.
         toGrade.push({ slug: project.slug, id: filed.id, review: item.finished.review, branch, path, at: finishedAt + HOUR / 4 })
       }
-      // Its description, as the agent that made it writes one. Without it, hobkin would send an agent to write it.
+      // Its description, as the agent that made it writes one. Without it, Hobkin would send an agent to write it.
       const description = prFile(HOME, project.slug, filed.id)
       mkdirSync(join(description, '..'), { recursive: true })
       writeFileSync(description, `# ${item.title}\n\n${item.finished.summary}\n\n## Proof\n\n${item.finished.proof}\n`)
@@ -404,12 +404,12 @@ function seedWork() {
   for (const [slug, lane, tokens, hoursAgo] of [['storefront', 'do', 9_400_000, 9], ['atlas-api', 'do', 12_100_000, 7], ['atlas-api', 'look', 2_300_000, 6], ['field-notes', 'do', 8_800_000, 4], ['ledger-sync', 'do', 5_600_000, 2]] as const) {
     recordTokens(HOME, { slug, lane, tokens }, NOW - hoursAgo * HOUR)
   }
-  // One more project hobkin found and proposes, for the user to take or skip.
+  // One more project Hobkin found and proposes, for the user to take or skip.
   proposeProject(HOME, { slug: 'pulse-mobile', name: 'pulse-mobile', path: join(CODE, 'pulse-mobile'), level: 'important', why: 'Active this week, with 14 open issues and no tests on the sync code.', first: [] }, NOW - 2 * HOUR)
 }
 
 /**
- * The change reviews' grades, through the door Change Review's ratings come in by (`recordGrades` in hobkin's
+ * The change reviews' grades, through the door Change Review's ratings come in by (`recordGrades` in Hobkin's
  * `review-grades.mjs`), each for the commit its branch is at, so the finished changes show their rate and five grades
  * and the ones rated 8 or more offer Merge. The last one finished has no review yet.
  */
@@ -421,7 +421,7 @@ function gradeFinished() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Memories, as the user and hobkin saved them.
+// Memories, as the user and Hobkin saved them.
 
 const MEMORIES: { name: string; kind: string; description: string; text: string; by: 'user' | 'main'; until?: string; hoursAgo: number }[] = [
   { name: 'release-freeze', kind: 'date', description: 'Storefront release freeze from December 15 to January 5', text: 'No storefront deploys from December 15 to January 5. Fixes for P0 bugs still ship, with a second review.', by: 'user', until: '2027-01-05', hoursAgo: 2 },
@@ -585,7 +585,7 @@ function seedRoutines() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// hobkin itself, on the home: the routines run and report, and the chat has a morning's talk.
+// Hobkin itself, on the home: the routines run and report, and the chat has a morning's talk.
 
 const CHAT: { ask: string; reply: string }[] = [
   {
@@ -657,7 +657,7 @@ async function seedHobkin() {
 
 makeRepos()
 seedWork()
-// What hobkin's half-hourly survey of unmerged branches would have found, so the finished changes are listed now.
+// What Hobkin's half-hourly survey of unmerged branches would have found, so the finished changes are listed now.
 await surveyUnmerged(HOME)
 gradeFinished()
 seedMemories()

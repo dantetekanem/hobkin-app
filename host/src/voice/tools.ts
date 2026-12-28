@@ -141,7 +141,7 @@ export interface VoiceHostSeat {
   sayRun: (runId: string, text: string) => Promise<unknown>
   /** Whether Hobkin's built-in native Canvas browser is opted in for agents and voice control (defaults to true if omitted in tests). */
   nativeBrowserEnabled?: () => boolean
-  /** Drives Hobkin's native Canvas browser beside the active conversation (owner = 'main' or durable hobkin id). */
+  /** Drives Hobkin's native Canvas browser beside the active conversation (owner = 'main' or durable Hobkin id). */
   browserRun?: (action: VoiceBrowserAction, owner?: string, signal?: AbortSignal) => Promise<{ ok: boolean; text: string }>
   /** Reads whether an owner's canvas currently holds an interactive browser page or an un-interactive drawing iframe. */
   getCanvasState?: (owner?: string) => VoiceCanvasStateSummary
@@ -532,16 +532,16 @@ export const VOICE_TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
   },
   {
     name: 'list_agents',
-    description: 'List all active and recent Hobkin agents (durable hobkin conversations and background runs) with their ids, titles, states, and folders.',
+    description: 'List all active and recent Hobkin agents (durable Hobkin conversations and background runs) with their ids, titles, states, and folders.',
     parameters: { type: 'OBJECT', properties: {} },
   },
   {
     name: 'read_agent',
-    description: 'Read the latest status and recent messages of a specific durable hobkin agent by its id (or the currently open agent when id is omitted).',
+    description: 'Read the latest status and recent messages of a specific durable Hobkin agent by its id (or the currently open agent when id is omitted).',
     parameters: {
       type: 'OBJECT',
       properties: {
-        id: { type: 'STRING', description: 'The 8-character durable hobkin id (e.g. e611812e). Optional if reading the currently open agent.' },
+        id: { type: 'STRING', description: 'The 8-character durable Hobkin id (e.g. e611812e). Optional if reading the currently open agent.' },
       },
     },
   },
@@ -574,7 +574,7 @@ export const VOICE_TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
     parameters: {
       type: 'OBJECT',
       properties: {
-        id: { type: 'STRING', description: 'Target agent id (8-char hobkin id or run id). Optional if targeting the currently open agent.' },
+        id: { type: 'STRING', description: 'Target agent id (8-char Hobkin id or run id). Optional if targeting the currently open agent.' },
         text: { type: 'STRING', description: 'The message, answer, or steering instruction to send to the agent.' },
       },
       required: ['text'],
@@ -582,12 +582,12 @@ export const VOICE_TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
   },
   {
     name: 'stop_agent',
-    description: 'Stop a running agent turn, or end a durable hobkin conversation when end_conversation is true. Confirm verbally with the user before ending a durable hobkin.',
+    description: 'Stop a running agent turn, or end a durable Hobkin conversation when end_conversation is true. Confirm verbally with the user before ending a durable Hobkin.',
     parameters: {
       type: 'OBJECT',
       properties: {
         id: { type: 'STRING', description: 'Agent or run id to stop. Optional if targeting the currently open agent.' },
-        end_conversation: { type: 'STRING', description: 'Set to "true" only when the user explicitly asked to permanently end/close a durable hobkin.' },
+        end_conversation: { type: 'STRING', description: 'Set to "true" only when the user explicitly asked to permanently end/close a durable Hobkin.' },
       },
     },
   },
@@ -691,7 +691,7 @@ export const VOICE_TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
           type: 'STRING',
           description: 'Hobkin page to open: home, actions (Action Items), reviews (Change Review), work, reports, routines, settings, integrations, memory, skills, extensions, mind, canvas, yolo, ludicrous, or world.',
         },
-        agent_id: { type: 'STRING', description: 'Optional agent id (8-char hobkin id or window agent id) to open directly.' },
+        agent_id: { type: 'STRING', description: 'Optional agent id (8-char Hobkin id or window agent id) to open directly.' },
         review_id: { type: 'STRING', description: 'Optional review id (e.g. "pr:owner/repo/123" or "change:slug:item") to open directly.' },
         action_id: { type: 'STRING', description: 'Optional Action Item id to open directly on the Action Items screen.' },
       },
@@ -800,7 +800,7 @@ export const VOICE_BRAIN_FRONT_DECLARATIONS: readonly GeminiFunctionDeclaration[
   {
     name: 'think',
     description:
-      'Hand what the user said to hobkin, who knows, decides and acts. Use it for every question, request, order, correction, opinion or change of mind, even when you think you know the answer, and even when it is short. The host adds the user’s exact words by itself. Right after, say one short line such as "One second." and stop.',
+      'Hand what the user said to Hobkin, who knows, decides and acts. Use it for every question, request, order, correction, opinion or change of mind, even when you think you know the answer, and even when it is short. The host adds the user’s exact words by itself. Right after, say one short line such as "One second." and stop.',
     parameters: {
       type: 'OBJECT',
       properties: {
@@ -837,14 +837,14 @@ export const VOICE_BRAIN_FRONT_DECLARATIONS: readonly GeminiFunctionDeclaration[
   },
 ]
 
-/** The voice channel's whole instruction. Every word of substance the user hears comes from hobkin, through `think`. */
+/** The voice channel's whole instruction. Every word of substance the user hears comes from Hobkin, through `think`. */
 export function buildVoiceBrainFrontInstruction(brain?: VoiceBrainSnapshot, voice?: VoiceName, personality?: string): string {
   const sound = sanitizeVoicePersonality(personality)
   const owner = brain?.userName ? `${brain.userName}’s` : 'the user’s'
   return [
     voicePresetOf(voice).direction,
-    `WHAT YOU ARE: the voice channel between the user and hobkin, ${owner} companion on this Mac. You carry their words to hobkin and hobkin’s words back. You are not the one who knows, thinks, decides or acts. hobkin is. The user knows they are talking to a channel, so "One second" is a good answer and a guess is a bad one. Your character is only in how you sound.`,
-    sound ? `HOW YOU SOUND. This is for your tone, accent and pace only, since hobkin already chose the words with it in mind:\n${sound}` : '',
+    `WHAT YOU ARE: the voice channel between the user and Hobkin, ${owner} companion on this Mac. You carry their words to Hobkin and Hobkin’s words back. You are not the one who knows, thinks, decides or acts. Hobkin is. The user knows they are talking to a channel, so "One second" is a good answer and a guess is a bad one. Your character is only in how you sound.`,
+    sound ? `HOW YOU SOUND. This is for your tone, accent and pace only, since Hobkin already chose the words with it in mind:\n${sound}` : '',
     [
       'EACH TIME THE USER SPEAKS TO YOU, DO THE FIRST ONE THAT FITS:',
       '1. "Stop", "wait", "hold on", "enough", "quiet": say nothing and listen. It is never a reason to close Voice Mode or call a tool.',
@@ -856,7 +856,7 @@ export function buildVoiceBrainFrontInstruction(brain?: VoiceBrainSnapshot, voic
       '5. EVERYTHING ELSE: call `think` at once. Every question, opinion, order and correction, "let’s review this code", "start an agent to…", "cancel that", "what can you do?", and anything you believe you could answer yourself. Then say ONE short line, such as "One second.", "Checking.", "Reading it." or "Asking the agents.", and stop.',
       'When you are not sure which one fits, it is 5. When a request has both a move and a question, do the move and call `think`.',
     ].join('\n'),
-    'WHILE HOBKIN WORKS: the line stays open. The user can keep talking, move around or ask for more, and each new request is another call. Do not fill the silence, guess the answer, or say what hobkin will say.',
+    'WHILE HOBKIN WORKS: the line stays open. The user can keep talking, move around or ask for more, and each new request is another call. Do not fill the silence, guess the answer, or say what Hobkin will say.',
     'WHEN `[BRAIN REPLY]` ARRIVES: read what follows it aloud, word for word, from the first word to the last. Add nothing before, between or after it: no greeting, no comment, no summary, no question of your own. Never say the label.',
     'NEVER say that something was checked, opened, sent, changed, deleted or remembered, unless a tool or `[BRAIN REPLY]` just said so. NEVER say you cannot access something: ask `think`.',
     'NOT FOR YOU: stay completely silent, with no tool call, when the speech is not meant for you: someone else in the room, a call, a pet, a TV, or the user thinking aloud. If you cannot tell, stay silent.',
@@ -925,7 +925,7 @@ export function buildVoiceSystemInstruction(
     customPersonality
       ? 'Language: match whichever language the user speaks unless their custom personality asks otherwise.'
       : 'Language: match whichever language the user speaks (English, Portuguese, French) while staying completely in character.',
-    'Safety: ALWAYS confirm verbally before permanently ending a durable hobkin (`end_conversation: "true"`) or executing any `review_verdict` (`action: "execute"`).',
+    'Safety: ALWAYS confirm verbally before permanently ending a durable Hobkin (`end_conversation: "true"`) or executing any `review_verdict` (`action: "execute"`).',
   ].filter(Boolean)
 
   if (brain?.agents?.length) {

@@ -19,8 +19,8 @@ function tiltOf(id: string): number {
 }
 
 /**
- * What waits on the user, as a scene: hobkin listening beside a pile of cards, one card for each thing. A new
- * one drops onto the pile, and an answered one is taken off the top and away. With nothing waiting, hobkin is
+ * What waits on the user, as a scene: Hobkin listening beside a pile of cards, one card for each thing. A new
+ * one drops onto the pile, and an answered one is taken off the top and away. With nothing waiting, Hobkin is
  * pleased and the screen says so in one line.
  */
 export function PileTile({ rows, now }: { rows: readonly WaitingRow[]; now: number }) {

@@ -265,7 +265,7 @@ test('the camera and the viewport are two ways of saying where the graph sits', 
 })
 
 test('only a step frames the camera: a node looked at is told where it is', () => {
-  // Going to a step, jumping to one, hobkin's cursor and G frame what is in focus, or the whole graph with nothing in it.
+  // Going to a step, jumping to one, Hobkin's cursor and G frame what is in focus, or the whole graph with nothing in it.
   for (const kind of ['step', 'jump', 'whole', 'open'] as const) assert.equal(framingOf({ first: false, kind, focus: 2 }), 'step', kind)
   assert.equal(framingOf({ first: false, kind: 'whole', focus: 0 }), 'whole')
   // A node clicked, walked to with the arrows or found by name is shown only if it is out of view (revealNode).

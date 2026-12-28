@@ -125,7 +125,7 @@ export function setNativeBrowser(root, enabled) {
   return setSetting(root, 'nativeBrowser', enabled);
 }
 
-/** On unless the user turned it off. A configuration hobkin cannot read sends nothing. */
+/** On unless the user turned it off. A configuration Hobkin cannot read sends nothing. */
 function settingNotOff(root, name) {
   const config = savedConfig(root);
   return config ? config[name]?.enabled !== false : false;
@@ -138,8 +138,8 @@ export const setFeedback = (root, enabled) => setSetting(root, 'feedback', enabl
 
 /**
  * Usage events go only once the user said yes, in the first-run setup or with `hobkin telemetry upload on`. A home
- * never asked sends and enrolls nothing, unless it was enrolled with hobkin's server before hobkin asked: that one
- * keeps sending, as it did, until the user says no. A configuration hobkin cannot read sends nothing.
+ * never asked sends and enrolls nothing, unless it was enrolled with Hobkin's server before Hobkin asked: that one
+ * keeps sending, as it did, until the user says no. A configuration Hobkin cannot read sends nothing.
  */
 export function telemetryUploadEnabled(root) {
   const { home, config } = savedConfigWithHome(root);

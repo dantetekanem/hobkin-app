@@ -13,7 +13,7 @@ import { directionsCloseDecision, exactDirectionsDraft, utf8Bytes } from './dire
 const count = (bytes: number) => bytes.toLocaleString('en-US')
 
 /**
- * hobkin's directions, AGENTS.md in its home, which every agent it runs follows. The editor reads the file when it
+ * Hobkin's directions, AGENTS.md in its home, which every agent it runs follows. The editor reads the file when it
  * opens and checks it again on save, and nothing else: no polling, and its text stays in the editor alone.
  */
 export function DirectionsSection() {
@@ -28,7 +28,7 @@ export function DirectionsSection() {
     <section ref={tile} data-directions-editor-tile="" className="flex flex-col items-start gap-2">
       <h3 className="font-heading text-[16px] font-semibold">AGENTS.md</h3>
       <p className="flex-1 text-[13px] text-muted-foreground">
-        Set the instructions every hobkin agent follows. Changes apply from the next message or run.
+        Set the instructions every Hobkin agent follows. Changes apply from the next message or run.
       </p>
       <Button variant="outline" data-stop="" data-tip-use="directions" disabled={!hasHost} onClick={() => setOpen(true)}>
         Edit directions
@@ -158,11 +158,11 @@ function DirectionsEditor({ holdClose, field, tile }: { holdClose: RefObject<() 
         <DialogDescription className="font-mono text-[12px] [overflow-wrap:anywhere]">{file?.path ?? 'AGENTS.md'}</DialogDescription>
       </DialogHeader>
       {file && !file.exists ? (
-        <p className="text-[12px] text-muted-foreground">There is no AGENTS.md yet. This is hobkin's default, which hobkin writes there the first time it reads it. A save writes yours instead.</p>
+        <p className="text-[12px] text-muted-foreground">There is no AGENTS.md yet. This is Hobkin's default, which Hobkin writes there the first time it reads it. A save writes yours instead.</p>
       ) : null}
       <textarea
         ref={field}
-        aria-label="hobkin's directions"
+        aria-label="Hobkin's directions"
         value={text}
         readOnly={!file || busy !== null}
         placeholder={busy === 'reading' ? 'Reading AGENTS.md…' : undefined}
@@ -193,10 +193,10 @@ function DirectionsEditor({ holdClose, field, tile }: { holdClose: RefObject<() 
       ) : null}
       <div className="flex flex-wrap items-center gap-3">
         <p className={cn('text-[12px] tabular-nums', over ? 'text-bad-fg' : 'text-muted-foreground')}>
-          {count(bytes)} of {count(DIRECTIONS_MAX_BYTES)} bytes{over ? `, ${count(bytes - DIRECTIONS_MAX_BYTES)} over what hobkin reads` : ''}
+          {count(bytes)} of {count(DIRECTIONS_MAX_BYTES)} bytes{over ? `, ${count(bytes - DIRECTIONS_MAX_BYTES)} over what Hobkin reads` : ''}
         </p>
         <p role="status" className="min-w-0 flex-1 text-[12px] text-muted-foreground">
-          {warned && dirty ? 'Unsaved changes. Close again to drop them.' : saved && !dirty ? 'Saved. hobkin follows it from the next message and run.' : ''}
+          {warned && dirty ? 'Unsaved changes. Close again to drop them.' : saved && !dirty ? 'Saved. Hobkin follows it from the next message and run.' : ''}
         </p>
         {warned && dirty ? <Button variant="outline" size="sm" onClick={() => { invalidate.current(); setWarned(false) }}>Stay</Button> : null}
         <Button

@@ -1,6 +1,6 @@
 import { draftAfterStop } from './outbox.ts'
 
-/** An image attached to the message being written. hobkin holds the image itself until the message goes. */
+/** An image attached to the message being written. Hobkin holds the image itself until the message goes. */
 export interface Attachment {
   /** Names it in this window, from the moment it is chosen. */
   id: string
@@ -8,11 +8,11 @@ export interface Attachment {
   mimeType: string
   /** An address the browser can draw a thumbnail from. */
   preview: string
-  /** hobkin's name for the image, once it has taken it. Until then the image is still on its way. */
+  /** Hobkin's name for the image, once it has taken it. Until then the image is still on its way. */
   handle?: string
 }
 
-/** A draft set aside in the prompt editor, to come back to. Its images last as long as hobkin's session. */
+/** A draft set aside in the prompt editor, to come back to. Its images last as long as Hobkin's session. */
 export interface KeptDraft {
   id: string
   text: string
@@ -40,14 +40,14 @@ export interface DraftState {
   sent: readonly string[]
   /** Which sent message Up brought back, counted from the newest, or null when the text is the user's own. */
   recalled: number | null
-  /** The ids of what hobkin kept of the user's words that were put back in the input, so each comes back once. */
+  /** The ids of what Hobkin kept of the user's words that were put back in the input, so each comes back once. */
   returned?: readonly string[]
 }
 
 export type DraftAction =
   | { type: 'typed'; text: string }
   | { type: 'attached'; attachment: Attachment }
-  /** hobkin took the image and named it. */
+  /** Hobkin took the image and named it. */
   | { type: 'uploaded'; id: string; handle: string }
   | { type: 'detached'; id: string }
   /** Ctrl+Option+P: into the editor, or back to the small input with the same draft. */
@@ -61,13 +61,13 @@ export type DraftAction =
   | { type: 'draft-opened'; id: string; at: number; keepAs: string }
   /** The draft went out. */
   | { type: 'sent' }
-  /** A durable hobkin started with `text` as its first message. Its images could not go with it. */
+  /** A durable Hobkin started with `text` as its first message. Its images could not go with it. */
   | { type: 'handed-off'; text: string }
   /** A send that failed gives the draft back, unless something new was already written. */
   | { type: 'restored'; text: string; attachments: readonly Attachment[] }
-  /** A stop returned what hobkin had not read. */
+  /** A stop returned what Hobkin had not read. */
   | { type: 'stopped'; unsent: readonly string[] }
-  /** What hobkin kept of the words it never read before it closed or crashed. */
+  /** What Hobkin kept of the words it never read before it closed or crashed. */
   | { type: 'returned'; words: readonly { id: string; text: string }[] }
   | { type: 'recalled'; direction: 'older' | 'newer' }
 
@@ -115,14 +115,14 @@ function returnWords(state: DraftState, words: readonly { id: string; text: stri
   return { ...state, text: draftAfterStop(fresh.map(({ text }) => text), state.text), recalled: null, returned }
 }
 
-/** What a modified Enter does in the full prompt editor: Shift+Control starts a durable hobkin with it, and any other Control or Command sends it to hobkin. */
+/** What a modified Enter does in the full prompt editor: Shift+Control starts a durable Hobkin with it, and any other Control or Command sends it to Hobkin. */
 export function editorEnter({ ctrl, meta, shift }: { ctrl: boolean; meta: boolean; shift: boolean }): 'send' | 'durable' | null {
   if (ctrl && shift && !meta) return 'durable'
   if (ctrl || meta) return 'send'
   return null
 }
 
-/** What the editor hands the New hobkin sheet: the words as written, and how many images stay behind. Images alone cannot start one. */
+/** What the editor hands the New Hobkin sheet: the words as written, and how many images stay behind. Images alone cannot start one. */
 export function hobkinPrompt({ text, attachments }: Pick<DraftState, 'text' | 'attachments'>): { text: string; images: number } | null {
   if (!text.trim()) return null
   return { text, images: attachments.length }
@@ -205,7 +205,7 @@ export function draftReducer(state: DraftState, action: DraftAction): DraftState
       return { ...state, text: '', attachments: [], from: null, place: 'input', leaving: false, recalled: null, sent }
     }
     case 'handed-off': {
-      // The editor closes either way, as the hobkin's page opens. Words that came in while the sheet was open stay.
+      // The editor closes either way, as the Hobkin's page opens. Words that came in while the sheet was open stay.
       if (state.text !== action.text) return { ...state, place: 'input', leaving: false }
 
       // Gone as any message sent, but its images wait in the draft: hobkin.start takes none.

@@ -17,7 +17,7 @@ function reportRun(snapshot: ReturnType<JobSessionSeat['snapshot']>, report: str
   const mapped = Object.entries(object(snapshot.completedJobReports) ?? {}).filter(([, row]) => object(row)?.id === report).map(([id]) => id)
   if (mapped.length > 1) throw new Unavailable('That report has ambiguous run ownership.')
   const listed = Array.isArray(snapshot.reports) && snapshot.reports.some(row => object(row)?.id === report)
-  if (!mapped.length && !listed) throw new Unavailable('That report is not in hobkin’s list.')
+  if (!mapped.length && !listed) throw new Unavailable('That report is not in Hobkin’s list.')
   return mapped[0] ?? report
 }
 

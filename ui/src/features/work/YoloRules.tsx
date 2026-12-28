@@ -21,7 +21,7 @@ export interface Start {
 /**
  * The page's Settings button and the popup it opens (063-yolo-settings-and-grades), the rules that decide whether a change
  * merges. The sentence of the rules in force is the page's, under its switch. A card's press on a holding setting opens the
- * popup at that setting. An older hobkin that sends no rules has neither button nor popup.
+ * popup at that setting. An older Hobkin that sends no rules has neither button nor popup.
  */
 export function YoloRules({ yolo, live, setSample, opened, start }: { yolo: YoloState; live: boolean; setSample: Dispatch<SetStateAction<YoloState>>; opened: OpenSetting | null; start?: Start }) {
   const [open, setOpen] = useState(start?.open ?? false)

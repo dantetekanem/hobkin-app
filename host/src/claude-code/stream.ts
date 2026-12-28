@@ -4,8 +4,8 @@ import type { EarlierReply } from '#shared/protocol/hobkins.ts'
 
 /**
  * Claude Code's stream, as a Pi run gives it (`033-claude-code-agents`). `claude -p --output-format stream-json` prints
- * one record per line. This turns them into the events hobkin's `JobActivity` reads from a Pi run, so the dock and the
- * agent canvas draw a Claude run unchanged and hobkin's pulse follows it (`pulse.mjs`), and into lines of a session
+ * one record per line. This turns them into the events Hobkin's `JobActivity` reads from a Pi run, so the dock and the
+ * agent canvas draw a Claude run unchanged and Hobkin's pulse follows it (`pulse.mjs`), and into lines of a session
  * file in Pi's format, so Work reads its usage, its activity and its identity as it reads a Pi run's. Pure: nothing here
  * reads or writes anything.
  */
@@ -48,7 +48,7 @@ const isEmpty = (usage: Usage) => !usage.input && !usage.output && !usage.cacheR
 const fresh = (usage: Usage) => usage.input + usage.cacheWrite + usage.output
 /** What a reply leaves in the context, as Pi counts it: its whole request, read from cache or not, and its output. */
 const held = (usage: Usage) => usage.input + usage.cacheRead + usage.cacheWrite + usage.output
-/** The event hobkin's runtime keeps a run's context reading from (`context-meter.mjs`). */
+/** The event Hobkin's runtime keeps a run's context reading from (`context-meter.mjs`). */
 const CONTEXT_EVENT = 'hobkin_context'
 
 /**
@@ -65,7 +65,7 @@ function windowOf(modelUsage: unknown, model: string | null): number {
   const count = own ?? namedAfter ?? only
   return count ? tokensOf(count[1].contextWindow) : 0
 }
-// How much of a failed call's words its session line keeps. hobkin's hold brief shows less of each.
+// How much of a failed call's words its session line keeps. Hobkin's hold brief shows less of each.
 const MAX_FAILURE = 2000
 
 /** Claude's counts are running totals within a reply, so the largest seen is the latest. */
@@ -118,7 +118,7 @@ function headline(text: string): string {
 const messageStart = (): PiEvent => ({ type: 'message_start', message: { role: 'assistant' } })
 const textDelta = (text: string): PiEvent => ({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: text } })
 const messageEnd = (role: 'assistant' | 'user', text: string, images: unknown[] = []): PiEvent => ({ type: 'message_end', message: { role, content: [{ type: 'text', text }, ...images] } })
-/** Thinking or a tool call as Pi streams it. Only hobkin's pulse reads these (`pulse.mjs`): nothing draws them. */
+/** Thinking or a tool call as Pi streams it. Only Hobkin's pulse reads these (`pulse.mjs`): nothing draws them. */
 const partUpdate = (type: string, index: unknown, delta?: string): PiEvent => ({
   type: 'message_update',
   assistantMessageEvent: { type, contentIndex: index, ...(delta === undefined ? {} : { delta }) },
@@ -126,7 +126,7 @@ const partUpdate = (type: string, index: unknown, delta?: string): PiEvent => ({
 /** A reply ended, with its whole output as Claude counts it. Its words were their own messages, so the count comes on its own. */
 const replyEnd = (output: number): PiEvent => ({ type: 'turn_end', message: { role: 'assistant', usage: { output } } })
 /**
- * A subagent one of the run's calls starts, for its row under the input (046-teams-layer, hobkin's `claude-agents.mjs`):
+ * A subagent one of the run's calls starts, for its row under the input (046-teams-layer, Hobkin's `claude-agents.mjs`):
  * its description as its name, what it was asked, its type, and the model and effort the call named, if any.
  */
 const subagentStart = (id: string, input: Record<string, unknown>): PiEvent => ({
@@ -139,7 +139,7 @@ const subagentStart = (id: string, input: Record<string, unknown>): PiEvent => (
   thinking: textOf(input.effort),
 })
 
-/** The images in a user message, as Pi names them, without their bytes: hobkin's runner counts them to match a note. */
+/** The images in a user message, as Pi names them, without their bytes: Hobkin's runner counts them to match a note. */
 const imagesIn = (content: unknown) =>
   recordsIn(content)
     .filter((block) => block.type === 'image')
@@ -253,7 +253,7 @@ export class ClaudeStream {
   }
 
   /**
-   * How full the context is now (083-context-meter), as hobkin's runtime keeps a reading: the latest reply's tokens, the
+   * How full the context is now (083-context-meter), as Hobkin's runtime keeps a reading: the latest reply's tokens, the
    * window of the run's model and whether Claude Code compacts by itself. Null before anything is known.
    */
   get context(): AgentContext | null {
@@ -335,7 +335,7 @@ export class ClaudeStream {
 
   /**
    * While it thinks out of sight, Claude Code may stream no thinking text, only an estimate of the thinking's tokens
-   * (`thinking_tokens`). It goes on as a thinking update with no text, so hobkin's pulse does not read the run as quiet.
+   * (`thinking_tokens`). It goes on as a thinking update with no text, so Hobkin's pulse does not read the run as quiet.
    * The estimate is what was added, else what the running count grew by.
    */
   private thinking(record: ClaudeRecord, events: PiEvent[]): void {
@@ -490,7 +490,7 @@ export class ClaudeStream {
 
   /**
    * One of Claude's tasks ended (`task_notification`). A background subagent reports back as a teams agent does, with
-   * hobkin's own event, since Pi has none (`subagent_report` in hobkin's `job-activity.mjs`): the description its call
+   * Hobkin's own event, since Pi has none (`subagent_report` in Hobkin's `job-activity.mjs`): the description its call
    * gave, how it ended, its report, and the time and tokens it took. Claude's summary of a subagent is its report, or
    * the description when it has none. A foreground subagent's words come back in its call's own result instead.
    */
@@ -535,7 +535,7 @@ export class ClaudeStream {
     events.push({ type: 'turn_start' })
   }
 
-  /** A line for each tool result, as Pi writes one. hobkin's hold brief reads a failed call's tool and words from it. */
+  /** A line for each tool result, as Pi writes one. Hobkin's hold brief reads a failed call's tool and words from it. */
   private toolResults(record: ClaudeRecord, lines: SessionLine[]): void {
     const message = isRecord(record.message) ? record.message : {}
     for (const block of recordsIn(message.content)) {

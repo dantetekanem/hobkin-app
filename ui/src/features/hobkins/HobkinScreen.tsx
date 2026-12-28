@@ -124,9 +124,9 @@ import { useRecentBrief } from './recent-brief.ts'
 
 /**
  * Every agent's page, the one the frame opens for the agent screen (`034-durable-hobkins`, `021-agent-rendering`): a
- * durable hobkin's, `hobkin:<id>`, and a run's. Its face, name, where it works and how it stands, with End; its lines;
+ * durable Hobkin's, `hobkin:<id>`, and a run's. Its face, name, where it works and how it stands, with End; its lines;
  * then its conversation, with the steps of the turn in flight drawn as any agent's are; and the talk box. A durable
- * hobkin's conversation is each turn's message and answer, and it lives on after each turn until it is ended. A run's is
+ * Hobkin's conversation is each turn's message and answer, and it lives on after each turn until it is ended. A run's is
  * its steps, and it ends with its work (`RunPage.tsx`). The user, 2026-11-25: "the UI of durable is much better, that
  * should be the only UI".
  *
@@ -135,7 +135,7 @@ import { useRecentBrief } from './recent-brief.ts'
  * show it whole"): the next one is made ready unseen (`PreparePage`), and then it is drawn once, with what it has. With
  * `hobkin:kept-pages` on, the last pages left stay alive, hidden, and going back to one is instant (`KeptPage`).
  *
- * While a durable hobkin's canvas is open the page forms a split with it (`040-canvas-board`): the page takes the chat's
+ * While a durable Hobkin's canvas is open the page forms a split with it (`040-canvas-board`): the page takes the chat's
  * place and the canvas the right side. The agents list is covered then, so the page's keys no longer lead to it.
  *
  * An open agent that shares the screen with others shows all their pages (`091-agents-in-a-grid`, `GridPages`). Going
@@ -299,7 +299,7 @@ function KeptPage({ agent, shown, children }: { agent: string; shown: boolean; c
   )
 }
 
-/** Every job a kept page watches: its lines' jobs, and a durable hobkin's turns drawn and the one in flight. */
+/** Every job a kept page watches: its lines' jobs, and a durable Hobkin's turns drawn and the one in flight. */
 function useKeptJobs(agent: string): readonly string[] {
   const id = hobkinOfAgent(agent)
   const lines = useAgentJobs(agent)
@@ -309,7 +309,7 @@ function useKeptJobs(agent: string): readonly string[] {
 }
 
 /**
- * One durable hobkin as the host has it, whether it is there (being started, alive, or ended), and whether its first
+ * One durable Hobkin as the host has it, whether it is there (being started, alive, or ended), and whether its first
  * message is still to come.
  */
 function useHobkin(id: string): { hobkin: HobkinSummary | undefined; state: PageState; connected: boolean; fresh: boolean } {
@@ -324,7 +324,7 @@ function useHobkin(id: string): { hobkin: HobkinSummary | undefined; state: Page
   return { hobkin, state, connected, fresh: firstMessageNext({ hobkin, started }) }
 }
 
-/** A stop of the turn in flight asked from the agents list asks on the page first. While the hobkin waits there is nothing to stop. */
+/** A stop of the turn in flight asked from the agents list asks on the page first. While the Hobkin waits there is nothing to stop. */
 function TurnStopAsk({ id }: { id: string }) {
   const run = useHost((state) => state.snapshot.hobkins?.find((summary) => summary.id === id)?.run ?? null)
   return run ? <StopAsk key={run} runId={run} /> : null
@@ -337,13 +337,13 @@ interface PartProps {
   prepared: boolean
   sent: readonly SentNote[]
   sending: SendingNote | null
-  /** Takes what hobkin kept of the notes the user added to these turns, for those the page no longer has. */
+  /** Takes what Hobkin kept of the notes the user added to these turns, for those the page no longer has. */
   recall: (id: string, turns: readonly HobkinTurn[]) => void
   /** Shown beside another screen (`HobkinBeside`): it is on screen though the agent screen is not open. */
   beside?: boolean
 }
 
-/** The hobkin's own pieces: its header, its lines and its conversation. Leaving, they take no keyboard and no pointer. */
+/** The Hobkin's own pieces: its header, its lines and its conversation. Leaving, they take no keyboard and no pointer. */
 function Part({ id, split, prepared, sent, sending, recall, beside = false }: PartProps) {
   const present = useIsPresent()
   const { hobkin, state, connected, fresh } = useHobkin(id)
@@ -369,7 +369,7 @@ function Part({ id, split, prepared, sent, sending, recall, beside = false }: Pa
   return (
     <PartFrame identity={hobkin && ownerEpoch ? { agent: hobkinAgentId(id), createdAt: hobkin.createdAt, epoch: ownerEpoch } : undefined}>
       <Header id={id} hobkin={hobkin} state={state} mood={mood} split={split} active={active} />
-      {/* Its tasks, schedules and loaded skills from all the turns hobkin holds, in sight above the conversation, each
+      {/* Its tasks, schedules and loaded skills from all the turns Hobkin holds, in sight above the conversation, each
           opening over it: every agent's page has the same lines. Its agents are under its input (SubagentActivity). */}
       <AgentLines agentId={hobkinAgentId(id)} hue={hueOf(id)} className="mx-[var(--page-gutter,10%)]" />
       <Conversation
@@ -381,7 +381,7 @@ function Part({ id, split, prepared, sent, sending, recall, beside = false }: Pa
         cwd={hobkin?.cwd}
         sending={shownSending}
         problem={problem}
-        // A hobkin with no turn yet has no conversation to read: the page waits for its first message.
+        // A Hobkin with no turn yet has no conversation to read: the page waits for its first message.
         loading={state === 'live' && read === null && !problem && !fresh}
       />
       {/* pi-autoresearch's dashboard, above the talk box as its widget is above Pi's editor (080-autoresearch). */}
@@ -444,7 +444,7 @@ function liveTurnSteps(activity: AgentActivity | null, cwd: string | undefined, 
 }
 
 /**
- * A durable hobkin's page can show once its conversation is read and the turns it draws first, newest first, have their
+ * A durable Hobkin's page can show once its conversation is read and the turns it draws first, newest first, have their
  * steps, as the page will draw them (`ConversationRows`), and its lines' jobs are whole.
  */
 function PrepareHobkin({ agent, id, sent, sending, onReady }: PrepareProps & { id: string; sent: readonly SentNote[]; sending: SendingNote | null }) {
@@ -472,17 +472,17 @@ function PrepareHobkin({ agent, id, sent, sending, onReady }: PrepareProps & { i
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
-/** What End says it does to a durable hobkin, after the question. */
+/** What End says it does to a durable Hobkin, after the question. */
 const HOBKIN_END = 'Its turn stops and it leaves the list. Its conversation stays on disk.'
 
-/** The hobkin's header: its face, its name, renamed in place, and what it runs on. */
+/** The Hobkin's header: its face, its name, renamed in place, and what it runs on. */
 function Header({ id, hobkin, state, mood, split, active }: { id: string; hobkin: HobkinSummary | undefined; state: PageState; mood: ReturnType<typeof doingOf>['mood']; split: boolean; active: boolean }) {
   const working = active || hobkin?.state === 'working'
   const agent = useAgent(hobkinAgentId(id))
   const pal = usePalKind(id, hobkin)
   const warning = useNewHobkin((store) => store.started?.id === id ? store.started.warning : null)
   const status = useStopResult(hobkin?.run ?? null) ?? warning
-  const title = hobkin?.title ?? (state === 'starting' ? 'Starting the new hobkin' : 'This hobkin has ended')
+  const title = hobkin?.title ?? (state === 'starting' ? 'Starting the new Hobkin' : 'This Hobkin has ended')
   const rename = useMemo(() => {
     const send = async (title: string) => {
       await runCommand('hobkin.rename', { id, title })
@@ -530,7 +530,7 @@ const OLDER_ROW: ShownRow = { kind: 'older', key: 'older' }
 const NO_TURNS: readonly string[] = []
 
 interface ConversationProps {
-  /** The hobkin's id: how many of its newest rows are drawn is kept by it. */
+  /** The Hobkin's id: how many of its newest rows are drawn is kept by it. */
   id: string
   /** Shown beside a canvas or review panel: user bubbles take the column's full width instead of capping at 72%. */
   split: boolean
@@ -547,7 +547,7 @@ interface ConversationProps {
 
 /**
  * Each turn's message, its steps and its answer, oldest at the top, and the turn in flight last. It opens at the newest
- * and stays there as steps arrive, unless the user scrolled up to read. Up and Down walk it, as an agent's steps. A hobkin
+ * and stays there as steps arrive, unless the user scrolled up to read. Up and Down walk it, as an agent's steps. A Hobkin
  * with no turn yet has nothing here until its first message is sent. Each row keeps its key while the host catches up
  * with a message sent (`pageRows`), so none is drawn twice. Every row says when it happened, in a column at its left. It
  * reads the turns' steps itself, so a step draws the conversation alone: the live turn's, and those of each turn that is
@@ -588,7 +588,7 @@ function ConversationRows({ id, split, prepared, turns, contributions, cwd, send
   // A step reads a whole output from its own turn's run, and its times as that run's.
   const jobOf = (turnRun: string) => (turnRun === run ? job : live ? turnRun : null)
   const timeOfStep = (turnRun: string) => (turnRun === run && activity ? activity.timeOf : timeOfTurn(turnRun))
-  // Each run of the hobkin's schedules stands where it happened, from hobkin's record of them (056).
+  // Each run of the Hobkin's schedules stands where it happened, from Hobkin's record of them (056).
   const runs = useScheduleRuns({ kind: 'hobkin', id })
   const drawTurns = useMemo(() => rowsForTurns(turns), [turns])
   const rows = useMemo(() => {
@@ -694,7 +694,7 @@ function rowHeight(row: ShownRow, width: number, fullWidth = false): number {
 }
 /** Every row drawn is one the keyboard can stand on. */
 const canStand = () => true
-/** The rows the conversation draws. That the hobkin thinks is said by the line over its talk box (`WorkingLine`), not by a row. */
+/** The rows the conversation draws. That the Hobkin thinks is said by the line over its talk box (`WorkingLine`), not by a row. */
 const drawnRows = (rows: readonly ShownRow[]): readonly ShownRow[] => rows.filter((row) => row.kind !== 'thinking')
 /** The list's own gap and padding: `gap-3 pt-2 pb-3`. */
 const SPACING = { gap: 12, top: 8, bottom: 12 }
@@ -803,7 +803,7 @@ const STEP = 'rounded-[18px] outline-none focus-visible:[box-shadow:0_0_0_2px_va
 
 /**
  * What began a turn, or what the user added while it worked. The user's own words sit on their side, marked as on an
- * agent's page with how far they have got. Words another hobkin sent (`from`) are an agent's, so they keep to the left,
+ * agent's page with how far they have got. Words another Hobkin sent (`from`) are an agent's, so they keep to the left,
  * outlined, under who sent them. The row spans the page, so its time stands in the column with the others, and the
  * bubble takes the keyboard's ring.
  */
@@ -835,7 +835,7 @@ function Said({ text, images, stored, id, at, delivery, from = null, fullWidth =
           {images?.length ? <SentImages attachments={images} /> : stored ? <StoredImages messageId={stored.row} count={stored.count} durable={{ id, run: stored.run, row: stored.row }} /> : null}
           {words ? (
             <div>
-              {/* The user's own words may come back with fixes (093-reply-glosses); another hobkin's note shows as sent. */}
+              {/* The user's own words may come back with fixes (093-reply-glosses); another Hobkin's note shows as sent. */}
               {from ? <MessageText text={words} role="user" /> : <ReplyText text={words} surface="durable" role="user" ask={ask} />}
             </div>
           ) : null}
@@ -893,7 +893,7 @@ function Answer({ id, turn, finished, at, ask = false }: { id: string; turn: Sho
 }
 
 /**
- * While the hobkin's turn is in flight: its working line while the host sends the run's pulse, else that it thinks. The
+ * While the Hobkin's turn is in flight: its working line while the host sends the run's pulse, else that it thinks. The
  * line says a verb for what the agent is doing, from the lists Settings keeps (`WorkingPulse`). It stands just above the
  * talk box for the whole turn, under what waits for that turn, so it never moves the conversation as steps come and go
  * (the user, 2026-11-29: "thinking should be always above the input, steer needs to go over that").
@@ -908,7 +908,7 @@ function WorkingLine({ run }: { run: string | null }) {
 }
 
 /**
- * The talk box, at the bottom for as long as the hobkin lives. While it waits a message starts its next turn, its first
+ * The talk box, at the bottom for as long as the Hobkin lives. While it waits a message starts its next turn, its first
  * one included; while it works the message reaches the turn in flight. It takes the keyboard when clicked, or when the
  * page is entered for it. Under it is only what the user cannot see otherwise: a refusal, or that nothing can be sent.
  */
@@ -957,13 +957,13 @@ function Talk({ id, showDictation, escapeReturnsToReview, split, sent, sending, 
   /** Claude Code's answer to an info command such as /usage, over the box until closed (079-claude-code-commands). */
   const [answer, setAnswer] = useState<CommandAnswer | null>(null)
   const [busy, setBusy] = useState(false)
-  // Words a send could not get to the hobkin come back ahead of what is being typed, with why: at once, or when the
+  // Words a send could not get to the Hobkin come back ahead of what is being typed, with why: at once, or when the
   // box is back after the user moved to another agent or screen while the send was out.
   useRefused(id, (back) => {
     setDraft((now) => draftWithTakenBack(now, back))
     setProblem(back.at(-1)!.why)
   })
-  const name = hobkin?.title ?? 'the new hobkin'
+  const name = hobkin?.title ?? 'the new Hobkin'
   const working = hobkin?.state === 'working'
   const text = draft.trim()
   const screenCaptures = useScreenCaptures((state) => screenCapturesOf(state, agent))
@@ -981,7 +981,7 @@ function Talk({ id, showDictation, escapeReturnsToReview, split, sent, sending, 
     inPane: pane !== null,
     onUnavailable: setSaid,
   })
-  // A message that starts with a slash lists what Pi offers this hobkin's own session, and /model its tier or model.
+  // A message that starts with a slash lists what Pi offers this Hobkin's own session, and /model its tier or model.
   const slash = usePageSlash({
     agentId: agent,
     agent: { hobkin: id },
@@ -1001,7 +1001,7 @@ function Talk({ id, showDictation, escapeReturnsToReview, split, sent, sending, 
     agentSlashLenses.set(node,lens)
     return () => { if(agentSlashLenses.get(node)===lens)agentSlashLenses.delete(node) }
   })
-  // The keys and the button every message box shares, with this hobkin's own commands behind them.
+  // The keys and the button every message box shares, with this Hobkin's own commands behind them.
   const expectedWorker = hobkin?.machine ?? hobkin?.subagentMachine
   const talkAgent = useMemo<TalkAgent>(() => ({ kind: 'hobkin', id, expectedWorker }), [id, expectedWorker])
   const rows = useMemo(() => {
@@ -1020,7 +1020,7 @@ function Talk({ id, showDictation, escapeReturnsToReview, split, sent, sending, 
   })
 
   if (!talkOpen(state)) {
-    return <p className="shrink-0 px-[var(--page-gutter,10%)] pt-2 pb-6 text-center text-[13px] text-muted-foreground">This hobkin has ended. Its conversation stays on disk.</p>
+    return <p className="shrink-0 px-[var(--page-gutter,10%)] pt-2 pb-6 text-center text-[13px] text-muted-foreground">This Hobkin has ended. Its conversation stays on disk.</p>
   }
 
   // Recover the original note by identity. Never submit another message to check whether one was saved.
@@ -1073,7 +1073,7 @@ function Talk({ id, showDictation, escapeReturnsToReview, split, sent, sending, 
     }
     // A command its session offers runs there, and a bare /model opens the choice of tier or model.
     if (!withAudio && !images.attachments.length && !screenCaptures.length && slash.sendCommand(text)) return
-    // A /model or /effort line changes how the hobkin works instead of being sent to it.
+    // A /model or /effort line changes how the Hobkin works instead of being sent to it.
     const change = changeLine(text, !!hobkin && isLocalPiChat(hobkin))
     if (change) {
       if ('problem' in change) return setProblem(change.problem)
@@ -1092,7 +1092,7 @@ function Talk({ id, showDictation, escapeReturnsToReview, split, sent, sending, 
       return
     }
     // When Enter was pressed keys the message's row, on its way and once sent. The images go with the words, and the id
-    // hobkin's receipt names once the turn in flight reads them in.
+    // Hobkin's receipt names once the turn in flight reads them in.
     const at = Date.now()
     const noteId = crypto.randomUUID()
     const recording = withAudio ? takeAudioNote(agent) : undefined
@@ -1227,7 +1227,7 @@ function Talk({ id, showDictation, escapeReturnsToReview, split, sent, sending, 
               if (slash.onKeyDown(event) || images.removeLast(event)) return
               if (controls.onKeyDown(event)) return event.preventDefault()
               if (event.key === 'Escape') {
-                // Back onto the hobkin in the list. Without the list, or with the split over it, the frame leaves the page.
+                // Back onto the Hobkin in the list. Without the list, or with the split over it, the frame leaves the page.
                 if (!split && focusAgentsDock()) event.preventDefault()
               } else if (event.key === 'ArrowUp' && !draft && !event.defaultPrevented) {
                 if (focusNewestStep(event.currentTarget) || (!split && focusAgentsDock())) event.preventDefault()
@@ -1240,7 +1240,7 @@ function Talk({ id, showDictation, escapeReturnsToReview, split, sent, sending, 
             maxLength={HOBKIN_MESSAGE_MAX}
             placeholder={placeholder}
             aria-label={label}
-            // In the split the page is the chat's width, where a hobkin's long name would wrap the placeholder out of sight.
+            // In the split the page is the chat's width, where a Hobkin's long name would wrap the placeholder out of sight.
             className={cn(
               'field-sizing-content max-h-40 min-h-9 min-w-0 flex-1 resize-none self-center bg-transparent pt-[9px] pb-[3px] text-[15px] leading-snug outline-none placeholder:text-muted-foreground',
               narrow && 'placeholder:truncate',
@@ -1280,7 +1280,7 @@ function Talk({ id, showDictation, escapeReturnsToReview, split, sent, sending, 
           // The turn the user stopped is the last thing above the box, so it goes on from here.
           <ContinueButton className="-my-1" onContinue={() => void send(CONTINUE_WORDS)} />
         ) : connected ? null : (
-          <p className="text-muted-foreground">hobkin is not connected, so nothing can be sent.</p>
+          <p className="text-muted-foreground">Hobkin is not connected, so nothing can be sent.</p>
         )}
       </div>
       {/* Control+Option+P here opens the full prompt on this box's message, sent as the box sends it. */}
@@ -1301,10 +1301,10 @@ function Talk({ id, showDictation, escapeReturnsToReview, split, sent, sending, 
 }
 
 /**
- * One durable hobkin's page beside another screen, at the chat's place: the page a split draws (`040-canvas-board`),
- * for a hobkin the agent screen did not open. A review shows its own agent so, on the left, while the review stays on
+ * One durable Hobkin's page beside another screen, at the chat's place: the page a split draws (`040-canvas-board`),
+ * for a Hobkin the agent screen did not open. A review shows its own agent so, on the left, while the review stays on
  * the right (086-review-rework). Its header, lines, conversation and talk box are the page's own, and it counts as on
- * screen while it shows, so the hobkin is marked seen and kept ready.
+ * screen while it shows, so the Hobkin is marked seen and kept ready.
  */
 export function HobkinBeside({ id, voiceSeat }: { id: string; voiceSeat?: RefCallback<HTMLDivElement> }) {
   const notes = useSentNotes()
@@ -1329,7 +1329,7 @@ export function HobkinBeside({ id, voiceSeat }: { id: string; voiceSeat?: RefCal
 }
 
 /**
- * One agent's page as a page of a grid (`091-agents-in-a-grid`): a durable hobkin's or a run's header, lines,
+ * One agent's page as a page of a grid (`091-agents-in-a-grid`): a durable Hobkin's or a run's header, lines,
  * conversation and talk box, for an agent the agent screen shows beside others. It counts as on screen while it shows,
  * and it draws again only for its own agent.
  */
@@ -1348,7 +1348,7 @@ export const AgentPane = memo(function AgentPane({ agent }: { agent: string }) {
   )
 })
 
-/** A durable hobkin's page in a grid: the turns it drew last are drawn first, so the page left for the grid shows as it was. */
+/** A durable Hobkin's page in a grid: the turns it drew last are drawn first, so the page left for the grid shows as it was. */
 function HobkinPane({ id, split }: { id: string; split: boolean }) {
   const notes = useSentNotes()
   const present = useIsPresent()

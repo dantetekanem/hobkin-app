@@ -42,7 +42,7 @@ export function StoryLayer({ canvas, opening = false, panelHeight, units, blind 
   units?: readonly Unit[]
   /** The change review's blind check, when it ran: what its second reader would give each unit. */
   blind?: BlindCheck | null
-  /** Sends to hobkin, for a live review. */
+  /** Sends to Hobkin, for a live review. */
   ask?: AskCommand | null
   /** Where the camera was when the reviewer left this review for another page: the first look goes back there (spec 053). */
   resume?: Camera | null
@@ -95,7 +95,7 @@ export function StoryLayer({ canvas, opening = false, panelHeight, units, blind 
   }, [nodeOf, review.edges, review.nodes, review.paths, view.covers, view.groups, view.removed])
   // What a step shows is its own: a step told beside its neighbor's node asks about, and opens, none of that node's.
   const own = content?.kind === 'step' ? content.step.focus : focus
-  // hobkin is asked about a node of the review: a card of folded tests stands for its first test.
+  // Hobkin is asked about a node of the review: a card of folded tests stands for its first test.
   const about = content?.kind === 'node' ? content.node.id : own[0]
   const askAbout = useAskHobkin(ask, about ? (view.groups[about]?.tests[0] ?? about) : null)
   const actions = useMemo(

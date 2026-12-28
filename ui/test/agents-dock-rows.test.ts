@@ -106,7 +106,7 @@ test("the fades at the list's edges follow its own sizes and how far it is scrol
 
 test('an agent opened before the list has it is followed once the list has it, and only then', () => {
   const listed = (...ids: string[]) => ids.map((id) => ({ id }))
-  // The view opens the new hobkin at once; the list that the dock reads has it up to 200 ms later.
+  // The view opens the new Hobkin at once; the list that the dock reads has it up to 200 ms later.
   const opened = followedAgent(true, 'new', listed('a', 'b'))
   const arrived = followedAgent(true, 'new', listed('a', 'b', 'new'))
   assert.equal(opened, null)

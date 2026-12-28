@@ -1,5 +1,5 @@
 /**
- * Where the review screen gets a review and its files when no host is connected. Sample data: one real hobkin commit
+ * Where the review screen gets a review and its files when no host is connected. Sample data: one real Hobkin commit
  * and a made-up stress change, both written by `scripts/review-sample.ts`, a made-up pull request with its change
  * review (`sample/pull.ts`), which every sample pull request of the GitHub page opens, and a made-up change of 200 files
  * whose nodes say what they ask of the reviewer (`sample/large.ts`), for Focus. The host's `review.get` and

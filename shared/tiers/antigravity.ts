@@ -13,7 +13,7 @@ import { TIER_IDS, type Effort, type ModelChoice, type TierId } from './tiers.ts
 
 /**
  * Tiers on Antigravity CLI (`092-antigravity-cli`). A tier may run on Antigravity with one of the account's
- * Antigravity models and a thinking level. It keeps its Pi model in hobkin's config for runs that cannot use
+ * Antigravity models and a thinking level. It keeps its Pi model in Hobkin's config for runs that cannot use
  * Antigravity, and the host keeps which tiers run on Antigravity in `antigravity.json`, beside its other settings.
  * Pure rules shared by host and window.
  */
@@ -188,7 +188,7 @@ export function antigravityChange(
   return { change }
 }
 
-/** A durable hobkin's Antigravity choice in plain words. */
+/** A durable Hobkin's Antigravity choice in plain words. */
 export function antigravityEngineWords({ model, effort }: { model?: string; effort?: string }, models: readonly AntigravityModelOption[] = []): string {
   const named = !model || model === 'default' ? "Antigravity's default model" : `Antigravity's ${antigravityModelLabel(model, models)}`
   const level = !effort || effort === 'default' ? 'its usual level' : effort
@@ -209,7 +209,7 @@ export function antigravityTierName(tier: AntigravityTier, models: readonly Anti
 /** The Antigravity group of one card's model list. */
 export type AntigravityGroup = { offered: true } | { offered: false; note: string }
 
-const LEAD_ON_PI = "hobkin's chat runs on Pi, so only the four tiers can run on Antigravity."
+const LEAD_ON_PI = "Hobkin's chat runs on Pi, so only the four tiers can run on Antigravity."
 const NOT_FOUND = 'Antigravity CLI is not installed on this Mac. Get it in Subscriptions, then choose it here.'
 
 /**

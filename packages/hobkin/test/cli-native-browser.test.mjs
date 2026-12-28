@@ -25,7 +25,7 @@ function assertDefaultBrowserOpenException(text, label) {
 
 function assertGuardrails(text, mode, label) {
   if (mode === 'default') {
-    assert.match(text, /Hobkin does not authorize Chrome|hobkin does not authorize Chrome/, `${label} keeps Chrome non-authorization`);
+    assert.match(text, /Hobkin does not authorize Chrome|Hobkin does not authorize Chrome/, `${label} keeps Chrome non-authorization`);
     assert.match(text, /\/chrome/, `${label} keeps Pi /chrome consent flow`);
     assert.match(text, /do not launch a browser for automation, grant access, retry, or switch browsers to bypass it/, `${label} keeps automation anti-bypass rule`);
   } else {
@@ -137,7 +137,7 @@ test('applyBrowserPrompt switches between default Chrome guidance and native Hob
     assert.ok(on.includes(browserSection(kind, 'native')), `${kind} native output contains browser-directions.md native section`);
     assert.match(on, /browser_run/, `${kind} includes browser_run when on`);
     assert.match(on, /hobkin browser/, `${kind} includes hobkin browser CLI when on`);
-    assert.doesNotMatch(on, /Hobkin does not authorize Chrome|hobkin does not authorize Chrome/, `${kind} drops the Chrome-only gate when on`);
+    assert.doesNotMatch(on, /Hobkin does not authorize Chrome|Hobkin does not authorize Chrome/, `${kind} drops the Chrome-only gate when on`);
     assertDefaultBrowserOpenException(on, `${kind}:native`);
     assertGuardrails(on, 'native', `${kind}:native`);
   }
@@ -274,7 +274,7 @@ test('durable, background, work, pulse build, and session-job prompts follow nat
   assertGuardrails(offBg, 'default', 'invocation background:default');
 
   const offSession = buildInvocation(sampleRequest(root, { untilDone: true, extensions: [doneExtension] }), root).args.join('\n');
-  assert.match(offSession, /hobkin does not authorize Chrome/);
+  assert.match(offSession, /Hobkin does not authorize Chrome/);
   assert.doesNotMatch(offSession, /browser_run/);
   assertDefaultBrowserOpenException(offSession, 'invocation session-job:default');
   assertGuardrails(offSession, 'default', 'invocation session-job:default');
@@ -289,7 +289,7 @@ test('durable, background, work, pulse build, and session-job prompts follow nat
 
   const onSession = buildInvocation(sampleRequest(root, { untilDone: true, extensions: [doneExtension] }), root).args.join('\n');
   assert.match(onSession, /browser_run/);
-  assert.doesNotMatch(onSession, /hobkin does not authorize Chrome/);
+  assert.doesNotMatch(onSession, /Hobkin does not authorize Chrome/);
   assertDefaultBrowserOpenException(onSession, 'invocation session-job:native');
   assertGuardrails(onSession, 'native', 'invocation session-job:native');
 });

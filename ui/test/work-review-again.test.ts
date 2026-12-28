@@ -33,7 +33,7 @@ function host() {
   return { sent, at, run }
 }
 
-test("Review again asks the host to prepare the review again and never runs hobkin's review action", async (t) => {
+test("Review again asks the host to prepare the review again and never runs Hobkin's review action", async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const { sent, at, run } = host()
   const shown: (string | undefined)[] = []
@@ -47,7 +47,7 @@ test("Review again asks the host to prepare the review again and never runs hobk
   ])
   assert.ok(
     sent.every(([name]) => name.startsWith('review.')),
-    'no work action reaches hobkin, so no agent review starts',
+    'no work action reaches Hobkin, so no agent review starts',
   )
   assert.equal(shown.at(-1), 'queued', 'the card shows it queued at once, while the host prepares the review again')
 

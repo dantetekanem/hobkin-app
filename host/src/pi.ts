@@ -2,7 +2,7 @@ import { realpathSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 /**
- * Pi is installed inside hobkin, not in the client. The host imports the copy hobkin itself loads,
+ * Pi is installed inside Hobkin, not in the client. The host imports the copy Hobkin itself loads,
  * because a second copy would be a second model runtime with its own idea of who is signed in.
  */
 const hobkinManifest = pathToFileURL(realpathSync(fileURLToPath(import.meta.resolve('hobkin/package.json')))).href
@@ -134,7 +134,7 @@ async function piModelResolver(): Promise<PiModelResolver | null> {
 
 /**
  * The model Pi starts a conversation on when nothing names one: its saved default when it can use it, then its own
- * pick among the providers it can reach. When a later Pi moves its resolver, there is no pick, and hobkin's own rule
+ * pick among the providers it can reach. When a later Pi moves its resolver, there is no pick, and Hobkin's own rule
  * for a model Pi cannot restore applies.
  */
 export async function loadPiModelPick(): Promise<((runtime: unknown, settings: PiModelSettings) => Promise<unknown>) | null> {

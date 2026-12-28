@@ -111,7 +111,7 @@ export function signalTemplates() {
   return templates;
 }
 
-// What a line is filled with is one line of plain words, and can never read as a line of hobkin's own.
+// What a line is filled with is one line of plain words, and can never read as a line of Hobkin's own.
 const plain = value => String(value).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\[\s*hobkin pulse\s*\]/gi, ' ').replace(/\s+/g, ' ').trim().slice(0, MOST_VALUE);
 
 function wordOf(value) {
@@ -121,7 +121,7 @@ function wordOf(value) {
 
 /**
  * A section's words with each `{name}` filled, or null when the section is not there or a word cannot be filled. A word
- * is what was seen (`values`), made plain, or else one of hobkin's own commands, as it is.
+ * is what was seen (`values`), made plain, or else one of Hobkin's own commands, as it is.
  */
 function fill(sections, name, values, commands = {}) {
   const template = Object.hasOwn(sections, name) ? sections[name] : null;
@@ -171,7 +171,7 @@ export function renderLines(lines, record, sections = signalTemplates()) {
   return rendered;
 }
 
-// A net, not a proof: the value of anything named like a secret, however it is given, then the shapes hobkin already knows.
+// A net, not a proof: the value of anything named like a secret, however it is given, then the shapes Hobkin already knows.
 // Each word is read once: a word named like a secret, then `=` or `:`, or a flag's space, then its value.
 const SECRET_NAME = /token|secret|passw(?:or)?d|pwd|api[_-]?key|auth(?:orization)?(?![a-z])|bearer|credential|private[_-]?key/i;
 const NAME_RUN = /[\w.-]+/g;

@@ -5,7 +5,7 @@ import { test, type TestContext } from 'node:test'
 import type { VoiceBrainCreateOptions, VoiceBrainSession, VoiceBrainTurnInput } from '../src/voice/brain.ts'
 import { eventually, fixtureMac, PHONE, type FakeProvider, type PhoneSession } from './remote-relay.ts'
 
-/** One question to hobkin, which answers it when a test says so. */
+/** One question to Hobkin, which answers it when a test says so. */
 class Question {
   readonly input: VoiceBrainTurnInput
   answer!: (text: string) => void
@@ -23,7 +23,7 @@ class Question {
   }
 }
 
-/** hobkin's own session on the Mac, for one conversation. */
+/** Hobkin's own session on the Mac, for one conversation. */
 class Brain {
   readonly questions: Question[] = []
   readonly options: VoiceBrainCreateOptions
@@ -69,7 +69,7 @@ const ready = (provider: FakeProvider | undefined) => {
   provider?.emit('open')
   from(provider, { setupComplete: {} })
 }
-/** hobkin's voice, marked so that a test can tell the pieces apart. */
+/** Hobkin's voice, marked so that a test can tell the pieces apart. */
 const voice = (mark: number, ms = 40) => Buffer.alloc(ms * 48, mark)
 const speaks = (provider: FakeProvider | undefined, pcm: Buffer) =>
   from(provider, { serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: pcm.toString('base64') } }] } } })
@@ -94,7 +94,7 @@ async function calling(mac: Mac, callId = randomUUID()) {
   return { phone, callId }
 }
 
-test('a call goes on over a new session: the same voice service, the same hobkin, and what the phone missed comes again', async (t) => {
+test('a call goes on over a new session: the same voice service, the same Hobkin, and what the phone missed comes again', async (t) => {
   const mac = await ownersMac(t)
   const { phone, callId } = await calling(mac)
   const [provider] = mac.providers
@@ -171,7 +171,7 @@ test('a phone that heard nothing yet gets everything, and one that hears a new c
   assert.deepEqual(marks(other), [])
 })
 
-test('hobkin finishes an answer while the phone is away, but starts nothing on the Mac until it is back', async (t) => {
+test('Hobkin finishes an answer while the phone is away, but starts nothing on the Mac until it is back', async (t) => {
   const mac = await ownersMac(t)
   const { phone, callId } = await calling(mac)
   asks(mac.providers[0], 'What is on today?')
@@ -197,7 +197,7 @@ test('hobkin finishes an answer while the phone is away, but starts nothing on t
   await eventually(() => told(mac.providers[0]).some((text) => text.includes('Nothing until noon.')), 'the answer to be read aloud')
 })
 
-test('hanging up closes the voice service at once, and hobkin still does what it was asked last and writes the answer down', async (t) => {
+test('hanging up closes the voice service at once, and Hobkin still does what it was asked last and writes the answer down', async (t) => {
   const mac = await ownersMac(t)
   const { phone, callId } = await calling(mac)
   asks(mac.providers[0], 'Start an agent for the release notes.')
@@ -215,7 +215,7 @@ test('hanging up closes the voice service at once, and hobkin still does what it
   assert.equal(written.text, 'Hobkin: It is on it.')
   assert.equal(mac.providers.length, 1, 'nobody is there to hear it')
 
-  // hobkin knows what was said when the user calls again on the same connection.
+  // Hobkin knows what was said when the user calls again on the same connection.
   await phone.openCall(randomUUID())
   assert.equal(mac.providers.length, 2)
   assert.equal(mac.brains.length, 1)
@@ -242,7 +242,7 @@ test('words from the end of one call never reach the next', async (t) => {
 })
 
 const endings: Record<string, (mac: Mac, callId: string) => Promise<unknown> | unknown> = {
-  'the user talks to hobkin on the Mac': (mac) => {
+  'the user talks to Hobkin on the Mac': (mac) => {
     const window = Object.assign(new EventEmitter(), { readyState: 1, send() {}, ping() {}, terminate() {}, close() {} })
     mac.bridge.handleConnection(window as never, 'window-A')
   },
@@ -322,7 +322,7 @@ test('on hold nothing is played, and the rest follows after it', async (t) => {
   assert.equal(mac.providers.length, 1)
 })
 
-test('hobkin gets a repeated question once, and an addition together with what it adds to', async (t) => {
+test('Hobkin gets a repeated question once, and an addition together with what it adds to', async (t) => {
   const mac = await ownersMac(t)
   await calling(mac)
   const [provider] = mac.providers

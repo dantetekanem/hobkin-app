@@ -1,10 +1,10 @@
 /**
- * hobkin's plan of everything that could run next (`src/cli/work/plan.mjs`), typed here because hobkin ships plain JavaScript.
- * The queue's whole list is read from it, since the status hobkin sends the window keeps only its first rows.
+ * Hobkin's plan of everything that could run next (`src/cli/work/plan.mjs`), typed here because Hobkin ships plain JavaScript.
+ * The queue's whole list is read from it, since the status Hobkin sends the window keeps only its first rows.
  */
 
 declare module 'hobkin/src/cli/work/plan.mjs' {
-  /** One entry of the plan, in hobkin's order. Only the fields the queue shows are named. */
+  /** One entry of the plan, in Hobkin's order. Only the fields the queue shows are named. */
   export interface PlanEntry {
     key: string
     kind: string

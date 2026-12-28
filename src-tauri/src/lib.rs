@@ -117,7 +117,7 @@ async fn hobkin_window(webview: tauri::Webview, op: NativeWindowOp, enabled: Opt
 const DEV_PORT: u16 = 5188;
 const DEV_UI_PORT: u16 = 5187;
 
-/// The host this app started, if it started one. hobkin runs inside it, with all its background work:
+/// The host this app started, if it started one. Hobkin runs inside it, with all its background work:
 /// routines, checks, agents and memory, as in the terminal app.
 struct Host(Mutex<Option<Child>>);
 
@@ -204,7 +204,7 @@ fn leftover_host() -> Option<u32> {
     (parent == 1 && command.contains("host/src/main.ts")).then_some(pid)
 }
 
-/// Stops a host this run did not start, as `stop_host` stops its own: SIGTERM, so hobkin closes cleanly and frees its
+/// Stops a host this run did not start, as `stop_host` stops its own: SIGTERM, so Hobkin closes cleanly and frees its
 /// home, and outright once it has had its time. It returns when no host serves the UI any more, or after a last short
 /// wait.
 fn stop_leftover(pid: u32) {
@@ -252,20 +252,20 @@ fn host_arguments(release: bool, parent: u32, home: Option<&Path>) -> Vec<OsStri
     arguments
 }
 
-/// The home the app opens: the user's own ~/.hobkin, the one the terminal app uses, so the app is hobkin with all
+/// The home the app opens: the user's own ~/.hobkin, the one the terminal app uses, so the app is Hobkin with all
 /// its routines, work and memory. HOBKIN_CLIENT_HOME points it elsewhere, such as the repository's .dev-home.
-/// Only one hobkin holds a home at a time: while another process has it, the window says so and opens it once it is free.
+/// Only one Hobkin holds a home at a time: while another process has it, the window says so and opens it once it is free.
 fn home() -> Option<PathBuf> {
     std::env::var_os("HOBKIN_CLIENT_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".hobkin")))
 }
 
-/// Starts hobkin's host for this app: live, so hobkin answers with the user's own models through Pi.
+/// Starts Hobkin's host for this app: live, so Hobkin answers with the user's own models through Pi.
 /// What it prints goes to host.log in the app's log folder.
 fn start_host(app: &AppHandle) -> Option<Child> {
     if host_already_running() {
-        // A host an earlier run left behind is replaced, so starting the app always starts hobkin's host anew.
+        // A host an earlier run left behind is replaced, so starting the app always starts Hobkin's host anew.
         // One somebody runs by hand is used as it is.
         match leftover_host() {
             Some(pid) => stop_leftover(pid),
@@ -281,7 +281,7 @@ fn start_host(app: &AppHandle) -> Option<Child> {
     });
     let Some((code, bun)) = host_place(app) else {
         if let Some(file) = log.as_mut() {
-            let _ = writeln!(file, "hobkin cannot start: Bun {} is required.", bun_runtime::required());
+            let _ = writeln!(file, "Hobkin cannot start: Bun {} is required.", bun_runtime::required());
         }
         return None;
     };
@@ -307,7 +307,7 @@ fn start_host(app: &AppHandle) -> Option<Child> {
         Ok(child) => Some(child),
         Err(error) => {
             if let Some(mut file) = log {
-                let _ = writeln!(file, "hobkin could not start {} in {}: {error}", bun.display(), code.display());
+                let _ = writeln!(file, "Hobkin could not start {} in {}: {error}", bun.display(), code.display());
             }
             None
         }
@@ -332,7 +332,7 @@ fn keep_host(app: tauri::AppHandle) {
     });
 }
 
-/// Stops the host the way it expects, with SIGTERM, so hobkin closes cleanly and frees its home.
+/// Stops the host the way it expects, with SIGTERM, so Hobkin closes cleanly and frees its home.
 /// One that has not stopped after a few seconds is stopped outright.
 fn stop_host(child: &mut Child) {
     let _ = Command::new("kill").arg("-TERM").arg(child.id().to_string()).status();
@@ -347,14 +347,14 @@ fn stop_host(child: &mut Child) {
     let _ = child.wait();
 }
 
-/// The menu bar: the standard Mac menus as Tauri's default gives them, with an About item that says what hobkin is,
+/// The menu bar: the standard Mac menus as Tauri's default gives them, with an About item that says what Hobkin is,
 /// who made it and where it lives, and carries the app's icon. The Mac's panel shows the name, version, copyright,
 /// credits and icon; the other fields are for platforms that show them.
 #[cfg(target_os = "macos")]
 fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let description = "Your next level Harness.";
     let about = AboutMetadata {
-        name: Some("hobkin".into()),
+        name: Some("Hobkin".into()),
         version: Some(app.package_info().version.to_string()),
         authors: Some(vec!["Leonardo Pereira".into()]),
         comments: Some(description.into()),
@@ -373,7 +373,7 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         &[
             &Submenu::with_items(
                 app,
-                "hobkin",
+                "Hobkin",
                 true,
                 &[
                     &PredefinedMenuItem::about(app, None, Some(about))?,
@@ -541,7 +541,7 @@ pub fn run() {
             }
         })
         .setup(|app| {
-            // Opening the app starts hobkin and its background work, as opening the terminal app does.
+            // Opening the app starts Hobkin and its background work, as opening the terminal app does.
             let child = start_host(app.handle());
             *app.state::<Host>().0.lock().unwrap() = child;
             keep_host(app.handle().clone());
@@ -565,19 +565,19 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| match event {
-            // Closing the main window keeps hobkin working in the background; secondary/handed-off windows close normally.
+            // Closing the main window keeps Hobkin working in the background; secondary/handed-off windows close normally.
             WindowEvent::CloseRequested { api, .. } if window.label() == browser::MAIN => {
                 let _ = window.hide();
                 api.prevent_close();
             }
             // Where the main window is and how big is written as it changes, not only when the app quits.
             WindowEvent::Moved(_) | WindowEvent::Resized(_) if window.label() == browser::MAIN => keep_window_place(window.app_handle()),
-            // The window in front means you are here: hobkin's notifications leave Notification Center (037-notifications).
+            // The window in front means you are here: Hobkin's notifications leave Notification Center (037-notifications).
             WindowEvent::Focused(true) if window.label() == browser::MAIN => notices::clear_delivered(),
             _ => {}
         })
         .build(tauri::generate_context!())
-        .expect("hobkin could not start");
+        .expect("Hobkin could not start");
 
     app.run(|app, event| match event {
         // The Dock icon brings the window back. It is a window, not a webview window, while the canvas's browser is open in it.

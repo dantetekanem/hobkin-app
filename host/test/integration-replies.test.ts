@@ -21,7 +21,7 @@ async function loaded(t: TestContext, modules: IntegrationModule[], more: Partia
     changed: () => {},
     connected: () => true,
     hobkin: () => {
-      throw new Unavailable('hobkin is not open')
+      throw new Unavailable('Hobkin is not open')
     },
     dataRoot: () => '/nowhere',
     snapshotWork: () => undefined,

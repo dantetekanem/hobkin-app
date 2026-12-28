@@ -66,6 +66,6 @@ export function useReviewList(live: boolean, { keepLast = false, fast = true } =
   const current = view?.home === home && view?.epoch === epoch ? view : null
   const list = current?.list ?? retained
   // Keep the last rows on screen, but do not advertise them as fresh while the source is paused on disconnect.
-  if (disconnected) return { list, reading: false, error: 'Disconnected from hobkin.', refresh }
+  if (disconnected) return { list, reading: false, error: 'Disconnected from Hobkin.', refresh }
   return { list, reading: current?.reading ?? true, error: current?.error ?? null, refresh }
 }

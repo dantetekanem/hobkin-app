@@ -13,7 +13,7 @@ export interface EntryTime {
   ended?: number
 }
 
-/** By job, then by entry id. hobkin says when it first saw an entry (`at`); when a call began and ended is the window's own. */
+/** By job, then by entry id. Hobkin says when it first saw an entry (`at`); when a call began and ended is the window's own. */
 const timings = new Map<string, Map<string, EntryTime>>()
 
 const isRunning = (entry: ActivityEntry) => entry.kind === 'tool' && entry.state === 'running'
@@ -30,7 +30,7 @@ function heldRunning(before: readonly ActivityEntry[] | undefined, index: number
 
 /**
  * Times the entries of `entries` that are not the same object at the same place in `before`: the ones the host's
- * steps added or changed. An entry no step touched was timed when it came, so it is passed over. hobkin says when it
+ * steps added or changed. An entry no step touched was timed when it came, so it is passed over. Hobkin says when it
  * first saw an entry (`at`), so a step that reaches the window late, as when its page opens, keeps when it happened.
  */
 function timeEntries(job: string, entries: readonly ActivityEntry[], now: number, before?: readonly ActivityEntry[]): void {
@@ -51,7 +51,7 @@ function timeEntries(job: string, entries: readonly ActivityEntry[], now: number
   }
 }
 
-/** The runs running as the host last listed them. A start-over that lists none yet, as when hobkin opens again, changes nothing here. */
+/** The runs running as the host last listed them. A start-over that lists none yet, as when Hobkin opens again, changes nothing here. */
 let listed: { runs: unknown; running: ReadonlySet<string> } = { runs: undefined, running: new Set() }
 
 function runningNow(runs: unknown): ReadonlySet<string> {
@@ -67,7 +67,7 @@ function runningNow(runs: unknown): ReadonlySet<string> {
 let heldJobs = 0
 
 // Steps are timed as the host sends them, also for agents whose canvas is not open, so their times are right once it
-// is. The main agent's are timed the same way under its own key, whether hobkin's mind is open or not. A job takes its
+// is. The main agent's are timed the same way under its own key, whether Hobkin's mind is open or not. A job takes its
 // times with it once the host holds none of its steps and does not list it as running: not when a start-over lists
 // nothing for a moment, nor while an agent the window does not watch comes as its tail. The times are looked through
 // for that only when the runs changed or the host let go of a job, not for each message of steps.
@@ -190,7 +190,7 @@ interface Reading<Shown> {
 
 /**
  * What one part of an agent's page shows of its activity (`select`). The part draws again only when that says something
- * new by `same`, not for every step the agent takes, and while `paused` not at all. The activity is hobkin's job
+ * new by `same`, not for every step the agent takes, and while `paused` not at all. The activity is Hobkin's job
  * activity for the run while a host is connected, which the host keeps for a while after the job ends (011 A3), and with
  * no host the sample activity some sample agents have, playing on from when their canvas first opened. Null when there
  * is none.

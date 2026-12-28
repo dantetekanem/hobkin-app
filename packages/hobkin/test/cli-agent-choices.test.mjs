@@ -90,7 +90,7 @@ test('a job that ends leaves one line that names no job, folder or person, in th
   assert.equal(readFileSync(join(log, file), 'utf8').includes('secret'), false);
 });
 
-test('a model whose jobs die as they start is called out until one finishes, and hobkin closing says nothing about it', t => {
+test('a model whose jobs die as they start is called out until one finishes, and Hobkin closing says nothing about it', t => {
   const { choices, clock } = fixture(t);
   const run = (name, status, ms, more) => {
     choices.started(session(name, { selection: opus }));
@@ -131,9 +131,9 @@ test('a home of its own, as in a test, neither reads nor writes the person\'s ch
   assert.equal(existsSync(join(root, 'choices')), false);
 });
 
-test('an agent can ask for the same facts itself, read fresh, while hobkin runs', async t => {
+test('an agent can ask for the same facts itself, read fresh, while Hobkin runs', async t => {
   const { root, home } = fixture(t);
-  await assert.rejects(tierModelsNow(root), /hobkin must be running/);
+  await assert.rejects(tierModelsNow(root), /Hobkin must be running/);
   mkdirSync(join(root, 'runtime'), { recursive: true });
   const release = await lockHome(join(root, 'runtime'), { teamsHome: home });
   t.after(() => release());

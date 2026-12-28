@@ -218,7 +218,7 @@ async function yoloCommand(root, [reference, change], input, home) {
 }
 
 /**
- * What a state-machines look found, piped by the look: each machine with the files it lives in, an empty list when it found none. hobkin
+ * What a state-machines look found, piped by the look: each machine with the files it lives in, an empty list when it found none. Hobkin
  * notes whether Java and TLC were found as the list comes in, since readiness counts only a look that could check a model.
  */
 async function machinesCommand(root, reference, input) {
@@ -307,7 +307,7 @@ function statusOf(root, outlook, planFor) {
     const items = readItems(root, project.slug);
     const state = readState(root, project.slug);
     const { lookError = null, folderNote = null } = state;
-    // Its TLA+ models on the default branch and hobkin's latest run of each, so a model that breaks there can show in Home's Problems.
+    // Its TLA+ models on the default branch and Hobkin's latest run of each, so a model that breaks there can show in Home's Problems.
     const models = mainModels(root, project.slug);
     return {
       ...project,
@@ -420,7 +420,7 @@ const GOAL_HAS_NO_BRANCHES = 'A goal has no branches or pull requests. Finish a 
 
 /**
  * `hobkin work proofs` reads what the verified proof lane landed and what waits with why. `proofs land [project]` is the user's own order: it
- * lands now, work mode on or off, every proof change that passes hobkin's own checks, as the last survey read them (`hobkin work sync` reads
+ * lands now, work mode on or off, every proof change that passes Hobkin's own checks, as the last survey read them (`hobkin work sync` reads
  * again). Nothing an agent says lands anything here: only what the checks find does.
  */
 async function proofsCommand(root, [word, reference], { gh, proofTools }) {
@@ -554,10 +554,10 @@ export async function runWorkCommand(requestedRoot, [action, ...args], input, { 
       return proposeProject(root, proposal);
     }
     case 'item': {
-      // Agents file work through this, and `max`, `grade`, `review` (Change Review's ratings come in through `recordGrades`, never from a run), `reviewAsked`, `reviewAskedFor`, `modelAsked`, `modelAskedFor`, `workNote`, the issue an item came from and what a merge, an offer or a deploy records are only ever hobkin's or the user's word, so none can arrive here. `stack` is read only when a branch is registered.
+      // Agents file work through this, and `max`, `grade`, `review` (Change Review's ratings come in through `recordGrades`, never from a run), `reviewAsked`, `reviewAskedFor`, `modelAsked`, `modelAskedFor`, `workNote`, the issue an item came from and what a merge, an offer or a deploy records are only ever Hobkin's or the user's word, so none can arrive here. `stack` is read only when a branch is registered.
       const { max, grade, review, reviewAsked, reviewAskedFor, explicitMergeHead, mergeWhenFresh, refreshForReview, modelAsked, modelAskedFor, workNote, landed, completedHead, closedByUser, offerHeldUntil, pushbacks, withMainAgent, issue, deploy, stack, workCheckpoint, ...item } = await readJson(input);
       if (isGoal(readProject(root, args[0])) && (item.branch !== undefined || item.pr !== undefined || ['branch', 'pr'].includes(item.state))) throw Error(GOAL_HAS_NO_BRANCHES);
-      // A branch an agent already made, with no item yet, is registered as finished work. Its `issue` only finds hobkin's own item for that issue.
+      // A branch an agent already made, with no item yet, is registered as finished work. Its `issue` only finds Hobkin's own item for that issue.
       if (!item.id && item.branch !== undefined) return adoptBranch(root, args[0], { ...item, ...(issue === undefined ? {} : { issue }), stack });
       // A task names a goal its project has and did not remove (080-project-goals).
       if (item.goal !== undefined) openGoal(root, args[0], item.goal);

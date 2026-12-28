@@ -12,7 +12,7 @@ const choices = [
 ]
 const listed = (view: View) => ((view.snapshot.decisions ?? []) as { id: string }[]).map(({ id }) => id)
 
-test("a dismissed Action Item leaves every list at once through hobkin's own dismissal, unanswered, and stays gone for a new window", { timeout: 60000 }, async (t) => {
+test("a dismissed Action Item leaves every list at once through Hobkin's own dismissal, unanswered, and stays gone for a new window", { timeout: 60000 }, async (t) => {
   const root = join(temporaryDirectory(t), 'home')
   initialize(root, { cwd: root })
   const card = fileDecision(root, { from: 'Routine inbox-sweep', question: 'Unsubscribe from the newsletter?', choices, answerTo: { kind: 'routine', id: 'inbox-sweep' } })
@@ -25,10 +25,10 @@ test("a dismissed Action Item leaves every list at once through hobkin's own dis
   await client.until((view) => [card.id, other.id].every((id) => listed(view).includes(id)), 'both cards in Action Items')
 
   assert.deepEqual(await client.run('action.dismiss', { ids: [card.id] }), { dismissed: 1, remaining: 1 })
-  // The window's row leaves as it asks and stays gone once the answer comes, so hobkin's list has dropped it by then.
+  // The window's row leaves as it asks and stays gone once the answer comes, so Hobkin's list has dropped it by then.
   assert.deepEqual(listed(client.view), [other.id])
   assert.deepEqual(listActionItems(root).items.map(({ id }) => id), [other.id])
-  // Dismissed is not answered: whoever asked hears nothing, and hobkin still holds the question.
+  // Dismissed is not answered: whoever asked hears nothing, and Hobkin still holds the question.
   assert.deepEqual(openDecisions(root).map(({ id }) => id).sort(), [card.id, other.id].sort())
 
   const fresh = await Client.connect(host)

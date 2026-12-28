@@ -7,7 +7,7 @@ import { getAgentDir, parseFrontmatter } from '@earendil-works/pi-coding-agent';
 import { longestThatFits, oneLine, shortened } from './skill-descriptions.mjs';
 
 /**
- * The path hobkin loads with `--extension` into every run with tools (`namingExtensions` in `harnesses.mjs`). The main
+ * The path Hobkin loads with `--extension` into every run with tools (`namingExtensions` in `harnesses.mjs`). The main
  * chat's own extension registers the tool itself (`hobkin-extension.mjs`). 070-load-skill.
  */
 export const loadSkillExtension = fileURLToPath(import.meta.url);

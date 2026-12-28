@@ -2,8 +2,8 @@ import { COMPUTER_KINDS, type ComputerKind, type UserProfile } from '#shared/pro
 import { Unavailable, type HostHandlers } from './commands.ts'
 
 /**
- * Who the user is, as the first-run setup asks (025-onboarding). hobkin keeps it in `profile.json` in its home and
- * checks every value, so it is read and saved through hobkin's own profile code and nothing is checked twice here.
+ * Who the user is, as the first-run setup asks (025-onboarding). Hobkin keeps it in `profile.json` in its home and
+ * checks every value, so it is read and saved through Hobkin's own profile code and nothing is checked twice here.
  */
 
 export type ProfileChange = Partial<Record<'name' | 'email', string>> & { computer?: ComputerKind }
@@ -11,7 +11,7 @@ export type ProfileChange = Partial<Record<'name' | 'email', string>> & { comput
 const said = (value: unknown): string | null => (typeof value === 'string' ? value : null)
 const computerOf = (value: unknown): ComputerKind | null => (COMPUTER_KINDS.find((kind) => kind === value) ?? null)
 
-/** What the window gets of hobkin's profile. What to call them stays hobkin's. */
+/** What the window gets of Hobkin's profile. What to call them stays Hobkin's. */
 const wire = (saved: { name?: string; email?: string; computer?: string }): UserProfile => ({
   name: said(saved.name),
   email: said(saved.email),
@@ -23,7 +23,7 @@ export async function readUserProfile(root: string): Promise<UserProfile> {
   return wire(readProfile(root))
 }
 
-/** Saves what is given in one write. When hobkin refuses a value nothing is saved, and hobkin's words say why. */
+/** Saves what is given in one write. When Hobkin refuses a value nothing is saved, and Hobkin's words say why. */
 export async function saveUserProfile(root: string, change: ProfileChange): Promise<UserProfile> {
   const { updateProfile } = await import('hobkin/src/cli/profile.mjs')
   try {
@@ -36,7 +36,7 @@ export async function saveUserProfile(root: string, change: ProfileChange): Prom
 export interface ProfileHandlerOptions {
   /** The folder the home's data is in. */
   root: () => string
-  /** Reads hobkin's state again, so the window greets the user by the name just saved. */
+  /** Reads Hobkin's state again, so the window greets the user by the name just saved. */
   saved: () => Promise<unknown>
 }
 
@@ -45,7 +45,7 @@ export function profileHandlers({ root, saved }: ProfileHandlerOptions): HostHan
     'profile.read': () => readUserProfile(root()),
     'profile.set': async (change) => {
       const profile = await saveUserProfile(root(), change)
-      // The profile is saved either way. Without the read the window catches up at hobkin's next change.
+      // The profile is saved either way. Without the read the window catches up at Hobkin's next change.
       await saved().catch(() => {})
       return profile
     },

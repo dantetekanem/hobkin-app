@@ -4,7 +4,7 @@
  * Bun and in the window alike: no Node module in it.
  */
 
-/** The folder in hobkin's home that holds the cards. */
+/** The folder in Hobkin's home that holds the cards. */
 export const LINKS_FOLDER = 'links';
 /** A card's name: the SHA-256 of its address, in hex. Its words are `<name>.json`, its picture `<name>.<type>`. */
 export const CARD_NAME = /^[0-9a-f]{64}$/;

@@ -1,7 +1,7 @@
 /**
- * Where a review's change comes from: a finished hobkin branch, read with git in the project's repository, or a
+ * Where a review's change comes from: a finished Hobkin branch, read with git in the project's repository, or a
  * GitHub pull request, whose words are read through gh and whose code is read with git from a checkout of it on this
- * Mac. Both only read what the user has: a pull request is fetched into hobkin's own refs. Each answers the commit the
+ * Mac. Both only read what the user has: a pull request is fetched into Hobkin's own refs. Each answers the commit the
  * change is at, cheaply, and the whole change at that commit for the review passes.
  */
 import { scrubText } from '#shared/integrations/redact.ts'
@@ -48,7 +48,7 @@ export interface ReviewSource {
   read(target: ReviewTarget, head: string, watch?: ReadWatch): Promise<ChangeInput>
 }
 
-/** The spec of a change on a hobkin branch: `hobkin/<id>-<slug>` keeps it in `_specs/<id>-<slug>/spec.md`. */
+/** The spec of a change on a Hobkin branch: `hobkin/<id>-<slug>` keeps it in `_specs/<id>-<slug>/spec.md`. */
 export function specPathFor(branch: string | null, changed: readonly { path: string }[]): string | null {
   const named = branch?.match(/^hobkin\/(.+)$/)?.[1]
   if (named) return `_specs/${named}/spec.md`
@@ -75,7 +75,7 @@ function publicIntent(facts: ChangeFacts | null, head: string) {
   return typeof about === 'string' && about.length <= 420 ? scrubText(about.trim().replace(/\s+/g, ' ')) || undefined : undefined
 }
 
-/** A finished hobkin change, read with git in the project's own repository. */
+/** A finished Hobkin change, read with git in the project's own repository. */
 export function changeSource({
   find,
   repoOf,
@@ -83,7 +83,7 @@ export function changeSource({
   git = gitReader,
   vicinity,
 }: {
-  /** The change as the Work screen has it, or null when hobkin no longer lists it. */
+  /** The change as the Work screen has it, or null when Hobkin no longer lists it. */
   find: (slug: string, item: string) => ChangeFacts | null
   /** The project's repository folder. */
   repoOf: (slug: string) => string | null
@@ -96,9 +96,9 @@ export function changeSource({
   const where = (target: ReviewTarget) => {
     if (target.kind !== 'change') throw new Error('Not a finished change.')
     const facts = find(target.slug, target.item)
-    if (!facts) throw new Error('hobkin no longer lists this change as finished.')
+    if (!facts) throw new Error('Hobkin no longer lists this change as finished.')
     const repo = repoOf(target.slug)
-    if (!repo) throw new Error(`hobkin knows no folder for the project ${target.slug}.`)
+    if (!repo) throw new Error(`Hobkin knows no folder for the project ${target.slug}.`)
     return { facts, repo, target }
   }
   const startAt = async (target: ReviewTarget, head: string) => {

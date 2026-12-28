@@ -66,7 +66,7 @@ export function useProjectReviews(live: boolean, slug: string): ProjectReviews |
 /** How often a guide whose look waits or runs is read again, until it is done. */
 const GUIDE_AGAIN_MS = 5_000
 
-/** The run guide's button as the page and Try it press it: under way, what hobkin said to the last press, and the press. */
+/** The run guide's button as the page and Try it press it: under way, what Hobkin said to the last press, and the press. */
 export interface GuideControl {
   pressing: boolean
   said: GuideSaid | null
@@ -82,7 +82,7 @@ interface HeldGuide {
   read: GuideRead
 }
 
-/** The last press of the button, for one host and project: on its way, or what hobkin answered. */
+/** The last press of the button, for one host and project: on its way, or what Hobkin answered. */
 interface GuidePress {
   home: string | null
   slug: string
@@ -95,7 +95,7 @@ const messageOf = (error: unknown) => (error instanceof Error ? error.message : 
 
 /**
  * A code project's run guide (`work.guide.read`), read while `wanted`, again after each press, and every five seconds
- * while its guide look waits or runs. The press files the look (`work.guide.write`) and keeps hobkin's line or refusal.
+ * while its guide look waits or runs. The press files the look (`work.guide.write`) and keeps Hobkin's line or refusal.
  * What was read for another host or project is not this one's. Without a host, the sample's, where a press marks it queued.
  */
 export function useRunGuide(live: boolean, slug: string, wanted: boolean): { read: GuideRead; control: GuideControl } {

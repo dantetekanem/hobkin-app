@@ -27,7 +27,7 @@ function sampleStatus(overrides: Partial<DreamStatus> = {}): DreamStatus {
 }
 
 describe('host dream handlers & recalibration notification reach', () => {
-  test('dream.read, dream.set, dream.run, and dream.undo forward to hobkin runtime and trigger refresh', async () => {
+  test('dream.read, dream.set, dream.run, and dream.undo forward to Hobkin runtime and trigger refresh', async () => {
     let refreshes = 0
     let current = sampleStatus()
     const handlers = dreamHandlers({
@@ -60,7 +60,7 @@ describe('host dream handlers & recalibration notification reach', () => {
     expect(refreshes).toBe(3)
   })
 
-  test('Morning Recalibration durable hobkins notify with soft reach instead of startling chime', () => {
+  test('Morning Recalibration durable Hobkins notify with soft reach instead of startling chime', () => {
     const base: HobkinSummary = {
       id: 'a1b2c3d4',
       title: 'Morning recalibration — 2026-12-06',

@@ -27,13 +27,13 @@ For a finished change, the client has one file that describes it as a graph and 
 - Node kinds: `criterion`, `test`, `code`, `file`, `context`. Wire kinds: `proves`, `exercises`, `implements`, `calls`, `uses`, `renders`, `imports`, `configures`, `replaces`. Each wire records whether the host derived it or the model proposed it.
 - Model prose is display text. Control characters are stripped and lengths are capped: 80 characters for a title, 600 for a step's text, 200 for a node summary.
 - The file is `work/<slug>/reviews/<item>/<head, 12 characters>.json` under the home, with `version: 1`. File contents are not stored in it. The UI asks the host for a file's two sides, and each anchor carries a hash of its lines.
-- The model pass runs through hobkin's `runtime.dispatch`, so it has a receipt and is never run twice for one head.
-- Types and the pure passes (units, spec parsing, checking, layout) live in `shared/review`, with no dependency on hobkin, so they can be tested alone and used to build sample data.
+- The model pass runs through Hobkin's `runtime.dispatch`, so it has a receipt and is never run twice for one head.
+- Types and the pure passes (units, spec parsing, checking, layout) live in `shared/review`, with no dependency on Hobkin, so they can be tested alone and used to build sample data.
 - Size limits: 60 changed files and 4,000 changed lines. Beyond that, the remaining files become `file` nodes without units, and the review says so.
 
 ## Out of scope
 
-- Changes hobkin did not make.
+- Changes Hobkin did not make.
 - Parsing languages with a real parser. Units come from line patterns, as in pi-coder, and loose lines join the nearest unit.
 - Running tests. Test status comes from the item's proof when it names results, and is otherwise "not run".
 
@@ -78,9 +78,9 @@ A1–A9, joint invariants with 006/007/009/032/055 and exact executable trace co
 - [ ] S2 (A2, A3). Unit extraction, test pairing and reference matching, ported from pi-coder with its tests.
 - [ ] S3 (A4, A8). The spec parser for `_specs/README.md` and the spec pass.
 - [ ] S4 (A5, A6, A10). The validator, completion of left-out lines, story framing and the column layout.
-- [ ] S5 (A6). A script that builds a sample review from a commit range, with the model pass supplied as a file. Use it to produce the sample review for `006` to `009` from one real hobkin change.
+- [ ] S5 (A6). A script that builds a sample review from a commit range, with the model pass supplied as a file. Use it to produce the sample review for `006` to `009` from one real Hobkin change.
 - [ ] S6 (A7). Host: the model pass through `runtime.dispatch`, the prompt, and the commands `review.prepare`, `review.get` and `review.file`.
 
 ## Open questions
 
-- The base of a finished change is not stored by hobkin. It is computed from the default branch each time (`src/cli/work/tree.mjs:164`). If the default branch moves, the merge base can move too. The review stores the base it used, and a moved base counts as a new review.
+- The base of a finished change is not stored by Hobkin. It is computed from the default branch each time (`src/cli/work/tree.mjs:164`). If the default branch moves, the merge base can move too. The review stores the base it used, and a moved base counts as a new review.

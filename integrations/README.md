@@ -1,7 +1,7 @@
 # Writing an integration
 
 An integration is one folder under `integrations/`. Two parts of the app load it: the
-host, the Bun process that runs hobkin (`host/src/`), and the window, the app's React interface (`ui/src/`). Both
+host, the Bun process that runs Hobkin (`host/src/`), and the window, the app's React interface (`ui/src/`). Both
 look in `integrations/` when they start and load what each folder offers. The app's core never imports an
 integration. Add a folder and the integration works. Remove it and the app runs without it, with nothing of it left
 on any screen.
@@ -199,11 +199,11 @@ Commands work the same way as the app's own commands (`shared/commands/registry.
 
 - `args` is a TypeBox schema. The host checks every call against it before your handler runs, so your handler only
   gets arguments that match. Close objects with `additionalProperties: false`.
-- `description` is what hobkin reads about the command. Write it for an agent: say what the command does, what each
+- `description` is what Hobkin reads about the command. Write it for an agent: say what the command does, what each
   argument means and what it refuses.
-- `hobkin: true` lets hobkin run the command through its `client` tool. Leave it out for commands that only the
+- `hobkin: true` lets Hobkin run the command through its `client` tool. Leave it out for commands that only the
   window should run.
-- `outside: true` marks a command that changes something outside the app, such as a file or a service. hobkin is
+- `outside: true` marks a command that changes something outside the app, such as a file or a service. Hobkin is
   then told not to run it and to send the user to the window instead.
 
 Each screen in `screens` gets a place in the menu after Work, in the order of the folders. The spotlight (the search
@@ -248,10 +248,10 @@ export default echo
 | `log(line)` | One line in the host's log, prefixed with the id. Never log a secret. |
 | `changed()` | Call it when your state changes. The host then calls `state()` again and sends the result if it differs. |
 | `connected()` | True while a window is open. Use it to skip timed reads that nobody would see. |
-| `hobkin()` | hobkin's application (`workAction`, `refresh`). Throws `Unavailable` while hobkin is not open. |
-| `dataRoot()` | The folder that holds hobkin's home data. Throws `Unavailable` while hobkin is not open. |
-| `snapshotWork()` | The `work` key of hobkin's current snapshot, or undefined. It is a new object each time it changes. |
-| `startWorkflow(name, input?)` | Starts one run of your `workflows/<name>.md` now (see "Workflows" below). `name` is the file's name alone: `summarize` for `workflows/summarize.md`. Returns a promise of `{ run }`. The promise rejects with `Unavailable` when hobkin is not open, or when the workflow is unknown or turned off. A hook cannot return the promise, so when you call this from a hook, add a `.catch` that logs why the workflow did not start. |
+| `hobkin()` | Hobkin's application (`workAction`, `refresh`). Throws `Unavailable` while Hobkin is not open. |
+| `dataRoot()` | The folder that holds Hobkin's home data. Throws `Unavailable` while Hobkin is not open. |
+| `snapshotWork()` | The `work` key of Hobkin's current snapshot, or undefined. It is a new object each time it changes. |
+| `startWorkflow(name, input?)` | Starts one run of your `workflows/<name>.md` now (see "Workflows" below). `name` is the file's name alone: `summarize` for `workflows/summarize.md`. Returns a promise of `{ run }`. The promise rejects with `Unavailable` when Hobkin is not open, or when the workflow is unknown or turned off. A hook cannot return the promise, so when you call this from a hook, add a `.catch` that logs why the workflow did not start. |
 | `ask({ system, prompt, signal? })` | Asks the model of the user's Fast tier one question, at its thinking up to low and with no tools, and returns a promise of its answer as text, or null. It is there only on a host that has models, so check for it first. The question holds at most 200,000 characters and gets 60 seconds. The Fast tier is small and quick, so use it for short jobs such as picking words of a reply (see "Changing how replies show"). |
 
 ### What the part may give
@@ -259,14 +259,14 @@ export default echo
 | Field | When the host calls it |
 | --- | --- |
 | `state()` | Each time the host publishes. What it returns is your slice of the app's state: JSON only, and nothing secret. The host sends the whole slice to every window when it changes, and again on every reconnect. |
-| `handlers` | When one of your commands runs. Give one function per command in your manifest, keyed by its full name. Throw `Unavailable` (from `#host/commands.ts`) to refuse, with a reason that the user and hobkin read. Anything else a handler throws counts as a failure. (An agent tool refuses differently: see "Tools for agents".) |
+| `handlers` | When one of your commands runs. Give one function per command in your manifest, keyed by its full name. Throw `Unavailable` (from `#host/commands.ts`) to refuse, with a reason that the user and Hobkin read. Anything else a handler throws counts as a failure. (An agent tool refuses differently: see "Tools for agents".) |
 | `start()` | When this instance starts serving. Start timers here, and `unref()` them. |
 | `close()` | When the user turns the integration off or the host stops. Clear timers and release resources owned by this instance. |
-| `beforeCommand(call)` | Before every command the host runs, yours and the app's, from the window (`call.from === 'window'`) or from hobkin (`'hobkin'`). Throw `Unavailable` to refuse it. |
+| `beforeCommand(call)` | Before every command the host runs, yours and the app's, from the window (`call.from === 'window'`) or from Hobkin (`'hobkin'`). Throw `Unavailable` to refuse it. |
 | `afterCommand(call)` | After every command, with `call.outcome`: `{ ok: true, value }` or `{ ok: false, error: { code, message } }` (`CommandOutcome` in `#host/commands.ts`). |
-| `onToolCall(call)` | For every tool call of every agent, once when the call starts and once when it ends. `call` holds `agent` (`#main` for hobkin's main conversation, or a run's id), the tool's `name`, its `args`, `state` and, once the call has ended, `output`. It can only watch, not change the call. |
-| `onMerged(pull)` | When a pull request stops being open: merged through the app (by Change Review's verdict), or merged or closed elsewhere, as the host's watch on hobkin's own pull requests saw it. `pull` gives its `url`, or its `repo` and `number`. |
-| `tools` | Tools hobkin's agents can call, run in the host. See "Tools for agents" below. |
+| `onToolCall(call)` | For every tool call of every agent, once when the call starts and once when it ends. `call` holds `agent` (`#main` for Hobkin's main conversation, or a run's id), the tool's `name`, its `args`, `state` and, once the call has ended, `output`. It can only watch, not change the call. |
+| `onMerged(pull)` | When a pull request stops being open: merged through the app (by Change Review's verdict), or merged or closed elsewhere, as the host's watch on Hobkin's own pull requests saw it. `pull` gives its `url`, or its `repo` and `number`. |
+| `tools` | Tools Hobkin's agents can call, run in the host. See "Tools for agents" below. |
 | `toolHooks` | Hooks that may refuse or change an agent's tool call before it runs, and change what the agent reads after. See "Hooks on tool calls" below. |
 | `pulls()` | Returns the open pull requests you know, as `{ mine, waiting, sample }` (the shape is `PullRequest` in `shared/protocol/pulls.ts`). Change Review prepares reviews of them in the background when the user's settings ask for it. `sample: true` marks made-up ones, which are never reviewed. |
 | `replies` | Hooks that change how agents' finished replies show in the window, and speak the words they change. See "Changing how replies show" below. |
@@ -277,7 +277,7 @@ hooks fast: they run on every command.
 Examples from GitHub's part (`integrations/github/host.ts`):
 
 ```ts
-// Read GitHub again once a change hobkin made may have closed a pull request or an issue.
+// Read GitHub again once a change Hobkin made may have closed a pull request or an issue.
 afterCommand: ({ name, outcome }) => {
   if (['work.change', 'work.group'].includes(name) && outcome.ok) github.readSoon()
 },
@@ -421,7 +421,7 @@ A screen or card can use these from the core:
 
 ## Giving agents more to work with
 
-The window and hobkin's `client` tool run commands. An integration can also give hobkin's agents more to work with
+The window and Hobkin's `client` tool run commands. An integration can also give Hobkin's agents more to work with
 directly, in three ways: tools they call by name, hooks on the tool calls they make, and workflows, which are
 directions written in Markdown. The test integration in `host/test/fixtures/integrations/echo/` uses all three. Read
 it alongside this section.
@@ -450,18 +450,18 @@ const echo: HostPartFactory = (context) => ({
 
 - Agents know the tool by its full name: your id with each `-` turned into `_`, then `_`, then the tool's short name.
   Here that is `echo_shout`. The short name uses lowercase letters, digits and `_`, starts with a letter, and is at
-  most 41 characters long. A tool whose name clashes with one of Pi's or hobkin's own tools (such as `bash`, or
+  most 41 characters long. A tool whose name clashes with one of Pi's or Hobkin's own tools (such as `bash`, or
   anything starting `hobkin_`) is dropped.
 - `description` is all the agent knows about the tool: say what it does and when to use it.
-- `agents` says which agents get the tool: `main` (hobkin's main conversation), `runs` (Work, routines and
-  workflows) and `durable` (durable hobkins, the ones that stay and wait for the user, when they run on Pi). Leave
+- `agents` says which agents get the tool: `main` (Hobkin's main conversation), `runs` (Work, routines and
+  workflows) and `durable` (durable Hobkins, the ones that stay and wait for the user, when they run on Pi). Leave
   it out to give the tool to all three. Helper agents and Claude Code agents never get integration tools.
 - `execute(args, run)` runs in the host, and `args` has already been checked against `parameters`. Return text, or
   `{ text, failed: true }` to tell the agent the call did not work, in words it can act on. If `execute` throws, the
   agent gets the same thing: a failed call with the error's message. (A command handler refuses with `Unavailable`
-  instead, because a person or hobkin's `client` tool reads that.) `run` is `{ agent, id, signal? }`: `agent` is
+  instead, because a person or Hobkin's `client` tool reads that.) `run` is `{ agent, id, signal? }`: `agent` is
   `#main` or the run's id, `id` is the call's id, and `signal` is set when the agent stops waiting.
-- The main conversation picks up tools when hobkin opens it, so it sees a new tool only after hobkin opens again.
+- The main conversation picks up tools when Hobkin opens it, so it sees a new tool only after Hobkin opens again.
   Runs pick up tools when they start. Turning an integration off prevents further calls, even from an agent that already has its tools listed.
 - If a folder has an invalid or repeated tool name, the host leaves the whole folder out and logs why.
 
@@ -490,14 +490,14 @@ toolHooks: {
 - If a hook throws or takes longer than 10 seconds, the call goes through unchanged and the host logs why. Set
   `failClosed: true` if a failing hook must refuse the call instead (or, in `after`, hold back the result). If the
   host itself does not answer within 15 seconds, the call goes through.
-- Hooks apply to the main conversation, runs and durable hobkins on Pi. Helper agents and Claude Code agents are not
+- Hooks apply to the main conversation, runs and durable Hobkins on Pi. Helper agents and Claude Code agents are not
   hooked.
 - To watch calls without changing them, use `onToolCall`: it sees every call, hooked or not.
 
 ### Workflows
 
 A workflow is a Markdown file in `workflows/` inside your integration's folder. Its body holds directions for
-hobkin's agent, and its front matter says what starts it.
+Hobkin's agent, and its front matter says what starts it.
 
 ```md
 ---
@@ -523,7 +523,7 @@ Read what echo said since yesterday and write a digest of three lines. Use echo_
   - `press`: the user presses Run now on its row in Routines, "Run <title>" in the spotlight, or a button of your own.
   - `after:<command>`: that app command finished well. The run's input is `{ command, args, answer }`.
   - `start`: your host part calls `context.startWorkflow(name, input)`.
-- hobkin refuses a file that has neither a schedule nor anything in `on`, or that has a setting hobkin does not
+- Hobkin refuses a file that has neither a schedule nor anything in `on`, or that has a setting Hobkin does not
   know. It leaves that file out and lists why among the routines' errors.
 - Each start makes one run. The run follows the body as its directions and finds its input in its context as
   `input`. It gets your integration's tools and no other integration's, and it reports in Reports like a routine. In
@@ -586,7 +586,7 @@ replies: {
 - `version()` says which glosses the part gives now. When it changes, the window asks again for the newest words it
   shows, so change it with your settings and call `changed()`. While no part gives `replies`, the window asks nothing.
 - `dress(reply, signal)` gets one finished message: `text` holds its Markdown as written, `surface` says where the
-  user reads it: `main` (hobkin's main conversation), `durable` (a durable hobkin's page) or `history` (a past
+  user reads it: `main` (Hobkin's main conversation), `durable` (a durable Hobkin's page) or `history` (a past
   conversation), and `role` says who wrote it: `assistant` for an agent's reply, `user` for the user's own message.
   Return the glosses, or nothing to leave the message as written. A gloss gives:
   - `text`: words of the reply exactly as written, on one line. Only whole words of plain prose change. Words in code,
@@ -625,7 +625,7 @@ import { Unavailable } from '#host/commands.ts'
 import type { HostContext } from '#host/integration-contract.ts'
 import notesPart from '../host.ts'
 
-const closed = () => { throw new Unavailable('hobkin is not open.') }
+const closed = () => { throw new Unavailable('Hobkin is not open.') }
 const context: HostContext = {
   id: 'notes', live: false, options: {}, log: () => {}, changed: () => {}, connected: () => true,
   hobkin: closed, dataRoot: closed, snapshotWork: () => undefined, startWorkflow: async () => closed(),

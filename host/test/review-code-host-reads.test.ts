@@ -183,7 +183,7 @@ test("a review of a named host's pull request is posted through that host's API,
   assert.deepEqual(await reviews.verdict(id, 'comment', '', preview.confirm), { message: 'Posted to corp: https://git.example.invalid/acme/shop/pull/7#review-1' })
   assert.deepEqual(writes(), [{ method: 'POST', path: 'repos/acme/shop/pulls/7/reviews', body: preview.post }])
 
-  // With no way of the host's named in the code host file, hobkin neither merges there nor deletes a branch there.
+  // With no way of the host's named in the code host file, Hobkin neither merges there nor deletes a branch there.
   await assert.rejects(reviews.preview(id, 'approve-merge', ''), /may not merge on corp/)
   await assert.rejects(reviews.preview(id, 'discard-branch', ''), /no way to delete a branch/)
   assert.equal(writes().length, 1)

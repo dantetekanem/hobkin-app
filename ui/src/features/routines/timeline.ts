@@ -1,7 +1,7 @@
 /// <reference lib="esnext.temporal" />
 /**
  * When routines run. Every time of a routine is a wall-clock time in the routine's own timezone, so every
- * answer here goes through that timezone's calendar. The rules are hobkin's (`src/cli/runner.mjs`):
+ * answer here goes through that timezone's calendar. The rules are Hobkin's (`src/cli/runner.mjs`):
  * a time the clocks skip is not run that day, a time the clocks repeat runs once (the first time), a month
  * without the day is skipped, a routine that is off has no times at all.
  *

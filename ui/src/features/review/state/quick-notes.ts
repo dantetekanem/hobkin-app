@@ -37,7 +37,7 @@ export function noteByline(note: Pick<Note, 'author' | 'intent'>): string {
   return `${note.author === 'hobkin' ? 'Hobkin' : 'You'} · ${note.intent === 'question' ? 'Question' : 'Comment'}`
 }
 
-/** Whether a note has gone anywhere: a question handed to hobkin, a comment sent with a verdict, or neither yet. */
+/** Whether a note has gone anywhere: a question handed to Hobkin, a comment sent with a verdict, or neither yet. */
 export function sentWords(note: Pick<Note, 'intent' | 'sent'>): string {
   if (note.sent == null) return 'Not sent yet'
   return note.intent === 'question' ? 'Asked Hobkin' : 'Sent'

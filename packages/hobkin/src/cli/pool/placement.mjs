@@ -81,12 +81,12 @@ function slotWords(machine, jobs, job, counts) {
   const busySlots = `(${held}/${slots})`;
   const lineUnused = !job.profile && lineSet(machine) && machine.contact?.facts && !holdsLine(machine);
   if (!lineUnused) return busySlots;
-  return `${busySlots}; its worker cannot hold waiting jobs yet, so update hobkin on ${machine.name} to use its line of ${lineSet(machine)}`;
+  return `${busySlots}; its worker cannot hold waiting jobs yet, so update Hobkin on ${machine.name} to use its line of ${lineSet(machine)}`;
 }
 
 function placePinned(job, machines, jobs, counts) {
   const machine = Object.hasOwn(machines, job.pin) ? machines[job.pin] : null;
-  if (!machine) return { kind: 'refuse', reason: `No machine named ${job.pin} is paired with this hobkin.` };
+  if (!machine) return { kind: 'refuse', reason: `No machine named ${job.pin} is paired with this Hobkin.` };
   if (machine.revokedAt) return { kind: 'refuse', reason: `${machine.name} was revoked on ${at(machine.revokedAt)} and takes no new jobs.` };
   if (!allowedProject(machine, job)) return { kind: 'refuse', reason: `${machine.name} cannot take this empty workspace: its window did not grant it.` };
   const why = [];

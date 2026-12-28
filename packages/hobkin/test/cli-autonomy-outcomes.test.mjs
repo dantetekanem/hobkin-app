@@ -193,7 +193,7 @@ test('a session whose brief names its task class counts its end there: clean onc
   assert.deepEqual([afterFailure.runs, afterFailure.overrides], [3, 1], 'a failed run is no clean one, and no override either');
 });
 
-test('a session cut off when hobkin closed or restarted counts nothing, so its class keeps its streak', async t => {
+test('a session cut off when Hobkin closed or restarted counts nothing, so its class keeps its streak', async t => {
   const root = home(t);
   const brief = 'Fix the flaky test.\n\nTask class: code-fix:hobkin\n';
   const done = await startSession({ root, cwd: root, brief, approved: true, now: NOW });
@@ -206,7 +206,7 @@ test('a session cut off when hobkin closed or restarted counts nothing, so its c
   assert.deepEqual([row.runs, row.cleanStreak, row.overrides], [1, 1, 0]);
 });
 
-test('a session whose brief names no task class counts nowhere, and one naming a class hobkin cannot read is refused', async t => {
+test('a session whose brief names no task class counts nowhere, and one naming a class Hobkin cannot read is refused', async t => {
   const root = home(t);
 
   const plain = await startSession({ root, cwd: root, brief: 'Look into the slow page.', approved: true, now: NOW });

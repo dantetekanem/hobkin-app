@@ -40,8 +40,8 @@ export { DEFAULT_DREAM_SETTINGS, DREAM_MODES, DREAM_SCHEDULES, DREAM_TIERS, Drea
 const DAY_MS = 86400000;
 const TIME_LIMIT_MS = 240000;
 const FOUNDATION_TIME_LIMIT_MS = 600000;
-const ALREADY_RUNNING = 'hobkin is already dreaming. Wait for this dream pass to finish.';
-const NO_MODEL = 'hobkin has no local Pi model available for dreaming. Choose a model for Fast, Mid, or High tier in Settings.';
+const ALREADY_RUNNING = 'Hobkin is already dreaming. Wait for this dream pass to finish.';
+const NO_MODEL = 'Hobkin has no local Pi model available for dreaming. Choose a model for Fast, Mid, or High tier in Settings.';
 
 // Single-flight promise map per resolved data root.
 const runningByHome = new Map();
@@ -127,7 +127,7 @@ export function undoDream(root, dreamId) {
   return result;
 }
 
-/** Leaves a cross-process request for the running hobkin to start dreaming on its next tick (CLI `hobkin dream now`). */
+/** Leaves a cross-process request for the running Hobkin to start dreaming on its next tick (CLI `hobkin dream now`). */
 export function requestDream(root, { mode = 'incremental', days = 30 } = {}) {
   if (!DREAM_MODES.includes(mode)) throw Error(`Dream mode must be one of ${DREAM_MODES.join(', ')}.`);
   const home = resolveDataRoot(root);
@@ -139,10 +139,10 @@ export function requestDream(root, { mode = 'incremental', days = 30 } = {}) {
     mode,
     days: span,
     message: mode === 'foundation'
-      ? 'Asked hobkin for a foundation dream across all routine history. It starts within a second while hobkin runs.'
+      ? 'Asked Hobkin for a foundation dream across all routine history. It starts within a second while Hobkin runs.'
       : mode === 'history'
-      ? `Asked hobkin to rebuild memories and routine compiles from ${span ? `the last ${span} days of ` : 'all '}history. It starts within a second while hobkin runs.`
-      : 'Asked hobkin to start dreaming now. It starts within a second while hobkin runs.',
+      ? `Asked Hobkin to rebuild memories and routine compiles from ${span ? `the last ${span} days of ` : 'all '}history. It starts within a second while Hobkin runs.`
+      : 'Asked Hobkin to start dreaming now. It starts within a second while Hobkin runs.',
   };
 }
 
@@ -194,7 +194,7 @@ function formatDreamReport(journal, delivery) {
     lines.push('- Suggestions are model entries before filtering. Recording a proposal does not apply it.');
   }
   if (recalibration) {
-    const result = delivery?.delivered ? 'handed to a hobkin' : delivery?.deferred ? 'delivery pending' : 'delivery not confirmed';
+    const result = delivery?.delivered ? 'handed to a Hobkin' : delivery?.deferred ? 'delivery pending' : 'delivery not confirmed';
     lines.push(`- **Delivery at report time:** ${recalibration.count} staged for recalibration; ${result}.`);
   }
   const unrouted = journal.proposals.length - journal.actionItemIds.length - (recalibration?.count ?? 0);
@@ -671,7 +671,7 @@ function shouldRunScheduledDream(home, settings, now, state = readDreamState(hom
 }
 
 /**
- * Called on hobkin's 1s tick right beside `tickCatchUp`:
+ * Called on Hobkin's 1s tick right beside `tickCatchUp`:
  * 1. Handles cross-process CLI asks (`hobkin dream now`).
  * 2. Delivers staged Morning Recalibration once outside quiet hours.
  * 3. Runs scheduled overnight/daily Deep Dream when enabled and due.

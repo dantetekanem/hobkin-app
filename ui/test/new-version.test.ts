@@ -25,7 +25,7 @@ test('a new version is shown once for each version the host names, and reads sto
     async () => status('0.2.3'),
     async () => status('0.2.4'),
     async () => status('0.2.4'),
-    async () => Promise.reject(new Error('Disconnected from hobkin.')),
+    async () => Promise.reject(new Error('Disconnected from Hobkin.')),
     async () => status('0.2.4', { inTheWay: UNCOMMITTED }),
     async () => status('0.2.5'),
   ]

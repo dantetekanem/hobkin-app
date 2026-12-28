@@ -42,7 +42,7 @@ export function resolveHome({ home = null, userHome = homedir(), repoRoot = REPO
   const real = realHomes.includes(actual(root))
 
   if (real && home === null) {
-    throw Error(`${root} is the real hobkin home. The host opens it only when --home names it.`)
+    throw Error(`${root} is the real Hobkin home. The host opens it only when --home names it.`)
   }
-  return { root, real, notice: real ? `Using the real hobkin home at ${root}.` : null }
+  return { root, real, notice: real ? `Using the real Hobkin home at ${root}.` : null }
 }

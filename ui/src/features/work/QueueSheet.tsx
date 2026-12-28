@@ -124,7 +124,7 @@ function QueueBody({ work, only, live }: Pick<QueueSheetProps, 'work' | 'only' |
         ) : null}
       </div>
 
-      {/* What hobkin said of the last Start now, where it stays whether the row left or not. The line keeps its height. */}
+      {/* What Hobkin said of the last Start now, where it stays whether the row left or not. The line keeps its height. */}
       <footer className="mx-7 flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 border-t border-border">
         <span className="text-xs text-muted-foreground">{listed} items listed{pausedCount > 0 ? ` · ${pausedCount} on paused projects` : ''}</span>
         <p role={told?.tone === 'refused' ? 'alert' : 'status'} data-work-queue-response={told ? told.tone : undefined} className={cn('min-w-0 flex-1 truncate text-[12.5px] leading-snug', told ? (told.tone === 'refused' ? 'text-bad-fg' : '') : 'text-muted-foreground')} title={told?.text}>

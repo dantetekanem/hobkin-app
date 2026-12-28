@@ -190,7 +190,7 @@ pub fn from_main<R: Runtime>(caller: &Webview<R>) -> Result<(), String> {
     if caller.label() == MAIN {
         Ok(())
     } else {
-        Err("Only hobkin's window can do that.".into())
+        Err("Only Hobkin's window can do that.".into())
     }
 }
 

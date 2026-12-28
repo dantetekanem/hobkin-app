@@ -301,7 +301,7 @@ function presence(events) {
 /**
  * Which shared memories agents recalled or had in their index, from the local memory-use file, and the shared ones nobody
  * used in that time, leaving out one past its day. A private memory is left out, as everywhere outside the main chat and
- * durable hobkins (057).
+ * durable Hobkins (057).
  */
 function memory(_events, { root, since, now, sharedMemories }) {
   const shared = Array.isArray(sharedMemories) ? sharedMemories : readMemories(root, { private: false, now }).memories;

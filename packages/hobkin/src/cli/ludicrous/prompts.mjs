@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { readVersioned } from '../file-version.mjs';
 
 /**
- * Ludicrous mode's prompts, kept as Markdown in `src/prompts/` like every prompt hobkin has. A file of tasks holds one task under each
+ * Ludicrous mode's prompts, kept as Markdown in `src/prompts/` like every prompt Hobkin has. A file of tasks holds one task under each
  * `## <name>` heading, with `{{name}}` where the conductor puts in what the task is about.
  */
 

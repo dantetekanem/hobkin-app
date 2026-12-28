@@ -18,7 +18,7 @@ import { prepareProjects, recordReadiness, setYolo } from '../src/cli/work/yolo.
 import { recordMachines } from '../src/cli/work/machines.mjs';
 import { branched, git, repository, withOrigin } from './helpers/work-fixture.mjs';
 
-// A merge is not the end of the work on a project that deploys. hobkin asks "Deploy now?" once a project, with what merged since its last
+// A merge is not the end of the work on a project that deploys. Hobkin asks "Deploy now?" once a project, with what merged since its last
 // deploy, and keeps that one question up to date as more merges land. A yes hands the main agent the deploy, its live check and 30 minutes of
 // watching, and an issue closes once the deploy that carried it held. A project that does not deploy closes its issues at merge, as before.
 // Nothing here reaches GitHub or deploys anything: gh is always the test's, and every address is on .invalid.
@@ -397,7 +397,7 @@ test('an issue closes once the deploy that carried it held, naming what landed i
 
   assert.equal(recorded.message, `The deploy of "Fix login" on api at ${commit.slice(0, 7)} held for 30 minutes: Nothing new in errors. Nothing new in slow queries. p95 118 ms against a baseline of 120 ms.`);
   assert.deepEqual(closed(), [['issue', 'close', '12', '--repo', 'acme/api', '--reason', 'completed', '--comment',
-    `Fixed by ${sha}, merged by hobkin and live since its deploy of ${commit.slice(0, 7)}. Its monitoring held for 30 minutes.`]]);
+    `Fixed by ${sha}, merged by Hobkin and live since its deploy of ${commit.slice(0, 7)}. Its monitoring held for 30 minutes.`]]);
   assert.ok(lines(h).includes('"Fix login" is live on api. Closed acme/api#12 on GitHub.'), lines(h).join('\n'));
   assert.deepEqual([read(h, login).deploy.state, read(h, login).deploy.issue], ['live', 'closed']);
 });

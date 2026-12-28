@@ -86,18 +86,18 @@ import { AGY_SLOT_MODEL_PATTERN, EFFORTS, MOST_TIER_MODELS, TIER_IDS, type HostT
 
 /**
  * Every action a person can take is a command here: a name, what it does, the shape of its arguments and where it runs.
- * The UI calls these for clicks and keys, and hobkin can call the same ones (`013-hobkin-access`).
+ * The UI calls these for clicks and keys, and Hobkin can call the same ones (`013-hobkin-access`).
  */
 export interface CommandDefinition {
   description: string
-  /** `host` runs in the Node host, next to hobkin. `view` acts on the window. */
+  /** `host` runs in the Node host, next to Hobkin. `view` acts on the window. */
   runs: 'host' | 'view'
   args: TSchema
   /** What the arguments must also satisfy that a schema cannot say. Returns what is wrong, as the end of "arguments ...", or null. */
   rule?: (args: Record<string, unknown>) => string | null
   /** Window-only dispatch. Arguments and replies must not reach command hooks or workflows. */
   privateWindow?: true
-  /** hobkin may run it through its `client` tool. */
+  /** Hobkin may run it through its `client` tool. */
   hobkin?: true
   /** It changes something outside the app, such as Pi's setup, so it needs the user's yes in the window. */
   outside?: true
@@ -186,11 +186,11 @@ const stepAnswer = Type.Object(
   },
   { additionalProperties: false },
 )
-/** The thinking levels hobkin's main conversation takes: `efforts.pi` in hobkin's `src/cli/schedules.mjs`. */
+/** The thinking levels Hobkin's main conversation takes: `efforts.pi` in Hobkin's `src/cli/schedules.mjs`. */
 export const MAIN_EFFORTS = EFFORTS
 /** One of a few words. A union built with map checks the same at runtime, but its type collapses, so the type is named here. */
 const oneOf = <const Word extends string>(choices: readonly Word[]) => Type.Unsafe<Word>(Type.Union(choices.map((choice) => Type.Literal(choice))))
-/** One of hobkin's four tiers for delegated work, and the model and thinking level a tier holds (`017-model-tiers`). */
+/** One of Hobkin's four tiers for delegated work, and the model and thinking level a tier holds (`017-model-tiers`). */
 const tierName = oneOf(TIER_IDS)
 const tierSetting = Type.Object({ model: Type.String({ pattern: '^[a-z0-9][a-z0-9._-]{0,63}/\\S{1,256}$' }), effort: oneOf(MAIN_EFFORTS) }, { additionalProperties: false })
 /** A child binding is independent of the tier its parent runs on. Null in a patch lets just that role follow again. */
@@ -207,11 +207,11 @@ const tierModel = Type.Union([
   Type.Object({ engine: Type.Literal('antigravity'), model: Type.String({ pattern: ANTIGRAVITY_MODEL_PATTERN.source }), effort: oneOf([...ANTIGRAVITY_LEVELS, 'default']) }, { additionalProperties: false }),
 ])
 const slotPair = Type.Object({ read: slotChange, write: slotChange }, { additionalProperties: false, minProperties: 1 })
-/** A durable hobkin by its id (`034-durable-hobkins`). */
+/** A durable Hobkin by its id (`034-durable-hobkins`). */
 const hobkinId = Type.String({ pattern: '^[0-9a-f]{8}$' })
 const canvasOwner = Type.String({ pattern: AGENT_CANVAS_OWNER.source })
 const antigravityModel = Type.String({ pattern: ANTIGRAVITY_MODEL_PATTERN.source })
-/** What a durable hobkin runs on: a tier, Claude Code, Antigravity CLI, or a model Pi can reach with a thinking level. */
+/** What a durable Hobkin runs on: a tier, Claude Code, Antigravity CLI, or a model Pi can reach with a thinking level. */
 const hobkinEngine = Type.Union([
   Type.Object({ kind: Type.Literal('tier'), tier: tierName, effort: Type.Optional(oneOf(MAIN_EFFORTS)) }, { additionalProperties: false }),
   Type.Object({ kind: Type.Literal('claude'), model: Type.Optional(oneOf(CLAUDE_MODELS)), effort: Type.Optional(oneOf(HOBKIN_CLAUDE_EFFORTS)) }, { additionalProperties: false }),
@@ -225,10 +225,10 @@ const memoryName = Type.String({ pattern: MEMORY_NAME.source })
 const memoryMark = Type.String({ pattern: '^\\S{1,128}$' })
 /** One line of words, as a memory's description and a "right now" item are. */
 const oneLine = (maxLength: number) => Type.String({ minLength: 1, maxLength, pattern: '^[^\\x00-\\x1f\\x7f]*\\S[^\\x00-\\x1f\\x7f]*$' })
-/** A work project by hobkin's slug for it, and one of its items by id. */
+/** A work project by Hobkin's slug for it, and one of its items by id. */
 const projectSlug =Type.String({ pattern: '^[a-z0-9][a-z0-9-]{0,63}$' })
 const workItem = words(64)
-/** A proof run's id, the name of its folder in hobkin's home. */
+/** A proof run's id, the name of its folder in Hobkin's home. */
 const proofRunId = Type.String({ pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$' })
 /** The commit a card showed. A merge pinned to it refuses a branch that moved since. */
 const commit = Type.String({ pattern: '^[0-9a-f]{7,64}$' })
@@ -236,7 +236,7 @@ const commit = Type.String({ pattern: '^[0-9a-f]{7,64}$' })
 const absolutePath = Type.String({ minLength: 2, maxLength: 1024, pattern: '^/' })
 /** A routine template's name, as its file is named: lowercase words joined by dashes. */
 const templateId = Type.String({ minLength: 1, maxLength: 80, pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$' })
-/** A routine by hobkin's id for it, and a time of day as its files write one (hobkin's `src/cli/schedules.mjs`). */
+/** A routine by Hobkin's id for it, and a time of day as its files write one (Hobkin's `src/cli/schedules.mjs`). */
 const routineId = Type.String({ pattern: '^[a-z0-9][a-z0-9._-]{0,79}$' })
 const clock = Type.String({ pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' })
 /** An MCP server by its name in Pi's configuration, which Pi limits to letters, digits, `_` and `-`. */
@@ -285,7 +285,7 @@ const noteDraft = Type.Union([
   Type.Null(),
   Type.Object({ intent: oneOf(['comment', 'question']), text: Type.String({ maxLength: 20000 }), editing: Type.Optional(words(64)), binding: Type.Optional(Type.Object({id:reviewId,layer:words(512),head:commit,snapshot:words(128),step:words(256),target:noteTarget}, {additionalProperties:false})) }, { additionalProperties: false }),
 ])
-/** When the user sent a message, in milliseconds since the epoch on the window's clock, for hobkin's timing of the turn. Only to a host that takes it (`../protocol/timings.ts`). */
+/** When the user sent a message, in milliseconds since the epoch on the window's clock, for Hobkin's timing of the turn. Only to a host that takes it (`../protocol/timings.ts`). */
 const sentAt = Type.Optional(Type.Integer({ minimum: 0 }))
 /** How the user's message waits for an agent's turn in flight, as Pi's keys queue it: Enter, Alt+Enter, Control+Enter. */
 const talkQueue = Type.Optional(oneOf(['steer', 'follow-up', 'interrupt']))
@@ -304,12 +304,12 @@ export const COMMANDS = {
     runs: 'host', args: nothing, hobkin: true,
   },
   'host.restart': {
-    description: "Restart the host alone, on the user's word, so it loads the code on disk: hobkin closes cleanly, and the app starts a new host. The window stays open and connects again. Agents and reviews that are running stop.",
+    description: "Restart the host alone, on the user's word, so it loads the code on disk: Hobkin closes cleanly, and the app starts a new host. The window stays open and connects again. Agents and reviews that are running stop.",
     runs: 'host', args: nothing,
   },
-  // A copy of hobkin run from git hears of a new version on GitHub, and Update opens an agent that brings it up to date (077-new-version).
+  // A copy of Hobkin run from git hears of a new version on GitHub, and Update opens an agent that brings it up to date (077-new-version).
   'version.read': {
-    description: "Whether a new version of hobkin is out: this copy's version, the newest in package.json on the default branch of its origin on GitHub, and what stands between this copy and a plain fast-forward to it, such as uncommitted changes. It looks again once its last look is six hours old. A release build updates itself, so it answers with why it does not look.",
+    description: "Whether a new version of Hobkin is out: this copy's version, the newest in package.json on the default branch of its origin on GitHub, and what stands between this copy and a plain fast-forward to it, such as uncommitted changes. It looks again once its last look is six hours old. A release build updates itself, so it answers with why it does not look.",
     runs: 'host', args: nothing, hobkin: true,
   },
   'version.localState': {
@@ -320,13 +320,13 @@ export const COMMANDS = {
     description: "Update, on the user's word: open one agent on the mid tier, in this copy's folder, to bring it up to the newest version and install its packages. It asks the user before it touches a copy on another branch or with uncommitted changes. While that agent is there, Update opens it again and starts no other.",
     runs: 'host', args: nothing, outside: true,
   },
-  // Local backup of hobkin's records in its home into timestamped zips outside it. Restore replaces the records, so it is the user's alone.
+  // Local backup of Hobkin's records in its home into timestamped zips outside it. Restore replaces the records, so it is the user's alone.
   'backup.list': {
     description: 'Read the local backup settings, the backups kept (name, time, size), and when the next automatic one runs. It only reads.',
     runs: 'host', args: nothing, hobkin: true,
   },
   'backup.config': {
-    description: `Turn automatic local backup of hobkin's records on or off, choose how often it runs (hourly or daily), and how many backups to keep (1 to ${BACKUP_LIMIT_MAX}, the oldest are deleted). Whatever is left out stays as it is.`,
+    description: `Turn automatic local backup of Hobkin's records on or off, choose how often it runs (hourly or daily), and how many backups to keep (1 to ${BACKUP_LIMIT_MAX}, the oldest are deleted). Whatever is left out stays as it is.`,
     runs: 'host',
     args: Type.Object(
       { enabled: Type.Optional(Type.Boolean()), cadence: Type.Optional(oneOf(BACKUP_CADENCES)), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: BACKUP_LIMIT_MAX })), version: Type.String({ pattern: '^[0-9a-f]{64}$' }) },
@@ -336,12 +336,12 @@ export const COMMANDS = {
   },
   'backup.now': {
     description:
-      "Zip hobkin's own records now (settings, memory, notes, routines, reports, decisions, conversations and each project's work records) into a timestamped file, and delete the oldest backups past the limit (the copies taken before a restore are kept apart). Working copies and clones of projects, any other git checkout, what runs leave beside their reports, run transcripts and the search index are left out. So is anything in the home that hobkin did not write itself, such as a folder an agent left there: it is listed with its size as left out. What hobkin's own could not be read is listed as a failure.",
+      "Zip Hobkin's own records now (settings, memory, notes, routines, reports, decisions, conversations and each project's work records) into a timestamped file, and delete the oldest backups past the limit (the copies taken before a restore are kept apart). Working copies and clones of projects, any other git checkout, what runs leave beside their reports, run transcripts and the search index are left out. So is anything in the home that Hobkin did not write itself, such as a folder an agent left there: it is listed with its size as left out. What Hobkin's own could not be read is listed as a failure.",
     runs: 'host', args: nothing,
   },
   'backup.restore': {
     description:
-      "Put hobkin's records back as a backup has them, after saving a copy of the records there now. Working copies and clones of projects, the rest a backup leaves out, and any file no backup could take stay as they are now. Destructive and only for the user to confirm in the window, once nothing runs: hobkin must be restarted afterwards to see it, and the window restarts the host at once.",
+      "Put Hobkin's records back as a backup has them, after saving a copy of the records there now. Working copies and clones of projects, the rest a backup leaves out, and any file no backup could take stay as they are now. Destructive and only for the user to confirm in the window, once nothing runs: Hobkin must be restarted afterwards to see it, and the window restarts the host at once.",
     runs: 'host',
     args: Type.Object(
       { name: Type.String({ pattern: '^hobkin-backup-\\d{4}-\\d\\d-\\d\\dT\\d\\d-\\d\\d-\\d\\d(-before-restore)?\\.zip$' }), confirm: Type.Literal(true), identity: Type.String({ pattern: '^[0-9a-f]{64}$' }), recoveryRevision: Type.String({ pattern: '^[0-9a-f]{64}$' }), phrase: Type.String({ maxLength: 256 }) },
@@ -357,7 +357,7 @@ export const COMMANDS = {
     runs: 'host', args: Type.Object({ temperature: Type.Optional(Type.Boolean()) }, { additionalProperties: false }),
   },
   'usage.facts': {
-    description: "Read when hobkin was first set up and how many conversations it has had, from hobkin's own files. It only reads.",
+    description: "Read when Hobkin was first set up and how many conversations it has had, from Hobkin's own files. It only reads.",
     runs: 'host', args: nothing,
   },
   'widgets.refresh': {
@@ -367,7 +367,7 @@ export const COMMANDS = {
   },
   'conversation.send': {
     description:
-      'Send a message to hobkin, with the images attached to it and the report it is about, by id. While a turn is running `during` says what it does to that turn: `steer` it (the default), wait as a `follow-up` until the turn would end, or `interrupt` it: the turn stops and the message starts its own at once, and `unsent` gives back what the stopped turn never read. With no turn running every message starts one.',
+      'Send a message to Hobkin, with the images attached to it and the report it is about, by id. While a turn is running `during` says what it does to that turn: `steer` it (the default), wait as a `follow-up` until the turn would end, or `interrupt` it: the turn stops and the message starts its own at once, and `unsent` gives back what the stopped turn never read. With no turn running every message starts one.',
     runs: 'host',
     args: Type.Object(
       {
@@ -375,9 +375,9 @@ export const COMMANDS = {
         images: Type.Optional(Type.Array(words(64), { maxItems: 16 })),
         screenCaptures: Type.Optional(Type.Array(Type.String({ pattern: SCREEN_CAPTURE_ID_PATTERN }), { maxItems: SCREEN_CAPTURE_MAX_PER_MESSAGE })),
         report: Type.Optional(words(256)),
-        /** The review the user is in when they write, with the step and node they are on. hobkin gets where they are. */
+        /** The review the user is in when they write, with the step and node they are on. Hobkin gets where they are. */
         review: Type.Optional(Type.Object({ id: reviewId, step: Type.Optional(words(256)), node: Type.Optional(words(512)) }, { additionalProperties: false })),
-        /** An action item the user replies to, as Action Items reads it. hobkin gets it ahead of the words, as it gets a report. */
+        /** An action item the user replies to, as Action Items reads it. Hobkin gets it ahead of the words, as it gets a report. */
         item: Type.Optional(Type.Object({ id: words(512), title: words(1000), body: Type.String({ maxLength: 24576 }) }, { additionalProperties: false })),
         during: Type.Optional(oneOf(['steer', 'follow-up', 'interrupt'])),
         sentAt,
@@ -394,9 +394,9 @@ export const COMMANDS = {
   },
   'conversation.attach': {
     description:
-      "Attach an image to the message being written. `data` is the file in base64. PNG, JPEG, GIF and WebP are taken. `agent` names the agent the message is for, by its run id or `hobkin:<id>` for a durable hobkin: its images count against that message alone, and hobkin's own model need not see images. Without it the image is for hobkin's own conversation.",
+      "Attach an image to the message being written. `data` is the file in base64. PNG, JPEG, GIF and WebP are taken. `agent` names the agent the message is for, by its run id or `hobkin:<id>` for a durable Hobkin: its images count against that message alone, and Hobkin's own model need not see images. Without it the image is for Hobkin's own conversation.",
     runs: 'host',
-    // The size is checked against hobkin's own limit once the bytes are here.
+    // The size is checked against Hobkin's own limit once the bytes are here.
     args: Type.Object({ name: words(255), data: Type.String({ minLength: 1 }), agent: Type.Optional(words(256)) }, { additionalProperties: false }),
   },
   'conversation.detach': {
@@ -405,7 +405,7 @@ export const COMMANDS = {
     args: Type.Object({ id: words(64) }, { additionalProperties: false }),
   },
   'conversation.stop': {
-    description: 'Stop the turn that is running. Returns the messages hobkin had not read yet.',
+    description: 'Stop the turn that is running. Returns the messages Hobkin had not read yet.',
     runs: 'host',
     args: nothing,
   },
@@ -416,7 +416,7 @@ export const COMMANDS = {
   },
   'conversation.continue': {
     description:
-      "Continue the turn the user stopped, while nothing has started since (`mainStopped` in the snapshot). Pi cannot resume a stopped run, so hobkin sends the word Continue as the user's message.",
+      "Continue the turn the user stopped, while nothing has started since (`mainStopped` in the snapshot). Pi cannot resume a stopped run, so Hobkin sends the word Continue as the user's message.",
     runs: 'host',
     args: Type.Object({ sentAt }, { additionalProperties: false }),
   },
@@ -450,10 +450,10 @@ export const COMMANDS = {
   },
   'slash.list': {
     description:
-      "List the slash commands of the message input: hobkin's own and the ones Pi offers, with how often each was run. With `run` (a work agent's run) or `hobkin` (a durable hobkin's id), what that agent's own session offers instead: Pi's commands, or Claude Code's own for an agent on Claude Code.",
+      "List the slash commands of the message input: Hobkin's own and the ones Pi offers, with how often each was run. With `run` (a work agent's run) or `hobkin` (a durable Hobkin's id), what that agent's own session offers instead: Pi's commands, or Claude Code's own for an agent on Claude Code.",
     runs: 'host',
     args: Type.Object({ run: Type.Optional(words(256)), hobkin: Type.Optional(hobkinId) }, { additionalProperties: false }),
-    rule: ({ run, hobkin }) => (run !== undefined && hobkin !== undefined ? 'name a run or a hobkin, not both' : null),
+    rule: ({ run, hobkin }) => (run !== undefined && hobkin !== undefined ? 'name a run or a Hobkin, not both' : null),
   },
   'slash.run': {
     description:
@@ -463,16 +463,16 @@ export const COMMANDS = {
       { name: Type.String({ pattern: '^/\\S+$', maxLength: 128 }), args: Type.Optional(Type.String({ maxLength: 65536 })), run: Type.Optional(words(256)), hobkin: Type.Optional(hobkinId) },
       { additionalProperties: false },
     ),
-    rule: ({ run, hobkin }) => (run !== undefined && hobkin !== undefined ? 'name a run or a hobkin, not both' : null),
+    rule: ({ run, hobkin }) => (run !== undefined && hobkin !== undefined ? 'name a run or a Hobkin, not both' : null),
   },
   'avatar.wake': {
-    description: 'Tell hobkin the user woke the sleeping avatar.',
+    description: 'Tell Hobkin the user woke the sleeping avatar.',
     runs: 'host',
     args: nothing,
   },
   'question.answer': {
     description:
-      "Answer the question hobkin is asking: `value` is one of its choices, `typed` is the user's own words. A question asked in steps takes `answers`, one for each step in order: `value`, `typed`, or for a step that takes several, `values` with `typed` beside them when the user wrote some.",
+      "Answer the question Hobkin is asking: `value` is one of its choices, `typed` is the user's own words. A question asked in steps takes `answers`, one for each step in order: `value`, `typed`, or for a step that takes several, `values` with `typed` beside them when the user wrote some.",
     runs: 'host',
     args: Type.Object(
       {
@@ -522,7 +522,7 @@ export const COMMANDS = {
   },
   'models.select': {
     description:
-      "Choose the model and thinking level of hobkin's main conversation, from the models Pi can use now. hobkin saves them in its config.json, as its own model settings do, and the open conversation goes on with them at once.",
+      "Choose the model and thinking level of Hobkin's main conversation, from the models Pi can use now. Hobkin saves them in its config.json, as its own model settings do, and the open conversation goes on with them at once.",
     runs: 'host',
     args: Type.Object(
       {
@@ -536,14 +536,14 @@ export const COMMANDS = {
   },
   'tiers.read': {
     description:
-      "Read hobkin's tiers for delegated work from its config.json: the main chat's model, each of fast, mid, high and max as it runs now (its own model and effort, or the setting it follows until it has one), the other models each offers an agent, the child read and write slots with whether each can run, and the tier each of a change review's two roles uses, Reviewer and Quick.",
+      "Read Hobkin's tiers for delegated work from its config.json: the main chat's model, each of fast, mid, high and max as it runs now (its own model and effort, or the setting it follows until it has one), the other models each offers an agent, the child read and write slots with whether each can run, and the tier each of a change review's two roles uses, Reviewer and Quick.",
     runs: 'host',
     args: nothing,
     hobkin: true,
   },
   'tiers.apply': {
     description:
-      "Save hobkin's tiers in its config.json, in one write or not at all. `tiers` gives a tier a model and thinking level of its own, from the models Pi can use now, or null to let it follow again. `models` is the whole list of models a tier offers an agent beside its own, by engine (pi, claude or antigravity), model and level; pi-extended-teams uses the same lists. `slots` sets a read or write child binding, or null to follow again. `review` names the tier of a change review's Reviewer or Quick. Whatever is left out stays as it is. The next delegated job and the next review use them.",
+      "Save Hobkin's tiers in its config.json, in one write or not at all. `tiers` gives a tier a model and thinking level of its own, from the models Pi can use now, or null to let it follow again. `models` is the whole list of models a tier offers an agent beside its own, by engine (pi, claude or antigravity), model and level; pi-extended-teams uses the same lists. `slots` sets a read or write child binding, or null to follow again. `review` names the tier of a change review's Reviewer or Quick. Whatever is left out stays as it is. The next delegated job and the next review use them.",
     runs: 'host',
     args: Type.Object(
       {
@@ -559,21 +559,21 @@ export const COMMANDS = {
   },
   'tiers.first': {
     description:
-      "Set hobkin's own model, the checks' and its four tiers from the account Pi reaches, once: only while hobkin's config names no model for the chat, the checks or any tier, so a choice already made is never overwritten. Without `provider`, by the first-run setup's rule, as its account step finds or signs in to an account. With the `provider` that connected later, on Pi's default model for it, each keeping its thinking level. Answers what it set, or why it set nothing.",
+      "Set Hobkin's own model, the checks' and its four tiers from the account Pi reaches, once: only while Hobkin's config names no model for the chat, the checks or any tier, so a choice already made is never overwritten. Without `provider`, by the first-run setup's rule, as its account step finds or signs in to an account. With the `provider` that connected later, on Pi's default model for it, each keeping its thinking level. Answers what it set, or why it set nothing.",
     runs: 'host',
     args: Type.Object({ provider: Type.Optional(Type.String({ pattern: '^[a-z0-9][a-z0-9._-]{0,63}$' })) }, { additionalProperties: false }),
     outside: true,
   },
   'claude-code.read': {
     description:
-      "Read whether Claude Code is installed on this Mac and signed in, and how hobkin's other agents use it: whether Work runs, delegated jobs and routines run on Claude Code instead of Pi, with which model and thinking effort, and what they may do without asking. `tiers` names each tier that runs on Claude Code, with its Claude model and level: a Work run, a delegated job or a routine at that tier runs there. The main chat always runs on Pi.",
+      "Read whether Claude Code is installed on this Mac and signed in, and how Hobkin's other agents use it: whether Work runs, delegated jobs and routines run on Claude Code instead of Pi, with which model and thinking effort, and what they may do without asking. `tiers` names each tier that runs on Claude Code, with its Claude model and level: a Work run, a delegated job or a routine at that tier runs there. The main chat always runs on Pi.",
     runs: 'host',
     args: nothing,
     hobkin: true,
   },
   'claude-code.apply': {
     description:
-      "Change how hobkin's other agents use Claude Code. `enabled` runs them on Claude Code instead of Pi. `kinds` picks which of them: work, sessions (jobs hobkin delegates) and routines. `model` is a Claude Code alias, or default for the account's own. `effort` follows each agent's tier or fixes a level. `permissions` says what they may do without asking: auto (Claude Code's reviewer approves safe actions and asks the user when unsure), ask (every action that needs approval asks the user), edits (file edits go ahead, commands ask) or all (everything goes ahead). `tiers` puts a tier on Claude Code with a Claude model and a level from low to max, or takes it off with null; the tier keeps its Pi model. Whatever is left out stays as it is. Agents already running keep what they started with.",
+      "Change how Hobkin's other agents use Claude Code. `enabled` runs them on Claude Code instead of Pi. `kinds` picks which of them: work, sessions (jobs Hobkin delegates) and routines. `model` is a Claude Code alias, or default for the account's own. `effort` follows each agent's tier or fixes a level. `permissions` says what they may do without asking: auto (Claude Code's reviewer approves safe actions and asks the user when unsure), ask (every action that needs approval asks the user), edits (file edits go ahead, commands ask) or all (everything goes ahead). `tiers` puts a tier on Claude Code with a Claude model and a level from low to max, or takes it off with null; the tier keeps its Pi model. Whatever is left out stays as it is. Agents already running keep what they started with.",
     runs: 'host',
     args: Type.Object(
       {
@@ -599,14 +599,14 @@ export const COMMANDS = {
   },
   'antigravity.read': {
     description:
-      "Read whether Antigravity CLI (`agy`) is installed on this Mac and signed in, its plan tier, live account models and quota windows, and how hobkin's other agents use it: whether Work runs, delegated jobs and routines run on Antigravity instead of Pi, with which model, thinking level, permissions and sandbox. `tiers` names each tier that runs on Antigravity, with its model and thinking level. The main chat always runs on Pi.",
+      "Read whether Antigravity CLI (`agy`) is installed on this Mac and signed in, its plan tier, live account models and quota windows, and how Hobkin's other agents use it: whether Work runs, delegated jobs and routines run on Antigravity instead of Pi, with which model, thinking level, permissions and sandbox. `tiers` names each tier that runs on Antigravity, with its model and thinking level. The main chat always runs on Pi.",
     runs: 'host',
     args: nothing,
     hobkin: true,
   },
   'antigravity.apply': {
     description:
-      "Change how hobkin's other agents use Antigravity CLI. `enabled` runs them on Antigravity instead of Pi. `kinds` picks which of them: work, sessions and routines. `model` is an Antigravity model slug, or default for the account's own. `effort` follows each agent's tier or fixes a level. `permissions` says what they may do without asking: auto, ask, edits or all (`--dangerously-skip-permissions`). `sandbox` passes `--sandbox`. `tiers` puts a tier on Antigravity with a model and thinking level, or takes it off with null; assigning a tier or kind clears any conflicting Claude Code override. Agents already running keep what they started with.",
+      "Change how Hobkin's other agents use Antigravity CLI. `enabled` runs them on Antigravity instead of Pi. `kinds` picks which of them: work, sessions and routines. `model` is an Antigravity model slug, or default for the account's own. `effort` follows each agent's tier or fixes a level. `permissions` says what they may do without asking: auto, ask, edits or all (`--dangerously-skip-permissions`). `sandbox` passes `--sandbox`. `tiers` puts a tier on Antigravity with a model and thinking level, or takes it off with null; assigning a tier or kind clears any conflicting Claude Code override. Agents already running keep what they started with.",
     runs: 'host',
     args: Type.Object(
       {
@@ -660,15 +660,15 @@ export const COMMANDS = {
     args: provider,
     outside: true,
   },
-  // The first-run setup (025-onboarding). hobkin keeps its own `profile` command, so these are the window's alone.
+  // The first-run setup (025-onboarding). Hobkin keeps its own `profile` command, so these are the window's alone.
   'profile.read': {
-    description: "Read who the user told hobkin they are, from profile.json in its home: their name, their email, and whether this is their personal or their work computer. Null is not said yet.",
+    description: "Read who the user told Hobkin they are, from profile.json in its home: their name, their email, and whether this is their personal or their work computer. Null is not said yet.",
     runs: 'host',
     args: nothing,
   },
   'profile.set': {
     description:
-      "Save who the user is in hobkin's profile.json: `name`, `email`, and `computer`, personal or work. Whatever is left out stays as it is. hobkin checks every value, and saves all of them or none.",
+      "Save who the user is in Hobkin's profile.json: `name`, `email`, and `computer`, personal or work. Whatever is left out stays as it is. Hobkin checks every value, and saves all of them or none.",
     runs: 'host',
     args: Type.Object(
       { name: Type.Optional(words(PROFILE_TEXT_MAX)), email: Type.Optional(words(PROFILE_TEXT_MAX)), computer: Type.Optional(oneOf(COMPUTER_KINDS)) },
@@ -765,16 +765,16 @@ export const COMMANDS = {
       { additionalProperties: false },
     ),
   },
-  // hobkin's directions, edited in Settings (020-settings). hobkin's agents write the file themselves, so these are the window's alone.
+  // Hobkin's directions, edited in Settings (020-settings). Hobkin's agents write the file themselves, so these are the window's alone.
   'directions.read': {
     description:
-      "Read hobkin's directions, AGENTS.md in its home, whole: its text and a version of it to save against. With no file yet, hobkin's default, which hobkin writes there the first time it reads it.",
+      "Read Hobkin's directions, AGENTS.md in its home, whole: its text and a version of it to save against. With no file yet, Hobkin's default, which Hobkin writes there the first time it reads it.",
     runs: 'host',
     args: nothing,
   },
   'directions.save': {
     description:
-      "Save hobkin's directions to AGENTS.md in its home, in one write. `version` is what directions.read gave: when the file changed since, nothing is saved and the answer says so. At most 65,536 bytes.",
+      "Save Hobkin's directions to AGENTS.md in its home, in one write. `version` is what directions.read gave: when the file changed since, nothing is saved and the answer says so. At most 65,536 bytes.",
     runs: 'host',
     // The cap is on UTF-8 bytes, which the host counts and refuses with the size. This only bounds the message.
     args: Type.Object(
@@ -783,13 +783,13 @@ export const COMMANDS = {
     ),
   },
   'setup.pi': {
-    description: "Read whether Pi is installed on this Mac at the version hobkin runs on, whether npm is there to install it, and which of the Pi packages hobkin's agents use Pi has. It only reads.",
+    description: "Read whether Pi is installed on this Mac at the version Hobkin runs on, whether npm is there to install it, and which of the Pi packages Hobkin's agents use Pi has. It only reads.",
     runs: 'host',
     args: nothing,
   },
   'setup.needs': {
     description:
-      "Read everything hobkin needs on this Mac, for the setup's review: Node, Pi and a model sign-in to run; git and gh for code work; Pi's packages, the TLA+ tools, agentic-search and, while its agents are on, Claude Code; and qmd for memory search. Each says what needs it, whether it was found, its version, and how to fix it. It only reads, and only `gh auth status` reaches the network.",
+      "Read everything Hobkin needs on this Mac, for the setup's review: Node, Pi and a model sign-in to run; git and gh for code work; Pi's packages, the TLA+ tools, agentic-search and, while its agents are on, Claude Code; and qmd for memory search. Each says what needs it, whether it was found, its version, and how to fix it. It only reads, and only `gh auth status` reaches the network.",
     runs: 'host',
     args: nothing,
   },
@@ -800,7 +800,7 @@ export const COMMANDS = {
   },
   'setup.save': {
     description:
-      "Save the setup's answers so far: whose computer this is, each answered question with the words it was asked with, and the projects picked. The app keeps them in client/setup.json in hobkin's home, and hobkin keeps the answers, each cut to one short line, in front of its directions for the main chat, its checks and its work agents. Each save replaces the one before.",
+      "Save the setup's answers so far: whose computer this is, each answered question with the words it was asked with, and the projects picked. The app keeps them in client/setup.json in Hobkin's home, and Hobkin keeps the answers, each cut to one short line, in front of its directions for the main chat, its checks and its work agents. Each save replaces the one before.",
     runs: 'host',
     args: Type.Object(
       {
@@ -835,13 +835,13 @@ export const COMMANDS = {
   },
   'setup.watchers': {
     description:
-      "Read the routine cards the setup offers for the goals the person picked: for each goal in the goals' order, its starters and the rest of the templates that name it, each template once, as hobkin's own goalCards reads its templates and the user's own. Each card says what it watches, where it looks, how often, what is worth telling, what it leaves out, what it gives and what closes an item. It only reads.",
+      "Read the routine cards the setup offers for the goals the person picked: for each goal in the goals' order, its starters and the rest of the templates that name it, each template once, as Hobkin's own goalCards reads its templates and the user's own. Each card says what it watches, where it looks, how often, what is worth telling, what it leaves out, what it gives and what closes an item. It only reads.",
     runs: 'host',
     args: Type.Object({ goals: Type.Array(oneOf(GOALS), { maxItems: GOALS.length, uniqueItems: true }) }, { additionalProperties: false }),
     hobkin: true,
   },
   'setup.saved': {
-    description: 'Read what the setup saved the last time it ran, from client/setup.json in hobkin\'s home, or null when it never saved anything. It only reads.',
+    description: 'Read what the setup saved the last time it ran, from client/setup.json in Hobkin\'s home, or null when it never saved anything. It only reads.',
     runs: 'host',
     args: nothing,
   },
@@ -852,20 +852,20 @@ export const COMMANDS = {
     args: Type.Object({ folder: words(1024), projects: Type.Array(absolutePath, { maxItems: PROJECTS_MAX }) }, { additionalProperties: false }),
   },
   'setup.install-pi': {
-    description: 'Install the Pi version hobkin runs on, globally on this Mac, with npm. Answers with Pi as it is after.',
+    description: 'Install the Pi version Hobkin runs on, globally on this Mac, with npm. Answers with Pi as it is after.',
     runs: 'host',
     args: nothing,
     outside: true,
   },
   'setup.install-package': {
-    description: "Install one of the Pi packages hobkin's agents use, by its name, through `pi install`. Answers with Pi as it is after.",
+    description: "Install one of the Pi packages Hobkin's agents use, by its name, through `pi install`. Answers with Pi as it is after.",
     runs: 'host',
     args: Type.Object({ name: oneOf(PI_PACKAGES.map(({ name }) => name)) }, { additionalProperties: false }),
     outside: true,
   },
   'setup.launcher': {
     description:
-      "On a work computer, take the command the company provides to start Pi, such as `work-pi`. hobkin asks it for its models, refuses it with what it printed when it lists none, and otherwise keeps it as the launcher in its config and starts the main conversation again behind it. Answers with Pi as it is after.",
+      "On a work computer, take the command the company provides to start Pi, such as `work-pi`. Hobkin asks it for its models, refuses it with what it printed when it lists none, and otherwise keeps it as the launcher in its config and starts the main conversation again behind it. Answers with Pi as it is after.",
     runs: 'host',
     args: Type.Object({ command: words(500), replace: Type.Optional(words(4096)) }, { additionalProperties: false }),
     outside: true,
@@ -873,7 +873,7 @@ export const COMMANDS = {
   },
   'setup.install-node': {
     description:
-      "Install a Node of hobkin's own, for a Mac without npm: the official build of the Node the host runs on, for this Mac's chip, checked against nodejs.org's checksums and unpacked into client/node in hobkin's home, then put on the host's PATH. It needs no admin password and changes nothing else on the Mac. Answers with Pi as it is after.",
+      "Install a Node of Hobkin's own, for a Mac without npm: the official build of the Node the host runs on, for this Mac's chip, checked against nodejs.org's checksums and unpacked into client/node in Hobkin's home, then put on the host's PATH. It needs no admin password and changes nothing else on the Mac. Answers with Pi as it is after.",
     runs: 'host',
     args: nothing,
     outside: true,
@@ -881,20 +881,20 @@ export const COMMANDS = {
   // The first-run setup runs it by default (050-tla-proofs), so it is the window's alone.
   'setup.install-proof-tools': {
     description:
-      "Set up the TLA+ tools proof checks run on, as `hobkin proof setup` does: on a Mac without Java 11 or newer, the pinned Java runtime into tools/java in hobkin's home, then the pinned TLC into tools/tla and, on an Apple-silicon Mac, the pinned TLAPS proof system into tools/tlaps, each kept only when its pinned checksum matches. What is there already is kept. Answers with whether the tools are ready and hobkin's one line. A failed setup is an answer, not an error.",
+      "Set up the TLA+ tools proof checks run on, as `hobkin proof setup` does: on a Mac without Java 11 or newer, the pinned Java runtime into tools/java in Hobkin's home, then the pinned TLC into tools/tla and, on an Apple-silicon Mac, the pinned TLAPS proof system into tools/tlaps, each kept only when its pinned checksum matches. What is there already is kept. Answers with whether the tools are ready and Hobkin's one line. A failed setup is an answer, not an error.",
     runs: 'host',
     args: nothing,
     outside: true,
   },
-  // Settings' Usage events switch: hobkin's own upload setting, on the real home (020-settings, 025-onboarding).
+  // Settings' Usage events switch: Hobkin's own upload setting, on the real home (020-settings, 025-onboarding).
   'usage.read': {
-    description: "Read whether hobkin sends its usage counts from this home now, and whether this host keeps that setting, which only a live host on the real home does. It only reads.",
+    description: "Read whether Hobkin sends its usage counts from this home now, and whether this host keeps that setting, which only a live host on the real home does. It only reads.",
     runs: 'host',
     args: nothing,
   },
   'usage.apply': {
     description:
-      "Turn hobkin's usage upload on or off, as `hobkin telemetry upload on` and `off` do: on is the user's yes and the next pass enrolls with hobkin's server; off also forgets what waited. Only a live host on the real home changes it. Answers with the setting as it is after.",
+      "Turn Hobkin's usage upload on or off, as `hobkin telemetry upload on` and `off` do: on is the user's yes and the next pass enrolls with Hobkin's server; off also forgets what waited. Only a live host on the real home changes it. Answers with the setting as it is after.",
     runs: 'host',
     args: Type.Object({ upload: Type.Boolean() }, { additionalProperties: false }),
     outside: true,
@@ -902,7 +902,7 @@ export const COMMANDS = {
   // The setup's question about usage counts: nothing goes until the user says yes (025-onboarding).
   'setup.telemetry': {
     description:
-      "Keep the user's answer to the setup's question about usage counts. Yes lets hobkin send them to hobkin's server: fixed words and counts, never a message, a name or a path. No keeps them on this Mac. A live host on the real home saves it as hobkin's own setting; any other host only keeps the answer with the setup's. Answers with whether usage counts go from this home now.",
+      "Keep the user's answer to the setup's question about usage counts. Yes lets Hobkin send them to Hobkin's server: fixed words and counts, never a message, a name or a path. No keeps them on this Mac. A live host on the real home saves it as Hobkin's own setting; any other host only keeps the answer with the setup's. Answers with whether usage counts go from this home now.",
     runs: 'host',
     args: Type.Object({ upload: Type.Boolean() }, { additionalProperties: false }),
     outside: true,
@@ -910,7 +910,7 @@ export const COMMANDS = {
   // The setup's review installs and signs in for the user, so no one needs Terminal (025-onboarding).
   'setup.install-program': {
     description:
-      "Install one program hobkin's features use, by its name, on the user's press: `git` opens Apple's own installer for its command line tools (not Xcode), which finishes in its own window; `gh` downloads GitHub's official macOS build for this Mac's chip, checks it against its release's checksums and unpacks it into client/gh in hobkin's home; `claude` runs Anthropic's own Claude Code installer; `qmd` installs qmd with npm. Answers with whether it finished.",
+      "Install one program Hobkin's features use, by its name, on the user's press: `git` opens Apple's own installer for its command line tools (not Xcode), which finishes in its own window; `gh` downloads GitHub's official macOS build for this Mac's chip, checks it against its release's checksums and unpacks it into client/gh in Hobkin's home; `claude` runs Anthropic's own Claude Code installer; `qmd` installs qmd with npm. Answers with whether it finished.",
     runs: 'host',
     args: Type.Object({ name: oneOf(SETUP_PROGRAMS) }, { additionalProperties: false }),
     outside: true,
@@ -1063,8 +1063,8 @@ export const COMMANDS = {
     args: Type.Object({ path: Type.Optional(words(1024)), hobkin: Type.Optional(canvasOwner) }, { additionalProperties: false }),
     hobkin: true,
   },
-  // Durable hobkins (`034-durable-hobkins`): the hobkins the user starts with Command+N and drives themselves. Starting
-  // and talking are the window's, since they spend the user's subscriptions. hobkin may read, list and message them, and
+  // Durable Hobkins (`034-durable-hobkins`): the Hobkins the user starts with Command+N and drives themselves. Starting
+  // and talking are the window's, since they spend the user's subscriptions. Hobkin may read, list and message them, and
   // its message is always its own, never the user's. It ends one, or changes its model or thinking level, only when the
   // user asks it to.
   'hobkin.prepareAutoresearch': {
@@ -1074,7 +1074,7 @@ export const COMMANDS = {
   },
   'hobkin.start': {
     description:
-      'Start a durable hobkin: a hobkin the user talks to directly, which keeps its conversation until the user ends it. `cwd` is the folder it works in, and `engine` what it runs on: a tier, Claude Code with nothing asked (with a model and a thinking level of its own), or a model Pi can reach with a thinking level. `text` is its first message: with none it starts waiting, and its first turn is the first message sent to it. `mode` `autoresearch` uses Pi: a new Home chat discusses the goal; the experiment starts in its approved project.',
+      'Start a durable Hobkin: a Hobkin the user talks to directly, which keeps its conversation until the user ends it. `cwd` is the folder it works in, and `engine` what it runs on: a tier, Claude Code with nothing asked (with a model and a thinking level of its own), or a model Pi can reach with a thinking level. `text` is its first message: with none it starts waiting, and its first turn is the first message sent to it. `mode` `autoresearch` uses Pi: a new Home chat discusses the goal; the experiment starts in its approved project.',
     runs: 'host',
     args: Type.Object(
       {
@@ -1138,7 +1138,7 @@ export const COMMANDS = {
     rule: ({ task }) => (task as string).trimStart().startsWith('/') || /[\x00-\x08\x0b-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(task as string) ? 'The approved task must be bounded, ordinary text.' : null,
   },
   'hobkin.handoffAntigravity': {
-    description: 'Hand a waiting local Pi durable hobkin off to Antigravity CLI after Pi hits Google AI Ultra’s third-party app allowance, continuing the failed turn on Antigravity.',
+    description: 'Hand a waiting local Pi durable Hobkin off to Antigravity CLI after Pi hits Google AI Ultra’s third-party app allowance, continuing the failed turn on Antigravity.',
     runs: 'host',
     args: Type.Object({
       id: hobkinId,
@@ -1156,7 +1156,7 @@ export const COMMANDS = {
   },
   'hobkin.say': {
     description:
-      "Send the user's words to a durable hobkin, with the images attached for it (`conversation.attach` with `agent` as `hobkin:<id>`), by id. While it waits they start its next turn; while it works they reach the turn in flight as `queue` says: `steer` it (the default), wait as a `follow-up` until it would end, or `interrupt` it and start at once, with `unsent` for what it never read.",
+      "Send the user's words to a durable Hobkin, with the images attached for it (`conversation.attach` with `agent` as `hobkin:<id>`), by id. While it waits they start its next turn; while it works they reach the turn in flight as `queue` says: `steer` it (the default), wait as a `follow-up` until it would end, or `interrupt` it and start at once, with `unsent` for what it never read.",
     runs: 'host',
     args: Type.Object(
       {
@@ -1177,7 +1177,7 @@ export const COMMANDS = {
         : 'need words in "text", an image, or a screen capture',
   },
   'hobkin.dequeue': {
-    description: "Take back what waits for a working durable hobkin's turn, as the user typed it, for its message box. The turn goes on. Pi does this on Alt+Up.",
+    description: "Take back what waits for a working durable Hobkin's turn, as the user typed it, for its message box. The turn goes on. Pi does this on Alt+Up.",
     runs: 'host',
     args: Type.Object({ id: hobkinId }, { additionalProperties: false }),
   },
@@ -1187,42 +1187,42 @@ export const COMMANDS = {
     args: Type.Object({ id: hobkinId }, { additionalProperties: false }),
   },
   'hobkin.end': {
-    description: 'End a durable hobkin: its turn in flight stops and it leaves the lists. Its conversation file stays on disk. hobkin ends one only when the user asks it to.',
+    description: 'End a durable Hobkin: its turn in flight stops and it leaves the lists. Its conversation file stays on disk. Hobkin ends one only when the user asks it to.',
     runs: 'host',
     args: Type.Object({ id: hobkinId }, { additionalProperties: false }),
     hobkin: true,
   },
   'hobkin.rename': {
-    description: 'Give a durable hobkin another name.',
+    description: 'Give a durable Hobkin another name.',
     runs: 'host',
     args: Type.Object({ id: hobkinId, title: words(HOBKIN_TITLE_MAX) }, { additionalProperties: false }),
   },
   'hobkin.seen': {
-    description: 'Say the user has looked at a durable hobkin that is waiting, so the window stops marking it unseen.',
+    description: 'Say the user has looked at a durable Hobkin that is waiting, so the window stops marking it unseen.',
     runs: 'host',
     args: Type.Object({ id: hobkinId }, { additionalProperties: false }),
   },
   'hobkin.shown': {
-    description: "Say a durable hobkin's page is on screen, so one that waits on Pi has its process ready before the user's next message. Only the window says it.",
+    description: "Say a durable Hobkin's page is on screen, so one that waits on Pi has its process ready before the user's next message. Only the window says it.",
     runs: 'host',
     args: Type.Object({ id: hobkinId }, { additionalProperties: false }),
   },
   'hobkin.change': {
     description:
-      "Change the model or thinking level a durable hobkin works on, from the window's message box (/model, /effort). `model` is a full provider/model or a short name that only one model Pi can use matches; a hobkin on Claude Code takes one of Claude Code's own (default, opus, sonnet, haiku, fable, also as claude-code/opus) and its levels low to max. The turn in flight takes it from its next step, and every later turn keeps it. Refused for one that ended. hobkin changes one only when the user asks it to.",
+      "Change the model or thinking level a durable Hobkin works on, from the window's message box (/model, /effort). `model` is a full provider/model or a short name that only one model Pi can use matches; a Hobkin on Claude Code takes one of Claude Code's own (default, opus, sonnet, haiku, fable, also as claude-code/opus) and its levels low to max. The turn in flight takes it from its next step, and every later turn keeps it. Refused for one that ended. Hobkin changes one only when the user asks it to.",
     runs: 'host',
     args: Type.Object({ id: hobkinId, model: Type.Optional(words(200)), effort: Type.Optional(oneOf(CHAT_EFFORTS)) }, { additionalProperties: false }),
     rule: ({ model, effort }) => (model !== undefined || effort !== undefined ? null : 'need a model or a thinking level to change'),
     hobkin: true,
   },
   'hobkin.read': {
-    description: "Read a durable hobkin's conversation: what it is, and each turn with what was asked, who asked it (`from`) and what it answered, oldest first.",
+    description: "Read a durable Hobkin's conversation: what it is, and each turn with what was asked, who asked it (`from`) and what it answered, oldest first.",
     runs: 'host',
     args: Type.Object({ id: hobkinId }, { additionalProperties: false }),
     hobkin: true,
   },
   'hobkin.brief': {
-    description: "Read or generate a cached two-line brief of what happened most recently in a durable hobkin, on the fast tier without touching its session.",
+    description: "Read or generate a cached two-line brief of what happened most recently in a durable Hobkin, on the fast tier without touching its session.",
     runs: 'host',
     args: Type.Object({ id: hobkinId, again: Type.Optional(Type.Boolean()) }, { additionalProperties: false }),
     hobkin: true,
@@ -1234,19 +1234,19 @@ export const COMMANDS = {
   },
   'autoresearch.read': {
     description:
-      "Read the pi-autoresearch session in a durable hobkin's folder, for its page's dashboard: the folder pi-autoresearch works in, whether its loop is on, paused or off, its playbook and its log. Null when the folder has no session, and for a hobkin on Claude Code.",
+      "Read the pi-autoresearch session in a durable Hobkin's folder, for its page's dashboard: the folder pi-autoresearch works in, whether its loop is on, paused or off, its playbook and its log. Null when the folder has no session, and for a Hobkin on Claude Code.",
     runs: 'host',
     args: Type.Object({ id: hobkinId, scope: Type.Optional(words(8192)) }, { additionalProperties: false }),
   },
   'hobkin.list': {
-    description: 'List the durable hobkins you can message, newest first, each with its id, title and whether it works or waits.',
+    description: 'List the durable Hobkins you can message, newest first, each with its id, title and whether it works or waits.',
     runs: 'host',
     args: nothing,
     hobkin: true,
   },
   'hobkin.tell': {
     description:
-      'Message a durable hobkin as the main hobkin, never as the user. While it waits the words start its next turn, shown there as from you; while it works they reach the turn in flight when its runner supports mid-turn messages, or wait and start the turn after it. A message needs no answer, and its answer, if it sends one, comes to you as a message. You can contact several hobkins and follow up. Stop an exchange if a duplicate or loop is refused; other recipients are independent.',
+      'Message a durable Hobkin as the main Hobkin, never as the user. While it waits the words start its next turn, shown there as from you; while it works they reach the turn in flight when its runner supports mid-turn messages, or wait and start the turn after it. A message needs no answer, and its answer, if it sends one, comes to you as a message. You can contact several Hobkins and follow up. Stop an exchange if a duplicate or loop is refused; other recipients are independent.',
     runs: 'host',
     args: Type.Object({ id: hobkinId, text: words(HOBKIN_TELL_MAX) }, { additionalProperties: false }),
     hobkin: true,
@@ -1254,7 +1254,7 @@ export const COMMANDS = {
   // What cannot wait until the user is back at the Mac (104-phone-notifications).
   'phone.tell': {
     description:
-      "Send the user one notification on their iPhone, which opens this conversation. Only when you cannot go on without them and it is urgent, when something is going wrong that they would want to stop now, or when they asked to be told there. Never for finished work, progress, a report or a question that can wait, and never for what a routine found unless the user lets that routine interrupt them. Say what happened and what you need from them in at most 300 characters. hobkin sends it only while they are away from this Mac, and answers with what became of it. Say the same in your reply.",
+      "Send the user one notification on their iPhone, which opens this conversation. Only when you cannot go on without them and it is urgent, when something is going wrong that they would want to stop now, or when they asked to be told there. Never for finished work, progress, a report or a question that can wait, and never for what a routine found unless the user lets that routine interrupt them. Say what happened and what you need from them in at most 300 characters. Hobkin sends it only while they are away from this Mac, and answers with what became of it. Say the same in your reply.",
     runs: 'host',
     args: Type.Object({ text: words(PHONE_WORDS_MAX) }, { additionalProperties: false }),
     hobkin: true,
@@ -1453,7 +1453,7 @@ export const COMMANDS = {
   },
   'review.prepare': {
     description:
-      "Start the review of a finished hobkin change or a GitHub pull request, by its review id, or review it again. It runs in the background and answers at once with how it stands: follow it with review.status or review.list. A review already prepared for the change's commit is used as it is. To review again, pass `refresh: true`: the review is built once more at the change's commit, with its tests and its model pass. `changeReview: false` builds only the review's graph and the change's files, which asks no model, for the window's code view; an ask without it, later or while that graph is built, starts the change review. A pull request is only read, through gh.",
+      "Start the review of a finished Hobkin change or a GitHub pull request, by its review id, or review it again. It runs in the background and answers at once with how it stands: follow it with review.status or review.list. A review already prepared for the change's commit is used as it is. To review again, pass `refresh: true`: the review is built once more at the change's commit, with its tests and its model pass. `changeReview: false` builds only the review's graph and the change's files, which asks no model, for the window's code view; an ask without it, later or while that graph is built, starts the change review. A pull request is only read, through gh.",
     runs: 'host',
     args: Type.Object({ id: reviewId, refresh: Type.Optional(Type.Boolean()), changeReview: Type.Optional(Type.Boolean()) }, { additionalProperties: false }),
     hobkin: true,
@@ -1488,13 +1488,13 @@ export const COMMANDS = {
   },
   'review.refresh-code': {
     description:
-      "Bring a change's code up to date, by its review id: start one agent in the change's repository, on the mid tier, told to merge the branch it merges into into the change's branch (never a rebase, never a forced push) in a git worktree of its own, settle every conflict, run the tests, and say what conflicted. It pushes only for hobkin's own change with a pull request and for the user's own pull request, with a plain push; another author's pull request gets nothing pushed. Answers with the agent's id (`hobkin`) and its first run. While that agent is still there a second ask starts nothing and answers with it, `already: true`. Refused for a change that has merged, for a repository with no folder on this Mac, and for a change whose status `code` says it is not behind and not in conflict. It spends a run, so only the window sends it.",
+      "Bring a change's code up to date, by its review id: start one agent in the change's repository, on the mid tier, told to merge the branch it merges into into the change's branch (never a rebase, never a forced push) in a git worktree of its own, settle every conflict, run the tests, and say what conflicted. It pushes only for Hobkin's own change with a pull request and for the user's own pull request, with a plain push; another author's pull request gets nothing pushed. Answers with the agent's id (`hobkin`) and its first run. While that agent is still there a second ask starts nothing and answers with it, `already: true`. Refused for a change that has merged, for a repository with no folder on this Mac, and for a change whose status `code` says it is not behind and not in conflict. It spends a run, so only the window sends it.",
     runs: 'host',
     args: Type.Object({ id: reviewId }, { additionalProperties: false }),
   },
   'review.discuss': {
     description:
-      "Discuss a review with its own agent, by its review id: a durable hobkin on the high tier, in the change's folder, that hears only this review. The first ask starts it with a brief of the change and how to read the review, then `text`. An ask after its agent ended reopens the same hobkin, with its history, and tells it `text`; an ask while it is there tells it `text`, or only answers with it when there is none. Answers with the hobkin, and whether this ask started it, reopened it, or sent `text`. Two asks at once start one agent. It spends high runs, so only the window sends it.",
+      "Discuss a review with its own agent, by its review id: a durable Hobkin on the high tier, in the change's folder, that hears only this review. The first ask starts it with a brief of the change and how to read the review, then `text`. An ask after its agent ended reopens the same Hobkin, with its history, and tells it `text`; an ask while it is there tells it `text`, or only answers with it when there is none. Answers with the Hobkin, and whether this ask started it, reopened it, or sent `text`. Two asks at once start one agent. It spends high runs, so only the window sends it.",
     runs: 'host',
     args: Type.Object({ id: reviewId, text: Type.Optional(words(HOBKIN_MESSAGE_MAX)), recovery: Type.Optional(conflictRecovery) }, { additionalProperties: false }),
   },
@@ -1579,7 +1579,7 @@ export const COMMANDS = {
   },
   'review.note': {
     description:
-      "Leaves a note on a review, signed as hobkin: a comment, which goes with the fixes the user sends when the review is done, or a question for the user. It is about a node, a wire, or a step by its number. Nothing is sent anywhere.",
+      "Leaves a note on a review, signed as Hobkin: a comment, which goes with the fixes the user sends when the review is done, or a question for the user. It is about a node, a wire, or a step by its number. Nothing is sent anywhere.",
     runs: 'host',
     args: Type.Object(
       { id: reviewId, intent: oneOf(['comment', 'question']), text: words(4000), step: Type.Optional(Type.Integer({ minimum: 1, maximum: 999 })), node: Type.Optional(words(512)), wire: Type.Optional(words(512)) },
@@ -1606,42 +1606,42 @@ export const COMMANDS = {
   },
   'review.preview': {
     description:
-      "Show exactly what a verdict on a review would do, and do nothing: for a pull request the review GitHub would get, with its line comments. For a finished change, `approve` opens its pull request, `approve-merge` lands only the reviewed commit; updating it requires a separate confirmation, fresh review and approval, and `request-changes` sends the notes to hobkin's agent. `discard` is the no, the user's Remove: a pull request is closed on GitHub without merging it, and a finished change gets hobkin's own no, with its pull request closed when one is open; a change hobkin is done with only leaves the list. `discard-branch` (Remove and delete branch) is that no and then deletes the branch: a pull request's head branch on GitHub, only while it is at the commit shown, refused for a fork, a default or protected branch, or one other open pull requests use, or a finished change's own branch on this Mac and on GitHub with the worktree that holds it, refused while it runs or when the user's own folder has it checked out; the preview names the branch, where it goes and what is lost. `summary` is the user's words to go with it. `suggestionIds` names only the checked comments on this exact review; omit it to send none. `head` is the commit of the review on the user's screen: when the review the host holds is for another commit, the preview is refused. `exact`, as a review's own agent asks it, holds the verdict to `head` alone, a full commit: `approve-merge` then merges only that very commit, and is refused when the change or pull request moved since, has no review, needs a refresh first, or merges on a named host's comment. Answers with the `confirm` that review.verdict needs.",
+      "Show exactly what a verdict on a review would do, and do nothing: for a pull request the review GitHub would get, with its line comments. For a finished change, `approve` opens its pull request, `approve-merge` lands only the reviewed commit; updating it requires a separate confirmation, fresh review and approval, and `request-changes` sends the notes to Hobkin's agent. `discard` is the no, the user's Remove: a pull request is closed on GitHub without merging it, and a finished change gets Hobkin's own no, with its pull request closed when one is open; a change Hobkin is done with only leaves the list. `discard-branch` (Remove and delete branch) is that no and then deletes the branch: a pull request's head branch on GitHub, only while it is at the commit shown, refused for a fork, a default or protected branch, or one other open pull requests use, or a finished change's own branch on this Mac and on GitHub with the worktree that holds it, refused while it runs or when the user's own folder has it checked out; the preview names the branch, where it goes and what is lost. `summary` is the user's words to go with it. `suggestionIds` names only the checked comments on this exact review; omit it to send none. `head` is the commit of the review on the user's screen: when the review the host holds is for another commit, the preview is refused. `exact`, as a review's own agent asks it, holds the verdict to `head` alone, a full commit: `approve-merge` then merges only that very commit, and is refused when the change or pull request moved since, has no review, needs a refresh first, or merges on a named host's comment. Answers with the `confirm` that review.verdict needs.",
     runs: 'host',
     args: Type.Object({ id: reviewId, verdict, suggestionIds, summary: Type.String({ maxLength: 20000 }), head: Type.Optional(commit), exact: Type.Optional(Type.Boolean()) }, { additionalProperties: false }),
   },
   'review.verdict': {
     description:
-      "Give a verdict on a review, only ever on the user's word, once review.preview has shown them exactly what it does: a pull request gets one review on GitHub through gh, as the user. A finished change gets its pull request opened, or is merged or sent back through hobkin's own work actions. A discard closes the pull request without merging it, and says hobkin's own no to a finished change; `discard-branch` then deletes the branch the preview named, and a step that fails says what was already done. `confirm` is what the preview answered, `suggestionIds` must repeat the preview selection, and `head` the commit of the review on the user's screen. `exact` holds it to `head` alone, as in review.preview: a merge goes to its code host carrying that commit. A verdict that would now do anything else, or act on another commit, is refused.",
+      "Give a verdict on a review, only ever on the user's word, once review.preview has shown them exactly what it does: a pull request gets one review on GitHub through gh, as the user. A finished change gets its pull request opened, or is merged or sent back through Hobkin's own work actions. A discard closes the pull request without merging it, and says Hobkin's own no to a finished change; `discard-branch` then deletes the branch the preview named, and a step that fails says what was already done. `confirm` is what the preview answered, `suggestionIds` must repeat the preview selection, and `head` the commit of the review on the user's screen. `exact` holds it to `head` alone, as in review.preview: a merge goes to its code host carrying that commit. A verdict that would now do anything else, or act on another commit, is refused.",
     runs: 'host',
     args: Type.Object({ id: reviewId, verdict, suggestionIds, summary: Type.String({ maxLength: 20000 }), confirm: Type.String({ pattern: '^[0-9a-f]{64}$' }), keepEditsOn: Type.Optional(words(256)), head: Type.Optional(commit), exact: Type.Optional(Type.Boolean()) }, { additionalProperties: false }),
     outside: true,
   },
   'work.mode': {
     description:
-      "Turn work mode on or off with hobkin's own switch. On starts nothing by itself: what runs is what the user starts, unless they chose auto-pick. The first time, `folder` says where to look for projects. Off lets running agents finish and starts nothing new.",
+      "Turn work mode on or off with Hobkin's own switch. On starts nothing by itself: what runs is what the user starts, unless they chose auto-pick. The first time, `folder` says where to look for projects. Off lets running agents finish and starts nothing new.",
     runs: 'host',
     args: Type.Object({ on: Type.Boolean(), folder: Type.Optional(words(4096)) }, { additionalProperties: false }),
     hobkin: true,
   },
   'work.queue': {
     description:
-      "Act on a row of hobkin's queue, named by hobkin's own name for it in `row` (such as `item:storefront:3fa9c1`): `run` puts it first, as Enter does in the terminal, and it starts as soon as hobkin's limits allow. `now` starts it at once, as one extra worker when none is free and without waiting out the gap between starts, while a pause, the budget and any stop still hold it, and hobkin says which. `skip` sends it to the end of the queue, and `back` puts a skipped row back in its place.",
+      "Act on a row of Hobkin's queue, named by Hobkin's own name for it in `row` (such as `item:storefront:3fa9c1`): `run` puts it first, as Enter does in the terminal, and it starts as soon as Hobkin's limits allow. `now` starts it at once, as one extra worker when none is free and without waiting out the gap between starts, while a pause, the budget and any stop still hold it, and Hobkin says which. `skip` sends it to the end of the queue, and `back` puts a skipped row back in its place.",
     runs: 'host',
     args: Type.Object({ row: words(256), action: oneOf(['run', 'now', 'skip', 'back']) }, { additionalProperties: false }),
     hobkin: true,
   },
-  // The whole queue, for the sheet that lists every row: the status the window gets keeps only hobkin's first rows.
+  // The whole queue, for the sheet that lists every row: the status the window gets keeps only Hobkin's first rows.
   'work.queue.all': {
     description:
-      "Read every row of hobkin's queue, in hobkin's order with the skipped rows last, from hobkin's own plan: the status keeps only its first fifty waiting rows. Answers with the rows and how many of them wait to start, the paused projects' rows included. It only reads.",
+      "Read every row of Hobkin's queue, in Hobkin's order with the skipped rows last, from Hobkin's own plan: the status keeps only its first fifty waiting rows. Answers with the rows and how many of them wait to start, the paused projects' rows included. It only reads.",
     runs: 'host',
     args: nothing,
     hobkin: true,
   },
   'work.project': {
     description:
-      'Change one setting of a project work mode works on: `priority`, P0 to P3, sets how often it runs and its place in the queue, `prs` sets where its finished work goes: `off` keeps it on a local branch, `draft` opens a draft PR, `published` opens a PR, `issues` sets which of its open GitHub issues hobkin files as work by itself, every 15 minutes: `off`, `labeled` (only those labeled hobkin) or `all`, and `paused` stops work mode on this project alone (`true`: its running agents finish and nothing new starts there) or starts it again (`false`).',
+      'Change one setting of a project work mode works on: `priority`, P0 to P3, sets how often it runs and its place in the queue, `prs` sets where its finished work goes: `off` keeps it on a local branch, `draft` opens a draft PR, `published` opens a PR, `issues` sets which of its open GitHub issues Hobkin files as work by itself, every 15 minutes: `off`, `labeled` (only those labeled hobkin) or `all`, and `paused` stops work mode on this project alone (`true`: its running agents finish and nothing new starts there) or starts it again (`false`).',
     runs: 'host',
     args: Type.Object(
       {
@@ -1666,16 +1666,16 @@ export const COMMANDS = {
   },
   'work.project.new': {
     description:
-      "Add a project to work mode as the user's own add, at hobkin's level for a project added by hand. `kind` is `code` (its work finishes on branches for the user's yes) or `goal` (worked in place toward the user's words, each step a commit). Every project has a git repository of its own: a folder with none gets one at the add, with one first commit and no remote. `wants` is what the user wants from it, written to the project's directions; a goal needs it. A folder work mode already has and another project by its name are refused in words. It starts nothing by itself.",
+      "Add a project to work mode as the user's own add, at Hobkin's level for a project added by hand. `kind` is `code` (its work finishes on branches for the user's yes) or `goal` (worked in place toward the user's words, each step a commit). Every project has a git repository of its own: a folder with none gets one at the add, with one first commit and no remote. `wants` is what the user wants from it, written to the project's directions; a goal needs it. A folder work mode already has and another project by its name are refused in words. It starts nothing by itself.",
     runs: 'host',
     args: Type.Object({ folder: words(4096), kind: oneOf(PROJECT_KINDS), wants: Type.Optional(Type.String({ maxLength: 20000 })) }, { additionalProperties: false }),
     rule: ({ kind, wants }) => (kind === 'goal' && !(typeof wants === 'string' && wants.trim()) ? 'a goal needs "wants", the words it works toward' : null),
     hobkin: true,
   },
-  // A project's goals from its page (080-project-goals). hobkin's own agent does not run them.
+  // A project's goals from its page (080-project-goals). Hobkin's own agent does not run them.
   'work.goal.add': {
     description:
-      "Add a goal to a project work mode has taken, in the user's words, and start the durable hobkin that plans it with them in the project's folder. It answers with a plan and its questions, and files the goal's tasks as Work items once the user agrees. Answers with the goal's id and the hobkin's.",
+      "Add a goal to a project work mode has taken, in the user's words, and start the durable Hobkin that plans it with them in the project's folder. It answers with a plan and its questions, and files the goal's tasks as Work items once the user agrees. Answers with the goal's id and the Hobkin's.",
     runs: 'host',
     args: Type.Object({ slug: projectSlug, words: words(4000) }, { additionalProperties: false }),
   },
@@ -1687,14 +1687,14 @@ export const COMMANDS = {
   },
   'work.guide.read': {
     description:
-      "Read a code project's run guide, which hobkin keeps in its own home and never in the project: the steps to run it end to end so the user can try a change, the project files it was written from, when it was written, its last run and how far that got, and whether a guide look waits or runs. A goal has none, and the answer says why.",
+      "Read a code project's run guide, which Hobkin keeps in its own home and never in the project: the steps to run it end to end so the user can try a change, the project files it was written from, when it was written, its last run and how far that got, and whether a guide look waits or runs. A goal has none, and the answer says why.",
     runs: 'host',
     args: Type.Object({ slug: projectSlug }, { additionalProperties: false }),
     hobkin: true,
   },
   'work.guide.write': {
     description:
-      "File a guide look on a code project, as Write the run guide and Check it again do: an agent reads the project's own docs and scripts, writes the run guide, follows it in a worktree of its own with services of its own, and records the run. It waits at the front of the project's queue and runs when work mode lets it. hobkin refuses it for a goal, a project not taken and one it does not know, in its own words.",
+      "File a guide look on a code project, as Write the run guide and Check it again do: an agent reads the project's own docs and scripts, writes the run guide, follows it in a worktree of its own with services of its own, and records the run. It waits at the front of the project's queue and runs when work mode lets it. Hobkin refuses it for a goal, a project not taken and one it does not know, in its own words.",
     runs: 'host',
     args: Type.Object({ slug: projectSlug }, { additionalProperties: false }),
     hobkin: true,
@@ -1706,13 +1706,13 @@ export const COMMANDS = {
   },
   'work.proposal': {
     description:
-      "Answer a project hobkin proposed, as y and n do in the terminal: `take` chooses it at the level hobkin proposed, so its work joins the queue, and `skip` leaves it alone. A project left alone is taken again with `take`.",
+      "Answer a project Hobkin proposed, as y and n do in the terminal: `take` chooses it at the level Hobkin proposed, so its work joins the queue, and `skip` leaves it alone. A project left alone is taken again with `take`.",
     runs: 'host',
     args: Type.Object({ slug: projectSlug, answer: oneOf(['take', 'skip']) }, { additionalProperties: false }),
     hobkin: true,
   },
   'work.agents': {
-    description: "Set how many work agents may run at once, from 1 to hobkin's most of 100, as `hobkin work agents` sets it. Running agents finish as they are.",
+    description: "Set how many work agents may run at once, from 1 to Hobkin's most of 100, as `hobkin work agents` sets it. Running agents finish as they are.",
     runs: 'host',
     args: Type.Object({ agents: Type.Integer({ minimum: 1, maximum: 100 }) }, { additionalProperties: false }),
     hobkin: true,
@@ -1723,10 +1723,10 @@ export const COMMANDS = {
     args: Type.Object({ tokens: Type.Integer({ minimum: 1 }) }, { additionalProperties: false }),
     hobkin: true,
   },
-  // The user's workload (053-work-control-room): how much automated work runs, kept by hobkin beside agents and tokens a day.
+  // The user's workload (053-work-control-room): how much automated work runs, kept by Hobkin beside agents and tokens a day.
   'work.workload': {
     description:
-      "Change any of the workload's settings, as hobkin keeps them: `autoPick` (off: only what the user starts runs, and work on finished changes), `changesADay` (the most item runs that start in a local day, the user's picks among them, or null for no cap), `hours` (local times `from` and `to` as HH:MM, which may cross midnight, outside which nothing new starts by itself and running agents finish, or null for always), `shipFirst` and `shipFirstAt` (whether new work holds while that many finished changes wait for the user), `reviewOnFinish` (hobkin scores each finished change by itself) and `reviewPulls` (which pull requests get a review by themselves: `none`, `mine`, `waiting` for the user's review, or `both`). Agents at once and tokens a day keep `work.agents` and `work.tokens`. Answers with every setting as it stands. Running agents finish as they are.",
+      "Change any of the workload's settings, as Hobkin keeps them: `autoPick` (off: only what the user starts runs, and work on finished changes), `changesADay` (the most item runs that start in a local day, the user's picks among them, or null for no cap), `hours` (local times `from` and `to` as HH:MM, which may cross midnight, outside which nothing new starts by itself and running agents finish, or null for always), `shipFirst` and `shipFirstAt` (whether new work holds while that many finished changes wait for the user), `reviewOnFinish` (Hobkin scores each finished change by itself) and `reviewPulls` (which pull requests get a review by themselves: `none`, `mine`, `waiting` for the user's review, or `both`). Agents at once and tokens a day keep `work.agents` and `work.tokens`. Answers with every setting as it stands. Running agents finish as they are.",
     runs: 'host',
     args: Type.Object(
       {
@@ -1750,14 +1750,14 @@ export const COMMANDS = {
   // It spends more of today's tokens, so only the user's click in the window says yes.
   'work.allowance': {
     description:
-      "Say yes to hobkin's open request to raise today's token limit, named by the time it was made (`at`): today's amount is added again until midnight, and the hourly share rises with it. A request already answered, or a newer one, raises nothing.",
+      "Say yes to Hobkin's open request to raise today's token limit, named by the time it was made (`at`): today's amount is added again until midnight, and the hourly share rises with it. A request already answered, or a newer one, raises nothing.",
     runs: 'host',
     args: Type.Object({ at: Type.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$' }) }, { additionalProperties: false }),
   },
-  // Work in numbers (053-work-control-room), folded from the records hobkin and the host already keep, so it has history from the first read.
+  // Work in numbers (053-work-control-room), folded from the records Hobkin and the host already keep, so it has history from the first read.
   'work.metrics': {
     description:
-      "Read what work mode did on each local day of the last `days`, 30 unless asked and 180 at most, for all projects and for each: runs started, changes finished, merged by hobkin by itself or on the user's yes, declined, sent back and approved the first time, review answers, proofs, questions, stops, tokens and regressions after a deploy, with how long changes waited for the user, how long they took from their first run to their merge and how long reviews took. What could not be read is named, and the rest still counts. It only reads.",
+      "Read what work mode did on each local day of the last `days`, 30 unless asked and 180 at most, for all projects and for each: runs started, changes finished, merged by Hobkin by itself or on the user's yes, declined, sent back and approved the first time, review answers, proofs, questions, stops, tokens and regressions after a deploy, with how long changes waited for the user, how long they took from their first run to their merge and how long reviews took. What could not be read is named, and the rest still counts. It only reads.",
     runs: 'host',
     args: Type.Object({ days: Type.Optional(Type.Integer({ minimum: 1, maximum: METRICS_DAYS_MAX })) }, { additionalProperties: false }),
     hobkin: true,
@@ -1765,7 +1765,7 @@ export const COMMANDS = {
   // YOLO mode lets small, well-reviewed changes merge and deploy with no yes, so only the user's click in the window changes it (049-yolo-mode).
   'work.yolo': {
     description:
-      "Turn YOLO mode on or off, or set the lowest general rate it accepts, from 6 to 10. Turning it on merges nothing: hobkin first files one feature on each project it is on for to get it ready, and only on a ready project does a small change its review rated at or above that rate merge and deploy by itself.",
+      "Turn YOLO mode on or off, or set the lowest general rate it accepts, from 6 to 10. Turning it on merges nothing: Hobkin first files one feature on each project it is on for to get it ready, and only on a ready project does a small change its review rated at or above that rate merge and deploy by itself.",
     runs: 'host',
     args: Type.Object({ on: Type.Optional(Type.Boolean()), rate: Type.Optional(Type.Integer({ minimum: 6, maximum: 10 })) }, { additionalProperties: false }),
     rule: ({ on, rate }) => (on === undefined && rate === undefined ? 'need on or rate' : null),
@@ -1774,7 +1774,7 @@ export const COMMANDS = {
   // It spends an agent's run, so only the user's click in the window starts it.
   'work.yolo.ready': {
     description:
-      "Run one project's readiness for YOLO mode now, whether YOLO mode is on or off: hobkin files its readiness work when it has none, opens it again for a fresh check once it landed or closed, and starts it at once, as Start now starts a queue row. Work that waits for the user's yes on its branch is refused, and so is a project YOLO mode is off on. It merges and deploys nothing.",
+      "Run one project's readiness for YOLO mode now, whether YOLO mode is on or off: Hobkin files its readiness work when it has none, opens it again for a fresh check once it landed or closed, and starts it at once, as Start now starts a queue row. Work that waits for the user's yes on its branch is refused, and so is a project YOLO mode is off on. It merges and deploys nothing.",
     runs: 'host',
     args: Type.Object({ slug: projectSlug }, { additionalProperties: false }),
   },
@@ -1818,7 +1818,7 @@ export const COMMANDS = {
     outside: true,
   },
   // Ludicrous mode spends every token and the whole computer, so only the user's click in the window starts, approves or stops a run
-  // (076-ludicrous-mode). hobkin's `client` tool and every agent are refused these.
+  // (076-ludicrous-mode). Hobkin's `client` tool and every agent are refused these.
   'work.ludicrous.plan': {
     description:
       "Let's plan this: Ludicrous mode's five planners plan the user's words for one project Work has, at a machine tier of 30, 50 or 100 agents running at once. The project's folder must have no uncommitted changes, since Ludicrous works in it on a branch of its own, and Work starts nothing on the project until the run's pull request is merged or closed. Nothing is built until Go Ludicrous.",
@@ -1843,7 +1843,7 @@ export const COMMANDS = {
   },
   'work.ludicrous.stop': {
     description:
-      "Stop Ludicrous: every agent of the run is killed at once, with everything it started. After building, hobkin keeps what they committed, saves their unfinished work as patches, and opens the run's pull request as a draft.",
+      "Stop Ludicrous: every agent of the run is killed at once, with everything it started. After building, Hobkin keeps what they committed, saves their unfinished work as patches, and opens the run's pull request as a draft.",
     runs: 'host',
     args: Type.Object({}, { additionalProperties: false }),
     outside: true,
@@ -1874,7 +1874,7 @@ export const COMMANDS = {
     rule: ({ name, destination, code }) => code !== undefined && `${name ?? ''} ${destination}`.toUpperCase().includes(String(code)) ? 'must keep the code out of the worker name and destination' : null,
   },
   'pool.update': {
-    description: 'Install this Mac’s hobkin as a paired SSH machine’s worker, beside the copy it runs, then switch to it and ask the machine again what it can do.',
+    description: 'Install this Mac’s Hobkin as a paired SSH machine’s worker, beside the copy it runs, then switch to it and ask the machine again what it can do.',
     runs: 'host', outside: true,
     args: Type.Object({ name: poolMachineName }, { additionalProperties: false }),
   },
@@ -1888,7 +1888,7 @@ export const COMMANDS = {
     runs: 'host', outside: true,
     args: Type.Object({ name: poolMachineName }, { additionalProperties: false }),
   },
-  // Proof runs of TLA+ models (050-tla-proofs). hobkin's own `hobkin proof` writes them, and these read, stop and repeat them.
+  // Proof runs of TLA+ models (050-tla-proofs). Hobkin's own `hobkin proof` writes them, and these read, stop and repeat them.
   'proof.get': {
     description:
       "Read one TLA+ proof run by its id: its steps, TLC's counts, each rule and action, the counterexample when one broke, the state graph when TLC dumped one, the spec's definitions and the TLAPS proof when it ran. A run still going comes as far as its events say.",
@@ -1950,10 +1950,10 @@ export const COMMANDS = {
       { additionalProperties: false },
     ),
   },
-  // An integration's workflows (065-integration-drops): routines in its `workflows/` folder, started by the user's press or by hobkin.
+  // An integration's workflows (065-integration-drops): routines in its `workflows/` folder, started by the user's press or by Hobkin.
   'workflow.run': {
     description:
-      "Start one run of an integration's workflow now, by its id `<integration>/<name>`, as the user's press on it does. It runs with its own directions and the integration's tools, and reports in Reports. Refused when the workflow is unknown or turned off, or when hobkin's runtime has no workflows.",
+      "Start one run of an integration's workflow now, by its id `<integration>/<name>`, as the user's press on it does. It runs with its own directions and the integration's tools, and reports in Reports. Refused when the workflow is unknown or turned off, or when Hobkin's runtime has no workflows.",
     runs: 'host',
     args: Type.Object({ id: Type.String({ pattern: '^[a-z0-9][a-z0-9-]{0,63}/[a-z0-9][a-z0-9._-]{0,79}$', maxLength: 160 }), handoff: Type.Optional(Type.String({pattern: '^[a-f0-9-]{36}$', maxLength:36})) }, { additionalProperties: false }),
     hobkin: true,
@@ -1993,14 +1993,14 @@ export const COMMANDS = {
   },
   'agent.list': {
     description:
-      "List the agents and routines that work or wait now, as the window's agents list has them: each with its run's id, title, state, model and thinking level, its tier and work item when it has them, and `onClaudeCode` for one whose model only Claude Code's settings change. hobkin's own conversation is not in it, and the durable hobkins are in `hobkin.list`. Read-only.",
+      "List the agents and routines that work or wait now, as the window's agents list has them: each with its run's id, title, state, model and thinking level, its tier and work item when it has them, and `onClaudeCode` for one whose model only Claude Code's settings change. Hobkin's own conversation is not in it, and the durable Hobkins are in `hobkin.list`. Read-only.",
     runs: 'host',
     args: nothing,
     hobkin: true,
   },
   'agent.stop': {
     description:
-      "Stop an agent or routine that is running, by its run's id. A work agent stops the two ways hobkin's k stops one: `for-now` puts its item at the end of the queue, and `not-approved` records a no, so it does not run again. Its branch stays either way. Anything else is cancelled. hobkin stops one only when the user asks it to.",
+      "Stop an agent or routine that is running, by its run's id. A work agent stops the two ways Hobkin's k stops one: `for-now` puts its item at the end of the queue, and `not-approved` records a no, so it does not run again. Its branch stays either way. Anything else is cancelled. Hobkin stops one only when the user asks it to.",
     runs: 'host',
     args: Type.Object({
       run: words(256),
@@ -2030,48 +2030,48 @@ export const COMMANDS = {
     args: Type.Object({ run: words(256) }, { additionalProperties: false }),
   },
   'agent.notes': {
-    description: "Read what the user added to an agent's run while it worked, as hobkin keeps it on the run, oldest first: each note's id, words, when hobkin took it, how it waited and when the turn read it in. None for a run hobkin does not know. Read-only.",
+    description: "Read what the user added to an agent's run while it worked, as Hobkin keeps it on the run, oldest first: each note's id, words, when Hobkin took it, how it waited and when the turn read it in. None for a run Hobkin does not know. Read-only.",
     runs: 'host',
     args: Type.Object({ run: words(256) }, { additionalProperties: false }),
   },
   'agent.change': {
     description:
-      "Change the model or thinking level of an agent that is working, by its run's id, from the window's message box (/model, /effort). `model` is a full provider/model or a short name that only one model Pi can use matches; an agent on Claude Code takes one of Claude Code's own models and levels. The agent takes it from its next step. Refused for a finished agent and hobkin's own conversation. hobkin changes one only when the user asks it to.",
+      "Change the model or thinking level of an agent that is working, by its run's id, from the window's message box (/model, /effort). `model` is a full provider/model or a short name that only one model Pi can use matches; an agent on Claude Code takes one of Claude Code's own models and levels. The agent takes it from its next step. Refused for a finished agent and Hobkin's own conversation. Hobkin changes one only when the user asks it to.",
     runs: 'host',
     args: Type.Object({ run: words(256), model: Type.Optional(words(200)), effort: Type.Optional(oneOf(MAIN_EFFORTS)) }, { additionalProperties: false }),
     rule: ({ model, effort }) => (model !== undefined || effort !== undefined ? null : 'need a model or a thinking level to change'),
     hobkin: true,
   },
-  // The schedules agents keep for themselves (056-agent-schedules), from the window's list. hobkin's own agents change
+  // The schedules agents keep for themselves (056-agent-schedules), from the window's list. Hobkin's own agents change
   // theirs with their own tools, so only the window sends these.
   'schedule.cancel': {
-    description: "Cancel one of the schedules an agent keeps for itself, by its id: it never runs or wakes its agent again. Refused for a schedule hobkin does not have or one that has ended.",
+    description: "Cancel one of the schedules an agent keeps for itself, by its id: it never runs or wakes its agent again. Refused for a schedule Hobkin does not have or one that has ended.",
     runs: 'host',
     args: Type.Object({ id: scheduleId }, { additionalProperties: false }),
     outside: true,
   },
   'schedule.pause': {
-    description: "Pause one of the schedules an agent keeps for itself, by its id, or with `paused` false let it go on. A paused schedule does not run. Refused for a schedule hobkin does not have or one that has ended.",
+    description: "Pause one of the schedules an agent keeps for itself, by its id, or with `paused` false let it go on. A paused schedule does not run. Refused for a schedule Hobkin does not have or one that has ended.",
     runs: 'host',
     args: Type.Object({ id: scheduleId, paused: Type.Boolean() }, { additionalProperties: false }),
     outside: true,
   },
   'schedule.run': {
-    description: "Run one of the schedules an agent keeps for itself now, by its id, as if its time had come. Refused for a schedule hobkin does not have, one that has ended, and one already running.",
+    description: "Run one of the schedules an agent keeps for itself now, by its id, as if its time had come. Refused for a schedule Hobkin does not have, one that has ended, and one already running.",
     runs: 'host',
     args: Type.Object({ id: scheduleId }, { additionalProperties: false }),
     outside: true,
   },
   'schedule.runs': {
-    description: "Read one agent's schedules with each run they made, oldest first, for its conversation: the main chat's, a durable hobkin's by its id, or a run's by its id.",
+    description: "Read one agent's schedules with each run they made, oldest first, for its conversation: the main chat's, a durable Hobkin's by its id, or a run's by its id.",
     runs: 'host',
     args: Type.Object({ kind: oneOf(['main', 'hobkin', 'run']), id: Type.Optional(scheduleId) }, { additionalProperties: false }),
-    rule: ({ kind, id }) => ((kind === 'main') === (id === undefined) ? null : kind === 'main' ? 'the main chat has no id' : 'need the id of the hobkin or run'),
+    rule: ({ kind, id }) => ((kind === 'main') === (id === undefined) ? null : kind === 'main' ? 'the main chat has no id' : 'need the id of the Hobkin or run'),
   },
-  // What hobkin remembers for every agent it runs (057-shared-memory), on the window's Memory page. hobkin's own agents
+  // What Hobkin remembers for every agent it runs (057-shared-memory), on the window's Memory page. Hobkin's own agents
   // change memories with their own tools and rules, so only the window sends the four that change them.
   'memory.list': {
-    description: "Every memory hobkin keeps for the agents it runs, by kind, with who added and changed each and when, and the main chat's \"right now\" list with its fingerprint.",
+    description: "Every memory Hobkin keeps for the agents it runs, by kind, with who added and changed each and when, and the main chat's \"right now\" list with its fingerprint.",
     runs: 'host',
     args: nothing,
     hobkin: true,
@@ -2133,7 +2133,7 @@ export const COMMANDS = {
   },
   'routine.run': {
     description:
-      "Run a routine once now, by its id, as hobkin's run_routine does: even when it is off or not due, and no setting changes. hobkin refuses while it is already running or its background places are full. Answers once the run has started; its report comes later in Reports.",
+      "Run a routine once now, by its id, as Hobkin's run_routine does: even when it is off or not due, and no setting changes. Hobkin refuses while it is already running or its background places are full. Answers once the run has started; its report comes later in Reports.",
     runs: 'host',
     args: Type.Object({ id: routineId }, { additionalProperties: false }),
   },
@@ -2144,13 +2144,13 @@ export const COMMANDS = {
   },
   'routine.templates': {
     description:
-      "List the routine templates hobkin can set up: its own and the user's own from routines/templates, one per name with the user's winning, each with its title, what it watches, how often, the goals it serves, who it fits, what it needs, its effort and its own question. It only reads.",
+      "List the routine templates Hobkin can set up: its own and the user's own from routines/templates, one per name with the user's winning, each with its title, what it watches, how often, the goals it serves, who it fits, what it needs, its effort and its own question. It only reads.",
     runs: 'host',
     args: nothing,
     hobkin: true,
   },
   'routine.enable': {
-    description: "Turn a routine on or off: hobkin writes `enabled` in the routine's file, and nothing else in it changes. Off, it never runs by itself.",
+    description: "Turn a routine on or off: Hobkin writes `enabled` in the routine's file, and nothing else in it changes. Off, it never runs by itself.",
     runs: 'host',
     args: Type.Object({ id: routineId, enabled: Type.Boolean() }, { additionalProperties: false }),
     hobkin: true,
@@ -2172,7 +2172,7 @@ export const COMMANDS = {
   },
   'routine.times': {
     description:
-      "Change when a routine runs: `at` is one time or a list of times, HH:mm in the routine's timezone, and `window` a start, an end and the minutes between two checks. hobkin checks the change as it checks any routine file, writes it in the file and keeps the rest. A change ends a hold.",
+      "Change when a routine runs: `at` is one time or a list of times, HH:mm in the routine's timezone, and `window` a start, an end and the minutes between two checks. Hobkin checks the change as it checks any routine file, writes it in the file and keeps the rest. A change ends a hold.",
     runs: 'host',
     args: Type.Object(
       {
@@ -2199,7 +2199,7 @@ export const COMMANDS = {
     hobkin: true,
   },
   'report.delete': {
-    description: "Delete a report with hobkin's own `reports delete`: it leaves every list and its saved text goes. This cannot be undone, so the window asks only once its own undo time has passed.",
+    description: "Delete a report with Hobkin's own `reports delete`: it leaves every list and its saved text goes. This cannot be undone, so the window asks only once its own undo time has passed.",
     runs: 'host',
     args: Type.Object({ id: words(256) }, { additionalProperties: false }),
     hobkin: true,
@@ -2223,14 +2223,14 @@ export const COMMANDS = {
     hobkin: true,
   },
   'short-reports.read': {
-    description: "Read whether Short reports is on: while it is, hobkin writes a short version of each new report on its fast tier, and the reader shows it first with the full report under it.",
+    description: "Read whether Short reports is on: while it is, Hobkin writes a short version of each new report on its fast tier, and the reader shows it first with the full report under it.",
     runs: 'host',
     args: nothing,
     hobkin: true,
   },
   // Each short version spends a model call, so only the user's click in Settings turns it on or off (051-short-reports).
   'short-reports.set': {
-    description: "Turn Short reports on or off. On, each report that finishes from now on gets a short version written on hobkin's fast tier. Old reports are left as they are.",
+    description: "Turn Short reports on or off. On, each report that finishes from now on gets a short version written on Hobkin's fast tier. Old reports are left as they are.",
     runs: 'host',
     args: Type.Object({ on: Type.Boolean() }, { additionalProperties: false }),
   },
@@ -2255,7 +2255,7 @@ export const COMMANDS = {
   },
   // Each catch-up spends a model call, so only the user's Settings change when they run.
   'reports.catchup.set': {
-    description: "Change when hobkin writes a reports catch-up: `daily` is a local `HH:MM` or null for none, `pileUp` how many uncovered unread reports start one, or null for none. Answers the settings as they now are.",
+    description: "Change when Hobkin writes a reports catch-up: `daily` is a local `HH:MM` or null for none, `pileUp` how many uncovered unread reports start one, or null for none. Answers the settings as they now are.",
     runs: 'host',
     args: Type.Object(
       { daily: Type.Optional(Type.Union([Type.String({ pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$' }), Type.Null()])), pileUp: Type.Optional(Type.Union([Type.Integer({ minimum: 1, maximum: 1000 }), Type.Null()])) },
@@ -2263,7 +2263,7 @@ export const COMMANDS = {
     ),
   },
   'reports.catchup.run': {
-    description: "Start a reports catch-up now: hobkin writes one short report of the unread reports no catch-up has covered, what matters in them and what looks not useful, and counts those reports as caught up once it finishes. With nothing to catch up on it starts nothing and says so.",
+    description: "Start a reports catch-up now: Hobkin writes one short report of the unread reports no catch-up has covered, what matters in them and what looks not useful, and counts those reports as caught up once it finishes. With nothing to catch up on it starts nothing and says so.",
     runs: 'host',
     args: nothing,
     hobkin: true,
@@ -2332,7 +2332,7 @@ export const COMMANDS = {
   // Deliberately not `hobkin: true`: a decision answer may merge, so the user retains this authority.
   'decision.answer': {
     description:
-      "Answer something waiting in Action Items with hobkin's own decision action, as its Decisions tab does: `value` is one of its choices, `typed` the user's own words, which whoever asked hears. What the answer then does, such as a merge or a note to the routine that asked, is hobkin's.",
+      "Answer something waiting in Action Items with Hobkin's own decision action, as its Decisions tab does: `value` is one of its choices, `typed` the user's own words, which whoever asked hears. What the answer then does, such as a merge or a note to the routine that asked, is Hobkin's.",
     runs: 'host',
     args: Type.Object({ id: words(64), value: Type.Optional(words(64)), typed: Type.Optional(words(4000)) }, { additionalProperties: false }),
     rule: ({ value, typed }) => ((value === undefined) !== (typed === undefined) ? null : 'need "value" or "typed", and only one of them'),
@@ -2345,15 +2345,15 @@ export const COMMANDS = {
   },
   'learning.answer': {
     description:
-      "Answer one of hobkin's learning proposals with its own learning action: `yes` plans it with the main agent in Chat, `later` asks again in a week, and `no` does not ask it again.",
+      "Answer one of Hobkin's learning proposals with its own learning action: `yes` plans it with the main agent in Chat, `later` asks again in a week, and `no` does not ask it again.",
     runs: 'host',
     args: Type.Object({ id: Type.String({ pattern: '^[0-9a-f]{6}$' }), value: oneOf(['yes', 'later', 'no']) }, { additionalProperties: false }),
     hobkin: true,
   },
-  // The user's alone, as hobkin's own tool dismisses only at the user's request.
+  // The user's alone, as Hobkin's own tool dismisses only at the user's request.
   'action.dismiss': {
     description:
-      "Dismiss Action Items by hobkin's ids for them (the ones its hobkin_action_items tool lists) with hobkin's own dismissal: each leaves Action Items and every count, unanswered, so whoever asked hears nothing. An id not listed now is passed over.",
+      "Dismiss Action Items by Hobkin's ids for them (the ones its hobkin_action_items tool lists) with Hobkin's own dismissal: each leaves Action Items and every count, unanswered, so whoever asked hears nothing. An id not listed now is passed over.",
     runs: 'host',
     args: Type.Object({ ids: Type.Array(words(512), { minItems: 1 }) }, { additionalProperties: false }),
   },
@@ -2433,10 +2433,10 @@ export interface CommandResults {
   'models.update': ModelsUpdate
   'models.key-help': KeyHelp
   'models.keychain': { ok: true; connected: boolean }
-  /** What hobkin saved. `applied`: the open conversation runs that model now. Without an open conversation, the next one starts on it. */
+  /** What Hobkin saved. `applied`: the open conversation runs that model now. Without an open conversation, the next one starts on it. */
   'models.select': { ok: true; model: string; effort: string; applied: boolean }
   'tiers.read': HostTiers
-  /** The tiers as hobkin holds them once saved. */
+  /** The tiers as Hobkin holds them once saved. */
   'tiers.apply': HostTiers
   'tiers.first': FirstModels
   'claude-code.read': ClaudeCodeState
@@ -2475,7 +2475,7 @@ export interface CommandResults {
   'setup.install-pi': PiSetup
   'setup.install-package': PiSetup
   'setup.install-node': PiSetup
-  /** Whether the TLA+ tools are ready, and what hobkin said, in a line. */
+  /** Whether the TLA+ tools are ready, and what Hobkin said, in a line. */
   'setup.install-proof-tools': { ok: boolean; partial?: true; message: string }
   'setup.telemetry': SetupTelemetry
   'usage.read': UsageUpload
@@ -2501,7 +2501,7 @@ export interface CommandResults {
   'canvas.draw': CanvasState
   'canvas.read': CanvasContent
   'canvas.save': CanvasSaved
-  /** The new hobkin's id, and the run of its first turn, or null when it was started with no first message. */
+  /** The new Hobkin's id, and the run of its first turn, or null when it was started with no first message. */
   'hobkin.prepareAutoresearch': { cwd: string; pin: string | null }
   'hobkin.start': { id: string; run: string | null; warning?: string }
   'hobkin.prepareExperiment': { cwd: string; revision: string; pin: string; worktree?: string }
@@ -2586,7 +2586,7 @@ export interface CommandResults {
   /** The note's id. */
   'review.note': { id: string }
   'review.preview': VerdictPreview
-  /** What was done, in plain words: where GitHub shows the review, or what hobkin said. */
+  /** What was done, in plain words: where GitHub shows the review, or what Hobkin said. */
   'review.verdict': { message: string }
   'integrations.setRunning': { id: string; running: boolean }
   /** Each answers with the servers as they stand once the change is made and the server it touched was looked at. */
@@ -2604,7 +2604,7 @@ export interface CommandResults {
   'extensions.turn-off': ExtensionsState
   'extensions.turn-on': ExtensionsState
   'work.mode': { enabled: boolean }
-  /** What hobkin said, when it says something: `now` says whether the row started or what still holds it. */
+  /** What Hobkin said, when it says something: `now` says whether the row started or what still holds it. */
   'work.queue': { ok: true; message?: string }
   'work.queue.all': WholeQueue
   'work.project': { ok: true }
@@ -2628,7 +2628,7 @@ export interface CommandResults {
   'work.metrics': WorkMetrics
   /** YOLO mode as it stands now. */
   'work.yolo': { on: boolean; rate: number }
-  /** What hobkin said: the readiness work starts now, or what still holds it. */
+  /** What Hobkin said: the readiness work starts now, or what still holds it. */
   'work.yolo.ready': { message: string }
   'work.yolo.read': { ready: boolean; item: string | null; needs: string[] }
   /** The project's own YOLO mode switch as it stands now. */
@@ -2653,11 +2653,11 @@ export interface CommandResults {
   /** What started, and the new run's id when the runtime said it. */
   'proof.again': { message: string; id?: string }
   'proof.setup': { message: string }
-  /** What hobkin did, in its own words. */
+  /** What Hobkin did, in its own words. */
   'work.change': { message: string }
-  /** hobkin's line for each row, in the order they went, and the line that sums them up. */
+  /** Hobkin's line for each row, in the order they went, and the line that sums them up. */
   'work.group': { message: string; lines: string[] }
-  /** What hobkin did, in its own words. */
+  /** What Hobkin did, in its own words. */
   'agent.list': { agents: ListedAgent[] }
   'agent.stop': { message: string }
   /** `unsent`: what a turn the message interrupted never read, for the message box. */
@@ -2683,7 +2683,7 @@ export interface CommandResults {
   'activity.output': WholeOutput | null
   /** Null when teams keeps no such report. */
   'teams.report': { text: string } | null
-  /** The run hobkin started. Exact native admission and definition evidence are present only when observed. */
+  /** The run Hobkin started. Exact native admission and definition evidence are present only when observed. */
   'routine.run': { run: string; definition?: string; admission?: 'running' }
   'routine.alertAnswer': { ok: true }
   'routine.templates': RoutineTemplatesList
@@ -2693,7 +2693,7 @@ export interface CommandResults {
   'routine.detail': RoutineDetailWire
   'routine.category': { ok: true }
   'routine.delete': { id: string; deleted: true }
-  /** What hobkin said of the answer, and whether the item went to the main agent in Chat and stays open until done. */
+  /** What Hobkin said of the answer, and whether the item went to the main agent in Chat and stays open until done. */
   'report.delete': { id: string; deleted: true }
   'report.exportPdf': { path: string; bytes: number }
   'report.read': { ok: true }
@@ -2713,7 +2713,7 @@ export interface CommandResults {
   'decision.answer': { message: string; handedOff: boolean }
   'action.answer': { message: string }
   'learning.answer': { message: string }
-  /** How many it dismissed, and how many Action Items hobkin lists now. */
+  /** How many it dismissed, and how many Action Items Hobkin lists now. */
   'action.dismiss': { dismissed: number; remaining: number }
   'conversation.image': StoredImage | null
   'history.image': StoredImage | null
@@ -2760,7 +2760,7 @@ export interface HistoryEntry {
   at: number
   /** The user and assistant messages Chat would show of it. */
   messages: number
-  /** hobkin is in this conversation now. */
+  /** Hobkin is in this conversation now. */
   current: boolean
   /** The file is longer than History reads, so only its start counts. */
   cut: boolean

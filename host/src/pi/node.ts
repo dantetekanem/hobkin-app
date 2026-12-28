@@ -8,8 +8,8 @@ import type { PiRun } from './install.ts'
 import { withFolders } from './login-path.ts'
 
 /**
- * A Node of hobkin's own, for a Mac without npm (025-onboarding). The app carries a Node binary for its host but no
- * npm, and Pi installs, and adds its packages, through npm. hobkin downloads the official build of the Node its host
+ * A Node of Hobkin's own, for a Mac without npm (025-onboarding). The app carries a Node binary for its host but no
+ * npm, and Pi installs, and adds its packages, through npm. Hobkin downloads the official build of the Node its host
  * runs on, for this Mac's chip, checks it against the checksums nodejs.org lists beside it, and unpacks it into its own
  * home. It needs no admin password and changes nothing else on the Mac.
  */
@@ -18,7 +18,7 @@ const DOWNLOAD_MS = 10 * 60_000
 const UNPACK_MS = 5 * 60_000
 const LAST_LINES = 8
 
-/** Where hobkin keeps its own Node, in its home. */
+/** Where Hobkin keeps its own Node, in its home. */
 export const nodeFolder = (root: string) => join(root, 'client', 'node')
 /** Its `bin` folder, where its node and npm are, and where npm puts Pi. */
 export const nodeBin = (root: string) => join(nodeFolder(root), 'bin')
@@ -32,7 +32,7 @@ export interface NodeBuild {
   sums: string
 }
 
-/** The official build of a Node version for this Mac's chip, or null when hobkin has none for this computer. */
+/** The official build of a Node version for this Mac's chip, or null when Hobkin has none for this computer. */
 export function nodeBuild(version = process.versions.node, platform: string = process.platform, arch: string = process.arch): NodeBuild | null {
   if (platform !== 'darwin' || (arch !== 'arm64' && arch !== 'x64')) return null
   const folder = `https://nodejs.org/dist/v${version}/`
@@ -112,7 +112,7 @@ function unpack(run: PiRun, archive: string, into: string): Promise<void> {
 }
 
 export interface NodeInstallOptions {
-  /** hobkin's home. */
+  /** Hobkin's home. */
   root: string
   /** The version to install. The host's own when not given. */
   version?: string
@@ -127,7 +127,7 @@ export interface NodeInstallOptions {
 }
 
 /**
- * Installs hobkin's own Node into `client/node` in its home. The archive is checked before anything is unpacked, and
+ * Installs Hobkin's own Node into `client/node` in its home. The archive is checked before anything is unpacked, and
  * unpacked beside its place first, then moved in, so a failure leaves nothing half-made and a second install replaces
  * the first. Then its `bin` folder goes on the PATH, so npm, and the Pi it installs, are found at once.
  */
@@ -142,7 +142,7 @@ export async function installNode({
   carried = dirname(process.execPath),
 }: NodeInstallOptions): Promise<void> {
   const build = nodeBuild(version, platform, arch)
-  if (!build) throw new Unavailable('hobkin installs its own Node only on a Mac, with Apple silicon or an Intel chip.')
+  if (!build) throw new Unavailable('Hobkin installs its own Node only on a Mac, with Apple silicon or an Intel chip.')
 
   const sums = await download(fetcher, build.sums, 'SHASUMS256.txt', (answer) => answer.text())
   const expected = checksumOf(sums, build.file)
@@ -179,7 +179,7 @@ export async function installNode({
   env.PATH = withFolders(env.PATH ?? '', [nodeBin(root)], carried)
 }
 
-/** Puts hobkin's own Node on the PATH when it is installed, as a live host starts. True when it is there. */
+/** Puts Hobkin's own Node on the PATH when it is installed, as a live host starts. True when it is there. */
 export function addOwnNode(root: string, env: NodeJS.ProcessEnv = process.env, carried: string = dirname(process.execPath)): boolean {
   if (!isProgram(join(nodeBin(root), 'node'))) return false
   env.PATH = withFolders(env.PATH ?? '', [nodeBin(root)], carried)

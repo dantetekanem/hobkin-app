@@ -4,7 +4,7 @@ import type { RunChild } from '#shared/protocol/snapshot.ts'
 
 /**
  * The agents the frame's sample agents spawned through pi-extended-teams, for a window with no host, in the shape
- * the host sends (`RunChild`). Each standing a run's agent can have is here once. Nothing here came from hobkin.
+ * the host sends (`RunChild`). Each standing a run's agent can have is here once. Nothing here came from Hobkin.
  */
 const MINUTE_MS = 60_000
 const loaded = Date.now()
@@ -22,7 +22,7 @@ export const sampleChildren: Record<string, readonly RunChild[]> = {
   ],
 }
 
-/** hobkin's own helpers in the sample: a review swarm, one still out and one in line. */
+/** Hobkin's own helpers in the sample: a review swarm, one still out and one in line. */
 export const sampleMainChildren: readonly RunChild[] = [
   { name: 'routine-scout', role: 'read', modelSlot: 'read-collect', model: 'openai-codex/gpt-6-luna', thinking: 'high', state: 'reported', group: 'routines', startedAt: loaded - 2 * MINUTE_MS, endedAt: loaded - MINUTE_MS },
   { name: 'routine-review', role: 'read', modelSlot: 'read-review', model: 'openai-codex/gpt-6-astra', thinking: 'xhigh', state: 'running', group: 'routines', phase: 'working', activeTool: 'read', startedAt: loaded - 2 * MINUTE_MS },
@@ -33,7 +33,7 @@ const NO_CHILDREN: readonly RunChild[] = []
 
 /**
  * The host sends every run's helpers again whenever one of them moves, so each list is kept while its helpers say the
- * same: a helper that moves draws its own run's helpers again, not those of every run and of hobkin's own.
+ * same: a helper that moves draws its own run's helpers again, not those of every run and of Hobkin's own.
  */
 const keepSame = (held: readonly RunChild[], next: readonly RunChild[]) => keepEachEqual(held, next, sameFields)
 const mainChildren = (state: HostState) => mainChildrenFrom(state.snapshot, state)
@@ -45,7 +45,7 @@ export function useRunChildren(runId: string): readonly RunChild[] {
   return live ? children : (sampleChildren[runId] ?? NO_CHILDREN)
 }
 
-/** The agents hobkin's own chat spawned: the host's for a live window, the sample's before a host has answered. */
+/** The agents Hobkin's own chat spawned: the host's for a live window, the sample's before a host has answered. */
 export function useMainChildren(): readonly RunChild[] {
   const live = useHasHost()
   const children = useHostKept(mainChildren, keepSame)

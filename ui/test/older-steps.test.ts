@@ -20,7 +20,7 @@ function savedRun(made: number) {
     },
     output: async ({ id }) => ({ id, output: `the whole of ${id}`, length: 17 + id.length }),
   }
-  /** The feed hobkin keeps: the newest 200 steps. */
+  /** The feed Hobkin keeps: the newest 200 steps. */
   const feed = () => Array.from({ length: Math.min(200, run.made) }, (_, index) => step(run.made - Math.min(200, run.made) + index))
   return { run, asked, ask, feed }
 }
@@ -52,8 +52,8 @@ test('when the feed lets go of its oldest steps, the pages still join it with no
 
 test('a host from before has no earlier steps and no whole outputs, and says so with no error', async () => {
   const older = new OlderSteps({
-    before: async () => { throw Object.assign(Error('This needs hobkin to restart once: the running host is older than this window.'), { code: 'unknown-command' }) },
-    output: async () => { throw Object.assign(Error('This needs hobkin to restart once.'), { code: 'unknown-command' }) },
+    before: async () => { throw Object.assign(Error('This needs Hobkin to restart once: the running host is older than this window.'), { code: 'unknown-command' }) },
+    output: async () => { throw Object.assign(Error('This needs Hobkin to restart once.'), { code: 'unknown-command' }) },
   })
   await older.loadMore('r1', [step(0)])
   assert.deepEqual(older.pagesOf('r1'), { steps: [], more: false, loading: false })

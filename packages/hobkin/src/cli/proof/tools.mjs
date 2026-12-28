@@ -4,7 +4,7 @@ import { delimiter, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 
 /**
- * The TLA+ tools hobkin runs (_specs/050-tla-proofs). TLC and SANY come from tla2tools.jar, pinned to v1.7.4, the last
+ * The TLA+ tools Hobkin runs (_specs/050-tla-proofs). TLC and SANY come from tla2tools.jar, pinned to v1.7.4, the last
  * stable release (https://github.com/tlaplus/tlaplus/releases/tag/v1.7.4). That release page publishes only a sha1.
  * The sha256 was taken from a download whose sha1 matched, and setup checks both.
  */
@@ -22,7 +22,7 @@ export const MINIMUM_JAVA = 11;
 /**
  * The Java runtime setup installs on a Mac without one: Eclipse Temurin's JRE 21 build for each chip, pinned to a release
  * with the sha256 Adoptium lists for it (https://api.adoptium.net/v3/assets/release_name/eclipse/jdk-21.0.13.1%2B2).
- * It lives in hobkin's home, so it needs no admin password and no Homebrew, and changes nothing else on the Mac.
+ * It lives in Hobkin's home, so it needs no admin password and no Homebrew, and changes nothing else on the Mac.
  */
 const TEMURIN = 'https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2';
 export const JAVA_RUNTIME = {
@@ -37,7 +37,7 @@ export const JAVA_RUNTIME = {
 /**
  * The TLAPS setup installs into `tools/tlaps`: tlapm's 1.6.0-pre tarball, the only one with a macOS build, for Apple silicon
  * alone (https://github.com/tlaplus/tlapm/releases/tag/1.6.0-pre). It is relocatable and brings its backends (Z3, Zenon,
- * Isabelle, LS4). Upstream rebuilds that pre-release in place, so hobkin keeps the build of 2026-11-26 on a pre-release of
+ * Isabelle, LS4). Upstream rebuilds that pre-release in place, so Hobkin keeps the build of 2026-11-26 on a pre-release of
  * its own repository and checks it against this sha256 and size. A newer build goes on a new release with a new pin.
  */
 export const TLAPS = {
@@ -76,7 +76,7 @@ async function askJava(exec, path) {
   }
 }
 
-/** Where a JDK may be: JAVA_HOME, then the one setup installed in hobkin's home, then the one macOS's java_home picks, then `java` on the PATH. */
+/** Where a JDK may be: JAVA_HOME, then the one setup installed in Hobkin's home, then the one macOS's java_home picks, then `java` on the PATH. */
 async function* javaCandidates({ home, env, platform, exec }) {
   if (env.JAVA_HOME) yield join(env.JAVA_HOME, 'bin', 'java');
   if (home && existsSync(ownJava(home))) yield ownJava(home);
@@ -107,7 +107,7 @@ export async function findJava({ home, env = process.env, platform = process.pla
   return { path: null, problem: `Java is not installed. TLC needs Java ${MINIMUM_JAVA} or newer.` };
 }
 
-/** tlapm in hobkin's tools folder, then on the PATH. Only looked for, never run. */
+/** tlapm in Hobkin's tools folder, then on the PATH. Only looked for, never run. */
 export function findTlapm(home, { env = process.env } = {}) {
   const folders = [join(tlapsFolder(home), 'bin'), tlapsFolder(home), ...(env.PATH ?? '').split(delimiter).filter(Boolean)];
   return folders.map(folder => join(folder, 'tlapm')).find(path => existsSync(path)) ?? null;

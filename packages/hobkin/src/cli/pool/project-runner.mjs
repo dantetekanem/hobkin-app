@@ -13,7 +13,7 @@ const WALL_MS = 120_000, OUTPUT_LIMIT = 64 * 1024;
 
 function localEngine() {
   if (process.platform !== 'linux' || !process.getuid?.()) throw Error('Project tests need a non-root Linux worker with local rootless Podman.');
-  // The worker user's own home, never a hobkin home.
+  // The worker user's own home, never a Hobkin home.
   const uid = process.getuid(), userHome = userInfo().homedir, runtime = `/run/user/${uid}`;
   for (const file of ['/usr/bin/podman', '/usr/bin/timeout', PYTHON]) accessSync(file, constants.X_OK);
   accessSync(SECCOMP, constants.R_OK);

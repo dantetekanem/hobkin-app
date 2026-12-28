@@ -28,7 +28,7 @@ test('turns of one kind, engine and model make one row, with where the time went
   assert.equal(row!.boot, null)
   assert.deepEqual(row!.arrived, { median: 2450, p90: 2450, count: 1 })
   assert.deepEqual(row!.shown, { median: 3900, p90: 3900, count: 1 })
-  // The delay the window added after the text reached hobkin, for the one turn that has both.
+  // The delay the window added after the text reached Hobkin, for the one turn that has both.
   assert.deepEqual(row!.afterText, { median: 1500, p90: 1500, count: 1 })
   // One of the two turns re-sent nearly all of its prompt uncached.
   assert.deepEqual(row!.uncached, { turns: 1, of: 2 })

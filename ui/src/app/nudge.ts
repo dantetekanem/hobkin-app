@@ -8,7 +8,7 @@ import { travel } from './location.ts'
 import { useView } from './view-store.ts'
 
 /**
- * Carries out the one-shot instructions hobkin gives the window (`view.open`, `view.spotlight`, `view.back`,
+ * Carries out the one-shot instructions Hobkin gives the window (`view.open`, `view.spotlight`, `view.back`,
  * `conversation.draft`): it moves the window or puts words in the composer, and never sends anything. Each
  * instruction has an id, so the window does each one once and nothing on a reconnect (`shared/protocol/nudge.ts`).
  */

@@ -54,7 +54,7 @@ test('list, help and the bare command name every topic, and anything else is ref
 
 test('every guide a prompt sends an agent to is one the command prints', () => {
   const named = new Set();
-  // The main chat and the durable hobkins read a list of topics, each with when it applies.
+  // The main chat and the durable Hobkins read a list of topics, each with when it applies.
   for (const name of ['v2-runtime', 'durable']) {
     const [, list] = promptFile(name).split(/^## Guides$/m);
     const topics = [...list.matchAll(/^- `([a-z-]+)`: /gm)].map(([, topic]) => topic);

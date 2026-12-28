@@ -22,7 +22,7 @@ export function temporaryFolder(t: TestContext): string {
 export interface Fakes {
   /** What the part is handed as `context.options`. */
   options?: Record<string, unknown>
-  /** hobkin's data folder. Without it hobkin is not open. */
+  /** Hobkin's data folder. Without it Hobkin is not open. */
   root?: string
   live?: boolean
   connected?: () => boolean
@@ -33,7 +33,7 @@ export interface Fakes {
 export function fakeContext(fakes: Fakes = {}) {
   const heard = { changed: 0, logs: [] as string[], onChange: undefined as (() => void) | undefined }
   const closed = (): never => {
-    throw new Unavailable('hobkin is not open.')
+    throw new Unavailable('Hobkin is not open.')
   }
   const context: HostContext = {
     id: 'browser',

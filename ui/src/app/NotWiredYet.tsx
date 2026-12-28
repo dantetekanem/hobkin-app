@@ -3,8 +3,8 @@ import { Hero, Rise } from './Reveal.tsx'
 import { screens, type ScreenId } from './screens.ts'
 
 /**
- * Stands in for a screen that can show only sample data so far, while a host is connected: the user's own hobkin
- * must never be shown made-up data. It goes away as soon as the screen reads hobkin.
+ * Stands in for a screen that can show only sample data so far, while a host is connected: the user's own Hobkin
+ * must never be shown made-up data. It goes away as soon as the screen reads Hobkin.
  */
 export function NotWiredYet({ screen }: { screen: ScreenId }) {
   const label = screens().find((entry) => entry.id === screen)?.label ?? screen
@@ -15,7 +15,7 @@ export function NotWiredYet({ screen }: { screen: ScreenId }) {
           <Hob mood="working" size={96} stage="var(--hb-surface)" />
         </Hero>
         <Rise>
-          <p className="font-heading text-[20px] font-semibold tracking-[-0.02em]">{label} is being connected to your hobkin</p>
+          <p className="font-heading text-[20px] font-semibold tracking-[-0.02em]">{label} is being connected to your Hobkin</p>
         </Rise>
         <Rise>
           <p className="text-[15px] text-pretty text-muted-foreground">

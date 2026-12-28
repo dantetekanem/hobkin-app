@@ -43,7 +43,7 @@ test('Mac reconnect keeps all three real lists until the replacement snapshot ar
     context: [], path: '/test/routines/daily/check.md', prompt: 'Check.',
     nextRun: { state: 'scheduled', at: '2026-11-11T14:30:00Z' },
   }
-  // A decision hobkin filed: a waiting report only opens in Reports, so it is not an action item (isActionItem).
+  // A decision Hobkin filed: a waiting report only opens in Reports, so it is not an action item (isActionItem).
   const decision = {
     id: 'real-decision', key: null, from: 'Routine', question: 'Keep the check?', tldr: 'Keep the check?',
     choices: [{ value: 'yes', label: 'Keep it' }, { value: 'no', label: 'Drop it' }],

@@ -1,13 +1,13 @@
 /**
  * The window's script time for switching between agents whose conversations are long, without a browser. Mounts the
- * real agent page (`HobkinScreen.tsx`, which draws durable hobkins and work runs alike) with the real agents list
+ * real agent page (`HobkinScreen.tsx`, which draws durable Hobkins and work runs alike) with the real agents list
  * beside it and the chat's always-mounted parts as stand-ins (`window/probes.ts`), on a page of plain objects
  * (`window/dom.ts`), with React's client renderer. A made-up host answers through the window's real connection code:
  * its `hobkin.read`, `activity.before` and other commands, and its watch resets, made by the host's own `Windows`
  * (`host/src/windows.ts`), go in as socket text. Each switch is timed by phase:
  *
  *   swap   the frame opens the next agent: the new page mounts with what the store holds, the old one starts to leave
- *   read   the conversation `hobkin.read` answers draws (a durable hobkin only)
+ *   read   the conversation `hobkin.read` answers draws (a durable Hobkin only)
  *   steps  the watched feeds and `activity.before` answers arrive and draw, as many rounds as the page asks for more
  *   leave  a second of animation frames and timers: the old page fades out and unmounts, the host sends its tails
  *
@@ -471,7 +471,7 @@ const median = (values: number[]) => {
 }
 const ms = (values: number[]) => (values.length === 1 ? `${values[0]!.toFixed(1)}` : `${median(values).toFixed(1)} [${Math.min(...values).toFixed(1)}–${Math.max(...values).toFixed(1)}]`)
 const react = process.env.NODE_ENV === 'production' ? 'production' : 'development'
-console.log(`${HOBKINS} durable hobkins of ${TURNS} turns (5–30 calls each, answers of 200–2000 words), ${RUNS} work runs of ${CALLS} calls (feed: newest 200), ${react} React, blocks ${OPEN ? 'all open' : 'closed'}, finished turns ${FEEDS === 'read' ? 'read from the saved session' : 'held by the host'}`)
+console.log(`${HOBKINS} durable Hobkins of ${TURNS} turns (5–30 calls each, answers of 200–2000 words), ${RUNS} work runs of ${CALLS} calls (feed: newest 200), ${react} React, blocks ${OPEN ? 'all open' : 'closed'}, finished turns ${FEEDS === 'read' ? 'read from the saved session' : 'held by the host'}`)
 if (WINDOWED) console.log(`windowed transcript (hobkin:windowed-steps on): rows read as ${LAID_OUT.row} px, the box as ${LAID_OUT.height} px tall and ${LAID_OUT.width} px wide`)
 console.log(`${ROUNDS} rounds; ms are median [min–max] over the switches in each row; parts are self time. Not laid out or painted: floors.`)
 if (unknown.size) console.log(`commands the made-up host refused: ${[...unknown].join(', ')}`)
@@ -480,7 +480,7 @@ for (const kind of ['durable', 'run'] as const) {
     const rows = switches.filter((each) => each.kind === kind && each.visit === visit)
     if (!rows.length) continue
     const total = rows.map((row) => Object.values(row.phases).reduce((sum, { ms }) => sum + ms, 0))
-    console.log(`\n${kind === 'durable' ? 'durable hobkin' : 'work run'}, ${visit} (${rows.length}): ${ms(total)} ms in all; a second on the page after it, not counted: ${ms(rows.map((row) => row.idle))} ms`)
+    console.log(`\n${kind === 'durable' ? 'durable Hobkin' : 'work run'}, ${visit} (${rows.length}): ${ms(total)} ms in all; a second on the page after it, not counted: ${ms(rows.map((row) => row.idle))} ms`)
     console.log(`  phases: ${Object.keys(rows[0]!.phases).map((phase) => `${phase} ${ms(rows.map((row) => row.phases[phase]!.ms))} (${median(rows.map((row) => row.phases[phase]!.markdown))} md)`).join(', ')}`)
     console.log(`  parts:  ${Object.keys(rows[0]!.parts).map((part) => `${part} ${ms(rows.map((row) => row.parts[part]!))}`).join(', ')}`)
     if (PROFILE) {

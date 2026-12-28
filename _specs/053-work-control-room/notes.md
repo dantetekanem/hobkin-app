@@ -47,7 +47,7 @@ The user can set agents (`work.agents`) and daily tokens (`work.tokens`; the Set
 - Each version is looked at once for each host process, and a failure is not tried again.
 - At most 3 preparations wait at once; the rest wait for a later publish.
 - Rows that never ran are hidden (`ui/src/features/work/ai-reviews.ts:51-58`).
-- hobkin's own scored review, which YOLO needs, is off unless `reviewOnFinish` is on or YOLO is on and the project is ready (`hobkin/src/cli/work/yolo.mjs:208`, `commands.mjs:394-402`). The window cannot turn it on.
+- Hobkin's own scored review, which YOLO needs, is off unless `reviewOnFinish` is on or YOLO is on and the project is ready (`hobkin/src/cli/work/yolo.mjs:208`, `commands.mjs:394-402`). The window cannot turn it on.
 - Spec 045 S13 and S14 are open: the runtime does not read Change Review's answers.
 
 ## Records the numbers can be folded from
@@ -127,7 +127,7 @@ Workload, a sheet over Work opened by the button or W. One row for each setting,
       Tokens a day              [ 100M ]        38M spent today
       Hours                     [ always | 09:00 to 18:00 ]
       Hold new work when        [ 8 ] finished changes wait for you   ( on )
-      hobkin scores finished changes by itself   ( on )
+      Hobkin scores finished changes by itself   ( on )
       AI review starts by itself for   [x] finished changes  [ ] my pull requests  [ ] pull requests waiting for me
       ─────────────────────────────────────────────────────────────
       With this: about 9 changes start today. Next start at 14:20.

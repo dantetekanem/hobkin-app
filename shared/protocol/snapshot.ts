@@ -8,7 +8,7 @@ import type { AgentSchedule } from './schedules.ts'
 import type { TeamsAgents } from './teams.ts'
 
 /**
- * hobkin's snapshot as it travels to the UI. hobkin builds it in `src/cli/application.mjs` (`project`).
+ * Hobkin's snapshot as it travels to the UI. Hobkin builds it in `src/cli/application.mjs` (`project`).
  * Only the parts the client reads are typed. Everything else passes through as it is.
  */
 
@@ -16,7 +16,7 @@ export type NoticeTone = 'critical' | 'blocked' | 'useful' | 'quiet'
 
 export type MessageRole = 'user' | 'assistant' | 'notice' | 'system' | 'custom' | 'bashExecution'
 
-/** How urgent hobkin's desk found an incoming line (075-chief-of-staff): P0 cannot wait, P1 is for today, P2 can wait, P3 is only logged. */
+/** How urgent Hobkin's desk found an incoming line (075-chief-of-staff): P0 cannot wait, P1 is for today, P2 can wait, P3 is only logged. */
 export type NoticeLevel = 'P0' | 'P1' | 'P2' | 'P3'
 
 /** One line a digest holds, as it would have posted by itself, with what lets the window act on it. */
@@ -70,7 +70,7 @@ export function shellFields(value: unknown): ShellFields | null {
 }
 
 export interface ChatMessage extends Partial<ShellFields> {
-  /** A hash of the stored message, or `notice:...` for a line hobkin posts by itself. A changed message has a new id. */
+  /** A hash of the stored message, or `notice:...` for a line Hobkin posts by itself. A changed message has a new id. */
   id: string
   role: MessageRole
   content: string
@@ -85,13 +85,13 @@ export interface ChatMessage extends Partial<ShellFields> {
   /** Screen dictation metadata attachments stripped from visible message prose. */
   screenCaptures?: readonly { metadata: string; frames: number }[]
   tone?: NoticeTone
-  /** On a line hobkin posts when an agent changes a memory (`057-shared-memory`): which, so the line offers Undo and See. */
+  /** On a line Hobkin posts when an agent changes a memory (`057-shared-memory`): which, so the line offers Undo and See. */
   memory?: MemoryNote
-  /** On a line hobkin's desk let through by itself: how urgent it is. A hobkin from before sends none, and the line is as it always was. */
+  /** On a line Hobkin's desk let through by itself: how urgent it is. A Hobkin from before sends none, and the line is as it always was. */
   level?: NoticeLevel
   /** An automatic routine report, available in Chat but not itself an alert. */
   routineOrigin?: true
-  /** On a digest: what it held. A hobkin from before sends none. */
+  /** On a digest: what it held. A Hobkin from before sends none. */
   digest?: ChatDigest
 }
 
@@ -120,8 +120,8 @@ export interface RunSummary {
   effectiveEffort?: string | null
   /**
    * The tier its model came from when it started, one of `fast`, `mid`, `high` and `max`: a session's own, or a work
-   * run's from its project's level. hobkin keeps it when the run's model changes. None for a run on no tier, as a
-   * routine, and from a hobkin before its commit 1c74964.
+   * run's from its project's level. Hobkin keeps it when the run's model changes. None for a run on no tier, as a
+   * routine, and from a Hobkin before its commit 1c74964.
    */
   tier?: string
   cwd?: string
@@ -152,7 +152,7 @@ export interface RunSummary {
   context?: AgentContext
 }
 
-/** An agent as hobkin's `agent.list` gives it: its run's id, what it is, and what it runs on. */
+/** An agent as Hobkin's `agent.list` gives it: its run's id, what it is, and what it runs on. */
 export interface ListedAgent extends Pick<RunSummary, 'title' | 'state' | 'model' | 'effort' | 'tier' | 'work' | 'onClaudeCode' | 'onAntigravity'> {
   run: string
 }
@@ -168,7 +168,7 @@ export interface RunChild {
   name: string
   role?: string
   modelSlot?: string
-  /** The model (`provider/id`) and thinking level it runs on, when hobkin sends them. */
+  /** The model (`provider/id`) and thinking level it runs on, when Hobkin sends them. */
   model?: string
   thinking?: string
   /**
@@ -182,7 +182,7 @@ export interface RunChild {
   /** Its phase and tool as teams last gave them, when the run asked (`get_agent_status`). */
   phase?: string
   activeTool?: string
-  /** Milliseconds since the epoch, when hobkin saw it spawn and report. */
+  /** Milliseconds since the epoch, when Hobkin saw it spawn and report. */
   startedAt?: number
   endedAt?: number
 }
@@ -274,7 +274,7 @@ export interface SourceUpdaterOwner { home: string; epoch: string; id: string; c
 
 export interface QuotaWait {
   id: string
-  /** `main` or the raw eight-hex durable hobkin id. */
+  /** `main` or the raw eight-hex durable Hobkin id. */
   conversation: string
   run: string
   /** Epoch milliseconds, or null when the reset is not known. */
@@ -291,13 +291,13 @@ export interface WireSnapshot {
   routineAlerts?: readonly { routineId: string; runId: string; blockId: string; driftId: string; title: string; body: string; at: number; kind?: 'routine' }[]
   /** Live captured custody, never restored from a saved snapshot. */
   stopControls?: { home: string; epoch: string; targets: StopControlTarget[] }
-  /** Whether hobkin's main conversation is connected: `connected` when live, `offline` for a saved view. */
+  /** Whether Hobkin's main conversation is connected: `connected` when live, `offline` for a saved view. */
   connection?: 'connected' | 'offline' | 'connecting'
   savedAt?: string
   /** Missing on older hosts. Link loss retains these last-known facts; it does not make them live. */
   telemetry?: RunTelemetry
   busy?: boolean
-  /** The main turn the user stopped, by its run id, while no turn has started since: the one Continue goes on with. Missing on an older hobkin. */
+  /** The main turn the user stopped, by its run id, while no turn has started since: the one Continue goes on with. Missing on an older Hobkin. */
   mainStopped?: string | null
   /** One word for what the main agent is doing: thinking, writing, working, researching, delegating, retrying, compacting. */
   doing?: string | null
@@ -307,18 +307,18 @@ export interface WireSnapshot {
   mood?: MoodReaction | null
   main?: { harness: string; model: string; effort: string }
   runs?: RunSummary[]
-  /** The durable hobkins the user started and has not ended, newest first (`034-durable-hobkins`). Missing on an older hobkin. */
+  /** The durable Hobkins the user started and has not ended, newest first (`034-durable-hobkins`). Missing on an older Hobkin. */
   hobkins?: HobkinSummary[]
   /** Settled background reports by exact run. Explicit null means no report is available; omission is unknown. */
   completedJobReports?: Record<string, { id: string; title: string; body: string; outcome: string; scheduleId?: string; at?: string } | null>
   /** Bounded note receipts by exact run: Pi admitted the marked user message into a turn. No message bodies. */
   steeringReceipts?: Record<string, readonly { noteId: string; at: number }[]>
   /**
-   * What the user sent that hobkin's model never read before hobkin closed or crashed, as they typed it, for the input (014-continuity
-   * A11). The window puts each id back once. Missing when there is none, and on an older hobkin.
+   * What the user sent that Hobkin's model never read before Hobkin closed or crashed, as they typed it, for the input (014-continuity
+   * A11). The window puts each id back once. Missing when there is none, and on an older Hobkin.
    */
   unread?: readonly { id: string; text: string }[]
-  /** Each working run's pulse by its run id, and the main turn's under `#main` (054-working-line). Missing while nothing works, and on an older hobkin. */
+  /** Each working run's pulse by its run id, and the main turn's under `#main` (054-working-line). Missing while nothing works, and on an older Hobkin. */
   pulses?: Readonly<Record<string, RunPulse>>
   /**
    * The schedules agents keep for themselves (`056-agent-schedules`), live ones and the ones that ended lately, every
@@ -336,16 +336,16 @@ export interface WireSnapshot {
   mainChildren?: readonly RunChild[]
   /** The agents each run's own Pi started with pi-extended-teams, by run id. Display only, never helpers (`046-teams-layer`). */
   teamsAgents?: TeamsAgents
-  /** The main chat's latest words and tool calls, as a job's are kept (`mainActivity` in hobkin's runtime). A reset starts it over. */
+  /** The main chat's latest words and tool calls, as a job's are kept (`mainActivity` in Hobkin's runtime). A reset starts it over. */
   mainActivity?: readonly ActivityEntry[]
   context?: { compacting?: boolean; percent?: number | null }
-  /** How full each working run's context is, by run id (`083-context-meter`). Missing while none has a reading, and on an older hobkin. */
+  /** How full each working run's context is, by run id (`083-context-meter`). Missing while none has a reading, and on an older Hobkin. */
   contexts?: Readonly<Record<string, AgentContext>>
   decisions?: unknown[]
   waiting?: Record<string, unknown> | null
   userName?: string | null
   /** Epoch milliseconds of the latest `/clear` in the main chat, for hiding older schedule runs and notices. Missing when never cleared or on older hosts. */
   chatClearedAt?: number
-  /** The rest of hobkin's snapshot: reports, schedules, work, usage and more. */
+  /** The rest of Hobkin's snapshot: reports, schedules, work, usage and more. */
   [key: string]: unknown
 }

@@ -14,7 +14,7 @@ const yours = (root: string, name: string, header: string) => {
   writeFileSync(join(folder, `${name}.md`), `---\n${header}\n---\n\nRead what changed.\n`)
 }
 
-test("the Routines screen gets hobkin's templates and the user's own, one per name, without their files, and hobkin may ask for them", async (t) => {
+test("the Routines screen gets Hobkin's templates and the user's own, one per name, without their files, and Hobkin may ask for them", async (t) => {
   const root = temporaryDirectory(t)
   yours(root, 'email', 'title: My mail\nsummary: Only the mail I care about.\nrecurrence: Daily\nfits: Me')
   yours(root, 'garden', 'title: Garden\nsummary: What to water.\nrecurrence: Weekly\nfits: Me\ngroup: life')
@@ -33,5 +33,5 @@ test("the Routines screen gets hobkin's templates and the user's own, one per na
   // The window needs what a template is, not where it lives on this Mac.
   assert.ok(templates.every((template) => !('file' in template)))
 
-  assert.equal(commandDefinition('routine.templates')?.hobkin, true, 'it only reads, so hobkin may run it')
+  assert.equal(commandDefinition('routine.templates')?.hobkin, true, 'it only reads, so Hobkin may run it')
 })

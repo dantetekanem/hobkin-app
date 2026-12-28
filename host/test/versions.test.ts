@@ -8,6 +8,6 @@ function versionOf(path: string): string {
 }
 
 // The user, 2026-11-27: "core should be the same 0.2.5, always the same as package".
-test("hobkin's core always has the app's version", () => {
+test("Hobkin's core always has the app's version", () => {
   assert.equal(versionOf('../../packages/hobkin/package.json'), versionOf('../../package.json'))
 })

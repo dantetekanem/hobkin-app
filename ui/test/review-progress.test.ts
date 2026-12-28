@@ -24,7 +24,7 @@ test('opens at the first step again, and keeps the seen marks', () => {
   assert.deepEqual(story.seen, seen)
 
   // Closing and reopening the review, or the app, is a new store over the same storage. A review always opens at its
-  // first step (the user, 2026-11-12): only hobkin's cursor or a link takes it elsewhere (state/cursor.ts).
+  // first step (the user, 2026-11-12): only Hobkin's cursor or a link takes it elsewhere (state/cursor.ts).
   const reopened = startStory(sample, createReviewMemory(storage).getState().of(sample).progress)
   assert.equal(reopened.step, 0, 'the first step, not the one it was left on')
   assert.deepEqual(reopened.seen, seen, 'the same seen marks')

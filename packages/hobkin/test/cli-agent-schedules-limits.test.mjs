@@ -59,7 +59,7 @@ test('a schedule repeats as often as its agent says, from one minute up with no 
   assert.match(ask({ every: 'daily', note: 'Look.' }).refused, /every is a duration from 1m/);
 });
 
-/** A fake clock and a shell whose runs end when the test says, around hobkin's own runner and store. */
+/** A fake clock and a shell whose runs end when the test says, around Hobkin's own runner and store. */
 function harness(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-schedule-limits-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -95,12 +95,12 @@ test('after a restart an overdue daily schedule fires once, and one with no end 
   await runner.close();
   writeFileSync(store, kept);
 
-  // hobkin stays closed for three days.
+  // Hobkin stays closed for three days.
   h.clock.now = NOW + 3 * DAY;
   const calls = h.calls.length;
   runner = h.open();
   const [overdue, still] = [daily, endless].map(item => runner.view().find(view => view.id === item.id));
-  assert.deepEqual([overdue.state, still.state], ['waiting', 'waiting'], 'neither ended while hobkin was closed');
+  assert.deepEqual([overdue.state, still.state], ['waiting', 'waiting'], 'neither ended while Hobkin was closed');
   assert.equal(still.until, undefined);
 
   runner.tick();
@@ -134,7 +134,7 @@ test('a schedule wakes its agent as many times as the agent says, or with no cap
   const after = fired(uncapped, 60);
   assert.deepEqual([after.state, after.wakes], ['waiting', 60]);
   assert.equal(scheduleView(after).maxWakes, undefined, 'the window reads no cap');
-  assert.match(scheduledText(uncapped, main), /hobkin wakes you with your note, with no cap on wakes\./);
+  assert.match(scheduledText(uncapped, main), /Hobkin wakes you with your note, with no cap on wakes\./);
 
   const usual = make(plain);
   assert.equal(usual.maxWakes, 12);

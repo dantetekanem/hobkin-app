@@ -27,7 +27,7 @@ test('the three tools keep their names, and one with no handler says memories ar
   await assert.rejects(call(tools, RECALL_TOOL, { words: 'lisbon' }), /not available here/);
 });
 
-test('the main chat remembers at once, stamped as the main chat with the user\'s words, and every change reaches hobkin to post', async t => {
+test('the main chat remembers at once, stamped as the main chat with the user\'s words, and every change reaches Hobkin to post', async t => {
   const root = home(t);
   const changes = [];
   const tools = memoryTools(memoryHandler(root, { kind: 'main' }, { now: () => NOW, onChange: change => changes.push(change) }));
@@ -46,12 +46,12 @@ test('the main chat remembers at once, stamped as the main chat with the user\'s
   assert.equal(changes[0].description, lisbon.description);
 
   await assert.rejects(call(tools, REMEMBER_TOOL, { ...lisbon, name: 'home-city' }), /"lives-in-lisbon" already says nearly the same/);
-  await assert.rejects(call(tools, REMEMBER_TOOL, { action: 'add', name: 'wifi', kind: 'pointer', description: 'Home wifi', text: 'password: hunter22' }), /a secret hobkin never keeps/);
+  await assert.rejects(call(tools, REMEMBER_TOOL, { action: 'add', name: 'wifi', kind: 'pointer', description: 'Home wifi', text: 'password: hunter22' }), /a secret Hobkin never keeps/);
   await assert.rejects(call(tools, REMEMBER_TOOL, { action: 'add', name: 'wifi' }), /kind/);
   assert.equal(changes.length, 4, 'nothing refused is posted');
 });
 
-test('a durable hobkin remembers as itself, and both it and the main chat recall private ones', async t => {
+test('a durable Hobkin remembers as itself, and both it and the main chat recall private ones', async t => {
   const root = home(t);
   const durable = memoryTools(memoryHandler(root, { kind: 'hobkin', id: 'a1b2c3d4', title: 'Deploy watcher' }, { now: () => NOW }));
   await call(durable, REMEMBER_TOOL, { action: 'add', name: 'partner-name', kind: 'user', description: 'Partner is called Ana', private: true });
@@ -60,7 +60,7 @@ test('a durable hobkin remembers as itself, and both it and the main chat recall
   assert.equal(memory.private, true);
   const recalled = await call(durable, RECALL_TOOL, { name: 'partner-name' });
   assert.match(text(recalled), /partner-name \(about the user, private\): Partner is called Ana/);
-  assert.match(text(recalled), /Added by durable hobkin "Deploy watcher" on 2026-11-23/);
+  assert.match(text(recalled), /Added by durable Hobkin "Deploy watcher" on 2026-11-23/);
   const main = memoryTools(memoryHandler(root, { kind: 'main' }, { now: () => NOW }));
   assert.equal((await call(main, RECALL_TOOL, { words: 'ana' })).details.memories.length, 1);
 });
@@ -94,14 +94,14 @@ test('a run recalls no private memory, cannot save or change one, and its sugges
   assert.equal(readMemories(root).memories.find(memory => memory.name === 'lives-in-lisbon').description, 'Lives in Lisbon');
 
   const suggested = await call(run, SUGGEST_TOOL, { kind: 'preference', description: 'Wants CI checked before a merge', text: 'The user asked to always see CI green before merging.', said: 'only merge when CI is green' });
-  assert.match(text(suggested), /^Suggested\. The main hobkin hears it/);
+  assert.match(text(suggested), /^Suggested\. The main Hobkin hears it/);
   const [entry] = inboxToTell(root, NOW);
   assert.equal(entry.kind, 'suggestion');
   assert.equal(entry.from, 'Ship 412');
   const { suggested: heard } = inboxNews([entry]);
   assert.deepEqual(heard, [{ id: entry.id, kind: 'preference', description: 'Wants CI checked before a merge', text: 'The user asked to always see CI green before merging.', from: 'Ship 412', at: new Date(NOW).toISOString() }], 'a run\'s words are never kept as the user\'s');
   assert.match(text(await call(run, SUGGEST_TOOL, { kind: 'preference', description: 'Wants CI checked before a merge' })), /Already suggested/);
-  await assert.rejects(call(run, SUGGEST_TOOL, { kind: 'pointer', description: 'Server key', text: 'sk-abcdefghijklmnopqrstuvwx' }), /a secret hobkin never keeps/);
+  await assert.rejects(call(run, SUGGEST_TOOL, { kind: 'pointer', description: 'Server key', text: 'sk-abcdefghijklmnopqrstuvwx' }), /a secret Hobkin never keeps/);
   await assert.rejects(call(run, SUGGEST_TOOL, { kind: 'rule', description: 'Always lint' }), /kind/);
   assert.doesNotMatch(readFileSync(join(root, 'runtime', 'inbox.jsonl'), 'utf8'), /sk-abc/);
 
@@ -144,7 +144,7 @@ test('a reader never sees a link to, or the name of, a memory it may not read', 
   assert.match(text(await call(main, RECALL_TOOL, { name: 'car-insurance' })), /Links: partner-name, tax-papers\./);
 });
 
-test('a durable hobkin recalls a memory nobody has kept yet marked so, and keeping one tells hobkin it was a keep', async t => {
+test('a durable Hobkin recalls a memory nobody has kept yet marked so, and keeping one tells Hobkin it was a keep', async t => {
   const root = home(t);
   addMemory(root, { name: 'trains', kind: 'preference', description: 'Prefers trains under 600 km' }, { by: { kind: 'outside', title: 'Claude Code' }, unconfirmed: true, now: NOW });
   const durable = memoryTools(memoryHandler(root, { kind: 'hobkin', id: 'a1b2c3d4', title: 'Planner' }, { now: () => NOW }));

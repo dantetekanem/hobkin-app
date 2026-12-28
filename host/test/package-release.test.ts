@@ -103,11 +103,11 @@ test('a version is released as tag v<version>, by a gh command that marks it the
     'gh', 'release', 'create', 'v0.2.2',
     '--repo', 'someone/hobkin-client',
     '--target', '3167f599',
-    '--title', 'hobkin 0.2.2',
+    '--title', 'Hobkin 0.2.2',
     '--notes-file', 'dist/release/notes.md',
     '--latest',
     'dist/release/hobkin-macos-arm-0.2.2.dmg', 'dist/release/latest.json',
   ])
-  assert.equal(shellLine(command.slice(0, 10)), "gh release create v0.2.2 --repo someone/hobkin-client --target 3167f599 --title 'hobkin 0.2.2'")
+  assert.equal(shellLine(command.slice(0, 10)), "gh release create v0.2.2 --repo someone/hobkin-client --target 3167f599 --title 'Hobkin 0.2.2'")
   assert.equal(shellLine(['echo', "it's"]), `echo 'it'\\''s'`)
 })

@@ -23,7 +23,7 @@ const serving = (bodies, asked = []) => async url => {
   return bodies[url] ? { ok: true, status: 200, arrayBuffer: async () => bodies[url] } : { ok: false, status: 404 };
 };
 
-/** Only the tlapm in hobkin's own tools folder, so the PATH of the machine running the tests never counts. */
+/** Only the tlapm in Hobkin's own tools folder, so the PATH of the machine running the tests never counts. */
 const ownTlapm = home => findTlapm(home, { env: { PATH: '' } });
 
 /** tar is stubbed: it lays out the TLAPS archive's one top folder, `tlapm/`, with its backends, as 1.6.0-pre's does. */
@@ -57,7 +57,7 @@ test('Java is found through JAVA_HOME, macOS\'s java_home or the PATH, and too o
     { path: null, problem: 'Java is not installed. TLC needs Java 11 or newer.' });
 });
 
-test('the tools are found where hobkin keeps them: the jar in tools/tla, tlapm in tools/tlaps or on the PATH', async t => {
+test('the tools are found where Hobkin keeps them: the jar in tools/tla, tlapm in tools/tlaps or on the PATH', async t => {
   const home = temp(t, 'hobkin-proof-tools-');
   const exec = async () => ({ stdout: '', stderr: 'openjdk version "21.0.2"\n' });
   assert.deepEqual(await findTools(home, { env: { PATH: '' }, platform: 'linux', exec }), { java: 'java', tlc: null, tlaps: null });
@@ -88,7 +88,7 @@ test('TLAPS\'s standard library is the one beside the tlapm found, through a lin
   assert.equal(tlapsLibrary(null), null);
 });
 
-test('Java hobkin installed itself, in tools/java, is found before the PATH', async t => {
+test('Java Hobkin installed itself, in tools/java, is found before the PATH', async t => {
   const home = temp(t, 'hobkin-proof-java-');
   const exec = async command => {
     if (command === ownJava(home)) return { stdout: '', stderr: 'openjdk version "21.0.13.1" 2025-10-21 LTS\n' };
@@ -107,7 +107,7 @@ test('setup without Java off a Mac says so in one line and changes nothing', asy
   const said = await setupProof({ home, platform: 'linux', arch: 'x64', fetch: async () => { fetched = true; }, java: async () => ({ path: null, problem: 'Java is not installed. TLC needs Java 11 or newer.' }) });
 
   assert.equal(said.ok, false);
-  assert.equal(said.message, 'Java is not installed. TLC needs Java 11 or newer. hobkin installs Java only on a Mac. hobkin kept nothing.');
+  assert.equal(said.message, 'Java is not installed. TLC needs Java 11 or newer. Hobkin installs Java only on a Mac. Hobkin kept nothing.');
   assert.doesNotMatch(said.message, /\n/);
   assert.equal(fetched, false);
   assert.equal(existsSync(join(home, 'tools')), false);
@@ -225,7 +225,7 @@ test('a TLAPS download that does not match its pin is not kept, says so, and lea
   assert.equal(readFileSync(jarPath(home), 'utf8'), 'the pinned jar');
   assert.equal(existsSync(tlapsFolder(home)), false);
   assert.deepEqual(readdirSync(join(home, 'tools')).sort(), ['java', 'tla']);
-  assert.match(said.message, /^Installed Java 21\.0\.13\.1\+2 into .*tools\/java and TLC 1\.7\.4 into .*tla2tools\.jar, each checked by its pinned checksum\. The TLAPS 1\.6\.0-pre download did not match hobkin's pinned sha256, so it was damaged or changed on the way\. hobkin kept no TLAPS\.$/);
+  assert.match(said.message, /^Installed Java 21\.0\.13\.1\+2 into .*tools\/java and TLC 1\.7\.4 into .*tla2tools\.jar, each checked by its pinned checksum\. The TLAPS 1\.6\.0-pre download did not match Hobkin's pinned sha256, so it was damaged or changed on the way\. Hobkin kept no TLAPS\.$/);
   assert.doesNotMatch(said.message, /\n/);
 });
 
@@ -241,11 +241,11 @@ test('on an Intel Mac setup installs TLC and says in its one line that TLAPS has
   assert.equal(said.partial, undefined);
   assert.deepEqual(asked, [TLA2TOOLS.url], 'TLAPS is not asked for');
   assert.equal(existsSync(tlapsFolder(home)), false);
-  assert.match(said.message, /It runs on Java 21\.0\.2\. TLAPS has a build only for Apple-silicon Macs, so hobkin did not install it on this Mac\.$/);
+  assert.match(said.message, /It runs on Java 21\.0\.2\. TLAPS has a build only for Apple-silicon Macs, so Hobkin did not install it on this Mac\.$/);
   assert.doesNotMatch(said.message, /\n/);
 });
 
-test("the pinned TLAPS is hobkin's own copy of the 1.6.0-pre Apple-silicon tarball, with its sha256 and size", () => {
+test("the pinned TLAPS is Hobkin's own copy of the 1.6.0-pre Apple-silicon tarball, with its sha256 and size", () => {
   assert.equal(TLAPS.version, '1.6.0-pre');
   assert.deepEqual(Object.keys(TLAPS.builds), ['arm64']);
   assert.equal(TLAPS.builds.arm64.url, 'https://github.com/dantetekanem/hobkin-app/releases/download/tlaps-1.6.0-pre-2026-11-26/tlapm-1.6.0-pre-arm64-darwin.tar.gz');

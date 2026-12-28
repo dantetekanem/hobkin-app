@@ -54,7 +54,7 @@ export function quietSince(lastStep: number | undefined, turnStart: number | nul
 }
 
 /**
- * What the mind says between steps, as an agent's canvas does: what hobkin is doing and, from two seconds on, for how
+ * What the mind says between steps, as an agent's canvas does: what Hobkin is doing and, from two seconds on, for how
  * long, in seconds under a minute and then minutes and seconds. Never a time below zero.
  */
 export function quietLine(word: string, since: number | undefined, now: number): string {

@@ -218,7 +218,7 @@ export function toPlace(review: Review, notes: readonly Note[], commentable: Com
 
 /**
  * The lines of a review's parts, by file and side: where a comment may go on a change with no code host to take it,
- * such as hobkin's own change, whose comments go to its agent. A part's lines count as changed, since nothing narrower
+ * such as Hobkin's own change, whose comments go to its agent. A part's lines count as changed, since nothing narrower
  * is known here.
  */
 export function partLines(review: Review): Commentable {

@@ -5,8 +5,8 @@ import { trackedProjects } from '../../../ui/src/features/work/projects.ts'
 import { RECENT_MOST, type PullEntry, type PullSections } from './pull-reviews.ts'
 
 /**
- * The GitHub page's quick filter by project: All, then a tab for each project hobkin works on, in the Work screen's
- * order. An item is a project's when its repository is the project's own on GitHub, as hobkin finds it; an item in no
+ * The GitHub page's quick filter by project: All, then a tab for each project Hobkin works on, in the Work screen's
+ * order. An item is a project's when its repository is the project's own on GitHub, as Hobkin finds it; an item in no
  * project's repository shows under All only. Pure, so it is tested without a window. Spec: 024-github.
  */
 
@@ -17,7 +17,7 @@ export interface GitHubPage {
 }
 
 export interface ProjectTab {
-  /** The project, by hobkin's slug. Null for All. */
+  /** The project, by Hobkin's slug. Null for All. */
   slug: string | null
   label: string
   /** `owner/name` in lower case, as GitHub ignores case. Null for All. */
@@ -39,7 +39,7 @@ function repoOfEntry({ pull, id, repo }: PullEntry): string {
 const openRepos = ({ sections, issues }: GitHubPage): string[] => [...sections.requested.map(repoOfEntry), ...sections.mine.map(repoOfEntry), ...issues.map(({ repo }) => repo)].map(keyOf)
 
 /**
- * All, then each project hobkin works on (paused ones included) whose repository is on GitHub, each with its count. A
+ * All, then each project Hobkin works on (paused ones included) whose repository is on GitHub, each with its count. A
  * project with nothing open keeps its tab, with 0. With no such project there are no tabs, and the row does not show.
  */
 export function projectTabs(projects: readonly WorkProject[], page: GitHubPage): ProjectTab[] {

@@ -30,8 +30,8 @@ The computer: a Mac17,8 with 18 cores (6 performance), 64 GB of memory and 1,068
 - Memory for one check: 2 GB.
 - Left for everything else: a quarter of the computer's memory, and never less than 8 GB.
 - Check runs at once: one for every six cores, from one to four. Three on this computer. They are the run's only worktrees.
-- A tier fits when its agents and the checks fit in what is left. hobkin picks the largest tier that fits, and 30 when none does, and says what a tier above the measure risks.
-- On this computer, with the Gmail server: 100 agents need 47.5 GB and 42 GB is free for them, so hobkin picks 50. Without a stdio server it picks 100.
+- A tier fits when its agents and the checks fit in what is left. Hobkin picks the largest tier that fits, and 30 when none does, and says what a tier above the measure risks.
+- On this computer, with the Gmail server: 100 agents need 47.5 GB and 42 GB is free for them, so Hobkin picks 50. Without a stdio server it picks 100.
 - Start spacing: one agent a second. One start costs 0.35 s of CPU (0.85 s with MCP) and answers in under 0.4 s, so starting one each second uses less than one core. A full 100 tier takes 100 seconds to fill.
 - Free disk: planning needs at least 10 GB free, for the check worktrees and what the agents write.
 
@@ -46,7 +46,7 @@ The computer: a Mac17,8 with 18 cores (6 performance), 64 GB of memory and 1,068
 - With no reset time known, one agent tries every 30 minutes. The rest start once it has run two minutes without the limit.
 - The page shows a plain note, not the form, while its host is from before Ludicrous.
 - Stand-ins first on a worker's whole `PATH` would have stopped the worker's own Pi: the `pi` launcher pnpm installs runs `node` from `PATH`, and a Node project's plan names `node` as a check command. So the worker's Pi keeps the user's `PATH`, and its bash commands start from a shell file (`BASH_ENV`) that puts the stand-ins first. Found on 2026-11-27, before S10's run.
-- Pi names its own process `pi`, which replaces its whole command line and hides its environment from `ps`. So after a restart hobkin recognizes a leftover agent by its age against the time the run recorded it, and a recorded pid that came back to another program is left alone. Found in S10's first minute, with five real planners: the old check by command line recognized none of them, the new one all five.
+- Pi names its own process `pi`, which replaces its whole command line and hides its environment from `ps`. So after a restart Hobkin recognizes a leftover agent by its age against the time the run recorded it, and a recorded pid that came back to another program is left alone. Found in S10's first minute, with five real planners: the old check by command line recognized none of them, the new one all five.
 
 ## Not proven yet
 

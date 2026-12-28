@@ -12,11 +12,11 @@
 
 ## Outcome
 
-When planned work is too big for one easy review, hobkin splits it into a stack before it writes any code: a few small layers, refactors and mechanical steps first and the change of behaviour last, each one a self-contained change on its own branch built on the layer below, and each its own PR into that layer's branch. A layer can start as soon as the one below is finished, without waiting for its review. The Work screen and Change Review show the stack in order, and each layer is reviewed on its own. Layers land bottom first. When one lands, the next moves onto the default branch, and a fix in a lower layer flows up through the layers above. A declined layer stops the layers above it until the user says what becomes of them.
+When planned work is too big for one easy review, Hobkin splits it into a stack before it writes any code: a few small layers, refactors and mechanical steps first and the change of behaviour last, each one a self-contained change on its own branch built on the layer below, and each its own PR into that layer's branch. A layer can start as soon as the one below is finished, without waiting for its review. The Work screen and Change Review show the stack in order, and each layer is reviewed on its own. Layers land bottom first. When one lands, the next moves onto the default branch, and a fix in a lower layer flows up through the layers above. A declined layer stops the layers above it until the user says what becomes of them.
 
 ## Decisions
 
-### What hobkin does today
+### What Hobkin does today
 
 - One item is one branch, made from the default branch: `startDo` names it (`src/cli/work/director.mjs:766-768`), a worktree switches to it from the latest default branch (`src/cli/work/tree.mjs:75`, `:87-90`), and the project's folder does the same (`src/cli/work/tree.mjs:214-225`).
 - Items have no parent and no base (`src/cli/work/store.mjs:546-557`).
@@ -41,16 +41,16 @@ When planned work is too big for one easy review, hobkin splits it into a stack 
 
 ### Items in a stack
 
-- An item gains `parent`, the item it builds on, set when it is filed. The run passes the parent's id or its key, since a run knows keys before ids, and files the layers bottom first. hobkin refuses a parent in another project, a parent that is declined or dropped, a cycle, and a sixth layer.
+- An item gains `parent`, the item it builds on, set when it is filed. The run passes the parent's id or its key, since a run knows keys before ids, and files the layers bottom first. Hobkin refuses a parent in another project, a parent that is declined or dropped, a cycle, and a sixth layer.
 - A stack is a chain: a layer has one parent and at most one child. Its id is its bottom layer's id.
-- hobkin sets two more fields, which no run may set. `base` is the branch a layer's run starts from: its parent's branch while the parent has not merged, and the default branch after. `baseAt` is the parent's commit the layer was built on, written at each start and each restack. `hobkin work item` strips both from what a run pipes to it, as it strips `reviewAsked` and the rest of hobkin's own fields today (`src/cli/work/commands.mjs:337`).
+- Hobkin sets two more fields, which no run may set. `base` is the branch a layer's run starts from: its parent's branch while the parent has not merged, and the default branch after. `baseAt` is the parent's commit the layer was built on, written at each start and each restack. `hobkin work item` strips both from what a run pipes to it, as it strips `reviewAsked` and the rest of Hobkin's own fields today (`src/cli/work/commands.mjs:337`).
 - A layer can start once its parent is finished on a branch (`branch` or `pr`) or has merged. Until then its queue row says "Waits for <parent's title>" (`ownWait`, `src/cli/work/plan.mjs:407`). It does not wait for its parent's review or merge, since not waiting idle is what stacking is for (Google's guide, "stacking").
 
 ### Branches and PRs
 
 - A layer's run starts its branch from its parent's tip. `prepareTree` and `enterFolder` take the base they are given, and keep the default branch when none is (`src/cli/work/tree.mjs:87-90`, `:214-225`). A parent branch that is only on origin is fetched first.
 - The request carries `work.item.base`. A run that opens a PR passes `--base` with it (`src/prompts/work-do.md:56-60`).
-- Approve on a layer, through hobkin's `publishItem`, opens its PR into its parent's branch, not the default branch (`src/cli/work/controls.mjs:593`). It refuses while the parent has no open PR and has not merged, and names the parent to open first.
+- Approve on a layer, through Hobkin's `publishItem`, opens its PR into its parent's branch, not the default branch (`src/cli/work/controls.mjs:593`). It refuses while the parent has no open PR and has not merged, and names the parent to open first.
 - Change Review's Approve reaches `publishItem` only once `041-review-feedback` S6 lands. Its own publisher opens every PR into the default branch (`host/src/review/publish.ts:57`), so until then Change Review refuses Approve on a layer and points to the card. The refusal sits in Approve's verdict in `host/src/review/reviews.ts` (S7).
 - A layer's description starts by naming its parent's PR: "Builds on #12, which merges first." `publishItem` adds the line when the run left it out, as it adds `Fixes` now (`src/cli/work/controls.mjs:550-556`).
 - Change Review reviews a layer against its parent's branch, so it shows that layer alone. Today a finished change starts at its merge base with the default branch (`host/src/review/sources.ts:99-104`).
@@ -61,8 +61,8 @@ When planned work is too big for one easy review, hobkin splits it into a stack 
 - For an item with a parent link, the link decides what sits under what. The survey's `stackedUnder` guess still reads branches that have no link, as it does now.
 - Land offers treat each layer on its own, once it is the bottom. The 300-line veto counts that layer's own lines. The veto for earlier work brought along ("brings earlier work Change Review did not call safe", `045-dev-system` S13) never fires for a layer, because a layer never brings its parent. Each layer's Change Review is of its own commit.
 - A local merge lands the bottom layer as now (`mergeItem`, `src/cli/work/controls.mjs:483`). Its child then has the default branch as its base. The child's branch already holds the parent's commits, which the default branch now holds too, so nothing is rebased.
-- hobkin merges a PR with a merge commit and keeps its branch, with no `--delete-branch` (`src/cli/work/controls.mjs:527`). GitHub moves a child PR onto the merged PR's base only when the merged branch is deleted (https://github.blog/changelog/2020-05-19-pull-request-retargeting). So after a parent's PR merges, the pass after a merge (`src/cli/work/after-merge.mjs`) sets the child PR's base to the default branch with `gh pr edit --base`, as the user, as that pass already closes issues on GitHub (`src/cli/work/after-merge.mjs:45-57`). A child GitHub already moved is left alone.
-- Moving layers on GitHub is off until the user's go-ahead, since it edits PRs and force-pushes as the user. Work mode gains `restack`, off on every home, and `hobkin work restack on` turns it on, which main hobkin runs only on the user's word, as it does `hobkin work reviews on` today (`src/cli/work/commands.mjs:319-326`). While it is off, the pass after a merge retargets no PR, the survey files no `restack`, and a layer whose base has to move says it waits for that.
+- Hobkin merges a PR with a merge commit and keeps its branch, with no `--delete-branch` (`src/cli/work/controls.mjs:527`). GitHub moves a child PR onto the merged PR's base only when the merged branch is deleted (https://github.blog/changelog/2020-05-19-pull-request-retargeting). So after a parent's PR merges, the pass after a merge (`src/cli/work/after-merge.mjs`) sets the child PR's base to the default branch with `gh pr edit --base`, as the user, as that pass already closes issues on GitHub (`src/cli/work/after-merge.mjs:45-57`). A child GitHub already moved is left alone.
+- Moving layers on GitHub is off until the user's go-ahead, since it edits PRs and force-pushes as the user. Work mode gains `restack`, off on every home, and `hobkin work restack on` turns it on, which main Hobkin runs only on the user's word, as it does `hobkin work reviews on` today (`src/cli/work/commands.mjs:319-326`). While it is off, the pass after a merge retargets no PR, the survey files no `restack`, and a layer whose base has to move says it waits for that.
 - When the default branch does not hold the parent's commits, because the parent was squashed or rebased on GitHub, the child gets a `pr-fix` item with `need: 'restack'`: `git rebase --onto <default branch> <baseAt>`, then a push with `--force-with-lease`, as a rebase item does now (`src/prompts/work-do.md:82-85`).
 
 ### A fix in a lower layer flows up
@@ -75,7 +75,7 @@ When planned work is too big for one easy review, hobkin splits it into a stack 
 ### A layer declined or dropped
 
 - The layers above it stay as they are and stop. Their gap says "<title> below it was declined".
-- hobkin files one decision for the user, with the harmless choice first, as runs do (`src/prompts/work-do.md:13`): keep them waiting; move them onto the layer below, without the declined one, with a restack `--onto <that layer's branch, or the default branch> <declined layer's tip>`; or drop them. After a move, a layer's run may find it no longer makes sense and drop itself with the reason.
+- Hobkin files one decision for the user, with the harmless choice first, as runs do (`src/prompts/work-do.md:13`): keep them waiting; move them onto the layer below, without the declined one, with a restack `--onto <that layer's branch, or the default branch> <declined layer's tip>`; or drop them. After a move, a layer's run may find it no longer makes sense and drop itself with the reason.
 - The declined layer's own PR is closed as a discard closes one now (`032-change-review`).
 
 ### On screen
@@ -87,7 +87,7 @@ When planned work is too big for one easy review, hobkin splits it into a stack 
 ## Out of scope
 
 - A layer with two children, or a stack that branches.
-- Stacks the user built by hand, on branches that are not hobkin's.
+- Stacks the user built by hand, on branches that are not Hobkin's.
 - Merging several layers with one yes.
 - Stacking tools such as Graphite's CLI or gh-stack.
 - Stacked PRs across forks.
@@ -95,8 +95,8 @@ When planned work is too big for one easy review, hobkin splits it into a stack 
 
 ## Acceptance
 
-- A1. On top of `045-dev-system`'s plan checks (its A5), hobkin refuses a plan of more than five layers, and one with a `refactor` or `mechanical` layer after a `behaviour` layer, and names which. A plan whose layers keep that order is kept, in its order.
-- A2. A layer filed with a parent records it, and hobkin sets its base. A parent in another project, a declined or dropped parent, a cycle, and a sixth layer are refused, each with the reason.
+- A1. On top of `045-dev-system`'s plan checks (its A5), Hobkin refuses a plan of more than five layers, and one with a `refactor` or `mechanical` layer after a `behaviour` layer, and names which. A plan whose layers keep that order is kept, in its order.
+- A2. A layer filed with a parent records it, and Hobkin sets its base. A parent in another project, a declined or dropped parent, a cycle, and a sixth layer are refused, each with the reason.
 - A3. A layer waits in the queue, saying for what, until its parent is finished on a branch or has merged. Then its run starts on a branch made from the parent's tip, in a worktree and in the project's folder alike, and records the commit it started from.
 - A4. A layer's PR goes into its parent's branch, whether its run or Approve opens it, and its description first names the parent's PR. Approve refuses while the parent has no open PR and has not merged.
 - A5. Change Review of a layer shows only that layer's change against its parent's branch, and says which layer of how many, with links to the layers below and above.
@@ -140,7 +140,7 @@ Conformance gap: runtime `stacks.mjs` infers layers from `heldBy`, not persisted
 
 S1 and S2 can be built at once. S3 needs `045-dev-system`'s plan check (its S3). S4 and S5 come after S1. S6 comes after S1 to S5. S7 can start after S1, and S8 after S7. S9 is last. S5 ships switched off: until the user's go-ahead turns `restack` on, it edits no PR and pushes nothing.
 
-- [ ] S1 (A2, A12). Runtime: `parent` on filing, `base` and `baseAt` set by hobkin and stripped from what a run pipes to `hobkin work item`, and the stack's reads (the chain, a layer's number, its bottom), as a module nothing calls yet. Files: `hobkin/src/cli/work/store.mjs`, `hobkin/src/cli/work/commands.mjs`, new `hobkin/src/cli/work/stacks.mjs`; tests new `hobkin/test/cli-work-stacks.test.mjs`, `hobkin/test/cli-work-store.test.mjs`, `hobkin/test/cli-work-commands.test.mjs`.
+- [ ] S1 (A2, A12). Runtime: `parent` on filing, `base` and `baseAt` set by Hobkin and stripped from what a run pipes to `hobkin work item`, and the stack's reads (the chain, a layer's number, its bottom), as a module nothing calls yet. Files: `hobkin/src/cli/work/store.mjs`, `hobkin/src/cli/work/commands.mjs`, new `hobkin/src/cli/work/stacks.mjs`; tests new `hobkin/test/cli-work-stacks.test.mjs`, `hobkin/test/cli-work-store.test.mjs`, `hobkin/test/cli-work-commands.test.mjs`.
 - [ ] S2 (A3). Runtime: `prepareTree` and `enterFolder` take a base, and keep the default branch when given none. Files: `hobkin/src/cli/work/tree.mjs`; tests `hobkin/test/cli-work-tree.test.mjs`, `hobkin/test/cli-work-folder.test.mjs`.
 - [ ] S3 (A1). Runtime: the stack's rules in `045-dev-system`'s plan check, which `assertPlan` holds in `hobkin/src/cli/work/store.mjs` and `hobkin work plan` runs from `hobkin/src/cli/work/commands.mjs` (045 S3): at most five layers, and no `refactor` or `mechanical` layer after a `behaviour` one. Files: `hobkin/src/cli/work/store.mjs`; tests `hobkin/test/cli-work-plan.test.mjs`.
 - [ ] S4 (A6, A11). Runtime: landing bottom first. The `stacked` gap from the parent link, the refusals in `mergeItem`, `mergePullRequest` and offered merges, and the offer vetoes for a layer, with branches that have no link read as now. Files: `hobkin/src/cli/work/reads.mjs`, `hobkin/src/cli/work/patterns.mjs`, `hobkin/src/cli/work/controls.mjs`; tests `hobkin/test/cli-work-stacks.test.mjs`, `hobkin/test/cli-work-patterns.test.mjs`.
@@ -153,6 +153,6 @@ S1 and S2 can be built at once. S3 needs `045-dev-system`'s plan check (its S3).
 ## Open questions
 
 - Merging a stack. (a) One layer at a time, each with its own yes: more clicks, and each yes is about one small change. (b) "Merge up to here" lands every layer below first, in order, each pinned to the commit shown, and stops at the first that fails, as offered rows merge now (`src/cli/work/controls.mjs:769`): fewer clicks, and one preview path more to build and test.
-- How a restack runs. (a) Every restack is a `pr-fix` run: tests run again on each layer, and a lower fix in a stack of four costs three runs. (b) hobkin rebases in code and starts a run only on a conflict: no tokens for a clean restack, but the layer's tests do not run again until CI or its next review.
+- How a restack runs. (a) Every restack is a `pr-fix` run: tests run again on each layer, and a lower fix in a stack of four costs three runs. (b) Hobkin rebases in code and starts a run only on a conflict: no tokens for a clean restack, but the layer's tests do not run again until CI or its next review.
 - A declined layer. (a) Ask the user each time, as decided: nothing moves without them, and the stack waits until they answer. (b) Move the layers above onto the layer below by themselves and tell the user: no wait, and a layer that needed the declined one may fail its restack or its tests.
 - PRs above the bottom. (a) Each layer opens its PR as the project's PR mode says. (b) Layers above the bottom open as drafts until they are the bottom: reviewers start at the bottom, at the cost of one `gh pr ready` when a layer reaches it.

@@ -7,12 +7,12 @@ import { latestWins } from './conversation.ts'
  * What the window keeps of agent pages from one switch to the next (`034-durable-hobkins`, spec 077), so a page opened
  * again shows at once and asks the host only for what changed, and which page shows while the next one gets ready.
  *
- * Of each durable hobkin opened lately, its page keeps its conversation as last read, what it read of each finished
- * turn's steps and the steps it last had of each, and the turns it draws. The last PAGES_KEPT hobkins' are kept, and
+ * Of each durable Hobkin opened lately, its page keeps its conversation as last read, what it read of each finished
+ * turn's steps and the steps it last had of each, and the turns it draws. The last PAGES_KEPT Hobkins' are kept, and
  * every one a page on screen reads. It lives on globalThis, so a hot update keeps it.
  */
 
-/** What a page read of a finished turn from the hobkin's conversation (`activity.before`): the steps right before `joins`, or the turn's newest with null. */
+/** What a page read of a finished turn from the Hobkin's conversation (`activity.before`): the steps right before `joins`, or the turn's newest with null. */
 export interface TurnRead {
   joins: string | null
   steps: readonly ActivityEntry[]
@@ -30,7 +30,7 @@ export interface KeptPage {
   drawn: readonly string[]
 }
 
-/** How many hobkins' pages are kept, besides those on screen. */
+/** How many Hobkins' pages are kept, besides those on screen. */
 export const PAGES_KEPT = 6
 /** How many turns' reads and steps a page keeps, the newest kept last. */
 export const TURNS_KEPT = 40
@@ -38,11 +38,11 @@ export const TURNS_KEPT = 40
 const NO_PAGE: KeptPage = { conversation: null, readAt: null, reads: {}, steps: {}, drawn: [] }
 
 interface Keeper {
-  /** Each hobkin's page, the one kept last at the end. */
+  /** Each Hobkin's page, the one kept last at the end. */
   pages: Map<string, KeptPage>
-  /** What reads each hobkin's page now. A page read is never let go. */
+  /** What reads each Hobkin's page now. A page read is never let go. */
   readers: Map<string, Set<() => void>>
-  /** Each hobkin's conversation reads, numbered so a late answer never replaces a newer one. Never let go: two numbers each. */
+  /** Each Hobkin's conversation reads, numbered so a late answer never replaces a newer one. Never let go: two numbers each. */
   tickets: Map<string, ReturnType<typeof latestWins>>
   /** Reads on their way, by what they read, so a page mounted again while one is out waits for it. */
   asking: Map<string, Promise<unknown>>
@@ -51,7 +51,7 @@ interface Keeper {
 const slot = globalThis as { __hobkinPages?: Keeper }
 const keeper = (slot.__hobkinPages ??= { pages: new Map(), readers: new Map(), tickets: new Map(), asking: new Map() })
 
-/** A hobkin's page as the window keeps it, empty when it has none. */
+/** A Hobkin's page as the window keeps it, empty when it has none. */
 export function keptPage(id: string | null): KeptPage {
   return (id && keeper.pages.get(id)) || NO_PAGE
 }
@@ -71,7 +71,7 @@ function letGoOfOldPages(): void {
   }
 }
 
-/** Changes a hobkin's page and keeps it as the newest. What reads it hears of a change. */
+/** Changes a Hobkin's page and keeps it as the newest. What reads it hears of a change. */
 export function keepPage(id: string, change: (page: KeptPage) => KeptPage): void {
   const before = keptPage(id)
   const next = change(before)
@@ -94,13 +94,13 @@ function readPage(id: string, reader: () => void): () => void {
   }
 }
 
-/** A hobkin's page as the window keeps it, drawn again when it changes. */
+/** A Hobkin's page as the window keeps it, drawn again when it changes. */
 export function useKeptPage(id: string | null): KeptPage {
   const subscribe = useCallback((reader: () => void) => (id ? readPage(id, reader) : () => {}), [id])
   return useSyncExternalStore(subscribe, () => keptPage(id), () => keptPage(id))
 }
 
-/** The numbering of a hobkin's conversation reads (`latestWins`), the same for every page of it. */
+/** The numbering of a Hobkin's conversation reads (`latestWins`), the same for every page of it. */
 export function pageTickets(id: string): ReturnType<typeof latestWins> {
   let tickets = keeper.tickets.get(id)
   if (!tickets) keeper.tickets.set(id, (tickets = latestWins()))

@@ -12,7 +12,7 @@ function syncConfig(config, settings) {
   }
 }
 
-/** `models.json` can change while hobkin runs, and hobkin may run for days. A file that cannot be read again leaves the catalog as it was. */
+/** `models.json` can change while Hobkin runs, and Hobkin may run for days. A file that cannot be read again leaves the catalog as it was. */
 async function currentCatalog(modelRuntime) {
   const runtime = await modelRuntime();
   await Promise.resolve(runtime?.refresh?.({ allowNetwork: false })).catch(() => {});

@@ -25,7 +25,7 @@ test('settings hold across a restart and only the window changes them', async (t
   assert.deepEqual(tiered, { status: STATUS, settings: expected })
   assert.equal(statSync(join(root, 'client', 'claude-code.json')).mode & 0o777, 0o600)
 
-  // hobkin's client tool reads the settings and is refused when it tries to change them.
+  // Hobkin's client tool reads the settings and is refused when it tries to change them.
   const tool = createClientTool({
     run: async (name, args) => {
       const result = await window.command(name, args)

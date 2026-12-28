@@ -3,10 +3,10 @@ import type { AgentSchedule } from '#shared/protocol/schedules.ts'
 /**
  * Made-up schedules in the host's shape (`shared/protocol/schedules.ts`), so the line and its list show with no host:
  * the main chat's own, one for the sample agent with steps (`a1`, ui/src/app/running-agents.ts), and two for a durable
- * hobkin, whichever page is open. One of each state the list draws: running, waiting, paused and ended.
+ * Hobkin, whichever page is open. One of each state the list draws: running, waiting, paused and ended.
  */
 
-/** The owner id the sample hobkin's schedules carry, given the id of the hobkin page that shows them. */
+/** The owner id the sample Hobkin's schedules carry, given the id of the Hobkin page that shows them. */
 export const SAMPLE_HOBKIN = 'sample-hobkin'
 
 const SECOND = 1000
@@ -36,7 +36,7 @@ export function sampleSchedules(now: number): readonly AgentSchedule[] {
     {
       id: 'sample:preview',
       owner: { kind: 'main' },
-      ownerTitle: 'hobkin',
+      ownerTitle: 'Hobkin',
       name: 'Preview is up',
       does: 'shell',
       command: 'curl -fsS https://preview.storefront.invalid/health',
@@ -84,7 +84,7 @@ export function sampleSchedules(now: number): readonly AgentSchedule[] {
       // A daily one its agent gave no end and no cap on wakes (056, 2026-11-24).
       id: 'sample:nightly',
       owner: { kind: 'main' },
-      ownerTitle: 'hobkin',
+      ownerTitle: 'Hobkin',
       name: 'Check the nightly export',
       does: 'shell',
       command: 'bin/export-status --last',
@@ -99,7 +99,7 @@ export function sampleSchedules(now: number): readonly AgentSchedule[] {
     {
       id: 'sample:flaky',
       owner: { kind: 'main' },
-      ownerTitle: 'hobkin',
+      ownerTitle: 'Hobkin',
       name: 'Rerun the flaky test',
       does: 'shell',
       command: 'pnpm test --filter checkout -- --grep "applies the coupon"',

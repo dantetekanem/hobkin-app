@@ -334,7 +334,7 @@ test('pairs a test by file and symbol and leaves ambiguous tests unpaired', asyn
   })
   assert.deepEqual([...pairTests(bySymbol)], [['u3', 'u1']])
 
-  // A test file named after its folder and module, as hobkin names them: `cli-doing.test.mjs` for `src/cli/doing.mjs`.
+  // A test file named after its folder and module, as Hobkin names them: `cli-doing.test.mjs` for `src/cli/doing.mjs`.
   const byPrefixedName = await unitsOf({
     'src/cli/doing.mjs': [null, 'export function doingAfter(previous) {\n  return previous;\n}\n'],
     'src/cli/other.mjs': [null, 'export function unrelated() {\n  return 1;\n}\n'],

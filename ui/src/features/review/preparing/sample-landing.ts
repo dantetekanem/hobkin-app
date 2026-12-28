@@ -43,7 +43,7 @@ export function sampleLandings(clock: () => number = Date.now) {
         state: 'ready',
         head: change.head,
         preparedAt: PREPARED_AT,
-        // The review's own ratings at the commit it was built for, and hobkin's own scored run's.
+        // The review's own ratings at the commit it was built for, and Hobkin's own scored run's.
         needs: [sampleChangeNeeds(change.head)],
         scores: SAMPLE_HOBKIN_SCORES,
         ...(landing ? { landing } : {}),

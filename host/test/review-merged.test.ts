@@ -12,7 +12,7 @@ import { changeSource, pullSource } from '../src/review/sources.ts'
 import { reviewStore } from '../src/review/store.ts'
 import { temporaryDirectory } from './support.ts'
 
-/** A project with main and a finished hobkin branch on it. Only this test's folders are touched. */
+/** A project with main and a finished Hobkin branch on it. Only this test's folders are touched. */
 function project(t: TestContext) {
   const repo = join(temporaryDirectory(t), 'repo')
   mkdirSync(repo)
@@ -60,7 +60,7 @@ test('a finished change that merges gets no more AI review: the one under way st
     work: () => ({ workAction: async () => ({}) }),
     card: () => null,
     head: () => head,
-    // hobkin's own records: a change it merged, whether on the review's yes or from its card on the Work screen.
+    // Hobkin's own records: a change it merged, whether on the review's yes or from its card on the Work screen.
     landing: (target) => (landed.has(reviewIdOf(target)) ? merged : null),
     assessments,
   })

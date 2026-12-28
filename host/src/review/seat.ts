@@ -60,13 +60,13 @@ export interface ReviewSeat {
   root: string
   /** Change reviews run, with the real models. Otherwise the host prepares graphs alone, and nothing is spent. */
   live: boolean
-  /** hobkin's data folder. Throws, with the reason, while hobkin is not open in this host. */
+  /** Hobkin's data folder. Throws, with the reason, while Hobkin is not open in this host. */
   data: () => string
   /** Work mode as the Work screen has it, with the finished changes. */
   work: () => WorkState | null
   /**
-   * hobkin's work actions, and its way to show its chat again after a line was posted for it. Throws, with the reason,
-   * while hobkin is not open in this host.
+   * Hobkin's work actions, and its way to show its chat again after a line was posted for it. Throws, with the reason,
+   * while Hobkin is not open in this host.
    */
   app: () => { workAction(action: string, slug?: unknown, value?: unknown, extra?: unknown): Promise<unknown>; requestRefresh?(): void }
   runtime: () => Promise<PiModelRuntime | undefined>
@@ -83,16 +83,16 @@ export interface ReviewSeat {
 
 const finishedIn = (work: WorkState | null): FinishedChange[] => (work?.finished ?? []).flatMap((group) => group.changes)
 
-/** Item states in which hobkin's work on an item is back in the queue or running (`runnableStates` in hobkin's store), and those of finished work. */
+/** Item states in which Hobkin's work on an item is back in the queue or running (`runnableStates` in Hobkin's store), and those of finished work. */
 const WORKING = ['open', 'doing', 'stuck']
 const FINISHED = ['branch', 'pr']
-/** Item states of work hobkin closed: merged, declined from its card, dropped, or done another way. */
+/** Item states of work Hobkin closed: merged, declined from its card, dropped, or done another way. */
 const CLOSED = ['merged', 'declined', 'dropped', 'done']
 
-/** The folders hobkin keeps its projects in: the one each was chosen from, or hobkin's own copy of it. */
+/** The folders Hobkin keeps its projects in: the one each was chosen from, or Hobkin's own copy of it. */
 const projectFolders = (data: string) => readProjects(data).map((project) => project.path ?? paths(data, project.slug).clone)
 
-/** gh as git's way to sign in to GitHub, the way `gh auth setup-git` would set it, for hobkin's own clones only. */
+/** gh as git's way to sign in to GitHub, the way `gh auth setup-git` would set it, for Hobkin's own clones only. */
 function ghCredentialHelper(): string | null {
   const gh = findGh()
   return gh ? `!${JSON.stringify(gh)} auth git-credential` : null
@@ -150,7 +150,7 @@ function codeHostsSeat(seat: ReviewSeat) {
       return undefined
     }
   }
-  /** The review tree a named host keeps of its own, used in place of hobkin's worktree. */
+  /** The review tree a named host keeps of its own, used in place of Hobkin's worktree. */
   const treeOf = (target: ReviewTarget) => (target.kind === 'pull' && target.host ? (quietHostOf(target.host)?.tree ?? null) : null)
   // People found by the home's lookup, kept in its client folder (entry 27).
   const find = peopleFinder({ file: () => join(seat.data(), 'client', 'people.json'), lookup: () => known().people })
@@ -166,15 +166,15 @@ export const refreshFacts = new WeakMap<Reviews, (id: string) => Promise<Refresh
 
 export function hostReviews(seat: ReviewSeat): Reviews {
   const hosts = codeHostsSeat(seat)
-  // This side learns the named hosts' pages at once, when hobkin is open, so their pull requests read as reviews.
+  // This side learns the named hosts' pages at once, when Hobkin is open, so their pull requests read as reviews.
   try {
     seat.data()
     hosts.named()
   } catch {
-    // hobkin is not open yet: they are learned the first time the file is read.
+    // Hobkin is not open yet: they are learned the first time the file is read.
   }
   const find = (slug: string, item: string) => finishedIn(seat.work()).find((change) => change.slug === slug && change.item === item) ?? null
-  /** hobkin's data folder, or null while hobkin is not open in this host. */
+  /** Hobkin's data folder, or null while Hobkin is not open in this host. */
   const dataNow = () => {
     try {
       return seat.data()
@@ -182,21 +182,21 @@ export function hostReviews(seat: ReviewSeat): Reviews {
       return null
     }
   }
-  // hobkin's own rule: the folder the project was chosen from, or hobkin's own copy of it.
+  // Hobkin's own rule: the folder the project was chosen from, or Hobkin's own copy of it.
   const repoOf = (slug: string) => {
     const data = seat.data()
     const repo = readProject(data, slug)?.path ?? paths(data, slug).clone
     return existsSync(repo) ? repo : null
   }
-  // hobkin says in its chat when a review is ready, with no model turn. Only a live host tells it, as only a live host
-  // runs change reviews; the scripted one keeps hobkin's chat as it is.
+  // Hobkin says in its chat when a review is ready, with no model turn. Only a live host tells it, as only a live host
+  // runs change reviews; the scripted one keeps Hobkin's chat as it is.
   const noticeOptions = { data: seat.data, refresh: () => seat.app().requestRefresh?.(), log: seat.log }
   const tell = seat.live ? chatTeller(noticeOptions) : undefined
   const describe = (target: ReviewTarget) => {
     const change = target.kind === 'change' ? find(target.slug, target.item) : null
     return change && { title: change.title, project: change.project }
   }
-  // The branch each project merges into, as hobkin finds it with git and no network, kept once found.
+  // The branch each project merges into, as Hobkin finds it with git and no network, kept once found.
   const into = new Map<string, string>()
   const intoOf = async (repo: string) => {
     if (!into.has(repo)) into.set(repo, await defaultBranch(repo))
@@ -238,7 +238,7 @@ export function hostReviews(seat: ReviewSeat): Reviews {
     }
     return { state: 'refreshing', ...(at ? { at } : {}), ...(branch ? { into: branch } : {}), message }
   }
-  /** Whether a pull request is one of hobkin's changes opened, as its items say, whatever state each is in. Null while hobkin cannot be read. */
+  /** Whether a pull request is one of Hobkin's changes opened, as its items say, whatever state each is in. Null while Hobkin cannot be read. */
   const ownPull = (target: PullTarget, mergeHead?: string): boolean | null => {
     try {
       const data = seat.data()
@@ -268,7 +268,7 @@ export function hostReviews(seat: ReviewSeat): Reviews {
       return false // Work has not opened in this host yet.
     }
   }
-  /** Where hobkin's own work on a finished change stands, for what hobkin does when its AI review says risky (spec 032, A37). */
+  /** Where Hobkin's own work on a finished change stands, for what Hobkin does when its AI review says risky (spec 032, A37). */
   const ownWork = (target: Extract<ReviewTarget, { kind: 'change' }>): RiskWork | null => {
     const data = seat.data()
     const project = readProject(data, target.slug)
@@ -278,7 +278,7 @@ export function hostReviews(seat: ReviewSeat): Reviews {
     const at = WORKING.includes(item.state) ? 'working' : FINISHED.includes(item.state) ? 'finished' : 'over'
     return { at, head: change?.head ?? null, left: change?.left ?? null, held: whyProjectWaits(data, project) }
   }
-  // A pull request is reviewed on this Mac: in the user's clone of its repository, else in a clone of hobkin's own.
+  // A pull request is reviewed on this Mac: in the user's clone of its repository, else in a clone of Hobkin's own.
   const checkout = seat.gh ? pullCheckout({ root: seat.root, folders: () => projectFolders(seat.data()), gh: seat.gh, credentialHelper: ghCredentialHelper(), hostOf: hosts.hostOf }) : undefined
   /** Synchronous Work project slug lookup for read-only exact-head property verification evidence. */
   const propertySlugOf = (target: ReviewTarget): string | null => {
@@ -309,18 +309,18 @@ export function hostReviews(seat: ReviewSeat): Reviews {
         run: async (request) => {
           // Each model call's tokens are kept beside the review it is for (spec 058).
           const model = piModelRunner({ root: seat.root, data: seat.data, runtime: seat.runtime, onAgentRequestFailure: seat.onAgentRequestFailure, onUsage: (call) => recordUsage(request.out, call) })
-          // hobkin's TLC runs at the head of the change's models, which the Reviewer weighs like tests that ran (050-tla-proofs).
+          // Hobkin's TLC runs at the head of the change's models, which the Reviewer weighs like tests that ran (050-tla-proofs).
           const modelChecks = await reviewModelChecks(request, { data: seat.data, log: seat.log })
-          // What hobkin's readiness record says of the project's monitoring and its way back, for the visibility rating (spec 058).
+          // What Hobkin's readiness record says of the project's monitoring and its way back, for the visibility rating (spec 058).
           const monitoring = request.target.kind === 'change' ? projectMonitoring(seat, request.target.slug) : undefined
           const tries = triesOf(seat.work()?.yolo?.rules)
-          // A named code host's checks are read through its own API, as the code host file names it. hobkin's own change
+          // A named code host's checks are read through its own API, as the code host file names it. Hobkin's own change
           // whose branch has a pull request has its CI read through that pull request, at the change's commit (spec 087).
           const linked = request.target.kind === 'change' ? targetOfReviewId(find(request.target.slug, request.target.item)?.pr ?? '') : null
           const ciTarget = request.target.kind === 'pull' ? request.target : linked?.kind === 'pull' ? linked : null
           const hostedChecks = ciTarget ? await pullChecks({ target: ciTarget, head: request.head, gh: seat.gh, apiOf: hosts.apiOf }) : undefined
           // How much of the project's checks the review runs itself (spec 098): the project's own choice, else Work's.
-          // A review of no project hobkin knows checks as all of Work does.
+          // A review of no project Hobkin knows checks as all of Work does.
           const data = dataNow()
           const project = data ? await projectOfReview(data, request.target).catch(() => null) : null
           const checks = data ? reviewChecks(data, project) : 'again'
@@ -328,7 +328,7 @@ export function hostReviews(seat: ReviewSeat): Reviews {
           const result = await changeReview({ ...request, model, modelChecks, checkModel: checkerForReview(request.target, seat.data), verifyCoverage: request.target.kind === 'change', ...(propertyChecks.length ? { propertyChecks: { head: request.head, rows: propertyChecks } } : {}), ...(hostedChecks ? { hostedChecks } : {}), ...(checks === 'again' ? {} : { checks }), ...(monitoring ? { monitoring } : {}), ...(tries ? { ratingTries: tries } : {}) })
           for (const problem of result.problems) seat.log?.(`Change review at ${request.head.slice(0, 7)}: ${problem}`)
           // What it learned of the project's test files at this commit is kept by content, whatever the choice, so no
-          // other reader runs it again. Without a project hobkin can name, nothing is kept.
+          // other reader runs it again. Without a project Hobkin can name, nothing is kept.
           if (data && project) await keepEvidence({ root: data, project, cwd: request.cwd, head: request.head, graph: result.graph, ...(hostedChecks ? { hostedChecks } : {}), ...(seat.log ? { log: seat.log } : {}) })
           return { units: result.units, storyBy: result.storyBy, answer: result.answer }
         },
@@ -338,7 +338,7 @@ export function hostReviews(seat: ReviewSeat): Reviews {
           const about = describe(target)
           const named = target.kind === 'change' ? { title: target.item, project: target.slug } : { title: `#${target.number}`, project: `${target.owner}/${target.repo}` }
           void tell?.({ id: reviewIdOf(target), kind: target.kind, title: request?.title ?? about?.title ?? named.title, project: request?.project ?? about?.project ?? named.project, head, at: summary.at, summary })
-          // Risky on hobkin's own change: an agent goes back to make it safe, or the user hears what is left (A37, A38).
+          // Risky on Hobkin's own change: an agent goes back to make it safe, or the user hears what is left (A37, A38).
           void reviews.settleRisk(reviewIdOf(target))
         },
         log: seat.log,
@@ -353,7 +353,7 @@ export function hostReviews(seat: ReviewSeat): Reviews {
     const kept = (seat.work()?.workload as { reviewsPerProject?: unknown } | undefined)?.reviewsPerProject
     return Number.isInteger(kept) && (kept as number) >= 1 ? (kept as number) : undefined
   }
-  /** Whether hobkin's agent works on a change again: its item is back in the queue or running. */
+  /** Whether Hobkin's agent works on a change again: its item is back in the queue or running. */
   const backAtWork = (target: Extract<ReviewTarget, { kind: 'change' }>) => {
     const item = readItems(seat.data(), target.slug).find((entry) => entry.id === target.item)
     return item != null && WORKING.includes(item.state)
@@ -367,7 +367,7 @@ export function hostReviews(seat: ReviewSeat): Reviews {
   const carry = assessments
     ? async (target: Extract<ReviewTarget, { kind: 'change' }>, head: string) => {
         const repo = repoOf(target.slug)
-        if (!repo) return { carried: false as const, why: `hobkin knows no folder for the project ${target.slug}.` }
+        if (!repo) return { carried: false as const, why: `Hobkin knows no folder for the project ${target.slug}.` }
         const data = dataNow()
         const linked = targetOfReviewId(find(target.slug, target.item)?.pr ?? '')
         return carryReview({
@@ -385,7 +385,7 @@ export function hostReviews(seat: ReviewSeat): Reviews {
         })
       }
     : undefined
-  /** Whether hobkin closed a change without a merge or merged it, or no longer has it: its items say so. */
+  /** Whether Hobkin closed a change without a merge or merged it, or no longer has it: its items say so. */
   const closed = (target: Extract<ReviewTarget, { kind: 'change' }>) => {
     const item = readItems(seat.data(), target.slug).find((entry) => entry.id === target.item)
     return !item || CLOSED.includes(item.state)
@@ -432,7 +432,7 @@ export function hostReviews(seat: ReviewSeat): Reviews {
     ...(CARRIES_REVIEWS && carry ? { carry } : {}),
     keepCurrent,
     ratingTries: () => triesOf(seat.work()?.yolo?.rules),
-    // A finished review's ratings go to hobkin through its one door, so YOLO mode reads the numbers the user sees (spec 063).
+    // A finished review's ratings go to Hobkin through its one door, so YOLO mode reads the numbers the user sees (spec 063).
     graded: (target, head, needs) => void grades.send(target, needs, head).catch((error: unknown) => seat.log?.(`Grades of ${reviewIdOf(target)} could not be sent: ${error instanceof Error ? error.message : String(error)}`)),
     backAtWork,
     finishedAt: finishTimes(repoOf, { data: seat.data, ...(seat.log ? { log: seat.log } : {}) }),
@@ -440,7 +440,7 @@ export function hostReviews(seat: ReviewSeat): Reviews {
     describe,
     landing,
     ownPull,
-    // Only a live host sends hobkin's agent back to a change its AI review found risky, as only a live host reviews.
+    // Only a live host sends Hobkin's agent back to a change its AI review found risky, as only a live host reviews.
     ...(seat.live ? { ownWork } : {}),
     candidateGap: async (target, head) => {
       const change = find(target.slug, target.item)
@@ -452,7 +452,7 @@ export function hostReviews(seat: ReviewSeat): Reviews {
     // planned() already read the live commit. Check its destination once per preview or confirmation.
     merging: async (target, { reviewed, current, pr }) => {
       const repo = repoOf(target.slug)
-      if (!repo) throw new Error(`hobkin knows no folder for the project ${target.slug}.`)
+      if (!repo) throw new Error(`Hobkin knows no folder for the project ${target.slug}.`)
       return mergePlan({ repo, into: await intoOf(repo), reviewed, current, pr })
     },
     onReady: ({ target, review, at }) => void tell?.({ id: reviewIdOf(target), kind: target.kind, title: review.change.title, project: review.change.project, head: review.change.head, at }),
@@ -486,7 +486,7 @@ export function hostReviews(seat: ReviewSeat): Reviews {
     head: (target) => (target.kind === 'change' ? (find(target.slug, target.item)?.head ?? null) : null),
     card: (slug, item) => {
       const change = find(slug, item)
-      // hobkin's scores as ratings travel beside the card's words (`HobkinScoring` in host/src/work.ts).
+      // Hobkin's scores as ratings travel beside the card's words (`HobkinScoring` in host/src/work.ts).
       const hobkinNeeds = readNeeds((change?.scoring as { needs?: unknown } | null | undefined)?.needs) ?? null
       return change && { landing: change.landing, yes: change.yes, branch: change.branch, pr: change.pr, scores: change.scoring ?? null, hobkinNeeds, stack: change.stack ?? null, code: codeOf({ behind: change.behind, conflict: change.conflict, base: intoNow(slug) }) }
     },
@@ -529,7 +529,7 @@ export function hostReviews(seat: ReviewSeat): Reviews {
     if (target.kind === 'change') {
       const change = find(target.slug, target.item)
       const title = change?.title ?? built?.title
-      if (!title && !merged) throw new Unavailable(`hobkin has no finished change ${target.slug}/${target.item} to split.`)
+      if (!title && !merged) throw new Unavailable(`Hobkin has no finished change ${target.slug}/${target.item} to split.`)
       const opened = change?.pr ? targetOfReviewId(change.pr) : null
       return {
         title: title ?? target.item,
@@ -545,7 +545,7 @@ export function hostReviews(seat: ReviewSeat): Reviews {
       }
     }
     const head = status.head ?? built?.head ?? null
-    if (!built && !merged) throw new Unavailable('This pull request has not been read yet, so hobkin does not know its change. Prepare its review first.')
+    if (!built && !merged) throw new Unavailable('This pull request has not been read yet, so Hobkin does not know its change. Prepare its review first.')
     const folder = head && checkout ? await checkout.repoFor(target, head).catch(() => null) : null
     return {
       title: built?.title ?? `#${target.number}`,
@@ -567,8 +567,8 @@ export function hostReviews(seat: ReviewSeat): Reviews {
 }
 
 /**
- * What hobkin's readiness record says of a project's monitoring and its way back, in the lines the Reviewer is handed,
- * or undefined when hobkin has no record of it. One that cannot be read is no monitoring known, and the log says why.
+ * What Hobkin's readiness record says of a project's monitoring and its way back, in the lines the Reviewer is handed,
+ * or undefined when Hobkin has no record of it. One that cannot be read is no monitoring known, and the log says why.
  */
 function projectMonitoring(seat: { data: () => string; log?: (line: string) => void }, slug: string): string[] | undefined {
   try {
@@ -661,12 +661,12 @@ function keepCleaning(
   cleaning.set(seat.root, { first, every, guard })
 }
 
-/** The states hobkin files a finished change under (`FINISHED` in hobkin's `src/cli/work/metrics.mjs`). */
+/** The states Hobkin files a finished change under (`FINISHED` in Hobkin's `src/cli/work/metrics.mjs`). */
 const FINISHED_STATES = ['branch', 'pr']
 
 /**
- * When hobkin finished each item of a project: the time of its last arrival among the finished changes, from the
- * project's item log, as hobkin's own metrics count it. A write after that, such as a note or a score, does not move
+ * When Hobkin finished each item of a project: the time of its last arrival among the finished changes, from the
+ * project's item log, as Hobkin's own metrics count it. A write after that, such as a note or a score, does not move
  * it. Read again only when the log changed.
  */
 function itemFinishes(data: () => string) {
@@ -701,9 +701,9 @@ function itemFinishes(data: () => string) {
 }
 
 /**
- * When each change finished, for its line's clock: when hobkin finished it, as its items say. Without that, when its
+ * When each change finished, for its line's clock: when Hobkin finished it, as its items say. Without that, when its
  * head commit was committed, as git says: an amended or rebased commit is new then, and a time after now is no clock.
- * Each commit is read once, in the background, and kept; until a time is known the line goes by hobkin's own time.
+ * Each commit is read once, in the background, and kept; until a time is known the line goes by Hobkin's own time.
  */
 export function finishTimes(repoOf: (slug: string) => string | null, { data, now = Date.now, log }: { data?: () => string; now?: () => number; log?: (line: string) => void } = {}) {
   const known = new Map<string, string | null>()
@@ -714,7 +714,7 @@ export function finishTimes(repoOf: (slug: string) => string | null, { data, now
       const finished = finishes(target.slug, target.item)
       if (finished) return finished
     } catch (error) {
-      log?.(`Reviews: when hobkin finished ${target.slug} ${target.item} could not be read from its items: ${said(error)}`)
+      log?.(`Reviews: when Hobkin finished ${target.slug} ${target.item} could not be read from its items: ${said(error)}`)
     }
     if (!head) return null
     const key = `${target.slug}\n${head}`
@@ -724,7 +724,7 @@ export function finishTimes(repoOf: (slug: string) => string | null, { data, now
     if (repo) {
       gitIn(repo, 'log', '-1', '--format=%cI', head).then(
         (at) => known.set(key, Number.isFinite(Date.parse(at)) && Date.parse(at) <= now() ? at : null),
-        (error: unknown) => log?.(`Reviews: when ${target.slug} ${head.slice(0, 7)} was committed could not be read, so its line goes by hobkin's time: ${said(error)}`),
+        (error: unknown) => log?.(`Reviews: when ${target.slug} ${head.slice(0, 7)} was committed could not be read, so its line goes by Hobkin's time: ${said(error)}`),
       )
     }
     return null
@@ -836,12 +836,12 @@ function reviewLink(id: string): string {
 }
 
 /**
- * The review commands, as the window runs them or as hobkin's agent does (`from`). Only the window's Review now is the
- * user's own and goes outside the line; hobkin's agent asks as the background does, in the line and the day's number.
+ * The review commands, as the window runs them or as Hobkin's agent does (`from`). Only the window's Review now is the
+ * user's own and goes outside the line; Hobkin's agent asks as the background does, in the line and the day's number.
  */
 export function reviewHandlers(reviews: Reviews, from: 'window' | 'hobkin' = 'window', pulls: () => KnownPulls | null = () => null): Pick<HostHandlers, ReviewCommand> {
   return {
-    // Asked for by the window or by hobkin, as against what the background prepares by itself. The code look asks for the
+    // Asked for by the window or by Hobkin, as against what the background prepares by itself. The code look asks for the
     // graph alone, with changeReview: false (spec 071).
     'review.prepare': ({ id, refresh, changeReview }) => refresh && from === 'window'
       ? reviews.refresh(id, changeReview)

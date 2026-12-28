@@ -83,7 +83,7 @@ test('a run whose turn ends while it keeps a live schedule waits with no process
   assert.equal(ended.status, 'completed', 'with no live schedule left the run ends');
   const elsewhere = await runHarness(request(t), { spawnProcess: fake(scheduling(params)), now: () => NOW });
   assert.equal(elsewhere.status, 'completed');
-  assert.match(elsewhere.text, /did not answer|not available/i, 'a run hobkin keeps no schedules for is told so');
+  assert.match(elsewhere.text, /did not answer|not available/i, 'a run Hobkin keeps no schedules for is told so');
 });
 
 test('a run given the schedule tools loads them and leaves out the Pi scheduler, and a helper has neither', async t => {
@@ -140,7 +140,7 @@ const notHere = { status: 'failed', cost: null, error: 'Not in this test.' };
 
 /**
  * A harness start the test ends with `end.resolve`: it takes messages while it runs, keeping each in `heard`, and ends
- * interrupted when hobkin closes.
+ * interrupted when Hobkin closes.
  */
 function heldCall(calls, request, options) {
   const call = { request, options, heard: [], end: Promise.withResolvers() };
@@ -195,7 +195,7 @@ test('a run is steered while it runs, started again while it waits, and told onc
   const [first] = calls;
   assert.equal(first.request.schedules, true, 'a session run is given the schedule tools');
   const made = await first.options.schedules.make({ name: 'Watch CI', every: '2m', note: 'Read the checks.' });
-  assert.match(made.text, /You may end your turn: hobkin starts a turn for you when it wakes you\./, 'a job that lives on hears it there');
+  assert.match(made.text, /You may end your turn: Hobkin starts a turn for you when it wakes you\./, 'a job that lives on hears it there');
   assert.match((await first.options.schedules.manage({ action: 'list' })).text, /Watch CI/);
 
   await app.tickAgentSchedules();
@@ -231,7 +231,7 @@ test('a run is steered while it runs, started again while it waits, and told onc
   assert.equal(calls.length, 3, 'told once');
 });
 
-test("a durable hobkin's wake starts a turn while it waits and is steered into the turn while it works, and its schedules end with it", async t => {
+test("a durable Hobkin's wake starts a turn while it waits and is steered into the turn while it works, and its schedules end with it", async t => {
   const h = home(t);
   const calls = [];
   const app = await h.open({ runHarness: async (request, options) => {
@@ -262,7 +262,7 @@ test("a durable hobkin's wake starts a turn while it waits and is steered into t
   assert.equal((await app.refresh()).agentSchedules[0].endedWhy, 'its agent ended');
 });
 
-test("a schedule a durable hobkin's turn makes with its tool is the hobkin's own, by its id, and stays listed through its later turns", async t => {
+test("a schedule a durable Hobkin's turn makes with its tool is the Hobkin's own, by its id, and stays listed through its later turns", async t => {
   const h = home(t);
   const calls = [];
   const app = await h.open({ runHarness: async (request, options) => {
@@ -288,13 +288,13 @@ test("a schedule a durable hobkin's turn makes with its tool is the hobkin's own
   assert.deepEqual(await listed(), owned, 'after it');
 });
 
-test("a durable hobkin started through a configured launcher schedules with its tool too, and the schedule is the hobkin's", async t => {
+test("a durable Hobkin started through a configured launcher schedules with its tool too, and the schedule is the Hobkin's", async t => {
   const h = home(t, { launcher: { command: ['fake-launcher', 'pi'] } });
   const invocations = [];
   const answers = [];
   const app = await h.open({ runHarness: async (request, options) => {
     if (request.purpose !== 'durable' || request.warm) return request.warm ? { status: 'warmed' } : notHere;
-    // The Pi the launcher starts has hobkin_schedule only when its arguments load hobkin's schedule extension.
+    // The Pi the launcher starts has hobkin_schedule only when its arguments load Hobkin's schedule extension.
     const invocation = buildInvocation(request);
     invocations.push(invocation);
     const hasTool = invocation.args.includes(scheduleExtension);
@@ -309,7 +309,7 @@ test("a durable hobkin started through a configured launcher schedules with its 
   const [{ command, args }] = invocations;
   assert.deepEqual([command, args[0]], ['fake-launcher', 'pi'], 'Pi starts through the launcher');
   const loaded = args.indexOf(scheduleExtension);
-  assert.equal(args[loaded - 1], '--extension', "hobkin's schedule tools are loaded");
+  assert.equal(args[loaded - 1], '--extension', "Hobkin's schedule tools are loaded");
   assert.equal(args.includes('--no-extensions'), false, "the launcher's Pi keeps the extensions it finds itself");
   assert.match(answers[0]?.text ?? '', /Scheduled/);
   const listed = (await app.refresh()).agentSchedules.map(({ name, owner, ownerTitle }) => [name, owner, ownerTitle]);

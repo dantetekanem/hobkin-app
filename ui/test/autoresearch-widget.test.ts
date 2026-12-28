@@ -14,7 +14,7 @@ const running = { command: './.auto/measure.sh', elapsed: '12s', at: 1000 }
 
 test('the widget shows what pi-autoresearch shows above the editor for each state of its loop', () => {
   const on = view()
-  assert.deepEqual(widgetFace(on, null, waiting), { kind: 'dashboard', log: on.log, running: null }, 'on with runs, even while the hobkin waits')
+  assert.deepEqual(widgetFace(on, null, waiting), { kind: 'dashboard', log: on.log, running: null }, 'on with runs, even while the Hobkin waits')
   assert.deepEqual(widgetFace(on, running, working), { kind: 'dashboard', log: on.log, running })
   const paused = view({ phase: 'paused' })
   assert.deepEqual(widgetFace(paused, running, working), { kind: 'paused', log: paused.log }, 'paused runs remain inspectable without showing a stale running experiment')

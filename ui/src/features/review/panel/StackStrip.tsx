@@ -171,7 +171,7 @@ function Arrow({ label, keys, layer, onGo, children }: { label: string; keys: st
 }
 
 /** "2 of 5", before the title of a row that lists a layer's review. Nothing for a review that is no layer. */
-export function LayerPlace({ reviewId, head, at }: { reviewId: string; head?: string | null; /** The place a frame of the list gives this layer, which counts the pull requests too: it wins over hobkin's own. */ at?: string | null }) {
+export function LayerPlace({ reviewId, head, at }: { reviewId: string; head?: string | null; /** The place a frame of the list gives this layer, which counts the pull requests too: it wins over Hobkin's own. */ at?: string | null }) {
   const { work } = useWorkView()
   const own = useMemo(() => layerPlaceOf((work?.finished ?? []).flatMap((group) => group.changes), reviewId, head), [work, reviewId, head])
   const place = at ?? own

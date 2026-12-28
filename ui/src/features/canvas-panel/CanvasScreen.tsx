@@ -9,7 +9,7 @@ import { CANVAS_TOP } from './rules.ts'
 import { useArrival } from './use-board.ts'
 
 /**
- * The main hobkin's canvas as a place of its own (`040-canvas-board`): the whole right side, its page or drawing starting
+ * The main Hobkin's canvas as a place of its own (`040-canvas-board`): the whole right side, its page or drawing starting
  * just below the floating menu, which holds its controls. Going to it puts the keyboard in it.
  */
 export function CanvasScreen() {

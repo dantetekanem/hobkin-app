@@ -20,7 +20,7 @@ const PLACES: Record<string, number> = {
   one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
 }
 /** Words that say "open that row", and nothing about which one. */
-const FILLER = new Set('a an the this that open show go to me my please let us lets see review reviews pr prs pull request requests change changes action actions item items decision decisions agent agents hobkin hobkins chat one about called named for on of with number'.split(' '))
+const FILLER = new Set('a an the this that open show go to me my please let us lets see review reviews pr prs pull request requests change changes action actions item items decision decisions agent agents Hobkin Hobkins chat one about called named for on of with number'.split(' '))
 
 const wordsOf = (text: string) => text.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').match(/[\p{L}\p{N}]+/gu) ?? []
 
@@ -59,7 +59,7 @@ function placeFor(row: VoiceScreenRow): VoicePlace {
 
 /**
  * Finds the place the user pointed at, from what is on their screen and nothing else. Null means the words do not
- * settle it, and hobkin has to think about it.
+ * settle it, and Hobkin has to think about it.
  */
 export function resolveVoicePlace(
   args: Record<string, unknown>,

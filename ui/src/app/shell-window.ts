@@ -496,7 +496,7 @@ export function mountedShell(page: Document, drawn: Drawn, reachable: (node: HTM
     }
     if (action.op === 'focus') {
       const active = (before.owner as HTMLElement).closest<HTMLElement>('[data-canvas-screen]')
-      const target = action.pane === 'chat' ? page.querySelector<HTMLElement>('[data-chat-side] [data-part="composer"] textarea[aria-label="Message hobkin"]') : action.pane === 'dock' ? rowOf('dock') :
+      const target = action.pane === 'chat' ? page.querySelector<HTMLElement>('[data-chat-side] [data-part="composer"] textarea[aria-label="Message Hobkin"]') : action.pane === 'dock' ? rowOf('dock') :
         action.pane === 'agent' ? [...(active?.querySelectorAll<HTMLElement>('[data-agent-input]') ?? [])].find(node => node.dataset.agentInput === view.openAgent && drawn(node)) : active
       if (!drawn(target) || !usable(target)) return
       if (action.pane === 'canvas' && (!isUiDriveScreen(before.screen) && !['project','digest','mind','world','proof','agent'].includes(before.screen))) return
@@ -506,7 +506,7 @@ export function mountedShell(page: Document, drawn: Drawn, reachable: (node: HTM
     }
     if (action.op === 'trail' && typeof action.index === 'number') {
       const active = page.activeElement
-      const retainedComposer = active?.matches('[data-chat-side] [data-part="composer"] textarea[aria-label="Message hobkin"]') ||
+      const retainedComposer = active?.matches('[data-chat-side] [data-part="composer"] textarea[aria-label="Message Hobkin"]') ||
         (view.screen === 'agent' && active?.getAttribute('data-agent-input') === view.openAgent && view.openAgent !== null)
       if ((active?.matches('input, textarea, [contenteditable="true"], iframe') && !retainedComposer) || before.focus === 'canvas' || before.focus === 'web-page') return
       const shown = shownTrail(view)
@@ -522,7 +522,7 @@ export function mountedShell(page: Document, drawn: Drawn, reachable: (node: HTM
       const active = page.activeElement
       // Main and agent composers keep their drafts outside the mounted screen. Other editors
       // may own an uncommitted draft. Never read their values to try to decide for them.
-      const retainedComposer = active?.matches('[data-chat-side] [data-part="composer"] textarea[aria-label="Message hobkin"]') ||
+      const retainedComposer = active?.matches('[data-chat-side] [data-part="composer"] textarea[aria-label="Message Hobkin"]') ||
         (view.screen === 'agent' && active?.getAttribute('data-agent-input') === view.openAgent && view.openAgent !== null)
       const reportBack = action.op === 'back' && view.screen === 'reports'
       const reportSeat = reportBack ? source() : null

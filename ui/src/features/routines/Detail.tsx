@@ -52,7 +52,7 @@ export interface DetailProps {
   zone: string
   /** Host data has the schedules only: the routine's runs, memory and reports are not supplied to this screen. */
   schedulesOnly?: boolean
-  /** What hobkin is doing for this routine now, and why it last refused, in its words. */
+  /** What Hobkin is doing for this routine now, and why it last refused, in its words. */
   pending?: Pending
   refused?: string
   onClose: () => void
@@ -175,7 +175,7 @@ export function Detail({ facts, data, now, zone, schedulesOnly = false, pending,
                 </span>
                 <span className="text-[14px]">{hold.reason}</span>
                 <span className="text-[12.5px] text-muted-foreground">
-                  After two runs in a row that got nowhere, hobkin waits a day before trying again, twice as long after each one that also gets nowhere, up to a week. Changing its time ends the wait, and Run now runs it anyway.
+                  After two runs in a row that got nowhere, Hobkin waits a day before trying again, twice as long after each one that also gets nowhere, up to a week. Changing its time ends the wait, and Run now runs it anyway.
                 </span>
               </Note>
             ) : null}
@@ -341,7 +341,7 @@ interface HeaderProps {
 /** Its name, its state, how often it runs, and its controls: on/off, See reports, Reply, and Run now. */
 function Header({ facts, now, titleId, pending, reportCount, onRun, onEnable, onReply, onSeeReports }: HeaderProps) {
   const { routine, state } = facts
-  // While hobkin turns it on or off, the switch shows where it is going.
+  // While Hobkin turns it on or off, the switch shows where it is going.
   const switchControl = useRef<HTMLElement>(null)
   const enabled = pending?.action === 'enable' ? pending.enabled : routine.enabled
 
@@ -375,7 +375,7 @@ function Header({ facts, now, titleId, pending, reportCount, onRun, onEnable, on
       </div>
       <div className="flex flex-wrap items-center gap-2.5">
         <label className="flex items-center gap-2 text-[13px] font-medium">
-          {/* It keeps the keyboard while hobkin works, so it is busy rather than disabled. */}
+          {/* It keeps the keyboard while Hobkin works, so it is busy rather than disabled. */}
           <Switch
             ref={switchControl}
             checked={enabled}
@@ -541,7 +541,7 @@ function TimeForm({ routine, now, onSave }: { routine: Routine; now: number; onS
     const saved: Routine = { ...rest, ...checked.value }
     const next = nextRun(saved, clearOf(now, null))
     setMessage({ kind: 'saving', text: 'Saving…' })
-    // hobkin checks it again as it checks every routine file, and says why when it will not write it.
+    // Hobkin checks it again as it checks every routine file, and says why when it will not write it.
     const refusal = await onSave(checked.value)
     if (refusal !== null) {
       setMessage({ kind: 'refused', text: refusal })

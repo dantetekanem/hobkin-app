@@ -118,7 +118,7 @@ function newPreview(seat: WorkInspectSeat, request: Extract<ProjectSetupRequest,
   const folder = look.folder
   const canonical = folder ? (folder === request.path ? look : exactLook(root, folder, ctx)) : look
   const blocker = !folder ? `Not a folder (${look.found}).` : canonical.folder !== folder ? 'The real path cannot be entered exactly.' : canonical.known || look.known ? 'Work already knows this folder.' : canonical.namesake || look.namesake ? 'Work already knows a project with this name.'
-    : !slugOf(basename(folder)) ? 'This folder has no eligible project name.' : request.kind === 'goal' && !request.wants?.trim() ? 'A goal needs your own directions.' : !HOBKIN_NEW_PROJECT.newProject ? 'This hobkin cannot register a project from here.' : null
+    : !slugOf(basename(folder)) ? 'This folder has no eligible project name.' : request.kind === 'goal' && !request.wants?.trim() ? 'A goal needs your own directions.' : !HOBKIN_NEW_PROJECT.newProject ? 'This Hobkin cannot register a project from here.' : null
   const effects = {
     register: !blocker,
     initializeGit: !blocker && !look.git,

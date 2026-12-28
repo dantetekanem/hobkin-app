@@ -7,7 +7,7 @@ import { useReports } from './store.ts'
 
 /**
  * Catch me up (069-report-catch-up), placed on Home beside the status chips whenever unread reports can be
- * summarised. Clicking starts a catch-up and shows hobkin's answer inline in place of the chip.
+ * summarised. Clicking starts a catch-up and shows Hobkin's answer inline in place of the chip.
  */
 export const CatchUpChip = memo(function CatchUpChip() {
   const sample = useReports((state) => state.sample)

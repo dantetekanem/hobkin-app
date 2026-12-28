@@ -3,7 +3,7 @@
 ## 2026-11-09
 
 - The map is a pure function in `ui/src/app/key-map.ts`. `ui/src/app/keys.ts` reads the page (where the keyboard is, whether the message is empty, which screens the menu shows) and carries out what the map returns.
-- The user first had Left and Right on an empty message change the screen, as hobkin's terminal app does, then asked for only Tab and Shift+Tab. The arrows are never taken now.
+- The user first had Left and Right on an empty message change the screen, as Hobkin's terminal app does, then asked for only Tab and Shift+Tab. The arrows are never taken now.
 - Escape is read in the bubble phase so that whatever holds the keyboard can use it first and call `preventDefault`.
 - The veil and the agents list are the frame's own, so the frame's command keys keep working inside them. Other dialogs, menus and lists keep every key.
 

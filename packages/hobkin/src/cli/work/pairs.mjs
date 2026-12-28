@@ -203,10 +203,10 @@ async function movePair(root, rows, now) {
 
 function startNewWork(root, now) {
   writeShip(root, { newWorkOn: localDay(now), said: null, saidProjects: [] });
-  return reply('New work can start until the end of today, and hobkin stays quiet about pairs until then.');
+  return reply('New work can start until the end of today, and Hobkin stays quiet about pairs until then.');
 }
 
-/** Carries out the answer, and only code calls this: a pair's rows come from the decision hobkin filed. */
+/** Carries out the answer, and only code calls this: a pair's rows come from the decision Hobkin filed. */
 export function answerPair(root, value, rows, now = Date.now()) {
   if (value === 'go') return movePair(root, rows, now);
   if (value === 'new') return startNewWork(root, now);

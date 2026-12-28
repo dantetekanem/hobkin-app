@@ -115,7 +115,7 @@ function visit(state: Pick<StoryState, 'seen' | 'reviewedStepIds'>, current?: St
 
 /**
  * Opens the story at its first step, every time (the user, 2026-11-12): a review closed and opened again starts from
- * step 1. What the reviewer saw and what drew in are kept. Only hobkin's cursor or a link names another place
+ * step 1. What the reviewer saw and what drew in are kept. Only Hobkin's cursor or a link names another place
  * (`followCursor`). Saved ids the review no longer has are dropped.
  */
 export function startStory(review: Story, saved?: StoredProgress | null): StoryState {

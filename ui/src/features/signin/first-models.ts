@@ -7,7 +7,7 @@ import { needsSignInCanvas } from '../chat/availability.ts'
 import { connectedLater } from './connect.ts'
 
 /**
- * What Connect a model says once a provider connected there, outside the first-run setup, gave hobkin its first model
+ * What Connect a model says once a provider connected there, outside the first-run setup, gave Hobkin its first model
  * (`017-model-tiers`, "The first models"): the host is asked to put a home that never chose a model on Pi's default for
  * that provider, and the screen stays up until the person has read what was set. `idle` once there is nothing to say.
  */

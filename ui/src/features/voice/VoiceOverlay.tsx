@@ -36,7 +36,7 @@ const sheetLeave: Transition = { duration: 0.42, ease: EASE_GLIDE }
 const orbArrive: Transition = { type: 'spring', duration: 0.96, bounce: 0.1, delay: 0.1 }
 const dockArrive: Transition = { duration: 0.62, ease: EASE_GLIDE, delay: 0.18 }
 
-/** Something hobkin does for the user while the line stays open. Talking never stops it, so it has its own way to. */
+/** Something Hobkin does for the user while the line stays open. Talking never stops it, so it has its own way to. */
 function WorkPill({ label, onCancel }: { label: string; onCancel: () => void }) {
   return (
     <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-400/45 bg-indigo-400/15 py-0.5 pl-2.5 pr-1 text-[12px] font-medium text-foreground">

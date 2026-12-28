@@ -4,7 +4,7 @@ import * as sdk from '@earendil-works/pi-coding-agent';
 import { describedIn, inWords, readInput, readsAgain, SEARCH_IN_WORDS, USE_TOOL, USE_TOOL_DESCRIPTION } from './use-tool.mjs';
 
 /**
- * The path hobkin loads with `--extension`, last, into every run with tools (`namingExtensions` in `harnesses.mjs`), and
+ * The path Hobkin loads with `--extension`, last, into every run with tools (`namingExtensions` in `harnesses.mjs`), and
  * that a user can name in Pi's own settings. A conversation starts with the tools every job uses. The rest wait: the
  * prompt lists them by name, `tool_search` loads them, and a script calls them at once. A model that would read the whole
  * conversation again after each load gets their instructions as words instead (`use-tool.mjs`). 103-lean-start.

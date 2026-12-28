@@ -13,15 +13,15 @@ version: 2
 
 Read this week's reports with `hobkin reports` and <their notes>. Say what shipped, what they unblocked and what slipped, each with the report or link that shows it. If the weekly plan named the outcome that matters most this week, start with how the week went against it.
 
-Then add the parts below. Run each `hobkin` command with `--home` set to hobkin's data folder, the part of `checkMemory.path` before `/checks/`.
+Then add the parts below. Run each `hobkin` command with `--home` set to Hobkin's data folder, the part of `checkMemory.path` before `/checks/`.
 
 - Days that were too full. Find the morning brief in `hobkin routines`, and read its reports from this week in `hobkin reports` by that `routineId`. Each has a load line, such as "About 6 of 8 hours are taken (75%).", and a day at 80% or more was too full. Name each such day with its line. A day with no brief is unknown, not a day that fit.
-- Decision load. From `hobkin telemetry questions --days 7`, the questions each day, in total and how many hobkin settled itself (`ended.settled`). From `hobkin telemetry interruptions --days 7`, the interruptions each day. From `hobkin telemetry presence --days 7`, when they were on. Questions should fall, so say whether they did against last week, from this routine's memory or `--days 14`. Keep this week's total in memory. Add the repeats from the same view's `repeats`. From the `scoreboard` in `hobkin telemetry --days 7`, give `answers.under3s` of `answers.total`: answers that fast may be rubber stamps.
+- Decision load. From `hobkin telemetry questions --days 7`, the questions each day, in total and how many Hobkin settled itself (`ended.settled`). From `hobkin telemetry interruptions --days 7`, the interruptions each day. From `hobkin telemetry presence --days 7`, when they were on. Questions should fall, so say whether they did against last week, from this routine's memory or `--days 14`. Keep this week's total in memory. Add the repeats from the same view's `repeats`. From the `scoreboard` in `hobkin telemetry --days 7`, give `answers.under3s` of `answers.total`: answers that fast may be rubber stamps.
 - From `hobkin telemetry autonomy`, report each class's change in overrides and undos since the counts you kept in memory last week, and keep this week's counts. Do not propose autonomy changes based on clean streaks.
 - Outward actions that would have been blocked. From `hobkin telemetry outward --days 7`, how many of each kind. This should be zero, so any count gets a line.
 - A quiet check or an unopened report does not mean the user should change a routine. Do not suggest stopping routines on that basis.
 
-`hobkin telemetry help` lists the views this hobkin has. When `autonomy` or `outward` is not among them yet, leave that part out and do not mention it. Do the same when the questions view has no `repeats` field yet.
+`hobkin telemetry help` lists the views this Hobkin has. When `autonomy` or `outward` is not among them yet, leave that part out and do not mention it. Do the same when the questions view has no `repeats` field yet.
 
 Change nothing. Do not turn a routine off, move a task class or answer an item. The user decides those.
 

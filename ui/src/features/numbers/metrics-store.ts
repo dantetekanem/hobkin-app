@@ -50,7 +50,7 @@ export interface MetricsStore {
 
 /**
  * A host older than `work.metrics` refuses it by name (`unknown-command`, `lib/host/refusal.ts`), and a host whose
- * hobkin is older than its numbers says so in the contract's own words. Either way no numbers come yet.
+ * Hobkin is older than its numbers says so in the contract's own words. Either way no numbers come yet.
  */
 export function isOlderHost(error: unknown): boolean {
   if (typeof error !== 'object' || error === null) return false

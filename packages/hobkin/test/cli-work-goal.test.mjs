@@ -12,7 +12,7 @@ import { prepareProjects, runReadiness, setYolo, setYoloProject, yoloView } from
 import { director } from './helpers/work-director.mjs';
 import { branched, git, repository } from './helpers/work-fixture.mjs';
 
-/** A goal's folder is a plain folder: no repository, nothing hobkin wrote. */
+/** A goal's folder is a plain folder: no repository, nothing Hobkin wrote. */
 function goalFolder(h, name = 'novel') {
   const folder = join(h.base, name);
   mkdirSync(folder);
@@ -242,7 +242,7 @@ test('every project has a repository of its own: a plain folder gets one whose f
   const second = await newProject(h.root, { path: code, wants: 'Keep it small.' });
 
   assert.equal(first.gitStarted, true);
-  assert.match(first.message, /hobkin started a git repository there/);
+  assert.match(first.message, /Hobkin started a git repository there/);
   assert.equal(second.gitStarted, true);
   for (const folder of [goal, code]) {
     assert.equal(git(folder, 'rev-parse', '--show-toplevel'), folder);
@@ -251,7 +251,7 @@ test('every project has a repository of its own: a plain folder gets one whose f
     assert.equal(git(folder, 'rev-list', '--count', 'HEAD'), '1');
   }
   assert.deepEqual(files(goal), ['lease.txt']);
-  assert.equal(started(goal), 'Hobkin|Start tracking papers with hobkin');
+  assert.equal(started(goal), 'Hobkin|Start tracking papers with Hobkin');
   assert.equal(readProject(h.root, 'tool').kind, undefined);
 });
 

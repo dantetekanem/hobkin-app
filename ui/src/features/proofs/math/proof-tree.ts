@@ -180,7 +180,7 @@ export function proofNote(run: Pick<ProofRun, 'outcome' | 'broken' | 'traceLengt
       tone: 'warn',
       title: 'Not counted: the proof ran without --strict',
       math: pickedStep?.label ?? 'tlapm --strict',
-      words: 'Without --strict, tlapm can call a step proved while its proof is missing, so hobkin counts none of these.',
+      words: 'Without --strict, tlapm can call a step proved while its proof is missing, so Hobkin counts none of these.',
     }
   }
 

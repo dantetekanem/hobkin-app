@@ -28,7 +28,7 @@ const startOfDay = time => {
 const nothingDone = () => ({ merged: 0, decided: 0, asked: 0 });
 
 /**
- * Each of the user's own days: work that merged, the questions and cards they answered, and the decisions hobkin asked of them. Answering is
+ * Each of the user's own days: work that merged, the questions and cards they answered, and the decisions Hobkin asked of them. Answering is
  * kept as a fact and is no win (075): the fewer decisions a day needed, the better.
  */
 function tallyByDay(root, since) {
@@ -105,13 +105,13 @@ const decisions = count => (count ? `${count} decision${count === 1 ? '' : 's'}`
 /** What made a day good, in sentences: what merged, and how few decisions it needed against the day before, when that was fewer. */
 export const winsWords = ({ merged, asked }, before) => [
   merged > 0 && `${merged} merged.`,
-  asked < before && `hobkin needed ${decisions(asked)} from you, down from ${before}.`,
+  asked < before && `Hobkin needed ${decisions(asked)} from you, down from ${before}.`,
 ].filter(Boolean).join(' ');
 
 const toldPath = root => join(root, 'runtime', 'wins-told.json');
 
 /**
- * One line for Chat about yesterday, the first time hobkin looks on a new day, so the cadence shows. The first look ever only remembers, and a day
+ * One line for Chat about yesterday, the first time Hobkin looks on a new day, so the cadence shows. The first look ever only remembers, and a day
  * that was not good says nothing.
  */
 export function yesterdayLine(root, now = Date.now()) {

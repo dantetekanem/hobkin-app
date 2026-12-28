@@ -16,7 +16,7 @@ test('turning on an entry that says enabled true leaves it as written', () => {
   assert.deepEqual(withEnabled(entry, true), entry)
 })
 
-test('fields hobkin does not know are kept as they are', () => {
+test('fields Hobkin does not know are kept as they are', () => {
   const entry = { url: 'https://api.githubcopilot.com/mcp/', exposure: 'deferred', toolExposure: { 'delete_*': 'hidden' } } as PiServerEntry
   assert.deepEqual(withEnabled(entry, false), { ...entry, enabled: false })
   assert.deepEqual(withEnabled(withEnabled(entry, false), true), entry)

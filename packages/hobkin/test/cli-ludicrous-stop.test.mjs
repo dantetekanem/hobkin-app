@@ -153,5 +153,5 @@ test('with no remote the branch stays local and the report says so', async t => 
   assert.equal(run.pr, null);
   assert.match(run.lines.at(-1), /no remote, so its branch stays on this computer and no pull request opened/);
   assert.deepEqual(host.calls, []);
-  assert.match(ludicrousReports(h.root)[0].body, /The compile agent wrote no report, so hobkin wrote this one/);
+  assert.match(ludicrousReports(h.root)[0].body, /The compile agent wrote no report, so Hobkin wrote this one/);
 });

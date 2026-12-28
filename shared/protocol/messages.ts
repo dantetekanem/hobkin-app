@@ -23,7 +23,7 @@ import type { WorkState } from './work.ts'
 /** JSON messages over one WebSocket. See _specs/000-product/architecture.md, "Protocol between UI and host". */
 export const PROTOCOL_VERSION = 1
 
-/** What hobkin takes as images in one message. */
+/** What Hobkin takes as images in one message. */
 export interface ImageLimits {
   /** How many images one message holds. */
   images: number
@@ -33,11 +33,11 @@ export interface ImageLimits {
 
 /** Who holds the home. One process owns a home at a time. */
 export type OwnerState = { startup?: { target: StartupTarget | null; receipt: StartupForceReceipt | null } } & (
-  /** hobkin is still opening. */
+  /** Hobkin is still opening. */
   | { state: 'opening' }
-  /** This host owns the home and hobkin is running in it. `limits` are hobkin's own, so the UI can refuse a file before sending it. */
+  /** This host owns the home and Hobkin is running in it. `limits` are Hobkin's own, so the UI can refuse a file before sending it. */
   | { state: 'live'; limits: ImageLimits }
-  /** hobkin could not open, or another process holds the home's lock and the host looks again until it lets go. */
+  /** Hobkin could not open, or another process holds the home's lock and the host looks again until it lets go. */
   | { state: 'failed'; message: string }
 )
 
@@ -59,7 +59,7 @@ export interface HelloMessage {
   reviewedScreens?: readonly ReviewedScreen[]
   type: 'hello'
   protocol: typeof PROTOCOL_VERSION
-  /** The folder hobkin's data lives in. */
+  /** The folder Hobkin's data lives in. */
   home: string
   /** `scripted` answers with canned replies and spends nothing. */
   model: 'scripted' | 'live'
@@ -96,7 +96,7 @@ export interface StateMessage {
   rev: number
   /** Forget everything held so far before applying this message. */
   reset?: true
-  /** Top-level keys of hobkin's snapshot that changed, with their new values. */
+  /** Top-level keys of Hobkin's snapshot that changed, with their new values. */
   set?: WireSnapshot
   /** Keys that left the snapshot. */
   unset?: string[]
@@ -118,11 +118,11 @@ export interface StateMessage {
   reviewedScreens?: readonly ReviewedScreen[]
   /** The MCP servers in Pi's configuration with their state, secrets hidden, whole, whenever any of it changed and with every reset. */
   integrations?: IntegrationsState
-  /** Work mode as the Work screen draws it, whole, whenever any of it changed and with every reset. Null once hobkin's snapshot has none. */
+  /** Work mode as the Work screen draws it, whole, whenever any of it changed and with every reset. Null once Hobkin's snapshot has none. */
   work?: WorkState | null
   /** The canvas panel: open or closed and the page it shows, whole, whenever it changed and with every reset. */
   canvas?: CanvasState
-  /** Each durable hobkin's canvas, by the hobkin's id, whole, whenever any changed and with every reset. `canvas` stays the main hobkin's. */
+  /** Each durable Hobkin's canvas, by the Hobkin's id, whole, whenever any changed and with every reset. `canvas` stays the main Hobkin's. */
   canvases?: Record<string, CanvasState>
   /** A one-shot instruction for the window (navigate or draft), sent only when it is new, never on a reset. */
   nudge?: Nudge
@@ -147,7 +147,7 @@ export interface TurnMessage {
   event: TurnEvent
 }
 
-/** The question hobkin is asking now, or null once it is answered, put off or timed out. Sent on every change and to each new connection. */
+/** The question Hobkin is asking now, or null once it is answered, put off or timed out. Sent on every change and to each new connection. */
 export interface AskMessage {
   type: 'ask'
   question: PendingQuestion | null
@@ -178,7 +178,7 @@ export type ResultMessage =
   | { type: 'result'; id: string; ok: true; value: unknown }
   | { type: 'result'; id: string; ok: false; error: { code: CommandFailure; message: string } }
 
-/** What the user is doing, for hobkin's presence rules. */
+/** What the user is doing, for Hobkin's presence rules. */
 export interface PresenceMessage {
   type: 'presence'
   /** The window has focus. */

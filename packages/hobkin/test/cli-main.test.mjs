@@ -104,7 +104,7 @@ test('the shipped CLI directly executes its shebang for a read-only command', t 
   });
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout, `hobkin ${version}\n`);
+  assert.equal(result.stdout, `Hobkin ${version}\n`);
   assert.equal(existsSync(join(home, '.hobkin')), false);
 });
 
@@ -240,8 +240,8 @@ test('version, --version and -v print the version in package.json, and the usage
   const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 
   for (const args of [['version'], ['--version'], ['-v']]) assert.equal(await main(args, h.output), 0);
-  assert.equal(h.output.text, `hobkin ${version}\n`.repeat(3));
+  assert.equal(h.output.text, `Hobkin ${version}\n`.repeat(3));
 
   await main(['--help'], h.output);
-  assert.match(h.output.text, new RegExp(`hobkin ${version.replaceAll('.', '\\.')}\\nUsage: hobkin`));
+  assert.match(h.output.text, new RegExp(`Hobkin ${version.replaceAll('.', '\\.')}\\nUsage: hobkin`));
 });

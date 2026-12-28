@@ -135,9 +135,9 @@ test('an agent no longer running says how it stands, and its time stops where it
   assert.deepEqual(standing(teams('lost', 'unknown')), { elapsed: '', doing: 'unknown · no report came', tone: 'quiet' })
 })
 
-test("a helper's row has what hobkin keeps of it: its model, level and tier, and how it stands", () => {
+test("a helper's row has what Hobkin keeps of it: its model, level and tier, and how it stands", () => {
   const running = helper('reader', 'running', { model: 'openai-codex/gpt-6-luna', thinking: 'high', modelSlot: 'mid', activeTool: 'read' })
-  // A legacy row keeps the times hobkin saw; an owned helper has none, so its row counts no time.
+  // A legacy row keeps the times Hobkin saw; an owned helper has none, so its row counts no time.
   const legacy = helper('old', 'stopped', { id: undefined, startedAt: NOW - 3_000, endedAt: NOW - 1_000 })
 
   assert.deepEqual(helperRow(running), {

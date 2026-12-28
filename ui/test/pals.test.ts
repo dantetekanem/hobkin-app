@@ -2,11 +2,11 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { SLEEP_AFTER_MS, crabMoodOf, palsState, restedLong } from '../src/avatar/pals.ts'
 
-test("the crab takes each of hobkin's moods as one of its own", () => {
+test("the crab takes each of Hobkin's moods as one of its own", () => {
   assert.equal(crabMoodOf('working'), 'working')
-  assert.equal(crabMoodOf('focused'), 'working', 'it taps its claws whenever hobkin works')
+  assert.equal(crabMoodOf('focused'), 'working', 'it taps its claws whenever Hobkin works')
   assert.equal(crabMoodOf('celebrating'), 'happy')
-  assert.equal(crabMoodOf('confused'), 'listening', 'it leans in when hobkin is puzzled')
+  assert.equal(crabMoodOf('confused'), 'listening', 'it leans in when Hobkin is puzzled')
   assert.equal(crabMoodOf('error'), 'sad')
   assert.equal(crabMoodOf('sleepy'), 'sleepy')
 })

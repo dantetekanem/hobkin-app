@@ -77,7 +77,7 @@ test('a moment that says nothing about the face changes nothing', () => {
 
 test('hello, thanks and a joke read the same in English and Portuguese', () => {
   const lines = [
-    ['hello', ['hi', 'Hello!', 'hey hobkin', 'good morning', 'oi', 'Olá', 'bom dia', 'boa noite!', 'e aí']],
+    ['hello', ['hi', 'Hello!', 'hey Hobkin', 'good morning', 'oi', 'Olá', 'bom dia', 'boa noite!', 'e aí']],
     ['love', ['thanks', 'Thank you!', 'thx', 'great job on this', 'obrigado', 'Obrigada!', 'valeu', 'muito bom', 'você mandou bem', 'parabéns']],
     ['wink', ['haha', 'hahaha nice one', 'kkk', 'kkkkk', 'lol', 'that was close :)', 'sure ;)', 'rsrs']],
     ['listening', ['fix the login page', 'hey can you please fix the login page when you get a moment today', 'no thanks', 'corrige a página de login', 'k', 'he said no']],

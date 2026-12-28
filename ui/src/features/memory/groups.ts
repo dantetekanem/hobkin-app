@@ -2,7 +2,7 @@ import { MEMORY_KINDS, MEMORY_NAME, type MemoryAuthor, type MemoryEntry, type Me
 
 /**
  * The Memory page's model (`057-shared-memory`): the memories by kind in the page's order with the newest change first,
- * the past ones apart, the counts, the search by words as hobkin's runtime does it, and what a row says of who added it
+ * the past ones apart, the counts, the search by words as Hobkin's runtime does it, and what a row says of who added it
  * and when. Pure, so it is tested without a window or a host.
  */
 
@@ -67,7 +67,7 @@ const newestFirst = (a: MemoryEntry, b: MemoryEntry) => changedAt(b) - changedAt
 export const searchWords = (query: string): string[] => query.toLowerCase().split(/\s+/).filter(Boolean)
 
 /**
- * How well a memory matches the words, as hobkin's runtime finds them: every word must be in its name, description or
+ * How well a memory matches the words, as Hobkin's runtime finds them: every word must be in its name, description or
  * text, and each adds 3 where it is in the name, 2 in the description and 1 in the text. Null when a word is in none.
  */
 export function scoreOf(memory: MemoryEntry, words: readonly string[]): number | null {
@@ -183,24 +183,24 @@ function dayWords(at: number, { now, timeZone }: WordsAt): string {
 }
 
 /**
- * Who an author is, in a few words: "you" only for the user's own change here, "hobkin", a durable hobkin's name, or
+ * Who an author is, in a few words: "you" only for the user's own change here, "Hobkin", a durable Hobkin's name, or
  * "another session (Claude Code)", whatever that session calls itself.
  */
 function whoOf(by: MemoryAuthor, from?: string): string {
   if (by.kind === 'user') return 'you'
-  if (by.kind === 'main') return 'hobkin'
-  if (by.kind === 'hobkin') return by.title ?? 'a hobkin'
+  if (by.kind === 'main') return 'Hobkin'
+  if (by.kind === 'hobkin') return by.title ?? 'a Hobkin'
   if (by.kind === 'outside') return by.title ? `another session (${by.title})` : 'another session'
   if (by.kind === 'suggested') return by.title ?? from ?? 'a run'
   return 'someone'
 }
 
-/** How it came to be: "From you", "From hobkin, in Chat", "From another session (Claude Code)", "Suggested by Morning check". */
+/** How it came to be: "From you", "From Hobkin, in Chat", "From another session (Claude Code)", "Suggested by Morning check". */
 function addedWords(memory: MemoryEntry): string | null {
   const by = memory.added?.by
   if (!by) return memory.added?.at ? 'Added' : null
   if (by.kind === 'suggested') return `Suggested by ${whoOf(by, memory.source?.from)}`
-  if (by.kind === 'main' && saidWords(memory) !== null) return 'From hobkin, in Chat'
+  if (by.kind === 'main' && saidWords(memory) !== null) return 'From Hobkin, in Chat'
   return `From ${whoOf(by)}`
 }
 
@@ -212,8 +212,8 @@ export function saidWords(memory: MemoryEntry): string | null {
 }
 
 /**
- * Where a memory came from and when, and who changed it last: "From hobkin, in Chat, Nov 2", "From another session
- * (Claude Code), Nov 15 · changed by hobkin, Nov 20". Null when the host said neither.
+ * Where a memory came from and when, and who changed it last: "From Hobkin, in Chat, Nov 2", "From another session
+ * (Claude Code), Nov 15 · changed by Hobkin, Nov 20". Null when the host said neither.
  */
 export function fromWords(memory: MemoryEntry, at: WordsAt): string | null {
   const addedTime = timeOf(memory.added?.at)

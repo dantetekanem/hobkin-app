@@ -1,14 +1,14 @@
 import type { AgentError, CloseAnswer, ReopenAnswer } from '#shared/remote/history.ts'
 import { visibleMetadata } from './principal.ts'
 
-/** An agent as hobkin keeps it, also after it ended. */
+/** An agent as Hobkin keeps it, also after it ended. */
 export interface KeptAgent {
   readonly state?: string
   readonly run?: string | null
 }
 
 export interface ClosingOptions {
-  /** As it is kept now. Undefined for an id hobkin does not have. */
+  /** As it is kept now. Undefined for an id Hobkin does not have. */
   kept: (id: string) => Promise<KeptAgent | undefined>
   /** Whether someone it started is still at work. They can outlive its own turn. */
   hasHelpersOut: (id: string, agent: KeptAgent) => boolean
@@ -29,7 +29,7 @@ export interface AgentClosing {
   reopen: (id: string) => Promise<ReopenAnswer>
 }
 
-/** Why hobkin does not open one again, by the code its runtime gives. */
+/** Why Hobkin does not open one again, by the code its runtime gives. */
 const REFUSED: Readonly<Record<string, AgentError>> = { STILL_CLOSING: 'closing', HOBKINS_FULL: 'full', SESSION_UNAVAILABLE: 'unavailable' }
 
 export function agentClosing({ kept, hasHelpersOut, end, reopen, shown }: ClosingOptions): AgentClosing {

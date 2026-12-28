@@ -1,6 +1,6 @@
 # Audit for spec 063: what stops YOLO mode, where grades come from
 
-Made on 2026-11-24, read-only. `[code]` was read in the code, `[inferred]` is reasoned from it, `[not seen]` could not be checked here. hobkin's files are in its `src/cli/work/` folder (called `hobkin` below, paths relative to that folder), then a separate checkout; the app's are in this repository. hobkin's checkout was on another session's branch and was only read. Nothing under `~/.hobkin` was read, so what the user's own project shows (nine changes waiting, three broken models) is taken from the user's words, not seen.
+Made on 2026-11-24, read-only. `[code]` was read in the code, `[inferred]` is reasoned from it, `[not seen]` could not be checked here. Hobkin's files are in its `src/cli/work/` folder (called `hobkin` below, paths relative to that folder), then a separate checkout; the app's are in this repository. Hobkin's checkout was on another session's branch and was only read. Nothing under `~/.hobkin` was read, so what the user's own project shows (nine changes waiting, three broken models) is taken from the user's words, not seen.
 
 ## 1. Every rule that can stop a merge
 
@@ -51,7 +51,7 @@ The user can change three of these rows from the YOLO page: the main switch, a p
 
 How a card says it: `whyItAsks` returns the first reason as a plain sentence (`yolo-pass.mjs:72-100`), so the page matches reasons by their text (`RATE_WHY` in `ui/src/features/work/yolo-page.ts`). No reason carries the name of a setting, because no setting exists for any of them but three.
 
-Section 1 was read from hobkin's working tree, which sits on another session's branch [code]; the line numbers are of that tree on 2026-11-24.
+Section 1 was read from Hobkin's working tree, which sits on another session's branch [code]; the line numbers are of that tree on 2026-11-24.
 
 ## 2. Where grades come from, and every way a change has none
 
@@ -59,12 +59,12 @@ Three things get called a grade, and only one is the five scores.
 
 | Source | When it runs | What it costs | Where kept | Who reads it |
 | --- | --- | --- | --- | --- |
-| hobkin's own scored run (`reviewAsked`, then `hobkin work item` with `review`) | by itself only when `reviewOnFinish` is on (default off, `store.mjs:433, 449`) or when YOLO mode is on and the project ready (`yolo.mjs:261-267`); at run end `director.mjs:930-944`, and as a sweep `closing.mjs:69-87`, two a pass (`closing.mjs:16`); on the user's ask `controls.mjs:479-493` | A whole agent run with tools, counted in hobkin's tokens and day budget; it runs `agentic_code_review` twice and up to three skills and commits fixes (`prompts/work-do.md:49`; `_specs/058-review-turns-and-ratings/notes.md` section 10.2) | `item.review` in the work item, written only from the run marked `reviewAsked` (`commands.mjs:335-338, 440`), with the five scores, a kind and the head | YOLO mode (`yolo-pass.mjs:82-97`), the landing rows (`reads.mjs:304`), the window as "hobkin's own" (`host/src/work.ts:336`, `host/src/review/seat.ts:387`) |
+| Hobkin's own scored run (`reviewAsked`, then `hobkin work item` with `review`) | by itself only when `reviewOnFinish` is on (default off, `store.mjs:433, 449`) or when YOLO mode is on and the project ready (`yolo.mjs:261-267`); at run end `director.mjs:930-944`, and as a sweep `closing.mjs:69-87`, two a pass (`closing.mjs:16`); on the user's ask `controls.mjs:479-493` | A whole agent run with tools, counted in Hobkin's tokens and day budget; it runs `agentic_code_review` twice and up to three skills and commits fixes (`prompts/work-do.md:49`; `_specs/058-review-turns-and-ratings/notes.md` section 10.2) | `item.review` in the work item, written only from the run marked `reviewAsked` (`commands.mjs:335-338, 440`), with the five scores, a kind and the head | YOLO mode (`yolo-pass.mjs:82-97`), the landing rows (`reads.mjs:304`), the window as "Hobkin's own" (`host/src/work.ts:336`, `host/src/review/seat.ts:387`) |
 | Change Review's ratings (spec 058) | in a repository's line: 3 current, 20 background a day, 48 hours before the longest wait is taken (`host/src/review/turns.ts:49-53`); the user's own Review now outside the line | One Reviewer call at high thinking, prompt up to 100,000 characters (about 25,000 tokens), and one fast checker (`_specs/058-review-turns-and-ratings/notes.md` section 3) | `needs` inside the review's `graph.json` (`host/src/review/assessment.ts:1030-1039`), checked and capped by `packages/change-review/src/needs.ts` | The review panel, its row in AI Reviews, the YOLO page's rows named as the review's (`ui/src/features/work/yolo-page.ts:432`). Not YOLO mode |
 | The safety grade (an A to F merge grade from pi-auto-review) and `quality` | pi-auto-review's own files (`grades.mjs`), and what the scored run writes | none of its own | `item.quality`, files under pi's auto-review folder | The landing walk (`reads.mjs:381`, `heldByItsGrade`), not the five scores |
-| hobkin's own TLA+ runs at the head | after each survey, one at a time (`proof-checks.mjs:110-120`), and weekly on the default branch (`126-140`) | A local TLC run | `proofs/<id>/result.json` | They replace the proof score's evidence and cap it at 3 when a model broke (`classified.mjs:66-77`) |
+| Hobkin's own TLA+ runs at the head | after each survey, one at a time (`proof-checks.mjs:110-120`), and weekly on the default branch (`126-140`) | A local TLC run | `proofs/<id>/result.json` | They replace the proof score's evidence and cap it at 3 when a model broke (`classified.mjs:66-77`) |
 
-Why the AI review's grades do not count in YOLO mode, today [code]: nothing carries them to the runtime. The host never calls `updateItem` on a work item (a search of `host/src` finds the call only in a type file, `hobkin-issues.d.ts:38`). The runtime reads `item.review`, which only the scored run writes. The YOLO page's own words say it: "YOLO mode goes by hobkin's own scored run, not this one" and "not scored by hobkin" (`yolo-page.ts:432, 464`), and spec 058 left this as the user's call (its open questions).
+Why the AI review's grades do not count in YOLO mode, today [code]: nothing carries them to the runtime. The host never calls `updateItem` on a work item (a search of `host/src` finds the call only in a type file, `hobkin-issues.d.ts:38`). The runtime reads `item.review`, which only the scored run writes. The YOLO page's own words say it: "YOLO mode goes by Hobkin's own scored run, not this one" and "not scored by Hobkin" (`yolo-page.ts:432, 464`), and spec 058 left this as the user's call (its open questions).
 
 Every way a change ends with no grades [code unless marked]:
 
@@ -77,7 +77,7 @@ Every way a change ends with no grades [code unless marked]:
 7. A review built before ratings existed has a `graph.json` with no `needs`, so `engineNeeds` returns nothing (`ratings.ts:36-40`). It stays unrated until rebuilt. [code]
 8. Scores for an older commit: `scoresHoldAt` accepts the exact head, or a commit whose code the head still has (`proofs.mjs:123`, `sameCodeAs` `proofs.mjs:112-117`). Anything else reads "its scores are for an older commit" (`yolo-pass.mjs:88`). A scored run that fixes things moves the head, so the Change Review built for the old head is outdated, and a pull request is at a commit its review did not read (`yolo-pass.mjs:86-87`).
 9. Finished work whose run left a note is never prepared by itself: the host filters the `left` group out (`host/src/work-items.ts:217-219`). [code]
-10. A pull request that is not a work item: only the three `reviewPulls` choices start a review (`host/src/review/seat.ts:605-640`), default `none` (`store.mjs:450`). Such a pull request is not in YOLO mode's reach at all, since only hobkin's own items merge (`yolo-pulls.mjs:61, 231`). [code]
+10. A pull request that is not a work item: only the three `reviewPulls` choices start a review (`host/src/review/seat.ts:605-640`), default `none` (`store.mjs:450`). Such a pull request is not in YOLO mode's reach at all, since only Hobkin's own items merge (`yolo-pulls.mjs:61, 231`). [code]
 11. A branch that only edits Markdown has nothing to rate: `changesOnlyDocs` (`director.mjs:952`, `closing.mjs:51`). This is fine for YOLO (nothing to score), but the rule "always" has to say so.
 12. Work mode off: no review starts by itself (`director.mjs:949`, `closing.mjs:72`).
 

@@ -200,7 +200,7 @@ test('updateChecks revokes ci-passed on failure, recomputes graph.needs and deci
   const folder = assessmentFolder(root, changeTarget, head)
   mkdirSync(folder, { recursive: true })
   const originalProof = { value: 'unknown', evidence: 'the test command could not start: bundler is missing' }
-  const ciProof = { value: 'ci-passed', evidence: 'Its tests passed in CI at this commit: test/total.test.js (Tests); hobkin did not run them. Here: the test command could not start: bundler is missing' }
+  const ciProof = { value: 'ci-passed', evidence: 'Its tests passed in CI at this commit: test/total.test.js (Tests); Hobkin did not run them. Here: the test command could not start: bundler is missing' }
   const facts = { effect: { value: 'behaviour', evidence: 'executable lines changed' }, proof: ciProof, exposure: { value: 'everyone', evidence: 'no condition' }, undo: { value: 'rollback', evidence: 'revert' } }
   const node = {
     id: 'total',
@@ -218,7 +218,7 @@ test('updateChecks revokes ci-passed on failure, recomputes graph.needs and deci
     hosts_condition: false,
     runs: [],
     sensitive: [],
-    level: { floor: 'mid', rule: 5, current: 'mid', why: ['Tests passed in CI at this commit; hobkin did not run them, so which lines they reach is not shown.'], if: [] },
+    level: { floor: 'mid', rule: 5, current: 'mid', why: ['Tests passed in CI at this commit; Hobkin did not run them, so which lines they reach is not shown.'], if: [] },
     critical: false,
     findings: [],
     watch: null,
@@ -230,8 +230,8 @@ test('updateChecks revokes ci-passed on failure, recomputes graph.needs and deci
     by: 'change-review',
     monitoring: 'given',
     scores: {
-      coverage: { score: 4, evidence: 'CI ran tests. Capped at 4: tests passed in CI at this commit, but no test hobkin ran proves a changed definition (total).', capped: { from: 8, why: 'tests passed in CI at this commit, but no test hobkin ran proves a changed definition (total)' } },
-      proof: { score: 4, evidence: 'CI ran tests. Capped at 4: tests passed in CI at this commit, but no added or changed test hobkin ran was measured proving a changed definition.', capped: { from: 8, why: 'tests passed in CI at this commit, but no added or changed test hobkin ran was measured proving a changed definition' } },
+      coverage: { score: 4, evidence: 'CI ran tests. Capped at 4: tests passed in CI at this commit, but no test Hobkin ran proves a changed definition (total).', capped: { from: 8, why: 'tests passed in CI at this commit, but no test Hobkin ran proves a changed definition (total)' } },
+      proof: { score: 4, evidence: 'CI ran tests. Capped at 4: tests passed in CI at this commit, but no added or changed test Hobkin ran was measured proving a changed definition.', capped: { from: 8, why: 'tests passed in CI at this commit, but no added or changed test Hobkin ran was measured proving a changed definition' } },
       safety: { score: 9, evidence: 'Small change.' },
       visibility: { score: 8, evidence: 'Sentry monitors errors.' },
       rollback: { score: 9, evidence: 'Clean revert.' },
@@ -263,7 +263,7 @@ test('updateChecks revokes ci-passed on failure, recomputes graph.needs and deci
       needs: initialNeeds,
     }),
   )
-  writeFileSync(join(folder, 'units.json'), JSON.stringify({ units: [{ id: 'u1', title: 'total', level: 'mid', critical: false, nodes: ['total'], facts, why_level: ['Tests passed in CI at this commit; hobkin did not run them, so which lines they reach is not shown.'], questions: [] }] }))
+  writeFileSync(join(folder, 'units.json'), JSON.stringify({ units: [{ id: 'u1', title: 'total', level: 'mid', critical: false, nodes: ['total'], facts, why_level: ['Tests passed in CI at this commit; Hobkin did not run them, so which lines they reach is not shown.'], questions: [] }] }))
   writeFileSync(join(folder, 'summary.json'), JSON.stringify({ level: 'mid', critical: false, needsYou: 0, worthALook: 1, safe: 0, storyBy: 'model', at: '2026-12-02T10:00:00.000Z', range: { base, head } }))
 
   const withdrawn: unknown[][] = []

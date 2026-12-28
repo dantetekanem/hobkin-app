@@ -26,7 +26,7 @@ import { clockText, dateLabel, dayName, dayWord, elapsedText, everyText, holdEnd
  */
 
 export interface ListActions {
-  /** What hobkin is doing for each routine now, and why it last refused, in its words. */
+  /** What Hobkin is doing for each routine now, and why it last refused, in its words. */
   pending?: Record<string, Pending>
   refused?: Record<string, string>
   /** Opens a routine's detail. `from` is the row's anchor, where the keyboard comes back when it closes. */
@@ -140,7 +140,7 @@ function RoutineRow({ facts, now, zone, walkable, pending = {}, refused = {}, on
   const { routine, state, hold } = facts
   const busy = pending[routine.id]
   const refusal = refused[routine.id]
-  // While hobkin turns it on or off, the switch shows where it is going.
+  // While Hobkin turns it on or off, the switch shows where it is going.
   const enabled = busy?.action === 'enable' ? busy.enabled : routine.enabled
   const anchor = `routine-${routine.id}`
   const otherZone = routine.timezone !== zone

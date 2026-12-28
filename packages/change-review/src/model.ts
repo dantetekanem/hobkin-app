@@ -48,7 +48,7 @@ export interface ReviewInput {
   /** The zones the nodes name (spec 055), which the Reviewer may rename. */
   zones?: readonly Zone[]
   /**
-   * What the project's monitoring covers and its way back, as lines hobkin's readiness record holds (spec 058). Without
+   * What the project's monitoring covers and its way back, as lines Hobkin's readiness record holds (spec 058). Without
    * it the Reviewer is told monitoring is unknown and gives no visibility score.
    */
   monitoring?: readonly string[]

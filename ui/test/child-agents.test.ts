@@ -117,7 +117,7 @@ test('a node shows every child that fits, and past that the ones still out first
   assert.equal(more, 3)
 })
 
-test("hobkin's own helpers show while any is out, with the ones that ended meanwhile, never a long chat's earlier ones", () => {
+test("Hobkin's own helpers show while any is out, with the ones that ended meanwhile, never a long chat's earlier ones", () => {
   const earlier = child('earlier', 'reported', { startedAt: 1, endedAt: 5 })
   assert.deepEqual(helpersNow([earlier]), [], 'all ended: nothing runs now')
   const scout = child('scout', 'reported', { startedAt: 10, endedAt: 20 })

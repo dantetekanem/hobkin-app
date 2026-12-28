@@ -206,7 +206,7 @@ function Parts({ parts, foldLinks = [] }: { parts: readonly ReportPart[]; foldLi
   )
 }
 
-/** A failed run's raw error, which hobkin collapses at the end of its report, is one of its folds: "Error details", over the error as code. */
+/** A failed run's raw error, which Hobkin collapses at the end of its report, is one of its folds: "Error details", over the error as code. */
 export const ReportMarkdown = memo(function ReportMarkdown({ text }: { text: string }) {
   const parts = useMemo(() => foldsOf(text), [text])
   const foldLinks = useMemo(() => extractFoldOnlyLinks(parts), [parts])

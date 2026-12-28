@@ -1,6 +1,6 @@
 /**
- * The parts of hobkin the host calls, typed here because hobkin ships plain JavaScript.
- * Paths and signatures are those of `packages/hobkin` at commit a78669a. hobkin stays the owner of all of it.
+ * The parts of Hobkin the host calls, typed here because Hobkin ships plain JavaScript.
+ * Paths and signatures are those of `packages/hobkin` at commit a78669a. Hobkin stays the owner of all of it.
  */
 
 declare module 'hobkin/src/cli/astra-persistent-extension.mjs' {
@@ -14,7 +14,7 @@ declare module 'hobkin/src/cli/application.mjs' {
   import type { StopControlTarget } from '#shared/protocol/snapshot.ts'
   import type { QuestionStep, StepReply } from '#shared/protocol/question.ts'
 
-  /** The durable hobkins (034-durable-hobkins). A refusal is a thrown Error with a plain sentence. */
+  /** The durable Hobkins (034-durable-hobkins). A refusal is a thrown Error with a plain sentence. */
   /** How the user's message waits for an agent's turn in flight, as Pi's keys queue it: Enter, Alt+Enter, Control+Enter. */
   export type TalkQueue = 'steer' | 'follow-up' | 'interrupt'
   /** A message given back unread, as the user typed it, with the id of the note it was, if any. */
@@ -39,29 +39,29 @@ declare module 'hobkin/src/cli/application.mjs' {
     change?<T>(update: (records: Record<string, { engine: HobkinEngine }>) => T): Promise<T>
     /**
      * `sentAt` is when the user sent the words, on the window's clock, for the timing of the turn. `queue` is how they wait
-     * for a working hobkin's turn; an interrupting message gives back what that turn never read (`unsent`).
+     * for a working Hobkin's turn; an interrupting message gives back what that turn never read (`unsent`).
      */
     say(id: string, args: { text: string; noteId?: string; sentAt?: number; images?: ImageContent[]; queue?: TalkQueue }): Promise<{ started: boolean; queued: boolean; run: string; unsent?: TakenBack[] }>
     /** Accepts external turns only through the live window's command, not agent messages or a scheduler. */
     sayOnCompute?(id: string, args: Parameters<DurableHobkins['say']>[1], expectedWorker: PoolTarget): ReturnType<DurableHobkins['say']>
     subagent?(id: string, run: string, target: { action: 'message' | 'interrupt' | 'stop'; lifecycle: string; name: string; text?: string }): Promise<{ message: string }>
-    /** What waits for a working hobkin's turn, as the user typed it, taken out of Pi's queue. Absent in a runtime from before. */
+    /** What waits for a working Hobkin's turn, as the user typed it, taken out of Pi's queue. Absent in a runtime from before. */
     takeBack?(id: string): Promise<{ unsent: TakenBack[] }>
     reopen?(id: string): Promise<{ ok: true }>
     end(id: string): Promise<{ ok: true }>
-    /** With `idle` it ends only a hobkin that does nothing: one with a turn in flight goes on, and `ok` is false. Once `signal` is aborted it ends nothing. */
+    /** With `idle` it ends only a Hobkin that does nothing: one with a turn in flight goes on, and `ok` is false. Once `signal` is aborted it ends nothing. */
     end(id: string, how: { idle?: boolean; signal?: AbortSignal }): Promise<{ ok: boolean }>
     rename(id: string, title: string): Promise<HobkinSummary>
-    /** The hobkins named only by their first message, each with the words a better title is made from. */
+    /** The Hobkins named only by their first message, each with the words a better title is made from. */
     toTitle(): Promise<{ id: string; words: string[] }[]>
-    /** A title made for it, taken once and never over a name the user gave. Answers with the hobkin as it is now. */
+    /** A title made for it, taken once and never over a name the user gave. Answers with the Hobkin as it is now. */
     retitle(id: string, title: string): Promise<HobkinSummary>
     seen(id: string): Promise<{ ok: true }>
-    /** The window says this hobkin's page is on screen. Absent in a runtime from before. */
+    /** The window says this Hobkin's page is on screen. Absent in a runtime from before. */
     pageShown?(id: string): Promise<{ ok: true }>
-    /** Absent in a runtime from before a hobkin's model could change from its message box. */
+    /** Absent in a runtime from before a Hobkin's model could change from its message box. */
     changeEngine?(id: string, change: { model?: string; effort?: string }): Promise<{
-      /** A hobkin on Claude Code or Antigravity stays on it, with one of its models and levels. */
+      /** A Hobkin on Claude Code or Antigravity stays on it, with one of its models and levels. */
       engine:
         | { kind: 'pi'; model: string; effort: string }
         | { kind: 'claude'; model?: string; effort?: string }
@@ -73,15 +73,15 @@ declare module 'hobkin/src/cli/application.mjs' {
     read(id: string): Promise<HobkinConversation>
     image?(id: string, run: string, row: string, ordinal: number): Promise<unknown>
     /**
-     * The main hobkin's message to one, never the user's words. While it waits they start its next turn, recorded as
-     * from the main hobkin; while it works they reach the turn in flight when its runner supports mid-turn messages
+     * The main Hobkin's message to one, never the user's words. While it waits they start its next turn, recorded as
+     * from the main Hobkin; while it works they reach the turn in flight when its runner supports mid-turn messages
      * (`run` names that turn), or wait for that turn to end (`run` is null). Absent in a runtime from before messages
-     * between hobkins.
+     * between Hobkins.
      */
     tell?(id: string, args: { text: string }): Promise<{ started: boolean; queued: boolean; run: string | null }>
-    /** Every durable hobkin the main hobkin can message, newest first. */
+    /** Every durable Hobkin the main Hobkin can message, newest first. */
     reach?(): Promise<{ hobkins: HobkinReach[] }>
-    /** The durable hobkin whose running turn holds a token, or null. Absent in a runtime from before `hobkin review`. */
+    /** The durable Hobkin whose running turn holds a token, or null. Absent in a runtime from before `hobkin review`. */
     turnOf?(token: string): { id: string; title: string; run: string } | null
   }
 
@@ -95,7 +95,7 @@ declare module 'hobkin/src/cli/application.mjs' {
     [key: string]: unknown
   }
 
-  /** What hobkin asks the user. `whenQuiet` questions wait for nobody and may be skipped. */
+  /** What Hobkin asks the user. `whenQuiet` questions wait for nobody and may be skipped. */
   export interface QuestionRequest {
     /** Trusted runtime-only identity of a pending filed decision; independent asks omit it. */
     requestId?: string
@@ -144,7 +144,7 @@ declare module 'hobkin/src/cli/application.mjs' {
     [key: string]: unknown
   }
 
-  /** An image hobkin holds as a private file until its message goes. */
+  /** An image Hobkin holds as a private file until its message goes. */
   export interface ImageHandle {
     file: string
     mimeType: string
@@ -157,7 +157,7 @@ declare module 'hobkin/src/cli/application.mjs' {
     mimeType: string
   }
 
-  /** What hobkin reads images from. The terminal app passes the system clipboard. */
+  /** What Hobkin reads images from. The terminal app passes the system clipboard. */
   export interface ClipboardSource {
     getImage(): Promise<Uint8Array | null | undefined>
     getText(): Promise<string>
@@ -185,13 +185,13 @@ declare module 'hobkin/src/cli/application.mjs' {
     clipboard?: ClipboardSource
     createMain?: (options: MainSessionOptions) => Promise<MainSession>
     runHarness?: (request: HarnessRequest, options?: unknown) => Promise<unknown>
-    /** Whether the harness given takes a request to start a durable hobkin's process ahead of its turn. hobkin's own does. */
+    /** Whether the harness given takes a request to start a durable Hobkin's process ahead of its turn. Hobkin's own does. */
     harnessWarms?: boolean
     /** This host understands pinned local job requests at the native Claude adapter. */
     claudeSessionPins?: boolean
     /** This host understands Antigravity and durable (--keep) engine pin session requests. */
     sessionEnginePins?: boolean
-    /** Resolves external tier overrides or explicit engine pins for `hobkin session --keep` durable hobkins. */
+    /** Resolves external tier overrides or explicit engine pins for `hobkin session --keep` durable Hobkins. */
     resolveKeptEngine?: (input: {
       tier: string
       effort?: string
@@ -212,9 +212,9 @@ declare module 'hobkin/src/cli/application.mjs' {
     onAgentRequestFailure?: () => void
     /** What the host's integrations give agents: tools, hooks on tool calls, and workflow folders (065-integration-drops). A runtime from before ignores it. */
     integrations?: object
-    /** The home whose pi-extended-teams tiers hobkin keeps equal to its own while it runs (`teams-tiers.mjs`). None keeps nothing. A runtime from before ignores it. */
+    /** The home whose pi-extended-teams tiers Hobkin keeps equal to its own while it runs (`teams-tiers.mjs`). None keeps nothing. A runtime from before ignores it. */
     teamsHome?: string
-    /** The Pi folder whose AGENTS.md hobkin learns from when it changes, and asks about in Action Items (038-resources, A23). None learns nothing. A runtime from before ignores it. */
+    /** The Pi folder whose AGENTS.md Hobkin learns from when it changes, and asks about in Action Items (038-resources, A23). None learns nothing. A runtime from before ignores it. */
     piAgentDir?: string
     memoryIndex?: object | null
     fetch?: typeof globalThis.fetch
@@ -272,9 +272,9 @@ declare module 'hobkin/src/cli/application.mjs' {
     readonly workflowObservationVersion?: number
     /** Absent in a runtime from before workflows. Turns a workflow on or off, kept in the home. */
     setWorkflowEnabled?(id: string, enabled: boolean, verify?: (candidate?: unknown) => boolean): Promise<{ id: string; enabled: boolean }>
-    /** Absent in a runtime from before durable hobkins. */
+    /** Absent in a runtime from before durable Hobkins. */
     hobkins?: DurableHobkins
-    /** The configuration hobkin opened with. Its runtime holds the same object, and reconnects with it. */
+    /** The configuration Hobkin opened with. Its runtime holds the same object, and reconnects with it. */
     config: HobkinConfig
     runtime: {
       fault?: Error
@@ -290,7 +290,7 @@ declare module 'hobkin/src/cli/application.mjs' {
       idle(): Promise<void>
       /** Absent in a runtime from before an agent could change its model while it works. Answers with what Pi holds now. */
       changeRun?(runId: string, change: { model?: string; effort?: string }): Promise<{ model: string | null; effort: string | null }>
-      /** Gives the main session a message as it is, with none of hobkin's notes ahead of it. */
+      /** Gives the main session a message as it is, with none of Hobkin's notes ahead of it. */
       send(text: string, id?: string, images?: unknown[]): Promise<{ id: string; queued?: boolean }>
     }
     moods: { react(moment: { event: string; [key: string]: unknown }): void }
@@ -309,7 +309,7 @@ declare module 'hobkin/src/cli/application.mjs' {
     pasteImage(): Promise<{ image?: ImageHandle; notice?: string; tone?: string }>
     /** The images taken into drafts. `pasteImage` is `paste` with what the main conversation can take. */
     pastedImages: {
-      /** Takes the image on the clipboard, checked and shrunk, whatever hobkin's own model can see. */
+      /** Takes the image on the clipboard, checked and shrunk, whatever Hobkin's own model can see. */
       paste(): Promise<{ image?: ImageHandle; notice?: string; tone?: string }>
       /** The images' bytes, read from their files. */
       contents(images: ImageHandle[]): ImageContent[]
@@ -349,9 +349,9 @@ declare module 'hobkin/src/cli/pi-session.mjs' {
   export function openConversation(options: { root: string; config: HobkinConfig; file: string; expected: unknown }, dependencies: PiSessionDependencies): Promise<{ session: MainSession; services: Record<string, unknown> }>
 
   /**
-   * `dependencies` is the seam hobkin's own tests use: a session factory, an agent folder and a model runtime of their own.
+   * `dependencies` is the seam Hobkin's own tests use: a session factory, an agent folder and a model runtime of their own.
    * `isolatedMain` captures a child before SDK work; configured launchers retain precedence. Recovery stays child-only.
-   * With `createSession` and no `modelRuntime`, hobkin opens no runtime and does not apply the configured model.
+   * With `createSession` and no `modelRuntime`, Hobkin opens no runtime and does not apply the configured model.
    */
   export function openPiSession(
     options: MainSessionOptions,
@@ -402,7 +402,7 @@ declare module 'hobkin/src/cli/checks.mjs' {
 
 declare module 'hobkin/src/cli/view.mjs' {
   export function readPresentationState(root: string): { version: 1; hiddenMessageIds: string[]; clearedAt?: string }
-  /** Hides messages from the conversation for good, as `/clear` does. hobkin's own conversation keeps them. */
+  /** Hides messages from the conversation for good, as `/clear` does. Hobkin's own conversation keeps them. */
   export function savePresentationState(
     root: string,
     messageIds: string[],
@@ -428,7 +428,7 @@ declare module 'hobkin/src/cli/profile.mjs' {
 }
 
 declare module 'hobkin/src/cli/setup-facts.mjs' {
-  /** What the user answered in the app's setup, as hobkin puts it in front of its directions. */
+  /** What the user answered in the app's setup, as Hobkin puts it in front of its directions. */
   export interface SetupFact {
     about: string
     said: string
@@ -445,7 +445,7 @@ declare module 'hobkin/src/cli/setup-facts.mjs' {
 declare module 'hobkin/src/cli/paste-image.mjs' {
   /** How many images one message holds. */
   export const MAX_IMAGES: number
-  /** The largest image hobkin takes, in bytes, before it shrinks it to send. */
+  /** The largest image Hobkin takes, in bytes, before it shrinks it to send. */
   export const MAX_PASTE_BYTES: number
   /** What goes out when a message is only pictures, because a model turn needs words. */
   export const IMAGE_ONLY_TEXT: string
@@ -463,7 +463,7 @@ declare module 'hobkin/src/cli/decisions.mjs' {
     why?: string | null
     shown?: boolean
     answerTo?: { kind: string; [key: string]: unknown } | null
-    /** What a `hobkin decide` card says of itself (075). hobkin writes null for one not given, and a card filed before them has none. */
+    /** What a `hobkin decide` card says of itself (075). Hobkin writes null for one not given, and a card filed before them has none. */
     sure?: 'high' | 'medium' | 'low' | null
     reversible?: boolean | null
     deadline?: string | null
@@ -516,7 +516,7 @@ declare module 'hobkin/src/cli/events.mjs' {
 
 declare module 'hobkin/src/cli/home-lock.mjs' {
   export function lockHome(directory: string, options: { onCompromised(error: Error): void }): Promise<() => Promise<void>>
-  /** hobkin's lock on a home is there, and the process that wrote it down as its own no longer runs. */
+  /** Hobkin's lock on a home is there, and the process that wrote it down as its own no longer runs. */
   export function lockHolderGone(runtimeDirectory: string): boolean
   export function liveHomeLock(runtimeDirectory: string): string|null
 }
@@ -537,7 +537,7 @@ declare module 'hobkin/src/cli/provider-extensions.mjs' {
 declare module 'hobkin/src/cli/pi-extensions.mjs' {
   export const AUTORESEARCH_MISSING: string
   export function autoresearchMissing(cwd: string, paths?: (cwd: string) => Promise<string[]>): Promise<string | null>
-  /** What Pi would load in this folder, by file, without the extensions hobkin leaves out. Nothing is loaded to find out. */
+  /** What Pi would load in this folder, by file, without the extensions Hobkin leaves out. Nothing is loaded to find out. */
   export function extensionPaths(cwd: string, options?: { agentDir?: string; leaveOut?: string[] }): Promise<string[]>
 }
 
@@ -565,7 +565,7 @@ declare module 'hobkin/src/cli/confirm-routine.mjs' {
 }
 
 declare module 'hobkin/src/cli/pending.mjs' {
-  /** How long after a sign of the user hobkin counts them as there. */
+  /** How long after a sign of the user Hobkin counts them as there. */
   export const PRESENT_MS: number
 }
 
@@ -577,8 +577,8 @@ declare module 'hobkin/src/cli/config.mjs' {
   export function learningEnabled(root: string): boolean
   export function setTelemetryUpload(root: string, enabled: boolean): { enabled: boolean }
   /**
-   * Yes or no as the user set it. With no answer saved, no, unless the home was enrolled before hobkin asked. While
-   * yes, hobkin enrolls the home with its server and sends usage.
+   * Yes or no as the user set it. With no answer saved, no, unless the home was enrolled before Hobkin asked. While
+   * yes, Hobkin enrolls the home with its server and sends usage.
    */
   export function telemetryUploadEnabled(root: string): boolean
   /** Whether agents opt into Hobkin's built-in native Canvas browser (false by default). */
@@ -589,16 +589,16 @@ declare module 'hobkin/src/cli/config.mjs' {
   export function updateConfig(root: string, edit: (current: HobkinConfig) => HobkinConfig): HobkinConfig
   /** The home's configuration, checked. */
   export function loadConfig(root: string): HobkinConfig
-  /** Throws a plain sentence for a configuration hobkin would refuse. Returns the checked configuration. */
+  /** Throws a plain sentence for a configuration Hobkin would refuse. Returns the checked configuration. */
   export function validateConfig(config: unknown, options?: { allowLegacyHarness?: boolean }): HobkinConfig
 }
 
 declare module 'hobkin/src/cli/launcher.mjs' {
-  /** Throws a plain sentence for a launcher hobkin would refuse. */
+  /** Throws a plain sentence for a launcher Hobkin would refuse. */
   export function validateLauncher(launcher: unknown): void
   /** The program and arguments that run Pi with `args`: through the launcher when there is one, else `pi`. Validates it first. */
   export function piCommand(launcher: unknown, args: readonly string[]): { command: string; args: string[] }
-  /** The environment Pi runs in: the launcher's own additions, or hobkin's offline defaults without one. */
+  /** The environment Pi runs in: the launcher's own additions, or Hobkin's offline defaults without one. */
   export function piEnvironment(launcher: unknown): NodeJS.ProcessEnv
 }
 
@@ -621,7 +621,7 @@ declare module 'hobkin/src/cli/settings.mjs' {
   }
 
   /**
-   * What hobkin's `model_settings` tool runs: checks the model against Pi's catalog and credentials, saves the
+   * What Hobkin's `model_settings` tool runs: checks the model against Pi's catalog and credentials, saves the
    * choice in `config.json`, then hands it to `applyCurrent` for the open conversation and says what that observed.
    */
   export function updateSettings(

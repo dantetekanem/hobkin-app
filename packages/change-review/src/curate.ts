@@ -22,7 +22,7 @@ const EFFECTS: readonly string[] = ['text', 'behaviour', 'interface', 'data', 'l
 const PROOFS: readonly string[] = ['lifecycle-observed', 'lifecycle', 'isolated', 'ci-passed', 'mocked', 'none', 'unknown', 'not-applicable']
 const EXPOSURES: readonly string[] = ['nobody-yet', 'subset', 'everyone', 'at-load', 'not-established']
 const UNDOS: readonly string[] = ['flag', 'flag-with-residue', 'rollback', 'none']
-/** No test hobkin ran shows it through a request. CI passing at the commit is not such a test. */
+/** No test Hobkin ran shows it through a request. CI passing at the commit is not such a test. */
 const WEAK_PROOF: readonly string[] = ['none', 'mocked', 'isolated', 'unknown', 'ci-passed']
 const FACT_VALUES: Record<keyof Facts, readonly string[]> = { effect: EFFECTS, proof: PROOFS, exposure: EXPOSURES, undo: UNDOS }
 const FACT_NAMES = ['effect', 'proof', 'exposure', 'undo'] as const
@@ -241,7 +241,7 @@ const PROVEN: Record<Proof, string> = {
   'lifecycle-observed': 'a test added with it goes through a request to it',
   lifecycle: 'a test goes through a request to it',
   isolated: 'tests that call it directly fail without the change',
-  'ci-passed': 'its tests passed in CI at this commit, and hobkin did not run them',
+  'ci-passed': 'its tests passed in CI at this commit, and Hobkin did not run them',
   mocked: 'its test mocks it',
   none: 'no test shows it',
   unknown: 'its tests could not be run here',

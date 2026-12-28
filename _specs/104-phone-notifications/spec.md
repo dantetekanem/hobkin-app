@@ -16,11 +16,11 @@ While Remote is on, an agent that is stuck without the user, or sees something g
 ## Decisions
 
 ### What an agent sends
-- A durable hobkin runs `hobkin tell phone 'The words.'`, and the main hobkin runs `client` → `phone.tell`. The sender is named by hobkin, never by the words: from the turn's token, or as the main hobkin.
-- Three reasons and no others: it is stuck without the user on something urgent, something is going wrong that they would want to stop now, or they asked to be told on the phone. Never finished work, progress, a report or a question that can wait. The agent decides, and hobkin holds the limits below.
+- A durable Hobkin runs `hobkin tell phone 'The words.'`, and the main Hobkin runs `client` → `phone.tell`. The sender is named by Hobkin, never by the words: from the turn's token, or as the main Hobkin.
+- Three reasons and no others: it is stuck without the user on something urgent, something is going wrong that they would want to stop now, or they asked to be told on the phone. Never finished work, progress, a report or a question that can wait. The agent decides, and Hobkin holds the limits below.
 - At most 300 characters, one line, with the Mac's redaction: no secret and no local path leaves the Mac.
 - The answer says what became of it: Apple has it, it is held because the user is at the Mac, or nothing was sent and why. The agent says the same thing in its answer in every case, so a message is never the only place for its words.
-- A durable hobkin reads about it only while a phone takes messages, so nobody else's agents carry the words (103-lean-start).
+- A durable Hobkin reads about it only while a phone takes messages, so nobody else's agents carry the words (103-lean-start).
 
 ### Limits
 - One message of an agent at a time: a newer one takes the place of the one still held.
@@ -28,12 +28,12 @@ While Remote is on, an agent that is stuck without the user, or sees something g
 - Six an hour from this Mac.
 
 ### When it goes
-- The user is at the Mac when its screen is unlocked and it had a key, click or movement in the last two minutes, the time hobkin counts anywhere else (`PRESENT_MS`). A Mac that cannot say so counts as nobody there.
+- The user is at the Mac when its screen is unlocked and it had a key, click or movement in the last two minutes, the time Hobkin counts anywhere else (`PRESENT_MS`). A Mac that cannot say so counts as nobody there.
 - At the Mac: the message is held. It is over once the user saw the conversation there: the window is in front and shows it, the agent's turn has ended, and the Mac was touched after that.
 - It is over as well once they write to that agent, from the window or the phone, or open its chat on the phone.
-- Away: it goes to Apple at once. While something is held hobkin looks again when it could next be true that they left, at most every two minutes, and never while nothing is held.
+- Away: it goes to Apple at once. While something is held Hobkin looks again when it could next be true that they left, at most every two minutes, and never while nothing is held.
 - With Remote off or no phone it is over. After 12 hours it is over, on the Mac and at Apple.
-- What is held is kept in `client/phone-notices.json`, so a restart of hobkin loses nothing. It leaves the file before the request does, so what Apple took never goes again. When Apple cannot be reached the message is held again, and hobkin tries after 30 seconds, then twice as long each time, up to 10 minutes.
+- What is held is kept in `client/phone-notices.json`, so a restart of Hobkin loses nothing. It leaves the file before the request does, so what Apple took never goes again. When Apple cannot be reached the message is held again, and Hobkin tries after 30 seconds, then twice as long each time, up to 10 minutes.
 - Not covered: a Mac that sleeps sends nothing until it wakes.
 
 ### How it gets there
@@ -54,7 +54,7 @@ While Remote is on, an agent that is stuck without the user, or sees something g
 - A3. A conversation that was on the screen counts as seen only when the Mac was touched after the agent's turn ended.
 - A4. One message for each agent until it is read or an hour passed, and six an hour in all.
 - A5. When Apple cannot be reached the message is kept and goes later. When it says the phone is gone, the phone is forgotten.
-- A6. A durable hobkin's words reach the phone under its own name, and nothing it says about itself changes that. The main hobkin's do too.
+- A6. A durable Hobkin's words reach the phone under its own name, and nothing it says about itself changes that. The main Hobkin's do too.
 - A7. What leaves for Apple holds no words, no title and no agent's id outside the sealed part, and always has the same length. The phone opens it.
 - A8. Only a paired phone with the agents grant is registered, one at a time, and a revoked one is gone.
 - A9. Nothing is looked at, and no command runs, while no message is held.
@@ -65,7 +65,7 @@ While Remote is on, an agent that is stuck without the user, or sees something g
 - A3. `host/test/phone-notices.test.ts` › "a conversation on the screen counts as seen only once the Mac was touched after the turn ended"
 - A4. `host/test/phone-notices.test.ts` › "an agent sends one message until it is read or an hour passed, and the Mac six an hour"
 - A5. `host/test/phone-notices.test.ts` › "a message Apple cannot take now is kept, and goes later"; "a phone Apple does not know any more is forgotten"
-- A6. `packages/hobkin/test/cli-hobkins.test.mjs` › "a durable hobkin's words for the phone go under its own name, and nobody else's wait for them"; `host/test/phone-tell.test.ts`
+- A6. `packages/hobkin/test/cli-hobkins.test.mjs` › "a durable Hobkin's words for the phone go under its own name, and nobody else's wait for them"; `host/test/phone-tell.test.ts`
 - A7. `host/test/apple-push.test.ts` › "Apple gets a fixed text and a sealed part of one length, and the phone's key opens it"
 - A8. `host/test/remote-notices.test.ts`
 - A9. `host/test/phone-notices.test.ts` › "nothing looks at the Mac while no message is held"

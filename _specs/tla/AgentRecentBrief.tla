@@ -1,6 +1,6 @@
 ---- MODULE AgentRecentBrief ----
 \* models: ui/src/features/hobkins/recent-brief.ts
-\* words: Floating two-line catch-up brief lifecycle per durable hobkin across idle breaks, manual /recap, turn starts, closing by its button, typing or a click inside its own pane (or window when alone), home switches, and late async RPC responses.
+\* words: Floating two-line catch-up brief lifecycle per durable Hobkin across idle breaks, manual /recap, turn starts, closing by its button, typing or a click inside its own pane (or window when alone), home switches, and late async RPC responses.
 EXTENDS Naturals, TLAPS
 
 CONSTANTS Keys, None, LastHome, MaxToken

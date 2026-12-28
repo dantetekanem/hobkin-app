@@ -906,7 +906,7 @@ test('Hobkins.tell injects multiple <hobkin-message> updates mid-turn into an ac
     assert.equal(harnessCalls, 1, 'no extra post-turn runs spawned after mid-turn delivery')
     const state = (await app.runtime.state()) as { hobkinMail?: Record<string, unknown>; runs: Record<string, { notes?: unknown }> }
     assert.deepEqual(state.hobkinMail ?? {}, {}, 'no leftover queued mail after mid-turn delivery')
-    assert.equal(state.runs[run!]?.notes, undefined, 'inter-hobkin messages are not stored as user notes')
+    assert.equal(state.runs[run!]?.notes, undefined, 'inter-Hobkin messages are not stored as user notes')
 
     const { turns } = await hobkins.read(id)
     assert.equal(turns.length, 1)
@@ -927,9 +927,9 @@ test('Hobkins.tell injects multiple <hobkin-message> updates mid-turn into an ac
       return JSON.parse(raw.split('\n')[1]!) as { from: string; title: string; text: string }
     })
     assert.deepEqual(parsedSteers, [
-      { from: 'main', title: 'the main hobkin', text: 'STEER_HOLD First note from main.' },
-      { from: 'main', title: 'the main hobkin', text: 'STEER_HOLD Second note from main.' },
-      { from: 'main', title: 'the main hobkin', text: 'Third note from main.' },
+      { from: 'main', title: 'the main Hobkin', text: 'STEER_HOLD First note from main.' },
+      { from: 'main', title: 'the main Hobkin', text: 'STEER_HOLD Second note from main.' },
+      { from: 'main', title: 'the main Hobkin', text: 'Third note from main.' },
     ])
   } finally {
     await app.close()

@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { appendEvent, GOAL_ID, paths, readItems, readWorkRecords, updateManyItems } from './store.mjs';
 
 /**
- * A project's goals (080-project-goals): what the user wants one project to reach, in their own words. A durable hobkin
+ * A project's goals (080-project-goals): what the user wants one project to reach, in their own words. A durable Hobkin
  * plans each with the user, files its tasks as the project's items, and Work mode builds them as it builds any item.
  * They are kept beside the project's items, as events that only grow; the last event for a goal wins.
  */
@@ -46,7 +46,7 @@ export function addGoal(root, slug, words, now = Date.now()) {
   return goal;
 }
 
-/** The durable hobkin that plans the goal with the user, for the project's page to open its conversation. */
+/** The durable Hobkin that plans the goal with the user, for the project's page to open its conversation. */
 export function linkGoal(root, slug, id, hobkin, now = Date.now()) {
   openGoal(root, slug, id);
   appendEvent(paths(root, slug).goals, { id, hobkin, updatedAt: new Date(now).toISOString() });

@@ -49,7 +49,7 @@ export interface IntegrationManifest {
   line: string
   /**
    * Its commands, each named `<id>.<something>`. They are checked and run exactly as the app's own: the window's clicks
-   * and keys, and hobkin's `client` tool for those marked `hobkin`. A name the app already has is refused.
+   * and keys, and Hobkin's `client` tool for those marked `hobkin`. A name the app already has is refused.
    */
   commands: Readonly<Record<string, CommandDefinition>>
   screens: readonly IntegrationScreen[]

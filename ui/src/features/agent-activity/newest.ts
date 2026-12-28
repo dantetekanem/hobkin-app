@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 
 /**
- * A long conversation draws only its newest steps: an agent's page and a durable hobkin's page draw the newest forty, and
+ * A long conversation draws only its newest steps: an agent's page and a durable Hobkin's page draw the newest forty, and
  * a row above them says how many came before and draws forty more each time it is pressed. A step that is not drawn
  * works out no diff and adds nothing to the page. New steps still arrive at the bottom, and the newest stay drawn.
  */
@@ -93,7 +93,7 @@ export function useNewest<Item extends { key: string }>(name: string, items: rea
 
 /**
  * The rows with the row that reads older steps put where those steps go: before the first row `of` the run they belong
- * to, as on a hobkin's page, where they come after the live turn's message. With no such row, the rows as they are.
+ * to, as on a Hobkin's page, where they come after the live turn's message. With no such row, the rows as they are.
  */
 export function withEarlier<Row>(rows: readonly Row[], of: (row: Row) => boolean, earlier: Row): readonly Row[] {
   const at = rows.findIndex(of)

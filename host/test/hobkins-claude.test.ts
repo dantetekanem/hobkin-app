@@ -45,7 +45,7 @@ class FakeClaude extends EventEmitter {
   }
 }
 
-test('a Claude hobkin runs with nothing asked and resumes its session', async (t) => {
+test('a Claude Hobkin runs with nothing asked and resumes its session', async (t) => {
   const home = temporaryDirectory(t)
   const spawned: string[][] = []
   const spawnProcess = ((_command: string, args: string[]) => {
@@ -55,7 +55,7 @@ test('a Claude hobkin runs with nothing asked and resumes its session', async (t
 
   const turn = async (settings: typeof CLAUDE_CODE_DEFAULTS, request: Record<string, unknown>) => {
     const run = routeHarness({
-      pi: async () => assert.fail('a Claude hobkin never goes to Pi'),
+      pi: async () => assert.fail('a Claude Hobkin never goes to Pi'),
       claude: (given, options, launch) =>
         runClaudeHarness(given as unknown as ClaudeHarnessRequest, options as object, { ...launch, ask: async () => undefined, spawnProcess, env: {}, stopMs: 20, killMs: 80 }),
       settings: () => settings,
@@ -67,7 +67,7 @@ test('a Claude hobkin runs with nothing asked and resumes its session', async (t
     return (await run(request, {})) as ClaudeHarnessResult
   }
   const sessionFile = join(home, 'hobkins', 'a1b2c3d4.jsonl')
-  const request = { harness: 'claude', purpose: 'durable', cwd: home, directions: 'You are a durable hobkin.', sessionFile }
+  const request = { harness: 'claude', purpose: 'durable', cwd: home, directions: 'You are a durable Hobkin.', sessionFile }
   const modeOf = (args: string[]) => args[args.indexOf('--permission-mode') + 1]
 
   // Turn one, with Claude Code switched off globally and every permission asked.
@@ -77,7 +77,7 @@ test('a Claude hobkin runs with nothing asked and resumes its session', async (t
   assert.equal(first.sessionId, SESSION)
   assert.equal(modeOf(spawned[0]!), 'bypassPermissions')
   assert.ok(spawned[0]!.includes('--session-id'))
-  assert.equal(spawned[0]![spawned[0]!.indexOf('--append-system-prompt') + 1], 'You are a durable hobkin.')
+  assert.equal(spawned[0]![spawned[0]!.indexOf('--append-system-prompt') + 1], 'You are a durable Hobkin.')
 
   // Turn two, with it switched on and asking: it still asks nothing, and it resumes the first turn's session.
   const on = changeClaudeCode(CLAUDE_CODE_DEFAULTS, { enabled: true, permissions: 'ask' })
@@ -94,17 +94,17 @@ test('a Claude hobkin runs with nothing asked and resumes its session', async (t
   assert.deepEqual(sessionUsage(sessionFile), { tokens: 24, cached: 0, usd: 0, sessionId: SESSION })
 })
 
-test("a Claude hobkin's own model and thinking are what Claude Code gets, and default passes neither", async (t) => {
+test("a Claude Hobkin's own model and thinking are what Claude Code gets, and default passes neither", async (t) => {
   const home = temporaryDirectory(t)
   const spawned: string[][] = []
   const spawnProcess = ((_command: string, args: string[]) => {
     spawned.push(args)
     return new FakeClaude('answer')
   }) as unknown as typeof spawn
-  // The Claude Code tile says Sonnet at high. A hobkin that chose for itself does not follow it.
+  // The Claude Code tile says Sonnet at high. A Hobkin that chose for itself does not follow it.
   const tile = changeClaudeCode(CLAUDE_CODE_DEFAULTS, { model: 'sonnet', effort: 'high' })
   const run = routeHarness({
-    pi: async () => assert.fail('a Claude hobkin never goes to Pi'),
+    pi: async () => assert.fail('a Claude Hobkin never goes to Pi'),
     claude: (given, options, launch) =>
       runClaudeHarness(given as unknown as ClaudeHarnessRequest, options as object, { ...launch, ask: async () => undefined, spawnProcess, env: {}, stopMs: 20, killMs: 80 }),
     settings: () => tile,
@@ -112,7 +112,7 @@ test("a Claude hobkin's own model and thinking are what Claude Code gets, and de
     runFor: async () => ({ scheduleId: 'hobkin.a1b2c3d4', title: 'Tests' }),
     directions: () => assert.fail('a durable turn brings its own directions'),
   })
-  const request = { harness: 'claude', purpose: 'durable', cwd: home, effort: 'medium', directions: 'You are a durable hobkin.', prompt: 'Go.' }
+  const request = { harness: 'claude', purpose: 'durable', cwd: home, effort: 'medium', directions: 'You are a durable Hobkin.', prompt: 'Go.' }
   const flag = (args: string[], name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : null)
   const turn = async (n: number, claude?: Record<string, unknown>) => {
     await run({ ...request, id: `hobkin:a1b2c3d4:${n}`, sessionFile: join(home, 'hobkins', `turn-${n}.jsonl`), ...(claude ? { claude } : {}) }, {})
@@ -129,7 +129,7 @@ test("a Claude hobkin's own model and thinking are what Claude Code gets, and de
   assert.deepEqual(await turn(4, { model: '--dangerously-skip', effort: 'tier' }), ['sonnet', 'high', 'bypassPermissions'])
 })
 
-test("a Claude hobkin's turn gets the token and home hobkin gives it", async (t) => {
+test("a Claude Hobkin's turn gets the token and home Hobkin gives it", async (t) => {
   const home = temporaryDirectory(t)
   const started: NodeJS.ProcessEnv[] = []
   const spawnProcess = ((_command: string, _args: string[], options: { env: NodeJS.ProcessEnv }) => {
@@ -138,7 +138,7 @@ test("a Claude hobkin's turn gets the token and home hobkin gives it", async (t)
   }) as unknown as typeof spawn
   // As the host runs it: the launch is the setup, with no environment of the test's own.
   const run = routeHarness({
-    pi: async () => assert.fail('a Claude hobkin never goes to Pi'),
+    pi: async () => assert.fail('a Claude Hobkin never goes to Pi'),
     claude: (given, options, launch) =>
       runClaudeHarness(given as unknown as ClaudeHarnessRequest, options as object, { ...launch, ask: async () => undefined, spawnProcess, stopMs: 20, killMs: 80 }),
     settings: () => CLAUDE_CODE_DEFAULTS,
@@ -147,7 +147,7 @@ test("a Claude hobkin's turn gets the token and home hobkin gives it", async (t)
     directions: () => assert.fail('a durable turn brings its own directions'),
   })
   const token = 'a'.repeat(32)
-  const request = { harness: 'claude', purpose: 'durable', id: 'hobkin:a1b2c3d4:1', cwd: home, prompt: 'Go.', directions: 'You are a durable hobkin.', sessionFile: join(home, 'hobkins', 'a1b2c3d4.jsonl') }
+  const request = { harness: 'claude', purpose: 'durable', id: 'hobkin:a1b2c3d4:1', cwd: home, prompt: 'Go.', directions: 'You are a durable Hobkin.', sessionFile: join(home, 'hobkins', 'a1b2c3d4.jsonl') }
   const result = (await run({ ...request, env: { HOBKIN_TURN: token, HOBKIN_HOME: home } }, {})) as ClaudeHarnessResult
   assert.equal(result.status, 'completed')
   assert.deepEqual([started[0]!.HOBKIN_TURN, started[0]!.HOBKIN_HOME], [token, home])

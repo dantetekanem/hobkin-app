@@ -13,7 +13,7 @@ const sha = (index: number) => index.toString(16).padStart(40, '0')
 const changes = (count: number): Watched[] => Array.from({ length: count }, (_, index) => ({ id: `change:shop:c${index + 1}`, head: sha(index + 1), project: 'Shop', at: new Date(TODAY).toISOString() }))
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
 
-test("an ask from hobkin's agent waits its turn in the line, one in no line is built, and one from the window goes outside the line", async (t) => {
+test("an ask from Hobkin's agent waits its turn in the line, one in no line is built, and one from the window goes outside the line", async (t) => {
   const started: string[] = []
   const heads = new Map<string, string>()
   const reviews = new Reviews({

@@ -291,7 +291,7 @@ export const Markdown = memo(function Markdown({ text }: { text: string }): Reac
   return drawnOnce(text, drawMarkdown)
 })
 
-/** A message's words. hobkin's replies and the user's own messages are both Markdown. */
+/** A message's words. Hobkin's replies and the user's own messages are both Markdown. */
 export const MessageText = memo(function MessageText({ text, role }: { text: string; role: 'user' | 'assistant' | 'note' }): ReactElement {
   const reply = role === 'assistant'
   const words = reply ? finishedAssistantText(text) : text

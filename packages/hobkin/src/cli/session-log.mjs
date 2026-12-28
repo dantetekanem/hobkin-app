@@ -45,11 +45,11 @@ export const recordSessionEnd = ({ name, report, reportRef, userStop, outcome, r
 });
 
 /**
- * What a job's report says when hobkin closed or died while the job lived (072-jobs-live-until-done): that it was cut
+ * What a job's report says when Hobkin closed or died while the job lived (072-jobs-live-until-done): that it was cut
  * off and not started again, then what its agent last said, if anything.
  */
 export function cutOffReport(said) {
-  const cutOff = 'This job was cut off when hobkin closed or restarted, before its agent said it was done. Nothing started it again.';
+  const cutOff = 'This job was cut off when Hobkin closed or restarted, before its agent said it was done. Nothing started it again.';
   const last = said?.trim();
   return last ? `${cutOff}\n\nWhat it said last:\n\n${last}` : cutOff;
 }
@@ -57,7 +57,7 @@ export function cutOffReport(said) {
 /**
  * What a session's end leaves: its failed run report or last reply when it wrote none, and its end in the session log. The run
  * posts its own notice and report, so the session log's would say it twice. A session whose brief named a task class counts in it:
- * clean once it completed, and an override when the user stopped it. One cut off when hobkin closed or restarted counts nothing,
+ * clean once it completed, and an override when the user stopped it. One cut off when Hobkin closed or restarted counts nothing,
  * since the work was not judged.
  */
 export function endSessionJob(root, session, run) {

@@ -22,7 +22,7 @@ const requestsIn = root => {
   return readdirSync(folder).map(file => JSON.parse(readFileSync(join(folder, file), 'utf8')));
 };
 
-test('the running hobkin starts the session as a job of its own, and the command returns at once', async t => {
+test('the running Hobkin starts the session as a job of its own, and the command returns at once', async t => {
   const root = dataFolder(t);
 
   const started = await startSession({ root, title: 'Review routines', brief: 'Review my routines.', wake: true, cwd: root });
@@ -47,14 +47,14 @@ test('a brief of any length reaches the agent as a private file', async t => {
   assert.equal(JSON.stringify(requestsIn(root)).includes('Everything'), false, 'only the name travels in the request');
 });
 
-test('a kept session asks for a durable hobkin, and says what to tell the user', async t => {
+test('a kept session asks for a durable Hobkin, and says what to tell the user', async t => {
   const root = dataFolder(t);
 
   const kept = await startSession({ root, title: 'Plan the move', brief: 'Carry on from here.', keep: true, cwd: root, tier: 'high' });
 
   assert.deepEqual(requestsIn(root), [{ name: kept.name, title: 'Plan the move', cwd: root, wake: false, keep: true, tier: 'high' }]);
   assert.match(kept.note, /durable hobkin/);
-  assert.equal('report' in kept, false, 'a durable hobkin writes no report');
+  assert.equal('report' in kept, false, 'a durable Hobkin writes no report');
   assert.equal(parseArguments(['session', '--keep']).keep, true);
   await assert.rejects(startSession({ root, brief: 'Go.', keep: true, wake: true, cwd: root }), /--wake/);
 });
@@ -125,7 +125,7 @@ test('--approved reaches a session', () => {
   assert.throws(() => parseArguments(['status', '--approved']), /Unknown or incomplete option/);
 });
 
-test('a session carries the tier its work needs, and a tier hobkin does not have is refused', async t => {
+test('a session carries the tier its work needs, and a tier Hobkin does not have is refused', async t => {
   const root = dataFolder(t);
   assert.equal(parseArguments(['session', '--tier', 'high']).tier, 'high');
   assert.throws(() => parseArguments(['status', '--tier', 'high']), /Unknown or incomplete option/);
@@ -154,7 +154,7 @@ test('unsupported or incomplete per-job choices fail before any brief or request
   const run = flags => main(['session', '--tier', 'high', '--home', root, ...flags], { write() {} }, { env: {}, input: Readable.from(['Go.']) });
   for (const [flags, reason] of [
     [['--engine', 'pi', ...pin.slice(2)], /engine.*claude/i],
-    [['--model', 'fable'], /hobkin must be running/], [pin.slice(0, 4), /--effort/],
+    [['--model', 'fable'], /Hobkin must be running/], [pin.slice(0, 4), /--effort/],
     [['--engine', 'claude', '--model', 'other', '--effort', 'xhigh'], /model.*fable/],
     [[...pin.slice(0, 5), 'unsupported'], /effort.*xhigh/],
     [['--engine', 'antigravity', '--model', 'Bad Model!'], /lowercase Antigravity model slug/],
@@ -357,7 +357,7 @@ test('antigravity and durable engine pins work without --tier, isolate .keep-pin
   ]);
 });
 
-test('a job names one of its tier\'s models, and the running hobkin gets exactly that one', async t => {
+test('a job names one of its tier\'s models, and the running Hobkin gets exactly that one', async t => {
   const root = dataFolder(t);
   const home = dataFolder(t);
   initialize(root, { cwd: root });
@@ -367,7 +367,7 @@ test('a job names one of its tier\'s models, and the running hobkin gets exactly
     externalHarnesses: { sonnet: { kind: 'claude', args: ['--model', 'sonnet', '--effort', 'medium'] }, carbon: { kind: 'agy', args: ['--model', 'gemini-4-carbon', '--effort', 'high'] } },
   });
   const job = { root, cwd: root, brief: 'Go.', approved: true, tier: 'mid' };
-  await assert.rejects(startSession({ ...job, model: 'sonnet' }), /hobkin must be running/);
+  await assert.rejects(startSession({ ...job, model: 'sonnet' }), /Hobkin must be running/);
 
   mkdirSync(join(root, 'runtime'), { recursive: true });
   const release = await lockHome(join(root, 'runtime'), { claudeSessionPins: true, sessionEnginePins: true, teamsHome: home });

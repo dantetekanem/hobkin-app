@@ -1,5 +1,5 @@
 /**
- * Pull requests for the scripted host, whose GitHub page is made-up data: each one reads as the real hobkin commit
+ * Pull requests for the scripted host, whose GitHub page is made-up data: each one reads as the real Hobkin commit
  * the sample review was built from, so the whole preparation can be watched without reaching GitHub. The review says
  * which commit it is, and the host posts nothing for it.
  */

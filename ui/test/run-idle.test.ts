@@ -7,7 +7,7 @@ import { homeModel } from '../src/features/home/model.ts'
 import type { HomeInput } from '../src/features/home/types.ts'
 import { agentsFrom, idleWords } from '../src/lib/host/frame.ts'
 
-// A job that lives until its agent says done sits idle between its turns (072-jobs-live-until-done): hobkin keeps its run
+// A job that lives until its agent says done sits idle between its turns (072-jobs-live-until-done): Hobkin keeps its run
 // `running` and marks it `idle`, with when its turn ended.
 
 // The app's `@/` imports point at ui/src, as Vite resolves them.
@@ -59,7 +59,7 @@ test('idle and waiting rows share formatters within a list without freezing the 
   }
 })
 
-test('a run is idle only while hobkin says so of a running run, and a turn starting takes it back to work', () => {
+test('a run is idle only while Hobkin says so of a running run, and a turn starting takes it back to work', () => {
   const [working] = agentsFrom({ runs: [run('j1')] })
   const [ended] = agentsFrom({ runs: [run('j1', { state: 'completed', idle: true, idleSince: SINCE })] }, { includeEnded: true })
 

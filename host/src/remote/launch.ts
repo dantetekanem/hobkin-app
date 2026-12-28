@@ -15,7 +15,7 @@ export interface LaunchSources {
   readonly models: readonly ModelChoice[]
   readonly claude: { readonly isInstalled: boolean; readonly settings: Pick<ClaudeCodeSettings, 'model' | 'effort'>; readonly tiers: ClaudeTiers }
   readonly antigravity: { readonly isInstalled: boolean; readonly settings: Pick<AntigravitySettings, 'model' | 'effort'>; readonly tiers: AntigravityTiers; readonly models: readonly AntigravityModelOption[] }
-  /** hobkin's own list of projects, with their paths. */
+  /** Hobkin's own list of projects, with their paths. */
   readonly projects: readonly unknown[]
 }
 
@@ -40,7 +40,7 @@ function foldersOf(projects: readonly unknown[]): Map<string, { label: string; p
 
 const named = ({ value, label }: { value: string; label: string }) => ({ id: value, label })
 
-/** The choices the New hobkin window has, without Custom and Autoresearch. */
+/** The choices the New Hobkin window has, without Custom and Autoresearch. */
 export function launchItem(sources: LaunchSources): Omit<LaunchItem, 'key'> {
   const { claude, antigravity } = sources
   return {

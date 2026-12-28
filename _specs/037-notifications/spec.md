@@ -11,7 +11,7 @@
 # Notifications for what needs the user
 
 ## Outcome
-When something needs the user and the window is not in front (it is hidden, minimized, or another app is active), the Mac shows one notification for it, from hobkin, with a title and one line. Each thing is told once, across reconnects and restarts of the window. Ordinary notifications stay quiet while the window is in front. An explicitly approved routine may request an in-app banner instead. A click brings the window to the front and opens the place that answers it. The first time there is something to tell, the Mac asks for permission; a refusal is respected and Settings says how to turn notifications on.
+When something needs the user and the window is not in front (it is hidden, minimized, or another app is active), the Mac shows one notification for it, from Hobkin, with a title and one line. Each thing is told once, across reconnects and restarts of the window. Ordinary notifications stay quiet while the window is in front. An explicitly approved routine may request an in-app banner instead. A click brings the window to the front and opens the place that answers it. The first time there is something to tell, the Mac asks for permission; a refusal is respected and Settings says how to turn notifications on.
 
 ## Decisions
 
@@ -19,12 +19,12 @@ When something needs the user and the window is not in front (it is hidden, mini
 
 | What needs the user | Title | Line | A click opens |
 | --- | --- | --- | --- |
-| A question on the sheet | `hobkin asks`, or `<asker> asks` for a routine, project or session | The question's heading | The window, with the sheet up |
+| A question on the sheet | `Hobkin asks`, or `<asker> asks` for a routine, project or session | The question's heading | The window, with the sheet up |
 | A new action item | `New action item` | Its summary | Action Items, with the item open |
-| A durable hobkin waiting, not looked at yet | The hobkin's title | How its turn ended, and that it waits | That hobkin's page |
-| A review that just became ready | `Review ready` | hobkin's line about it | The review |
+| A durable Hobkin waiting, not looked at yet | The Hobkin's title | How its turn ended, and that it waits | That Hobkin's page |
+| A review that just became ready | `Review ready` | Hobkin's line about it | The review |
 
-- Nothing else notifies: reports, finished runs, notices and chat lines are things that happened, except the lines hobkin's desk levels (below).
+- Nothing else notifies: reports, finished runs, notices and chat lines are things that happened, except the lines Hobkin's desk levels (below).
 
 ### Routine alerts
 A routine's detail offers **Can interrupt me**, off by default, and **Play a soft chime**. A report can request an alert, never authorize it or choose its sound. Routine-generated reports and questions remain available to read without automatically interrupting. The window keeps the approval, chime choice and delivery receipts separately for each home.
@@ -34,7 +34,7 @@ For an approved, enabled routine's fresh request, show a banner without moving k
 For **Focus check**, “Still on task” marks this activity intentional for this block, “Snooze 30 min” silences checks for the current block for half an hour without pausing the routine, and “End focus block” ends this occurrence rather than disabling tomorrow's routine. Repeated checks of the same drift do not alert again, including after reload. A generic routine alert offers Dismiss instead.
 
 ### Lines by level (075-chief-of-staff S5)
-hobkin's desk puts a `level` on a line it lets through by itself and posts what it held as one digest. Within ten minutes of the line:
+Hobkin's desk puts a `level` on a line it lets through by itself and posts what it held as one digest. Within ten minutes of the line:
 
 | The line | How it reaches the user | Title | A click opens |
 | --- | --- | --- | --- |
@@ -42,15 +42,15 @@ hobkin's desk puts a `level` on a line it lets through by itself and posts what 
 | A `P1` line, which comes alone only at a pause | The nudge alone, a softer bell, with no notification | none | nothing |
 | A digest | One notification with the nudge | `Digest`, then its counts | Chat |
 | A `P2` or `P3` line | Nothing | | |
-| A line with no level, from a hobkin before the desk | As above: only a review that is ready | | |
+| A line with no level, from a Hobkin before the desk | As above: only a review that is ready | | |
 
 - Every rule above holds for these too: told once, nothing while the window is in front, the sound only with what is told. A cue shows nothing, so it never asks the Mac and still plays after a refusal.
-- A review is "just ready" for ten minutes after hobkin's line about it. An older line in the chat is history.
-- A durable hobkin notifies once for each time it starts to wait (`waiting.since`), and not once the user has looked (`waiting.seen`).
-- The words come from hobkin's own facts, cut to one line. The notification carries no address and no command.
+- A review is "just ready" for ten minutes after Hobkin's line about it. An older line in the chat is history.
+- A durable Hobkin notifies once for each time it starts to wait (`waiting.since`), and not once the user has looked (`waiting.seen`).
+- The words come from Hobkin's own facts, cut to one line. The notification carries no address and no command.
 
 ### One notification per thing, by its own identity
-- A thing's identity is its own id in its home: the question's id, the item's id, `hobkin:<id>:<since>`, the review line's id. hobkin shows a filed question on the sheet with the item's own id (`requestId`), so on the sheet and under Action Items it is one thing.
+- A thing's identity is its own id in its home: the question's id, the item's id, `hobkin:<id>:<since>`, the review line's id. Hobkin shows a filed question on the sheet with the item's own id (`requestId`), so on the sheet and under Action Items it is one thing.
 - The main agent's own question that the user puts off is filed again with a new id (`filePutOff`). It was told as the question, so its item under Action Items is not told again.
 - The window keeps, per home, the ids it told or that the user saw with the window in front: the newest 500, in the window's storage. A reconnect, a reload and a restart of the app keep them.
 - A home the window has never seen is taken as it is: what already waits is counted as told, and only what comes after notifies. Storage that cannot be read counts the same way, so nothing is ever told twice; storage that cannot be written keeps the list for the window's life.
@@ -62,7 +62,7 @@ hobkin's desk puts a `level` on a line it lets through by itself and posts what 
 - The prompt and the refusal come from the Mac's own notification settings (UNUserNotificationCenter), which only an app bundle has. In `tauri dev` the app is a bare binary: there the plugin's own answer, always yes on a desktop, stands.
 
 ### A click
-- The shell brings the window to the front, shown, not minimized and focused, and hands the window back only the notification's key. The window looks the key up in what needs the user now, and opens that thing's place through its own navigation, from a fixed list: the sheet, Action Items with an item open, Action Items, a durable hobkin's page, a review.
+- The shell brings the window to the front, shown, not minimized and focused, and hands the window back only the notification's key. The window looks the key up in what needs the user now, and opens that thing's place through its own navigation, from a fixed list: the sheet, Action Items with an item open, Action Items, a durable Hobkin's page, a review.
 - A key from another home, a key the window cannot read, or a thing that no longer waits opens nothing beyond the window. A question that left the sheet opens Action Items, where it waits.
 
 ### Where it lives
@@ -80,14 +80,14 @@ hobkin's desk puts a `level` on a line it lets through by itself and posts what 
 - Per-kind settings for non-routine notifications.
 
 ## Acceptance
-- A1. A question on the sheet, a new action item, a durable hobkin waiting unseen and a review just ready each make one need with its title, one line and its place. Seen hobkins, old review lines, other notices and chat lines make none.
+- A1. A question on the sheet, a new action item, a durable Hobkin waiting unseen and a review just ready each make one need with its title, one line and its place. Seen Hobkins, old review lines, other notices and chat lines make none.
 - A2. A filed question is one need on the sheet and under Action Items. The main agent's question put off into Action Items is not told again.
 - A3. Each need is told once in its home, across a reload and a reconnect. What waited in a home the window never saw is not told; what comes after is.
 - A4. Nothing is told while the window is in front, and what was seen there is not told later.
 - A5. A refusal tells nothing, then or later, and Settings shows a line saying how to turn notifications on. Only a refusal shows it.
 - A6. A click opens the need's own place while it still waits, a question that left the sheet opens Action Items, and anything else opens nothing.
 - A7. A change of home, connection or state during any step stops the notification, and a failure is tried again.
-- A8. With the window hidden or another app in front, a question from the main agent shows a Mac notification from hobkin; a click brings the window up with the question on the sheet. (Native patch needed.)
+- A8. With the window hidden or another app in front, a question from the main agent shows a Mac notification from Hobkin; a click brings the window up with the question on the sheet. (Native patch needed.)
 - A9. The first notification of a built hobkin.app shows the Mac's own permission prompt first; after "Don't Allow", Settings shows the line. (Native patch and a built app needed.)
 - A10. With the window in front, the same question shows no notification. (Native patch needed.)
 - A11. A fresh `P0` line notifies with the chime, a fresh lone `P1` line plays the nudge alone, a fresh digest is one notification with the nudge, and `P2`, `P3` and old lines tell nothing. A line without a level is as before. A cue asks the Mac nothing and plays after a refusal, and nothing sounds with the window in front.
@@ -100,7 +100,7 @@ Routine alert checkpoint: [`RoutineAlertLifecycle.tla`](../tla/routines/RoutineA
 
 Shared boundaries still to prove: identity and dismissal from [012](../012-reports-actions/spec.md) and [022](../022-questions/spec.md), review readiness from [032](../032-change-review/spec.md), unseen waits from [034](../034-durable-hobkins/spec.md), and levels from [075](../075-chief-of-staff/spec.md). A1–A2, A6, A11 and asynchronous A7 need further formal coverage. A8–A10 and audible A11 require built-app observations.
 
-- A1. `ui/test/notification-rules.test.ts` › "a question, a new action item, a durable hobkin waiting unseen and a fresh review ready each need the user once" and "what merely happened, or was already seen, needs nobody"
+- A1. `ui/test/notification-rules.test.ts` › "a question, a new action item, a durable Hobkin waiting unseen and a fresh review ready each need the user once" and "what merely happened, or was already seen, needs nobody"
 - A2. `ui/test/notification-rules.test.ts` › "a filed question keeps its own identity: on the sheet and under Action Items it is one need" and "the main agent's question put off into Action Items is the question it was, and is not told again"
 - A3. `ui/test/request-notifications.test.ts` › "each thing that needs the user is told once, across a reload and a reconnect, and in each home" and "a home this window never saw is taken as it is: what already waits is not told, what comes after is"
 - A4. `ui/test/request-notifications.test.ts` › "nothing is told while the window is in front, and what was seen there is not told later"
@@ -121,5 +121,5 @@ Shared boundaries still to prove: identity and dismissal from [012](../012-repor
 - [x] S6 (A11). Lines by level, 2026-11-26: the rules, the cue without a notification, the nudge. Tested with fakes; not heard or seen in the app.
 
 ## Open questions
-- In `tauri dev` the plugin posts as Terminal (`com.apple.Terminal`), so the name, icon, permission and prompt are Terminal's, and a click may also bring Terminal forward. Only a built hobkin.app posts as hobkin.
+- In `tauri dev` the plugin posts as Terminal (`com.apple.Terminal`), so the name, icon, permission and prompt are Terminal's, and a click may also bring Terminal forward. Only a built hobkin.app posts as Hobkin.
 - The plugin sends through NSUserNotificationCenter while the permission is read from UNUserNotificationCenter. That the Mac applies the one switch to both is expected from its settings, and is to be seen in a built app.

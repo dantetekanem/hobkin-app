@@ -8,8 +8,8 @@ import { closeMergedPull, ghWithin, pullNow, readUnmerged } from './unmerged.mjs
 import { rulesOf } from './yolo-rules.mjs';
 
 /**
- * A change of hobkin's own that waits on its open pull request merges by itself on the code host, under every rule a local branch is under
- * (`yolo-pass.mjs`), and then only once the code host, read again just before, says the pull request is still the one hobkin opened, from the
+ * A change of Hobkin's own that waits on its open pull request merges by itself on the code host, under every rule a local branch is under
+ * (`yolo-pass.mjs`), and then only once the code host, read again just before, says the pull request is still the one Hobkin opened, from the
  * signed-in user, on the item's own branch, into the default branch, at the commit its review scored, and that it is open, not a draft, can
  * merge, needs no approval, has every check passed at that commit and nothing in branch protection blocks it. Anything that cannot be read
  * keeps it asking. The merge is the one the user's own yes on a pull request makes (`mergePullRequest`), pinned to that commit, and never
@@ -17,7 +17,7 @@ import { rulesOf } from './yolo-rules.mjs';
  */
 
 /**
- * Whether YOLO mode takes a change waiting on its own pull request on this project: the project's setting "Merge hobkin's own pull requests",
+ * Whether YOLO mode takes a change waiting on its own pull request on this project: the project's setting "Merge Hobkin's own pull requests",
  * which is off until the user turns it on in the window (`yolo-rules.mjs`). While it is off, a pull request item keeps asking.
  */
 export const pullRequestsMerge = (root, slug) => Boolean(root && slug) && rulesOf(root, slug).mergePulls === true;
@@ -46,7 +46,7 @@ export function pullCandidates(root) {
 
 /** What the last survey read of the change's own pull request that keeps it asking, before anything is read again. */
 export function* pullSurveyHolds(item, unit) {
-  if (!item.pr || !String(item.branch ?? '').startsWith(BRANCH_PREFIX)) yield 'its pull request is not on a branch of hobkin\'s own';
+  if (!item.pr || !String(item.branch ?? '').startsWith(BRANCH_PREFIX)) yield 'its pull request is not on a branch of Hobkin\'s own';
   if (unit.kind !== 'pr') {
     yield 'the last survey saw no open pull request for it';
     return;
@@ -56,7 +56,7 @@ export function* pullSurveyHolds(item, unit) {
     yield `its item names ${item.pr}, not the pull request the survey found on its branch in this repository`;
     return;
   }
-  if (unit.headHere === false) yield `its pull request's head ${String(unit.sha).slice(0, SHORT_SHA)} is not in this repository, so its files cannot be read, and hobkin fetches nothing`;
+  if (unit.headHere === false) yield `its pull request's head ${String(unit.sha).slice(0, SHORT_SHA)} is not in this repository, so its files cannot be read, and Hobkin fetches nothing`;
   if (unit.draft) yield 'its pull request is a draft';
   if (unit.conflict) yield 'its pull request conflicts with its base branch';
   if (unit.review === 'CHANGES_REQUESTED') yield 'changes were requested on its pull request';
@@ -260,13 +260,13 @@ export async function explicitPullHolds({ gh, repo, view, address, head }) {
   return failing.length ? `its checks have not all passed: ${failing.join(', ')}` : null;
 }
 
-const UNLISTED = 'hobkin could not list the checks its branch requires, so it relied on the host\'s own state';
+const UNLISTED = 'Hobkin could not list the checks its branch requires, so it relied on the host\'s own state';
 // Said while the change waits, a pass before it merges on the host's state alone, so the page shows it.
-const UNLISTED_WAIT = 'hobkin cannot list this branch\'s required checks, so it goes by GitHub\'s own state';
+const UNLISTED_WAIT = 'Hobkin cannot list this branch\'s required checks, so it goes by GitHub\'s own state';
 // Said for good while the user's setting does not let a merge stand on the host's state alone.
-const UNLISTED_OFF = 'hobkin cannot list this branch\'s required checks, and merging on GitHub\'s own state alone is turned off';
+const UNLISTED_OFF = 'Hobkin cannot list this branch\'s required checks, and merging on GitHub\'s own state alone is turned off';
 
-/** The signed-in user on the code host, whose pull requests hobkin opens, or null when it cannot be read. */
+/** The signed-in user on the code host, whose pull requests Hobkin opens, or null when it cannot be read. */
 export async function signedInUser(gh, repo) {
   try {
     return firstLine(await gh(['api', 'user', '--jq', '.login'], repo)) || null;
@@ -301,7 +301,7 @@ export async function pullHolds({ gh, repo, item, unit, user, scoredBase }) {
   if (!['', 'APPROVED', null, undefined].includes(view.reviewDecision)) return 'its pull request needs a review approval';
   // A merge there would only queue it, or turn auto-merge on, and gh cannot take it out again: never asked for.
   const [rules, queue] = await Promise.all([branchRules(gh, unit.url, base, repo), mergeQueueOf(gh, unit.url, repo)]);
-  if (queue === null) return 'hobkin cannot tell whether its branch merges through a queue, so nothing merges';
+  if (queue === null) return 'Hobkin cannot tell whether its branch merges through a queue, so nothing merges';
   if (queue || rules?.queue) return QUEUE_WORDS;
 
   const rollup = Array.isArray(view.statusCheckRollup) ? view.statusCheckRollup : [];
@@ -339,14 +339,14 @@ const QUEUED = 'its host queued its pull request or set it to merge by itself in
 
 /**
  * A merge call that ended well and left the pull request open: on a branch that asks for a merge queue, gh queues it or turns auto-merge on,
- * which is the opposite of what the user allowed. hobkin turns auto-merge off where its host lets it, says so in Chat, and the change asks.
+ * which is the opposite of what the user allowed. Hobkin turns auto-merge off where its host lets it, says so in Chat, and the change asks.
  */
 async function turnBackQueued(root, { project, repo, row, item, unit, gh, now }) {
   const refused = await gh(['pr', 'merge', unit.url, '--disable-auto'], repo).then(() => null, error => firstLine(error.stderr || error.message));
   const named = `"${item.title}" on ${nameOf(project)}`;
   const asked = `YOLO mode asked to merge ${named}, and its host queued the pull request or set it to merge by itself instead.`;
-  const why = refused ? `${QUEUED}, and hobkin could not turn that off (${refused}), so it may still merge there` : `${QUEUED}, so hobkin turned that off`;
-  const line = refused ? `${asked} hobkin could not turn that off (${refused}), so it may still merge there. It asks you.` : `${asked} hobkin turned that off, and it asks you.`;
+  const why = refused ? `${QUEUED}, and Hobkin could not turn that off (${refused}), so it may still merge there` : `${QUEUED}, so Hobkin turned that off`;
+  const line = refused ? `${asked} Hobkin could not turn that off (${refused}), so it may still merge there. It asks you.` : `${asked} Hobkin turned that off, and it asks you.`;
   noteWhy(root, row.slug, item, unit.sha, why, now, { tried: true });
   postClientNotice(root, { key: `yolo-queued:${row.slug}:${item.id}:${unit.sha}`, line, tone: refused ? 'critical' : 'useful' }, now);
   return null;
@@ -454,7 +454,7 @@ export async function mergeOwnPull(root, { row, item, unit, gh, user, route = 'y
   // The item closed only once its host said it merged, with its merge commit (`mergePullRequest`).
   const merged = readItems(root, row.slug).find(({ id }) => id === item.id);
   if (merged?.state !== 'merged' || !merged.landed?.sha) return null;
-  // It merged on hobkin's own word, not the user's.
+  // It merged on Hobkin's own word, not the user's.
   updateItem(root, row.slug, item.id, { landed: { ...merged.landed, route } }, now);
   return { target: merged.landed.sha, pr: unit.url, ...(relied ? { relied } : {}) };
 }
@@ -464,7 +464,7 @@ const REQUIREMENT_FIELDS = 'baseRefName,reviewDecision,statusCheckRollup';
 /**
  * What GitHub must have for a pull request of this project to merge by itself safely, each as met, not met, or null when it could not be read:
  * the default branch requires status checks to pass, no merge queue is on, no approval is required, and checks exist at the commit. It reads
- * them from the project's first pull request of hobkin's own, with the user's own gh, and writes nothing to GitHub. `pull` is null when none waits.
+ * them from the project's first pull request of Hobkin's own, with the user's own gh, and writes nothing to GitHub. `pull` is null when none waits.
  */
 export async function pullRequirements(root, slug, { gh = defaultPullGh } = {}) {
   const found = pullCandidates(root).find(({ row, item, unit }) => row.slug === slug && item.pr && unit.url);

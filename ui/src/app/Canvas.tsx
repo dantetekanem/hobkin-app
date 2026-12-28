@@ -56,7 +56,7 @@ const ReviewScreen = lazyScreen(() => import('@/features/review/ReviewScreen.tsx
 
 /**
  * Screens that so far can show only sample data. While a host is connected they are not drawn: the user's own
- * hobkin is never shown made-up data. Each leaves this list when it reads hobkin.
+ * Hobkin is never shown made-up data. Each leaves this list when it reads Hobkin.
  */
 const NOT_WIRED: ReadonlySet<ScreenId> = new Set<ScreenId>([])
 
@@ -147,7 +147,7 @@ function ScreenContent({ screen, variants, resumed, integration, children }: { s
 }
 
 /**
- * How the right side grows over the chat: on the screens' spring, as it always has. A durable hobkin's split forms on
+ * How the right side grows over the chat: on the screens' spring, as it always has. A durable Hobkin's split forms on
  * that spring and undoes on the exit spring. Under Still it is set at once.
  */
 function useGrowth(split: boolean, enteringAgent: boolean, still: boolean, move: ScreenMotion): Transition {
@@ -164,7 +164,7 @@ function useGrowth(split: boolean, enteringAgent: boolean, still: boolean, move:
 }
 
 /**
- * How far an agent's page is inset from the right, to give a durable hobkin's split canvas the room. The split forming or
+ * How far an agent's page is inset from the right, to give a durable Hobkin's split canvas the room. The split forming or
  * undoing on the page moves it on the split's spring; arriving on the page, a resize or Still put it straight there. A
  * page on its way out keeps the width it had, as everything else on it does.
  */
@@ -188,7 +188,7 @@ function usePageInset(onPage: boolean, split: boolean, canvasWidth: number, stil
  * and its left edge, rounded and shadowed, is the one division, where it lies over the chat.
  * The screen menu floats over its top. A screen fills it edge to edge, so its content may pass under the menu.
  *
- * The main hobkin's canvas is a screen of its own here, `canvas` (040-canvas-board). A durable hobkin's canvas forms a
+ * The main Hobkin's canvas is a screen of its own here, `canvas` (040-canvas-board). A durable Hobkin's canvas forms a
  * split with its page instead: the right side grows over the whole chat, the page takes the chat's place, and the
  * canvas slides in at the right side's usual width. The menu, the drag strip and the page's top-right control keep
  * their places over the canvas, on the same spring.
@@ -208,7 +208,7 @@ export function Canvas() {
   const still = useStill()
   const enteringAgent = screen === 'agent' && !needsModel
   const travelOf: Travel = { ...motionOf, still, agent: enteringAgent }
-  // Every agent has the same page, a durable hobkin's and a run's (034-durable-hobkins).
+  // Every agent has the same page, a durable Hobkin's and a run's (034-durable-hobkins).
   const builtin = SCREEN_VIEWS[screen as CoreScreenId]
   const integration = builtin ? undefined : partScreen(screen)
   const page = builtin ?? integration?.component
@@ -240,7 +240,7 @@ export function Canvas() {
   const shift = splitting && !multiColumnSplit ? grow : 0
   const dragEdge = useDragEdge((state) => state.edge)
   // Each agent has a key of its own, which focus and the keys go by. The agents share one section, though: moving from
-  // one agent to the next, a durable hobkin or a run, keeps the canvas and its controls in place, and only the agent's
+  // one agent to the next, a durable Hobkin or a run, keeps the canvas and its controls in place, and only the agent's
   // own pieces change on it.
   // Each project's page is its own too, so going from one project to another travels.
   const project = useView((view) => view.project)
@@ -307,7 +307,7 @@ export function Canvas() {
               exit="exit"
               tabIndex={-1}
               data-canvas-screen={key}
-              // An agent's page narrows to the chat's place while a durable hobkin's canvas is open beside it.
+              // An agent's page narrows to the chat's place while a durable Hobkin's canvas is open beside it.
               style={section === 'agent' ? { marginRight: pageInset } : undefined}
               className="relative col-start-1 row-start-1 min-h-0 min-w-0 overflow-hidden rounded-l-[26px] outline-none will-change-transform"
             >

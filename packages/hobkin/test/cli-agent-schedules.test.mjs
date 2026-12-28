@@ -157,7 +157,7 @@ test("a schedule's command runs when it is due, in its owner's folder, never twi
   runner.tick();
   assert.equal(h.calls.length, 3, 'three commands at once at most');
   assert.deepEqual(h.calls.map(call => [call.command, call.cwd]), [['gh pr checks 412', '/work/main'], ['step 1', '/work/h1'], ['step 2', '/work/h2']]);
-  assert.equal(h.calls[0].env.HOBKIN_TURN, undefined, "hobkin's own tokens stay out of a scheduled command");
+  assert.equal(h.calls[0].env.HOBKIN_TURN, undefined, "Hobkin's own tokens stay out of a scheduled command");
   assert.equal(h.calls[0].env.HOBKIN_SCHEDULE_TOKEN, undefined);
   assert.equal(h.calls[0].env.PATH, '/bin');
 
@@ -265,7 +265,7 @@ test('schedules outlive a restart: a cut-off run counts as interrupted, an overd
   h.clock.now += MINUTE;
   runner.tick();
   assert.equal(runner.wakes().length, 2, 'the plain wakes fired');
-  // hobkin stops while the command runs, and nothing writes after: the store is as the crash left it.
+  // Hobkin stops while the command runs, and nothing writes after: the store is as the crash left it.
   const storeFile = join(h.root, 'runtime/agent-schedules.json');
   const storeAtCrash = readFileSync(storeFile, 'utf8');
   await runner.close();
@@ -277,7 +277,7 @@ test('schedules outlive a restart: a cut-off run counts as interrupted, an overd
   const [after, expired, once] = [watch, quiet, told].map(item => runner.view().find(view => view.id === item.id));
   assert.equal(after.last.outcome, 'error');
   assert.equal(after.last.line, 'It was cut off before it finished.');
-  assert.deepEqual([expired.state, expired.endedWhy], ['expired', 'its 10 minutes ran out while hobkin was closed']);
+  assert.deepEqual([expired.state, expired.endedWhy], ['expired', 'its 10 minutes ran out while Hobkin was closed']);
   assert.equal(once.state, 'done');
   assert.equal(runner.wakes().length, 2, 'the wakes not yet delivered are still there');
   assert.equal(runner.wakes().some(wake => wake.scheduleId === quiet.id && wake.kind === 'ended'), false, 'an expired one ends quietly');

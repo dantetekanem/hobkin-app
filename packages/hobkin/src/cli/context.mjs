@@ -69,7 +69,7 @@ export async function buildContext(schedule, latestOutcome = null, memory = [], 
   };
   let prompt = JSON.stringify(envelope);
   assertPromptBytes(prompt, maxPromptBytes, 'context envelope');
-  // Lessons, then the index of hobkin's memories (057-shared-memory), go in the request, never the system prompt, so a
+  // Lessons, then the index of Hobkin's memories (057-shared-memory), go in the request, never the system prompt, so a
   // new lesson or memory leaves what every run shares cached. A run with no room for either still runs without it.
   let fuller = envelope;
   for (const [key, value] of [

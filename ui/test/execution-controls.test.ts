@@ -6,7 +6,7 @@ import { applyHostMessage, initialHostState, type HostState } from '../src/lib/h
 import type { HobkinSummary } from '#shared/protocol/hobkins.ts'
 import type { StartupForceArgs, StartupForceReceipt, StopExecutionArgs, StopExecutionReceipt } from '#shared/commands/registry.ts'
 
-const row = { kind: 'main' as const, runId: 'turn:1', parentId: null, rootId: 'turn:1', label: 'hobkin', canStop: true, canForce: true }
+const row = { kind: 'main' as const, runId: 'turn:1', parentId: null, rootId: 'turn:1', label: 'Hobkin', canStop: true, canForce: true }
 const state = (): HostState => ({ ...initialHostState, home: '/isolated', link: 'open' as const, owner: { state: 'live' as const, limits: { images: 4, imageBytes: 1 } }, snapshot: { busy: false, stopControls: { home: '/isolated', epoch: 'host:1', targets: [row] } } })
 const receipt = (args: StopExecutionArgs): StopExecutionReceipt => ({
   ...args,

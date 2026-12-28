@@ -23,8 +23,8 @@ export const isEnded = (schedule: AgentSchedule): boolean => ENDED_SCHEDULE_STAT
 export const isLive = (schedule: AgentSchedule): boolean => !isEnded(schedule)
 
 /**
- * Whose schedules an agent's lines show, by the id the window names the agent with (`AgentLines.tsx`): hobkin's main
- * agent its own, a durable hobkin its own across every turn (056 A13), a run its own.
+ * Whose schedules an agent's lines show, by the id the window names the agent with (`AgentLines.tsx`): Hobkin's main
+ * agent its own, a durable Hobkin its own across every turn (056 A13), a run its own.
  */
 export function placeOfAgent(agentId: string): SchedulePlace {
   if (agentId === MAIN_ACTIVITY) return { kind: 'main' }
@@ -281,7 +281,7 @@ export function doesWords(schedule: AgentSchedule): { kind: 'command' | 'wake'; 
   return { kind: 'command', text: oneLine(schedule.command) }
 }
 
-const OWNER: Record<NonNullable<AgentSchedule['owner']>['kind'], string> = { main: 'hobkin', hobkin: 'a durable hobkin', run: 'a run' }
+const OWNER: Record<NonNullable<AgentSchedule['owner']>['kind'], string> = { main: 'Hobkin', hobkin: 'a durable Hobkin', run: 'a run' }
 
 /** Whose it is, as the main chat's list names it. */
 export function ownerWords(schedule: AgentSchedule): string {

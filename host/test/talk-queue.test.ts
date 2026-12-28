@@ -10,7 +10,7 @@ import { hobkinHandlers } from '../src/hobkins.ts'
 const RUNS: RunSummary[] = [{ id: 'once:recap', title: 'Morning recap', state: 'running', kind: 'background', scheduleId: 'morning-recap' }]
 const NOTE = '00000000-0000-4000-8000-000000000001'
 
-/** A runner whose running check takes messages and gives back what waits, as hobkin's does. */
+/** A runner whose running check takes messages and gives back what waits, as Hobkin's does. */
 function agentsApp({ takesBack = true } = {}) {
   const asked: Record<string, unknown>[] = []
   const runner: AgentsApp['runner'] = {
@@ -43,7 +43,7 @@ test("what waits for a working agent's turn comes back for the input, and a runt
   assert.equal(!old.ok && old.error.code, 'unavailable')
 })
 
-test("a durable hobkin's turn takes the message as the user chose, and gives back what waits for it", async () => {
+test("a durable Hobkin's turn takes the message as the user chose, and gives back what waits for it", async () => {
   const said: unknown[] = []
   const hobkins = {
     say: async (_id: string, args: { queue?: string }) => {

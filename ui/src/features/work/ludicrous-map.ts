@@ -2,7 +2,7 @@ import type { LudicrousArea } from '#shared/protocol/ludicrous.ts'
 import { worldLayout, type Island } from './world-layout.ts'
 
 /**
- * The Ludicrous map (_specs/076-ludicrous-mode): the plan's areas as islands on hobkin's globe, drawn by the World page's own layout. Each
+ * The Ludicrous map (_specs/076-ludicrous-mode): the plan's areas as islands on Hobkin's globe, drawn by the World page's own layout. Each
  * area is laid out from the plan's dependencies, the foundation at the pole and each area further out the more areas it builds on. An island
  * grows with its agents and rises with its steps done. It says how many agents are on it, whether its leader is, and its steps done of
  * total, and nothing about what any agent is doing.

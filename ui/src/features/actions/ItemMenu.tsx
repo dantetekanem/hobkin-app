@@ -8,7 +8,7 @@ import type { WaitingRow } from './items.ts'
 
 /**
  * A card's "⋯": everything the item can do, so the card's own action is never the only way. It opens the item, talks it
- * over with hobkin, opens a finished branch in Review, and dismisses what hobkin lists. It sits last on the card, so it is
+ * over with Hobkin, opens a finished branch in Review, and dismisses what Hobkin lists. It sits last on the card, so it is
  * always in the same place.
  */
 export function ItemMenu({ row, title, action, onAsk, onReview, onDiscuss, onDismiss }: {
@@ -46,8 +46,8 @@ export function ItemMenu({ row, title, action, onAsk, onReview, onDiscuss, onDis
           {action}
           <DropdownMenuShortcut>↵</DropdownMenuShortcut>
         </DropdownMenuItem>
-        <DropdownMenuItem {...nativeItem('discuss','Discuss with hobkin','handoff',version)} onClick={() => onDiscuss(row)}>
-          Discuss with hobkin
+        <DropdownMenuItem {...nativeItem('discuss','Discuss with Hobkin','handoff',version)} onClick={() => onDiscuss(row)}>
+          Discuss with Hobkin
           <DropdownMenuShortcut>r</DropdownMenuShortcut>
         </DropdownMenuItem>
         {row.branch ? <DropdownMenuItem {...nativeItem('review','Review','handoff',version)} onClick={() => onReview(row)}>Review</DropdownMenuItem> : null}

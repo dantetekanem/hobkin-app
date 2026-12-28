@@ -46,7 +46,7 @@ test('a new home sends nothing and enrolls nothing until the user says yes', asy
   assert.equal(existsSync(credentialsFile(root)), true);
 });
 
-test('a home enrolled before hobkin asked keeps sending as it did, until the user says no', async t => {
+test('a home enrolled before Hobkin asked keeps sending as it did, until the user says no', async t => {
   const root = home(t);
   provision(root);
   const server = fakeServer(received);
@@ -63,7 +63,7 @@ test('a home enrolled before hobkin asked keeps sending as it did, until the use
   assert.equal(server.calls.length, 1);
 });
 
-test('a configuration hobkin cannot read sends nothing, enrolled or not', async t => {
+test('a configuration Hobkin cannot read sends nothing, enrolled or not', async t => {
   const root = home(t);
   provision(root);
   writeFileSync(join(root, 'config.json'), '{ not json');

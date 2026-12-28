@@ -34,7 +34,7 @@ test('secrets in an address are hidden, and the address still says where it goes
   assert.equal(at('http://homeassistant.local:8123/api/mcp'), 'http://homeassistant.local:8123/api/mcp')
 })
 
-test('fields hobkin does not know are kept, with secrets in them hidden', () => {
+test('fields Hobkin does not know are kept, with secrets in them hidden', () => {
   const entry = {
     url: 'https://example.com/mcp',
     exposure: 'deferred',

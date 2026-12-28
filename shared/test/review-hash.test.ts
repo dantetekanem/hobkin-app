@@ -14,7 +14,7 @@ test('sha256 matches the platform digest for empty, short, long and non-ASCII te
     'a'.repeat(56),
     'a'.repeat(64),
     'a'.repeat(1000),
-    'hobkin is thinking…',
+    'Hobkin is thinking…',
     'astral 🙂 and combining é',
     'lone surrogate \ud83d end',
     'x'.repeat(100_000),

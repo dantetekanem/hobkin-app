@@ -196,7 +196,7 @@ export class Titles {
 
 const prompt = (words: string[]) => `The first messages:\n\n${words.map((each, index) => `${index + 1}. ${each.slice(0, WORDS)}`).join('\n\n')}`
 
-/** Gives each hobkin named only by its first message the title made for it, and asks for the ones not made yet. Never throws. */
+/** Gives each Hobkin named only by its first message the title made for it, and asks for the ones not made yet. Never throws. */
 export async function titleHobkins(
   hobkins: { toTitle(): Promise<{ id: string; words: string[] }[]>; retitle(id: string, title: string): Promise<unknown> },
   titles: Pick<Titles, 'get' | 'want'>,

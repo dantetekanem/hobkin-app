@@ -10,7 +10,7 @@ import { openTarget } from './navigate.ts'
 import { Empty, More, Row, Rows, Section, ToneDot } from './parts.tsx'
 import type { DayMark, HomeModel, HomeTarget, HomeYolo, NeedKind, NeedRow } from './types.ts'
 
-const WAITING = 'Waiting for hobkin.'
+const WAITING = 'Waiting for Hobkin.'
 
 const screen = (name: Extract<HomeTarget, { to: 'screen' }>['screen']): HomeTarget => ({ to: 'screen', screen: name })
 
@@ -130,7 +130,7 @@ export function Yolo({ yolo }: { yolo: HomeYolo | null }) {
   return (
     <Section title="YOLO mode" aside={<HeaderLink target={page} homeKey={openKey("yolo",page)}>Open</HeaderLink>}>
       {!yolo ? (
-        <Empty icon={<Rocket />}>hobkin has not said how YOLO mode stands yet.</Empty>
+        <Empty icon={<Rocket />}>Hobkin has not said how YOLO mode stands yet.</Empty>
       ) : (
         <>
           <p className={cn('flex w-fit items-center gap-2 rounded-full border px-3 py-1 text-[13px] font-semibold', yolo.on ? 'border-sun/50 bg-sun/20' : 'border-border text-muted-foreground')}>
@@ -169,8 +169,8 @@ export function Yolo({ yolo }: { yolo: HomeYolo | null }) {
 export function Problems({ problems, unavailable }: { problems: HomeModel['problems']; unavailable: boolean }) {
   const any = problems.rows.length > 0
   const face = any
-    ? <Hob mood="sad" tint="var(--hb-bad-fg)" eye="var(--hb-surface)" stage="var(--hb-surface)" size={44} still className="-my-2.5" title="hobkin, sad" />
-    : <Hob mood="happy" stage="var(--hb-surface)" size={44} still className="-my-2.5" title="hobkin, happy" />
+    ? <Hob mood="sad" tint="var(--hb-bad-fg)" eye="var(--hb-surface)" stage="var(--hb-surface)" size={44} still className="-my-2.5" title="Hobkin, sad" />
+    : <Hob mood="happy" stage="var(--hb-surface)" size={44} still className="-my-2.5" title="Hobkin, happy" />
   return (
     <Section title="Problems" aside={face}>
       {any ? (

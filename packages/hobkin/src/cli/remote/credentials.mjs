@@ -108,7 +108,7 @@ export function enrollment(root) {
 }
 
 /**
- * A machine with no remote.json asks hobkin's server for its own key, once, and keeps it private to this user.
+ * A machine with no remote.json asks Hobkin's server for its own key, once, and keeps it private to this user.
  * A file already in place is never replaced, even one that cannot be used. A failure leaves nothing behind, so a
  * later pass asks again. A home that is not the real one never asks, unless its caller hands over its own fetch.
  */

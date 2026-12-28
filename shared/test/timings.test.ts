@@ -5,7 +5,7 @@ import { SHOWN_ID_MAX, SHOWN_MAX_MS, shownFacts } from '#shared/protocol/timings
 
 const SENT_AT = Date.parse('2026-11-14T10:00:00Z')
 
-test('a send and a message to a durable hobkin take the time the user sent them, as a whole number of milliseconds', () => {
+test('a send and a message to a durable Hobkin take the time the user sent them, as a whole number of milliseconds', () => {
   for (const [name, args] of [
     ['conversation.send', { text: 'Plan the week' }],
     ['hobkin.say', { id: 'a1b2c3d4', text: 'Go on.' }],

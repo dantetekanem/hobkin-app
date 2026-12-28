@@ -2,24 +2,24 @@ import { create } from 'zustand'
 import { runCommand } from '../../lib/host/client.ts'
 
 /**
- * The Short reports switch (051-short-reports). hobkin keeps it in its config.json and, while it is on, writes a short
+ * The Short reports switch (051-short-reports). Hobkin keeps it in its config.json and, while it is on, writes a short
  * version of each new report on its fast tier. The tile reads it when it mounts and saves each click through the host.
  */
 
 /** The line under the switch. */
 export const SHORT_REPORTS_SAYS = 'A version you read in 30 seconds first, the full report under it.'
 
-/** The tile's heading. Until hobkin answers it reads as off, which is how every home starts. */
+/** The tile's heading. Until Hobkin answers it reads as off, which is how every home starts. */
 export const shortReportsValue = (on: boolean | null): string => (on ? 'On' : 'Off')
 
 interface ShortReportsState {
-  /** hobkin's switch, or null until it has been read. */
+  /** Hobkin's switch, or null until it has been read. */
   on: boolean | null
   saving: boolean
   /** Why the last read or save did not work, or null. */
   problem: string | null
   load: () => Promise<void>
-  /** Moves the switch at once, and back when hobkin does not save it. */
+  /** Moves the switch at once, and back when Hobkin does not save it. */
   turn: (on: boolean) => Promise<void>
 }
 

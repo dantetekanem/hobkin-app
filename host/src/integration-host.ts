@@ -64,7 +64,7 @@ export interface IntegrationHostOptions {
   hobkin: () => WorkApp
   dataRoot: () => string
   openLocalFile?: HostContext['openLocalFile']
-  /** The resolved data home when known before hobkin opens (dataRoot may not yet be available to a part). */
+  /** The resolved data home when known before Hobkin opens (dataRoot may not yet be available to a part). */
   pauseDataRoot?: string
   /** Optional policy deciding whether an installed integration starts at boot (`!paused` when omitted). */
   shouldStart?: (id: string, paused: boolean) => boolean
@@ -72,7 +72,7 @@ export interface IntegrationHostOptions {
   canChangeRunning?: () => boolean
   snapshotWork: () => unknown
   snapshotWorkView?: HostContext['snapshotWorkView']
-  /** hobkin's workflows: starts one by its id (`<integration>/<name>`), and the rows of the snapshot's `schedules`, which say what starts each. Without it no workflow starts. */
+  /** Hobkin's workflows: starts one by its id (`<integration>/<name>`), and the rows of the snapshot's `schedules`, which say what starts each. Without it no workflow starts. */
   workflows?: {
     start(id: string, input?: unknown): Promise<{ run: string }>
     rows(): readonly unknown[]
@@ -83,7 +83,7 @@ export interface IntegrationHostOptions {
   ask?: (question: { system: string; prompt: string; signal: AbortSignal }) => Promise<string | null>
 }
 
-/** What the host hands hobkin's application as `integrations` (hobkin's `src/cli/integrations.mjs`). */
+/** What the host hands Hobkin's application as `integrations` (Hobkin's `src/cli/integrations.mjs`). */
 export interface RuntimeIntegrations {
   tools(): { name: string; description: string; parameters: Record<string, unknown>; agents?: readonly string[] }[]
   callTool(name: string, args: unknown, call: { agent: string; id: string }, signal?: AbortSignal): Promise<{ text: string; failed?: boolean }>
@@ -533,7 +533,7 @@ export class IntegrationHost {
         ...(options.snapshotWorkView ? { snapshotWorkView: options.snapshotWorkView } : {}),
         startWorkflow: async (name, input) => {
           checkRunning()
-          if (!options.workflows) throw new Unavailable('hobkin is not open in this host, so no workflow starts.')
+          if (!options.workflows) throw new Unavailable('Hobkin is not open in this host, so no workflow starts.')
           if (!WORKFLOW_NAME.test(name)) throw new Unavailable(`"${name}" is not a workflow's file name.`)
           return options.workflows.start(`${id}/${name}`, input)
         },
@@ -708,7 +708,7 @@ export class IntegrationHost {
     return slices
   }
 
-  /** What the hooks give `runCommand`, for a command that came `from` the window or hobkin. */
+  /** What the hooks give `runCommand`, for a command that came `from` the window or Hobkin. */
   hooks(from: CommandSource): CommandHooks {
     return { from, before: (call) => this.before(call), after: (done) => this.after(done) }
   }
@@ -756,7 +756,7 @@ export class IntegrationHost {
   }
 
   /**
-   * What hobkin's application is given as `integrations`: the tools its parts offer, a call to run one, the tool
+   * What Hobkin's application is given as `integrations`: the tools its parts offer, a call to run one, the tool
    * calls its parts hook, and the folders of workflows. Null when no part gives any, so no agent loads anything new.
    */
   runtimeOption(): RuntimeIntegrations | null {

@@ -9,7 +9,7 @@ import { runCommand } from '../src/commands.ts'
 import { workFrom, workHandlers, type WorkApp } from '../src/work.ts'
 import { temporaryDirectory } from './support.ts'
 
-/** Stands in for hobkin's application: it only writes down that the window was refreshed. */
+/** Stands in for Hobkin's application: it only writes down that the window was refreshed. */
 function fakeHobkin() {
   const calls: unknown[][] = []
   const app: WorkApp = {
@@ -24,7 +24,7 @@ function fakeHobkin() {
   return { app, calls }
 }
 
-/** A home of the test's, with hobkin's own store, and two projects work mode works on. */
+/** A home of the test's, with Hobkin's own store, and two projects work mode works on. */
 function home(t: Parameters<typeof temporaryDirectory>[0]) {
   const root = temporaryDirectory(t)
   for (const name of ['api', 'web']) {
@@ -48,7 +48,7 @@ test('only the window turns YOLO mode on or off on one project, and every other 
   assert.deepEqual(await switches(root), { api: true, web: false })
   assert.deepEqual(calls, [['refresh']], 'the window hears of it at once, and no work action ran')
 
-  // hobkin's own tool is refused, and does not even list it.
+  // Hobkin's own tool is refused, and does not even list it.
   const tool = createClientTool({ run: (name, args) => runCommand(handlers, name, args) })
   await assert.rejects(tool.execute('1', { action: 'run', name: 'work.yolo.project', args: { slug: 'web', on: true } }), /needs the user's yes in the window/)
   const listed = (JSON.parse((await tool.execute('2', { action: 'list' })).content[0]!.text) as { name: string }[]).map(({ name }) => name)
@@ -63,16 +63,16 @@ test('only the window turns YOLO mode on or off on one project, and every other 
   assert.match(!unknown.ok ? unknown.error.message : '', /nowhere is not a project work mode works on/)
 })
 
-test('with a hobkin that has no switch for each project, the window shows none and setting one says so', async (t) => {
+test('with a Hobkin that has no switch for each project, the window shows none and setting one says so', async (t) => {
   const root = home(t)
   const { app } = fakeHobkin()
   const older = workHandlers({ app: () => app, root: () => root, yolo: {} })
 
   assert.deepEqual(await runCommand(older, 'work.yolo.project', { slug: 'web', on: false }), {
     ok: false,
-    error: { code: 'unavailable', message: 'This hobkin has no YOLO mode switch for each project yet. Update hobkin to set one from here.' },
+    error: { code: 'unavailable', message: 'This Hobkin has no YOLO mode switch for each project yet. Update Hobkin to set one from here.' },
   })
-  // What an older hobkin sends: its projects without `on`, which the window reads as no switch.
+  // What an older Hobkin sends: its projects without `on`, which the window reads as no switch.
   const sent = { on: true, rate: 8, lowest: 6, highest: 10, ready: 0, projects: [{ slug: 'api', name: 'api', ready: false, needs: [] }] }
   const yolo = workFrom({ work: { enabled: true, plan: [], projects: [], yolo: sent }, waiting: null })!.yolo!
   assert.equal('on' in yolo.projects[0]!, false)

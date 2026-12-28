@@ -130,7 +130,7 @@ test('hobkin work signals prints what is known, and records JSON from a run with
 
   const { signal, wants, checkedAt } = (await work(root, ['signals', 'api'])).result;
   assert.deepEqual([signal, wants], [1, 1]);
-  assert.ok(Date.parse(checkedAt) >= before, 'the date is hobkin\'s, never a run\'s');
+  assert.ok(Date.parse(checkedAt) >= before, 'the date is Hobkin\'s, never a run\'s');
   assert.equal(readSignals(root, 'api').deploy.command, proof.command);
 });
 

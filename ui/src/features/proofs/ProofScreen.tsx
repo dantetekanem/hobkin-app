@@ -59,9 +59,9 @@ export function ProofScreen({ layout: given }: ProofScreenProps = {}) {
         ) : (
           <BackRow />
         )}
-        {shown.run ? null : <p className="text-[13.5px] text-muted-foreground">{shown.problem ?? 'This proof run is not among the ones hobkin keeps.'}</p>}
+        {shown.run ? null : <p className="text-[13.5px] text-muted-foreground">{shown.problem ?? 'This proof run is not among the ones Hobkin keeps.'}</p>}
         {shown.run && shown.problem ? <p className="text-[12px] text-muted-foreground">Only the latest counts show: {shown.problem}</p> : null}
-        {shown.live ? null : <p className="text-[12px] text-muted-foreground">Sample data. No host is running, so nothing here reaches hobkin.</p>}
+        {shown.live ? null : <p className="text-[12px] text-muted-foreground">Sample data. No host is running, so nothing here reaches Hobkin.</p>}
       </div>
     </div>
   )
@@ -135,7 +135,7 @@ interface HeaderProps {
 
 /**
  * Where the run belongs and its title, how it stands, and Stop or Run again, then Back. Under them which model of how
- * many it is and what failed, then its keys beside what hobkin said to the last press. The buttons keep their width and
+ * many it is and what failed, then its keys beside what Hobkin said to the last press. The buttons keep their width and
  * every row its height, so nothing under them moves.
  */
 function Header({ run, siblings, onMove, control }: HeaderProps) {
@@ -170,7 +170,7 @@ function Header({ run, siblings, onMove, control }: HeaderProps) {
       <RunFacts run={run} siblings={siblings} onMove={onMove} className="mt-1 -ml-1.5" />
       <div className="flex h-5 items-center gap-4">
         <ProofKeyHints className="flex-1" />
-        {/* What hobkin said to the last press, in one line's room so nothing under it moves. */}
+        {/* What Hobkin said to the last press, in one line's room so nothing under it moves. */}
         <p role="status" className="max-w-[50%] truncate text-right text-[12px] leading-4 text-muted-foreground">
           {control.said}
         </p>

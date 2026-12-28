@@ -9,7 +9,7 @@ import { askOnce, keepPage, pageTickets, useKeptPage } from './page-store.ts'
 type Answered = 'read' | 'stale' | { problem: string }
 
 /**
- * Reads a hobkin's conversation for `key`, once however many pages ask while it is out, and keeps the answer with its
+ * Reads a Hobkin's conversation for `key`, once however many pages ask while it is out, and keeps the answer with its
  * page unless a later read has answered first.
  */
 function readConversation(id: string, key: string): Promise<Answered> {
@@ -31,7 +31,7 @@ function readConversation(id: string, key: string): Promise<Answered> {
 }
 
 /**
- * A durable hobkin's conversation, read with `hobkin.read` when its page opens and again whenever its turns, its state or
+ * A durable Hobkin's conversation, read with `hobkin.read` when its page opens and again whenever its turns, its state or
  * what it said last change. It is kept with the page (`page-store.ts`), so a page opened again shows it at once and reads
  * it only if one of those changed since. An answer that comes back after a newer one is dropped. Null until the first
  * read answers.
@@ -67,7 +67,7 @@ function useWindowShown(): boolean {
 }
 
 /**
- * While the page is on screen and the hobkin waits unseen, tells the host once for that wait, so the agents list and the
+ * While the page is on screen and the Hobkin waits unseen, tells the host once for that wait, so the agents list and the
  * notifications stop marking a wait the user saw.
  */
 export function useMarkSeen(hobkin: HobkinSummary | undefined, onPage: boolean, connected: boolean): void {
@@ -85,8 +85,8 @@ export function useMarkSeen(hobkin: HobkinSummary | undefined, onPage: boolean, 
 }
 
 /**
- * While the page is on screen, the window is showing and the hobkin waits on Pi, tells the host, which starts that
- * hobkin's Pi process if none is kept (spec 034). It says so each time that becomes true again: the page opens, the
+ * While the page is on screen, the window is showing and the Hobkin waits on Pi, tells the host, which starts that
+ * Hobkin's Pi process if none is kept (spec 034). It says so each time that becomes true again: the page opens, the
  * window shows again, or a turn ends. A refusal changes nothing.
  */
 export function usePageShown(hobkin: HobkinSummary | undefined, onPage: boolean, connected: boolean): void {

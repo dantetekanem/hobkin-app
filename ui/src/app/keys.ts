@@ -146,7 +146,7 @@ function perform(action: KeyAction, event?: KeyboardEvent): boolean {
       view.openSpotlight()
       return true
     case 'new-hobkin':
-      // The New hobkin sheet takes the keyboard as it opens, as the spotlight does.
+      // The New Hobkin sheet takes the keyboard as it opens, as the spotlight does.
       view.closeVeil()
       useNewHobkin.getState().openSheet()
       return true
@@ -220,7 +220,7 @@ function perform(action: KeyAction, event?: KeyboardEvent): boolean {
       useBlocks.getState().toggleAll()
       return true
     case 'end-agent':
-      // The same press as End on the page: the first asks, the next ends a durable hobkin or force stops a run.
+      // The same press as End on the page: the first asks, the next ends a durable Hobkin or force stops a run.
       return pressEndOf(view.openAgent)
     case 'separate-agent':
       // The same as Separate in the open page's header: it leaves the screen, and the others stay.

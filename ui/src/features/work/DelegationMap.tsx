@@ -21,29 +21,29 @@ import { createStopConfirmationAuthority, executionKey, executionTargets } from 
 import { runWork, useWorkUi } from './store.ts'
 
 /**
- * hobkin delegating to many: hobkin on the left, wired to every agent and routine running now, each a node with
- * its small face, what it is on, and its tier. A wire carries a pulse back to hobkin when its agent reports, a new
- * agent bubbles up into its place, and while work mode is on the room for every agent hobkin may run at once is
+ * Hobkin delegating to many: Hobkin on the left, wired to every agent and routine running now, each a node with
+ * its small face, what it is on, and its tier. A wire carries a pulse back to Hobkin when its agent reports, a new
+ * agent bubbles up into its place, and while work mode is on the room for every agent Hobkin may run at once is
  * drawn, free or taken, the free ones until the map has eight places and then one row that counts the rest
  * (`mapPlaces`). A node opens the agent's canvas. A work agent can be stopped from its node, the two ways
- * hobkin's k stops one.
+ * Hobkin's k stops one.
  *
  * The agents an agent spawned through pi-extended-teams sit to its right as small satellites, wired to it the way
- * it is wired to hobkin: their faces only, each with how it stands on hover, as folded as an agent's page has them. A
- * pulse runs back along a child's wire when it reports. They cannot be opened: hobkin has no way to reach them. The
- * helpers hobkin's own chat spawned stand under its name, the same small faces, while any is out.
+ * it is wired to Hobkin: their faces only, each with how it stands on hover, as folded as an agent's page has them. A
+ * pulse runs back along a child's wire when it reports. They cannot be opened: Hobkin has no way to reach them. The
+ * helpers Hobkin's own chat spawned stand under its name, the same small faces, while any is out.
  *
- * Positions ride transforms on one spring, so the nodes, their wires and hobkin move together and a change
+ * Positions ride transforms on one spring, so the nodes, their wires and Hobkin move together and a change
  * mid-flight retargets. Under Still they are placed where they belong and only fade.
  */
 
 const NODE_H = 60
 const GAP = 10
-/** The map is never shorter than hobkin and its name, and its helpers under it when it has any out. */
+/** The map is never shorter than Hobkin and its name, and its helpers under it when it has any out. */
 const MIN_H = 150
 const MIN_H_HELPED = 184
 
-/** How the map sits in the width it has. A narrow canvas brings hobkin and the wires in closer. */
+/** How the map sits in the width it has. A narrow canvas brings Hobkin and the wires in closer. */
 const ROOMY = { left: 136, wire: 118, hob: 92 }
 const NARROW = { left: 84, wire: 56, hob: 64 }
 
@@ -62,7 +62,7 @@ const NODE_SPRING = { type: 'spring', duration: 0.62, bounce: 0.32 } as const
  */
 const SVG_ORIGIN = { transformBox: 'view-box', originX: 0, originY: 0 } as const
 
-/** Where everything sits for this many places: the top of each place and hobkin's middle. */
+/** Where everything sits for this many places: the top of each place and Hobkin's middle. */
 function layoutFor(places: number, helped: boolean) {
   const column = places * NODE_H + Math.max(0, places - 1) * GAP
   const height = Math.max(column, helped ? MIN_H_HELPED : MIN_H)
@@ -71,7 +71,7 @@ function layoutFor(places: number, helped: boolean) {
 }
 
 /**
- * A point on a wire, from 0 at hobkin's pin to 1 at its node's. Every wire is the same smooth curve, level at both
+ * A point on a wire, from 0 at Hobkin's pin to 1 at its node's. Every wire is the same smooth curve, level at both
  * ends, one unit wide and one unit tall, stretched to its place, so it moves by transform alone.
  */
 const along = (t: number) => ({ x: 1.5 * t * (1 - t) + t ** 3, y: 3 * t ** 2 - 2 * t ** 3 })
@@ -93,7 +93,7 @@ type StopRequest = RunningAgent & { source: string; answer: (how: 'for-now' | 'n
 
 interface MapProps {
   agents: RunningAgent[]
-  /** How many agents hobkin may run at once. Their places are drawn while work mode is on, free or taken. */
+  /** How many agents Hobkin may run at once. Their places are drawn while work mode is on, free or taken. */
   capacity: number
   enabled: boolean
   live: boolean
@@ -146,7 +146,7 @@ export function DelegationMap({ agents, capacity, enabled, live }: MapProps) {
     <div className="flex flex-col gap-3">
       <div ref={box} className="relative overflow-hidden rounded-3xl bg-background px-4 py-5" style={{ height: height + 40 }}>
         <div className="relative h-full">
-          {/* hobkin, in the middle of what it started. Its body's middle is where every wire leaves from. */}
+          {/* Hobkin, in the middle of what it started. Its body's middle is where every wire leaves from. */}
           <motion.div
             className="absolute flex justify-center"
             style={{ left: 0, width: size.left - 16, top: still ? hobkinY - size.hob / 2 : 0 }}
@@ -155,10 +155,10 @@ export function DelegationMap({ agents, capacity, enabled, live }: MapProps) {
             transition={NODE_SPRING}
           >
             <Hob mood={working || helpers.length ? 'working' : enabled ? 'idle' : 'sleepy'} size={size.hob} stage="var(--background)" />
-            <span className="absolute top-full mt-1 font-heading text-[13px] font-semibold tracking-[-0.01em]">hobkin</span>
+            <span className="absolute top-full mt-1 font-heading text-[13px] font-semibold tracking-[-0.01em]">Hobkin</span>
             {helpers.length ? (
               <span data-main-helpers="" className="absolute top-full mt-[27px]">
-                <span className="sr-only">{`hobkin's helpers: ${childrenSummary(helpers)}`}</span>
+                <span className="sr-only">{`Hobkin's helpers: ${childrenSummary(helpers)}`}</span>
                 <ChildFaces spawned={helpers} hue={HOBKIN_HUE} />
               </span>
             ) : null}
@@ -220,7 +220,7 @@ export function DelegationMap({ agents, capacity, enabled, live }: MapProps) {
 
           {places === 0 ? (
             <p className="absolute right-0 -translate-y-1/2 text-[13.5px] leading-snug text-muted-foreground" style={{ left: nodeLeft, top: hobkinY }}>
-              {helpers.length ? "No agents are running. hobkin's own helpers work inside its chat, under it here." : 'Nothing is running. The agents hobkin starts show here, wired to it.'}
+              {helpers.length ? "No agents are running. Hobkin's own helpers work inside its chat, under it here." : 'Nothing is running. The agents Hobkin starts show here, wired to it.'}
             </p>
           ) : null}
         </div>
@@ -269,7 +269,7 @@ interface WireProps {
   still: boolean
 }
 
-/** One wire, hobkin's pin to its node's. It grows out from hobkin as its agent arrives, and follows its node when the places change. */
+/** One wire, Hobkin's pin to its node's. It grows out from Hobkin as its agent arrives, and follows its node when the places change. */
 function Wire({ from, toY, width, hue, still }: WireProps) {
   // A wire that runs level would have no height at all. A hair keeps it drawn.
   const rise = Math.abs(toY - from.y) < 0.5 ? 0.5 : toY - from.y
@@ -310,7 +310,7 @@ interface PulseProps extends Omit<WireProps, 'hue'> {
 }
 
 /**
- * The pulse that runs back along a wire when its agent reports: to hobkin when what an agent is doing or its mood
+ * The pulse that runs back along a wire when its agent reports: to Hobkin when what an agent is doing or its mood
  * changed, to an agent when its child sent its report. With no host the sample agents report now and then on their
  * own. Under Still nothing travels.
  */
@@ -332,7 +332,7 @@ function Pulse({ signal, hue, quiet = false, from, toY, width, still, heartbeat 
   }, [heartbeat, quiet, hue])
 
   if (still || beat === 0) return null
-  // From the agent back to hobkin.
+  // From the agent back to Hobkin.
   const points = Array.from({ length: 11 }, (_, index) => {
     const { x, y } = along(1 - index / 10)
     return `translateX(${from.x + x * width}px) translateY(${from.y + y * (toY - from.y)}px)`
@@ -450,7 +450,7 @@ function Satellites({ spawned, hue, still }: { spawned: readonly RunChild[]; hue
   )
 }
 
-/** hobkin's own question when k is pressed on a running agent: how it stops, or that it keeps running. */
+/** Hobkin's own question when k is pressed on a running agent: how it stops, or that it keeps running. */
 function StopQuestion({ agent, still, onAnswer }: { agent: RunningAgent; still: boolean; onAnswer: (how: 'for-now' | 'not-approved' | null) => void }) {
   const first = useRef<HTMLButtonElement | null>(null)
   useEffect(() => first.current?.focus({ preventScroll: true }), [])

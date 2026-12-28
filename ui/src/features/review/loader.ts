@@ -63,14 +63,14 @@ const reason = (error: unknown) => error instanceof Error ? error.message : Stri
 const finishedOf = (head: string | null, summary: { at: string } | undefined): string | null => (head ? `${head}@${summary?.at ?? ''}` : null)
 
 /** One open target. Host cache, file reads and draft saves all use this same target and source identity. */
-/** A pull request from GitHub is reviewed only once the user asks; a finished hobkin change is prepared by itself. */
+/** A pull request from GitHub is reviewed only once the user asks; a finished Hobkin change is prepared by itself. */
 export const startsByItself = (id: string): boolean => !id.startsWith('pr:')
 
 /**
  * What the window keeps of a status for the review on screen. A finished change that lands holds still (spec 032): its
  * branch moving while an agent brings it up to date, or once it merged, is no newer change to review. The status then
  * stays on the review on screen, its commit, its preparation and its own change review, with nothing under way, outdated
- * or failed. It still says how the change lands, where hobkin moved the view, and when hobkin left notes.
+ * or failed. It still says how the change lands, where Hobkin moved the view, and when Hobkin left notes.
  */
 function heldStill(status: ReviewStatus, review: Review | null, kept: ReviewStatus | null): ReviewStatus {
   if (!status.landing || !review || status.comparison) return status
@@ -420,12 +420,12 @@ export function createReviewLoader({ id, exactHead, scope, memory, command, samp
     if (store.getState().notesError) throw new Error(store.getState().notesError!)
   }
   /**
-   * While a review is open, asks the host how it stands: whether its change moved on, where hobkin moved the view,
-   * whether hobkin left notes, which then join the window's own, and how its change review is getting on. The status
+   * While a review is open, asks the host how it stands: whether its change moved on, where Hobkin moved the view,
+   * whether Hobkin left notes, which then join the window's own, and how its change review is getting on. The status
    * carries that progress, so nothing more is asked while it runs. Once it is ready, the review is fetched once more,
    * for its story and the levels on its graph, and once more each time it is run again at the same commit (Rebuild, or
    * Review again) and finishes. A check that fails is tried again on the next one. While its change lands, the review
-   * holds still: only its notes and where hobkin moved the view come in.
+   * holds still: only its notes and where Hobkin moved the view come in.
    */
   const check = async (): Promise<void> => {
     const review = store.getState().review

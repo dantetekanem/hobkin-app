@@ -37,7 +37,7 @@ export function targetOf(element: Element): QuoteTarget {
 export function sourceOf(element: Element, target: QuoteTarget): string | null {
   const marked = element.closest<HTMLElement>('[data-quote-source]')?.dataset.quoteSource
   if (marked) return marked
-  if (element.closest('[data-chat-side]')) return target === 'main' ? null : "From hobkin's main conversation"
+  if (element.closest('[data-chat-side]')) return target === 'main' ? null : "From Hobkin's main conversation"
   const key = element.closest<HTMLElement>('[data-canvas-screen]')?.dataset.canvasScreen
   if (!key) return null
   if (key.startsWith('agent:')) return target === 'main' ? "From an agent's page" : null

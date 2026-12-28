@@ -1,6 +1,6 @@
 import type { LudicrousState } from '../../../../shared/protocol/ludicrous.ts'
 
-/** What the host's Ludicrous test uses of hobkin's own Ludicrous test home (`ludicrous.mjs` beside this file). */
+/** What the host's Ludicrous test uses of Hobkin's own Ludicrous test home (`ludicrous.mjs` beside this file). */
 
 export interface FakePi {
   args: string[]

@@ -12,7 +12,7 @@ import { themeCardRevision, themeDay, themeSwatches, type ThemeSwatch } from './
 const said = (error: unknown, otherwise: string) => (error instanceof Error && error.message ? error.message : otherwise)
 
 /**
- * The custom themes hobkin made, newest first, under Custom in Day and night (020-settings). Picking one puts it on, and
+ * The custom themes Hobkin made, newest first, under Custom in Day and night (020-settings). Picking one puts it on, and
  * it opens from its swatch. Edit renames or removes them. The host keeps the list, so it holds after a restart.
  */
 export function KeptThemesList() {
@@ -25,7 +25,7 @@ export function KeptThemesList() {
 
   const pick = async (id: string, origin?: { x: number; y: number }) => {
     setNote(null)
-    if (!(await pickKeptTheme(id, origin))) setNote('Not changed. Connect to hobkin first.')
+    if (!(await pickKeptTheme(id, origin))) setNote('Not changed. Connect to Hobkin first.')
   }
   const rename = async (swatch: ThemeSwatch, name: string) => {
     const clean = name.trim()
@@ -34,7 +34,7 @@ export function KeptThemesList() {
       await runCommand('appearance.rename', { id: swatch.id, name: clean })
       setNote(null)
     } catch (error) {
-      setNote(said(error, 'Not renamed. Connect to hobkin first.'))
+      setNote(said(error, 'Not renamed. Connect to Hobkin first.'))
     }
   }
   const remove = async (swatch: ThemeSwatch) => {
@@ -42,7 +42,7 @@ export function KeptThemesList() {
       await runCommand('appearance.remove', { id: swatch.id })
       setNote(null)
     } catch (error) {
-      setNote(said(error, 'Not removed. Connect to hobkin first.'))
+      setNote(said(error, 'Not removed. Connect to Hobkin first.'))
     }
   }
 
@@ -58,7 +58,7 @@ export function KeptThemesList() {
   }
 
   const stop = swatches.find(({ on }) => on)?.id ?? swatches[0]!.id
-  const line = note ?? (swatches.length >= KEPT_THEMES_MAX ? `hobkin keeps ${KEPT_THEMES_MAX} themes. The next new one replaces the oldest.` : '')
+  const line = note ?? (swatches.length >= KEPT_THEMES_MAX ? `Hobkin keeps ${KEPT_THEMES_MAX} themes. The next new one replaces the oldest.` : '')
 
   return (
     <section aria-labelledby="kept-themes-label" className="flex flex-col gap-1.5">

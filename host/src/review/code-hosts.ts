@@ -6,7 +6,7 @@
  * Each host gives: its web address; the command that answers GitHub's REST paths for it, run with no shell, with
  * `{owner}` and `{repo}` filled in; the git address of a repository; the ref that holds a pull request's head, by
  * `{number}` or by `{branch}`; the user's own clones to read, by `owner/repo` (a bare clone counts); whether a review
- * may check a repository out; and whether hobkin may merge there.
+ * may check a repository out; and whether Hobkin may merge there.
  */
 import { readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -117,7 +117,7 @@ function hostOf(raw: unknown, at: number): CodeHost {
   if (mergeBy !== undefined && (!asks || !PLAIN(asks.comment) || (asks.after !== undefined && !PLAIN(asks.after)) || Object.keys(asks).some((key) => key !== 'comment' && key !== 'after'))) {
     throw wrong('a mergeBy that is not a comment to post and, if you like, what happens after')
   }
-  if (asks && !merge) throw wrong('a mergeBy, but merge is not true: hobkin may not merge there')
+  if (asks && !merge) throw wrong('a mergeBy, but merge is not true: Hobkin may not merge there')
   return {
     name,
     web: web.replace(/\/+$/, ''),

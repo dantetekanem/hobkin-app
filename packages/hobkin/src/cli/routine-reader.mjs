@@ -31,7 +31,7 @@ function formatRoutine(row, now) {
   const occurrence = Date.parse(row.nextOccurrence ?? '');
   const overdue = row.state === 'scheduled' && occurrence < now;
   const label = row.nextOccurrence == null ? (row.state === 'scheduled' ? 'unknown' : 'not established') : `${row.nextOccurrence}${overdue ? ' (due or overdue)' : ''}`;
-  const reports = row.reports.map(report => `    ${oneLine(report.title)}  (${oneLine(report.id)})  ${oneLine(report.date)} — hobkin ${oneLine(report.showCommand)}`);
+  const reports = row.reports.map(report => `    ${oneLine(report.title)}  (${oneLine(report.id)})  ${oneLine(report.date)} — Hobkin ${oneLine(report.showCommand)}`);
   return [
     `${oneLine(row.title)}  (${oneLine(row.id)})`,
     `  State: ${oneLine(row.state)} · Next occurrence: ${oneLine(label)}`,

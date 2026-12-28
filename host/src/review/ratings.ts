@@ -1,7 +1,7 @@
 /**
  * The user's five questions on a review (spec 058, A12): the change review's own answers as its graph.json holds them,
- * with hobkin's general rate and floors worked out here by hobkin's own formula (`classified.mjs`), and the lines of
- * hobkin's readiness record the Reviewer is handed about the project's monitoring and its way back. The rate needs all
+ * with Hobkin's general rate and floors worked out here by Hobkin's own formula (`classified.mjs`), and the lines of
+ * Hobkin's readiness record the Reviewer is handed about the project's monitoring and its way back. The rate needs all
  * five; a review with no visibility, because nothing is known of the monitoring, has the floors of the four there and
  * no rate. Nothing is ever guessed: a review whose answers did not hold is not rated.
  */
@@ -15,10 +15,10 @@ const TOLD_PARTS = ['errors', 'slowQueries', 'performance', 'logs', 'alerts', 'r
 const MOST_LINES = 12
 const LONGEST_LINE = 200
 
-/** A score no floor holds, for the answers that are missing when hobkin's floors are worked out over all five. */
+/** A score no floor holds, for the answers that are missing when Hobkin's floors are worked out over all five. */
 const NO_FLOOR = 10
 
-/** The ratings with hobkin's general rate, when all five are there, and its floors of those that are. */
+/** The ratings with Hobkin's general rate, when all five are there, and its floors of those that are. */
 export function withHobkinRate(needs: ReviewNeeds): ReviewNeeds {
   const given = NEED_NAMES.filter((name) => needs.scores[name] != null)
   const all = Object.fromEntries(NEED_NAMES.map((name) => [name, { score: needs.scores[name]?.score ?? NO_FLOOR }])) as Record<NeedName, { score: number }>
@@ -32,7 +32,7 @@ export function withHobkinRate(needs: ReviewNeeds): ReviewNeeds {
 
 /**
  * The change review's ratings as its graph.json holds them, or undefined when the review is not rated. The engine sends
- * no rate and no floors; any it sent would not be read, since hobkin's formula is worked out here.
+ * no rate and no floors; any it sent would not be read, since Hobkin's formula is worked out here.
  */
 export function engineNeeds(graph: unknown): ReviewNeeds | undefined {
   const sent = graph != null && typeof graph === 'object' ? (graph as { needs?: unknown }).needs : undefined
@@ -40,14 +40,14 @@ export function engineNeeds(graph: unknown): ReviewNeeds | undefined {
   return read?.by === 'change-review' ? withHobkinRate(read) : undefined
 }
 
-/** hobkin's readiness record of a project, as far as its monitoring and its way back go. `at` is null before any record. */
+/** Hobkin's readiness record of a project, as far as its monitoring and its way back go. `at` is null before any record. */
 export interface Readiness {
   at: string | null
   parts: Record<string, { state: string; line?: string } | undefined>
 }
 
 /**
- * What hobkin's readiness record says of a project's monitoring and its way back, one line for each part, as the
+ * What Hobkin's readiness record says of a project's monitoring and its way back, one line for each part, as the
  * Reviewer is handed it. Undefined for a project never recorded: then nothing is known of its monitoring.
  */
 export function monitoringLines(readiness: Readiness | null, words: Readonly<Record<string, string>>): string[] | undefined {

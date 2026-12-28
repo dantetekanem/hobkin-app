@@ -8,12 +8,12 @@ import { SessionManager } from '@earendil-works/pi-coding-agent';
 import { JobActivity, MOST_OUTPUT, MOST_STEPS } from '../src/cli/job-activity.mjs';
 import { runSteps, runStepOutput, runStepsBefore } from '../src/cli/run-steps.mjs';
 
-// What a step reads as, without when hobkin or Pi first saw it.
+// What a step reads as, without when Hobkin or Pi first saw it.
 const timeless = ({ at, ...step }) => step;
 const ids = steps => steps.map(step => step.id);
 
 /**
- * One durable conversation file with two turns, as Pi saves a kept conversation turn after turn, and the feed hobkin keeps
+ * One durable conversation file with two turns, as Pi saves a kept conversation turn after turn, and the feed Hobkin keeps
  * of each turn, which starts anew with the turn. Each turn's start and end are the times its run would have.
  */
 async function twoTurns(t) {
@@ -39,7 +39,7 @@ async function twoTurns(t) {
     }
     say({ role: 'assistant', content: [{ type: 'text', text: `Done with ${asked}` }], stopReason: 'stop', timestamp: Date.now() });
     const until = Date.now();
-    // The next turn begins later than this one ended, as a turn of one hobkin never starts before the last one ended.
+    // The next turn begins later than this one ended, as a turn of one Hobkin never starts before the last one ended.
     await sleep(5);
     return { since, until, feed: feed.snapshot() };
   };

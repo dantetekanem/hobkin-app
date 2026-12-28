@@ -9,17 +9,17 @@ import type { FinishedChange, FinishedGroup, MergingRow, QueueRow, WorkIssue, Wo
 import { changeOf, stacksTogether, workFrom } from './work.ts'
 
 /**
- * Work mode as the Work screen draws it (`workFrom`), with what hobkin keeps and its snapshot's groups leave out: the
+ * Work mode as the Work screen draws it (`workFrom`), with what Hobkin keeps and its snapshot's groups leave out: the
  * repository on GitHub of each project it works on, the GitHub issue each piece of work was filed from, the finished
- * branches whose run left the user a note, which hobkin lists apart from its groups (`waiting.yours`), and what the
+ * branches whose run left the user a note, which Hobkin lists apart from its groups (`waiting.yours`), and what the
  * user said yes to that is still being brought up to date
- * before it merges. Nothing here decides anything hobkin does not. Spec: 011-work.
+ * before it merges. Nothing here decides anything Hobkin does not. Spec: 011-work.
  */
 
 type ReadyRow = Parameters<typeof changeOf>[0]
 type Item = ReturnType<typeof readItems>[number]
 
-/** A row of hobkin's `closingItems`: finished work an agent has gone back to. */
+/** A row of Hobkin's `closingItems`: finished work an agent has gone back to. */
 interface ClosingRow {
   slug?: unknown
   project?: unknown
@@ -33,7 +33,7 @@ const text = (value: unknown): string | null => (typeof value === 'string' && va
 
 const GITHUB_REPO = /^[\w.-]+\/[\w.-]+$/
 
-/** The issue as hobkin keeps it on the item. A link that is not GitHub's is made from the repository and number instead. */
+/** The issue as Hobkin keeps it on the item. A link that is not GitHub's is made from the repository and number instead. */
 function issueOf(item: Item | undefined): WorkIssue | null {
   const issue = item?.issue as { repo?: unknown; number?: unknown; url?: unknown } | null | undefined
   const repo = text(issue?.repo)
@@ -49,7 +49,7 @@ function issueOf(item: Item | undefined): WorkIssue | null {
   }
 }
 
-/** hobkin's item `id` on the project `slug`, or nothing when hobkin has no such item. */
+/** Hobkin's item `id` on the project `slug`, or nothing when Hobkin has no such item. */
 export type ItemOf = (slug: string, id: string) => Item | undefined
 
 /** One read of each project's items, only for the projects asked about. A home that cannot be read has none to give. */
@@ -80,7 +80,7 @@ export type OriginOf = (folder: string) => string | null
 
 const ORIGIN_TIMEOUT_MS = 2000
 
-/** git, only reading, as hobkin's `repoOfProject` asks it. A folder git cannot answer for has no origin. */
+/** git, only reading, as Hobkin's `repoOfProject` asks it. A folder git cannot answer for has no origin. */
 function gitOrigin(folder: string): string | null {
   try {
     return execFileSync('git', ['-C', folder, 'remote', 'get-url', 'origin'], { encoding: 'utf8', timeout: ORIGIN_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'ignore'] }).trim() || null
@@ -90,8 +90,8 @@ function gitOrigin(folder: string): string | null {
 }
 
 /**
- * Each project's repository on GitHub, by its slug, as hobkin's `repoOfProject` finds it: its folder's origin, or the remote hobkin
- * clones. Only for the projects hobkin works on, as a look for projects can propose many folders. Each folder's origin is asked once
+ * Each project's repository on GitHub, by its slug, as Hobkin's `repoOfProject` finds it: its folder's origin, or the remote Hobkin
+ * clones. Only for the projects Hobkin works on, as a look for projects can propose many folders. Each folder's origin is asked once
  * for the host's life, so a refresh runs no git.
  */
 function reposReader(originOf: OriginOf): (projects: unknown) => Map<string, string | null> {
@@ -126,7 +126,7 @@ function leftWhy(count: number): string {
   return 'Their runs left you a note: something each could not do or decide alone.'
 }
 
-/** A finished branch whose run left a note: its note, Review, and Close without merging, which is hobkin's own done. No merge is offered. */
+/** A finished branch whose run left a note: its note, Review, and Close without merging, which is Hobkin's own done. No merge is offered. */
 function leftCard(row: ReadyRow, note: string, item: Item | undefined): FinishedChange {
   const keeps = row.pr ? 'its branch and its PR stay as they are' : 'its branch stays as it is'
   const opensPr: FinishedChange['choices'] = row.pr ? [{ value: 'open', label: 'Open the PR in the browser' }] : []
@@ -140,7 +140,7 @@ function leftCard(row: ReadyRow, note: string, item: Item | undefined): Finished
   }
 }
 
-/** hobkin's `waiting.yours` rows that are finished branches with a note from their run, and that no group already shows. */
+/** Hobkin's `waiting.yours` rows that are finished branches with a note from their run, and that no group already shows. */
 function leftGroup(yours: unknown, shown: ReadonlySet<string>, itemOf: ItemOf): FinishedGroup | null {
   const rows = Array.isArray(yours) ? (yours as Record<string, unknown>[]) : []
   const changes = rows.flatMap((row) => {
@@ -156,12 +156,12 @@ function leftGroup(yours: unknown, shown: ReadonlySet<string>, itemOf: ItemOf): 
   return { name: 'left', heading: LEFT_HEADING, why: leftWhy(changes.length), action: null, changes }
 }
 
-/** The states of an item whose work is finished and still on its branch (`finishedOnBranch` in hobkin's `src/cli/work/unmerged.mjs`). */
+/** The states of an item whose work is finished and still on its branch (`finishedOnBranch` in Hobkin's `src/cli/work/unmerged.mjs`). */
 const FINISHED_ON_BRANCH = ['branch', 'pr']
-const NOT_OFFERED = 'hobkin is not offering it to merge right now.'
+const NOT_OFFERED = 'Hobkin is not offering it to merge right now.'
 
 /**
- * What hobkin says is being done to each piece of finished work it went back to, by the change's key and by its
+ * What Hobkin says is being done to each piece of finished work it went back to, by the change's key and by its
  * branch, since the work can be another item on the same branch, such as one that gets it ready to merge.
  */
 function doingByKey(closing: unknown): Map<string, string> {
@@ -180,8 +180,8 @@ function doingByKey(closing: unknown): Map<string, string> {
 }
 
 /**
- * The card of a layer hobkin counts in a stack and did not list, made from its item: what it is, its branch and its
- * pull request, with no yes, since hobkin offers none for it now. Its place is one under the layer that names it.
+ * The card of a layer Hobkin counts in a stack and did not list, made from its item: what it is, its branch and its
+ * pull request, with no yes, since Hobkin offers none for it now. Its place is one under the layer that names it.
  */
 function unlistedLayerCard(above: FinishedChange, item: Item, doing: string | null): FinishedChange {
   const proof = text(item.proof)
@@ -203,15 +203,15 @@ function unlistedLayerCard(above: FinishedChange, item: Item, doing: string | nu
   return {
     ...changeOf(row, 'needs'),
     homeActionable: false,
-    reason: doing ? `hobkin is ${doing}.` : NOT_OFFERED,
-    yes: 'It has no merge here until hobkin offers it again.',
+    reason: doing ? `Hobkin is ${doing}.` : NOT_OFFERED,
+    yes: 'It has no merge here until Hobkin offers it again.',
     choices: [{ value: 'diff', label: 'Show the diff' }, ...opensPr],
     issue: issueOf(item),
   }
 }
 
 /**
- * A stack is sent whole (060-make-it-a-stack). hobkin counts a layer whose work is still on its branch, and lists only
+ * A stack is sent whole (060-make-it-a-stack). Hobkin counts a layer whose work is still on its branch, and lists only
  * the layers that wait for the user, so one an agent went back to, the bottom one most of all, was missing from the
  * stack the window draws. The layer over it names it (`below`), and its card goes right before that layer.
  */
@@ -276,7 +276,7 @@ function mergingRows(closing: unknown, itemOf: ItemOf): MergingRow[] {
   })
 }
 
-/** A queue's rows with the issue each item was filed from and its pull request, which hobkin's plan rows do not carry. */
+/** A queue's rows with the issue each item was filed from and its pull request, which Hobkin's plan rows do not carry. */
 export function queueWithItems(rows: readonly QueueRow[], itemOf: ItemOf): QueueRow[] {
   return rows.map((row): QueueRow => {
     const item = row.slug && row.item ? itemOf(row.slug, row.item) : undefined
@@ -336,9 +336,9 @@ function withItems(snapshot: HobkinSnapshot, root: () => string, reposOf: Return
 }
 
 /**
- * The Work screen's work mode from a snapshot. hobkin's items are read once each time its work or its waiting rows
+ * The Work screen's work mode from a snapshot. Hobkin's items are read once each time its work or its waiting rows
  * change (a refresh replaces both), and not again while neither does. A home that cannot be read gives the work as
- * hobkin's snapshot has it, with nothing it would have read from the items.
+ * Hobkin's snapshot has it, with nothing it would have read from the items.
  */
 export function workReader(root: () => string, originOf: OriginOf = gitOrigin): (snapshot: HobkinSnapshot) => WorkState | null {
   let last: { work: unknown; waiting: unknown; read: WorkState | null } | null = null

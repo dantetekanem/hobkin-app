@@ -3,7 +3,7 @@ import { readMemoryList, type MemoryEntry, type MemoryKind, type MemoryList } fr
 import { RESTART_NEEDED } from '../../lib/host/refusal.ts'
 
 /**
- * The Memory page's state (`057-shared-memory`): the list as hobkin last answered it, a draft for each row being
+ * The Memory page's state (`057-shared-memory`): the list as Hobkin last answered it, a draft for each row being
  * edited, what the host refused, the rows forgotten while the page is open, and what a chat line's Undo did. An open
  * page reads the list again when the snapshot's `memoriesStamp` changes, and waits while a row is being edited, so
  * nothing moves around it until Save. Pure: it reaches the host only through `send`, so it is tested with a fake.
@@ -15,8 +15,8 @@ export type MemoryCommand = 'memory.list' | 'memory.save' | 'memory.forget' | 'm
 /** Sends one of the window's memory commands, and settles with the host's answer or rejects with its reason. */
 export type MemorySend = (name: MemoryCommand, args: object) => Promise<unknown>
 
-/** What the page says when the running hobkin has no memory commands yet. */
-export const NOT_AVAILABLE_YET = 'Not available yet. The hobkin running now does not keep memories.'
+/** What the page says when the running Hobkin has no memory commands yet. */
+export const NOT_AVAILABLE_YET = 'Not available yet. The Hobkin running now does not keep memories.'
 
 const UNKNOWN_COMMAND = /^There is no command named "/
 
@@ -60,7 +60,7 @@ export interface NowEdit {
 }
 
 export interface MemoryState {
-  /** What hobkin last answered. Null until the first answer. */
+  /** What Hobkin last answered. Null until the first answer. */
   list: MemoryList | null
   reading: boolean
   /** Why the last read failed, in the page's words. */

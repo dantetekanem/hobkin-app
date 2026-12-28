@@ -5,7 +5,7 @@ import { namesOf, neverFired, stepsToBreak, type Tone } from './run/run-view.ts'
 
 /**
  * Where proof runs show outside their own page (_specs/050-tla-proofs, screen 4): which runs belong to a finished card,
- * which run an agent's `hobkin proof check` started, what hobkin's runs say of a project's models, and the words for
+ * which run an agent's `hobkin proof check` started, what Hobkin's runs say of a project's models, and the words for
  * each. Pure, so the matching is tested without a window.
  */
 
@@ -111,7 +111,7 @@ export function runWords(run: ProofRunSummary): { title: string; detail: string;
     case 'stopped':
       return { title: `${file}: the check was stopped`, detail: `${count(distinct)} states looked at`, tone: 'quiet' }
     case 'error':
-      return { title: `${file} could not be checked`, detail: run.message ?? 'hobkin says why on its page', tone: 'bad' }
+      return { title: `${file} could not be checked`, detail: run.message ?? 'Hobkin says why on its page', tone: 'bad' }
   }
 }
 
@@ -121,7 +121,7 @@ export function runWords(run: ProofRunSummary): { title: string; detail: string;
  */
 export const inflowOf = (run: Pick<ProofRunSummary, 'stats'>): number => (run.stats.distinct > 0 ? Math.min(1, run.stats.queue / run.stats.distinct) : 0)
 
-/** The spec a shell command checks, when it is `hobkin proof check <spec.tla>`, with or without a path to hobkin. */
+/** The spec a shell command checks, when it is `hobkin proof check <spec.tla>`, with or without a path to Hobkin. */
 export function proofCheckOf(command: string): string | null {
   const match = /(?:^|[\s;&|(])(?:\S*\/)?hobkin\s+proof\s+check\s+(?:--\S+(?:[ =]\S+)?\s+)*['"]?([^\s'"]+\.tla)['"]?/.exec(command)
   return match?.[1] ?? null
@@ -130,7 +130,7 @@ export function proofCheckOf(command: string): string | null {
 /** A command names its spec from where it ran, the run from the project: the same file when one path ends with the other. */
 const specMatches = (run: ProofRunSummary, spec: string) => run.spec === spec || run.spec.endsWith(`/${spec}`) || spec.endsWith(`/${run.spec}`)
 
-/** A run can start a moment before hobkin records the command that started it. */
+/** A run can start a moment before Hobkin records the command that started it. */
 const START_SLACK_MS = 5_000
 
 /**
@@ -160,14 +160,14 @@ export function itemTitle(run: Pick<ProofRunSummary, 'project' | 'item'>, work: 
   return change?.title ?? queued?.title ?? agent?.title ?? null
 }
 
-/** Where the run belongs, as the page's eyebrow: "Work · hobkin · item 4f2c", "Work · hobkin · on main", or "Proof run". */
+/** Where the run belongs, as the page's eyebrow: "Work · Hobkin · item 4f2c", "Work · Hobkin · on main", or "Proof run". */
 export function placeOf(run: Pick<ProofRunSummary, 'project' | 'item'>, work: WorkState | null): string {
   if (!run.project) return 'Proof run'
   const name = work?.projects.find((project) => project.slug === run.project)?.name ?? run.project
   return run.item ? `Work · ${name} · item ${run.item}` : `Work · ${name} · on main`
 }
 
-// What hobkin's own runs say of each model (`ModelFact`), as work mode and YOLO mode send it.
+// What Hobkin's own runs say of each model (`ModelFact`), as work mode and YOLO mode send it.
 
 const FACT_WORDS: Readonly<Record<ModelFact['state'], { state: string; tone: Tone }>> = {
   holds: { state: 'Holds', tone: 'ok' },
@@ -186,7 +186,7 @@ export interface FactRow {
   run: string | null
 }
 
-/** One model on the YOLO page: its file, how it stands, hobkin's line for it, and the run that says so. */
+/** One model on the YOLO page: its file, how it stands, Hobkin's line for it, and the run that says so. */
 export function factRow(fact: ModelFact): FactRow {
   const { state, tone } = FACT_WORDS[fact.state]
   const line = fact.line ?? (fact.why ? `${fact.why}.` : 'No run of it on the default branch yet.')
@@ -212,7 +212,7 @@ export function factsLine(facts: readonly ModelFact[]): { title: string; tone: T
 }
 
 /**
- * A finished card's chips from what hobkin's runs at its head say of each model covering it: holds, broke, ran but is no
+ * A finished card's chips from what Hobkin's runs at its head say of each model covering it: holds, broke, ran but is no
  * evidence, or not checked at this head. A run the proofs slice still has adds its counts and its proof.
  */
 export function factChips(facts: readonly ModelFact[], runs: readonly ProofRunSummary[]): ProofChip[] {

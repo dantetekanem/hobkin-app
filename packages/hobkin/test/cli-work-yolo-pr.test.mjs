@@ -52,7 +52,7 @@ function workspace(t, projects = ['api']) {
   return h;
 }
 
-/** Finished work hobkin opened a pull request for, reviewed at its head, or with no review yet when `review` is null. */
+/** Finished work Hobkin opened a pull request for, reviewed at its head, or with no review yet when `review` is null. */
 function openedAsPull(h, title, { slug = 'api', number = 7, review = 'scored' } = {}) {
   const branch = `hobkin/${title.toLowerCase().replaceAll(' ', '-')}`;
   branched(h.checkouts[slug], branch);
@@ -70,7 +70,7 @@ const itemOf = (h, { slug, id }) => readItems(h.root, slug).find(item => item.id
 const whyOf = (h, { slug, id }) => workStatus(h.root).yolo.projects.find(project => project.slug === slug).changes.find(change => change.item === id)?.why;
 const ledger = h => (existsSync(join(h.root, 'work', 'yolo.jsonl')) ? readFileSync(join(h.root, 'work', 'yolo.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line)) : []);
 
-test('a pull request of hobkin\'s own that meets every rule merges by itself on the code host, pinned to its scored commit, and its deploy is handed on', async t => {
+test('a pull request of Hobkin\'s own that meets every rule merges by itself on the code host, pinned to its scored commit, and its deploy is handed on', async t => {
   const h = workspace(t);
   const change = openedAsPull(h, 'Fix login');
   await survey(h, change.host.gh);
@@ -234,7 +234,7 @@ test('a project YOLO mode is off on never has its pull request merged, and a loc
   assert.deepEqual([itemOf(h, change).state, itemOf(h, { slug: 'web', id }).state, itemOf(h, { slug: 'web', id }).landed.route], ['pr', 'merged', 'yolo']);
 });
 
-test('a merge the host queued or set to merge by itself is never recorded: hobkin turns auto-merge off, says so in Chat, and does not ask again at that commit', async t => {
+test('a merge the host queued or set to merge by itself is never recorded: Hobkin turns auto-merge off, says so in Chat, and does not ask again at that commit', async t => {
   const h = workspace(t);
   const change = openedAsPull(h, 'Fix login');
   const { host } = change;
@@ -249,8 +249,8 @@ test('a merge the host queued or set to merge by itself is never recorded: hobki
   assert.equal(host.view.autoMergeRequest, null);
   const lines = clientNoticesToPost(h.root).map(({ line }) => line);
   assert.ok(!lines.some(line => line.startsWith('YOLO mode merged')), lines.join('\n'));
-  assert.ok(lines.includes('YOLO mode asked to merge "Fix login" on api, and its host queued the pull request or set it to merge by itself instead. hobkin turned that off, and it asks you.'), lines.join('\n'));
-  assert.match(whyOf(h, change), /^its host queued its pull request or set it to merge by itself instead of merging it, so hobkin turned that off/);
+  assert.ok(lines.includes('YOLO mode asked to merge "Fix login" on api, and its host queued the pull request or set it to merge by itself instead. Hobkin turned that off, and it asks you.'), lines.join('\n'));
+  assert.match(whyOf(h, change), /^its host queued its pull request or set it to merge by itself instead of merging it, so Hobkin turned that off/);
 
   await survey(h, host.gh);
   assert.deepEqual(await pass(), []);
@@ -311,7 +311,7 @@ test('the change rules read the commit the pull request holds, not a local branc
   updateItem(h.root, 'api', change.id, { review: { kind: 'bug-fix', scores: scored(), head: elsewhere, base: host.view.baseRefOid, by: 'change-review' } }, NOW);
   await survey(h, host.gh);
   assert.deepEqual(await pass(), []);
-  assert.equal(whyOf(h, change), 'its pull request\'s head aaaaaaa is not in this repository, so its files cannot be read, and hobkin fetches nothing');
+  assert.equal(whyOf(h, change), 'its pull request\'s head aaaaaaa is not in this repository, so its files cannot be read, and Hobkin fetches nothing');
   assert.deepEqual(host.merges(), []);
 });
 
@@ -345,16 +345,16 @@ test('when the host will not list the required checks, YOLO mode merges only on 
 
   host.view.mergeStateStatus = 'BLOCKED';
   assert.deepEqual(await pass(), []);
-  assert.equal(whyOf(h, change), 'branch protection blocks its pull request. hobkin could not list the checks its branch requires, so it relied on the host\'s own state');
+  assert.equal(whyOf(h, change), 'branch protection blocks its pull request. Hobkin could not list the checks its branch requires, so it relied on the host\'s own state');
 
   // Said while it waits, a pass before it merges, so the page shows it on a change about to merge.
   host.view.mergeStateStatus = 'CLEAN';
   assert.deepEqual(await pass(), []);
-  assert.equal(whyOf(h, change), 'hobkin cannot list this branch\'s required checks, so it goes by GitHub\'s own state');
+  assert.equal(whyOf(h, change), 'Hobkin cannot list this branch\'s required checks, so it goes by GitHub\'s own state');
   const [merged] = await pass();
   assert.equal(merged.checks, 'not listed');
   const line = clientNoticesToPost(h.root).map(({ line: said }) => said).find(said => said.startsWith('YOLO mode merged'));
-  assert.match(line, /hobkin could not list the checks its branch requires, so it relied on the host's own state\./);
+  assert.match(line, /Hobkin could not list the checks its branch requires, so it relied on the host's own state\./);
 });
 
 test('nothing pushes a review\'s commits to a pull request, so a review that changed the change leaves it asking, and says which commit each side holds', async t => {
@@ -458,7 +458,7 @@ test('a pull request whose branch merges through a queue is never asked to merge
   host.queueRule = false;
   host.graphqlError = true;
   assert.deepEqual(await pass(), []);
-  assert.equal(whyOf(h, change), 'hobkin cannot tell whether its branch merges through a queue, so nothing merges');
+  assert.equal(whyOf(h, change), 'Hobkin cannot tell whether its branch merges through a queue, so nothing merges');
   assert.deepEqual(host.merges(), []);
 });
 

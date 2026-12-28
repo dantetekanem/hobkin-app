@@ -23,7 +23,7 @@ import { leakedUserPaths } from './rules.ts'
 import { entriesUnder, isInside, linksLeaving } from './tree.ts'
 
 const REPO = resolve(import.meta.dirname, '..', '..')
-const LISTENING = /hobkin host listening on 127\.0\.0\.1:(\d+)/
+const LISTENING = /[Hh]obkin host listening on 127\.0\.0\.1:(\d+)/
 const SHORT_PATH = '/usr/bin:/bin:/usr/sbin:/sbin'
 const START_MS = 90_000
 // Long enough for the scripted main session the host starts beside it to load, so a crash right after start shows.
@@ -32,8 +32,8 @@ const STOP_MS = 15_000
 
 /**
  * The scripted host may never load what only a live host uses, so the copy's Bun also loads it directly, the way
- * the host finds it: Pi's SDK and its unexported files through `host/src/pi.ts`, hobkin's application, and pi-tui's
- * native helper, found from hobkin's package.json as `pi.ts` finds Pi. Loading the helper reads no clipboard.
+ * the host finds it: Pi's SDK and its unexported files through `host/src/pi.ts`, Hobkin's application, and pi-tui's
+ * native helper, found from Hobkin's package.json as `pi.ts` finds Pi. Loading the helper reads no clipboard.
  */
 const LOAD_PROBE = `
 import { readFileSync } from 'node:fs'
@@ -243,7 +243,7 @@ async function check(args: readonly string[]): Promise<boolean> {
     type Part = { version: string; commit: string; source: string }
     const manifest = JSON.parse(readFileSync(join(copy, 'manifest.json'), 'utf8')) as { app: Part; runtime: Part; bun: { version: string } }
     const at = ({ version, commit, source }: Part) => `${version} at ${commit.slice(0, 12)} (${source})`
-    console.log(`Checking a copy of ${relative(REPO, root) || root}: app ${at(manifest.app)}, hobkin ${at(manifest.runtime)}, Bun ${manifest.bun.version}.`)
+    console.log(`Checking a copy of ${relative(REPO, root) || root}: app ${at(manifest.app)}, Hobkin ${at(manifest.runtime)}, Bun ${manifest.bun.version}.`)
     console.log(`  env -i HOME=<temp>/user PATH=${SHORT_PATH} <copy>/bun/bin/bun host/src/main.ts --home <temp>/user/hobkin-home --port 0  (cwd <copy>/app, read only)`)
 
     const host = startHost(copy, user, home, traceArgs)
@@ -276,7 +276,7 @@ async function check(args: readonly string[]): Promise<boolean> {
     for (const line of host.output) console.log(`    ${clean(line)}`)
     failures.push(...loadProbe(copy, user))
     const written = writtenUnder(user, home)
-    console.log(`  written in HOME outside the hobkin home: ${written.length ? written.join(', ') : 'nothing'}`)
+    console.log(`  written in HOME outside the Hobkin home: ${written.length ? written.join(', ') : 'nothing'}`)
     if (trace) {
       const notes = traceNotes(log, names)
       console.log(`  trace (${notes.length} notes):`)

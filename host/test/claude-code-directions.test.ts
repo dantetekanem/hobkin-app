@@ -37,7 +37,7 @@ test("Pi's AGENTS.md reads without its byte-order mark, and as nothing when it i
   }
 })
 
-test("a run on Claude Code gets Pi's AGENTS.md from hobkin unless the user's Claude Code memory imports it already", (t) => {
+test("a run on Claude Code gets Pi's AGENTS.md from Hobkin unless the user's Claude Code memory imports it already", (t) => {
   const where = home(t, '- Prove claims.\n')
   assert.equal(sharedPiDirections({ ...where, agentDir: undefined }), '', 'a home given no Pi folder reads none')
   assert.equal(sharedPiDirections(where), '- Prove claims.\n')
@@ -50,7 +50,7 @@ test("a run on Claude Code gets Pi's AGENTS.md from hobkin unless the user's Cla
   assert.equal(sharedPiDirections(where), '- Prove claims.\n', 'Claude Code reads no import in code')
 })
 
-test("a run on Claude Code is told the shared Pi directions after hobkin's own, under their heading, and nothing when there are none", () => {
+test("a run on Claude Code is told the shared Pi directions after Hobkin's own, under their heading, and nothing when there are none", () => {
   let shared = ''
   const directions = claudeDirections(workDirections, 'Background directions.', () => shared)
   assert.ok(directions('work-do').endsWith('\n\nWork directions for work-do.'))

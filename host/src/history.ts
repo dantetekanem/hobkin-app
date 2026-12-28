@@ -17,9 +17,9 @@ import { Unavailable } from './commands.ts'
 import { rasterImage } from './message-images.ts'
 import type { StoredImage } from '#shared/commands/registry.ts'
 
-/** hobkin's names for its main conversations: `mainSessionFile` and `openImportedPiSession` in its `src/cli/pi-session.mjs`. */
+/** Hobkin's names for its main conversations: `mainSessionFile` and `openImportedPiSession` in its `src/cli/pi-session.mjs`. */
 export const MAIN = /^(?:main(?:-[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})?|legacy-[\da-f]{64})\.jsonl$/i
-/** Chat's own cut for one message (`chatMessage` in hobkin's `src/cli/application.mjs`), and a title's. */
+/** Chat's own cut for one message (`chatMessage` in Hobkin's `src/cli/application.mjs`), and a title's. */
 const LONGEST = 8192
 const TITLE = 80
 
@@ -70,7 +70,7 @@ const parts = (content: unknown): { type?: unknown; text?: unknown }[] => (Array
 const wordsOf = (content: unknown) =>
   typeof content === 'string' ? content : parts(content).flatMap((part) => (part?.type === 'text' && typeof part.text === 'string' ? [part.text] : [])).join('\n')
 
-/** A message as hobkin's Chat shows it, or null for one Chat leaves out. */
+/** A message as Hobkin's Chat shows it, or null for one Chat leaves out. */
 function shown(entry: PiEntry): HistoryMessage | null {
   const { message } = entry
   if (entry.type !== 'message' || !message || message.display === false) return null
@@ -139,8 +139,8 @@ async function readConversation({ file, size, changed }: Found, bytes: number, w
 }
 
 /**
- * hobkin's main conversations, read from the home's `sessions` folder and never written: the one hobkin is in, and
- * each one a `/reset` left behind (`connectMain` in hobkin's `src/cli/runtime.mjs` opens a new file and keeps the old).
+ * Hobkin's main conversations, read from the home's `sessions` folder and never written: the one Hobkin is in, and
+ * each one a `/reset` left behind (`connectMain` in Hobkin's `src/cli/runtime.mjs` opens a new file and keeps the old).
  * What `/clear` hides stays in its conversation, so History shows it too.
  */
 export class History {
@@ -152,7 +152,7 @@ export class History {
   private readonly titles?: Titling
   private readonly agents?: () => Promise<AgentHistoryState> | undefined
 
-  /** `current` is the file of the conversation hobkin is in now, when hobkin is open. */
+  /** `current` is the file of the conversation Hobkin is in now, when Hobkin is open. */
   constructor(root: string, current: () => string | null | undefined, limits: HistoryLimits = LIMITS, titles?: Titling, agents?: () => Promise<AgentHistoryState> | undefined) {
     this.root = root
     this.current = current
@@ -216,13 +216,13 @@ export class History {
     if (hobkinOfAgent(id)) {
       const state = await this.agents?.()
       const conversation = state && agentHistory(state, { id, limit: this.limits.messages }, discoveryOnly).opened
-      if (!conversation) throw new Unavailable(`${id} is not one of hobkin's conversations.`)
+      if (!conversation) throw new Unavailable(`${id} is not one of Hobkin's conversations.`)
       return conversation
     }
     const file = join(this.folder(), id)
     const stat = MAIN.test(id) ? await lstat(file).catch(() => null) : null
     const read = stat?.isFile() ? await readConversation({ id, file, size: stat.size, changed: stat.mtimeMs }, this.limits.bytes) : null
-    if (!read) throw new Unavailable(`${id} is not one of hobkin's conversations.`)
+    if (!read) throw new Unavailable(`${id} is not one of Hobkin's conversations.`)
     const current = this.current()
     const earlier = Math.max(0, read.messages.length - this.limits.messages)
     const { named, words, ...conversation } = read

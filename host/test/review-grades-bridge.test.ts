@@ -9,7 +9,7 @@ const OTHER = 'b'.repeat(40)
 const target = { kind: 'change', slug: 'shop', item: 'c1' } as const
 const score = (value: number) => ({ score: value, evidence: `Because of ${value}.` })
 
-/** A finished review's five ratings as the engine's graph holds them, with the rate and floors hobkin's formula adds. */
+/** A finished review's five ratings as the engine's graph holds them, with the rate and floors Hobkin's formula adds. */
 const rated = (over: Partial<ReviewNeeds> = {}): ReviewNeeds => ({
   kind: 'bug-fix',
   scores: { coverage: score(8), proof: score(7), safety: score(9), visibility: { ...score(3), byRule: true } as never, rollback: score(8) },
@@ -23,7 +23,7 @@ const rated = (over: Partial<ReviewNeeds> = {}): ReviewNeeds => ({
   ...over,
 })
 
-/** A runtime that keeps what it is given, and refuses what it is told to, as hobkin's own does with an incomplete record. */
+/** A runtime that keeps what it is given, and refuses what it is told to, as Hobkin's own does with an incomplete record. */
 function fakeRuntime(refuse?: string) {
   const calls: unknown[][] = []
   return { calls, recordGrades: (...args: unknown[]) => (calls.push(args), refuse ? Promise.reject(new Error(refuse)) : { ok: true }) }
@@ -39,7 +39,7 @@ test('a finished review at the commit the change is at is recorded once, as the 
   assert.equal(runtime.calls.length, 1)
   const [root, slug, item, sent] = runtime.calls[0]!
   assert.deepEqual([root, slug, item], ['/home/none', 'shop', 'c1'])
-  // No rate, no floors, no marks of the engine: hobkin works the rate out from the five.
+  // No rate, no floors, no marks of the engine: Hobkin works the rate out from the five.
   assert.deepEqual(Object.keys(sent as object).sort(), ['base', 'head', 'kind', 'scores'])
   assert.deepEqual((sent as { scores: Record<string, unknown> }).scores.visibility, score(3))
   assert.equal((sent as { head: string }).head, HEAD)
@@ -96,7 +96,7 @@ test('only ratings the host itself built, complete, for the commit the change is
     ['empty range', rated({ base: HEAD }), HEAD, target],
     ['no kind', noKind, HEAD, target],
     ['four scores', four, HEAD, target],
-    ['hobkin\'s own scored run', rated({ by: 'hobkin' }), HEAD, target],
+    ['Hobkin\'s own scored run', rated({ by: 'hobkin' }), HEAD, target],
     ['made at another commit', rated({ head: OTHER }), HEAD, target],
     ['the change is at no known commit', rated(), null, target],
     ['no ratings', null, HEAD, target],
@@ -113,7 +113,7 @@ test('only ratings the host itself built, complete, for the commit the change is
   assert.equal(runtime.calls.length, 1)
 })
 
-test("the runtime's refusal is kept in its words and not asked again for that commit, and a hobkin without the door says so and goes on", async () => {
+test("the runtime's refusal is kept in its words and not asked again for that commit, and a Hobkin without the door says so and goes on", async () => {
   const log: string[] = []
   const runtime = fakeRuntime('The item is not finished work.')
   const grades = bridge(runtime, log)
@@ -124,7 +124,7 @@ test("the runtime's refusal is kept in its words and not asked again for that co
 
   const older = bridge(null)
   assert.deepEqual(await older.send(target, rated(), HEAD), { state: 'unavailable' })
-  // Once hobkin has it, the same review goes, with nothing built again.
+  // Once Hobkin has it, the same review goes, with nothing built again.
   const later = fakeRuntime()
   let have: ReturnType<typeof fakeRuntime> | null = null
   const grown = new GradesBridge({ root: () => '/h', runtime: async () => (have ? { recordGrades: have.recordGrades as never } : {}) })

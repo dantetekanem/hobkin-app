@@ -4,12 +4,12 @@ import { folderState } from 'hobkin/src/cli/ludicrous/run.mjs'
 import { Unavailable, type HostHandlers } from './commands.ts'
 
 /**
- * Ludicrous mode for the window (_specs/076-ludicrous-mode). hobkin's conductor owns the run and its agents; the host reads its view at
+ * Ludicrous mode for the window (_specs/076-ludicrous-mode). Hobkin's conductor owns the run and its agents; the host reads its view at
  * most once a second into the `ludicrous` slice, and passes the window's Let's plan this, Go Ludicrous and Stop to it. Only the window
- * sends those: the registry marks them `outside`, so hobkin's `client` tool refuses them.
+ * sends those: the registry marks them `outside`, so Hobkin's `client` tool refuses them.
  */
 
-/** What the host uses of hobkin's conductor (`ludicrous/conductor.mjs`). */
+/** What the host uses of Hobkin's conductor (`ludicrous/conductor.mjs`). */
 export interface LudicrousConductor {
   view(): LudicrousState
   plan(asked: { slug: string; idea: string; tier: 30 | 50 | 100 }): Promise<unknown>
@@ -29,7 +29,7 @@ export interface LudicrousKeeperOptions {
 }
 
 export class LudicrousKeeper {
-  /** The run and the tiers as last read, or undefined before a running hobkin was read. */
+  /** The run and the tiers as last read, or undefined before a running Hobkin was read. */
   state: LudicrousState | undefined = undefined
   private json = ''
   private lastView: LudicrousState | undefined = undefined
@@ -103,7 +103,7 @@ type LudicrousCommand = 'work.ludicrous.plan' | 'work.ludicrous.go' | 'work.ludi
 export function ludicrousHandlers({ conductor, root, keeper, externalCompute = false }: { conductor: () => LudicrousConductor | null; root: () => string; keeper: LudicrousKeeper; externalCompute?: boolean }): Pick<HostHandlers, LudicrousCommand> {
   const seat = () => {
     const found = conductor()
-    if (!found) throw new Unavailable('Ludicrous mode needs hobkin running.')
+    if (!found) throw new Unavailable('Ludicrous mode needs Hobkin running.')
     return found
   }
   const after = (taken: LudicrousConductor) => keeper.read() ?? taken.view()

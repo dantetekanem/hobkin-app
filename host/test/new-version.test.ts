@@ -18,7 +18,7 @@ function versionIn(folder: string): string {
   return (JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8')) as { version: string }).version
 }
 
-/** An origin on disk, a clone that publishes to it, and the copy of hobkin under test, cloned at 0.2.3. */
+/** An origin on disk, a clone that publishes to it, and the copy of Hobkin under test, cloned at 0.2.3. */
 function copies(t: TestContext) {
   const folder = temporaryDirectory(t)
   const origin = join(folder, 'origin.git')
@@ -110,7 +110,7 @@ test('Update opens one agent in the copy, told both versions and the branch, and
   assert.deepEqual(first, { hobkin: 'hobkin-1', run: 'run-1', already: false })
   assert.equal(kept.started.length, 1)
   const [agent] = kept.started
-  assert.deepEqual({ cwd: agent!.cwd, title: agent!.title }, { cwd: copy, title: 'Update hobkin to 0.2.4' })
+  assert.deepEqual({ cwd: agent!.cwd, title: agent!.title }, { cwd: copy, title: 'Update Hobkin to 0.2.4' })
   for (const fact of [
     '0.2.3', '0.2.4', copy, 'origin/main', 'a fast-forward should do',
     'The host loads its new code by itself once nothing is running',
@@ -128,7 +128,7 @@ test('Update opens one agent in the copy, told both versions and the branch, and
 
   const unkept = updates(copy, { restarts: false })
   await unkept.update()
-  assert.ok(unkept.started[0]!.text.includes('Tell the user to restart hobkin'), 'a host the app does not keep has the agent say the user restarts it')
+  assert.ok(unkept.started[0]!.text.includes('Tell the user to restart Hobkin'), 'a host the app does not keep has the agent say the user restarts it')
 })
 
 test('a copy on another branch, with uncommitted changes, or with commits its origin lacks reads what is in the way, and its agent is told', async (t) => {

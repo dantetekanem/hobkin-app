@@ -13,7 +13,7 @@ import { pullNoted } from './yolo-pulls.mjs';
 import { readYolo, yoloView } from './yolo.mjs';
 
 /**
- * YOLO mode's report on each project, in Reports beside the routines' reports: whether the project is ready, or what holds it and what hobkin
+ * YOLO mode's report on each project, in Reports beside the routines' reports: whether the project is ready, or what holds it and what Hobkin
  * is doing about it, the plan, what will merge at what rate and why the rest asks the user, and what merged and deployed, by day, from the
  * ledger. Each project has one. It is written after the owner's pass and after a deploy's reading, and only when its words changed.
  * A change writes it under a new id, so it reads as new and gets a short version of its own, and the one it replaces goes.
@@ -33,9 +33,9 @@ function kindsWords(kinds) {
   return words.length > 1 ? `${words.slice(0, -1).join(', ')} or ${words.at(-1)}` : words[0];
 }
 
-// What hobkin is doing about a project getting ready. Work that landed leaves each part to say what it waits for.
+// What Hobkin is doing about a project getting ready. Work that landed leaves each part to say what it waits for.
 const workWords = {
-  none: 'hobkin files its readiness work on the next pass.',
+  none: 'Hobkin files its readiness work on the next pass.',
   queued: 'Its readiness work is queued to run.',
   running: 'Its readiness work is running now.',
   waiting: 'Its readiness work waits for your yes on its branch.',
@@ -43,7 +43,7 @@ const workWords = {
 };
 
 const handedStep = (part, handed) => part.state === 'user' && handed.has(part.action);
-const partNeed = (part, handed) => handedStep(part, handed) ? `${part.line} — handed to hobkin; no resolution recorded.` : needOf(part);
+const partNeed = (part, handed) => handedStep(part, handed) ? `${part.line} — handed to Hobkin; no resolution recorded.` : needOf(part);
 const partLine = (part, handed) => `${part.label}: ${partNeed(part, handed)}${part.pr ? ` ${part.pr}` : ''}`;
 const listed = lines => lines.map(line => `- ${line}`).join('\n');
 
@@ -68,7 +68,7 @@ function readinessBlocks({ ready, needs, parts, work, checkedAt }, handed) {
 
 const sentence = text => (/[.!?]$/.test(text) ? text : `${text}.`);
 
-// What a deploy path not set up yet waits on: the user's step, their merge, or hobkin's own work or next check, in the part's line.
+// What a deploy path not set up yet waits on: the user's step, their merge, or Hobkin's own work or next check, in the part's line.
 function deployWaits(part, handed) {
   const { state, line, pr } = part;
   if (handedStep(part, handed)) return partNeed(part, handed);
@@ -85,7 +85,7 @@ function planBlock({ name, active, parts, rules }, handed) {
     'no deploy path': `Nothing is deployed until its deploy path is set up. ${deployWaits(deploy, handed)}`,
   };
   const plan = [
-    `hobkin merges a small change on ${name} by itself once its review rates it ${rules.lowestRate} or more: ${kindsWords(rules.kinds)}.`,
+    `Hobkin merges a small change on ${name} by itself once its review rates it ${rules.lowestRate} or more: ${kindsWords(rules.kinds)}.`,
     `At most ${rules.mergesAPass === 1 ? 'one change merges' : `${rules.mergesAPass} changes merge`} on ${name} a pass, at the commit its review scored.`,
     deploys[deployOf({ parts: { deploy } }, true)],
     `A regression after a deploy stops merges on ${name} until its readiness is checked again.`,

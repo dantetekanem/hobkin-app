@@ -123,7 +123,7 @@ const marginOf = (area: Rect) => clamp(Math.min(area.width, area.height) * 0.08,
 export type Framing = 'step' | 'whole' | 'reveal'
 
 /**
- * How a move is framed (the user, 2026-11-12: calm navigation). Going to a step, a jump, hobkin's cursor, G and the first
+ * How a move is framed (the user, 2026-11-12: calm navigation). Going to a step, a jump, Hobkin's cursor, G and the first
  * look all frame what is in focus, or the whole graph with nothing in focus. A single node the reviewer went to is told
  * where it is: the camera moves only if it is out of view. Anything that is not a move frames nothing.
  */

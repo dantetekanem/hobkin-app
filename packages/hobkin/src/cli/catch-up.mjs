@@ -15,7 +15,7 @@ import { askedPath, readRequestFile, saveRequestStatus, statusPath } from './cat
 import { liveHomeLock } from './home-lock.mjs';
 
 /**
- * The reports catch-up (069-report-catch-up). When unread reports pile up, and once a day, hobkin writes one short
+ * The reports catch-up (069-report-catch-up). When unread reports pile up, and once a day, Hobkin writes one short
  * report over the unread reports no catch-up has covered yet: what happened, what is worth opening and what can
  * be skipped. The reports it covered count as caught up, which is not read. Both triggers are on by default
  * and kept in config.json under `catchUp`.
@@ -48,8 +48,8 @@ const MOST_FAILURES = 3;
 const TIME_LIMIT_MS = 180000;
 const NOTHING = 'Nothing to catch up on: every report is read or already in a catch-up.';
 const NOTHING_RECENT = 'No recent unread reports. Older unread reports remain in Reports.';
-const ALREADY = 'hobkin is already writing a catch-up. Reports that came in since go in the next one.';
-const NO_MODEL = 'hobkin has no fast model to write a catch-up with. Choose one for the fast tier in Settings.';
+const ALREADY = 'Hobkin is already writing a catch-up. Reports that came in since go in the next one.';
+const NO_MODEL = 'Hobkin has no fast model to write a catch-up with. Choose one for the fast tier in Settings.';
 
 // The catch-up being written for each home, one at a time, until it has ended.
 const writing = new Map();
@@ -60,11 +60,11 @@ const ticks = new Map();
 const isClockTime = value => typeof value === 'string' && CLOCK_TIME.test(value);
 const isCount = value => Number.isInteger(value) && value >= 1 && value <= 1000;
 const statePath = home => join(home, 'runtime', 'catch-up.json');
-// `hobkin reports catch-up` runs in another process and leaves this for the running hobkin's next tick.
+// `hobkin reports catch-up` runs in another process and leaves this for the running Hobkin's next tick.
 
 const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
-/** A saved setting: null when it is off, and its default when it is missing or not one hobkin can use. */
+/** A saved setting: null when it is off, and its default when it is missing or not one Hobkin can use. */
 function savedSetting(value, isValid, fallback) {
   if (value === null) return null;
   return isValid(value) ? value : fallback;
@@ -84,7 +84,7 @@ function settings(home) {
   return settingsFrom(loadConfig(home));
 }
 
-/** What hobkin keeps between starts: the local day the daily catch-up last came due, and when the last one finished. */
+/** What Hobkin keeps between starts: the local day the daily catch-up last came due, and when the last one finished. */
 function readState(home) {
   try {
     const stat = lstatSync(statePath(home), { throwIfNoEntry: false });
@@ -100,7 +100,7 @@ const triageOf = report => reportTriage({ status: report.outcome, result: { text
 const saidNothingNew = report => saysNothingNew(report) || triageOf(report)?.level === 'nothing';
 
 /**
- * The listed reports a catch-up would cover, newest first: unread, from a run that finished since hobkin began to watch
+ * The listed reports a catch-up would cover, newest first: unread, from a run that finished since Hobkin began to watch
  * reads, and neither one that said nothing new nor a catch-up or dream report of its own. Imported history never counts.
  */
 export function uncoveredReports(home, reports) {
@@ -177,7 +177,7 @@ function coveredEntry(report, { schedulesById, dreamHints } = {}) {
 const isStartupOpening = line => line.includes(' could not start. ') && line.includes('Next step for the Work owner:');
 
 function failureOpeningFromLine(opening) {
-  return /^(?:The run failed:|Pi crashed in its code tool, and hobkin restarted it\. The restarted run failed:)/.test(opening)
+  return /^(?:The run failed:|Pi crashed in its code tool, and [Hh]obkin restarted it\. The restarted run failed:)/.test(opening)
     || isStartupOpening(opening)
     ? opening : 'The worker did not complete.';
 }
@@ -308,7 +308,7 @@ function coverReports(home, app, catchUpId, coveredIds) {
 }
 
 /**
- * Runs one catch-up as hobkin's own background run. The model summarizes completed reports; failed-run receipts are
+ * Runs one catch-up as Hobkin's own background run. The model summarizes completed reports; failed-run receipts are
  * rendered separately, without a model. Only after a report is saved do the reports it covers count as caught up.
  */
 async function writeCatchUp(home, app, material, binding, trigger, id) {
@@ -360,7 +360,7 @@ function fastModel(home) {
 }
 
 /**
- * Starts a catch-up now over the reports `app` lists, and says so in hobkin's words. With nothing to cover, with one
+ * Starts a catch-up now over the reports `app` lists, and says so in Hobkin's words. With nothing to cover, with one
  * already being written, or with no fast model, it starts nothing and says why. `trigger` is `manual` for the user's or
  * an agent's ask, and `scheduled` for the daily time and a pile-up.
  */
@@ -389,7 +389,7 @@ export function startCatchUp(root, app, { trigger = 'manual', request = null } =
     });
   writing.set(home, run);
   const count = plural(material.reports.length, 'unread report');
-  return { message: `hobkin is writing a catch-up of ${count}. It shows in Reports when it is done, in about a minute.` };
+  return { message: `Hobkin is writing a catch-up of ${count}. It shows in Reports when it is done, in about a minute.` };
 }
 
 /** Resolves once no catch-up is being written for this home. */
@@ -430,7 +430,7 @@ export function keptCatchUp(root, preloadedConfig) {
   };
 }
 
-/** An agent's or the user's ask from another process, for the running hobkin to start on its next tick. */
+/** An agent's or the user's ask from another process, for the running Hobkin to start on its next tick. */
 export function requestCatchUp(root) {
   const home = resolveDataRoot(root);
   const uncovered = uncoveredReports(home, readLocalView(home).reports);
@@ -439,7 +439,7 @@ export function requestCatchUp(root) {
 
   atomicJson(askedPath(home), { version: 1, at: new Date().toISOString(), requestId:randomUUID() });
   const count = plural(material.reports.length, 'unread report');
-  return { message: `Asked hobkin for a catch-up of ${count}. It starts within a second while hobkin runs, and shows in Reports when it is done.` };
+  return { message: `Asked Hobkin for a catch-up of ${count}. It starts within a second while Hobkin runs, and shows in Reports when it is done.` };
 }
 
 /** Whether `hobkin reports catch-up` left an ask since the last look. Taking it removes it, so it is answered once. */
@@ -519,7 +519,7 @@ function tickPileUp(home, app, pileUp, seen) {
 }
 
 /**
- * The catch-up's part of hobkin's tick, each second: an ask left by `hobkin reports catch-up`, the daily time, and a
+ * The catch-up's part of Hobkin's tick, each second: an ask left by `hobkin reports catch-up`, the daily time, and a
  * pile-up once a report has finished. The first look at the list only learns what is there. It never fails the tick.
  */
 export function tickCatchUp(root, app) {

@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 
 /**
- * Which hobkin's dashboard shows every run, as `/autoresearch dashboard` opens pi-autoresearch's fullscreen view in Pi's
+ * Which Hobkin's dashboard shows every run, as `/autoresearch dashboard` opens pi-autoresearch's fullscreen view in Pi's
  * terminal (_specs/080-autoresearch), and which pages show a dashboard now, so that command opens it there instead of
  * asking Pi, which would answer that it works only in a terminal.
  */

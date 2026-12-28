@@ -10,7 +10,7 @@ export function formatCount(value: number): string {
   return `${scaled >= 100 ? Math.round(scaled) : Number(scaled.toFixed(1))}${suffix}`
 }
 
-/** "2 November 2026", or a dash when hobkin's config does not say. */
+/** "2 November 2026", or a dash when Hobkin's config does not say. */
 export function formatDate(iso: string | null): string {
   const at = iso ? new Date(iso) : null
   return at && !Number.isNaN(at.getTime()) ? at.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) : '—'

@@ -15,7 +15,7 @@ import { ghWithin } from './unmerged.mjs';
 const ISSUES_EVERY_MS = 15 * 60000;
 const GH_TIMEOUT_MS = 60000;
 const defaultGh = ghWithin(GH_TIMEOUT_MS);
-// What marks an issue for hobkin on a project that picks up only those.
+// What marks an issue for Hobkin on a project that picks up only those.
 const ISSUE_LABEL = 'hobkin';
 const ISSUE_FIELDS = 'number,title,body,url,labels';
 // gh lists 30 issues unless it is told how many, so a project with more open would never have the rest picked up.
@@ -33,10 +33,10 @@ export const githubRepoOf = remote => {
   return owner && name ? `${owner}/${name}` : null;
 };
 
-/** The project's repository on GitHub: its folder's origin, or the remote hobkin clones. Null for one that is not on github.com. */
+/** The project's repository on GitHub: its folder's origin, or the remote Hobkin clones. Null for one that is not on github.com. */
 export const repoOfProject = async ({ path, remote }) => githubRepoOf(path ? await gitOrNothing(path, 'remote', 'get-url', 'origin') : remote);
 
-/** The project whose repository is `owner/name` on GitHub, in any case, or null when hobkin knows none. */
+/** The project whose repository is `owner/name` on GitHub, in any case, or null when Hobkin knows none. */
 export async function projectOfRepo(root, repo) {
   const wanted = String(repo).toLowerCase();
   const rank = ({ state }) => (STATE_ORDER.includes(state) ? STATE_ORDER.indexOf(state) : STATE_ORDER.length);
@@ -57,7 +57,7 @@ const isWorkOn = issue => ({ key }) => key === issueKey(issue) || key?.startsWit
 const unfinished = [...runnableStates, 'waiting'];
 
 /**
- * What hobkin has filed for GitHub issues, from one read of every project's items: a lookup from an issue's `{ repo, number }` to its item and
+ * What Hobkin has filed for GitHub issues, from one read of every project's items: a lookup from an issue's `{ repo, number }` to its item and
  * that item's project, or null for an issue with nothing filed. A taken project speaks for an issue before one only proposed or left alone, and
  * in a project the newest work on an issue, a follow-up, speaks for it.
  */
@@ -88,7 +88,7 @@ const atAWord = (text, most) => (text.length <= most ? text : `${text.slice(0, m
 /** The issue's own words, without what its template left in comments, its blank lines and its length kept in check. */
 const plainBody = body => atAWord(String(body ?? '').replace(/\r\n?/g, '\n').replace(/<!--[\s\S]*?-->/g, '').replace(/\n{3,}/g, '\n\n').trim(), MOST_BODY);
 
-/** An issue as hobkin files it, from what the client or gh sends. Null when its repository, number or title is missing. */
+/** An issue as Hobkin files it, from what the client or gh sends. Null when its repository, number or title is missing. */
 function issueOf({ repo, number, title, body, url, labels } = {}) {
   const heading = String(title ?? '').replace(/\s+/g, ' ').trim();
   if (!REPO.test(String(repo ?? '')) || !Number.isInteger(number) || number < 1 || !heading) return null;

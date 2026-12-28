@@ -11,10 +11,10 @@ import { rememberHeard, suggestMemory, suggestionOf } from './inbox.mjs';
 import { MEMORY_USERS, recordMemoryUse } from './memory-use.mjs';
 
 /**
- * The tools agents keep hobkin's memories with (057-shared-memory). `hobkin_recall` reads one whole, for every agent
- * with tools. `hobkin_remember` saves at once, for the agents the user talks to: the main chat and durable hobkins.
+ * The tools agents keep Hobkin's memories with (057-shared-memory). `hobkin_recall` reads one whole, for every agent
+ * with tools. `hobkin_remember` saves at once, for the agents the user talks to: the main chat and durable Hobkins.
  * `hobkin_suggest_memory` hands one to the main chat to file, for the agents the user does not talk to: routines, Work
- * runs and session runs. Each runs in hobkin, which knows the agent by who asks (`memoryHandler`) and stamps the
+ * runs and session runs. Each runs in Hobkin, which knows the agent by who asks (`memoryHandler`) and stamps the
  * memory with it, so nothing an agent types says who it is.
  */
 
@@ -35,7 +35,7 @@ const RUNS_SUGGEST = 'Only the agents the user talks to save memories. Report wo
 const USERS_OWN = ['chat', 'window'];
 const KIND_WORDS = { user: 'about the user', preference: 'how they like things', date: 'a date', decision: 'a decision', project: 'a project', pointer: 'where something is' };
 
-// Only the types: hobkin checks the bounds, so a memory past them is refused in hobkin's own words.
+// Only the types: Hobkin checks the bounds, so a memory past them is refused in Hobkin's own words.
 const recallParameters = Type.Object({
   name: Type.Optional(Type.String({ description: 'A memory\'s exact name, as the index lists it.' })),
   kind: Type.Optional(oneOf(MEMORY_KINDS)),
@@ -60,7 +60,7 @@ const rememberParameters = Type.Object({
   name: Type.String({ description: 'Lower-case words joined by hyphens, such as lives-in-lisbon.' }),
   ...memoryFields,
   said: userSaid,
-  private: Type.Optional(Type.Boolean({ description: 'Keep it from every run hobkin starts: only the main chat and durable hobkins read it.' })),
+  private: Type.Optional(Type.Boolean({ description: 'Keep it from every run Hobkin starts: only the main chat and durable Hobkins read it.' })),
   suggestion: Type.Optional(Type.String({ description: 'The id of the suggestion you are filing, from your note.' })),
 }, { additionalProperties: false });
 
@@ -74,11 +74,11 @@ const day = at => (typeof at === 'string' ? at.slice(0, 10) : 'an unknown day');
 
 function who(by) {
   if (by?.kind === 'user') return 'the user';
-  if (by?.kind === 'main') return 'the main hobkin';
-  if (by?.kind === 'hobkin') return `durable hobkin "${by.title ?? by.id ?? 'unnamed'}"`;
+  if (by?.kind === 'main') return 'the main Hobkin';
+  if (by?.kind === 'hobkin') return `durable Hobkin "${by.title ?? by.id ?? 'unnamed'}"`;
   if (by?.kind === 'outside') return `"${by.title ?? 'another session'}" (another of the user's sessions)`;
   if (by?.kind === 'suggested') return `a suggestion from "${by.title ?? 'a run'}"`;
-  return 'someone hobkin did not record';
+  return 'someone Hobkin did not record';
 }
 
 /** One memory whole, as an agent reads it. */
@@ -124,7 +124,7 @@ function suggested(params) {
   };
 }
 
-/** Who a keeper saves as: a durable hobkin by its id and title, or the main hobkin. */
+/** Who a keeper saves as: a durable Hobkin by its id and title, or the main Hobkin. */
 function authorOf(owner) {
   if (owner?.kind !== 'hobkin') return { kind: 'main' };
   return { kind: 'hobkin', id: owner.id, ...(owner.title ? { title: owner.title } : {}) };
@@ -169,10 +169,10 @@ function saved(root, params, { by, now }) {
     return { ...changeMemory(root, name, fields, { by, now, keep: mayKeep }), did: 'changed', by, ...(keeping ? { kept: true } : {}) };
   }
   if (action === 'keep') {
-    if (by.kind !== 'main') throw Error('Only the user or the main hobkin keeps a memory another session handed over.');
+    if (by.kind !== 'main') throw Error('Only the user or the main Hobkin keeps a memory another session handed over.');
     const mayKeep = rememberHeard(root, name);
-    if (!mayKeep) throw Error(`"${name}" can be kept once the main hobkin hears of it with the user's next message, or by the user on the Memory page.`);
-    return { ...keepMemory(root, name, { by, now }), did: 'changed', by, kept: true, words: `Kept "${name}". Every agent hobkin runs reads it from now on.` };
+    if (!mayKeep) throw Error(`"${name}" can be kept once the main Hobkin hears of it with the user's next message, or by the user on the Memory page.`);
+    return { ...keepMemory(root, name, { by, now }), did: 'changed', by, kept: true, words: `Kept "${name}". Every agent Hobkin runs reads it from now on.` };
   }
   if (action === 'forget') return { ...forgetMemory(root, name, { by, now }), did: 'forgot', by };
   if (action === 'restore') return { ...restoreMemory(root, name, { by, now }), did: 'restored', by };
@@ -194,9 +194,9 @@ function noteRecalled(root, memories, owner, now) {
 
 /**
  * What an agent's memory tools reach, by who it is: `{ kind: 'main' }`, `{ kind: 'hobkin', id, title }` for a durable
- * hobkin, or `{ kind: 'run', id, title }` for a routine, a Work run or a session run. The first two read private
+ * Hobkin, or `{ kind: 'run', id, title }` for a routine, a Work run or a session run. The first two read private
  * memories and remember at once; a run reads shared ones and suggests. Each recall counts what it gave as that reader's
- * use. `onChange` hears each change one makes, as `{ change, name, did, description, by }`, so hobkin can post it in
+ * use. `onChange` hears each change one makes, as `{ change, name, did, description, by }`, so Hobkin can post it in
  * Chat.
  */
 export function memoryHandler(root, owner, { now = Date.now, onChange = () => {} } = {}) {

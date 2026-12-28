@@ -7,7 +7,7 @@ import { readVersioned } from './file-version.mjs';
 
 /**
  * The tools an agent keeps its own schedules with (056-agent-schedules): `hobkin_schedule` makes one and
- * `hobkin_schedules` lists, cancels, pauses, resumes or runs one now. They run in hobkin, which knows the agent by who
+ * `hobkin_schedules` lists, cancels, pauses, resumes or runs one now. They run in Hobkin, which knows the agent by who
  * asks: the main chat by its own bridge, a run by its own pipe (`schedule-extension.mjs`). The names are not the Pi
  * scheduler's, which a run given these does not load (`namingExtensions` in `harnesses.mjs`).
  */
@@ -23,7 +23,7 @@ const words = name => {
 };
 const oneOf = values => Type.Union(values.map(value => Type.Literal(value)));
 
-// Only the types: hobkin checks the bounds, so a schedule past them is refused in hobkin's own words.
+// Only the types: Hobkin checks the bounds, so a schedule past them is refused in Hobkin's own words.
 const scheduleParameters = Type.Object({
   name: Type.Optional(Type.String({ description: 'A few words the user sees, up to 80 characters.' })),
   command: Type.Optional(Type.String({ description: 'The shell command to run each time, up to 4000 characters. Leave it out for a plain wake.' })),
@@ -47,7 +47,7 @@ const schedulesParameters = Type.Object({
 
 const answer = details => ({ content: [{ type: 'text', text: details.text ?? JSON.stringify(details) }], details });
 
-/** `make(params, signal)` answers `{ text, schedule }` or throws the refusal. hobkin supplies it; a tool without it says so. */
+/** `make(params, signal)` answers `{ text, schedule }` or throws the refusal. Hobkin supplies it; a tool without it says so. */
 export function createAgentScheduleTool(make) {
   return defineTool({
     name: SCHEDULE_TOOL,

@@ -7,7 +7,7 @@ import { SpokenSound } from './spoken-sound.ts'
 /** The live session a conversation is on: what may go to the phone, for as long as its lease holds. */
 export interface TalkLine {
   readonly isLive: boolean
-  /** Sends a piece of hobkin's voice and names the frame it went in. */
+  /** Sends a piece of Hobkin's voice and names the frame it went in. */
   play(pcm: Buffer): FrameId
   /** The phone stops playing what it has. */
   hush(): void
@@ -29,9 +29,9 @@ export interface VoiceConnection {
 
 export interface TalkOptions {
   openVoice(callbacks: GeminiLiveCallbacks): VoiceConnection
-  /** Makes hobkin's own session for this conversation. Null when this caller has none. */
+  /** Makes Hobkin's own session for this conversation. Null when this caller has none. */
   createBrain: ((admit: (signal?: AbortSignal) => Promise<void>) => Promise<VoiceBrainSession | null>) | null
-  /** Does what the voice service asks for, when it does not go to hobkin's own session. */
+  /** Does what the voice service asks for, when it does not go to Hobkin's own session. */
   runTool: ((call: GeminiToolCall, signal: AbortSignal) => Promise<Record<string, unknown>>) | null
   log(line: string): void
 }
@@ -42,14 +42,14 @@ const RETRY_MS = [0, 500, 1_000, 2_000, 4_000]
 const NO_ANSWER_MS = 10_000
 /** The user still talks when the voice service understood something of him this short a while ago. */
 const TALKING_MS = 1_000
-/** hobkin waits no longer than this for him to be done. */
+/** Hobkin waits no longer than this for him to be done. */
 const POLITE_MS = 5_000
 /** More than this on its way to the voice service means that its connection is stuck. */
 const UPSTREAM_BYTES = 1024 * 1024
 
 /**
- * A conversation of the phone with hobkin on this Mac: the voice service's connection, hobkin's own session, what was
- * said, and the sound the phone has not heard yet. It is only memory. What hobkin may do for it takes a live lease, so
+ * A conversation of the phone with Hobkin on this Mac: the voice service's connection, Hobkin's own session, what was
+ * said, and the sound the phone has not heard yet. It is only memory. What Hobkin may do for it takes a live lease, so
  * no tool starts while there is no line (`_specs/tla/remote/RemoteCallLine.tla`).
  */
 export class RemoteTalk {
@@ -64,7 +64,7 @@ export class RemoteTalk {
   #brain: Promise<VoiceBrainSession | null> | null = null
   #made: VoiceBrainSession | null = null
   #history: VoiceBrainUtterance[] = []
-  /** What hobkin works on: the user's words, the newest last. */
+  /** What Hobkin works on: the user's words, the newest last. */
   #question: { asked: string[]; stop: AbortController } | null = null
   #tools = new Map<string, AbortController>()
   #used = new Set<string>()
@@ -80,7 +80,7 @@ export class RemoteTalk {
   #isHeld = false
   /** The user hung up. An answer goes to the phone's screen, not to the voice service. */
   #hasHungUp = false
-  /** hobkin is in the middle of a sentence. */
+  /** Hobkin is in the middle of a sentence. */
   #isSpeaking = false
   /** The voice service closes this connection soon. A new one takes over when neither of the two is talking. */
   #isLeaving = false
@@ -122,7 +122,7 @@ export class RemoteTalk {
     this.#wake()
   }
 
-  /** The phone is gone. Its lease had until `until` to live, and nothing hobkin does for it goes on past that. */
+  /** The phone is gone. Its lease had until `until` to live, and nothing Hobkin does for it goes on past that. */
   leave(until: number): void {
     this.#line = null
     this.#sound.stop()
@@ -163,7 +163,7 @@ export class RemoteTalk {
     if (this.#voice && !this.isReady) this.#openingSince = Date.now()
   }
 
-  /** The call is over, and the voice service with it. hobkin still finishes what it was asked last, and writes it down. */
+  /** The call is over, and the voice service with it. Hobkin still finishes what it was asked last, and writes it down. */
   hangUp(): void {
     this.#callId = null
     this.#isHeld = false
@@ -302,7 +302,7 @@ export class RemoteTalk {
     this.#voice = null
     this.#isSpeaking = false
     this.#isLeaving = false
-    // Their answers could only go to this connection. An answer of hobkin's own session can go to the next one.
+    // Their answers could only go to this connection. An answer of Hobkin's own session can go to the next one.
     for (const tool of this.#tools.values()) tool.abort()
     this.#tools.clear()
     this.#used.clear()
@@ -334,9 +334,9 @@ export class RemoteTalk {
     else if (this.#unsaid.length < 32) this.#unsaid.push(line)
   }
 
-  // MARK: What hobkin does
+  // MARK: What Hobkin does
 
-  /** Before any tool of hobkin's starts. While the phone is away the tool waits for it. */
+  /** Before any tool of Hobkin's starts. While the phone is away the tool waits for it. */
   async #admit(signal?: AbortSignal): Promise<void> {
     for (;;) {
       signal?.throwIfAborted()
@@ -354,7 +354,7 @@ export class RemoteTalk {
     }
   }
 
-  /** Makes hobkin's own session, so that the first question does not wait for it. */
+  /** Makes Hobkin's own session, so that the first question does not wait for it. */
   warm(): Promise<VoiceBrainSession | null> {
     if (this.#isOver || !this.#o.createBrain) return Promise.resolve(null)
     this.#brain ??= this.#o.createBrain((signal) => this.#admit(signal)).then(
@@ -374,7 +374,7 @@ export class RemoteTalk {
     return this.#brain
   }
 
-  /** Puts words of the user to hobkin's own session, the newest last. */
+  /** Puts words of the user to Hobkin's own session, the newest last. */
   async ask(asked: readonly string[], signal: AbortSignal): Promise<string> {
     const request = asked.at(-1) ?? ''
     const brain = await this.warm()
@@ -418,12 +418,12 @@ export class RemoteTalk {
     this.#voice?.client.sendToolResponses([{ id: call.id, name: call.name, response }])
   }
 
-  /** hobkin answers later, in words to read aloud. The voice service says at once that it is on it. */
+  /** Hobkin answers later, in words to read aloud. The voice service says at once that it is on it. */
   async #think(call: GeminiToolCall): Promise<void> {
     const request = call.name === 'think' && typeof call.args.request === 'string' ? call.args.request.trim() : ''
     this.#answer(call, { status: request ? 'thinking' : 'ignored' })
     const before = this.#question
-    // The voice service sometimes hands over the same words twice. hobkin is on them already.
+    // The voice service sometimes hands over the same words twice. Hobkin is on them already.
     if (!request || request === before?.asked.at(-1)) return
     before?.stop.abort()
     const question = { asked: [...(before?.asked ?? []), request].slice(-4), stop: new AbortController() }
@@ -441,7 +441,7 @@ export class RemoteTalk {
     this.#tell(answer)
   }
 
-  /** hobkin does not talk into the user's words. What he adds may change the answer. */
+  /** Hobkin does not talk into the user's words. What he adds may change the answer. */
   async #untilQuiet(signal: AbortSignal): Promise<void> {
     const latest = Date.now() + POLITE_MS
     for (;;) {

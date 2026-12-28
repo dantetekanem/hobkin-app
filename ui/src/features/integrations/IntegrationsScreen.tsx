@@ -58,7 +58,7 @@ function useLanding(root: RefObject<HTMLDivElement | null>, scroller: RefObject<
 }
 
 /**
- * Integrations: every service hobkin can reach, of two kinds. A full integration connects its own way and has a
+ * Integrations: every service Hobkin can reach, of two kinds. A full integration connects its own way and has a
  * whole page in the app: GitHub, through gh. Each one's window part draws its card, above the MCP servers in Pi's
  * configuration. A tile opens to its detail, which grows out of it. Spec: 023-integrations. This file is the entry the
  * frame mounts.

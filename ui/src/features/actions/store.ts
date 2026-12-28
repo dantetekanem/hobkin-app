@@ -11,7 +11,7 @@ import { hostRows } from './host.ts'
 
 /**
  * Real rows stay authoritative, including while disconnected. Local question state is sample-only. `answering` holds
- * the rows whose answer is on its way to hobkin: they leave the list at once, and come back if hobkin refuses.
+ * the rows whose answer is on its way to Hobkin: they leave the list at once, and come back if Hobkin refuses.
  * `answeredHere` holds sample answers, which never leave this window.
  */
 export const useActionItems = create<{ sample: boolean; items: ActionItem[]; rows: WaitingRow[]; answering: string[]; answeredHere: QuestionQueue['answered'] }>()(() => ({
@@ -23,13 +23,13 @@ export function answerSample(id: string, answer: Answer): void {
   if (useActionItems.getState().sample) useActionItems.setState(({ answeredHere }) => ({ answeredHere: [...answeredHere, { id, answer }] }))
 }
 
-/** An answer went to hobkin: its row leaves until hobkin's own list says otherwise. */
+/** An answer went to Hobkin: its row leaves until Hobkin's own list says otherwise. */
 export function startAnswering(id: string): void {
   const { answering } = useActionItems.getState()
   if (!answering.includes(id)) useActionItems.setState({ answering: [...answering, id] })
 }
 
-/** hobkin replied. Its next snapshot, which comes first, says whether the item is still open. */
+/** Hobkin replied. Its next snapshot, which comes first, says whether the item is still open. */
 export function stopAnswering(id: string): void {
   useActionItems.setState({ answering: useActionItems.getState().answering.filter((entry) => entry !== id) })
 }
@@ -48,7 +48,7 @@ const unsubscribe = hostStore.subscribe(syncActions)
 import.meta.hot?.dispose(unsubscribe)
 
 /**
- * Everything waiting on the user, as Action Items lists it: hobkin's items, less what was answered on the
+ * Everything waiting on the user, as Action Items lists it: Hobkin's items, less what was answered on the
  * question sheet, plus the questions put off there. It follows the sheet's queue, so an answer takes its row
  * away and a question put off arrives.
  */

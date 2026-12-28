@@ -6,12 +6,12 @@ import { loadSchedules } from './schedules.mjs';
 /**
  * Unified Hot Memory Tree across user memories and stratified routine experience (`checks/<id>/{cursor,hot,warm,dream}`).
  *
- * Gives every Hobkin agent (main chat, durable hobkins, routines, Work runs, and CLI sessions) one simple, bounded
+ * Gives every Hobkin agent (main chat, durable Hobkins, routines, Work runs, and CLI sessions) one simple, bounded
  * map of what is hot/recent across domains and routines, plus lazy drill-down via `hobkin_recall` or `hobkin memory`.
  *
  * Privacy boundary:
  * - `private: false` strictly excludes `memories/private/` AND private-category routines (`finances`, `health`).
- * - `private: true` (main chat and durable hobkins only) includes both, marking private entries explicitly.
+ * - `private: true` (main chat and durable Hobkins only) includes both, marking private entries explicitly.
  */
 
 const PRIVATE_CATEGORIES = new Set(['finances', 'health']);

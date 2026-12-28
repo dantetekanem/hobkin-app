@@ -18,7 +18,7 @@ test('agents at once step by one with the arrows, by ten with Shift, and Home an
   assert.equal(agentsForKey(4, press('a'), 100), null)
 })
 
-test('agents at once stop at one and at hobkin\'s most, and a number from outside is brought into range', () => {
+test('agents at once stop at one and at Hobkin\'s most, and a number from outside is brought into range', () => {
   assert.equal(agentsForKey(1, press('ArrowLeft'), 100), 1)
   assert.equal(agentsForKey(5, press('ArrowLeft', true), 100), 1)
   assert.equal(agentsForKey(100, press('ArrowRight'), 100), 100)

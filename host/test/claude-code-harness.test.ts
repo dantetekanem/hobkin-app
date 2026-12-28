@@ -334,7 +334,7 @@ test('a message reaches Claude and its receipt follows', async (t) => {
   await until(() => run.fake.written.length === 2, 'the message on stdin')
   assert.deepEqual(withoutUuid(run.fake.written[1]!), userLine('[hobkin-note:7d1f]\nAlso update the README.'))
 
-  // Claude takes it in. The receipt is what hobkin's runner matches a note by: a user message with exactly the text sent.
+  // Claude takes it in. The receipt is what Hobkin's runner matches a note by: a user message with exactly the text sent.
   run.fake.print(replay('[hobkin-note:7d1f]\nAlso update the README.'))
   await until(() => run.events.some((event) => event.type === 'message_end' && event.message.role === 'user'), 'the receipt')
   assert.deepEqual(run.events.find((event) => event.message?.role === 'user'), {
@@ -490,7 +490,7 @@ test('images the user attached go to Claude as image blocks, and the receipt cou
   await until(() => run.fake.written.length === 2, 'the message on stdin')
   assert.deepEqual(run.fake.written[1]!.message.content, [{ type: 'text', text: '[hobkin-note:7d1f]\nThis one too.' }, block])
 
-  // Claude's replay of it says how many images it took, so hobkin's runner can match the note with its images.
+  // Claude's replay of it says how many images it took, so Hobkin's runner can match the note with its images.
   run.fake.print({ ...replay('[hobkin-note:7d1f]\nThis one too.'), message: { role: 'user', content: [{ type: 'text', text: '[hobkin-note:7d1f]\nThis one too.' }, block] } })
   await until(() => run.events.some((event) => event.type === 'message_end' && event.message.role === 'user'), 'the receipt')
   assert.deepEqual(run.events.find((event) => event.message?.role === 'user')?.message.content, [
@@ -913,7 +913,7 @@ test('an admitted Work run updates its PR note and check memory without a Claude
   assert.equal((await run.finished).status, 'completed')
 })
 
-/** Every event in hobkin's event log under a data root, without the time it was written. */
+/** Every event in Hobkin's event log under a data root, without the time it was written. */
 function loggedEvents(root: string): Line[] {
   const folder = join(root, 'runtime', 'events')
   return readdirSync(folder).flatMap((file) => readFileSync(join(folder, file), 'utf8').trim().split('\n').map((line) => {
@@ -923,7 +923,7 @@ function loggedEvents(root: string): Line[] {
   }))
 }
 
-test("a turn's timings come back on its result and go once into hobkin's event log", async (t) => {
+test("a turn's timings come back on its result and go once into Hobkin's event log", async (t) => {
   const root = temporaryDirectory(t)
   const since = Date.now() - 50
   const run = launch(t, { options: { metricsRoot: root, turn: { since, origin: 'window', kind: 'main', marks: { host: since + 10, admitted: since + 40 } } } })

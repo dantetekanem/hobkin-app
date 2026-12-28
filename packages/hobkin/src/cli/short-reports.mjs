@@ -10,7 +10,7 @@ import { tierBinding } from './tiers.mjs';
 
 /**
  * Short reports (051-short-reports). While the user's switch is on, each new report gets a short version: about 100
- * words that read in under 30 seconds, with the point first. hobkin writes it in the background on its fast tier, after
+ * words that read in under 30 seconds, with the point first. Hobkin writes it in the background on its fast tier, after
  * the report is saved, and keeps it beside the report. The report itself is saved and shown as before, and anything
  * that goes wrong leaves it with no short version.
  */
@@ -79,7 +79,7 @@ export function checkedShort(body, answer) {
   return fixedParts(text).every(part => body.includes(part)) ? text : null;
 }
 
-/** The fast tier as hobkin runs it now: its own model, or the checks model it follows. Null when there is no Pi model to ask. */
+/** The fast tier as Hobkin runs it now: its own model, or the checks model it follows. Null when there is no Pi model to ask. */
 export function fastBinding(root) {
   const config = loadConfig(root);
   const { model, effort, follows } = tierBinding(config, 'fast');
@@ -114,7 +114,7 @@ export async function makeShortReport(body, { root, binding, runHarness, signal,
 }
 
 /**
- * The short versions hobkin's list carries, and the queue that makes the missing ones, one at a time. Only a report
+ * The short versions Hobkin's list carries, and the queue that makes the missing ones, one at a time. Only a report
  * that finished after the switch was turned on, and says more than 100 words, is asked for, and each at most once in
  * this process, so a model that fails costs one try per report.
  */

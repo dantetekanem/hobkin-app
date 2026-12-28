@@ -1,12 +1,12 @@
 import type { RoutineTemplateRow } from '#shared/protocol/routine-templates.ts'
 
 /**
- * Routines, shaped as hobkin's own data, so wiring the host later is an adapter and not a rewrite.
- * Source: hobkin `src/cli/schedules.mjs` (the files), `checks.mjs` (the log, the memory, the hold rule),
+ * Routines, shaped as Hobkin's own data, so wiring the host later is an adapter and not a rewrite.
+ * Source: Hobkin `src/cli/schedules.mjs` (the files), `checks.mjs` (the log, the memory, the hold rule),
  * `routine-templates.mjs` (the templates). Spec: 010-routines.
  */
 
-/** The folder a routine's file is in. It sets how often the routine runs. hobkin calls this `cadence`. */
+/** The folder a routine's file is in. It sets how often the routine runs. Hobkin calls this `cadence`. */
 export type Recurrence = 'daily' | 'weekly' | 'monthly' | 'once' | 'annual'
 
 export const RECURRENCES: readonly Recurrence[] = ['daily', 'weekly', 'monthly', 'once', 'annual']
@@ -18,7 +18,7 @@ export interface RoutineWindow {
   everyMinutes: number
 }
 
-/** One routine file, as hobkin's loader returns it: the JSON at the top, plus where it is and what it says. */
+/** One routine file, as Hobkin's loader returns it: the JSON at the top, plus where it is and what it says. */
 export interface Routine {
   id: string
   title: string
@@ -86,7 +86,7 @@ export interface RunLine {
   finishedAt: string
   /** "scheduled" or "manual". */
   trigger: string
-  /** One of hobkin's outcomes. A word this app does not know is kept as written. */
+  /** One of Hobkin's outcomes. A word this app does not know is kept as written. */
   status: RunStatus | (string & {})
   seconds: number
   /** Dollars, or null when the run reported no cost. */
@@ -95,7 +95,7 @@ export interface RunLine {
   summary: string
 }
 
-/** A routine hobkin stopped starting for a while, after runs that got nowhere. */
+/** A routine Hobkin stopped starting for a while, after runs that got nowhere. */
 export interface Hold {
   /** ISO time the wait ends. */
   until: string
@@ -111,7 +111,7 @@ export interface RunningRun {
 /** What the user sees a routine as. */
 export type RoutineState = 'on' | 'off' | 'held' | 'running'
 
-/** A ready-made routine hobkin can set up in a conversation, as the host lists them (`routine.templates`). */
+/** A ready-made routine Hobkin can set up in a conversation, as the host lists them (`routine.templates`). */
 export type RoutineTemplate = RoutineTemplateRow
 
 /** Everything the screen draws, as the host will supply it. */

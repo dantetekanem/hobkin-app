@@ -6,7 +6,7 @@ import { draftAfterStop } from '../chat/outbox.ts'
 import { executionTargets, executionKey, type ExecutionControl } from './actions.ts'
 
 /**
- * Talking to an agent from its page, one way for every agent: a run hobkin started and a durable hobkin the user started
+ * Talking to an agent from its page, one way for every agent: a run Hobkin started and a durable Hobkin the user started
  * and drives. Each agent's own commands are behind it (`agentTalk`), its turn in flight stops the same way (`talkTurn`),
  * and the keys are the main chat's (`composer-keys.ts`). The page's controls are `useTalkControls`. Pure, so the rules
  * are tested without a window.
@@ -18,7 +18,7 @@ export type TalkAgent = { kind: 'run'; run: string } | { kind: 'hobkin'; id: str
 /** How a message waits for the agent's turn in flight, as Pi's keys queue it: Enter steers, Alt+Enter follows up, Control+Enter interrupts. */
 export type TalkQueue = 'steer' | 'follow-up' | 'interrupt'
 
-/** What Continue sends after the user stopped a durable hobkin's turn. Pi cannot resume a stopped run, so the user's word goes. */
+/** What Continue sends after the user stopped a durable Hobkin's turn. Pi cannot resume a stopped run, so the user's word goes. */
 export const CONTINUE_WORDS = 'Continue'
 
 export interface TalkMessage {
@@ -36,7 +36,7 @@ export interface TalkMessage {
 export interface TalkSaid {
   /** The words wait for the turn in flight. */
   queued: boolean
-  /** The words started the agent's next turn: a durable hobkin's that waited. */
+  /** The words started the agent's next turn: a durable Hobkin's that waited. */
   started: boolean
   /** The run the words reached or started. */
   run: string
@@ -46,7 +46,7 @@ export interface TalkSaid {
 
 /** What a talk box does to its agent through the host. Stop and force are its turn's (`talkTurn`), the same for every agent. */
 export interface AgentTalk {
-  /** While the agent works the words reach its turn as `queue` says; a durable hobkin that waits takes them as its next turn. */
+  /** While the agent works the words reach its turn as `queue` says; a durable Hobkin that waits takes them as its next turn. */
   say(message: TalkMessage): Promise<TalkSaid>
   /** Pi's Alt+Up: what waits for the turn in flight comes back, and the turn goes on. */
   takeBack(): Promise<readonly TakenBack[]>
@@ -124,11 +124,11 @@ export function talkTurn(state: CurrentTurnState, agent: TalkAgent): ExecutionCo
   return currentTurnTarget(state, agent, 'stop')
 }
 
-/** What End ends on an agent's page: a durable hobkin, or a run, which End force stops. */
+/** What End ends on an agent's page: a durable Hobkin, or a run, which End force stops. */
 export type EndTarget = { kind: 'hobkin'; id: string } | { kind: 'run'; control: ExecutionControl }
 
 /**
- * What End and Control+X end for an agent, by the id the window names it with: a durable hobkin the host has, never
+ * What End and Control+X end for an agent, by the id the window names it with: a durable Hobkin the host has, never
  * only its turn, or a run while the host can force stop it. Null when there is nothing to end, as once a run has finished.
  */
 export function endTarget(state: Pick<HostState, 'link' | 'home' | 'owner' | 'snapshot' | 'epoch'>, agentId: string): EndTarget | null {

@@ -58,7 +58,7 @@ test('a guide reads with its text, when it was written, the commit, its sources 
   assert.deepEqual(lastRun, { by: 'guide', item: null, worked: false, reached: 'Set up once', note: 'db:create needs Postgres running.' });
 });
 
-test('a goal reads as hobkin\'s refusal with no text', t => {
+test('a goal reads as Hobkin\'s refusal with no text', t => {
   const h = director(t);
   takeGoal(h);
 
@@ -83,7 +83,7 @@ test('the press files one guide look at the front of the project\'s queue, and a
   assert.equal(readRunGuide(h.root, 'api').pending, 'queued');
 });
 
-test('an unknown project, a project not taken and a goal are refused in hobkin\'s words, with nothing filed', t => {
+test('an unknown project, a project not taken and a goal are refused in Hobkin\'s words, with nothing filed', t => {
   const h = director(t);
   proposeProject(h.root, { name: 'web', path: '/repos/web', level: 'casual' });
   takeGoal(h);

@@ -63,7 +63,7 @@ function visibleToast(testId: string): Promise<boolean> {
 function showNewVersion({ newest, inTheWay }: VersionStatus) {
   if (!newest || putOff(newest)) return
   const present = async () => {
-    toast(`New version available: hobkin ${newest}`, {
+    toast(`New version available: Hobkin ${newest}`, {
       id: NEW_VERSION,
       testId: `new-version:${newest}`,
       toasterId: TOASTER,
@@ -91,7 +91,7 @@ function showNewVersion({ newest, inTheWay }: VersionStatus) {
 
 /** Presents and verifies only the exact version the native updater already reports ready; it never restarts the app. */
 async function showReadyNotice(version: string): Promise<boolean> {
-  toast(`hobkin ${version} is ready.`, {
+  toast(`Hobkin ${version} is ready.`, {
     id: 'update-ready',
     testId: `update-ready:${version}`,
     toasterId: TOASTER,

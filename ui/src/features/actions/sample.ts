@@ -1,9 +1,9 @@
 import type { ActionItem } from './items.ts'
 
 /**
- * Sample action items, shaped as hobkin files its decisions, until the host supplies hobkin's own
- * (012-reports-actions). Each kind hobkin files is here: a routine's question, a to-do a routine found,
- * hobkin asking about a routine, a work item's question, a step only the user can take, finished branches
+ * Sample action items, shaped as Hobkin files its decisions, until the host supplies Hobkin's own
+ * (012-reports-actions). Each kind Hobkin files is here: a routine's question, a to-do a routine found,
+ * Hobkin asking about a routine, a work item's question, a step only the user can take, finished branches
  * waiting for a merge decision, and the pick of what work mode starts.
  */
 
@@ -28,7 +28,7 @@ export const sampleItems: ActionItem[] = [
     tldr: 'Renew the hobkin.dev domain before it lapses',
     choices: [
       { value: 'done', label: 'Done' },
-      { value: 'hobkin', label: 'Do it with hobkin' },
+      { value: 'hobkin', label: 'Do it with Hobkin' },
       { value: 'drop', label: 'Not doing it' },
     ],
     answerTo: { kind: 'action', id: 'renewals' },
@@ -127,12 +127,12 @@ export const sampleItems: ActionItem[] = [
     key: 'offer:hobkin:7d02c9',
     from: 'Work mode',
     question: [
-      'hobkin: Say what the main agent is doing, above the input · reviewed, no concerns · 113 lines',
+      'Hobkin: Say what the main agent is doing, above the input · reviewed, no concerns · 113 lines',
       'Like "Show the model under the input", merged 6 days ago.',
       'Risk: On a short window the status line could cover the last message.',
       'Undo: Revert the merge commit. Nothing else depends on it.',
     ].join('\n'),
-    tldr: 'hobkin: Say what the main agent is doing, above the input',
+    tldr: 'Hobkin: Say what the main agent is doing, above the input',
     choices: OFFER_CHOICES('Merge it', 'Read it', 'Not this one'),
     answerTo: { kind: 'merge', slug: 'hobkin', item: '7d02c9', head: '7d02c99' },
     recommended: null,

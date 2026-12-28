@@ -33,7 +33,7 @@ function seated(t: TestContext) {
   return { reviews: all, store, changes }
 }
 
-test("hobkin reads a review as a map: every node with what goes in and out, every wire, the paths and the steps, and the open notes", (t) => {
+test("Hobkin reads a review as a map: every node with what goes in and out, every wire, the paths and the steps, and the open notes", (t) => {
   const { reviews } = seated(t)
   const map = reviewMap(reviews, ID)
   assert.equal(map.id, ID)
@@ -75,12 +75,12 @@ test("the map carries a pull request's description from the stored review, as it
   })
   assert.equal(reviewMap(reviews, ID).description, described.change.description)
 
-  // A finished change of hobkin's has no description, and its map says none.
+  // A finished change of Hobkin's has no description, and its map says none.
   const { reviews: plain } = seated(t)
   assert.equal('description' in reviewMap(plain, ID), false)
 })
 
-test("hobkin reads a node's own lines, numbered, without asking for whole files", (t) => {
+test("Hobkin reads a node's own lines, numbered, without asking for whole files", (t) => {
   const { reviews } = seated(t)
   const read = reviewCode(reviews, ID, code.id)
   const anchor = code.anchors[0]!
@@ -91,7 +91,7 @@ test("hobkin reads a node's own lines, numbered, without asking for whole files"
   assert.throws(() => reviewCode(reviews, ID, 'nowhere'), /no node nowhere/)
 })
 
-test("hobkin moves the user's view to a step or a node, and the window sees where", (t) => {
+test("Hobkin moves the user's view to a step or a node, and the window sees where", (t) => {
   const { reviews, changes } = seated(t)
   reviews.show(ID, { step: 3 })
   assert.deepEqual(reviews.status(ID).cursor, { step: 3, at: 5001 })
@@ -126,7 +126,7 @@ test('show code binds to the exact prepared review and only selects lines in its
   assert.equal(reviews.showCode(ID, { node: code.id }).lines, undefined)
 })
 
-test('hobkin leaves notes signed as hobkin, and a save from the window keeps them unless the user removed them', (t) => {
+test('Hobkin leaves notes signed as Hobkin, and a save from the window keeps them unless the user removed them', (t) => {
   const { reviews, store } = seated(t)
   const target = targetOfReviewId(ID)!
   const user: Note = { id: 'n1', step: walk.id, target: { kind: 'step' }, intent: 'comment', text: 'Mine.', author: 'user', at: 1 }
@@ -139,7 +139,7 @@ test('hobkin leaves notes signed as hobkin, and a save from the window keeps the
   assert.ok(sample.story.some((step) => step.id === hobkins.step), 'taken on a step of the story')
   assert.equal(reviews.status(ID).notesAt, hobkins.at)
 
-  // The window saves the notes it knows, which do not include hobkin's yet. hobkin's stays.
+  // The window saves the notes it knows, which do not include Hobkin's yet. Hobkin's stays.
   reviews.saveNotes(ID, { entries: [{ op: 'put', note: { ...user, text: 'Mine, changed.' } }], draft: null })
   assert.deepEqual(notes().map((entry) => [entry.id, entry.text]), [['n1', 'Mine, changed.'], [left.id, 'Clear the word when the turn ends.']])
   // Removed in the window, it goes.
@@ -149,7 +149,7 @@ test('hobkin leaves notes signed as hobkin, and a save from the window keeps the
   assert.throws(() => reviews.note(ID, { wire: 'nowhere', intent: 'comment', text: 'x' }), /no wire nowhere/)
 })
 
-test("a message sent during a review tells hobkin where the user is and how to work in the review", (t) => {
+test("a message sent during a review tells Hobkin where the user is and how to work in the review", (t) => {
   const { reviews } = seated(t)
   const brief = reviewBrief(reviews, { id: ID, step: walk.id, node: code.id })
   assert.equal(brief.id, `review:${ID}`)
@@ -161,7 +161,7 @@ test("a message sent during a review tells hobkin where the user is and how to w
 })
 
 
-test('hobkin removes a review: its stored map and notes go, it leaves the list, and it can be prepared again', async (t) => {
+test('Hobkin removes a review: its stored map and notes go, it leaves the list, and it can be prepared again', async (t) => {
   const { reviews, store, changes } = seated(t)
   const target = targetOfReviewId(ID)!
   reviews.note(ID, { intent: 'comment', text: 'Say why it waits.', step: 2 })

@@ -1,6 +1,6 @@
 /**
- * The parts of hobkin's work store the review reads, typed here because hobkin ships plain JavaScript.
- * They merge with the declarations in `host/src/hobkin-work.d.ts`. hobkin stays the owner of all of it.
+ * The parts of Hobkin's work store the review reads, typed here because Hobkin ships plain JavaScript.
+ * They merge with the declarations in `host/src/hobkin-work.d.ts`. Hobkin stays the owner of all of it.
  */
 
 declare module 'hobkin/src/cli/work/refresh.mjs' {
@@ -8,25 +8,25 @@ declare module 'hobkin/src/cli/work/refresh.mjs' {
 }
 
 declare module 'hobkin/src/cli/work/store.mjs' {
-  /** A project as hobkin keeps it. `path` is the folder it was chosen from, when it was chosen from one. */
+  /** A project as Hobkin keeps it. `path` is the folder it was chosen from, when it was chosen from one. */
   export function readProject(root: string, slug: string): { slug: string; name?: string; path?: string; [key: string]: unknown } | null
-  /** Every project hobkin keeps, each as `readProject` gives it. */
+  /** Every project Hobkin keeps, each as `readProject` gives it. */
   export function readProjects(root: string): { slug: string; name?: string; path?: string; [key: string]: unknown }[]
   /**
-   * A project's items as hobkin keeps them. A merged one has `mergedAt` and, unless it shipped hobkin itself, `landed`
+   * A project's items as Hobkin keeps them. A merged one has `mergedAt` and, unless it shipped Hobkin itself, `landed`
    * with the commit it landed as; a requested update has `refreshForReview` while Work is running.
    */
   export function readItems(
     root: string,
     slug: string,
   ): { id: string; state: string; title?: string; mergedAt?: string | null; landed?: { sha?: string | null; at?: string | null } | null; refreshForReview?: { at?: string } | null; withMainAgent?: { at?: string; until?: string; doing?: string } | null; [key: string]: unknown }[]
-  /** Where hobkin keeps a project's files. `clone` is its own copy of the repository, for a project that has no folder. */
+  /** Where Hobkin keeps a project's files. `clone` is its own copy of the repository, for a project that has no folder. */
   export const paths: (root: string, slug: string) => { directory: string; clone: string; [key: string]: string }
 }
 
 declare module 'hobkin/src/cli/client-notices.mjs' {
   /**
-   * Saves a line hobkin posts in Chat as its own notice, with no model turn. `key` names the news, so posting it again
+   * Saves a line Hobkin posts in Chat as its own notice, with no model turn. `key` names the news, so posting it again
    * adds nothing; `review` names the review it is about. Answers whether it was new. Throws on a bad key or an empty line.
    */
   export function readyReviewNoticeIds(root: string): string[]
@@ -63,7 +63,7 @@ declare module 'hobkin/src/cli/work/proofs.mjs' {
     message?: string
     [key: string]: unknown
   }
-  /** Every run that ended in hobkin's home, newest first. */
+  /** Every run that ended in Hobkin's home, newest first. */
   export function readRuns(root: string): StoredProofRun[]
   /** The specs at a commit that model a changed file or that it edits, with the changed files each names in `\* models:` (`covers`). */
   export function modeledFiles(text: string): string[]
@@ -76,12 +76,12 @@ declare module 'hobkin/src/cli/work/proofs.mjs' {
 }
 
 declare module 'hobkin/src/cli/work/controls.mjs' {
-  /** Why work mode starts nothing on a project now, in hobkin's words: "work mode is off", "shop is paused". Null while it runs. */
+  /** Why work mode starts nothing on a project now, in Hobkin's words: "work mode is off", "shop is paused". Null while it runs. */
   export function whyProjectWaits(root: string, project: { slug: string; name?: string; [key: string]: unknown }, now?: number): string | null
 }
 
 declare module 'hobkin/src/cli/work/classified.mjs' {
-  /** hobkin's five questions, in the order a card says them. */
+  /** Hobkin's five questions, in the order a card says them. */
   export const CRITERIA: readonly ('coverage' | 'proof' | 'safety' | 'visibility' | 'rollback')[]
   /** The average of the five, cut to one decimal and never rounded up. Every one of the five must be there. */
   export function generalRate(scores: Record<'coverage' | 'proof' | 'safety' | 'visibility' | 'rollback', { score: number }>): number
@@ -95,7 +95,7 @@ declare module 'hobkin/src/cli/work/yolo.mjs' {
 }
 
 declare module 'hobkin/src/cli/work/yolo-parts.mjs' {
-  /** Each readiness part in the words hobkin shows it by: "Error tracking", "Rollback". */
+  /** Each readiness part in the words Hobkin shows it by: "Error tracking", "Rollback". */
   export const partWords: Record<string, string>
 }
 

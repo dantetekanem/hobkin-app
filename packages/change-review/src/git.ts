@@ -97,8 +97,8 @@ function runnable(program: string, cwd: string, env: NodeJS.ProcessEnv): boolean
 
 /**
  * A group run (a test run, a scan, an agent: programs that start programs of their own) runs at utility priority on
- * macOS, as hobkin's agents do, so the window and the host keep the fast cores when every core is busy. It is the rule
- * of hobkin's `src/cli/priority.mjs`, which this package does not import. taskpolicy replaces itself with the program,
+ * macOS, as Hobkin's agents do, so the window and the host keep the fast cores when every core is busy. It is the rule
+ * of Hobkin's `src/cli/priority.mjs`, which this package does not import. taskpolicy replaces itself with the program,
  * so its process id, its group, its signals and its pipes stay the program's own. A program that is not there starts
  * as it is, so it fails to start as before.
  */

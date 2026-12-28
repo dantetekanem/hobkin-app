@@ -48,7 +48,7 @@ function themeGuide(): string {
 }
 
 /**
- * The theme hobkin last set for the app (#50), and every custom theme it made, kept newest first (020-settings).
+ * The theme Hobkin last set for the app (#50), and every custom theme it made, kept newest first (020-settings).
  * With a canonical file, save before telling the window. Each request gets a new id, so a window that reconnects does
  * not apply one twice. The theme on now is `client/custom.css` (its colors and lines) and `client/custom-style.json`
  * (the rest of its look, 084-theme-styles); `client/themes.json` holds the kept ones, with their names,
@@ -102,7 +102,7 @@ export class Appearance {
   }
 
   /**
-   * Throws in plain words when the text would not read or the style would not do, so hobkin can fix it and run it
+   * Throws in plain words when the text would not read or the style would not do, so Hobkin can fix it and run it
    * again. `asked` is the user's own words for it. `requested` is the theme's style (084-theme-styles).
    */
   set(palette: Palette, name?: string, asked?: string, requested?: ThemeStyle): { ok: true } {
@@ -241,7 +241,7 @@ export class Appearance {
     return themeStyleScenes(this.style?.themeStyle)[0] ?? null
   }
 
-  /** How to build a theme, for hobkin to read before it does. */
+  /** How to build a theme, for Hobkin to read before it does. */
   guide(): { guide: string } {
     return { guide: themeGuide() }
   }

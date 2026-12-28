@@ -64,7 +64,7 @@ test('empty inheritance isolates discovery but retains Hobkin prompts, hooks and
   for (const flag of ['noExtensions', 'noSkills', 'noPromptTemplates', 'noContextFiles', 'noThemes']) assert.equal(loader[flag], true, flag);
   assert.deepEqual(loader.settingsManager.isolated, {});
   assert.deepEqual(loader.additionalExtensionPaths, ['builtin:codemode', 'builtin:tool-search', outwardGuardExtension]);
-  assert.deepEqual(loader.additionalSkillPaths, [...SHIPPED_SKILLS], 'the skills hobkin ships still load');
+  assert.deepEqual(loader.additionalSkillPaths, [...SHIPPED_SKILLS], 'the skills Hobkin ships still load');
   const shipped = { filePath: TLA_SKILL };
   assert.deepEqual(loader.skillsOverride({ skills: [shipped], diagnostics: [] }).skills, [shipped]);
   assert.deepEqual(loader.additionalPromptTemplatePaths, []);

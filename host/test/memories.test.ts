@@ -10,7 +10,7 @@ import { memoryHandlers, type MemoryOperations } from '../src/memories.ts'
 const LISBON: MemoryEntry = { name: 'lives-in-lisbon', kind: 'user', description: 'Lives in Lisbon since 2025', text: 'The user lives in Lisbon.', version: 'v1' }
 const TRAINS: MemoryEntry = { name: 'prefers-trains', kind: 'preference', description: 'Train over flying under 600 km', version: 'v7' }
 const NOW = { now: ['Reply to the landlord by Nov 28'], nowVersion: 'n1' }
-const NOT_AVAILABLE = 'This hobkin has no memory yet. Restart the app to load it.'
+const NOT_AVAILABLE = 'This Hobkin has no memory yet. Restart the app to load it.'
 const CHANGING = ['memory.save', 'memory.forget', 'memory.undo', 'memory.now.change'] as const
 
 /** The runtime's memory functions over a list in memory, recording each change they are asked for. */
@@ -72,7 +72,7 @@ test('a save or a forget of a memory that changed since it was read is refused i
   const gone = await runCommand(handlers, 'memory.save', { name: 'old-car', description: 'Drives a 2012 Golf', kind: 'user', version: 'v3' })
   assert.deepEqual(gone, { ok: true, value: { saved: false, message: 'This memory was forgotten since you opened it, so your change was not saved. Your draft is kept: save it again with no name to add it back.' } })
   const forgetStale = await runCommand(handlers, 'memory.forget', { name: 'prefers-trains', version: 'v6' })
-  assert.deepEqual(forgetStale, { ok: true, value: { forgot: false, message: 'This memory changed since you opened it, so hobkin did not forget it. Look at it as it is now first.' } })
+  assert.deepEqual(forgetStale, { ok: true, value: { forgot: false, message: 'This memory changed since you opened it, so Hobkin did not forget it. Look at it as it is now first.' } })
   const staleNow = 'The Right now list changed since you opened it, so nothing changed. Your words are kept: look at the list as it is now, then try again.'
   assert.deepEqual(await runCommand(handlers, 'memory.now.change', { action: 'add', text: 'Book the dentist', version: 'n0' }), { ok: true, value: { ok: false, reason: staleNow } })
   assert.deepEqual(await runCommand(handlers, 'memory.now.change', { action: 'add', text: 'Book the dentist' }), { ok: true, value: { ok: false, reason: staleNow } }, 'a change with no version was not read')
@@ -118,10 +118,10 @@ test("the runtime's refusal comes back in its own words, cut short, and an answe
     assert.deepEqual(
       values,
       [
-        { saved: false, message: 'hobkin did not say it kept the memory. Your draft is kept: look at the list before you save again.' },
-        { forgot: false, message: 'hobkin did not say it forgot the memory, so it may still be there.' },
-        { ok: false, reason: 'hobkin did not say it took the change back, so the memory may be as it was.' },
-        { ok: false, reason: 'hobkin did not say it changed the list, so it may be as it was.' },
+        { saved: false, message: 'Hobkin did not say it kept the memory. Your draft is kept: look at the list before you save again.' },
+        { forgot: false, message: 'Hobkin did not say it forgot the memory, so it may still be there.' },
+        { ok: false, reason: 'Hobkin did not say it took the change back, so the memory may be as it was.' },
+        { ok: false, reason: 'Hobkin did not say it changed the list, so it may be as it was.' },
       ],
       JSON.stringify(answer),
     )
@@ -167,7 +167,7 @@ test('a runtime function that throws fails the command with its error, which is 
   assert.deepEqual(await runCommand(handlers, 'memory.undo', { change: 'chg-1' }), failure)
 })
 
-test("only the window changes memories: hobkin's own client tool lists and runs memory.list alone", async () => {
+test("only the window changes memories: Hobkin's own client tool lists and runs memory.list alone", async () => {
   const { calls, handlers } = fakeRuntime()
   const tool = createClientTool({ run: (name, args) => runCommand(handlers, name, args) })
   const listed = ((await tool.execute('1', { action: 'list' })).details as { name: string }[]).map(({ name }) => name)

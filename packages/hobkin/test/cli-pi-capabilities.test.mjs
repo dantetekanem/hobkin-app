@@ -25,8 +25,8 @@ test('a command started through a link still shows extensions the real path', t 
   assert.equal(argv[1], entry);
 });
 
-// The main chat has Pi's own tools and hobkin's, and nothing of Pi's the user did not choose (038-resources A1, A7).
-test('main conversation uses Pi tools and hobkin\'s with its memory, and never loads pi-emote', async t => {
+// The main chat has Pi's own tools and Hobkin's, and nothing of Pi's the user did not choose (038-resources A1, A7).
+test('main conversation uses Pi tools and Hobkin\'s with its memory, and never loads pi-emote', async t => {
   const root = mkdtempSync(join(tmpdir(), 'hobkin-capabilities-'));
   const agentDir = join(root, 'agent');
   isolatePiHome(t, agentDir);

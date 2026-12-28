@@ -26,7 +26,7 @@ const failed = (code: CommandFailure, message: string): CommandOutcome => ({ ok:
 
 /**
  * Runs one command by name. The arguments are checked against the command's schema first, so a handler is
- * never called with anything else, and hobkin never sees a request the registry does not describe.
+ * never called with anything else, and Hobkin never sees a request the registry does not describe.
  */
 export async function runCommand(handlers: HandlerSet, name: string, args: unknown, hooks?: CommandHooks, log?: (line: string) => void): Promise<CommandOutcome> {
   // A command that takes nothing may come with no arguments at all.

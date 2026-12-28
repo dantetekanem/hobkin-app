@@ -43,7 +43,7 @@ test('groups stored messages by day', () => {
     { id: 'b', role: 'user', content: 'Last week', at: '2026-11-05T09:00:00Z' },
     { id: 'c', role: 'assistant', content: 'Its answer', at: '2026-11-05T09:01:00Z' },
     { id: 'd', role: 'user', content: 'Late yesterday', at: '2026-11-08T23:30:00Z' },
-    // hobkin stamps some messages in milliseconds.
+    // Hobkin stamps some messages in milliseconds.
     { id: 'e', role: 'notice', content: 'Morning recap finished', tone: 'useful', at: Date.parse('2026-11-09T08:00:00Z') },
     { id: 'f', role: 'assistant', content: 'The newest', at: '2026-11-09T14:59:00Z' },
   ]
@@ -102,8 +102,8 @@ test('collapses identical notices', () => {
     notice('n5', 'Deploy check: the build is red', '2026-11-09T09:01:00Z', 'critical'),
     notice('n6', 'Deploy check: the build is red', '2026-11-09T09:02:00Z', 'critical'),
     notice('n7', 'Deploy check: the build is red', '2026-11-09T09:03:00Z', 'blocked'),
-    { id: 's1', role: 'system', content: 'You stopped hobkin.', at: '2026-11-09T09:04:00Z' },
-    { id: 's2', role: 'system', content: 'You stopped hobkin.', at: '2026-11-09T09:05:00Z' },
+    { id: 's1', role: 'system', content: 'You stopped Hobkin.', at: '2026-11-09T09:04:00Z' },
+    { id: 's2', role: 'system', content: 'You stopped Hobkin.', at: '2026-11-09T09:05:00Z' },
   ]
   const [today] = buildConversation({ messages, now: NOW, timeZone: 'UTC' })
   const shown = today!.entries.map((entry) => (entry.kind === 'notice' ? `${entry.tone} ${entry.text} x${entry.count}` : entry.text))
@@ -116,8 +116,8 @@ test('collapses identical notices', () => {
     // The same words with another tone are another notice.
     'blocked Deploy check: the build is red x1',
     // A line about what the user did is not a notice from a run, so each one stays.
-    'system You stopped hobkin. x1',
-    'system You stopped hobkin. x1',
+    'system You stopped Hobkin. x1',
+    'system You stopped Hobkin. x1',
   ])
   const collapsed = today!.entries[0]!
   assert.equal(collapsed.at, Date.parse('2026-11-09T08:10:00Z'), 'it keeps the time of the latest')
@@ -159,7 +159,7 @@ test('applies deltas to the open message and replaces it with the stored one', (
   state = applyHostMessage(state, { type: 'state', rev: 2, set: { doing: 'writing' } })
   assert.deepEqual(shown(state), ['user: Say hello', 'assistant (writing): Hello'])
 
-  // The block's own text is the last word on it, and the finished reply stays until hobkin has stored it.
+  // The block's own text is the last word on it, and the finished reply stays until Hobkin has stored it.
   state = turn(state, { kind: 'text-end', index: 1, text: 'Hello!' }, { kind: 'message-end', role: 'assistant', stop: 'stop' })
   assert.deepEqual(shown(state), ['user: Say hello', 'assistant: Hello!'])
 
@@ -199,7 +199,7 @@ test('a turn of several replies shows each once, whichever arrives first', () =>
     { kind: 'text-end', index: 0, text },
     { kind: 'message-end', role: 'assistant', stop: 'toolUse' },
   ]
-  // The second reply starts before hobkin has stored the first.
+  // The second reply starts before Hobkin has stored the first.
   state = turn(state, ...write('Looking it up.'), { kind: 'message-start', role: 'assistant' }, { kind: 'text-start', index: 0 }, { kind: 'text-delta', index: 0, delta: 'Found' })
   assert.deepEqual(shown(state), ['user: Say hello', 'assistant: Looking it up.', 'assistant (writing): Found'])
 
@@ -213,7 +213,7 @@ test('a turn of several replies shows each once, whichever arrives first', () =>
   assert.deepEqual(shown(state), ['user: Say hello', 'assistant: Looking it up.', 'assistant: Found it.'])
   assert.equal(state.live, null)
 
-  // A turn that stops in the middle of a reply leaves nothing live behind once hobkin says it is over.
+  // A turn that stops in the middle of a reply leaves nothing live behind once Hobkin says it is over.
   state = turn(state, { kind: 'message-start', role: 'assistant' }, { kind: 'text-start', index: 0 }, { kind: 'text-delta', index: 0, delta: 'Half a' })
   state = applyHostMessage(state, { type: 'state', rev: 4, set: { busy: false } })
   assert.equal(state.live, null)
@@ -239,7 +239,7 @@ test('what the app says for the user only sits where it was said', () => {
     { id: 'u1', role: 'user', content: 'Before the help', at: '2026-11-09T14:00:00Z' },
     { id: 'u2', role: 'user', content: 'After the help', at: '2026-11-09T14:10:00Z' },
   ]
-  const help: ChatMessage = { id: 'local:note:1', role: 'assistant', content: 'hobkin runs your checks on a schedule.', at: Date.parse('2026-11-09T14:05:00Z') }
+  const help: ChatMessage = { id: 'local:note:1', role: 'assistant', content: 'Hobkin runs your checks on a schedule.', at: Date.parse('2026-11-09T14:05:00Z') }
   const days = buildConversation({ messages: stored, local: [help], now: NOW, timeZone: 'UTC' })
 
   assert.deepEqual(keys(days[0]!.entries), ['u1', 'local:note:1', 'u2'])
@@ -257,7 +257,7 @@ test('a notice that a review is ready carries the review, so the chat can open i
   assert.deepEqual(entries.map((entry) => (entry.kind === 'notice' ? entry.review ?? null : 'not a notice')), ['change:shop:4c9e21', null])
 })
 
-/** A digest as hobkin's desk posts it (075-chief-of-staff S4): the point, a line on what to move, then one line per item. */
+/** A digest as Hobkin's desk posts it (075-chief-of-staff S4): the point, a line on what to move, then one line per item. */
 const digestMessage = (id: string, at: string): ChatMessage => ({
   id, role: 'notice', tone: 'useful', at,
   content: [
@@ -277,7 +277,7 @@ const digestMessage = (id: string, at: string): ChatMessage => ({
   },
 })
 
-test('a digest is one row: its point, what hobkin says to move, and each line it held with its level and its own action', () => {
+test('a digest is one row: its point, what Hobkin says to move, and each line it held with its level and its own action', () => {
   const entries = buildConversation({ messages: [digestMessage('notice:digest:1', '2026-11-09T14:00:00Z')], now: NOW, timeZone: 'UTC' }).flatMap((day) => day.entries)
 
   assert.equal(entries.length, 1)
@@ -321,7 +321,7 @@ test('two digests with the same words stay two rows, and a host that sends no di
   }).flatMap((day) => day.entries)
   assert.deepEqual(twice.map((entry) => entry.kind === 'notice' && entry.count), [1, 1])
 
-  // An older hobkin: no `digest`, no `level`, or a digest whose items cannot be read.
+  // An older Hobkin: no `digest`, no `level`, or a digest whose items cannot be read.
   const older: ChatMessage[] = [
     { id: 'plain', role: 'notice', content: 'Morning recap finished.', tone: 'quiet', at: '2026-11-09T14:40:00Z' },
     { ...digestMessage('broken', '2026-11-09T14:41:00Z'), digest: { items: 'none' } } as unknown as ChatMessage,

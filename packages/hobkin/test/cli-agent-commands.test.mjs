@@ -137,7 +137,7 @@ test("a working run lists its own session's commands, and a run that is not work
   await assert.rejects(h.runtime.runCommands('check-1'), /not working/);
 });
 
-/** hobkin with durable hobkins whose turns run in a stand-in that hands the runtime a process handle, as the real one does. */
+/** Hobkin with durable Hobkins whose turns run in a stand-in that hands the runtime a process handle, as the real one does. */
 async function hobkinsFixture(t) {
   const root = folder(t);
   const config = initialize(root, { cwd: root, now: '2026-01-01T00:00:00Z' });
@@ -163,7 +163,7 @@ async function hobkinsFixture(t) {
 }
 const PI_ENGINE = { kind: 'pi', model: 'test/model', effort: 'medium' };
 
-test("a working hobkin lists its turn's commands, one that waits with no process kept lists none, and an ended one is refused", async t => {
+test("a working Hobkin lists its turn's commands, one that waits with no process kept lists none, and an ended one is refused", async t => {
   const h = await hobkinsFixture(t);
   const waiting = await h.app.hobkins.start({ cwd: h.project, engine: PI_ENGINE });
   assert.deepEqual(await h.app.hobkins.commands(waiting.id), []);
@@ -179,7 +179,7 @@ test("a working hobkin lists its turn's commands, one that waits with no process
   await assert.rejects(h.app.hobkins.commands('ffffffff'), /no hobkin/);
 });
 
-test("a slash command starts a waiting hobkin's turn as typed, and what changed in memories waits for the next turn", async t => {
+test("a slash command starts a waiting Hobkin's turn as typed, and what changed in memories waits for the next turn", async t => {
   const h = await hobkinsFixture(t);
   let told = 0;
   h.app.hobkins.keptMemories = () => ({ memories: () => '', news: () => ({ text: 'Memory now also holds: ships on Fridays.\n', told: () => { told++; } }) });

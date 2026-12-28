@@ -30,7 +30,7 @@ const KEPT = [
   // One level down only, so neither this nor qmd ever walks the checkouts in `work/<project>/trees/`.
   { name: 'work', folder: 'work', pattern: '*/directions.md', about: "The user's standing directions for each work mode project." },
 ];
-// hobkin writes these files itself, from its own records.
+// Hobkin writes these files itself, from its own records.
 const VIEWS = [
   { name: 'lessons', folder: 'runtime', pattern: 'lessons.md', about: 'Lessons from how runs ended. Advice only, and they grant nothing.' },
   { name: 'answers', folder: 'runtime', pattern: 'answers.md', about: "What the user answered in Decisions and to the main agent's questions." },
@@ -292,7 +292,7 @@ export class MemoryIndex {
     this.note = {
       id: `notice:memory-index:${at}`,
       role: 'notice',
-      content: `Memory search paused: ${problem}. Everything else carries on, and hobkin tries again later.`,
+      content: `Memory search paused: ${problem}. Everything else carries on, and Hobkin tries again later.`,
       at,
     };
     this.onNote();

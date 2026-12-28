@@ -1,10 +1,10 @@
 import { INTEGRATIONS_ENV } from './integration-extension.mjs';
 
 /**
- * What hobkin's application is handed as `integrations` (065-integration-drops), turned into what one agent is given
+ * What Hobkin's application is handed as `integrations` (065-integration-drops), turned into what one agent is given
  * and answered for it. The option is the host's: the tools it offers agents and a call to run one, and the tool calls it
  * hooks with a call before and after each. An agent kind is `main` (the main conversation), `runs` (routines, Work,
- * sessions) or `durable` (a durable hobkin's turns). With no option, or nothing offered to that kind and nothing hooked,
+ * sessions) or `durable` (a durable Hobkin's turns). With no option, or nothing offered to that kind and nothing hooked,
  * the agent is given nothing and loads nothing new.
  */
 export const AGENT_KINDS = Object.freeze(['main', 'runs', 'durable']);
@@ -12,7 +12,7 @@ export const AGENT_KINDS = Object.freeze(['main', 'runs', 'durable']);
 export const MAIN_AGENT = '#main';
 const WORK_PURPOSES = ['work-discover', 'work-look', 'work-do'];
 
-/** The kind of agent a run's request starts: a durable hobkin's turn, a routine, session or Work run, or null for a run with no tools. */
+/** The kind of agent a run's request starts: a durable Hobkin's turn, a routine, session or Work run, or null for a run with no tools. */
 export function agentKindOf(purpose) {
   if (purpose === 'durable') return 'durable';
   return purpose === undefined || WORK_PURPOSES.includes(purpose) ? 'runs' : null;
@@ -22,7 +22,7 @@ const TOOL_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 // Any tool an agent may call can be hooked, an MCP server's included.
 const HOOKED_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,127}$/;
 const HOOK_OPS = ['tool_before', 'tool_after'];
-// Pi's own tools and hobkin's, which an integration's tool may never stand in for. hobkin's own all start `hobkin_`.
+// Pi's own tools and Hobkin's, which an integration's tool may never stand in for. Hobkin's own all start `hobkin_`.
 const TAKEN = new Set(['read', 'bash', 'edit', 'write', 'grep', 'find', 'ls', 'codemode', 'tool_search', 'use_tool', 'ask_question', 'run_routine',
   'message_check', 'model_settings', 'stop_workload', 'owned_agent', 'client', 'custom_style']);
 // It travels in one environment variable, which has to stay well inside what a process may be started with.

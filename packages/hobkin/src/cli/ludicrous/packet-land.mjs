@@ -203,7 +203,7 @@ export async function landPacket({ patch, remember, receipt, authorize, ...spec 
         const [storedTree, storedParent] = gitAt(folder, ['rev-parse', `${stored}^{tree}`, `${stored}^`]).trim().split('\n');
         recovering = storedTree === tree && storedParent === parent;
       }
-      const who = 'hobkin Ludicrous', email = 'ludicrous@hobkin.invalid';
+      const who = 'Hobkin Ludicrous', email = 'ludicrous@hobkin.invalid';
       const commit = recovering ? stored : gitAt(folder, ['commit-tree', tree, '-p', parent, '-m', `Land ${packet}\n\nPacket: ${packet}\nPacket-Attempt: ${attempt}`], {
         env: { GIT_AUTHOR_NAME: who, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: who, GIT_COMMITTER_EMAIL: email },
       }).trim();

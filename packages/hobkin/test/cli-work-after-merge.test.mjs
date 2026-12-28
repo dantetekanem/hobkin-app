@@ -96,7 +96,7 @@ test('a merged item from an issue closes the issue on GitHub, naming the commit 
 
   assert.deepEqual(asked, [
     ['issue', 'view', '12', '--repo', 'acme/api', '--json', 'state'],
-    ['issue', 'close', '12', '--repo', 'acme/api', '--reason', 'completed', '--comment', `Fixed by ${sha}, merged by hobkin.`],
+    ['issue', 'close', '12', '--repo', 'acme/api', '--reason', 'completed', '--comment', `Fixed by ${sha}, merged by Hobkin.`],
   ]);
   assert.deepEqual(lines(h), [['Merged "Issue 12" on api. Closed acme/api#12 on GitHub.', 'useful']]);
   assert.deepEqual([read(h, item).state, read(h, item).afterMerge.issue], ['merged', 'closed']);
@@ -116,7 +116,7 @@ test('an issue whose PR merged is closed naming the PR, with what its run left i
   await mergePullRequest(h.root, 'api', item.id, { gh: host, now: NOW });
   await afterMerges(h.root, { now: NOW + 1000, gh });
 
-  assert.deepEqual(asked.at(-1), ['issue', 'close', '7', '--repo', 'acme/api', '--reason', 'completed', '--comment', `Fixed by ${PR}, merged by hobkin.`]);
+  assert.deepEqual(asked.at(-1), ['issue', 'close', '7', '--repo', 'acme/api', '--reason', 'completed', '--comment', `Fixed by ${PR}, merged by Hobkin.`]);
   assert.deepEqual(lines(h), [['Merged "Issue 7" on api. Closed acme/api#7 on GitHub. Still for you: Announce it in the changelog.', 'useful']]);
 });
 
@@ -147,7 +147,7 @@ test('a gh that cannot close the issue is told once in plain words, and the merg
   await afterMerges(h.root, { now: NOW + 2000, gh });
 
   assert.equal(asked.length, 2, 'it is not tried again by itself');
-  assert.deepEqual(lines(h), [['Merged "Issue 12" on api. hobkin could not close acme/api#12 on GitHub: HTTP 403: Resource not accessible by personal access token', 'blocked']]);
+  assert.deepEqual(lines(h), [['Merged "Issue 12" on api. Hobkin could not close acme/api#12 on GitHub: HTTP 403: Resource not accessible by personal access token', 'blocked']]);
   assert.deepEqual([read(h, item).state, read(h, item).afterMerge.issue], ['merged', 'failed']);
 });
 
@@ -166,8 +166,8 @@ test('an issue whose change landed through other work is closed naming that merg
   await afterMerges(h.root, { now: NOW + 2000, gh });
 
   assert.deepEqual(asked.filter(args => args[1] === 'close').map(args => args.at(-1)), [
-    `Fixed by ${sha}, merged by hobkin.`,
-    `Fixed by ${sha}, which landed the same change as #112, merged by hobkin.`,
+    `Fixed by ${sha}, merged by Hobkin.`,
+    `Fixed by ${sha}, which landed the same change as #112, merged by Hobkin.`,
   ]);
   assert.deepEqual(lines(h), [
     ['Merged "Issue 112" on api. Closed acme/api#112 on GitHub.', 'useful'],
@@ -219,7 +219,7 @@ test("the director's tick follows every merge by itself, and a slow gh holds bac
 
 // A merge from a card says itself in Chat as the user's own line. What follows it, its issue closing, joins that line rather than repeating the merge.
 
-/** Chat as the app builds it from what is waiting: the user's lines from cards, then hobkin's own. Each as its words, role and tone. */
+/** Chat as the app builds it from what is waiting: the user's lines from cards, then Hobkin's own. Each as its words, role and tone. */
 const chat = (h, now) => [...cardActionsToPost(h.root, now).map(cardActionNotice), ...clientNoticesToPost(h.root).map(clientNotice)]
   .map(({ content, role, tone }) => [content, role, tone ?? null]);
 // The longest a merge's line waits for its issue: longer than gh may take to read and close it.
@@ -256,7 +256,7 @@ test('an issue that could not close is said in the merge\'s own line, which read
   await afterMerges(h.root, { now: NOW + 1000, gh });
 
   assert.deepEqual(chat(h, NOW + 1000), [
-    ['Merged "Issue 12" into main on api. Nothing was pushed. hobkin could not close acme/api#12 on GitHub: HTTP 403: Forbidden', 'notice', 'blocked'],
+    ['Merged "Issue 12" into main on api. Nothing was pushed. Hobkin could not close acme/api#12 on GitHub: HTTP 403: Forbidden', 'notice', 'blocked'],
   ]);
 });
 

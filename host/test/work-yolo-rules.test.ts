@@ -10,7 +10,7 @@ import { runCommand } from '../src/commands.ts'
 import { workFrom, workHandlers, type WorkApp } from '../src/work.ts'
 import { temporaryDirectory } from './support.ts'
 
-/** Stands in for hobkin's application: it only writes down that the window was refreshed. */
+/** Stands in for Hobkin's application: it only writes down that the window was refreshed. */
 function fakeHobkin() {
   const calls: unknown[][] = []
   const app: WorkApp = {
@@ -25,7 +25,7 @@ function fakeHobkin() {
   return { app, calls }
 }
 
-/** A runtime that keeps what it was given and refuses what it is told to, as hobkin's own setter does with a value out of range. */
+/** A runtime that keeps what it was given and refuses what it is told to, as Hobkin's own setter does with a value out of range. */
 function fakeRules() {
   const calls: unknown[][] = []
   const setYoloRules = (...args: unknown[]) => {
@@ -57,7 +57,7 @@ test('work.yolo.rules is outside: only the window sends it, and the runtime\'s r
   assert.deepEqual(refused, { ok: false, error: { code: 'failed', message: 'The lowest general rate is from 1 to 10.' } })
   assert.deepEqual(calls, [['refresh'], ['refresh']])
 
-  // hobkin's own tool neither lists it nor runs it.
+  // Hobkin's own tool neither lists it nor runs it.
   const tool = createClientTool({ run: (name, args) => runCommand(handlers, name, args) })
   await assert.rejects(tool.execute('1', { action: 'run', name: 'work.yolo.rules', args: { rules: { lowestRate: 1 } } }), /needs the user's yes in the window/)
   const listed = (JSON.parse((await tool.execute('2', { action: 'list' })).content[0]!.text) as { name: string }[]).map(({ name }) => name)
@@ -70,12 +70,12 @@ test('work.yolo.rules is outside: only the window sends it, and the runtime\'s r
   }
 })
 
-test('with a hobkin that has no rules, setting one says so, and the window gets none from it', async () => {
+test('with a Hobkin that has no rules, setting one says so, and the window gets none from it', async () => {
   const { app } = fakeHobkin()
   const older = workHandlers({ app: () => app, root: () => '/home/none', yolo: {} })
   assert.deepEqual(await runCommand(older, 'work.yolo.rules', { rules: { lowestRate: 8 } }), {
     ok: false,
-    error: { code: 'unavailable', message: 'This hobkin has no YOLO rules to set yet. Update hobkin.' },
+    error: { code: 'unavailable', message: 'This Hobkin has no YOLO rules to set yet. Update Hobkin.' },
   })
 
   const sent = { on: true, rate: 8, lowest: 6, highest: 10, ready: 0, projects: [{ slug: 'api', name: 'api', ready: false, needs: [], changes: [{ item: 'a', title: 'A', kind: null, rate: null, why: 'x' }] }] }

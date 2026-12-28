@@ -85,7 +85,7 @@ test('all waiting groups carry real summaries without invented choices or review
   assert.ok(actual.filter(({ item, answers }) => item === null && answers?.by !== 'work').every(({ question, branch }) => question.choices.length === 0 && !branch))
 })
 
-test('work steps that Work does not show are cleared here with hobkin\'s done, never a shipping command', () => {
+test('work steps that Work does not show are cleared here with Hobkin\'s done, never a shipping command', () => {
   const rows = hostRows({ waiting: {
     branches: [{ slug: 'app', item: 'shown', title: 'Finished branch' }],
     yours: [

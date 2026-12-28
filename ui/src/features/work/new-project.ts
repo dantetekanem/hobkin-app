@@ -1,10 +1,10 @@
 import type { FolderLook, NewProjectDone, ProjectKind, ProjectState, WorkProject, WorkState } from '#shared/protocol/work.ts'
 
 /**
- * The New project popup's rules (_specs/059-new-project, "The popup"): the line under the folder for each thing hobkin
+ * The New project popup's rules (_specs/059-new-project, "The popup"): the line under the folder for each thing Hobkin
  * can see there, the kind that follows the folder until the user picks one, the YOLO switch, what stands in the way of
  * Add and the arguments of the add, and the sample answers for a window with no host. Pure, so each is tested alone.
- * hobkin checks everything again when it adds; what it refuses shows in the popup's foot.
+ * Hobkin checks everything again when it adds; what it refuses shows in the popup's foot.
  */
 
 /** Which page opened the popup. It decides where the YOLO switch starts and where the keyboard lands after an add. */
@@ -45,7 +45,7 @@ const STATE_WORDS: Record<ProjectState, string> = {
   dropped: 'dropped',
 }
 
-/** The one line under the folder field: what hobkin sees at what is typed. */
+/** The one line under the folder field: what Hobkin sees at what is typed. */
 export function folderLine(form: Pick<NewProjectForm, 'folder' | 'looked'>): string {
   if (!typedFolder(form)) return 'Type a folder, or choose one with Open.'
   const look = currentLook(form)
@@ -55,12 +55,12 @@ export function folderLine(form: Pick<NewProjectForm, 'folder' | 'looked'>): str
   if (look.known) return `Work already has this folder as ${look.known.name}, ${STATE_WORDS[look.known.state] ?? 'known'}.`
   if (look.namesake) return `Another project called ${look.name ?? 'this'} is already in Work, at ${look.namesake}.`
   const named = look.name ? ` It would be called ${look.name}.` : ''
-  return look.git ? `A git repository.${named}` : `No git repository yet: hobkin starts one when you add it.${named}`
+  return look.git ? `A git repository.${named}` : `No git repository yet: Hobkin starts one when you add it.${named}`
 }
 
 /**
  * The kind as it stands: the user's pick, or what the folder suggests. A folder that already is a repository starts as
- * Code and one that is not starts as a goal. Either kind can be picked for any folder, since hobkin starts a
+ * Code and one that is not starts as a goal. Either kind can be picked for any folder, since Hobkin starts a
  * repository in a folder that has none.
  */
 export function kindOf(form: Pick<NewProjectForm, 'folder' | 'looked' | 'picked'>): ProjectKind {
@@ -130,7 +130,7 @@ export type AddResult =
 
 const wordsOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
-/** Adds the project and then, when the switch is on, turns YOLO mode on for it. hobkin's refusal is its own words. */
+/** Adds the project and then, when the switch is on, turns YOLO mode on for it. Hobkin's refusal is its own words. */
 export async function addProject(form: NewProjectForm, calls: AddCalls): Promise<AddResult> {
   const args = newProjectArgs(form)
   if (!args) return { result: 'refused', line: blocker(form) ?? 'Something is missing.' }

@@ -35,7 +35,7 @@ export interface HostState {
   link: Link
   /** A full state from this host has replaced retained pre-hello facts. */
   snapshotReady: boolean
-  /** The folder hobkin's data lives in. */
+  /** The folder Hobkin's data lives in. */
   home: string | null
   model: 'scripted' | 'live' | null
   owner: OwnerState | null
@@ -46,13 +46,13 @@ export interface HostState {
   slices: Record<string, unknown>
   /** The MCP servers in Pi's configuration, as the host reads them through Pi, secrets hidden. Null until the host says, and always from a host that does not read them. */
   integrations: IntegrationsState | null
-  /** Work mode as the Work screen draws it. Null until the host says, and while hobkin's snapshot has none, as in a view the terminal saved. */
+  /** Work mode as the Work screen draws it. Null until the host says, and while Hobkin's snapshot has none, as in a view the terminal saved. */
   work: WorkState | null
-  /** The canvas panel hobkin opened. Null until the host says, and always from a host that has none. */
+  /** The canvas panel Hobkin opened. Null until the host says, and always from a host that has none. */
   canvas: CanvasState | null
-  /** Each durable hobkin's canvas, by its id. Null until the host says, and always from a host that has none. */
+  /** Each durable Hobkin's canvas, by its id. Null until the host says, and always from a host that has none. */
   canvases: Record<string, CanvasState> | null
-  /** The latest one-shot instruction hobkin gave the window (a move or a draft). The window carries out each id once. */
+  /** The latest one-shot instruction Hobkin gave the window (a move or a draft). The window carries out each id once. */
   nudge: Nudge | null
   appearance: AppearanceRequest | null
   /** The custom themes the host keeps, newest first. Null until the host says, and always from a host from before them. */
@@ -65,13 +65,13 @@ export interface HostState {
   widgets?: WidgetsState | null
   /** Whether integrations change how replies show, and their version (093-reply-glosses). Null until the host says, and always from a host from before it. */
   replies?: RepliesFacts | null
-  /** hobkin's snapshot, by top-level key. */
+  /** Hobkin's snapshot, by top-level key. */
   snapshot: WireSnapshot
   /** The stored conversation. */
   messages: readonly ChatMessage[]
-  /** Replies being written that hobkin has not stored yet. */
+  /** Replies being written that Hobkin has not stored yet. */
   live: LiveTurn | null
-  /** The question hobkin is asking now. */
+  /** The question Hobkin is asking now. */
   question: PendingQuestion | null
   /** Goes up each time the whole state was replaced, as after a reconnect or when another owner let go of the home. */
   epoch: number
@@ -174,7 +174,7 @@ function applyState(state: HostState, message: StateMessage): HostState {
     slices: slicesAfter(state.slices, message, integrationCatalog),
     // The same for Pi's MCP servers: a host that reads them sends the slice with every reset.
     integrations: message.integrations ?? (message.reset ? null : state.integrations),
-    // Work mode comes whole with every reset that has it, and null once hobkin's snapshot has none. It comes whole each
+    // Work mode comes whole with every reset that has it, and null once Hobkin's snapshot has none. It comes whole each
     // time today's token count moves too, so each part that says the same keeps its object.
     work: message.work !== undefined ? keepSame(state.work, message.work) : message.reset ? null : state.work,
     canvas: message.canvas ?? (message.reset ? null : state.canvas),
@@ -263,5 +263,5 @@ export const sentAtArg = (state: Pick<HostState, 'timings'>, sentAt: number): { 
 export const canUseModel = (state: Pick<HostState, 'models' | 'signIn'>): boolean =>
   state.models ? state.models.models.length > 0 : state.signIn.status === 'signed-in'
 
-/** Whether hobkin is running in this host and takes commands. */
+/** Whether Hobkin is running in this host and takes commands. */
 export const isLive = (state: Pick<HostState, 'link' | 'owner'>): boolean => state.link === 'open' && state.owner?.state === 'live'

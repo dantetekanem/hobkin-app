@@ -356,7 +356,7 @@ export function isLocalVoiceChat(row: {
 /** Separate handshake: an older host must never mistake Voice over for a general voice session. */
 export interface AgentVoiceStart {
   type: 'startAgent'
-  /** Raw durable hobkin id, fixed for this socket. Never taken from screen context or a tool call. */
+  /** Raw durable Hobkin id, fixed for this socket. Never taken from screen context or a tool call. */
   agentId: string
   readback: AgentReadback
   voice?: VoiceName
@@ -383,7 +383,7 @@ export type VoiceClientEvent =
     }
   | { type: 'context'; context: VoiceActiveContext }
   | { type: 'pause'; paused: boolean }
-  /** Stops hobkin's voice. The work the user asked for goes on, unless `cancel` stops it too. */
+  /** Stops Hobkin's voice. The work the user asked for goes on, unless `cancel` stops it too. */
   | { type: 'interrupt'; seq?: number; cancel?: boolean }
   | { type: 'text'; text: string }
   | { type: 'stop' }

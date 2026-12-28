@@ -259,7 +259,7 @@ async function probeSetupWindow(port: number, token: string, home: string): Prom
 }
 
 /**
- * Opens the built app on a throwaway HOME, hobkin home and Pi folder, and waits for both the host it starts (on the
+ * Opens the built app on a throwaway HOME, Hobkin home and Pi folder, and waits for both the host it starts (on the
  * Bun in the app, listening on a port of its own) and the WebView window to load its assets and connect to the host.
  * Then quits the app and waits for the host to go with it.
  */
@@ -422,14 +422,14 @@ async function build(args: readonly string[]): Promise<void> {
   preflight(signing, triple)
   const commit = run('git rev-parse', 'git', ['-C', REPO, 'rev-parse', '--verify', `${named}^{commit}`]).trim()
   if (signing.adHoc) console.log('A proof run: everything is signed ad hoc, and the run stops before notarization. Nothing is sent to Apple.')
-  console.log(`Building hobkin for ${chip} from ${commit}, in ${work}.`)
+  console.log(`Building Hobkin for ${chip} from ${commit}, in ${work}.`)
 
   const { bundle, source } = await assembleMac(commit, chip, work, { kind: 'release', signing })
   checkUpdaterArchive(bundle, source, false)
   if (process.env.HOBKIN_BUILD_SKIP_OPEN !== '1') await openApp(bundle.app)
 
   if (!signing.notary) {
-    throw new Stop(`hobkin ${bundle.version} for ${chip} is built and signed in ${shown(bundle.app)}, but not notarized, so it is not copied to dist/built and release.ts cannot publish it. Nothing was sent to Apple.\n- ${signing.problems.join('\n- ')}`)
+    throw new Stop(`Hobkin ${bundle.version} for ${chip} is built and signed in ${shown(bundle.app)}, but not notarized, so it is not copied to dist/built and release.ts cannot publish it. Nothing was sent to Apple.\n- ${signing.problems.join('\n- ')}`)
   }
   notarizeDmg(bundle, signing.identity!, signing.notary)
   checkUpdaterArchive(bundle, source, true)
@@ -440,7 +440,7 @@ async function build(args: readonly string[]): Promise<void> {
   mkdirSync(out, { recursive: true })
   for (const file of [bundle.dmg, bundle.archive, bundle.signature]) copyFileSync(file, join(out, file.split('/').pop()!))
   writeFileSync(join(out, 'build.json'), `${JSON.stringify({ version: bundle.version, chip, commit, dmg: bundle.dmg.split('/').pop(), notarized: true }, null, 2)}\n`)
-  console.log(`\nhobkin ${bundle.version} for ${chip} is signed, notarized and stapled, in ${shown(out)}. Run release.ts once every chip is built.`)
+  console.log(`\nHobkin ${bundle.version} for ${chip} is signed, notarized and stapled, in ${shown(out)}. Run release.ts once every chip is built.`)
 }
 
 if (import.meta.main) {

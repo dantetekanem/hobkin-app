@@ -19,7 +19,7 @@ const SAMPLE = [
   '',
   '| Step | Owner |',
   '| --- | --- |',
-  '| Tag | hobkin |',
+  '| Tag | Hobkin |',
   '',
   '```ts',
   'const tag = "v1"',
@@ -181,7 +181,7 @@ test('renders markdown and neutralizes html', () => {
   assert.match(html, /<em[^>]*>last<\/em>/)
   assert.match(html, /<ul[^>]*>\s*<li[^>]*>Tag the build<\/li>/)
   assert.match(html, /<ol[^>]*>\s*<li[^>]*>First<\/li>/)
-  assert.match(html, /<table[^>]*>.*<th[^>]*>Step<\/th>.*<td[^>]*>hobkin<\/td>/s)
+  assert.match(html, /<table[^>]*>.*<th[^>]*>Step<\/th>.*<td[^>]*>Hobkin<\/td>/s)
   assert.match(html, /<pre[^>]*><code[^>]*class="[^"]*language-ts[^"]*"[^>]*>const tag = &quot;v1&quot;\n<\/code><\/pre>/)
   assert.match(html, /<code[^>]*>pnpm test<\/code>/)
 

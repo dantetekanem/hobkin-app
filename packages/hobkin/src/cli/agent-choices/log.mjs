@@ -29,7 +29,7 @@ export class ChoiceLog {
 
   append(value, at) {
     mkdirSync(this.folder, { recursive: true, mode: 0o700 });
-    // One small write to a file opened for appending, so hobkin and several Pi sessions can share it.
+    // One small write to a file opened for appending, so Hobkin and several Pi sessions can share it.
     appendFileSync(this.file(at), `${JSON.stringify(value)}\n`, { mode: 0o600 });
   }
 

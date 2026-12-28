@@ -127,7 +127,7 @@ test('a redirect is refused rather than followed with the credentials', async ()
 
   const result = await transport(server).send({ method: 'POST', path: FEEDBACK_PATH, body: BODY, idempotencyKey: ID });
 
-  assert.deepEqual(result, { ok: false, status: 307, code: 'redirect', message: 'The server answered with a redirect, which hobkin does not follow.', retryable: false });
+  assert.deepEqual(result, { ok: false, status: 307, code: 'redirect', message: 'The server answered with a redirect, which Hobkin does not follow.', retryable: false });
   assert.equal(server.calls.length, 1);
 });
 

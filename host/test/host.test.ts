@@ -52,7 +52,7 @@ test('opens an empty home and sends the first state', async (t) => {
   assert.equal(view.hello?.model, 'scripted')
   assert.ok(existsSync(join(root, 'config.json')), 'the home was created')
 
-  // hobkin's first-run state: connected, nothing said, nothing scheduled, the scripted model in place.
+  // Hobkin's first-run state: connected, nothing said, nothing scheduled, the scripted model in place.
   assert.deepEqual(view.messages, [])
   assert.equal(view.snapshot.busy, false)
   assert.deepEqual(view.snapshot.schedules, [])

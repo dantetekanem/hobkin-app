@@ -6,7 +6,7 @@ import { CLAUDE_CODE_DEFAULTS, changeClaudeCode, type ClaudeCodeSettings } from 
 import { agentHarness } from '../src/claude-code/agents.ts'
 import { temporaryDirectory } from './support.ts'
 
-test("a live home's harness is hobkin's own for Pi runs and Claude Code's for the rest", async (t) => {
+test("a live home's harness is Hobkin's own for Pi runs and Claude Code's for the rest", async (t) => {
   const folder = temporaryDirectory(t)
   let settings: ClaudeCodeSettings = CLAUDE_CODE_DEFAULTS
   const run = await agentHarness(
@@ -59,7 +59,7 @@ test("a live home's harness sends a Work run to Claude Code by the tier its proj
     signal: AbortSignal.abort(),
   })
 
-  // An important project's do runs on high, so on Claude Code; its look runs on mid, so on Pi. hobkin gives each run its data root.
+  // An important project's do runs on high, so on Claude Code; its look runs on mid, so on Pi. Hobkin gives each run its data root.
   const onClaude = (await run(stopped('work-do'), { metricsRoot: root })) as { harness: string }
   lane = 'look'
   const onPi = (await run(stopped('work-look'), { metricsRoot: root })) as { harness: string }

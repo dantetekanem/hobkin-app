@@ -486,11 +486,11 @@ test('where a unit is reached from says what was looked at: the origin and its w
   }
 })
 
-test('tests that passed only in CI, and callers not all listed, are fact values of their own: the title says CI ran the tests, and safe still needs a test hobkin ran', () => {
+test('tests that passed only in CI, and callers not all listed, are fact values of their own: the title says CI ran the tests, and safe still needs a test Hobkin ran', () => {
   const facts = { ...node('x').facts, proof: { value: 'ci-passed' as const, evidence: 'CI passed at this commit' }, exposure: { value: 'not-established' as const, evidence: 'the caller list is incomplete' }, undo: { value: 'rollback' as const, evidence: 'revert' } }
   const ci = node('total', withLevel('mid', { facts }))
   assert.deepEqual(checkMap(graph([ci]), triageFor([ci]), ['app/total.rb']), [])
-  assert.equal(curate({ graph: graph([ci]), triage: triageFor([ci]), diffs: [] }).units[0]!.title, '`total`: its tests passed in CI at this commit, and hobkin did not run them')
+  assert.equal(curate({ graph: graph([ci]), triage: triageFor([ci]), diffs: [] }).units[0]!.title, '`total`: its tests passed in CI at this commit, and Hobkin did not run them')
   const safe = node('safe', { facts })
   assert.deepEqual(checkMap(graph([safe]), triageFor([safe]), ['app/safe.rb']).map((problem) => problem.rule), ['safe-without-proof'])
 })

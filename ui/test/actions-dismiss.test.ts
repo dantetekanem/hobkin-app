@@ -12,7 +12,7 @@ const choices = [
 ]
 const decision = { id: 'd1', key: null, from: 'Routine inbox-sweep', question: 'Unsubscribe?', tldr: 'Unsubscribe?', choices, answerTo: null, recommended: null, why: null, changed: null, at: '2026-11-09T08:00:00.000Z' }
 
-test("each card hobkin lists is dismissed by hobkin's own id for it, as its hobkin_action_items tool names it", () => {
+test("each card Hobkin lists is dismissed by Hobkin's own id for it, as its hobkin_action_items tool names it", () => {
   const snapshot = {
     decisions: [decision],
     waiting: {
@@ -23,17 +23,17 @@ test("each card hobkin lists is dismissed by hobkin's own id for it, as its hobk
 
   const ids = hostRows(snapshot).map((row) => dismissIdOf(row, snapshot))
 
-  // hobkin's ids (`listActionItems`): a decision by its own id, a learning offer and a project offer by what was offered when.
+  // Hobkin's ids (`listActionItems`): a decision by its own id, a learning offer and a project offer by what was offered when.
   assert.deepEqual(ids, ['d1', 'learning:a1b2c3:2026-11-09T09:00:00.000Z', 'project:storefront:2026-11-09T10:00:00.000Z'])
 })
 
-test('a sample, which never reached hobkin, cannot be dismissed there', () => {
+test('a sample, which never reached Hobkin, cannot be dismissed there', () => {
   const [sample] = waiting(sampleItems, emptyQueue)
   assert.equal(dismissIdOf(sample!, {}), null)
   assert.equal(canDismiss(sample!), false)
 })
 
-test('only what hobkin lists offers Dismiss: its decisions and its learning and project offers, not a step cleared in Work', () => {
+test('only what Hobkin lists offers Dismiss: its decisions and its learning and project offers, not a step cleared in Work', () => {
   const rows = hostRows({
     decisions: [decision],
     waiting: {

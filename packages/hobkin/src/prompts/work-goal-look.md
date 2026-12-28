@@ -17,7 +17,7 @@ Learn where the goal stands and write it to `work.projectFile`, in Markdown, und
 - **The goal**: what the user wants, in their words from `directions`, and what would show it is reached.
 - **Where it stands**: what is done and what is not, as the folder shows it. Say which file or part shows each thing.
 - **What is in the folder**: the files and folders that matter, what each is for, and what you left out.
-- **How the folder keeps its versions**: the folder is a git repository, and hobkin commits each step to it when the step ends. Note any rule of the folder's own about versions or formats, in a README, `AGENTS.md`, `CLAUDE.md` or a skill.
+- **How the folder keeps its versions**: the folder is a git repository, and Hobkin commits each step to it when the step ends. Note any rule of the folder's own about versions or formats, in a README, `AGENTS.md`, `CLAUDE.md` or a skill.
 - **What comes next**: the steps that would move the goal, in the order that makes sense, and what each one depends on.
 - **What only the user can do**: signing, sending, paying, choosing, anything at a provider's own screen.
 

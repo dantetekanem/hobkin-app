@@ -60,7 +60,7 @@ function start({ live = true, answer = { hobkin: 'h1', run: 'r1', already: false
   return { flow, calls, opened, release }
 }
 
-test('a press asks the host once with the review, a second press while it is on its way does nothing, and the answer opens the hobkin page', async () => {
+test('a press asks the host once with the review, a second press while it is on its way does nothing, and the answer opens the Hobkin page', async () => {
   const { flow, calls, opened, release } = start()
   const first = flow.press()
   assert.equal(flow.getState().busy, true)

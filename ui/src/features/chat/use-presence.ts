@@ -1,12 +1,12 @@
 import { useEffect } from 'react'
 import { reportPresence, useHost } from '@/lib/host/index.ts'
 
-/** hobkin counts the user as there for two minutes after a sign of them, so a sign this often is enough. */
+/** Hobkin counts the user as there for two minutes after a sign of them, so a sign this often is enough. */
 const AT_MOST_EVERY_MS = 20000
 
 /**
- * Tells hobkin whether the user is here: the window has focus, and they pressed a key or clicked lately.
- * hobkin opens a question only to someone who is there, and keeps a question nobody waits on out of the way
+ * Tells Hobkin whether the user is here: the window has focus, and they pressed a key or clicked lately.
+ * Hobkin opens a question only to someone who is there, and keeps a question nobody waits on out of the way
  * of a message being written.
  */
 export function usePresence(typing: boolean): void {

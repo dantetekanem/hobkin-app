@@ -1,6 +1,6 @@
 import type { FrameId } from '#shared/remote/calls.ts'
 
-/** hobkin's voice: 24,000 samples of two bytes a second. */
+/** Hobkin's voice: 24,000 samples of two bytes a second. */
 const BYTES_PER_MS = 48
 /** One frame to the phone holds this much of it, 170 ms. */
 const PIECE_BYTES = 8_192
@@ -15,7 +15,7 @@ const KEPT_BYTES = 40_000 * BYTES_PER_MS
 /** Sends one piece and names the frame it went in. Null when the session is over. */
 type Play = (pcm: Buffer) => FrameId | null
 
-/** What hobkin says in a call, on its way to the phone and until the phone surely has it. */
+/** What Hobkin says in a call, on its way to the phone and until the phone surely has it. */
 export class SpokenSound {
   readonly #now: () => number
   #play: Play | null = null

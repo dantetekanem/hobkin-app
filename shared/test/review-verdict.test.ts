@@ -39,12 +39,12 @@ test("every review of a pull request carries the review's comments as they were 
     note('n2', { target: { kind: 'lines', fileId: 'src/cli/ui.mjs', side: 'deleted', startLine: 9, endLine: 9, hash: hashLines(text, 1, 1) }, text: 'Was this line used elsewhere?' }),
     note('n3', { target: { kind: 'node', node: idOf('send') }, text: 'Name the field after what it holds.' }),
     note('n4', { text: 'A note on the step.' }),
-    // A question is for hobkin, never for the pull request.
+    // A question is for Hobkin, never for the pull request.
     note('n5', { intent: 'question', text: 'Why here and not in connectMain?' }),
     // The comments the review's agent kept with the user's yes go too (the user, 2026-12-04: they "are designed to be
     // published to a third party").
-    note('n6', { author: 'hobkin', target: { kind: 'lines', fileId: 'src/cli/runtime.mjs', side: 'added', startLine: 176, endLine: 176, hash: hashLines(text, 1, 1) }, text: 'hobkin thinks this is risky.' }),
-    note('n7', { author: 'hobkin', text: 'hobkin found nothing else.' }),
+    note('n6', { author: 'hobkin', target: { kind: 'lines', fileId: 'src/cli/runtime.mjs', side: 'added', startLine: 176, endLine: 176, hash: hashLines(text, 1, 1) }, text: 'Hobkin thinks this is risky.' }),
+    note('n7', { author: 'hobkin', text: 'Hobkin found nothing else.' }),
   ]
   const EVENTS = { comment: 'COMMENT', approve: 'APPROVE', 'request-changes': 'REQUEST_CHANGES' } as const
   for (const verdict of ['comment', 'approve', 'request-changes'] as const) {
@@ -54,10 +54,10 @@ test("every review of a pull request carries the review's comments as they were 
     assert.deepEqual(post.comments, [
       { path: 'src/cli/runtime.mjs', side: 'RIGHT', start_line: 176, start_side: 'RIGHT', line: 178, body: 'These three lines read as one.' },
       { path: 'src/cli/ui.mjs', side: 'LEFT', line: 9, body: 'Was this line used elsewhere?' },
-      { path: 'src/cli/runtime.mjs', side: 'RIGHT', line: 176, body: 'hobkin thinks this is risky.' },
+      { path: 'src/cli/runtime.mjs', side: 'RIGHT', line: 176, body: 'Hobkin thinks this is risky.' },
     ])
     // The summary, then each note with no lines, with what it is about, as written: no signature, no filler.
-    assert.equal(post.body, ['Two small things before this lands.', 'About send, code in src/cli/runtime.mjs: Name the field after what it holds.', 'A note on the step.', 'hobkin found nothing else.'].join('\n\n'))
+    assert.equal(post.body, ['Two small things before this lands.', 'About send, code in src/cli/runtime.mjs: Name the field after what it holds.', 'A note on the step.', 'Hobkin found nothing else.'].join('\n\n'))
     assert.equal(post.body!.includes('Why here'), false)
   }
 
@@ -123,7 +123,7 @@ test('talking to the agent sends the comments with their targets, then the quest
     note('n1', { target: { kind: 'node', node: idOf('send') }, text: 'Name the field after what it holds.' }),
     note('n2', { step: step('The row').id, text: 'The row should say which agent.' }),
     note('n3', { intent: 'question', text: 'Why one turn and not two?' }),
-    note('n4', { intent: 'question', text: 'Asked of hobkin already.', sent: 3 }),
+    note('n4', { intent: 'question', text: 'Asked of Hobkin already.', sent: 3 }),
   ]
   const where = (title: string) => `Step ${sample.story.indexOf(step(title)) + 1} of ${sample.story.length}, "${title}".`
 
@@ -140,7 +140,7 @@ test('talking to the agent sends the comments with their targets, then the quest
       '   The row should say which agent.',
     ].join('\n'),
   )
-  // With a question to discuss, each kind is named, and a question asked of hobkin already does not go again.
+  // With a question to discuss, each kind is named, and a question asked of Hobkin already does not go again.
   assert.equal(
     askForChanges(sample, notes, ''),
     [

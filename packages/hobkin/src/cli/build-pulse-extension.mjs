@@ -2,7 +2,7 @@ import { fileURLToPath } from 'node:url';
 import { openPulse } from './work/build-pulse-run.mjs';
 
 /**
- * The observer of a build run (097-build-pulse). hobkin loads it into every do run with `--extension`, in both arms
+ * The observer of a build run (097-build-pulse). Hobkin loads it into every do run with `--extension`, in both arms
  * (`namingExtensions` in `harnesses.mjs`), and names the run's pulse record in `HOBKIN_BUILD_PULSE`. It listens to
  * tool results only, so there is no call it could stop: each result is handed to the run's pulse
  * (`work/build-pulse-run.mjs`), which keeps what was seen and, in the arm that speaks, gives back the lines to add

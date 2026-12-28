@@ -13,7 +13,7 @@ const REFRESH_MS = 5 * 60000;
 /** A reading older than this says nothing about now. */
 const TOO_OLD_MS = 12 * 3600000;
 
-/** Where pi-extended-teams keeps what became of its choices, and hobkin its own. */
+/** Where pi-extended-teams keeps what became of its choices, and Hobkin its own. */
 export const choicesFolder = home => join(dirname(teamsSettingsFile(home)), 'choices');
 
 // Links a job done again to the first one, and says nothing of either: a job's name holds words of its title.
@@ -156,7 +156,7 @@ export class AgentChoices {
 /** `hobkin tiers models`: the note as it stands now, read fresh, for an agent that chooses without a message from the user. */
 export async function tierModelsNow(root, { readPlans = askPlans } = {}) {
   const home = readLiveHomeLock(join(root, 'runtime'))?.teamsHome;
-  if (!home) throw Error('hobkin must be running to list the models of each tier. If it is, restart it: the one running is older than this command.');
+  if (!home) throw Error('Hobkin must be running to list the models of each tier. If it is, restart it: the one running is older than this command.');
   await readPlans(root).catch(() => {});
   const choices = new AgentChoices({ root, home });
   return choices.describe(choices.facts());

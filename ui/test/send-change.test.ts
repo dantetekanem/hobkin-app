@@ -4,7 +4,7 @@ import { sendChange } from '../src/features/chat/send-change.ts'
 
 const refused = (message: string) => Object.assign(new Error(message), { code: 'unavailable' })
 
-test('an agent is changed by its run, and a hobkin by its id, with only what the line named', async () => {
+test('an agent is changed by its run, and a Hobkin by its id, with only what the line named', async () => {
   const calls: unknown[][] = []
   const run = async (name: string, args: unknown) => (calls.push([name, args]), { message: 'It works on a/b at high from its next step.' })
   assert.deepEqual(await sendChange({ agent: 'work:a' }, { effort: 'high' }, { live: true, run: run as never }), { ok: true, message: 'It works on a/b at high from its next step.' })

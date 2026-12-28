@@ -114,7 +114,7 @@ test('a session whose report found nothing new tells Chat nothing and keeps no r
   }
 });
 
-test('a session that ended while hobkin was closed is told at the next open, and once across a restart', async t => {
+test('a session that ended while Hobkin was closed is told at the next open, and once across a restart', async t => {
   const h = fixture(t);
   endSession(h.root, 'hobkin-night-1', 'Overnight', 'Finished the migration branch.');
   let app = await h.openApp();
@@ -780,7 +780,7 @@ test('a stop says so in Chat once, and the main agent hears it with the next mes
 
     assert.equal((await app.runtime.state()).runs[id].status, 'interrupted');
     assert.equal(app.snapshot.busy, false);
-    assert.deepEqual(systemLines(app.snapshot).map(({ content }) => content), ['You stopped hobkin.']);
+    assert.deepEqual(systemLines(app.snapshot).map(({ content }) => content), ['You stopped Hobkin.']);
     assert.equal(await app.interrupt(), null, 'with nothing running, nothing stops and nothing is said');
 
     // The fake Pi stays aborted until it is told to take turns again.
@@ -795,7 +795,7 @@ test('a stop says so in Chat once, and the main agent hears it with the next mes
   }
 });
 
-/** A real repository with one item to do and work mode on, so hobkin's own director starts an agent on it. */
+/** A real repository with one item to do and work mode on, so Hobkin's own director starts an agent on it. */
 function workingOn(t, root) {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-back-repo-')));
   removeAfterTests(base);
@@ -815,7 +815,7 @@ const untilStopped = request => new Promise(resolve => {
   else request.signal.addEventListener('abort', stop, { once: true });
 });
 
-/** The item's agent at work, once hobkin has started `count` agents. */
+/** The item's agent at work, once Hobkin has started `count` agents. */
 async function agentAtWork(app, started, count) {
   while (started.length < count) await new Promise(resolve => setTimeout(resolve, 10));
   return app.director.running().find(({ lane }) => lane === 'do');

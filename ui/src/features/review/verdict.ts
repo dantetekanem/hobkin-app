@@ -20,7 +20,7 @@ interface State {
   message: string | null
 }
 
-/** What the panel says when an older host refuses a finished change that hobkin no longer lists: it merged or was closed. */
+/** What the panel says when an older host refuses a finished change that Hobkin no longer lists: it merged or was closed. */
 export const NO_LONGER_WAITING = 'This change is no longer waiting: it was merged or closed.'
 const NO_LONGER_LISTED = /hobkin no longer lists this change as finished/i
 
@@ -49,8 +49,8 @@ interface VerdictOptions {
   failed?: (verdict: Verdict, reason: string, phase: FailurePhase) => Promise<boolean>
 }
 
-/** What the panel says once a verdict that could not be done is with hobkin. */
-const HANDED_OVER = 'It could not be done by itself, so hobkin was asked to sort it out:'
+/** What the panel says once a verdict that could not be done is with Hobkin. */
+const HANDED_OVER = 'It could not be done by itself, so Hobkin was asked to sort it out:'
 
 export type FailurePhase = 'preview' | 'confirmed'
 
@@ -184,7 +184,7 @@ export function heldDown({ key, repeat }: { key: string; repeat: boolean }): boo
   return repeat && (key === 'Enter' || key === ' ')
 }
 
-/** The message that hands hobkin a verdict the host could not do: what was chosen, why it failed, and what is wanted. */
+/** The message that hands Hobkin a verdict the host could not do: what was chosen, why it failed, and what is wanted. */
 export function handOver(request: string, reason: string, phase: unknown, head?: string | null): string {
   const when = phase === 'preview' ? 'preview only, not confirmed' : phase === 'confirmed' && head ? 'confirmed' : 'unknown context, not confirmed'
   return `My review request: ${request} (${when}, commit ${head || 'unknown'}).\nProblem: ${reason}\nPlease investigate without bypassing checks, changing the target, or treating a preview as permission to act.`
@@ -264,7 +264,7 @@ export interface VerdictChoice {
   keys?: string
 }
 
-/** The verdict's choices in the order Submit lists them (spec 086): for a finished hobkin change, and for a pull request from GitHub. */
+/** The verdict's choices in the order Submit lists them (spec 086): for a finished Hobkin change, and for a pull request from GitHub. */
 export const VERDICT_CHOICES: Record<'change' | 'pull', readonly VerdictChoice[]> = {
   change: [
     { verdict: 'approve-merge', label: 'Approve and merge', doing: 'Merging…', keys: 'M' },
@@ -308,7 +308,7 @@ export function verdictChoices(id: string, owner?: PullOwner | null): { choices:
   return { choices: VERDICT_CHOICES[kind].filter((choice) => THEIRS.has(choice.verdict)), why }
 }
 
-/** Whether a review is of a pull request from GitHub or of a finished hobkin change, which have their own choices. */
+/** Whether a review is of a pull request from GitHub or of a finished Hobkin change, which have their own choices. */
 export function verdictKind(id: string): 'change' | 'pull' {
   return targetOfReviewId(id)?.kind === 'pull' ? 'pull' : 'change'
 }
@@ -361,7 +361,7 @@ export function createVerdictChoices({ comments = () => [], markSent = () => {},
 
 /** The review screen, as a verdict that has landed sees it. */
 export interface VerdictScreen {
-  /** What the review on it is of: a finished hobkin change, or a pull request from GitHub. */
+  /** What the review on it is of: a finished Hobkin change, or a pull request from GitHub. */
   kind: 'change' | 'pull'
   /** The host already confirmed that the requested merge is still waiting. */
   mergeWaiting?: boolean
@@ -379,7 +379,7 @@ export interface VerdictScreen {
  * the host says merged. A merge the host says still waits is not one: a pull request its code host put in a queue or
  * was asked to merge in its own time, or a change an agent brings up to date first. Those do not keep the review open:
  * the yes is given, and the merge that follows shows nothing here. A host that says nothing of how a finished change
- * lands, as when hobkin hands the merge to a session, or an older host, is never taken for a merge: like every other
+ * lands, as when Hobkin hands the merge to a session, or an older host, is never taken for a merge: like every other
  * verdict, it closes the review with a short confirmation of what the host did. A review the reviewer has left is never
  * closed. It answers whether it closed the review, which is when a story goes on to the next one.
  */

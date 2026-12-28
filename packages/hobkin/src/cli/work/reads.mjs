@@ -351,7 +351,7 @@ function readyRow(root, project, item, items, openUnits = [], { offersOnly = fal
     review: item.review && (item.review.by !== GRADED_BY || gradesMatch(item.review, unit, stack)) ? { ...scoresOf(item.review, models), base: item.review.base ?? null, stale: !scoresHoldAt(item.review.head, unit) } : null,
     // Keep old native evidence separate: it never feeds rate, merge choices or readiness.
     historicalReview: item.review && (item.review.by === GRADED_BY && !gradesMatch(item.review, unit, stack) || !scoresHoldAt(item.review.head, unit)) ? { ...scoresOf(item.review), base: item.review.base ?? null, stale: true } : null,
-    // The TLA+ models covering it and what hobkin's own runs at its head say of each, when any covers it.
+    // The TLA+ models covering it and what Hobkin's own runs at its head say of each, when any covers it.
     ...(models.length ? { models } : {}),
     notices,
     launch,
@@ -491,7 +491,7 @@ const landingRow = ({ project, slug, item, title, head, safety, size, pr }, why)
 /** Why a PR has no grade to show, when the survey could not read one. */
 function unreadPr({ branch }, open) {
   if (!branch) return 'it names no branch, so the survey cannot find its PR';
-  if (!open && !branch.startsWith(BRANCH_PREFIX)) return `its PR is on ${branch}, which is not a hobkin branch, so the survey does not read it`;
+  if (!open && !branch.startsWith(BRANCH_PREFIX)) return `its PR is on ${branch}, which is not a Hobkin branch, so the survey does not read it`;
   if (!open) return 'the last survey saw no open PR for it';
   return open.sha ? null : 'the last survey did not read its head, and hobkin work sync reads it';
 }

@@ -1,19 +1,19 @@
 import type { SessionLog } from '../autoresearch/log.ts'
 
 /**
- * A durable hobkin's autoresearch session as the host reads it for the page's dashboard (_specs/080-autoresearch): from
- * the files pi-autoresearch keeps in the folder it works in, and from what it last recorded in the hobkin's conversation.
+ * A durable Hobkin's autoresearch session as the host reads it for the page's dashboard (_specs/080-autoresearch): from
+ * the files pi-autoresearch keeps in the folder it works in, and from what it last recorded in the Hobkin's conversation.
  */
 
 /**
  * pi-autoresearch's loop as it last recorded it there (`pi-autoresearch.activation`): on, paused or off. A session that
- * recorded nothing is on in the hobkin's own folder, as pi-autoresearch turns it on there, and off in a folder that
+ * recorded nothing is on in the Hobkin's own folder, as pi-autoresearch turns it on there, and off in a folder that
  * `workingDir` sends it to.
  */
 export type AutoresearchPhase = 'on' | 'paused' | 'off'
 
 export interface AutoresearchView {
-  /** The folder pi-autoresearch works in, with ~ for the home folder: `.auto/config.json`'s `workingDir`, or the hobkin's. */
+  /** The folder pi-autoresearch works in, with ~ for the home folder: `.auto/config.json`'s `workingDir`, or the Hobkin's. */
   workDir: string
   /** This local Autoresearch chat is still discussing a goal in Home. */
   homeDiscussion?: true

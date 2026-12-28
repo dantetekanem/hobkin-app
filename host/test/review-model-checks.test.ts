@@ -10,7 +10,7 @@ import { temporaryDirectory } from './support.ts'
 const SPEC = '_specs/tla/sale/Sale.tla'
 const SPEC_TEXT = "---- MODULE Sale ----\n\\* models: src/sale.js\nVARIABLE stock\nInit == stock = 3\nSell == stock > 0 /\\ stock' = stock - 1\n====\n"
 
-/** A project whose change edits the sale and adds a model of it, and a hobkin home to keep runs in. */
+/** A project whose change edits the sale and adds a model of it, and a Hobkin home to keep runs in. */
 function modeledChange(t: TestContext) {
   const root = temporaryDirectory(t)
   const repo = join(root, 'shop')
@@ -124,7 +124,7 @@ test('a PR reuses a matching committed pair, preferring a break over a newer hol
   assert.equal((await check({ spec: SPEC, cfg, cwd, head, changed: [SPEC] }))?.run, 'broken')
 })
 
-test("a hobkin change's review is given hobkin's TLC run of each model it adds or touches, at the reviewed head", async (t) => {
+test("a Hobkin change's review is given Hobkin's TLC run of each model it adds or touches, at the reviewed head", async (t) => {
   const { repo, data, base, head, run } = modeledChange(t)
   run('20261121-060242-sale-3w0w')
   // Checks that never speak for this head: another commit, another project, and an edit of the spec nobody committed.
@@ -171,8 +171,8 @@ test("a pull request's review has no model checks, and one whose runs cannot be 
   assert.deepEqual((await reviewModelChecks({ target: change, cwd: repo, base, head }, { data: () => data, log })).map((check) => check.run), ['held'])
   assert.deepEqual(await reviewModelChecks({ target: { kind: 'pull', owner: 'acme', repo: 'shop', number: 12 }, cwd: repo, base, head }, { data: () => data, log }), [])
   const closed = () => {
-    throw new Error('hobkin is not open in this host.')
+    throw new Error('Hobkin is not open in this host.')
   }
   assert.deepEqual(await reviewModelChecks({ target: change, cwd: repo, base, head }, { data: closed, log }), [])
-  assert.deepEqual(said, [`Change review at ${head.slice(0, 7)}: its model checks could not be read, so the Reviewer goes without them: hobkin is not open in this host.`])
+  assert.deepEqual(said, [`Change review at ${head.slice(0, 7)}: its model checks could not be read, so the Reviewer goes without them: Hobkin is not open in this host.`])
 })

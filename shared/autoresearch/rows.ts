@@ -4,7 +4,7 @@ import { formatDuration, formatNum, span, statusTone, timingSummary, type Line, 
 /**
  * pi-autoresearch's tool rows as its own `renderCall` and `renderResult` draw them in Pi's terminal, as lines of colored
  * text (_specs/080-autoresearch): 2.3 and 2.4's `experiment_set` and `experiment`, 2.2's `experiment_init` and `experiment_run`, `init_experiment`, `run_experiment` from 2.0, which runs, decides and logs, and from 1.9,
- * which only runs, and 1.9's `log_experiment`. Built from the call's arguments, the facts hobkin keeps about its result
+ * which only runs, and 1.9's `log_experiment`. Built from the call's arguments, the facts Hobkin keeps about its result
  * (`ExperimentFacts`) and the words it gave back. Pure.
  */
 

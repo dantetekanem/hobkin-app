@@ -9,7 +9,7 @@ use tauri_plugin_notification::{Action, ActionType, NotificationExt};
 
 use crate::browser::{from_main, MAIN};
 
-/// A click on one of hobkin's notifications, with its key, for the main window's webview.
+/// A click on one of Hobkin's notifications, with its key, for the main window's webview.
 const OPEN: &str = "notice:open";
 const FOCUS_CHECK: &str = "focus-check";
 const FOCUS_ACTIONS: [(&str, &str); 3] = [
@@ -56,7 +56,7 @@ mod mac {
         rx.recv_timeout(Duration::from_secs(5)).ok()
     }
 
-    /// Shows the Mac's prompt, when hobkin has not asked before. Some(true) when allowed.
+    /// Shows the Mac's prompt, when Hobkin has not asked before. Some(true) when allowed.
     pub fn ask() -> Option<bool> {
         if !bundled() {
             return None;
@@ -72,7 +72,7 @@ mod mac {
     }
 }
 
-/// What the Mac allows hobkin's notifications: `granted`, `denied`, `prompt` (not asked yet) or `unknown`. With `ask`,
+/// What the Mac allows Hobkin's notifications: `granted`, `denied`, `prompt` (not asked yet) or `unknown`. With `ask`,
 /// a Mac that was never asked shows its own prompt now.
 #[tauri::command]
 pub async fn notice_permission<R: Runtime>(app: AppHandle<R>, webview: Webview<R>, ask: bool) -> Result<&'static str, String> {
@@ -122,7 +122,7 @@ pub fn notice_send<R: Runtime>(app: AppHandle<R>, webview: Webview<R>, key: Stri
         .map_err(|error| error.to_string())
 }
 
-/// Takes hobkin's notifications out of Notification Center once the window is in front, since you are there. Each one
+/// Takes Hobkin's notifications out of Notification Center once the window is in front, since you are there. Each one
 /// left there keeps a thread waiting for its click and asks Notification Center for every delivered notification twice a
 /// second, so a pile of them kept the shell busy. In `tauri dev` they are posted as Terminal, so Terminal's go too.
 #[cfg(target_os = "macos")]

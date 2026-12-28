@@ -70,7 +70,7 @@ test("a finished change is read at the commit its branch is at, even while its c
     })
   const target = targetOfReviewId('change:hobkin:7d02c9')!
 
-  assert.equal(await sourceWith({ [`refs/heads/${BRANCH}`]: NEWER }).head(target), NEWER, 'an agent reworked it since hobkin last published its card')
+  assert.equal(await sourceWith({ [`refs/heads/${BRANCH}`]: NEWER }).head(target), NEWER, 'an agent reworked it since Hobkin last published its card')
   assert.equal(await sourceWith({}).head(target), CARD, 'a branch git no longer has leaves the card’s commit')
   assert.equal(await sourceWith({}, null).head(target), CARD, 'and so does a change with no branch')
 })

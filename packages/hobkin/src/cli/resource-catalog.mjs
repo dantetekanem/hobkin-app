@@ -5,11 +5,11 @@ import { LEFT_OUT_OF_THE_MAIN_CHAT } from './pi-extensions.mjs';
 import { SELECTION_KINDS } from './resource-policy.mjs';
 
 /*
- * What Pi has on at user level, as hobkin offers it to each kind of agent (the client's `_specs/038-resources`). It is read
+ * What Pi has on at user level, as Hobkin offers it to each kind of agent (the client's `_specs/038-resources`). It is read
  * with Pi's own resolution, so nothing is installed or run to build it. Nothing running uses it yet.
  */
 
-// hobkin has its own face and supports Antigravity natively via `agy acp`, so these are offered to no kind.
+// Hobkin has its own face and supports Antigravity natively via `agy acp`, so these are offered to no kind.
 export const NEVER_OFFERED = Object.freeze(['pi-emote', 'pi-antigravity']);
 const BUILT_INS = {
   mcp: { name: 'MCP', line: 'The MCP servers Integrations has on' },
@@ -22,19 +22,19 @@ const MOST_LINE_CHARS = 200;
 
 const promptFile = name => ({ id: `prompt:${name}`, name: `${name}.md`, path: fileURLToPath(new URL(`../prompts/${name}.md`, import.meta.url)) });
 const part = (id, name, more = {}) => ({ id, name, ...more });
-/** What hobkin's own runs read, by kind. These always load and are never chosen. */
+/** What Hobkin's own runs read, by kind. These always load and are never chosen. */
 export const HOBKIN_INSTRUCTIONS = Object.freeze({
   main: [
     // The main chat's own prompts in the order it reads them, the writing guidance its brief opens with last.
     ...['taste', 'v2-runtime', 'memory', 'canvas', 'widgets', 'pet', 'human-facing-brief'].map(promptFile),
-    part('persona', 'Persona'), part('directions', "hobkin's directions"), part('memory', 'Memory'), part('decided', 'Decided items'), part('tools', "hobkin's tools"),
+    part('persona', 'Persona'), part('directions', "Hobkin's directions"), part('memory', 'Memory'), part('decided', 'Decided items'), part('tools', "Hobkin's tools"),
   ],
   background: [
     promptFile('background'),
-    ...[part('directions', "hobkin's directions"), part('memory', 'Memory'), part('routine-memory', "The routine's memory"), part('routine-log', "The routine's log")]
+    ...[part('directions', "Hobkin's directions"), part('memory', 'Memory'), part('routine-memory', "The routine's memory"), part('routine-log', "The routine's log")]
       .map(item => ({ ...item, routine: true })),
   ],
-  work: [...['background', 'work-discover', 'work-look', 'work-do'].map(promptFile), part('directions', "hobkin's directions"), part('memory', 'Memory')],
+  work: [...['background', 'work-discover', 'work-look', 'work-do'].map(promptFile), part('directions', "Hobkin's directions"), part('memory', 'Memory')],
   durable: ['durable', 'canvas', 'widgets', 'pet'].map(promptFile),
 });
 
@@ -116,8 +116,8 @@ function offering(item) {
 
 /**
  * The catalog of one Pi folder. The folder is always named, so a host started for development or a test reads its own and
- * never ~/.pi/agent. `cwd`, when given, is the folder a run works in, for `context:folder`; `root` is hobkin's home, whose
- * AGENTS.md is hobkin's directions and never comes in a second time as a folder's file.
+ * never ~/.pi/agent. `cwd`, when given, is the folder a run works in, for `context:folder`; `root` is Hobkin's home, whose
+ * AGENTS.md is Hobkin's directions and never comes in a second time as a folder's file.
  */
 export async function buildCatalog({ agentDir, root, cwd } = {}) {
   if (typeof agentDir !== 'string' || !isAbsolute(agentDir)) {

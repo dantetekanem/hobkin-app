@@ -14,7 +14,7 @@ import type { useChangeActions } from './row-actions.ts'
 import { TryItItem, TryItSheet } from './TryItSheet.tsx'
 
 /**
- * A row's "⋯": every action the change can take, so the row's one action is never the only way. It lists hobkin's own
+ * A row's "⋯": every action the change can take, so the row's one action is never the only way. It lists Hobkin's own
  * choices for the change in its words, Review, a reply, Try it for a code project's change, and Make it a stack. Close without merging asks twice, as it does in the open row. It is one of the row's own controls, in a fixed
  * place right after its one action.
  */

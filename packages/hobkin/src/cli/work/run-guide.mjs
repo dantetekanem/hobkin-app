@@ -7,7 +7,7 @@ import { defaultBranch, gitOrNothing } from './tree.mjs';
 import { landingTip } from './unmerged.mjs';
 
 /*
- * A code project's run guide (spec 068): the steps to run it end to end on the user's Mac, so they can try a change. It is kept in hobkin's
+ * A code project's run guide (spec 068): the steps to run it end to end on the user's Mac, so they can try a change. It is kept in Hobkin's
  * home and never in the project. A study or the `guide` look writes `run-guide.md`, and every run of it, theirs or a change's, is a `ran` line in
  * the log beside it. A `written` line marks each time the file changed, with the project's commit then and the files it was written from.
  */

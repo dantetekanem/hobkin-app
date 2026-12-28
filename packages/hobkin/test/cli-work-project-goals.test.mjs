@@ -55,7 +55,7 @@ test('tasks filed for a goal count toward it, and an unknown or removed goal tak
     at: new Date(now).toISOString(),
   }]);
 
-  // Its hobkin files the plan's tasks from its shell, each naming the goal.
+  // Its Hobkin files the plan's tasks from its shell, each naming the goal.
   const pricing = await fileFromShell(root, slug, task('pricing page', goal.id));
   const billing = await fileFromShell(root, slug, task('billing provider', goal.id));
   await fileFromShell(root, slug, task('plans in the settings', goal.id));

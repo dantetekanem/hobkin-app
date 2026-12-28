@@ -8,7 +8,7 @@ import { JobActivity } from './job-activity.mjs';
 
 /**
  * The agents a run's own Pi started with pi-extended-teams, for the window to show (`046-teams-layer`). Display only:
- * hobkin never starts, stops, messages or waits for them, and they are never its helpers. Nothing here is custody, a
+ * Hobkin never starts, stops, messages or waits for them, and they are never its helpers. Nothing here is custody, a
  * stop target or a cost, and nothing that decides those reads it.
  *
  * Rows come from the run's own events first: its spawn calls, the messages it sent the agents, and the reports and
@@ -40,7 +40,7 @@ const SESSION_TAIL_BYTES = 256 * 1024;
 const MODEL_CHARS = 120;
 const LEVEL_CHARS = 20;
 const PROGRESS_CHARS = 200;
-// What a session hobkin could not read gives: no steps and no measure of its context.
+// What a session Hobkin could not read gives: no steps and no measure of its context.
 const NO_SESSION = Object.freeze({ steps: Object.freeze([]) });
 // A run never seen running in a refresh, and this old, has ended.
 const UNSEEN_MS = 30000;
@@ -73,7 +73,7 @@ const defaultSchedule = (task, ms) => {
 };
 
 export class TeamsAgents {
-  /** By run id, in the order hobkin first saw each. */
+  /** By run id, in the order Hobkin first saw each. */
   runs = new Map();
   /** What was last read of each session's folder, by team name. */
   sessions = new Map();
@@ -89,7 +89,7 @@ export class TeamsAgents {
     Object.assign(this, { teamsDir, now, onChange, onReport, onPerformance, onAgentRequestFailure, onSwarmAgent, schedule, mostSteps });
   }
 
-  /** One event of a run's own Pi, as hobkin received it. It is only read: nothing in it is changed or kept whole. */
+  /** One event of a run's own Pi, as Hobkin received it. It is only read: nothing in it is changed or kept whole. */
   observe(runId, event) {
     try {
       if (this.follow(runId, event)) {
@@ -428,7 +428,7 @@ export class TeamsAgents {
     return this.publishedText !== before;
   }
 
-  /** Tells what is known of an agent the main chat or a durable hobkin spawned, once for each thing that changed. */
+  /** Tells what is known of an agent the main chat or a durable Hobkin spawned, once for each thing that changed. */
   keepSwarmAgent(id, run, row, facts) {
     const parentId = leaderOf(id);
     if (!this.onSwarmAgent || !parentId) return;
@@ -530,7 +530,7 @@ export class TeamsAgents {
       // not read and its engine is not called claude. The profile name is then the honest label.
       const harnessArgs = harness?.kind === 'claude' && Array.isArray(harness.args) ? harness.args : [];
       // This is evidence of a child that actually ran, not a spawn request; only a matched report and its member's
-      // binding name the outcome and model. Teams' lifecycle is independent of hobkin's helper custody.
+      // binding name the outcome and model. Teams' lifecycle is independent of Hobkin's helper custody.
       const performance = runId && row.lifecycle === runId && member && report?.result?.runId === runId && cut(member.agentId, MODEL_CHARS)
         && report.teamName === team && ['completed', 'failed'].includes(report.status)
         && (session.tokens !== undefined || Number.isFinite(report.tokensUsed)) && fields({
@@ -543,7 +543,7 @@ export class TeamsAgents {
           tokens: Number.isFinite(report.tokensUsed) ? report.tokensUsed : session.tokens,
           teamsAgent: fields({ id: member.agentId, name: row.name, runId, status: report.status, harnessKind: harness?.kind }),
         });
-      // Its session is named only by teams' own files for this exact run, so a hobkin can keep it (`swarm-restore.mjs`).
+      // Its session is named only by teams' own files for this exact run, so a Hobkin can keep it (`swarm-restore.mjs`).
       const recovery = report?.metadata?.recoverySessionFile;
       const piSessionFile = harness ? undefined : sessionFile ?? (typeof recovery === 'string' ? recovery : undefined);
       const { model: ranModel, thinking } = member ? ranOn(member) : {};
@@ -606,7 +606,7 @@ export class TeamsAgents {
   }
 
   /**
-   * What the agent's own Pi session says, from the end of its newest file: its last steps, kept as hobkin keeps any
+   * What the agent's own Pi session says, from the end of its newest file: its last steps, kept as Hobkin keeps any
    * agent's, and how many tokens its context held at its last whole response. `sessionFile` is that file.
    */
   async session(dir) {
@@ -633,7 +633,7 @@ export class TeamsAgents {
   }
 }
 
-/** Who leads a run's agents: the main chat, or the durable hobkin whose turn it is. Any other run leads none that are kept. */
+/** Who leads a run's agents: the main chat, or the durable Hobkin whose turn it is. Any other run leads none that are kept. */
 const leaderOf = runId => (runId === MAIN_AGENT ? 'main' : isTurnRunId(runId) ? runId.split(':')[1] : undefined);
 
 /** Require the exact lifecycle (and group, if any) named by the parent's own spawn result. */

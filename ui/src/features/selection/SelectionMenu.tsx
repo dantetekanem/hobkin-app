@@ -155,7 +155,7 @@ export function SelectionMenu() {
           style={{ left: place.left, top: place.top, translateX: '-50%', translateY: place.below ? '0%' : '-100%' }}
           className="fixed z-[70] flex items-center gap-0.5 rounded-full border border-border bg-popover p-1 text-popover-foreground shadow-panel"
         >
-          <button type="button" data-chat-selection-comment className={BUTTON} onClick={() => comment()} title={slice.target === 'main' ? 'Quote it in your next message to hobkin' : 'Quote it in your next message to this agent'}>
+          <button type="button" data-chat-selection-comment className={BUTTON} onClick={() => comment()} title={slice.target === 'main' ? 'Quote it in your next message to Hobkin' : 'Quote it in your next message to this agent'}>
             <TextQuote aria-hidden="true" />
             Comment
           </button>

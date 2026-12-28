@@ -248,7 +248,7 @@ test('the comments a verdict takes are marked sent once the host has done it, so
   await refused.choices.confirm()
   assert.equal(sentAt(comment.id), undefined)
 
-  // Sending the fixes marks the comment it carried, and not the question, which is hobkin's to answer.
+  // Sending the fixes marks the comment it carried, and not the question, which is Hobkin's to answer.
   const fixes = panel(CHANGE, host, wiring)
   await fixes.choices.choose('request-changes')
   await fixes.choices.confirm()
@@ -330,7 +330,7 @@ test("a pull request's verdict takes every comment, the user's and those the rev
   const base = { step: 's1', target: { kind: 'step' as const }, at: 1 }
   const notes = [
     { ...base, id: 'mine', intent: 'comment' as const, author: 'user' as const, text: 'Mine.' },
-    { ...base, id: 'hobkins', intent: 'comment' as const, author: 'hobkin' as const, text: "hobkin's." },
+    { ...base, id: 'hobkins', intent: 'comment' as const, author: 'hobkin' as const, text: "Hobkin's." },
     { ...base, id: 'asked', intent: 'question' as const, author: 'user' as const, text: 'Why?' },
     { ...base, id: 'gone', intent: 'comment' as const, author: 'user' as const, text: 'Sent.', sent: 5 },
   ]

@@ -17,7 +17,7 @@ import { runTokenCount } from './usage.mjs';
 /**
  * The sessions `hobkin session` asked for, each taken once. Only the name, title, folder, `--wake`, `--keep` and the
  * tier come from the request: the brief and the report are where that command keeps them, and a request that does not
- * hold up is dropped. A kept session is a durable hobkin, which takes none of the `capacity` places jobs share, so it is
+ * hold up is dropped. A kept session is a durable Hobkin, which takes none of the `capacity` places jobs share, so it is
  * taken whatever is left of them.
  */
 export function takeSessionRequests(root, capacity = Infinity, claudeSessionPins = false, sessionEnginePins = false) {
@@ -89,10 +89,10 @@ export function takeSessionRequests(root, capacity = Infinity, claudeSessionPins
 }
 
 /**
- * A kept session (`hobkin session --keep`) starts as a durable hobkin, through the start the window uses, on the tier
+ * A kept session (`hobkin session --keep`) starts as a durable Hobkin, through the start the window uses, on the tier
  * its work was given (following any host-configured Antigravity / Claude Code tier override) or on its explicit
  * `--engine` pin. Its brief is its first message, or a line that points at the brief when it is longer than a message
- * may be, as a job's is. One that cannot start, as when there are already as many hobkins as may be or the routed
+ * may be, as a job's is. One that cannot start, as when there are already as many Hobkins as may be or the routed
  * external CLI is missing, ends as a session that started and failed does: its report says why, and Chat and the main
  * agent hear of it.
  */
@@ -127,13 +127,13 @@ export async function startKeptSession({ root, hobkins, tier, effort, resolveKep
           if (saved?.kind === 'claude' || saved?.kind === 'antigravity') saved.tier = selectedTier;
         });
       } catch {
-        // The durable hobkin already started on the routed engine; missing tier metadata is non-fatal.
+        // The durable Hobkin already started on the routed engine; missing tier metadata is non-fatal.
       }
     }
     return started;
   } catch (error) {
     mkdirSync(join(root, 'runtime', 'handoffs'), { recursive: true, mode: 0o700 });
-    writeFileSync(report, `It could not start as a durable hobkin. ${error.message}`, { mode: 0o600 });
+    writeFileSync(report, `It could not start as a durable Hobkin. ${error.message}`, { mode: 0o600 });
     recordSessionEnd({ ...session, outcome: 'failed', ...(effort === undefined ? {} : { requestedEffort: effort, effectiveEffort: null }) });
     return null;
   }
@@ -170,7 +170,7 @@ function runSessionJob({ root, runner, choices }, request, session, { prompt, wa
       ...(session.fromSidebar ? { humanFacingWriting: presidentialBrief() } : {}),
       // Its agent keeps schedules for itself, and they start a turn on its process (056-agent-schedules).
       schedules: true,
-      // It reads hobkin's shared memories and suggests one (057-shared-memory).
+      // It reads Hobkin's shared memories and suggests one (057-shared-memory).
       ...(keepsMemories(root) ? { memories: 'run' } : {}),
       signal,
     }, {
@@ -180,7 +180,7 @@ function runSessionJob({ root, runner, choices }, request, session, { prompt, wa
       onIdle: said => runner.jobIdle(request, said),
       onWoken: () => runner.jobWoken(request.id),
     });
-    // hobkin closing stops every job, and one it stopped says so in its report (072-jobs-live-until-done).
+    // Hobkin closing stops every job, and one it stopped says so in its report (072-jobs-live-until-done).
     const cutOff = runner.stopped && run?.status === 'interrupted';
     return cutOff ? { ...run, text: cutOffReport(run.text) } : run;
   }, () => { admitted = true; }, { resume });

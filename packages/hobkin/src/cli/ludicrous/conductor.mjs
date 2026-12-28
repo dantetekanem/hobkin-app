@@ -24,8 +24,8 @@ import { approveRun, buildingMs, changeRun, machineTiers, mcpServersOf, measureC
  * The conductor (076) owns the run. Its local agents are Pi process groups; externally approved packet workers are durable pool jobs,
  * never local PIDs. It keeps the tier full while the queues hold ready packets, one start each spacing, with one leader for
  * each open area and a share of the workers for each by its ready packets. It writes the counts history once a minute, holds the Mac awake
- * while the run builds, and after a hobkin restart kills what is left of the run's agents and builds again from the trails.
- * hobkin's own tick calls `tick` each second.
+ * while the run builds, and after a Hobkin restart kills what is left of the run's agents and builds again from the trails.
+ * Hobkin's own tick calls `tick` each second.
  */
 
 const skill = name => fileURLToPath(new URL(`../../skills/${name}/SKILL.md`, import.meta.url));
@@ -203,13 +203,13 @@ export class LudicrousConductor {
     return { mcp: true, hideMcp: others };
   }
 
-  /** hobkin's settings as they are now, since the user can change a tier while a run builds. */
+  /** Hobkin's settings as they are now, since the user can change a tier while a run builds. */
   settings() {
     return typeof this.config === 'function' ? this.config() : this.config;
   }
 
   /**
-   * After hobkin starts: kills whatever is left of the run's agents by their recorded process groups, and anything carrying the run's mark,
+   * After Hobkin starts: kills whatever is left of the run's agents by their recorded process groups, and anything carrying the run's mark,
    * puts their packets back in the queue with their edits left in the tree, and lets the next tick build again from the trails (A16).
    */
   async open() {
@@ -234,7 +234,7 @@ export class LudicrousConductor {
     await this.sweepRun(run.id, identity);
   }
 
-  /** The time hobkin was not running is not time the run built: it built until its last minute in the history. */
+  /** The time Hobkin was not running is not time the run built: it built until its last minute in the history. */
   leaveOutDowntime(run) {
     const last = this.history(run).at(-1);
     const since = Date.parse(run.buildingSince);
@@ -492,7 +492,7 @@ export class LudicrousConductor {
     return this.live.size > 0 || this.ended.length > 0 || underWay(this.run);
   }
 
-  /** hobkin's tick: what ended first, then the run's phase, then the counts. Nothing here throws into hobkin's tick. */
+  /** Hobkin's tick: what ended first, then the run's phase, then the counts. Nothing here throws into Hobkin's tick. */
   tick() { return this.ordered(() => this.runTick()); }
 
   followPackets(run) {
@@ -728,7 +728,7 @@ export class LudicrousConductor {
     return changeRun(this.root, run, { compile: { ...compile, step: 'agent', saved: kept } });
   }
 
-  /** One compile agent, once, told what hobkin counted and where the unfinished work is. */
+  /** One compile agent, once, told what Hobkin counted and where the unfinished work is. */
   compileAgentStep(run, compile) {
     if (compile.agentStarted || this.running('compile').length) return;
     changeRun(this.root, run, { compile: { ...compile, agentStarted: true } });
@@ -879,7 +879,7 @@ export class LudicrousConductor {
     return known > Date.parse(run.waitingUntil);
   }
 
-  /** The reset of the window that is used up, from hobkin's last usage reading, or null when no reading says. */
+  /** The reset of the window that is used up, from Hobkin's last usage reading, or null when no reading says. */
   resetFromReadings() {
     const reading = readSubscription(this.root);
     const used = [reading?.primary, reading?.secondary].filter(entry => entry?.usedPercent >= 100 && entry.resetAt > this.now());

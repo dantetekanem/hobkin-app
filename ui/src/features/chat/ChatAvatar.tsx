@@ -20,7 +20,7 @@ export interface ChatAvatarProps {
   typing: boolean
 }
 
-/** hobkin's face beside the input. Its mood is hobkin's, with the user's pokes layered over it, as in the terminal app. */
+/** Hobkin's face beside the input. Its mood is Hobkin's, with the user's pokes layered over it, as in the terminal app. */
 export function ChatAvatar({ followWithin, typing }: ChatAvatarProps) {
   const live = useHasHost()
   // With No Pet nothing is drawn, so the face has no column and the input starts at the conversation's edge.
@@ -61,7 +61,7 @@ export function ChatAvatar({ followWithin, typing }: ChatAvatarProps) {
     wasTyping.current = typing
   })
 
-  // Only hobkin's own activity chirps. Pointer reactions move its face silently.
+  // Only Hobkin's own activity chirps. Pointer reactions move its face silently.
   const still = useStill()
   const heardMood = useRef(app.mood)
   useEffect(() => {
@@ -72,10 +72,10 @@ export function ChatAvatar({ followWithin, typing }: ChatAvatarProps) {
 
   return (
     // Out of the keyboard's way: poking the face is play, and typing wakes it.
-    // `data-hob-home` marks where hobkin's face lives, for pages that hand the face over to it, such as the first-run setup.
+    // `data-hob-home` marks where Hobkin's face lives, for pages that hand the face over to it, such as the first-run setup.
     <button
       type="button"
-      aria-label={label ? `hobkin, ${label}` : 'hobkin'}
+      aria-label={label ? `Hobkin, ${label}` : 'Hobkin'}
       title={label}
       data-hob-home
       data-chat-pet={drawn ? '' : undefined}

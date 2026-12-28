@@ -9,10 +9,10 @@ import type { Bubble } from './bubble.ts'
 
 const move = { default: spring.alive, opacity: tween.enter }
 
-/** The greeting or current activity, anchored to hobkin's face. */
+/** The greeting or current activity, anchored to Hobkin's face. */
 export function SpeechBubble({ bubble }: { bubble: Bubble | null }) {
   const still = useStill()
-  // A new line hobkin says babbles once. The ref outlives a hot update, so an update does not say the line again.
+  // A new line Hobkin says babbles once. The ref outlives a hot update, so an update does not say the line again.
   const heard = useRef(bubble)
   useEffect(() => {
     const cue = bubbleCue(heard.current, bubble)

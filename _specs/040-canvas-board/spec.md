@@ -12,25 +12,25 @@
 
 ## Outcome
 
-The canvas becomes a real drawing surface and whiteboard, as big as the right side of the window. When the main hobkin opens its canvas, the right side travels to it: a place of its own with its own row in the menu, as Settings has, and it stays until the user or hobkin closes it. When a durable hobkin opens its canvas on its page, the page moves left over the chat and the canvas takes the right side. A redraw changes the drawing in place: what stayed the same stays still, new parts draw themselves in, moved parts glide, removed parts fade. A small kit that comes with every drawing gives hobkins sticky notes, boxes, frames and arrows joined by id, in the app's light and dark colors. Escape closes the canvas when the keyboard is in it, the drawing included. The skill teaches hobkins to draw on the canvas when the user asks for a drawing, and never on their own.
+The canvas becomes a real drawing surface and whiteboard, as big as the right side of the window. When the main Hobkin opens its canvas, the right side travels to it: a place of its own with its own row in the menu, as Settings has, and it stays until the user or Hobkin closes it. When a durable Hobkin opens its canvas on its page, the page moves left over the chat and the canvas takes the right side. A redraw changes the drawing in place: what stayed the same stays still, new parts draw themselves in, moved parts glide, removed parts fade. A small kit that comes with every drawing gives Hobkins sticky notes, boxes, frames and arrows joined by id, in the app's light and dark colors. Escape closes the canvas when the keyboard is in it, the drawing included. The skill teaches Hobkins to draw on the canvas when the user asks for a drawing, and never on their own.
 
 ## Decisions
 
-### The main hobkin's canvas: a place on the right side
-- A contextual screen, `canvas`, shows the main hobkin's canvas across the whole right side, its page or drawing starting just below the floating menu.
-- When the main canvas opens (closed to open), the right side travels to it: it comes in from the right on the screens' push spring and pushes the screen that was there out to the left. A redraw of an open canvas never moves the view. An opening while the right side covers the chat (a review the user is in, or a durable hobkin's split) does not move it either.
+### The main Hobkin's canvas: a place on the right side
+- A contextual screen, `canvas`, shows the main Hobkin's canvas across the whole right side, its page or drawing starting just below the floating menu.
+- When the main canvas opens (closed to open), the right side travels to it: it comes in from the right on the screens' push spring and pushes the screen that was there out to the left. A redraw of an open canvas never moves the view. An opening while the right side covers the chat (a review the user is in, or a durable Hobkin's split) does not move it either.
 - The menu's second row holds the canvas group, as Settings' trail: the canvas's title (the active crumb), Reload, Save for a drawing, Open in the browser and Close. A web page keeps Back, Forward, Reload, the address field and Open in the browser in its own bar inside the area; Close moves to the menu.
 - Going to another screen leaves the canvas open. Its title stays as a pill at the end of the menu's second row, with a dot once it has been redrawn and not seen since. The pill, and Command with its number, go back to it.
-- It closes by Close, by Escape while the keyboard is in it, or by hobkin's `canvas.close`. Closing returns to the place it was opened over, Settings or an agent's page included. Command+R on the canvas comes back to it while it is open; a new launch comes back on the place under it.
+- It closes by Close, by Escape while the keyboard is in it, or by Hobkin's `canvas.close`. Closing returns to the place it was opened over, Settings or an agent's page included. Command+R on the canvas comes back to it while it is open; a new launch comes back on the place under it.
 
-### A durable hobkin's canvas: the split
-- On a durable hobkin's page while its canvas is open, the right side grows over the chat by the chat's width and the 10-point divider, the page takes the chat's place, and the canvas slides in from the right edge at the right side's usual width (the window's width less the chat and the divider). One spring moves all three; the chat dims under it as it does for a review.
+### A durable Hobkin's canvas: the split
+- On a durable Hobkin's page while its canvas is open, the right side grows over the chat by the chat's width and the 10-point divider, the page takes the chat's place, and the canvas slides in from the right edge at the right side's usual width (the window's width less the chat and the divider). One spring moves all three; the chat dims under it as it does for a review.
 - The menu, the window-drag strip and the top-right controls stay where they are, over the canvas: their offset follows the growth on the same spring.
-- The menu's second row shows the agents, then that hobkin's canvas group.
+- The menu's second row shows the agents, then that Hobkin's canvas group.
 - Leaving the page undoes the split; coming back forms it again. Closing the canvas reverses it.
 
 ### Keys
-- Escape closes the canvas when the keyboard is in it: its area, its drawing or its controls in the menu. The main canvas goes back to where it was opened, with the keyboard in the message input; a durable hobkin's split undoes, with the keyboard in its talk box. Escape anywhere else leaves the canvas alone.
+- Escape closes the canvas when the keyboard is in it: its area, its drawing or its controls in the menu. The main canvas goes back to where it was opened, with the keyboard in the message input; a durable Hobkin's split undoes, with the keyboard in its talk box. Escape anywhere else leaves the canvas alone.
 - Command+S saves the drawing when the keyboard is in the canvas.
 - Control+Tab and Control+Shift+Tab move right and left through the menu's tabs from the canvas too, as they do everywhere; a click moves the keyboard between the canvas and its agent.
 - The main canvas is a numbered place while it is open, as Settings and a review are.
@@ -52,22 +52,22 @@ The canvas becomes a real drawing surface and whiteboard, as big as the right si
 - The colors are CSS variables that follow the app's light and dark theme: `--hb-paper`, `--hb-ink`, `--hb-muted`, `--hb-line`, `--hb-accent`, and a variable for each note color. Fonts are the Mac's own; nothing is loaded from the network.
 
 ### The skill
-- `hobkin/src/prompts/canvas.md` says a hobkin opens, draws on or shows a page on its canvas only when the user asks for it, and changes a drawing again only when asked or when what it shows stops being true. It says what a drawing helps with once asked (how parts connect, options side by side, ideas as notes, numbers as a chart, a rough mock-up), to add to the same drawing with each element's id kept, so only what changed moves, to use the kit, and scripts only when the drawing needs one. The commands and the rules from `035-canvas-drawings` stay.
-- Changed on 2026-11-19, the user's words: "the agent sketch things without being asked". Until then the skill said to think on the canvas while talking and to draw instead of describing, and hobkins drew unasked. The main hobkin's client tool and the `canvas.show` and `canvas.draw` descriptions say the same.
+- `hobkin/src/prompts/canvas.md` says a Hobkin opens, draws on or shows a page on its canvas only when the user asks for it, and changes a drawing again only when asked or when what it shows stops being true. It says what a drawing helps with once asked (how parts connect, options side by side, ideas as notes, numbers as a chart, a rough mock-up), to add to the same drawing with each element's id kept, so only what changed moves, to use the kit, and scripts only when the drawing needs one. The commands and the rules from `035-canvas-drawings` stay.
+- Changed on 2026-11-19, the user's words: "the agent sketch things without being asked". Until then the skill said to think on the canvas while talking and to draw instead of describing, and Hobkins drew unasked. The main Hobkin's client tool and the `canvas.show` and `canvas.draw` descriptions say the same.
 
 ## Out of scope
-- The user drawing on the canvas, panning and zooming, more than one canvas per hobkin.
+- The user drawing on the canvas, panning and zooming, more than one canvas per Hobkin.
 - Changing a drawing in pieces: the file is still replaced whole; only what the user sees changes in place.
 - Changing a drawing with scripts of its own in place.
 - Command+W: the File menu's Close Window keeps it.
-- hobkin reading the page it shows, as in `030-canvas-panel`.
+- Hobkin reading the page it shows, as in `030-canvas-panel`.
 
 ## Acceptance
 - A1. The main canvas opening takes the right side to the canvas place; a redraw of an open canvas, or an opening while the right side covers the chat, leaves the view where it is.
 - A2. The canvas place fills the right side below the menu, and the menu's second row shows the canvas group: the title, Reload, Save for a drawing, Open in the browser, Close.
 - A3. Another screen leaves the canvas open with its pill in the second row, dotted after an unseen redraw; the pill and its number go back to it.
 - A4. Closing returns to the place it was opened over, Settings or an agent's page included; Command+R on the canvas comes back to it while it is open.
-- A5. On a durable hobkin's page with its canvas open, the right side grows by the chat's width and the divider, the page takes the chat's width and the canvas the right side's usual width; the menu's offset is the growth.
+- A5. On a durable Hobkin's page with its canvas open, the right side grows by the chat's width and the divider, the page takes the chat's width and the canvas the right side's usual width; the menu's offset is the growth.
 - A6. Escape closes the canvas only when the keyboard is in it; in the message input or elsewhere it leaves the canvas.
 - A7. Command+S saves a drawing from the canvas.
 - A8. A key from a drawing reaches the app only from the set above, only from the window's own frame and only while that frame has the keyboard.
@@ -75,7 +75,7 @@ The canvas becomes a real drawing surface and whiteboard, as big as the right si
 - A10. A revision of a drawing without scripts changes it in place; one with scripts, one that cannot be fetched or read, or any before `ready`, loads fresh behind the one on screen.
 - A11. New parts draw in, moved parts glide, removed parts fade, the first showing draws everything in, and nothing moves under Still or reduced motion.
 - A12. The kit's pieces show in the app's light and dark colors, and an arrow joins two elements by id and follows them.
-- A13. Both kinds of hobkin get the rewritten skill.
+- A13. Both kinds of Hobkin get the rewritten skill.
 - A14. Escape in a web page in the canvas closes it.
 - A15. Under Still movement, the canvas place and the split fade without travelling.
 
@@ -85,11 +85,11 @@ Partial A10 routing model: `_specs/tla/canvas/RevisionRouting.tla` and `_specs/t
 
 Assumptions: one drawing, a revision event sees a consistent frame observation; readiness and pending are supplied independently. The runtime's script/fetch fallback, ordering and visual crossfade remain unmodeled. Shared boundaries with 030 canvas ownership, 035 drawing revisions, 036 web canvas, 034 durable ownership and 019 keyboard need joint invariants. Layout, movement, theme and native focus require separate empirical checks. Other acceptance criteria are not formally discharged.
 
-- A1. `ui/test/canvas-place.test.ts`; check: ask hobkin to draw, go to Reports and back by the pill, close it.
+- A1. `ui/test/canvas-place.test.ts`; check: ask Hobkin to draw, go to Reports and back by the pill, close it.
 - A2. check: a still render of the canvas place in light and dark.
-- A3. `ui/test/canvas-place.test.ts`; check: ask hobkin to draw, go to Reports and back by the pill, close it.
-- A4. `ui/test/canvas-place.test.ts`; check: ask hobkin to draw, go to Reports and back by the pill, close it.
-- A5. `ui/test/canvas-place.test.ts` › the split's sizes; check: ask a durable hobkin to draw.
+- A3. `ui/test/canvas-place.test.ts`; check: ask Hobkin to draw, go to Reports and back by the pill, close it.
+- A4. `ui/test/canvas-place.test.ts`; check: ask Hobkin to draw, go to Reports and back by the pill, close it.
+- A5. `ui/test/canvas-place.test.ts` › the split's sizes; check: ask a durable Hobkin to draw.
 - A6. `ui/test/keys.test.ts`.
 - A7. `ui/test/keys.test.ts`.
 - A8. `host/test/canvas-runtime.test.ts` › the keys a drawing passes on; `ui/test/canvas-panel.test.ts` › the frame's messages.
@@ -97,7 +97,7 @@ Assumptions: one drawing, a revision event sees a consistent frame observation; 
 - A10. `host/test/canvas-runtime.test.ts` › in place or fresh; `ui/test/canvas-panel.test.ts` › before and after `ready`.
 - A11. `host/test/canvas-runtime.test.ts` › the stagger and the glide; check: redraw a drawing in the window, then again under Still.
 - A12. `host/test/canvas-runtime.test.ts` › the arrow's path; check: a still render of the kit, and a drawing with arrows in the window.
-- A13. `hobkin/test/cli-canvas.test.mjs` › "the main prompts and a durable hobkin's directions hold the canvas skill".
+- A13. `hobkin/test/cli-canvas.test.mjs` › "the main prompts and a durable Hobkin's directions hold the canvas skill".
 - A14. check: after the shell's patch, Escape in a page shown on the canvas.
 - A15. check: set Movement to Still and open both kinds of canvas.
 

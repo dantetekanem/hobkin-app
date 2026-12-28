@@ -7,7 +7,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> => value !==
 const isStringArray = (value: unknown): value is string[] => Array.isArray(value) && value.every((item) => typeof item === 'string')
 const isTime = (value: unknown): value is string => typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value)
 const isDate = (value: unknown): value is string => typeof value === 'string' && Number.isFinite(Date.parse(value))
-/** How a routine names its template, as hobkin's loader holds it: the template's id, then its version. */
+/** How a routine names its template, as Hobkin's loader holds it: the template's id, then its version. */
 const TEMPLATE_KEY = /^[a-z0-9]+(?:-[a-z0-9]+)*@[1-9]\d*$/
 
 /** The host validates files; this boundary rejects shapes the screen cannot safely draw. */
@@ -74,13 +74,13 @@ function isTemplate(row: unknown): row is RoutineTemplate {
   return row.asks === null || typeof row.asks === 'string'
 }
 
-/** The templates in hobkin's answer to `routine.templates`, without a row the screen cannot draw. */
+/** The templates in Hobkin's answer to `routine.templates`, without a row the screen cannot draw. */
 export function templatesFromHost(answer: unknown): RoutineTemplate[] {
   const rows = isRecord(answer) && Array.isArray(answer.templates) ? answer.templates : []
   return rows.filter(isTemplate)
 }
 
-/** Schedules and definition errors come from the snapshot, and the templates as hobkin listed them. History and memory stay unknown. */
+/** Schedules and definition errors come from the snapshot, and the templates as Hobkin listed them. History and memory stay unknown. */
 export function routinesFromHost(snapshot: WireSnapshot, templates: RoutineTemplate[] = []): RoutinesData {
   const data: RoutinesData = {
     routines: [],

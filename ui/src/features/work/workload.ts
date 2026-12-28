@@ -3,7 +3,7 @@ import { clockTime } from '../reports/time.ts'
 import type { WorkAction } from './actions.ts'
 
 /**
- * The workload sheet's rules (_specs/053-work-control-room, "Workload"): its eight settings as hobkin keeps them, what
+ * The workload sheet's rules (_specs/053-work-control-room, "Workload"): its eight settings as Hobkin keeps them, what
  * each control shows for a setting and the change it sends back, the forecast under them, and when W opens the sheet.
  * Pure, so each is tested alone. The host checks every value again; what it refuses shows by the setting.
  */
@@ -15,7 +15,7 @@ export type WorkloadSetting = (typeof WORKLOAD_ROWS)[number]
 /** A change to one or more settings, as the sheet makes it. */
 export type WorkloadChange = Partial<Workload>
 
-/** hobkin's defaults, for a host that does not send the workload: what a home that set nothing runs with. */
+/** Hobkin's defaults, for a host that does not send the workload: what a home that set nothing runs with. */
 export const WORKLOAD_DEFAULTS: Workload = {
   agents: 2,
   autoPick: false,
@@ -30,7 +30,7 @@ export const WORKLOAD_DEFAULTS: Workload = {
 
 /**
  * The workload as it stands. A host older than the workload sends none: then agents, auto-pick and tokens come from
- * what the work state says, the rest are hobkin's defaults, and `known` is false.
+ * what the work state says, the rest are Hobkin's defaults, and `known` is false.
  */
 export function workloadOf(work: Pick<WorkState, 'workload' | 'agentsAllowed' | 'autoPick' | 'dailyTokens'>): { settings: Workload; known: boolean } {
   if (work.workload) return { settings: work.workload, known: true }
@@ -106,8 +106,8 @@ export function hoursFrom(from: string, to: string): WorkHours | { refused: stri
 export const sentence = (words: string): string => (/[.!?]$/.test(words) ? words : `${words}.`)
 
 /**
- * The forecast under the settings: about how many changes start today and when the next one does, from hobkin's outlook.
- * A host older than the outlook leaves it to hobkin's own forecast line.
+ * The forecast under the settings: about how many changes start today and when the next one does, from Hobkin's outlook.
+ * A host older than the outlook leaves it to Hobkin's own forecast line.
  */
 export function forecastWords(work: Pick<WorkState, 'outlook' | 'forecast'>, now: number): string {
   const outlook = work.outlook

@@ -28,7 +28,7 @@ Round 3 of planning {{name}}. You are the delivery planner. The user wants:
 
 {{idea}}
 
-Read the five drafts in `{{planning}}/round-1/` and the five revisions in `{{planning}}/round-2/`. Settle one plan from them. Write the plan for people in `plan.md`: the idea, the areas with what each builds and what it depends on, the waves, the contracts between areas, and what done means. Write the same plan for hobkin in `plan.json`, in the skill's format: every area with its id, name, dependencies, the planner who writes its spec, its check commands, and, for the foundation, the manifests and lockfiles its leader owns. Write the questions for the user in `questions.md` and in `plan.json`, only those whose answer changes the path, each with your pick.
+Read the five drafts in `{{planning}}/round-1/` and the five revisions in `{{planning}}/round-2/`. Settle one plan from them. Write the plan for people in `plan.md`: the idea, the areas with what each builds and what it depends on, the waves, the contracts between areas, and what done means. Write the same plan for Hobkin in `plan.json`, in the skill's format: every area with its id, name, dependencies, the planner who writes its spec, its check commands, and, for the foundation, the manifests and lockfiles its leader owns. Write the questions for the user in `questions.md` and in `plan.json`, only those whose answer changes the path, each with your pick.
 
 The plan opens with a foundation area: the repository's skeleton, the build, the test runner, the lint, the run guide, and the contracts the other areas build on. Every other area builds on it. Size the areas so {{tier}} agents at once stay busy once the foundation's contracts are committed. {{redo}}
 

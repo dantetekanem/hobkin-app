@@ -99,7 +99,7 @@ test('the right-now list keeps its first twenty lines of words, each cut to 200 
 })
 
 test('a page line that says why there is nothing comes through, cut short', () => {
-  assert.deepEqual(readMemoryList({ memories: [], unavailable: 'This hobkin has no memory yet. Restart the app to load it.' }), { memories: [], unavailable: 'This hobkin has no memory yet. Restart the app to load it.' })
+  assert.deepEqual(readMemoryList({ memories: [], unavailable: 'This Hobkin has no memory yet. Restart the app to load it.' }), { memories: [], unavailable: 'This Hobkin has no memory yet. Restart the app to load it.' })
   assert.equal(readMemoryList({ memories: [], unavailable: 'u'.repeat(400) }).unavailable!.length, 300)
 })
 

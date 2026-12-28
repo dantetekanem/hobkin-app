@@ -2,7 +2,7 @@ import { isScreen } from '#shared/commands/registry.ts'
 import type { Nudge, NudgeAction } from '#shared/protocol/nudge.ts'
 
 /**
- * The latest instruction hobkin gave the window (`view.open`, `view.spotlight`, `view.back`, `conversation.draft`):
+ * The latest instruction Hobkin gave the window (`view.open`, `view.spotlight`, `view.back`, `conversation.draft`):
  * the host only holds it and tells the window, which does the move. Each instruction gets a new id, so the window
  * carries out each one once (`shared/protocol/nudge.ts`). Nothing here navigates or writes a draft itself.
  */

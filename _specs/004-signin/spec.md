@@ -12,7 +12,7 @@
 
 ## Outcome
 
-Every way to reach a model comes from Pi, the way Pi's own `/login` and `/model` work: a subscription signed in through the browser, an API key, or cloud credentials. Someone who already set one up in Pi or the terminal app opens the app and is never asked. Someone with none sees "Connect a model", where each provider shows whether it is connected, a subscription is one button and a browser approval, and an API key comes with plain steps that keep the key out of the app. hobkin can help: asked in the conversation, it lists the providers and starts a sign-in.
+Every way to reach a model comes from Pi, the way Pi's own `/login` and `/model` work: a subscription signed in through the browser, an API key, or cloud credentials. Someone who already set one up in Pi or the terminal app opens the app and is never asked. Someone with none sees "Connect a model", where each provider shows whether it is connected, a subscription is one button and a browser approval, and an API key comes with plain steps that keep the key out of the app. Hobkin can help: asked in the conversation, it lists the providers and starts a sign-in.
 
 ## Decisions
 
@@ -24,10 +24,10 @@ Every way to reach a model comes from Pi, the way Pi's own `/login` and `/model`
 - Sign-out removes the provider's credential from Pi's store. It cannot remove an environment variable or cloud credentials, so when Pi still reaches the provider after it, the app says so.
 - The app counts as ready when Pi can use at least one model, whatever the provider. Until then the canvas shows "Connect a model" and the conversation input is disabled with the reason. Nothing else ever blocks the app.
 - On "Connect a model", providers with a sign-in come first, then those that take an API key, then those that use cloud credentials. Each row says connected or not.
-- hobkin reaches the same commands through one tool, `client` (`013-hobkin-access`), with `list`, `describe` and `run`. Through it hobkin may list the providers and their state, explain how to set up a key, and start or cancel a sign-in. It cannot sign out or add a Keychain line, because those change Pi's setup outside the app and need the user's yes in the window.
+- Hobkin reaches the same commands through one tool, `client` (`013-hobkin-access`), with `list`, `describe` and `run`. Through it Hobkin may list the providers and their state, explain how to set up a key, and start or cancel a sign-in. It cannot sign out or add a Keychain line, because those change Pi's setup outside the app and need the user's yes in the window.
 - The scripted development host scripts the providers too: a few of Pi's real providers with Pi's own names and models, one connected and the rest not, and a scripted sign-in that asks for "ok". `--signed-out` starts with none connected.
 - A real sign-in only ever opens the provider's own page, the one Pi's login gives, as `/login` does. The scripted sign-in names `https://scripted-sign-in.invalid/`, a reserved address no browser can load. Only a live host opens pages in the system browser. Every test and every scripted host gets an opener that only writes down what it was asked to open.
-- The user chooses the main conversation's model from the models Pi can use now, and optionally its thinking level, with `models.select` (`selectMainModel` in `ui/src/lib/host`). The host goes through hobkin's own `updateSettings`, the path of hobkin's `model_settings` tool: hobkin saves the choice in `config.json`, and the open conversation goes on with it at once. A model Pi cannot use now is refused in plain words: a provider Pi does not have, one that is not connected, a model the provider does not have, or a thinking level the model does not offer. The scripted host and a home the terminal holds save nothing. hobkin's `client` tool cannot run it, because hobkin changes its own model with its own tool.
+- The user chooses the main conversation's model from the models Pi can use now, and optionally its thinking level, with `models.select` (`selectMainModel` in `ui/src/lib/host`). The host goes through Hobkin's own `updateSettings`, the path of Hobkin's `model_settings` tool: Hobkin saves the choice in `config.json`, and the open conversation goes on with it at once. A model Pi cannot use now is refused in plain words: a provider Pi does not have, one that is not connected, a model the provider does not have, or a thinking level the model does not offer. The scripted host and a home the terminal holds save nothing. Hobkin's `client` tool cannot run it, because Hobkin changes its own model with its own tool.
 - The provider list is a component of its own, `ConnectModels` (`ui/src/features/signin/ConnectModels.tsx`). "Connect a model" holds it under its title, and any other page can hold it, such as the first-run setup (`025-onboarding`). It calls `onConnected(provider)` once for each provider that turns connected while it is shown, and `onReady()` when Pi can use a model and could not before. What was connected before it was shown is not news.
 - Tokens and keys never leave the host and never reach its log.
 
@@ -54,13 +54,13 @@ Every way to reach a model comes from Pi, the way Pi's own `/login` and `/model`
 - A12. Any provider Pi offers a sign-in for signs in from the app: its page opens in the browser, and after approval the provider shows connected. A provider without a sign-in is refused with what to do instead.
 - A13. No command takes a key. For an API key the app gives the environment variable and the Keychain route, and on the user's yes adds the Keychain line to Pi's `auth.json` through Pi. A provider that already has a credential in Pi is refused. Nothing the host sends or logs contains a credential or the contents of `auth.json`.
 - A14. Sign-out removes a provider's credential from Pi's store. When Pi still reaches the provider through the environment or cloud credentials, the result says so.
-- A15. hobkin can list the providers and their state and start a sign-in from the conversation through its `client` tool. "Connect my Claude subscription" starts the Anthropic sign-in in the window. hobkin cannot sign out or add a Keychain line through it.
+- A15. Hobkin can list the providers and their state and start a sign-in from the conversation through its `client` tool. "Connect my Claude subscription" starts the Anthropic sign-in in the window. Hobkin cannot sign out or add a Keychain line through it.
 - A16. The scripted development host lists a scripted set of providers with one connected and the rest not, and its sign-in connects a provider, without an account or a network.
 - A17. With a real subscription, signing in from "Connect a model" ends in the conversation, signed in.
 - A18. If a sign-in's callback port is busy, the screen names the port, says what usually holds it, and Try again works once the port is free.
-- A19. Signing out while hobkin is open keeps hobkin open, and the slice and the sign-in state change at once. A credential given to Pi again reaches the open conversation without a restart.
+- A19. Signing out while Hobkin is open keeps Hobkin open, and the slice and the sign-in state change at once. A credential given to Pi again reaches the open conversation without a restart.
 - A20. A page holding the provider list hears once of each provider that connects while it is shown, and once of the first usable model.
-- A21. Choosing a model Pi can use saves it in hobkin's `config.json`, the open conversation's next answer comes from it with no restart, and hobkin opens on it next time. A model Pi cannot use now is refused with the reason, and nothing is saved.
+- A21. Choosing a model Pi can use saves it in Hobkin's `config.json`, the open conversation's next answer comes from it with no restart, and Hobkin opens on it next time. A model Pi cannot use now is refused with the reason, and nothing is saved.
 - A22. A failed catalog refresh from a finished sign-in does not hide the prompt or progress of a newer sign-in.
 
 ## Proof
@@ -84,13 +84,13 @@ Partial display model: [SignInAttemptDisplay.tla](../tla/signin/SignInAttemptDis
 - A12. `host/test/models.test.ts` › "signs in to any provider with a sign-in and refuses one without"
 - A13. `host/test/models.test.ts` › "no command takes a key, and the keychain line goes through Pi on a yes"
 - A14. `host/test/models.test.ts` › "sign out removes the credential and says when pi still reaches the provider"
-- A15. `host/test/models.test.ts` › "hobkin starts a sign-in from the conversation through the client tool"
+- A15. `host/test/models.test.ts` › "Hobkin starts a sign-in from the conversation through the client tool"
 - A16. `host/test/models.test.ts` › "the scripted host lists scripted providers and signs in without an account"
 - A17. check: the user signs in once with their own subscription, in the development home with `--live`.
 - A18. `host/test/models.test.ts` › "a busy callback port becomes a retryable problem that names the port"
-- A19. `host/test/live.test.ts` › "a live host on a development home goes on with the model Pi picks, and never reaches hobkin's server"
+- A19. `host/test/live.test.ts` › "a live host on a development home goes on with the model Pi picks, and never reaches Hobkin's server"
 - A20. `ui/test/connection-models.test.ts` › "a page holding the provider list hears of each provider that connects, and of the first usable model"
-- A21. `host/test/live.test.ts` › "the model the user chooses is saved in hobkin's config, and the open conversation answers with it at once", with `host/test/models.test.ts` › "the scripted host chooses no model, so nothing it has to offer reaches the home" and the refusal in `host/test/lock.test.ts`
+- A21. `host/test/live.test.ts` › "the model the user chooses is saved in Hobkin's config, and the open conversation answers with it at once", with `host/test/models.test.ts` › "the scripted host chooses no model, so nothing it has to offer reaches the home" and the refusal in `host/test/lock.test.ts`
 
 ## Steps
 
@@ -103,14 +103,14 @@ Partial display model: [SignInAttemptDisplay.tla](../tla/signin/SignInAttemptDis
 - [x] S7 (A12, A18). Host: sign-in for any provider with OAuth, and the busy-port problem for any port.
 - [x] S8 (A13, A14). Host: key help, the Keychain line through Pi, and sign-out per provider.
 - [x] S9 (A10). UI: "Connect a model" in place of the OpenAI sign-in screen, and `useModels()`.
-- [x] S10 (A15). Host: the `client` tool in the main session, with the commands hobkin may run.
+- [x] S10 (A15). Host: the `client` tool in the main session, with the commands Hobkin may run.
 - [ ] S11 (A17). One real sign-in by the user.
-- [x] S12 (A19). Host: sign-out and a new credential while hobkin is open, through the model runtime the main session shares.
+- [x] S12 (A19). Host: sign-out and a new credential while Hobkin is open, through the model runtime the main session shares.
 - [x] S13 (A20). UI: `ConnectModels`, the provider list any page can hold, with `onConnected` and `onReady`.
-- [x] S14 (A21). Host: `models.select` through hobkin's `updateSettings`, applied to the open conversation. UI: `selectMainModel`. The lightbox's Apply for the lead card is `017-model-tiers`'s.
+- [x] S14 (A21). Host: `models.select` through Hobkin's `updateSettings`, applied to the open conversation. UI: `selectMainModel`. The lightbox's Apply for the lead card is `017-model-tiers`'s.
 
 ## Open questions
 
 - Pi offers two OpenAI sign-ins: `openai` ("Sign in with ChatGPT") and the older `openai-codex`. Both are listed. If the user's subscription works only through the older one, it is there to press.
-- The `client` tool reaches hobkin's main session only when Pi runs in hobkin's own process. With a launcher configured, hobkin starts the main session as a child process, and adding a tool there needs the `client-host` change to hobkin that `013-hobkin-access` S3 names.
+- The `client` tool reaches Hobkin's main session only when Pi runs in Hobkin's own process. With a launcher configured, Hobkin starts the main session as a child process, and adding a tool there needs the `client-host` change to Hobkin that `013-hobkin-access` S3 names.
 - The connected flag is Pi's own: a key Pi has not tried yet counts as connected. Whether a key works shows on the first request.

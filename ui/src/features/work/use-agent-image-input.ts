@@ -7,7 +7,7 @@ const carriesFiles = (event: DragEvent) => event.dataTransfer?.types.includes('F
 
 /**
  * An agent's input taking images as the main input does: pasted or dropped on the box, shown in the same tray, and
- * Backspace at the very start takes the last one out. `agent` is the run id, or `hobkin:<id>` for a durable hobkin.
+ * Backspace at the very start takes the last one out. `agent` is the run id, or `hobkin:<id>` for a durable Hobkin.
  * While `open` is false nothing more can reach the agent, so nothing is attached.
  */
 export function useAgentImageInput(agent: string, open: boolean) {
@@ -22,7 +22,7 @@ export function useAgentImageInput(agent: string, open: boolean) {
     problem,
     /** Files are being dragged over the box. */
     dropping: dropping && open,
-    /** hobkin holds every image, so the message can go. */
+    /** Hobkin holds every image, so the message can go. */
     ready: imagesReady(attachments),
     remove: (id: string) => detach(agent, id),
     /** A copied picture or file is attached. Copied words are pasted as usual. */

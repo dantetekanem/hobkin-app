@@ -12,16 +12,16 @@ import { createSession } from '../src/features/review/state/session.ts'
 const sample = JSON.parse(readFileSync(new URL('../src/features/review/sample/review.json', import.meta.url), 'utf8')) as Review
 const effects = { panelKey: () => false, toggleSteps: () => {}, verdict: () => {}, proofKey: () => {} }
 
-test("a note hobkin left on the host joins the window's notes, unless the window already has it or removed it", () => {
+test("a note Hobkin left on the host joins the window's notes, unless the window already has it or removed it", () => {
   const note = (id: string, text: string): Note => ({ id, step: 's1', target: { kind: 'step' }, intent: 'comment', text, author: 'hobkin', at: 1 })
   const local: NoteEntry[] = [{ op: 'put', note: note('n1', 'Changed here.') }, { op: 'remove', id: 'n2' }]
   const host: NoteEntry[] = [
     { op: 'put', note: note('n1', 'As the host had it.') },
     { op: 'put', note: note('n2', 'Removed here.') },
-    { op: 'put', note: note('n3', 'New from hobkin.') },
+    { op: 'put', note: note('n3', 'New from Hobkin.') },
   ]
   const merged = mergeHostNotes(local, host)
-  assert.deepEqual(merged, [...local, { op: 'put', note: note('n3', 'New from hobkin.') }])
+  assert.deepEqual(merged, [...local, { op: 'put', note: note('n3', 'New from Hobkin.') }])
   assert.equal(mergeHostNotes(merged, host), merged, 'nothing new leaves the log as it is')
 })
 
@@ -34,7 +34,7 @@ test('T is the key of the proof beside the review, and Shift+T of its full page'
   assert.deepEqual(pressed, [false, false, true])
 })
 
-test("N and C start a comment, D a question to discuss with the agent, and H a question to hobkin, in the review's input, about what the reviewer is on", () => {
+test("N and C start a comment, D a question to discuss with the agent, and H a question to Hobkin, in the review's input, about what the reviewer is on", () => {
   const onStep = { step: sample.story[0]!.id, target: { kind: 'step' } }
   for (const [key, intent, editor] of [['n', 'comment', onStep], ['C', 'comment', onStep], ['d', 'question', onStep], ['H', 'question', { ...onStep, ask: true }]] as const) {
     const memory = createReviewMemory(memoryStorage())

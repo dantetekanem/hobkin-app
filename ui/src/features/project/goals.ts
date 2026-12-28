@@ -6,7 +6,7 @@ import type { GoalPhase, WorkGoal } from '#shared/protocol/work.ts'
  * tasks are, and whether its conversation waits for the user. Pure, so the rules are tested without a window.
  */
 
-/** Its planning hobkin now: waiting for the user's answer, at work, or ended. */
+/** Its planning Hobkin now: waiting for the user's answer, at work, or ended. */
 export type Talk = 'your-turn' | 'working' | 'ended'
 
 export interface GoalRow {
@@ -19,7 +19,7 @@ export interface GoalRow {
   standing: string
   /** How far its tasks are, from 0 to 1, or null while it has none. */
   progress: number | null
-  /** The hobkin that plans it with the user, and how its conversation stands. Null for a goal with none. */
+  /** The Hobkin that plans it with the user, and how its conversation stands. Null for a goal with none. */
   hobkin: string | null
   talk: Talk | null
   /** Pause shows while it is under way, and Resume while it is paused. */

@@ -130,7 +130,7 @@ test('what git cannot judge stays unknown, and the survey carries on', async t =
   assert.deepEqual(found.filed, []);
 });
 
-test('with no default branch known a checked-out hobkin branch judges nothing, so nothing is said and nothing is filed', async t => {
+test('with no default branch known a checked-out Hobkin branch judges nothing, so nothing is said and nothing is filed', async t => {
   const h = workspace(t);
   branched(h.checkout, 'hobkin/two', 'app.txt');
   git(h.checkout, 'branch', '-qm', 'main', 'trunk');

@@ -104,7 +104,7 @@ export function restVerb(said: SaidVerb | null, now: SaidVerb, resting: boolean)
 
 /**
  * The command the turn waits on: its newest running step, when that is a command with words. Where the window timed the
- * call (`timeOf`) it began then, else when hobkin first saw it.
+ * call (`timeOf`) it began then, else when Hobkin first saw it.
  */
 export function waitingOn(entries: readonly ActivityEntry[], timeOf?: (id: string) => { started?: number } | undefined): Waiting | null {
   const newest = entries.findLast((entry) => entry.kind === 'tool' && entry.state === 'running')

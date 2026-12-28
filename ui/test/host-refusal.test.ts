@@ -23,7 +23,7 @@ test('explaining an unknown command retains its code so steering is refused, not
   assert.deepEqual(await sayToAgent('run', 'Wait', { live: true }), { sent: false, why: RESTART_NEEDED, uncertain: false })
 })
 
-test("any other refusal keeps hobkin's own words", () => {
+test("any other refusal keeps Hobkin's own words", () => {
   const busy = new Error('Routine is already running.')
   assert.equal(explainRefusal(busy), busy)
 })

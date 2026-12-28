@@ -1,16 +1,16 @@
 import type { Mood } from './moods.tsx'
 
 /**
- * hobkin's crab pal: the little crab that stands beside hobkin's face for a run on Claude Code (Pals.tsx). Pure, so
+ * Hobkin's crab pal: the little crab that stands beside Hobkin's face for a run on Claude Code (Pals.tsx). Pure, so
  * which runs get one and how it feels are tested without a window.
  */
 
-/** The crab's moods. Fewer than hobkin's: each is one way it stands and moves (Crab.tsx, crab.css). */
+/** The crab's moods. Fewer than Hobkin's: each is one way it stands and moves (Crab.tsx, crab.css). */
 export const CRAB_MOODS = ['idle', 'working', 'thinking', 'searching', 'listening', 'happy', 'surprised', 'sad', 'dizzy', 'sleepy'] as const
 
 export type CrabMood = (typeof CRAB_MOODS)[number]
 
-/** How the crab takes each of hobkin's moods: it works when hobkin works, cheers when hobkin cheers, and leans in to listen. */
+/** How the crab takes each of Hobkin's moods: it works when Hobkin works, cheers when Hobkin cheers, and leans in to listen. */
 const CRAB_MOOD: Record<Mood, CrabMood> = {
   idle: 'idle',
   hello: 'happy',
@@ -24,7 +24,7 @@ const CRAB_MOOD: Record<Mood, CrabMood> = {
   love: 'happy',
   wink: 'happy',
   surprised: 'surprised',
-  // hobkin looks puzzled when it waits for the user: the crab leans in beside it.
+  // Hobkin looks puzzled when it waits for the user: the crab leans in beside it.
   confused: 'listening',
   sad: 'sad',
   grumpy: 'sad',
@@ -46,7 +46,7 @@ export function restedLong(since: number | undefined, now: number): boolean {
 }
 
 export interface PalsInput {
-  /** The face's mood, as the page would give hobkin's face alone. */
+  /** The face's mood, as the page would give Hobkin's face alone. */
   mood: Mood
   /** The run waits for the user. */
   asking?: boolean
@@ -59,7 +59,7 @@ export interface PalsInput {
 }
 
 export interface PalsState {
-  /** The mood hobkin's face shows. */
+  /** The mood Hobkin's face shows. */
   face: Mood
   crab: CrabMood
   /** The crab plays its mood's motion when the mood changes. False holds its pose. */
@@ -68,7 +68,7 @@ export interface PalsState {
 
 /**
  * What the pair shows. Both cheer when a run ends well, and both sleep once they have rested long. While the run waits,
- * for the user or for its next turn, the crab leans in toward hobkin. Otherwise the crab takes hobkin's mood.
+ * for the user or for its next turn, the crab leans in toward Hobkin. Otherwise the crab takes Hobkin's mood.
  */
 export function palsState({ mood, asking = false, working = true, endedWell = false, restedLong = false }: PalsInput): PalsState {
   if (endedWell) return { face: 'happy', crab: 'happy', moving: false }

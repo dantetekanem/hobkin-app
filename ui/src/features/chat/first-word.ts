@@ -27,7 +27,7 @@ export interface Measure {
   earlier: ReadonlySet<string>
   /** The turn's run id, once the host took the message as a turn of its own. */
   id: string | null
-  /** hobkin was seen answering since the message went. */
+  /** Hobkin was seen answering since the message went. */
   answered: boolean
   arrivedAt: number | null
   /** A frame was asked for, for the words first drawn. */
@@ -69,7 +69,7 @@ export function createFirstWord({ now, afterPaint, report }: FirstWordOptions): 
   const newReply = (state: FirstWordState, key: string, earlier: ReadonlySet<string>) =>
     !earlier.has(key) && state.messages.some((message) => message.id === key && message.role === 'assistant')
 
-  /** hobkin's words of a reply being written, or of one stored since the message went. */
+  /** Hobkin's words of a reply being written, or of one stored since the message went. */
   const arrived = (state: FirstWordState, earlier: ReadonlySet<string>) =>
     (state.live?.replies.some((reply) => reply.blocks.some(hasWords)) ?? false) ||
     state.messages.some((message) => message.role === 'assistant' && !earlier.has(message.id) && hasWords(message.content))
@@ -77,7 +77,7 @@ export function createFirstWord({ now, afterPaint, report }: FirstWordOptions): 
   return {
     sent(sentAt, state) {
       latest = state
-      // With hobkin answering, or a reply still on its way, the message steers that turn or waits behind it.
+      // With Hobkin answering, or a reply still on its way, the message steers that turn or waits behind it.
       if (state.timings !== true || state.link !== 'open' || state.snapshot.busy === true || state.live !== null) return null
       const earlier = new Set(state.messages.filter(({ role }) => role === 'assistant').map(({ id }) => id))
       measure = { sentAt, epoch: state.epoch, earlier, id: null, answered: false, arrivedAt: null, painting: false, shownAt: null }

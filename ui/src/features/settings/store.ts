@@ -26,7 +26,7 @@ export type TypeFace = 'space-grotesk' | 'inter' | 'geist' | 'dm-sans' | 'figtre
 
 export type FontSize = 'small' | 'default' | 'large' | 'extra-large'
 
-/** Main hobkin's chat (chat-store.ts). Custom's request goes through it as a message the user sent. */
+/** Main Hobkin's chat (chat-store.ts). Custom's request goes through it as a message the user sent. */
 interface MainChat {
   getState: () => { send: (text: string) => Promise<boolean>; problem: string | null }
 }
@@ -36,7 +36,7 @@ interface SettingsState extends BorderColors {
   animationIdleSeconds: number
   systemMonitor: boolean
   /**
-   * hobkin's little sounds as it talks and hops, and its chime for a notification (features/sound). Off until the user
+   * Hobkin's little sounds as it talks and hops, and its chime for a notification (features/sound). Off until the user
    * turns it on. Settings saved before this was kept load with it off, as the store fills in what a saved state lacks.
    */
   sound: boolean
@@ -46,12 +46,12 @@ interface SettingsState extends BorderColors {
   messageReveal: MessageReveal
   typeFace: TypeFace
   fontSize: FontSize
-  /** The pet hobkin is drawn as (spec 047). Settings saved before the pets load with Ears, as the store fills in what a saved state lacks. */
+  /** The pet Hobkin is drawn as (spec 047). Settings saved before the pets load with Ears, as the store fills in what a saved state lacks. */
   pet: PetChoice
   customPets: PetDesign[]
   wearPet: (design: PetDesign) => boolean
   removePet: (id: string) => void
-  /** hobkin's own settings. Sample values until the host supplies hobkin's (020-settings, S5). */
+  /** Hobkin's own settings. Sample values until the host supplies Hobkin's (020-settings, S5). */
   agents: number
   dailyTokens: number
   usageEvents: boolean
@@ -99,13 +99,13 @@ interface SettingsState extends BorderColors {
   customTheme: boolean
   appearanceId: number
   appearanceHome: string | null
-  /** A built-in theme hobkin asked for, until the theme code has shown it. Not kept across reloads. */
+  /** A built-in theme Hobkin asked for, until the theme code has shown it. Not kept across reloads. */
   requestedTheme: BuiltInTheme | null
-  /** A Custom request is on its way to main hobkin. */
+  /** A Custom request is on its way to main Hobkin. */
   themeSending: boolean
   /** What happened to the last Custom request: sent, or why not. Not kept across reloads. */
   themeNote: string | null
-  /** Asks main hobkin to build a theme, as a chat message the user sent, leaving the composer's draft alone. True once hobkin took it. */
+  /** Asks main Hobkin to build a theme, as a chat message the user sent, leaving the composer's draft alone. True once Hobkin took it. */
   ask: (text: string, chat: MainChat, host: { getState: () => Pick<HostState, 'link'> }) => Promise<boolean>
   receive: (appearance: AppearanceRequest) => void
 
@@ -213,7 +213,7 @@ export const useSettings = create<SettingsState>()(
       ask: async (text, chat, host) => {
         if (get().themeSending || !text.trim()) return false
         if (host.getState().link !== 'open') {
-          set({ themeNote: 'Not sent. Connect to hobkin first.' })
+          set({ themeNote: 'Not sent. Connect to Hobkin first.' })
           return false
         }
 
@@ -222,7 +222,7 @@ export const useSettings = create<SettingsState>()(
 
         set({
           themeSending: false,
-          themeNote: sent ? 'Sent to hobkin.' : (chat.getState().problem ?? 'Not sent. Try again.'),
+          themeNote: sent ? 'Sent to Hobkin.' : (chat.getState().problem ?? 'Not sent. Try again.'),
         })
         return sent
       },
@@ -264,7 +264,7 @@ export const useSettings = create<SettingsState>()(
     }),
     {
       name: 'hobkin-client-settings',
-      // Version 4 drops the tracked theme ask: Custom's request is a chat message to main hobkin.
+      // Version 4 drops the tracked theme ask: Custom's request is a chat message to main Hobkin.
       // Version 5 closes code changes: older saves kept the old default, open, as if it had been chosen.
       // Version 6 keeps the screens out of the menu as a list: a saved "GitHub is not in the menu" becomes that screen in it.
       version: 6,

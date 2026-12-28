@@ -1,5 +1,5 @@
 /**
- * Opening a finished hobkin change's pull request, once its review says yes. The branch is pushed at the exact commit
+ * Opening a finished Hobkin change's pull request, once its review says yes. The branch is pushed at the exact commit
  * the review was built from, never whatever it points at by then, and GitHub is asked for the pull request through
  * gh, as the user. Nothing here runs without a verdict the user confirmed.
  */
@@ -32,7 +32,7 @@ export function gitPublisher({
   git = runGit,
   prModeOf = () => 'off',
 }: {
-  /** The project's repository folder, or null when hobkin knows none. */
+  /** The project's repository folder, or null when Hobkin knows none. */
   repoOf: (slug: string) => string | null
   /** The branch everything starts from in a repository. */
   baseOf: (repo: string) => Promise<string>
@@ -43,7 +43,7 @@ export function gitPublisher({
 }): Publisher {
   const folder = (slug: string) => {
     const repo = repoOf(slug)
-    if (!repo) throw new Error(`hobkin knows no folder for the project ${slug}.`)
+    if (!repo) throw new Error(`Hobkin knows no folder for the project ${slug}.`)
     return repo
   }
   return {

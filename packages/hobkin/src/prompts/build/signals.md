@@ -1,6 +1,6 @@
-# What hobkin says during a build
+# What Hobkin says during a build
 
-Each section is one line hobkin adds to the end of a tool's result in the arm that speaks, after `[hobkin pulse]`. It says what hobkin saw and names one next step, once. A word in braces is filled from what was seen in the run, and a line with a word that cannot be filled is not said. The `card` sections are the lines of the card shown when a finished outcome is recorded: its first line, one line for each of the five with what was seen or why it is blank, and its last.
+Each section is one line Hobkin adds to the end of a tool's result in the arm that speaks, after `[hobkin pulse]`. It says what Hobkin saw and names one next step, once. A word in braces is filled from what was seen in the run, and a line with a word that cannot be filled is not said. The `card` sections are the lines of the card shown when a finished outcome is recorded: its first line, one line for each of the five with what was seen or why it is blank, and its last.
 
 ## know
 
@@ -56,7 +56,7 @@ The model `{model}` holds, and its run counts.
 
 ## card
 
-What hobkin saw in this run. The review and the user read this, not the report:
+What Hobkin saw in this run. The review and the user read this, not the report:
 
 ## card.seen.filled
 

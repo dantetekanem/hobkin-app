@@ -34,7 +34,7 @@ export function branched(checkout, name, file = `${name.replaceAll('/', '-')}.tx
   git(checkout, 'switch', '-q', 'main');
 }
 
-/** An open PR on its own hobkin head, as `gh pr list` gives it. */
+/** An open PR on its own Hobkin head, as `gh pr list` gives it. */
 export const pull = (number, details = {}) => ({
   number,
   title: `PR ${number}`,

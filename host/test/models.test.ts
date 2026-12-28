@@ -181,10 +181,10 @@ test('sign out removes the credential and says when pi still reaches the provide
   await pi.client.until((view) => !connected(view).anthropic && connected(view).google, 'the slice to follow')
 })
 
-test('hobkin starts a sign-in from the conversation through the client tool', async (t) => {
+test('Hobkin starts a sign-in from the conversation through the client tool', async (t) => {
   const { createClientTool } = await import('../src/client-tool.ts')
 
-  // The tool offers hobkin the commands it may run, and nothing that changes Pi's setup without the user.
+  // The tool offers Hobkin the commands it may run, and nothing that changes Pi's setup without the user.
   const ran: [string, unknown][] = []
   const tool = createClientTool({ run: async (name, args) => (ran.push([name, args]), { ok: true, value: { ok: true } }) })
   const listed = JSON.parse((await tool.execute('call-1', { action: 'list' })).content[0]!.text) as { name: string }[]
@@ -195,7 +195,7 @@ test('hobkin starts a sign-in from the conversation through the client tool', as
   assert.equal(described.name, 'signin.start')
   assert.deepEqual(Object.keys(described.args.properties), ['provider'])
   for (const name of ['signin.out', 'models.keychain', 'models.select', 'conversation.send']) {
-    await assert.rejects(tool.execute('call-3', { action: 'run', name, args: {} }), /hobkin cannot run|needs the user/)
+    await assert.rejects(tool.execute('call-3', { action: 'run', name, args: {} }), /Hobkin cannot run|needs the user/)
   }
   assert.deepEqual(ran, [])
 
@@ -204,7 +204,7 @@ test('hobkin starts a sign-in from the conversation through the client tool', as
   const pi = await modelsHost(t, { stored: ['openai'], flow: waiting.flow })
   await pi.client.live()
   await pi.client.run('conversation.send', { text: 'Connect my Claude subscription' })
-  const started = await pi.client.until((view) => view.signIn?.status === 'signing-in', 'the sign-in hobkin started')
+  const started = await pi.client.until((view) => view.signIn?.status === 'signing-in', 'the sign-in Hobkin started')
   assert.equal((started.signIn as Extract<SignInState, { status: 'signing-in' }>).provider, 'anthropic')
   assert.ok(started.turns.some(({ event }) => event.kind === 'tool-start' && event.name === 'client'), 'it went through the client tool')
 
@@ -242,7 +242,7 @@ test('the scripted host lists scripted providers and signs in without an account
   const asked = await client.until((now) => now.signIn?.status === 'signing-in' && now.signIn.prompt, 'the scripted prompt')
   await client.run('signin.answer', { prompt: (asked.signIn as Extract<SignInState, { status: 'signing-in' }>).prompt!.id, value: 'ok' })
   await client.until((now) => connected(now).anthropic, 'anthropic to connect')
-  // Its page is an address that never resolves, never one of hobkin's.
+  // Its page is an address that never resolves, never one of Hobkin's.
   assert.deepEqual(opened, [SCRIPTED_SIGN_IN_PAGE])
   assert.equal(new URL(SCRIPTED_SIGN_IN_PAGE).hostname.endsWith('.invalid'), true)
 
@@ -263,7 +263,7 @@ test('the scripted host chooses no model, so nothing it has to offer reaches the
   const { loadConfig } = await import('hobkin/src/cli/config.mjs')
   assert.equal(loadConfig(pi.host.root).main.model, null)
 
-  // The same for hobkin's tiers: they are read as its config.json holds them, and the scripted host saves none.
+  // The same for Hobkin's tiers: they are read as its config.json holds them, and the scripted host saves none.
   const tiers = await pi.client.run<HostTiers>('tiers.read', {})
   assert.deepEqual(tiers.review, { reviewer: 'high', quick: 'fast' })
   assert.deepEqual(Object.keys(tiers.tiers), ['fast', 'mid', 'high', 'max'])

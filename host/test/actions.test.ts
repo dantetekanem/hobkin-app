@@ -122,7 +122,7 @@ test('reports.readAll persists read marks across host snapshots and fresh client
   }
 })
 
-test('report.delete hides a listed report in hobkin by its own delete, and refuses one that is not listed', async (t) => {
+test('report.delete hides a listed report in Hobkin by its own delete, and refuses one that is not listed', async (t) => {
   const root = temporaryDirectory(t)
   const handlers = reportHandlers({ app: () => ({ snapshot: { reports: [{ id: 'local:recap:1' }] }, runtime: { directory: root }, recordReportRead: () => {} }) })
   assert.deepEqual(await runCommand(handlers, 'report.delete', { id: 'local:recap:1' }), { ok: true, value: { id: 'local:recap:1', deleted: true } })
@@ -131,8 +131,8 @@ test('report.delete hides a listed report in hobkin by its own delete, and refus
   assert.deepEqual([...deletedReportIds(root)], ['local:recap:1'])
 })
 
-/** Stands in for hobkin's application: it writes down every action it is asked for, and answers as told. */
-function fakeHobkin(answer: (action: string) => unknown = (action) => ({ ok: true, message: `hobkin did ${action}.` })) {
+/** Stands in for Hobkin's application: it writes down every action it is asked for, and answers as told. */
+function fakeHobkin(answer: (action: string) => unknown = (action) => ({ ok: true, message: `Hobkin did ${action}.` })) {
   const calls: unknown[][] = []
   const app: Pick<WorkApp, 'workAction'> = {
     workAction: async (...args: unknown[]) => {
@@ -143,20 +143,20 @@ function fakeHobkin(answer: (action: string) => unknown = (action) => ({ ok: tru
   return { app, calls, handlers: decisionHandlers({ app: () => app }) }
 }
 
-test("an answer goes through hobkin's own decision action, by choice or in the user's words", async () => {
+test("an answer goes through Hobkin's own decision action, by choice or in the user's words", async () => {
   const { calls, handlers } = fakeHobkin()
 
-  assert.deepEqual(await runCommand(handlers, 'decision.answer', { id: 'd1', value: 'merge' }), { ok: true, value: { message: 'hobkin did decide.', handedOff: false } })
+  assert.deepEqual(await runCommand(handlers, 'decision.answer', { id: 'd1', value: 'merge' }), { ok: true, value: { message: 'Hobkin did decide.', handedOff: false } })
   assert.deepEqual(await runCommand(handlers, 'decision.answer', { id: 'd2', typed: 'Ask me again tomorrow' }), {
     ok: true,
-    value: { message: 'hobkin did words.', handedOff: false },
+    value: { message: 'Hobkin did words.', handedOff: false },
   })
   assert.deepEqual(calls, [
     ['decide', 'd1', 'merge', { actionItem: true }],
     ['words', 'd2', 'Ask me again tomorrow', { actionItem: true }],
   ])
 
-  // A choice or the user's words, never both and never neither. hobkin hears nothing of a malformed answer.
+  // A choice or the user's words, never both and never neither. Hobkin hears nothing of a malformed answer.
   for (const args of [{ id: 'd3', value: 'merge', typed: 'and more' }, { id: 'd3' }]) {
     const refused = await runCommand(handlers, 'decision.answer', args)
     assert.equal(!refused.ok && refused.error.code, 'invalid-arguments', JSON.stringify(args))
@@ -164,7 +164,7 @@ test("an answer goes through hobkin's own decision action, by choice or in the u
   assert.equal(calls.length, 2)
 })
 
-test('doing it with hobkin says the item was handed on to the main agent', async () => {
+test('doing it with Hobkin says the item was handed on to the main agent', async () => {
   const { handlers } = fakeHobkin(() => ({ ok: true, handOff: { id: 'd1' }, message: 'The main agent takes it in Chat, and it leaves Action Items.' }))
   assert.deepEqual(await runCommand(handlers, 'decision.answer', { id: 'd1', value: 'hobkin' }), {
     ok: true,
@@ -172,7 +172,7 @@ test('doing it with hobkin says the item was handed on to the main agent', async
   })
 })
 
-test("a refusal comes back in hobkin's own words", async () => {
+test("a refusal comes back in Hobkin's own words", async () => {
   const { handlers } = fakeHobkin(() => {
     throw Error('That decision was already answered.')
   })
@@ -194,9 +194,9 @@ test('generated cards pass their exact offer identity to the runtime fallback ro
   assert.equal(calls.length, 1)
 })
 
-test("a learning proposal is answered with hobkin's own learning action", async () => {
+test("a learning proposal is answered with Hobkin's own learning action", async () => {
   const { calls, handlers } = fakeHobkin()
-  assert.deepEqual(await runCommand(handlers, 'learning.answer', { id: 'a1b2c3', value: 'later' }), { ok: true, value: { message: 'hobkin did learning.' } })
+  assert.deepEqual(await runCommand(handlers, 'learning.answer', { id: 'a1b2c3', value: 'later' }), { ok: true, value: { message: 'Hobkin did learning.' } })
   assert.deepEqual(calls, [['learning', 'a1b2c3', 'later']])
 
   const unknown = await runCommand(handlers, 'learning.answer', { id: 'a1b2c3', value: 'maybe' })
@@ -221,7 +221,7 @@ test('an answer resolves the item', { timeout: 60000 }, async (t) => {
     ids.every((id) => (view.snapshot.decisions ?? []).some((decision) => (decision as { id?: string }).id === id))
   await client.until(listed([asked.id, typed.id]), 'both questions in Action Items')
 
-  // By one of its choices, as hobkin's own Decisions tab answers it.
+  // By one of its choices, as Hobkin's own Decisions tab answers it.
   assert.deepEqual(await client.run('decision.answer', { id: asked.id, value: 'yes' }), { message: 'Answered: Unsubscribe.', handedOff: false })
   // And in the user's own words, which the routine that asked hears.
   assert.deepEqual(await client.run('decision.answer', { id: typed.id, typed: 'Under Receipts, by month' }), { message: 'Answered in your own words.', handedOff: false })
@@ -229,7 +229,7 @@ test('an answer resolves the item', { timeout: 60000 }, async (t) => {
   assert.deepEqual(
     openDecisions(root).map(({ id }) => id).filter((id) => id === asked.id || id === typed.id),
     [],
-    'hobkin holds neither as open',
+    'Hobkin holds neither as open',
   )
   await client.until((view) => !(view.snapshot.decisions ?? []).length, 'Action Items empty')
 

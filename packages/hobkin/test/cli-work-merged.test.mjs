@@ -377,7 +377,7 @@ test('an item is closed once, so a second survey settles nothing and writes noth
   assert.deepEqual([landed, kept].map(entry => read(h, entry)), first);
 });
 
-test('an item can name a PR on any head, and the survey still counts only hobkin heads', async t => {
+test('an item can name a PR on any head, and the survey still counts only Hobkin heads', async t => {
   const h = workspace(t);
   const byHand = item(h, { state: 'pr', pr: url(1) });
 
@@ -388,7 +388,7 @@ test('an item can name a PR on any head, and the survey still counts only hobkin
   assert.deepEqual(counted, { open: [], lastMergeAt: null, trees: 0 });
 });
 
-test('the survey counts every tree hobkin holds for a project, whatever made it, and none outside its trees', async t => {
+test('the survey counts every tree Hobkin holds for a project, whatever made it, and none outside its trees', async t => {
   const h = workspace(t);
   const { trees } = paths(h.root, 'api');
   const held = ['look', 'do', 'abc123-fix-the-login', 'def456-speed-up-the-csv-export', 'release-review-61e7f1'];

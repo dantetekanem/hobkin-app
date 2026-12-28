@@ -110,10 +110,10 @@ const noGh: GhCall = async () => {
   throw new Error('gh is not asked when the user has a clone')
 }
 
-test("a pull request is fetched into hobkin's own refs in the user's clone beside a project, and nothing of theirs moves", async (t) => {
+test("a pull request is fetched into Hobkin's own refs in the user's clone beside a project, and nothing of theirs moves", async (t) => {
   const { bare, base, head, moveMain } = github(t)
   const poetry = temporaryDirectory(t)
-  // hobkin knows a project in ~/Poetry/notes. The shop is beside it, with a folder that is no repository and one elsewhere.
+  // Hobkin knows a project in ~/Poetry/notes. The shop is beside it, with a folder that is no repository and one elsewhere.
   mkdirSync(join(poetry, 'notes'))
   mkdirSync(join(poetry, 'drawings'))
   execFileSync('git', ['init', '--quiet', join(poetry, 'elsewhere')])
@@ -133,7 +133,7 @@ test("a pull request is fetched into hobkin's own refs in the user's clone besid
   assert.equal(user('rev-parse', refs.base), main, 'the branch it merges into, as GitHub has it now')
   assert.deepEqual(userState(user), before, 'no branch, remote-tracking ref, index or working tree of the user moved')
   assert.equal(existsSync(join(poetry, 'shop', '.git', 'FETCH_HEAD')), false)
-  assert.deepEqual(said, [`Using the clone of acme/shop at ${join(poetry, 'shop')}. Only hobkin's own refs change in it.`, 'Fetching #12 and main from GitHub.'])
+  assert.deepEqual(said, [`Using the clone of acme/shop at ${join(poetry, 'shop')}. Only Hobkin's own refs change in it.`, 'Fetching #12 and main from GitHub.'])
   const fetch = calls.find((call) => call[1] === 'fetch')!
   assert.deepEqual(fetch.slice(1), ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--refmap=', 'origin', `+refs/pull/12/head:${refs.head}`, `+refs/heads/main:${refs.base}`])
 
@@ -144,7 +144,7 @@ test("a pull request is fetched into hobkin's own refs in the user's clone besid
   assert.equal(calls.filter((call) => call[1] === 'fetch').length, 1)
 })
 
-test('with no clone on this Mac, hobkin makes a blobless one through gh in its own folder, and signs it in through gh', async (t) => {
+test('with no clone on this Mac, Hobkin makes a blobless one through gh in its own folder, and signs it in through gh', async (t) => {
   const { bare, base, head } = github(t)
   const root = temporaryDirectory(t)
   const asked: { args: readonly string[]; timeoutMs?: number }[] = []
@@ -170,7 +170,7 @@ test('with no clone on this Mac, hobkin makes a blobless one through gh in its o
   const helpers = execFileSync('git', ['-C', own, 'config', '--local', '--get-all', 'credential.https://github.com.helper'], { encoding: 'utf8' })
   assert.deepEqual(helpers.replace(/\n$/, '').split('\n'), ['', '!/opt/homebrew/bin/gh auth git-credential'], 'only gh answers for GitHub in this clone')
   assert.equal(gitAt(own)('rev-parse', pullRefs(target).head), head)
-  assert.deepEqual(said.slice(0, 1), ['There is no clone of acme/shop on this Mac, so hobkin makes its own. Its files come from GitHub as they are read.'])
+  assert.deepEqual(said.slice(0, 1), ['There is no clone of acme/shop on this Mac, so Hobkin makes its own. Its files come from GitHub as they are read.'])
   assert.ok(said.includes('Fetching the changed files.'))
 
   // A later host finds it again without cloning.
@@ -238,7 +238,7 @@ test("a pull request on a named code host is fetched from the user's own bare cl
   const refs = pullRefs(named)
   assert.deepEqual(refs, { head: 'refs/hobkin/review/corp/pull/12/head', base: 'refs/hobkin/review/corp/pull/12/base' }, 'apart from a GitHub pull request of the same number')
   assert.equal(gitAt(clone)('rev-parse', refs.head), head)
-  // Only hobkin's refs were added: every ref of the user's is where it was.
+  // Only Hobkin's refs were added: every ref of the user's is where it was.
   const after = gitAt(clone)('for-each-ref', '--format=%(refname) %(objectname)').split('\n').filter((line) => !line.startsWith('refs/hobkin/'))
   assert.deepEqual(after, before.split('\n'))
   const fetches = calls.filter((call) => call.includes('fetch'))

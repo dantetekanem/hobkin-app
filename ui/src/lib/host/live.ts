@@ -10,7 +10,7 @@ export interface LiveReply {
 }
 
 /**
- * Replies of the running turn that hobkin has not stored yet, oldest first. hobkin stores a reply a moment
+ * Replies of the running turn that Hobkin has not stored yet, oldest first. Hobkin stores a reply a moment
  * after it ends, and a turn that uses tools writes several, so more than one can be waiting here.
  */
 export interface LiveTurn {
@@ -34,7 +34,7 @@ const withBlock = (reply: LiveReply, index: number, text: (now: string) => strin
   return { ...reply, blocks }
 }
 
-/** Closes the reply being written. One with no words, such as a bare tool call, is dropped: hobkin shows no message for it. */
+/** Closes the reply being written. One with no words, such as a bare tool call, is dropped: Hobkin shows no message for it. */
 function closeLast(live: LiveTurn): LiveTurn | null {
   const last = live.replies.at(-1)
   if (!last || last.done) return live
@@ -71,8 +71,8 @@ export function applyTurnEvent(live: LiveTurn | null, event: TurnEvent, storedId
 }
 
 /**
- * What is still live once hobkin's state has caught up. Each finished reply leaves when its stored copy arrives,
- * in order, and nothing stays once hobkin says the turn is over.
+ * What is still live once Hobkin's state has caught up. Each finished reply leaves when its stored copy arrives,
+ * in order, and nothing stays once Hobkin says the turn is over.
  */
 export function settleLive(live: LiveTurn | null, messages: readonly ChatMessage[], busy: boolean | undefined): LiveTurn | null {
   if (!live || busy === false) return null

@@ -52,7 +52,7 @@ export interface KeyEffects {
 /**
  * What a key does in the review's input, at the bottom of the canvas: Enter sends, Shift with Enter starts a new line,
  * and Escape gives the keyboard back to the review. Every key there is the input's, so none walks the graph, and
- * Escape never reaches hobkin's chat, where it would stop hobkin.
+ * Escape never reaches Hobkin's chat, where it would stop Hobkin.
  */
 export function inputKey({ key, shift, composing = false }: { key: string; shift: boolean; composing?: boolean }): 'send' | 'leave' | 'type' {
   if (key === 'Enter' && !shift && !composing) return 'send'
@@ -140,7 +140,7 @@ function panelKeys(session: Session, key: string, effects: KeyEffects): boolean 
     case 'd':
     case 'D':
       return session.startNote('question'), true
-    // H: a question asked of hobkin about what the reviewer is on, which goes at once.
+    // H: a question asked of Hobkin about what the reviewer is on, which goes at once.
     case 'h':
     case 'H':
       return session.startNote('question', { ask: true }), true

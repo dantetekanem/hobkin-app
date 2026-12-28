@@ -79,7 +79,7 @@ export interface Heading {
   prMode: PrMode
   /** Where its finished work goes, in a word or two: "Draft PRs". */
   prWords: string
-  /** The model and how hard it thinks, in hobkin's word. */
+  /** The model and how hard it thinks, in Hobkin's word. */
   level: string
   paused: boolean
   /** How ready it is for YOLO mode, as its chip says it. Null when YOLO mode does not know it. */
@@ -116,7 +116,7 @@ export interface WaitingRow {
   item: string
   title: string
   grade: Grade | null
-  /** Why it waits, in hobkin's words. */
+  /** Why it waits, in Hobkin's words. */
   why: string
   /** It is in "Needs you" or "Left for you": no group's yes carries it. */
   needsYou: boolean
@@ -242,7 +242,7 @@ export function reviewsOf(list: ReviewList, slug: string): ProjectReviews {
   return { items, counts }
 }
 
-/** Its work agents, the ones waiting for the user first. A routine and the user's own hobkins are no project's work. */
+/** Its work agents, the ones waiting for the user first. A routine and the user's own Hobkins are no project's work. */
 export function atWorkOf(agents: readonly AgentLike[], slug: string): AgentRow[] {
   const own = agents.filter((agent) => agent.kind === 'work' && agent.project === slug)
   const waitingFirst = [...own.filter(({ asks }) => asks), ...own.filter(({ asks }) => !asks)]
@@ -386,7 +386,7 @@ function mergedOf(input: ProjectInput, yolo: YoloProject | undefined, reviews: P
 function tilesOf(input: ProjectInput, waiting: readonly WaitingRow[]): TilesView {
   const { metrics, metricsState, slug, reviews } = input
   const days = metrics ? (metrics.projects.find((project) => project.slug === slug)?.days ?? []) : null
-  // How long its oldest change has waited, as Work's tile says it, when each of its changes says when hobkin last wrote it.
+  // How long its oldest change has waited, as Work's tile says it, when each of its changes says when Hobkin last wrote it.
   const own = (input.work?.finished ?? []).map((group) => ({ ...group, changes: group.changes.filter((change) => change.slug === slug) }))
   const oldestAt = oldestAtOf({ finished: own })
   const oldestMs = oldestAt === null ? null : Math.max(0, (input.now ?? Date.now()) - oldestAt)
@@ -408,7 +408,7 @@ function tilesNote(state: MetricsReadState, metrics: WorkMetrics | null): string
 }
 
 function readinessSectionOf(yolo: YoloState | null, project: YoloProject | undefined, workOn: boolean, finished: WorkState['finished']): ReadinessSection {
-  if (!yolo) return { known: false, empty: 'This hobkin does not say how YOLO mode stands.' }
+  if (!yolo) return { known: false, empty: 'This Hobkin does not say how YOLO mode stands.' }
   if (!project) return { known: false, empty: 'YOLO mode has not looked at this project yet.' }
   return {
     known: true,

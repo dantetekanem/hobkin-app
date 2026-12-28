@@ -55,7 +55,7 @@ export function cardActionsToPost(root, now = Date.now()) {
 /** The line a card told this merge in, if it did, with `posted` set once Chat has it. `follows` names the merge as `{ slug, item }`. */
 export const cardActionFor = (root, { slug, item }) => readLog(root).findLast(({ follows }) => follows?.slug === slug && follows?.item === item);
 
-/** The merge's line with what followed it. A `tone` of its own, as a close that failed has, makes it hobkin's notice in that tone. */
+/** The merge's line with what followed it. A `tone` of its own, as a close that failed has, makes it Hobkin's notice in that tone. */
 export const followCardAction = (root, id, { line, tone }) => append(root, { id, line, followed: true, ...(tone ? { tone } : {}) });
 
 /** Everything the user did from a card, oldest first, for counting what got done. */

@@ -77,7 +77,7 @@ test('pi and npm are found on the PATH, then where pnpm, npm and Homebrew put th
   ])
 })
 
-test("hobkin's own Node is looked in after the usual places and before the host's Node, so its npm and the Pi it installs are found", (t) => {
+test("Hobkin's own Node is looked in after the usual places and before the host's Node, so its npm and the Pi it installs are found", (t) => {
   const folder = temporaryDirectory(t)
   const own = join(folder, 'hobkin', 'client', 'node', 'bin')
   const npm = executable(own, 'npm')
@@ -90,12 +90,12 @@ test("hobkin's own Node is looked in after the usual places and before the host'
   assert.equal(findProgram('pi', { path: '', places }), pi)
 })
 
-test('the prompt for a coding agent names every place hobkin looks for programs', () => {
+test('the prompt for a coding agent names every place Hobkin looks for programs', () => {
   const prompt = agentPrompt({ installed: false, version: null, pinned: PIN, matches: false, canInstall: false, installCommand: COMMAND, packages: none() }, null)
   for (const place of programPlaces('~').filter((place) => place !== dirname(process.execPath))) assert.ok(prompt.includes(place), place)
 })
 
-test('the pin is the Pi version hobkin runs on, from its package.json', () => {
+test('the pin is the Pi version Hobkin runs on, from its package.json', () => {
   const manifest = JSON.parse(readFileSync(fileURLToPath(import.meta.resolve('hobkin/package.json')), 'utf8')) as { peerDependencies: Record<string, string> }
   assert.equal(pinnedPi(), manifest.peerDependencies['@earendil-works/pi-coding-agent'])
 })
@@ -248,7 +248,7 @@ test('a package installs by its name, through the Pi found, and a name not in th
   await installPackage('pi-extended-teams', { findPi: () => PI, run })
   assert.deepEqual(calls.map(({ program, args, timeout }) => [program, args, timeout]), [[PI, ['install', sourceOf('pi-extended-teams')], 300000]])
 
-  await assert.rejects(installPackage('npm:evil-package', { findPi: () => PI, run }), /not one of the Pi packages hobkin sets up/)
+  await assert.rejects(installPackage('npm:evil-package', { findPi: () => PI, run }), /not one of the Pi packages Hobkin sets up/)
   await assert.rejects(installPackage('pi-extended-teams', { findPi: () => null, run }), /Pi is not installed yet/)
   assert.equal(calls.length, 1)
 })
@@ -345,7 +345,7 @@ test('with Pi or npm missing, the setup asks the login shell for its PATH again 
   assert.equal(failing.installed, false)
 })
 
-test('a host started with the default options installs nothing, and hobkin cannot ask it to', async (t) => {
+test('a host started with the default options installs nothing, and Hobkin cannot ask it to', async (t) => {
   const host = await hostFor(t, { piSetup: async () => fakeSetup })
   const client = await Client.connect(host)
   afterTest(t, () => client.close())
@@ -365,7 +365,7 @@ test('a host started with the default options installs nothing, and hobkin canno
   assert.equal(COMMANDS['setup.install-package'].outside, true)
   assert.equal(COMMANDS['setup.install-node'].outside, true)
 
-  // hobkin's own client tool lists none of them and refuses to run one, so a Node is only ever installed on the user's press.
+  // Hobkin's own client tool lists none of them and refuses to run one, so a Node is only ever installed on the user's press.
   const ran: string[] = []
   const tool = createClientTool({ run: async (name) => (ran.push(name), { ok: true, value: null }) })
   const listed = JSON.stringify((await tool.execute('1', { action: 'list' })).details)

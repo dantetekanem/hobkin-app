@@ -2,8 +2,8 @@
  * The user's questions of every AI review (spec 058, from spec 049): do tests cover the change, were tests added or
  * changed to prove it, does it risk the deploy or data, would a regression show in the monitoring, and how fast it
  * rolls back. Each is a whole number from 1 to 10 with a line of evidence. With them: the kind of change, what proof is
- * still missing, the general rate and the floors by hobkin's own formula when they can be worked out, the commit they
- * were made at, and who made them: the change review, or hobkin's own scored run. Read without trust, so a window can
+ * still missing, the general rate and the floors by Hobkin's own formula when they can be worked out, the commit they
+ * were made at, and who made them: the change review, or Hobkin's own scored run. Read without trust, so a window can
  * take them from any host.
  */
 import { MAX_REQUIREMENTS, requirementWindow } from '../../packages/change-review/src/decision.ts'
@@ -11,11 +11,11 @@ import { cleanProse } from './prose.ts'
 
 export { MAX_REQUIREMENTS }
 
-/** The five questions, in the order hobkin asks them (`CRITERIA` in hobkin's `classified.mjs`). */
+/** The five questions, in the order Hobkin asks them (`CRITERIA` in Hobkin's `classified.mjs`). */
 export const NEED_NAMES = ['coverage', 'proof', 'safety', 'visibility', 'rollback'] as const
 export type NeedName = (typeof NEED_NAMES)[number]
 
-/** The kinds of change hobkin names (`KINDS` in hobkin's `classified.mjs`). */
+/** The kinds of change Hobkin names (`KINDS` in Hobkin's `classified.mjs`). */
 export const NEED_KINDS = ['performance', 'bug-fix', 'state-machine', 'package-update', 'small-change', 'feature', 'unclear'] as const
 export type NeedKind = (typeof NEED_KINDS)[number]
 
@@ -71,15 +71,15 @@ export interface ReviewNeeds {
   scores: Partial<Record<NeedName, NeedScore>>
   /** What proof is still wanted, in a line. */
   missing?: string
-  /** hobkin's general rate of the five, only when all five are there. */
+  /** Hobkin's general rate of the five, only when all five are there. */
   rate?: number
-  /** The answers under hobkin's floor for them, which hold the change whatever the rate: each with the number it needs. */
+  /** The answers under Hobkin's floor for them, which hold the change whatever the rate: each with the number it needs. */
   floors?: { name: NeedName; score: number; needs: number }[]
   /** The full commit they were made at. */
   head: string
   /** When that is another commit than the one their row or status is at, the words that say which. */
   atOtherCommit?: string
-  /** Who made them: this change review, from its Reviewer's one answer, or hobkin's own scored run. */
+  /** Who made them: this change review, from its Reviewer's one answer, or Hobkin's own scored run. */
   by: 'change-review' | 'hobkin'
   /** When they were made, as an ISO time. */
   at?: string
@@ -89,7 +89,7 @@ export interface ReviewNeeds {
   decision?: ProofDecision
 }
 
-/** The most characters a line of evidence, or of what is missing, has: hobkin's own limit. */
+/** The most characters a line of evidence, or of what is missing, has: Hobkin's own limit. */
 export const NEED_LINE_LIMIT = 400
 
 const COMMIT = /^[0-9a-f]{40}$/
@@ -104,7 +104,7 @@ const MAX_BLOCKING_REASONS = 100
 
 const record = (value: unknown): Record<string, unknown> | undefined => (value != null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined)
 const isScore = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 1 && (value as number) <= 10
-/** Prose as one clean line within hobkin's limit: what can be cleaned is, and nothing else is lost with it. */
+/** Prose as one clean line within Hobkin's limit: what can be cleaned is, and nothing else is lost with it. */
 const lineOf = (value: unknown): string => cleanProse(value, NEED_LINE_LIMIT)
 const isName = (value: unknown): value is NeedName => NEED_NAMES.includes(value as NeedName)
 

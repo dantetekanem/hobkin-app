@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { Type } from 'typebox';
 import { callBridge } from './bridge.mjs';
 
-/** The path hobkin loads with `--extension` into a native routine run (`namingExtensions` in `harnesses.mjs`). */
+/** The path Hobkin loads with `--extension` into a native routine run (`namingExtensions` in `harnesses.mjs`). */
 export const quietExtension = fileURLToPath(import.meta.url);
 
 const description = readFileSync(new URL('../prompts/quiet-tool.md', import.meta.url), 'utf8').trim();

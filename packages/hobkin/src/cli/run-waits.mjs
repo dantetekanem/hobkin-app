@@ -1,6 +1,6 @@
 /**
  * A run that waits (053-run-waits): its agent calls `hobkin_wait` (`wait-extension.mjs`), ends its turn, and the run
- * ends as `waiting`, holding no process and no place. At its time hobkin starts it again on its own session with its
+ * ends as `waiting`, holding no process and no place. At its time Hobkin starts it again on its own session with its
  * note. This module holds the rules and the words: what a wait may ask, what the agent hears, and the follow-up for a
  * run that stopped on one of Pi's own waits instead.
  */
@@ -36,7 +36,7 @@ function nextClock(at, now) {
  */
 export function askedWait({ minutes, at, note } = {}, { now, waits, agentsOut = 0 }) {
   if (!Number.isInteger(waits)) {
-    return { refused: `This run cannot wait: hobkin ends it when this turn ends. So ${FINISH}.` };
+    return { refused: `This run cannot wait: Hobkin ends it when this turn ends. So ${FINISH}.` };
   }
   if (waits >= MOST_WAITS) {
     return { refused: `This run has waited ${MOST_WAITS} times, the most one run may. Do not wait again: ${FINISH}.` };
@@ -53,7 +53,7 @@ export function askedWait({ minutes, at, note } = {}, { now, waits, agentsOut = 
 
   const wait = { until: iso(until), note: note.trim(), askedAt: iso(now) };
   const minutesAway = minutesWord(Math.round((until - now) / 60000));
-  const text = `hobkin will start you again on this session at ${clockTime(until)}, ${minutesAway} from now, and give you your note. `
+  const text = `Hobkin will start you again on this session at ${clockTime(until)}, ${minutesAway} from now, and give you your note. `
     + 'End your turn now with one short line saying you are waiting and until when. Do not sleep, poll or schedule anything for it.';
   return { wait, text };
 }
@@ -75,16 +75,16 @@ function timeAsked({ minutes, at }, now) {
   return { until };
 }
 
-/** What a run that waited is told when hobkin starts it again: the time it asked for, its note and how long it has been. */
+/** What a run that waited is told when Hobkin starts it again: the time it asked for, its note and how long it has been. */
 export function resumeNote(wait, now) {
   const since = Math.max(0, Math.round((now - Date.parse(wait.askedAt)) / 60000));
-  return `You asked hobkin to wait until ${clockTime(Date.parse(wait.until))} and then carry on with this note:\n\n${wait.note}\n\n`
-    + `hobkin started you again on your own session ${minutesWord(since)} after you asked. Carry on from your note. `
+  return `You asked Hobkin to wait until ${clockTime(Date.parse(wait.until))} and then carry on with this note:\n\n${wait.note}\n\n`
+    + `Hobkin started you again on your own session ${minutesWord(since)} after you asked. Carry on from your note. `
     + 'End as any run ends, with your report, or wait again with hobkin_wait if the work still needs it.';
 }
 
 /**
- * The one follow-up for a run that stopped on Pi's own wait. Those wait inside the Pi process, which hobkin closes when
+ * The one follow-up for a run that stopped on Pi's own wait. Those wait inside the Pi process, which Hobkin closes when
  * the turn ends, so nothing would wake the agent. A run that can wait is pointed at `hobkin_wait`, and one that cannot is
  * told to finish.
  */
@@ -94,7 +94,7 @@ export function piWaitNote(tools, canWait) {
       + 'To watch something a command can check, such as CI, use hobkin_schedule instead when you have it, and end your turn. If nothing needs to wait, finish now with your report.'
     : `This run cannot wait, so ${FINISH}.`;
   return `You stopped on ${tools.join(' and ')}. Pi's own waits live inside this Pi process, `
-    + 'and hobkin closes that process when your turn ends, so nothing would wake you. '
+    + 'and Hobkin closes that process when your turn ends, so nothing would wake you. '
     + `If you scheduled something with schedule_task, cancel it with cancel_scheduled_task. ${instead}`;
 }
 

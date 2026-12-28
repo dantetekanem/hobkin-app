@@ -31,7 +31,7 @@ function saying(entry: Entry): string {
   }
 }
 
-/** What a row's Copy puts on the clipboard: a reply's words as hobkin wrote them. No other row offers one. */
+/** What a row's Copy puts on the clipboard: a reply's words as Hobkin wrote them. No other row offers one. */
 export function copyOf(entry: Entry): string | null {
   const isReply = entry.kind === 'message' && entry.role === 'assistant'
   if (!isReply) return null
@@ -40,7 +40,7 @@ export function copyOf(entry: Entry): string | null {
   return hasWords ? entry.text : null
 }
 
-/** A reply still held live: being written, or finished and waiting for hobkin to store it. Its blocks do the moving. */
+/** A reply still held live: being written, or finished and waiting for Hobkin to store it. Its blocks do the moving. */
 export const isLive = (entry: Entry) => entry.key.startsWith('live:')
 
 /** The builder appends live replies and sent messages after history. Keep them together even before the first word. */

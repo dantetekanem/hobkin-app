@@ -1,6 +1,6 @@
 /**
  * pi-autoresearch's way of writing numbers, durations and timings (`formatNum`, `formatDuration` and `timingSummary` in
- * its `extensions/pi-autoresearch`), so hobkin's rows and dashboard read as its own (_specs/080-autoresearch). Pure.
+ * its `extensions/pi-autoresearch`), so Hobkin's rows and dashboard read as its own (_specs/080-autoresearch). Pure.
  */
 
 /** pi's theme colors as pi-autoresearch uses them, which the window maps onto its own. */
@@ -47,7 +47,7 @@ export function formatDuration(seconds: number): string {
   return `${Math.floor(total / 3600)}h ${Math.floor(total / 60) % 60}m ${total % 60}s`
 }
 
-/** A loop's timing, in seconds, as hobkin keeps it from pi-autoresearch's `ExperimentTiming`. */
+/** A loop's timing, in seconds, as Hobkin keeps it from pi-autoresearch's `ExperimentTiming`. */
 export interface LoopTiming {
   loop?: number
   run: number

@@ -114,7 +114,7 @@ test('any machine not revoked takes a job for any project, and a job for an unkn
 
   assert.deepEqual(place(job('job-a', { project: '/work/private' }), machines, []), { kind: 'send', machine: 'vm1' });
   assert.deepEqual(place(job('job-a', { project: '/work/private', pin: 'vm1' }), machines, []), { kind: 'send', machine: 'vm1' });
-  assert.deepEqual(place(job('job-a', { pin: 'ghost' }), machines, []), { kind: 'refuse', reason: 'No machine named ghost is paired with this hobkin.' });
+  assert.deepEqual(place(job('job-a', { pin: 'ghost' }), machines, []), { kind: 'refuse', reason: 'No machine named ghost is paired with this Hobkin.' });
   assert.deepEqual(place(job('job-a', { pin: 'old' }), machines, []), { kind: 'refuse', reason: 'old was revoked on 2026-12-02 13:05 UTC and takes no new jobs.' });
   assert.deepEqual(place(job('job-a'), machinesOf([machine('old', { revokedAt: T0 })]), []),
     { kind: 'refuse', reason: 'No paired machine takes new jobs. Pair one with hobkin pool pair --ssh <address>.' });

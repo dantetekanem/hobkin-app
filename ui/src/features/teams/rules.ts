@@ -13,7 +13,7 @@ export interface ShownTeamsAgent extends TeamsAgent {
   id: string
 }
 
-/** What is still out first, then what hobkin cannot tell, then how the rest ended. */
+/** What is still out first, then what Hobkin cannot tell, then how the rest ended. */
 const ORDER: readonly TeamsAgentState[] = ['running', 'queued', 'unknown', 'failed', 'done']
 
 /** The agents of these runs, running ones first, each state in the order they were started. A run listed twice counts once. */
@@ -42,7 +42,7 @@ export function firstLine(task: string): string {
 
 /**
  * Where it stands, and the time that goes with it: since when a running or queued agent has been out, when a finished
- * or failed one ended, and none for one whose end hobkin never saw.
+ * or failed one ended, and none for one whose end Hobkin never saw.
  */
 export function standing(agent: TeamsAgent, now: number): { word: TeamsAgentState; note?: string; time: Stamp | null } {
   const ended = agent.state === 'done' || agent.state === 'failed'
@@ -59,10 +59,10 @@ export function stampText(time: Stamp | null): string {
   return time.date ? `${time.date} ${time.time}` : time.time
 }
 
-/** When it started, as a row writes it, or nothing when hobkin did not see it start. */
+/** When it started, as a row writes it, or nothing when Hobkin did not see it start. */
 export const startText = (agent: TeamsAgent, now: number): string => stampText(stampOf(agent.startedAt, now))
 
-/** When it finished or failed, or nothing while it is out or when hobkin never saw it end. */
+/** When it finished or failed, or nothing while it is out or when Hobkin never saw it end. */
 export function endText(agent: TeamsAgent, now: number): string {
   const ended = agent.state === 'done' || agent.state === 'failed'
   return ended ? stampText(stampOf(agent.endedAt, now)) : ''

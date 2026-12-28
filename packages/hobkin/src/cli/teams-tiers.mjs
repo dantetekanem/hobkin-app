@@ -9,7 +9,7 @@ import { resolveDataRoot } from './migration/admission.mjs';
 import { slotBinding, slotRoles, tierNames } from './tiers.mjs';
 
 /**
- * Which of pi-extended-teams' tiers each of hobkin's drives, paired by what the work is for (the user, 2026-11-25:
+ * Which of pi-extended-teams' tiers each of Hobkin's drives, paired by what the work is for (the user, 2026-11-25:
  * "i also need a way to replicate the agent tiers into pi-extended-team tiers. so they share the same").
  */
 export const teamsTiersOf = {
@@ -278,7 +278,7 @@ export function reconcileTeamsTiers(root, file, wanted, previous, rebound, expec
     try {
       postClientNotice(root, {
         key: `teams-tiers:${version ?? 'none'}`,
-        line: `hobkin cannot keep pi-extended-teams' tiers equal to its own: ${pathAsShown(file)} ${result.problem}, so it was left as it is.`,
+        line: `Hobkin cannot keep pi-extended-teams' tiers equal to its own: ${pathAsShown(file)} ${result.problem}, so it was left as it is.`,
         tone: 'blocked',
       });
     } catch {
@@ -290,9 +290,9 @@ export function reconcileTeamsTiers(root, file, wanted, previous, rebound, expec
 }
 
 /**
- * Keeps pi-extended-teams' tiers equal to hobkin's while hobkin runs: on its first tick, and on any tick after
- * `config.json` changed the model or level a tier runs on. A tier the user changes in teams stays so until hobkin's
- * own changes. A file hobkin cannot make sense of is left alone and told once in Chat, and tried again when it changes.
+ * Keeps pi-extended-teams' tiers equal to Hobkin's while Hobkin runs: on its first tick, and on any tick after
+ * `config.json` changed the model or level a tier runs on. A tier the user changes in teams stays so until Hobkin's
+ * own changes. A file Hobkin cannot make sense of is left alone and told once in Chat, and tried again when it changes.
  */
 export class TeamsTiers {
   constructor({ root, home }) {
@@ -316,7 +316,7 @@ export class TeamsTiers {
     try {
       wanted = teamsTiers(loadConfig(this.root));
     } catch {
-      // A configuration that cannot be read just now leaves teams' tiers as hobkin last wrote them.
+      // A configuration that cannot be read just now leaves teams' tiers as Hobkin last wrote them.
       return;
     }
     if (!this.blocked && JSON.stringify(wanted) === JSON.stringify(this.keptTiers)) return;

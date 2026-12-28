@@ -267,7 +267,7 @@ test('a note kept in the code view leaves its lines selected, so the next questi
   memory.getState().setDraft(sample, { intent: 'question', text: 'Why two calls?' })
   session.getState().saveNote()
   assert.equal(session.getState().selection, lines)
-  // What the input does after a question went to hobkin: the next one starts on the same lines.
+  // What the input does after a question went to Hobkin: the next one starts on the same lines.
   session.getState().startNote('question')
   assert.deepEqual(session.getState().editor?.target, lines)
 })

@@ -84,23 +84,23 @@ test('with a search the page shows what was found, ranked, past ones too, and th
 
 test('a row says who added it, where, who changed it and when, in plain words', () => {
   const words = (fields: Partial<MemoryEntry>) => fromWords({ name: 'm', ...fields }, { now: NOW, timeZone: 'UTC' })
-  // Only the user's own add reads "From you". The main chat saving the user's words is hobkin's add, in Chat.
-  assert.equal(words({ added: { at: '2026-11-02T10:00:00Z', by: { kind: 'main' } }, source: { kind: 'chat', said: 'Remember Sam is my partner' } }), 'From hobkin, in Chat, Nov 2')
+  // Only the user's own add reads "From you". The main chat saving the user's words is Hobkin's add, in Chat.
+  assert.equal(words({ added: { at: '2026-11-02T10:00:00Z', by: { kind: 'main' } }, source: { kind: 'chat', said: 'Remember Sam is my partner' } }), 'From Hobkin, in Chat, Nov 2')
   assert.equal(
     words({ added: { at: '2026-11-15T18:18:48Z', by: { kind: 'outside', title: 'Claude Code' } }, changed: { at: '2026-11-20T09:02:00Z', by: { kind: 'main' } }, source: { kind: 'remember' } }),
-    'From another session (Claude Code), Nov 15 · changed by hobkin, Nov 20',
+    'From another session (Claude Code), Nov 15 · changed by Hobkin, Nov 20',
   )
   // Another session is never "you", whatever it is called.
   assert.equal(words({ added: { at: '2026-11-16T10:00:00Z', by: { kind: 'outside', title: 'you' } }, source: { kind: 'remember', said: 'I like tea' } }), 'From another session (you), Nov 16')
   assert.equal(words({ added: { at: '2026-11-16T10:00:00Z', by: { kind: 'outside' } } }), 'From another session, Nov 16')
   assert.equal(words({ added: { at: '2026-11-03T09:00:00Z', by: { kind: 'user' } }, source: { kind: 'window' } }), 'From you, Nov 3')
-  assert.equal(words({ added: { at: '2026-11-04T09:00:00Z', by: { kind: 'main' } } }), 'From hobkin, Nov 4')
+  assert.equal(words({ added: { at: '2026-11-04T09:00:00Z', by: { kind: 'main' } } }), 'From Hobkin, Nov 4')
   assert.equal(words({ added: { at: '2026-11-05T09:00:00Z', by: { kind: 'hobkin', id: 'h1', title: 'Trip planner' } } }), 'From Trip planner, Nov 5')
   assert.equal(words({ added: { at: '2026-11-05T09:00:00Z', by: { kind: 'hobkin', id: 'h1', title: 'Trip planner' } }, source: { kind: 'chat', said: 'Train under 600 km' } }), 'From Trip planner, Nov 5')
   assert.equal(words({ added: { at: '2026-11-06T09:00:00Z', by: { kind: 'suggested', title: 'Morning check' } } }), 'Suggested by Morning check, Nov 6')
   assert.equal(words({ added: { at: '2025-12-30T09:00:00Z', by: { kind: 'user' } }, changed: { at: '2026-01-02T09:00:00Z', by: { kind: 'user' } } }), 'From you, Dec 30, 2025 · changed by you, Jan 2')
   // A change that is the add itself says nothing more.
-  assert.equal(words({ added: { at: '2026-11-07T09:00:00Z', by: { kind: 'main' } }, changed: { at: '2026-11-07T09:00:00Z', by: { kind: 'main' } } }), 'From hobkin, Nov 7')
+  assert.equal(words({ added: { at: '2026-11-07T09:00:00Z', by: { kind: 'main' } }, changed: { at: '2026-11-07T09:00:00Z', by: { kind: 'main' } } }), 'From Hobkin, Nov 7')
   assert.equal(words({}), null)
 })
 

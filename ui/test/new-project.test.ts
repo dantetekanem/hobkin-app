@@ -30,7 +30,7 @@ test('the folder line says one thing for each state of what is typed', () => {
   assert.equal(folderLine(formFor({ folder: '  ', found: null })), 'Type a folder, or choose one with Open.')
   assert.equal(folderLine(formFor({ found: null })), 'Looking…')
   assert.equal(folderLine(formFor({ found: { git: true } })), 'A git repository. It would be called app.')
-  assert.equal(folderLine(formFor({ found: { git: false } })), 'No git repository yet: hobkin starts one when you add it. It would be called app.')
+  assert.equal(folderLine(formFor({ found: { git: false } })), 'No git repository yet: Hobkin starts one when you add it. It would be called app.')
   assert.equal(folderLine(formFor({ found: { found: 'missing', folder: null, name: null } })), 'There is no folder there.')
   assert.equal(folderLine(formFor({ found: { found: 'file' } })), 'That is a file, not a folder.')
   assert.equal(folderLine(formFor({ found: { known: { slug: 'app', name: 'app', state: 'chosen' } } })), 'Work already has this folder as app, taken.')
@@ -63,7 +63,7 @@ test('the kind follows the folder until the user picks, and either kind can be p
   assert.equal(kindOf(plainFolder), 'goal')
   assert.equal(kindOf(formFor({ found: null })), 'code', 'before the look, a repository is the usual case')
   assert.equal(kindOf({ ...repository, picked: 'goal' }), 'goal', 'a pick stays')
-  assert.equal(kindOf({ ...plainFolder, picked: 'code' }), 'code', 'hobkin starts a repository in a folder that has none')
+  assert.equal(kindOf({ ...plainFolder, picked: 'code' }), 'code', 'Hobkin starts a repository in a folder that has none')
   assert.notEqual(kindLine(repository), kindLine({ ...repository, picked: 'goal' }))
 })
 

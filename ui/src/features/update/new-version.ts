@@ -9,7 +9,7 @@ export interface NewVersionDeps {
 }
 
 /**
- * Tells `show` of a new version of hobkin the host found on GitHub (`077-new-version`): at once, and each time `every`
+ * Tells `show` of a new version of Hobkin the host found on GitHub (`077-new-version`): at once, and each time `every`
  * asks again. Each version shows once, and again when what stands in the way of it changes. A read that fails shows
  * nothing, and the next ask tries again. Returns how to stop.
  */

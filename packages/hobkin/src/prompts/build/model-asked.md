@@ -1,4 +1,4 @@
-## A model hobkin sent back for
+## A model Hobkin sent back for
 
 `work.item.modelAsked` is set: your branch is finished and its review has scored it, but it changes a state machine no model covers. `work.item.modelAsked.machines` names each machine and the files of it your branch changes. Nothing else is built in this run:
 

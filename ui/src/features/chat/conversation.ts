@@ -7,7 +7,7 @@ import { runName, withRuns, type PlacedRun, type RunsRow } from '../schedules/ru
 import { readDigest, type Digest } from './digest.ts'
 import type { OutboxEntry } from './outbox.ts'
 
-/** Something said in the conversation: by the user, by hobkin, or by an extension (`note`). */
+/** Something said in the conversation: by the user, by Hobkin, or by an extension (`note`). */
 export interface MessageEntry {
   kind: 'message'
   key: string
@@ -20,11 +20,11 @@ export interface MessageEntry {
   images?: number
   screenCaptureFrames?: number
   audioNotes?: AudioNoteAttachment[]
-  /** `writing`: the reply is still arriving. `queued`: sent, and hobkin has not taken it yet. */
+  /** `writing`: the reply is still arriving. `queued`: sent, and Hobkin has not taken it yet. */
   state?: 'writing' | 'queued'
 }
 
-/** A line hobkin posts by itself. `system` is about something the user did, such as stopping a turn. */
+/** A line Hobkin posts by itself. `system` is about something the user did, such as stopping a turn. */
 export interface NoticeEntry {
   kind: 'notice'
   key: string
@@ -38,7 +38,7 @@ export interface NoticeEntry {
   reviewMerged?: true
   /** A memory an agent changed (`057-shared-memory`): the chat offers Undo and See. An older host sends none. */
   memory?: MemoryNote
-  /** A digest from hobkin's desk (075-chief-of-staff S4): one row that opens to the lines it held. An older hobkin sends none. */
+  /** A digest from Hobkin's desk (075-chief-of-staff S4): one row that opens to the lines it held. An older Hobkin sends none. */
   digest?: Digest
 }
 
@@ -194,7 +194,7 @@ function newEntry(message: ChatMessage): Entry {
   const shell = shellFields(message)
   if (shell) return { kind: 'shell', key: message.id, ...shell, text: shell.output, at, outcome: shell.cancelled ? 'cancelled' : shell.exitCode === null ? 'unknown' : shell.exitCode === 0 ? 'success' : 'failed' }
   if (message.role === 'notice' || message.role === 'system') {
-    // hobkin's notice that a review is ready names it; the shared message type does not declare the field.
+    // Hobkin's notice that a review is ready names it; the shared message type does not declare the field.
     const { review, reviewMerged } = message as { review?: unknown; reviewMerged?: unknown }
     const mergedName = typeof review === 'string' && reviewMerged === true
       ? /^The (?:change )?review of (.+?) is ready[.:]/.exec(message.content)?.[1] ?? review
@@ -327,7 +327,7 @@ export function createConversationBuilder(): (input: ConversationInput) => DayGr
     const place = dayPlacer(days, history.calendar, days.at(-1))
     for (const reply of live?.replies ?? []) {
       const entry = liveEntryOf(reply)
-      // Nothing is drawn before the first word: the line above the input already says hobkin is at work.
+      // Nothing is drawn before the first word: the line above the input already says Hobkin is at work.
       if (entry) place(entry, now)
     }
     // What waits for a running turn shows above the input until the model reads it (`QueuedRows`).

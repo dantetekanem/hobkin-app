@@ -22,5 +22,5 @@ export function inspectActionRow(row:WaitingRow): ActionWindowRow | null {
   const links=change?.url?[{label:change.label,url:change.url},...row.links.filter(link=>link.url!==change.url)]:row.links
   const detail = row.item?.evidenceReview && row.changed ? row.changed : row.item?.tldr ?? row.question.tldr ?? ''
   return {id:row.id, kind:row.kind, source:answer.by, target:answer.by === 'decision' ? answer.id : answer.cardId,
-    status:'waiting',title:decisionBrief(row).call,from:row.from,question:row.item?.question??row.question.question,detail,references,review:Boolean(review),links:links.map(({label,url})=>({label,url})),choices:offer.choices.map(({value,label})=>({value,label})),typed:offer.words,dismiss:canDismiss(row),localTest:Boolean(localTestGuides(row.item?.answerTo)),discuss:true}
+    status:'waiting',title:decisionBrief(row).call,from:row.question.from,question:row.item?.question??row.question.question,detail,references,review:Boolean(review),links:links.map(({label,url})=>({label,url})),choices:offer.choices.map(({value,label})=>({value,label})),typed:offer.words,dismiss:canDismiss(row),localTest:Boolean(localTestGuides(row.item?.answerTo)),discuss:true}
 }

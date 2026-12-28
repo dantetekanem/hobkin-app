@@ -2,7 +2,7 @@ import type { FinishedChange } from '#shared/protocol/work.ts'
 import type { HobkinChoice } from './actions.ts'
 
 /**
- * What a row's "⋯" menu lists (_specs/066-work-one-list): every choice hobkin gave the change, in its words and
+ * What a row's "⋯" menu lists (_specs/066-work-one-list): every choice Hobkin gave the change, in its words and
  * order, with Review first when none of them opens the change, and a way to reply last. Pure, so it is tested without a window.
  */
 
@@ -12,7 +12,7 @@ export interface MenuItem {
   id: string
   kind: MenuKind
   label: string
-  /** What hobkin carries out, for a choice and for Close without merging. */
+  /** What Hobkin carries out, for a choice and for Close without merging. */
   choice?: Exclude<HobkinChoice, 'review' | 'changes'>
   /** Cannot be taken back: the menu marks it. Close without merging also asks twice. */
   destructive?: boolean

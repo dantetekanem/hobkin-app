@@ -2,7 +2,7 @@ import type { IssueWork } from '../protocol.ts'
 import type { FinishedGroupName, WorkState } from '#shared/protocol/work.ts'
 
 /**
- * What an issue on the GitHub page says once hobkin has work filed for it: a chip with what that work waits on, in
+ * What an issue on the GitHub page says once Hobkin has work filed for it: a chip with what that work waits on, in
  * plain words, and the place on the Work screen where the user can act on it. A chip leads somewhere only when the
  * Work screen shows the item now, and one with nowhere to go never reads as a call to act. Pure, so it is tested
  * without a window. Specs: 011-work, 024-github.
@@ -20,7 +20,7 @@ export interface IssueChip {
 /** Where the Work screen shows an item now: in the queue, as a finished card in one of its groups, or among what the user said yes to that is merging. */
 export type WorkPlace = { on: 'queue' } | { on: 'card'; group: FinishedGroupName } | { on: 'merging' } | null
 
-/** Where the Work screen shows hobkin's item `slug:item` now, read from the work it draws. Null before it says anything, or where it shows nothing. */
+/** Where the Work screen shows Hobkin's item `slug:item` now, read from the work it draws. Null before it says anything, or where it shows nothing. */
 export function placeOnWork(work: WorkState | null, slug: string, item: string): WorkPlace {
   if (!work) return null
   const key = `${slug}:${item}`
@@ -47,7 +47,7 @@ const STANDINGS: Record<string, { label: string; tone: ChipTone }> = {
   // Finished on its branch, and no card shows it now: one that lands with another branch, for one.
   branch: { label: 'Finished', tone: 'quiet' },
   pr: { label: 'PR open', tone: 'ok' },
-  // A merge is the work done, and hobkin closes the issue as it merges, or, on a project that deploys, once a deploy that carries it held (`MERGED_UNTIL_DEPLOYED`).
+  // A merge is the work done, and Hobkin closes the issue as it merges, or, on a project that deploys, once a deploy that carries it held (`MERGED_UNTIL_DEPLOYED`).
   merged: { label: 'Done', tone: 'ok' },
   done: { label: 'Done', tone: 'ok' },
   declined: { label: 'Declined', tone: 'quiet' },
@@ -65,8 +65,8 @@ const MERGED_UNTIL_DEPLOYED: Record<string, { label: string; tone: ChipTone }> =
 }
 
 /**
- * hobkin files an issue once more, as a follow-up of its own, once the work it filed for it last is finished: on a branch, in a PR, merged,
- * done, declined or dropped (`addIssue` with `again` in hobkin's `work/issues.mjs`). While that work is in the queue, running or waiting, it refuses.
+ * Hobkin files an issue once more, as a follow-up of its own, once the work it filed for it last is finished: on a branch, in a PR, merged,
+ * done, declined or dropped (`addIssue` with `again` in Hobkin's `work/issues.mjs`). While that work is in the queue, running or waiting, it refuses.
  */
 const FINISHED = new Set(['branch', 'pr', 'merged', 'done', 'declined', 'dropped'])
 /** Of those, the work that is over. On a branch or in a PR it still waits for the user's yes, which its chip leads to. */
@@ -82,7 +82,7 @@ export type IssueMenuItem = 'add' | 'again' | 'work' | 'pr' | 'github' | 'close'
 
 /**
  * Everything an issue's row can do, for its ⋯ menu, in order: file it, or have it worked on again; go to its work on the Work screen or
- * to its PR; open it on GitHub; close it. `added`: the user added it in this window and the host has not said which item hobkin filed.
+ * to its PR; open it on GitHub; close it. `added`: the user added it in this window and the host has not said which item Hobkin filed.
  */
 export function issueMenu(work: IssueWork | null | undefined, { added, onWork, pr }: { added: boolean; onWork: boolean; pr: boolean }): IssueMenuItem[] {
   const items: IssueMenuItem[] = []
@@ -94,7 +94,7 @@ export function issueMenu(work: IssueWork | null | undefined, { added, onWork, p
   return items
 }
 
-/** Right after Add to queue, before the host says which item hobkin filed. */
+/** Right after Add to queue, before the host says which item Hobkin filed. */
 export const JUST_ADDED: IssueChip = { label: 'Added to queue', tone: 'ok', target: null }
 
 /** `place`: where the Work screen shows the item now (`placeOnWork`). `justAdded`: the user added it in this window, so while its item waits in the queue the chip says so. */

@@ -130,9 +130,9 @@ test('the areas of a large change no scout could read reach the window as one no
 
   const notices = assessments.present(target, review)!.notices
 
-  assert.ok(notices.includes('2 areas of this large change were not read by hobkin: Services · Charge and the rest (Pricing, Jobs · Retry charge and Ui · Billing). Treat them as unchecked.'), notices.join('\n'))
+  assert.ok(notices.includes('2 areas of this large change were not read by Hobkin: Services · Charge and the rest (Pricing, Jobs · Retry charge and Ui · Billing). Treat them as unchecked.'), notices.join('\n'))
 
   // When the scouts read every area, nothing is said of them: no notice limits how far the review can be trusted.
   write('scouts.json', [read('a1', 'Services · Charge'), read('a2', 'Services · Refund')])
-  assert.equal(assessments.present(target, review)!.notices.some((notice) => notice.includes('not read by hobkin')), false)
+  assert.equal(assessments.present(target, review)!.notices.some((notice) => notice.includes('not read by Hobkin')), false)
 })

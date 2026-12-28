@@ -82,8 +82,8 @@ export function WorkScreen() {
   const { work, live } = useWorkView()
   const projects = work?.projects
   const canOpenWorld = useMemo(() => worldAvailable(projects), [projects])
-  // The same agents the list under the input shows: hobkin's own with a host, the frame's sample without one.
-  // A durable hobkin is the user's own and no work of hobkin's, so it is left out here (034-durable-hobkins).
+  // The same agents the list under the input shows: Hobkin's own with a host, the frame's sample without one.
+  // A durable Hobkin is the user's own and no work of Hobkin's, so it is left out here (034-durable-hobkins).
   const listed = useRunningAgents()
   const agents = useMemo(() => listed.filter((agent) => !agent.durable), [listed])
   // What each part of the page reads of work mode, each held while it says the same.
@@ -336,7 +336,7 @@ const AtWork = memo(function AtWork({
 })
 
 /**
- * How many work agents may run at once: hobkin's own setting, as `hobkin work agents` sets it, from one to hobkin's
+ * How many work agents may run at once: Hobkin's own setting, as `hobkin work agents` sets it, from one to Hobkin's
  * most, with the same control as Settings. Running agents finish as they are.
  */
 const AgentsAtOnce = memo(function AgentsAtOnce({ allowed, most, live }: { allowed: number; most: number; live: boolean }) {
@@ -470,7 +470,7 @@ const Header = memo(function Header({
         </div>
       ) : null}
       {said?.tone === 'refused' ? <SaidLine tone="refused">{said.text}</SaidLine> : null}
-      {live ? null : <p className="text-[12px] text-muted-foreground">Sample data. No host is running, so nothing here reaches hobkin.</p>}
+      {live ? null : <p className="text-[12px] text-muted-foreground">Sample data. No host is running, so nothing here reaches Hobkin.</p>}
     </header>
   )
 })
@@ -517,7 +517,7 @@ function FolderQuestion({ onStart, onCancel }: { onStart: (folder: string) => vo
   return (
     <div className="flex max-w-[560px] flex-col gap-1.5">
       <label htmlFor="work-folder" className="text-[13.5px] font-medium">
-        Start from which folder? hobkin looks there for projects to propose.
+        Start from which folder? Hobkin looks there for projects to propose.
       </label>
       <div className="flex items-center gap-2">
         <input

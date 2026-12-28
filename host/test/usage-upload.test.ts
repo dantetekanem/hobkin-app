@@ -22,7 +22,7 @@ async function run(root: string, where: { live: boolean; real: boolean }, name: 
 
 const realHome = { live: true, real: true }
 
-test("on a live host's real home Settings reads and sets hobkin's own upload setting", async (t) => {
+test("on a live host's real home Settings reads and sets Hobkin's own upload setting", async (t) => {
   const root = newHome(t)
 
   assert.deepEqual(await run(root, realHome, 'usage.read'), { upload: false, saves: true }, 'never asked: off')
@@ -50,7 +50,7 @@ test('any other host says it does not keep the setting, and refuses to change it
   }
 })
 
-test("through the host: Settings reads it, and hobkin's own client tool cannot change it", async (t) => {
+test("through the host: Settings reads it, and Hobkin's own client tool cannot change it", async (t) => {
   const host = await hostFor(t)
   const client = await Client.connect(host)
   afterTest(t, () => client.close())

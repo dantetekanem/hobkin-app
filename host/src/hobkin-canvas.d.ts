@@ -1,5 +1,5 @@
 /**
- * hobkin's canvas store (`src/cli/canvas.mjs`), typed here because hobkin ships plain JavaScript. The `hobkin canvas`
+ * Hobkin's canvas store (`src/cli/canvas.mjs`), typed here because Hobkin ships plain JavaScript. The `hobkin canvas`
  * command writes the same files from other processes, so what these read can change at any time. Refusals are
  * thrown Errors with a plain sentence. See _specs/035-canvas-drawings.
  */
@@ -16,7 +16,7 @@ declare module 'hobkin/src/cli/canvas.mjs' {
     key: string | null
     updatedAt: string
   }
-  /** Every canvas by owner: `main`, or a durable hobkin's id. `{}` when the store is missing or unreadable. */
+  /** Every canvas by owner: `main`, or a durable Hobkin's id. `{}` when the store is missing or unreadable. */
   export function readCanvases(root: string): Record<string, CanvasEntry>
   export function showPage(root: string, owner: string, page: { url: string; title?: string | null }): CanvasEntry
   export function drawCanvas(root: string, owner: string, drawing: { html: string; title?: string | null }): CanvasEntry

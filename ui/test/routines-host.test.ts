@@ -66,7 +66,7 @@ test('updates preserve navigation, removal closes detail, disconnect retains rea
   assert.equal(useRoutines.getState().openId, null)
 })
 
-test("Run now, the switch and new times go to hobkin, pending until it answers, and a refusal stays in hobkin's words", async () => {
+test("Run now, the switch and new times go to Hobkin, pending until it answers, and a refusal stays in Hobkin's words", async () => {
   hello()
   snapshot([routine])
   const calls: unknown[][] = []
@@ -78,20 +78,20 @@ test("Run now, the switch and new times go to hobkin, pending until it answers, 
   }) as never
   const state = () => useRoutines.getState()
 
-  // The switch shows where it is going until hobkin answers. By then its snapshot has the change.
+  // The switch shows where it is going until Hobkin answers. By then its snapshot has the change.
   let resolve!: (value: unknown) => void
   const later = new Promise<unknown>((done) => { resolve = done })
   answer = () => later
   const switching = state().setEnabled(routine.id, false)
   assert.deepEqual(state().pending, { [routine.id]: { action: 'enable', enabled: false } })
-  assert.equal(await state().changeTimes(routine.id, { at: '15:00' }), 'hobkin is still busy with this routine.')
+  assert.equal(await state().changeTimes(routine.id, { at: '15:00' }), 'Hobkin is still busy with this routine.')
   snapshot([{ ...routine, enabled: false }], [], false)
   resolve({ ok: true })
   assert.equal(await switching, null)
   assert.deepEqual(state().pending, {})
   assert.equal(data().routines[0]?.enabled, false)
 
-  // A refusal comes back in hobkin's words: by the routine for Run now and the switch, to the form for its times.
+  // A refusal comes back in Hobkin's words: by the routine for Run now and the switch, to the form for its times.
   answer = async (name) => {
     throw Error(name === 'routine.run' ? 'Routine is already running.' : 'window may contain at most 48 checks per day')
   }
@@ -106,7 +106,7 @@ test("Run now, the switch and new times go to hobkin, pending until it answers, 
     ['routine.times', { id: routine.id, window }],
   ])
 
-  // hobkin's routines never run on the sample's clock.
+  // Hobkin's routines never run on the sample's clock.
   mock.timers.tick(180_000)
   assert.equal(state().sample, null)
   assert.deepEqual(data().running, {})
@@ -223,7 +223,7 @@ test('invalid and unsupported schedule rows are reported, not replaced with samp
   assert.deepEqual(data().routines, [])
 })
 
-test("on a host the templates come from hobkin, once for each home, and a row the screen cannot draw is left out", async () => {
+test("on a host the templates come from Hobkin, once for each home, and a row the screen cannot draw is left out", async () => {
   const template = {
     id: 'job-openings', version: 1, source: 'hobkin', title: 'Roles that fit', summary: 'New openings that fit.',
     recurrence: 'Twice a week', goals: ['job'], fits: 'Someone looking for a job.', needs: ['web access'], effort: 'medium', asks: null,

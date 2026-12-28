@@ -13,7 +13,7 @@ export interface Quote {
   from: string | null
 }
 
-/** Where quotes go: `main` for hobkin's main conversation, or an agent's talk box by the agent's id (`hobkin:<id>`). */
+/** Where quotes go: `main` for Hobkin's main conversation, or an agent's talk box by the agent's id (`hobkin:<id>`). */
 export type QuoteTarget = string
 
 /** The longest slice kept whole, and how many wait for one box at most. The oldest goes first. */

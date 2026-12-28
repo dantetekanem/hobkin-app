@@ -6,7 +6,7 @@ import { paths } from './store.mjs';
 
 /**
  * Work in numbers (hobkin-client's _specs/053-work-control-room): what work mode did on each local day of a period, for
- * all projects together and for each project it took, folded from records hobkin already keeps, so the first read has
+ * all projects together and for each project it took, folded from records Hobkin already keeps, so the first read has
  * history. The client's host adds the AI reviews, which only it keeps, and answers `work.metrics` with this shape (its
  * `shared/protocol/metrics.ts`). Nothing here writes. A record that cannot be read is named in `gaps` and the rest
  * still counts. A file that does not exist yet holds nothing, so it is no gap.

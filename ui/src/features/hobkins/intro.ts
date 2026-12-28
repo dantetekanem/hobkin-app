@@ -1,5 +1,5 @@
 /**
- * Whether the New hobkin sheet has explained what a durable hobkin is. The first Command+N explains before it asks
+ * Whether the New Hobkin sheet has explained what a durable Hobkin is. The first Command+N explains before it asks
  * anything, and later ones open on the form. Kept in the window's own storage, as the first-run setup keeps its own
  * (`onboarding/first-run.ts`). See _specs/034-durable-hobkins.
  */

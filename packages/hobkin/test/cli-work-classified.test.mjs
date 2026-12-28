@@ -77,14 +77,14 @@ test('the general rate is the average cut to one decimal, and a floor holds a ch
   assert.deepEqual(dangerous.floors, [{ criterion: 'safety', score: 5, needs: 8 }]);
 });
 
-test('a model hobkin checked at the change\'s head writes the proof score\'s evidence, and one that broke caps it at 3', () => {
+test('a model Hobkin checked at the change\'s head writes the proof score\'s evidence, and one that broke caps it at 3', () => {
   const holds = { spec: '_specs/tla/WorkItem.tla', state: 'holds', run: 'held', line: 'TLC: 4 of 4 hold in 48,211 states · at 3f1a9c2' };
   const broken = { spec: '_specs/tla/ReviewQueue.tla', state: 'broken', run: 'broke', line: 'TLC: MergedAtReviewedHead breaks in 5 steps · at 3f1a9c2' };
 
   const held = scoresOf(review({}, { proof: 9 }), [holds]);
-  assert.deepEqual(held.scores.proof, { score: 9, evidence: `WorkItem.tla: ${holds.line}`, by: 'hobkin', run: 'held' }, 'the review\'s score stands, on hobkin\'s own evidence, named by its model');
+  assert.deepEqual(held.scores.proof, { score: 9, evidence: `WorkItem.tla: ${holds.line}`, by: 'hobkin', run: 'held' }, 'the review\'s score stands, on Hobkin\'s own evidence, named by its model');
   assert.deepEqual([held.rate, held.floors], [9, []]);
-  assert.equal(held.scores.safety.evidence, 'What the review saw of safety.', 'only the proof score is hobkin\'s');
+  assert.equal(held.scores.safety.evidence, 'What the review saw of safety.', 'only the proof score is Hobkin\'s');
 
   const broke = scoresOf(review({}, { proof: 9 }), [holds, broken]);
   assert.deepEqual(broke.scores.proof, { score: 3, evidence: `WorkItem.tla: ${holds.line}; ReviewQueue.tla: ${broken.line}`, by: 'hobkin', run: 'broke' });
@@ -122,7 +122,7 @@ test('a finished row carries only scores for its verified pending comparison', a
   assert.equal(itemOf(h, id).review.head, head, 'the historical grade stays recorded');
 });
 
-test('a finished row\'s proof score is hobkin\'s own once a model covering its files ran at its head', async t => {
+test('a finished row\'s proof score is Hobkin\'s own once a model covering its files ran at its head', async t => {
   const h = workspace(t);
   const spec = '---- MODULE WorkItem ----\n\\* models: app.txt\n====\n';
   mkdirSync(join(h.checkout, '_specs', 'tla'), { recursive: true });
@@ -132,7 +132,7 @@ test('a finished row\'s proof score is hobkin\'s own once a model covering its f
   const head = git(h.checkout, 'rev-parse', branch);
   const { id } = fileItem(h.root, 'api', { key: 'Fix merge', kind: 'fix', title: 'Fix merge', brief: 'Evidence and first change.' }, NOW);
   updateItem(h.root, 'api', id, { state: 'branch', branch, proof: 'The spec passes.' }, NOW);
-  // The review says TLC held, and only hobkin's own run can say that.
+  // The review says TLC held, and only Hobkin's own run can say that.
   recordGrades(h.root, 'api', id, review({ head, base: git(h.checkout, 'merge-base', 'main', head) }, { proof: 10 }));
   writeJson(join(h.root, 'proofs', 'broke', 'result.json'), {
     id: 'broke',

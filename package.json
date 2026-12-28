@@ -4,7 +4,7 @@
   "private": true,
   "license": "MIT",
   "type": "module",
-  "description": "A Mac client for hobkin: the conversation on the left, its work on the right.",
+  "description": "A Mac client for Hobkin: the conversation on the left, its work on the right.",
   "packageManager": "bun@1.4.5",
   "trustedDependencies": [],
   "patchedDependencies": {

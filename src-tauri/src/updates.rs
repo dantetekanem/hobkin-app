@@ -1,4 +1,4 @@
-//! Updates for a release build, through tauri-plugin-updater. hobkin looks for a newer version shortly after it opens
+//! Updates for a release build, through tauri-plugin-updater. Hobkin looks for a newer version shortly after it opens
 //! and every six hours, downloads and installs one it finds, and tells the window, which offers to restart into it. A
 //! development build never looks: the updater's settings are only in the release configuration
 //! (scripts/package/tauri.release.conf.json). The updater is driven from here only, so no capability grants the window

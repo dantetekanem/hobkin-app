@@ -12,7 +12,7 @@ import { CHECK_NAME, CHECK_OUTPUT_BYTES, CHECK_PROJECT, CHECK_WALL_MS, MACHINE_N
 /**
  * A worker's home (085-compute-pool), `~/.hobkin-worker` by default: who the machine is and what it runs
  * (`worker.json`), which coordinator it answers to (`pairing.json`, hashes only), and its jobs, each with a folder in
- * `jobs/` and a record in one Pi Durable document (`worker.sqlite`). It is never a hobkin home: the Mac's hobkin
+ * `jobs/` and a record in one Pi Durable document (`worker.sqlite`). It is never a Hobkin home: the Mac's Hobkin
  * database stays on the Mac. Folders are 0700 and files 0600, and every change happens under the home's lock.
  */
 
@@ -89,14 +89,14 @@ export const stamp = now => new Date(now()).toISOString();
 export const jobFolder = (home, jobId) => join(home, 'jobs', jobId);
 
 /**
- * The home `--home` names, else `HOBKIN_WORKER_HOME`, else `~/.hobkin-worker`. A hobkin home, or a folder inside one,
+ * The home `--home` names, else `HOBKIN_WORKER_HOME`, else `~/.hobkin-worker`. A Hobkin home, or a folder inside one,
  * is refused before anything reads or writes there.
  */
 export function workerHomeOf(flag, env = process.env) {
   const home = resolve(flag || env.HOBKIN_WORKER_HOME || join(homedir(), '.hobkin-worker'));
   const hobkins = [join(homedir(), '.hobkin'), env.HOBKIN_HOME].filter(Boolean).map(folder => resolve(folder));
   if (hobkins.some(folder => home === folder || home.startsWith(`${folder}${sep}`))) {
-    throw Error(`${home} is a hobkin home or inside one. A worker keeps a home of its own, ~/.hobkin-worker by default.`);
+    throw Error(`${home} is a Hobkin home or inside one. A worker keeps a home of its own, ~/.hobkin-worker by default.`);
   }
   return home;
 }
@@ -314,7 +314,7 @@ export async function initWorker(home, change = {}, { now = Date.now, random, ve
  * is written when the result would not hold up, or when there is no such check to take off.
  */
 export async function setCheck(home, project, name, check) {
-  if (!CHECK_PROJECT.test(project ?? '')) throw Error('A check belongs to a project by hobkin\'s short name for it: lowercase letters, digits and dashes, such as api.');
+  if (!CHECK_PROJECT.test(project ?? '')) throw Error('A check belongs to a project by Hobkin\'s short name for it: lowercase letters, digits and dashes, such as api.');
   if (!CHECK_NAME.test(name ?? '')) throw Error('A check\'s name is letters, digits, dots, dashes and underscores, up to 64 characters, such as test.');
   if (check !== null && !checkOk(check)) throw Error('A check needs its command as words, a folder inside the project, at most 30 minutes and at most 256 KiB of output.');
   return withWorkerLock(home, () => {

@@ -408,7 +408,7 @@ test('week counts supplied completed and stopped records and validates wins as a
   assert.equal(homeModel(input({ wins: { today: { merged: 0, decided: 0 }, streak: 0 } })).stack.some(card => card.kind === 'today'), false)
 })
 
-/** hobkin's wins on the test's day, 2026-11-12: six earlier days, of which the 7th, 10th and 11th were good, then today. */
+/** Hobkin's wins on the test's day, 2026-11-12: six earlier days, of which the 7th, 10th and 11th were good, then today. */
 const hostWins = (today: Record<string, unknown>, streak: number) => {
   const earlier = [6, 7, 8, 9, 10, 11].map(date => ({
     day: `2026-11-${String(date).padStart(2, '0')}`,
@@ -675,12 +675,12 @@ test('the hero is empty when nothing needs you', () => {
   assert.deepEqual(calm.stack, [])
 })
 
-test('the top strip carries the base tips plus hobkin thoughts, and dismissing one drops it for good', () => {
+test('the top strip carries the base tips plus Hobkin thoughts, and dismissing one drops it for good', () => {
   const plain = homeModel(input())
   assert.ok(plain.strip.length >= 5, 'the five base tips are always there to rotate through')
-  assert.ok(plain.strip.every(item => item.kind === 'tip'), 'no thoughts until hobkin sends any')
+  assert.ok(plain.strip.every(item => item.kind === 'tip'), 'no thoughts until Hobkin sends any')
 
-  // A hobkin thought arrives in the snapshot and leads the strip, keyed so it reads as hobkin, not a canned tip.
+  // A Hobkin thought arrives in the snapshot and leads the strip, keyed so it reads as Hobkin, not a canned tip.
   const withThought = homeModel(input({ thoughts: [{ id: 't1', text: 'Your deps PR has been green for a day — merge it?' }] }))
   assert.equal(withThought.strip[0]?.kind, 'thought')
   assert.equal(withThought.strip[0]?.id, 'thought:t1')
@@ -733,7 +733,7 @@ const yolo = (rest: Partial<YoloState> = {}): YoloState => ({
   ...rest,
 })
 
-test('YOLO mode shows as hobkin reports it: a chip to its page, and each project ready or with the first thing it needs', () => {
+test('YOLO mode shows as Hobkin reports it: a chip to its page, and each project ready or with the first thing it needs', () => {
   const workScreen = { to: 'screen', screen: 'yolo' }
   const model = homeModel(input({ work: { ...work(), yolo: yolo() } }))
   assert.deepEqual(model.header.chips[0], { tone: 'accent', label: 'YOLO on · 1 of 3 ready', target: workScreen })

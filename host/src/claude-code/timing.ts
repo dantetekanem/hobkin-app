@@ -1,6 +1,6 @@
 /**
- * When each moment of a turn on Claude Code came, and what it spent: the facts of hobkin's `run_performance` event, which
- * a Pi turn gets from `createTurnMetrics` in hobkin's `src/cli/turn-metrics.mjs`. Pure: fed Claude's stream records and the
+ * When each moment of a turn on Claude Code came, and what it spent: the facts of Hobkin's `run_performance` event, which
+ * a Pi turn gets from `createTurnMetrics` in Hobkin's `src/cli/turn-metrics.mjs`. Pure: fed Claude's stream records and the
  * moments the harness knows, it reads only its clocks, keeps no words anyone wrote, and nothing it is fed makes it throw.
  */
 

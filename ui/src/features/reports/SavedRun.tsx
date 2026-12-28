@@ -127,7 +127,7 @@ export function SavedRun({ report, facts, onBack, onReply }: { report: Report; f
           <Kbd>esc</Kbd>
         </Button>
         {onReply ? (
-          <Button size="sm" onClick={onReply} data-chat-context-kind="report" data-chat-context-id={report.id} title="Discuss with hobkin (r)" className="rounded-full">
+          <Button size="sm" onClick={onReply} data-chat-context-kind="report" data-chat-context-id={report.id} title="Discuss with Hobkin (r)" className="rounded-full">
             <MessagesSquare className="size-[15px]" aria-hidden="true" />
             Discuss
             <Kbd className="bg-primary-foreground/12 text-primary-foreground">r</Kbd>

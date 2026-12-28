@@ -19,7 +19,7 @@ function skillsDir(t) {
   return folder;
 }
 
-test('skill install writes the skill hobkin prints into <folder>/hobkin/SKILL.md, says where, and changes nothing else', async t => {
+test('skill install writes the skill Hobkin prints into <folder>/hobkin/SKILL.md, says where, and changes nothing else', async t => {
   const folder = skillsDir(t);
   mkdirSync(join(folder, 'other'));
   writeFileSync(join(folder, 'other', 'SKILL.md'), 'Another skill.');

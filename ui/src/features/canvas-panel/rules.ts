@@ -20,7 +20,7 @@ export function sandboxFor(url: string, kind: CanvasKind = 'page'): string {
   return 'allow-scripts allow-forms allow-popups'
 }
 
-/** The canvas's name: what hobkin called it, else "Drawing" for a drawing, else the page's host. */
+/** The canvas's name: what Hobkin called it, else "Drawing" for a drawing, else the page's host. */
 export function labelFor(url: string, title: string | null, kind: CanvasKind = 'page'): string {
   if (title?.trim()) return title.trim()
   if (kind === 'drawing') return 'Drawing'
@@ -72,7 +72,7 @@ export function windowCanvas(host: CanvasState | null | undefined, { closed, dev
 
 /**
  * How the view follows the main canvas (`040-canvas-board` A1, A4). Closed to open takes the right side to the canvas,
- * unless the right side covers the chat right then: a review the user is in, or a durable hobkin's split. A redraw
+ * unless the right side covers the chat right then: a review the user is in, or a durable Hobkin's split. A redraw
  * never moves it, and neither does a canvas found open when the host first speaks. On the canvas, one that is closed,
  * or that closed while the window reloaded, goes back to the place under it. Before the host has said, nothing moves.
  */
@@ -87,7 +87,7 @@ export const canvasDot = (revision: number | undefined, seen: number | undefined
 
 /**
  * The main canvas's pill at the end of the menu's second row: while it is open and another screen shows, except during
- * a durable hobkin's split, whose own canvas has the row. Dotted after a redraw not seen.
+ * a durable Hobkin's split, whose own canvas has the row. Dotted after a redraw not seen.
  */
 export function mainPill({ screen, split, main, seen }: { screen: string; split: boolean; main: CanvasState | null; seen: number | undefined }): { dot: boolean } | null {
   if (screen === 'canvas' || split || !isOpen(main)) return null

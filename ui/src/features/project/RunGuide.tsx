@@ -42,7 +42,7 @@ export function GuideSources({ read }: { read: GuideRead }) {
 }
 
 /**
- * The guide's one button, at one width whatever it says, with hobkin's line to the last press beside it in one clamped
+ * The guide's one button, at one width whatever it says, with Hobkin's line to the last press beside it in one clamped
  * line, so nothing moves when either changes.
  */
 export function GuideButton({ read, control }: { read: GuideRead; control: GuideControl }) {

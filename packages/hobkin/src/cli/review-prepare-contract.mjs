@@ -39,7 +39,7 @@ export async function runReviewPrepare(root,{action,json},{output=process.stdout
   if(!response.ok) throw Error(typeof receipt?.error==='string' ? receipt.error : 'Review operation refused or unconfirmed.');
   if(receipt?.op!==action.op||receipt.id!==action.id||!sha.test(receipt.head??'')||!sha.test(receipt.base??'')||(action.head&&receipt.head!==action.head)||!['preview','admitted','stop-requested','already','refused'].includes(receipt.status)||(action.preview!==(receipt.status==='preview'))||typeof receipt.generation!=='string') throw Error('Review operation receipt invalid. Do not retry blindly.');
   if(json||action.preview) output.write(JSON.stringify(receipt,null,2)+'\n');
-  else output.write(`${receipt.op} ${receipt.id} at ${receipt.head}: ${receipt.status}${receipt.run ? ` (run ${receipt.run})` : ''}${receipt.hobkin ? ` (hobkin ${receipt.hobkin}${!receipt.run ? ', no new run ID' : ''})` : ''}. ${receipt.status==='refused'?'No admission verified.':'This is an admission receipt, not completion.'}\n`);
+  else output.write(`${receipt.op} ${receipt.id} at ${receipt.head}: ${receipt.status}${receipt.run ? ` (run ${receipt.run})` : ''}${receipt.hobkin ? ` (Hobkin ${receipt.hobkin}${!receipt.run ? ', no new run ID' : ''})` : ''}. ${receipt.status==='refused'?'No admission verified.':'This is an admission receipt, not completion.'}\n`);
   if(receipt.status==='refused') throw Error('Review operation refused.');
   return receipt;
 }

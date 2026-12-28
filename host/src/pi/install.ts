@@ -26,7 +26,7 @@ const LAST_LINES = 8
 const ANSI = /\x1b\[[0-9;]*m/g
 
 /**
- * Where pnpm, npm and Homebrew put programs, then hobkin's own Node (`ownNode`, its `bin` folder, `node.ts`), then the
+ * Where pnpm, npm and Homebrew put programs, then Hobkin's own Node (`ownNode`, its `bin` folder, `node.ts`), then the
  * Node the host runs on, for a host that launchd started with a short PATH.
  */
 export const programPlaces = (home: string, ownNode?: string): string[] => [
@@ -42,7 +42,7 @@ export const programPlaces = (home: string, ownNode?: string): string[] => [
 export interface FindProgramOptions {
   path?: string
   home?: string
-  /** The `bin` folder of hobkin's own Node, where its npm puts Pi. */
+  /** The `bin` folder of Hobkin's own Node, where its npm puts Pi. */
   ownNode?: string
   /** Replaces the places after the PATH. */
   places?: readonly string[]
@@ -138,11 +138,11 @@ async function install(run: PiRun, file: string, args: string[], words: string, 
   if (result.error) throw failure(words, result)
 }
 
-/** The Pi version hobkin runs on, as its package.json pins it. Read each time, since hobkin's checkout can change under the host. */
+/** The Pi version Hobkin runs on, as its package.json pins it. Read each time, since Hobkin's checkout can change under the host. */
 export function pinnedPi(): string {
   const manifest = JSON.parse(readFileSync(fileURLToPath(import.meta.resolve('hobkin/package.json')), 'utf8')) as { peerDependencies?: Record<string, unknown> }
   const pin = manifest.peerDependencies?.[PI_PACKAGE]
-  if (typeof pin !== 'string' || !pin) throw Error(`hobkin's package.json does not pin ${PI_PACKAGE}.`)
+  if (typeof pin !== 'string' || !pin) throw Error(`Hobkin's package.json does not pin ${PI_PACKAGE}.`)
   return pin
 }
 
@@ -182,7 +182,7 @@ function writeSettingOnce(file: string, value: Record<string, unknown>): void {
 }
 
 export interface PiSetupOptions {
-  /** The `bin` folder of hobkin's own Node, looked in by the finders below when they are not given. */
+  /** The `bin` folder of Hobkin's own Node, looked in by the finders below when they are not given. */
   ownNode?: string
   findPi?: () => string | null
   findNpm?: () => string | null
@@ -194,10 +194,10 @@ export interface PiSetupOptions {
    * names it, so a host started for a check never writes into Pi's folder.
    */
   agentDir?: () => string
-  /** The version to install. hobkin's pin when not given. */
+  /** The version to install. Hobkin's pin when not given. */
   pinned?: string
   /**
-   * The launcher the hobkin config names, read each time. With one, Pi is the launcher: the version, the package list
+   * The launcher the Hobkin config names, read each time. With one, Pi is the launcher: the version, the package list
    * and package installs all run through its command and its environment (`launcher-models.ts`).
    */
   launcher?: () => Launcher | undefined | Promise<Launcher | undefined>
@@ -283,7 +283,7 @@ export async function installPi({ ownNode, findNpm = () => findProgram('npm', { 
 /** Installs one of the catalog's packages through Pi, by its name, so what Pi installs never comes from the window. */
 export async function installPackage(name: string, { findPi, run = realRun, agentDir, launcher }: PiSetupOptions = {}): Promise<void> {
   const known = PI_PACKAGES.find((item) => item.name === name)
-  if (!known) throw new Unavailable(`${name} is not one of the Pi packages hobkin sets up.`)
+  if (!known) throw new Unavailable(`${name} is not one of the Pi packages Hobkin sets up.`)
   const via = await launcherVia(launcher)
   const bundled = !via && !findPi ? piCommand(undefined, []) : null
   const pi = via?.file ?? bundled?.command ?? findPi?.()
@@ -317,7 +317,7 @@ export interface PiSetupHandlerOptions {
   read: () => Promise<PiSetup>
   installPi: () => Promise<void>
   installPackage: (name: string) => Promise<void>
-  /** Installs hobkin's own Node (`node.ts`). Without it the host offers none, and refuses to install one. */
+  /** Installs Hobkin's own Node (`node.ts`). Without it the host offers none, and refuses to install one. */
   installNode?: () => Promise<void>
   /**
    * Asks the login shell for its PATH again and adds the folders the host's lacks (`login-path.ts`), true when it
@@ -337,7 +337,7 @@ export function piSetupHandlers({
   const mayInstall = () => {
     if (!live) throw new Unavailable('This is the scripted development host, so nothing is installed on this Mac. Start the host with --live to install Pi or its packages.')
   }
-  // Only a live host handed the installer offers a Node of hobkin's own, and only on a Mac it has a build for.
+  // Only a live host handed the installer offers a Node of Hobkin's own, and only on a Mac it has a build for.
   const canInstallNode = live && installTheNode !== undefined && nodeBuild() !== null
   const readSetup = async (): Promise<PiSetup> => ({ ...(await read()), canInstallNode })
   return {

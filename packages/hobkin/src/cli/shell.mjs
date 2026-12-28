@@ -2,9 +2,9 @@ import { spawn } from 'node:child_process';
 import { isAbsolute } from 'node:path';
 
 /**
- * Only the compatibility adapter may supply an already-authorized legacy command, and hobkin a command an agent
+ * Only the compatibility adapter may supply an already-authorized legacy command, and Hobkin a command an agent
  * scheduled for itself (`agent-schedule-runner.mjs`) or a Home widget's command (`widgets.mjs`). `env` is the
- * environment it starts with, hobkin's own when none.
+ * environment it starts with, Hobkin's own when none.
  */
 export async function executeShell({ command, cwd, signal, env }, { spawnProcess = spawn, maxOutputBytes = 1048576 } = {}) {
   if (typeof command !== 'string' || !command.trim() || Buffer.byteLength(command) > 65536 || !isAbsolute(cwd ?? '')

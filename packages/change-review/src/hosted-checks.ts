@@ -270,7 +270,7 @@ export function applyCiPassed({ nodes, units, checks, head, held = new Set() }: 
       copy.extras.priorProof = structuredClone(node.facts.proof)
       copy.facts.proof = {
         value: 'ci-passed',
-        evidence: `Its tests passed in CI at this commit: ${named(passedHere.map((receipt) => `${receipt.path} (${receipt.job})`))}; hobkin did not run them. Here: ${node.facts.proof.evidence}`,
+        evidence: `Its tests passed in CI at this commit: ${named(passedHere.map((receipt) => `${receipt.path} (${receipt.job})`))}; Hobkin did not run them. Here: ${node.facts.proof.evidence}`,
       }
       upgraded.push(node.id)
       proofs.set(node.id, { before: node.facts.proof, after: copy.facts.proof })

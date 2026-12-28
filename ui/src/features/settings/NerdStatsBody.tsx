@@ -146,10 +146,10 @@ export default function NerdStatsBody({ openedAt }: { openedAt: number }) {
 
   const groups: { title: string; rows: Row[] }[] = [
     {
-      title: 'hobkin',
+      title: 'Hobkin',
       rows: [
-        ['Memory (hobkin)', maybe(metrics, (m) => formatBytes(m.host.rssBytes)), 'host process resident memory'],
-        ['Disk (hobkin data)', maybe(facts?.homeBytes, formatBytes), 'size of the hobkin home'],
+        ['Memory (Hobkin)', maybe(metrics, (m) => formatBytes(m.host.rssBytes)), 'host process resident memory'],
+        ['Disk (Hobkin data)', maybe(facts?.homeBytes, formatBytes), 'size of the Hobkin home'],
         ['Disk (backups)', maybe(facts?.backupsBytes, formatBytes), 'size of the backups folder'],
         ['Host process', maybe(metrics, (m) => `pid ${m.host.pid} · up ${formatDuration(m.host.uptimeSeconds)}`)],
         ['Node', maybe(metrics, (m) => m.host.node)],
@@ -216,7 +216,7 @@ export default function NerdStatsBody({ openedAt }: { openedAt: number }) {
     {
       title: 'This window',
       rows: [
-        ['hobkin', `${appVersion} · core ${coreVersion}`, `${import.meta.env.DEV ? 'development' : 'release'}, ${inMacWindow ? 'Mac window' : 'browser tab'}`],
+        ['Hobkin', `${appVersion} · core ${coreVersion}`, `${import.meta.env.DEV ? 'development' : 'release'}, ${inMacWindow ? 'Mac window' : 'browser tab'}`],
         ['Frames per second', frames.fps !== null ? String(frames.fps) : DASH, frames.fps !== null ? `slowest frame ${frames.slowest} ms` : undefined],
         ['Refresh rate', maybe(frames.hz, (hz) => `${hz} Hz`), 'estimated'],
         ['Viewport', `${innerWidth} × ${innerHeight}`],

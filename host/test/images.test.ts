@@ -47,14 +47,14 @@ async function imageHost(t: TestContext) {
   const view = await client.live()
   const attach = (name: string, bytes: Buffer) => client.command('conversation.attach', { name, data: bytes.toString('base64') })
   const replied = (count: number) => client.until((now) => now.snapshot.busy === false && now.messages.filter(({ role }) => role === 'assistant').length === count, `reply ${count}`)
-  // hobkin's limits come with the live state, once hobkin is open to say them.
+  // Hobkin's limits come with the live state, once Hobkin is open to say them.
   const live = view.owner as Extract<OwnerState, { state: 'live' }>
   return { client, calls, attach, replied, limits: live.limits }
 }
 
 test('passes image bytes to the model and refuses oversize files', async (t) => {
   const { client, calls, attach, replied, limits } = await imageHost(t)
-  assert.deepEqual(limits, { images: 4, imageBytes: 64 * 1024 * 1024 }, "hobkin's own limits, told to the UI so it can refuse a file before sending it")
+  assert.deepEqual(limits, { images: 4, imageBytes: 64 * 1024 * 1024 }, "Hobkin's own limits, told to the UI so it can refuse a file before sending it")
 
   const picture = png(40, 30)
   const attached = await attach('chart.png', picture)
@@ -81,11 +81,11 @@ test('passes image bytes to the model and refuses oversize files', async (t) => 
   assert.equal(again.ok, false)
   assert.equal(calls.length, 1)
 
-  // What is not a picture hobkin can send is refused, in hobkin's own words.
+  // What is not a picture Hobkin can send is refused, in Hobkin's own words.
   const notes = await attach('notes.txt', Buffer.from('These are words, not a picture.'))
   assert.match(!notes.ok ? notes.error.message : '', /PNG, JPEG, GIF and WebP/)
 
-  // A file over hobkin's limit is refused, and the message names the limit.
+  // A file over Hobkin's limit is refused, and the message names the limit.
   const huge = await attach('huge.png', Buffer.concat([picture, Buffer.alloc(limits.imageBytes)]))
   assert.equal(huge.ok, false)
   assert.match(!huge.ok ? huge.error.message : '', /64 MB/)
@@ -108,7 +108,7 @@ test('an attachment picked with the button reaches the model', async (t) => {
   }
   assert.equal(new Set(added.map(({ id }) => id)).size, 4)
 
-  // hobkin holds four to a message. The fifth is refused with that number.
+  // Hobkin holds four to a message. The fifth is refused with that number.
   const fifth = await attach('five.png', png(50, 8))
   assert.match(!fifth.ok ? fifth.error.message : '', /4 images/)
 
@@ -119,7 +119,7 @@ test('an attachment picked with the button reaches the model', async (t) => {
   const replacement = await attach('five.png', png(50, 8))
   assert.equal(replacement.ok, true)
 
-  // A message can be pictures alone. hobkin gives it words, because a turn needs some.
+  // A message can be pictures alone. Hobkin gives it words, because a turn needs some.
   const ids = [added[0]!.id, added[2]!.id, added[3]!.id, (replacement.ok ? (replacement.value as Attached) : added[0]!).id]
   await client.run('conversation.send', { images: ids })
   const view = await replied(1)

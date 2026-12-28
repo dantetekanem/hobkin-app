@@ -24,8 +24,8 @@ function chosenFrom(args, usage) {
 }
 
 const BUILD_SAYS = {
-  classic: 'the directions every run read before, and no line from hobkin while it works',
-  pulse: 'the short page, with a line from hobkin when something is missing at the moment it matters',
+  classic: 'the directions every run read before, and no line from Hobkin while it works',
+  pulse: 'the short page, with a line from Hobkin when something is missing at the moment it matters',
   split: 'each item in one of the two by its id, so they can be compared',
 };
 const CHECKS_SAYS = {
@@ -57,7 +57,7 @@ export async function evidenceCommand(root, [reference, revision = 'HEAD'], { gh
 }
 
 const DAY_MS = 86400000;
-// What hobkin saw a run do, each as the words the comparison prints. A fact counts only in the runs it applied to.
+// What Hobkin saw a run do, each as the words the comparison prints. A fact counts only in the runs it applied to.
 const FACT_SAYS = {
   skillBeforeEdit: "read the language's skill before the first edit",
   specBeforeCode: 'wrote the spec before the code',
@@ -72,7 +72,7 @@ const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const middle = numbers => [...numbers].sort((a, b) => a - b)[Math.floor((numbers.length - 1) / 2)];
 
 /**
- * Each run hobkin settled as the one that made its item's work, as `<project> <item> <run>`: when a run ends with its item
+ * Each run Hobkin settled as the one that made its item's work, as `<project> <item> <run>`: when a run ends with its item
  * finished, the director names the run on the item (`producingRunId`). The item's log keeps each time it did, so a run
  * stays finished when its item is started again later.
  */
@@ -92,7 +92,7 @@ const settledAs = record => `${record.slug} ${record.item?.id} work:${record.slu
 /**
  * One arm's runs as counts: how many, how many finished, each fact, each line said, and what a run spent. A run the pulse
  * never watched, such as one on another engine, says nothing of how it was built, so it is only counted as such. A run
- * finished when hobkin settled it as the run that made its item's work, whatever the run recorded of itself.
+ * finished when Hobkin settled it as the run that made its item's work, whatever the run recorded of itself.
  */
 function countsOf(records, spent, settled) {
   const runs = records.filter(record => record.measures && typeof record.measures === 'object');
@@ -134,7 +134,7 @@ function armLines(name, arm) {
 }
 
 /**
- * `work pulse [--project slug] [--days n]`: the two ways of building side by side, from what hobkin saw each run do and never from
+ * `work pulse [--project slug] [--days n]`: the two ways of building side by side, from what Hobkin saw each run do and never from
  * what a report says. Only ordinary builds are compared, since a review, a rebase and a readiness check have another order of work.
  */
 export function pulseCommand(root, args, { now = Date.now() } = {}) {

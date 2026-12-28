@@ -1,12 +1,12 @@
 /**
- * The parts of hobkin's work mode the host calls, typed here because hobkin ships plain JavaScript.
- * Paths and signatures are those of `packages/hobkin` at commit a78669a. hobkin stays the owner of all of it.
+ * The parts of Hobkin's work mode the host calls, typed here because Hobkin ships plain JavaScript.
+ * Paths and signatures are those of `packages/hobkin` at commit a78669a. Hobkin stays the owner of all of it.
  */
 
 declare module 'hobkin/src/cli/application.mjs' {
   export interface HobkinApplication {
     /**
-     * hobkin's work actions, the ones its Work tab and Decisions call (`workAction` in `src/cli/application.mjs`):
+     * Hobkin's work actions, the ones its Work tab and Decisions call (`workAction` in `src/cli/application.mjs`):
      * `start`, `toggle`, `run`, `later`, `back`, `priority`, `prs`, `merge`, `mergePr`, `refreshMerge`, `review`,
      * `ask`, `decline`, `stop`, `group` and more. Each records what the user did and refreshes the snapshot.
      */
@@ -21,7 +21,7 @@ declare module 'hobkin/src/cli/application.mjs' {
        */
       messageCheck(request: { scheduleId?: string; message?: string }): Promise<unknown>
     }
-    /** Ludicrous mode's conductor (076), which owns the one run and its agents. Left out by a hobkin from before it. */
+    /** Ludicrous mode's conductor (076), which owns the one run and its agents. Left out by a Hobkin from before it. */
     ludicrous?: import('./ludicrous.ts').LudicrousConductor
   }
 }
@@ -73,7 +73,7 @@ declare module 'hobkin/src/cli/work/store.mjs' {
   export function setAgents(root: string, agents: number): { agents: number; [key: string]: unknown }
   /** The tokens work mode may spend in a day, as `hobkin work tokens <n>` sets it. Throws for a number that is not positive. */
   export function setDailyTokens(root: string, tokens: number): { dailyTokens: number; [key: string]: unknown }
-  /** The user's workload settings, each as hobkin's default until set (053-work-control-room). */
+  /** The user's workload settings, each as Hobkin's default until set (053-work-control-room). */
   export interface Workload {
     agents: number
     autoPick: boolean
@@ -89,10 +89,10 @@ declare module 'hobkin/src/cli/work/store.mjs' {
   export function workloadOf(mode: Record<string, unknown>): Workload
   /**
    * Changes any of the workload's settings but `agents` and `dailyTokens`, which have setters of their own. Every value is checked first,
-   * and one that is wrong throws, in hobkin's words, with nothing written.
+   * and one that is wrong throws, in Hobkin's words, with nothing written.
    */
   export function setWorkload(root: string, change: Partial<Omit<Workload, 'agents' | 'dailyTokens'>>): Record<string, unknown>
-  /** hobkin's request to raise today's token limit, while it stands: only on the day it was made, and until it is answered. */
+  /** Hobkin's request to raise today's token limit, while it stands: only on the day it was made, and until it is answered. */
   export function currentRequest(mode: Record<string, unknown>, now?: number): { at: string; limit: number; proposed: number; used: number; [key: string]: unknown } | null
   /** Today's token limit: the user's own, or what they raised it to for today. */
   export function dailyLimit(mode: Record<string, unknown>, now?: number): number
@@ -100,7 +100,7 @@ declare module 'hobkin/src/cli/work/store.mjs' {
   export function readMode(root: string): { enabled: boolean; folder: string | null; autoPick: boolean; [key: string]: unknown }
   /** Takes a project: a known one by slug, or a folder by its absolute path. */
   export function chooseProject(root: string, reference: string, level?: string): { slug: string; [key: string]: unknown }
-  /** hobkin's slug for a project's name: lowercase, with dashes. */
+  /** Hobkin's slug for a project's name: lowercase, with dashes. */
   export function slugOf(name: string): string
   /** Every project work mode knows, in any state, with the path it was found at. */
   export function readProjects(root: string): { slug: string; name?: string; path?: string; remote?: string; state?: string; [key: string]: unknown }[]
@@ -145,7 +145,7 @@ declare module 'hobkin/src/cli/work/yolo.mjs' {
   export function setYolo(root: string, change: { on?: boolean; rate?: number }): { on: boolean; rate: number; filed: { slug: string; id: string; title: string }[] }
   /**
    * The user's word on YOLO mode for one chosen project, from the window alone. Every other project keeps its switch. Turning one on
-   * while YOLO mode is on files its readiness work, named in `filed`. Throws for a project work mode does not work on. A hobkin older
+   * while YOLO mode is on files its readiness work, named in `filed`. Throws for a project work mode does not work on. A Hobkin older
    * than the switch does not have it, so the host looks it up on the module.
    */
   export function setYoloProject(root: string, slug: string, on: boolean): { slug: string; on: boolean; filed: { slug: string; id: string; title: string }[] }
@@ -153,8 +153,8 @@ declare module 'hobkin/src/cli/work/yolo.mjs' {
 
 declare module 'hobkin/src/cli/work/review-grades.mjs' {
   /**
-   * The only door grades take into hobkin (spec 063): a finished change's five ratings, which hobkin checks with `assertReview`
-   * and keeps as `by: 'change-review'`. Newer than some hobkin, so the host looks it up on the module.
+   * The only door grades take into Hobkin (spec 063): a finished change's five ratings, which Hobkin checks with `assertReview`
+   * and keeps as `by: 'change-review'`. Newer than some Hobkin, so the host looks it up on the module.
    */
   export function withdrawGrades(root: string, slug: string, item: string, head: string, base: string): void
   export function recordGrades(root: string, slug: string, item: string, grades: unknown): unknown
@@ -163,8 +163,8 @@ declare module 'hobkin/src/cli/work/review-grades.mjs' {
 declare module 'hobkin/src/cli/work/run-guide.mjs' {
   import type { RunGuide } from '#shared/protocol/work.ts'
 
-  /** A project's run guide as the window reads it (068-run-guide). Only reads. Throws hobkin's refusal for an unknown project. */
+  /** A project's run guide as the window reads it (068-run-guide). Only reads. Throws Hobkin's refusal for an unknown project. */
   export function readRunGuide(root: string, slug: string): RunGuide
-  /** Files the guide look at the front of the project's queue. Throws hobkin's refusal for an unknown project, one not taken or a goal. */
+  /** Files the guide look at the front of the project's queue. Throws Hobkin's refusal for an unknown project, one not taken or a goal. */
   export function requestRunGuide(root: string, slug: string): { message: string } | Promise<{ message: string }>
 }

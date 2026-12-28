@@ -20,7 +20,7 @@ globalThis.fetch = async (input, init) => {
   return realFetch(input, init)
 }
 
-test("on a new home the setup's account step sets hobkin's model and tiers from the account once, and the first chat runs on them", async (t) => {
+test("on a new home the setup's account step sets Hobkin's model and tiers from the account once, and the first chat runs on them", async (t) => {
   const server = await fakeModelServer(t, (request) => ({ text: `Reply from ${request.model}.` }))
   // DeepSeek by key, the only account. Pi's own settings would start it on DeepSeek Flash.
   const agent = piFolderFor(t, server.baseUrl, { providers: ['deepseek'] })
@@ -43,7 +43,7 @@ test("on a new home the setup's account step sets hobkin's model and tiers from 
     { fast: 'deepseek/deepseek-flash low', mid: 'deepseek/deepseek-v4-pro high', high: 'deepseek/deepseek-v4-pro high', max: 'deepseek/deepseek-v4-pro max' },
   )
 
-  // Saved where hobkin keeps them, so the terminal app and every later run read the same.
+  // Saved where Hobkin keeps them, so the terminal app and every later run read the same.
   const config = JSON.parse(readFileSync(join(root, 'config.json'), 'utf8'))
   assert.deepEqual(config.main, { cwd: root, model: 'deepseek/deepseek-v4-pro', effort: 'high' })
   assert.deepEqual(config.tiers.fast, { model: 'deepseek/deepseek-flash', effort: 'low' })

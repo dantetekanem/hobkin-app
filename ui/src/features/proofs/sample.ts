@@ -4,7 +4,7 @@ import type { ProofDefinition, ProofGraph, ProofLogLine, ProofObligation, ProofO
  * A TLA+ proof run for a window with no host and for still renders (_specs/050-tla-proofs), in the shape `proof.get`
  * answers (`shared/protocol/proofs.ts`). It is the design's example: a model of how a work item moves from queued to
  * merged, `_specs/tla/WorkItem.tla`, whose check finds that YOLO mode merges a head no review read. Nothing here came
- * from hobkin.
+ * from Hobkin.
  *
  * The runs are the phases of that check: `checking` while TLC runs, `broken` once it found the counterexample, `holds`
  * after the fix, `proved` once TLAPS proved the fixed spec for every size, and `proofFails` when the proof of the

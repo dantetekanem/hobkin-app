@@ -60,8 +60,8 @@ import { useTalkControls } from './use-talk-controls.ts'
 
 /**
  * A run's own parts on the one agent page (`021-agent-rendering`, `034-durable-hobkins`): its header, lines and steps
- * (`RunPart`) and its talk box (`RunTalk`). The page is the durable hobkin's (`HobkinScreen.tsx`); a run differs only in
- * what it shows there, and in that it ends with its work, where a durable hobkin lives on after each turn.
+ * (`RunPart`) and its talk box (`RunTalk`). The page is the durable Hobkin's (`HobkinScreen.tsx`); a run differs only in
+ * what it shows there, and in that it ends with its work, where a durable Hobkin lives on after each turn.
  */
 
 /** What End says it does to a run, after the question. */
@@ -167,7 +167,7 @@ function ExchangeSteps({ agentId, split, hue, question, waiting, idle }: Exchang
   const still = useStill()
   const live = useHasHost()
   const allNotes = useAgentThreads((threads) => threads.notes[agentId])
-  // What the user said to it while it worked comes back from hobkin, for a page a reload or a hot update took it from.
+  // What the user said to it while it worked comes back from Hobkin, for a page a reload or a hot update took it from.
   // A host from before has no such read, and the page shows what it has.
   useEffect(() => {
     if (!live) return
@@ -203,7 +203,7 @@ function ExchangeSteps({ agentId, split, hue, question, waiting, idle }: Exchang
         : (notes ?? []).map((note) => ({ kind: 'note', key: `note:${note.id}`, note })),
     [activity, entries, notes],
   )
-  // Each run of the run's schedules stands where it happened, from hobkin's record of them (056).
+  // Each run of the run's schedules stands where it happened, from Hobkin's record of them (056).
   const runs = useScheduleRuns({ kind: 'run', id: agentId })
   const rows = useMemo(() => withRuns(items, runs, itemTime), [items, runs])
   // A long run draws only its newest steps, with a row above them for the ones before (newest.ts). Once every step held
@@ -295,7 +295,7 @@ function WindowedExchange({ agentId, split, hue, question, waiting, idle }: Exch
   const still = useStill()
   const live = useHasHost()
   const allNotes = useAgentThreads((threads) => threads.notes[agentId])
-  // What the user said to it while it worked comes back from hobkin, for a page a reload or a hot update took it from.
+  // What the user said to it while it worked comes back from Hobkin, for a page a reload or a hot update took it from.
   useEffect(() => {
     if (!live) return
     runCommand('agent.notes', { run: agentId }).then(
@@ -398,7 +398,7 @@ function WindowedExchange({ agentId, split, hue, question, waiting, idle }: Exch
 }
 
 /**
- * Between steps the agent is thinking. hobkin keeps none of its thinking, so the page only says so, and for how long,
+ * Between steps the agent is thinking. Hobkin keeps none of its thinking, so the page only says so, and for how long,
  * counted from its last step (021 A6). While the host sends the run's pulse, its working line says it instead, for the
  * whole turn. It stands just above the talk box, under what waits for the turn, and keeps its room while the run works,
  * so the conversation does not move as it comes and goes (the user, 2026-11-29: "thinking should be always above the
@@ -422,7 +422,7 @@ function ThinkingLine({ agentId, waiting, idle }: { agentId: string; waiting: bo
       {says ? (
         <>
           <span className="aa-running size-1.5 shrink-0 rounded-full bg-current" aria-hidden="true" />
-          {/* The same line as a durable hobkin's: Thinking, Running or Working and their verbs. */}
+          {/* The same line as a durable Hobkin's: Thinking, Running or Working and their verbs. */}
           <WorkingPulse run={agentId} fallback={<>Thinking{seconds >= 2 ? ` · ${lasted}` : ''}</>} className="min-w-0 truncate" />
         </>
       ) : null}
@@ -570,7 +570,7 @@ function TalkBox({ agentId, split, name, hue, mood, answering, idle, finished }:
     const result = await sendNote(agentId, quoted, (noteId) => sayToAgent(agentId, quoted, { live, noteId, images: handles, ...(queue ? { queue } : {}) }), attached, waits)
     if (result.sent && result.unsent) controls.giveBack(result.unsent)
     if (!result.sent) {
-      // hobkin lets go of images that did not reach the agent. The note still shows them. The quotes wait again.
+      // Hobkin lets go of images that did not reach the agent. The note still shows them. The quotes wait again.
       releaseImages(attached)
       restoreQuotes(agentId, quotes)
       setProblem(result.why)

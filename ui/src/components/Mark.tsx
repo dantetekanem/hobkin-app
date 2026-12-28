@@ -9,7 +9,7 @@ import './mark.css'
 
 const MARK_PAINT = { mark: 'var(--hb-mark)', eye: 'var(--hb-mark-eye)' }
 
-/** The hobkin mark: the chosen pet and its two eyes, still. For the wordmark and other brand spots. */
+/** The Hobkin mark: the chosen pet and its two eyes, still. For the wordmark and other brand spots. */
 export function Mark({ size = 22, className }: { size?: number; className?: string }) {
   const pet = usePetChoice()
   const design = usePetDesign(pet)
@@ -34,7 +34,7 @@ interface AgentHoodProps {
   hue: number
   /** Size of the pet's box, in CSS pixels. What floats beside it (hands, dots) is drawn outside this box. */
   size?: number
-  /** What the agent is doing. Its small face shows it the way hobkin's own face does. */
+  /** What the agent is doing. Its small face shows it the way Hobkin's own face does. */
   mood?: Mood
   /** The agent is waiting for the user: it looks puzzled and wears a question mark that asks to be noticed. */
   asking?: boolean
@@ -49,7 +49,7 @@ const STATUS_ICONS = { 'Needs you': CircleHelp, Error: TriangleAlert, Completed:
 const ART = { size: 256, left: MARK_BOX.x + 28, top: MARK_BOX.y + 28 }
 
 /**
- * A small hobkin in a hue of its own, standing for one delegated agent. It is the same character as the
+ * A small Hobkin in a hue of its own, standing for one delegated agent. It is the same character as the
  * one by the message input, so it shows the same moods: working, thinking, searching and the rest.
  */
 export function AgentHood({ hue, size = 22, mood = 'working', asking = false, working = true, className }: AgentHoodProps) {

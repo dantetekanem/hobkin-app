@@ -28,7 +28,7 @@ export interface ProofPanelProps {
   onClose: () => void
   /** The panel's expand button and Shift+T: open the full page at `id`, the run the panel shows now. */
   onExpand: (id: string) => void
-  /** Opens an action's code, `path:line` in the project. Left out, the app's viewer opens it where hobkin says the item's folder is; null opens nothing. */
+  /** Opens an action's code, `path:line` in the project. Left out, the app's viewer opens it where Hobkin says the item's folder is; null opens nothing. */
   onCode?: ((where: string) => void) | null
   /** Hears each run the panel shows: the first, each one J, K or Run again moves to, and a new `run`. */
   onShow?: (id: string) => void
@@ -90,12 +90,12 @@ function OpenPanel({ run: asked, siblings: given = [], onClose, onExpand, onCode
         />
       ) : (
         <div className="flex items-start justify-between gap-3">
-          <p className="pt-1.5 text-[13px] text-muted-foreground">{problem ?? 'This proof run is not among the ones hobkin keeps.'}</p>
+          <p className="pt-1.5 text-[13px] text-muted-foreground">{problem ?? 'This proof run is not among the ones Hobkin keeps.'}</p>
           <CloseButton onClose={onClose} />
         </div>
       )}
       {run && problem ? <p className="text-[12px] text-muted-foreground">Only the latest counts show: {problem}</p> : null}
-      {live ? null : <p className="text-[12px] text-muted-foreground">Sample data. No host is running, so nothing here reaches hobkin.</p>}
+      {live ? null : <p className="text-[12px] text-muted-foreground">Sample data. No host is running, so nothing here reaches Hobkin.</p>}
     </section>
   )
 }
@@ -154,7 +154,7 @@ interface PanelHeadingProps extends Pick<ProofPanelProps, 'onClose' | 'onExpand'
 }
 
 /**
- * The model, what hobkin said to the last press, and expand and close; which of the change's models it is and how it
+ * The model, what Hobkin said to the last press, and expand and close; which of the change's models it is and how it
  * stands, with Stop or Run again; what failed and why it is not evidence; then its keys. Each row has one room at a
  * width whatever the run says, so nothing moves as a run loads, and from 520 pixels every part of it reads whole. It
  * stays at the top while the run scrolls under it, so Close is always in the same place.

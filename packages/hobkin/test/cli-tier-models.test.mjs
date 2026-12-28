@@ -54,7 +54,7 @@ test('a tier holds its own model first, then the ones pi-extended-teams lists fo
   assert.deepEqual(names(tierModels({ ...place, tier: 'high' })), ['astra'], 'a tier teams does not list has its own model alone');
 });
 
-test('the tier\'s own model is hobkin\'s, also when teams still lists an older one first or a provider runs the whole tier', t => {
+test('the tier\'s own model is Hobkin\'s, also when teams still lists an older one first or a provider runs the whole tier', t => {
   const stale = homes(t, { teams, config: { tiers: { mid: { model: 'openai-codex/gpt-7-sol', effort: 'high' } } } });
   const [own, older] = tierModels({ ...stale, tier: 'mid' });
   assert.deepEqual([own.name, own.model, own.own], ['sol', 'openai-codex/gpt-7-sol', true]);
@@ -67,7 +67,7 @@ test('the tier\'s own model is hobkin\'s, also when teams still lists an older o
   assert.deepEqual(tierModels({ ...allOnGemini, tier: 'mid' }).map(({ name, engine, own }) => [name, engine, own]), [['neon', 'antigravity', true]]);
 });
 
-test('what hobkin cannot start exactly as written is left out, and a broken file costs only the extra models', t => {
+test('what Hobkin cannot start exactly as written is left out, and a broken file costs only the extra models', t => {
   const odd = homes(t, { teams: {
     tiers: { mid: [{ harness: 'gone' }, { harness: 'codex' }, { harness: 'dated' }, { model: 'no-provider', thinking: 'low' }, { model: 'a/b', thinking: 'loud' }, null, 'sol', { harness: 'plain' }] },
     externalHarnesses: { codex: profile('codex', '--model', 'x'), dated: profile('claude', '--model', 'claude-opus-5-5'), plain: profile('claude', '--model', 'haiku') },
@@ -115,7 +115,7 @@ test('the models saved for a tier become its list, after its own, and what the u
   assert.deepEqual([fewer.models.mid, fewer.models.high], [[], []]);
   const cleared = readTeams(home);
   assert.deepEqual(cleared.tiers.mid, [sol, custom]);
-  assert.deepEqual(Object.keys(cleared.externalHarnesses).sort(), ['carbon', 'mine', 'sonnet'], 'only hobkin\'s own profiles are cleared');
+  assert.deepEqual(Object.keys(cleared.externalHarnesses).sort(), ['carbon', 'mine', 'sonnet'], 'only Hobkin\'s own profiles are cleared');
 });
 
 test('a model that cannot run is refused before anything is saved, and one already offered stays without a catalog', async t => {
@@ -139,7 +139,7 @@ test('a model that cannot run is refused before anything is saved, and one alrea
   await assert.rejects(save({ mid: [] }), /has tiers that is not an object/);
 });
 
-test('while hobkin runs, the first model of a list stays the tier\'s own', t => {
+test('while Hobkin runs, the first model of a list stays the tier\'s own', t => {
   const { root, home } = homes(t, { teams });
   const lists = new TierLists({ root, home });
   const setMid = (model, effort) => {
@@ -157,7 +157,7 @@ test('while hobkin runs, the first model of a list stays the tier\'s own', t => 
   assert.deepEqual(setMid('openai-codex/gpt-7-sol', 'high'), [{ model: 'openai-codex/gpt-7-sol', thinking: 'high' }, sonnet, carbon, large], 'another model takes its place');
   assert.deepEqual(setMid('private/api-large', 'high'), [large, sonnet, carbon, { model: 'openai-codex/gpt-7-sol', thinking: 'high' }], 'one from the list trades places with it');
 
-  // The whole tier goes to Claude Code from hobkin's settings.
+  // The whole tier goes to Claude Code from Hobkin's settings.
   atomicJson(join(root, 'client', 'claude-code.json'), { tiers: { mid: { model: 'sonnet', effort: 'medium' } } });
   lists.tick();
   assert.deepEqual(readTeams(home).tiers.mid, [sonnet, large, carbon, { model: 'openai-codex/gpt-7-sol', thinking: 'high' }]);

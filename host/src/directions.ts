@@ -6,17 +6,17 @@ import { DIRECTIONS_MAX_BYTES, DIRECTIONS_MISSING, type DirectionsFile, type Dir
 import { Unavailable, type HostHandlers } from './commands.ts'
 
 /**
- * hobkin's directions, `AGENTS.md` in its home, read and saved from Settings. hobkin reads the file whole on every
+ * Hobkin's directions, `AGENTS.md` in its home, read and saved from Settings. Hobkin reads the file whole on every
  * message, routine and run (`readDirections` in its `src/cli/directions.mjs`): only a regular file, at most 64 KB, never
- * cut short. hobkin's own agents may write it while the editor is open, so a save carries the version it read and is
+ * cut short. Hobkin's own agents may write it while the editor is open, so a save carries the version it read and is
  * refused when the file moved on since.
  */
 
 const DEFAULT_DIRECTIONS = fileURLToPath(import.meta.resolve('hobkin/src/prompts/agents-default.md'))
 const bytes = (count: number) => count.toLocaleString('en-US')
-const notRegular = () => new Unavailable("AGENTS.md in hobkin's home is not a regular file (a link, a folder or a device), so hobkin does not read it and it cannot be edited here.")
+const notRegular = () => new Unavailable("AGENTS.md in Hobkin's home is not a regular file (a link, a folder or a device), so Hobkin does not read it and it cannot be edited here.")
 class TooLarge extends Unavailable {}
-const tooLarge = (size: number) => new TooLarge(`AGENTS.md is ${bytes(size)} bytes, over the ${bytes(DIRECTIONS_MAX_BYTES)} hobkin reads, so hobkin refuses it whole. Shorten it in another editor.`)
+const tooLarge = (size: number) => new TooLarge(`AGENTS.md is ${bytes(size)} bytes, over the ${bytes(DIRECTIONS_MAX_BYTES)} Hobkin reads, so Hobkin refuses it whole. Shorten it in another editor.`)
 
 const versionOf = (content: Buffer | string) => createHash('sha256').update(content).digest('hex')
 export const validDirectionsVersion = (value: unknown): value is string => typeof value === 'string' && /^(missing|[0-9a-f]{64})$/.test(value)
@@ -97,10 +97,10 @@ export function saveDirections(root: string, { text, version }: { text: string; 
   const content = Buffer.from(text, 'utf8')
   if (content.toString('utf8') !== text) throw new Unavailable('Directions must be valid UTF-8.')
   if (content.length > DIRECTIONS_MAX_BYTES) {
-    throw new Unavailable(`The directions are ${bytes(content.length)} bytes, over the ${bytes(DIRECTIONS_MAX_BYTES)} hobkin reads. Nothing was saved.`)
+    throw new Unavailable(`The directions are ${bytes(content.length)} bytes, over the ${bytes(DIRECTIONS_MAX_BYTES)} Hobkin reads. Nothing was saved.`)
   }
   const path = directionsPath(root)
-  const changed = { saved: false, message: 'AGENTS.md changed since the editor opened it, perhaps by one of hobkin\'s agents. Nothing was saved: reload to see the new copy.' } as const
+  const changed = { saved: false, message: 'AGENTS.md changed since the editor opened it, perhaps by one of Hobkin\'s agents. Nothing was saved: reload to see the new copy.' } as const
   const found = now(path)
   if (found.version !== version || !sameRoot()) return changed
 

@@ -33,7 +33,7 @@ function home(t, { origin = true } = {}) {
 
 const plan = (root, change = {}) => planRun(root, { slug: 'harbor', idea: 'A harbor master for every dock.', tier: 30, ...change }, { now: NOW, measure: roomy });
 
-test('the tier hobkin picks from the computer\'s measure', () => {
+test('the tier Hobkin picks from the computer\'s measure', () => {
   // S1's computer, with its Gmail server in every agent: 100 does not fit beside a quarter kept free and three checks, 50 does.
   const measured = machineTiers({ cores: 18, memoryMb: 65536, stdioMcp: 1 });
   assert.equal(measured.picked, 50);
@@ -45,7 +45,7 @@ test('the tier hobkin picks from the computer\'s measure', () => {
 
   // Without a stdio server each agent is a bare Pi, and the same computer fits 100.
   assert.equal(machineTiers({ cores: 18, memoryMb: 65536, stdioMcp: 0 }).picked, 100);
-  // A small computer fits none, so hobkin offers the smallest and says what it risks.
+  // A small computer fits none, so Hobkin offers the smallest and says what it risks.
   const small = machineTiers({ cores: 8, memoryMb: 16384, stdioMcp: 0 });
   assert.equal(small.picked, 30);
   assert.equal(small.checks, 1);

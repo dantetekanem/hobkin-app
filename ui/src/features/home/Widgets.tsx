@@ -31,8 +31,8 @@ export function askHobkin(text: string): void {
   focusInput()
 }
 
-/** The button that brings a widget's trouble, or the user's own wish, to hobkin in the composer. */
-export function AskButton({ text, homeKey, children = 'Ask hobkin' }: { text: string; homeKey?:string; children?: ReactNode }) {
+/** The button that brings a widget's trouble, or the user's own wish, to Hobkin in the composer. */
+export function AskButton({ text, homeKey, children = 'Ask Hobkin' }: { text: string; homeKey?:string; children?: ReactNode }) {
   return (
     <button
       type="button"
@@ -396,7 +396,7 @@ function updatedWords(value: WidgetValue | undefined, running: boolean, now: num
   return `updated ${ago}`
 }
 
-/** A command widget: what it last printed, when, its Refresh, and why it failed with a way to ask hobkin. */
+/** A command widget: what it last printed, when, its Refresh, and why it failed with a way to ask Hobkin. */
 export function Command({ widget, value, running }: { widget: CommandWidget; value: WidgetValue | undefined; running: boolean }) {
   const now = useNow(true, 30_000)
   const aside = (

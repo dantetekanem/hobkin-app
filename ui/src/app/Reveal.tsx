@@ -14,7 +14,7 @@ import { useStill } from './still.ts'
 
 /**
  * The screen itself travels, left or right, and its pieces only fade in on it: nothing rises from below (the user,
- * 2026-11-24, of coming back from hobkin's mind: "a little down to top move, i want only left/right").
+ * 2026-11-24, of coming back from Hobkin's mind: "a little down to top move, i want only left/right").
  */
 const rise: Variants = {
   enter: { opacity: 0, transform: 'translateY(0px) scale(1)' },

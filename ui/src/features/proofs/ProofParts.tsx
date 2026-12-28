@@ -25,7 +25,7 @@ import { positionWords, siblingAt } from './siblings.ts'
 /** Goes to another run: a sibling, or the run Run again started, which takes the place of `replaces` among them. */
 export type MoveTo = (id: string, replaces?: string) => void
 
-/** Opens an action's code in the app's own viewer, from the folder an agent of the run's item worked in, when hobkin says. */
+/** Opens an action's code in the app's own viewer, from the folder an agent of the run's item worked in, when Hobkin says. */
 export function useCodeOpener(run: ProofRun | null): ((where: string) => void) | null {
   const agents = useHost((state) => state.snapshot.runs)
   const folder = run ? folderOf(run, agents ?? []) : null
@@ -43,7 +43,7 @@ function folderOf(run: Pick<ProofRun, 'project' | 'item'>, agents: readonly RunS
   return agent?.cwd?.replace(/\/$/, '') ?? null
 }
 
-/** Stop while it checks, Run again once it ended, and what hobkin said to the last press. */
+/** Stop while it checks, Run again once it ended, and what Hobkin said to the last press. */
 export function useRunControl(run: ProofRun, live: boolean, onMove: MoveTo) {
   const control = controlOf(run)
   const [said, setSaid] = useState<string | null>(null)
@@ -92,7 +92,7 @@ interface ModelPositionProps {
 }
 
 /**
- * Which model of how many this is, with K and J as buttons, what failed in it, and, when hobkin does not count it as
+ * Which model of how many this is, with K and J as buttons, what failed in it, and, when Hobkin does not count it as
  * evidence for its change, why. One line whatever it says.
  */
 export function RunFacts({ run, siblings, onMove, className }: ModelPositionProps) {

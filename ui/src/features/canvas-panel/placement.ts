@@ -90,7 +90,7 @@ const MOTION_EVENTS = ['transitionrun', 'transitionend', 'transitioncancel', 'an
 
 /**
  * Looks at the area when something can have changed it, by `decide`. `look` places the native view and says whether
- * its place or cover changed. The canvas also calls `cue` for its own changes: leaving, or another page from hobkin.
+ * its place or cover changed. The canvas also calls `cue` for its own changes: leaving, or another page from Hobkin.
  */
 export function followArea(area: Element, look: () => boolean, page: FollowPage = thePage()): { cue(): void; stop(): void } {
   let frame: number | null = null

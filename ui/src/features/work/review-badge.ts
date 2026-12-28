@@ -23,7 +23,7 @@ export function reviewBadge(status: AssessmentStatus | undefined): ReviewBadge {
     const { summary } = status
     // One answer for the whole change. How many parts sit at which level is how the review got there, not what it says.
     const deploy = deployOf(summary)
-    // A risky answer on hobkin's own change says what hobkin does about it, not a bare "Risky" (spec 032, A39).
+    // A risky answer on Hobkin's own change says what Hobkin does about it, not a bare "Risky" (spec 032, A39).
     if (!deploy) return { label: 'No deployment verdict', tone: 'warn', title: deployWhy(summary), critical: false }
     const { fix } = status
     if (fix) {

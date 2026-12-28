@@ -25,7 +25,7 @@ import { defaultPullGh, mergeOwnPull, pullCandidates, PULLS_OFF, pullSurveyHolds
 /**
  * The one place a change merges with no yes from the user. It runs after the director's own survey and returns at once while YOLO mode is off.
  * A change goes only on a project that is ready and that YOLO mode is on for, as a finished local branch or its own open pull request the
- * landing list would let go, scored by its review for the exact pending comparison the survey read, of a small kind, with no floor broken and at or above the user's rate. A local branch merges by hobkin's own merge,
+ * landing list would let go, scored by its review for the exact pending comparison the survey read, of a small kind, with no floor broken and at or above the user's rate. A local branch merges by Hobkin's own merge,
  * pinned to the commit the survey read, and a pull request on the code host, pinned the same way, once the host says it may (`yolo-pulls.mjs`).
  * Every merge is written down and said in Chat. Code never deploys: a deploy is handed to the main agent.
  */
@@ -114,9 +114,9 @@ function landingHold({ landable, leftOut, row, rules }) {
 /**
  * Every known reason a finished change cannot merge automatically, in the pass's existing priority order, with its setting (if any).
  * The pass stops at the first reason; reporting can read the rest. `rules` are YOLO mode's settings for the project (`yolo-rules.mjs`), and with none the usual ones,
- * with the rate of `yolo`. `models` is what hobkin's own runs say of each TLA+ model covering the change, at its head (`changeModels`), and
+ * with the rate of `yolo`. `models` is what Hobkin's own runs say of each TLA+ model covering the change, at its head (`changeModels`), and
  * `unmodeled` the machines the state machines look found that it touches with no model naming those files (`unmodeledIn`). `leftOut` is why the landing list leaves it out, in that list's words, when it does.
- * `proof` is the verified proof lane's word on a change that is proof work: that lane lands it on hobkin's own checks, so no rating is asked
+ * `proof` is the verified proof lane's word on a change that is proof work: that lane lands it on Hobkin's own checks, so no rating is asked
  * of it here and none lets it through. `ownReadiness` marks the project's own readiness work, which is what makes a project ready, so a
  * project that is not ready yet does not hold it, and neither does its having been filed as a feature: its rating and every other rule do.
  */
@@ -211,7 +211,7 @@ function violatedProperties(properties, head) {
 
 export function* holdsOf({ yolo, on, project, readiness, landable, leftOut = null, row, item, unit = {}, models = [], unmodeled = [], properties = [], proof = null, ownReadiness = false, rules = { ...RULE_DEFAULTS, lowestRate: yolo.rate }, now = Date.now() }) {
   if (proof) {
-    yield asks(`it is proof work, which lands once hobkin's own checks pass: ${proof}`);
+    yield asks(`it is proof work, which lands once Hobkin's own checks pass: ${proof}`);
     return;
   }
   if (!yolo.on) yield asks('YOLO mode is off');
@@ -229,7 +229,7 @@ export function* holdsOf({ yolo, on, project, readiness, landable, leftOut = nul
   }
   if (item.state === 'pr' && !rules.mergePulls) yield asks(PULLS_OFF, 'mergePulls');
   if (row.holds && !rules.earlierBranchesMayMerge) yield asks('it brings earlier branches with it', 'earlierBranchesMayMerge');
-  // The grades YOLO mode reads are Change Review's alone (`review-grades.mjs`): hobkin's own scored run, or a record written any other way, is not read.
+  // The grades YOLO mode reads are Change Review's alone (`review-grades.mjs`): Hobkin's own scored run, or a record written any other way, is not read.
   const scores = item.review?.by === GRADED_BY ? scoresOf(item.review, models, floorsOf(rules)) : null;
   const current = gradesMatch(item.review, unit, row.stack);
   if (!scores) yield { ...asks('its review has not rated it'), needsReview: true };
@@ -382,7 +382,7 @@ async function mergeAlone(root, { row, unit, now }) {
 
 /**
  * A change heading to a merge by itself that waits only for the model of a machine it touches goes back to its own item and branch for that
- * model, once for each review. Its run commits the model and nothing else, so the review's scores still count, and hobkin checks the model at
+ * model, once for each review. Its run commits the model and nothing else, so the review's scores still count, and Hobkin checks the model at
  * the new head itself, with any model nobody ran yet. Like a review, it goes ahead of new work.
  */
 function askForModel(root, { asked, models, now }) {

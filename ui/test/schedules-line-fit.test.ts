@@ -16,7 +16,7 @@ const preview: AgentSchedule = { id: 'p', name: 'Preview is up', state: 'running
 
 const lineOf = (...list: AgentSchedule[]) => scheduleLine(list, NOW)!
 
-// The main chat's status row is the input's column: 100px narrower than the chat, for its gutters and hobkin's face.
+// The main chat's status row is the input's column: 100px narrower than the chat, for its gutters and Hobkin's face.
 // At the chat's narrowest (360px), at its first width (460px), and in a chat too wide to widen the column further.
 const NARROWEST_ROW = 260
 const FIRST_ROW = 360

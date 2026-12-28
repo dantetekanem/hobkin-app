@@ -71,11 +71,11 @@ test('a failed first status request for the new head does not keep the old revie
   assert.equal(useChangeReview(ID, B).assessment?.head, B)
 })
 
-test('a card a commit behind its branch, as before hobkin looks at the branch again, shows the review the host runs at the newer commit', async (t) => {
+test('a card a commit behind its branch, as before Hobkin looks at the branch again, shows the review the host runs at the newer commit', async (t) => {
   const { useChangeReview, commit, setResponder } = await loadHook(t)
   const other = 'change:storefront:5be1a0'
   const C = 'c'.repeat(40)
-  // hobkin's card still names A. The host looked the branch up in git, found B, and reviews B.
+  // Hobkin's card still names A. The host looked the branch up in git, found B, and reviews B.
   const running: AssessmentStatus = {
     state: 'running',
     head: B,

@@ -18,12 +18,12 @@ declare global {
 }
 
 /**
- * The view follows the main hobkin's canvas (`040-canvas-board`): opening takes the right side to it, closing goes back
+ * The view follows the main Hobkin's canvas (`040-canvas-board`): opening takes the right side to it, closing goes back
  * to the place it was opened over (`placeMove`). A revision counts as seen while its canvas is in front. Used once, by
  * the right side (`Canvas.tsx`), so its effects live and go with it.
  *
  * `covered`: the right side covers the chat now, so an opening leaves the view where it is. `split`: the durable
- * hobkin's canvas in front, if any.
+ * Hobkin's canvas in front, if any.
  */
 export function useCanvasPlace({ covered, split }: { covered: boolean; split: { owner: string; revision: number | undefined } | null }): void {
   const main = useBoard(MAIN_CANVAS)

@@ -3,14 +3,14 @@ import { Unavailable, type HostHandlers } from '../commands.ts'
 import { codeHostWords, fill, oneAgentAtATime, readPromptFile, titled } from './agent-prompt.ts'
 
 /**
- * Code stale, refresh (the button beside Make it a stack). hobkin's code merges nothing: it gathers what it knows of the
+ * Code stale, refresh (the button beside Make it a stack). Hobkin's code merges nothing: it gathers what it knows of the
  * change, fills the prompt in `refresh-code.md`, and starts one agent to bring the branch up to date.
  */
 
 /** What this host knows of a review's change. A fact it does not have is null. */
 export interface RefreshFacts {
   title: string
-  /** The repository by name: `owner/repo` for a pull request, the project's name for hobkin's own change. */
+  /** The repository by name: `owner/repo` for a pull request, the project's name for Hobkin's own change. */
   repository: string
   /** The repository's folder on this Mac, or null when there is none. */
   folder: string | null
@@ -18,18 +18,18 @@ export interface RefreshFacts {
   branch: string | null
   /** How far behind the branch it merges into, whether it conflicts with it, and that branch's name. */
   code: NonNullable<ReviewStatus['code']>
-  /** hobkin's own finished change, the user's own pull request, or another author's pull request. */
+  /** Hobkin's own finished change, the user's own pull request, or another author's pull request. */
   kind: 'own' | 'mine' | 'other'
   /** The pull request, with the named code host it is on: none for GitHub's. */
   pull?: { number: number; address: string; author: string | null; host?: string }
 }
 
 export interface RefreshSeat {
-  /** What the review's change is. Throws, with the reason, for a review hobkin does not know. */
+  /** What the review's change is. Throws, with the reason, for a review Hobkin does not know. */
   facts: (id: string) => Promise<RefreshFacts>
-  /** Starts a durable hobkin in `cwd` with `text` as its first message, on the tier for ordinary coding work. */
+  /** Starts a durable Hobkin in `cwd` with `text` as its first message, on the tier for ordinary coding work. */
   start: (hobkin: { cwd: string; title: string; text: string }) => Promise<{ id: string; run: string | null }>
-  /** Whether that hobkin is still there: not ended. */
+  /** Whether that Hobkin is still there: not ended. */
   exists: (hobkin: string) => Promise<boolean>
 }
 
@@ -50,15 +50,15 @@ export function pullCode(pull: { mergeable?: boolean | null; mergeable_state?: s
 }
 
 const template = readPromptFile(new URL('./refresh-code.md', import.meta.url))
-const NOT_KNOWN = 'not known to hobkin: work it out with git'
+const NOT_KNOWN = 'not known to Hobkin: work it out with git'
 
-/** What hobkin knew of the branch, in a sentence. */
+/** What Hobkin knew of the branch, in a sentence. */
 function stateWords({ behind, conflict, base }: RefreshFacts['code']): string {
   const into = base ?? 'the branch it merges into'
   const far = behind == null ? null : `${behind} ${behind === 1 ? 'commit' : 'commits'} behind ${into}`
   const meets = conflict == null ? null : conflict ? `it conflicts with ${into}` : `it does not conflict with ${into}`
   const said = [far, meets].filter((part) => part != null)
-  return said.length ? `${said.join(', and ')}.` : `hobkin could not say how far it is behind ${into}, or whether it conflicts.`
+  return said.length ? `${said.join(', and ')}.` : `Hobkin could not say how far it is behind ${into}, or whether it conflicts.`
 }
 
 /** The prompt for a change, with every place filled. */
@@ -92,7 +92,7 @@ export function refreshHandlers(seat: RefreshSeat): Pick<HostHandlers, 'review.r
   const begin = async (id: string) => {
     const facts = await seat.facts(id)
     if (facts.merged) throw new Unavailable(MERGED)
-    if (!facts.folder) throw new Unavailable(`hobkin needs the repository ${facts.repository} on this Mac to refresh its code, and has no folder for it.`)
+    if (!facts.folder) throw new Unavailable(`Hobkin needs the repository ${facts.repository} on this Mac to refresh its code, and has no folder for it.`)
     const { behind, conflict, base } = facts.code
     if (!((behind ?? 0) > 0) && conflict !== true) throw new Unavailable(`Its code is up to date with ${base ?? 'the branch it merges into'}.`)
     return seat.start({ cwd: facts.folder, title: refreshTitle(facts.title), text: refreshPrompt(facts) })

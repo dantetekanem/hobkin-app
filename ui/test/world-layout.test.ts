@@ -152,7 +152,7 @@ test('land rises as work merges', () => {
   assert.deepEqual([undefined, 0, 1, 4, 5, 19, 20, 400].map(tiers), [0, 0, 1, 1, 2, 2, 3, 3])
 })
 
-test("workers stand on their own island and apart, however many of hobkin's eight are there", () => {
+test("workers stand on their own island and apart, however many of Hobkin's eight are there", () => {
   for (const slug of ['alpha', 'pi-coder', 'storefront', 'x', 'a-very-long-project-name']) {
     for (let count = 1; count <= 8; count++) {
       const ids = Array.from({ length: count }, (_, index) => `run:${index}`)

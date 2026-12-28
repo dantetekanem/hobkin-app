@@ -16,7 +16,7 @@ import { GONE, keyed, type ListContent } from './lists.ts'
 import { safeRemoteActivity, safeRemotePreviewText, visibleMetadata, type RemoteAgentRow } from './principal.ts'
 import { isOut, Subagents, type Subagent, type SubagentSource } from './subagents.ts'
 
-/** What of hobkin's snapshot the lists are made from. */
+/** What of Hobkin's snapshot the lists are made from. */
 export interface PhoneSnapshot extends SubagentSource {
   readonly busy?: boolean
   readonly messages?: readonly unknown[]
@@ -29,7 +29,7 @@ export interface PhoneSnapshot extends SubagentSource {
 }
 
 export interface ContentsOptions {
-  /** hobkin's snapshot now. Null until there is one. */
+  /** Hobkin's snapshot now. Null until there is one. */
   snapshot: () => PhoneSnapshot | null
   /** Names the main chat's conversation: another one after it was reset. */
   mainThread: () => string | undefined
@@ -39,7 +39,7 @@ export interface ContentsOptions {
   readLaunch: () => Promise<Omit<LaunchItem, 'key'>>
   /** Cached subscription usage read synchronously (without spawning CLIs) when available. */
   lastUsage?: () => Omit<UsageItem, 'key'> | null
-  /** Refreshes subscription usage (cached up to 2 minutes by hobkin). */
+  /** Refreshes subscription usage (cached up to 2 minutes by Hobkin). */
   readUsage?: () => Promise<Omit<UsageItem, 'key'>>
   /** All conversations there were. */
   history?: Pick<PhoneHistory, 'list' | 'past'>
@@ -83,7 +83,7 @@ export function remoteText(raw: unknown, files?: RemoteFiles): { text: string; c
 /** One line for a row or a title. Cut with "…" when it is long, and never replaced by another name. */
 export const remoteLine = (raw: unknown, fallback: string, most = 80): string => safeRemoteActivity(raw, most) ?? fallback
 
-/** A time as hobkin writes it, in milliseconds. */
+/** A time as Hobkin writes it, in milliseconds. */
 export const moment = (at: unknown): number | undefined => {
   const ms = typeof at === 'number' ? at : typeof at === 'string' ? Date.parse(at) : Number.NaN
   return Number.isFinite(ms) && ms > 0 ? Math.round(ms) : undefined
@@ -156,7 +156,7 @@ export class RemoteContents {
     this.files = options.files ?? new RemoteFiles()
   }
 
-  /** Undefined while it is still being read. Only what hobkin lists is ever looked up: an id is compared and never used as a path. */
+  /** Undefined while it is still being read. Only what Hobkin lists is ever looked up: an id is compared and never used as a path. */
   read(list: string): ListContent | undefined {
     const name = listNamed(list)
     if (!name || name.kind === 'conferences' || name.kind === 'conference') return GONE
@@ -335,7 +335,7 @@ export class RemoteContents {
         // If a brand-new working turn has not landed in state.runs yet, retry immediately on the next tick.
         if (expectedWorkingTurn > 0 && maxTurn < expectedWorkingTurn) settled = false
       })
-      // It keeps what it had. Whether the hobkin is still there is for hobkin's own list to say.
+      // It keeps what it had. Whether the Hobkin is still there is for Hobkin's own list to say.
       .catch(() => void (kept.content ??= { items: [], start: true }))
       .finally(() => {
         kept.isLoading = false
@@ -846,7 +846,7 @@ function headOf(report: Report): Omit<ReportHead, 'key'> {
     at: moment(report.at) ?? 0,
     category,
     label: categoryLabel(category),
-    source: remoteLine(sourceOf(report), 'hobkin'),
+    source: remoteLine(sourceOf(report), 'Hobkin'),
     kind: kindOf(report),
     tone: toneOf(report, triageOf(report)),
     summary: safeRemoteActivity(summaryOf(report)) ?? '',
@@ -856,7 +856,7 @@ function headOf(report: Report): Omit<ReportHead, 'key'> {
 
 const MESSAGE_BLOCK = /^\s*<hobkin-message>\s*([\s\S]*?)\s*<\/hobkin-message>\s*$/
 
-/** Who really said words that came in as the user's: another hobkin, or a schedule. Null when it was the user. */
+/** Who really said words that came in as the user's: another Hobkin, or a schedule. Null when it was the user. */
 function senderIn(words: string): { role: 'agent' | 'notice'; from?: string; text: string } | null {
   if (!words.includes('<hobkin-')) return null
   const wake = scheduleWakeOf(words) ?? dreamWakeOf(words)

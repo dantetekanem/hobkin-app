@@ -22,7 +22,7 @@ export interface HobProps {
   stage?: string
   /** Body color, for the small faces that stand for delegated agents. With No Pet chosen, a face given a tint is a dot in this color. */
   tint?: string
-  /** Eye color. hobkin's own eyes are yellow. An agent's are the color behind it, so they read on any hue. */
+  /** Eye color. Hobkin's own eyes are yellow. An agent's are the color behind it, so they read on any hue. */
   eye?: string
   /** Hold the pose: no motion, not even when the mood changes. */
   still?: boolean
@@ -36,7 +36,7 @@ export interface HobProps {
 const EYES_AT: ArtPoint = [100, 138]
 
 /**
- * The hobkin character, drawn as the chosen pet, every mood from hobkin's own art. The face is a stack of HTML boxes,
+ * The Hobkin character, drawn as the chosen pet, every mood from Hobkin's own art. The face is a stack of HTML boxes,
  * each with one SVG, so every play moves a box on the compositor. It plays its mood's motion when the mood changes, for
  * about two seconds, and then rests (mood-play.ts). A small face holds its parts and moves as a whole (face-motion.ts).
  */
@@ -90,7 +90,7 @@ export const Hob = memo(function Hob({ mood = 'idle', pet, design: preview, size
       data-held={!motion.parts || undefined}
       data-whole={motion.whole ?? undefined}
       role="img"
-      aria-label={title ?? `hobkin, ${mood}`}
+      aria-label={title ?? `Hobkin, ${mood}`}
       style={{ ...style, '--hob-size': `${size}px` } as CSSProperties}
     >
       <span className={`hob-layer hob-body hob-m-${mood}`}>
@@ -219,7 +219,7 @@ export interface HobReactions {
 
 /**
  * Layers pointer reactions (wake, poke, rub) over the mood the app asks for.
- * `appMood` is what hobkin reports. `lasting` marks sleep, which holds until the user wakes the face.
+ * `appMood` is what Hobkin reports. `lasting` marks sleep, which holds until the user wakes the face.
  */
 export function useHobReactions(appMood: Mood, { lasting = false, onWake }: { lasting?: boolean; onWake?: () => void } = {}): HobReactions {
   const app = useRef<AppReaction | null>(null)

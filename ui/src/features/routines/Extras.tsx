@@ -33,7 +33,7 @@ function stateNote(facts: RoutineFacts[], state: 'running' | 'held'): string | n
 
 /** What the headline says: what runs next, and what is running now. */
 function headlineOf(facts: RoutineFacts[], now: number, zone: string): { title: string; sub: string } {
-  if (facts.length === 0) return { title: 'No routines yet', sub: 'Ask hobkin for a first one below.' }
+  if (facts.length === 0) return { title: 'No routines yet', sub: 'Ask Hobkin for a first one below.' }
 
   const notes = [stateNote(facts, 'running'), stateNote(facts, 'held')].filter((note) => note !== null)
   // byNextRun puts a routine with no next run last, so the first one runs soonest, if any does.
@@ -95,7 +95,7 @@ export function SkyTile({ facts, view, onView, walkable, onNewRoutine, empty, ..
   )
 }
 
-/** A few words that confirm a message went to hobkin, gone again after a moment. */
+/** A few words that confirm a message went to Hobkin, gone again after a moment. */
 export function Suggested({ shown }: { shown: boolean }) {
   return (
     <AnimatePresence>
@@ -107,14 +107,14 @@ export function Suggested({ shown }: { shown: boolean }) {
           animate={{ opacity: 1, transform: 'translateY(0px)', transition: { transform: spring.alive, opacity: tween.enter } }}
           exit={{ opacity: 0, transition: tween.exit }}
         >
-          <MessageCircle className="size-3.5" aria-hidden="true" />A message for hobkin is ready to send.
+          <MessageCircle className="size-3.5" aria-hidden="true" />A message for Hobkin is ready to send.
         </motion.p>
       ) : null}
     </AnimatePresence>
   )
 }
 
-/** Files hobkin's loader could not read, each with its path. The other routines load as usual. */
+/** Files Hobkin's loader could not read, each with its path. The other routines load as usual. */
 export function BrokenFiles({ errors, walkable, onAsked }: { errors: DefinitionError[]; walkable: boolean; onAsked: () => void }) {
   return (
     <section aria-label="Routine files that did not load" className="flex flex-col gap-2 rounded-2xl bg-bad/10 p-4">
@@ -141,7 +141,7 @@ export function BrokenFiles({ errors, walkable, onAsked }: { errors: DefinitionE
                 onAsked()
               }}
             >
-              Ask hobkin to fix it
+              Ask Hobkin to fix it
             </Button>
           </li>
         ))}
@@ -151,7 +151,7 @@ export function BrokenFiles({ errors, walkable, onAsked }: { errors: DefinitionE
   )
 }
 
-/** hobkin's templates. Left and Right move between them, Enter asks hobkin to set that one up. */
+/** Hobkin's templates. Left and Right move between them, Enter asks Hobkin to set that one up. */
 export function Templates({ templates, walkable, onAsked }: { templates: RoutineTemplate[]; walkable: boolean; onAsked: () => void }) {
   const [current, setCurrent] = useState(0)
   if (templates.length === 0) return null
@@ -160,7 +160,7 @@ export function Templates({ templates, walkable, onAsked }: { templates: Routine
     <section aria-label="Templates" className="flex flex-col gap-3 rounded-2xl bg-background p-4">
       <div>
         <h3 className="eyebrow">Start from a template</h3>
-        <p className="mt-1 text-[13px] text-muted-foreground">hobkin sets it up in a conversation, and asks what it needs.</p>
+        <p className="mt-1 text-[13px] text-muted-foreground">Hobkin sets it up in a conversation, and asks what it needs.</p>
       </div>
       <div
         role="group"
@@ -211,7 +211,7 @@ export function EmptyHome({ walkable, onAsked, asked }: { walkable: boolean; onA
     <section aria-label="No routines yet" className="flex flex-col items-center gap-4 rounded-3xl bg-background px-6 py-10 text-center">
       <Hob mood="hello" size={92} stage="var(--background)" />
       <div className="flex max-w-[50ch] flex-col gap-2">
-        <h3 className="font-heading text-[22px] leading-tight font-semibold tracking-[-0.022em]">A routine is a check hobkin runs by itself</h3>
+        <h3 className="font-heading text-[22px] leading-tight font-semibold tracking-[-0.022em]">A routine is a check Hobkin runs by itself</h3>
         <p className="text-[15px] leading-relaxed text-muted-foreground">
           You choose what it looks at and when: every day, every week, every month, or once. Each run reports what it found, and a run that finds nothing new stays quiet.
         </p>
@@ -227,7 +227,7 @@ export function EmptyHome({ walkable, onAsked, asked }: { walkable: boolean; onA
         className="px-4"
       >
         <MessageCircle aria-hidden="true" />
-        Ask hobkin for a first routine
+        Ask Hobkin for a first routine
       </Button>
       <Suggested shown={asked} />
     </section>
@@ -238,7 +238,7 @@ export function EmptyHome({ walkable, onAsked, asked }: { walkable: boolean; onA
 export function SampleLine({ sample, walkable, onToggle }: { sample: 'full' | 'empty'; walkable: boolean; onToggle: () => void }) {
   return (
     <p className="flex flex-wrap items-center justify-center gap-x-2 px-2 pt-1 text-[12px] text-muted-foreground">
-      <span>Sample routines, not your own. hobkin's real ones show here once the host is connected.</span>
+      <span>Sample routines, not your own. Hobkin's real ones show here once the host is connected.</span>
       <button
         type="button"
         {...stopIf(walkable)}

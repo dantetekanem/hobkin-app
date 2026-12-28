@@ -6,22 +6,22 @@ import { fill, readPromptFile, titled } from './review/agent-prompt.ts'
 
 /**
  * A project's goals from its page (080-project-goals). Plan it adds the goal in the user's words and starts the durable
- * hobkin that plans it with them, told by `work-goal.md`; the goal's buttons pause, resume and remove it. hobkin's work
+ * Hobkin that plans it with them, told by `work-goal.md`; the goal's buttons pause, resume and remove it. Hobkin's work
  * store keeps the goals, and the plan and Work's status read them from there.
  */
 
 export interface GoalsSeat {
-  /** hobkin's data root, where work mode keeps its projects. */
+  /** Hobkin's data root, where work mode keeps its projects. */
   root: () => string
-  /** Starts a durable hobkin in `cwd` with `text` as its first message. */
+  /** Starts a durable Hobkin in `cwd` with `text` as its first message. */
   start: (hobkin: { cwd: string; title: string; text: string }) => Promise<{ id: string; run: string | null }>
-  /** Reads hobkin's state again, so the window sees the change at once. */
+  /** Reads Hobkin's state again, so the window sees the change at once. */
   refresh: () => Promise<unknown>
 }
 
 const brief = readPromptFile(new URL('./work-goal.md', import.meta.url))
 
-/** A taken project's name and the folder its goal is planned in: the one it was added from, or hobkin's clone of it. */
+/** A taken project's name and the folder its goal is planned in: the one it was added from, or Hobkin's clone of it. */
 export function takenProject(root: string, slug: string): { name: string; folder: string } {
   const project = readProjects(root).find((known) => known.slug === slug)
   if (project?.state !== 'chosen') throw new Unavailable(`Work mode has not taken ${slug}, so it takes no goal.`)
@@ -29,11 +29,11 @@ export function takenProject(root: string, slug: string): { name: string; folder
   const name = project.name ?? slug
   const clone = paths(root, slug).clone
   const folder = [project.path, clone].find((place) => typeof place === 'string' && existsSync(place))
-  if (!folder) throw new Unavailable(`hobkin has no folder for ${name} on this Mac, so it cannot plan a goal there.`)
+  if (!folder) throw new Unavailable(`Hobkin has no folder for ${name} on this Mac, so it cannot plan a goal there.`)
   return { name, folder }
 }
 
-/** The planning hobkin's first message: the goal, its id, the project and how to file the goal's tasks. */
+/** The planning Hobkin's first message: the goal, its id, the project and how to file the goal's tasks. */
 export function goalBrief(goal: GoalRecord, slug: string, project: { name: string; folder: string }): string {
   return fill(brief.main, { words: goal.words, id: goal.id, slug, name: project.name, folder: project.folder })
 }
@@ -80,7 +80,7 @@ export function goalHandlers(seat: GoalsSeat): Pick<HostHandlers, 'work.goal.add
       try {
         dropped = changeGoal(seat.root(), slug, goal, state).dropped
       } catch (error) {
-        // hobkin's refusals are plain sentences, told as the reason.
+        // Hobkin's refusals are plain sentences, told as the reason.
         throw error instanceof Error ? new Unavailable(error.message) : error
       }
 

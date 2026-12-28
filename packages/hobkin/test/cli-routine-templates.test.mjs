@@ -87,7 +87,7 @@ test('each goal offers its starters, a template shows once under the first picke
   assert.deepEqual(idsOf(project.starters), GOAL_STARTERS.project);
   assert.deepEqual(idsOf(life.starters), ['email', 'money'], 'deadlines-ahead shows under the project only');
   const money = life.starters.at(-1);
-  assert.deepEqual([money.title, money.source], ['My money', 'yours'], 'their own replaces hobkin\'s');
+  assert.deepEqual([money.title, money.source], ['My money', 'yours'], 'their own replaces Hobkin\'s');
 
   const shown = cards.flatMap(({ starters, more }) => idsOf([...starters, ...more]));
   const naming = Object.values(byId).filter(pickedGoal);
@@ -125,7 +125,7 @@ test('a template of the user\'s own with only a group reads under the goal its g
   assert.equal(idsOf(everyCard).includes('no-goal'), false);
 });
 
-test('hobkin\'s own templates need the new keys, and a template\'s own goals, outputs and private mark are checked', t => {
+test('Hobkin\'s own templates need the new keys, and a template\'s own goals, outputs and private mark are checked', t => {
   const root = home(t);
   const draft = join(root, 'drafts', 'garden.md');
   mkdirSync(join(root, 'drafts'));
@@ -200,7 +200,7 @@ test('a template can carry its version and what setup asks before writing it', t
   assert.match(errors.find(({ file }) => file.endsWith('bad-version.md')).message, /version/);
 });
 
-test('after an update hobkin says once which of its templates are new or newer, and its first look only remembers', t => {
+test('after an update Hobkin says once which of its templates are new or newer, and its first look only remembers', t => {
   const root = home(t);
   assert.deepEqual(templateNews(root), { added: [], updated: [] }, 'the first look remembers what is there');
   const seenFile = join(root, 'runtime', 'templates-seen.json');

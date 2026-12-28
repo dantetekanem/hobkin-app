@@ -1,13 +1,13 @@
 ---- MODULE VoiceTalkOver ----
 \* models: ui/src/features/voice/talk-over.ts, ui/src/features/voice/audio.ts
-\* words: The user can talk over hobkin through the same Mac's speakers. hobkin turns itself down to hear who is talking, always comes back to full volume, and sends on what the user said while it talked.
+\* words: The user can talk over Hobkin through the same Mac's speakers. Hobkin turns itself down to hear who is talking, always comes back to full volume, and sends on what the user said while it talked.
 EXTENDS Naturals, TLAPS
 CONSTANT MaxWords
 ASSUME ConstantsOK == MaxWords \in Nat /\ MaxWords >= 1
 
 \* A word is any stretch of the user's sound. said = waiting + sent + aged, always.
 \* The room is an assumption, not a result: an echo goes down with the speakers, so once
-\* hobkin is down and its earlier echo is over, only a person can still be loud. A model
+\* Hobkin is down and its earlier echo is over, only a person can still be loud. A model
 \* cannot show how often a real room breaks that, or how soft a voice may be.
 VARIABLES sound, probe, ducked, waiting, said, sent, aged, stopped
 words == <<said, sent, aged>>
@@ -28,27 +28,27 @@ Init ==
 FullVolume == probe' = "off" /\ ducked' = FALSE
 
 \* code: ui/src/features/voice/audio.ts:905
-\* words: hobkin starts to talk, or goes on while its last sound still rings.
+\* words: Hobkin starts to talk, or goes on while its last sound still rings.
 Reply ==
   /\ sound # "talking" /\ sound' = "talking" /\ stopped' = "no"
   /\ UNCHANGED <<probe, ducked, waiting, words>>
 
 \* code: ui/src/features/voice/audio.ts:781
-\* words: While hobkin is silent the microphone goes straight through.
+\* words: While Hobkin is silent the microphone goes straight through.
 SayInSilence ==
   /\ sound = "silent" /\ said < MaxWords
   /\ said' = said + 1 /\ sent' = sent + 1
   /\ UNCHANGED <<sound, probe, ducked, waiting, aged, stopped>>
 
 \* code: ui/src/features/voice/talk-over.ts:98
-\* words: While hobkin talks, what the user says waits here.
+\* words: While Hobkin talks, what the user says waits here.
 SayOver ==
   /\ sound # "silent" /\ said < MaxWords
   /\ said' = said + 1 /\ waiting' = waiting + 1
   /\ UNCHANGED <<sound, probe, ducked, sent, aged, stopped>>
 
 \* code: ui/src/features/voice/talk-over.ts:107
-\* words: At the first loud sound, an echo or a voice, hobkin turns itself down.
+\* words: At the first loud sound, an echo or a voice, Hobkin turns itself down.
 Duck ==
   /\ sound = "talking" /\ probe = "off"
   /\ probe' = "asking" /\ ducked' = TRUE
@@ -61,7 +61,7 @@ Settle ==
   /\ UNCHANGED <<sound, ducked, waiting, words, stopped>>
 
 \* code: ui/src/features/voice/audio.ts:768
-\* words: The user is talking. hobkin stops, and everything that waited goes out at once.
+\* words: The user is talking. Hobkin stops, and everything that waited goes out at once.
 Open ==
   /\ sound # "silent" /\ waiting > 0
   /\ sound' = "silent" /\ FullVolume /\ stopped' = "voice"
@@ -69,7 +69,7 @@ Open ==
   /\ UNCHANGED <<said, aged>>
 
 \* code: ui/src/features/voice/talk-over.ts:153
-\* words: It was an echo, or too soft to tell. hobkin comes back up, and what waited still waits.
+\* words: It was an echo, or too soft to tell. Hobkin comes back up, and what waited still waits.
 Restore ==
   /\ probe = "settled" /\ FullVolume
   /\ UNCHANGED <<sound, waiting, words, stopped>>
@@ -82,7 +82,7 @@ Age ==
   /\ UNCHANGED <<sound, probe, ducked, said, sent, stopped>>
 
 \* code: ui/src/features/voice/audio.ts:758
-\* words: hobkin finished by itself, and the room still rings.
+\* words: Hobkin finished by itself, and the room still rings.
 Finish ==
   /\ sound = "talking" /\ sound' = "tail"
   /\ UNCHANGED <<probe, ducked, waiting, words, stopped>>
@@ -101,7 +101,7 @@ Quieten ==
   /\ UNCHANGED stopped
 
 \* code: ui/src/features/voice/audio.ts:977
-\* words: Esc, the orb, Cancel or the host stops hobkin at any moment.
+\* words: Esc, the orb, Cancel or the host stops Hobkin at any moment.
 Button ==
   /\ sound # "silent" /\ sound' = "silent" /\ FullVolume /\ LetGo
   /\ stopped' = "button"
@@ -111,17 +111,17 @@ Next ==
   \/ Restore \/ Age \/ Finish \/ Quieten \/ Button
 Spec == Init /\ [][Next]_vars
 
-\* words: hobkin is turned down only while it listens for who is talking, and never once it is silent.
+\* words: Hobkin is turned down only while it listens for who is talking, and never once it is silent.
 VolumeComesBack ==
   /\ ducked <=> probe # "off"
   /\ sound = "silent" => ~ducked
 
-\* words: Everything the user said is waiting, was sent, or never stood out from the echo. When hobkin is silent nothing waits.
+\* words: Everything the user said is waiting, was sent, or never stood out from the echo. When Hobkin is silent nothing waits.
 NothingVanishes ==
   /\ said = waiting + sent + aged
   /\ sound = "silent" => waiting = 0
 
-\* words: When a voice stopped hobkin, there was a voice, and its words went out.
+\* words: When a voice stopped Hobkin, there was a voice, and its words went out.
 OnlyAVoiceStops == stopped = "voice" => sent > 0 /\ sound = "silent"
 
 Inv == TypeOK /\ VolumeComesBack /\ NothingVanishes /\ OnlyAVoiceStops

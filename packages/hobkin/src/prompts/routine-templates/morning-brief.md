@@ -14,7 +14,7 @@ version: 2
 
 Find their calendar yourself among the tools you have, such as an MCP server with calendar tools. Try the one your memory says worked first. Say in one short line which calendar you used. If you find none, say so.
 
-Read the calendar for today's meetings and what each one needs, and <their code host> for the reviews waiting on them and their own work that is stuck. Read the notes the other routines keep, such as their memory in hobkin's `checks/` folder, for what is left from yesterday. Keep it all to one screen. End with at most two things they set aside that come due before the next brief, such as an alert they muted or a promise to look at something on a given day. On Fridays, look ahead through Monday.
+Read the calendar for today's meetings and what each one needs, and <their code host> for the reviews waiting on them and their own work that is stuck. Read the notes the other routines keep, such as their memory in Hobkin's `checks/` folder, for what is left from yesterday. Keep it all to one screen. End with at most two things they set aside that come due before the next brief, such as an alert they muted or a promise to look at something on a given day. On Fridays, look ahead through Monday.
 
 Near the top, check the load in one line, such as "About 6 of 8 hours are taken (75%)." Add up:
 
@@ -24,7 +24,7 @@ Near the top, check the load in one line, such as "About 6 of 8 hours are taken 
 
 A work day holds 8 hours. A day off work holds 4, unless their memory says what their normal day off holds. On a day off, leave out work that can wait for the next work day. At 80% or more, say the day is too full. Then name what to move, least important first, until it fits. Only suggest the moves. Never book, move, accept or decline anything in the calendar.
 
-Before the report, write the day to `runtime/day.json` in hobkin's data folder, the part of `checkMemory.path` before `/checks/`. Do it on every run that read the calendar, even one that ends with `Nothing new.`, such as a day off. Replace the whole file with this shape:
+Before the report, write the day to `runtime/day.json` in Hobkin's data folder, the part of `checkMemory.path` before `/checks/`. Do it on every run that read the calendar, even one that ends with `Nothing new.`, such as a day off. Replace the whole file with this shape:
 
 ```json
 {

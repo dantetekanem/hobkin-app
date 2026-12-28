@@ -71,7 +71,7 @@ test('who a pull request is from: its author, or the agent that opened it and th
   assert.deepEqual(await pullPeople({ target: corp, author: null, description: '', agents, find }), { author: null })
 })
 
-test("a review's people come from the author it kept, else from its pull request's host; a finished change hobkin has no card of names nobody", async (t) => {
+test("a review's people come from the author it kept, else from its pull request's host; a finished change Hobkin has no card of names nobody", async (t) => {
   const { readFileSync } = await import('node:fs')
   const { Reviews } = await import('../src/review/reviews.ts')
   const { reviewStore } = await import('../src/review/store.ts')

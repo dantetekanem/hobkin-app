@@ -10,16 +10,16 @@ import { assessmentFolder } from './assessment.ts'
 import type { Reviews } from './reviews.ts'
 
 /**
- * The review's own agent (086-review-rework): a durable hobkin started for a review the first time the user discusses
- * it, on the high tier, with the brief in `discuss.md`. It hears only this review. The home keeps which hobkin is each
+ * The review's own agent (086-review-rework): a durable Hobkin started for a review the first time the user discusses
+ * it, on the high tier, with the brief in `discuss.md`. It hears only this review. The home keeps which Hobkin is each
  * review's, so a restart keeps it. A verdict that ends the review for now ends the agent, and discussing the review
- * again reopens the same hobkin, with its history.
+ * again reopens the same Hobkin, with its history.
  */
 
 /** What this host knows of a review's change. A fact it does not have is null. */
 export interface DiscussFacts {
   title: string
-  /** The repository by name: `owner/repo` for a pull request, the project's name for hobkin's own change. */
+  /** The repository by name: `owner/repo` for a pull request, the project's name for Hobkin's own change. */
   repository: string
   /** The repository's folder on this Mac, or null when there is none. */
   folder: string | null
@@ -29,7 +29,7 @@ export interface DiscussFacts {
   head: string | null
   /** The branch it merges into. */
   base: string | null
-  /** hobkin's own finished change, the user's own pull request, or another author's pull request. */
+  /** Hobkin's own finished change, the user's own pull request, or another author's pull request. */
   kind: 'own' | 'mine' | 'other'
   /** The pull request, with the named code host it is on: none for GitHub's. */
   pull?: { number: number; address: string; author: string | null; host?: string }
@@ -38,19 +38,19 @@ export interface DiscussFacts {
 export interface DiscussSeat {
   /** The host's root, where it keeps review state: the record is `client/reviews/agents.json` in it. */
   root: string
-  /** What the review's change is. Throws, with the reason, for a review hobkin does not know. */
+  /** What the review's change is. Throws, with the reason, for a review Hobkin does not know. */
   facts: (id: string) => Promise<DiscussFacts>
-  /** Starts a durable hobkin on the high tier in `cwd`, with `text` as its first message. */
+  /** Starts a durable Hobkin on the high tier in `cwd`, with `text` as its first message. */
   start: (hobkin: { cwd: string; title: string; text: string }) => Promise<{ id: string }>
-  /** Reads a hobkin that is there. Throws for one that has ended or is gone. */
+  /** Reads a Hobkin that is there. Throws for one that has ended or is gone. */
   read: (hobkin: string) => Promise<unknown>
-  /** Opens a conversation from History by its History id, an ended hobkin's too. Throws for one that is gone. */
+  /** Opens a conversation from History by its History id, an ended Hobkin's too. Throws for one that is gone. */
   history: (id: string) => Promise<unknown>
-  /** Opens an ended hobkin again, with its history. Starts no turn. */
+  /** Opens an ended Hobkin again, with its history. Starts no turn. */
   reopen: (hobkin: string) => Promise<unknown>
-  /** Tells a hobkin that is there the user's words. */
+  /** Tells a Hobkin that is there the user's words. */
   say: (hobkin: string, text: string) => Promise<unknown>
-  /** Ends a hobkin that is there: its turn stops, and its conversation stays. */
+  /** Ends a Hobkin that is there: its turn stops, and its conversation stays. */
   end: (hobkin: string) => Promise<unknown>
 }
 
@@ -59,7 +59,7 @@ const forcePushPrompt = readPromptFile(new URL('./force-push.md', import.meta.ur
 const recoveryPrompt = readPromptFile(new URL('./recover-conflict.md', import.meta.url))
 
 const template = readPromptFile(new URL('./discuss.md', import.meta.url))
-const NOT_KNOWN = 'not known to hobkin: work it out with git'
+const NOT_KNOWN = 'not known to Hobkin: work it out with git'
 
 /**
  * Where the scouts of a large change keep their answers: `scouts.json` beside its change review, in the folder of the
@@ -115,7 +115,7 @@ function writeWhole(file: string, text: string) {
   renameSync(next, file)
 }
 
-/** The records as the home kept them, by review: anything that is not a hobkin's id and whether it ended is no record. */
+/** The records as the home kept them, by review: anything that is not a Hobkin's id and whether it ended is no record. */
 function readRecords(file: string): Record<string, Agent> {
   let saved: unknown = null
   try {
@@ -136,10 +136,10 @@ function readRecords(file: string): Record<string, Agent> {
   return records
 }
 
-/** Where the home keeps which hobkin is each review's agent. */
+/** Where the home keeps which Hobkin is each review's agent. */
 const recordsFile = (root: string) => join(root, 'client', 'reviews', 'agents.json')
 
-/** Which hobkin is each review's agent, and whether it has ended: read from the home once, and written back on each change. */
+/** Which Hobkin is each review's agent, and whether it has ended: read from the home once, and written back on each change. */
 function agentRecords(root: string) {
   const file = recordsFile(root)
   let kept: Record<string, Agent> | null = null
@@ -160,15 +160,15 @@ function reviewName(id: string): string {
   return target ? reviewIdOf(target) : id
 }
 
-/** The hobkin that is a review's own agent, as the home keeps it now, or null when the review has none. */
+/** The Hobkin that is a review's own agent, as the home keeps it now, or null when the review has none. */
 export function reviewAgentOf(root: string, id: string): string | null {
   return readRecords(recordsFile(root))[reviewName(id)]?.hobkin ?? null
 }
 
-/** How Make it a stack's facts end their refusal of a change hobkin does not have. */
+/** How Make it a stack's facts end their refusal of a change Hobkin does not have. */
 const TO_SPLIT = / to split\.$/
 
-/** What the review's change is, with a refusal of a change hobkin does not have said in a discussion's own words. */
+/** What the review's change is, with a refusal of a change Hobkin does not have said in a discussion's own words. */
 async function factsFor(seat: DiscussSeat, id: string): Promise<DiscussFacts> {
   try {
     return await seat.facts(id)
@@ -211,7 +211,7 @@ export function discussHandlers(reviews: Pick<Reviews, 'useAgents' | 'notify' | 
     return done
   }
 
-  /** Where a hobkin stands: there, ended with its conversation kept in History, or gone. */
+  /** Where a Hobkin stands: there, ended with its conversation kept in History, or gone. */
   const stateOf = async (hobkin: string): Promise<'live' | 'ended' | 'gone'> => {
     if (await succeeds(() => seat.read(hobkin))) return 'live'
     return (await succeeds(() => seat.history(hobkinAgentId(hobkin)))) ? 'ended' : 'gone'

@@ -88,7 +88,7 @@ const COVERED: Partial<Record<Proof, string>> = {
   isolated: 'only tests that call it directly cover it',
   mocked: 'only tests with mocks cover it',
   unknown: 'its tests could not run here',
-  'ci-passed': 'tests passed in CI at this commit, and hobkin did not run them',
+  'ci-passed': 'tests passed in CI at this commit, and Hobkin did not run them',
 }
 
 /** Who runs it, where the review could not say. */

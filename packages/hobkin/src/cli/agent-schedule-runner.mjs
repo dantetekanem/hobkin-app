@@ -13,18 +13,18 @@ import {
 
 /**
  * The schedules agents keep for themselves (`agent-schedules.mjs`), kept in the home and fired on the runtime's tick.
- * Only the running hobkin writes the store, whole and safely, after every change. A command runs with `executeShell` in
+ * Only the running Hobkin writes the store, whole and safely, after every change. A command runs with `executeShell` in
  * its owner's folder, three at once at most and never two of one schedule, and is ended at its timeout through its
  * signal. A wake is kept with the schedules until whoever delivers it says it is delivered, so one a restart cut off is
  * delivered after. Nothing here knows how an agent is woken: the application takes the wakes and delivers them.
  */
 
 export const STORE = join('runtime', 'agent-schedules.json');
-/** The environment a scheduled command never gets: hobkin's own tokens. */
+/** The environment a scheduled command never gets: Hobkin's own tokens. */
 export const SCHEDULE_TOKEN = 'HOBKIN_SCHEDULE_TOKEN';
 const HIDDEN = [TURN_TOKEN, SCHEDULE_TOKEN];
 // Closing waits this long for running commands to stop. A child that escaped its process group can hold a pipe for
-// good, and hobkin's close must not wait on it.
+// good, and Hobkin's close must not wait on it.
 const CLOSE_WAIT_MS = 5000;
 const NO_SUCH = 'There is no schedule with that id.';
 const NOT_YOURS = 'There is no schedule of yours with that id. List yours with action list.';
@@ -52,7 +52,7 @@ export function readAgentSchedules(root) {
 const withoutTokens = env => Object.fromEntries(Object.entries(env).filter(([name]) => !HIDDEN.includes(name)));
 
 export class AgentScheduleRunner {
-  // Each command running now, by its schedule's id: how to stop it and whether hobkin ended it at its timeout.
+  // Each command running now, by its schedule's id: how to stop it and whether Hobkin ended it at its timeout.
   running = new Map();
   closed = false;
   // Why the store could not be written last, or null once a write went through. What is kept in memory goes on, and
@@ -61,7 +61,7 @@ export class AgentScheduleRunner {
 
   /**
    * `shell` runs a command as `executeShell` does, `timers` holds the timeout, and `env` is the environment a command
-   * starts from, hobkin's tokens taken out. `onChange` hears of every change, for the snapshot.
+   * starts from, Hobkin's tokens taken out. `onChange` hears of every change, for the snapshot.
    */
   constructor({ root, now = Date.now, shell = executeShell, timers = globalThis, env = process.env, onChange = () => {} }) {
     Object.assign(this, { root, now, shell, timers, env, onChange });
@@ -71,7 +71,7 @@ export class AgentScheduleRunner {
 
   /**
    * Reads the store and applies what a restart means: a run that was cut off counts as interrupted and fires again
-   * once, as an overdue schedule does, one whose lifetime passed while hobkin was closed ends quietly, and the wakes not
+   * once, as an overdue schedule does, one whose lifetime passed while Hobkin was closed ends quietly, and the wakes not
    * delivered stay to be delivered.
    */
   open() {
@@ -155,7 +155,7 @@ export class AgentScheduleRunner {
 
   /** Makes one for `owner`, its command run in `cwd`. Answers it as the agent reads it, or throws the refusal. */
   make(owner, cwd, asked) {
-    if (this.closed) throw Error('hobkin is closing, so it keeps no new schedule now.');
+    if (this.closed) throw Error('Hobkin is closing, so it keeps no new schedule now.');
     let id;
     do id = randomUUID().slice(0, 8); while (this.find(id));
     const { schedule, refused } = askedSchedule(asked, { now: this.now(), owner, cwd, live: this.schedules, id });
@@ -226,7 +226,7 @@ export class AgentScheduleRunner {
   saveChange(action) {
     this.save();
     return this.lastError
-      ? { ok: false, reason: `${action} in this session, but not saved. A restart could undo it. hobkin will retry saving.` }
+      ? { ok: false, reason: `${action} in this session, but not saved. A restart could undo it. Hobkin will retry saving.` }
       : { ok: true };
   }
 
@@ -236,7 +236,7 @@ export class AgentScheduleRunner {
     if (!schedule) return { ok: false, reason: NO_SUCH };
     if (!isLive(schedule)) return { ok: false, reason: ENDED };
     if (schedule.state === 'running') return { ok: false, reason: 'It is running now.' };
-    if (this.closed) return { ok: false, reason: 'hobkin is closing.' };
+    if (this.closed) return { ok: false, reason: 'Hobkin is closing.' };
     const now = this.now();
     if (isExpired(schedule, now)) {
       this.end(schedule, 'expired', expiredWhy(schedule), 'hobkin');
@@ -387,7 +387,7 @@ export class AgentScheduleRunner {
       this.timers.clearTimeout(entry.timer);
       this.running.delete(id);
       const current = this.find(id);
-      // One cancelled or ended meanwhile keeps its end, and hobkin closing leaves it to the next open.
+      // One cancelled or ended meanwhile keeps its end, and Hobkin closing leaves it to the next open.
       if (current?.state !== 'running' || this.closed) return;
       this.settle(current, { fired, result, timedOut: entry.timedOut }, current.resumeTo);
       this.save();
@@ -447,7 +447,7 @@ export class AgentScheduleRunner {
   }
 
   /**
-   * hobkin closes: commands running now are stopped, and the next open counts them as interrupted. It waits for them
+   * Hobkin closes: commands running now are stopped, and the next open counts them as interrupted. It waits for them
    * at most `CLOSE_WAIT_MS`.
    */
   async close() {

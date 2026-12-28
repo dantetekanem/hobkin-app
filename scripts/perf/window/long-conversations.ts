@@ -1,14 +1,14 @@
 /**
  * Made-up long conversations in the host's own shapes (`#shared/protocol/hobkins.ts`, `#shared/protocol/activity.ts`),
- * for the agent-switch benchmark: durable hobkins of many turns, each turn a message, 5 to 30 tool calls (commands
+ * for the agent-switch benchmark: durable Hobkins of many turns, each turn a message, 5 to 30 tool calls (commands
  * with long output, edits with diffs, reads of files, searches) with the agent's words between them, and an answer of
  * 200 to 2000 words of Markdown with code; and work runs whose feed holds its newest 200 steps of thousands. Outputs are
- * kept as hobkin's feed keeps them (`MOST_OUTPUT`: the two ends of a longer one). The same seed gives the same text.
+ * kept as Hobkin's feed keeps them (`MOST_OUTPUT`: the two ends of a longer one). The same seed gives the same text.
  */
 import { FEED_STEPS, type ActivityEntry, type JobActivity } from '#shared/protocol/activity.ts'
 import type { HobkinConversation, HobkinSummary, HobkinTurn } from '#shared/protocol/hobkins.ts'
 
-/** hobkin's `MOST_OUTPUT`: a longer output keeps its first and last halves of this. */
+/** Hobkin's `MOST_OUTPUT`: a longer output keeps its first and last halves of this. */
 const MOST_OUTPUT = 8192
 
 const WORDS = (
@@ -94,7 +94,7 @@ export function markdownOf(random: Random, count: number): string {
 
 const kept = (text: string) => (text.length <= MOST_OUTPUT ? { output: text } : { output: `${text.slice(0, MOST_OUTPUT / 2)}\n…\n${text.slice(-MOST_OUTPUT / 2)}`, outputLength: text.length })
 
-/** One tool call, as hobkin's feed keeps it: its arguments as indented JSON, its output, how it ended, when it began. */
+/** One tool call, as Hobkin's feed keeps it: its arguments as indented JSON, its output, how it ended, when it began. */
 function toolCall(random: Random, id: string, at: number): ActivityEntry {
   const kind = random.next()
   const file = random.pick(FILES)
@@ -147,7 +147,7 @@ export interface LongHobkin {
   turnSteps: Map<string, ActivityEntry[]>
 }
 
-/** A durable hobkin with `turns` finished turns, waiting for its next message. */
+/** A durable Hobkin with `turns` finished turns, waiting for its next message. */
 export function longHobkin(index: number, { turns, now }: { turns: number; now: number }): LongHobkin {
   const random = seeded(101 + index)
   const id = (0x1000_0000 + index * 0x1111).toString(16).slice(0, 8)
@@ -221,7 +221,7 @@ export function longRun(index: number, { calls, now }: { calls: number; now: num
   return { id, run, feed }
 }
 
-/** Every job's feed the host holds: the work runs' newest steps. A durable hobkin that waits has no turn in flight. */
+/** Every job's feed the host holds: the work runs' newest steps. A durable Hobkin that waits has no turn in flight. */
 export function hostActivity(runs: readonly LongRun[]): JobActivity {
   return Object.fromEntries(runs.map((run) => [run.id, run.feed]))
 }

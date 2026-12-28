@@ -172,7 +172,7 @@ test('a ledger edited by hand past recommend still reads as recommend for a guar
   writeFileSync(autonomyPath(root), JSON.stringify({ version: 1, classes: { spend: { level: 'log' }, 'code-fix': { level: 'sideways' } } }));
 
   assert.equal(levelFor(root, 'spend'), 'recommend');
-  assert.equal(levelFor(root, 'code-fix'), 'recommend', 'a level hobkin does not know is a new class');
+  assert.equal(levelFor(root, 'code-fix'), 'recommend', 'a level Hobkin does not know is a new class');
 });
 
 test('a ledger that cannot be read is a fresh start', t => {

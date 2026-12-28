@@ -170,7 +170,7 @@ UserCancel(r) ==
   /\ UNCHANGED <<chat, gen, owner, closed, evidence>>
 
 \* code: host/src/voice/bridge.ts:1082
-\* words: Talking over hobkin, and the provider dropping its open calls because of it, leaves the request and its watch alone.
+\* words: Talking over Hobkin, and the provider dropping its open calls because of it, leaves the request and its watch alone.
 BargeIn(r) ==
   /\ phase[r] \in Active
   /\ evidence' = "barge"

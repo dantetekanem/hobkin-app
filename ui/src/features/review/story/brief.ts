@@ -278,7 +278,7 @@ export interface OpeningInput {
   total: number
   /** The change review's units: undefined until it has rated the change. */
   units: readonly Unit[] | undefined
-  /** The review's notices: hobkin's own limits, of which only one that limits trust is said. */
+  /** The review's notices: Hobkin's own limits, of which only one that limits trust is said. */
   notices: readonly string[]
   /** Every test of the review. */
   tests: readonly Pick<ReviewNode, 'status'>[]
@@ -287,7 +287,7 @@ export interface OpeningInput {
 /**
  * Fallback opening on a graph card: what the risk assessment flagged, what the change
  * does in one sentence, the one catch that matters most, and how its tests went. No title again, no count of files and
- * lines, which the panel's header has, and none of the scanner's notices, which are hobkin's limits: a notice that
+ * lines, which the panel's header has, and none of the scanner's notices, which are Hobkin's limits: a notice that
  * limits how far the review can be trusted is said as the catch, unless a part can break.
  */
 export function openingBrief({ step, index, total, units, notices, tests }: OpeningInput): BriefPart[] {
@@ -330,7 +330,7 @@ function changeCatch(units: readonly Unit[], notices: readonly string[]): CatchP
 export interface ClosingInput {
   index: number
   total: number
-  /** The reviewer's notes on this review, and hobkin's. */
+  /** The reviewer's notes on this review, and Hobkin's. */
   notes: readonly Note[]
   /** How many nodes that need the reviewer are not seen yet (`unseenNeeds`). */
   unseen: number

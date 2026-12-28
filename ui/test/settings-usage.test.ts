@@ -24,12 +24,12 @@ const { usageSwitch, useUsageUpload } = await import('../src/features/settings/u
 
 const settled = () => new Promise((resolve) => setImmediate(resolve))
 
-test("on the real home the switch is hobkin's own setting, and elsewhere it stays in the window and says so", () => {
+test("on the real home the switch is Hobkin's own setting, and elsewhere it stays in the window and says so", () => {
   const realHome: UsageUpload = { upload: true, saves: true }
   const otherHome: UsageUpload = { upload: false, saves: false }
 
   const onReal = usageSwitch(realHome, false)
-  assert.deepEqual([onReal.checked, onReal.onHost], [true, true], "hobkin's value, not the window's")
+  assert.deepEqual([onReal.checked, onReal.onHost], [true, true], "Hobkin's value, not the window's")
   assert.match(onReal.says, /once enrolled.*Enrollment and delivery are not shown/)
   assert.match(usageSwitch({ upload: false, saves: true }, true).says, /Host does not allow upload/)
 
@@ -40,7 +40,7 @@ test("on the real home the switch is hobkin's own setting, and elsewhere it stay
   const noHost = usageSwitch(null, false)
   assert.deepEqual([noHost.checked, noHost.onHost], [false, false])
   assert.match(noHost.says, /Upload policy is unknown/)
-  assert.notEqual(noHost.says, onReal.says, "it says the switch is not hobkin's yet")
+  assert.notEqual(noHost.says, onReal.says, "it says the switch is not Hobkin's yet")
 })
 
 test('the switch reads the setting from the host, changes it there, and says why when the host refuses', async () => {
@@ -74,7 +74,7 @@ test('the switch reads the setting from the host, changes it there, and says why
     await seen!.apply('refuse' as never)
   })
   assert.match(seen!.trouble ?? '', /The host refused\./)
-  assert.deepEqual(seen!.host, { upload: true, saves: true }, 'what hobkin has stays shown')
+  assert.deepEqual(seen!.host, { upload: true, saves: true }, 'what Hobkin has stays shown')
   await view.unmount()
 })
 

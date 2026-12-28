@@ -10,7 +10,7 @@ const RUNS: RunSummary[] = [
   { id: 'session:done', kind: 'background', state: 'completed', title: 'Old' },
 ]
 
-/** hobkin's application as far as stopping and telling agents goes: it records each kill and each message. */
+/** Hobkin's application as far as stopping and telling agents goes: it records each kill and each message. */
 function fakeApp() {
   const calls: unknown[][] = []
   const app = {

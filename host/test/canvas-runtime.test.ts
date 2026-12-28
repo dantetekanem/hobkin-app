@@ -306,7 +306,7 @@ test('the drawing takes only the window messages, and only as the contract has t
   const url = 'http://127.0.0.1:4000/canvas/0123456789abcdef0123456789abcdef?r=2'
   assert.equal(readMessage(null), null)
   assert.equal(readMessage('show'), null)
-  assert.equal(readMessage({ type: 'show' }), null, 'not hobkin’s')
+  assert.equal(readMessage({ type: 'show' }), null, 'not Hobkin’s')
   assert.equal(readMessage({ hobkin: 'canvas', type: 'key', key: 'Escape' }), null, 'the drawing’s own kind')
   assert.equal(readMessage({ hobkin: 'canvas', type: 'ready', version: 1 }), null, 'the drawing’s own kind')
   assert.deepEqual(plain(readMessage({ hobkin: 'canvas', type: 'show' })), { type: 'show' })

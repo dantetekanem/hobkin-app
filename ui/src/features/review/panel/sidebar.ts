@@ -1,6 +1,6 @@
 /**
  * What the review panel tells, top to bottom, in its own words (spec 032): the overall risk beside the title, what the
- * change does, the same on every step, the units that need a look with the words their quick links ask hobkin, how
+ * change does, the same on every step, the units that need a look with the words their quick links ask Hobkin, how
  * many questions are open, and where a note opens on the canvas. The step itself is told on the canvas, in its card,
  * never again here (the user, 2026-11-12: "step is just duplicating side bar", "Sidebar should be a constant
  * explanation of what this does. not long."). Nothing here draws, so all of it can be tested without a screen.
@@ -14,7 +14,7 @@ import { unitAsk } from './ask.ts'
 /**
  * The badge beside the title, which is always there. `rated`: the review's one answer for the whole change, risky or
  * safe to deploy, why, what happened since the review before it, and whether anything is critical, with `again` while
- * it is reviewed once more, and `fix` for what hobkin does about a risky answer on its own change. `reviewing`: none yet,
+ * it is reviewed once more, and `fix` for what Hobkin does about a risky answer on its own change. `reviewing`: none yet,
  * how far along the first one is and what it is doing. `failed`: it stopped, and why. `none`: there is none, or the
  * review finished without one (`NO_VERDICT`), with `why` apart from the badge, so the badge stays short.
  */
@@ -27,7 +27,7 @@ export type HeaderBadge =
 /** The badge of a review that finished without a deployment verdict, such as when its tests could not run. */
 export const NO_VERDICT = 'No deployment verdict'
 
-/** What hobkin does about a risky answer on its own change, as the header says it, and the Action Item it opens once the change is the user's. */
+/** What Hobkin does about a risky answer on its own change, as the header says it, and the Action Item it opens once the change is the user's. */
 export interface HeaderFix {
   state: RiskFix['state']
   words: string
@@ -111,7 +111,7 @@ export interface UnitMatter {
   mark?: string
   step: number | null
   node: string | null
-  /** What its quick link sends to hobkin. */
+  /** What its quick link sends to Hobkin. */
   asks: string
 }
 
@@ -192,7 +192,7 @@ export function whatMatters(
 const SHORT = 32
 
 /**
- * A concrete example of what to ask hobkin about the step on screen, for the box: the question its unit leaves, else
+ * A concrete example of what to ask Hobkin about the step on screen, for the box: the question its unit leaves, else
  * why it has its level, else one about the node the reviewer is on, by its kind.
  */
 export function askExample(step: StoryStep | undefined, units: readonly Unit[] | null | undefined, nodes: readonly NodeUnit[], on: Pick<ReviewNode, 'title' | 'kind'> | undefined): string {

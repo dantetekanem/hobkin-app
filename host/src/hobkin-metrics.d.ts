@@ -1,6 +1,6 @@
 /**
- * hobkin's fold of work's numbers (`src/cli/work/metrics.mjs`), typed here because hobkin ships plain JavaScript. Paths
- * and signatures are those of `packages/hobkin` on `main`. hobkin stays the owner of all of it.
+ * Hobkin's fold of work's numbers (`src/cli/work/metrics.mjs`), typed here because Hobkin ships plain JavaScript. Paths
+ * and signatures are those of `packages/hobkin` on `main`. Hobkin stays the owner of all of it.
  */
 
 declare module 'hobkin/src/cli/work/metrics.mjs' {
@@ -8,7 +8,7 @@ declare module 'hobkin/src/cli/work/metrics.mjs' {
 
   /**
    * What work mode did on each local day of the last `days` (30 unless asked, 180 at most) up to today, for all projects
-   * and for each project it took, from hobkin's own records. The AI review counts and their span are left at nothing
+   * and for each project it took, from Hobkin's own records. The AI review counts and their span are left at nothing
    * for the host to fill. What could not be read is named in `gaps`. `decided` lists each change merged or declined in
    * the period, newest first, `DECIDED_MAX` at most, from the same records as the day counts.
    */

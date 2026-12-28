@@ -120,6 +120,6 @@ export function runRulesCommand(root, [action, id] = []) {
   if (action !== 'forget' || !id) throw Error(USAGE);
   const rule = forgetStandingRule(root, id);
   return rule
-    ? { ok: true, id, message: `Forgotten: ${rule.said} hobkin asks about this again.` }
+    ? { ok: true, id, message: `Forgotten: ${rule.said} Hobkin asks about this again.` }
     : { ok: true, message: 'No standing rule has that id, so nothing changed.' };
 }

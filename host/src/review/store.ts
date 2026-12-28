@@ -99,7 +99,7 @@ export interface ReviewStore {
   /** When the user's yes merged it, as an ISO time, or null. A merged review is kept and leaves the list of reviews. */
   landedAt(target: ReviewTarget): string | null
   saveLanded(target: ReviewTarget, at: string | null): void
-  /** What hobkin did about the change's risky answers: the agents it sent back, the commits the user answered, and whether it waits on them. */
+  /** What Hobkin did about the change's risky answers: the agents it sent back, the commits the user answered, and whether it waits on them. */
   riskFix(target: ReviewTarget): RiskRecord
   saveRiskFix(target: ReviewTarget, record: RiskRecord): void
   /** The last build of a target that failed, or null. */

@@ -67,7 +67,7 @@ export function oneRowPerLayer(rows: readonly ReviewRow[], placeOf: PlaceOf): Re
   })
 }
 
-/** The hobkin project a row is listed under: for a pull request, the project whose repository it is in, else its own name. */
+/** The Hobkin project a row is listed under: for a pull request, the project whose repository it is in, else its own name. */
 export function projectLookup(projects: readonly { slug: string; repo?: string | null }[]): (row: ReviewRow) => string {
   const byRepo = new Map<string, string>()
   for (const { slug, repo } of projects) if (repo) byRepo.set(repo.toLowerCase(), slug)

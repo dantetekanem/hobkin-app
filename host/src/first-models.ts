@@ -1,5 +1,5 @@
 /**
- * hobkin's first model and tiers (`017-model-tiers`, "The first models"): set once, from the models Pi can use now, and
+ * Hobkin's first model and tiers (`017-model-tiers`, "The first models"): set once, from the models Pi can use now, and
  * only on a home where no model was ever chosen. The first-run setup's account step picks them by the setup's rule; a
  * provider connected later on Connect a model puts them all on Pi's default for that provider. What was set is said
  * where it happened.
@@ -19,14 +19,14 @@ type Observation = HostTiers & { sourceVersion?: string }
 export interface FirstModelsHost {
   /** The models Pi can use now, asked again. */
   models: () => Promise<ModelsState>
-  /** hobkin's model and tiers as its config.json holds them. */
+  /** Hobkin's model and tiers as its config.json holds them. */
   tiers: () => Promise<Observation>
   commit: (change: FirstDefaults, observed: Observation) => Promise<{ applied: boolean }>
 }
 
 /**
- * No model was ever chosen: the chat, the checks and every tier still run on whatever Pi starts with, as hobkin writes
- * a new home. hobkin's settings, its Models window and its terminal name a model when they save one and never clear
+ * No model was ever chosen: the chat, the checks and every tier still run on whatever Pi starts with, as Hobkin writes
+ * a new home. Hobkin's settings, its Models window and its terminal name a model when they save one and never clear
  * the chat's, so this holds until something chooses, this setup included.
  */
 export function neverChosen({ lead, tiers }: HostTiers): boolean {

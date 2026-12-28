@@ -6,9 +6,9 @@ export function MemorySection() {
   const togglePage = useView((view) => view.togglePage)
   return (
     <section className="flex flex-col items-start gap-2">
-      <h3 className="font-heading text-[16px] font-semibold">What hobkin remembers</h3>
+      <h3 className="font-heading text-[16px] font-semibold">What Hobkin remembers</h3>
       <p className="flex-1 text-[13px] text-muted-foreground">
-        Review what hobkin knows about you and your projects. See where a fact came from, add one, correct it or forget it.
+        Review what Hobkin knows about you and your projects. See where a fact came from, add one, correct it or forget it.
       </p>
       <Button variant="outline" data-stop="" data-opens="memory" onClick={() => togglePage('memory')}>
         Open memory

@@ -60,7 +60,7 @@ test('a code block streams its lines once its opening line and first words are i
   assert.equal(settle('```\nx\n```\nAfter.\n'), '```\nx\n```\nAfter.\n')
 })
 
-test('a block hobkin turns into a card waits until it closes', () => {
+test('a block Hobkin turns into a card waits until it closes', () => {
   for (const fence of ['```hobkin-pet', '```hobkin-files', '```hobkin-project']) {
     assert.equal(settle(`Before.\n\n${fence}\n{"a": 1,\n"b": 2`), 'Before.\n', fence)
     assert.equal(settle(`Before.\n\n${fence}\n{"a": 1}\n`), 'Before.\n', fence)
@@ -136,7 +136,7 @@ test('no character is lost and the order holds, however the text arrives', () =>
     '',
     '| Step | Owner |',
     '| --- | --- |',
-    '| Tag | hobkin |',
+    '| Tag | Hobkin |',
     '',
     '```ts',
     'const tag = "v1"',

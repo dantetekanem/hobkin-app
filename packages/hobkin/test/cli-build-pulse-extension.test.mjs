@@ -27,7 +27,7 @@ function commitAll(checkout, message) {
   git(checkout, 'commit', '-qm', message);
 }
 
-/** A hobkin home, a real repository on an item's branch, and the record the director writes before the run starts. */
+/** A Hobkin home, a real repository on an item's branch, and the record the director writes before the run starts. */
 function workspace(t, more = {}) {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-pulse-')));
   t.after(() => rmSync(base, { recursive: true, force: true }));
@@ -359,7 +359,7 @@ test('the silent arm is told nothing, and is measured and kept the same', t => {
   assert.equal('followed' in speaking.kept.signals.find(line => line.signal === 'green-seen'), false);
 });
 
-test('a line is said once, with what hobkin saw in it', t => {
+test('a line is said once, with what Hobkin saw in it', t => {
   const { checkout, file } = workspace(t);
   const { said } = started(file, checkout);
 

@@ -32,7 +32,7 @@ function facts(): RequestFacts {
   return { home: host.home ?? '', generation: host.epoch, ready, needs: ready ? currentNeeds(Date.now()) : [] }
 }
 
-/** After an answer the Mac could not give, hobkin waits this long before asking again. */
+/** After an answer the Mac could not give, Hobkin waits this long before asking again. */
 const ASK_AGAIN_MS = 60_000
 
 function adapterOf(notices: NoticeShell) {
@@ -60,7 +60,7 @@ function adapterOf(notices: NoticeShell) {
     },
     listen: (click: (id: string) => Promise<void>) => notices.onOpen((key) => void click(key)),
     send: async ({ id, title, body, reach }: { id: string; title: string; body: string; reach: Reach }) => {
-      // hobkin's sound goes with each notice it raises, whether or not the Mac shows its banner: the chime, or the softer
+      // Hobkin's sound goes with each notice it raises, whether or not the Mac shows its banner: the chime, or the softer
       // nudge for what can wait a little. Several at once sound once. A cue is the nudge alone.
       play(reachCue(reach).name)
       if (reach !== 'cue') {

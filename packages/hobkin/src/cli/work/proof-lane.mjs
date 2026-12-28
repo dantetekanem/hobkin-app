@@ -20,14 +20,14 @@ import { landingTip, readUnmerged, SHIP_KIND } from './unmerged.mjs';
 import { defaultPullGh, mergeOwnPull, signedInUser } from './yolo-pulls.mjs';
 
 /**
- * The verified proof lane (_specs/050-tla-proofs). Proof work lands by itself once hobkin's own checks pass on the very commit that lands,
+ * The verified proof lane (_specs/050-tla-proofs). Proof work lands by itself once Hobkin's own checks pass on the very commit that lands,
  * whatever YOLO mode's switches, its rates or a project's readiness say, and with no rating asked. The user, 2026-11-29: "this is a bypass
  * authorization for TLA on the whole system", "this goes over yolo", "TLA work (models and proof) tasks, that work and pass, to be automerged".
  *
  * Proof work is a change that holds only TLA+ models and their cfgs under `_specs/tla/`, spec notes under `_specs/`, and test files, with at
  * least one model, cfg or test: since 099-safety-work a change of tests alone is proof work too, so a project that is not ready can pin what
  * it does today and land it. None of it runs in the product, so what can go wrong is a model that does not hold or a test that fails, and those
- * are what hobkin checks itself: it builds the commit that would land (the branch merged into the default branch as it stands now), checks
+ * are what Hobkin checks itself: it builds the commit that would land (the branch merged into the default branch as it stands now), checks
  * each changed model there with `hobkin proof check` (SANY, TLC with every action fired, and strict TLAPS when the spec has a proof), runs each
  * changed test file there with its package's own runner, Node's or Bun's, and only then moves the default branch to that commit. Where the
  * user said checks run once (098-check-evidence), a test file or a type check a clean checkout already passed for that very content is read
@@ -51,7 +51,7 @@ const NOTE = /^_specs\/(?:[\w.-]+\/)*(?:[\w.-]+\.md|proof-coverage\.json)$/;
 const TEST = /^(?:[\w.-]+\/)*(?:test|tests|__tests__)\/(?:[\w.-]+\/)*[\w.-]+\.(?:test|spec)\.[cm]?[jt]sx?$/;
 // Work a run left unfinished, whose checked part lands while the item carries on, and finished work waiting to merge.
 const LANDS = ['open', 'doing', 'stuck', 'waiting', 'branch', 'pr'];
-const NEXT_PASS = 'hobkin checks it on its next pass';
+const NEXT_PASS = 'Hobkin checks it on its next pass';
 const NOT_PROOF_WORK = 'it changes more than models, their cfgs, spec notes and tests, so it goes the usual way';
 const GIT_TIMEOUT_MS = 120000;
 // A test file that takes longer than this is not a conformance check.
@@ -156,7 +156,7 @@ function surveyHold(root, { project, item, unit }, running) {
   if (running.some(job => job.slug === project.slug && job.item === item.id)) return 'an agent is still working on it';
   if (unit.readFailed) return 'the last survey could not read its branch in full, and the next one reads it again';
   if (unit.conflict === true) return 'it conflicts with the default branch';
-  if (unit.kind === 'pr' && unit.headHere === false) return 'its pull request\'s head is not in this repository, so hobkin cannot check it there';
+  if (unit.kind === 'pr' && unit.headHere === false) return 'its pull request\'s head is not in this repository, so Hobkin cannot check it there';
 
   try {
     assertLandsFirst(root, project, item);
@@ -222,7 +222,7 @@ async function ruleDropped(repo, from, to, path) {
 }
 
 /**
- * Why a change is not the lane's to land though hobkin could check it, or null: it holds something that is not proof work, or it takes
+ * Why a change is not the lane's to land though Hobkin could check it, or null: it holds something that is not proof work, or it takes
  * something away. The lane adds models, notes and tests and edits models. What a spec or a test already says, and what a model already
  * checks, is only ever taken out on the user's yes.
  */
@@ -248,7 +248,7 @@ async function whyNotTheLanes(repo, from, to, changed, { tests = false } = {}) {
   return null;
 }
 
-/** hobkin's own tree for the lane, detached at `commit` with nothing else in it. No run and no other check works here. */
+/** Hobkin's own tree for the lane, detached at `commit` with nothing else in it. No run and no other check works here. */
 async function treeAt(root, slug, repo, commit) {
   const tree = join(paths(root, slug).trees, 'proof-lane');
   await gitOrNothing(repo, 'worktree', 'prune');
@@ -296,7 +296,7 @@ function packageOf(tree, path) {
 }
 
 const runsOnNode = manifest => Object.values(manifest?.scripts ?? {}).some(script => /\bnode\b[^|&;\n]*\s--test\b/.test(String(script)));
-// The script of a package that runs Bun's own test runner, its `test` script first, which hobkin uses where no script runs Node's.
+// The script of a package that runs Bun's own test runner, its `test` script first, which Hobkin uses where no script runs Node's.
 function bunScript(manifest) {
   const scripts = Object.entries(manifest?.scripts ?? {}).filter(([, script]) => /\bbun\s+test\b/.test(String(script)));
   return String((scripts.find(([name]) => name === 'test') ?? scripts[0])?.[1] ?? '') || null;
@@ -304,7 +304,7 @@ function bunScript(manifest) {
 // The time that script gives each test, since Bun's own default of five seconds would fail a test the project lets run longer.
 const bunTimeout = script => /\s--timeout[=\s]+(\d+)\b/.exec(script)?.[1] ?? null;
 
-// What hobkin gives its own runs says nothing to a project's tests, and a home named there must never be theirs to write. A test runner that
+// What Hobkin gives its own runs says nothing to a project's tests, and a home named there must never be theirs to write. A test runner that
 // believes it runs inside another one runs nothing and ends well, so that mark never reaches it either.
 const testEnv = () => Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('HOBKIN_') && name !== 'NODE_TEST_CONTEXT'));
 
@@ -451,7 +451,7 @@ async function runWith({ runner, repo, tree, folder, path, bun }) {
   } catch (error) {
     if (error.code === 'ENOENT') {
       const missing = runner.name === 'bun' ? 'Bun' : 'Node';
-      return { why: `hobkin cannot run its test ${path} itself, since ${missing} is not installed where hobkin runs` };
+      return { why: `Hobkin cannot run its test ${path} itself, since ${missing} is not installed where Hobkin runs` };
     }
     const failed = failuresIn(`${error.stdout ?? ''}\n${error.stderr ?? ''}`.trim() || error.message);
     const why = `its test ${path} fails at this commit${failed ? `: ${failed}` : ''}`;
@@ -461,7 +461,7 @@ async function runWith({ runner, repo, tree, folder, path, bun }) {
 
 /**
  * Runs one changed test file itself, in the lane's tree at the commit that would land, and answers why it holds the change, or null when it
- * passed. hobkin runs only what it knows how to: a test file of a package whose own scripts run Node's test runner or Bun's, with the
+ * passed. Hobkin runs only what it knows how to: a test file of a package whose own scripts run Node's test runner or Bun's, with the
  * installs the project's folder already has. A TypeScript test also has to pass its package's own `typecheck` script, when it has one.
  * Anything else is said, and waits for the usual yes. Where the user said a check that passed is not run again, a test file or a type check
  * that a clean checkout already passed for this very content is read from the ledger, and what runs here is kept there (098-check-evidence).
@@ -472,7 +472,7 @@ export async function runTestFile({ root, slug, repo, tree, path, head, bun = nu
   const manifest = folder === null ? null : readJson(join(tree, folder, 'package.json'), null);
   const script = bunScript(manifest);
   const runner = runsOnNode(manifest) ? { name: 'node' } : script ? { name: 'bun', script } : null;
-  if (!runner) return `hobkin cannot run its test ${path} itself, since its package runs neither Node's test runner nor Bun's`;
+  if (!runner) return `Hobkin cannot run its test ${path} itself, since its package runs neither Node's test runner nor Bun's`;
 
   const at = treeSha !== undefined ? treeSha : (root && slug ? treeOf(repo, head) : null);
   const ledger = { root, slug, at, mode: at ? checksMode(root, slug) : 'again' };
@@ -501,9 +501,9 @@ async function modelsAt(repo, candidate, models) {
   return { facts };
 }
 
-/** Why hobkin's own run of one model does not verify it at the candidate, or null when it does. */
+/** Why Hobkin's own run of one model does not verify it at the candidate, or null when it does. */
 function whyModelFails(found, { spec, specHash, cfgHash, proves }, candidate) {
-  if (!found) return `hobkin's check of ${specName(spec)} did not finish`;
+  if (!found) return `Hobkin's check of ${specName(spec)} did not finish`;
   if (found.outcome === 'holds' && found.specHash !== specHash) return `${specName(spec)} was not checked as committed`;
 
   const why = whyNotVerified(found, { head: candidate, spec, cfgHash, proves });
@@ -544,7 +544,7 @@ function mergeMessage({ item, unit }, parts) {
     `Merge verified proof: ${namedFor(parts).join(', ')}`,
     '',
     `From ${unit.branch}, for "${item.title}" (${item.id}).`,
-    'hobkin checked this commit itself before it landed: each model with SANY and TLC, its proof with strict TLAPS, and each changed test,'
+    'Hobkin checked this commit itself before it landed: each model with SANY and TLC, its proof with strict TLAPS, and each changed test,'
       + ' run on this content here or by a clean checkout.',
   ].join('\n');
 }
@@ -600,7 +600,7 @@ async function landPullWork(root, { project, item, unit }, { check, test, gh, us
   const checked = await verify({ root, project, item, repo, candidate: unit.sha, changed, check, test });
   if (checked.why) return checked;
 
-  // A draft is its run's word that more was to come. Its models passed hobkin's own check, so it is made ready, as the user's own merge
+  // A draft is its run's word that more was to come. Its models passed Hobkin's own check, so it is made ready, as the user's own merge
   // order makes one, and its host still has the last word on its checks.
   if (unit.draft) {
     const refused = await gh(['pr', 'ready', unit.url], repo).then(() => null, error => firstLine(error.stderr || error.message));
@@ -609,7 +609,7 @@ async function landPullWork(root, { project, item, unit }, { check, test, gh, us
 
   const row = { slug: project.slug, item: item.id };
   // Where the checks its branch requires cannot be listed, the host's own state is enough here: every check at the commit passed, the
-  // host calls it clean, and hobkin checked the change itself. That is no setting of YOLO mode's.
+  // host calls it clean, and Hobkin checked the change itself. That is no setting of YOLO mode's.
   const merged = await mergeOwnPull(root, { row, item, unit, gh, user, route: 'proof', mayRely: true, now });
   if (!merged) {
     const noted = readItems(root, project.slug).find(({ id }) => id === item.id)?.yoloPull?.why;
@@ -638,7 +638,7 @@ async function passOne(root, change, { known, explicit, running, check, test, gh
   try {
     return await land(root, change, { check, test, gh, user, now });
   } catch (error) {
-    return { why: `hobkin could not check it: ${firstLine(error.stderr || error.message)}` };
+    return { why: `Hobkin could not check it: ${firstLine(error.stderr || error.message)}` };
   }
 }
 
@@ -654,12 +654,12 @@ function tell(root, project, landed, now) {
     .join(', ');
   const more = landed.length > MOST_NAMED ? ` and ${landed.length - MOST_NAMED} more` : '';
   const count = landed.length === 1 ? '1 verified proof change' : `${landed.length} verified proof changes`;
-  const line = `Landed ${count} on ${nameOf(project)} by itself, each checked by hobkin on the commit that landed: ${named}${more}. Nothing was pushed.`;
+  const line = `Landed ${count} on ${nameOf(project)} by itself, each checked by Hobkin on the commit that landed: ${named}${more}. Nothing was pushed.`;
   postClientNotice(root, { key: `proof-lane:${project.slug}:${landed.at(-1).target}`, line, tone: 'useful' }, now);
 }
 
 /**
- * Lands every proof change that passes hobkin's own checks, one after another, each checked on top of the one before, and answers what merged
+ * Lands every proof change that passes Hobkin's own checks, one after another, each checked on top of the one before, and answers what merged
  * and what waits with why. It runs after the owner's survey, while work mode runs, and with `explicit` on the user's own word, work mode on
  * or off. `only` names one project. `check` and `test` stand in for the checker and the test runner, `gh` reaches the code host, and
  * `running` is what the owner has going, which it knows before any file says so.

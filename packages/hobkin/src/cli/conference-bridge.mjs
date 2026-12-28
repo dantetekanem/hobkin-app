@@ -217,7 +217,7 @@ export class ConferenceBridge {
     const { h } = this;
     const cancelled = AbortSignal.any([lifetime, signal, AbortSignal.timeout(FACILITATOR_MS)]);
     cancelled.throwIfAborted();
-    if (h.runner.stopped) throw Error('hobkin is stopping, so it starts nothing now.');
+    if (h.runner.stopped) throw Error('Hobkin is stopping, so it starts nothing now.');
     if (typeof system !== 'string' || !system.trim()) throw Error('The facilitator needs its directions.');
     const { harness, model, effort } = h.binding({ kind: 'tier', tier: 'high' });
     const jobs = join(h.root, 'jobs');
@@ -263,7 +263,7 @@ export class ConferenceBridge {
       if (result.status === 'completed' && !result.text?.trim()) throw Error('The conference writer returned no report.');
       return result;
     });
-    // A room that already has its report, or a stopping hobkin, ends this without starting a writer.
+    // A room that already has its report, or a stopping Hobkin, ends this without starting a writer.
     await Promise.race([started.promise, work.then(() => { throw Error('Report writer not admitted.'); })]);
   }
 }

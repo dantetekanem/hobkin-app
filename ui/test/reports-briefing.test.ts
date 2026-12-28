@@ -36,7 +36,7 @@ test('among equally serious sources, more of the worst comes first', () => {
   assert.deepEqual(needsAttention(list, new Set()).map(({ key }) => key), ['b', 'a'])
 })
 
-test('what is new is counted from the last look: the latest read hobkin saw or the newest report read', () => {
+test('what is new is counted from the last look: the latest read Hobkin saw or the newest report read', () => {
   const read = new Set(['redirect'])
   const fromReport = sinceLastLook(LIST, read, undefined)
   assert.equal(fromReport?.since, NOW - 5 * HOUR)
@@ -44,7 +44,7 @@ test('what is new is counted from the last look: the latest read hobkin saw or t
 
   const attention = [{ lastReadAt: ago(2.5) }, { lastReadAt: null }, { lastReadAt: 'not a date' }, 'junk']
   const fromHost = sinceLastLook(LIST, read, attention)
-  assert.equal(fromHost?.since, NOW - 2.5 * HOUR, 'a later read hobkin recorded wins')
+  assert.equal(fromHost?.since, NOW - 2.5 * HOUR, 'a later read Hobkin recorded wins')
   assert.deepEqual([fromHost?.count, fromHost?.worst, fromHost?.openId], [2, 'useful', 'recap-1'])
 })
 

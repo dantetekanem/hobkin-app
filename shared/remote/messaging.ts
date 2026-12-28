@@ -35,7 +35,7 @@ export const FRAME_BYTES = 16_320
 const ID_MOST = 256
 
 /**
- * An id hobkin gave a report or a run: one line of any text. They are made from a routine's own name and a time
+ * An id Hobkin gave a report or a run: one line of any text. They are made from a routine's own name and a time
  * (`email-follow-ups:2026-12-24T07:00:00Z`, `daily/dream:…`, `once:<hex>`), so nothing narrower holds for all of them.
  * Whoever takes one looks it up in the Mac's own list before it does anything.
  */
@@ -214,7 +214,7 @@ export interface ConferenceItem extends ListItem {
 }
 
 export interface ChatItem extends ListItem {
-  /** `agent` is words from another hobkin, named in `from`. */
+  /** `agent` is words from another Hobkin, named in `from`. */
   readonly role: 'user' | 'assistant' | 'agent' | 'notice'
   readonly text: string
   /** Milliseconds since the epoch. */
@@ -284,7 +284,7 @@ export interface LaunchItem extends ListItem {
   readonly tiers: readonly { readonly id: string; readonly label: string; readonly detail: string }[]
   readonly claude?: EngineChoices
   readonly antigravity?: EngineChoices
-  /** Home (`~`) and the projects hobkin knows, by name. Never a path. */
+  /** Home (`~`) and the projects Hobkin knows, by name. Never a path. */
   readonly folders: readonly { readonly id: string; readonly label: string }[]
 }
 

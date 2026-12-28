@@ -28,7 +28,7 @@ import {
 import { Segmented } from './parts.tsx'
 import { useWorkUi } from './store.ts'
 
-/** How long typing must stop before hobkin is asked what is at the folder. */
+/** How long typing must stop before Hobkin is asked what is at the folder. */
 const LOOK_AFTER_MS = 250
 
 const KINDS: readonly { value: ProjectKind; label: string }[] = [
@@ -249,7 +249,7 @@ function NewProjectForm({ from, live, onClose, onAdded, submitting }: {
           value={wants}
           disabled={locked}
           onChange={(event) => setWants(event.target.value)}
-          placeholder={kind === 'goal' ? 'Needed. What this should reach, in your own words.' : 'Optional. What hobkin should keep in mind and work toward.'}
+          placeholder={kind === 'goal' ? 'Needed. What this should reach, in your own words.' : 'Optional. What Hobkin should keep in mind and work toward.'}
           className={cn(FIELD, 'scroll-quiet block h-[120px] w-full resize-none overflow-y-auto rounded-[20px] py-3 leading-relaxed [field-sizing:fixed]')}
         />
       </Section>
@@ -298,7 +298,7 @@ function Section({ label, htmlFor, children }: { label: string; htmlFor?: string
 }
 
 /**
- * Puts the keyboard on the element once the screen draws it: hobkin publishes the new project a moment after the add.
+ * Puts the keyboard on the element once the screen draws it: Hobkin publishes the new project a moment after the add.
  * Gives up after three seconds, leaving the keyboard where the close put it.
  */
 function focusWhenThere(selector: string, fallback: HTMLElement | null): () => void {

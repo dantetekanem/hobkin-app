@@ -10,9 +10,9 @@ test('a home with no profile has said nothing yet', async (t) => {
   assert.deepEqual(await readUserProfile(temporaryDirectory(t)), { name: null, email: null, computer: null })
 })
 
-test("the profile is saved in hobkin's own file, what is left out stays, and it reads back", async (t) => {
+test("the profile is saved in Hobkin's own file, what is left out stays, and it reads back", async (t) => {
   const root = temporaryDirectory(t)
-  // What to call them is hobkin's own field. The setup does not ask it, and keeps it.
+  // What to call them is Hobkin's own field. The setup does not ask it, and keeps it.
   writeFileSync(join(root, 'profile.json'), JSON.stringify({ callMe: 'Ada' }))
 
   assert.deepEqual(await saveUserProfile(root, { name: 'Ada Lovelace', computer: 'work' }), { name: 'Ada Lovelace', email: null, computer: 'work' })
@@ -22,7 +22,7 @@ test("the profile is saved in hobkin's own file, what is left out stays, and it 
   assert.deepEqual(await readUserProfile(root), { name: 'Ada Lovelace', email: 'ada@example.invalid', computer: 'work' })
 })
 
-test("a value hobkin refuses saves nothing, and hobkin's own words say why", async (t) => {
+test("a value Hobkin refuses saves nothing, and Hobkin's own words say why", async (t) => {
   const root = temporaryDirectory(t)
   await saveUserProfile(root, { name: 'Ada' })
 
@@ -61,7 +61,7 @@ test('a name saved from the window greets the user at once, without a restart', 
   }
   assert.deepEqual(await client.run('profile.read'), { name: 'Ada', email: null, computer: 'personal' })
 
-  // hobkin keeps its own profile command, so it cannot run these through its client tool.
+  // Hobkin keeps its own profile command, so it cannot run these through its client tool.
   const { COMMANDS } = await import('#shared/commands/registry.ts')
   for (const name of ['profile.read', 'profile.set'] as const) {
     assert.equal('hobkin' in COMMANDS[name] || 'outside' in COMMANDS[name], false, name)

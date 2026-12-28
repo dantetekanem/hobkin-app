@@ -4,7 +4,7 @@ import { commandFor } from '../src/features/work/actions.ts'
 import { applySample } from '../src/features/work/sample-actions.ts'
 import { sampleWork } from '../src/features/work/sample.ts'
 
-test("Start now on a queue row is hobkin's own now action on that row", () => {
+test("Start now on a queue row is Hobkin's own now action on that row", () => {
   assert.deepEqual(commandFor({ do: 'queue', key: 'item:storefront:3fa9c1', action: 'now' }), {
     name: 'work.queue',
     args: { row: 'item:storefront:3fa9c1', action: 'now' },

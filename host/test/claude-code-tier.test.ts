@@ -6,7 +6,7 @@ import { workTier } from '../src/claude-code/tier.ts'
 import { temporaryDirectory } from './support.ts'
 
 test("a Work run's tier is the one its project's level gives it", async (t) => {
-  // hobkin's own work store, in a home of the test's own.
+  // Hobkin's own work store, in a home of the test's own.
   const store = await import('hobkin/src/cli/work/store.mjs')
   const root = join(temporaryDirectory(t), 'home')
   const folder = join(temporaryDirectory(t), 'shop')
@@ -18,7 +18,7 @@ test("a Work run's tier is the one its project's level gives it", async (t) => {
   store.updateItem(root, slug, made.id, { max: true })
 
   const run = (lane: string, extra: Record<string, unknown> = {}, title = 'Shop: bugs') => ({ scheduleId: `work.${slug}.${lane}`, title, work: { slug, lane, ...extra } })
-  // An important project looks on mid and does on high, as hobkin's levels say.
+  // An important project looks on mid and does on high, as Hobkin's levels say.
   assert.equal(workTier(store, root, run('look')), 'mid')
   assert.equal(workTier(store, root, run('do', { item: plain.id })), 'high')
   // An item made max runs on max, and so does the state-machines look, whatever the project's level.
@@ -30,7 +30,7 @@ test("a Work run's tier is the one its project's level gives it", async (t) => {
   assert.equal(workTier(store, root, run('look')), 'fast')
   assert.equal(workTier(store, root, run('do', { item: plain.id })), 'mid')
 
-  // Discover runs on no tier, and neither does a run whose project or work hobkin cannot name.
+  // Discover runs on no tier, and neither does a run whose project or work Hobkin cannot name.
   assert.equal(workTier(store, root, { scheduleId: 'work.discover', title: 'Finding projects', work: { lane: 'discover' } }), null)
   assert.equal(workTier(store, root, run('look', { slug: 'gone' })), null)
   assert.equal(workTier(store, root, { scheduleId: 'daily-inbox', title: 'Inbox check' }), null)

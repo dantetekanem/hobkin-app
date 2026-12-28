@@ -75,7 +75,7 @@ test('today is so far: fewer questions than yesterday makes it good only once th
   const later = winsNow(root, tomorrow);
   assert.deepEqual(later.days.at(-2), { day: '2026-11-03', merged: 0, decided: 0, asked: 1, good: true, soFar: false });
   assert.equal(later.streak, 1);
-  assert.equal(yesterdayLine(root, tomorrow), 'Yesterday: hobkin needed 1 decision from you, down from 3.');
+  assert.equal(yesterdayLine(root, tomorrow), 'Yesterday: Hobkin needed 1 decision from you, down from 3.');
 });
 
 test('the window gets the last seven days, oldest first, each good or not, with today last and so far', t => {
@@ -119,7 +119,7 @@ test('Chat hears about yesterday once a day, and the first look only remembers',
   recordEvent(root, 'decision_answered', { source: 'routine' }, daysAgo(1));
 
   assert.equal(yesterdayLine(root, daysAgo(1) + HOUR), null, 'the first look only remembers');
-  assert.equal(yesterdayLine(root, NOW), 'Yesterday: 1 merged. hobkin needed 1 decision from you, down from 2. 2 days in a row.');
+  assert.equal(yesterdayLine(root, NOW), 'Yesterday: 1 merged. Hobkin needed 1 decision from you, down from 2. 2 days in a row.');
   assert.equal(yesterdayLine(root, NOW + HOUR), null, 'once a day');
 });
 
@@ -132,7 +132,7 @@ test('a day that only answered questions says nothing, and one that needed none 
   const quiet = dataRoot(t);
   asked(quiet, daysAgo(2), 3);
   yesterdayLine(quiet, daysAgo(1));
-  assert.equal(yesterdayLine(quiet, NOW), 'Yesterday: hobkin needed no decisions from you, down from 3.');
+  assert.equal(yesterdayLine(quiet, NOW), 'Yesterday: Hobkin needed no decisions from you, down from 3.');
 });
 
 test('hobkin wins prints each day, today and the streak as JSON', async t => {

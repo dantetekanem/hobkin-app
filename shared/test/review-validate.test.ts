@@ -15,7 +15,7 @@ const specText = (extra = '## Out of scope\n- The word for work agents.\n\n', cl
 # Say what hobkin is doing
 
 ## Outcome
-While hobkin works, one word says what it is doing.
+While Hobkin works, one word says what it is doing.
 
 ${extra}## Acceptance
 - A1. A tool says what kind of work it is.
@@ -119,7 +119,7 @@ test('drops unknown ids, impossible wires and unverified context', async () => {
   const [toolTest, keepTest] = [id('a tool says what kind of work it is'), id('anything else keeps the word')]
 
   const { review, corrections } = await completeReview(draft, {
-    summary: 'One word for what hobkin is doing.\u0007',
+    summary: 'One word for what Hobkin is doing.\u0007',
     nodes: {
       [doingAfter]: { summary: `Turns each event into a word. ${'Long. '.repeat(60)}` },
       ghost: { summary: 'Not a node.' },
@@ -187,7 +187,7 @@ test('drops unknown ids, impossible wires and unverified context', async () => {
   }
 
   // Prose: control characters go and lengths are capped.
-  assert.equal(review.summary, 'One word for what hobkin is doing.')
+  assert.equal(review.summary, 'One word for what Hobkin is doing.')
   const summary = review.nodes.find((node) => node.id === doingAfter)!.summary
   assert.equal(Array.from(summary).length, PROSE_LIMIT.summary)
   const long = review.story.find((step) => step.focus.includes(toolDoing))!
@@ -229,7 +229,7 @@ test('gives every node a story step and frames the story', async () => {
   // The first step presents the outcome and frames the whole graph.
   assert.deepEqual(
     [steps[0]!.kind, steps[0]!.text, steps[0]!.focus],
-    ['outcome', 'While hobkin works, one word says what it is doing.', []],
+    ['outcome', 'While Hobkin works, one word says what it is doing.', []],
   )
   // The last presents what is out of scope, the risk and the open questions.
   const last = steps.at(-1)!

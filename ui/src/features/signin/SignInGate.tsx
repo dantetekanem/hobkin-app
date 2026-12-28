@@ -9,7 +9,7 @@ import { SignInScreen } from './SignInScreen.tsx'
 
 /**
  * Whether "Connect a model" takes the canvas: a host is connected and Pi can use no model, or a sign-in is under
- * way, such as one hobkin started from the conversation. It also stays while it says what hobkin's first models were
+ * way, such as one Hobkin started from the conversation. It also stays while it says what Hobkin's first models were
  * set to by a provider connected there (`first-models.ts`).
  */
 export function useNeedsSignIn(): boolean {

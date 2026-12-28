@@ -33,7 +33,7 @@ const printed = () => {
   return { write: text => chunks.push(text), json: () => JSON.parse(chunks.join('')) };
 };
 
-test('what hobkin brought counts decisions, reports with a next step and requests, and the card is none of them', () => {
+test('what Hobkin brought counts decisions, reports with a next step and requests, and the card is none of them', () => {
   const { brought } = scoreboard([
     event('decision_filed', { id: 'a', source: 'routine' }),
     event('decision_filed', { id: 'b', source: 'merge' }),
@@ -89,7 +89,7 @@ test('a merge counts once however much it brought along, and one found on the re
   assert.deepEqual(merges, { total: 3, opened: 2, page: 1, diff: 1, remote: 1 });
 });
 
-test('what hobkin settled alone is what never reached the user', () => {
+test('what Hobkin settled alone is what never reached the user', () => {
   const { settled } = scoreboard([
     ...several(2, 'decision_recalled', { routine: 'digest' }),
     ...several(3, 'run_finished', { status: 'completed', triage: 'nothing' }),

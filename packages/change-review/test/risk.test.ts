@@ -122,7 +122,7 @@ describe('applyRiskEvents', () => {
     assert.deepEqual(checkInvariants(after), [])
   })
 
-  it('a changed contract no test hobkin ran shows working holds its mid floor: an argument never makes it safe', () => {
+  it('a changed contract no test Hobkin ran shows working holds its mid floor: an argument never makes it safe', () => {
     const lower = (id: string): RiskEvent => event({ node: id, level: 'safe', direction: 'down', evidence_kind: 'equivalent', evidence: 'Every consumer reads the new column through the same accessor.' })
     const proofs = ['none', 'mocked', 'isolated', 'unknown', 'ci-passed'] as const
     const { nodes: after, rejected } = apply(proofs.map((proof) => node(proof, { effect: 'data', proof })), proofs.map(lower))
@@ -211,7 +211,7 @@ describe('checkInvariants', () => {
     t.level = { floor: 'safe', rule: 2, current: 'safe', why: [], if: [] }
     assert.deepEqual(checkInvariants([t]), [])
   })
-  it('lists a safe node whose tests ran only in CI: hobkin did not run them', () => {
+  it('lists a safe node whose tests ran only in CI: Hobkin did not run them', () => {
     const ci = node('ci', { proof: 'ci-passed' })
     ci.level = { floor: 'mid', rule: 5, current: 'safe', why: [], if: [] }
     assert.match(checkInvariants([ci])[0]?.text ?? '', /safe with proof ci-passed/)

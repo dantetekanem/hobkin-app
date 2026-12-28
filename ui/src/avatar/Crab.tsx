@@ -9,8 +9,8 @@ import './hob.css'
 import './crab.css'
 
 /**
- * The crab pal, drawn in hobkin's own art: the same 256-unit square from -28, standing on the same ground line as the
- * pets (197.5), at about half hobkin's height. A blocky body on four legs, two eyes and two small claws. Our own
+ * The crab pal, drawn in Hobkin's own art: the same 256-unit square from -28, standing on the same ground line as the
+ * pets (197.5), at about half Hobkin's height. A blocky body on four legs, two eyes and two small claws. Our own
  * drawing, in Claude's warm terracotta (`--hb-crab`).
  *
  * Like the face (Hob.tsx), it is a stack of HTML boxes, each with one SVG, so every play moves a box on the compositor,
@@ -110,7 +110,7 @@ export interface CrabProps {
   still?: boolean
   /** Hold the mood's pose, while a greeting still plays. */
   resting?: boolean
-  /** A new number plays the greeting again: the crab leans toward hobkin, on its left, and bumps a claw. Null plays none. */
+  /** A new number plays the greeting again: the crab leans toward Hobkin, on its left, and bumps a claw. Null plays none. */
   greet?: number | null
   title?: string
 }

@@ -69,7 +69,7 @@ test('several words must all match', () => {
   assert.deepEqual(filterModels(MODELS, 'openai quick').map((model) => model.id), ['openai/quick'])
 })
 
-test('the thinking levels are Pi\'s seven, weakest first, and the ones the host accepts for hobkin', () => {
+test('the thinking levels are Pi\'s seven, weakest first, and the ones the host accepts for Hobkin', () => {
   // MODEL_THINKING_LEVELS in pi-ai's providers/model-schema.
   assert.deepEqual([...EFFORTS], ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
   assert.deepEqual([...EFFORTS], [...MAIN_EFFORTS])
@@ -85,7 +85,7 @@ test('a model that thinks at max keeps max, and one that stops at xhigh moves do
   assert.equal(kept.effortMovedFrom, null)
 })
 
-test('the host takes max for a tier, for hobkin\'s own model and for a durable hobkin on a model of its own', () => {
+test('the host takes max for a tier, for Hobkin\'s own model and for a durable Hobkin on a model of its own', () => {
   const model = 'anthropic/deepest'
   assert.deepEqual(checkArguments('tiers.apply', { tiers: { max: { model, effort: 'max' } } }), { ok: true })
   assert.deepEqual(checkArguments('models.select', { model, effort: 'max' }), { ok: true })

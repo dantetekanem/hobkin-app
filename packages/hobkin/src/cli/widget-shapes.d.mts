@@ -7,13 +7,13 @@ export type WidgetTone = 'ok' | 'warn' | 'bad' | 'info' | 'accent' | 'quiet'
 export type WidgetFreshness = 'partial' | 'stale' | 'unavailable'
 export type WidgetView = 'stat' | 'facts' | 'list' | 'meters' | 'gauges' | 'bars' | 'text'
 
-/** One of hobkin's own sections, placed on the board. Its id is its kind. */
+/** One of Hobkin's own sections, placed on the board. Its id is its kind. */
 export interface OwnWidget { id: OwnKind; kind: OwnKind; size: WidgetSize }
 /** The time and date, here or in `zone`. */
 export interface ClockWidget { id: string; kind: 'clock'; size: WidgetSize; title?: string; zone?: string }
 /** This Mac's CPU, memory, disk and battery. */
 export interface ComputerWidget { id: string; kind: 'computer'; size: WidgetSize; title?: string }
-/** What `run` prints, run every `every` in hobkin's home or in `cwd`. */
+/** What `run` prints, run every `every` in Hobkin's home or in `cwd`. */
 export interface CommandWidget { id: string; kind: 'command'; size: WidgetSize; title: string; run: string; every: string; cwd?: string }
 export type BoardWidget = OwnWidget | ClockWidget | ComputerWidget | CommandWidget
 

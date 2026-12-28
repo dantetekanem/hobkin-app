@@ -8,11 +8,11 @@ const after = (state: DraftState, ...actions: DraftAction[]) => actions.reduce(d
 const picture: Attachment = { id: 'p1', name: 'chart.png', mimeType: 'image/png', preview: 'blob:chart', handle: 'h1' }
 const press = (keys: Partial<Record<'ctrl' | 'meta' | 'shift', boolean>>) => editorEnter({ ctrl: false, meta: false, shift: false, ...keys })
 
-test('in the prompt editor Shift+Control+Enter gives the prompt to a durable hobkin, and Control or Command+Enter still sends it to hobkin', () => {
+test('in the prompt editor Shift+Control+Enter gives the prompt to a durable Hobkin, and Control or Command+Enter still sends it to Hobkin', () => {
   assert.equal(press({ ctrl: true, shift: true }), 'durable')
   assert.equal(press({ ctrl: true }), 'send')
   assert.equal(press({ meta: true }), 'send')
-  assert.equal(press({ meta: true, shift: true }), 'send', 'Shift+Command+Enter sends to hobkin as before')
+  assert.equal(press({ meta: true, shift: true }), 'send', 'Shift+Command+Enter sends to Hobkin as before')
   assert.equal(press({}), null, 'Enter alone adds a line')
   assert.equal(press({ shift: true }), null)
 })
@@ -30,7 +30,7 @@ test('Start sends the prompt as the first message, and with no prompt it sends n
   assert.deepEqual(startArgs({ cwd: '~', engine, text: '  ' }), { cwd: '~', engine })
 })
 
-test('the words leave the editor only once the hobkin started, and its images stay in the draft', () => {
+test('the words leave the editor only once the Hobkin started, and its images stay in the draft', () => {
   const editor = after(emptyDraft, { type: 'typed', text: 'Plan the release' }, { type: 'attached', attachment: picture }, { type: 'editor-toggled' })
   const gone = after(editor, { type: 'handed-off', text: 'Plan the release' })
   assert.deepEqual([gone.place, gone.leaving, gone.text, gone.from], ['input', false, '', null])
@@ -53,7 +53,7 @@ test('a sheet closed or refused leaves the draft alone, and Command+N later open
   sheet().openSheet(prompt)
   assert.equal(sheet().prompt?.text, 'Plan the release')
 
-  // Closed, or a start the host refused: Start never got to remember a hobkin, so the editor keeps its words.
+  // Closed, or a start the host refused: Start never got to remember a Hobkin, so the editor keeps its words.
   sheet().closeSheet()
   assert.equal(handedOff, 0)
 

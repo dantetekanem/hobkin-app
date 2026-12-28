@@ -31,12 +31,12 @@ interface AgentThreads {
   send: (agentId: string, text: string, deliver: (noteId: string) => Promise<AgentSendResult>, images?: readonly Attachment[], queue?: AgentNote['queue']) => Promise<AgentSendResult>
   /** Notes the user took back into the box: they leave the page. */
   drop: (agentId: string, noteIds: readonly string[]) => void
-  /** What hobkin kept of the user's notes to a run (`agent.notes`), for those this window no longer has. */
+  /** What Hobkin kept of the user's notes to a run (`agent.notes`), for those this window no longer has. */
   recall: (agentId: string, kept: readonly KeptNote[]) => void
   sync: (snapshot: WireSnapshot) => void
 }
 
-/** A note as hobkin kept it, as the page would have it: read once its turn read it in, and waiting until then. */
+/** A note as Hobkin kept it, as the page would have it: read once its turn read it in, and waiting until then. */
 const fromKept = ({ noteId, text, at, queue, receivedAt }: KeptNote): AgentNote => ({
   id: noteId,
   text,
@@ -113,7 +113,7 @@ export const useAgentThreads = create<AgentThreads>()((set, get) => ({
   },
 }))
 
-/** The runs hobkin listed last. A state that does not say, such as a start-over before its snapshot is read, keeps them. */
+/** The runs Hobkin listed last. A state that does not say, such as a start-over before its snapshot is read, keeps them. */
 let listed: WireSnapshot['runs'] = hostStore.getState().snapshot.runs
 
 /** A run that was listed and is no longer takes the user's notes to it along. Notes to anything never listed stay. */

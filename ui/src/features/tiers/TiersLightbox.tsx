@@ -71,7 +71,7 @@ type HostTiersSource = { identity: string; hasLead: boolean }
 const TARGETS: TierTarget[] = ['lead', ...TIER_IDS]
 
 /**
- * The lightbox where the user picks a model and a thinking level for hobkin and for each of the four tiers, and the
+ * The lightbox where the user picks a model and a thinking level for Hobkin and for each of the four tiers, and the
  * tier each of a change review's two roles uses. Changes are a draft until Apply. Spec: 017-model-tiers.
  */
 export function TiersLightbox() {
@@ -125,8 +125,8 @@ export function TiersLightbox() {
 }
 
 /**
- * Reads hobkin's tiers each time the connection opens, and again once hobkin is running in it, so the window and the
- * Models tile show hobkin's and not the ones this window kept. The lightbox lives as long as the window, so this does too.
+ * Reads Hobkin's tiers each time the connection opens, and again once Hobkin is running in it, so the window and the
+ * Models tile show Hobkin's and not the ones this window kept. The lightbox lives as long as the window, so this does too.
  */
 function useHostTiers() {
   const hasHost = useHasHost()
@@ -215,16 +215,16 @@ function TiersForm({ picking, setPicking, hostTiersSource }: { picking: PickerTa
   const [applying, setApplying] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
 
-  // hobkin's tiers can arrive while the window is open, as when it opens just as the connection does. Until the user
-  // changes something it shows them, so Apply never sends back values hobkin no longer holds.
+  // Hobkin's tiers can arrive while the window is open, as when it opens just as the connection does. Until the user
+  // changes something it shows them, so Apply never sends back values Hobkin no longer holds.
   useEffect(() => {
     if (touched) return
     setDraft(saved)
     setReview(savedReview)
   }, [saved, savedReview, touched])
 
-  // The lead is hobkin's own main model: the host saves it in hobkin's config and the open conversation goes on with
-  // it at once. The tiers and review roles that changed go to hobkin in one write, and the tiers put on Claude Code or
+  // The lead is Hobkin's own main model: the host saves it in Hobkin's config and the open conversation goes on with
+  // it at once. The tiers and review roles that changed go to Hobkin in one write, and the tiers put on Claude Code or
   // taken off it go to the host's Claude Code settings. When the host refuses any, its reason shows here and the window
   // stays open on the draft.
   const apply = async () => {
@@ -241,7 +241,7 @@ function TiersForm({ picking, setPicking, hostTiersSource }: { picking: PickerTa
     try {
       if (leadChanged) {
         const selection = await selectMainModel(draft.lead.model, draft.lead.effort)
-        // The lead is hobkin's now, even if the tiers are refused next, so a second Apply does not send it again.
+        // The lead is Hobkin's now, even if the tiers are refused next, so a second Apply does not send it again.
         store.receiveTiers({ config: { ...saved, lead: draft.lead }, review: savedReview, follows, checks, offers, slotCapabilities })
         completed.push(selection.applied ? 'lead saved and applied' : 'lead saved; live application unverified')
         if (!selection.applied) throw Error('The main conversation did not verify the new binding.')
@@ -417,7 +417,7 @@ function TiersForm({ picking, setPicking, hostTiersSource }: { picking: PickerTa
       <header className="px-8 pt-7 pb-5">
         <Dialog.Title className="text-[24px] leading-tight font-semibold tracking-tight">Models for delegated work</Dialog.Title>
         <Dialog.Description className="mt-1.5 max-w-[84ch] text-[14px] text-muted-foreground">
-          A tier runs on its own model. Add others, and hobkin picks by the work and by what each subscription has left. pi-extended-teams shares these lists.
+          A tier runs on its own model. Add others, and Hobkin picks by the work and by what each subscription has left. pi-extended-teams shares these lists.
         </Dialog.Description>
       </header>
 
@@ -490,7 +490,7 @@ function TiersForm({ picking, setPicking, hostTiersSource }: { picking: PickerTa
           </p>
         ) : (
           <p className="mr-auto text-[12px] text-muted-foreground">
-            hobkin's own model changes at once. Agents and reviews started after this use the tiers; running ones keep theirs.
+            Hobkin's own model changes at once. Agents and reviews started after this use the tiers; running ones keep theirs.
           </p>
         )}
         <Dialog.Close render={<Button variant="ghost" />}>Cancel</Dialog.Close>
@@ -505,7 +505,7 @@ function TiersForm({ picking, setPicking, hostTiersSource }: { picking: PickerTa
 
 interface TierCardProps {
   target: TierTarget
-  /** 0 for hobkin, then 1 to 4 for the tiers. Drawn as the bars that fill up. */
+  /** 0 for Hobkin, then 1 to 4 for the tiers. Drawn as the bars that fill up. */
   depth: number
   setting: ShownTier
   /** Whose model the tier follows while it has none of its own. None for the lead. */
@@ -522,11 +522,11 @@ interface TierCardProps {
 
 function TierCard({ target, depth, setting, whom, model, name, movedFrom, autoFocus, onPickModel, onEffort, onFollow, children }: TierCardProps) {
   const lead = target === 'lead'
-  const info = lead ? { label: 'hobkin', meantFor: 'The lead. It talks with you and delegates the rest.' } : TIER_INFO[target]
+  const info = lead ? { label: 'Hobkin', meantFor: 'The lead. It talks with you and delegates the rest.' } : TIER_INFO[target]
   const following = setting.follows !== null
   const words = whom ? followsWords(whom) : null
   const running = useRunningAgents()
-  // A durable hobkin counts only while a turn of its runs on this tier: not while it waits, and not on Claude Code or a custom model.
+  // A durable Hobkin counts only while a turn of its runs on this tier: not while it waits, and not on Claude Code or a custom model.
   const onThisTier = (agent: (typeof running)[number]) => agent.tier === target && (!agent.durable || (agent.durable.state === 'working' && agent.durable.engine.kind === 'tier'))
   const inUse = lead ? 0 : running.filter(onThisTier).length
   const efforts = EFFORTS.filter((effort) => model?.efforts.includes(effort))
@@ -696,7 +696,7 @@ interface ModelListProps {
 function ModelList({ target, adding, models, notes, current, onChoose, onBack, search, setSearch, active, setActive }: ModelListProps) {
   const found = useMemo(() => filterModels(models, search), [models, search])
   const at = Math.min(active, Math.max(0, found.length - 1))
-  const label = target === 'lead' ? 'hobkin' : TIER_INFO[target].label
+  const label = target === 'lead' ? 'Hobkin' : TIER_INFO[target].label
   const providers = [...new Set(found.map((model) => model.provider))]
   const list = useRef<HTMLDivElement | null>(null)
 

@@ -44,7 +44,7 @@ const turn = (n: number, status: HobkinTurn['status'], reply: string | null = nu
   endedAt: status === 'running' ? null : `2026-11-13T10:0${n}:30.000Z`,
 })
 
-test('the page orders the turns and keeps the talk box until the hobkin is ended', () => {
+test('the page orders the turns and keeps the talk box until the Hobkin is ended', () => {
   // Oldest first, and the turn in flight last, live, with what the user added while it works.
   const conversation: HobkinConversation = {
     hobkin: summary,
@@ -77,14 +77,14 @@ test('the page orders the turns and keeps the talk box until the hobkin is ended
   assert.ok(pageTurns(done, resting, []).every(({ live }) => !live))
   assert.deepEqual(pageTurns(null, resting, []), [])
 
-  // The page reads again whenever the hobkin's turns, state or last words change, and only then.
+  // The page reads again whenever the Hobkin's turns, state or last words change, and only then.
   assert.notEqual(reloadKey(summary), reloadKey(next))
   assert.notEqual(reloadKey(summary), reloadKey(resting))
   assert.notEqual(reloadKey(resting), reloadKey({ ...resting, last: { status: 'completed', said: 'Done', at: '2026-11-13T10:09:00.000Z' } }))
   assert.equal(reloadKey(summary), reloadKey({ ...summary, title: 'Renamed', waiting: null }))
   assert.equal(reloadKey(undefined), null)
 
-  // The talk box is there until the hobkin is ended: while it is being started, while it waits and while it works.
+  // The talk box is there until the Hobkin is ended: while it is being started, while it waits and while it works.
   assert.equal(pageState(summary, { known: true, started: false, ready: true }), 'live')
   assert.equal(pageState(undefined, { known: false, started: true, ready: true }), 'starting', 'just started, before the snapshot has it')
   assert.equal(pageState(undefined, { known: false, started: false, ready: false }), 'starting', 'before the host has said')
@@ -171,8 +171,8 @@ test("each finished turn's steps show between its message and its answer, less t
   assert.equal(withDrawnTurns(drawn, []), drawn)
 })
 
-test('a hobkin started with no message shows no conversation and waits for its first', () => {
-  const fresh: HobkinSummary = { ...summary, title: 'New hobkin', state: 'waiting', turns: 0, run: null, last: null }
+test('a Hobkin started with no message shows no conversation and waits for its first', () => {
+  const fresh: HobkinSummary = { ...summary, title: 'New Hobkin', state: 'waiting', turns: 0, run: null, last: null }
   assert.deepEqual(pageTurns({ hobkin: fresh, turns: [] }, fresh, []), [], 'nothing to show')
   assert.equal(firstMessageNext({ hobkin: fresh, started: true }), true)
   assert.equal(firstMessageNext({ hobkin: undefined, started: true }), true, 'just started, before the snapshot has it')
@@ -199,7 +199,7 @@ test('reopened durable text rows retain references for both original images and 
 })
 
 test('images sent from the page show with their message, on its way, once sent and once read', () => {
-  const fresh: HobkinSummary = { ...summary, title: 'New hobkin', state: 'waiting', turns: 0, run: null, last: null }
+  const fresh: HobkinSummary = { ...summary, title: 'New Hobkin', state: 'waiting', turns: 0, run: null, last: null }
   const begun: HobkinSummary = { ...fresh, state: 'working', turns: 1, run: 'hobkin:0a1b2c3d:1' }
   const chart = { id: 'local:1', name: 'chart.png', mimeType: 'image/png', preview: 'blob:chart', handle: 'host-chart' }
   const saidRows = (rows: ReturnType<typeof pageRows>) => rows.flatMap((row) => (row.kind === 'said' ? [[row.text, row.images ?? []]] : []))
@@ -210,7 +210,7 @@ test('images sent from the page show with their message, on its way, once sent a
   const first: SentNote = { text: '', at: 1, run: 'hobkin:0a1b2c3d:1', started: true, images: [chart] }
   const turns = pageTurns({ hobkin: fresh, turns: [] }, begun, [first])
   assert.deepEqual(saidRows(pageRows(turns, { sending: null, activity: null })), [['', [chart]]])
-  // A read has hobkin's words for them, and the row keeps the images the window sent.
+  // A read has Hobkin's words for them, and the row keeps the images the window sent.
   const read = pageTurns({ hobkin: begun, turns: [{ ...turn(1, 'running'), asked: 'Look at what I pasted.' }] }, begun, [first])
   assert.deepEqual(saidRows(pageRows(read, { sending: null, activity: null })), [['Look at what I pasted.', [chart]]])
   // Added while it works, they stay with the note.
@@ -246,12 +246,12 @@ test('a stale answer never replaces a newer one', () => {
   assert.equal(reads.accept(fifth), true)
 })
 
-test('a turn another hobkin began says who sent it and has no checks, and the user\'s own turns name nobody', () => {
+test('a turn another Hobkin began says who sent it and has no checks, and the user\'s own turns name nobody', () => {
   const waiting: HobkinSummary = { ...summary, state: 'waiting', run: null, turns: 4 }
   const conversation: HobkinConversation = {
     hobkin: waiting,
     turns: [
-      // One read from before messages between hobkins names nobody, which means the user.
+      // One read from before messages between Hobkins names nobody, which means the user.
       turn(1, 'completed', 'Done.'),
       { ...turn(2, 'completed', 'Told them.'), from: { kind: 'main' } },
       { ...turn(3, 'completed', 'Passing.'), from: { kind: 'hobkin', id: '9f8e7d6c', title: 'Check the build' } },
@@ -261,7 +261,7 @@ test('a turn another hobkin began says who sent it and has no checks, and the us
   const said = pageRows(pageTurns(conversation, waiting, []), { sending: null, activity: null }).flatMap((row) => (row.kind === 'said' ? [[row.text, row.from, row.delivery]] : []))
   assert.deepEqual(said, [
     ['message 1', null, 'received'],
-    ['message 2', 'the main hobkin', null],
+    ['message 2', 'the main Hobkin', null],
     ['message 3', 'Check the build', null],
     ['message 4', null, 'received'],
   ])

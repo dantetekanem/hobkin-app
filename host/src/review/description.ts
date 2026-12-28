@@ -26,7 +26,7 @@ export interface DescriptionSeat {
   review: (id: string) => Promise<{ title: string; description: string | null }>
   /** Asks the mid tier one question with no tools. Null when there is no model to ask. */
   ask: (call: { system: string; prompt: string; signal: AbortSignal }) => Promise<string | null>
-  /** The Presidential Brief guidance hobkin gives its agents (`presidential-brief.mjs`). */
+  /** The Presidential Brief guidance Hobkin gives its agents (`presidential-brief.mjs`). */
   guidance: () => Promise<string>
   /** gh's token, for GitHub's own images of a private repository. Null when gh is not signed in. */
   token?: () => Promise<string | null>
@@ -104,7 +104,7 @@ export function descriptionHandlers(seat: DescriptionSeat): Pick<HostHandlers, '
 
   const folderOf = (id: string) => {
     const target = targetOfReviewId(id)
-    if (!target) throw new Unavailable('hobkin does not know this review.')
+    if (!target) throw new Unavailable('Hobkin does not know this review.')
     return join(seat.root, 'client', 'reviews', reviewFolder(target))
   }
 
@@ -129,7 +129,7 @@ export function descriptionHandlers(seat: DescriptionSeat): Pick<HostHandlers, '
     const system = `${(await seat.guidance()).trim()}\n\n${task}`
     const prompt = `The pull request: ${title}\n\n<<<DESCRIPTION\n${describedMarkdown(description)}\nDESCRIPTION>>>`
     const said = await seat.ask({ system, prompt, signal: AbortSignal.timeout(MODEL_DEADLINE_MS) })
-    if (said == null) throw new Unavailable('hobkin has no mid tier model to make it brief. Settings › Models names one.')
+    if (said == null) throw new Unavailable('Hobkin has no mid tier model to make it brief. Settings › Models names one.')
     const text = briefOf(said)
     if (!text) throw new Unavailable('The model gave no brief. Try again.')
 

@@ -250,7 +250,7 @@ test('buildBriefPrompt captures initial goal, middle milestones, home-dir hint, 
   assert.doesNotMatch(prompt, /Turn 7 \(running\)/)
 })
 
-test('0-turn hobkins return null with zero model calls, and provider failures back off until restMs elapses unless again is set', async (t) => {
+test('0-turn Hobkins return null with zero model calls, and provider failures back off until restMs elapses unless again is set', async (t) => {
   const file = join(temporaryDirectory(t), 'agent-briefs.json')
   let clock = Date.parse('2026-12-22T17:10:00.000Z')
   let calls = 0

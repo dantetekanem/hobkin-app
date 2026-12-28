@@ -2,33 +2,33 @@
 
 ## Unreleased
 
-- Send files and videos to your agents from your iPhone, not only photos: up to 100 MB each and ten in a message. When the connection drops or hobkin restarts here, a file goes on from where it was. It lands in hobkin's folder on this Mac, and the agent gets your words with a link to it. A video that would use up what the relay carries in a day is refused, since the phone could not reach this Mac any more until the next one. This needs the new iPhone app.
+- Send files and videos to your agents from your iPhone, not only photos: up to 100 MB each and ten in a message. When the connection drops or Hobkin restarts here, a file goes on from where it was. It lands in Hobkin's folder on this Mac, and the agent gets your words with a link to it. A video that would use up what the relay carries in a day is refused, since the phone could not reach this Mac any more until the next one. This needs the new iPhone app.
 - Your iPhone shows every sub-agent at work again, under the agent it works for, and what each one was asked and does. It knew how many there were, but most of them were missing from the list: nearly all that Pi starts on OpenAI's models, and all but one of a swarm. Opening one needs the new iPhone app.
-- Pictures in a message reach your iPhone by themselves, most of them in about a second. The Mac sends a copy as wide as the phone's screen first, and the picture itself when you stay with it. They stay on the phone when hobkin restarts here. Two files that could not be sent no longer keep every later one from coming. This needs the new iPhone app.
+- Pictures in a message reach your iPhone by themselves, most of them in about a second. The Mac sends a copy as wide as the phone's screen first, and the picture itself when you stay with it. They stay on the phone when Hobkin restarts here. Two files that could not be sent no longer keep every later one from coming. This needs the new iPhone app.
 
 ## 0.7.8 — 2026-12-26
 
 - With Northern lights on, the boxes around what an agent did, its commands, files and changes, follow the colors of the lights too. They hardly changed before. A custom theme can style them as well, as `step`.
 - A voice call from your iPhone behaves like a phone call. When the connection drops for a moment the call goes on in the same conversation, and what either of you said meanwhile is said again. Hang up, and the call ends at once. This needs the new iPhone app.
-- On an iPhone call hobkin answers a fifth of a second sooner.
-- When you add something while hobkin is still thinking, it answers both. It used to say that it hit an error.
-- The Mac never stops looking for the relay. It used to give up after five tries, and then your iPhone could not reach it until you restarted hobkin.
+- On an iPhone call Hobkin answers a fifth of a second sooner.
+- When you add something while Hobkin is still thinking, it answers both. It used to say that it hit an error.
+- The Mac never stops looking for the relay. It used to give up after five tries, and then your iPhone could not reach it until you restarted Hobkin.
 
 ## 0.7.7 — 2026-12-26
 
 - Northern lights is a theme of the app's own, in Settings → Appearance beside Light, Dark and Follow the Mac. Thin waves of light move along the top of the window, and everything that glows goes with them, from green over teal, blue and violet to pink and back.
-- Custom themes can move. Their colors can travel through others and back, too slowly to notice a step, and a theme can bring JavaScript of its own that draws behind the window. That code runs apart from the app: it cannot reach the network or anything of yours, nothing it does slows the window down, and it shows only as strongly as your text allows. Ask hobkin for one in words.
+- Custom themes can move. Their colors can travel through others and back, too slowly to notice a step, and a theme can bring JavaScript of its own that draws behind the window. That code runs apart from the app: it cannot reach the network or anything of yours, nothing it does slows the window down, and it shows only as strongly as your text allows. Ask Hobkin for one in words.
 - See more of the agents at work. Drag the top edge of their list, under the message box, to make it taller, up to 40% of the window. The chat gives it the room, and the height stays after a restart. Double-click the edge for the usual four rows.
 - Leaving an agent is smooth again. Its page now slides out whole beside the next screen. Since agents could share a screen it had gone blank at once, and the whole page was drawn a second time just as the slide began. Slides between screens also keep moving while the window is busy.
 - Custom themes are now as see-through as Background opacity in Settings → Appearance says. A theme with a picture kept the window solid, and one with a gradient let much less through than you chose.
 - Your iPhone shows which agents run on Claude Code, with the crab beside them, and which on Antigravity, with the star. You see it in the list and in each conversation.
 - An agent can reach you on your iPhone while you are away from this Mac. It sends one short message, and only when it is stuck without you, when something is going wrong, or when you asked to be told there. A tap opens its conversation. While you use the Mac nothing goes to the phone, and what you have read here never does. Apple carries the message and cannot read it. This needs Remote on, the iPhone app, and the app's Apple push key in this Mac's keychain.
-- New conversations start with about a third of what they used to send. "Hi" to a new hobkin on Luna is about 12,000 tokens, from 35,000, and about 14,600 in the main chat, from 39,400. Routines, sessions and Work runs shrink as much. Nothing was taken away.
+- New conversations start with about a third of what they used to send. "Hi" to a new Hobkin on Luna is about 12,000 tokens, from 35,000, and about 14,600 in the main chat, from 39,400. Routines, sessions and Work runs shrink as much. Nothing was taken away.
 - Agents load a tool when the work needs it. They start with files, the shell, search and scripts, see every other tool by name, and load one by asking for it, by using it in a script or by calling it. A reopened conversation keeps the tools it had.
 - On Gemini, and on any other model that reads the whole conversation again when a tool is added, agents read what a tool takes as text and run it with one tool that is always there. Loading tools no longer makes a long chat there cost more. This works in your own Pi too.
 - Each skill is now listed in one short line: what it is and when to use it. Agents can also look for a skill by words.
 - What agents need only now and then moved from their directions into guides they read at the right moment. Run `hobkin guide list` to see them all.
-- On Claude Code and Antigravity, hobkin's own part is about a third smaller. Those programs' own instructions stay as they are.
+- On Claude Code and Antigravity, Hobkin's own part is about a third smaller. Those programs' own instructions stay as they are.
 - Your own Pi can start this way too: name `load-skill-extension.mjs` and `tool-loading-extension.mjs`, from `packages/hobkin/src/cli`, under `extensions` in Pi's settings, together with `-builtin:tool-search`.
 
 ## 0.7.6 — 2026-12-24
@@ -60,9 +60,9 @@
 - Ask Voice Mode to mark all unread reports as read. It tells you how many it marked and whether any remain unread.
 - Ask Voice Mode to rebuild the open or a specific change review. Voice tells you whether the rebuild is queued, running, or needs another request because nothing changed.
 - Ask a durable Hobkin chat to rebuild a review at a specific commit. Confirm in the native prompt and the rebuild runs in the background without opening Work.
-- Give each tier several models, from any of your subscriptions. In Models, open a tier and choose Add a model. hobkin picks one for each job by what the work needs and what is left of each subscription, and Work runs, routines and reviews keep using the tier's first model.
+- Give each tier several models, from any of your subscriptions. In Models, open a tier and choose Add a model. Hobkin picks one for each job by what the work needs and what is left of each subscription, and Work runs, routines and reviews keep using the tier's first model.
 - Models no longer splits a tier into Reads and Writes.
-- Add the Subscriptions widget to Home to see what is left of Claude, OpenAI and Gemini, one line each: five hours on one half, seven days on the other. The colored part is what is left: green, orange under 50% and red under 20%. Or run `hobkin usage`. Run `hobkin tiers models` to see what hobkin chooses from.
+- Add the Subscriptions widget to Home to see what is left of Claude, OpenAI and Gemini, one line each: five hours on one half, seven days on the other. The colored part is what is left: green, orange under 50% and red under 20%. Or run `hobkin usage`. Run `hobkin tiers models` to see what Hobkin chooses from.
 - Home stacks its half-width widgets in two columns, so a short one no longer leaves empty space beside a tall one.
 
 ## 0.7.2 — 2026-12-19
@@ -196,8 +196,8 @@
 
 ## 0.5.6 — 2026-12-06
 
-- Integrations can change how replies read: a `replies` hook glosses words of agents' finished replies in Chat, on durable hobkins' pages and in History, drawn with a dotted underline, with the original words and Play a hover away. In your own messages an integration can mark a fix with a wavy underline, whose card gives the better words and why. The agents' words never change, and integration questions run on the Fast tier at low thinking.
-- Select any text in a hobkin window for a small menu: **Comment this** quotes the selection into your next message, the way replying to a report does, and **Copy** copies it.
+- Integrations can change how replies read: a `replies` hook glosses words of agents' finished replies in Chat, on durable Hobkins' pages and in History, drawn with a dotted underline, with the original words and Play a hover away. In your own messages an integration can mark a fix with a wavy underline, whose card gives the better words and why. The agents' words never change, and integration questions run on the Fast tier at low thinking.
+- Select any text in a Hobkin window for a small menu: **Comment this** quotes the selection into your next message, the way replying to a report does, and **Copy** copies it.
 
 ## 0.5.5 — 2026-12-06
 
@@ -209,28 +209,28 @@
 ## 0.5.4 — 2026-12-06
 
 - Dreaming Engine and four-tier Stratified Routine Memory (`cursor`, `hot`, `warm`, `dream`): scheduled nightly and Foundation Dream passes compile routine experience, consolidate durable memories with an isolated opt-in private pass, and run step-3 micro-dreams after routine runs.
-- Unified Hot Memory Tree injects compact shared memory and routine experience across Chat, durable hobkins, and background runs, with `hobkin_recall` / `hobkin memory` supporting `hot`, `tree`, and `routine` lookups while keeping private memories isolated.
+- Unified Hot Memory Tree injects compact shared memory and routine experience across Chat, durable Hobkins, and background runs, with `hobkin_recall` / `hobkin memory` supporting `hot`, `tree`, and `routine` lookups while keeping private memories isolated.
 - Signal-first Reports, Digest, and Catch-Up: quiet runs (`hobkin_quiet` / `Nothing new.`) skip empty reports, routines auto-fit into categories, Sound Settings adds Quiet Hours, and Action Items lead with the decision and its stakes while reusing `Keep` answers across harmless routine changes.
 - Report links match Chat: external links stand out with an external-link cue, standalone URLs render as clickable chips, `<details>` folds match Chat styling, fold-only links surface automatically in both collapsed short reports and full reports, and routines/humanizer/short reports keep actionable links and `hobkin link` cards visible.
 
 ## 0.5.3 — 2026-12-05
 
-- The New hobkin dialog remembers your model choice across refreshes. Press Enter to start while settings load; if the tier now uses a different provider, the dialog asks you to try again rather than starting it there.
+- The New Hobkin dialog remembers your model choice across refreshes. Press Enter to start while settings load; if the tier now uses a different provider, the dialog asks you to try again rather than starting it there.
 - Command rows now center the terminal icon, label, command, exit status and chevron on the same line.
 
 ## 0.5.2 — 2026-12-05
 
 - Subagents can run on models from different providers, so a tier can read on one subscription's quota and write on another's, and every finished run records the model that ran it.
-- Every review score under 10 now carries its path to 10 in the engine: what to change, why, and the points it adds, including items hobkin's own rules add for gaps the review measured. The scorecard in the window comes next.
+- Every review score under 10 now carries its path to 10 in the engine: what to change, why, and the points it adds, including items Hobkin's own rules add for gaps the review measured. The scorecard in the window comes next.
 - Work discovery and change review can propose property-based tests, with Hegel bundled for them.
 - An agent can be put on the screen from the keyboard, and switching between agents does less work.
-- hobkin's runtime moves to Pi 1.8.0, pi-autoresearch 2.3 and 2.4's renamed tools are drawn (setup installs 2.4.0), and Tauri moves to 2.13, Babel to 8.1.5, and Lucide, shadcn and the React Vite plugin to their latest.
+- Hobkin's runtime moves to Pi 1.8.0, pi-autoresearch 2.3 and 2.4's renamed tools are drawn (setup installs 2.4.0), and Tauri moves to 2.13, Babel to 8.1.5, and Lucide, shadcn and the React Vite plugin to their latest.
 - Every pull request now runs the tests and the type check on GitHub.
 - A host started from an agent's shell no longer passes that agent's turn and schedule tokens to its own runs. The Change models lightbox stays opaque whatever the window's opacity, the animation idle delay is configurable, and local skills load by path.
 
 ## 0.5.1 — 2026-12-05
 
-- Security: the app's lockfile no longer carries a vulnerable minimatch, and hobkin's runtime moves to patched cross-spawn, minimatch and ws. `bun audit` is clean for both.
+- Security: the app's lockfile no longer carries a vulnerable minimatch, and Hobkin's runtime moves to patched cross-spawn, minimatch and ws. `bun audit` is clean for both.
 - Nerd stats loads its readings only when you open the panel, so the app starts with less code to read.
 - Markdown links file paths without copying every node list, so long messages with paths render about three times faster.
 - Work reuses its look rules between a forecast's two windows, so planning many projects takes a fraction of the time.
@@ -239,8 +239,8 @@
 
 ## 0.5.0 — 2026-12-05
 
-- First-class Antigravity CLI (`agy`) support across Hobkin. Start durable Antigravity hobkins from Command+N, or route Work, delegated jobs, routines, and individual tiers to Antigravity in Settings → Subscriptions and Models. Settings shows your Google AI plan and rolling quota, lists clean base models with each model's supported thinking levels, and excludes the legacy `pi-antigravity` extension.
-- Durable Antigravity hobkins keep warm ACP session continuity between turns and resume without changing the system prompt, keeping prompt caches warm. Mid-turn steering, follow-ups, take-back, and interrupts confirm delivery, `/model` and `/effort` switch live, and context usage and automatic or manual compactions drive the context meter.
+- First-class Antigravity CLI (`agy`) support across Hobkin. Start durable Antigravity Hobkins from Command+N, or route Work, delegated jobs, routines, and individual tiers to Antigravity in Settings → Subscriptions and Models. Settings shows your Google AI plan and rolling quota, lists clean base models with each model's supported thinking levels, and excludes the legacy `pi-antigravity` extension.
+- Durable Antigravity Hobkins keep warm ACP session continuity between turns and resume without changing the system prompt, keeping prompt caches warm. Mid-turn steering, follow-ups, take-back, and interrupts confirm delivery, `/model` and `/effort` switch live, and context usage and automatic or manual compactions drive the context meter.
 - Antigravity's native tools render in Hobkin's UI: `invoke_subagent` and `swarm` appear live in the shared subagents panel under the input (alongside Claude Code's subagents and `pi-extended-teams`), `update_steps` projects into the pinned task bar, `ask_question` opens Hobkin's Question Sheet, and Antigravity sessions get their own Gemini sparkle pal.
 - Antigravity agents inherit Hobkin's memories, directions, Hobkin and enabled Pi skills, `hobkin` CLI commands (`memory`, `tell`, `schedule`, `canvas`, `widgets`, `link`, `review`, `reports`, `work`), and Hobkin's drop-in MCP integrations.
 - Claude Code's subagents also appear live under the agent's input in the shared subagents panel.
@@ -283,11 +283,11 @@
 ## 0.4.8 — 2026-12-04
 
 - In the code panel, Shift+← and Shift+→ move between the blocks of code it draws, and on into the next file it shows. With one block they do nothing, and they never move the graph. In 0.4.7 they only switched between a step's parts and otherwise followed a wire.
-- A comment moves onto the line it is about, in tidied words, a few seconds after you keep it. A comment you change before then keeps your change, and one hobkin cannot place stays as written for publishing to place.
+- A comment moves onto the line it is about, in tidied words, a few seconds after you keep it. A comment you change before then keeps your change, and one Hobkin cannot place stays as written for publishing to place.
 
 ## 0.4.7 — 2026-12-04
 
-- Comments published from a review land on lines of the pull request. A comment written on a step, a part or a wire goes on the line it is about, placed and worded by hobkin, and Submit's preview shows each one there before anything is posted. GitHub no longer refuses a whole review because one comment sat outside its diff, and the comments the review's agent kept are posted with yours.
+- Comments published from a review land on lines of the pull request. A comment written on a step, a part or a wire goes on the line it is about, placed and worded by Hobkin, and Submit's preview shows each one there before anything is posted. GitHub no longer refuses a whole review because one comment sat outside its diff, and the comments the review's agent kept are posted with yours.
 - A request for changes whose comments are all on lines gets a one-line body, so GitHub takes it.
 - Questions handed to the review's agent leave the review once it has them, and the review's map no longer lists answered ones.
 - In the code panel, Shift+← and Shift+→ move between the code blocks of a step that shows several. With one block they still follow a wire.
@@ -310,7 +310,7 @@ With 1,803 reports, the first live Home commit took 8.8% less time on both teste
 
 ## 0.4.5 — 2026-12-03
 
-- The main chat's bubble says what hobkin is doing, so the row beside it keeps only "esc esc stops": no second Working… line, time or tokens. Spawned agents' pages get the same working line as durable hobkins, and it no longer crashes a page when the verbs setting holds an older or broken shape.
+- The main chat's bubble says what Hobkin is doing, so the row beside it keeps only "esc esc stops": no second Working… line, time or tokens. Spawned agents' pages get the same working line as durable Hobkins, and it no longer crashes a page when the verbs setting holds an older or broken shape.
 - Nothing moves while the window is behind another app: its clocks and every animation rest, and catch up when it comes back.
 - Settings → All Shortcuts lists every keyboard shortcut and where it works, Tips teach them, and rendering, verbs and keys sit together in Settings.
 - Command-G opens the question an agent is waiting on, even from a message box holding a draft.
@@ -327,32 +327,32 @@ With 1,803 reports, the first live Home commit took 8.8% less time on both teste
 - Each step says what it does in the present, the same while it runs and after: "Run tests: bun test a.test.ts", "Edit a.ts", "Write b.ts", "Search for x", "Run codemode". The line over a talk box says Thinking, Running or Working, then the verbs you set for each in Settings → Working verbs, one at a time and turning letter by letter.
 - A Claude Code session starts from the context window its model last reported, so its gauge shows a size from the first turn.
 - Tool names have colors: one green for reads, searches, edits and writes, purple for codemode, and none for commands. Settings → Day and night → Tool name colors changes them. Replies draw collapsible details sections.
-- New hobkin brings back the Folder picker, and agents start in the folder you choose. Use external compute is one choice beside its box, so the sheet keeps its height. The Folder is what a worker gets, and the footer says what leaves this Mac before Start.
+- New Hobkin brings back the Folder picker, and agents start in the folder you choose. Use external compute is one choice beside its box, so the sheet keeps its height. The Folder is what a worker gets, and the footer says what leaves this Mac before Start.
 - Settings → External compute lists your machines, Online or Offline and Ready or not, and adds one by its SSH address alone: the worker there makes the pairing code. Folder access lists are gone, and any paired machine takes any project you send it. A machine that needs a worker update gets one from there, over SSH.
 - Claude Code's background agents show on the agent's page while they work, then as a report with their summary, time and tokens, as pi-extended-teams helpers do.
 - The list under Stop works: Stop, Steer, Send after the turn and Stop and send now each do what their key does.
 - Autoresearch is an explicit choice on each launch. It starts in a chosen project folder, or from a Home conversation through Start experiment. The "This Mac" handoff card is gone.
 - A review keeps its own agent beside it (⌘D), tucks the outline behind the panel, asks once in Submit, sends a large change to scouts, opens a pull request's description beside the panel, and says "Passed in CI" or "Failed in CI" for tests that ran only there.
 - Routines can raise alerts you opt into, task corrections and work results stay out of personal memory, and typing makes no sound.
-- hobkin runs on Bun alone. The Bun version lives in package.json, so `.tool-versions` and mise are no longer needed, and offline installs no longer fall back to Node and pnpm.
+- Hobkin runs on Bun alone. The Bun version lives in package.json, so `.tool-versions` and mise are no longer needed, and offline installs no longer fall back to Node and pnpm.
 
 ## 0.4.3 — 2026-12-03
 
-- Each agent reads your Pi AGENTS.md once. hobkin no longer copies its rules into its own AGENTS.md: the main chat reads Pi's file as Pi does, and a Claude Code run gets it from your Claude Code memory or, when that does not import it, from hobkin.
+- Each agent reads your Pi AGENTS.md once. Hobkin no longer copies its rules into its own AGENTS.md: the main chat reads Pi's file as Pi does, and a Claude Code run gets it from your Claude Code memory or, when that does not import it, from Hobkin.
 - Backups take your skill picks and leave out the compute pool's pairings, so a restore pairs machines again rather than carry their tokens.
 - Command+N names this Mac when a task runs locally.
 
 ## 0.4.2 — 2026-12-03
 
-- Agents load only hobkin's built-in skills and the ones you link, one folder each, in `~/.hobkin/skills/`, instead of Pi's whole catalog. A durable hobkin went from 79 skills to 5.
-- A review advises and never blocks your verdict. Approve and Approve and merge work when hobkin could not run the tests, and a merge whose rules hobkin could not read goes to GitHub, which applies its own. Run again re-runs a review that gave no deployment verdict on the first press.
+- Agents load only Hobkin's built-in skills and the ones you link, one folder each, in `~/.hobkin/skills/`, instead of Pi's whole catalog. A durable Hobkin went from 79 skills to 5.
+- A review advises and never blocks your verdict. Approve and Approve and merge work when Hobkin could not run the tests, and a merge whose rules Hobkin could not read goes to GitHub, which applies its own. Run again re-runs a review that gave no deployment verdict on the first press.
 - Before you press anything, a pull request's review shows whether it conflicts with its base or is behind it, and whether its CI is running, passed or failed.
 - The "No deployment verdict" badge stays short, with its reason underneath, inside the review sidebar.
 - Change Review reports missing evidence as missing: nothing is rated high for what it could not see, CI that passed on the exact commit counts as tests that ran but never as safe, and the card and the map agree.
 - Each turn sends less. Rare guides moved behind `hobkin guide`, AGENTS.md is sent once, and editing it no longer resets the main chat's prompt cache. Under a launcher, `launcherExcludeTools` leaves out tools per agent kind.
 - Agent pages and the chat column stay on the newest message while you are at the end.
 - Compute pool, first version: pair machines you own and send a hobkin session to one with `hobkin session --machine`. Command+N, the Agents dock and Settings → External compute show them.
-- Routine learning suggestions can be declined for good, an agent's page shows the model its Claude run reports, and hobkin offers to turn on a skill it cannot load.
+- Routine learning suggestions can be declined for good, an agent's page shows the model its Claude run reports, and Hobkin offers to turn on a skill it cannot load.
 - Nerd stats show recent usage by model and harness, and an agent's reply shows the files it changed as a card.
 
 ## 0.4.1 — 2026-12-01
@@ -385,10 +385,10 @@ With 1,803 reports, the first live Home commit took 8.8% less time on both teste
 
 ## 0.3.2 — 2026-11-30
 
-- A durable hobkin's page, and the page of any agent hobkin started, show how full its context is beside End, as Pi's footer does: `45.2%/272k (auto)`. It turns amber past 70% and red past 90%, and its card says when and how that agent compacts by itself.
+- A durable Hobkin's page, and the page of any agent Hobkin started, show how full its context is beside End, as Pi's footer does: `45.2%/272k (auto)`. It turns amber past 70% and red past 90%, and its card says when and how that agent compacts by itself.
 - ⌘↵ sends the draft in the message input or an agent's message box, and steers the turn when one is under way. Anywhere else it still goes to the message input.
-- On a hobkin's page, select a running subagent to message it (M), interrupt its tool (I) or stop it (X).
-- Ending a hobkin from its page opens the next agent in the list instead of going home.
+- On a Hobkin's page, select a running subagent to message it (M), interrupt its tool (I) or stop it (X).
+- Ending a Hobkin from its page opens the next agent in the list instead of going home.
 - An integration you have reviewed can add its own screens to the window, and integrations can start, stop and list Change Reviews.
 - Change Review checks the TLA+ models a change adds or edits with TLC.
 - Home widgets can keep a width you choose, and a Tip stays on screen while you use the canvas.
@@ -405,14 +405,14 @@ With 1,803 reports, the first live Home commit took 8.8% less time on both teste
 
 ## 0.2.9 — 2026-11-29
 
-- hobkin shows a **Tip** above the message input when one fits what you are doing, from 30 so far. A Tip stays for 30 seconds, and ⌘K search finds it again.
+- Hobkin shows a **Tip** above the message input when one fits what you are doing, from 30 so far. A Tip stays for 30 seconds, and ⌘K search finds it again.
 - Keep birthdays, holidays and other annual occasions in one routine. Choose how many days before each occasion to get a reminder, and edit the dates in Routines.
 - The chat is easier to read. Its words, the input, the agents and the key hints stand on the same two edges, and the empty band over the input is gone. Times read 1:58 PM, and each reply has a Copy button.
 - An agent's page keeps its thinking line just above the message box, under what waits for the turn.
 - Home's clock, weather and timeline can share one compact row.
 - Command+W no longer closes the window on macOS.
 - Work says a job is done only once every required check has passed.
-- Proof work lands by itself on hobkin's own checks of the exact commit, and readiness work can merge by its rating.
+- Proof work lands by itself on Hobkin's own checks of the exact commit, and readiness work can merge by its rating.
 - Reviews follow a pull request's published head, and a merge preview stays pinned to it.
 - Reports are written in everyday language for a reader who does not know the project.
 - The CLI, the host and the package tools run on the pinned stable Node.
@@ -420,15 +420,15 @@ With 1,803 reports, the first live Home commit took 8.8% less time on both teste
 ## 0.2.8 — 2026-11-29
 
 - Command+N can start **Autoresearch**: give it a goal and a tier, and it runs [pi-autoresearch](https://github.com/davebcn87/pi-autoresearch)'s loop in that folder, trying an idea, measuring it, keeping what helps and reverting what doesn't. Its page shows the loop's dashboard and each experiment as pi-autoresearch draws them in Pi. The setup installs pi-autoresearch 2.0.0.
-- A durable hobkin's message can be one of Pi's extension commands, such as `/autoresearch help`, and an extension that stops its own run no longer marks the turn as cut off.
+- A durable Hobkin's message can be one of Pi's extension commands, such as `/autoresearch help`, and an extension that stops its own run no longer marks the turn as cut off.
 - Backups include your goals, and a backup's check keeps files with accented names.
 - Home's widget recipes fill their rows, show only what you asked for, and never print -0°.
 
 ## 0.2.7 — 2026-11-28
 
-- Ask hobkin to add a clock, Mac usage stats or the output of a command to your Home board.
-- On a Work project, write a goal and choose **Plan it**. Once you agree on the plan, hobkin files its tasks and tracks their progress.
-- Claude Code agents can use their own slash commands. You can switch a durable hobkin's tier from the keyboard.
+- Ask Hobkin to add a clock, Mac usage stats or the output of a command to your Home board.
+- On a Work project, write a goal and choose **Plan it**. Once you agree on the plan, Hobkin files its tasks and tracks their progress.
+- Claude Code agents can use their own slash commands. You can switch a durable Hobkin's tier from the keyboard.
 - Stopping a teammate no longer leaves its job waiting for a report that will never arrive.
 - Work retries once if an item's first turn uses no tools. When it publishes a PR, it respects the project's draft or published setting.
 - Automatic native reviews run only for eligible YOLO changes. Proof-only changes can follow the existing merge rules when the proof covers the spec and tests confirm the implementation matches it.
@@ -458,7 +458,7 @@ With 1,803 reports, the first live Home commit took 8.8% less time on both teste
 ### Also
 
 - Bundled Pi is 1.6.0, which keeps the Codex prompt cache.
-- Claude in Chrome is on for Claude Code durable hobkins and sessions. Hobkin's own agents drive their canvas browser, never Chrome.
-- The main agent hears which folder each session and durable hobkin works in.
+- Claude in Chrome is on for Claude Code durable Hobkins and sessions. Hobkin's own agents drive their canvas browser, never Chrome.
+- The main agent hears which folder each session and durable Hobkin works in.
 - Pi cache misses show in chat.
 - Every test passes again.

@@ -12,7 +12,7 @@
 
 ## Outcome
 
-A review opens on the canvas as a node graph in the hobkin palette. At a glance the reviewer sees what the change promised, which tests prove it, which code carries it, and how those connect. It reads like an Unreal Engine Blueprint drawn in this design.
+A review opens on the canvas as a node graph in the Hobkin palette. At a glance the reviewer sees what the change promised, which tests prove it, which code carries it, and how those connect. It reads like an Unreal Engine Blueprint drawn in this design.
 
 ## Decisions
 

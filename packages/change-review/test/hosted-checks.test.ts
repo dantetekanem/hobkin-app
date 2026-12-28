@@ -228,7 +228,7 @@ describe('applyCiPassed', () => {
     assert.deepEqual(result.revoked, [])
     const total = result.nodes[0]!
     assert.equal(total.facts.proof.value, 'ci-passed')
-    assert.equal(total.facts.proof.evidence, 'Its tests passed in CI at this commit: test/total.test.js (javascript-tests); hobkin did not run them. Here: the test command could not start: bundler is missing')
+    assert.equal(total.facts.proof.evidence, 'Its tests passed in CI at this commit: test/total.test.js (javascript-tests); Hobkin did not run them. Here: the test command could not start: bundler is missing')
     assert.deepEqual(total.extras.priorProof, copy[0]!.facts.proof)
     assert.deepEqual(total.tests![0]!.ci, { outcome: 'passed', job: 'javascript-tests', url: `${URL}/javascript-tests` })
     // A test that ran locally keeps its own result without ci annotation or upgrade.
@@ -301,11 +301,11 @@ describe('applyCiPassed', () => {
     assert.deepEqual(up.upgraded, ['total', 'save'])
     assert.deepEqual(up.revoked, [])
     const [total, save] = up.nodes
-    assert.deepEqual([total!.level!.floor, total!.level!.rule, total!.level!.current, total!.level!.why], ['mid', 5, 'mid', ['Tests passed in CI at this commit; hobkin did not run them, so which lines they reach is not shown.']])
+    assert.deepEqual([total!.level!.floor, total!.level!.rule, total!.level!.current, total!.level!.why], ['mid', 5, 'mid', ['Tests passed in CI at this commit; Hobkin did not run them, so which lines they reach is not shown.']])
     assert.deepEqual(total!.findings, [], 'tests ran in CI: no missing-test floor finding')
     assert.deepEqual([save!.level!.rule, save!.findings], [4, []])
     assert.deepEqual(up.lines.total, [
-      { from: 'No test that ran shows these lines work.', to: 'Tests passed in CI at this commit; hobkin did not run them, so which lines they reach is not shown.' },
+      { from: 'No test that ran shows these lines work.', to: 'Tests passed in CI at this commit; Hobkin did not run them, so which lines they reach is not shown.' },
       { from: 'no test that ran shows the change', to: null },
     ])
     assert.deepEqual(up.units!.map((unit) => unit.facts.proof), [total!.facts.proof, save!.facts.proof])

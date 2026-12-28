@@ -2,6 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <key>CFBundleName</key>
+  <string>Hobkin</string>
+  <key>CFBundleDisplayName</key>
+  <string>Hobkin</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>Hobkin uses your microphone only when you explicitly activate Voice Mode.</string>
   <key>NSScreenCaptureUsageDescription</key>

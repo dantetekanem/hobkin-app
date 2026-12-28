@@ -57,7 +57,7 @@ export interface ComposerProps {
 }
 
 /**
- * The message input, with the avatar beside it, the line above it that says what hobkin is doing, the images
+ * The message input, with the avatar beside it, the line above it that says what Hobkin is doing, the images
  * attached to the draft, and the list of commands for a message that starts with a slash.
  *
  * Keys, as in Pi's terminal (`composer-keys.ts`): Enter sends, and during a turn steers it; Alt+Enter queues the message
@@ -230,7 +230,7 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
       runSendKey(sending.do)
       used()
     } else if (event.key === 'Escape' && turnRunning) {
-      // One Escape never stops hobkin: the first asks, a second soon after stops.
+      // One Escape never stops Hobkin: the first asks, a second soon after stops.
       const pressed = stopKey(stopArmedAt, Date.now())
       // The second press stops the turn the first was pressed during, the one on screen.
       if (pressed.stop) stop('stop', main)
@@ -281,8 +281,8 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
     <div className="shrink-0 pb-2">
       <ChatLoginStrip screen={screen} />
       <div className="mx-2"><QuotaWaitStrip conversation="main" /></div>
-      {/* Two columns on four rows. A tip runs across both. Under it, beside hobkin's face and from the top: what waits
-          for the turn, the line that says what hobkin is doing, and the input. That line is always just above the
+      {/* Two columns on four rows. A tip runs across both. Under it, beside Hobkin's face and from the top: what waits
+          for the turn, the line that says what Hobkin is doing, and the input. That line is always just above the
           input, and its row is always there, so the input never moves for it. The face stands in the input's row and
           is taller than it: its head rises beside that line without making any row taller (`face-place.ts`). */}
       <div className="conversation-rail grid grid-cols-[auto_minmax(0,1fr)]">
@@ -332,9 +332,9 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
                   // Not `disabled`: the input is home for the keyboard, so it keeps the focus even when nothing can be sent.
                   readOnly={!writable}
                   aria-disabled={!writable}
-                  aria-label="Message hobkin"
+                  aria-label="Message Hobkin"
                   // One line always. Why nothing can be sent is said once, in the status line above.
-                  placeholder={dropping ? 'Drop the image to attach it' : report ? (report.kind === 'routine' ? 'Ask about this routine' : report.kind === 'item' ? 'Ask about this item' : 'Ask about this report') : !ready && loginAvailable ? 'Type /login to sign in' : 'Message hobkin'}
+                  placeholder={dropping ? 'Drop the image to attach it' : report ? (report.kind === 'routine' ? 'Ask about this routine' : report.kind === 'item' ? 'Ask about this item' : 'Ask about this report') : !ready && loginAvailable ? 'Type /login to sign in' : 'Message Hobkin'}
                   // While the list of commands is open the input is its combobox, which is also how the frame
                   // knows to leave Tab to the list.
                   {...(list ? { role: 'combobox', 'aria-expanded': true, 'aria-controls': listId, 'aria-autocomplete': 'list' as const } : {})}

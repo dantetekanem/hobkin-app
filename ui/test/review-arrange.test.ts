@@ -172,11 +172,11 @@ test('steps that land on the same card are one step, named for the card and list
   assert.equal(merged.text, 'Passed: renders case 1 and renders case 2. Failed: renders case 3. Proves the change: renders case 4. Not run: renders case 5.')
   assert.deepEqual(['s1', 's4', 's6', 's8'].map((id) => shape.stepOf[id]), [0, 3, 3, 3])
 
-  // hobkin names steps as the review tells them: its step 6 is a test step, now the merged one.
+  // Hobkin names steps as the review tells them: its step 6 is a test step, now the merged one.
   const session = createSession({ ...pull, ...review, story: [...story] } as Review, createReviewMemory(memoryStorage()))
   assert.equal(showPlace(session, { step: 6 }), true)
   assert.equal(session.getState().story.step, 3)
-  // Told the other way round, tests first, hobkin's step 6 is the code step that now comes second.
+  // Told the other way round, tests first, Hobkin's step 6 is the code step that now comes second.
   const testsFirst = [...tests.map((test, index) => walk(`s${index + 1}`, [test.id])), walk('s6', ['show']), walk('s7', ['index']), walk('s8', ['edit'])]
   const other = createSession({ ...pull, ...review, story: testsFirst } as Review, createReviewMemory(memoryStorage()))
   assert.equal(showPlace(other, { step: 6 }), true)

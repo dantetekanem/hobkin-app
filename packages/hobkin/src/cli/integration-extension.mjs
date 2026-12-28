@@ -2,8 +2,8 @@ import { fileURLToPath } from 'node:url';
 import { callBridge } from './bridge.mjs';
 
 /**
- * The path hobkin loads with `--extension` into a Pi agent that an integration offers tools to or hooks calls of
- * (`namingExtensions` in `harnesses.mjs`, 065-integration-drops). What it does comes from this variable, which hobkin
+ * The path Hobkin loads with `--extension` into a Pi agent that an integration offers tools to or hooks calls of
+ * (`namingExtensions` in `harnesses.mjs`, 065-integration-drops). What it does comes from this variable, which Hobkin
  * sets for that agent alone: `{ tools: [{ name, description, parameters }], hooked?: [names] | 'all' }`.
  */
 export const integrationExtension = fileURLToPath(import.meta.url);
@@ -14,7 +14,7 @@ const plain = value => Boolean(value) && typeof value === 'object' && !Array.isA
 const textOf = content => (Array.isArray(content) ? content : []).filter(part => part?.type === 'text' && typeof part.text === 'string')
   .map(part => part.text).join('\n');
 
-/** The offer hobkin set for this agent, or null when it set none or it cannot be read. */
+/** The offer Hobkin set for this agent, or null when it set none or it cannot be read. */
 export function readOffer(env = process.env) {
   try {
     const offer = JSON.parse(env[INTEGRATIONS_ENV] ?? 'null');
@@ -25,7 +25,7 @@ export function readOffer(env = process.env) {
 }
 
 /**
- * One proxy per offered tool. Each call asks hobkin over the agent's own bridge (`bridge.mjs`), which runs it in the
+ * One proxy per offered tool. Each call asks Hobkin over the agent's own bridge (`bridge.mjs`), which runs it in the
  * host, and the agent reads the text it gives back. A call the host says failed is a failed tool call. A call to a hooked
  * tool asks the host as it starts, which may refuse it with a reason or change its arguments, and as it ends, which may
  * change what the agent reads. A call to a tool nothing hooks never leaves this process.

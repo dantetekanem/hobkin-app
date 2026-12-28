@@ -1,6 +1,6 @@
 # Notes: what was measured and where the cost is
 
-Measured on 2026-11-21 on an Apple M5 Pro (18 cores, 64 GB), hobkin-client at a365ca6 and hobkin at 732105f. Five read-only audits ran that day. A claim here is measured unless it says "read in code" or "inferred". CPU is a share of one core.
+Measured on 2026-11-21 on an Apple M5 Pro (18 cores, 64 GB), hobkin-client at a365ca6 and Hobkin at 732105f. Five read-only audits ran that day. A claim here is measured unless it says "read in code" or "inferred". CPU is a share of one core.
 
 ## Results at the end of 2026-11-21
 
@@ -27,7 +27,7 @@ Each number comes from the same script as its "before", run alone at 17:22 to 17
 | Live app with nothing running: window content and GPU | 2.8% | 0.3% | 9 | |
 | Live app with nothing running: all four processes | 14.5% | 3.0 to 3.6% | 4 | |
 
-100 real Pi processes for a minute (`node scripts/perf/host-load.ts --pi real --agents 100`, each streaming 30 words a second from a local fake model with a tool call every 2 seconds): the host used 10.1% of a core, the 100 children 170% together (1.7% each) and 12.4 GB (124 MB each), the socket carried 125 KB/s, every child ran at utility priority, and macOS recorded no thermal warning. Memory runs out first: about 400 such agents on this 64 GB Mac, by extrapolation. hobkin's own limits still stop at about 25 (Limits, below).
+100 real Pi processes for a minute (`node scripts/perf/host-load.ts --pi real --agents 100`, each streaming 30 words a second from a local fake model with a tool call every 2 seconds): the host used 10.1% of a core, the 100 children 170% together (1.7% each) and 12.4 GB (124 MB each), the socket carried 125 KB/s, every child ran at utility priority, and macOS recorded no thermal warning. Memory runs out first: about 400 such agents on this 64 GB Mac, by extrapolation. Hobkin's own limits still stop at about 25 (Limits, below).
 
 Not read yet, because each needs something this day did not have:
 - The window with agents running (A9). No agent ran on the live app after the changes. `scripts/perf/live-windows.sh 3 60` reads it.
@@ -36,7 +36,7 @@ Not read yet, because each needs something this day did not have:
 
 Three independent reviews read the changes and found twelve defects that the authors' tests had passed, all fixed the same day: a sent message rising in twice, away blanking a face's eyes, notes and step times lost on a host restart, streamed Markdown links shown as text, a transcript that could jump, a wire's dot restarting while dragged, a folder guard that would stop every work run in a reftable repository, the main chat's own process lowered with the agents, a light Work publish overwritten by an older rebuild, a symlinked file cached forever, a missing program reported in taskpolicy's words, and a chime that an audio suspend could silence (taken back out).
 
-Older failures this work did not cause and left alone: hobkin `test/cli-application.test.mjs` (3 tests, the same on the code of this morning); the client's `chat`, `connection-host`, `turn` and `work-streaming` host tests (a scripted host refused by hobkin's exact-tools check since 2026-11-14); hobkin's `cli-work-control` and `cli-work-queue` test files, which never end, on this morning's code too.
+Older failures this work did not cause and left alone: Hobkin `test/cli-application.test.mjs` (3 tests, the same on the code of this morning); the client's `chat`, `connection-host`, `turn` and `work-streaming` host tests (a scripted host refused by Hobkin's exact-tools check since 2026-11-14); Hobkin's `cli-work-control` and `cli-work-queue` test files, which never end, on this morning's code too.
 
 ## The live app
 
@@ -121,11 +121,11 @@ From a load lab that starts the real host on a temporary home and feeds syntheti
 | the same, with H1 and H2 prototyped | 19.2% | 28 | 963 KB/s | 1.6 ms per publish |
 
 - H1. `jobSteps` in `shared/protocol/activity.ts:69` builds two sets and filters every entry of every changed feed on each publish: 23.8% of a core at 100 agents with long feeds. Walking both lists by index and skipping the same object is 29 times cheaper and gives the same steps.
-- H2. `JobActivity.snapshot` maps every entry again on each publish (hobkin `src/cli/job-activity.mjs:213`): 4.2%. Patching the last list is 12 times cheaper.
+- H2. `JobActivity.snapshot` maps every entry again on each publish (Hobkin `src/cli/job-activity.mjs:213`): 4.2%. Patching the last list is 12 times cheaper.
 - H3. A text or output update resends the whole entry (`activity.ts:49`): 461 KB/s for 10 agents writing long messages, against 97 KB/s for short ones.
 - H4. A window that connects gets every job's whole feed: 95 MB at 100 agents of 1,000 steps (`host/src/state-sync.ts:183-203`). The host also keeps the whole feeds of the 20 jobs that ended last (`host/src/activity.ts:32-41`).
 - H5. Small allocations per publish: helper rows (`host/src/activity.ts:51`), stop controls (`host/src/owner.ts:327`), the reminders file read (`host/src/host.ts:368`), one stringify per socket (`host.ts:212`). Under 0.5% together.
-- H6. Timers that run with nothing open: proofs poll every second (`host/src/proofs.ts:264`), canvases every 2 s (`host.ts:769`), hobkin titles every 5 s, which parses the whole runtime document (`host.ts:772`).
+- H6. Timers that run with nothing open: proofs poll every second (`host/src/proofs.ts:264`), canvases every 2 s (`host.ts:769`), Hobkin titles every 5 s, which parses the whole runtime document (`host.ts:772`).
 - Not worth the work: reading Pi's events (1.1 µs each) and the code-age walk (0.006%). The host's own files are under 1% in every profile.
 
 ## Runtime
@@ -140,7 +140,7 @@ On a synthetic home the size of the real one: 1,500 runs, an 11.7 MB document, 2
 | Eight work agents writing every 3 s | 19.7% | 4.7% |
 | 100 fake Pi agents, the runtime's own event work | 4.0 to 8.2% | |
 
-- R1. Every main chat event that is not a delta asks for a whole rebuild (hobkin `src/cli/runtime.mjs:337`). Read in code and measured.
+- R1. Every main chat event that is not a delta asks for a whole rebuild (Hobkin `src/cli/runtime.mjs:337`). Read in code and measured.
 - R2. A running work agent's token counts sit in the tick's signature (`src/cli/application.mjs:902-919`), so every second in which a session file grew rebuilds everything.
 - R3. The rebuild parses the whole document three times (`compatibility.mjs:80`, `application.mjs:427`, `runner.mjs:420`), computes every routine's next time with about 5,000 date formats, syncs the usage ledger with 1,500 hashes, stringifies a 3.5 MB signature, and writes a 3.6 MB `view.json` with fsync when the view changed.
 - R4. The idle tick reads 208 files and parses 13.3 MB of already cached work records: `decisions.jsonl` 32 times, `tokens.jsonl` 6 times, every routine file, and 88 new date formatters with 2,172 formats (`work/store.mjs:119-159`, `decisions.mjs:55-67`, `deploys.mjs:92-115`, `schedules.mjs:191-239`, `runner.mjs:23-79`). On the real home this is the 11% the idle host uses.
@@ -157,20 +157,20 @@ On a synthetic home the size of the real one: 1,500 runs, an 11.7 MB document, 2
 | Main chat | 1 turn | `runtime.mjs:910` |
 | Routines and session jobs | 4, default 2 | `config.mjs:146`, `runner.mjs:136` |
 | Work agents, routines included | 8, default 2, one start per tick and a 5-minute gap while anything runs | `work/store.mjs:35,47`, `work/plan.mjs:598` |
-| Durable hobkins | 12 | `hobkins.mjs:26` |
+| Durable Hobkins | 12 | `hobkins.mjs:26` |
 | Helpers of the main chat | 4 running, 8 queued | `owned-agent-lifecycle.mjs:7` |
 
-About 25 agents that hobkin owns can run today. Pi's own teams agents are shown and not counted.
+About 25 agents that Hobkin owns can run today. Pi's own teams agents are shown and not counted.
 
 ## Shell, build and the machine
 
 Read in code and in read-only samples of the live app.
 
 - S1. The daily app runs React 19's development build inside StrictMode (`ui/src/main.tsx:17`): every component body runs twice, every element captures a stack, and every commit is timed. Measured in the replay: 1.9 times the script cost of production, and 1.5 to 2.7 times on full draws.
-- S2. The window is transparent with a 20 px blur behind it at every opacity (`src-tauri/tauri.conf.json:23`, `src-tauri/src/lib.rs:238-259,406`), and the default opacity is 1. WindowServer blends and blurs on every update, and windows behind hobkin are never treated as covered.
+- S2. The window is transparent with a 20 px blur behind it at every opacity (`src-tauri/tauri.conf.json:23`, `src-tauri/src/lib.rs:238-259,406`), and the default opacity is 1. WindowServer blends and blurs on every update, and windows behind Hobkin are never treated as covered.
 - S3. The shell's own CPU is WebKit's compositing, and it follows how often the page redraws.
-- S4. Agent processes run at normal priority (`host/src/claude-code/harness.ts:307`, hobkin `src/cli/rpc-process.mjs:26`). Only `qmd` is lowered.
-- S5. `caffeinate -i -s` runs for the host's whole life (`host/src/main.ts:51`, hobkin `src/cli/stay-awake.mjs`), on battery too.
+- S4. Agent processes run at normal priority (`host/src/claude-code/harness.ts:307`, Hobkin `src/cli/rpc-process.mjs:26`). Only `qmd` is lowered.
+- S5. `caffeinate -i -s` runs for the host's whole life (`host/src/main.ts:51`, Hobkin `src/cli/stay-awake.mjs`), on battery too.
 - S6. Each notification left in Notification Center adds a thread and a check twice a second on the shell's main thread.
 - S7. Loaded at startup without need: the highlighter through `ui/src/features/viewer/FileViewer.tsx:11`, the proof graph with `@xyflow/react` and `dagre` through `ui/src/features/proofs/ProofScreen.tsx:18`, onboarding through `ui/src/app/Frame.tsx:24`.
 - S8. `src-tauri/Cargo.toml` sets no build profile, so the debug shell checks every Objective-C message its dependencies send.

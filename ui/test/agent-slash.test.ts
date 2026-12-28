@@ -41,7 +41,7 @@ test('a sent message runs a Pi command with what follows it, a bare /model opens
   assert.equal(agentSlashSent('please /review', COMMANDS), null)
 })
 
-test('durable hobkins expose universal /recap ahead of session commands and handle fresh refresh', () => {
+test('durable Hobkins expose universal /recap ahead of session commands and handle fresh refresh', () => {
   const claudeRecap: SlashCommand = { name: '/recap', description: 'Claude recap', source: 'claude', count: 2 }
   const durable = agentCommands([claudeRecap, ...PI], { recap: true })
   assert.deepEqual(

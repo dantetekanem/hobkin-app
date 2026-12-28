@@ -49,7 +49,7 @@ test('a run reports from inside Pi its tools with their files, its skills and th
   assert.deepEqual(facts.contextFiles, [{ path: '/work/AGENTS.md' }]);
   assert.ok(!statuses[0].text.includes('must not travel'));
 
-  // The record reaches hobkin the way the bridge's does: an RPC setStatus request under its own key.
+  // The record reaches Hobkin the way the bridge's does: an RPC setStatus request under its own key.
   assert.deepEqual(factsFromUiRequest({ type: 'extension_ui_request', id: 'x', method: 'setStatus', statusKey: RESOURCE_FACTS, statusText: statuses[0].text }), facts);
   assert.equal(factsFromUiRequest({ type: 'extension_ui_request', method: 'setStatus', statusKey: 'hobkin/bridge', statusText: statuses[0].text }), undefined);
   assert.equal(readFacts('{"version":1,"tools":"all"}'), undefined);

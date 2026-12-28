@@ -1,6 +1,6 @@
 /**
  * A code host's own review tree (spec 048, entry 15): for a repository too large to check out whole, the code host file
- * names a tree, the command that makes it and the command that fits it to a change. hobkin makes it when it is missing,
+ * names a tree, the command that makes it and the command that fits it to a change. Hobkin makes it when it is missing,
  * and for each review checks it out at the change's head, empties it of what an earlier review left, and fits it: with
  * the host's command when one is named, else to the folders of the changed files. Only a tree that is a worktree of the
  * same repository is ever touched; any other folder at that place is left alone.

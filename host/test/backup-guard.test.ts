@@ -8,8 +8,8 @@ import { homeContents, notHobkins } from '../src/backup.ts'
 import { Client, hostFor, temporaryDirectory } from './support.ts'
 
 /**
- * A backup takes only the entries hobkin and this client write by design at the home's root, in `runtime/` and in a
- * project's folder, and leaves anything else there out as not hobkin's own. These tests fail when hobkin or this client
+ * A backup takes only the entries Hobkin and this client write by design at the home's root, in `runtime/` and in a
+ * project's folder, and leaves anything else there out as not Hobkin's own. These tests fail when Hobkin or this client
  * writes a name there that the list in `host/src/backup.ts` does not name, so it is decided before a backup drops it.
  */
 
@@ -23,11 +23,11 @@ const sources = (folder: string, ending: RegExp) =>
 
 /** The expressions that stand for the home itself (or its data root, the same folder unless the home was migrated). */
 const HOME = /^(?:await\s+)?(?:(?:this\.|value\.|options\.|this\.options\.|admitted\.)?(?:root|home|dataRoot|resolvedRoot)(?:\(\))?|this\.dataRoot\(\)|resolveDataRoot\([^()]*\))$/
-/** What the code joins to `home` where `home` is the user's own folder (`homedir()`), not hobkin's. */
+/** What the code joins to `home` where `home` is the user's own folder (`homedir()`), not Hobkin's. */
 const THE_USERS_OWN = new Set(['.agents', '.bun', '.claude', '.gemini', '.hobkin-notes', '.hobkin-reports-updates.md', '.hobkin-schedules.md', '.local', '.npm-global', '.pi', 'Downloads', 'Library'])
-/** A project's folder, as hobkin's work store names it. */
+/** A project's folder, as Hobkin's work store names it. */
 const PROJECT = /^paths\(root, \w+\)\.directory$/
-/** A check's folder, as hobkin's check and routine-memory modules name it. */
+/** A check's folder, as Hobkin's check and routine-memory modules name it. */
 const CHECK = /^(?:checkDirectory|checkDir)\(\s*root\s*,\s*[^)]+\)$/
 
 /** `join(<first argument>, 'a', 'b/c', …)`: the first argument, and the plain strings that follow it. */
@@ -42,7 +42,7 @@ function entryJoined(first: string, parts: string[]): string | null {
   return parts[0]!
 }
 
-/** Each entry hobkin's `src/cli` and this host's `src` join at those levels, with the files that join it. */
+/** Each entry Hobkin's `src/cli` and this host's `src` join at those levels, with the files that join it. */
 function namesTheCodeWrites(): Map<string, Set<string>> {
   const found = new Map<string, Set<string>>()
   const note = (path: string, file: string) => found.set(path, (found.get(path) ?? new Set()).add(file))
@@ -56,28 +56,28 @@ function namesTheCodeWrites(): Map<string, Set<string>> {
     }
   }
 
-  // Every path hobkin's work store gives a project.
+  // Every path Hobkin's work store gives a project.
   for (const path of Object.values(paths('/home', 'app'))) {
     note(relative('/home', path).split('/').slice(0, 3).join('/'), 'src/cli/work/store.mjs')
   }
   return found
 }
 
-test("every name hobkin and this host write at the home's root, in runtime/ and in a project's folder is hobkin's own to a backup", () => {
+test("every name Hobkin and this host write at the home's root, in runtime/ and in a project's folder is Hobkin's own to a backup", () => {
   const found = namesTheCodeWrites()
   // The scan reads what it should: names from both repositories and at all four levels.
   for (const path of ['AGENTS.md', 'client', 'runtime/brief.json', 'work/app/items.jsonl', 'work/app/yolo.json', 'checks/app/log.md', 'checks/app/dream.md']) assert.ok(found.has(path), path)
   const unnamed = [...found].filter(([path]) => notHobkins(path)).map(([path, files]) => `${path} (${[...files].join(', ')})`)
-  assert.deepEqual(unnamed, [], "Name these in host/src/backup.ts as hobkin's own, or leave them out on purpose there")
+  assert.deepEqual(unnamed, [], "Name these in host/src/backup.ts as Hobkin's own, or leave them out on purpose there")
 })
 
-test("a home that hobkin and this host start holds nothing a backup would leave out as not hobkin's own", async (t) => {
+test("a home that Hobkin and this host start holds nothing a backup would leave out as not Hobkin's own", async (t) => {
   const root = join(temporaryDirectory(t), 'home')
   const host = await hostFor(t, { root, backupsDir: join(dirname(root), 'kept') })
   const client = await Client.connect(host)
   t.after(() => client.close())
   await client.live()
-  // A project's folder laid out as hobkin's work store names its parts.
+  // A project's folder laid out as Hobkin's work store names its parts.
   for (const [key, path] of Object.entries(paths(root, 'app'))) {
     if (['directory', 'trees', 'prs', 'clone', 'lookTree', 'oldDoTree'].includes(key)) mkdirSync(path, { recursive: true })
     else writeFileSync(path, '')

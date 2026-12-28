@@ -2,8 +2,8 @@ import { readMemory, readMemoryList, type MemoryForget, type MemoryForgot, type 
 import type { HostHandlers } from './commands.ts'
 
 /**
- * What hobkin remembers for every agent it runs (057-shared-memory), on its way from hobkin's runtime to the window's
- * Memory page and the page's changes back. hobkin's runtime keeps the memories and every rule about them, and makes
+ * What Hobkin remembers for every agent it runs (057-shared-memory), on its way from Hobkin's runtime to the window's
+ * Memory page and the page's changes back. Hobkin's runtime keeps the memories and every rule about them, and makes
  * each change it gets from here the user's own, from the window. The host reads its answers without trust and checks a
  * change against the version the page read. A refusal is an answer in plain words, so the page keeps the user's draft
  * and says why; a runtime that throws (a disk error) fails the command with its error. Nothing a memory says is logged.
@@ -48,9 +48,9 @@ function loadMemoryWindow(): Promise<MemoryWindowModule> {
 }
 
 /**
- * hobkin's functions for the window's Memory page (its `memory-window.mjs`), on the home's data in `root`. They are
- * imported when a command asks: in a hobkin from before, which has no such file, the import throws, and the handlers
- * answer that this hobkin has no memory yet.
+ * Hobkin's functions for the window's Memory page (its `memory-window.mjs`), on the home's data in `root`. They are
+ * imported when a command asks: in a Hobkin from before, which has no such file, the import throws, and the handlers
+ * answer that this Hobkin has no memory yet.
  */
 export async function memoryOperationsAt(root: string): Promise<MemoryOperations> {
   const { memoryList, memorySave, memoryForget, memoryUndo, memoryNowChange, memoryReadOne, memoryNowVersion } = await loadMemoryWindow()
@@ -70,16 +70,16 @@ export interface MemorySeat {
   operations: () => Promise<MemoryOperations | null | undefined> | MemoryOperations | null | undefined
 }
 
-const NOT_AVAILABLE = 'This hobkin has no memory yet. Restart the app to load it.'
+const NOT_AVAILABLE = 'This Hobkin has no memory yet. Restart the app to load it.'
 const STALE_SAVE = 'This memory changed since you opened it, so your change was not saved. Your draft is kept: look at the memory as it is now, then save again.'
 const GONE_SAVE = 'This memory was forgotten since you opened it, so your change was not saved. Your draft is kept: save it again with no name to add it back.'
-const STALE_FORGET = 'This memory changed since you opened it, so hobkin did not forget it. Look at it as it is now first.'
+const STALE_FORGET = 'This memory changed since you opened it, so Hobkin did not forget it. Look at it as it is now first.'
 const STALE_NOW = 'The Right now list changed since you opened it, so nothing changed. Your words are kept: look at the list as it is now, then try again.'
 const UNSAID = {
-  save: 'hobkin did not say it kept the memory. Your draft is kept: look at the list before you save again.',
-  forget: 'hobkin did not say it forgot the memory, so it may still be there.',
-  undo: 'hobkin did not say it took the change back, so the memory may be as it was.',
-  now: 'hobkin did not say it changed the list, so it may be as it was.',
+  save: 'Hobkin did not say it kept the memory. Your draft is kept: look at the list before you save again.',
+  forget: 'Hobkin did not say it forgot the memory, so it may still be there.',
+  undo: 'Hobkin did not say it took the change back, so the memory may be as it was.',
+  now: 'Hobkin did not say it changed the list, so it may be as it was.',
 }
 /** As long as a refusal the page shows may be, and as long as a change's id may be. */
 const REASON_MAX = 300
@@ -141,7 +141,7 @@ function nowChanged(answer: unknown): MemoryNowChanged {
 }
 
 export function memoryHandlers({ operations }: MemorySeat): Pick<HostHandlers, 'memory.list' | 'memory.save' | 'memory.forget' | 'memory.undo' | 'memory.now.change'> {
-  /** Runs `work` with the runtime's functions, or answers through `refused` that this hobkin has no memory yet. */
+  /** Runs `work` with the runtime's functions, or answers through `refused` that this Hobkin has no memory yet. */
   const withRuntime = async <Result>(refused: (words: string) => Result, work: (runtime: MemoryOperations) => Promise<Result>): Promise<Result> => {
     let runtime: MemoryOperations | null | undefined
     try {

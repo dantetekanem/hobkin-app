@@ -146,7 +146,7 @@ test('every door refuses a split or reworded secret, and says what it looked lik
   ];
   for (const door of doors) {
     assert.throws(door, error => {
-      assert.match(error.message, /it looks like (a|an) [^,]+, a secret hobkin never keeps/);
+      assert.match(error.message, /it looks like (a|an) [^,]+, a secret Hobkin never keeps/);
       assert.match(error.message, /Keep only that it exists and where it is kept, such as "[^"]+"/);
       return true;
     });

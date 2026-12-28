@@ -1,14 +1,14 @@
 ---
 {
   "id": "095-integration-menu-status",
-  "title": "An integration's menu tab shows its live status and drafts asks to hobkin",
+  "title": "An integration's menu tab shows its live status and drafts asks to Hobkin",
   "kind": "work",
   "status": "doing",
   "depends": ["065-integration-drops"],
   "updated": "2026-12-07"
 }
 ---
-# An integration's menu tab shows its live status and drafts asks to hobkin
+# An integration's menu tab shows its live status and drafts asks to Hobkin
 
 ## Outcome
 

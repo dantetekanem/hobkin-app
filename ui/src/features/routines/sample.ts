@@ -1,9 +1,9 @@
 /**
- * Sample routines, shaped as hobkin's own data, until the host supplies the real ones (010-routines, S1).
+ * Sample routines, shaped as Hobkin's own data, until the host supplies the real ones (010-routines, S1).
  * Everything is built from the clock it is given, so there is always something that just ran, something
  * running, something held and something about to run, at any hour.
  *
- * The logs are written as hobkin writes them and read back with the same reader the host's data will use.
+ * The logs are written as Hobkin writes them and read back with the same reader the host's data will use.
  */
 import { logLine, parseLog } from './holds.ts'
 import { addDays, dateText, occurrencesBetween, wallTime } from './timeline.ts'
@@ -32,7 +32,7 @@ const blocked = (summary: string, seconds: number, usd: number): PastRun => ({ s
 const quiet = (seconds: number, usd: number): PastRun => ({ status: 'no_change', summary: 'Nothing new.', seconds, usd })
 const failed = (summary: string, seconds: number): PastRun => ({ status: 'failed', summary, seconds, usd: null })
 const cutShort = (summary: string, seconds: number, usd: number): PastRun => ({ status: 'incomplete', summary, seconds, usd })
-const interrupted = (seconds: number): PastRun => ({ status: 'interrupted', summary: 'Stopped when hobkin quit.', seconds, usd: null })
+const interrupted = (seconds: number): PastRun => ({ status: 'interrupted', summary: 'Stopped when Hobkin quit.', seconds, usd: null })
 
 interface Seed extends Omit<Routine, 'path' | 'harness' | 'timezone' | 'enabled' | 'context' | 'model'> {
   timezone?: string
@@ -57,7 +57,7 @@ const SEEDS: Seed[] = [
     model: 'openai-codex/gpt-6-luna',
     cwd: '/Users/sample',
     prompt:
-      'Find what takes space on the main disk, in ~/Library/Caches, ~/dev and ~/Downloads, such as caches, build output and old worktrees. Say what could go and how much each would free.\n\nRemove only build output older than 30 days under ~/dev. Never touch anything in hobkin\'s data folder. Report the rest.',
+      'Find what takes space on the main disk, in ~/Library/Caches, ~/dev and ~/Downloads, such as caches, build output and old worktrees. Say what could go and how much each would free.\n\nRemove only build output older than 30 days under ~/dev. Never touch anything in Hobkin\'s data folder. Report the rest.',
     memory:
       '# Disk space\n\n- Main disk: 494 GB. Free on the last look: 61 GB.\n- Biggest three: ~/dev/storefront/node_modules (9.1 GB), Xcode DerivedData (7.4 GB), Docker.raw (38 GB, not mine to remove).\n- Said on Oct 28: leave Docker alone, ask before touching Downloads.\n- Removed so far this month: 14.2 GB of build output.\n',
     report:
@@ -478,7 +478,7 @@ const TEMPLATES: RoutineTemplate[] = [
   },
 ]
 
-/** The sample's one broken file: a setting hobkin does not know. hobkin's loader starts the message with the path. */
+/** The sample's one broken file: a setting Hobkin does not know. Hobkin's loader starts the message with the path. */
 function sampleErrors(): DefinitionError[] {
   const path = `${SAMPLE_HOME}/routines/weekly/reading-list.md`
   return [{ path, message: `${path}: unknown setting: schedule` }]
@@ -506,7 +506,7 @@ function logFromPast(routine: Routine, past: Past[], now: number): RunLine[] {
     const occurrence = due[index]
     if (!occurrence || !run) continue
 
-    // hobkin starts a run on its next tick after the time, a few seconds late.
+    // Hobkin starts a run on its next tick after the time, a few seconds late.
     const lateBy = (4 + ((index * 13) % 40)) * 1000
     const finished = occurrence.at + lateBy + run.seconds * 1000
     if (finished >= now) continue
@@ -520,7 +520,7 @@ function logByHand(byHand: NonNullable<Seed['byHand']>, now: number): RunLine[] 
   return byHand.map(({ hoursAgo, run }) => lineFor(run, now - Math.round(hoursAgo * HOUR), 'manual')).toReversed()
 }
 
-/** A seed as hobkin's loader would return its file. */
+/** A seed as Hobkin's loader would return its file. */
 function routineFrom(seed: Seed, now: number, homeZone: string): Routine {
   const { memory: _memory, report: _report, past: _past, byHand: _byHand, timezone = homeZone, enabled = true, context = [], model = null, ...definition } = seed
   const routine: Routine = {
@@ -555,7 +555,7 @@ export function buildSample(now: number, homeZone: string): RoutinesData {
     const lines = seed.byHand ? logByHand(seed.byHand, now) : logFromPast(routine, seed.past, now)
 
     data.routines.push(routine)
-    // Through hobkin's own format and back, as the host's data will come.
+    // Through Hobkin's own format and back, as the host's data will come.
     data.logs[routine.id] = parseLog(lines.map(logLine).join('\n'))
     data.memory[routine.id] = seed.memory
     if (seed.report) data.reports[routine.id] = seed.report

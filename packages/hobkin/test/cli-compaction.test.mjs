@@ -66,7 +66,7 @@ test('at 95% it is forced, whatever else is going on', () => {
   assert.equal(compactionDue({ ...forced, percent: 99 }), 'force');
 });
 
-test('with auto-compact off in Pi, hobkin leaves the session alone', () => {
+test('with auto-compact off in Pi, Hobkin leaves the session alone', () => {
   assert.equal(compactionDue(context({ percent: 97, auto: false })), null);
 });
 

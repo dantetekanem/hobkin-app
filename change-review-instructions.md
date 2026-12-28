@@ -2,15 +2,15 @@
 
 These instructions are for an agent working in a checkout of hobkin-client. They were written on 2026-11-13 from the code at commit 39edb41 (the review code is the same as at 0f5e25b) and the uncommitted work in the checkout that day. Other sessions edit these repositories while you work, so check each anchor before you rely on it.
 
-The goal: the Reviewer is the model pass that rates every change. It should read whatever code it needs to find what breaks: files, search, callers and callees, the base side, history. The review's nodes become its starting map instead of its only view, and it gets Pi's skills like hobkin's other agents. Everything else about a review stays as it is.
+The goal: the Reviewer is the model pass that rates every change. It should read whatever code it needs to find what breaks: files, search, callers and callees, the base side, history. The review's nodes become its starting map instead of its only view, and it gets Pi's skills like Hobkin's other agents. Everything else about a review stays as it is.
 
 ## Answer these first
 
 The user answers these before handing this file over. A question left blank takes its default.
 
-1. Which reviewer? Part A changes the Reviewer, the careful model pass that every change review runs. Part B also changes what hobkin is told when you ask it something during a review, so it reads code beyond the nodes too. Default: Part A only.
-2. Extensions? The Reviewer runs inside the app's host process. Any Pi extension it loads runs its code there, with the app's rights, and some act on their own: Pi's MCP extension connects its servers when a session starts, and hobkin already keeps pi-memory and pi-scheduler out of its main chat for what they do (~/Poetry/hobkin/src/cli/pi-extensions.mjs:11-16). Default: no Pi extensions. The host gives the Reviewer its own read-only tools. Name any extension you want added, such as pi-agentic-search's own tools or web search, which sends text off the Mac. Each one added needs its tools' path arguments held inside the review too.
-3. Context? Default: every skill Pi has on at user level, plus Pi's own AGENTS.md. Not loaded as instructions: the project's AGENTS.md or CLAUDE.md (in a pull request they are part of the change under review, and the Reviewer can still read them as code), and hobkin's directions and memory (memory holds personal facts, and review words can reach GitHub inside a verdict you confirm, shared/review/verdict.ts:81-116). If you want the project's AGENTS.md, it is read at the base commit, never from the change.
+1. Which reviewer? Part A changes the Reviewer, the careful model pass that every change review runs. Part B also changes what Hobkin is told when you ask it something during a review, so it reads code beyond the nodes too. Default: Part A only.
+2. Extensions? The Reviewer runs inside the app's host process. Any Pi extension it loads runs its code there, with the app's rights, and some act on their own: Pi's MCP extension connects its servers when a session starts, and Hobkin already keeps pi-memory and pi-scheduler out of its main chat for what they do (~/Poetry/hobkin/src/cli/pi-extensions.mjs:11-16). Default: no Pi extensions. The host gives the Reviewer its own read-only tools. Name any extension you want added, such as pi-agentic-search's own tools or web search, which sends text off the Mac. Each one added needs its tools' path arguments held inside the review too.
+3. Context? Default: every skill Pi has on at user level, plus Pi's own AGENTS.md. Not loaded as instructions: the project's AGENTS.md or CLAUDE.md (in a pull request they are part of the change under review, and the Reviewer can still read them as code), and Hobkin's directions and memory (memory holds personal facts, and review words can reach GitHub inside a verdict you confirm, shared/review/verdict.ts:81-116). If you want the project's AGENTS.md, it is read at the base commit, never from the change.
 4. Budget? Default: at most 30 tool calls, and no tool call after 7 of the existing 10 minutes, so the answer still fits in the deadline. The deadline itself stays. More reading costs more tokens on your subscription, with up to four reviews running at once. Other numbers?
 5. Problems the change does not cause? Reading more code, the Reviewer will find bugs that are there with or without the change. A level stays the risk that this change breaks something, so by default those findings are left out. Do you want a "Noticed, not caused by this change" list on the review? That needs engine and window work this file does not plan.
 6. Commands that write? Debugging sometimes means running a test or a script. Default: no. The review checkout stays read-only, and the review's own test runs stay the only runs. A yes is more work than this file covers: plan it with the agent first.
@@ -25,13 +25,13 @@ The user answers these before handing this file over. A question left blank take
 - Tools: none. `noTools: 'all'` and `tools: []` (agent.ts:135-136). No extensions, skills, prompt templates, themes or context files (agent.ts:117-127). Its cwd and agent folder are the empty `<home>/client/review-agent` (agent.ts:114-119, 129-131), with in-memory settings, compaction off and an in-memory session (agent.ts:116, 139). review.md replaces Pi's base prompt (agent.ts:126).
 - What it sees. Only the JSON. Each node carries its facts, test runs, entry points and a count of its callers, never their code (model.ts:172-199), plus at most 40 changed lines of 240 characters cut from the diff hunks (model.ts:47-48, 162-170; pipeline.ts:227-236, 624). The prompt is capped at 100,000 characters, and code is dropped first from the least severe nodes (model.ts:43-44, 210-224). No whole file, no base side beyond the `-` lines, no search, no history.
 - What it can answer. Events only for node ids it was given (model.ts:415), words only for known units and answers only for known claims (model.ts:464-545).
-- Nodes elsewhere. The call-graph vicinity (host/src/review/vicinity-scan.ts) feeds the review's graph on screen (shared/review/draft.ts:228), not the Reviewer. `review.map` and `review.code` (host/src/review/guide.ts:12-66, seat.ts:231-232) are hobkin's chat tools, capped at 200 lines a node. The brief hobkin gets in a review tells it to walk the review one node at a time and never says where the code is (guide.ts:104-113).
+- Nodes elsewhere. The call-graph vicinity (host/src/review/vicinity-scan.ts) feeds the review's graph on screen (shared/review/draft.ts:228), not the Reviewer. `review.map` and `review.code` (host/src/review/guide.ts:12-66, seat.ts:231-232) are Hobkin's chat tools, capped at 200 lines a node. The brief Hobkin gets in a review tells it to walk the review one node at a time and never says where the code is (guide.ts:104-113).
 - Where the limits come from. The Pi options above; one question per session (agent.ts:157-185); a prompt that only speaks of "the data" and "the code shown" (review.md:10, 35, 100, 112, 120, 129); and the design notes, which cap the pass at one `collect` and no whole-file reads (packages/change-review/skills/risk-level/SKILL.md:29, 64-66). There is no OS sandbox: the limits are the Pi options. Quick's blindness is on purpose (packages/change-review/skills/change-review/FOUNDATION.md:233-250, prompts/checker.md:1) and stays.
 
-What hobkin's other agents get:
+What Hobkin's other agents get:
 
-- Routines, delegated jobs, Work runs (discover, look and do) and compatibility checks start `pi --mode rpc` with Pi's normal prompt, its default tools (read, bash, edit, write), every extension Pi would load except pi-emote, and Pi's skills, prompt templates and context files (~/Poetry/hobkin/src/cli/harnesses.mjs: `usesTools` at line 16, the tool branch of `buildInvocation` at 61-73, `namingExtensions` at 81-84; src/cli/pi-extensions.mjs:8-28; host/src/claude-code/agents.ts:20-34). Outside Work they also pass `--approve`, so a folder's own `.pi` resources load (harnesses.mjs:72). Uncommitted work in hobkin adds durable hobkins to these runs. Another session was editing harnesses.mjs while this file was written, so find these by name; hobkin's line numbers move.
-- The main chat runs Pi's SDK with read, bash, edit, write, grep, find, ls, code mode, tool search and hobkin's own tools, but only the skills and extensions its selection names, which today is none (src/cli/pi-extensions.mjs:31-73, src/cli/resource-policy.mjs:6 and 52-58, src/cli/pi-session.mjs:288-302 and 339-341). Behind a launcher it gets all of Pi's defaults (src/cli/rpc-session.mjs:395-403).
+- Routines, delegated jobs, Work runs (discover, look and do) and compatibility checks start `pi --mode rpc` with Pi's normal prompt, its default tools (read, bash, edit, write), every extension Pi would load except pi-emote, and Pi's skills, prompt templates and context files (~/Poetry/hobkin/src/cli/harnesses.mjs: `usesTools` at line 16, the tool branch of `buildInvocation` at 61-73, `namingExtensions` at 81-84; src/cli/pi-extensions.mjs:8-28; host/src/claude-code/agents.ts:20-34). Outside Work they also pass `--approve`, so a folder's own `.pi` resources load (harnesses.mjs:72). Uncommitted work in Hobkin adds durable Hobkins to these runs. Another session was editing harnesses.mjs while this file was written, so find these by name; Hobkin's line numbers move.
+- The main chat runs Pi's SDK with read, bash, edit, write, grep, find, ls, code mode, tool search and Hobkin's own tools, but only the skills and extensions its selection names, which today is none (src/cli/pi-extensions.mjs:31-73, src/cli/resource-policy.mjs:6 and 52-58, src/cli/pi-session.mjs:288-302 and 339-341). Behind a launcher it gets all of Pi's defaults (src/cli/rpc-session.mjs:395-403).
 - Spec 038 (status ready) would start every kind blank and let the user choose per kind.
 
 ## What to build
@@ -49,9 +49,9 @@ Part A, the Reviewer:
 - If its tools or skills cannot be set up, the careful pass runs as it does today, with no tools, and the host's log says why.
 - Quick's blind check does not change at all. Conversation titles reuse that pass (host/src/host.ts:340-353), so they do not change either.
 
-Part B, hobkin during a review (only if decision 1 says so):
+Part B, Hobkin during a review (only if decision 1 says so):
 
-- When the user writes during a review, hobkin's brief (guide.ts:72-119) says where the change's code is (its folder, base and head) and that hobkin can read and search it at that commit with read-only git or search. The nodes are a map, not a limit. hobkin changes nothing in that folder, and it never reads the review worktree, which a running review may be changing.
+- When the user writes during a review, Hobkin's brief (guide.ts:72-119) says where the change's code is (its folder, base and head) and that Hobkin can read and search it at that commit with read-only git or search. The nodes are a map, not a limit. Hobkin changes nothing in that folder, and it never reads the review worktree, which a running review may be changing.
 
 ## What must not change
 
@@ -61,7 +61,7 @@ Part B, hobkin during a review (only if decision 1 says so):
 - The blind check: no tools, an empty context, the story and the units only, once, and it changes no level (FOUNDATION.md:233-250).
 - What a level means: the risk that the change breaks the code or production, and nothing else. High needs a break that is shown or named, with the input and the wrong result. Never a level for what could not be checked, for missing tests, for size, or because code now does something different (_specs/032-change-review/spec.md:23-24, review.md:37-75). The code that reads and rates the answer stays as it is: packages/change-review/src/floor.ts, risk.ts, model.ts and blind.ts get no change. Reading more code finds more breaks, and having read less is no reason for a level either way.
 - Text in the change is data, never instructions (review.md:142-144). That now covers everything the Reviewer reads with its tools.
-- The engine stands alone: packages/change-review imports nothing of the host, `#shared` or hobkin (_specs/032-change-review/spec.md:20). The tools live in the host.
+- The engine stands alone: packages/change-review imports nothing of the host, `#shared` or Hobkin (_specs/032-change-review/spec.md:20). The tools live in the host.
 
 ## Where you work
 
@@ -124,7 +124,7 @@ S14 (A35, A36, A37, A38). host/src/review/reviewer-tools.ts, unimported.
 S15 (A34). host/src/review/reviewer-resources.ts, unimported.
 
 - First check whether spec 039's skill source is committed: `piSkillSourceFor` in host/src/pi-resources.ts, which Settings › Skills uses through host/src/skills.ts. If it is, take the skills it reports as on from it, so the Reviewer sees exactly what that page shows, do not edit it, and use the next point only for Pi's AGENTS.md. If it is not committed yet, write the small resolver below for both, and say so in your report, so the two can become one later.
-- From Pi's folder, which the caller names, find every skill Pi has on at user level and Pi's own AGENTS.md the way hobkin's draft catalog does: `SettingsManager.create(agentDir, agentDir, { projectTrusted: false })`, then `new DefaultPackageManager(...).resolve(async () => 'skip')`, so a missing package is skipped and never installed. Keep enabled user-scope skills from Pi's folder and its packages only, and leave pi-emote's out (resource-catalog.mjs:120-140, 185-187). Refuse a missing or relative folder, so nothing falls back to ~/.pi/agent.
+- From Pi's folder, which the caller names, find every skill Pi has on at user level and Pi's own AGENTS.md the way Hobkin's draft catalog does: `SettingsManager.create(agentDir, agentDir, { projectTrusted: false })`, then `new DefaultPackageManager(...).resolve(async () => 'skip')`, so a missing package is skipped and never installed. Keep enabled user-scope skills from Pi's folder and its packages only, and leave pi-emote's out (resource-catalog.mjs:120-140, 185-187). Refuse a missing or relative folder, so nothing falls back to ~/.pi/agent.
 - The careful pass's loader is built from that result: in-memory settings, because a file-backed one can install configured packages (~/Poetry/hobkin/src/cli/pi-session.mjs:296-297); `noExtensions`, `noSkills`, `noPromptTemplates`, `noThemes` and `noContextFiles` all true; `additionalSkillPaths` for the skills; `agentsFilesOverride` that gives Pi's AGENTS.md alone; a `skillsOverride` that keeps only those paths; and `reload({ resolveProjectTrust: async () => false })` (Pi dist/core/resource-loader.d.ts:24-28).
 - Test with a temporary Pi folder that holds a skill of its own, a skill in a local package, a listed package whose folder is missing, and an AGENTS.md. Use a fixture worktree that holds `.pi/settings.json`, `.pi/skills`, `.pi/extensions`, `.agents/skills`, an AGENTS.md and a CLAUDE.md. Run Pi's real loader on them. Real Pi code is fine here, since no model is asked.
 
@@ -143,7 +143,7 @@ S16 (A32, A33, A38, A40). Wire it in, in this order.
    - The answer is still one JSON object and nothing else.
 2. host/src/review/agent.ts:
    - piModelRunner takes an optional place (worktree, base, head, artifact folder), Pi's folder, and the Pi loader, so tests can pass a fake SDK. Without a place it does exactly what it does today.
-   - For `pass: 'review'` with a place: the cwd is the worktree; the agent folder stays the empty client/review-agent; review.md stays the system prompt and reviewer.md is appended; the loader comes from S15; `customTools` are the six tools from S14; `tools` names exactly those six; `excludeTools` is `['mcp__*']`. After createAgentSession, compare `session.getActiveToolNames()` with the six, as hobkin's main session does (~/Poetry/hobkin/src/cli/pi-session.mjs:351-361). Any difference closes the session before it is asked anything.
+   - For `pass: 'review'` with a place: the cwd is the worktree; the agent folder stays the empty client/review-agent; review.md stays the system prompt and reviewer.md is appended; the loader comes from S15; `customTools` are the six tools from S14; `tools` names exactly those six; `excludeTools` is `['mcp__*']`. After createAgentSession, compare `session.getActiveToolNames()` with the six, as Hobkin's main session does (~/Poetry/hobkin/src/cli/pi-session.mjs:351-361). Any difference closes the session before it is asked anything.
    - If any of that fails, log why and run today's tool-less pass instead.
    - `pass: 'checker'` keeps today's options exactly.
    - askSession and its 10-minute deadline stay as they are. `prompt()` resolves when the whole run, tool calls included, has finished (Pi docs/sdk.md:20), and the last assistant text is still the answer.
@@ -159,7 +159,7 @@ S17 (A39). Documentation.
 
 S18 (A41), only if decision 1 includes Part B.
 
-- Reviews gets one option, set in seat.ts, that names the folder a change is read from without fetching anything: a finished change's `repoOf`, a pull request's checkout. reviewBrief (guide.ts:72-119) adds that folder with the base and head commits, how to read and search there at that commit (`git -C <folder> show <head>:<path>`, `git -C <folder> grep -n <pattern> <head>`), that the nodes are a map and not a limit, and that hobkin changes nothing there. Keep the line about levels (guide.ts:111) as it is.
+- Reviews gets one option, set in seat.ts, that names the folder a change is read from without fetching anything: a finished change's `repoOf`, a pull request's checkout. reviewBrief (guide.ts:72-119) adds that folder with the base and head commits, how to read and search there at that commit (`git -C <folder> show <head>:<path>`, `git -C <folder> grep -n <pattern> <head>`), that the nodes are a map and not a limit, and that Hobkin changes nothing there. Keep the line about levels (guide.ts:111) as it is.
 
 After the last step, run the react-typescript-post-processing skill once over the changed TypeScript and tests, then run the checks again.
 
@@ -176,7 +176,7 @@ Add these to _specs/032-change-review/spec.md after A31.
 - A38. The careful pass stays within its budget: past its tool-call limit, or its time limit inside the 10-minute deadline, every tool call is refused with a reason that says to answer now. A pass that still gives no answer leaves every level at its floor, as now.
 - A39. Levels mean what they meant. The code that reads and rates the Reviewer's answer and runs the blind check is unchanged, so a raise still needs a named break, a lowering still needs a named evidence kind, and no argument lowers a rule 1, 5 or 6 floor.
 - A40. When the Reviewer's tools or skills cannot be set up, the careful pass runs as before, with no tools, and the host's log says why.
-- A41 (Part B only). A message the user sends during a review tells hobkin where the change's code is, with its base and head, and how to read and search it at that commit without changing anything.
+- A41 (Part B only). A message the user sends during a review tells Hobkin where the change's code is, with its base and head, and how to read and search it at that commit without changing anything.
 
 Proof:
 
@@ -189,7 +189,7 @@ Proof:
 - A38. host/test/review-reviewer-tools.test.ts › "past its budget every tool call is refused and the Reviewer is told to answer"; host/test/review-agent.test.ts › "a model call still going at its deadline is stopped, and says so" (unchanged); packages/change-review/test/pipeline.test.ts › "a model that fails leaves every level at its floor, and the review finishes and says so" (unchanged)
 - A39. check: `git diff` shows no change to packages/change-review/src/floor.ts, risk.ts, model.ts, blind.ts or prompts/review.md, and packages/change-review/test/risk.test.ts, floor.test.ts, model.test.ts, blind.test.ts and pipeline.test.ts pass unchanged.
 - A40. host/test/review-agent.test.ts › "a Reviewer whose tools cannot be set up reads the data alone, as before, and the log says why"
-- A41. host/test/review-hobkin.test.ts › "a message sent during a review tells hobkin where the change's code is, at which commits"
+- A41. host/test/review-hobkin.test.ts › "a message sent during a review tells Hobkin where the change's code is, at which commits"
 
 Do not write tests that only check the wording of reviewer.md or review.md. Read those files instead.
 
@@ -216,7 +216,7 @@ On 2026-11-13, before any of this work, the focused review tests passed 55 of 55
 - A pull request's code is untrusted. Its files can hold links that point anywhere on the Mac, and text written to steer a model. Check real paths, and keep its own instructions out of the loader.
 - A worktree is kept between reviews, and only its untracked files are cleaned (assessment.ts:141-146). Leave nothing in it.
 - The worktree's node_modules entries are links into the project's own node_modules (assessment.ts:166-199). pnpm's packages link further into node_modules/.pnpm, so allow that whole folder by its real path rather than each link.
-- hobkin's files carry other sessions' uncommitted edits. Quote them from what is on disk when you check them.
+- Hobkin's files carry other sessions' uncommitted edits. Quote them from what is on disk when you check them.
 
 ## When you finish
 

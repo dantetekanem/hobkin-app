@@ -184,7 +184,7 @@ test('long lines keep the part within 4 KB, and what is left out is the oldest',
   assert.ok(Buffer.byteLength(lines.map(line => `- ${line}\n`).join('')) <= 4096);
 });
 
-test('only the user\'s own answers count: not a question hobkin closed itself, the card about the pile, or the line that sums up a group', t => {
+test('only the user\'s own answers count: not a question Hobkin closed itself, the card about the pile, or the line that sums up a group', t => {
   const root = dataRoot(t);
   const now = Date.now();
   const { id: offer } = fileDecision(root, {
@@ -205,7 +205,7 @@ test('only the user\'s own answers count: not a question hobkin closed itself, t
   assert.deepEqual(readDecided(root, now), []);
   assert.match(systemPromptOf(root), /## What the user decided lately\n\n.+\n\nNothing in the last 14 days\.$/);
 
-  recordCardAction(root, { did: 'stopped your turn', line: 'You stopped hobkin.' }, now - MINUTE_MS);
+  recordCardAction(root, { did: 'stopped your turn', line: 'You stopped Hobkin.' }, now - MINUTE_MS);
   const lines = readDecided(root, now);
   assert.equal(lines.length, 1);
   assert.match(lines[0], /stopped your turn/);

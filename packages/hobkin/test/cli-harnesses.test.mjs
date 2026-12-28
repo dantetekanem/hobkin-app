@@ -200,7 +200,7 @@ test('a turn times its process start and its first text from when the turn began
   assert.deepEqual(saved.steps.map(step => [step.input, step.cacheRead, step.output]), [[2, 9, 3]]);
   assert.ok(saved.steps[0].text >= saved.steps[0].at);
 
-  // A run nobody sent counts from the moment hobkin started it.
+  // A run nobody sent counts from the moment Hobkin started it.
   const alone = await runHarness({ ...input, id: 'f094b0ba-036c-4abc-9198-745fd1226766' }, { spawnProcess: fake(program) });
   assert.deepEqual([alone.performance.origin, alone.performance.kind], ['run', 'other']);
   assert.deepEqual(Object.keys(alone.performance.stages).slice(0, 3), ['spawned', 'ready', 'prompted']);
@@ -510,7 +510,7 @@ function teamsWith(t) {
   writeFileSync(runtime, JSON.stringify({ agentName: 'editor', lifecycleRunId: 'run-1', lastHeartbeatAt: Date.now() }));
   return { teamsDir, config: join(dir, 'config.json'), alone: config([]), runtime };
 }
-// A codemode script whose spawn calls reach hobkin only inside the script's one tool record, with no nested record.
+// A codemode script whose spawn calls reach Hobkin only inside the script's one tool record, with no nested record.
 const scripted = `send({ type: 'tool_execution_end', toolName: 'codemode', isError: false,
   result: { content: [], details: { calls: [{ name: 'spawn_swarm_agents', status: 'ok' }] } } });`;
 const write = (path, text) => `process.getBuiltinModule('node:fs').writeFileSync(${JSON.stringify(path)}, ${JSON.stringify(text)});`;
@@ -983,7 +983,7 @@ test('a durable turn whose command starts nothing ends with what the command sai
   assert.ok(Date.now() - began < 2000, 'it ends as soon as nothing has started');
   assert.equal(child.exitCode === null && child.signalCode === null, true, 'the process waits for the next turn');
 
-  // A command that says nothing still ends the turn, in hobkin's words.
+  // A command that says nothing still ends the turn, in Hobkin's words.
   const quiet = { ...request(t), purpose: 'durable', prompt: '/autoresearch pause' };
   t.after(() => closeKept(quiet.sessionFile));
   const silent = await runHarness(quiet, { commandGraceMs: 100, spawnProcess: fake(handledBy(rpc(''), [])) });
@@ -1260,7 +1260,7 @@ test('every job that loads tools leaves pi-emote behind, and the user\'s Pi sett
   for (const job of [check, work]) {
     assert.ok(job.extensions.includes(join(agentDir, 'extensions/own.ts')));
     assert.deepEqual(job.extensions.filter(path => path.includes('pi-emote')), []);
-    assert.ok(job.extensions.includes(codeToolGuardExtension), "it loads hobkin's guard against Pi's code tool crash");
+    assert.ok(job.extensions.includes(codeToolGuardExtension), "it loads Hobkin's guard against Pi's code tool crash");
   }
   assert.equal(toolFree.extensions, undefined, 'a tool-free job already loads no extensions');
 });
@@ -1310,7 +1310,7 @@ process.stdin.on('data', chunk => {
 });
 `;
 
-/** Every Pi process the runs start, each with the commands hobkin sent it, in order. */
+/** Every Pi process the runs start, each with the commands Hobkin sent it, in order. */
 function keptPis() {
   const processes = [];
   const spawnProcess = (command, args, options) => {
@@ -1577,7 +1577,7 @@ test("a tool-using run records what its first model request was made of, as hash
   const status = statusText => ({ type: 'extension_ui_request', id: 'status', method: 'setStatus', statusKey: 'hobkin/prompt', statusText });
   const first = { parts: { instructions: '0123456789ab', tools: 'ba9876543210' }, sizes: { instructions: 41250, tools: 98000, toolCount: 31 } };
   const records = [
-    status(JSON.stringify({ parts: { instructions: 'You are hobkin, PRIVATE', tools: 'x' }, sizes: { instructions: 1, tools: 1, toolCount: 1 } })),
+    status(JSON.stringify({ parts: { instructions: 'You are Hobkin, PRIVATE', tools: 'x' }, sizes: { instructions: 1, tools: 1, toolCount: 1 } })),
     status(JSON.stringify(first)),
     status(JSON.stringify({ parts: { instructions: 'ffffffffffff', tools: 'eeeeeeeeeeee' }, sizes: { instructions: 1, tools: 1, toolCount: 1 } })),
     // It uses a tool, so a Work item that ran none is not sent back to work (`work-unstarted`).

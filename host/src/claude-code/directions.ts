@@ -16,7 +16,7 @@ const CLAUDE_TEMPLATE = readDirectionsTemplate(new URL('./directions.md', import
 export const claudeNote = (nativeBrowser = false): string =>
   CLAUDE_TEMPLATE.base.replace('{{browser}}', CLAUDE_TEMPLATE.marked.get(nativeBrowser ? 'browser:native' : 'browser:default') ?? '')
 
-// The cap hobkin keeps on its own AGENTS.md. A larger file is not shared.
+// The cap Hobkin keeps on its own AGENTS.md. A larger file is not shared.
 const MOST_PI_BYTES = 65536
 // The one file Pi takes from its folder, in Pi's order (`loadContextFileFromDir` in Pi's resource-loader).
 const PI_CONTEXT_NAMES = ['AGENTS.override.md', 'AGENTS.md', 'AGENTS.MD', 'CLAUDE.md', 'CLAUDE.MD']
@@ -77,7 +77,7 @@ function claudeImports(memory: string, file: string, home: string): boolean {
 }
 
 export interface SharedPiDirectionsOptions {
-  /** Pi's folder. hobkin names it only for the real home (`usersFolders`), so a test or development home never reads ~/.pi/agent. */
+  /** Pi's folder. Hobkin names it only for the real home (`usersFolders`), so a test or development home never reads ~/.pi/agent. */
   agentDir?: string | null
   /** The user's Claude Code memory, which may import Pi's file itself. */
   claudeMemory?: string
@@ -86,7 +86,7 @@ export interface SharedPiDirectionsOptions {
 }
 /**
  * Pi's AGENTS.md for a run on Claude Code, or nothing when the run has it already: Claude Code loads the file itself when
- * the user's Claude Code memory imports it. hobkin copies none of Pi's rules into its own AGENTS.md, so this is how a run
+ * the user's Claude Code memory imports it. Hobkin copies none of Pi's rules into its own AGENTS.md, so this is how a run
  * on Claude Code gets them otherwise.
  */
 export function sharedPiDirections({
@@ -107,8 +107,8 @@ export function withSharedPi(own: string, shared: string): string {
 }
 
 /**
- * What a run on Claude Code is told: how running there differs, then the directions hobkin gives a Pi run of the same
- * purpose. `workDirections` is hobkin's own (`harnesses.mjs`); a run with no purpose gets hobkin's background directions.
+ * What a run on Claude Code is told: how running there differs, then the directions Hobkin gives a Pi run of the same
+ * purpose. `workDirections` is Hobkin's own (`harnesses.mjs`); a run with no purpose gets Hobkin's background directions.
  * `shared`, read for each run, gives Pi's AGENTS.md when the run would otherwise lack its rules (`sharedPiDirections`),
  * which go last under a heading of their own.
  */
@@ -147,7 +147,7 @@ const SCHEDULE_NOTE = readScheduleNote()
 
 /**
  * How a run that got a token for `hobkin schedule` uses it: a session run's schedules end with its turn, a durable
- * hobkin's wake its next one, and a run hobkin may run no command for schedules plain wakes only.
+ * Hobkin's wake its next one, and a run Hobkin may run no command for schedules plain wakes only.
  */
 export function scheduleDirections({ durable, commands }: { durable: boolean; commands: boolean }): string {
   const names: MarkedParagraph[] = [durable ? 'durable' : 'session']

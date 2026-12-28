@@ -8,7 +8,7 @@ let opener: HTMLElement | null = null
 const inCanvas = (element: Element | null) => element?.closest('[data-canvas-screen]') != null
 
 /**
- * Command+J, or the brain in the chat's header: opens hobkin's mind on the canvas, or leaves it for where the user was.
+ * Command+J, or the brain in the chat's header: opens Hobkin's mind on the canvas, or leaves it for where the user was.
  * The keyboard stays where it is, so the chat stays usable beside the mind; only one that was in the leaving screen
  * goes into the mind. Leaving gives it back to what had it, or to the screen that returns.
  */

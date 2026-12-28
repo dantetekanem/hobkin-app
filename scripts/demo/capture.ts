@@ -51,14 +51,14 @@ interface Shot extends Cut {
 }
 
 const SHOTS: Shot[] = [
-  { n: 1, name: 'hero', caption: 'Hero (dark): a durable hobkin mid-run, with its tasks, its loaded skill and its steps, beside the chat and every agent hobkin runs', query: 'theme=dark', place: { screen: 'agent', openAgent: 'hobkin:a3f19c42' }, bandY: 0, phoneX: 0, phoneY: 378 },
-  { n: 2, name: 'engines', caption: 'Pi and Claude Code (light): a durable hobkin on Claude Code (the crab pal beside its face) mid-run, beside agents on Pi', query: 'theme=light', place: { screen: 'agent', openAgent: 'hobkin:7c2e90b1' }, bandY: 0, phoneX: 0, phoneY: 378 },
-  { n: 3, name: 'work', caption: 'Work mode (dark): four agents at work under hobkin, one on each project, and the queue graded by priority across the projects', query: 'theme=dark&scroll=300', place: { screen: 'work' }, bandY: 224, bandX: 542, bandW: 1184, phoneX: 604, phoneY: 180, phoneW: 576 },
+  { n: 1, name: 'hero', caption: 'Hero (dark): a durable Hobkin mid-run, with its tasks, its loaded skill and its steps, beside the chat and every agent Hobkin runs', query: 'theme=dark', place: { screen: 'agent', openAgent: 'hobkin:a3f19c42' }, bandY: 0, phoneX: 0, phoneY: 378 },
+  { n: 2, name: 'engines', caption: 'Pi and Claude Code (light): a durable Hobkin on Claude Code (the crab pal beside its face) mid-run, beside agents on Pi', query: 'theme=light', place: { screen: 'agent', openAgent: 'hobkin:7c2e90b1' }, bandY: 0, phoneX: 0, phoneY: 378 },
+  { n: 3, name: 'work', caption: 'Work mode (dark): four agents at work under Hobkin, one on each project, and the queue graded by priority across the projects', query: 'theme=dark&scroll=300', place: { screen: 'work' }, bandY: 224, bandX: 542, bandW: 1184, phoneX: 604, phoneY: 180, phoneW: 576 },
   { n: 4, name: 'review', caption: "Code review (dark): a Change Review in Story mode, step 4 of 6. The user's own capture of the real app, 2000 px wide (the others are full Retina width)", picture: process.env.REVIEW_PICTURE ?? '', bandY: 112, phoneX: 960, phoneY: 140, phoneW: 880 },
   { n: 5, name: 'routines', caption: "Routines and reports (dark): the morning brief, among the day's reports from seven routines", query: 'theme=dark', place: { screen: 'reports' }, bandY: 0, phoneX: 614, phoneY: 76, phoneW: 648 },
   { n: 6, name: 'github', caption: "GitHub (light): pull requests waiting for review, a stack of two among them, from the scripted host's sample GitHub data", query: 'theme=light&click=GitHub', place: { screen: 'home' }, seconds: 8, bandY: 220, phoneX: 614, phoneY: 212, phoneW: 560 },
-  { n: 7, name: 'themes', caption: 'Themes: Home in two custom themes hobkin made on request: Paper and ink (the band) and Night harbor over the night-sky photo (the phone cut)', query: '', place: { screen: 'home' }, bandY: 122, phoneX: 0, phoneY: 350, phoneW: 540 },
-  { n: 8, name: 'memory', caption: 'Memory (dark): what hobkin keeps for every agent it runs, from the user and from hobkin', query: 'theme=dark', place: { screen: 'memory' }, bandY: 118, phoneX: 614, phoneY: 296, phoneW: 496 },
+  { n: 7, name: 'themes', caption: 'Themes: Home in two custom themes Hobkin made on request: Paper and ink (the band) and Night harbor over the night-sky photo (the phone cut)', query: '', place: { screen: 'home' }, bandY: 122, phoneX: 0, phoneY: 350, phoneW: 540 },
+  { n: 8, name: 'memory', caption: 'Memory (dark): what Hobkin keeps for every agent it runs, from the user and from Hobkin', query: 'theme=dark', place: { screen: 'memory' }, bandY: 118, phoneX: 614, phoneY: 296, phoneW: 496 },
 ]
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -187,7 +187,7 @@ function cut(shot: Shot) {
 // ---------------------------------------------------------------------------------------------------------------
 
 async function themes(host: Host, shot: Shot) {
-  // Two custom themes the user could have asked hobkin for: one over the app's own night-sky photo, one on paper.
+  // Two custom themes the user could have asked Hobkin for: one over the app's own night-sky photo, one on paper.
   const themes = [
     { name: 'Night harbor', palette: { background: '#0d1424', surface: '#17213a', text: '#eef2ff', muted: '#a9b4d6', accent: '#ffb454' }, photo: true },
     { name: 'Paper and ink', palette: { background: '#f4efe6', surface: '#fffaf2', text: '#1f2430', muted: '#5b6070', accent: '#c2410c' }, photo: false },

@@ -150,7 +150,7 @@ test('Settings and the pages under it are places on the trail, Settings before a
   assert.deepEqual([view().screen, shown()], ['work', ['work']])
 })
 
-test("hobkin's mind shows the place it was opened over, and going on from it keeps the mind on the trail", () => {
+test("Hobkin's mind shows the place it was opened over, and going on from it keeps the mind on the trail", () => {
   view().openMenuScreen('work')
   view().openScreen('yolo')
   useView.setState({ screen: 'mind', mindReturn: { screen: 'yolo', settingsReturn: null, screenReturn: null, openAgent: null, previewReturn: null } })

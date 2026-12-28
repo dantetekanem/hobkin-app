@@ -2,8 +2,8 @@
  * Asking the review's own agent from the review (086-review-rework). The review's input, the quick link beside each
  * unit that needs a look, a step's Discuss and the quick links in the code panel all send the same way: one message to
  * the review's agent, saying where it was asked, so the agent knows what "this" is. The agent opens beside the review,
- * on the left, and answers there, while the keyboard stays in the review. hobkin's main chat hears none of it and does
- * not move (the user, 2026-12-03: "the main hobkin is bad for this, and the moving experience of jumping to left and
+ * on the left, and answers there, while the keyboard stays in the review. Hobkin's main chat hears none of it and does
+ * not move (the user, 2026-12-03: "the main Hobkin is bad for this, and the moving experience of jumping to left and
  * keeping it up is the worst").
  */
 import type { StoreApi } from 'zustand/vanilla'
@@ -30,7 +30,7 @@ export type AskCommand = DiscussCommand
 /** Places a comment on the line it is about, in tidied words: its new place and words, or null when it could not be placed. */
 export type PlaceComment = (note: Note) => Promise<{ target: NoteTarget; text: string } | null>
 
-/** Moves a comment just kept to where hobkin placed it, only while it is still as the user kept it. */
+/** Moves a comment just kept to where Hobkin placed it, only while it is still as the user kept it. */
 async function placeComment(memory: StoreApi<MemoryState>, review: Review, note: Note, place: PlaceComment): Promise<void> {
   const placed = await place(note).catch(() => null)
   if (!placed) return
@@ -40,8 +40,8 @@ async function placeComment(memory: StoreApi<MemoryState>, review: Review, note:
 }
 
 /**
- * A message the reviewer sent hobkin from the review, and where it stands. `sending`: on its way. `queued`: hobkin
- * took it and reads it after what it is doing. `taken`: hobkin is reading it. `failed`: it did not go.
+ * A message the reviewer sent Hobkin from the review, and where it stands. `sending`: on its way. `queued`: Hobkin
+ * took it and reads it after what it is doing. `taken`: Hobkin is reading it. `failed`: it did not go.
  */
 export interface PendingAsk {
   key: string
@@ -59,17 +59,17 @@ const sentence = (text: string) => {
 }
 const about = (unit: Pick<StepUnit, 'title'>) => (unit.title ? `About "${unit.title}": ` : '')
 
-/** A unit's question, asked of hobkin as the reviewer would ask it. */
+/** A unit's question, asked of Hobkin as the reviewer would ask it. */
 export function questionAsk(unit: Pick<StepUnit, 'title'>, question: { text: string }): string {
   return `${about(unit)}${sentence(question.text)}`
 }
 
-/** What would change a unit's level, asked of hobkin as a way to get there. */
+/** What would change a unit's level, asked of Hobkin as a way to get there. */
 export function changeAsk(unit: Pick<StepUnit, 'title'>, change: { text: string; level: Level }): string {
   return `${about(unit)}the change review says this would leave it ${PART_WORDS[change.level].toLowerCase()}: ${sentence(change.text)} How would we do it?`
 }
 
-/** A unit that needs a look, asked of hobkin: what breaks, or what no test showed, and where to look. */
+/** A unit that needs a look, asked of Hobkin: what breaks, or what no test showed, and where to look. */
 export function unitAsk(unit: Pick<Unit, 'title' | 'level'>): string {
   return unit.level === 'high' ? `${about(unit)}what breaks here, and how would I see it?` : `${about(unit)}what did the tests not show here, and what should I check first?`
 }
@@ -226,10 +226,10 @@ export async function discussWaiting(session: SessionStore, memory: StoreApi<Mem
  * comments wait for Submit, the questions for ⌘D. A question for the agent now (H) is kept too and goes to the review's
  * agent at once through `send`, with where the note is, and leaves the review once the agent has it; the input is ready
  * for the next question, about what the reviewer is on now, and the keyboard stays in it. One that did not go waits, not
- * asked yet, as a question to discuss. With no hobkin to send to, as in a sample review, it waits too. A note being
+ * asked yet, as a question to discuss. With no Hobkin to send to, as in a sample review, it waits too. A note being
  * changed is only changed.
  *
- * A new comment goes to `place` as it is kept, and the keyboard does not wait for it: hobkin moves it onto the line it
+ * A new comment goes to `place` as it is kept, and the keyboard does not wait for it: Hobkin moves it onto the line it
  * is about, in tidied words, so it is ready to post there (the user, 2026-12-04: "when i add comments, the agent needs
  * to refactor, and add this as a line comment, in the right place i am talking about").
  */

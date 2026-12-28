@@ -19,7 +19,7 @@ export function useStill(): boolean {
 }
 
 /**
- * Now and then, the name of one of a connected server's tools, as if hobkin were using it, for a moment.
+ * Now and then, the name of one of a connected server's tools, as if Hobkin were using it, for a moment.
  * This is sample life: the host will report real calls. Nothing moves when the app should be still.
  */
 export function useBusy(server: ConfiguredServer | null, still: boolean): string | null {

@@ -32,7 +32,7 @@ const PLANNING_STARTED = 'Planning started. Open its conversation from the goal 
 const failureOf = (error: unknown): Said => ({ tone: 'refused', text: error instanceof Error ? error.message : String(error) })
 const samePlanners = (held: readonly Planner[], next: readonly Planner[]) => (JSON.stringify(held) === JSON.stringify(next) ? held : next)
 
-/** The hobkins that plan these goals, as the list has them now. The block draws again only when one of theirs changes. */
+/** The Hobkins that plan these goals, as the list has them now. The block draws again only when one of theirs changes. */
 function usePlanners(goals: readonly WorkGoal[]): readonly Planner[] {
   const ids = goals.flatMap(({ hobkin }) => (hobkin ? [hobkin] : []))
   return useListHostKept((state) => {
@@ -58,13 +58,13 @@ export const GoalsBlock = memo(function GoalsBlock({ slug, goals, live }: { slug
           ))}
         </ul>
       ) : (
-        <Empty>No goals yet. Write what this project should reach, and hobkin plans it with you before anything is built.</Empty>
+        <Empty>No goals yet. Write what this project should reach, and Hobkin plans it with you before anything is built.</Empty>
       )}
     </Block>
   )
 })
 
-/** The box a goal is written in, and Plan it, which starts the hobkin that plans it with the user. ⌘Enter plans it too. */
+/** The box a goal is written in, and Plan it, which starts the Hobkin that plans it with the user. ⌘Enter plans it too. */
 function NewGoal({ slug, live }: { slug: string; live: boolean }) {
   const [words, setWords] = useState('')
   const [busy, setBusy] = useState(false)

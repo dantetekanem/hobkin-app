@@ -10,14 +10,14 @@ import { workloadAction, type WorkloadSetting } from './workload.ts'
 
 const DOT = { go: 'bg-ok', held: 'bg-warn', off: 'bg-border-strong' } as const
 
-/** Where the line's answers from hobkin are kept. */
+/** Where the line's answers from Hobkin are kept. */
 const PLACE = 'status'
 
 /**
  * The line under Work's tiles (053): what work mode does next, or the one thing that holds it and until when, with the
  * control that changes it, and the Workload button at its end. It is one line of one height: longer words are cut and
  * read whole on hover, the control keeps its place before the button, and the button never moves. A refusal from
- * hobkin stands in for the words until they change.
+ * Hobkin stands in for the words until they change.
  */
 interface StatusLineProps {
   work: StatusInput

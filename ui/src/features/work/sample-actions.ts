@@ -3,8 +3,8 @@ import type { HobkinChoice, WorkAction } from './actions.ts'
 import { groupOf, samplePlan } from './sample.ts'
 
 /**
- * What an action does to the sample, so a window with no host answers the way hobkin would, in hobkin's words:
- * a merge that cannot go says why and its card stays, a group says how each row went. Nothing here reaches hobkin.
+ * What an action does to the sample, so a window with no host answers the way Hobkin would, in Hobkin's words:
+ * a merge that cannot go says why and its card stays, a group says how each row went. Nothing here reaches Hobkin.
  */
 
 export type SampleOutcome = { state: WorkState; message: string; lines?: string[] } | { refused: string }
@@ -15,9 +15,9 @@ export const MOVED = 'storefront:4c9e21'
 const MOVED_WHY = 'moved since it was offered, so nothing merged. It needs reading again.'
 
 /** Start now with no host: no agent runs on sample data. */
-const NOTHING_STARTS = 'This is sample data, so nothing starts here. With a host, hobkin starts it at once, as one extra worker when none is free.'
+const NOTHING_STARTS = 'This is sample data, so nothing starts here. With a host, Hobkin starts it at once, as one extra worker when none is free.'
 
-/** What hobkin says once a card's choice is carried out (`src/cli/work/controls.mjs`). */
+/** What Hobkin says once a card's choice is carried out (`src/cli/work/controls.mjs`). */
 function saidOf({ title, project }: FinishedChange, choice: HobkinChoice): string {
   const named = `"${title}" on ${project}`
   switch (choice) {
@@ -30,7 +30,7 @@ function saidOf({ title, project }: FinishedChange, choice: HobkinChoice): strin
     case 'review':
       return `${named} goes to the front of the queue for a review. It leaves the list while it is reviewed, and comes back to approve with its grade.`
     case 'decline':
-      return `Said no to ${named}. Its branch stays, and hobkin learns from this.`
+      return `Said no to ${named}. Its branch stays, and Hobkin learns from this.`
     case 'done':
       return `${named} is done. It leaves the queue, and any branch or PR stays as it is.`
     case 'rebase':
@@ -39,7 +39,7 @@ function saidOf({ title, project }: FinishedChange, choice: HobkinChoice): strin
   }
 }
 
-/** The finished changes without these, each group with hobkin's words for what is left in it. */
+/** The finished changes without these, each group with Hobkin's words for what is left in it. */
 function without(state: WorkState, keys: readonly string[]): WorkState {
   const finished = state.finished
     .map(({ name, changes }) => groupOf(name, changes.filter(({ key }) => !keys.includes(key))))
@@ -68,7 +68,7 @@ function inHobkinsOrder(projects: readonly WorkProject[]): WorkProject[] {
 
 const plural = (amount: number, one: string, many: string) => (amount === 1 ? one : many)
 
-/** The line that sums up a group's yes, after a line for each row (`sumOf` in hobkin's `src/cli/work/merge-group.mjs`). */
+/** The line that sums up a group's yes, after a line for each row (`sumOf` in Hobkin's `src/cli/work/merge-group.mjs`). */
 function sumOf(tried: readonly FinishedChange[], went: readonly FinishedChange[]): string {
   const here = went.filter(({ landing }) => landing === 'merge').length
   const onGitHub = went.filter(({ landing }) => landing === 'mergePr').length
@@ -100,7 +100,7 @@ export function applySample(state: WorkState, action: WorkAction): SampleOutcome
   return { ...outcome, state: { ...outcome.state, ...samplePlan(outcome.state) } }
 }
 
-/** The workload's own refusals, in hobkin's words (`setWorkload` in its `src/cli/work/store.mjs`). */
+/** The workload's own refusals, in Hobkin's words (`setWorkload` in its `src/cli/work/store.mjs`). */
 function workloadRefusal(change: Extract<WorkAction, { do: 'workload' }>['change']): string | null {
   const wholeFromOne = (value: number) => Number.isInteger(value) && value >= 1
   const cap = change.changesADay
@@ -194,6 +194,6 @@ function applied(state: WorkState, action: WorkAction): SampleOutcome {
       return { state: without(state, went.map(({ key }) => key)), message: sumOf(tried, went), lines }
     }
     case 'stop':
-      return { refused: 'This is sample data: no agent is running here, so nothing was stopped. With a host, hobkin stops it the way k does in the terminal.' }
+      return { refused: 'This is sample data: no agent is running here, so nothing was stopped. With a host, Hobkin stops it the way k does in the terminal.' }
   }
 }

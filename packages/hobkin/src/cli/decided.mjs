@@ -14,7 +14,7 @@ const LONGEST_SHORT = 240;
 const LONGEST_FULL = 1000;
 // The card that asks how to tackle the pile is a call about calls, and what it led to is told on its own, as it is for the day's wins.
 const PILE_CARD = 'pending';
-const VIEW_OPENING = "# What the user answered\n\nEvery answer the user gave in hobkin's Decisions and to the main agent's questions, newest first.";
+const VIEW_OPENING = "# What the user answered\n\nEvery answer the user gave in Hobkin's Decisions and to the main agent's questions, newest first.";
 
 const viewPath = root => join(root, 'runtime', 'answers.md');
 
@@ -49,7 +49,7 @@ function decisionEntries(root, since, { forSearch = false } = {}) {
   return answeredByUser(root, since)
     .filter(({ answerTo }) => answerTo?.kind !== PILE_CARD)
     .map(decision => {
-      const asker = plain(decision.from || 'hobkin');
+      const asker = plain(decision.from && decision.from !== 'hobkin' ? decision.from : 'Hobkin');
       const question = forSearch ? plain(decision.question, LONGEST_FULL) : plain(decision.tldr || decision.question);
       return {
         time: Date.parse(decision.answeredAt),
@@ -113,7 +113,7 @@ export function readDecided(root, now = Date.now()) {
 
 export function decidedSection(lines) {
   const list = lines.length ? lines.map(line => `- ${line}`).join('\n') : `Nothing in the last ${LOOK_BACK_DAYS} days.`;
-  return `## What the user decided lately\n\nFrom hobkin's records, newest first, over the last ${LOOK_BACK_DAYS} days.\n\n${list}`;
+  return `## What the user decided lately\n\nFrom Hobkin's records, newest first, over the last ${LOOK_BACK_DAYS} days.\n\n${list}`;
 }
 
 const readView = file => {

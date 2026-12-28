@@ -312,7 +312,7 @@ export function themeStyleSemanticProblems(style: ThemeStyle, palette: Palette):
 }
 
 /**
- * Why a style would not do, in words: each problem, so hobkin can fix them all and run it again. Empty when it is
+ * Why a style would not do, in words: each problem, so Hobkin can fix them all and run it again. Empty when it is
  * fine for this palette. Text-carrying colors must read where they show, as the five colors must.
  */
 export function themeStyleProblems(value: unknown, palette: Palette): Problem[] {

@@ -1,14 +1,14 @@
 import { readYoloNames, readYoloRules, type YoloChange, type YoloProject, type YoloRules, type YoloState } from '#shared/protocol/work.ts'
 
-/** What the window asks of the runtime's setter (`setYoloRules` in hobkin's `yolo-rules.mjs`): the rules to set, and on one project, in `same`, the ones to hand back to the rest. */
+/** What the window asks of the runtime's setter (`setYoloRules` in Hobkin's `yolo-rules.mjs`): the rules to set, and on one project, in `same`, the ones to hand back to the rest. */
 export type YoloRulesChange = Record<string, unknown> & { same?: string[] }
 
-/** hobkin's setter of YOLO rules, when it has one. Looked up on the module, since an older hobkin has none. */
+/** Hobkin's setter of YOLO rules, when it has one. Looked up on the module, since an older Hobkin has none. */
 export interface YoloRulesRuntime {
   setYoloRules?: (root: string, slug: string | null, change: YoloRulesChange) => unknown
 }
 
-export const NO_YOLO_RULES = 'This hobkin has no YOLO rules to set yet. Update hobkin.'
+export const NO_YOLO_RULES = 'This Hobkin has no YOLO rules to set yet. Update Hobkin.'
 
 /** The rules in force as the runtime answered a change: bare, as `setYoloRules` does, or under `rules`. Empty when it sent none. */
 export function rulesAnswered(answer: unknown): YoloRules {

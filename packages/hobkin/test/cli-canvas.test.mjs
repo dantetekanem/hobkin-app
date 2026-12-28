@@ -33,7 +33,7 @@ test('a drawing opens the canvas, replaces the last one and stays within its siz
   drawCanvas(root, 'main', { html: 'x'.repeat(2 * 1024 * 1024) });
 });
 
-test('a page opens, only http and https, and each hobkin has its own canvas', () => {
+test('a page opens, only http and https, and each Hobkin has its own canvas', () => {
   const root = temp();
   const page = showPage(root, 'main', { url: 'https://example.com/a', title: 'Example' });
   assert.deepEqual([page.open, page.kind, page.url, page.revision], [true, 'page', 'https://example.com/a', 1]);
@@ -148,13 +148,13 @@ test('the guide prints with no home, from any run', async () => {
   await assert.rejects(runCanvasCommand(folder, ['guide', 'more'], { env: {} }), /Usage: hobkin canvas/);
 });
 
-test("the main prompts and a durable hobkin's directions hold the canvas skill", () => {
+test("the main prompts and a durable Hobkin's directions hold the canvas skill", () => {
   const skill = canvasSkill();
   assert.ok(!skill.includes('—'));
   const source = readFileSync(new URL('../src/cli/pi-session.mjs', import.meta.url), 'utf8');
   assert.match(source, /function mainPrompts[\s\S]*?'canvas'/);
   const directions = durableDirections(DURABLE);
-  assert.ok(directions.includes(skill), 'a durable hobkin gets the whole skill');
+  assert.ok(directions.includes(skill), 'a durable Hobkin gets the whole skill');
   assert.ok(directions.includes(readFileSync(new URL('../src/prompts/durable.md', import.meta.url), 'utf8').trim()));
   assert.ok(directions.includes(`--hobkin ${DURABLE}`), 'and its own id for the flag');
   assert.ok(!durableDirections('12345678').includes(DURABLE));

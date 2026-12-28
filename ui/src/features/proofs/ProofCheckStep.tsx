@@ -31,7 +31,7 @@ export function useCheckRun(spec: string, at: number | undefined, output: string
  */
 export function ProofCheckStep({ run, spec }: { run: ProofRunSummary | null; spec: string }) {
   const still = useStill()
-  const words = run ? runWords(run) : { title: `Checking ${specFile(spec)}`, detail: 'Waiting for hobkin to start the run', tone: 'live' as const }
+  const words = run ? runWords(run) : { title: `Checking ${specFile(spec)}`, detail: 'Waiting for Hobkin to start the run', tone: 'live' as const }
   const look = LOOK[words.tone]
   const checking = !run || run.outcome === 'checking'
   const share = !run ? 0 : checking ? inflowOf(run) : 1

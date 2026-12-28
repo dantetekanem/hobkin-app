@@ -9,9 +9,9 @@ import type { DurableHobkins, HobkinSnapshot } from 'hobkin/src/cli/application.
 import { Unavailable, type HostHandlers } from './commands.ts'
 
 /**
- * pi-autoresearch as the host meets it (_specs/080-autoresearch): whether Pi would load it for a durable hobkin's folder,
- * and the session in that folder for the page's dashboard. A durable hobkin's Pi loads what Pi would load there
- * (`namingExtensions` in hobkin's `harnesses.mjs`), so the host asks the same question, the same way, and installs or
+ * pi-autoresearch as the host meets it (_specs/080-autoresearch): whether Pi would load it for a durable Hobkin's folder,
+ * and the session in that folder for the page's dashboard. A durable Hobkin's Pi loads what Pi would load there
+ * (`namingExtensions` in Hobkin's `harnesses.mjs`), so the host asks the same question, the same way, and installs or
  * starts nothing to answer it. It reads the session where pi-autoresearch reads it, and changes nothing there.
  */
 export { autoresearchMissing, AUTORESEARCH_MISSING } from 'hobkin/src/cli/pi-extensions.mjs'
@@ -202,7 +202,7 @@ function logOf(file: string): Pick<AutoresearchView, 'log' | 'problem'> {
     const size = stat.size
     if (size > MOST_LOG_BYTES) {
       cachedLogs.delete(file)
-      return { log: null, problem: `The session log is ${Math.round(size / 1048576)} MB, more than hobkin reads.` }
+      return { log: null, problem: `The session log is ${Math.round(size / 1048576)} MB, more than Hobkin reads.` }
     }
     const stamp = `${stat.dev}:${stat.ino}:${size}:${stat.mtimeMs}:${stat.ctimeMs}`
     const cached = cachedLogs.get(file)
@@ -214,14 +214,14 @@ function logOf(file: string): Pick<AutoresearchView, 'log' | 'problem'> {
     return value
   } catch (error) {
     cachedLogs.delete(file)
-    return { log: null, problem: `hobkin could not read the session log: ${messageOf(error)}` }
+    return { log: null, problem: `Hobkin could not read the session log: ${messageOf(error)}` }
   }
 }
 
 /**
- * The autoresearch session in a durable hobkin's folder, for its page's dashboard, or null when there is none: its log and
+ * The autoresearch session in a durable Hobkin's folder, for its page's dashboard, or null when there is none: its log and
  * playbook in the folder pi-autoresearch works in, and whether the loop is on, paused or off by what it last recorded in
- * the hobkin's conversation. Only reads, and only what pi-autoresearch itself reads.
+ * the Hobkin's conversation. Only reads, and only what pi-autoresearch itself reads.
  */
 export async function readAutoresearch(
   cwd: string,
@@ -262,7 +262,7 @@ export async function readAutoresearch(
 }
 
 export interface AutoresearchSeat {
-  /** hobkin's application. Throws, with the reason, while hobkin is not open in this host. */
+  /** Hobkin's application. Throws, with the reason, while Hobkin is not open in this host. */
   app: () => { hobkins?: DurableHobkins; snapshot?: HobkinSnapshot }
   /** Hobkin's data folder; a local chat's sessions live under `hobkins/`. */
   data: () => string
@@ -279,7 +279,7 @@ function checkoutIdentity(cwd: string, canonCwd?: string): string {
   catch { return '' }
 }
 
-/** A durable hobkin as hobkin's runtime has it, with its refusal told as the command's reason. */
+/** A durable Hobkin as Hobkin's runtime has it, with its refusal told as the command's reason. */
 async function summaryOf(hobkins: DurableHobkins, id: string) {
   try {
     return (await hobkins.read(id)).hobkin
@@ -289,14 +289,14 @@ async function summaryOf(hobkins: DurableHobkins, id: string) {
 }
 
 /**
- * `autoresearch.read`: the session in a durable hobkin's folder, found from hobkin's own record of the hobkin, never from
- * what the window says. A hobkin on Claude Code runs no Pi extension, so it has none.
+ * `autoresearch.read`: the session in a durable Hobkin's folder, found from Hobkin's own record of the Hobkin, never from
+ * what the window says. A Hobkin on Claude Code runs no Pi extension, so it has none.
  */
 export function autoresearchHandlers({ app, data, home }: AutoresearchSeat): Pick<HostHandlers, 'autoresearch.read'> {
   return {
     'autoresearch.read': async ({ id, scope }) => {
       const hobkins = app().hobkins
-      if (!hobkins) throw new Unavailable('This hobkin does not have durable hobkins yet. Restart the app to load them.')
+      if (!hobkins) throw new Unavailable('This Hobkin does not have durable Hobkins yet. Restart the app to load them.')
 
       const hobkin = await summaryOf(hobkins, id)
       if (scope !== undefined && (scope !== autoresearchScope(hobkin) || !eligibleAutoresearch(hobkin))) throw new Unavailable('The experiment conversation changed or is not eligible.')

@@ -6,7 +6,7 @@ import { STAMP_SHAPES, stampOf, type Stamp } from './stamp.ts'
  * The time a row of an agent's work happened, in a column of its own at the left of the row: quiet, to the second, in
  * the conversation's clock, and with the day under it for a row from another day (`stamp.ts`). Every row of a page
  * that shows times keeps the column, a row with no time too, so the times read straight down the page and the rows'
- * own words start on one line. A durable hobkin's page and an agent's page show them; a page that does not say so
+ * own words start on one line. A durable Hobkin's page and an agent's page show them; a page that does not say so
  * draws its rows as before.
  */
 const Shown = createContext(false)
@@ -18,7 +18,7 @@ export function ShowStamps({ children }: { children: ReactNode }) {
 
 /**
  * Where a row's first line sits, so its time is centered on it: a header row, a command's card, a paragraph of the
- * agent's words, a message bubble, an item in a list opened under a row, another hobkin's bubble that opens with who
+ * agent's words, a message bubble, an item in a list opened under a row, another Hobkin's bubble that opens with who
  * sent it, or a short note. The numbers are in agent-activity.css.
  */
 export type StampLine = 'row' | 'card' | 'text' | 'bubble' | 'item' | 'from' | 'note'

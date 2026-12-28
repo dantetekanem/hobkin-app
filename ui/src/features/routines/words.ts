@@ -273,7 +273,7 @@ export function errorFile(error: DefinitionError): string {
   return routinePath(error.path)
 }
 
-/** What is wrong with it. hobkin's loader starts some messages with the whole path, which the screen already shows. */
+/** What is wrong with it. Hobkin's loader starts some messages with the whole path, which the screen already shows. */
 export function errorText(error: DefinitionError): string {
   const pathFirst = `${error.path}: `
   return error.message.startsWith(pathFirst) ? error.message.slice(pathFirst.length) : error.message

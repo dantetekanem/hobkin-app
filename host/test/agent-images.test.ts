@@ -12,8 +12,8 @@ const LIMITS = { images: 2, imageBytes: 1024 }
 const WORDS_ALONE = 'Look at what I pasted.'
 
 /**
- * hobkin's side of attached images. It takes each one from where the host puts it in place of the clipboard, as
- * hobkin's own paste does. With `seesImages` false, hobkin's own model cannot see an image, so its own paste refuses.
+ * Hobkin's side of attached images. It takes each one from where the host puts it in place of the clipboard, as
+ * Hobkin's own paste does. With `seesImages` false, Hobkin's own model cannot see an image, so its own paste refuses.
  */
 function imageHobkin({ seesImages = true } = {}) {
   const attachments = new Attachments()
@@ -53,10 +53,10 @@ function agentsWith(images: ReturnType<typeof imageHobkin>['images']) {
   return { asked, handlers: agentHandlers({ app: () => app, runs: () => RUNS, images }) }
 }
 
-test("an image for an agent counts against that agent's message, and needs nothing of what hobkin's own model sees", async () => {
+test("an image for an agent counts against that agent's message, and needs nothing of what Hobkin's own model sees", async () => {
   const blind = imageHobkin({ seesImages: false })
   await assert.rejects(blind.attach('chart.png'), /cannot see images/)
-  assert.ok(await blind.attach('chart.png', 'once:recap'), "the agent's own model takes the image, not hobkin's")
+  assert.ok(await blind.attach('chart.png', 'once:recap'), "the agent's own model takes the image, not Hobkin's")
 
   const { attach } = imageHobkin()
   await attach('one.png')
@@ -78,7 +78,7 @@ test('a message to a running agent carries the images attached for it, and pictu
     scheduleId: 'morning-recap', runId: 'once:recap', noteId: undefined, message: WORDS_ALONE,
     images: [{ type: 'image', data: 'bytes of /pasted/chart.png', mimeType: 'image/png' }],
   })
-  // The agent has it now: hobkin's file goes, and it cannot go a second time.
+  // The agent has it now: Hobkin's file goes, and it cannot go a second time.
   assert.deepEqual(hobkin.dropped, [{ file: '/pasted/chart.png', mimeType: 'image/png' }])
   const again = await runCommand(handlers, 'agent.say', { run: 'once:recap', text: 'Again', images: [chart] })
   assert.match(!again.ok ? again.error.message : '', /not attached any more/)
@@ -98,7 +98,7 @@ test('a message to a running agent carries the images attached for it, and pictu
   assert.equal(checkArguments('agent.say', { run: 'once:recap', images: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q'] }).ok, false)
 })
 
-test('a message to a durable hobkin carries the images attached for it', async () => {
+test('a message to a durable Hobkin carries the images attached for it', async () => {
   const hobkin = imageHobkin()
   const said: [string, Record<string, unknown>][] = []
   const hobkins = { say: async (id: string, args: Record<string, unknown>) => (said.push([id, args]), { started: true, queued: false, run: `hobkin:${id}:1` }) }

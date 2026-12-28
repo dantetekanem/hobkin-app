@@ -1310,7 +1310,7 @@
   }
 }
 
-/* A quick link to ask hobkin about one item: the agent's periwinkle, so it reads as talking to it. */
+/* A quick link to ask Hobkin about one item: the agent's periwinkle, so it reads as talking to it. */
 .rv-ask-link {
   background: color-mix(in oklab, var(--hb-code) 14%, transparent);
   color: var(--hb-code-fg);

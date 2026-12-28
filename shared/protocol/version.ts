@@ -1,4 +1,4 @@
-/** What a copy of hobkin run from git knows of its version and the newest one on GitHub (`077-new-version`). */
+/** What a copy of Hobkin run from git knows of its version and the newest one on GitHub (`077-new-version`). */
 export interface VersionStatus {
   /** This copy's version: its package.json as it is on disk. Null when that cannot be read. */
   current: string | null
@@ -12,11 +12,11 @@ export interface VersionStatus {
   problem: string | null
   /** When the last look finished, as an ISO time, or null before the first. */
   checkedAt: string | null
-  /** The default branch of the copy's origin, where the newest version is, once hobkin looked. */
+  /** The default branch of the copy's origin, where the newest version is, once Hobkin looked. */
   branch: string | null
 }
 
-/** The agent Update opened to bring the copy up to date: a durable hobkin, already there when `already`. */
+/** The agent Update opened to bring the copy up to date: a durable Hobkin, already there when `already`. */
 export interface UpdateAgent {
   hobkin: string
   run: string | null

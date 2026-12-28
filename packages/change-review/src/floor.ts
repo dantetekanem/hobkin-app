@@ -70,7 +70,7 @@ function rowOf(input: FloorInput): Floor {
     const what = effect === 'data' ? 'data it writes, sends or keeps' : 'an interface other code uses'
     if (shown) return row(4, 'mid', `It changes ${what}, and a test goes through a request to it.`)
     const changes = `It changes ${what}, ${exposure === 'everyone' ? 'everyone runs it' : 'it takes effect at load'}`
-    if (proof === 'ci-passed') return row(4, 'mid', `${changes}, and tests passed in CI at this commit; hobkin did not run them.`)
+    if (proof === 'ci-passed') return row(4, 'mid', `${changes}, and tests passed in CI at this commit; Hobkin did not run them.`)
     if (proof === 'unknown') return row(4, 'mid', `${changes}, and its tests did not run here.`, { finding: { rule: 'tests-not-run', text: 'contract change, its tests did not run', by: 'floor' } })
     return row(4, 'mid', `${changes}, and no test goes through a request to it.`, { finding: { rule: 'contract-not-shown', text: 'contract change, not shown working', by: 'floor' } })
   }
@@ -79,8 +79,8 @@ function rowOf(input: FloorInput): Floor {
   if (MISSING_PROOF.has(proof) && input.runsInRequest !== false) {
     return row(5, 'mid', 'No test that ran shows these lines work.', { finding: { rule: 'not-shown-by-a-test', text: 'no test that ran shows the change', by: 'floor' } })
   }
-  // Tests ran in CI and passed: no test is missing, but hobkin did not see what they reach.
-  if (proof === 'ci-passed' && input.runsInRequest !== false) return row(5, 'mid', 'Tests passed in CI at this commit; hobkin did not run them, so which lines they reach is not shown.')
+  // Tests ran in CI and passed: no test is missing, but Hobkin did not see what they reach.
+  if (proof === 'ci-passed' && input.runsInRequest !== false) return row(5, 'mid', 'Tests passed in CI at this commit; Hobkin did not run them, so which lines they reach is not shown.')
   if (proof === 'isolated' && input.runsInRequest !== false) {
     return row(6, 'mid', 'Tests that call it directly fail without the change. No test goes through a request to it.', {
       finding: { rule: 'direct-tests-only', text: 'direct tests fail without the change; no request test goes through it', by: 'floor' },

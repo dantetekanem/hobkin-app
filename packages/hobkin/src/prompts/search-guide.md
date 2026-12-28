@@ -2,7 +2,7 @@
 
 ## Finding earlier work
 
-`qmd` searches what hobkin keeps: `memory.md`, every check's memory, `AGENTS.md`, each work mode project's `directions.md`, notes, learned lessons and the user's answers in Decisions and to your questions, not reports and not hobkin's memories, which `hobkin_recall` finds. Use it before redoing research, or when a request touches something from an earlier run:
+`qmd` searches what Hobkin keeps: `memory.md`, every check's memory, `AGENTS.md`, each work mode project's `directions.md`, notes, learned lessons and the user's answers in Decisions and to your questions, not reports and not Hobkin's memories, which `hobkin_recall` finds. Use it before redoing research, or when a request touches something from an earlier run:
 
 ```sh
 (cd /supplied/root/runtime && qmd search "a few plain words")

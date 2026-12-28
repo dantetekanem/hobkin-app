@@ -157,7 +157,7 @@ function Machines({ epoch, home }: { epoch: number; home: string }) {
               <div className="min-w-0">
                 <p className="font-medium break-all">{machine.name}</p>
                 <p className="break-all text-muted-foreground">
-                  {machine.destination ?? 'A worker on this Mac'} · {standing(machine)} · {machine.slots} {machine.slots === 1 ? 'slot' : 'slots'} · {machine.line ? `up to ${machine.line} waiting` : 'no waiting line'}{machine.version ? ` · hobkin ${machine.version}` : ''}
+                  {machine.destination ?? 'A worker on this Mac'} · {standing(machine)} · {machine.slots} {machine.slots === 1 ? 'slot' : 'slots'} · {machine.line ? `up to ${machine.line} waiting` : 'no waiting line'}{machine.version ? ` · Hobkin ${machine.version}` : ''}
                 </p>
               </div>
               {machine.destination && !machine.ready && !machine.revoked && !samePreview(machine) ? (

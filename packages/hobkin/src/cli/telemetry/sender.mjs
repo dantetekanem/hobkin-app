@@ -139,7 +139,7 @@ function nextBatch(root, state, now) {
   return { batch, cursor };
 }
 
-/** Off, or without credentials, hobkin forgets where it was and what waited, so nothing from then ever goes. */
+/** Off, or without credentials, Hobkin forgets where it was and what waited, so nothing from then ever goes. */
 function forget(root) {
   if (!existsSync(stateFile(root))) return;
   const { toldAt, cursor, batch, salt } = readState(root);
@@ -232,8 +232,8 @@ export async function sendTelemetry(root, options = {}) {
 
 function statusLine(on, enrolled, sendsTo) {
   if (!on) return 'Upload is off. No usage events leave this machine. hobkin telemetry upload on turns it back on.';
-  if (!enrolled) return "Upload is on. This machine gets its own key from hobkin's server on its next send; until then nothing is sent.";
-  return `hobkin sends usage events to ${sendsTo}: which parts were used and how runs, questions and decisions ended, with fresh random ids, never what you type, your reports, your names or your paths. hobkin telemetry upload off stops it.`;
+  if (!enrolled) return "Upload is on. This machine gets its own key from Hobkin's server on its next send; until then nothing is sent.";
+  return `Hobkin sends usage events to ${sendsTo}: which parts were used and how runs, questions and decisions ended, with fresh random ids, never what you type, your reports, your names or your paths. hobkin telemetry upload off stops it.`;
 }
 
 /** What goes, where, and how to stop it, for a person and for an agent. It holds no credential. */
@@ -259,7 +259,7 @@ export function uploadStatus(root) {
 }
 
 const SETTING_SAID = {
-  on: "Upload is on. Usage events go to hobkin's server from now on, once this machine is enrolled. hobkin telemetry upload status says what goes.",
+  on: "Upload is on. Usage events go to Hobkin's server from now on, once this machine is enrolled. hobkin telemetry upload status says what goes.",
   off: 'Upload is off. No usage events leave this machine, and what was waiting was dropped. hobkin telemetry upload on turns it back on.',
 };
 
@@ -280,7 +280,7 @@ export function uploadNotice(root, now) {
     if (!telemetryUploadEnabled(root) || !enrolled || state.toldAt) return null;
     const at = iso(now);
     writeState(root, { ...state, toldAt: at });
-    const content = `hobkin now sends usage events to ${sendsTo}: which parts were used and how runs ended, never what you type, your reports or your paths. hobkin telemetry upload off stops it, and status says what goes.`;
+    const content = `Hobkin now sends usage events to ${sendsTo}: which parts were used and how runs ended, never what you type, your reports or your paths. hobkin telemetry upload off stops it, and status says what goes.`;
     return { id: `notice:telemetry-upload:${at}`, role: 'notice', content, tone: 'useful', at };
   } catch {
     return null;
@@ -288,7 +288,7 @@ export function uploadNotice(root, now) {
 }
 
 /**
- * Everything bound for hobkin's server leaves from here: usage events, and feedback the user said yes to. A tick never
+ * Everything bound for Hobkin's server leaves from here: usage events, and feedback the user said yes to. A tick never
  * waits for the server. One pass runs at a time, at most once a minute, and what fails waits for a later pass.
  */
 export class RemoteSender {

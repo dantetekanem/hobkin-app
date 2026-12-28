@@ -52,7 +52,7 @@ interface BodyProps {
   /** What to say in place of a rating (`ratingGap`), or null when the change review has units. */
   gap: string | null
   graph: CardGraph
-  /** Sends words to the review's agent. Null where hobkin is not connected, as in a sample review. */
+  /** Sends words to the review's agent. Null where Hobkin is not connected, as in a sample review. */
   ask: ((text: string) => Promise<boolean>) | null
   actions: CardActions
   canOpenCode: boolean
@@ -531,7 +531,7 @@ function ModelRow({ model }: { model: ModelLine }) {
       data-model=""
       data-proof-from={from}
       aria-expanded={words === 'Close run'}
-      title={`${model.text}. hobkin ran this check itself. ${words === 'Close run' ? 'Open beside the review: press to close it (Esc).' : 'Opens it beside the review.'}`}
+      title={`${model.text}. Hobkin ran this check itself. ${words === 'Close run' ? 'Open beside the review: press to close it (Esc).' : 'Opens it beside the review.'}`}
       onClick={() => pressRow(store.getState(), run, from)}
     >
       {parts}

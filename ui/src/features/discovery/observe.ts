@@ -88,7 +88,7 @@ export function observeTips(c: TipContext): Opportunity[] {
       if (where === 'a review' || where === 'a review, outside the proof') return on('review')
       if (where === 'a proof run') return on('proof')
       if (where === "an agent's page") return on('agent')
-      if (where === "an agent's screen and hobkin's mind") return on('agent', 'mind')
+      if (where === "an agent's screen and Hobkin's mind") return on('agent', 'mind')
       return where === 'the message input' || where === 'a text field on macOS' || where === "the message input, or an agent's message box"
     })
     // Prefer the focus shortcut, then keys for the current feature over general shortcuts.

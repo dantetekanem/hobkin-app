@@ -21,7 +21,7 @@ function home(t) {
 
 const requestsIn = root => join(root, 'runtime', REVIEW_REQUESTS);
 
-/** A running hobkin whose host answers each review request with `answer`: by default, with the request it took. */
+/** A running Hobkin whose host answers each review request with `answer`: by default, with the request it took. */
 async function runningHobkin(t, root, answer = request => ({ ok: true, value: { took: request } })) {
   mkdirSync(join(root, 'runtime'), { recursive: true });
   const release = await lockfile.lock(join(root, 'runtime'), { stale: 300000 });
@@ -44,11 +44,11 @@ test('hobkin review takes its own words, so its JSON, or - for standard input, r
   assert.deepEqual([elsewhere.root, elsewhere.args], ['/tmp/home', ['show', '{"step": 2}']]);
 });
 
-test("outside a durable hobkin's turn it does nothing and says why", async t => {
+test("outside a durable Hobkin's turn it does nothing and says why", async t => {
   const root = home(t);
 
-  await assert.rejects(runReviewCommand(root, ['map', `{"id": "${REVIEW}"}`], { env: {} }), /only inside a durable hobkin's turn/);
-  await assert.rejects(runReviewCommand(root, ['map', `{"id": "${REVIEW}"}`], { env: { [TURN_TOKEN]: 'not-a-token' } }), /only inside a durable hobkin's turn/);
+  await assert.rejects(runReviewCommand(root, ['map', `{"id": "${REVIEW}"}`], { env: {} }), /only inside a durable Hobkin's turn/);
+  await assert.rejects(runReviewCommand(root, ['map', `{"id": "${REVIEW}"}`], { env: { [TURN_TOKEN]: 'not-a-token' } }), /only inside a durable Hobkin's turn/);
 
   assert.equal(existsSync(requestsIn(root)), false);
 });
@@ -64,7 +64,7 @@ test('an action it does not have, and arguments that are not one JSON object, ar
   assert.equal(existsSync(requestsIn(root)), false);
 });
 
-test("inside a turn it hands the running hobkin the turn's token, the command and its arguments, and prints the answer", async t => {
+test("inside a turn it hands the running Hobkin the turn's token, the command and its arguments, and prints the answer", async t => {
   const root = home(t);
   await runningHobkin(t, root);
   const note = { id: REVIEW, intent: 'comment', node: 'n1', text: 'It retries "forever", with no limit.' };

@@ -9,7 +9,7 @@ You are bringing one change's code up to date. Its branch has fallen behind the 
 - Merges into: {{base}}
 - {{pull}}
 
-What hobkin knew when you started: {{state}} Check it with git before you change anything. If the branch is not stale any more, say so and stop.
+What Hobkin knew when you started: {{state}} Check it with git before you change anything. If the branch is not stale any more, say so and stop.
 
 ## The job
 
@@ -44,9 +44,9 @@ It is pull request #{{number}} at {{address}}, written by {{author}}.
 <!-- no pull -->
 It is not a pull request.
 <!-- own -->
-This is hobkin's own finished change, and no pull request is open for it. Leave the branch refreshed in the repository on this Mac and push nothing. Say that it is local only.
+This is Hobkin's own finished change, and no pull request is open for it. Leave the branch refreshed in the repository on this Mac and push nothing. Say that it is local only.
 <!-- own with pull -->
-This is hobkin's own finished change, and its pull request is open. The user asked for this refresh, so push the branch with a plain `git push`. If the push needs force, or the tests fail, do not push: stop and ask the user here.
+This is Hobkin's own finished change, and its pull request is open. The user asked for this refresh, so push the branch with a plain `git push`. If the push needs force, or the tests fail, do not push: stop and ask the user here.
 <!-- mine -->
 This is the user's own pull request. The user asked for this refresh, so push the branch with a plain `git push`. If the push needs force, or the tests fail, do not push: stop and ask the user here.
 <!-- other -->

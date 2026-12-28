@@ -1,6 +1,6 @@
 /**
  * The review's own agent, as the window holds it (086-review-rework): which reviews have their agent open beside them,
- * which hobkin each one's agent is, and what the last ask to it did. The host keeps which hobkin is a review's
+ * which Hobkin each one's agent is, and what the last ask to it did. The host keeps which Hobkin is a review's
  * (`review.discuss`), across restarts. The window keeps only what it shows: a review whose agent the user opened shows
  * it again when they come back to the review, until the user explicitly closes it or a verdict ends it.
  */
@@ -9,7 +9,7 @@ import { useView } from '@/app/view-store.ts'
 import type { ConflictRequest } from '#shared/review/conflict.ts'
 import { reviewIdOf, targetOfReviewId } from '#shared/review/ids.ts'
 
-/** What `review.discuss` answers: the review's hobkin, and whether it was started, reopened, or told the words. */
+/** What `review.discuss` answers: the review's Hobkin, and whether it was started, reopened, or told the words. */
 export interface DiscussResult {
   hobkin: string
   started: boolean
@@ -22,7 +22,7 @@ export type DiscussCommand = (name: 'review.discuss', args: { id: string; text?:
 
 /** One review's agent, as the window last heard of it. */
 export interface ReviewAgent {
-  /** The durable hobkin that is the review's agent, once the host named it. */
+  /** The durable Hobkin that is the review's agent, once the host named it. */
   hobkin: string | null
   /** It shows beside the review. */
   open: boolean
@@ -91,7 +91,7 @@ export const agentShownFor = (review: string | null, agents: AgentState['agents'
 
 /**
  * Whether the window shows the open review with its agent beside it. The right side then grows over the whole chat, as
- * for a durable hobkin's split, and the chat steps out from under the agent (Canvas.tsx, ChatDim.tsx).
+ * for a durable Hobkin's split, and the chat steps out from under the agent (Canvas.tsx, ChatDim.tsx).
  */
 export function useAgentBesideReview(): boolean {
   const review = useView((view) => (view.screen === 'review' ? view.openReview : null))

@@ -8,7 +8,7 @@ import { runReport, saveReport } from '../src/cli/reports.mjs';
 import { startSession } from '../src/cli/session.mjs';
 import { takeSessionRequests } from '../src/cli/session-jobs.mjs';
 
-/** A home with one project folder per name, and a session started in each the way `hobkin session` starts one and hobkin takes it. */
+/** A home with one project folder per name, and a session started in each the way `hobkin session` starts one and Hobkin takes it. */
 async function sessionsIn(t, titles) {
   const root = mkdtempSync(join(tmpdir(), 'hobkin-handoff-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));

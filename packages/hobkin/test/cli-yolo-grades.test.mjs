@@ -23,11 +23,11 @@ test('YOLO mode weighs only grades recorded from Change Review at the change\'s 
   await survey(h);
   recordGrades(h.root, 'api', rated.id, { kind: 'bug-fix', scores: scored(), head: rated.head, base: git(h.checkouts.api, 'rev-parse', 'main') }, NOW);
 
-  assert.equal(whyOf(h, ownRun), 'its review has not rated it', 'hobkin\'s own scored run is not read');
+  assert.equal(whyOf(h, ownRun), 'its review has not rated it', 'Hobkin\'s own scored run is not read');
   assert.equal(whyOf(h, otherWay), 'its review has not rated it', 'a record written any other way is not read');
   assert.equal(whyOf(h, none), 'its review has not rated it');
   assert.equal(whyOf(h, rated), null);
-  assert.equal(readyItems(h.root).find(({ item }) => item === ownRun.id).review.rate, 10, 'the card still shows hobkin\'s own scores');
+  assert.equal(readyItems(h.root).find(({ item }) => item === ownRun.id).review.rate, 10, 'the card still shows Hobkin\'s own scores');
 
   const reports = await yoloPass(h.root, { now: NOW });
 

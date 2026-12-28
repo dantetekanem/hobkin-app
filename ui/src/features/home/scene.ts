@@ -19,12 +19,12 @@ function passage(detail: string | null, next: string | null): string | null {
 
 /**
  * A card's words, fitted to the stage's fixed text box so the buttons under it never move: its detail and next step
- * as one passage (or why the user is the one to decide, when it has neither), and its facts, hobkin's pick and the
+ * as one passage (or why the user is the one to decide, when it has neither), and its facts, Hobkin's pick and the
  * choices it will ask as short chips.
  */
 export function cardText(card: StackCard): CardText {
   const chips = card.facts.map(fact => `${fact.label} ${fact.value}`)
-  if (card.pick) chips.push(`hobkin suggests ${card.pick}`)
+  if (card.pick) chips.push(`Hobkin suggests ${card.pick}`)
   if (card.choices.length) chips.push(`You choose from: ${card.choices.join(' · ')}`)
 
   return {

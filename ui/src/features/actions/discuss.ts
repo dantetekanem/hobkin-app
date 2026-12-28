@@ -1,5 +1,5 @@
 /**
- * Discuss: any action item goes with the user's next message to hobkin, by its own identity, so hobkin can find it with
+ * Discuss: any action item goes with the user's next message to Hobkin, by its own identity, so Hobkin can find it with
  * its own tools and talk it over. It is added beside whatever the user is writing, the way a report is
  * (`../reports/reply.ts`), and it never sends, answers, approves or completes anything. Pure but for `discussItem`, so the
  * rules are tested without a window. Spec: 012-reports-actions.
@@ -16,7 +16,7 @@ const LONGEST_BODY = 24576
 const named = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0
 const clip = (text: string, most: number) => (text.length > most ? text.slice(0, most) : text)
 
-/** Where a decision came from, read off what hobkin files it for: the routine, the project and work item, the review, the queue. */
+/** Where a decision came from, read off what Hobkin files it for: the routine, the project and work item, the review, the queue. */
 function sourceOf(to: AnswerTo, branch: boolean): string[] {
   switch (to.kind) {
     case 'routine':
@@ -40,18 +40,18 @@ function sourceOf(to: AnswerTo, branch: boolean): string[] {
     case 'pickup':
       return Array.isArray(to.keys) && to.keys.some(named) ? [`Queue: ${to.keys.filter(named).join(', ')}`] : []
     default:
-      // Any other kind keeps hobkin's own record of where its answer goes, as it is.
+      // Any other kind keeps Hobkin's own record of where its answer goes, as it is.
       return Object.keys(to).length > 1 ? [`Filed for: ${JSON.stringify(to)}`] : []
   }
 }
 
-/** Which item it is, as hobkin holds it: a decision, a learning or project proposal, a work step, a report, or an entry in its waiting list. */
+/** Which item it is, as Hobkin holds it: a decision, a learning or project proposal, a work step, a report, or an entry in its waiting list. */
 function identityOf(row: WaitingRow): string[] {
   const { item, answers, opens } = row
   if (item) {
     return [
       `Decision: ${item.id}${item.answerTo ? ` (${item.answerTo.kind})` : ''}`,
-      ...(answers ? [] : ['Sample: this item is in this window only, and hobkin has no record of it.']),
+      ...(answers ? [] : ['Sample: this item is in this window only, and Hobkin has no record of it.']),
       ...(item.answerTo ? sourceOf(item.answerTo, row.branch) : []),
     ]
   }
@@ -64,15 +64,15 @@ function identityOf(row: WaitingRow): string[] {
 }
 
 /**
- * What goes with the next message for an item: its id and title, and words for hobkin that name it exactly and say all
- * its card says. The first line tells hobkin that talking about it answers nothing.
+ * What goes with the next message for an item: its id and title, and words for Hobkin that name it exactly and say all
+ * its card says. The first line tells Hobkin that talking about it answers nothing.
  */
 export function discussionOf(row: WaitingRow): ReplyTo {
   const asked = (row.item?.question ?? row.question.question).trim()
   const detail = row.item ? '' : (row.question.tldr?.trim() ?? '')
   const { recommended: pick, sure, reversible, defaultsAt } = row.question
   const why = (row.question.why ?? row.item?.why ?? '').trim()
-  const pickNote = sure ? `hobkin's pick, sure: ${sure}` : "hobkin's pick"
+  const pickNote = sure ? `Hobkin's pick, sure: ${sure}` : "Hobkin's pick"
   const choices = row.question.choices.map((choice) => (choice.value === pick ? `${choice.label} (${pickNote})` : choice.label))
   const body = [
     'The user wants to talk about this action item. Talking about it answers nothing: leave it open unless they ask you to answer it.',
@@ -84,7 +84,7 @@ export function discussionOf(row: WaitingRow): ReplyTo {
     ...(detail && detail !== asked ? [`Detail: ${detail}`] : []),
     ...(choices.length ? [`Choices: ${choices.join('; ')}`] : []),
     ...(reversible === undefined ? [] : [`Can be undone: ${reversible ? 'yes' : 'no'}`]),
-    ...(defaultsAt ? [`Takes hobkin's pick by itself at: ${defaultsAt}`] : []),
+    ...(defaultsAt ? [`Takes Hobkin's pick by itself at: ${defaultsAt}`] : []),
     ...(why ? [`Why: ${why}`] : []),
     ...(row.changed ? [`Changed: ${row.changed}`] : []),
     ...(row.at ? [`Filed: ${row.at}`] : []),

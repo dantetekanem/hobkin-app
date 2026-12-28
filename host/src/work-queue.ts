@@ -5,7 +5,7 @@ import { itemsReader, queueWithItems, type ItemOf } from './work-items.ts'
 import { queueRowOf } from './work.ts'
 
 /**
- * The queue's whole list, read from hobkin's own plan on the window's ask. hobkin's status sends its first fifty
+ * The queue's whole list, read from Hobkin's own plan on the window's ask. Hobkin's status sends its first fifty
  * waiting rows and every skipped one (`MAX_PLAN_SENT` in its `src/cli/work/commands.mjs`), so a longer queue reaches the
  * window cut short. This reads and changes nothing.
  */
@@ -16,10 +16,10 @@ export function wholeQueue(plan: Plan, itemOf: ItemOf): WholeQueue {
 }
 
 export interface QueueSeat {
-  /** hobkin's application, which holds the director that knows what runs now. Throws, with the reason, while it is not open in this host. */
+  /** Hobkin's application, which holds the director that knows what runs now. Throws, with the reason, while it is not open in this host. */
   app: () => object
   root: () => string
-  /** hobkin's plan, unless a test says otherwise. */
+  /** Hobkin's plan, unless a test says otherwise. */
   plan?: (root: string, outlook: Record<string, unknown>) => Plan
   itemOf?: ItemOf
 }

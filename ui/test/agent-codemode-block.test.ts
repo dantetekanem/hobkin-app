@@ -6,7 +6,7 @@ import { exchangeOf, pauseOf, stepsOf, type Step } from '../src/features/agent-a
 
 /**
  * A codemode script's tool calls belong to its block. Pi gives each call a script makes its own events with the
- * script's call id (`parentToolCallId`), and hobkin keeps it as the entry's `parent`.
+ * script's call id (`parentToolCallId`), and Hobkin keeps it as the entry's `parent`.
  */
 
 const script = (state: ActivityEntry['state'] = 'completed', extra: Partial<ActivityEntry> = {}): ActivityEntry => ({

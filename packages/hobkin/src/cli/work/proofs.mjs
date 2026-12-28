@@ -9,7 +9,7 @@ import { gitOrNothing, noteReadFailed } from './tree.mjs';
 /**
  * TLA+ models as work mode reads them (_specs/050-tla-proofs). A model lives in its project at `_specs/tla/<area>/<Machine>.tla`, and its `\* models:`
  * comments name the files it models. Only the `hobkin proof check` process writes a run, as `<home>/proofs/<id>/result.json`: this file only
- * reads runs and matches them to a commit. hobkin's own checks start in `proof-checks.mjs`.
+ * reads runs and matches them to a commit. Hobkin's own checks start in `proof-checks.mjs`.
  */
 
 const SPECS_FOLDER = '_specs/tla';
@@ -490,7 +490,7 @@ export function modelFacts(runs, { slug, head, specs = [] }) {
 export const changeModels = (root, slug, unit = {}) => (unit.models?.length ? modelFacts(readRuns(root), { slug, head: unit.sha, specs: unit.models }) : []);
 
 /**
- * The latest run of one spec as the default branch has it: a run made for no item, at any commit of that same spec, such as hobkin's weekly
+ * The latest run of one spec as the default branch has it: a run made for no item, at any commit of that same spec, such as Hobkin's weekly
  * recheck or the look's own check. `runs` is newest first, as `readRuns` reads them.
  */
 export function latestMainRun(runs, { slug, spec, sha256 }) {

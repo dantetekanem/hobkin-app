@@ -51,7 +51,7 @@ export function findTheme(history: ThemeHistory, style: AppearanceStyle): KeptTh
 }
 
 /**
- * Keeps a theme hobkin made and wears it. Colors already kept wear that theme where it is, taking a new name or words
+ * Keeps a theme Hobkin made and wears it. Colors already kept wear that theme where it is, taking a new name or words
  * when they come. New colors go first, and the oldest goes when that makes more than `KEPT_THEMES_MAX`.
  */
 export function keepTheme(
@@ -104,7 +104,7 @@ export function forgetTheme(history: ThemeHistory, id: string, { showing }: { sh
   return { worn: history.worn === id ? null : history.worn, themes: history.themes.filter((theme) => theme.id !== id) }
 }
 
-/** What the window and hobkin read. `showing` is true only while a kept theme is on. */
+/** What the window and Hobkin read. `showing` is true only while a kept theme is on. */
 export function keptThemes(history: ThemeHistory, showing: boolean): KeptThemes {
   return { themes: history.themes, worn: history.worn, showing: showing && history.worn !== null }
 }
@@ -113,7 +113,7 @@ export function encodeThemeHistory(history: ThemeHistory): string {
   return `${JSON.stringify({ version: 1, worn: history.worn, themes: history.themes }, null, 2)}\n`
 }
 
-/** One kept theme from the file, checked as strictly as a theme from hobkin, or null when any part of it is not. */
+/** One kept theme from the file, checked as strictly as a theme from Hobkin, or null when any part of it is not. */
 function decodeTheme(value: unknown): KeptTheme | null {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
   const entry = value as Record<string, unknown>

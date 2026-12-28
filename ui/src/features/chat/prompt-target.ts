@@ -57,7 +57,7 @@ export interface PromptTarget {
   send: (queue?: SendQueue) => void
   /** Control+Option+P: back to where the words were written, as they are. */
   back: () => void
-  /** A durable hobkin started with `text` as its first message. */
+  /** A durable Hobkin started with `text` as its first message. */
   handedOff: (text: string) => void
   /** The main chat's drafts. An agent's message has none: it lives in its box. */
   drafts: PromptDrafts | null
@@ -119,7 +119,7 @@ export function chatEditorEnter(press: EnterPress, context: EditorSendContext): 
   return (press.ctrl && press.meta ? editorSendKey(press, context) : null) ?? editorEnter(press)
 }
 
-/** The agent's box shortcuts, except Enter adds a line, Control+Enter or Command+Enter sends normally, and Shift+Control+Enter starts a durable hobkin. */
+/** The agent's box shortcuts, except Enter adds a line, Control+Enter or Command+Enter sends normally, and Shift+Control+Enter starts a durable Hobkin. */
 export function agentEditorEnter(press: EnterPress, context: EditorSendContext): PromptEnter | null {
   if (editorEnter(press) === 'durable') return 'durable'
   if (!press.meta && !press.ctrl && !press.alt) return null
@@ -169,7 +169,7 @@ export function agentTarget(box: AgentBox, close: () => void): PromptTarget {
     },
     back: close,
     handedOff: (text) => {
-      // Gone with the new hobkin, unless other words came into the box meanwhile. Its images stay: hobkin.start takes none.
+      // Gone with the new Hobkin, unless other words came into the box meanwhile. Its images stay: hobkin.start takes none.
       box.setText((now) => (now === text ? '' : now))
       close()
     },

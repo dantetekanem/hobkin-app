@@ -141,7 +141,7 @@ test('a theme saved before the list existed joins it, and a damaged list never s
   assert.deepEqual((await start()).kept().themes.map(({ name }) => name), ['Hiking', null], 'the next theme writes a sound list again')
 })
 
-test('hobkin lists the kept themes with their dates and puts one back on from the chat', async (t) => {
+test('Hobkin lists the kept themes with their dates and puts one back on from the chat', async (t) => {
   const { start } = home(t)
   const appearance = await start()
   const handlers = {

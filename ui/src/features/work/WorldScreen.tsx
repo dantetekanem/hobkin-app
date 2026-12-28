@@ -17,7 +17,7 @@ export function WorldScreen() {
   useStops(root)
   const { work } = useWorkView()
   const { metrics } = useWorkMetrics(30)
-  // A durable hobkin is the user's own and no work of hobkin's, so the map leaves it out (034-durable-hobkins).
+  // A durable Hobkin is the user's own and no work of Hobkin's, so the map leaves it out (034-durable-hobkins).
   const listed = useRunningAgents()
   const agents = useMemo(() => listed.filter(agent => !agent.durable), [listed])
   const home = useHost(state => state.home)

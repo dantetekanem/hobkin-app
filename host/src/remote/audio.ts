@@ -169,7 +169,7 @@ export class RelayAudioSession {
     this.#clear()
     this.#o.sendBinary(this.#o.cipher.seal(1, this.#o.codec === 'pcm16' ? 0x27 : 0x2b, Buffer.alloc(0)))
   }
-  /** Sends a piece of hobkin's voice that fits one frame, and names the frame. Throws when the session is over. */
+  /** Sends a piece of Hobkin's voice that fits one frame, and names the frame. Throws when the session is over. */
   play(pcm: Uint8Array): FrameId {
     this.#channel.check()
     this.upstreamAudio(pcm)

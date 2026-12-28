@@ -17,14 +17,14 @@ import { StateSync } from '../src/state-sync.ts'
 import { homeEvidence, workFrom, workHandlers, type WorkApp } from '../src/work.ts'
 import { afterTest, Client, hostFor, temporaryDirectory } from './support.ts'
 
-/** Stands in for hobkin's application: it writes down every work action it is asked for, and answers as told. */
+/** Stands in for Hobkin's application: it writes down every work action it is asked for, and answers as told. */
 function fakeHobkin(answers: Record<string, (...args: unknown[]) => unknown> = {}) {
   const calls: unknown[][] = []
   const app: WorkApp = {
     workAction: async (...args: unknown[]) => {
       calls.push(args)
       const answer = answers[String(args[0])]
-      return answer ? answer(...args.slice(1)) : { ok: true, message: `hobkin did ${String(args[0])}.` }
+      return answer ? answer(...args.slice(1)) : { ok: true, message: `Hobkin did ${String(args[0])}.` }
     },
     refresh: async () => {
       calls.push(['refresh'])
@@ -35,7 +35,7 @@ function fakeHobkin(answers: Record<string, (...args: unknown[]) => unknown> = {
 
 const handlersOf = (app: WorkApp, root = '/nowhere') => workHandlers({ app: () => app, root: () => root })
 
-/** hobkin's work status as its snapshot carries it, with only what a test needs to say. */
+/** Hobkin's work status as its snapshot carries it, with only what a test needs to say. */
 const status = (rest: Record<string, unknown> = {}) => ({
   enabled: true,
   folder: '/Users/someone/code',
@@ -52,7 +52,7 @@ const status = (rest: Record<string, unknown> = {}) => ({
   ...rest,
 })
 
-/** A finished change as hobkin lists it under `waiting.branches`: one row of its `readyItems` or `pullRequestRows`. */
+/** A finished change as Hobkin lists it under `waiting.branches`: one row of its `readyItems` or `pullRequestRows`. */
 const change = (slug: string, item: string, title: string, rest: Record<string, unknown> = {}) => ({
   slug,
   project: slug,
@@ -93,7 +93,7 @@ const branches = [
   change('billing-api', 'f6f6f6', 'Patch the webhook retry', { grade: 'P0' }),
 ]
 
-test("a finished change carries when hobkin last wrote its item, as the ready row has it, and none from a row without one", () => {
+test("a finished change carries when Hobkin last wrote its item, as the ready row has it, and none from a row without one", () => {
   const written = change('storefront', 'a1a1a1', 'Fix the login redirect loop')
   const neverWritten = change('billing-api', 'b2b2b2', 'Round invoices once', { at: null })
 
@@ -162,14 +162,14 @@ test('a layer that waits for the one under it has no merge among its choices, an
   assert.throws(() => assert.equal(observed, true), { name: 'AssertionError' })
 })
 
-test('scores hobkin keeps from Change Review are not shown as a run of hobkin’s own', () => {
+test('scores Hobkin keeps from Change Review are not shown as a run of Hobkin’s own', () => {
   const score = { score: 9, evidence: 'The spec fails without the change.' }
   const review = { kind: 'bug-fix', rate: 9, scores: { coverage: score, proof: score, safety: score, visibility: score, rollback: score }, floors: [], head: 'a'.repeat(40) }
-  const rows = [change('shop', 'a1a1a1', 'Graded by the review', { review: { ...review, by: 'change-review' } }), change('shop', 'b2b2b2', 'Scored by hobkin before', { review })]
+  const rows = [change('shop', 'a1a1a1', 'Graded by the review', { review: { ...review, by: 'change-review' } }), change('shop', 'b2b2b2', 'Scored by Hobkin before', { review })]
 
   const work = workFrom({ work: status(), waiting: { branches: rows } })!
 
-  // `needs` rides on the card's scores for the review host: hobkin's own ratings, when the scores are a run of its own.
+  // `needs` rides on the card's scores for the review host: Hobkin's own ratings, when the scores are a run of its own.
   const scoringOf = (item: string) => work.finished.flatMap(({ changes }) => changes).find((card) => card.key === `shop:${item}`)!.scoring as { rate: number; needs?: { by: string } } | null
   assert.equal(scoringOf('a1a1a1')?.needs, undefined)
   assert.equal(scoringOf('b2b2b2')?.needs?.by, 'hobkin')
@@ -195,7 +195,7 @@ test('a stack stands whole in the group its bottom layer is in, and its waiting 
   assert.equal(work.finished.filter(({ changes }) => changes.length === 0).length, 0, 'a group left with nothing is not sent')
 })
 
-test('a waiting layer whose bottom is in no group stays where hobkin put it', () => {
+test('a waiting layer whose bottom is in no group stays where Hobkin put it', () => {
   const stack = { id: 'gone00', layer: 2, of: 2, name: null, below: 'gone00', base: 'abc1234' }
 
   const work = workFrom({ work: status(), waiting: { branches: [change('shop', 'b2b2b2', 'Second', { gap: 'stacked', stack })] } })!
@@ -203,11 +203,11 @@ test('a waiting layer whose bottom is in no group stays where hobkin put it', ()
   assert.deepEqual(work.finished.map(({ name, changes }) => [name, changes.length]), [['needs', 1]])
 })
 
-test('finished changes keep hobkin\'s groups and reasons', () => {
+test('finished changes keep Hobkin\'s groups and reasons', () => {
   const work = workFrom({ work: status(), waiting: { branches } })
   assert.ok(work)
 
-  // hobkin's own grouping of the rows its Decisions shows: approval rows, the most urgent first.
+  // Hobkin's own grouping of the rows its Decisions shows: approval rows, the most urgent first.
   const approval = branches.filter(({ gap }) => gap !== 'elsewhere').toSorted((first, second) => Number(first.grade.slice(1)) - Number(second.grade.slice(1)))
   const expected = approvalGroups(approval).map(({ name, rows }) => ({ name, keys: rows.map(({ slug, item }) => `${slug}:${item}`) }))
   assert.deepEqual(
@@ -226,7 +226,7 @@ test('finished changes keep hobkin\'s groups and reasons', () => {
   assert.match(card('billing-api:b2b2b2').reason, /3 behind|behind/)
   assert.equal(work.finished.find(({ name }) => name === 'needs')!.action, null, 'only the user can act on what needs them, one card at a time')
 
-  // What each card offers, in hobkin's order: the merge first, its review first when a review rated it risky, a rebase instead of a merge when it conflicts.
+  // What each card offers, in Hobkin's order: the merge first, its review first when a review rated it risky, a rebase instead of a merge when it conflicts.
   assert.deepEqual(card('storefront:a1a1a1').choices.map(({ value }) => value), ['merge', 'diff', 'review', 'decline'])
   assert.deepEqual(card('billing-api:b2b2b2').choices.map(({ value }) => value), ['refreshMerge', 'diff', 'review', 'decline'])
   assert.deepEqual(card('storefront:c3c3c3').choices.map(({ value }) => value), ['rebase', 'diff', 'review', 'decline'])
@@ -244,7 +244,7 @@ test('a group action lists its targets before acting', async () => {
   const work = workFrom({ work: status(), waiting: { branches } })!
   const ready = work.finished.find(({ name }) => name === 'merge')!
   assert.equal(ready.action?.label, `Merge all ${ready.changes.length}`)
-  // The page the user says yes to lists every title it acts on, in the order they go, as hobkin's own page does.
+  // The page the user says yes to lists every title it acts on, in the order they go, as Hobkin's own page does.
   const rows = ready.changes.map(({ key }) => branches.find(({ slug, item }) => `${slug}:${item}` === key)!)
   assert.deepEqual(ready.action?.plan, groupPlan('merge', rows))
   assert.deepEqual(
@@ -265,7 +265,7 @@ test('a group action lists its targets before acting', async () => {
   assert.deepEqual(result, { ok: true, value: { message: told[2]!.line, lines: [told[0]!.line, told[1]!.line] } })
 })
 
-test('queue actions call hobkin\'s work actions', async () => {
+test('queue actions call Hobkin\'s work actions', async () => {
   const { app, calls } = fakeHobkin()
   const handlers = handlersOf(app)
   const key = 'item:storefront:a1a1a1'
@@ -278,10 +278,10 @@ test('queue actions call hobkin\'s work actions', async () => {
   ])
   const refused = await runCommand(handlers, 'work.queue', { row: key, action: 'delete' })
   assert.equal(!refused.ok && refused.error.code, 'invalid-arguments')
-  assert.equal(calls.length, 3, 'nothing else reached hobkin')
+  assert.equal(calls.length, 3, 'nothing else reached Hobkin')
 })
 
-test('done clears a work item through hobkin\'s own done action', async () => {
+test('done clears a work item through Hobkin\'s own done action', async () => {
   const { app, calls } = fakeHobkin({ done: () => ({ ok: true, message: '"Refresh jsdom" is done.' }) })
   const result = await runCommand(handlersOf(app), 'work.change', { slug: 'rpsleague', item: 'b94256', action: 'done' })
   assert.deepEqual(result, { ok: true, value: { message: '"Refresh jsdom" is done.' } })
@@ -317,7 +317,7 @@ test('native finished actions fence the projected row and owner before and durin
   }
 })
 
-test('merge passes hobkin\'s refusal through', async () => {
+test('merge passes Hobkin\'s refusal through', async () => {
   const refusal = '"Move the cart into one module" conflicts with main, so nothing changed. Send an agent back to rebase it.'
   const { app, calls } = fakeHobkin({
     merge: (slug) => {
@@ -328,11 +328,11 @@ test('merge passes hobkin\'s refusal through', async () => {
   const handlers = handlersOf(app)
 
   const refused = await runCommand(handlers, 'work.change', { slug: 'storefront', item: 'c3c3c3', action: 'merge', head: 'c3c3c3c' })
-  assert.deepEqual(refused, { ok: false, error: { code: 'failed', message: refusal } }, "hobkin's own words, as they are")
+  assert.deepEqual(refused, { ok: false, error: { code: 'failed', message: refusal } }, "Hobkin's own words, as they are")
   const merged = await runCommand(handlers, 'work.change', { slug: 'billing-api', item: 'b2b2b2', action: 'merge', head: 'b2b2b2b' })
   assert.deepEqual(merged, { ok: true, value: { message: 'Merged "Round invoices once" into main on billing-api. Nothing was pushed.' } })
 
-  // Each choice is hobkin's own, at the commit the card showed.
+  // Each choice is Hobkin's own, at the commit the card showed.
   await runCommand(handlers, 'work.change', { slug: 'docs-site', item: 'd4d4d4', action: 'merge-pr', head: 'd4d4d4d' })
   await runCommand(handlers, 'work.change', { slug: 'billing-api', item: 'b2b2b2', action: 'refresh-merge' })
   await runCommand(handlers, 'work.change', { slug: 'storefront', item: 'c3c3c3', action: 'ask', note: 'Keep the old cart for one release.' })
@@ -367,14 +367,14 @@ test('turning work mode on starts nothing', { timeout: 40000 }, async (t) => {
   await client.live()
   await client.until(() => workOf(client)?.enabled === false, 'work mode, off')
 
-  // hobkin's own switch, from a folder with nothing in it.
+  // Hobkin's own switch, from a folder with nothing in it.
   const folder = temporaryDirectory(t)
   assert.deepEqual(await client.run('work.mode', { on: true, folder }), { enabled: true })
   await client.until(() => workOf(client)?.enabled === true, 'work mode, on')
   assert.equal(workOf(client)?.autoPick, false, 'only what the user starts runs')
   assert.equal(workOf(client)?.folder, folder)
 
-  // hobkin plans once a second. After a few of its ticks no work has started, not even the look for projects.
+  // Hobkin plans once a second. After a few of its ticks no work has started, not even the look for projects.
   await pause(3000)
   const started = (client.view.snapshot.runs ?? []).filter((run) => run.state === 'running' && run.work)
   assert.deepEqual(started, [])
@@ -387,12 +387,12 @@ test('turning work mode on starts nothing', { timeout: 40000 }, async (t) => {
 })
 
 test('project settings round trip', async (t) => {
-  // hobkin's own store in a home of the test's, with one project taken. Nothing here runs git.
+  // Hobkin's own store in a home of the test's, with one project taken. Nothing here runs git.
   const root = temporaryDirectory(t)
   const folder = join(root, 'code', 'storefront')
   mkdirSync(folder, { recursive: true })
   const { slug } = chooseProject(root, folder, 'important')
-  // hobkin's `workAction` for these keys, as its application has them.
+  // Hobkin's `workAction` for these keys, as its application has them.
   const { app, calls } = fakeHobkin({
     priority: (project, value) => setProjectPriority(root, String(project), String(value)),
     prs: (project, value) => setProjectPrMode(root, String(project), String(value)),
@@ -446,7 +446,7 @@ test('projects show their state, and a proposal is answered as in the terminal',
     work.projects.map(({ state, slug }) => `${state} ${slug}`),
     ['chosen storefront', 'chosen docs-site', 'proposed billing-api', 'proposed design-kit', 'skipped labs', 'dropped old-site'],
   )
-  // How much of a project's work has merged is hobkin's own count, and a project that says none has none.
+  // How much of a project's work has merged is Hobkin's own count, and a project that says none has none.
   const counted = workFrom({ work: status({ projects: [{ ...projects[3]!, merged: 7 }, projects[1]!] }), waiting: null })!
   assert.deepEqual(counted.projects.map(({ slug, merged }) => [slug, merged]), [['storefront', 7], ['docs-site', 0]])
 
@@ -466,13 +466,13 @@ test('projects show their state, and a proposal is answered as in the terminal',
 })
 
 test('agents at once round trip', async (t) => {
-  // hobkin's own store in a home of the test's.
+  // Hobkin's own store in a home of the test's.
   const root = temporaryDirectory(t)
   const { app, calls } = fakeHobkin()
   const handlers = handlersOf(app, root)
   const reported = async () => workFrom({ work: await runWorkCommand(root, []), waiting: null })!.agentsAllowed
 
-  assert.equal(await reported(), 2, "hobkin's own default")
+  assert.equal(await reported(), 2, "Hobkin's own default")
 
   const set = await runCommand(handlers, 'work.agents', { agents: 4 })
 
@@ -482,7 +482,7 @@ test('agents at once round trip', async (t) => {
   assert.deepEqual(calls, [['refresh']])
 
   assert.deepEqual(await runCommand(handlers, 'work.agents', { agents: 100 }), { ok: true, value: { agents: 100 } })
-  assert.equal(await reported(), 100, "hobkin's most")
+  assert.equal(await reported(), 100, "Hobkin's most")
   assert.equal(workFrom({ work: await runWorkCommand(root, []), waiting: null })!.maxAgents, 100)
 
   const tooMany = await runCommand(handlers, 'work.agents', { agents: 101 })
@@ -490,23 +490,23 @@ test('agents at once round trip', async (t) => {
   assert.equal(await reported(), 100)
 })
 
-test("when work mode runs fewer agents than the user chose, the window gets hobkin's reason, and none otherwise", () => {
+test("when work mode runs fewer agents than the user chose, the window gets Hobkin's reason, and none otherwise", () => {
   const held = workFrom({ work: status({ agents: 1, agentsAllowed: 8, subscription: { known: false, windows: [] } }), waiting: null })!
   const free = workFrom({ work: status({ agents: 8, agentsAllowed: 8, subscription: { known: true, windows: [] } }), waiting: null })!
   const unread = workFrom({ work: status(), waiting: null })!
 
   assert.equal(held.agentsHeld, 'Subscription: not known yet, so one agent runs at a time.')
   assert.equal(free.agentsHeld, null)
-  assert.equal(unread.agentsHeld, null, 'a hobkin that sends no reading holds nothing back')
+  assert.equal(unread.agentsHeld, null, 'a Hobkin that sends no reading holds nothing back')
 })
 
-test("the daily budget is hobkin's own, and a change of it is saved where work mode reads it", async (t) => {
+test("the daily budget is Hobkin's own, and a change of it is saved where work mode reads it", async (t) => {
   const root = temporaryDirectory(t)
   const { app, calls } = fakeHobkin()
   const handlers = handlersOf(app, root)
   const reported = async () => workFrom({ work: await runWorkCommand(root, []), waiting: null })!
 
-  assert.deepEqual([(await reported()).dailyTokens, (await reported()).tokensToday], [100_000_000, 0], "hobkin's default and nothing used")
+  assert.deepEqual([(await reported()).dailyTokens, (await reported()).tokensToday], [100_000_000, 0], "Hobkin's default and nothing used")
   assert.deepEqual([workFrom({ work: status(), waiting: null })!.dailyTokens, workFrom({ work: status(), waiting: null })!.tokensToday], [null, null], 'a host that reports none is unknown')
 
   const set = await runCommand(handlers, 'work.tokens', { tokens: 40_000_000 })
@@ -520,7 +520,7 @@ test("the daily budget is hobkin's own, and a change of it is saved where work m
   assert.equal((await reported()).dailyTokens, 40_000_000)
 })
 
-/** hobkin's runs as its snapshot lists them: its own conversation, a work agent, a routine, and one that has finished. */
+/** Hobkin's runs as its snapshot lists them: its own conversation, a work agent, a routine, and one that has finished. */
 const RUNS: RunSummary[] = [
   { id: 'main', title: 'Conversation', state: 'running', kind: 'main' },
   { id: 'work:storefront:do:1', title: 'Fix the login redirect loop', state: 'running', kind: 'background', scheduleId: 'work.storefront.do', work: { slug: 'storefront', lane: 'do', item: 'a1a1a1' } },
@@ -529,7 +529,7 @@ const RUNS: RunSummary[] = [
 ]
 
 /**
- * Stands in for hobkin's application for its agents: its work actions, its `kill`, and its runner's `message_check`,
+ * Stands in for Hobkin's application for its agents: its work actions, its `kill`, and its runner's `message_check`,
  * which reaches only the running jobs that take messages (`reachable`, by schedule). Each call is written down.
  */
 function fakeAgents({ reachable = [] as string[] } = {}) {
@@ -580,7 +580,7 @@ test('stopping an agent ends its run as stopped', async () => {
   assert.equal((await runCommand(handlers, 'agent.stop', { run: 'work:storefront:do:1', how: 'not-approved' })).ok, true)
   // A routine is cancelled, as k does on a job.
   assert.deepEqual(await runCommand(handlers, 'agent.stop', { run: 'once:recap' }), { ok: true, value: { message: 'Stopped "Morning recap".' } })
-  // One that has finished, and hobkin's own conversation, are nothing to stop here.
+  // One that has finished, and Hobkin's own conversation, are nothing to stop here.
   assert.deepEqual(await runCommand(handlers, 'agent.stop', { run: 'old' }), { ok: false, error: { code: 'unavailable', message: 'It had already finished, so nothing was stopped.' } })
   assert.equal((await runCommand(handlers, 'agent.stop', { run: 'main' })).ok, false)
   assert.deepEqual(calls, [
@@ -591,7 +591,7 @@ test('stopping an agent ends its run as stopped', async () => {
 })
 
 test('a message to a running agent is queued as steering, and refused once it finished', async () => {
-  // Today hobkin's runner takes messages for the routines it runs, and not yet for work agents (proposed hobkin change 03).
+  // Today Hobkin's runner takes messages for the routines it runs, and not yet for work agents (proposed Hobkin change 03).
   const today = fakeAgents({ reachable: ['morning-recap'] })
   const noteId = '00000000-0000-4000-8000-000000000001'
   assert.deepEqual(await runCommand(today.handlers, 'agent.say', { run: 'once:recap', text: 'Keep it to the calendar.', noteId }), { ok: true, value: { queued: true } })
@@ -599,7 +599,7 @@ test('a message to a running agent is queued as steering, and refused once it fi
   assert.equal((await runCommand(today.handlers, 'agent.say', { run: 'once:recap', text: 'Invalid', noteId: 'not-a-uuid' })).ok, false)
 
   const workAgent = await runCommand(today.handlers, 'agent.say', { run: 'work:storefront:do:1', text: 'Keep the old cart for one release.' })
-  assert.deepEqual(workAgent, { ok: false, error: { code: 'unavailable', message: 'hobkin cannot pass a message to this agent while it runs.' } })
+  assert.deepEqual(workAgent, { ok: false, error: { code: 'unavailable', message: 'Hobkin cannot pass a message to this agent while it runs.' } })
   assert.equal(today.calls.filter(([, request]) => (request as { message?: string }).message === 'Keep the old cart for one release.').length, 0, 'nothing was sent')
 
   // With work agents taking messages, the same words go to the work agent's run.
@@ -633,9 +633,9 @@ test('job activity is forwarded and kept', () => {
   const keeper = new ActivityKeeper({ most: 2 })
   const pass = (jobActivity: Record<string, unknown[]>) => keeper.keep({ jobActivity, runs: [] }).jobActivity
 
-  assert.deepEqual(pass({ a: [tool('1', 'running')] }), { a: [tool('1', 'running')] }, 'what hobkin sends goes on as it is')
+  assert.deepEqual(pass({ a: [tool('1', 'running')] }), { a: [tool('1', 'running')] }, 'what Hobkin sends goes on as it is')
   assert.deepEqual(pass({ a: [tool('1', 'done')], b: [tool('2', 'running')] }), { a: [tool('1', 'done')], b: [tool('2', 'running')] })
-  // hobkin drops a job's activity once it ends. Its last steps stay, so its canvas can still be read.
+  // Hobkin drops a job's activity once it ends. Its last steps stay, so its canvas can still be read.
   assert.deepEqual(pass({ b: [tool('2', 'done')] }), { a: [tool('1', 'done')], b: [tool('2', 'done')] })
   assert.deepEqual(pass({ c: [tool('3', 'running')] }), { a: [tool('1', 'done')], b: [tool('2', 'done')], c: [tool('3', 'running')] })
   // Only the newest that ended are kept.

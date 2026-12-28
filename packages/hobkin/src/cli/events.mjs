@@ -18,7 +18,7 @@ function keepNewestMonths(folder) {
 }
 
 /**
- * What happened in hobkin, for anyone asking later, and it never leaves this machine. Any process can append. The owner reads it once a day for its own failures and once a week for the review.
+ * What happened in Hobkin, for anyone asking later, and it never leaves this machine. Any process can append. The owner reads it once a day for its own failures and once a week for the review.
  * Facts only: ids, counts, durations, statuses, tones, moods, routine ids, project slugs and item ids. Nothing an agent or a person wrote.
  */
 export function recordEvent(root, type, facts = {}, now = Date.now()) {
@@ -67,7 +67,7 @@ export function recordPresence(root, { lastSeenAt, seenAt }) {
 
 const runFacts = ({ id, kind, work, scheduleId, harnessId }) => ({ id, kind, ...(work?.item && harnessId ? { harnessId } : {}), lane: work?.lane, routine: scheduleId, project: work?.slug, item: work?.item });
 
-// A limit is the provider saying stop, which says nothing about hobkin, and a routine's failure has only its error to show it. `undefined` leaves the fact out.
+// A limit is the provider saying stop, which says nothing about Hobkin, and a routine's failure has only its error to show it. `undefined` leaves the fact out.
 function hitLimit({ status, result, error }) {
   if (status !== 'failed') return undefined;
   if (result?.usageLimit) return true;

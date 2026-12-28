@@ -19,7 +19,7 @@ import type { ClaudeTier, ClaudeTiers } from '../tiers/claude-code.ts'
 import { effectiveTier, type TiersView } from '../tiers/host-tiers.ts'
 
 /**
- * What the New hobkin sheet offers and when it may start one, and how a durable hobkin's page names what it runs on.
+ * What the New Hobkin sheet offers and when it may start one, and how a durable Hobkin's page names what it runs on.
  * Pure, so the rules are tested without a window or a host. See _specs/034-durable-hobkins.
  */
 
@@ -137,7 +137,7 @@ const validAntigravityModel = (value: unknown): string | undefined =>
   typeof value === 'string' && ANTIGRAVITY_MODEL_PATTERN.test(value) ? value : undefined
 
 /**
- * Where Claude Code's model and effort start: what the last Claude hobkin used, else the Claude Code tile's own settings,
+ * Where Claude Code's model and effort start: what the last Claude Hobkin used, else the Claude Code tile's own settings,
  * whose effort that follows the tier is Claude Code's default here. A kept choice it no longer has falls back the same way.
  */
 export function claudeStart(last: KeptClaude | null | undefined, tile: KeptClaude | null | undefined): ClaudeChoice {
@@ -147,7 +147,7 @@ export function claudeStart(last: KeptClaude | null | undefined, tile: KeptClaud
   }
 }
 
-/** Where Antigravity's model and effort start: last Antigravity hobkin, else the Antigravity tile's own settings. */
+/** Where Antigravity's model and effort start: last Antigravity Hobkin, else the Antigravity tile's own settings. */
 export function antigravityStart(
   last: KeptAntigravity | null | undefined,
   tile: KeptAntigravity | null | undefined,
@@ -164,7 +164,7 @@ export function antigravityStart(
 }
 
 /**
- * Where Custom's model and thinking start: what the last Custom hobkin used while Pi still offers that model,
+ * Where Custom's model and thinking start: what the last Custom Hobkin used while Pi still offers that model,
  * keeping its thinking level (clamped to what the model supports, without silently re-enabling Persistent),
  * else Pi's first model with the remembered thinking level (when non-persistent) or its default.
  */
@@ -226,7 +226,7 @@ export function engineOffers({
 /** What `hobkin.start` takes for the choice, or null when it cannot run: Custom with no model, or one Pi does not reach now. */
 export function engineOf(choice: EngineChoice | null, models: readonly ModelChoice[], offers: readonly EngineOffer[] = []): HobkinEngine | null {
   if (!choice) return null
-  // The tier on Pi, whatever it sends hobkin's agents to.
+  // The tier on Pi, whatever it sends Hobkin's agents to.
   if (choice.kind === 'autoresearch') return { kind: 'tier', tier: choice.tier }
   if (choice.kind === 'tier') {
     const offer = offers.find((row): row is TierOffer => row.kind === 'tier' && row.tier === choice.tier)
@@ -258,9 +258,9 @@ export function choiceForOffer(
   rememberedPi?: Extract<EngineChoice, { kind: 'pi' }> | null,
 ): EngineChoice {
   if (offer.kind === 'tier') return { kind: 'tier', tier: offer.tier }
-  // Claude Code keeps the model and effort already chosen, or starts on what the last Claude hobkin used.
+  // Claude Code keeps the model and effort already chosen, or starts on what the last Claude Hobkin used.
   if (offer.kind === 'claude') return current.kind === 'claude' ? current : { kind: 'claude' }
-  // Antigravity keeps the model and effort already chosen, or starts on what the last Antigravity hobkin used.
+  // Antigravity keeps the model and effort already chosen, or starts on what the last Antigravity Hobkin used.
   if (offer.kind === 'antigravity') return current.kind === 'antigravity' ? current : { kind: 'antigravity' }
   // Autoresearch keeps its tier, or starts on the tier already chosen, else Mid.
   if (offer.kind === 'autoresearch') return current.kind === 'autoresearch' ? current : { kind: 'autoresearch', tier: current.kind === 'tier' ? current.tier : 'mid' }
@@ -310,8 +310,8 @@ export interface FolderOffer {
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
 
 /**
- * The folders a durable hobkin may work in: the user's home, then each project hobkin knows that has a folder on this Mac,
- * in hobkin's order. `projects` is the snapshot's own work list, which carries each project's path; a dropped project is
+ * The folders a durable Hobkin may work in: the user's home, then each project Hobkin knows that has a folder on this Mac,
+ * in Hobkin's order. `projects` is the snapshot's own work list, which carries each project's path; a dropped project is
  * left out, and so is one known only by its remote.
  */
 export function folderOffers(projects: readonly unknown[] | undefined): FolderOffer[] {
@@ -353,7 +353,7 @@ export function startArgs({ cwd, engine, choice, text }: StartForm): CommandArgs
   return { cwd, engine, ...selection, ...(words ? { text: words } : {}) }
 }
 
-/** What a durable hobkin runs on, in a few words. */
+/** What a durable Hobkin runs on, in a few words. */
 export function engineLabel(engine: HobkinEngine, models: readonly ModelChoice[] = []): string {
   if (engine.kind === 'tier') {
     const base = TIER_INFO[engine.tier].label

@@ -27,7 +27,7 @@ export function reviewTallyOf(list: ReviewList | null): ReviewTally | null {
 /** Finished changes waiting for the user's yes or no now: every card in every group, as the header counts them. */
 export const waitingNow = (work: WorkState): number => work.finished.reduce((sum, group) => sum + group.changes.length, 0)
 
-/** Of those, the ones no group's yes takes: hobkin's "Needs you" and what runs left for the user. */
+/** Of those, the ones no group's yes takes: Hobkin's "Needs you" and what runs left for the user. */
 export const needsYouNow = (work: WorkState): number =>
   work.finished
     .filter(({ name }) => name === 'needs' || name === 'left')
@@ -35,7 +35,7 @@ export const needsYouNow = (work: WorkState): number =>
 
 /**
  * When the change that has waited longest was last written (`FinishedChange.at`), in milliseconds, or null unless every
- * waiting change says it: a host older than the time sends none. hobkin writes an item again for a review's scores, a
+ * waiting change says it: a host older than the time sends none. Hobkin writes an item again for a review's scores, a
  * note or a refresh, so the time can be later than the finish, and the wait it gives can read shorter, never longer.
  */
 export function oldestAtOf(work: Pick<WorkState, 'finished'>): number | null {

@@ -13,7 +13,7 @@ const TITLE: Readonly<Record<Tone, string>> = { ok: '', live: '', quiet: '', war
 const DOT: Readonly<Record<Tone, string>> = { ok: 'bg-ok-fg', live: 'pf-pulse bg-sun', quiet: 'bg-muted-foreground', warn: 'bg-warn-fg', bad: 'bg-bad-fg' }
 const SAMPLE = 'This is sample data, so nothing runs.'
 
-/** What hobkin said to the last press, and whether it was a refusal. */
+/** What Hobkin said to the last press, and whether it was a refusal. */
 interface Said {
   text: string
   refused: boolean
@@ -21,7 +21,7 @@ interface Said {
 
 /**
  * A project's models on the YOLO page (050-tla-proofs, screen 4), the readiness part YOLO mode needs to hold: how each
- * state machine's model stands on the default branch, as hobkin's latest run of it says. A model with a run opens it,
+ * state machine's model stands on the default branch, as Hobkin's latest run of it says. A model with a run opens it,
  * and can be checked again; one nothing checked offers nothing to press. A project with no model shows nothing: the
  * part does not apply to it.
  */
@@ -42,7 +42,7 @@ export function ProjectModels({ models, live }: { models: readonly ModelFact[]; 
   )
 }
 
-/** One model: its file, which opens its run, how it stands, hobkin's line for it, and Check again where a run can be repeated. */
+/** One model: its file, which opens its run, how it stands, Hobkin's line for it, and Check again where a run can be repeated. */
 function ModelRow({ row, siblings, live }: { row: FactRow; siblings: readonly string[]; live: boolean }) {
   const [busy, setBusy] = useState(false)
   const [said, setSaid] = useState<Said | null>(null)
@@ -94,7 +94,7 @@ function ModelRow({ row, siblings, live }: { row: FactRow; siblings: readonly st
 
 /**
  * Setup is available only when TLC is missing. The separate, trusted confirmation downloads the pinned tools
- * into hobkin's home. Opening this page or inspecting its controls never requests setup.
+ * into Hobkin's home. Opening this page or inspecting its controls never requests setup.
  */
 export function ProofSetup({ live }: { live: boolean }) {
   const { proofs } = useProofRuns()
@@ -121,7 +121,7 @@ export function ProofSetup({ live }: { live: boolean }) {
     }
   }
 
-  const words = tools.java ? 'Model checks need TLC. Set up downloads the pinned tla2tools.jar into hobkin’s home and checks it.' : 'Model checks need Java 11 or newer, and this Mac has none. hobkin installs nothing by itself.'
+  const words = tools.java ? 'Model checks need TLC. Set up downloads the pinned tla2tools.jar into Hobkin’s home and checks it.' : 'Model checks need Java 11 or newer, and this Mac has none. Hobkin installs nothing by itself.'
   return (
     <div className="grid min-h-[60px] grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-2xl bg-surface px-4 py-2.5">
       <p role={said?.refused ? 'alert' : undefined} className={cn('line-clamp-2 text-[12.5px] leading-[18px]', said?.refused ? 'text-bad-fg' : 'text-muted-foreground')}>

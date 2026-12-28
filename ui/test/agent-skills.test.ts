@@ -4,7 +4,7 @@ import type { ActivityEntry } from '#shared/protocol/activity.ts'
 import { skillsOf } from '../src/features/agent-activity/skills.ts'
 import { stepsOf, type Step } from '../src/features/agent-activity/steps.ts'
 
-// Entries as hobkin keeps them (src/cli/job-activity.mjs): the arguments as indented JSON, the result's text only. A run on
+// Entries as Hobkin keeps them (src/cli/job-activity.mjs): the arguments as indented JSON, the result's text only. A run on
 // Claude Code reaches them with Claude Code's own tool names and inputs (host/src/claude-code/stream.ts).
 const call = (id: string, name: string, args: object, output: string, state: ActivityEntry['state'] = 'completed'): ActivityEntry => ({
   id: `tool:${id}`,
@@ -17,7 +17,7 @@ const call = (id: string, name: string, args: object, output: string, state: Act
 
 const SKILLS = '/Users/someone/.pi/agent/skills'
 
-/** hobkin's tool: its result starts with the skill's name and folder. An unknown name is refused with the names it can load. */
+/** Hobkin's tool: its result starts with the skill's name and folder. An unknown name is refused with the names it can load. */
 function loadSkill(id: string, name: string, state: ActivityEntry['state'] = 'completed'): ActivityEntry {
   const loaded = `${name}\n${SKILLS}/${name}\n\nThe instructions.`
   const refused = `Unknown skill "${name}". Skills you can load: humanizer, agentic-search`

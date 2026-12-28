@@ -11,10 +11,10 @@ import { hereOf, useCanvasBoards } from './store.ts'
 
 /**
  * What the canvas's controls do, for the menu's canvas group, the frame's keys and the shell's Escape alike
- * (`040-canvas-board`). Each acts on one owner's canvas: `main`, or a durable hobkin's id.
+ * (`040-canvas-board`). Each acts on one owner's canvas: `main`, or a durable Hobkin's id.
  */
 
-/** The commands act on the main hobkin's canvas with no `hobkin`, and on a durable hobkin's with its id. */
+/** The commands act on the main Hobkin's canvas with no `hobkin`, and on a durable Hobkin's with its id. */
 export const ownerArgs = (owner: string): { hobkin?: string } => (owner === MAIN_CANVAS ? {} : { hobkin: owner })
 
 /** What the host says of `owner`'s canvas now, or null before it has said. */
@@ -31,7 +31,7 @@ export function canvasNow(owner: string): CanvasState | null {
 
 const withHost = () => hasHost(hostStore.getState())
 
-/** Closes `owner`'s canvas here at once and tells the host, which closes it for its hobkin too. */
+/** Closes `owner`'s canvas here at once and tells the host, which closes it for its Hobkin too. */
 export function closeCanvas(owner: string): void {
   useCanvasBoards.getState().closeHere(owner, hostCanvasOf(owner))
   if (withHost()) void runCommand('canvas.close', ownerArgs(owner)).catch(() => {})
@@ -39,7 +39,7 @@ export function closeCanvas(owner: string): void {
 
 /**
  * Escape in a canvas: it closes, and the keyboard goes to its agent. The main canvas goes back to the place it was
- * opened over, with the keyboard in the message input; a durable hobkin's split undoes, with it in the page's talk box.
+ * opened over, with the keyboard in the message input; a durable Hobkin's split undoes, with it in the page's talk box.
  */
 export function closeCanvasFromKeys(owner: string): void {
   closeCanvas(owner)

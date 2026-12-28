@@ -183,14 +183,14 @@ test('without a phone nothing is taken, and what was held is over', async (t) =>
   assert.deepEqual(words(), [])
 })
 
-test('what is held outlives a restart of hobkin, and is over after twelve hours', async (t) => {
+test('what is held outlives a restart of Hobkin, and is over after twelve hours', async (t) => {
   const before = mac(t)
   await before.notices.tell(deploy, 'The deploy failed.')
   const after = mac(t, { root: before.root, start: before.at.now + HOUR })
   after.at.phone = undefined
   after.at.locked = true
   await after.notices.look()
-  assert.deepEqual(after.words(), [], 'hobkin does not know yet whether Remote is on')
+  assert.deepEqual(after.words(), [], 'Hobkin does not know yet whether Remote is on')
   after.at.phone = phone
   await after.notices.look()
   await quiet()

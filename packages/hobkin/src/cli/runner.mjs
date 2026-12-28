@@ -235,7 +235,7 @@ function runsOfRoutines(index) {
 }
 const runsOfRoutine = (index, id) => runsOfRoutines(index).get(id) ?? [];
 
-/** How many ordinary checks are running: background runs that are neither Work's nor a durable hobkin's. */
+/** How many ordinary checks are running: background runs that are neither Work's nor a durable Hobkin's. */
 function runningCheckCount(index) {
   if (!runningChecks.has(index)) {
     const running = Object.values(index.runs).filter(run => run.kind === 'background' && run.status === 'running' && !run.work && !run.hobkin);
@@ -406,7 +406,7 @@ export class HobkinRunner {
 
   /**
    * How many places are taken, for a run that was asked for and waits for one. Work runs have their own pool, and a
-   * durable hobkin's turn is the user's, so neither takes a place. Nor does a living job while it sits idle between
+   * durable Hobkin's turn is the user's, so neither takes a place. Nor does a living job while it sits idle between
    * turns (072-jobs-live-until-done). A routine's run at its own time takes one while it works, though it waited for none.
    */
   scheduledJobCount(state) {
@@ -576,7 +576,7 @@ export class HobkinRunner {
     const previous = history[0];
     const decide = hobkinCommand(this.root, `decide routine ${schedule.id}`);
     const action = hobkinCommand(this.root, `action routine ${schedule.id}`);
-    // hobkin's shared memories, as an index in the request and with tools to read one whole and suggest one (057-shared-memory).
+    // Hobkin's shared memories, as an index in the request and with tools to read one whole and suggest one (057-shared-memory).
     const memories = keepsMemories(this.root);
     const memoryTree = formatMemoryTreeSummary(this.root, { private: false, maxBytes: 1200, recall: 'hobkin_recall', now: this.now() });
     const completionMarker = completionMarkerFor(schedule);
@@ -1030,7 +1030,7 @@ export class HobkinRunner {
 
   /**
    * What the user added to a run while it worked stays on the run's record, so its page shows it again after a reload, a
-   * restart or leaving the page (021-agent-rendering, 034-durable-hobkins): the note's id, its words, when hobkin took it,
+   * restart or leaving the page (021-agent-rendering, 034-durable-hobkins): the note's id, its words, when Hobkin took it,
    * how it waits for the turn, how many images went with it, and once the turn read it in, when. Only a note the window
    * sent has an id, so a message from the main agent or a schedule's wake is never kept as the user's. The images are not
    * kept. A note given back unread leaves the record, as it leaves the page. A run with no record keeps nothing, and a
@@ -1057,12 +1057,12 @@ export class HobkinRunner {
     }).catch(() => {});
   }
 
-  /** What the user added to a run while it worked, as its record keeps it, for the run's page. None for a run hobkin does not know. */
+  /** What the user added to a run while it worked, as its record keeps it, for the run's page. None for a run Hobkin does not know. */
   async notesOf(runId) {
     return copyJson((await this.readDoc()).runs[runId]?.notes ?? []);
   }
 
-  /** A note's receipt goes on its run's record as well, so it still reads as read once hobkin has let its own go. Nothing waits for it. */
+  /** A note's receipt goes on its run's record as well, so it still reads as read once Hobkin has let its own go. Nothing waits for it. */
   keepReceipt(runId, noteId, at) {
     this.runtime.change(state => {
       const note = state.runs[runId]?.notes?.find(each => each.noteId === noteId);
@@ -1071,7 +1071,7 @@ export class HobkinRunner {
   }
 
   /**
-   * The running checks a message can reach. A durable hobkin's turn is the user's alone, so only its own page reaches it
+   * The running checks a message can reach. A durable Hobkin's turn is the user's alone, so only its own page reaches it
    * (`hobkins.mjs`), never the main agent's tool.
    */
   async reachableRuns(durable) {

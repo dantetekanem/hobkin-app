@@ -11,5 +11,5 @@ function clientVersion(): string | null {
   }
 }
 
-/** Client-owned generation, not the separately versioned hobkin core or the model it asks. */
+/** Client-owned generation, not the separately versioned Hobkin core or the model it asks. */
 export const CLIENT_PRODUCER_VERSION = clientVersion()

@@ -56,7 +56,7 @@ function toolFor() {
   return { appearance, tool, changes: () => changes }
 }
 
-test('hobkin sets the app theme through the client tool', async () => {
+test('Hobkin sets the app theme through the client tool', async () => {
   const { appearance, tool, changes } = toolFor()
   const listed = JSON.parse((await tool.execute('1', { action: 'list' })).content[0]!.text) as { name: string }[]
   assert.ok(listed.some(({ name }) => name === 'appearance.set'))
@@ -69,14 +69,14 @@ test('hobkin sets the app theme through the client tool', async () => {
   assert.ok(appearance.state!.id > first, 'every request is new, so the window applies it once')
 })
 
-test('a palette the window would refuse is refused with the reason, so hobkin can retry', async () => {
+test('a palette the window would refuse is refused with the reason, so Hobkin can retry', async () => {
   const { appearance, tool } = toolFor()
   await assert.rejects(tool.execute('1', { action: 'run', name: 'appearance.set', args: { palette: { ...MATRIX, text: '#0a1a0d' } } }), /Text on the background is .* to 1/)
   await assert.rejects(tool.execute('2', { action: 'run', name: 'appearance.set', args: { palette: { ...MATRIX, accent: 'green' } } }), Error)
   assert.equal(appearance.state, null)
 })
 
-test('hobkin puts the app back on a built-in theme, and a restart does not bring the custom one back', async () => {
+test('Hobkin puts the app back on a built-in theme, and a restart does not bring the custom one back', async () => {
   const root = mkdtempSync(join(tmpdir(), 'theme-use-'))
   try {
     const data = join(root, 'admitted')

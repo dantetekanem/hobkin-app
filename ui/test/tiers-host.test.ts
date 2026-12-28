@@ -14,7 +14,7 @@ const HOST: HostTiers = {
   review: { reviewer: 'max', quick: 'mid' },
 }
 
-/** What the window showed before hobkin answered. */
+/** What the window showed before Hobkin answered. */
 const SHOWN: TiersView = {
   config: { lead: { model: 'openai/window', effort: 'low' }, tiers: { fast: null, mid: null, high: null, max: null } },
   review: DEFAULT_REVIEW_TIERS,
@@ -22,7 +22,7 @@ const SHOWN: TiersView = {
   checks: null,
 }
 
-test("hobkin's tiers become the window's: a tier with a model of its own keeps it, and one that follows is unset", () => {
+test("Hobkin's tiers become the window's: a tier with a model of its own keeps it, and one that follows is unset", () => {
   const view = fromHost(HOST, SHOWN)
 
   assert.deepEqual(view.config, {
@@ -30,11 +30,11 @@ test("hobkin's tiers become the window's: a tier with a model of its own keeps i
     tiers: { fast: null, mid: null, high: { model: 'anthropic/deep', effort: 'high' }, max: { model: 'anthropic/deep', effort: 'xhigh' } },
   })
   assert.deepEqual(view.review, { reviewer: 'max', quick: 'mid' })
-  assert.deepEqual(view.follows, { fast: 'background', mid: 'main', high: 'main', max: 'main' }, 'a tier with its own model would follow by hobkin’s rule')
+  assert.deepEqual(view.follows, { fast: 'background', mid: 'main', high: 'main', max: 'main' }, 'a tier with its own model would follow by Hobkin’s rule')
   assert.deepEqual(view.checks, { model: 'openai/quick', effort: 'low' }, 'a tier that follows the checks says what they run with')
 })
 
-test('a lead hobkin has no model for keeps the lead the window shows', () => {
+test('a lead Hobkin has no model for keeps the lead the window shows', () => {
   const view = fromHost({ ...HOST, lead: { model: null, effort: 'high' } }, SHOWN)
 
   assert.deepEqual(view.config.lead, SHOWN.config.lead)
@@ -76,7 +76,7 @@ test('a tier shows its own setting, the lead it follows, or the checks it follow
   assert.deepEqual(shownTier(draft, 'high'), { model: 'anthropic/deep', effort: 'high', follows: null })
   assert.deepEqual(shownTier(draft, 'mid'), { model: 'openai/next', effort: 'high', follows: 'main' }, 'it follows the lead in the draft')
   assert.deepEqual(shownTier(draft, 'fast'), { model: 'openai/quick', effort: 'low', follows: 'background' })
-  assert.deepEqual(shownTier({ ...draft, checks: null }, 'fast'), { model: null, effort: null, follows: 'background' }, 'checks hobkin has not named')
+  assert.deepEqual(shownTier({ ...draft, checks: null }, 'fast'), { model: null, effort: null, follows: 'background' }, 'checks Hobkin has not named')
 })
 
 test('a tier that takes a model of its own starts from what it runs with, or from the lead when that is not known', () => {
@@ -97,7 +97,7 @@ test('a model is named by Pi, then by its id, and no model is the default or the
 })
 
 test('a tier that follows says whose model it follows', () => {
-  assert.deepEqual(followsWords('main'), { follows: 'Follows hobkin', follow: 'Follow hobkin' })
+  assert.deepEqual(followsWords('main'), { follows: 'Follows Hobkin', follow: 'Follow Hobkin' })
   assert.deepEqual(followsWords('background'), { follows: 'Follows checks', follow: 'Follow checks' })
 })
 

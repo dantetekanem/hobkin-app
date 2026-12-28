@@ -48,7 +48,7 @@ const sampleItems: ListedActionItem[] = [
     question: 'Pay the monthly hydro bill before Friday.',
     choices: [
       { value: 'done', label: 'Done' },
-      { value: 'hobkin', label: 'Do it with hobkin' },
+      { value: 'hobkin', label: 'Do it with Hobkin' },
       { value: 'drop', label: 'Not doing it' },
     ],
     recommended: null,
@@ -66,7 +66,7 @@ const sampleItems: ListedActionItem[] = [
     question: 'Pay quarterly water bill.',
     choices: [
       { value: 'done', label: 'Done' },
-      { value: 'hobkin', label: 'Do it with hobkin' },
+      { value: 'hobkin', label: 'Do it with Hobkin' },
       { value: 'drop', label: 'Not doing it' },
     ],
     recommended: null,

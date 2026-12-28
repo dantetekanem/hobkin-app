@@ -30,7 +30,7 @@ import { antigravityTurnTiming, type AntigravityTurnFacts, type AntigravityTurnT
  * Runs one Hobkin agent turn on Antigravity CLI (`agy acp`, Agent Client Protocol v1 over stdio JSON-RPC).
  *
  * Key invariants (`092-antigravity-cli`):
- * - Durable hobkins run bypassed (`--dangerously-skip-permissions`), reuse their warm `agy acp` process
+ * - Durable Hobkins run bypassed (`--dangerously-skip-permissions`), reuse their warm `agy acp` process
  *   via `KeptAcpSessions` between turns, and fall back to `session/resume` across restarts.
  * - `_meta.antigravity.systemPrompt.append` is sent ONLY on fresh `session/new`, NEVER mutated on
  *   `session/resume` or reused warm sessions, preserving prompt-cache prefixes so turns are never rebilled.
@@ -44,7 +44,7 @@ export interface AntigravityHarnessRequest {
   prompt: string
   images?: ImageContent[]
   sessionFile: string
-  /** Session ID returned by an earlier turn of a durable hobkin. */
+  /** Session ID returned by an earlier turn of a durable Hobkin. */
   resume?: string
   quotaSession?: string
   quotaModel?: string
@@ -85,9 +85,9 @@ export interface AntigravityRunSetup {
   title: string
   directions: string
   ask: Ask
-  /** Whether this turn belongs to a durable hobkin (eligible for warm ACP session pooling). */
+  /** Whether this turn belongs to a durable Hobkin (eligible for warm ACP session pooling). */
   durable?: boolean
-  /** Warm ACP session pool for durable hobkins. */
+  /** Warm ACP session pool for durable Hobkins. */
   kept?: KeptAcpSessions
   /** Subagent tracker projecting `invoke_subagent` / `swarm` into `snapshot.teamsAgents`. */
   subagents?: AntigravitySubagents
@@ -529,7 +529,7 @@ async function runTurn(
     }
   }
 
-  // Try reusing a warm `agy acp` process for durable hobkins (0 spawn latency + warm prompt cache!).
+  // Try reusing a warm `agy acp` process for durable Hobkins (0 spawn latency + warm prompt cache!).
   const kept = recoveryPrompt === null && setup.durable && request.resume && setup.kept
     ? setup.kept.take(request.sessionFile, {
         sessionId: request.resume,
@@ -652,7 +652,7 @@ async function runTurn(
       if (method !== 'session/request_permission' && method !== 'elicitation/create') {
         throw Error(`Unsupported ACP client method: ${method}`)
       }
-      // In bypassed mode (durable hobkins or "Everything"), auto-approve any permission prompt that still arrives.
+      // In bypassed mode (durable Hobkins or "Everything"), auto-approve any permission prompt that still arrives.
       if (method === 'session/request_permission' && settings.permissions === 'all') {
         return autoApproveAcpPermission(params)
       }

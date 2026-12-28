@@ -61,7 +61,7 @@ test('a change at a newer commit shows the older rating marked older with both c
   assert.equal(both.state, 'rated')
   assert.equal(both.older, undefined)
 
-  // hobkin's own scored run is no rating of the change review, and is not shown as one.
+  // Hobkin's own scored run is no rating of the change review, and is not shown as one.
   assert.equal(ratingOf(facts({ needs: [needs({ by: 'hobkin' })] })).state, 'waits')
 })
 

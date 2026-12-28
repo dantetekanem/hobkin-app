@@ -5,7 +5,7 @@ import { agoWords, schedulesIn, type SchedulePlace } from './schedules.ts'
  * Each run of an agent's schedules in that agent's conversation (`056-agent-schedules`): one quiet row at the moment it
  * ended, in order with the rest, that says what ran, how it ended, how long it took and whether it woke the agent.
  * Runs in a row that ended the same way fold into one row that counts them, so a check every two minutes for hours is
- * one row until something else happens. The runs are hobkin's (`schedule.runs`), so they are there after a reload.
+ * one row until something else happens. The runs are Hobkin's (`schedule.runs`), so they are there after a reload.
  * Pure, so the rules are tested without a window.
  */
 

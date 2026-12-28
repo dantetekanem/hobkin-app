@@ -12,7 +12,7 @@
 
 ## Outcome
 
-The whole app can be used without touching the mouse. The message input is home. From there, keys walk the canvas menu, enter the agents, open the lists and step into the canvas, and Escape always leads back. The keys follow what the user already does in Pi and in hobkin's terminal app. The mouse keeps working for everything.
+The whole app can be used without touching the mouse. The message input is home. From there, keys walk the canvas menu, enter the agents, open the lists and step into the canvas, and Escape always leads back. The keys follow what the user already does in Pi and in Hobkin's terminal app. The mouse keeps working for everything.
 
 ## Decisions
 
@@ -34,14 +34,14 @@ The whole app can be used without touching the mouse. The message input is home.
   | Anywhere | Cmd+P, Cmd+Y | Projects, History |
   | Anywhere | Cmd+comma, Cmd+I | Settings, Integrations. The same key closes them |
   | Anywhere | Cmd+K | The command list: every command by name, with its keys |
-  | Anywhere, no dialog open | Cmd+N | The New hobkin sheet: a durable hobkin the user talks to directly (`034-durable-hobkins`) |
+  | Anywhere, no dialog open | Cmd+N | The New Hobkin sheet: a durable Hobkin the user talks to directly (`034-durable-hobkins`) |
   | Anywhere | Escape | One step back toward the message input |
   | Agents list | Down, Up | Move. The canvas follows the selection |
   | Agents list | Enter | Open the agent with the keyboard in its input |
   | Agents list, walked from an agent's page | Shift+Enter | Put the selected agent on the screen beside the page open before the walk (`091-agents-in-a-grid`) |
   | Agent's input | Enter, Escape | Send to the agent, go back onto it in the list |
   | An agent's screen, Hobkin's mind | Control+O | Open every block of the steps, and close them all again |
-  | Anywhere in the window while an agent's page is open | Control+X or Control+W | End the agent: the first press asks, as End does, and a second ends a durable hobkin or force stops a run (`034-durable-hobkins`) |
+  | Anywhere in the window while an agent's page is open | Control+X or Control+W | End the agent: the first press asks, as End does, and a second ends a durable Hobkin or force stops a run (`034-durable-hobkins`) |
   | Agents list | `i`, `x` | Interrupt the agent's running tool command, stop the agent |
   | Agents list | Escape, or Up from the first | Back to the input. The canvas returns to what it showed |
   | The edge of the agents list | Up, Down, Home, End | Show a row more or a row less, the four rows it starts with, or the most it can |
@@ -56,8 +56,8 @@ The whole app can be used without touching the mouse. The message input is home.
 - The veil's selected row is state, not focus. Its keys therefore work whether it was opened by key or by click.
 - A line under the chat names the keys that matter where the keyboard is now.
 - The keyboard position is always visible: a filled row, a ring, or the caret.
-- Keys are commands from the registry of `013-hobkin-access`, so hobkin can press them too and the command list can show them.
-- Control+X is the way out of an agent's page, and it always asks first (the user, 2026-11-13). It is End on every agent's page, which ends a durable hobkin and force stops a run, and the key and End share one ask, so they confirm each other. This replaces Force Stop on a run's page (2026-11-25, the user: "i want to keep ^X on both, actually, the UI of durable is much better, that should be the only UI", then "and just "End" is better"). hobkin records the stop as the user's, Chat shows it in one line, and the main agent reads it with the user's next message. Only a job started with a wake gets a turn of its own for it. A durable hobkin's turn is not told, as before.
+- Keys are commands from the registry of `013-hobkin-access`, so Hobkin can press them too and the command list can show them.
+- Control+X is the way out of an agent's page, and it always asks first (the user, 2026-11-13). It is End on every agent's page, which ends a durable Hobkin and force stops a run, and the key and End share one ask, so they confirm each other. This replaces Force Stop on a run's page (2026-11-25, the user: "i want to keep ^X on both, actually, the UI of durable is much better, that should be the only UI", then "and just "End" is better"). Hobkin records the stop as the user's, Chat shows it in one line, and the main agent reads it with the user's next message. Only a job started with a wake gets a turn of its own for it. A durable Hobkin's turn is not told, as before.
 
 ## Out of scope
 
@@ -84,11 +84,11 @@ The whole app can be used without touching the mouse. The message input is home.
 - A16. Cmd+G opens the question of the next agent that waits for the user in the question sheet (022), the same sheet Action Items uses: its choices, the one it recommends, and room to type. With nobody waiting the key is left alone. Cmd+U stays the message input's (attach).
 - A17. An Escape that nothing used leaves a screen that is open only for now, even from the message input: a review returns to the screen that opened it, with the keyboard there; Integrations returns to Settings, and Settings to the screen under it. Editors, completion lists and overlays get Escape first. On a menu screen Escape takes the keyboard home.
 - A18. Cmd+R reloads the window from anywhere, also from a dialog, and the app reopens on the screen it showed.
-- A19. Cmd+N opens the New hobkin sheet from any screen and any zone, and does nothing while a dialog or a screen's own panel has the keyboard.
-- A20. While an agent's page is on screen, a durable hobkin's or a run's, regardless of keyboard focus (including drafts, dialogs and the Mac window's embedded canvas), Control+X asks in place to end it, as a click on End does, and a second press ends it: a durable hobkin ends, a run is force stopped (A23). The key and End share one ask, so either confirms the other, and Escape takes it back. A held key never confirms. It does nothing on any other screen (2026-11-25, one End for every agent).
+- A19. Cmd+N opens the New Hobkin sheet from any screen and any zone, and does nothing while a dialog or a screen's own panel has the keyboard.
+- A20. While an agent's page is on screen, a durable Hobkin's or a run's, regardless of keyboard focus (including drafts, dialogs and the Mac window's embedded canvas), Control+X asks in place to end it, as a click on End does, and a second press ends it: a durable Hobkin ends, a run is force stopped (A23). The key and End share one ask, so either confirms the other, and Escape takes it back. A held key never confirms. It does nothing on any other screen (2026-11-25, one End for every agent).
 - A21. Control+Option+S opens Nerd stats from any screen and any zone, matched by where S sits whatever character it types, and with the same guard as Control+Option+P: a dialog over the window keeps it. While the panel is open the same key closes it.
-- A22. A key that opens something closes it again, putting the keyboard back where it was: Command+Y closes History, Command+K closes the spotlight, Command+N the New hobkin sheet, Control+Option+P the prompt editor with its draft kept, and Control+Option+S Nerd stats. Command+J, Command+comma and Command+I already did. Every other key inside a dialog stays the dialog's own.
-- A23. On a run's page (a work agent, a delegated job, a routine run), End's second press, by click or Control+X, force stops the run and leaves its page when the host confirms closure. End is off and the key does nothing once the run has finished or can no longer be forced, and nothing while it is being forced. End on a durable hobkin's page ends the hobkin itself, never only its turn (2026-11-25, replacing the run's Force Stop question).
+- A22. A key that opens something closes it again, putting the keyboard back where it was: Command+Y closes History, Command+K closes the spotlight, Command+N the New Hobkin sheet, Control+Option+P the prompt editor with its draft kept, and Control+Option+S Nerd stats. Command+J, Command+comma and Command+I already did. Every other key inside a dialog stays the dialog's own.
+- A23. On a run's page (a work agent, a delegated job, a routine run), End's second press, by click or Control+X, force stops the run and leaves its page when the host confirms closure. End is off and the key does nothing once the run has finished or can no longer be forced, and nothing while it is being forced. End on a durable Hobkin's page ends the Hobkin itself, never only its turn (2026-11-25, replacing the run's Force Stop question).
 - A24. ⌃X shows on End and on End it on every agent's page, and in the keys list. No control says Force Stop (2026-11-25).
 
 ## Proof
@@ -116,12 +116,12 @@ Full conformance is not established: A2 and A15 conflict with current Control+Ta
 - A16. `ui/test/keys.test.ts` › "command g goes to an agent that is waiting for the user, and is left alone when none is"; `ui/test/asking.test.ts`
 - A17. `ui/test/keys.test.ts` › "escape that nothing used leaves a screen that is open only for now"; `ui/test/overlays.test.ts` covers review origins and nested return paths. One-shot Lightpanda verified Escape from chat returning Review to Action Items with canvas focus.
 - A18. `ui/test/keys.test.ts` › "command r reloads the window from anywhere, also from a dialog"
-- A19. `ui/test/keys.test.ts` › "Command+N opens the New hobkin sheet"
-- A20. `ui/test/keys.test.ts` › "Control+X is End on every agent page: once it asks, twice it ends a durable hobkin or force stops a run"
+- A19. `ui/test/keys.test.ts` › "Command+N opens the New Hobkin sheet"
+- A20. `ui/test/keys.test.ts` › "Control+X is End on every agent page: once it asks, twice it ends a durable Hobkin or force stops a run"
 - A21. `ui/test/keys.test.ts` › "Control+Option+S opens Nerd stats from anywhere"; check: press it from Home, from Settings and from an agent, then press it again inside the panel.
 - A22. `ui/test/keys.test.ts` › "a key that opens something closes it again"; check: press each key twice and see where the keyboard lands.
-- A23. `ui/test/agent-talk.test.ts` › "End is one control for every agent: a durable hobkin the host has is ended, and a run is force stopped while it can be"; check: on a running agent's page press Control+X from the page and from its talk box, see End ask, press Escape, then press Control+X twice and see the run end.
-- A24. `ui/test/key-list.test.ts` › "each frame key in the list resolves in the key map"; check: a run's page and a durable hobkin's page show ⌃X on End and on End it (still renders, dark and light, 2026-11-25), then the live window.
+- A23. `ui/test/agent-talk.test.ts` › "End is one control for every agent: a durable Hobkin the host has is ended, and a run is force stopped while it can be"; check: on a running agent's page press Control+X from the page and from its talk box, see End ask, press Escape, then press Control+X twice and see the run end.
+- A24. `ui/test/key-list.test.ts` › "each frame key in the list resolves in the key map"; check: a run's page and a durable Hobkin's page show ⌃X on End and on End it (still renders, dark and light, 2026-11-25), then the live window.
 
 ## Steps
 
@@ -136,5 +136,5 @@ Full conformance is not established: A2 and A15 conflict with current Control+Ta
 
 ## Open questions
 
-- The keys above are a first proposal built from hobkin's terminal app and pi-extended-teams. The user's own Pi setup may use different ones for some actions. Where it does, those win.
+- The keys above are a first proposal built from Hobkin's terminal app and pi-extended-teams. The user's own Pi setup may use different ones for some actions. Where it does, those win.
 - Cmd+P and Cmd+Y are the browser's print and history keys. Inside the app they are free, but in a browser tab during development the browser may claim them when the page does not hold the keyboard.

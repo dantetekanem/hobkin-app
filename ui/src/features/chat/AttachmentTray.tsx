@@ -21,7 +21,7 @@ export function AttachmentTray({ attachments, onRemove }: { attachments: readonl
               aria-busy={onItsWay || undefined}
               data-chat-image-id={attachment.id}
               initial={{ opacity: 0, transform: 'translateY(8px) scale(0.96)' }}
-              // Lighter until hobkin holds it. Opacity only, so the tray keeps its size.
+              // Lighter until Hobkin holds it. Opacity only, so the tray keeps its size.
               animate={{ opacity: onItsWay ? 0.55 : 1, transform: 'translateY(0px) scale(1)', transition: spring.alive }}
               exit={{ opacity: 0, transform: 'translateY(0px) scale(0.96)', transition: tween.exit }}
               className="group relative size-14"

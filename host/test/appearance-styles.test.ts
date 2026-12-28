@@ -99,7 +99,7 @@ test('a style that would not do is refused with each problem, and nothing change
   assert.equal(appearance.state, null)
 })
 
-test('hobkin reads the guide through the client tool, and its worked example is a theme that passes', async () => {
+test('Hobkin reads the guide through the client tool, and its worked example is a theme that passes', async () => {
   const appearance = new Appearance({ onChange: () => {} })
   const tool = toolFor(appearance)
 

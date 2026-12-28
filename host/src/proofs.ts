@@ -4,7 +4,7 @@ import type { ProofOutcome, ProofRun, ProofRunSummary, ProofsState, ProofStep, P
 import { Unavailable, type HostHandlers } from './commands.ts'
 
 /**
- * TLA+ proof runs for the window (_specs/050-tla-proofs). hobkin's `hobkin proof check` writes each run under
+ * TLA+ proof runs for the window (_specs/050-tla-proofs). Hobkin's `hobkin proof check` writes each run under
  * `<home>/proofs/<id>/`: `events.jsonl` and a `pid` while it runs, `result.json` when it ends. The host only reads those
  * files, keeps the `proofs` slice, and passes stop, again and setup to the runtime's own functions.
  */
@@ -251,7 +251,7 @@ export function readRun(folder: string, id: string, { alive = pidAlive, now = Da
   return { ...folded, outcome: 'error', message: folded.message ?? 'The run ended without a result.', finished: folded.finished ?? new Date(lastWrite || now()).toISOString() }
 }
 
-/** The tools hobkin needs, found without running any of them. Null for one that is missing. */
+/** The tools Hobkin needs, found without running any of them. Null for one that is missing. */
 export function findTools(home: string, env: NodeJS.ProcessEnv = process.env): ProofTools {
   const inPath = (name: string, extra: string[] = []) =>
     [...extra, ...(env.PATH ?? '').split(delimiter)].filter(Boolean).map((dir) => join(dir, name)).find((path) => existsSync(path)) ?? null
@@ -264,7 +264,7 @@ export function findTools(home: string, env: NodeJS.ProcessEnv = process.env): P
 }
 
 export interface KeeperOptions {
-  /** hobkin's home, or null while there is none. */
+  /** Hobkin's home, or null while there is none. */
   home: () => string | null
   /** Asked when the slice changed. */
   onChange: () => void
@@ -523,7 +523,7 @@ export async function loadProofRuntime(): Promise<ProofRuntime> {
 
 export interface ProofSeat {
   keeper: ProofsKeeper
-  /** hobkin's home. Throws `Unavailable` while there is none. */
+  /** Hobkin's home. Throws `Unavailable` while there is none. */
   home: () => string
   runtime?: () => Promise<ProofRuntime>
 }
@@ -537,7 +537,7 @@ const messageOf = (value: unknown): string | null => {
 }
 
 export function proofHandlers({ keeper, home, runtime = loadProofRuntime }: ProofSeat): Pick<HostHandlers, ProofCommand> {
-  const missing = (what: string) => new Unavailable(`The hobkin running now cannot ${what}. Restart hobkin so it loads the version with TLA+ proofs.`)
+  const missing = (what: string) => new Unavailable(`The Hobkin running now cannot ${what}. Restart Hobkin so it loads the version with TLA+ proofs.`)
   const read = (id: string) => {
     const run = keeper.run(id)
     if (!run) throw new Error(`There is no proof run ${id}.`)

@@ -14,7 +14,7 @@ test('forwards main-session events in order', async (t) => {
   const events = view.turns.map(({ event }) => event)
   const kinds = events.map(({ kind }) => kind)
 
-  // Pi's own order: the run starts, what the model is given goes in (hobkin's note, then the user's message),
+  // Pi's own order: the run starts, what the model is given goes in (Hobkin's note, then the user's message),
   // and the reply is written block by block.
   const reply = kinds.slice(kinds.lastIndexOf('message-start'))
   assert.deepEqual(reply, ['message-start', 'thinking-start', 'thinking-end', 'text-start', 'text-delta', 'text-delta', 'text-delta', 'text-end', 'message-end', 'end', 'settled'])

@@ -163,7 +163,7 @@ test('only the keys that changed are sent, and a new owner starts over', () => {
   assert.deepEqual(sync.full().models, models)
 })
 
-test('the other hobkins canvases travel whole, on a change and with every reset', () => {
+test('the other Hobkins canvases travel whole, on a change and with every reset', () => {
   const facts = { owner: { state: 'opening' } as const, signIn: { status: 'unknown' } as const, models: null, snapshot: null }
   const sync = new StateSync(facts)
   assert.equal(sync.full().canvases, undefined)
@@ -340,7 +340,7 @@ test('the same schedule list keeps its rows between full checks, and a new list 
   assert.deepEqual(again, rows)
 })
 
-test("the stop controls keep their object while hobkin's and the app's stay the same, so a publish does not encode them again", () => {
+test("the stop controls keep their object while Hobkin's and the app's stay the same, so a publish does not encode them again", () => {
   const owner = new HomeOwner({ root: '/isolated/home', live: false, real: false, onChange() {}, onSessionEvent() {} })
   const control = { kind: 'run' as const, runId: 'run', parentId: null, rootId: 'run', label: 'Fix login', canStop: true, canForce: true }
   const app = { snapshot: { connection: 'connected', busy: false, stopControls: { targets: [control] } } } as unknown as HobkinApplication
@@ -352,7 +352,7 @@ test("the stop controls keep their object while hobkin's and the app's stay the 
   const first = publish(app.snapshot)
   const { home, epoch } = owner.captureExecution()!
   assert.deepEqual(first, { home, epoch, targets: [control] })
-  // An activity publish: a new snapshot that keeps hobkin's stop controls.
+  // An activity publish: a new snapshot that keeps Hobkin's stop controls.
   assert.equal(publish({ ...app.snapshot, busy: true }), first)
 
   assert.deepEqual(publish({ ...app.snapshot, stopControls: { targets: [] } }), { home, epoch, targets: [] }, 'a refresh with other controls')
@@ -373,14 +373,14 @@ test('a broadcast encodes its message once for every window connected', async (t
   await Promise.all(windows.map((window) => window.until(() => window.received.some((message) => message.type === 'state' && message.nudge), 'the nudge')))
   encode.mock.restore()
 
-  // hobkin may publish something else meanwhile. Each state message is encoded once, however many windows get it,
+  // Hobkin may publish something else meanwhile. Each state message is encoded once, however many windows get it,
   // so the encodings are no more than the messages one window got, and not one per window.
   const encoded = encode.mock.calls.filter(({ arguments: [value] }) => (value as { type?: string } | null)?.type === 'state').length
   const got = Math.max(...windows.map((window, index) => statesOf(window) - before[index]!))
   assert.ok(encoded >= 1 && encoded <= got, `${encoded} encodings for ${got} messages to each of two windows`)
 })
 
-test('hobkin\'s work status reaches the window as its projects alone, so a running agent\'s token count sends nothing', () => {
+test('Hobkin\'s work status reaches the window as its projects alone, so a running agent\'s token count sends nothing', () => {
   const facts = { owner: { state: 'opening' } as const, signIn: { status: 'unknown' } as const, models: null }
   const sync = new StateSync(facts, { now: () => 0 })
   const project = { slug: 'api', name: 'API', path: '/fake/api', state: 'chosen', priority: 'P1', open: 2, prs: 1, branches: 0, left: 0, summary: 'A long summary.', nextLookAt: null, models: [] }

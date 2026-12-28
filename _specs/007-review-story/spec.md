@@ -37,7 +37,7 @@ Reviewing a change is a guided walk. The right arrow moves to the next step: the
 - The panel is always part of the screen. While the reviewer walks the story or moves the graph it tucks away to a strip, dimmed and slightly blurred, and it comes back whole when they go to it: the pointer over it, the keyboard in it, or `1`. It can be pinned open. The camera counts the part of it on screen as covered, so a focus is never framed under it.
 - While the panel is open it tells the step in full, so the card beside the focus keeps only the step's number and title: a step is never told twice. Tucked away, the card beside the focus carries the whole text.
 - Clicking any node focuses it outside the story. A control then offers "Back to step N".
-- The conversation shows a chip above the input with the review's title and the current step. A message sent during a review carries the step and the focused node to hobkin as context.
+- The conversation shows a chip above the input with the review's title and the current step. A message sent during a review carries the step and the focused node to Hobkin as context.
 - The step index and the seen steps are saved with the review's progress.
 
 ## Out of scope
@@ -56,7 +56,7 @@ Reviewing a change is a guided walk. The right arrow moves to the next step: the
 - A7. Pressing Right three times within 300ms ends on the third step ahead, with one continuous camera movement and no jump.
 - A8. After clicking a node that is not in the current step, "Back to step N" is offered and returns to that step.
 - A9. Closing and reopening the review, or the app, returns to the same step with the same seen marks.
-- A10. While a review is open, the chip above the conversation input names the review and the step, and a sent message reaches hobkin with that step and node attached.
+- A10. While a review is open, the chip above the conversation input names the review and the step, and a sent message reaches Hobkin with that step and node attached.
 - A11. With reduced motion on, a step change is a cut with a short fade. There is no blur, no pulse and no camera travel.
 - A12. The steps panel tucks to a strip while the story moves and opens whole on pointer, focus or `1`. No focus node and no step text is framed under it, tucked or open.
 - A13. A long story folds the steps far from the current one into ranges, keeping both ends of the story and the steps around the current one.

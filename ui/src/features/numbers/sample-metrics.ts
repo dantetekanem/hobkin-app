@@ -6,7 +6,7 @@ import { localDay, sumDays } from './format.ts'
  * names): 90 days drawn from one fixed seed, so every read is the same. Work mode started 90 days ago, so a longer
  * read is empty before that. There are three empty days, one bad week three weeks ago (tests broke, changes were sent
  * back, reviews said risky, a proof broke and one change merged by itself regressed), and design-kit, just taken,
- * has nothing yet. Today matches Work's sample: 7 merged, 4 by itself, 38M tokens. Nothing here came from hobkin.
+ * has nothing yet. Today matches Work's sample: 7 merged, 4 by itself, 38M tokens. Nothing here came from Hobkin.
  */
 
 /** The days the sample has numbers for. */

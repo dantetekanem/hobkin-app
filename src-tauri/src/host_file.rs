@@ -1,4 +1,4 @@
-//! The host's address file, `client/host.json` in hobkin's home. A host writes it once it listens, with its process id,
+//! The host's address file, `client/host.json` in Hobkin's home. A host writes it once it listens, with its process id,
 //! its port and the token a window must present, and removes it when it stops (host/src/host-file.ts). A release build's
 //! host listens on a port of its own choosing, so this file is the only place that says where it is: the app reads it to
 //! tell whether a host already serves the home, and hands the window the address from it.

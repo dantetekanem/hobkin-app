@@ -77,9 +77,9 @@ const SCREEN_LINE: Partial<Record<ScreenId, string>> = {
   actions: 'Everything waiting on you',
   reviews: 'Review changes and pull requests',
   work: 'Projects, the queue and finished changes',
-  settings: 'How hobkin looks and works',
-  integrations: 'The services hobkin can reach',
-  memory: 'What hobkin remembers for every agent',
+  settings: 'How Hobkin looks and works',
+  integrations: 'The services Hobkin can reach',
+  memory: 'What Hobkin remembers for every agent',
 }
 
 /** The screens the spotlight goes to. A review and an agent need something to show, so they are found as what they show. */

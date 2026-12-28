@@ -6,7 +6,7 @@ import { reviewStarted } from './review-started.ts'
 
 /**
  * The actions on a row of the AI Reviews tab (spec 032), shown on the row. Remove (`remove`) takes the review out of the
- * list and nothing else: no pull request is closed, hobkin is told nothing, and the change keeps its branch. Remove and
+ * list and nothing else: no pull request is closed, Hobkin is told nothing, and the change keeps its branch. Remove and
  * delete branch is the review's own no (`discard-branch`), done from the row without opening it. Each is asked in
  * place: the first click says what it will do, a second within ten seconds does it, and after that it goes back. Only
  * one waits at a time. Pure, so it is tested without a window.

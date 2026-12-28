@@ -2,7 +2,7 @@ import type { PiSessionEvent } from 'hobkin/src/cli/application.mjs'
 import type { ActivityEntry, JobActivity } from '#shared/protocol/activity.ts'
 import type { ToolCall } from './integration-contract.ts'
 
-/** The `agent` of a call hobkin's main conversation made. */
+/** The `agent` of a call Hobkin's main conversation made. */
 export const MAIN_AGENT = '#main'
 
 /** What a tool gave back as text: Pi's result holds text blocks, and an older shape may be the text itself. */
@@ -32,7 +32,7 @@ type Phase = 'started' | 'ended'
  * Turns what agents do into the tool calls an integration hears (`onToolCall`): each call is given once as it starts
  * and once as it ends. A call first seen already ended gives only its end. The main conversation's calls come from
  * Pi's events, with their arguments as Pi gave them; each run's come from its activity feed in the snapshot's
- * `jobActivity`, with the arguments as the JSON text hobkin keeps. Nothing here knows who listens.
+ * `jobActivity`, with the arguments as the JSON text Hobkin keeps. Nothing here knows who listens.
  */
 export class ToolCallWatcher {
   private readonly phases = new Map<string, Phase>()
@@ -48,7 +48,7 @@ export class ToolCallWatcher {
     this.skipFirstLook = skipFirstLook
   }
 
-  /** One of Pi's session events from hobkin's main conversation. Any other event is ignored. */
+  /** One of Pi's session events from Hobkin's main conversation. Any other event is ignored. */
   event(event: PiSessionEvent): void {
     if (event.type !== 'tool_execution_start' && event.type !== 'tool_execution_end') return
     const id = typeof event.toolCallId === 'string' ? event.toolCallId : ''

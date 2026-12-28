@@ -55,7 +55,7 @@ export interface Arranged {
    * of tests are one step (the user, 2026-11-12: "4 steps here are the same node, this is dumb").
    */
   story: ViewStep[]
-  /** Each step of the review, by its id, to its place in that story: hobkin and the notes name the review's steps. */
+  /** Each step of the review, by its id, to its place in that story: Hobkin and the notes name the review's steps. */
   stepOf: Record<string, number>
   /** The nodes folded into cards, kept for their code and their notes. */
   hidden: ReviewNode[]

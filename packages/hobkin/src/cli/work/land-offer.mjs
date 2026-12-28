@@ -5,7 +5,7 @@ import { paths, readItems, readKeptJson } from './store.mjs';
 
 const QUIET_HOURS_MS = 2 * 3600000;
 const MOST_ALIKE = 5;
-// Below this hobkin can see a change go live but not whether it works.
+// Below this Hobkin can see a change go live but not whether it works.
 const SEES_IT_WORKING = 2;
 
 // Titles come from agents, and these reach the terminal.
@@ -43,7 +43,7 @@ function precedentLine(precedent, slug) {
 
 const riskWords = ({ launch }) => sentence(plain(launch?.risk ?? 'The review named none'));
 
-const blindLine = (project, signal) => (signal >= SEES_IT_WORKING ? null : `hobkin cannot see requests or runs on ${plain(project)}, so it will not see how this goes.`);
+const blindLine = (project, signal) => (signal >= SEES_IT_WORKING ? null : `Hobkin cannot see requests or runs on ${plain(project)}, so it will not see how this goes.`);
 
 const offerKey = (slug, item) => `offer:${slug}:${item}`;
 

@@ -36,13 +36,13 @@ const isFolder = (path: string) => {
 /**
  * Why this host may not also talk to the page `--origin` names, or null when it may. A scripted host may. A live host
  * signs in for real and runs a real model, so it may only on a throwaway home and a throwaway Pi folder: then a page
- * beyond the app's own can never reach the user's hobkin, or the accounts in Pi's real folder.
+ * beyond the app's own can never reach the user's Hobkin, or the accounts in Pi's real folder.
  */
 export function whyNotOrigin({ home: named, live, origin }: Pick<HostArguments, 'home' | 'live' | 'origin'>, home: Pick<ResolvedHome, 'root' | 'real'>, env: NodeJS.ProcessEnv, userHome: string): string | null {
   if (!origin || !live) return null
   const words = `A live host talks to ${origin} only on a throwaway home with a throwaway Pi folder`
   if (named === null) return `${words}. Name a new folder with --home.`
-  if (home.real) return `${words}, and ${home.root} is the real hobkin home.`
+  if (home.real) return `${words}, and ${home.root} is the real Hobkin home.`
   // Pi's own rule finds both folders, so the one compared is the one Pi will use.
   if (!env.PI_CODING_AGENT_DIR) return `${words}. Set PI_CODING_AGENT_DIR to a new folder, so a sign-in never reaches Pi's real one.`
   const piFolder = piAgentFolder(env, userHome)
@@ -54,7 +54,7 @@ export function whyNotOrigin({ home: named, live, origin }: Pick<HostArguments, 
 
 /**
  * Whether this host keeps the Mac awake while it runs. A Mac that sleeps misses its routines and pauses its durable
- * hobkins, so the user's own hobkin keeps it awake; a scripted host or a throwaway home never does.
+ * Hobkins, so the user's own Hobkin keeps it awake; a scripted host or a throwaway home never does.
  */
 export const keepsMacAwake = (options: Pick<HostArguments, 'live'>, home: Pick<ResolvedHome, 'real'>): boolean => options.live && home.real
 
@@ -75,7 +75,7 @@ async function main(args: readonly string[]): Promise<void> {
     console.log('The model is scripted: a message sent here gets a scripted reply, and both stay in the real conversation.')
   }
 
-  // Include hobkin's own CLI shims and gh so packaged apps and agents work on a fresh Mac without global installs.
+  // Include Hobkin's own CLI shims and gh so packaged apps and agents work on a fresh Mac without global installs.
   if (options.live) {
     try {
       ensureCliShims(home.root)
@@ -112,7 +112,7 @@ async function main(args: readonly string[]): Promise<void> {
       ? {
           installPiPackage: (name: string) => installPackage(name, { agentDir: piAgentFolder, launcher: () => configLauncher(home.root) }),
           refreshPath: () => refreshPath(),
-          // The first-run setup sets up the TLA+ tools by default, through hobkin's own proof setup (050-tla-proofs).
+          // The first-run setup sets up the TLA+ tools by default, through Hobkin's own proof setup (050-tla-proofs).
           installProofTools: (root: string) => setupProofTools(root),
           // The setup's review installs these and runs their sign-ins on the user's press, so no one needs Terminal.
           installPrograms: {
@@ -143,7 +143,7 @@ async function main(args: readonly string[]): Promise<void> {
   if (options.simulateNewMac) console.log('The setup sees a new Mac with nothing installed. Its installs and sign-ins only pretend.')
   if (options.origin) console.log(`It also talks to the page at ${options.origin}.`)
   // The token is never printed. It is in the home, readable by the user only.
-  console.log(`hobkin host listening on 127.0.0.1:${host.port} for ${home.root} with the ${options.live ? 'live' : 'scripted'} model`)
+  console.log(`Hobkin host listening on 127.0.0.1:${host.port} for ${home.root} with the ${options.live ? 'live' : 'scripted'} model`)
   // caffeinate -i -s ends with this process (-w), so a host that restarts onto newer code starts a fresh one.
   // The display still sleeps; a closed lid on battery still sleeps the Mac.
   if (keepsMacAwake(options, home)) stayAwake()
@@ -154,8 +154,8 @@ async function main(args: readonly string[]): Promise<void> {
     stopping = true
     void host.close().finally(() => process.exit(0))
   }
-  // These stay registered for good. hobkin's lock ends the process on a signal as soon as nobody else listens
-  // for it, and a listener that removed itself would let that happen before hobkin had closed.
+  // These stay registered for good. Hobkin's lock ends the process on a signal as soon as nobody else listens
+  // for it, and a listener that removed itself would let that happen before Hobkin had closed.
   process.on('SIGINT', stop)
   process.on('SIGTERM', stop)
   // The app that started this host passes its own process id: a host it left behind would hold the home and the port.
@@ -164,8 +164,8 @@ async function main(args: readonly string[]): Promise<void> {
 
 if (import.meta.main) {
   main(process.argv.slice(2)).catch((error: unknown) => {
-    console.error(`hobkin host: ${error instanceof Error ? error.message : String(error)}`)
-    console.error('hobkin host error group:', JSON.stringify(localErrorGroup(error, CLIENT_PRODUCER_VERSION)))
+    console.error(`Hobkin host: ${error instanceof Error ? error.message : String(error)}`)
+    console.error('Hobkin host error group:', JSON.stringify(localErrorGroup(error, CLIENT_PRODUCER_VERSION)))
     process.exitCode = 1
   })
 }

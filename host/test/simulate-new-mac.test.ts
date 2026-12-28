@@ -31,8 +31,8 @@ test('--simulate-new-mac is for the scripted model only', () => {
   assert.throws(() => parseArguments(['--live', '--simulate-new-mac']), /--simulate-new-mac is for the scripted model/)
 })
 
-test('a simulated new Mac never runs on the real hobkin home', () => {
-  assert.throws(() => simulatedNewMac({ root: '/somewhere/.hobkin', real: true }), /real hobkin home/)
+test('a simulated new Mac never runs on the real Hobkin home', () => {
+  assert.throws(() => simulatedNewMac({ root: '/somewhere/.hobkin', real: true }), /real Hobkin home/)
 })
 
 test('a new Mac has bundled Bun and Pi, but no packages, developer tools or model', async (t) => {

@@ -204,7 +204,7 @@ test('the model rejects a late answer resurrecting a deleted summary', () => {
   assert.equal(deletionInvariant({ deleted: true, short: true }), false);
 });
 
-test('hobkin\'s snapshot lists a finished report at once and carries its short version once it is made', { timeout: 10000 }, async t => {
+test('Hobkin\'s snapshot lists a finished report at once and carries its short version once it is made', { timeout: 10000 }, async t => {
   const root = home(t);
   setShortReports(root, true, Date.now() - HOUR);
   const fake = fakePi(root);

@@ -9,7 +9,7 @@ const HEAD = 'bad8d2aea42f86679d00392da7d81b6507b5734b'
 const SPEC = '_specs/tla/ReviewSentReceipts.tla'
 const change = { project: 'hobkin-client', item: '7fcf07', head: HEAD }
 
-/** A run like the one hobkin recorded for item 7fcf07: ReviewSentReceipts holds in 7 states at the reviewed head. */
+/** A run like the one Hobkin recorded for item 7fcf07: ReviewSentReceipts holds in 7 states at the reviewed head. */
 const run = (more: Partial<ProofRunSummary> = {}): ProofRunSummary => ({
   id: '20261121-032648-reviewsentreceipts-adug',
   project: 'hobkin-client',
@@ -38,7 +38,7 @@ const slice = (...runs: ProofRunSummary[]): ProofsState => ({ runs })
 const file = (path: string, status: ReviewFile['status'] = 'added'): ReviewFile => ({ id: path, path, status, binary: false, additions: 1, deletions: 0, summarized: false })
 const node = (path: string): Pick<ReviewNode, 'anchors' | 'subtitle'> => ({ subtitle: path, anchors: [{ fileId: path, side: 'added', startLine: 1, endLine: 2, hash: 'x' }] })
 
-test("a review's change is a hobkin change at the head it was reviewed at, and a pull request is read at its head", () => {
+test("a review's change is a Hobkin change at the head it was reviewed at, and a pull request is read at its head", () => {
   assert.deepEqual(reviewedChange({ id: 'change:hobkin-client:7fcf07', change: { head: HEAD } }), change)
   assert.deepEqual(reviewedChange({ id: 'pr:hobkin-sample/storefront/482', change: { head: HEAD } }), { head: HEAD })
   assert.equal(reviewedChange({ id: 'sample', change: { head: HEAD } }), null)

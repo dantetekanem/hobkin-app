@@ -24,7 +24,7 @@ test('a step from another day says its date too, and one from another year its y
   assert.equal(stampOf(at(12, 31, 18, 0, 0, 2025), at(1, 2, 8, 0, 0))!.date, 'Dec 31, 2025')
 })
 
-test('hobkin\'s written times read as its numbers do, and a step with no time has no stamp', () => {
+test('Hobkin\'s written times read as its numbers do, and a step with no time has no stamp', () => {
   const when = at(11, 15, 7, 3, 9)
   assert.deepEqual(stampOf(new Date(when).toISOString(), when), stampOf(when, when))
   for (const none of [undefined, null, '', 'not a time', Number.NaN]) assert.equal(stampOf(none, when), null)

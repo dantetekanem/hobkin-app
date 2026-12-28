@@ -1,22 +1,22 @@
 /**
  * What opening an agent's page asks of the host and the wire, with long conversations (spec 077 lane SW-HOST): each
  * request and message a page open sends, its time in the host, its bytes and how many a page open makes, for a durable
- * hobkin's page and a busy run's page; and what the host sends while the page watches a busy run or a working turn.
+ * Hobkin's page and a busy run's page; and what the host sends while the page watches a busy run or a working turn.
  *
  * Run from the repo root: bun scripts/perf/agent-open.ts
- *   --turns N        hobkin A's turns, each 5 to 30 tool calls and a long Markdown answer (300)
- *   --b-turns N      hobkin B's, the one switched to (40)
+ *   --turns N        Hobkin A's turns, each 5 to 30 tool calls and a long Markdown answer (300)
+ *   --b-turns N      Hobkin B's, the one switched to (40)
  *   --runs N         finished background runs with reports, as `host-load.ts` seeds (700)
  *   --work-calls N   tool calls the busy run has made when its page opens (2000)
  *   --seconds S      each streaming phase (15)
- *   --live-calls N   tool calls in the working turn sent to hobkin A (30)
+ *   --live-calls N   tool calls in the working turn sent to Hobkin A (30)
  *   --dir DIR        where the run's folder goes (this session's scratchpad, else the system temp folder)
  *   --home DIR       reuse a home seeded before with --keep, and skip seeding
  *   --keep           keep the seeded home and print where it is
  *   --profile        also write CPU profiles of each measured block next to the home
  *   --json           print the whole result as JSON
  *
- * It seeds a home of its own (`host/open-lab.ts --seed`, through hobkin's own runtime), then starts the real host on it
+ * It seeds a home of its own (`host/open-lab.ts --seed`, through Hobkin's own runtime), then starts the real host on it
  * (scripted, port 0) and a fake window in another process (`host/open-window.ts`). Every child runs under a timeout, and
  * at the end it checks that no process it started is left. It never touches `~/.hobkin` or the live host's port. The test
  * run does not include this folder.
@@ -152,7 +152,7 @@ function summary(result: Record<string, any>): string {
   const { sizes, direct } = result
   const lines = [
     `agent-open: runtime ${result.runtimePath}`,
-    `  home: ${sizes.runs} runs, runtime document ${kb(sizes.runtimeDocumentBytes)}; hobkin A ${sizes.aTurns} turns, conversation ${kb(sizes.aSessionBytes)}; B ${sizes.bTurns} turns, ${kb(sizes.bSessionBytes)}`,
+    `  home: ${sizes.runs} runs, runtime document ${kb(sizes.runtimeDocumentBytes)}; Hobkin A ${sizes.aTurns} turns, conversation ${kb(sizes.aSessionBytes)}; B ${sizes.bTurns} turns, ${kb(sizes.bSessionBytes)}`,
     `  busy run: ${sizes.busyCalls} tool calls, session ${kb(sizes.busySessionBytes)}, feed ${sizes.busyFeedSteps} steps; first state to the window ${kb(result.firstState)}`,
     '',
   ]

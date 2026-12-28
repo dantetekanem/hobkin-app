@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { Type } from 'typebox';
 import { callBridge } from './bridge.mjs';
 
-/** The path hobkin loads with `--extension` into a job that lives until its agent says it is done (`namingExtensions` in `harnesses.mjs`). */
+/** The path Hobkin loads with `--extension` into a job that lives until its agent says it is done (`namingExtensions` in `harnesses.mjs`). */
 export const doneExtension = fileURLToPath(import.meta.url);
 
 const description = readFileSync(new URL('../prompts/done-tool.md', import.meta.url), 'utf8').trim();

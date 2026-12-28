@@ -9,8 +9,8 @@ import { discoverableProjects } from './projects.ts'
 import { ProposalItem } from './Queue.tsx'
 
 /**
- * Discovery: the projects hobkin knows and does not work on, proposed, skipped and dropped. It slides over the Work
- * screen when asked for. Opening it changes nothing: Take it and Skip send hobkin's own `work.proposal` answers,
+ * Discovery: the projects Hobkin knows and does not work on, proposed, skipped and dropped. It slides over the Work
+ * screen when asked for. Opening it changes nothing: Take it and Skip send Hobkin's own `work.proposal` answers,
  * exactly as the rows did on the main screen. Escape closes it and the keyboard goes back to where it was.
  */
 export function Discovery({ work, live, variants, onClose }: { work: WorkState; live: boolean; variants: Variants; onClose: () => void }) {
@@ -68,7 +68,7 @@ export function Discovery({ work, live, variants, onClose }: { work: WorkState; 
             </h1>
           </div>
           <p className="max-w-[72ch] text-[13.5px] leading-relaxed text-muted-foreground">
-            Projects hobkin found and is not working on. Looking here changes nothing: a project is worked on only when you take it. Esc goes back.
+            Projects Hobkin found and is not working on. Looking here changes nothing: a project is worked on only when you take it. Esc goes back.
           </p>
         </header>
         {waiting.length ? (
@@ -80,7 +80,7 @@ export function Discovery({ work, live, variants, onClose }: { work: WorkState; 
             </AnimatePresence>
           </ul>
         ) : (
-          <p className="px-1 text-[13.5px] leading-relaxed text-muted-foreground">Nothing is waiting. Every project hobkin knows is taken.</p>
+          <p className="px-1 text-[13.5px] leading-relaxed text-muted-foreground">Nothing is waiting. Every project Hobkin knows is taken.</p>
         )}
       </div>
     </motion.div>

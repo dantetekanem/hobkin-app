@@ -13,7 +13,7 @@ export type GuideRead =
   | { state: 'read'; guide: RunGuide }
   | { state: 'failed'; error: string; guide?: RunGuide }
 
-/** What hobkin said to a press of the button: its line, or its refusal. */
+/** What Hobkin said to a press of the button: its line, or its refusal. */
 export interface GuideSaid {
   tone: 'done' | 'refused'
   text: string
@@ -120,7 +120,7 @@ export function guideButton(read: GuideRead, pressing: boolean): GuideButton {
   }
 }
 
-/** Files the guide look (`work.guide.write`) and says what hobkin answered, its refusal included. */
+/** Files the guide look (`work.guide.write`) and says what Hobkin answered, its refusal included. */
 export async function askForGuide(write: () => Promise<RunGuideAsked>): Promise<GuideSaid> {
   try {
     const asked = await write()

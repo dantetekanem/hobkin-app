@@ -249,7 +249,7 @@ interface KeptBrief {
 export interface AgentBriefsOptions {
   /** Asks the fast tier one tool-free question. Null when no model is available. */
   ask: (call: { system: string; prompt: string; signal: AbortSignal }) => Promise<string | null>
-  /** Reads a durable hobkin's conversation by id. */
+  /** Reads a durable Hobkin's conversation by id. */
   read: (id: string) => Promise<HobkinConversation>
   /** Where briefs are persisted on disk (`client/agent-briefs.json`). */
   file: () => string
@@ -274,7 +274,7 @@ function toWire(entry: KeptBrief, cached: boolean): HobkinBrief {
 }
 
 /**
- * Fast-tier, hash-cached structured catch-up briefs for durable hobkins.
+ * Fast-tier, hash-cached structured catch-up briefs for durable Hobkins.
  *
  * - Keyed by `hobkinBriefKey` (settled turn + status + end timestamp) + `BRIEF_VERSION`.
  * - Coalesces concurrent requests for the same `(id, key)` so duplicate UI mounts or pre-warms ask once.
@@ -447,7 +447,7 @@ export class AgentBriefs {
   }
 
   /**
-   * Pre-warms waiting, unseen durable hobkins serially on the fast tier so returning after being idle is instant.
+   * Pre-warms waiting, unseen durable Hobkins serially on the fast tier so returning after being idle is instant.
    * While the window is focused, waits `prewarmDelayMs` before enqueuing so active on-screen chats mark seen first
    * and spend zero model calls.
    */
@@ -530,7 +530,7 @@ export class AgentBriefs {
         try {
           await this.brief(next.id)
         } catch (error) {
-          // A hobkin that ended between snapshot and read is skipped quietly.
+          // A Hobkin that ended between snapshot and read is skipped quietly.
           if (!this.closed) this.options.log?.('Pre-warming an agent brief failed.', error)
         }
       }

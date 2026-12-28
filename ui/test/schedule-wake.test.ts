@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { scheduleWakeOf } from '../src/features/schedules/wake.ts'
 
-/** The block hobkin wakes an agent with, written as `scheduleWakeBlock` writes it (hobkin's `agent-schedules.mjs`). */
+/** The block Hobkin wakes an agent with, written as `scheduleWakeBlock` writes it (Hobkin's `agent-schedules.mjs`). */
 const block = (schedules: readonly object[]) => `<hobkin-schedule>\n${JSON.stringify({ schedules }).replaceAll('</', '<\\/')}\n</hobkin-schedule>`
 
 const CI = {

@@ -28,7 +28,7 @@ Heights are CSS pixels. Panel heights come from the renders (picture), scaled fr
 | Carried line (`Header.tsx:116`, `:311`, `min-h-10`) | Was this built at this commit | space always kept, usually empty | 40 | Outdated notice |
 | Outdated notice with Rebuild (`Header.tsx:128`) | Is the review current | only when true | 50 | Carried line |
 | Your questions: five ratings, floors, missing, by whom (`Questions.tsx`) | Is it tested, risky, visible, undoable | yes | 500 rated, 75 not rated | Evidence "Tests" and "AI review", risk why, "Needs a look" |
-| hobkin's own scored run (`HobkinScores.tsx`) | Does hobkin's own score agree | finished changes with scoring | 30 folded, 300 open | Your questions |
+| Hobkin's own scored run (`HobkinScores.tsx`) | Does Hobkin's own score agree | finished changes with scoring | 30 folded, 300 open | Your questions |
 | What this change does (`WhatMatters.tsx:51`) | What does it do | when a sentence exists | 115 | title, step 1 card, risk why |
 | TLA+ model checks (`ModelChecks.tsx`) | Do the models hold | when models exist | 48 per model | Evidence "Models and proofs", key T |
 | Needs a look, up to 4 rows then "Show N more" (`WhatMatters.tsx:62`) | What do I have to read | when units are not safe | 32 per row | story steps, outline "Needs you", Evidence "Needs you", risk why |
@@ -63,7 +63,7 @@ Where the same question is answered more than once (code):
 | Question | Answered in |
 |---|---|
 | What needs me | header "N parts can break" (`sidebar.ts`), Needs a look, Evidence "AI review", Evidence "Needs you", outline Needs you, story steps, graph attention marks |
-| How risky | header badge, ratings "deploy and data", Evidence "AI review", per-part levels in cards, hobkin's own run |
+| How risky | header badge, ratings "deploy and data", Evidence "AI review", per-part levels in cards, Hobkin's own run |
 | What does it do | title, risk why, "What this change does", step 1 card (`StepCard.tsx:46`), story text |
 | Where am I in the review | pager "Step 3 of 22", outline "0 of 7 seen", Evidence "0 of 3 seen", the graph zoom |
 | How do I move | arrows and Space (steps), Up and Down (nodes), J and K (zones), U (unseen), L (outline), / (finder), G, O, P, digits, comma and period (history), W (wires) |
@@ -107,7 +107,7 @@ Two presses away:
 5. The code (Enter), the proof (T), the graph (G), the zone list (L, as a second view of the Walk), the finder (/), the whole shortcut sheet.
 6. The safe parts, as the last item of the Walk: "Skim the other 246", opening a folded list.
 
-Not on this screen: a second telling of risk or of what needs me; the Free Roam and Story switch; the commit range as a permanent line; "notes on this review" as a footer; the blank Carried band; hobkin's own scored run while it agrees with the review; the five ratings' two-line evidence for ratings that are 7 or more.
+Not on this screen: a second telling of risk or of what needs me; the Free Roam and Story switch; the commit range as a permanent line; "notes on this review" as a footer; the blank Carried band; Hobkin's own scored run while it agrees with the review; the five ratings' two-line evidence for ratings that are 7 or more.
 
 ### What merges, collapses, goes
 
@@ -115,7 +115,7 @@ Not on this screen: a second telling of risk or of what needs me; the Free Roam 
 |---|---|
 | Risk badge and why, What this change does, Evidence, the lead of Your questions, size row | The Brief |
 | Needs a look, Open questions, outline Attention list, the story's walking order, Evidence "Needs you", pager | The Walk, with one progress count |
-| Your questions (five rows), hobkin's run | One line, "Weakest: proof 4/10, ...", and Read all |
+| Your questions (five rows), Hobkin's run | One line, "Weakest: proof 4/10, ...", and Read all |
 | Carried line, Outdated notice | One freshness line in the Brief, always one line tall |
 | Comments and questions block | Notes appear on their part in the Walk; the count sits on the verdict buttons that send them (already there: "Send fixes 0") |
 | Floating Outline | Gone. Its Zones view is a toggle of the Walk list |
@@ -204,7 +204,7 @@ The Brief and the Walk fit in 900 px. The verdict is pinned and never scrolls aw
 | 3 | Show one count of what needs me, in units, everywhere | `evidence.ts:119`, `Outline.tsx`, `sidebar.ts` | small | Removes the 4 versus 7 mismatch |
 | 4 | Add the Walk: ordered needs-you list with seen marks, "3 of 7 seen" and minutes left, plus a safe-parts fold | new `panel/Walk.tsx`; edit `WhatMatters.tsx`, `outline/outline.ts`, `state/session.ts` | large | Removes "Needs a look", Open questions as a row, Evidence "Needs you"; adds the progress count |
 | 5 | Show `reading_minutes` | `assessment.units` read in `panel/sidebar.ts`, used by Brief and Walk | small | Adds a time the engine already writes |
-| 6 | Reduce the ratings to the weakest one plus Read all, and fold hobkin's run into Read all | `panel/Questions.tsx`, `HobkinScores.tsx`, `needs.ts` (being changed by another session) | medium | Removes about 450 px from the first screen |
+| 6 | Reduce the ratings to the weakest one plus Read all, and fold Hobkin's run into Read all | `panel/Questions.tsx`, `HobkinScores.tsx`, `needs.ts` (being changed by another session) | medium | Removes about 450 px from the first screen |
 | 7 | One freshness line, always one line | `Header.tsx:116`, `:128`, `:311` | small | Removes the 40 px blank Carried band and the Outdated box that pushes content |
 | 8 | Next and previous change, and open the next after a verdict | `app/view-store.ts` (`openReviewFor`), `verdict.ts` (`afterVerdict`), `keys.ts`, `work/AiReviews.tsx` (queue order) | medium | Removes the trip to the list thirty times; adds `>`, `<` and "4 of 30" |
 | 9 | Remove the floating Outline; its Zones view becomes a toggle of the Walk | `outline/Outline.tsx`, `ReviewScreen.tsx:425`, `:442`, `keys.ts` (L) | medium | Removes a panel that floats over the canvas |

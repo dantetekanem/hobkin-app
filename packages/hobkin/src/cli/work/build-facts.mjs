@@ -376,7 +376,7 @@ const SCRIPT_KINDS = [
   ['look', /^(?:dev|start|preview|serve)(?::|$)/],
 ];
 
-/** hobkin's own commands in a run: the request gives them as its program, its script, the words, and `--home`. */
+/** Hobkin's own commands in a run: the request gives them as its program, its script, the words, and `--home`. */
 function hobkinFact(words, whole) {
   const isHobkin = words.some((word, at) => at < 3 && (/(?:^|\/)hobkin$/.test(word) || /(?:^|\/)main\.mjs$/.test(word)));
   if (!isHobkin) return null;

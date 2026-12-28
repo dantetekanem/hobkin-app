@@ -19,7 +19,7 @@ export const grades = ['P0', 'P1', 'P2', 'P3'];
 // Each look takes one of seven lenses in turn, so these bring every lens round in 7 hours at P0, a week at P1, three weeks at P2 and seven weeks at P3.
 const hoursBetweenLooks = { P0: 1, P1: 24, P2: 72, P3: 168 };
 export const prModes = ['off', 'draft', 'published'];
-// Which of a project's open GitHub issues it files as work by itself: none, only those labeled for hobkin, or every one.
+// Which of a project's open GitHub issues it files as work by itself: none, only those labeled for Hobkin, or every one.
 export const issueModes = ['off', 'labeled', 'all'];
 export const lenses = ['security', 'bugs', 'updates', 'chores', 'improvements', 'features', 'trends'];
 // `branch` is finished on a branch with no PR. `stuck` is only ever on older records, and they run again like anything open.
@@ -297,13 +297,13 @@ export function setAgents(root, agents, now = Date.now()) {
 }
 
 /**
- * Which picks hobkin made itself, of those still in `queueNext`: `retryItem` puts work on a finished change first. Only the user's own pick passes
- * their work hours and their cap on changes. A home where hobkin never picked has no list, and every pick in it is the user's.
+ * Which picks Hobkin made itself, of those still in `queueNext`: `retryItem` puts work on a finished change first. Only the user's own pick passes
+ * their work hours and their cap on changes. A home where Hobkin never picked has no list, and every pick in it is the user's.
  */
 function pickedByHobkin(mode, key, by, queueNext) {
   const hobkins = mode.queueByHobkin ?? [];
   const marked = hobkins.filter(entry => entry !== key && queueNext.includes(entry));
-  // The user's word stands: hobkin picking again what the user picked leaves it theirs.
+  // The user's word stands: Hobkin picking again what the user picked leaves it theirs.
   const theirs = mode.queueNext.includes(key) && !hobkins.includes(key);
   const marks = by === 'hobkin' && !theirs ? [...marked, key] : marked;
   return marks.length || mode.queueByHobkin ? { queueByHobkin: marks } : {};
@@ -311,7 +311,7 @@ function pickedByHobkin(mode, key, by, queueNext) {
 
 /**
  * Queue keys are the plan's own, such as `item:api:abc123` or `look:api`. Picking one puts it first, and takes it back out of skipped. `by` is who
- * picked it: the user unless hobkin says it was itself.
+ * picked it: the user unless Hobkin says it was itself.
  */
 export function pickNext(root, key, { by = 'user' } = {}) {
   const mode = readMode(root);
@@ -356,7 +356,7 @@ export function skipInQueue(root, key) {
 export const putBackInQueue = (root, key) => writeMode(root, { queueSkipped: readMode(root).queueSkipped.filter(entry => entry !== key) });
 
 /** What only the owner knows, left where a command in another process can read it. */
-/** Runs an older hobkin left going in terminal panes as it closed, for the next one to settle. Nothing writes these now. Taking them empties the list, so each is taken once. */
+/** Runs an older Hobkin left going in terminal panes as it closed, for the next one to settle. Nothing writes these now. Taking them empties the list, so each is taken once. */
 export function takeHanded(root) {
   const file = handedPath(root);
   if (!lstatSync(file, { throwIfNoEntry: false })) return [];
@@ -501,7 +501,7 @@ export const setWorkHours = (root, hours) => setWorkload(root, { hours });
 export const setShipFirstOn = (root, on) => setWorkload(root, { shipFirst: on });
 /** How many finished changes waiting hold new work, while ship first is on. */
 export const setShipFirstAt = (root, count) => setWorkload(root, { shipFirstAt: count });
-/** Whether hobkin scores each finished branch by itself (`hobkin work reviews`). */
+/** Whether Hobkin scores each finished branch by itself (`hobkin work reviews`). */
 export const setReviewOnFinish = (root, on) => setWorkload(root, { reviewOnFinish: on });
 export const setReviewPulls = (root, which) => setWorkload(root, { reviewPulls: which });
 
@@ -845,7 +845,7 @@ export function reopenedCompletionHead(root, slug, id) {
   return done.completedHead ?? done.acceptance?.head ?? null;
 }
 
-/** `issue` is the GitHub issue the item came from, which only hobkin's own issue actions name. */
+/** `issue` is the GitHub issue the item came from, which only Hobkin's own issue actions name. */
 export function fileItem(root, slug, item, now = Date.now()) {
   return fileManyItems(root, slug, [item], now)[0];
 }
@@ -916,7 +916,7 @@ export const movesFinishedWork = ({ kind, reviewAsked, workNote, modelAsked }) =
 /**
  * An item goes back in the queue with its count of tries back at zero. One already started stays started, so it still goes before the rest of its project.
  * A pick jumps the queue and the gap between starts, so a plain retry only goes back in line, for auto-pick or the user to start. A review or a fix for finished work still goes first by itself.
- * That pick is hobkin's, whoever asked for the work: the user's word was the review or the note, never a start past their hours or their cap.
+ * That pick is Hobkin's, whoever asked for the work: the user's word was the review or the note, never a start past their hours or their cap.
  */
 export function retryItem(root, slug, id, now = Date.now()) {
   const started = readItems(root, slug).some(item => item.id === id && item.state === 'doing');

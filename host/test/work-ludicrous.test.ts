@@ -6,12 +6,12 @@ import type { LudicrousState } from '#shared/protocol/ludicrous.ts'
 import { createClientTool } from '../src/client-tool.ts'
 import { runCommand } from '../src/commands.ts'
 import { LudicrousKeeper, ludicrousHandlers, type LudicrousConductor } from '../src/ludicrous.ts'
-// hobkin's own test home and fake Pi processes, so the conductor here is hobkin's real one and starts no real agent.
+// Hobkin's own test home and fake Pi processes, so the conductor here is Hobkin's real one and starts no real agent.
 import { ludicrousHome, PLAN } from '../../packages/hobkin/test/helpers/ludicrous.mjs'
 
 const MACHINE = { picked: 50, checks: 3, perAgentMb: 475, spareMb: 43008, tiers: [] } as unknown as LudicrousState['machine']
 
-/** Stands in for hobkin's conductor: it writes down what it was asked, and answers a view that changes when asked to. */
+/** Stands in for Hobkin's conductor: it writes down what it was asked, and answers a view that changes when asked to. */
 function fakeConductor() {
   const calls: unknown[][] = []
   let views = 0
@@ -30,7 +30,7 @@ test('only the window starts or stops Ludicrous', async (t) => {
   t.after(() => keeper.close())
   const handlers = ludicrousHandlers({ conductor: () => conductor, root: () => '/nowhere', keeper })
 
-  // hobkin's own tool is refused all three, and does not list them.
+  // Hobkin's own tool is refused all three, and does not list them.
   const tool = createClientTool({ run: (name, args) => runCommand(handlers, name, args) })
   for (const [name, args] of [['work.ludicrous.plan', { slug: 'harbor', idea: 'A harbor master.', tier: 30 }], ['work.ludicrous.go', {}], ['work.ludicrous.stop', {}]] as const) {
     await assert.rejects(tool.execute('1', { action: 'run', name, args }), /needs the user's yes in the window/, name)
@@ -69,7 +69,7 @@ test('remote workers require the displayed run and an external-aware conductor o
 })
 
 test('Ludicrous agents are not running agents', async (t) => {
-  // hobkin's real conductor, building, with fake Pi processes for its agents.
+  // Hobkin's real conductor, building, with fake Pi processes for its agents.
   const h = ludicrousHome(t)
   await h.building(PLAN, { statuses: { foundation: { contracts: true } }, queues: { api: [{ id: 'api-1', paths: ['src/api/users.ts'] }, { id: 'api-2', paths: ['src/api/teams.ts'] }] } })
   const conductor = h.conductor()
@@ -90,7 +90,7 @@ test('Ludicrous agents are not running agents', async (t) => {
     assert.equal(sent.includes(agent.args[agent.args.indexOf('--session') + 1]), false)
     assert.equal(sent.includes(agent.args.at(-1) ?? ''), false)
   }
-  // None of them is one of hobkin's runs: nothing of the run reaches the jobs or sessions every agents list and agent page reads.
+  // None of them is one of Hobkin's runs: nothing of the run reaches the jobs or sessions every agents list and agent page reads.
   assert.equal(existsSync(join(h.root, 'jobs')), false)
   assert.equal(existsSync(join(h.root, 'sessions')), false)
 })

@@ -1,5 +1,5 @@
 /*
- * hobkin's canvas runtime (_specs/040-canvas-board). The host puts this file into every drawing it serves, right
+ * Hobkin's canvas runtime (_specs/040-canvas-board). The host puts this file into every drawing it serves, right
  * after the doctype and the kit's stylesheet. It runs inside the drawing's sandboxed frame, which has no origin of
  * its own, and speaks with the window only in messages of the form { hobkin: 'canvas', type, ... }:
  *
@@ -483,7 +483,7 @@
 
     // The window cannot read a selection in a frame with no origin of its own, so the drawing tells it: when the
     // pointer or the selecting keys let go, as the selection moves, and when it ends. The window shows its menu over
-    // the words, and Comment takes them for the message box of the hobkin whose canvas this is.
+    // the words, and Comment takes them for the message box of the Hobkin whose canvas this is.
 
     /** Whether the window was told of words it may still show its menu for. */
     let offered = false

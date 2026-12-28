@@ -51,7 +51,7 @@ test("the runtime's refusal comes back in its own words, and an answer it does n
   for (const answer of [undefined, null, 'ok', { ok: 'yes' }, { ok: false }, { ok: false, reason: '' }]) {
     const odd = fakeRuntime(() => answer)
     const said = await runCommand(scheduleHandlers({ operations: () => odd.operations, schedules: () => [WATCH] }), 'schedule.cancel', { id: 'sch-1' })
-    assert.ok(refused('hobkin did not say it was done, so the schedule may be as it was.')(said), JSON.stringify(answer))
+    assert.ok(refused('Hobkin did not say it was done, so the schedule may be as it was.')(said), JSON.stringify(answer))
   }
 
   const long = fakeRuntime(() => ({ ok: false, reason: 'x'.repeat(2000) }))
@@ -63,7 +63,7 @@ test('an unknown or ended schedule is refused in plain words, and the runtime is
   const { calls, operations } = fakeRuntime()
   const handlers = scheduleHandlers({ operations: () => operations, schedules: () => [WATCH, DONE, QUIET] })
 
-  const unknown = 'hobkin has no such schedule, so nothing changed.'
+  const unknown = 'Hobkin has no such schedule, so nothing changed.'
   for (const [name, args] of [['schedule.cancel', { id: 'sch-9' }], ['schedule.pause', { id: 'sch-9', paused: true }], ['schedule.run', { id: 'sch-9' }]] as const) {
     assert.ok(refused(unknown)(await runCommand(handlers, name, args)), name)
   }
@@ -79,7 +79,7 @@ test('an unknown or ended schedule is refused in plain words, and the runtime is
 })
 
 test('a runtime without schedules, or one that throws for them, answers that schedules are not available', async () => {
-  const notAvailable = 'Schedules are not available in this hobkin yet. Restart the app to load them.'
+  const notAvailable = 'Schedules are not available in this Hobkin yet. Restart the app to load them.'
   const broken = () => {
     throw Error('agentSchedules is not a function')
   }
@@ -90,17 +90,17 @@ test('a runtime without schedules, or one that throws for them, answers that sch
     }
   }
 
-  // hobkin not open yet says so, as every other command does.
+  // Hobkin not open yet says so, as every other command does.
   const starting = scheduleHandlers({
     operations: () => {
-      throw new Unavailable('hobkin is still starting.')
+      throw new Unavailable('Hobkin is still starting.')
     },
     schedules: () => [WATCH],
   })
-  assert.ok(refused('hobkin is still starting.')(await runCommand(starting, 'schedule.cancel', { id: 'sch-1' })))
+  assert.ok(refused('Hobkin is still starting.')(await runCommand(starting, 'schedule.cancel', { id: 'sch-1' })))
 })
 
-test("only the window sends them: hobkin's own client tool neither lists nor runs them", async () => {
+test("only the window sends them: Hobkin's own client tool neither lists nor runs them", async () => {
   const { calls, operations } = fakeRuntime()
   const handlers = scheduleHandlers({ operations: () => operations, schedules: () => [WATCH] })
   const tool = createClientTool({ run: (name, args) => runCommand(handlers, name, args) })
@@ -135,7 +135,7 @@ test('the arguments are checked before any handler: an id the runtime could not 
   assert.deepEqual(calls, [])
 })
 
-/** hobkin's application as far as schedules go, with the runtime's own method names, answering as the runtime does. */
+/** Hobkin's application as far as schedules go, with the runtime's own method names, answering as the runtime does. */
 class FakeApplication {
   readonly calls: unknown[][] = []
   private readonly live: readonly string[]
@@ -181,7 +181,7 @@ test('an application from before schedules, or with only some of the methods, ha
   for (const app of [{}, { kill: async () => true }, partial]) {
     assert.equal(scheduleOperationsOf(app), null)
     const handlers = scheduleHandlers({ operations: () => scheduleOperationsOf(app), schedules: () => [WATCH] })
-    assert.ok(refused('Schedules are not available in this hobkin yet. Restart the app to load them.')(await runCommand(handlers, 'schedule.cancel', { id: 'sch-1' })))
+    assert.ok(refused('Schedules are not available in this Hobkin yet. Restart the app to load them.')(await runCommand(handlers, 'schedule.cancel', { id: 'sch-1' })))
   }
 })
 
@@ -206,7 +206,7 @@ test("a run's schedule environment comes from the application's own method, and 
 const RUNS = [{ id: 'session:ship', title: 'Ship 412', state: 'waiting' }]
 const HOBKINS = [{ id: 'a1b2c3d4', title: 'Tests' }]
 
-test("the snapshot's schedules are read without trust and name their owners: hobkin, a durable hobkin's name, a run's title", () => {
+test("the snapshot's schedules are read without trust and name their owners: Hobkin, a durable Hobkin's name, a run's title", () => {
   const reader = new AgentScheduleReader()
   const given = { ...DONE, ownerTitle: 'The runtime says' }
   const snapshot = { busy: false, runs: RUNS, hobkins: HOBKINS, agentSchedules: [WATCH, NAP, DONE, given, { id: 'odd', state: 'sleeping' }, { ...QUIET, owner: { kind: 'run', id: 'gone' } }] }
@@ -214,10 +214,10 @@ test("the snapshot's schedules are read without trust and name their owners: hob
 
   assert.deepEqual(wired.agentSchedules, [
     { ...WATCH, ownerTitle: 'Ship 412' },
-    { ...NAP, ownerTitle: 'hobkin' },
+    { ...NAP, ownerTitle: 'Hobkin' },
     { ...DONE, ownerTitle: 'Tests' },
     { ...QUIET, owner: { kind: 'run', id: 'gone' } },
-  ], 'the second row with the id sch-3 is dropped, and an owner hobkin no longer lists goes untitled')
+  ], 'the second row with the id sch-3 is dropped, and an owner Hobkin no longer lists goes untitled')
   assert.equal(wired.busy, false)
   assert.equal(wired.runs, RUNS, 'the rest of the snapshot is passed as it came')
   assert.deepEqual(reader.read(snapshot), wired.agentSchedules)
@@ -226,7 +226,7 @@ test("the snapshot's schedules are read without trust and name their owners: hob
   assert.deepEqual(reader.wire({ agentSchedules: [given] }).agentSchedules, [given])
 })
 
-test('the same schedules, runs and hobkins give the same list, so the window is not sent it again', () => {
+test('the same schedules, runs and Hobkins give the same list, so the window is not sent it again', () => {
   const reader = new AgentScheduleReader()
   const agentSchedules = [WATCH, NAP]
   const first = reader.wire({ runs: RUNS, hobkins: HOBKINS, agentSchedules }).agentSchedules
@@ -252,7 +252,7 @@ test('a snapshot from a runtime with no schedules passes as it came, and one who
   assert.equal(reader.read(throwing), undefined)
 })
 
-/** What hobkin's application answers for one agent's schedules and their runs, with rows the window cannot place. */
+/** What Hobkin's application answers for one agent's schedules and their runs, with rows the window cannot place. */
 const RUNS_ANSWER = {
   schedules: [
     {
@@ -306,8 +306,8 @@ test('schedule.runs answers none from a runtime without runs, and checks whose r
   const odd = scheduleHandlers({ operations: () => null, schedules: () => [], runs: () => scheduleRunsOf({ agentScheduleRuns: () => 'odd' }) })
   assert.deepEqual(await runCommand(odd, 'schedule.runs', { kind: 'run', id: 'session:ship' }), { ok: true, value: { schedules: [] } })
 
-  const starting = scheduleHandlers({ operations: () => null, schedules: () => [], runs: () => { throw new Unavailable('hobkin is still starting.') } })
-  assert.ok(refused('hobkin is still starting.')(await runCommand(starting, 'schedule.runs', { kind: 'main' })))
+  const starting = scheduleHandlers({ operations: () => null, schedules: () => [], runs: () => { throw new Unavailable('Hobkin is still starting.') } })
+  assert.ok(refused('Hobkin is still starting.')(await runCommand(starting, 'schedule.runs', { kind: 'main' })))
 
   for (const args of [{}, { kind: 'main', id: 'a1b2c3d4' }, { kind: 'run' }, { kind: 'hobkin', id: '' }, { kind: 'team' }]) {
     const said = await runCommand(odd, 'schedule.runs', args)
@@ -317,7 +317,7 @@ test('schedule.runs answers none from a runtime without runs, and checks whose r
   assert.equal('hobkin' in COMMANDS['schedule.runs'], false, 'only the window reads them')
 })
 
-test('schedule.runs hides pre-clear runs for main chat only and leaves durable hobkins untouched', async () => {
+test('schedule.runs hides pre-clear runs for main chat only and leaves durable Hobkins untouched', async () => {
   const app = {
     agentScheduleRuns: () => ({
       schedules: [
@@ -364,7 +364,7 @@ test('schedule.runs hides pre-clear runs for main chat only and leaves durable h
     },
   ])
 
-  // Durable hobkin pages are unaffected by main chat /clear.
+  // Durable Hobkin pages are unaffected by main chat /clear.
   const hobkinRes = await runCommand(handlers, 'schedule.runs', { kind: 'hobkin', id: 'a1b2c3d4' })
   assert.ok(hobkinRes.ok)
   assert.equal((hobkinRes.value as { schedules: AgentScheduleRuns[] }).schedules.length, 2)

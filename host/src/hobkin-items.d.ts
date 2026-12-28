@@ -1,14 +1,14 @@
 /**
- * The part of hobkin's work store that files an item, typed here because hobkin ships plain JavaScript. It merges with
+ * The part of Hobkin's work store that files an item, typed here because Hobkin ships plain JavaScript. It merges with
  * the declarations in `host/src/hobkin-work.d.ts` and `host/src/review/hobkin-review.d.ts`. Paths and signatures are those
- * of `packages/hobkin` on `main`. hobkin stays the owner of all of it.
+ * of `packages/hobkin` on `main`. Hobkin stays the owner of all of it.
  */
 
 declare module 'hobkin/src/cli/work/store.mjs' {
   /**
    * Files an item on a project, open, by its stable `key`; filed again it changes nothing. `issue` is the GitHub issue it
-   * came from, which only hobkin's own issue actions name. Throws for an item with no key, title or brief, or a kind
-   * hobkin does not know.
+   * came from, which only Hobkin's own issue actions name. Throws for an item with no key, title or brief, or a kind
+   * Hobkin does not know.
    */
   export function fileItem(
     root: string,

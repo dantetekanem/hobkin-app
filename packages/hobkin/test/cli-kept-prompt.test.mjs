@@ -32,7 +32,7 @@ async function fixture(t) {
   });
   t.after(() => Promise.race([runtime.close(), new Promise(resolve => setTimeout(resolve, 2000).unref())]));
   await runtime.connect();
-  // What the main agent's Pi asks hobkin for when it writes its system prompt.
+  // What the main agent's Pi asks Hobkin for when it writes its system prompt.
   const asked = async op => {
     const id = dialog(fake.children.at(-1), { method: 'input', title: 'hobkin/bridge', placeholder: JSON.stringify({ op }) });
     const answered = () => fake.received.filter(record => record.type === 'extension_ui_response' && record.id === id);
@@ -70,7 +70,7 @@ test('a memory added mid-conversation reaches the main agent as a note and the p
   addMemory(h.root, { name: 'partner-name', kind: 'user', description: 'Partner is called Ana', private: true }, as);
   h.runtime.main.keptPrompt.renew();
   const written = await h.asked('memories');
-  assert.match(written, /^## What hobkin remembers\n[\s\S]*- lives-in-lisbon: Lives in Lisbon/);
+  assert.match(written, /^## What Hobkin remembers\n[\s\S]*- lives-in-lisbon: Lives in Lisbon/);
   assert.match(written, /- partner-name: Partner is called Ana \(private\)/, 'the main chat reads private memories');
   assert.match(written, /hobkin_recall/);
   assert.equal(h.runtime.main.promptNews(), null);
@@ -133,7 +133,7 @@ test('a message carries the note ahead of the words, the chat shows only the wor
   const wordsOf = message => (typeof message.content === 'string' ? message.content : message.content.find(part => part.type === 'text').text);
   const lastSent = () => wordsOf(app.runtime.messages().findLast(message => message.role === 'user'));
 
-  // A message hobkin does not take leaves the note for the next one.
+  // A message Hobkin does not take leaves the note for the next one.
   const send = app.runtime.send.bind(app.runtime);
   app.runtime.send = async () => { throw Error('Not admitted.'); };
   await assert.rejects(app.send('lost'), /Not admitted/);

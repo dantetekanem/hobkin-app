@@ -35,7 +35,7 @@ const SHIP_FIRST_MOST = 50
 /**
  * The workload sheet (_specs/053-work-control-room, "Workload"): how much automated work runs, opened over Work by the
  * button at the end of the status line or by W. Each of its eight settings says in a line what it does and is saved as
- * it changes: no Save button. What it is saving and what was saved shows beside it, and a refusal from hobkin in place
+ * it changes: no Save button. What it is saving and what was saved shows beside it, and a refusal from Hobkin in place
  * of its line. The forecast for the settings as they stand is at the foot. Escape closes it, and the keyboard goes back
  * to the Workload button.
  */
@@ -111,7 +111,7 @@ function WorkloadForm({ work, live }: { work: WorkState; live: boolean }) {
         <SwitchRow
           setting="autoPick"
           label="Pick work by itself"
-          line={settings.autoPick ? 'hobkin starts the top of the queue by itself.' : 'Off: only what you start runs, and work on finished changes.'}
+          line={settings.autoPick ? 'Hobkin starts the top of the queue by itself.' : 'Off: only what you start runs, and work on finished changes.'}
           value={settings.autoPick}
           live={live}
           change={(autoPick) => ({ autoPick })}
@@ -127,7 +127,7 @@ function WorkloadForm({ work, live }: { work: WorkState; live: boolean }) {
         <p className="text-[13.5px] leading-relaxed font-medium" aria-live="polite">
           {forecastWords(work, now)}
         </p>
-        {known ? null : <p className="text-[12.5px] leading-relaxed text-muted-foreground">This host does not report the workload yet, so these are hobkin's defaults. Changing one asks hobkin, and an older one says it cannot.</p>}
+        {known ? null : <p className="text-[12.5px] leading-relaxed text-muted-foreground">This host does not report the workload yet, so these are Hobkin's defaults. Changing one asks Hobkin, and an older one says it cannot.</p>}
       </footer>
     </div>
   )
@@ -140,8 +140,8 @@ const SAVED_MS = 1800
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 /**
- * One setting's save: the value chosen shows at once and stays until hobkin's own value says the same, what is under way
- * and what was saved show beside it, and a refusal shows by it, in hobkin's words, with the value it had put back.
+ * One setting's save: the value chosen shows at once and stays until Hobkin's own value says the same, what is under way
+ * and what was saved show beside it, and a refusal shows by it, in Hobkin's words, with the value it had put back.
  */
 function useSave<Value>(name: WorkloadSetting | 'shipFirstAt', held: Value, live: boolean) {
   const place = `workload:${name}`
@@ -170,7 +170,7 @@ function useSave<Value>(name: WorkloadSetting | 'shipFirstAt', held: Value, live
     if (timer.current) clearTimeout(timer.current)
     timer.current = setTimeout(() => {
       setSaved(false)
-      // hobkin's value is the one that stands now.
+      // Hobkin's value is the one that stands now.
       setChosen(null)
     }, SAVED_MS)
   }
@@ -188,14 +188,14 @@ interface RowProps {
   label: string
   /** What the setting does, in a line. */
   line: string
-  /** Why hobkin refused the last change, shown in place of the line. */
+  /** Why Hobkin refused the last change, shown in place of the line. */
   refused: string | null
   busy: boolean
   saved: boolean
   children: ReactNode
 }
 
-/** One row: the setting's name and what it does (or why hobkin refused it), its control, and what its save is doing. */
+/** One row: the setting's name and what it does (or why Hobkin refused it), its control, and what its save is doing. */
 function Row({ setting, label, line, refused, busy, saved, children }: RowProps) {
   const words = refused ?? line
   return (

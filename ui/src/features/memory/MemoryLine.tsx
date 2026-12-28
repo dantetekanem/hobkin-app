@@ -8,7 +8,7 @@ import { LinkPress } from './LinkPress.tsx'
 import { memoryActions, memoryStore, openMemory, useMemory } from './use-memories.ts'
 
 /**
- * See and Undo after the words of a chat line hobkin posts when an agent changes a memory (`057-shared-memory`). See
+ * See and Undo after the words of a chat line Hobkin posts when an agent changes a memory (`057-shared-memory`). See
  * opens the Memory page on that memory. Undo is sent once and turns into what it did, in its own place on one line of
  * fixed height, so See never moves and the transcript does not shift.
  */

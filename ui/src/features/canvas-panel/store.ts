@@ -18,7 +18,7 @@ export interface Board {
 const NO_BOARD: Board = { reloads: 0, saved: null, closed: null }
 
 interface CanvasBoardsState {
-  /** By owner: `main` for the main hobkin's canvas, a durable hobkin's id for its own. */
+  /** By owner: `main` for the main Hobkin's canvas, a durable Hobkin's id for its own. */
   boards: Record<string, Board>
   /** Development only: the main canvas shown by hand (`window.__canvasDev`), over what the host said then. */
   dev: CanvasHere['dev']
@@ -31,7 +31,7 @@ interface CanvasBoardsState {
   closeHere: (owner: string, host: CanvasState | null | undefined) => void
   /** Saves the drawing through `run` and keeps the answer as the note for the canvas as it is now. */
   save: (owner: string, canvas: CanvasState, run: () => Promise<{ path: string }>) => Promise<void>
-  /** Shows a canvas by hand as the main one, for checks without hobkin. `host` is what the host says of it now. */
+  /** Shows a canvas by hand as the main one, for checks without Hobkin. `host` is what the host says of it now. */
   showDev: (canvas: CanvasState, host: CanvasState | null | undefined) => void
 }
 

@@ -7,10 +7,10 @@ import type { ShownTeamsAgent } from './rules.ts'
 /**
  * An agent's agents under its input, as pi-extended-teams draws its activity under Pi's editor (046-teams-layer): one
  * row each, with its model and level, its tier, how long it has been out, what its context holds and what it is doing.
- * Its pi-extended-teams agents and the helpers hobkin started for it share the list. Pure, so it is tested without a window.
+ * Its pi-extended-teams agents and the helpers Hobkin started for it share the list. Pure, so it is tested without a window.
  */
 
-/** One row: a teams agent, or one of hobkin's own helpers. Its id is unique among both. */
+/** One row: a teams agent, or one of Hobkin's own helpers. Its id is unique among both. */
 export type ActivityAgent = { kind: 'teams'; id: string; teams: ShownTeamsAgent } | { kind: 'helper'; id: string; helper: RunChild }
 
 /** As many rows as pi-extended-teams draws before it counts the rest. */
@@ -18,7 +18,7 @@ export const MOST_ROWS = 10
 
 type Standing = 'out' | 'waiting' | 'lost' | 'failed' | 'ended'
 
-/** Running first, then waiting, then those whose end hobkin never saw, then failures, then the rest. */
+/** Running first, then waiting, then those whose end Hobkin never saw, then failures, then the rest. */
 const RANK: Record<Standing, number> = { out: 0, waiting: 1, lost: 2, failed: 3, ended: 4 }
 
 const TEAMS_STANDING: Record<ShownTeamsAgent['state'], Standing> = { running: 'out', queued: 'waiting', unknown: 'lost', failed: 'failed', done: 'ended' }
@@ -93,14 +93,14 @@ export function tokenCount(count: number): string {
   return `${(count / 1_000_000).toFixed(1)}M`
 }
 
-/** One row's parts, each empty when hobkin does not know it. */
+/** One row's parts, each empty when Hobkin does not know it. */
 export interface ActivityLine {
   name: string
   /** Its model's own id, without its provider: "gpt-6-luna". */
   model: string
   /** Its thinking level: "max". */
   level: string
-  /** Its tier, a teams tier such as "read-review" or one of hobkin's. */
+  /** Its tier, a teams tier such as "read-review" or one of Hobkin's. */
   tier: string
   /** How long it has been out, or how long it ran once it ended. */
   elapsed: string
@@ -125,10 +125,10 @@ function contextOf(tokens: number | undefined, window: number | undefined): Acti
   return window ? { tokens: tokenCount(tokens), share: Math.round((tokens / window) * 100) } : { tokens: tokenCount(tokens) }
 }
 
-/** The first line of what it was asked, or nothing when it was asked nothing hobkin saw. */
+/** The first line of what it was asked, or nothing when it was asked nothing Hobkin saw. */
 const firstAsked = (task: string): string => task.split('\n').map((line) => line.trim()).find(Boolean) ?? ''
 
-/** Out, it counts to now; ended, to its end. A time hobkin did not see gives none. */
+/** Out, it counts to now; ended, to its end. A time Hobkin did not see gives none. */
 function spanText(startedAt: number | undefined, endedAt: number | undefined, out: boolean, now: number): string {
   const end = out ? now : endedAt
   return startedAt !== undefined && end !== undefined ? elapsedText(end - startedAt) : ''
@@ -162,7 +162,7 @@ function teamsLine(agent: ShownTeamsAgent, now: number, choices: readonly ModelC
     model: modelId(agent.model),
     level: agent.thinking ?? '',
     tier: agent.modelSlot ?? '',
-    // One whose end hobkin never saw has no time to count to.
+    // One whose end Hobkin never saw has no time to count to.
     elapsed: standing === 'lost' ? '' : spanText(agent.startedAt, agent.endedAt, out, now),
     context: contextOf(agent.tokens, window),
     doing: teamsDoing(agent),
@@ -171,7 +171,7 @@ function teamsLine(agent: ShownTeamsAgent, now: number, choices: readonly ModelC
   }
 }
 
-/** hobkin measures none of a helper's tokens, so its row has none. */
+/** Hobkin measures none of a helper's tokens, so its row has none. */
 function helperLine(helper: RunChild, now: number): ActivityLine {
   const standing = HELPER_STANDING[helper.state]
   const out = standing === 'out' || standing === 'waiting'
@@ -188,7 +188,7 @@ function helperLine(helper: RunChild, now: number): ActivityLine {
   }
 }
 
-/** "3 active · 1 failed · 2 unknown": what is out, then what failed and what hobkin lost track of. */
+/** "3 active · 1 failed · 2 unknown": what is out, then what failed and what Hobkin lost track of. */
 export function activityHeader(agents: readonly ActivityAgent[]): string {
   const count = (...standings: Standing[]) => agents.filter((agent) => standings.includes(standingOf(agent))).length
   const parts = [

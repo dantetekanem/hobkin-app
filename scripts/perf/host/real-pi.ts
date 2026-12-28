@@ -1,5 +1,5 @@
 /**
- * The lab's real Pi agents (`host-load.ts --pi real`): Pi's folder pointed at the fake model on this machine, hobkin's
+ * The lab's real Pi agents (`host-load.ts --pi real`): Pi's folder pointed at the fake model on this machine, Hobkin's
  * own Pi harness for the agents' runs, and what their processes and the machine cost, read with ps and pmset.
  */
 import { execFileSync, fork } from 'node:child_process'
@@ -20,7 +20,7 @@ export function writePiFolder(folder: string, baseUrl: string): void {
   writeFileSync(join(folder, 'auth.json'), JSON.stringify({ deepseek: { type: 'api_key', key: 'not-a-real-key' } }), { mode: 0o600 })
 }
 
-/** hobkin's own harness for a Pi run, as a live host gives it work (`agentHarness` in `host/src/claude-code/agents.ts`). */
+/** Hobkin's own harness for a Pi run, as a live host gives it work (`agentHarness` in `host/src/claude-code/agents.ts`). */
 export const piHarness = namingExtensions(readingUsage(runHarness))
 
 /** The fake model (`model.ts`), in a process of its own, with how many answers it began and how to tell it to end. */

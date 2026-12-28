@@ -5,11 +5,11 @@ import type { HostState } from './state.ts'
 import { summaryLine } from '../summary-line.ts'
 
 /**
- * What the frame draws around the conversation, read from hobkin's snapshot: who is working, what waits on the
+ * What the frame draws around the conversation, read from Hobkin's snapshot: who is working, what waits on the
  * user, which model answers. The shapes are the ones the frame's sample data already has.
  */
 
-/** hobkin's own word for a tool that reads or searches (`src/cli/mood.mjs`). */
+/** Hobkin's own word for a tool that reads or searches (`src/cli/mood.mjs`). */
 const SEARCH_TOOL = /read|grep|find|glob|search|fetch|^ls$/i
 
 // Until `017-model-tiers` gives each run a tier, its thinking level stands in for one.
@@ -71,13 +71,13 @@ function lineOf(entry: ActivityEntry): string | undefined {
 
 function kindOf(run: RunSummary): SampleAgent['kind'] {
   if (run.work) return 'work'
-  // `hobkin session` outside Herdr runs as a job on a schedule id of its own (`session-jobs.mjs` in hobkin).
+  // `hobkin session` outside Herdr runs as a job on a schedule id of its own (`session-jobs.mjs` in Hobkin).
   return run.scheduleId && !run.scheduleId.startsWith('session.') ? 'routine' : 'session'
 }
 
 /**
  * A run that is an agent of the list: running, waiting for its time (spec 053), or ended too when asked, and neither the
- * main conversation nor a durable hobkin's turn.
+ * main conversation nor a durable Hobkin's turn.
  */
 export const isAgentRun = (run: RunSummary, includeEnded = false): run is RunSummary & { id: string } =>
   (includeEnded || run.state === 'running' || run.state === 'waiting') && run.kind !== 'main' && typeof run.id === 'string' && !isHobkinTurn(run)
@@ -131,7 +131,7 @@ type RunClock = ReturnType<typeof runClock>
 
 /**
  * What a waiting run's row says of its time: "waiting until 7:10 PM", "… tomorrow", or the weekday further on, in the
- * user's clock and time zone unless given. Once its time has come it is about to carry on, as hobkin starts it at the
+ * user's clock and time zone unless given. Once its time has come it is about to carry on, as Hobkin starts it at the
  * next tick with a free place.
  */
 export function waitingWords(until: string, now: number, options?: ClockOptions): string {
@@ -166,12 +166,12 @@ function idleLabel(since: string, now: number, clock = runClock()): string {
   return `idle since ${clock.weekday(at)} ${time}`
 }
 
-/** A running run that hobkin marks idle: a living job between its turns. */
+/** A running run that Hobkin marks idle: a living job between its turns. */
 const isIdle = (run: RunSummary): boolean => run.state === 'running' && run.idle === true
 
 /**
  * Agents for the dock, or also ended runs for a reopened canvas. The main conversation is never an agent, and nor is a
- * durable hobkin's turn: the hobkin itself stands for its turns (`features/hobkins/list.ts`).
+ * durable Hobkin's turn: the Hobkin itself stands for its turns (`features/hobkins/list.ts`).
  */
 export function agentsFrom(snapshot: WireSnapshot, { includeEnded = false }: { includeEnded?: boolean } = {}): HostedAgent[] {
   if (includeEnded) return buildAgents(snapshot, true)
@@ -181,13 +181,13 @@ export function agentsFrom(snapshot: WireSnapshot, { includeEnded = false }: { i
 /** Stands for a snapshot without activity, as a key. */
 const NO_ACTIVITY = {}
 
-/** What a list of agents was made from, and the list: the runs, the durable hobkins, and the activity as its key. */
+/** What a list of agents was made from, and the list: the runs, the durable Hobkins, and the activity as its key. */
 export type MadeLists<List> = WeakMap<object, { runs: WireSnapshot['runs']; hobkins: WireSnapshot['hobkins']; list: List }>
 
 const agentsMade: MadeLists<HostedAgent[]> = new WeakMap()
 
 /**
- * The list `make` gives for a snapshot, made once while its runs, durable hobkins and activity are the same objects,
+ * The list `make` gives for a snapshot, made once while its runs, durable Hobkins and activity are the same objects,
  * so every reader of one host message shares one list. Readers never change it.
  */
 export function madeOnce<List>(made: MadeLists<List>, snapshot: WireSnapshot, make: () => List): List {
@@ -269,7 +269,7 @@ export const childrenFrom = (snapshot: WireSnapshot, runId: string, freshness?: 
 
 export const mainChildrenFrom = (snapshot: WireSnapshot, freshness?: ChildFreshness): readonly RunChild[] => projectChildren(snapshot.mainChildren ?? NO_CHILDREN, snapshot, freshness)
 
-/** What waits on the user: open questions, plus every row hobkin counts as waiting. */
+/** What waits on the user: open questions, plus every row Hobkin counts as waiting. */
 export function actionItemCountFrom(snapshot: WireSnapshot): number {
   const rows = Object.values(snapshot.waiting ?? {}).reduce<number>((sum, value) => sum + (Array.isArray(value) ? value.length : 0), 0)
   return (snapshot.decisions?.length ?? 0) + rows
@@ -315,11 +315,11 @@ export interface Connection {
   detail: string | null
 }
 
-/** The Mac window, whose shell starts hobkin's host with it. A browser tab only has a host it finds. */
+/** The Mac window, whose shell starts Hobkin's host with it. A browser tab only has a host it finds. */
 export const IN_MAC_WINDOW = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 
 /**
- * Whether this window has a host, so everything on screen is hobkin's own: always in the Mac window, even before
+ * Whether this window has a host, so everything on screen is Hobkin's own: always in the Mac window, even before
  * the host first answers, and in a browser tab once one has. Without one the frame draws its sample data. A host
  * that went away is still the window's host, and what it last sent stays on screen.
  */
@@ -327,8 +327,8 @@ export const hasHost = (state: Pick<HostState, 'home'>, macWindow = IN_MAC_WINDO
 
 export function connectionFrom(state: HostState, macWindow = IN_MAC_WINDOW): Connection {
   if (!hasHost(state, macWindow)) return { status: 'sample', label: 'Sample data', detail: 'No host is running, so this is sample data.' }
-  if (state.home === null) return { status: 'connecting', label: 'Connecting…', detail: state.link === 'none' ? 'hobkin is not answering yet. The window keeps trying.' : null }
-  if (state.link !== 'open') return { status: 'offline', label: 'Reconnecting…', detail: 'hobkin went away. What it last sent stays on screen until it is back.' }
+  if (state.home === null) return { status: 'connecting', label: 'Connecting…', detail: state.link === 'none' ? 'Hobkin is not answering yet. The window keeps trying.' : null }
+  if (state.link !== 'open') return { status: 'offline', label: 'Reconnecting…', detail: 'Hobkin went away. What it last sent stays on screen until it is back.' }
 
   const owner = state.owner
   if (owner?.state === 'live') return { status: 'live', label: 'Connected', detail: state.model === 'scripted' ? 'Scripted model. Nothing is spent.' : null }
@@ -337,7 +337,7 @@ export function connectionFrom(state: HostState, macWindow = IN_MAC_WINDOW): Con
 }
 
 /**
- * Two values say the same: every field the same, and a nested object (a durable hobkin's facts) by its own fields. The
+ * Two values say the same: every field the same, and a nested object (a durable Hobkin's facts) by its own fields. The
  * host's messages rebuild what the window reads from them, so a reader compares what it draws instead of objects.
  */
 export function sameFields(left: object | null | undefined, right: object | null | undefined, depth = 1): boolean {

@@ -16,7 +16,7 @@ You have full direct control over Action Items (to-dos, decisions, project propo
 
 - `done` (`id` or `ids`, optional `evidence`) to mark to-do items or pending reminders done, or settle a handed-off item.
 - `drop` (`id` or `ids`) to mark to-do items "Not doing it" so the routine that filed them will not re-file them.
-- `answer` (`id`, with `value` or `typed`, and optional `always: true` to keep as a standing rule) to answer any decision, to-do, project proposal (`take`/`skip`), learning proposal (`yes`/`later`/`no`) or reminder, or hand a to-do to Chat (`value: "hobkin"`).
+- `answer` (`id`, with `value` or `typed`, and optional `always: true` to keep as a standing rule) to answer any decision, to-do, project proposal (`take`/`skip`), learning proposal (`yes`/`later`/`no`) or reminder, or hand a to-do to Chat (`value: "Hobkin"`).
 - `dismiss` (`id` or `ids`) or `dismiss_all` (optional `includeReminders: true`) to hide items unanswered without approving or starting work.
 - `restore` (`id`, `ids` or `all: true`) to bring back previously dismissed unanswered items.
 

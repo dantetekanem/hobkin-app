@@ -8,7 +8,7 @@ import { neverChosen, setFirstModels, type FirstDefaults, saveDefaults } from '.
 import { applyHostTiers, readGuardedHostTiers, readHostTiers } from '../src/tiers.ts'
 import { temporaryDirectory } from './support.ts'
 
-// What hobkin's config holds on a new home: nothing named for the chat, the checks or a tier.
+// What Hobkin's config holds on a new home: nothing named for the chat, the checks or a tier.
 const NEW_HOME: HostTiers = {
   lead: { model: null, effort: 'medium' },
   tiers: {
@@ -53,7 +53,7 @@ function fakeHost(tiers: HostTiers, models: ModelsState = CODEX) {
   }
 }
 
-test("a new home gets hobkin's model, the checks' and every tier from the account, the chat's first, and hears what was set", async () => {
+test("a new home gets Hobkin's model, the checks' and every tier from the account, the chat's first, and hears what was set", async () => {
   const host = fakeHost(NEW_HOME)
   const answer = await setFirstModels(host.deps)
 
@@ -107,11 +107,11 @@ test('with no account Pi can use, nothing is set', async () => {
   assert.deepEqual(host.calls, ['models', 'models'])
 })
 
-test("hobkin's own config tells a new home from one where a model was chosen", async (t) => {
+test("Hobkin's own config tells a new home from one where a model was chosen", async (t) => {
   const root = temporaryDirectory(t)
   const { initialize } = await import('hobkin/src/cli/config.mjs')
   initialize(root, { cwd: root })
-  assert.equal(neverChosen(await readHostTiers(root)), true, 'as hobkin makes a home')
+  assert.equal(neverChosen(await readHostTiers(root)), true, 'as Hobkin makes a home')
 
   // A tier given a model of its own.
   const catalog = { getModel: (provider: string, id: string) => (provider === 'fake' && id === 'strong' ? { provider, id, reasoning: true } : undefined) }
@@ -120,7 +120,7 @@ test("hobkin's own config tells a new home from one where a model was chosen", a
   await applyHostTiers(root, { tiers: { high: null } }, catalog)
   assert.equal(neverChosen(await readHostTiers(root)), true, 'following again names nothing')
 
-  // The chat's model, or the checks', as hobkin's own settings save them.
+  // The chat's model, or the checks', as Hobkin's own settings save them.
   const file = join(root, 'config.json')
   const config = JSON.parse(readFileSync(file, 'utf8'))
   writeFileSync(file, JSON.stringify({ ...config, main: { ...config.main, model: 'fake/chat' } }))

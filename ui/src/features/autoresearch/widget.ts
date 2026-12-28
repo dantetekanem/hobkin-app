@@ -7,11 +7,11 @@ import { span, type Line } from '#shared/autoresearch/format.ts'
 import { isExperimentTool } from '#shared/autoresearch/rows.ts'
 
 /**
- * What a durable hobkin's page shows of its autoresearch session, as pi-autoresearch's widget shows it above Pi's editor
+ * What a durable Hobkin's page shows of its autoresearch session, as pi-autoresearch's widget shows it above Pi's editor
  * (`updateWidget` in its `extensions/pi-autoresearch/index.ts`, _specs/080-autoresearch). Pure.
  */
 
-/** A `run_experiment` still running: the command it runs, how long so far as pi-autoresearch counts it, and when hobkin saw it start. */
+/** A `run_experiment` still running: the command it runs, how long so far as pi-autoresearch counts it, and when Hobkin saw it start. */
 export interface RunningExperiment {
   command: string
   elapsed: string | undefined
@@ -29,7 +29,7 @@ export type WidgetFace =
   | { kind: 'dashboard'; log: SessionLog; running: RunningExperiment | null }
 
 /**
- * The widget for the session in the hobkin's folder, the experiment running now and how the hobkin stands. Without a session there is no evidence that the loop is active.
+ * The widget for the session in the Hobkin's folder, the experiment running now and how the Hobkin stands. Without a session there is no evidence that the loop is active.
  */
 export function widgetFace(view: AutoresearchView | null, running: RunningExperiment | null, _hobkin: Pick<HobkinSummary, 'state' | 'mode'>): WidgetFace {
   if (!view) return { kind: 'none' }

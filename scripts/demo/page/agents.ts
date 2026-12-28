@@ -1,9 +1,9 @@
 // Demo shots only. Made-up agents at work, added on top of what the scripted demo host sends, because a scripted host
 // runs no agent. They speak the host's own wire shapes (`shared/protocol`), so the window draws them as it would draw
-// real ones: runs in `runs`, durable hobkins in `hobkins`, their steps as `activity`, and the answers their pages ask
+// real ones: runs in `runs`, durable Hobkins in `hobkins`, their steps as `activity`, and the answers their pages ask
 // for (`hobkin.read`, `activity.before`, `agent.notes`). Every name, folder and line here is invented.
 //
-// A scripted host runs no change review either, so the finished changes the seed graded through hobkin's own door for
+// A scripted host runs no change review either, so the finished changes the seed graded through Hobkin's own door for
 // a review's grades (`recordGrades`) would still say "Not reviewed yet". For those alone, and at the commit they were
 // graded at, the host's own answer to `review.status` gets the finished change review those grades came from.
 import type { ActivityEntry, ActivityStep } from '#shared/protocol/activity.ts'
@@ -20,7 +20,7 @@ const iso = (ms: number) => new Date(ms).toISOString()
 const CODE = '/private/tmp/hobkin-demo/code'
 
 // ---------------------------------------------------------------------------------------------------------------
-// Steps, in the shapes hobkin keeps them (`src/cli/job-activity.mjs`).
+// Steps, in the shapes Hobkin keeps them (`src/cli/job-activity.mjs`).
 
 let counter = 0
 const say = (text: string, minutesAgo: number): ActivityEntry => ({ id: `message:${counter++}:0`, kind: 'assistant', text, at: ago(minutesAgo) })

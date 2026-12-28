@@ -45,16 +45,16 @@ End in one of three ways: done with acceptance evidence; waiting on one real use
 
 Write a short report of what you did to \`${report}\`, naming each branch and item, and make your last reply that report.
 `;
-// A kept session is a durable hobkin, which does not end with a turn, so it stops and asks where a job would hand back.
+// A kept session is a durable Hobkin, which does not end with a turn, so it stops and asks where a job would hand back.
 const carryingOn = () => `\n\n## How you carry on
 
-The main hobkin started you for the user as a durable hobkin. You do not end when a turn does: you keep this conversation, and only the user ends it.
+The main Hobkin started you for the user as a durable Hobkin. You do not end when a turn does: you keep this conversation, and only the user ends it.
 
 When you need the user, say exactly what you need, a choice, a fact or a yes, and stop your turn there. The user answers here in your conversation, and you carry on from their answer.
 
 ${chatBoundary}
 `;
-const KEPT = "It starts as a durable hobkin of its own in hobkin's list, under the title you gave it. When a turn ends it stays and waits for the user, with no limit. The user talks to it there, and only the user ends it. Its conversation stays there: you hear only what it sends you with hobkin tell.";
+const KEPT = "It starts as a durable Hobkin of its own in Hobkin's list, under the title you gave it. When a turn ends it stays and waits for the user, with no limit. The user talks to it there, and only the user ends it. Its conversation stays there: you hear only what it sends you with hobkin tell.";
 
 // A brief can hold a whole conversation, and only a short line fits in the job's first message. One sent to another machine in
 // the compute pool goes without the lessons learned about the user, which stay on this Mac with their memories (085-compute-pool).
@@ -84,7 +84,7 @@ function assertNotABurst(root, now) {
 
 export const PIN_HOST_NEEDED = 'This home needs a host with per-job Claude Code support. Activate the updated host before dispatching.';
 export const ENGINE_PIN_HOST_NEEDED = 'This home needs a host with Antigravity and durable engine pin support. Activate the updated host before dispatching.';
-export const TIER_MODEL_HOST_NEEDED = 'hobkin must be running to start a job on a model by name. If it is, restart it, or leave --model out to use the tier\'s own.';
+export const TIER_MODEL_HOST_NEEDED = 'Hobkin must be running to start a job on a model by name. If it is, restart it, or leave --model out to use the tier\'s own.';
 export const EFFORT_HOST_NEEDED = 'This home needs a host with per-job effort override support. Activate the updated host before dispatching.';
 
 /** Read-only check of host-owned external harness settings under client/ so Pi effort overrides reject external routes early. */
@@ -193,7 +193,7 @@ export function sessionHelp(root) {
 `;
 }
 
-/** The running hobkin starts the session as a job of its own. The request is renamed into place, so it is never read half written. */
+/** The running Hobkin starts the session as a job of its own. The request is renamed into place, so it is never read half written. */
 function requestJob(root, request) {
   const folder = join(root, 'runtime', 'session-requests');
   mkdirSync(folder, { recursive: true, mode: 0o700 });
@@ -205,9 +205,9 @@ function requestJob(root, request) {
 }
 
 /**
- * Hands massive work to a full Pi session the user can watch. Nothing waits for it: the running hobkin takes the request and
+ * Hands massive work to a full Pi session the user can watch. Nothing waits for it: the running Hobkin takes the request and
  * runs it as one of its background jobs (`session-jobs.mjs`), shown in its agents list. With `keep` it starts instead as a
- * durable hobkin (`hobkins.mjs`) that waits for the user when a turn ends, and the command's `note` says so. `wake` gives the
+ * durable Hobkin (`hobkins.mjs`) that waits for the user when a turn ends, and the command's `note` says so. `wake` gives the
  * main agent a turn as soon as the session ends, so it can carry on without checking for the report on a timer. `tier` names
  * the model the work needs (`tiers.mjs`); a session with none is ordinary work. `effort` overrides only this local Pi job's
  * thinking level using the selected tier's model without modifying persistent tiers. `model` is one of the tier's
@@ -220,7 +220,7 @@ export async function startSession({ root, title = 'session', cwd = process.cwd(
   if (tier !== undefined) assertTier(tier);
   if (keep && wake) throw Error('--wake is for work handed off to end with a report, and --keep is for a conversation the user carries on in, so leave one of them out.');
   const pooled = machine !== undefined;
-  if (pooled && keep) throw Error('--keep starts a durable hobkin on this Mac, and --machine sends a session that ends with its report to another machine, so leave one of them out.');
+  if (pooled && keep) throw Error('--keep starts a durable Hobkin on this Mac, and --machine sends a session that ends with its report to another machine, so leave one of them out.');
   if (!pooled && (needs?.length || revision)) throw Error('--needs and --revision say what a session sent to another machine needs, so they go with --machine.');
   if (effort !== undefined && selection !== undefined) throw Error('Use either --effort for a local Pi tier job or --engine claude/antigravity.');
   if (selection?.engine === 'pi') throw Error('A job of its own engine is --engine claude or --engine antigravity. A model on Pi is one of its tier\'s: --tier with --model.');
@@ -257,7 +257,7 @@ export async function startSession({ root, title = 'session', cwd = process.cwd(
     ...(!keep && fromMain(root, env) ? { fromSidebar: true } : {}),
     ...(keep ? { keep } : {}), ...(tier ? { tier } : {}), ...(replaces ? { replaces } : {}),
   });
-  const watch = "hobkin's agents list, where it shows within a second while hobkin runs";
+  const watch = "Hobkin's agents list, where it shows within a second while Hobkin runs";
   const requested = { ...(chosen ? { model: chosen.name } : {}), ...(effortOverride ? { requestedEffort: effortOverride } : {}) };
   return keep ? { name, watch, note: KEPT, ...requested } : { name, report, watch, ...requested };
 }

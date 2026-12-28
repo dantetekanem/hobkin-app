@@ -5,13 +5,13 @@ import { stepsOf } from './steps.ts'
 import { pickFirst, type Question, type QuestionQueue } from './queue.ts'
 
 /**
- * hobkin's own questions on the sheet (022-questions S4, 012 A6): the rules, with the host and the sheet handed in,
+ * Hobkin's own questions on the sheet (022-questions S4, 012 A6): the rules, with the host and the sheet handed in,
  * so they can be tested without a window. `host-bridge.ts` connects them to the real ones.
  *
- * A question hobkin asks reaches the host, which hands it to this window. It rises on the same sheet as any other,
- * with who asks, hobkin's pick and its reason. What the user does there goes back to hobkin: an answer by a choice
- * or in their own words, or "later", which hobkin keeps under Action Items. Left alone, the sheet's wait runs out and
- * puts it off the same way. A question hobkin takes back by itself leaves the sheet, and nothing goes back for it.
+ * A question Hobkin asks reaches the host, which hands it to this window. It rises on the same sheet as any other,
+ * with who asks, Hobkin's pick and its reason. What the user does there goes back to Hobkin: an answer by a choice
+ * or in their own words, or "later", which Hobkin keeps under Action Items. Left alone, the sheet's wait runs out and
+ * puts it off the same way. A question Hobkin takes back by itself leaves the sheet, and nothing goes back for it.
  */
 
 interface Watched<State> {
@@ -70,7 +70,7 @@ export function fromHost(pending: PendingQuestion): Question {
 
 /** Connects them. Returns how to disconnect. */
 export function connectQuestions({ host, sheet, answer, defer, approveStart }: QuestionLinks): () => void {
-  // The questions raised for hobkin, and those already given back an answer or a "later".
+  // The questions raised for Hobkin, and those already given back an answer or a "later".
   const raised = new Set<string>()
   const settled = new Set<string>()
   const trusted = new Set<string>()

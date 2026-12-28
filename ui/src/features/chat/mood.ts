@@ -1,11 +1,11 @@
 import type { MoodReaction } from '#shared/protocol/snapshot.ts'
 import type { Mood } from '../../avatar/moods.tsx'
 
-/** A turn longer than this shows as focused instead of thinking, as in hobkin. */
+/** A turn longer than this shows as focused instead of thinking, as in Hobkin. */
 const LONG_TURN_MS = 5 * 60000
 
 export interface MoodInput {
-  /** hobkin's reaction to the last thing that happened. It lasts until `until`. */
+  /** Hobkin's reaction to the last thing that happened. It lasts until `until`. */
   reaction: MoodReaction | null | undefined
   /** The main turn is running. */
   busy: boolean
@@ -25,8 +25,8 @@ export interface MoodInput {
 }
 
 /**
- * The mood the avatar shows. hobkin's snapshot carries only its reaction to the last moment. What the face
- * shows between reactions depends on what is going on, and this is hobkin's own rule for it (`shownMood` in
+ * The mood the avatar shows. Hobkin's snapshot carries only its reaction to the last moment. What the face
+ * shows between reactions depends on what is going on, and this is Hobkin's own rule for it (`shownMood` in
  * `src/cli/mood.mjs`), so the avatar and the terminal face agree. `lasting` is sleep: it holds until the user wakes it.
  */
 export function shownMood({ reaction, busy, running, typing, asked, waiting, searching, tooling, busyMs, now }: MoodInput): { mood: Mood; lasting: boolean } {

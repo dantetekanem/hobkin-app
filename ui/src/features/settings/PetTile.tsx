@@ -16,7 +16,7 @@ import { Tile } from './SettingsScreen.tsx'
 import { useSettings } from './store.ts'
 
 /**
- * Built-in pets, saved designs and No Pet. The one picked cheers, and every hobkin in the
+ * Built-in pets, saved designs and No Pet. The one picked cheers, and every Hobkin in the
  * window changes with it. Left and Right move between them, as in any radio group.
  */
 export function PetTile() {
@@ -164,9 +164,9 @@ function OrderPet({ inputRef, request, setRequest }: { inputRef: RefObject<HTMLI
       <label htmlFor="pet-request" className="text-sm font-medium">Design a custom pet</label>
       <div className="flex gap-2">
         <input ref={inputRef} id="pet-request" data-stop="" className="min-w-0 flex-1 rounded-xl border border-border-strong bg-tone-1 px-3 py-2 text-sm" value={request} disabled={sending} onChange={e => setRequest(e.target.value)} placeholder="A copper fox with long, crooked ears" maxLength={800} />
-        <Button type="submit" disabled={!connected || sending || !request.trim()}>{sending ? 'Sending…' : 'Ask hobkin'}</Button>
+        <Button type="submit" disabled={!connected || sending || !request.trim()}>{sending ? 'Sending…' : 'Ask Hobkin'}</Button>
       </div>
-      <p role="status" className="text-xs text-muted-foreground">{!connected ? 'Connect to hobkin to design a pet.' : note || 'Describe its shape and colors. Preview all 18 moods in chat before choosing it.'}</p>
+      <p role="status" className="text-xs text-muted-foreground">{!connected ? 'Connect to Hobkin to design a pet.' : note || 'Describe its shape and colors. Preview all 18 moods in chat before choosing it.'}</p>
     </form>
   )
 }

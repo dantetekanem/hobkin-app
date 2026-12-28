@@ -1,6 +1,6 @@
 /**
  * An action item read here, the way a report is read. An item that is handled in Work is read here while work mode is
- * off, since Work would have nothing to do with it. Like every item, it can be talked over with hobkin (`discuss.ts`).
+ * off, since Work would have nothing to do with it. Like every item, it can be talked over with Hobkin (`discuss.ts`).
  */
 import type { WaitingRow } from './items.ts'
 

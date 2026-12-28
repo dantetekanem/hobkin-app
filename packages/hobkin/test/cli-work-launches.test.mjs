@@ -47,7 +47,7 @@ function workspace(t) {
   return h;
 }
 
-/** A branch merged the way hobkin merges one, with the item the merge wrote `landed` on. */
+/** A branch merged the way Hobkin merges one, with the item the merge wrote `landed` on. */
 function land(h, { file, text = 'changed\n', title = `Change ${++h.merged}`, landed = {}, launch } = {}) {
   const branch = `hobkin/${h.merged}-${title.toLowerCase().replaceAll(' ', '-')}`;
   branched(h.checkout, branch, file ?? `${title.replaceAll(' ', '-')}.txt`, text);

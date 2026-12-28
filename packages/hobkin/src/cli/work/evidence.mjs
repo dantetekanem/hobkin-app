@@ -6,8 +6,8 @@
  *
  * Only a pass and a failure are results. A check that was skipped, cancelled or has not ended writes nothing, so it
  * reads as unknown. Four sources ran in a clean checkout: the code host's checks (`ci`), a paired machine (`pool`),
- * hobkin's proof lane (`lane`) and the review's checkout (`review`). One did not: a check the agent ran in its own tree
- * while hobkin watched (`run`). A reader that lands or grades takes only the clean four.
+ * Hobkin's proof lane (`lane`) and the review's checkout (`review`). One did not: a check the agent ran in its own tree
+ * while Hobkin watched (`run`). A reader that lands or grades takes only the clean four.
  *
  * `_specs/tla/work/CheckEvidence.tla` is the model of these rules.
  */
@@ -257,7 +257,7 @@ export function workingTree(cwd) {
 }
 
 const MOST_RUNS = 100;
-const HOST_TIMEOUT_NOTE = 'The code host\'s checks could not be read, so this is what hobkin already knew.';
+const HOST_TIMEOUT_NOTE = 'The code host\'s checks could not be read, so this is what Hobkin already knew.';
 const MORE_RUNS_NOTE = 'The code host lists more check runs than were read, so only failures were kept from them.';
 
 /**

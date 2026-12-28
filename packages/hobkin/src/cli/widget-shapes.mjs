@@ -1,7 +1,7 @@
 // What a Home widget may be, and what a command widget's output may draw (078-home-widgets). Plain code with no Node
 // module, so the window reads the same board and checks as the `hobkin widgets` command and the host.
 
-/** hobkin's own sections, each at most once, under its own name. They draw what hobkin keeps, live. */
+/** Hobkin's own sections, each at most once, under its own name. They draw what Hobkin keeps, live. */
 export const OWN_KINDS = ['stage', 'today', 'needs', 'yolo', 'problems', 'week', 'projects'];
 export const KINDS = [...OWN_KINDS, 'clock', 'computer', 'command'];
 export const SIZES = ['full', 'half', 'third', 'sixth'];
@@ -27,7 +27,7 @@ export const SECTIONS_ONLY = Object.freeze(OWN_BOARD.filter(widget => widget.kin
 
 /** The size each of the user's kinds of widget takes when it names none. */
 const SIZE_OF = { clock: 'third', computer: 'third', command: 'half' };
-/** What each of the user's kinds of widget takes besides its id, kind and size. hobkin's own sections take nothing more. */
+/** What each of the user's kinds of widget takes besides its id, kind and size. Hobkin's own sections take nothing more. */
 const FIELDS = { clock: ['title', 'zone'], computer: ['title'], command: ['title', 'run', 'every', 'cwd'] };
 
 export const MOST_WIDGETS = 40;
@@ -112,8 +112,8 @@ export function checkWidget(asked) {
 
   const id = asked.id ?? (own ? kind : undefined);
   if (typeof id !== 'string' || !ID.test(id)) throw Error('id is up to 40 lowercase letters, digits and dashes, such as "weather-home".');
-  if (own && id !== kind) throw Error(`hobkin's own ${kind} section has the id "${kind}".`);
-  if (!own && OWN_KINDS.includes(id)) throw Error(`"${id}" is the id of hobkin's own ${id} section. Pick another.`);
+  if (own && id !== kind) throw Error(`Hobkin's own ${kind} section has the id "${kind}".`);
+  if (!own && OWN_KINDS.includes(id)) throw Error(`"${id}" is the id of Hobkin's own ${id} section. Pick another.`);
 
   const size = asked.size ?? (own ? SECTIONS_ONLY.find(widget => widget.kind === kind).size : SIZE_OF[kind]);
   if (!SIZES.includes(size)) {
@@ -123,7 +123,7 @@ export function checkWidget(asked) {
 
   const fields = ['id', 'kind', 'size', ...(own ? [] : FIELDS[kind])];
   const extra = Object.keys(asked).find(field => !fields.includes(field));
-  if (extra && own) throw Error(`hobkin's own sections take only id, kind and size, not ${extra}.`);
+  if (extra && own) throw Error(`Hobkin's own sections take only id, kind and size, not ${extra}.`);
   if (extra) throw Error(`A ${kind} widget takes ${fields.join(', ')}, not ${extra}.`);
 
   const widget = { id, kind, size };

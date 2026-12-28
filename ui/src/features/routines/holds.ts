@@ -1,6 +1,6 @@
 /**
- * A routine's run log, and the hold hobkin puts on a routine whose runs keep getting nowhere.
- * The rules are hobkin's (`src/cli/checks.mjs`): a run stalls when it failed, stopped short, or reported
+ * A routine's run log, and the hold Hobkin puts on a routine whose runs keep getting nowhere.
+ * The rules are Hobkin's (`src/cli/checks.mjs`): a run stalls when it failed, stopped short, or reported
  * "Blocked:". After two stalled runs in a row the routine waits a day from the latest one, and every further
  * stalled run doubles the wait, up to a week. A run that was interrupted says nothing either way.
  */
@@ -10,7 +10,7 @@ const DAY = 86_400_000
 const HOLD_AFTER_STALLED_RUNS = 2
 const MAX_HOLD_DAYS = 7
 
-/** hobkin's own line: `- finished | trigger | status | 72s | $0.18 | first line of the report`. The cost is left out when there is none. */
+/** Hobkin's own line: `- finished | trigger | status | 72s | $0.18 | first line of the report`. The cost is left out when there is none. */
 const LINE = /^- (\S+) \| ([^|]+?) \| ([^|]+?) \| (\d+)s \| (?:\$(\d+(?:\.\d+)?) \| )?(.*)$/
 
 /** Reads one line of `checks/<id>/log.md`. Null for anything that is not a finished run. */
@@ -34,7 +34,7 @@ export function parseLog(text: string): RunLine[] {
   return text.split('\n').flatMap((line) => parseLogLine(line) ?? [])
 }
 
-/** Writes a run the way hobkin's log has it. */
+/** Writes a run the way Hobkin's log has it. */
 export function logLine(run: RunLine): string {
   const fields = [run.finishedAt, run.trigger, run.status, `${run.seconds}s`]
   if (run.usd !== null) fields.push(`$${run.usd.toFixed(2)}`)
@@ -52,7 +52,7 @@ export function blockedMessage(run: Pick<RunLine, 'status' | 'summary'>): string
   const match = run.summary.trim().match(TALK_BACK)
   if (!match || match[1]!.toLowerCase() !== 'blocked') return null
 
-  // A closing bold mark can trail the message, as it does in hobkin's own reader.
+  // A closing bold mark can trail the message, as it does in Hobkin's own reader.
   return match[2]!.replace(/\*\*$/, '').trim()
 }
 

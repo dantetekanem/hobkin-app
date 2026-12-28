@@ -5,7 +5,7 @@ export { thoughtsOf } from '../discovery/discoveries.ts'
 export const TIPS: readonly Tip[] = FIELD_GUIDE
 
 /**
- * The live strip items: hobkin's thoughts first, so the proactive ones surface, then the base tips. Dismissed items
+ * The live strip items: Hobkin's thoughts first, so the proactive ones surface, then the base tips. Dismissed items
  * (by their `tip:` / `thought:` key) drop out for good. The order is stable; the strip rotates a window over it.
  */
 export function stripItems(tips: readonly Tip[], thoughts: readonly Thought[], dismissed: ReadonlySet<string>): StripItem[] {

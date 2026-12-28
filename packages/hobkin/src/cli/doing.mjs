@@ -1,6 +1,6 @@
 import { searchingTool } from './mood.mjs';
 
-// The main agent hands work off with `hobkin session`, so that command reads as delegating, wherever hobkin is installed.
+// The main agent hands work off with `hobkin session`, so that command reads as delegating, wherever Hobkin is installed.
 const DELEGATION = /(?:\bmain\.mjs'?|\bhobkin)\s+session\b/;
 
 const toolDoing = (name, args) => {

@@ -68,7 +68,7 @@ export function synthetic({ agents, entries, reports = 700 }: { agents: number; 
     home: '/fake/home',
     epoch: 'e1',
     targets: [
-      { kind: 'main', runId: 'main', parentId: null, rootId: 'main', label: 'hobkin', canStop: true, canForce: true },
+      { kind: 'main', runId: 'main', parentId: null, rootId: 'main', label: 'Hobkin', canStop: true, canForce: true },
       ...ids.map((id) => ({ kind: 'run', runId: id, parentId: null, rootId: id, label: id, canStop: true, canForce: true })),
     ],
   }

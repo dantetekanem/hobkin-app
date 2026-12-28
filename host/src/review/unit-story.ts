@@ -321,7 +321,7 @@ export function unitWords(review: Review, parts: UnitWordsParts): ReviewNode[] {
       failed: "It fails at the change's commit.",
       'proves-change': told.testContrast?.kind === 'probe'
         ? `It passes at head and fails when ${told.testContrast.symbol} is forced to throw. This shows the test reaches that code.`
-        : `It passes at head and fails when hobkin alters ${listed(proves.slice(0, 2))}${proves.length > 2 ? ' and more' : ''}.`,
+        : `It passes at head and fails when Hobkin alters ${listed(proves.slice(0, 2))}${proves.length > 2 ? ' and more' : ''}.`,
       passed: reaches.length
         ? `It runs through ${listed(reaches.slice(0, 2))} and passes, with the change and with it put back: it does not check the change itself.`
         : "It passes at the change's commit, and no change put back made it fail.",

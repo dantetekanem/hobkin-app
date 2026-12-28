@@ -88,7 +88,7 @@ test('a standing rule for exactly that outward kind allows it, and nothing else 
   assert.deepEqual(OUTWARD_KINDS, ['send', 'calendar-write', 'spend', 'delete', 'post']);
 });
 
-test('the user\'s own words ask for a kind of action; "continue", "yes" and what hobkin added around them do not', () => {
+test('the user\'s own words ask for a kind of action; "continue", "yes" and what Hobkin added around them do not', () => {
   assert.equal(askCovers('send', 'Send Sam the notes from today.'), true);
   assert.equal(askCovers('send', 'reply to the landlord and say yes'), true);
   assert.equal(askCovers('calendar-write', 'Book a slot with the dentist next week'), true);
@@ -100,7 +100,7 @@ test('the user\'s own words ask for a kind of action; "continue", "yes" and what
     for (const kind of OUTWARD_KINDS) assert.equal(askCovers(kind, said), false, `${kind}: ${said}`);
   }
   assert.equal(askCovers('send', 'Read the draft.'), false);
-  // A turn hobkin starts is one block, and its notes ride ahead of the user's words.
+  // A turn Hobkin starts is one block, and its notes ride ahead of the user's words.
   assert.equal(askCovers('send', '<hobkin-wake>\n{"schedules":[{"said":"send the weekly email"}]}\n</hobkin-wake>'), false);
   assert.equal(askCovers('send', '<hobkin-work>\n{"sessions":[{"name":"send report"}]}\n</hobkin-work>\n\nContinue'), false);
   assert.equal(askCovers('send', '<hobkin-since>\nposted\n</hobkin-since>\n\nsend it to Sam'), true);

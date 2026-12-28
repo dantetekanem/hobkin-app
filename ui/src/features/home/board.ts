@@ -5,10 +5,10 @@ import { formatBytes } from '../settings/backup.ts'
 
 /**
  * Home's board (078-home-widgets): the widgets it draws in order, each at its size. The host reads the board from
- * hobkin's home and runs its command widgets; the window only lays them out, ticks the clocks and reads this Mac.
+ * Hobkin's home and runs its command widgets; the window only lays them out, ticks the clocks and reads this Mac.
  */
 
-/** The host's board, or hobkin's own sections from a host from before boards and before it has said. */
+/** The host's board, or Hobkin's own sections from a host from before boards and before it has said. */
 export function boardOf(state: WidgetsState | null): WidgetsState {
   return state ?? { widgets: OWN_BOARD.map((widget) => ({ ...widget })), values: {}, running: [], problem: null }
 }
@@ -157,11 +157,11 @@ export function everyWords(every: string): string {
   return count === 1 ? `every ${unit}` : `every ${count} ${unit}s`
 }
 
-/** What "Ask hobkin" puts in the composer for a widget that failed. The user reads it, and sends it if they want. */
+/** What "Ask Hobkin" puts in the composer for a widget that failed. The user reads it, and sends it if they want. */
 export const askAboutWidget = (title: string, id: string, error: string) =>
   `The "${title}" widget on Home (id ${id}) fails: ${error.replace(/\.?$/, '.')} Please fix it.`
 
-/** What "Ask hobkin" puts in the composer for a board file with a problem. */
+/** What "Ask Hobkin" puts in the composer for a board file with a problem. */
 export const askAboutBoard = (problem: string) => `Home's widgets file has a problem: ${problem.replace(/\.?$/, '.')} Please fix it.`
 
 /** What the end of Home puts in the composer, for the user to finish in their own words. */

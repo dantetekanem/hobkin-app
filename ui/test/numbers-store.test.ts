@@ -131,7 +131,7 @@ test('a read the host has not answered is not asked again until it answers', asy
   stop()
 })
 
-test('a host whose hobkin is older than work numbers reads as sending no numbers yet, as a host that does not know the command does', async () => {
+test('a host whose Hobkin is older than work numbers reads as sending no numbers yet, as a host that does not know the command does', async () => {
   const { host, source } = fakeHost()
   host.answer = () => Promise.reject(Object.assign(new Error(METRICS_OLDER_RUNTIME), { code: 'unavailable' }))
   const store = createMetricsStore(source)
@@ -143,7 +143,7 @@ test('a host whose hobkin is older than work numbers reads as sending no numbers
 
 test('a host that does not know the command says it sends no numbers yet, not an error and not the sample', async () => {
   const { host, source } = fakeHost()
-  host.answer = () => Promise.reject(Object.assign(new Error('This needs hobkin to restart once: the running host is older than this window.'), { code: 'unknown-command' }))
+  host.answer = () => Promise.reject(Object.assign(new Error('This needs Hobkin to restart once: the running host is older than this window.'), { code: 'unknown-command' }))
   const store = createMetricsStore(source)
   const stop = store.subscribe(30, () => {})
   await settle()
@@ -157,7 +157,7 @@ test('a read that fails keeps the numbers read before', async () => {
   const stop = store.subscribe(30, () => {})
   await settle()
   const before = store.get(30).metrics
-  host.answer = () => Promise.reject(Object.assign(new Error('hobkin could not read its records.'), { code: 'failed' }))
+  host.answer = () => Promise.reject(Object.assign(new Error('Hobkin could not read its records.'), { code: 'failed' }))
   await advance(MINUTE)
   assert.equal(store.get(30).state, 'failed')
   assert.equal(store.get(30).metrics, before)

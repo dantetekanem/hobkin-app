@@ -35,7 +35,7 @@ function prepare(t: TestContext, link: HostState['link'] = 'open') {
   return { calls, draft: useChat.getState().draft }
 }
 
-test('Custom asks main hobkin to build the theme as a chat message, leaving the draft alone', async (t) => {
+test('Custom asks main Hobkin to build the theme as a chat message, leaving the draft alone', async (t) => {
   const { calls, draft } = prepare(t)
   const message = 'Build a theme: a quiet forest'
 
@@ -57,7 +57,7 @@ test('nothing is sent without a connected host or without words', async (t) => {
   const { calls, draft } = prepare(t, 'lost')
 
   assert.equal(await useSettings.getState().ask('forest', useChat, hostStore), false)
-  assert.match(useSettings.getState().themeNote ?? '', /Connect to hobkin first/)
+  assert.match(useSettings.getState().themeNote ?? '', /Connect to Hobkin first/)
 
   hostStore.setState({ link: 'open' })
   assert.equal(await useSettings.getState().ask('   ', useChat, hostStore), false)
@@ -66,14 +66,14 @@ test('nothing is sent without a connected host or without words', async (t) => {
   assert.equal(useChat.getState().draft, draft)
 })
 
-test('a request hobkin refuses says why and keeps the draft', async (t) => {
+test('a request Hobkin refuses says why and keeps the draft', async (t) => {
   const { calls, draft } = prepare(t)
 
   const asked = useSettings.getState().ask('forest', useChat, hostStore)
-  calls[0]!.reject(new Error('hobkin is starting.'))
+  calls[0]!.reject(new Error('Hobkin is starting.'))
 
   assert.equal(await asked, false)
-  assert.match(useSettings.getState().themeNote ?? '', /hobkin is starting/)
+  assert.match(useSettings.getState().themeNote ?? '', /Hobkin is starting/)
   assert.equal(useChat.getState().draft, draft)
   assert.equal(useSettings.getState().themeSending, false)
 })

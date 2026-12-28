@@ -1,5 +1,5 @@
 /**
- * The bridge from a finished Change Review to hobkin (spec 063): the five ratings, with their kind, go to the runtime's
+ * The bridge from a finished Change Review to Hobkin (spec 063): the five ratings, with their kind, go to the runtime's
  * `recordGrades` so YOLO mode reads the numbers the user sees. They go only from a review this host built, made at the
  * commit the change is at, and only complete. Nothing an agent's run writes can pass for them: the runtime's `item`
  * command takes none, and no command or tool of this app names the door, which only the host walks through.
@@ -9,7 +9,7 @@ import { NEED_LINE_LIMIT, NEED_NAMES, type NeedKind, type NeedName, type NeedSco
 import { reviewIdOf, type ReviewTarget } from '#shared/review/ids.ts'
 import { cleanProse } from '#shared/review/prose.ts'
 
-/** What `recordGrades` takes (`assertReview` in hobkin's `classified.mjs`): a kind, the full commit, each score with its line and facts, optional missing gap and deterministic proof decision. No rate. */
+/** What `recordGrades` takes (`assertReview` in Hobkin's `classified.mjs`): a kind, the full commit, each score with its line and facts, optional missing gap and deterministic proof decision. No rate. */
 export interface Grades {
   base: string
   kind: NeedKind
@@ -20,12 +20,12 @@ export interface Grades {
   proofCoverage?: ReviewNeeds['proofCoverage']
 }
 
-/** hobkin's door for them, when it has one. Looked up on the module, since an older hobkin has none. */
+/** Hobkin's door for them, when it has one. Looked up on the module, since an older Hobkin has none. */
 export interface GradesRuntime {
   recordGrades?: (root: string, slug: string, item: string, grades: Grades) => unknown
 }
 
-/** How a send ended: recorded, refused in the runtime's words, no door in this hobkin, or not a record the host sends at all. */
+/** How a send ended: recorded, refused in the runtime's words, no door in this Hobkin, or not a record the host sends at all. */
 export type GradeOutcome = { state: 'recorded' } | { state: 'refused'; why: string } | { state: 'unavailable' } | { state: 'skipped'; why: string }
 
 /** The ratings as the runtime takes them, or null when they are not the change review's own, complete, and at this commit. */
@@ -38,7 +38,7 @@ export function gradesOf(needs: ReviewNeeds | null | undefined, head: string | n
   const scores = {} as Record<NeedName, NeedScore>
   for (const name of NEED_NAMES) {
     const given = needs.scores[name]
-    // hobkin takes a score only with its line of evidence, so one without is not whole yet.
+    // Hobkin takes a score only with its line of evidence, so one without is not whole yet.
     if (!given || !given.evidence.trim()) return null
     const facts = Array.isArray(given.facts)
       ? given.facts
@@ -65,7 +65,7 @@ export function gradesOf(needs: ReviewNeeds | null | undefined, head: string | n
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
-/** hobkin's own door, found when it is wanted: a hobkin that gains it while the host runs is used from then on. */
+/** Hobkin's own door, found when it is wanted: a Hobkin that gains it while the host runs is used from then on. */
 export async function hobkinGradesRuntime(): Promise<GradesRuntime> {
   try {
     const module = (await import('hobkin/src/cli/work/review-grades.mjs')) as GradesRuntime
@@ -107,7 +107,7 @@ export class GradesBridge {
 
   /** Send a finished review's grades once; reconsider them when the evidence changes. */
   async send(target: ReviewTarget, needs: ReviewNeeds | null | undefined, current: string | null): Promise<GradeOutcome> {
-    if (target.kind !== 'change') return { state: 'skipped', why: 'Only a hobkin change has grades to record.' }
+    if (target.kind !== 'change') return { state: 'skipped', why: 'Only a Hobkin change has grades to record.' }
     const grades = gradesOf(needs, current)
     if (!grades) return { state: 'skipped', why: 'Its ratings are not the change review\'s complete ratings at the commit the change is at.' }
     const key = `${reviewIdOf(target)}@${grades.head}`
@@ -119,7 +119,7 @@ export class GradesBridge {
     const { recordGrades } = await (this.options.runtime ?? hobkinGradesRuntime)()
     if (generation !== this.generations.get(key)) return { state: 'skipped', why: 'A new review is replacing these grades.' }
     if (!recordGrades) {
-      // Not kept: once hobkin has the door, the same review goes.
+      // Not kept: once Hobkin has the door, the same review goes.
       const none: GradeOutcome = { state: 'unavailable' }
       this.done.set(key, { evidence, outcome: none })
       return none

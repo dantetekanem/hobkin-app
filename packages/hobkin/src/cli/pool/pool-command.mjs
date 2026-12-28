@@ -23,18 +23,18 @@ const USAGE = `hobkin pool  manage paired workers on this Mac, as JSON
                                          complete pairing with a code from a worker already initialized on the SSH destination
   pair <name> --local <worker home> --code <code> [--slots n]
                                          pair a worker home on this Mac, run as this user, to try the pool out
-  update <name>                          install this Mac's hobkin as the machine's worker over SSH, then ask it again
+  update <name>                          install this Mac's Hobkin as the machine's worker over SSH, then ask it again
   slots <name> <n>                       concurrent jobs the machine accepts, shared by everyone who sends work
   line <name> <n>                        extra jobs it may hold waiting, 0 to 64; its worker starts each as a slot frees
                                          including while this Mac sleeps; 0 keeps waiting jobs on this Mac
   revoke <name>                          stop new jobs going to it; jobs it has are still followed to their end
-  remove <name>                          immediately forget it here and ask its worker to forget this hobkin; refuses while jobs may run
+  remove <name>                          immediately forget it here and ask its worker to forget this Hobkin; refuses while jobs may run
                                          Settings → External compute previews removal first; Cancel does not remove a machine
   refresh [name]                         ask each machine, or one, who it is and what it has now
   jobs                                   every pool job, oldest first
   job <id>                               one job: where it is, why it waits, its result and its patch file
   cancel <id>                            ask a job to stop; it stays pending until its machine confirms
-  tick                                   run one turn of the pool now, as the running hobkin does every second
+  tick                                   run one turn of the pool now, as the running Hobkin does every second
   check <machine> --project <slug> --check <name> --revision <commit>
                                          run one of the machine's own named checks on one whole commit, in its isolated
                                          runner, and keep its pass or fail as pool evidence for the commit's tree; exit 0
@@ -164,7 +164,7 @@ export async function runPoolCommand(root, args, { output = process.stdout, link
     case 'tick': {
       if (words.length) throw Error('hobkin pool tick takes nothing more.');
       const turn = await tickPool({ root, ...linkOption, now: now(), pollMs: 0 });
-      print(turn ?? { skipped: 'No pool job yet, or the running hobkin is ticking the pool right now.' });
+      print(turn ?? { skipped: 'No pool job yet, or the running Hobkin is ticking the pool right now.' });
       return 0;
     }
     default:

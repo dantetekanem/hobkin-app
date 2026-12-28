@@ -5,7 +5,7 @@ import { askHobkin, type AskCommand, type AskReview } from './ask.ts'
 /**
  * Asks the review's own agent from the review, as the review's input, the panel, a step's Discuss and the code panel
  * do: about the step, and the node given, else the one the reviewer is on, or the place a note was written. The agent
- * opens beside the review to answer, and the keyboard stays in the review. Null where hobkin is not connected, as in a
+ * opens beside the review to answer, and the keyboard stays in the review. Null where Hobkin is not connected, as in a
  * sample review.
  */
 export function useAskHobkin(ask: AskCommand | null, node?: string | null): AskReview | null {

@@ -313,7 +313,7 @@ function conclusion(input: StoryInput, items: Numbered[], title: (unit: Unit) =>
     shown.length ? `A life cycle test executes ${unitsText(shown)}.` : '',
     weak.length ? `No test shows ${unitsText(weak)}.` : '',
     direct.length ? `Only tests that call it directly show ${unitsText(direct)}: no test goes through a request to ${direct.length === 1 ? 'it' : 'them'}.` : '',
-    ci.length ? `Tests passed in CI at this commit for ${unitsText(ci)}; hobkin did not run them.` : '',
+    ci.length ? `Tests passed in CI at this commit for ${unitsText(ci)}; Hobkin did not run them.` : '',
   ].filter(Boolean)
   lines.push(`**Proof:** ${proof.join(' ')}`, '')
   if (propertiesLine) lines.push(`**Properties:** ${propertiesLine}`, '')

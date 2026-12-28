@@ -6,8 +6,8 @@ import { SHORT_REPORTS_SAYS, shortReportsValue, useShortReports } from './short-
 import { Tile } from './SettingsScreen.tsx'
 
 /**
- * Short reports (051-short-reports): while it is on, hobkin writes a short version of each new report on its fast tier,
- * and the reader shows it first with the full report under it. The switch is hobkin's, read when the tile mounts.
+ * Short reports (051-short-reports): while it is on, Hobkin writes a short version of each new report on its fast tier,
+ * and the reader shows it first with the full report under it. The switch is Hobkin's, read when the tile mounts.
  * The line under it always holds one line, so a problem that shows there moves nothing.
  */
 export function ShortReportsTile() {
@@ -19,7 +19,7 @@ export function ShortReportsTile() {
     if (hasHost) void useShortReports.getState().load()
   }, [hasHost])
 
-  const line = !hasHost ? 'hobkin keeps this switch, and the host is not connected.' : problem ?? 'Each short version is one call to the fast tier. Reports from before you turn it on stay as they are.'
+  const line = !hasHost ? 'Hobkin keeps this switch, and the host is not connected.' : problem ?? 'Each short version is one call to the fast tier. Reports from before you turn it on stay as they are.'
 
   return (
     <Tile name="Short reports" value={shortReportsValue(on)} className="col-span-3 @max-[820px]:col-span-2">

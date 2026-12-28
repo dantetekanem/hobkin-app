@@ -31,7 +31,7 @@ test('words selected in a drawing reach the window only as the contract has them
   for (const data of wrong) assert.equal(readFrameMessage(data), null, JSON.stringify(data).slice(0, 120))
 })
 
-test('a comment on a canvas goes to the box of the hobkin whose canvas it is, saying where it was picked', () => {
+test('a comment on a canvas goes to the box of the Hobkin whose canvas it is, saying where it was picked', () => {
   assert.equal(quoteTargetOf('main'), 'main')
   assert.equal(quoteTargetOf('6625f210'), 'hobkin:6625f210')
   assert.equal(quoteTargetOf('session-fix-login'), 'session:fix-login')

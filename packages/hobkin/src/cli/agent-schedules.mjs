@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 
 /**
- * The schedules an agent keeps for itself (the client's `_specs/056-agent-schedules`): a command hobkin runs on a timer,
+ * The schedules an agent keeps for itself (the client's `_specs/056-agent-schedules`): a command Hobkin runs on a timer,
  * or a plain timed wake, that brings the agent back only when its wake rule says so. One agent can watch a pull
  * request's checks and hear of them only when they turn red or finish. They are not the user's routines
  * (`schedules.mjs`), which start a fresh session each time.
@@ -188,24 +188,24 @@ function firstTime({ in: delayAsked, at }, every, now) {
   return refuse('Say when it fires: in (such as 10m) or at (such as 19:30 or 2026-11-27T09:00) for once, or every (such as 2m) to repeat.');
 }
 
-/** Why there is no room for another: the owner keeps the most one agent may, or hobkin the most it holds. */
+/** Why there is no room for another: the owner keeps the most one agent may, or Hobkin the most it holds. */
 function roomRefusal(live, owner) {
   const kept = live.filter(isLive);
   if (kept.filter(item => sameOwner(item.owner, owner)).length >= MOST_PER_OWNER) {
     return `You already keep ${MOST_PER_OWNER} live schedules, the most one agent may. Cancel one with hobkin_schedules first.`;
   }
-  if (kept.length >= MOST_IN_HOME) return `hobkin already keeps ${MOST_IN_HOME} live schedules, the most it holds. Cancel one with hobkin_schedules first.`;
+  if (kept.length >= MOST_IN_HOME) return `Hobkin already keeps ${MOST_IN_HOME} live schedules, the most it holds. Cancel one with hobkin_schedules first.`;
   return null;
 }
 
 /**
  * A schedule the agent asked for with `hobkin_schedule`, or why it is refused, in words the agent acts on. `owner` is
- * who asked, `cwd` the folder its command runs in, and `live` the live schedules hobkin keeps now, every owner's.
+ * who asked, `cwd` the folder its command runs in, and `live` the live schedules Hobkin keeps now, every owner's.
  * Answers `{ schedule }` or `{ refused }`.
  */
 export function askedSchedule(request, { now, owner, cwd, live = [], id = randomBytes(4).toString('hex') }) {
   const asked = request ?? {};
-  if (!OWNER_KINDS.includes(owner?.kind)) return refuse('Only the main chat, a durable hobkin or a hobkin session run may keep schedules.');
+  if (!OWNER_KINDS.includes(owner?.kind)) return refuse('Only the main chat, a durable Hobkin or a hobkin session run may keep schedules.');
   const wordsRefused = wordsRefusal(asked);
   if (wordsRefused) return refuse(wordsRefused);
 
@@ -287,11 +287,11 @@ export function ended(schedule, state, why, now, by = 'hobkin') {
 /** Why a schedule ended, as its own agent reads it. */
 export const endedWhyForAgent = schedule => schedule.toldWhy ?? schedule.endedWhy;
 
-export const expiredWhy = (schedule, closed = false) => `its ${spanWords(schedule.lifetimeMs ?? LIFETIME_MS)} ran out${closed ? ' while hobkin was closed' : ''}`;
+export const expiredWhy = (schedule, closed = false) => `its ${spanWords(schedule.lifetimeMs ?? LIFETIME_MS)} ran out${closed ? ' while Hobkin was closed' : ''}`;
 
 /**
  * What one run of a command came to, from `executeShell`'s result: `passed` on exit 0, `pending` on a code the agent
- * named as "not yet", `timed-out` when hobkin ended it at its timeout, `interrupted` when hobkin stopped or the
+ * named as "not yet", `timed-out` when Hobkin ended it at its timeout, `interrupted` when Hobkin stopped or the
  * schedule was cancelled meanwhile, `error` when it could not start, and `failed` otherwise.
  */
 export function runOutcome(schedule, result, { timedOut = false } = {}) {
@@ -478,9 +478,9 @@ const WAKE_WORDS = {
  * (`lives`, 072-jobs-live-until-done), ends its turn, a run that waits ends its turn too, and one that cannot keeps working.
  */
 function afterScheduling(owner, canWait, id, lives) {
-  if (owner.kind !== 'run' || lives) return 'You may end your turn: hobkin starts a turn for you when it wakes you.';
+  if (owner.kind !== 'run' || lives) return 'You may end your turn: Hobkin starts a turn for you when it wakes you.';
   if (canWait) {
-    return 'End your turn now with one short line saying what you wait for. hobkin closes your process and starts you again on this session when it wakes you, or once more when it ends.';
+    return 'End your turn now with one short line saying what you wait for. Hobkin closes your process and starts you again on this session when it wakes you, or once more when it ends.';
   }
   return 'This run cannot wait, so your schedules end when this turn ends. Keep working while you need it: when it wakes you, '
     + `it reaches you in this turn as a message. Cancel it with hobkin schedule cancel ${id} once you have what you need.`;
@@ -497,10 +497,10 @@ export function scheduledText(schedule, owner, { canWait = true, lives = false }
   const then = afterScheduling(owner, canWait, schedule.id, lives);
   const ends = schedule.until == null ? '. It has no end: cancel it when you are done.' : `, and it ends by ${clockWords(Date.parse(schedule.until))} at the latest.`;
   return `Scheduled "${schedule.name}" (id ${schedule.id}). It first fires at ${clockWords(Date.parse(schedule.nextAt))}${repeats}${ends} `
-    + `hobkin wakes you ${wakes}, ${wakeCap(schedule) === null ? 'with no cap on wakes' : `${plural(wakeCap(schedule), 'time')} at most`}. ${then}`;
+    + `Hobkin wakes you ${wakes}, ${wakeCap(schedule) === null ? 'with no cap on wakes' : `${plural(wakeCap(schedule), 'time')} at most`}. ${then}`;
 }
 
-/** What a run that waited on its schedules is told when hobkin starts it once more after they all ended without a word. */
+/** What a run that waited on its schedules is told when Hobkin starts it once more after they all ended without a word. */
 export const SCHEDULES_GONE = 'Your schedules have all ended and none of them woke you since you waited. Carry on from where you left off: look once more at what they watched if it still matters, then end as any run ends, with your report.';
 
 /** One wake as its agent reads it in a `<hobkin-schedule>` block, or in the main chat's `<hobkin-wake>`. */
@@ -531,7 +531,7 @@ export function fittedWakes(wakes, wrap, most = Infinity) {
   return text;
 }
 
-/** The block a durable hobkin's turn or a run starts with, or is steered, when its schedules wake it. */
+/** The block a durable Hobkin's turn or a run starts with, or is steered, when its schedules wake it. */
 export const scheduleWakeBlock = (wakes, most) => fittedWakes(wakes,
   shown => `<hobkin-schedule>\n${JSON.stringify({ schedules: shown }).replaceAll('</', '<\\/')}\n</hobkin-schedule>`, most);
 

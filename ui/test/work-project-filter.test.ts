@@ -25,7 +25,7 @@ test('chips are the projects with something on the page, most finished changes f
   ])
 })
 
-test('a project with changes that hobkin has not listed as a project still gets a chip, named as the change names it', () => {
+test('a project with changes that Hobkin has not listed as a project still gets a chip, named as the change names it', () => {
   const chips = chipsOf({ ...page, finished: [group('merge', [change('ghost', 'g1')])], queue: [], agents: [] }, projects)
   assert.deepEqual(chips, [{ slug: 'ghost', name: 'ghost', count: 1 }])
 })

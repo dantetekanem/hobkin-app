@@ -15,7 +15,7 @@ const stateFile = root => join(folder(root), 'state.json');
 const isOwner = owner => owner === 'main' || (typeof owner === 'string' && AGENT_CANVAS_OWNER.test(owner));
 
 function owned(owner) {
-  if (!isOwner(owner)) throw Error('A canvas belongs to main, a durable hobkin or a temporary session.');
+  if (!isOwner(owner)) throw Error('A canvas belongs to main, a durable Hobkin or a temporary session.');
   return owner;
 }
 

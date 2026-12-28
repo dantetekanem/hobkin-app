@@ -67,8 +67,8 @@ test("the page's eyebrow and title come from work mode", () => {
   assert.equal(itemTitle({ project: 'hobkin', item: '4f2c' }, work), 'YOLO merges wait for a review at the final head')
   assert.equal(itemTitle({ project: 'hobkin', item: '9999' }, work, [{ work: { slug: 'hobkin', item: '9999' }, title: 'Model the review queue' }]), 'Model the review queue')
   assert.equal(itemTitle({ project: 'hobkin' }, work), null)
-  assert.equal(placeOf({ project: 'hobkin', item: '4f2c' }, work), 'Work · hobkin · item 4f2c')
-  assert.equal(placeOf({ project: 'hobkin' }, null), 'Work · hobkin · on main')
+  assert.equal(placeOf({ project: 'hobkin', item: '4f2c' }, work), 'Work · Hobkin · item 4f2c')
+  assert.equal(placeOf({ project: 'hobkin' }, null), 'Work · Hobkin · on main')
   assert.equal(placeOf({}, null), 'Proof run')
 })
 
@@ -83,7 +83,7 @@ const holds: ModelFact = { spec: '_specs/tla/WorkItem.tla', state: 'holds', run:
 const broken: ModelFact = { spec: '_specs/tla/ReviewQueue.tla', state: 'broken', run: 'run-queue', why: 'NoLostReview', line: 'TLC: NoLostReview breaks in 4 steps · at 3f1a9c2' }
 const unchecked: ModelFact = { spec: '_specs/tla/Deploy.tla', state: 'unchecked' }
 
-test("the YOLO page says how a project's models stand on the default branch, as hobkin's runs say", () => {
+test("the YOLO page says how a project's models stand on the default branch, as Hobkin's runs say", () => {
   assert.deepEqual(factsLine([holds, { ...holds, spec: '_specs/tla/ReviewQueue.tla' }]), { title: 'Models: 2 machines, both hold', tone: 'ok' })
   assert.deepEqual(factsLine([holds, broken]), { title: 'Models: 2 machines, 1 breaks', tone: 'bad' })
   assert.deepEqual(factsLine([holds, unchecked]), { title: 'Models: 2 machines, 1 of 2 hold', tone: 'warn' })
@@ -93,7 +93,7 @@ test("the YOLO page says how a project's models stand on the default branch, as 
   assert.deepEqual(factRow(unchecked), { spec: unchecked.spec, file: 'Deploy.tla', state: 'Not checked', tone: 'quiet', line: 'No run of it on the default branch yet.', run: null })
 })
 
-test("a card's chips come from hobkin's facts at its head, with the counts and proof of a run the slice still has", () => {
+test("a card's chips come from Hobkin's facts at its head, with the counts and proof of a run the slice still has", () => {
   const proved = summary('proved', { id: 'run-main' })
 
   const chips = factChips([holds, broken, unchecked], [proved])
@@ -118,9 +118,9 @@ test("Home's Problems says a model broke on main, and opens its run", () => {
 
   assert.deepEqual(
     rows.map(({ title, detail, tone, action }) => [title, detail, tone, action.target]),
-    [['A model broke on main', 'hobkin · ReviewQueue.tla: NoLostReview breaks', 'bad', { to: 'proof', id: 'run-queue' }]],
+    [['A model broke on main', 'Hobkin · ReviewQueue.tla: NoLostReview breaks', 'bad', { to: 'proof', id: 'run-queue' }]],
   )
   assert.deepEqual(brokenModels(work([holds])), [])
-  // A hobkin from before models sends none.
+  // A Hobkin from before models sends none.
   assert.deepEqual(homeModel(home(work())).problems.rows, [])
 })

@@ -121,14 +121,14 @@ test('tier routing sends matching tier to Antigravity while durable Pi turns sta
   assert.equal(calls[0]!.antigravity?.settings.effort, 'high')
 })
 
-test('durable Antigravity hobkin always bypasses permissions and fails clearly when agy is missing', async () => {
+test('durable Antigravity Hobkin always bypasses permissions and fails clearly when agy is missing', async () => {
   const durableReq = {
     id: 'h1',
     harness: 'antigravity',
     purpose: 'durable',
     cwd: '/tmp/repo',
     prompt: 'Review this.',
-    directions: 'Durable hobkin directions.',
+    directions: 'Durable Hobkin directions.',
     sessionFile: '/tmp/h1.jsonl',
     antigravity: { model: 'gemini-4-neon', effort: 'max' },
   }
@@ -142,7 +142,7 @@ test('durable Antigravity hobkin always bypasses permissions and fails clearly w
   assert.equal(ok.calls[0]!.antigravity?.settings.effort, 'max')
   assert.equal(ok.calls[0]!.antigravity?.runId, 'hobkin.h1.1')
   assert.match(ok.calls[0]!.antigravity?.directions ?? '', /# Running on Antigravity CLI/)
-  assert.match(ok.calls[0]!.antigravity?.directions ?? '', /Durable hobkin directions\./)
+  assert.match(ok.calls[0]!.antigravity?.directions ?? '', /Durable Hobkin directions\./)
   assert.match(ok.calls[0]!.antigravity?.directions ?? '', /User Pi rule\./)
   assert.match(ok.calls[0]!.antigravity?.directions ?? '', /## Hobkin & Pi Skills/)
 

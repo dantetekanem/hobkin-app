@@ -7,7 +7,7 @@ import { isResourceId, SELECTION_KINDS } from './resource-policy.mjs';
 
 /*
  * What each kind of agent loaded and used of what was chosen for it (the client's `_specs/038-resources`). Chosen, loaded
- * and used stay separate facts. The record stays in hobkin's home for 30 days, on this Mac: it is no telemetry event and
+ * and used stay separate facts. The record stays in Hobkin's home for 30 days, on this Mac: it is no telemetry event and
  * is never uploaded. Nothing writes it yet.
  */
 export const USE_DAYS = 30;
@@ -45,7 +45,7 @@ function readable(path) {
 
 /**
  * The facts record of one run, marked: each tool, skill and context file is the chosen resource it came from, Pi's own,
- * hobkin's own, or loaded without being chosen. Under a launcher that manages extensions, its unchosen tools say so. A
+ * Hobkin's own, or loaded without being chosen. Under a launcher that manages extensions, its unchosen tools say so. A
  * chosen context file counts as loaded when it is readable as the run begins.
  */
 export function loadedFacts(record, { chosen = [], ownPaths = [], managedExtensions = false } = {}) {

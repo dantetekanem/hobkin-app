@@ -7,20 +7,20 @@ import type { GhCall } from './review/gh.ts'
 import { ghText } from './review/gh.ts'
 
 /**
- * A pull request that merged or closed outside the app leaves what the window shows within about a minute. hobkin's
+ * A pull request that merged or closed outside the app leaves what the window shows within about a minute. Hobkin's
  * own survey runs every half hour, so this asks GitHub on the GitHub page's cadence, one call for each repository,
  * for the pull requests of the finished changes that wait on one (by the address the item names, or by its branch),
- * and of the reviewed pull requests. A merged one is closed by hobkin's own `closeMergedPull`, the path a merge from
+ * and of the reviewed pull requests. A merged one is closed by Hobkin's own `closeMergedPull`, the path a merge from
  * a card takes. One closed without merging goes where the survey sends it: its branch stays the record.
  * It only reads GitHub, never twice a minute for one repository, and a failed read is logged and tried again.
  */
 
 const FIELDS = 'number,title,url,state,createdAt,mergedAt,mergeCommit,additions,deletions,changedFiles,headRefName,headRefOid'
-/** The most pull requests asked for in one repository, the number hobkin's survey asks for too. */
+/** The most pull requests asked for in one repository, the number Hobkin's survey asks for too. */
 const MOST_PULLS = 200
 /** How often it asks again, as often as the GitHub page reads. */
 export const MERGED_PULLS_EVERY_MS = 60_000
-/** Items whose work is finished and still on its branch (`finishedOnBranch` in hobkin's `unmerged.mjs`). */
+/** Items whose work is finished and still on its branch (`finishedOnBranch` in Hobkin's `unmerged.mjs`). */
 const FINISHED = ['pr', 'branch']
 
 export interface ReviewedPull {
@@ -32,7 +32,7 @@ export interface ReviewedPull {
 }
 
 export interface MergedPullsOptions {
-  /** hobkin's data folder. Throws while hobkin is not open in this host. */
+  /** Hobkin's data folder. Throws while Hobkin is not open in this host. */
   data: () => string
   gh: GhCall
   /** The pull requests that still have a review standing, to see which are no longer open. */
@@ -41,7 +41,7 @@ export interface MergedPullsOptions {
   retire: (pull: ReviewedPull) => void
   /** A pull request merged or closed, by its address, so the GitHub page drops it now. */
   closed: (pull: { repo: string; number: number; url: string }) => void
-  /** Something changed in hobkin's records: hobkin's state is read again and published. */
+  /** Something changed in Hobkin's records: Hobkin's state is read again and published. */
   changed: () => Promise<unknown> | void
   /** Read-only evidence changed; publish without refreshing the store. */
   evidenceChanged?: () => void
@@ -122,7 +122,7 @@ function pullOfIndexed(item: Item, pulls: SurveyPull[], index: PullIndex): Surve
 }
 
 /**
- * The pull request that speaks for an item, as hobkin's survey picks it (`pullOf` in `unmerged.mjs`): the one the item
+ * The pull request that speaks for an item, as Hobkin's survey picks it (`pullOf` in `unmerged.mjs`): the one the item
  * names when it merged, else an open one on its branch, else a merged one there, else the one it names, else a closed one.
  */
 export function pullOf(item: Item, pulls: SurveyPull[]): SurveyPull | undefined {
@@ -282,7 +282,7 @@ export class MergedPulls {
       this.settleReviews(want.reviewed, index, emitClosed)
     }
     if (evidenceDirty && generation === this.generation && !this.isClosed) this.options.evidenceChanged?.()
-    if (changed && generation === this.generation && !this.isClosed) await Promise.resolve(this.options.changed()).catch((error: unknown) => this.options.log?.(`Merged pull requests: reading hobkin again failed: ${error instanceof Error ? error.message : String(error)}`))
+    if (changed && generation === this.generation && !this.isClosed) await Promise.resolve(this.options.changed()).catch((error: unknown) => this.options.log?.(`Merged pull requests: reading Hobkin again failed: ${error instanceof Error ? error.message : String(error)}`))
   }
 
   private async cachedOriginRepo(folder: string): Promise<string | null> {
@@ -336,7 +336,7 @@ export class MergedPulls {
     return list as SurveyPull[]
   }
 
-  /** Merged ones are closed as hobkin closes a merge from a card, closed ones as its survey does. Says whether any item changed. */
+  /** Merged ones are closed as Hobkin closes a merge from a card, closed ones as its survey does. Says whether any item changed. */
   private settleItems(
     wanted: { slug: string; id: string }[],
     pulls: SurveyPull[],

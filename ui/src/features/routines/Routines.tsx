@@ -44,12 +44,12 @@ const slide: Variants = {
   gone: (direction: number) => ({ opacity: 0, transform: `translateX(${direction * -40}px)`, transition: { transform: spring.screenExit, opacity: tween.exit } }),
 }
 
-/** How long the word that a message went to hobkin stays, in seconds. Long enough to read it. */
+/** How long the word that a message went to Hobkin stays, in seconds. Long enough to read it. */
 const SUGGESTED_FOR = 3.6
 
 /**
  * Enter presses the button that has the keyboard, here in one place, so it does so the same way for every
- * button on the screen, including a key that hobkin or a test sends.
+ * button on the screen, including a key that Hobkin or a test sends.
  */
 function pressOnEnter(event: KeyboardEvent<HTMLDivElement>) {
   const target = event.target
@@ -111,14 +111,14 @@ export function Routines() {
   const { facts, holds } = screen
   const order = useMemo(() => listOrder(facts), [facts])
 
-  // hobkin's own routines come with their schedules only. The sample also has their runs, memory and reports. Both have
-  // the asks that put a message to hobkin in the input: a first or a new routine, a template, a fix for a broken file.
+  // Hobkin's own routines come with their schedules only. The sample also has their runs, memory and reports. Both have
+  // the asks that put a message to Hobkin in the input: a first or a new routine, a template, a fix for a broken file.
   const fromHost = sample === null
   const opened = facts.find((item) => item.routine.id === openId)
   const walkable = opened === undefined
   const empty = data.routines.length === 0 && data.errors.length === 0
 
-  // The word that a message went to hobkin stays for a moment.
+  // The word that a message went to Hobkin stays for a moment.
   useEffect(() => {
     if (!asked) return
     const timer = setTimeout(() => setAsked(0), SUGGESTED_FOR * 1000)

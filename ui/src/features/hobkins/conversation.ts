@@ -8,7 +8,7 @@ import { timeOf } from '../reports/time.ts'
 import { dreamWakeOf, scheduleWakeOf, type ScheduleWake } from '../schedules/wake.ts'
 
 /**
- * The rules of a durable hobkin's page (`034-durable-hobkins`): when it reads the conversation again, the order its turns
+ * The rules of a durable Hobkin's page (`034-durable-hobkins`): when it reads the conversation again, the order its turns
  * and rows show in, when the talk box goes, and when the window tells the host the user has seen a wait. Pure, so they
  * are tested without a window. The page reads with `use-conversation.ts`.
  */
@@ -23,20 +23,20 @@ export interface SentNote {
   /** The images that went with it. The window keeps their previews; the original bytes in the saved turn can be read separately. */
   images?: readonly Attachment[]
   storedCount?: number
-  /** The id it was sent with, which hobkin's receipt names once the turn it reached read it in. */
+  /** The id it was sent with, which Hobkin's receipt names once the turn it reached read it in. */
   noteId?: string
-  /** When that turn read it in, by hobkin's receipt. Kept once seen, so a receipt hobkin lets go never takes it back. */
+  /** When that turn read it in, by Hobkin's receipt. Kept once seen, so a receipt Hobkin lets go never takes it back. */
   receivedAt?: number
   /** Sent into the turn in flight, it waits for that turn as this says, and shows above the box until the turn reads it. */
   queue?: 'steer' | 'follow-up'
 }
 
-/** A note that waits for the hobkin's turn in flight to read it: sent into that turn to wait, and not read yet. */
+/** A note that waits for the Hobkin's turn in flight to read it: sent into that turn to wait, and not read yet. */
 export const waitsForTurn = (note: SendingNote & Partial<SentNote>, hobkin: HobkinSummary | undefined): boolean =>
   note.queue !== undefined && note.receivedAt === undefined && hobkin?.state === 'working' && (note.run === undefined || note.run === hobkin.run)
 
 /**
- * How far a message the user sent has got, as a chat app marks it: on its way to the host, with hobkin, taken in by
+ * How far a message the user sent has got, as a chat app marks it: on its way to the host, with Hobkin, taken in by
  * the turn, or left unread by a turn that ended.
  */
 export type Delivery = 'sending' | 'waiting' | 'received' | 'unconfirmed'
@@ -46,7 +46,7 @@ export interface SendingNote {
   text: string
   at: number
   images?: readonly Attachment[]
-  /** Sent while the hobkin works, how it will wait for the turn in flight. */
+  /** Sent while the Hobkin works, how it will wait for the turn in flight. */
   queue?: 'steer' | 'follow-up'
 }
 
@@ -57,20 +57,20 @@ export interface ShownTurn extends Omit<HobkinTurn, 'notes'> {
   ending: boolean
   /** The key of the row with the message that began it. One this window sent keeps the key it had on its way. */
   askedKey: string
-  /** When it was asked: hobkin's time once a read has the turn, and until then when the user pressed Enter. */
+  /** When it was asked: Hobkin's time once a read has the turn, and until then when the user pressed Enter. */
   askedWhen: number | null
   /** The images that went with the message that began it, when this window sent it. */
   askedImages: readonly Attachment[]
-  /** What the user added to it while it worked: as this window sent it, or as hobkin kept it for a page that lost its copy (`withKept`). */
+  /** What the user added to it while it worked: as this window sent it, or as Hobkin kept it for a page that lost its copy (`withKept`). */
   notes: readonly SentNote[]
-  /** hobkin has begun it: a read has it, or the snapshot shows it in flight. Its message is taken in from then on. */
+  /** Hobkin has begun it: a read has it, or the snapshot shows it in flight. Its message is taken in from then on. */
   begun: boolean
 }
 
 /** The key of a message's row: when the user pressed Enter. The same on its way, once sent, and once read. */
 const saidKey = (at: number) => `said:${at}`
 
-/** Changes whenever the conversation itself may have changed: a turn begun or ended, or what it said last. Null with no hobkin. */
+/** Changes whenever the conversation itself may have changed: a turn begun or ended, or what it said last. Null with no Hobkin. */
 export function reloadKey(hobkin: HobkinSummary | undefined): string | null {
   return hobkin ? JSON.stringify([hobkin.id, hobkin.turns, hobkin.state, hobkin.last?.at ?? null]) : null
 }
@@ -182,9 +182,9 @@ export function newestToDress(rows: readonly { readonly kind: string; readonly k
 type PageNote = SendingNote & Partial<SentNote>
 
 /**
- * How far what the user added to a turn has got. The words hobkin answered for are with it until the turn's receipt says
+ * How far what the user added to a turn has got. The words Hobkin answered for are with it until the turn's receipt says
  * it read them in. Words sent with an id that the turn ended without reading say so; with no id there is no receipt to
- * wait for, so they stay with hobkin.
+ * wait for, so they stay with Hobkin.
  */
 function addedDelivery(turn: ShownTurn, note: PageNote): Delivery {
   if (note.receivedAt !== undefined) return 'received'
@@ -299,7 +299,7 @@ export function rowsForTurns(turns: readonly ShownTurn[]): (from: RowsFrom) => P
  * added while it worked, each where it was sent, as on an agent's page: the live turn's, and those the page has of a turn
  * that is over. A turn that answered ended on the words its answer shows, so they are not drawn twice. The message on its
  * way shows where it lands: in the turn in flight, or else as the next turn. Thinking is last while the turn in flight is
- * between steps. Each of the user's messages is marked with how far it has got (`Delivery`); another hobkin's words have
+ * between steps. Each of the user's messages is marked with how far it has got (`Delivery`); another Hobkin's words have
  * no mark.
  */
 export function pageRows(turns: readonly ShownTurn[], { sending, activity, finished = NO_STEPS }: RowsFrom): PageRow[] {
@@ -422,9 +422,9 @@ export function drawNext(drawn: readonly string[], { turns, rows, known, window 
 }
 
 /**
- * A durable hobkin's page can show whole: its conversation is read and the steps of the turns it draws first are there,
+ * A durable Hobkin's page can show whole: its conversation is read and the steps of the turns it draws first are there,
  * so nothing drawn is thrown away when they come (`drawNext`). At once when there is nothing to wait for: no host, a
- * hobkin with no turn yet or one that is not there, or a read that failed, which the page says.
+ * Hobkin with no turn yet or one that is not there, or a read that failed, which the page says.
  */
 export function pageReady({ connected, state, fresh, problem, read, settled }: PageReadiness): boolean {
   const nothingToWaitFor = !connected || state !== 'live' || fresh || problem !== null
@@ -434,7 +434,7 @@ export function pageReady({ connected, state, fresh, problem, read, settled }: P
 interface PageReadiness {
   connected: boolean
   state: PageState
-  /** The hobkin has had no turn yet (`firstMessageNext`). */
+  /** The Hobkin has had no turn yet (`firstMessageNext`). */
   fresh: boolean
   /** Why the conversation could not be read. */
   problem: string | null
@@ -445,8 +445,8 @@ interface PageReadiness {
 }
 
 /**
- * The notes the user sent, by hobkin, with each one hobkin's receipts now say its turn read in marked so. A receipt
- * counts only under the run of the turn the note reached. A hobkin's notes with nothing new stay the same list, and with
+ * The notes the user sent, by Hobkin, with each one Hobkin's receipts now say its turn read in marked so. A receipt
+ * counts only under the run of the turn the note reached. A Hobkin's notes with nothing new stay the same list, and with
  * nothing new anywhere the same notes come back.
  */
 export function withReceipts(
@@ -474,7 +474,7 @@ export function withReceipts(
 const NONE_TAKEN_BACK: ReadonlySet<string> = new Set()
 
 /**
- * The notes the user sent, with what hobkin kept of those this window no longer has: sent from a page that a reload, a
+ * The notes the user sent, with what Hobkin kept of those this window no longer has: sent from a page that a reload, a
  * hot update or another screen has taken away since. Each joins in the order it was sent, under its turn's run, as the
  * page would have it had it sent it now, with references to saved images. A note this window still has stays as it is, so with nothing
  * new the same notes come back. One the user took back into the box, by its id in `takenBack`, never comes back: a
@@ -503,7 +503,7 @@ export function withKept(sent: readonly SentNote[], turns: readonly HobkinTurn[]
 export type PageState = 'live' | 'starting' | 'ended'
 
 /**
- * Whether the hobkin is there. One the window just started may not be in the snapshot yet, and before the host has said
+ * Whether the Hobkin is there. One the window just started may not be in the snapshot yet, and before the host has said
  * nothing is known. One that has been there and is gone was ended.
  */
 export function pageState(hobkin: HobkinSummary | undefined, { known, started, ready }: { known: boolean; started: boolean; ready: boolean }): PageState {
@@ -513,18 +513,18 @@ export function pageState(hobkin: HobkinSummary | undefined, { known, started, r
   return 'starting'
 }
 
-/** The talk box is there until the hobkin is ended. */
+/** The talk box is there until the Hobkin is ended. */
 export const talkOpen = (state: PageState): boolean => state !== 'ended'
 
 /**
- * The hobkin has had no turn yet: it was started with no message, and the first one sent from its page starts its first
+ * The Hobkin has had no turn yet: it was started with no message, and the first one sent from its page starts its first
  * turn. One this window just started counts before the snapshot has it.
  */
 export function firstMessageNext({ hobkin, started }: { hobkin: HobkinSummary | undefined; started: boolean }): boolean {
   return hobkin ? hobkin.turns === 0 : started
 }
 
-/** Where ending a durable hobkin stands: not asked, asking once, or ending now. */
+/** Where ending a durable Hobkin stands: not asked, asking once, or ending now. */
 export type Ending = 'no' | 'asking' | 'busy'
 
 /** What a press of End, or of Control+X, does: the first asks, one while it asks ends it, and one while it ends does nothing. */

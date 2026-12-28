@@ -121,7 +121,7 @@ const INPUT_HEIGHT = 200
  * question for the agent to the review's own agent (spec 086): it opens on the left of the window and answers there,
  * while the keyboard stays here for the next one. Shift with Enter starts a new line. Escape gives the keyboard back to
  * the review with the words kept as a draft, and goes no further, so it never reaches the chat, where it would stop
- * hobkin. ⌘D goes on to the review, which moves the keyboard to the agent and back.
+ * Hobkin. ⌘D goes on to the review, which moves the keyboard to the agent and back.
  */
 export function NoteInput({ ask, units }: { ask: AskCommand | null; units?: readonly Unit[] | undefined }) {
   const store = useSessionStore()
@@ -173,7 +173,7 @@ export function NoteInput({ ask, units }: { ask: AskCommand | null; units?: read
     field.current?.focus({ preventScroll: true })
   }
   const backToReview = () => field.current?.closest<HTMLElement>('[data-rv-root]')?.focus({ preventScroll: true })
-  // A live review places each new comment on the line it is about, in tidied words; a sample review has no hobkin to ask.
+  // A live review places each new comment on the line it is about, in tidied words; a sample review has no Hobkin to ask.
   const place: PlaceComment | null = ask ? (note) => runCommand('review.place-comment', { id: review.id, note }) : null
   const submit = async () => {
     if ((await submitNote(store, reviewMemory, send, place)) === 'review') backToReview()

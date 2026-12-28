@@ -49,7 +49,7 @@ test("a theme's style arrives checked again, and one that does not pass is left 
   assert.equal(receiveAppearance({ appearanceId: 0 }, { id: 4, name: null, palette: DARK_PALETTE })?.themeStyle, null)
 })
 
-test('a built-in theme request from hobkin turns the custom theme off and keeps the saved colors', () => {
+test('a built-in theme request from Hobkin turns the custom theme off and keeps the saved colors', () => {
   const request = { id: 5, name: null, palette: DARK_PALETTE, use: 'light' as const }
   const applied = receiveAppearance({ appearanceId: 4 }, request)!
   assert.deepEqual(applied, { customTheme: false, appearanceId: 5, requestedTheme: 'light' })

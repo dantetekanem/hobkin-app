@@ -271,7 +271,7 @@ test('the outward view counts attempts per day by kind, verdict and run, and whi
   assert.equal(JSON.parse(chunks.join('')).view, 'outward');
 });
 
-test('a conversation kept outside a hobkin home records nothing, rather than guess a home', async t => {
+test('a conversation kept outside a Hobkin home records nothing, rather than guess a home', async t => {
   const elsewhere = home(t);
   const pi = fakePi();
   outwardGuard(pi, { env: {} });
@@ -287,14 +287,14 @@ test('a conversation kept outside a hobkin home records nothing, rather than gue
   assert.equal(attempts(named).length, 1, 'a home the run names in HOBKIN_HOME is used');
 });
 
-test('every hobkin run with tools loads the guard once, is named its kind, and records into its own home', async t => {
+test('every Hobkin run with tools loads the guard once, is named its kind, and records into its own home', async t => {
   const root = home(t);
   const agentDir = join(root, 'agent');
   mkdirSync(agentDir);
   isolatePiHome(t, agentDir);
   const started = [];
   const run = namingExtensions(async job => { started.push(job); });
-  // Each keeps its conversation where its own code puts it: a durable hobkin in `hobkins/`, every other run in `jobs/`.
+  // Each keeps its conversation where its own code puts it: a durable Hobkin in `hobkins/`, every other run in `jobs/`.
   const base = { harness: 'pi', cwd: agentDir };
   const inJobs = id => join(root, 'jobs', `${id}.jsonl`);
   // The home its Pi may inherit in HOBKIN_HOME, such as the user's real one, never gets a run's attempts.

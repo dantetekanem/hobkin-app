@@ -310,7 +310,7 @@ test('every kind of file it covers starts a pass, and a report or a log does not
   }
 });
 
-test('the answers view holds what the user answered in Decisions and to the main agent, newest first, and nothing hobkin closed or any id', async t => {
+test('the answers view holds what the user answered in Decisions and to the main agent, newest first, and nothing Hobkin closed or any id', async t => {
   const { root } = fixture(t);
   const offer = {
     from: 'Work mode',

@@ -76,7 +76,7 @@ test("workingDir sends the session to another folder, off until this conversatio
   assert.equal(broken?.problem, 'workingDir ~/missing-bench (from .auto/config.json) does not exist.')
 })
 
-test("autoresearch.read reads the session in the hobkin's own folder and conversation, and none for a hobkin on Claude Code", async (t) => {
+test("autoresearch.read reads the session in the Hobkin's own folder and conversation, and none for a Hobkin on Claude Code", async (t) => {
   const { home, project } = folders(t)
   const data = join(home, 'data')
   mkdirSync(join(data, 'hobkins'), { recursive: true })
@@ -86,14 +86,14 @@ test("autoresearch.read reads the session in the hobkin's own folder and convers
   let projectSessionTurn: number | undefined, machine: object | undefined
   let cwd = project, mode: string | undefined
   const read = async (id: string) => {
-    if (id !== 'a1b2c3d4') throw new Error('There is no hobkin with that id.')
+    if (id !== 'a1b2c3d4') throw new Error('There is no Hobkin with that id.')
     return { hobkin: { id, cwd, mode, engine, projectSessionTurn, machine }, turns: [] }
   }
   const handlers = autoresearchHandlers({ app: () => ({ hobkins: { read } as never }), data: () => data, home })
 
   const view = await handlers['autoresearch.read']!({ id: 'a1b2c3d4' })
   assert.deepEqual([view?.workDir, view?.phase, view?.log?.runs.length], ['~/code/sort', 'paused', 1])
-  await assert.rejects(Promise.resolve(handlers['autoresearch.read']!({ id: 'ffffffff' })), (error: Error) => error instanceof Unavailable && error.message === 'There is no hobkin with that id.')
+  await assert.rejects(Promise.resolve(handlers['autoresearch.read']!({ id: 'ffffffff' })), (error: Error) => error instanceof Unavailable && error.message === 'There is no Hobkin with that id.')
   projectSessionTurn = 2
   writeFileSync(join(data, 'hobkins', 'a1b2c3d4-2.jsonl'), activation(project, true))
   assert.equal((await handlers['autoresearch.read']!({ id: 'a1b2c3d4' }))?.phase, 'on', 'the project session supersedes the Home session')

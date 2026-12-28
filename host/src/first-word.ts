@@ -1,5 +1,5 @@
 /**
- * Where the time goes before a reply's first text, from hobkin's own event log. Each turn writes one `run_performance`
+ * Where the time goes before a reply's first text, from Hobkin's own event log. Each turn writes one `run_performance`
  * event with its stages in milliseconds since the turn began, and the window adds a `turn_shown` event for a main turn.
  * This reads those facts only: numbers, ids and model names.
  */
@@ -19,12 +19,12 @@ export interface FirstWordRow {
   request: Spread
   /** From that request to the first text: the model thinking, and any tool calls it made first. */
   think: Spread
-  /** From the turn's start to the first text reaching hobkin. */
+  /** From the turn's start to the first text reaching Hobkin. */
   text: Spread
   /** From the user's Enter to the first text reaching the window, and to it being visible there. */
   arrived: Spread
   shown: Spread
-  /** What the window added after the text reached hobkin. */
+  /** What the window added after the text reached Hobkin. */
   afterText: Spread
   /** Turns whose first request sent most of its prompt uncached, of those with a prompt large enough to tell. */
   uncached: { turns: number; of: number }
@@ -215,7 +215,7 @@ export function firstWordTable(summary: FirstWordSummary): string {
     lines.push(`${summary.timed} turns, ${summary.from ?? '?'} to ${summary.to ?? '?'}. Seconds, median · 90th percentile.`, '', line(head), ...body.map(line), '',
       'wait: until the agent could start (queue, save, process start). start: the process coming up, part of wait.',
       'request: from there to the first model request. think: from that request to the first text.',
-      'first text: from the start of the turn to the first text reaching hobkin. shown: from Enter to visible in the window.',
+      'first text: from the start of the turn to the first text reaching Hobkin. shown: from Enter to visible in the window.',
       'after text: what the window added. uncached: turns whose first request sent most of its prompt uncached.')
   }
   if (summary.uncachedAfter) {

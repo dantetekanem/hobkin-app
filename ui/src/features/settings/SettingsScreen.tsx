@@ -731,7 +731,7 @@ function ToolColorSettings() {
 }
 
 /**
- * The themes hobkin made, to put one back on, and a request for a new one. The request goes to main hobkin as a chat
+ * The themes Hobkin made, to put one back on, and a request for a new one. The request goes to main Hobkin as a chat
  * message the user sent. The composer's draft stays as it is.
  */
 function CustomColors() {
@@ -756,7 +756,7 @@ function CustomColors() {
     const asked = text
     const sent = await useSettings.getState().ask(asked, useChat, hostStore)
 
-    // Once hobkin has it the field empties, unless something new was typed meanwhile.
+    // Once Hobkin has it the field empties, unless something new was typed meanwhile.
     if (sent) setText((current) => (current === asked ? '' : current))
   }
 
@@ -770,7 +770,7 @@ function CustomColors() {
           void send()
         }}
       >
-        <label htmlFor="custom-theme-request" className="text-[12px] font-medium">Ask hobkin for a new theme</label>
+        <label htmlFor="custom-theme-request" className="text-[12px] font-medium">Ask Hobkin for a new theme</label>
         <div className="flex gap-2">
           <input
             id="custom-theme-request"
@@ -785,7 +785,7 @@ function CustomColors() {
           <Button type="submit" disabled={sending || !text.trim()}>{sending ? 'Sending…' : 'Send'}</Button>
         </div>
         <p id="custom-theme-status" role="status" className="text-[12px] text-muted-foreground">
-          {note ?? 'Describe the look: colors, fonts, corners, borders, buttons, a backdrop image. hobkin keeps the text readable.'}
+          {note ?? 'Describe the look: colors, fonts, corners, borders, buttons, a backdrop image. Hobkin keeps the text readable.'}
         </p>
       </form>
     </div>
@@ -871,8 +871,8 @@ const IN_THE_ROW = {
 }
 
 /**
- * Work mode's agents at once. With a host it is hobkin's own number, saved through `work.agents` as the Work screen
- * saves it, with hobkin's reason when it runs fewer. With none it is the window's number, which the sample agents follow.
+ * Work mode's agents at once. With a host it is Hobkin's own number, saved through `work.agents` as the Work screen
+ * saves it, with Hobkin's reason when it runs fewer. With none it is the window's number, which the sample agents follow.
  */
 function AgentsAtOnce() {
   const { work, live } = useWorkView()
@@ -939,7 +939,7 @@ function Models() {
   const antigravity = antigravityTiersOf(agy?.settings) ?? {}
   const antigravityModels = agy?.status.models ?? []
   const rows = [
-    { label: 'hobkin', model: models.find(({ id }) => id === config.lead.model)?.name ?? config.lead.model, effort: config.lead.effort, follows: null },
+    { label: 'Hobkin', model: models.find(({ id }) => id === config.lead.model)?.name ?? config.lead.model, effort: config.lead.effort, follows: null },
     ...TIER_IDS.map((tier) => ({ label: TIER_INFO[tier].label, ...effectiveTier({ config, follows, checks }, tier, claude, models, antigravity, antigravityModels) })),
   ]
 
@@ -965,7 +965,7 @@ function Models() {
 }
 
 /**
- * Work mode's day, from hobkin's own status: the limit it keeps, what it has spent, and the stop when the day is used up.
+ * Work mode's day, from Hobkin's own status: the limit it keeps, what it has spent, and the stop when the day is used up.
  * Moving the bar saves the limit where work mode reads it, as `hobkin work tokens` does.
  */
 function DailyBudget() {
@@ -1036,7 +1036,7 @@ function DailyBudget() {
           )}
         </div>
       </div>
-      <p className="text-[12px] text-muted-foreground">{use ? use.line : 'Usage unavailable: hobkin has not reported today yet.'}</p>
+      <p className="text-[12px] text-muted-foreground">{use ? use.line : 'Usage unavailable: Hobkin has not reported today yet.'}</p>
       {said?.tone === 'refused' ? <p className="text-[12px] text-destructive">{said.text}</p> : null}
     </Tile>
   )
@@ -1049,7 +1049,7 @@ function IntegrationsTile() {
   const togglePage = useView((view) => view.togglePage)
 
   return (
-    <Tile name="Integrations" value="What hobkin can reach" className="col-span-6 @max-[820px]:col-span-2">
+    <Tile name="Integrations" value="What Hobkin can reach" className="col-span-6 @max-[820px]:col-span-2">
       <div className="flex flex-1 items-center justify-between gap-4 @max-[820px]:flex-col @max-[820px]:items-start">
         <p className="max-w-[60ch] text-[13px] text-muted-foreground">
           GitHub and the MCP servers in Pi's configuration. Routines and agents use them through Pi.
@@ -1224,7 +1224,7 @@ const ON_OFF_CHOICES: readonly { value: 'on' | 'off'; label: string }[] = [
   { value: 'off', label: 'Off' },
 ]
 
-/** hobkin's little sounds (features/sound). Preview is explicit and respects the current choice. */
+/** Hobkin's little sounds (features/sound). Preview is explicit and respects the current choice. */
 function SoundTile() {
   const sound = useSettings((state) => state.sound)
   const setSound = useSettings((state) => state.setSound)
@@ -1248,7 +1248,7 @@ function SoundTile() {
               <span className="text-[13px] font-medium">Sound style</span>
               <Choice<SoundStyle> label="Sound style" value={style} options={SOUND_STYLES} onChoose={setStyle} />
             </>}
-            <p className="max-w-[34ch] text-[12px] text-muted-foreground">{!sound ? 'hobkin makes no sound.' : style === 'basic' ? 'Chimes for notifications and questions.' : 'Chimes and hobkin’s reactions. Typing and navigation stay quiet.'}</p>
+            <p className="max-w-[34ch] text-[12px] text-muted-foreground">{!sound ? 'Hobkin makes no sound.' : style === 'basic' ? 'Chimes for notifications and questions.' : 'Chimes and Hobkin’s reactions. Typing and navigation stay quiet.'}</p>
           </div>
           <Hob mood={mutedNow ? 'sleepy' : sound ? 'listening' : 'idle'} size={56} />
         </div>
@@ -1350,7 +1350,7 @@ function WhatLeaves() {
   const feedback = useSettings((state) => state.feedback)
   const setUsageEvents = useSettings((state) => state.setUsageEvents)
   const setFeedback = useSettings((state) => state.setFeedback)
-  // On the real home the switch is hobkin's own upload setting; elsewhere it stays the window's and says so.
+  // On the real home the switch is Hobkin's own upload setting; elsewhere it stays the window's and says so.
   const upload = useUsageUpload()
   const usage = usageSwitch(upload.host, usageEvents)
 

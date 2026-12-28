@@ -68,7 +68,7 @@ const restsUnscrolled = (overflow: string, viewport: boolean) => viewport || ove
 
 /**
  * Puts back what a focus scrolled to show an agent past the window's edge: the window, and any box around the menu
- * that hides its overflow. hobkin is an app, not a page, so those rest at zero. A box the user scrolls keeps its place.
+ * that hides its overflow. Hobkin is an app, not a page, so those rest at zero. A box the user scrolls keeps its place.
  */
 export function putBack(boxes: readonly AroundMenu[]): void {
   for (const { box, overflowX, overflowY, viewport } of boxes) {

@@ -70,7 +70,7 @@ export interface PoolDestination {
   reachable: boolean | null
   /** Its worker says it can run at least one kind of job. False means it needs a worker update or setup. */
   ready: boolean
-  /** The hobkin version its worker runs, when it said. */
+  /** The Hobkin version its worker runs, when it said. */
   version: string | null
 }
 

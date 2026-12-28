@@ -6,7 +6,7 @@ import { hobkinCommand } from './chat.mjs';
 import { chosenProjects, fileItem, readItems, readKeptJson, readMode, realFolder, slugOf, writeMode } from './store.mjs';
 
 const DAY_MS = 86400000;
-// Once can be bad luck, and the same failure a third time in a day is hobkin's to fix.
+// Once can be bad luck, and the same failure a third time in a day is Hobkin's to fix.
 const REPEATS_AT = 3;
 const MOST_EVENTS_NAMED = 8;
 const OWN_CHECKOUT = fileURLToPath(new URL('../../../', import.meta.url));
@@ -63,7 +63,7 @@ function eventsToLook(events) {
 }
 
 const briefFor = (root, { key, what, count, events }) => [
-  `hobkin's own harness did this ${times(count)} in a day: ${what}. The class is ${key}.`,
+  `Hobkin's own harness did this ${times(count)} in a day: ${what}. The class is ${key}.`,
   `Events hold facts and no words, so start from these in ${eventsFolder(root)}: ${eventsToLook(events)}.`,
   `Read what happened around each one, and for a run read its report with \`${hobkinCommand(root, 'reports')}\`, then find the cause in the code that reported it.`,
   'Prove the fix with a test that fails now on this failure and passes after it.',
@@ -100,7 +100,7 @@ function fileFailure(root, slug, failure, now) {
   return [{ key, id }];
 }
 
-const chatLine = ({ what, count }) => `hobkin's own harness: ${what}, ${times(count)} in a day. Nothing was filed, because hobkin is not a chosen project.`;
+const chatLine = ({ what, count }) => `Hobkin's own harness: ${what}, ${times(count)} in a day. Nothing was filed, because Hobkin is not a chosen project.`;
 
 /** A class is told once for good. Only the newest lines stay in the mode, so one that has scrolled out of Chat cannot come back. */
 function tellChat(root, failures, now) {
@@ -133,7 +133,7 @@ export const upkeepDue = (root, now) => {
 };
 
 /**
- * hobkin looks after itself: a failure in its own harness is never a call, so what repeats goes on its own list. Code only, and it starts nothing.
+ * Hobkin looks after itself: a failure in its own harness is never a call, so what repeats goes on its own list. Code only, and it starts nothing.
  * A fix waits its turn like any other item and is not urgent, so shipping first holds it too. Each key is filed once and told once.
  */
 export function lookAfterHarness(root, { now = Date.now(), events = readEvents(root, { since: now - DAY_MS }), checkout = OWN_CHECKOUT } = {}) {

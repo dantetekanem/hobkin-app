@@ -256,7 +256,7 @@ declare module 'hobkin/src/cli/decisions.mjs' {
 }
 
 export interface HostOptions {
-  /** The hobkin home to serve. */
+  /** The Hobkin home to serve. */
   root: string
   /** Use the real model. Otherwise the model and the job runner are scripted. */
   live?: boolean
@@ -286,7 +286,7 @@ export interface HostOptions {
   openUrl?: (url: string) => void
   /** The macOS Keychain route for API keys works here. */
   keychain?: boolean
-  /** A cap on how long a question nobody waits on stays up. hobkin's own thirty seconds apply without it. */
+  /** A cap on how long a question nobody waits on stays up. Hobkin's own thirty seconds apply without it. */
   questionWaitMs?: number
   /** What the host finds of the `claude` CLI (033-claude-code-agents). The real lookup runs `claude` when not given. */
   claudeStatus?: () => Promise<ClaudeCodeStatus>
@@ -295,17 +295,17 @@ export interface HostOptions {
   /** What the host finds of Pi for the first-run setup (025-onboarding). The real lookup runs `pi` when not given. */
   piSetup?: () => Promise<PiSetup>
   /**
-   * Install the pinned Pi, and one of hobkin's Pi packages by name. They change the Mac outside the app, so a host
+   * Install the pinned Pi, and one of Hobkin's Pi packages by name. They change the Mac outside the app, so a host
    * refuses without them, and only the entry (`main.ts`) passes the real ones, for a live host.
    */
   installPi?: () => Promise<void>
   installPiPackage?: (name: string) => Promise<void>
-  /** Install a Node of hobkin's own, for a Mac without npm. Only the entry passes it, for a live host, and without it none is offered. */
+  /** Install a Node of Hobkin's own, for a Mac without npm. Only the entry passes it, for a live host, and without it none is offered. */
   installNode?: () => Promise<void>
   /** Ask the login shell for its PATH again when the setup finds no Pi or no npm. Only the entry passes it, so a test never asks a real shell. */
   refreshPath?: () => Promise<boolean>
   /**
-   * Set up the TLA+ tools in hobkin's home, as the first-run setup does by default (050-tla-proofs). It downloads, so
+   * Set up the TLA+ tools in Hobkin's home, as the first-run setup does by default (050-tla-proofs). It downloads, so
    * only the entry passes the real one (`setupProofTools`), for a live host, and a host without it sets up nothing.
    */
   installProofTools?: (home: string) => Promise<unknown>
@@ -356,7 +356,7 @@ export interface RunningHost {
   port: number
   token: string
   url: string
-  /** Stops hobkin, releases the home and closes every connection. */
+  /** Stops Hobkin, releases the home and closes every connection. */
   close(): Promise<void>
 }
 
@@ -380,7 +380,7 @@ export async function stopExecution(owner: Pick<HomeOwner, 'captureExecution'>, 
  */
 async function interruptMain(app: Pick<HobkinApplication, 'interrupt'>): Promise<string[] | null> {
   return app.interrupt().catch((error: unknown) => {
-    if ((error as { code?: string } | null)?.code === 'STOP_UNCONFIRMED') throw Error('hobkin has not confirmed the stop yet. Press Esc twice to ask again.')
+    if ((error as { code?: string } | null)?.code === 'STOP_UNCONFIRMED') throw Error('Hobkin has not confirmed the stop yet. Press Esc twice to ask again.')
     throw error
   })
 }
@@ -393,13 +393,13 @@ const watchedJobs = (jobs: unknown): jobs is string[] =>
   Array.isArray(jobs) && jobs.length <= MAX_WATCHED && jobs.every((job) => typeof job === 'string' && job.length <= 200)
 
 const whyNotLive = (owner: OwnerState): string => {
-  if (owner.state === 'failed') return `hobkin could not start: ${owner.message}`
-  return 'hobkin is still starting.'
+  if (owner.state === 'failed') return `Hobkin could not start: ${owner.message}`
+  return 'Hobkin is still starting.'
 }
 
 /**
- * The host: hobkin's application for one home, behind a WebSocket on this machine.
- * It sends hobkin's state as it changes and runs the commands a UI sends back.
+ * The host: Hobkin's application for one home, behind a WebSocket on this machine.
+ * It sends Hobkin's state as it changes and runs the commands a UI sends back.
  */
 /** Every run's activity in the snapshot, without the main chat's own, which comes from Pi's events. */
 function jobActivityOf(snapshot: object | null): JobActivity | undefined {
@@ -481,7 +481,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     }
     // Push background agent completions & questions into an active voice session (zero overhead when voice is closed).
     if (voiceBridge?.isActive) voiceBridge.observeHostState(mergedRemoteSnapshot())
-    // Pre-warm cached two-line briefs for waiting, unseen durable hobkins only when the hobkins list changes.
+    // Pre-warm cached two-line briefs for waiting, unseen durable Hobkins only when the Hobkins list changes.
     const currentHobkins = now.snapshot?.hobkins
     if (currentHobkins && currentHobkins !== lastPrewarmedHobkins) {
       lastPrewarmedHobkins = currentHobkins
@@ -491,14 +491,14 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
   const connected = () => [...(server?.sockets() ?? [])].some((socket) => socket.readyState === socket.OPEN)
 
   const attachments = new Attachments()
-  // What the UI last said about the user. hobkin asks only someone who is there (`isPresent` in its `src/cli/pending.mjs`).
+  // What the UI last said about the user. Hobkin asks only someone who is there (`isPresent` in its `src/cli/pending.mjs`).
   const user = { focused: false, typing: false, seenAt: 0 }
   const questions = new Questions({
     onChange: (question) => broadcast({ type: 'ask', question }),
     canShow: connected,
     typing: () => user.typing,
     maxWaitMs: options.questionWaitMs,
-    // hobkin passes on only the words of a filed question. Who filed it, why, what they recommend and what its card says is on record.
+    // Hobkin passes on only the words of a filed question. Who filed it, why, what they recommend and what its card says is on record.
     describe: ({ question }) => {
       const filed = owner.filedQuestion(question)
       return filed ? filedDetails(filed) : {}
@@ -525,8 +525,8 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
           })()
         : scriptedModelAccess())
 
-  // hobkin reaches the app through one tool, which runs the same commands a click does (`013-hobkin-access`).
-  // What hobkin's own agent asks of the reviews takes its turn in a repository's line and counts toward the day's
+  // Hobkin reaches the app through one tool, which runs the same commands a click does (`013-hobkin-access`).
+  // What Hobkin's own agent asks of the reviews takes its turn in a repository's line and counts toward the day's
   // number, as the background does: only the window's ask is the user's (`058-review-turns-and-ratings`).
   const client = createClientTool({
     run: (name, args) => runCommand({ ...handlers, ...reviewHandlers(reviews, 'hobkin', knownPulls), ...integrationHost?.handlers() }, name, args, integrationHost?.hooks('hobkin'), log),
@@ -534,7 +534,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
 
   // Load optional styling before any owner startup; canonical data comes from root admission.
   const appearance = await loadHostAppearance(root, publish, log)
-  /** How hobkin's other agents use Claude Code (033-claude-code-agents), kept beside the custom theme in the home's data root. */
+  /** How Hobkin's other agents use Claude Code (033-claude-code-agents), kept beside the custom theme in the home's data root. */
   const { resolveDataRoot } = await import('hobkin/src/cli/migration/admission.mjs')
   const dataRootPath = resolveDataRoot(root)
   const useNativeBrowser = () => nativeBrowserEnabled(owner?.app?.runtime.directory ?? dataRootPath)
@@ -622,7 +622,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       phone: {
         ready: () => phoneNotices?.isReady ?? false,
         tell: async (from, words) => {
-          if (!phoneNotices) throw new Unavailable('Nothing was sent: hobkin is still starting. Say it in your answer.')
+          if (!phoneNotices) throw new Unavailable('Nothing was sent: Hobkin is still starting. Say it in your answer.')
           return phoneNotices.tell(from, words)
         },
       },
@@ -637,7 +637,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       },
     },
     tools: [client],
-    // What the integrations give agents (tools, hooks on tool calls, workflows), read as hobkin opens.
+    // What the integrations give agents (tools, hooks on tool calls, workflows), read as Hobkin opens.
     integrations: () => integrationHost?.runtimeOption() ?? null,
     modelRuntime: live ? async () => ((await access()) as Partial<LiveModelAccess>).runtime : undefined,
     antigravitySlotModels: async () => {
@@ -657,7 +657,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       windows: contextWindows,
       mcp: antigravityMcp,
       nativeBrowser: useNativeBrowser,
-      // A run on Claude Code keeps its schedules through `hobkin schedule`, with a token hobkin gives it (056-agent-schedules).
+      // A run on Claude Code keeps its schedules through `hobkin schedule`, with a token Hobkin gives it (056-agent-schedules).
       scheduling: (harnessId, options) => scheduleEnvironmentOf(owner.app, harnessId, options),
       antigravity: {
         settings: () => antigravity.read(),
@@ -694,7 +694,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       openWhenReady()
     },
   })
-  // A real model needs an account before hobkin can open its conversation. The script answers anyone.
+  // A real model needs an account before Hobkin can open its conversation. The script answers anyone.
   const openWhenReady = () => {
     if (!live || signIn.state.status === 'signed-in') {
       setupOwnerStarted = true
@@ -702,7 +702,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     }
   }
   // Integrations reads Pi's MCP servers only when asked, through Pi's own code, and hides their secrets before anything is sent.
-  // TLA+ proof runs, read from hobkin's home when its files change (050-tla-proofs).
+  // TLA+ proof runs, read from Hobkin's home when its files change (050-tla-proofs).
   // The finished changes that still wait for the user keep their newest check in the slice, however many runs came after it.
   // `workOf` is made below and read only when the keeper scans.
   const waitingChanges = () => {
@@ -711,13 +711,13 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     return changes.map((change) => ({ project: change.slug, item: change.item }))
   }
   const proofs = new ProofsKeeper({ home: () => owner.app?.runtime.directory ?? null, onChange: () => publish(), waiting: waitingChanges })
-  // Ludicrous mode's run, read from hobkin's conductor at most once a second (076-ludicrous-mode).
+  // Ludicrous mode's run, read from Hobkin's conductor at most once a second (076-ludicrous-mode).
   const ludicrous = new LudicrousKeeper({ conductor: () => owner.app?.ludicrous ?? null, onChange: () => publish() })
   const integrations = new Integrations({ source: options.integrations ?? (() => piMcpSourceFor({ live, root })), onChange: publish, log })
   // Skills and Pi extensions read Pi's resources only when a page asks, and change them only through `pi config`'s own code (039-skills-and-extensions).
   const skills = new Skills({ source: () => piSkillSourceFor({ live, root }), log })
   const piExtensions = new PiExtensions({ source: () => piExtensionSourceFor({ live, root }), log })
-  // The canvases: the page or drawing each hobkin shows, kept by hobkin under the home, where the `hobkin canvas`
+  // The canvases: the page or drawing each Hobkin shows, kept by Hobkin under the home, where the `hobkin canvas`
   // command writes them too. The window draws them, and each drawing is served here (030-canvas-panel, 035-canvas-drawings).
   const canvases = new Canvases({
     store: canvasStore,
@@ -728,7 +728,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     port: () => server?.port ?? 0,
     onChange: publish,
   })
-  // Home's widgets: the board hobkin keeps under the home, where `hobkin widgets` writes it too, with each command
+  // Home's widgets: the board Hobkin keeps under the home, where `hobkin widgets` writes it too, with each command
   // widget run on its schedule and on Refresh (078-home-widgets).
   const homeWidgets = new HomeWidgets({
     store: {
@@ -741,16 +741,16 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     },
     onChange: publish,
   })
-  // The window moves and the composer draft hobkin drives for the user (013-hobkin-access). The window carries each out.
+  // The window moves and the composer draft Hobkin drives for the user (013-hobkin-access). The window carries each out.
   const nudge = new Nudges({ onChange: publish })
-  // hobkin's application while it is open. Declared before the reviews, which read through it as they are made.
+  // Hobkin's application while it is open. Declared before the reviews, which read through it as they are made.
   const hobkin = () => {
     if (!owner.app) throw new Unavailable(whyNotLive(owner.state))
     return owner.app
   }
-  // An agent's last steps stay readable after it has finished, though hobkin drops them (011-work A3).
+  // An agent's last steps stay readable after it has finished, though Hobkin drops them (011-work A3).
   const activity = new ActivityKeeper()
-  // Work mode for the Work screen and Change Review, from the snapshot with hobkin's own rules and hobkin's items (011-work).
+  // Work mode for the Work screen and Change Review, from the snapshot with Hobkin's own rules and Hobkin's items (011-work).
   const workOf = workReader(() => hobkin().runtime.directory)
   // Change Review: reviews prepared in the background and kept in the home, and verdicts only on the user's word.
   const reviews = hostReviews({
@@ -766,7 +766,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     merged: (pull) => integrationHost?.merged(pull),
     log,
   })
-  // A pull request merged or closed outside the app leaves Work and the Review list on the cadence of the integrations' lists, not at hobkin's half-hourly survey. Only a live host asks the code host.
+  // A pull request merged or closed outside the app leaves Work and the Review list on the cadence of the integrations' lists, not at Hobkin's half-hourly survey. Only a live host asks the code host.
   const mergedPulls = options.reviewGh
     ? new MergedPulls({
         data: () => hobkin().runtime.directory,
@@ -865,7 +865,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     nudge: nudge.state,
     appearance: appearanceRequest(appearance),
     themes: appearance.kept(),
-    // Work mode for the Work screen, read from the snapshot with hobkin's own rules (011-work).
+    // Work mode for the Work screen, read from the snapshot with Hobkin's own rules (011-work).
     work: homeEvidence(owner.snapshot ? workOf(owner.snapshot) : null, (url, head) => mergedPulls?.openAt(url, head) ?? false),
     snapshot: owner.snapshot && {
       ...activity.keep(antigravitySubagents.merge(antigravityRuns.mark(claudeRuns.mark(agentSchedules.wire(owner.wireSnapshot()!))))),
@@ -873,9 +873,9 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       sourceUpdater: live && owner.snapshot.connection === 'connected' ? sourceUpdater.current(owner.captureExecution(), owner.snapshot.hobkins) : null,
     },
   })
-  // hobkin's main conversations, only read, from the home (014-continuity A8). The one its session has open is current.
+  // Hobkin's main conversations, only read, from the home (014-continuity A8). The one its session has open is current.
   // Titles: a small model on the quick tier names a conversation from its first messages, once, and the name is kept
-  // in the home. History shows them, and a durable hobkin named only by its first message takes one. With the
+  // in the home. History shows them, and a durable Hobkin named only by its first message takes one. With the
   // scripted model nothing is asked, so first lines stay.
   const titleHobkinsNow = () => {
     const hobkins = owner.app?.hobkins
@@ -884,7 +884,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
   const titles: Titles = new Titles({
     ask: ({ system, prompt, signal }) => quick({ pass: 'checker', system, prompt, signal }),
     file: () => join(resolveDataRoot(root), 'client', 'titles.json'),
-    // A title made for a hobkin is given to it at once. One made for a conversation shows the next time History lists.
+    // A title made for a Hobkin is given to it at once. One made for a conversation shows the next time History lists.
     onTitled: (key) => {
       if (key.startsWith('hobkin:')) titleHobkinsNow()
     },
@@ -894,7 +894,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     ask: ({ system, prompt, signal }) => fast({ pass: 'checker', system, prompt, signal }),
     read: async (id) => {
       const hobkins = hobkin().hobkins
-      if (!hobkins) throw new Unavailable('This hobkin does not have durable hobkins yet. Restart the app to load them.')
+      if (!hobkins) throw new Unavailable('This Hobkin does not have durable Hobkins yet. Restart the app to load them.')
       return hobkins.read(id)
     },
     file: () => join(resolveDataRoot(root), 'client', 'agent-briefs.json'),
@@ -1317,7 +1317,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       const { savePresentationState } = await import('hobkin/src/cli/view.mjs')
       const ids = sync.shown()
       const clearedAt = Date.now()
-      // hobkin remembers cleared messages and the clear time in the home, so messages, notices and past schedule runs stay hidden after a restart.
+      // Hobkin remembers cleared messages and the clear time in the home, so messages, notices and past schedule runs stay hidden after a restart.
       savePresentationState(root, ids, { clearedAt: new Date(clearedAt).toISOString() })
       sync.hide(ids, clearedAt)
       publish()
@@ -1384,9 +1384,9 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       return owner.restore(content, replace, () => !guard(true) || Boolean(owner.snapshot && busy()))
     },
     log,
-    // A restore swaps the records under hobkin, so it waits while anything runs. A hobkin that never came up runs
+    // A restore swaps the records under Hobkin, so it waits while anything runs. A Hobkin that never came up runs
     // nothing, and that is when a restore is needed most.
-    busy: () => (owner.snapshot && busy() ? 'hobkin is answering or something is running. Restore once it is quiet.' : null),
+    busy: () => (owner.snapshot && busy() ? 'Hobkin is answering or something is running. Restore once it is quiet.' : null),
   })
   const serveBackupControl = backupControlHttp(token, () => {
     const seat = recoverySeat()
@@ -1400,13 +1400,13 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
   })
   const audioNotes = new AudioNotes(() => hobkin().runtime.directory)
   const readPi = options.piSetup ?? (() => bundledPiSetup(live ? { launcher: () => configLauncher(root) } : {}))
-  // The images attached to an agent's or a durable hobkin's message go with it as Pi takes them.
+  // The images attached to an agent's or a durable Hobkin's message go with it as Pi takes them.
   const imagesForAgents = agentImages(attachments, hobkin, () => owner.imageOnlyText)
   // The CLI and the window validate the same model choices and close the same external sessions.
   const agentChoices = {
     tierOverrides: () => ({ claude: claudeCode.read().tiers, antigravity: antigravity.read().tiers }),
-    claudeMissing: async () => (findClaude() ? null : 'Claude Code is not installed on this Mac, so a hobkin cannot run on it. Install it, or pick a tier.'),
-    antigravityMissing: async () => (findAgy() ? null : 'Antigravity CLI is not installed on this Mac, so a hobkin cannot run on it. Install it, or pick a tier.'),
+    claudeMissing: async () => (findClaude() ? null : 'Claude Code is not installed on this Mac, so a Hobkin cannot run on it. Install it, or pick a tier.'),
+    antigravityMissing: async () => (findAgy() ? null : 'Antigravity CLI is not installed on this Mac, so a Hobkin cannot run on it. Install it, or pick a tier.'),
     antigravityModels: lookUpAntigravityModels,
     onEnd: (sessionFile) => keptAcp.close(sessionFile),
     modelProblem: async (model, effort) => {
@@ -1429,7 +1429,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     brief: (id, again) => (agentBriefs ? agentBriefs.brief(id, { again }) : Promise.resolve(null)),
     ...agentChoices,
     models: async () => (await signIn.refresh(), signIn.models ?? null),
-    // An Autoresearch hobkin needs Pi to load pi-autoresearch in its folder (080-autoresearch).
+    // An Autoresearch Hobkin needs Pi to load pi-autoresearch in its folder (080-autoresearch).
     autoresearchMissing: (cwd) => autoresearchMissing(cwd),
   })
   const stacks = stackService({
@@ -1449,22 +1449,22 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     'conversation.send': async ({ text, images = [], screenCaptures = [], report, review, item, during, sentAt }) => {
       const app = hobkin()
       const pictures = attachments.handles(images)
-      // The report goes as hobkin's terminal app sends it: the whole report, from hobkin's own list, ahead of the words.
+      // The report goes as Hobkin's terminal app sends it: the whole report, from Hobkin's own list, ahead of the words.
       // A message written during a review carries where the user is in it, and a reply to an action item that item, the same way.
       const about =
         report !== undefined ? ((owner.snapshot?.reports ?? []) as { id?: unknown }[]).find(({ id }) => id === report)
         : review ? reviewBrief(reviews, review)
         : item ? { id: `item:${item.id}`, title: `Action item: ${item.title}`, body: item.body }
         : undefined
-      if (report !== undefined && !about) throw new Unavailable("That report is not in hobkin's list any more.")
-      // A turn needs words, so a message of pictures alone gets hobkin's own.
+      if (report !== undefined && !about) throw new Unavailable("That report is not in Hobkin's list any more.")
+      // A turn needs words, so a message of pictures alone gets Hobkin's own.
       const baseWords = text?.trim() ? text : pictures.length ? owner.imageOnlyText : ''
       const withCaptures = appendScreenDictationContext(baseWords, screenCaptures, undefined, { maxChars: 65536, maxBytes: 65536 })
       const words = withCaptures.text.trim() ? withCaptures.text : null
       if (!words) throw Error('A message needs words, an image, or a screen capture.')
       // Pi's force submit: the running turn stops first, as a stop stops it, and the message starts a turn of its own.
       const unsent = during === 'interrupt' ? await interruptMain(app) : null
-      // When the user sent it goes to hobkin as it came, for its timing of the turn, and only when the window sent it. A
+      // When the user sent it goes to Hobkin as it came, for its timing of the turn, and only when the window sent it. A
       // follow-up says so, and a message that says neither goes as it always has.
       const timing = {
         ...(sentAt === undefined ? {} : { sentAt }),
@@ -1495,17 +1495,17 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     },
     'quota.cancel': async ({ id }) => {
       const app = hobkin()
-      if (!app.cancelQuota) throw new Unavailable('This hobkin cannot cancel a quota wait.')
+      if (!app.cancelQuota) throw new Unavailable('This Hobkin cannot cancel a quota wait.')
       return { cancelled: await app.cancelQuota(id) }
     },
     'conversation.dequeue': async () => {
       const app = hobkin()
-      if (!app.dequeue) throw new Unavailable('This hobkin cannot take its queue back.')
+      if (!app.dequeue) throw new Unavailable('This Hobkin cannot take its queue back.')
       return { unsent: await app.dequeue() }
     },
     'conversation.continue': async ({ sentAt }) => {
       const app = hobkin()
-      if (!app.continueStopped) throw new Unavailable('This hobkin cannot continue a stopped turn.')
+      if (!app.continueStopped) throw new Unavailable('This Hobkin cannot continue a stopped turn.')
       const accepted = await app.continueStopped(sentAt === undefined ? {} : { sentAt })
       return { id: accepted.id, queued: accepted.queued === true }
     },
@@ -1551,7 +1551,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     'models.select': async ({ model, effort }) => {
       // A process that holds the home owns its configuration while it runs, and the script answers whatever is chosen.
       if (owner.held) throw new Unavailable(whyNotLive(owner.state))
-      if (!live) throw new Unavailable("The scripted model answers whatever is chosen, so nothing is saved. Start the host with --live to choose hobkin's model.")
+      if (!live) throw new Unavailable("The scripted model answers whatever is chosen, so nothing is saved. Start the host with --live to choose Hobkin's model.")
       // Only a model Pi can use now: what the models slice lists, asked again.
       await signIn.refresh()
       const refusal = whyNotUsable(signIn.models!, model, effort)
@@ -1572,7 +1572,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     'tiers.apply': async (change) => {
       // As for the main model: a process that holds the home owns its configuration, and the script saves nothing.
       if (owner.held) throw new Unavailable(whyNotLive(owner.state))
-      if (!live) throw new Unavailable("The scripted model answers whatever is chosen, so nothing is saved. Start the host with --live to set hobkin's tiers.")
+      if (!live) throw new Unavailable("The scripted model answers whatever is chosen, so nothing is saved. Start the host with --live to set Hobkin's tiers.")
       // Only models Pi can use now, at a thinking level each one offers.
       await signIn.refresh()
       for (const setting of Object.values(change.tiers ?? {})) {
@@ -1585,10 +1585,10 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
         throw new Unavailable(error instanceof Error ? error.message : String(error))
       }
     },
-    // Once, on a home that never chose a model: hobkin's models from the account the setup found, or Pi's default for the provider connected later.
+    // Once, on a home that never chose a model: Hobkin's models from the account the setup found, or Pi's default for the provider connected later.
     'tiers.first': async ({ provider }) => {
       if (owner.held) throw new Unavailable(whyNotLive(owner.state))
-      if (!live) throw new Unavailable("The scripted model answers whatever is chosen, so nothing is saved. Start the host with --live to set hobkin's models.")
+      if (!live) throw new Unavailable("The scripted model answers whatever is chosen, so nothing is saved. Start the host with --live to set Hobkin's models.")
       try {
         return await setFirstModels({
           models: async () => {
@@ -1673,7 +1673,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       }
       return { settings, status: await lookUpAntigravity() }
     },
-    // Who the user is, for the first-run setup. hobkin's snapshot carries the name the window greets them by, so it is
+    // Who the user is, for the first-run setup. Hobkin's snapshot carries the name the window greets them by, so it is
     // read again once the profile is saved.
     ...profileHandlers({
       root: () => owner.app?.runtime.directory ?? resolveDataRoot(root),
@@ -1681,7 +1681,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
         await owner.app?.refresh()
       },
     }),
-    // hobkin's directions, AGENTS.md in its data root, edited in Settings. hobkin reads it fresh each turn and run.
+    // Hobkin's directions, AGENTS.md in its data root, edited in Settings. Hobkin reads it fresh each turn and run.
     ...directionsHandlers({ root: () => owner.app?.runtime.directory ?? resolveDataRoot(root), capture: recoverySeat }),
     'settings.read': args => {
       const file = new UiSettingsFile(owner.app?.runtime.directory ?? resolveDataRoot(root))
@@ -1718,7 +1718,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       install: options.installProofTools,
       found: () => proofs.findTools(),
     }),
-    // Everything hobkin needs on this Mac, for the setup's review. Pi and the models are read as their own commands read them.
+    // Everything Hobkin needs on this Mac, for the setup's review. Pi and the models are read as their own commands read them.
     ...setupNeedsHandlers({
       pi: async () => handlers['setup.pi']!({}),
       models: async () => handlers['models.list']!({}),
@@ -1744,15 +1744,15 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       return readPi()
     },
     ...projectsHandlers(),
-    // The setup's answers, the first context: the app's own copy, and hobkin's facts in front of its directions.
-    // The answer to its question about usage counts too, which only a live host on the real home makes hobkin's setting.
+    // The setup's answers, the first context: the app's own copy, and Hobkin's facts in front of its directions.
+    // The answer to its question about usage counts too, which only a live host on the real home makes Hobkin's setting.
     ...setupAnswerHandlers({ root: () => owner.app?.runtime.directory ?? resolveDataRoot(root), live, real }),
     // Settings' Usage events switch, the same setting the setup asks about, kept only by a live host on the real home.
     ...usageUploadHandlers({ root: () => owner.app?.runtime.directory ?? resolveDataRoot(root), live, real }),
-    // The routine cards for the goals picked in the setup, read from hobkin's templates and the user's own (044).
+    // The routine cards for the goals picked in the setup, read from Hobkin's templates and the user's own (044).
     ...setupWatcherHandlers({ root: () => owner.app?.runtime.directory ?? resolveDataRoot(root) }),
     // The folder and projects picked in the setup, handed to work mode as the Work screen's actions are: through
-    // hobkin's own work functions while it is open here, then its state read again so Work shows them.
+    // Hobkin's own work functions while it is open here, then its state read again so Work shows them.
     ...setupWorkHandlers({ root: () => hobkin().runtime.directory, refresh: () => hobkin().refresh() }),
     // Whether this host runs older code than what is on disk, and the way to load it: the host closes as it does on
     // a signal, and the app that started it starts another. Answered first, so the window hears it went.
@@ -1895,7 +1895,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       }
       return done
     },
-    // The Work screen's actions, each one of hobkin's own work actions. An integration hears how each ended (`afterCommand`).
+    // The Work screen's actions, each one of Hobkin's own work actions. An integration hears how each ended (`afterCommand`).
     ...workHandlers({
       app: hobkin, root: () => hobkin().runtime.directory,
       capture: () => {
@@ -1904,18 +1904,18 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       },
       offlineReady,
     }),
-    // A project's goals from its page: Plan it starts the hobkin that plans one with the user, on the high tier (080-project-goals).
+    // A project's goals from its page: Plan it starts the Hobkin that plans one with the user, on the high tier (080-project-goals).
     ...goalHandlers({
       root: () => hobkin().runtime.directory,
       start: async ({ cwd, title, text }) => handlers['hobkin.start']!({ cwd, title, text, engine: { kind: 'tier', tier: 'high' } }),
       refresh: () => hobkin().refresh(),
     }),
     ...workQueueHandlers({ app: hobkin, root: () => hobkin().runtime.directory }),
-    // Work in numbers: hobkin's fold of its own records, with the AI reviews the host keeps, kept for a minute (053).
+    // Work in numbers: Hobkin's fold of its own records, with the AI reviews the host keeps, kept for a minute (053).
     'work.metrics': ({ days }) => readWorkMetrics(days),
-    // TLA+ proof runs: read, stopped and repeated through hobkin's own proof functions, when the runtime running has them.
+    // TLA+ proof runs: read, stopped and repeated through Hobkin's own proof functions, when the runtime running has them.
     ...proofHandlers({ keeper: proofs, home: () => hobkin().runtime.directory }),
-    // Ludicrous mode: Let's plan this, Go Ludicrous and Stop, from the window alone, passed to hobkin's conductor (076).
+    // Ludicrous mode: Let's plan this, Go Ludicrous and Stop, from the window alone, passed to Hobkin's conductor (076).
     ...ludicrousHandlers({ conductor: () => hobkin().ludicrous ?? null, root: () => hobkin().runtime.directory, keeper: ludicrous, externalCompute: live && real }),
     ...poolHandlers(() => hobkin().runtime.directory, { live, real }),
     // Its agents and routines, stopped or told something while they work, by run id (011-work).
@@ -1929,7 +1929,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       onAntigravity: (run) => antigravityRuns.has(run as { harnessId?: unknown }),
       antigravityModels: lookUpAntigravityModels,
     }),
-    // An agent's schedules, cancelled, paused or run now from the window's list, through hobkin's own methods (056).
+    // An agent's schedules, cancelled, paused or run now from the window's list, through Hobkin's own methods (056).
     ...newProjectHandlers({ root: () => hobkin().runtime.directory, refresh: () => hobkin().refresh() }),
     ...guideHandlers({ root: () => hobkin().runtime.directory, refresh: () => hobkin().refresh() }),
     'work.local-test': ({ slug }) => localTestOf(hobkin().runtime.directory, slug),
@@ -1942,23 +1942,23 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       runs: () => scheduleRunsOf(hobkin()),
       mainClearedAt: () => sync.clearedAtNow(),
     }),
-    // What hobkin remembers for every agent, on the window's Memory page, through hobkin's own memory functions (057).
+    // What Hobkin remembers for every agent, on the window's Memory page, through Hobkin's own memory functions (057).
     ...memoryHandlers({ operations: () => memoryOperationsAt(owner.app?.runtime.directory ?? resolveDataRoot(root)) }),
-    // Durable hobkins (034-durable-hobkins): hobkin's runtime keeps them, and the host checks only what it knows.
+    // Durable Hobkins (034-durable-hobkins): Hobkin's runtime keeps them, and the host checks only what it knows.
     ...durableHandlers,
-    // The main hobkin's words for the user's iPhone (104-phone-notifications).
+    // The main Hobkin's words for the user's iPhone (104-phone-notifications).
     'phone.tell': async ({ text }) => ({ note: await phoneNotices!.tell({ id: 'main', title: 'Companion' }, text) }),
-    // The pi-autoresearch session in a durable hobkin's folder, for its page's dashboard (080-autoresearch).
+    // The pi-autoresearch session in a durable Hobkin's folder, for its page's dashboard (080-autoresearch).
     ...autoresearchHandlers({ app: hobkin, data: () => hobkin().runtime.directory }),
-    // Action Items answered from the window, each through hobkin's own decision or learning action (012).
+    // Action Items answered from the window, each through Hobkin's own decision or learning action (012).
     ...decisionHandlers({ app: hobkin }),
-    // And dismissed from it with hobkin's own dismissal.
+    // And dismissed from it with Hobkin's own dismissal.
     ...actionDismissalHandlers({ root: () => hobkin().runtime.directory, refresh: () => hobkin().refresh() }),
     ...reportHandlers({ app: hobkin }),
     ...reminderHandlers({ root: () => hobkin().runtime.directory, changed: publish }),
-    // A routine's switch, its times and Run now, each through hobkin's own runner (010-routines).
+    // A routine's switch, its times and Run now, each through Hobkin's own runner (010-routines).
     ...routineHandlers({ app: hobkin, home: () => root }),
-    // The templates the Routines screen offers, hobkin's and the user's own, read as setup reads them.
+    // The templates the Routines screen offers, Hobkin's and the user's own, read as setup reads them.
     ...routineTemplateHandlers({ root: () => owner.app?.runtime.directory ?? resolveDataRoot(root) }),
     // Change Review: prepared reviews, the reviewer's notes, and verdicts (005, 009).
     ...reviewHandlers(reviews, 'window', knownPulls),
@@ -1977,7 +1977,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
         }
       },
     }),
-    // The review's own agent (086): one durable hobkin for each review, on the high tier, kept in the home and ended by a verdict.
+    // The review's own agent (086): one durable Hobkin for each review, on the high tier, kept in the home and ended by a verdict.
     ...discussHandlers(reviews, {
       root,
       facts: async (id) => ({ ...(await stackFacts.get(reviews)!(id)), base: reviews.status(id).code?.base ?? null }),
@@ -2280,7 +2280,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
   let apple: Pick<ApplePush, 'send'> | null | undefined = options.phoneNotices ? undefined : null
   phoneNotices = new PhoneNotices({
     file: () => join(owner.app?.runtime.directory ?? dataRootPath, 'client', 'phone-notices.json'),
-    // Talking to hobkin here is being here, with no hand on anything.
+    // Talking to Hobkin here is being here, with no hand on anything.
     use: async () => (voiceBridge?.leases.active?.principal.kind === 'local' ? { isUnlocked: true, idleMs: 0 } : options.phoneNotices!.use()),
     phone: () => {
       if (apple === null || storeFailed) return null
@@ -2345,7 +2345,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       }
       const snap = mergedRemoteSnapshot()
       if (/^[a-f0-9]{8}$/.test(agentId)) {
-        // One that just started may not be in the snapshot yet, so hobkin itself says whether the phone may see it.
+        // One that just started may not be in the snapshot yet, so Hobkin itself says whether the phone may see it.
         if (!visibleMetadata((await handlers['hobkin.read']!({ id: agentId })).hobkin)) throw Error('Agent not found')
         const said = await handlers['hobkin.say']!({
           id: agentId,
@@ -3192,7 +3192,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     } else if (message?.type === 'ui-receipt') {
       uiDrive.receipt(socket, message, data)
     } else if (message?.type === 'shown') {
-      // How soon a reply's first words showed in the window, kept as facts in hobkin's event log. One not kept is
+      // How soon a reply's first words showed in the window, kept as facts in Hobkin's event log. One not kept is
       // dropped with the connection left open, and a write problem never reaches the window.
       const facts = shownFacts(message)
       try {
@@ -3267,7 +3267,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
           agent = '#main'
         } else if (body.hobkin !== undefined) {
           if (typeof body.hobkin !== 'string' || !/^[0-9a-f]{8}$/.test(body.hobkin)) {
-            response.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: false, error: 'Invalid hobkin id.' }))
+            response.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: false, error: 'Invalid Hobkin id.' }))
             return
           }
           agent = `hobkin:${body.hobkin}:0`
@@ -3369,7 +3369,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       uiDrive.open(socket, request.url, request.headers.origin === APP_ORIGIN)
       confirmSheet?.windowChanged()
       socket.on('message', (data) => void receive(socket, data))
-      // With nobody connected, nobody is there. hobkin then keeps its questions for later.
+      // With nobody connected, nobody is there. Hobkin then keeps its questions for later.
       socket.on('close', () => {
         confirmSheet?.windowChanged()
         windows.close(socket)
@@ -3391,18 +3391,18 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
   loadedIntegrations.start()
   mergedPulls?.start()
   backups.start()
-  // The canvases are followed on disk. The folder is there only once hobkin's home is open, so every couple of
+  // The canvases are followed on disk. The folder is there only once Hobkin's home is open, so every couple of
   // seconds they are read again while the watch does not follow the open home's folder, which picks them up after
-  // hobkin opens and after a watch failed.
+  // Hobkin opens and after a watch failed.
   canvases.watch()
   const canvasRead = setInterval(() => canvases.poll(), 2000)
   canvasRead.unref()
   homeWidgets.start()
-  // A durable hobkin named by its first message is given a title a little after that message, and again once it has answered.
+  // A durable Hobkin named by its first message is given a title a little after that message, and again once it has answered.
   const hobkinTitles = setInterval(titleHobkinsNow, 5000)
   hobkinTitles.unref()
   // What a review's own agent asks of its review with `hobkin review` from its turn's shell, answered for that review
-  // alone, through the same commands hobkin's client tool runs (086).
+  // alone, through the same commands Hobkin's client tool runs (086).
   const agentAsks: AgentRequestsSeat = {
     home: () => owner.app?.runtime.directory ?? null,
     turnOf: (token) => owner.app?.hobkins?.turnOf?.(token) ?? null,
@@ -3437,7 +3437,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     if (voiceBridgeInstance.isTalking || replyAudio.busy) return true
     const snapshot = owner.snapshot
     if (checkingCheckout || !snapshot || snapshot.busy || user.typing) return true
-    // Any run hobkin has going or waiting, whatever it is: an agent's work, a routine, a check.
+    // Any run Hobkin has going or waiting, whatever it is: an agent's work, a routine, a check.
     const runs: unknown = (snapshot as { runs?: unknown }).runs
     const going = (run: unknown) => ['running', 'queued', 'cancelling'].includes(String((run as { state?: unknown; status?: unknown })?.state ?? (run as { status?: unknown })?.status))
     if (Array.isArray(runs) && runs.some(going)) return true

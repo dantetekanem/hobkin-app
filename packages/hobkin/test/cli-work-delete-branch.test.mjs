@@ -47,7 +47,7 @@ test('deleting a finished item\'s branch shows first what it takes, and then tak
   const h = workspace(t);
   const { item, branch, tree } = finished(h, { pushed: true });
   await releaseTree(tree, { finished: true });
-  // A copy of the branch's first commit that hobkin kept aside: another branch, never deleted, and what it holds is not lost.
+  // A copy of the branch's first commit that Hobkin kept aside: another branch, never deleted, and what it holds is not lost.
   git(h.checkout, 'branch', `${branch}-kept-20260601-120000`, `${branch}~1`);
   const before = branches(h.checkout);
 
@@ -63,7 +63,7 @@ test('deleting a finished item\'s branch shows first what it takes, and then tak
   assert.deepEqual(branches(h.checkout), before, 'a look deletes nothing');
   assert.equal(existsSync(tree), true);
 
-  // hobkin's no comes first, as the review does it: the branch of a declined item can still go.
+  // Hobkin's no comes first, as the review does it: the branch of a declined item can still go.
   declineItem(h.root, 'api', item.id, NOW);
   const { message } = await deleteItemBranch(h.root, 'api', item.id, { expect: plan });
   assert.equal(message, `Deleted ${branch} on this Mac and on origin, and removed its worktree.`);
@@ -78,7 +78,7 @@ test('an unfinished item on the same branch is named in the look, and is dropped
   const h = workspace(t);
   const { item, branch, tree } = finished(h, { pushed: true });
   await releaseTree(tree, { finished: true });
-  // What hobkin files to describe a finished branch works on that branch; one already merged there is over.
+  // What Hobkin files to describe a finished branch works on that branch; one already merged there is over.
   const helper = fileItem(h.root, 'api', { key: `ship:describe:${branch}`, kind: 'pr-fix', title: `Describe ${branch}`, brief }, NOW);
   updateItem(h.root, 'api', helper.id, { branch, ships: item.id }, NOW);
   const over = fileItem(h.root, 'api', { key: 'Old fix', kind: 'fix', title: 'Old fix', brief }, NOW);
@@ -176,7 +176,7 @@ test('it refuses, before anything is deleted, a running item, one with no branch
   // Checked out in a worktree the user made: theirs too.
   const theirs = join(h.base, 'my-worktree');
   git(h.checkout, 'worktree', 'add', '-q', theirs, running.branch);
-  await refused(running.item.id, new RegExp(`^Error: ${running.branch} is checked out in ${theirs}, a folder hobkin did not make, so it is not deleted\\.$`));
+  await refused(running.item.id, new RegExp(`^Error: ${running.branch} is checked out in ${theirs}, a folder Hobkin did not make, so it is not deleted\\.$`));
   assert.equal(existsSync(theirs), true);
 });
 

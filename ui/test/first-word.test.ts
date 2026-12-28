@@ -24,7 +24,7 @@ const { emptyDraft } = await import('../src/features/chat/draft.ts')
 
 const SENT_AT = Date.parse('2026-11-14T10:00:00Z')
 const stored = (id: string, content: string, role: ChatMessage['role'] = 'assistant'): ChatMessage => ({ id, role, content, at: SENT_AT - 60000 })
-/** hobkin waiting for the user, with one reply of an earlier turn on screen. */
+/** Hobkin waiting for the user, with one reply of an earlier turn on screen. */
 const idle: FirstWordState = { link: 'open', epoch: 1, timings: true, snapshot: { busy: false }, live: null, messages: [stored('m0', 'An earlier reply.')] }
 const answering = (state: Partial<FirstWordState> = {}): FirstWordState => ({ ...idle, snapshot: { busy: true }, ...state })
 const writing = (...blocks: string[]): LiveTurn => ({ known: ['m0'], replies: [{ serial: 0, blocks, done: false }], opened: 1 })
@@ -83,14 +83,14 @@ test("words that come before the host's answer count, and are reported once it a
   assert.deepEqual(reports, [{ id: 'run-2', arrivedMs: 40, shownMs: 60 }])
 })
 
-test('a message that steers a running turn, or one sent while hobkin answers or a reply is on its way, is not measured', () => {
+test('a message that steers a running turn, or one sent while Hobkin answers or a reply is on its way, is not measured', () => {
   const { firstWord, reports, paint } = measuring()
   const steering = firstWord.sent(SENT_AT, idle)
   firstWord.observe(answering({ live: writing('Hello') }))
   firstWord.drawn('live:0')
   paint()
   firstWord.accepted(steering, { id: 'run-1', queued: true })
-  assert.equal(firstWord.sent(SENT_AT, answering()), null, 'hobkin answering')
+  assert.equal(firstWord.sent(SENT_AT, answering()), null, 'Hobkin answering')
   assert.equal(firstWord.sent(SENT_AT, { ...idle, live: writing('Hel') }), null, 'a reply still on its way')
   assert.deepEqual(reports, [])
 })

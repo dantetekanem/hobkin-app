@@ -48,7 +48,7 @@ const onAMac = { version: VERSION, platform: 'darwin', arch: 'arm64' } as const
 /** What the home's client folder holds, so nothing half-made is missed. */
 const clientFolder = (root: string) => (existsSync(join(root, 'client')) ? readdirSync(join(root, 'client')).sort() : [])
 
-test("hobkin's Node is the official build of the host's own Node version, for this Mac's chip", () => {
+test("Hobkin's Node is the official build of the host's own Node version, for this Mac's chip", () => {
   assert.deepEqual(nodeBuild('22.19.0', 'darwin', 'arm64'), {
     version: '22.19.0',
     file: 'node-v22.19.0-darwin-arm64.tar.gz',
@@ -166,7 +166,7 @@ test('no network, or nodejs.org not answering as it should, is said in plain wor
   assert.deepEqual(clientFolder(root), [])
 })
 
-test('only a Mac with Apple silicon or an Intel chip gets a Node of hobkin\'s own', async (t) => {
+test('only a Mac with Apple silicon or an Intel chip gets a Node of Hobkin\'s own', async (t) => {
   const root = temporaryDirectory(t)
   const asked: string[] = []
   const refused = await failureOf(installNode({ root, version: VERSION, platform: 'linux', arch: 'x64', fetch: fakeFetch(NODEJS, asked), run: fakeTar(), env: {}, carried: CARRIED }))
@@ -174,7 +174,7 @@ test('only a Mac with Apple silicon or an Intel chip gets a Node of hobkin\'s ow
   assert.deepEqual(asked, [])
 })
 
-test("at a live host's start, hobkin's own Node goes on the PATH when it is there, before the carried Node", (t) => {
+test("at a live host's start, Hobkin's own Node goes on the PATH when it is there, before the carried Node", (t) => {
   const root = temporaryDirectory(t)
   const env: NodeJS.ProcessEnv = { PATH: ['/usr/bin', CARRIED].join(delimiter) }
 

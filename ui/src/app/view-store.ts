@@ -22,7 +22,7 @@ export const DIVIDER_WIDTH = 10
 
 /**
  * How far the canvas slides over the chat, in pixels. A review that has the user's attention covers 98% of the window,
- * and a durable hobkin's split takes all of it: its page lies where the chat was. Every other screen, an agent's however
+ * and a durable Hobkin's split takes all of it: its page lies where the chat was. Every other screen, an agent's however
  * it was opened, leaves the chat its room. The canvas starts after the chat and the divider, so its growth is what moves
  * that edge to the review's share. `windowWidth` is the window's, read where it is not given.
  */
@@ -102,7 +102,7 @@ export function splitSizes(
 }
 
 /**
- * What a draw does to a durable hobkin's page inset (where it was last sent against where it should be: the sketch's
+ * What a draw does to a durable Hobkin's page inset (where it was last sent against where it should be: the sketch's
  * width while its split shows, nothing otherwise). In place, or on its way, or a page leaving: leave it. The split
  * forming or undoing on the page travels on the split's spring; arriving, a resize, Still or a missed split jump.
  */
@@ -158,7 +158,7 @@ interface ViewState {
   settingsReturn: ScreenId | null
   /** While an integration's screen is open: the screen it was opened over. Closing one the menu leaves out returns there. */
   screenReturn: ScreenId | null
-  /** Where leaving hobkin's mind goes back to. A reload keeps it (location.ts). */
+  /** Where leaving Hobkin's mind goes back to. A reload keeps it (location.ts). */
   mindReturn: Place | null
   /** Where closing the main canvas goes back to: the place it was opened over. A reload keeps it (location.ts). */
   canvasReturn: Place | null

@@ -9,7 +9,7 @@ import { CANVAS_CLOSED, canvasUrl, MAIN_CANVAS, type CanvasContent, type CanvasS
 import { canvasRuntime, withRuntime, type CanvasRuntime } from './canvas-runtime/inject.ts'
 import { Unavailable, type HostHandlers } from './commands.ts'
 
-/** The parts of hobkin's canvas store the host calls. The runtime's module fits; a test passes a copy over a folder. */
+/** The parts of Hobkin's canvas store the host calls. The runtime's module fits; a test passes a copy over a folder. */
 export interface CanvasStore {
   readCanvases(root: string): Record<string, CanvasEntry>
   showPage(root: string, owner: string, page: { url: string; title?: string | null }): CanvasEntry
@@ -22,7 +22,7 @@ export interface CanvasStore {
 
 export interface CanvasesOptions {
   store: CanvasStore
-  /** hobkin's home folder. Throws with the reason while hobkin is not open. */
+  /** Hobkin's home folder. Throws with the reason while Hobkin is not open. */
   root: () => string
   /** The host server's port. */
   port: () => number
@@ -171,7 +171,7 @@ function wrapHtmlDocument(rawHtml: string, title?: string): string {
 }
 
 /**
- * Every hobkin's canvas as the window sees it (`035-canvas-drawings`). hobkin's store on disk is the truth, and
+ * Every Hobkin's canvas as the window sees it (`035-canvas-drawings`). Hobkin's store on disk is the truth, and
  * the `hobkin canvas` command writes it from other processes, so this follows the folder and tells the window
  * when what it would show has changed. It also serves each drawing at its keyed address.
  */
@@ -196,12 +196,12 @@ export class Canvases {
     this.lastStateStamp = this.stateStamp()
   }
 
-  /** The main hobkin's canvas, as last published. */
+  /** The main Hobkin's canvas, as last published. */
   get main(): CanvasState {
     return this.published.main
   }
 
-  /** Every other hobkin's canvas by its id, as last published. */
+  /** Every other Hobkin's canvas by its id, as last published. */
   others(): Record<string, CanvasState> {
     return this.published.others
   }
@@ -338,7 +338,7 @@ export class Canvases {
 
   /**
    * The host's timer. While the watcher follows the open home's canvas folder, every change there reaches it, so
-   * there is nothing to read. Otherwise (hobkin not open yet, another home, a watch that failed) it reads the store.
+   * there is nothing to read. Otherwise (Hobkin not open yet, another home, a watch that failed) it reads the store.
    */
   poll(): void {
     const followed = this.watching && this.watcher !== null && this.attached === this.folder()
@@ -484,7 +484,7 @@ export class Canvases {
     }
   }
 
-  /** The open home's canvas folder, or null while hobkin is not open. */
+  /** The open home's canvas folder, or null while Hobkin is not open. */
   private folder(): string | null {
     try {
       return join(this.options.root(), 'canvas')
@@ -579,7 +579,7 @@ function sameKey(have: string | null, given: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b)
 }
 
-/** The five canvas commands, for the host's handlers. An owner left out is the main hobkin's. */
+/** The five canvas commands, for the host's handlers. An owner left out is the main Hobkin's. */
 export function canvasHandlers(canvases: Canvases): Pick<HostHandlers, 'canvas.show' | 'canvas.draw' | 'canvas.read' | 'canvas.save' | 'canvas.close'> {
   return {
     'canvas.show': ({ url, title, hobkin }) => canvases.show(hobkin ?? MAIN_CANVAS, url, title),

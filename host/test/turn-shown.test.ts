@@ -6,7 +6,7 @@ import { HobkinApplication } from 'hobkin/src/cli/application.mjs'
 import { resolveDataRoot } from 'hobkin/src/cli/migration/admission.mjs'
 import { Client, hostFor } from './support.ts'
 
-/** The events hobkin keeps in a home, oldest first. */
+/** The events Hobkin keeps in a home, oldest first. */
 function events(root: string): Record<string, unknown>[] {
   const folder = join(resolveDataRoot(root), 'runtime', 'events')
   if (!existsSync(folder)) return []
@@ -40,7 +40,7 @@ test('the host says it takes timings, keeps a good shown message as a turn_shown
   assert.deepEqual(shown.map(({ at: _at, ...facts }) => facts), [{ type: 'turn_shown', id: 'run-1', arrivedMs: 812, shownMs: 950 }])
 })
 
-test('a send passes the time the user sent it on to hobkin unchanged, and leaves it out when the window sent none', async (t) => {
+test('a send passes the time the user sent it on to Hobkin unchanged, and leaves it out when the window sent none', async (t) => {
   const calls: unknown[][] = []
   t.mock.method(HobkinApplication.prototype, 'send', async (...args: unknown[]) => {
     calls.push(args)

@@ -1,6 +1,6 @@
 import type { ChatEffort } from '#shared/protocol/hobkins.ts'
 
-/** Which agent a change from the message box is for: a working agent by its run, or a durable hobkin by its id. */
+/** Which agent a change from the message box is for: a working agent by its run, or a durable Hobkin by its id. */
 export type ChangeTarget = { agent: string } | { hobkin: string }
 
 type Run = (name: 'agent.change' | 'hobkin.change', args: Record<string, unknown>) => Promise<{ message: string }>

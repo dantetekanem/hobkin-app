@@ -2,14 +2,14 @@ import type { WireSnapshot } from '../../../../shared/protocol/snapshot.ts'
 import type { WaitingRow } from './items.ts'
 
 /**
- * Dismissing an action item: it leaves Action Items unanswered, through hobkin's own dismissal, and can be brought back
+ * Dismissing an action item: it leaves Action Items unanswered, through Hobkin's own dismissal, and can be brought back
  * for a moment after. Pure, so the rules are tested without a window. Spec: 012-reports-actions.
  */
 
 const record = (value: unknown): Record<string, unknown> | null =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null
 
-/** When the project was offered, from the offer itself in the host's waiting list. hobkin offers a project once at a time. */
+/** When the project was offered, from the offer itself in the host's waiting list. Hobkin offers a project once at a time. */
 function offeredAt(snapshot: WireSnapshot, slug: string): string | null {
   const asks = record(snapshot.waiting)?.asks
   if (!Array.isArray(asks)) return null
@@ -19,8 +19,8 @@ function offeredAt(snapshot: WireSnapshot, slug: string): string | null {
 }
 
 /**
- * hobkin's own id for the card, as its hobkin_action_items tool lists it (`listActionItems` in its `src/cli/pending-read.mjs`):
- * a decision by its id, a learning offer and a project offer by what was offered and when. Null for a row hobkin does not
+ * Hobkin's own id for the card, as its hobkin_action_items tool lists it (`listActionItems` in its `src/cli/pending-read.mjs`):
+ * a decision by its id, a learning offer and a project offer by what was offered and when. Null for a row Hobkin does not
  * list there: a sample, or a step that is cleared in Work.
  */
 export function dismissIdOf(row: WaitingRow, snapshot: WireSnapshot): string | null {
@@ -39,7 +39,7 @@ export function dismissIdOf(row: WaitingRow, snapshot: WireSnapshot): string | n
   }
 }
 
-/** Whether hobkin lists the card, so it can be dismissed there: one of hobkin's decisions, a learning offer or a project offer. */
+/** Whether Hobkin lists the card, so it can be dismissed there: one of Hobkin's decisions, a learning offer or a project offer. */
 export function canDismiss(row: WaitingRow): boolean {
   const by = row.answers?.by
   return by === 'decision' || by === 'learning' || by === 'proposal'

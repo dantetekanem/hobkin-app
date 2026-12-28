@@ -85,7 +85,7 @@ test('a key that opens something closes it again', () => {
   assert.equal(resolveKey(stats, context({ zone: 'other', inOverlay: true, dialog: 'prompt' })), null, "another dialog's key is still the dialog's own")
 })
 
-test("command j opens and closes hobkin's mind from every screen, known by the key where J sits", () => {
+test("command j opens and closes Hobkin's mind from every screen, known by the key where J sits", () => {
   const press = { key: 'j', code: 'KeyJ', meta: true }
   for (const screen of ['reports', 'work', 'agent', 'review', 'settings', 'mind'] as const) {
     for (const zone of ['input', 'agents', 'veil', 'canvas', 'other'] as const) {
@@ -99,7 +99,7 @@ test("command j opens and closes hobkin's mind from every screen, known by the k
   }
 })
 
-test("control o opens or closes every block of the steps on an agent's screen and in hobkin's mind, typing included", () => {
+test("control o opens or closes every block of the steps on an agent's screen and in Hobkin's mind, typing included", () => {
   const press = { key: 'o', code: 'KeyO', ctrl: true }
   for (const screen of ['agent', 'mind'] as const) {
     for (const zone of ['input', 'agents', 'veil', 'canvas', 'other'] as const) {
@@ -143,7 +143,7 @@ test('Control+W is an alias for Control+X on an agent page', () => {
   assert.equal(resolveKey(press, context({ screen: 'home' })), null)
 })
 
-test('Control+X is End on every agent page: once it asks, twice it ends a durable hobkin or force stops a run', () => {
+test('Control+X is End on every agent page: once it asks, twice it ends a durable Hobkin or force stops a run', () => {
   const press = { key: 'x', code: 'KeyX', ctrl: true }
   const page = { screen: 'agent' } as const
   for (const zone of ['input', 'canvas', 'agents', 'veil', 'other'] as const) {
@@ -231,7 +231,7 @@ test('command k opens the spotlight from anywhere, and a dialog keeps it', () =>
   assert.equal(resolveKey({ key: 'k', meta: true, shift: true }, context()), null)
 })
 
-test('Command+N opens the New hobkin sheet', () => {
+test('Command+N opens the New Hobkin sheet', () => {
   for (const screen of ['home', 'work', 'agent', 'review', 'settings', 'mind'] as const) {
     for (const zone of ['input', 'agents', 'veil', 'canvas', 'other'] as const) {
       assert.deepEqual(resolveKey({ key: 'n', code: 'KeyN', meta: true }, context({ screen, zone, messageEmpty: false, typing: zone === 'input' })), { do: 'new-hobkin' }, `${zone} on ${screen}`)
@@ -358,7 +358,7 @@ const SPLIT = { screen: 'agent', canvasShowing: { owner: '0123abcd', agent: 'tal
 
 test('escape closes the canvas that has the keyboard: its area, its drawing or its controls in the menu', () => {
   assert.deepEqual(resolveEscape(context({ zone: 'canvas', screen: 'canvas', board: MAIN_BOARD }), false), { do: 'close-canvas', owner: 'main' })
-  assert.deepEqual(resolveEscape(context({ ...SPLIT, zone: 'canvas', board: { owner: '0123abcd', kind: 'page' } }), false), { do: 'close-canvas', owner: '0123abcd' }, "a durable hobkin's split, though its page is open only for now")
+  assert.deepEqual(resolveEscape(context({ ...SPLIT, zone: 'canvas', board: { owner: '0123abcd', kind: 'page' } }), false), { do: 'close-canvas', owner: '0123abcd' }, "a durable Hobkin's split, though its page is open only for now")
   assert.equal(resolveEscape(context({ zone: 'canvas', screen: 'canvas', board: MAIN_BOARD }), true), null, 'what has the keyboard used it')
   assert.equal(resolveEscape(context({ zone: 'canvas', screen: 'canvas', board: MAIN_BOARD, inOverlay: true }), false), null, 'a dialog keeps it')
 })

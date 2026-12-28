@@ -4,7 +4,7 @@ import { GRADE_ORDER } from './projects.ts'
 import { arrange, type Entry } from './stacks.ts'
 
 /**
- * Work's finished changes as one list (_specs/066-work-one-list). The host still sends hobkin's groups; the window
+ * Work's finished changes as one list (_specs/066-work-one-list). The host still sends Hobkin's groups; the window
  * flattens them here and nothing more. Pure, so it is tested without a window: the entries, their order, their cut by
  * project, and for each change its grades, its sentence, its tags and its one action.
  */
@@ -210,7 +210,7 @@ const choiceOf = (change: Pick<FinishedChange, 'choices'>, values: readonly Chan
 
 /**
  * The one action on a closed row. Review where the run left a note. Refresh code where the change is behind or
- * conflicts and has its own way to be brought up to date. Merge, in hobkin's words, only when it is rated at the
+ * conflicts and has its own way to be brought up to date. Merge, in Hobkin's words, only when it is rated at the
  * user's lowest rate or more with nothing in the way. Review otherwise.
  */
 export function actionOf(change: FinishedChange, lowestRate: number | null | undefined): RowAction {

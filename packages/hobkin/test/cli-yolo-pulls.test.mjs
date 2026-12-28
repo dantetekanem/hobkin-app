@@ -11,7 +11,7 @@ import { branched, git } from './helpers/work-fixture.mjs';
 import { codeHost, MERGE_COMMIT } from './helpers/code-host.mjs';
 import { makeReady, NOW, scored, workspace } from './helpers/yolo-fixture.mjs';
 
-/** Finished work hobkin opened a pull request for, rated by Change Review at its head. */
+/** Finished work Hobkin opened a pull request for, rated by Change Review at its head. */
 function openedAsPull(h, title) {
   const branch = `hobkin/${title.toLowerCase().replaceAll(' ', '-')}`;
   branched(h.checkouts.api, branch);
@@ -41,7 +41,7 @@ test('pull requests ask while the switch is off, and with it on the unmet GitHub
   setYoloRules(h.root, 'api', { mergePulls: true });
   host.protection = null;
   assert.deepEqual(await pass(), []);
-  assert.equal(whyOf(h, change).why, 'hobkin cannot list this branch\'s required checks, and merging on GitHub\'s own state alone is turned off');
+  assert.equal(whyOf(h, change).why, 'Hobkin cannot list this branch\'s required checks, and merging on GitHub\'s own state alone is turned off');
   assert.deepEqual(await pass(), [], 'a second pass does not merge on the host\'s state alone');
   assert.equal(host.merges().length, 0);
 

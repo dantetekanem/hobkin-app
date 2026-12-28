@@ -2,7 +2,7 @@ import type { Mood } from '@/avatar/moods.tsx'
 import type { ModelsState } from '#shared/protocol/models.ts'
 
 /**
- * Sample data for the frame. `002-host` replaces these with hobkin's live state.
+ * Sample data for the frame. `002-host` replaces these with Hobkin's live state.
  * Shapes here are only what the frame needs to draw. They are not the protocol.
  */
 

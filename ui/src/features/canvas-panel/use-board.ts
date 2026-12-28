@@ -10,7 +10,7 @@ import { useCanvasBoards, type Board } from './store.ts'
 
 /**
  * What the views read of each canvas: straight from the host's state, with the window's own part (`store.ts`) over it.
- * Each canvas is its owner's: `main` for the main hobkin's, a durable hobkin's id for its own.
+ * Each canvas is its owner's: `main` for the main Hobkin's, a durable Hobkin's id for its own.
  */
 
 const EMPTY_BOARDS: Record<string, Board> = {}
@@ -20,7 +20,7 @@ export function useBoard(owner: string | null): CanvasState | null {
   const host = useHost((state) => {
     if (owner === null) return null
     if (owner === MAIN_CANVAS) return state.canvas
-    // A host that tells the canvases and has none for this hobkin has its canvas closed.
+    // A host that tells the canvases and has none for this Hobkin has its canvas closed.
     return state.canvases ? (state.canvases[owner] ?? CANVAS_CLOSED) : null
   })
   const closed = useCanvasBoards((state) => (owner === null ? null : (state.boards[owner]?.closed ?? null)))

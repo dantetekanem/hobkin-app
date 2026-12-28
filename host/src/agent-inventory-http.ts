@@ -49,7 +49,7 @@ const metadata = (owner: AgentRow['owner'], values?: { model?: unknown; effort?:
 
 function inventory(snapshot: InventorySnapshot): AgentRow[] {
   if (snapshot.connection !== 'connected' || !Array.isArray(snapshot.runs) || !Array.isArray(snapshot.hobkins)) throw Error('unavailable snapshot')
-  const rows: AgentRow[] = [{ kind: 'main', id: 'main:main', name: 'the main hobkin', state: typeof snapshot.busy !== 'boolean' ? 'unknown' : snapshot.busy ? 'working' : 'waiting', ...metadata('user', snapshot.main) }]
+  const rows: AgentRow[] = [{ kind: 'main', id: 'main:main', name: 'the main Hobkin', state: typeof snapshot.busy !== 'boolean' ? 'unknown' : snapshot.busy ? 'working' : 'waiting', ...metadata('user', snapshot.main) }]
   const add = (kind: 'job' | 'durable', id: string, title: string, state: AgentRow['state'], fields: ReturnType<typeof metadata>) => {
     if (typeof id !== 'string' || !idPattern.test(id) || typeof title !== 'string' || !title.trim() || title.length > 256 || controls.test(title)) throw Error('invalid inventory row')
     rows.push({ kind, id: `${kind}:${id}`, name: title, state, ...fields })

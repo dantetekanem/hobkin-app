@@ -81,7 +81,7 @@ test('a snapshot is the same list while nothing in the feed changes, and a chang
   assert.equal(bounded.snapshot()[0], full[1], 'what stays keeps its copy');
 });
 
-test('each entry keeps when hobkin first saw it, and what comes after never moves it', () => {
+test('each entry keeps when Hobkin first saw it, and what comes after never moves it', () => {
   const start = Date.UTC(2026, 10, 14, 19, 26, 5);
   let now = start;
   const feed = new JobActivity({ now: () => now });
@@ -537,7 +537,7 @@ test('a word on the last of 1,000 entries reads only the end of the feed, and it
   assert.equal(next[1].output, 'half');
 });
 
-// What a step reads as, without when hobkin or Pi first saw it.
+// What a step reads as, without when Hobkin or Pi first saw it.
 const timeless = ({ at, ...step }) => step;
 
 test('a feed keeps 200 steps and a bounded output, and the saved session still has the rest', t => {

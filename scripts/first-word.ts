@@ -1,5 +1,5 @@
 /**
- * Prints where the time goes before a reply's first text, by agent kind and engine, from a hobkin home's event log.
+ * Prints where the time goes before a reply's first text, by agent kind and engine, from a Hobkin home's event log.
  * Run with `node scripts/first-word.ts [home] [--hours 24]`. The home defaults to ~/.hobkin, and all hours are read
  * when none are given. It only reads `<home>/runtime/events/*.jsonl`, which holds numbers, ids and model names.
  */

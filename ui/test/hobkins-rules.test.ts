@@ -90,7 +90,7 @@ test('the form starts the selected engine in the selected folder', () => {
   assert.equal(engineOf({ kind: 'pi', model: 'gone/model', effort: 'low' }, models), null, 'only a model Pi can reach now')
   assert.deepEqual(engineOf({ kind: 'tier', tier: 'high' }, models), { kind: 'tier', tier: 'high' })
 
-  // The folders: the user's home, then each project hobkin knows that has a folder.
+  // The folders: the user's home, then each project Hobkin knows that has a folder.
   const folders = folderOffers([
     { slug: 'site', name: 'site', state: 'chosen', path: '/Users/someone/code/site' },
     { slug: 'api', name: 'Billing API', state: 'proposed', path: '/Users/someone/code/api' },
@@ -130,7 +130,7 @@ test('the form shows what the user wanted as soon as it can run, and Mid until t
   const claude = { kind: 'claude', model: 'opus', effort: 'high' } as const
   const custom = { kind: 'pi', model: 'openai/gpt-5', effort: 'high' } as const
 
-  // The last hobkin ran on Claude Code: the sheet shows Mid only until Claude Code is known to be there.
+  // The last Hobkin ran on Claude Code: the sheet shows Mid only until Claude Code is known to be there.
   assert.deepEqual(shownChoice(claude, early), { kind: 'tier', tier: 'mid' })
   assert.deepEqual(shownChoice(claude, known), claude)
   assert.deepEqual(shownChoice(custom, early), { kind: 'tier', tier: 'mid' })
@@ -140,12 +140,12 @@ test('the form shows what the user wanted as soon as it can run, and Mid until t
   assert.deepEqual(shownChoice(null, known), { kind: 'tier', tier: 'mid' })
 })
 
-test('Claude Code offers every model and effort, and starts on what the last Claude hobkin used', () => {
+test('Claude Code offers every model and effort, and starts on what the last Claude Hobkin used', () => {
   // All of them, in Claude Code's own order.
   assert.deepEqual(CLAUDE_MODEL_CHOICES.map(({ value }) => value), [...CLAUDE_MODELS])
   assert.deepEqual(CLAUDE_EFFORT_CHOICES.map(({ value }) => value), [...HOBKIN_CLAUDE_EFFORTS])
 
-  // What the last Claude hobkin used, else the Claude Code tile's own settings, whose tier effort is Claude Code's default.
+  // What the last Claude Hobkin used, else the Claude Code tile's own settings, whose tier effort is Claude Code's default.
   const tile = { model: 'sonnet', effort: 'tier' } as const
   assert.deepEqual(claudeStart({ model: 'opus', effort: 'high' }, tile), { model: 'opus', effort: 'high' })
   assert.deepEqual(claudeStart(null, tile), { model: 'sonnet', effort: 'default' })

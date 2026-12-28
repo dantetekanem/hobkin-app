@@ -40,7 +40,7 @@ Reworked on 2026-11-12 at the user's request ("UX is bad, UI is not rich, clicks
 
 - A7. One card shows at a time. The most relevant card is on top, and each card says why it is there.
 - A8. A pager (previous, "1 of 4", next), a segment bar in each card's tone, and a "Then: …" line let the user flip cards.
-- A9. A card shows what the user weighs before going: a finished change's size, grade, safety, how far behind and conflicts; a report's next step; hobkin's pick, why, and the choices the destination will offer. Home shows choices; it never picks one.
+- A9. A card shows what the user weighs before going: a finished change's size, grade, safety, how far behind and conflicts; a report's next step; Hobkin's pick, why, and the choices the destination will offer. Home shows choices; it never picks one.
 - A10. If the shown card disappears, show the top card. A new top card takes over unless the user flipped cards in the last 30 seconds.
 - A11. An empty stack shows a calm "nothing needs you" card. Nothing is invented.
 - A12. The primary button is the screen's only yellow fill. Motion uses `@/lib/motion.ts` and respects `useStill()`.

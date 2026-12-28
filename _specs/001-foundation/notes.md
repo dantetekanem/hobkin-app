@@ -10,7 +10,7 @@ Findings and decisions made while building the foundation.
 - Tailwind has a built-in `overline` utility, a text decoration. The small uppercase label style is therefore named `eyebrow`.
 - Hobkin tokens are prefixed `--hb-` because shadcn already uses `--accent`, `--border` and `--muted` with other meanings. shadcn's tokens are mapped onto them in `ui/src/styles/tokens.css`.
 - Motion curves and durations follow the table in the `animate` skill rather than the site's rail curve. Tabs are used often, so a screen change shifts 28px and fades instead of sliding the full width.
-- The avatar's reaction rules (`ui/src/avatar/reactions.ts`) are a port of hobkin's `src/cli/face-reactions.mjs` with the same timings, covered by `ui/test/avatar-reactions.test.ts`.
+- The avatar's reaction rules (`ui/src/avatar/reactions.ts`) are a port of Hobkin's `src/cli/face-reactions.mjs` with the same timings, covered by `ui/test/avatar-reactions.test.ts`.
 - The view state (screen, sidebar section, divider) is kept in the browser's storage for now. `014-continuity` moves it into the home.
 - `pnpm check:contrast` checks 90 token pairs across both themes, including code text on the diff tints. All pass.
 - The Tauri window uses an overlay title bar. The top bar leaves room for the window buttons through `--titlebar-inset`, set in `ui/index.html` when the page runs inside Tauri.

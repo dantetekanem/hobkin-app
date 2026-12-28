@@ -122,7 +122,7 @@ function useSetting(live: boolean, setSample: SetSample): Setting {
 
 /**
  * YOLO mode, a page of its own opened from Work's header, as World is (049-yolo-mode). Each project says first what YOLO
- * mode does there: whether it merges and deploys, and if not, hobkin's exact reason and the one press that moves it. Then
+ * mode does there: whether it merges and deploys, and if not, Hobkin's exact reason and the one press that moves it. Then
  * what waits to merge at what rate, what merged by itself and how its deploy held, and the readiness parts still to set
  * up. The switch and the lowest rate sit on top. Without a host it shows sample data, and a click changes only that.
  */
@@ -185,9 +185,9 @@ export function YoloScreen() {
             <Projects yolo={yolo} live={live} workOn={workOn} workProjects={work?.projects ?? []} finished={work?.finished ?? []} reviews={reviews} currentReviews={live && !!reviewList && !reviewError} setting={setting} setSample={setSample} onSetting={openSetting} onNewProject={openNewProject} newProjectRef={newProjectButton} />
           </>
         ) : (
-          <p className="text-[13.5px] text-muted-foreground">This hobkin has not said how YOLO mode stands yet.</p>
+          <p className="text-[13.5px] text-muted-foreground">This Hobkin has not said how YOLO mode stands yet.</p>
         )}
-        {live ? null : <p className="text-[12px] text-muted-foreground">Sample data. No host is running, so nothing here reaches hobkin.</p>}
+        {live ? null : <p className="text-[12px] text-muted-foreground">Sample data. No host is running, so nothing here reaches Hobkin.</p>}
       </div>
       <NewProjectSheet open={adding} from="yolo" live={live} onClose={() => setAdding(false)} returnTo={newProjectButton} />
     </div>
@@ -205,7 +205,7 @@ function Switchboard({ yolo, setting: { saving, problem, change } }: { yolo: Yol
           <Switch checked={yolo.on} disabled={saving} onCheckedChange={(on) => void change({ on })} data-stop="" />
           <span className="font-heading text-[14px] font-medium">YOLO mode {yolo.on ? 'on' : 'off'}</span>
         </label>
-        {/* With the Settings popup, the lowest rate has its one home there. An older hobkin has no block, so it stays here. */}
+        {/* With the Settings popup, the lowest rate has its one home there. An older Hobkin has no block, so it stays here. */}
         {hasRules ? null : (
           <div className="ml-auto flex items-center gap-2">
             <span className="eyebrow">Lowest rate</span>
@@ -253,8 +253,8 @@ export const TrustRow = memo(function TrustRow({ tiles, loading }: { tiles: read
 const GATES_BOX = 3 * 28 + 24
 
 /**
- * The gates, as the changes finished now pass them, and beside them what holds the rest, in hobkin's words, with what
- * merged over 30 days under it. hobkin keeps no history of each gate, so the funnel counts now and says so.
+ * The gates, as the changes finished now pass them, and beside them what holds the rest, in Hobkin's words, with what
+ * merged over 30 days under it. Hobkin keeps no history of each gate, so the funnel counts now and says so.
  */
 export const GatesRow = memo(function GatesRow({ counted, rate, merged }: { counted: Gates; rate: number; merged: string }) {
   const { steps, waiting, holds, shown } = counted
@@ -275,7 +275,7 @@ export const GatesRow = memo(function GatesRow({ counted, rate, merged }: { coun
         />
         <ChartFrame
           title="What holds the rest"
-          counts="Why each finished change that is not free to merge waits for you, in hobkin's words, and what merged over 30 days."
+          counts="Why each finished change that is not free to merge waits for you, in Hobkin's words, and what merged over 30 days."
           figure={finished ? `${countWords(waiting)} wait for you` : undefined}
           summary={`${holdsSaid} ${merged}`}
           status="ready"
@@ -319,7 +319,7 @@ export function ByItselfChart({ bars, reading, note }: { bars: ByItselfBars | nu
     <div className="min-w-0" data-yolo-daily-merges={JSON.stringify(daily)}>
       <DayBars
         title="Merged by itself by day"
-        counts="Changes hobkin merged by itself in YOLO mode each day, over all projects."
+        counts="Changes Hobkin merged by itself in YOLO mode each day, over all projects."
         figure={bars?.figure}
         days={bars?.days ?? NO_DAYS}
         series={bars?.series ?? NO_SERIES}
@@ -398,7 +398,7 @@ function Mark({ tone, children, className }: { tone: VerdictTone; children: stri
   )
 }
 
-/** What hobkin said to the last press. */
+/** What Hobkin said to the last press. */
 interface Said {
   text: string
   tone: 'done' | 'refused'
@@ -433,12 +433,12 @@ function ProjectCard({ project, workProject, yolo, live, workOn, finished, revie
   const reportId = useReports((state) => yoloReportId(project, state.inbox.reports))
   const [busy, setBusy] = useState(false)
   const [said, setSaid] = useState<Said | null>(null)
-  // The project's own switch shows the press at once, until hobkin's state says the same or the host refuses it.
+  // The project's own switch shows the press at once, until Hobkin's state says the same or the host refuses it.
   const [pending, setPending] = useState<boolean | null>(null)
   const [switching, setSwitching] = useState(false)
   const on = pending ?? isOn(project)
 
-  // hobkin's answer goes once the work moves on, except that a start which waits keeps saying why until it runs.
+  // Hobkin's answer goes once the work moves on, except that a start which waits keeps saying why until it runs.
   useEffect(() => {
     setSaid((current) => (current?.tone === 'done' && project.work === 'queued' ? current : null))
   }, [project.work])
@@ -454,7 +454,7 @@ function ProjectCard({ project, workProject, yolo, live, workOn, finished, revie
     }
     setSwitching(true)
     try {
-      // The host answers by publishing work mode's status again, with this project's switch as hobkin now keeps it.
+      // The host answers by publishing work mode's status again, with this project's switch as Hobkin now keeps it.
       await runCommand('work.yolo.project', { slug: project.slug, on: next })
     } catch (error) {
       setPending(null)
@@ -479,7 +479,7 @@ function ProjectCard({ project, workProject, yolo, live, workOn, finished, revie
     setBusy(true)
     try {
       if (press.do === 'yes') {
-        // The same yes as its card on Work, at the commit the card shows. What hobkin says is the card's until the work moves on.
+        // The same yes as its card on Work, at the commit the card shows. What Hobkin says is the card's until the work moves on.
         setSaid(await runWork({ do: 'change', change: press.change, choice: press.choice }, { live, place: press.change.key }))
       } else {
         const { message } = await runCommand('work.yolo.ready', { slug: project.slug })
@@ -525,7 +525,7 @@ function ProjectCard({ project, workProject, yolo, live, workOn, finished, revie
         </span>
       </h3>
       <Mark tone={on ? card.verdict.tone : 'quiet'}>{on ? card.verdict.text : 'Off'}</Mark>
-      {/* Last on the line, so nothing before it moves when hobkin writes the first one. */}
+      {/* Last on the line, so nothing before it moves when Hobkin writes the first one. */}
       {on && reportId ? (
         <Button variant="ghost" size="xs" data-stop="" {...follow('report', reportId, 'navigate')} aria-label={`YOLO report on ${project.name}`} onClick={() => openTarget({ to: 'report', id: reportId })} className="ml-auto shrink-0">
           Report
@@ -750,7 +750,7 @@ function MergedLine({ row }: { row: MergedRow }) {
   )
 }
 
-/** A part still to set up: where it stands, hobkin's line, and its PR, its Action Item or its branch's card. Every line has the same columns. */
+/** A part still to set up: where it stands, Hobkin's line, and its PR, its Action Item or its branch's card. Every line has the same columns. */
 function PartLine({ row }: { row: PartRow }) {
   return (
     <li className="grid h-7 grid-cols-[128px_140px_minmax(0,1fr)_80px] items-center gap-x-3 text-[12.5px]">

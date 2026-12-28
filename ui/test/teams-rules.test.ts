@@ -37,7 +37,7 @@ test('only running and queued agents appear in the active roster', () => {
   assert.deepEqual(stillShown(teamsAgentsOf({ turn1: [agent('scout', 'done', at(14, 0, 0))] }, ['turn1'])), [])
 })
 
-test('an opened agent says what it was asked and what hobkin has of its work', () => {
+test('an opened agent says what it was asked and what Hobkin has of its work', () => {
   const now = at(15, 0, 0)
   assert.equal(firstLine('\n  Find the bug in the login flow\nthen fix it'), 'Find the bug in the login flow')
   assert.equal(firstLine('x'.repeat(200)).length, 96)

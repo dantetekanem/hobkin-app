@@ -1,6 +1,6 @@
 /**
  * What a verdict sends. Built here, in one place, so the confirmation the reviewer reads is exactly what goes.
- * Comments are the reviewer's feedback for the change. Questions are for hobkin, and never go with a verdict. What a
+ * Comments are the reviewer's feedback for the change. Questions are for Hobkin, and never go with a verdict. What a
  * pull request gets is the user's feedback and only those suggestions selected in the confirmed preview.
  * See _specs/009-review-notes.
  */
@@ -10,10 +10,10 @@ import type { ReviewSuggestion } from './assessment.ts'
 import type { Review } from './types.ts'
 
 /**
- * `approve` on a pull request is a GitHub review, and on a finished hobkin change the yes to open its pull request.
+ * `approve` on a pull request is a GitHub review, and on a finished Hobkin change the yes to open its pull request.
  * `approve-merge` lands a finished change as its card does, and merges a pull request through GitHub after approving
  * it (or, on the user's own, after the comments they wrote: GitHub lets nobody approve their own).
- * `discard` is the no: a pull request is closed on GitHub without merging, and a finished change gets hobkin's own no,
+ * `discard` is the no: a pull request is closed on GitHub without merging, and a finished change gets Hobkin's own no,
  * with its pull request closed when one is open. No review is posted with it.
  * `discard-branch` is that no, and then the branch goes: a pull request's head branch on GitHub when it lives in the
  * repository it merges into, and a finished change's own branch on this Mac and on GitHub, with the worktree that holds it.
@@ -68,7 +68,7 @@ const aboutOnly = (index: ReviewWordIndex, note: Note) => whereInWordsWith(index
 /**
  * A pull request review of the review's comments: each on the line `placed` gives it (`placement.ts`), with the words
  * the review's agent gave it there when it did, and the user's summary as its body. A comment with no place goes in the
- * body with what it is about. With no placement, a comment on lines goes on them and the others go in the body. hobkin
+ * body with what it is about. With no placement, a comment on lines goes on them and the others go in the body. Hobkin
  * adds nothing: no line saying who wrote it and no filler.
  */
 export function pullReviewPost(review: Review, notes: readonly Note[], verdict: PullVerdict, summary: string, detached: ReadonlySet<string> = new Set(), placed?: ReadonlyMap<string, PlacedComment>): PullReviewPost {

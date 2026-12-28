@@ -75,7 +75,7 @@ const FAR = 0.6
 /** Below this one a zone's heading is larger again, so the zones of a large review still read as a map. */
 const FARTHER = 0.36
 
-/** The places hobkin pointed to (`review.show`) that this window has shown, so each is shown once. */
+/** The places Hobkin pointed to (`review.show`) that this window has shown, so each is shown once. */
 const shown = shownPlaces(storageOrNull())
 function storageOrNull(): Storage | null {
   try {
@@ -144,13 +144,13 @@ export function ReviewScreen() {
     if (useView.getState().screen !== 'review') return
     void loader.load()
     // While it is being prepared it is loaded again. Once open, the host is asked how it stands: whether the change
-    // moved on, where hobkin moved the view, and whether hobkin left notes. A pull request waiting for "Start AI
+    // moved on, where Hobkin moved the view, and whether Hobkin left notes. A pull request waiting for "Start AI
     // review" is left alone.
     const timer = setInterval(() => void loader.tick(), 1000)
     return () => { clearInterval(timer); loader.dispose() }
   }, [loader])
 
-  // The verdict and the messages to hobkin go to the same host the review came from, and nowhere once another host has
+  // The verdict and the messages to Hobkin go to the same host the review came from, and nowhere once another host has
   // taken its place. The sample finished change's verdict goes to its made-up host, so it can be seen to land.
   const verdict = useMemo<VerdictCommands | null>(() => (live ? commandsOnHost(home) : sampleLanding(reviewId ?? 'sample', live, sampleSource)), [home, live, reviewId])
   const ask = useMemo<AskCommand | null>(() => (live ? commandsOnHost(home) : null), [home, live])
@@ -422,8 +422,8 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
   }, [camera, placeKey, session])
   // A newer copy of this review, as when its change review lands, is taken in where the reviewer is.
   useLayoutEffect(() => session.getState().adopt(review), [review, session])
-  // hobkin moves the reviewer's view through the host, to a step or a node. A place it pointed to before the review was
-  // opened is shown too: a review opened from Work, Home, a report or the chat lands where hobkin said. Each place once.
+  // Hobkin moves the reviewer's view through the host, to a step or a node. A place it pointed to before the review was
+  // opened is shown too: a review opened from Work, Home, a report or the chat lands where Hobkin said. Each place once.
   // Read alone, so a status that says more of something else draws nothing here.
   const cursor = useStore(loader, useShallow((state) => state.preparation?.cursor))
   const place = `${(review as Review & { memoryScope?: string }).memoryScope ?? ''}:${review.id}`
@@ -523,7 +523,7 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
   // ⌘D, the panel's Discuss and Submit's "Discuss with the agent" (`rv-discuss`): the questions that wait go to the
   // review's agent, which opens beside the review, and the keyboard goes to its talk box. With nothing waiting and the
   // agent already beside the review, only the keyboard moves. A sample review has no agent.
-  // The host says which hobkin is the review's agent, and whether it ended, so the window knows it after a reload too.
+  // The host says which Hobkin is the review's agent, and whether it ended, so the window knows it after a reload too.
   const hostAgent = useStore(loader, useShallow((state) => state.preparation?.agent ?? null))
   useEffect(() => {
     if (hostAgent) useReviewAgent.getState().know(review.id, hostAgent.hobkin)

@@ -372,7 +372,7 @@ test('a run whose model has more than 50,000 states ends with no graph and says 
   assert.equal(run.outcome, 'holds');
   assert.equal(run.stats.distinct, 60000);
   assert.equal(run.graph, undefined);
-  assert.equal(run.graphNote, 'The model has 60,000 states, more than the 50,000 hobkin draws, so there is no state graph.');
+  assert.equal(run.graphNote, 'The model has 60,000 states, more than the 50,000 Hobkin draws, so there is no state graph.');
   assert.ok(!stub.calls().some(call => call.args.includes('-dump')), 'TLC never dumped the graph');
 });
 

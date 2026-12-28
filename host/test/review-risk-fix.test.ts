@@ -37,8 +37,8 @@ const BREAK: Unit = {
 const summaryOf = (deploy: Deploy): AssessmentSummary => ({ level: deploy === 'risky' ? 'high' : 'mid', critical: false, needsYou: deploy === 'risky' ? 1 : 0, worthALook: 0, safe: 0, storyBy: 'model', at: '2026-11-21T12:00:00.000Z', deploy, why: 'It can break.' })
 
 /**
- * Reviews of one finished hobkin change, with change reviews whose answers a test sets for each commit, hobkin's own
- * work on the change as the test moves it, and a hobkin that writes down each work action it is asked.
+ * Reviews of one finished Hobkin change, with change reviews whose answers a test sets for each commit, Hobkin's own
+ * work on the change as the test moves it, and a Hobkin that writes down each work action it is asked.
  */
 function seated(t: TestContext) {
   const store = reviewStore(temporaryDirectory(t))
@@ -79,7 +79,7 @@ function seated(t: TestContext) {
       workAction: async (...args: unknown[]) => {
         if (hobkin.refuse) throw new Error(hobkin.refuse)
         actions.push(args)
-        return args[0] === 'riskStays' ? { message: 'It waits in Action Items.', action: 'action-1' } : { message: `hobkin did ${String(args[0])}.` }
+        return args[0] === 'riskStays' ? { message: 'It waits in Action Items.', action: 'action-1' } : { message: `Hobkin did ${String(args[0])}.` }
       },
     }),
     card: () => (work.at === 'finished' ? { landing: 'merge', yes: 'Merge it here.', branch: 'hobkin/7d02c9-say-what-hobkin-is-doing', pr: null } : null),
@@ -92,14 +92,14 @@ function seated(t: TestContext) {
     now: () => clock,
   })
   t.after(() => reviews.close())
-  /** What the window is told hobkin does about the answer at the change's commit now. */
+  /** What the window is told Hobkin does about the answer at the change's commit now. */
   const fixNow = () => reviews.status(id).assessment?.fix
   /** The same for the review of the first commit, as its opened page reads it, wherever the change is now. */
   const fixOfFirstReview = () => reviews.get(id).status.assessment?.fix
   return { reviews, answers, work, actions, asked, hobkin, fixNow, fixOfFirstReview, later: (ms: number) => (clock += ms) }
 }
 
-test("a finished change whose AI review says risky gets hobkin's agent back with what was found, once for its commit, twice at most, then it is the user's", async (t) => {
+test("a finished change whose AI review says risky gets Hobkin's agent back with what was found, once for its commit, twice at most, then it is the user's", async (t) => {
   const { reviews, answers, work, actions, fixNow, fixOfFirstReview } = seated(t)
   answers.set(H1, 'risky')
 
@@ -110,7 +110,7 @@ test("a finished change whose AI review says risky gets hobkin's agent back with
   assert.match(sent.findings, /^1 part can break\.\n\n1\. `total` rounds 2\.675 down to 2\.67\./)
   assert.match(sent.findings, /Why it is high: It changes data it writes, sends or keeps, everyone runs it, and no test goes through a request to it\./)
 
-  // hobkin put it back in the queue: the window says an agent is on it, and nothing goes twice for this commit.
+  // Hobkin put it back in the queue: the window says an agent is on it, and nothing goes twice for this commit.
   work.at = 'working'
   assert.deepEqual(fixOfFirstReview(), { state: 'fixing', round: 1, rounds: 2 })
   await reviews.settleRisk(id)
@@ -156,7 +156,7 @@ test('nothing is sent for a safe answer, a pull request, a step left for the use
   await reviews.settleRisk(id)
   assert.equal(fixNow(), undefined)
 
-  // Someone else's pull request is theirs to fix: hobkin's own work is not even asked.
+  // Someone else's pull request is theirs to fix: Hobkin's own work is not even asked.
   await reviews.settleRisk('pr:acme/shop/482')
   assert.ok(!asked.some((target) => target.kind === 'pull'))
 
@@ -171,25 +171,25 @@ test('nothing is sent for a safe answer, a pull request, a step left for the use
   assert.deepEqual(fixNow(), { state: 'fixing', round: 1, rounds: 2, held: 'work mode is off' })
   assert.equal(actions.length, 0)
 
-  // The user asks for changes on this very commit from its review: hobkin sends nothing of its own for it.
+  // The user asks for changes on this very commit from its review: Hobkin sends nothing of its own for it.
   work.held = null
   const preview = await reviews.preview(id, 'request-changes', 'Round half up.')
   await reviews.verdict(id, 'request-changes', 'Round half up.', preview.confirm)
   assert.deepEqual(actions.map(([name]) => name), ['ask'])
   await reviews.settleRisk(id)
   assert.deepEqual(actions.map(([name]) => name), ['ask'])
-  assert.equal(fixNow(), undefined, 'the user decided: hobkin says nothing over them')
+  assert.equal(fixNow(), undefined, 'the user decided: Hobkin says nothing over them')
 })
 
-test('the background sends what waited: once hobkin is open again, and once work mode runs again', async (t) => {
+test('the background sends what waited: once Hobkin is open again, and once work mode runs again', async (t) => {
   const { reviews, answers, work, actions, hobkin, later } = seated(t)
   answers.set(H1, 'risky')
-  hobkin.refuse = 'hobkin is not open in this host yet.'
+  hobkin.refuse = 'Hobkin is not open in this host yet.'
   reviews.watch([{ id, head: H1 }])
   await reviews.settledRisk()
   assert.equal(actions.length, 0)
 
-  // hobkin opens. The host publishes often, and it is asked again no sooner than a minute later.
+  // Hobkin opens. The host publishes often, and it is asked again no sooner than a minute later.
   hobkin.refuse = null
   reviews.watch([{ id, head: H1 }])
   await reviews.settledRisk()

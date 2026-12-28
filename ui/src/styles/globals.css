@@ -108,7 +108,7 @@
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
 
-  /* hobkin's own names, for the places shadcn's vocabulary does not cover. */
+  /* Hobkin's own names, for the places shadcn's vocabulary does not cover. */
   --color-gap: var(--hb-gap);
   --color-tone-1: var(--hb-tone-1);
   --color-tone-2: var(--hb-tone-2);
@@ -323,7 +323,7 @@
   backdrop-filter: none !important;
 }
 /*
- * A durable hobkin's split lays its page over all of the chat (app/chat-back.ts). At a background opacity under 1 the
+ * A durable Hobkin's split lays its page over all of the chat (app/chat-back.ts). At a background opacity under 1 the
  * chat would show through the page, so it fades out as the page comes over it and back as the page goes. Under Still,
  * as the page, it goes and comes at once.
  */

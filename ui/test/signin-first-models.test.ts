@@ -10,7 +10,7 @@ const slice = (connected: string[], ids = ['anthropic', 'openai-codex']): Models
   models: connected.map((id) => ({ id: `${id}-model`, provider: id, name: 'Model', thinking: ['off'], contextWindow: null })),
 })
 
-test('the provider that gave hobkin its first usable model is the news, and nothing else is', () => {
+test('the provider that gave Hobkin its first usable model is the news, and nothing else is', () => {
   const none = { models: slice([]) }
   const codex = { models: slice(['openai-codex']) }
   const both = { models: slice(['openai-codex', 'anthropic']) }

@@ -500,7 +500,7 @@ test('a PR the survey cannot grade says why instead of a grade', async t => {
 
   assert.deepEqual(landable, []);
   const why = Object.fromEntries(leftOut.map(({ item, why: reason }) => [item, reason]));
-  assert.match(why[theirs.id], /fix\/links, which is not a hobkin branch/);
+  assert.match(why[theirs.id], /fix\/links, which is not a Hobkin branch/);
   assert.match(why[unread.id], /did not read its head/);
 });
 
@@ -1235,7 +1235,7 @@ test('merging a branch with nothing the default branch lacks is refused', async 
   assert.equal(tipOf(h, 'main'), before);
 });
 
-test('a hobkin branch with no item gets one, once, titled from its last commit', async t => {
+test('a Hobkin branch with no item gets one, once, titled from its last commit', async t => {
   const h = workspace(t);
   branched(h.checkout, 'hobkin/stray', 'stray.txt', 'Add the stray thing\n');
   branched(h.checkout, 'hobkin/abc-kept-20260601-120000', 'kept.txt', 'Work in progress kept by Hobkin\n');

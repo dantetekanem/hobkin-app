@@ -15,7 +15,7 @@ Object.defineProperty(globalThis, 'window', { configurable: true, value: {
 
 const bash = (id: string, at: number): ActivityEntry => ({ id: `tool:${id}`, kind: 'tool', name: 'bash', state: 'completed', input: JSON.stringify({ command: `npm test -- ${id}` }), output: 'ok', at })
 const turn = (n: number) => `hobkin:0a1b2c3d:${n}`
-/** What the hobkin's conversation holds of each turn, as `activity.before` reads it, and what the page asked for. */
+/** What the Hobkin's conversation holds of each turn, as `activity.before` reads it, and what the page asked for. */
 const saved: Record<string, ActivityEntry[]> = {
   [turn(1)]: [bash('a', 1), bash('b', 2)],
   [turn(3)]: Array.from({ length: 5 }, (_, index) => bash(`old-${index}`, 10 + index)),

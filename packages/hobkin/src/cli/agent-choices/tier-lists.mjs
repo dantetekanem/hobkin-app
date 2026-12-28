@@ -10,7 +10,7 @@ import { bindingOf, ownModel, sameModel } from './models.mjs';
  * an agent that starts helpers of its own keep choosing from one list. The tier's own model is always first there.
  */
 
-/** A profile that starts `binding`: the user's when there is one, else hobkin's own, marked as such beside it. */
+/** A profile that starts `binding`: the user's when there is one, else Hobkin's own, marked as such beside it. */
 function profileFor(binding, profiles, managed) {
   const known = Object.keys(profiles).find(name => sameModel(bindingOf({ harness: name }, profiles) ?? {}, binding));
   if (known) return known;
@@ -30,7 +30,7 @@ function entryFor(binding, profiles, managed) {
   return { harness: profileFor(binding, profiles, managed) };
 }
 
-/** Each binding once, as the user wrote it when it is in the list already. What hobkin cannot start itself stays at the end. */
+/** Each binding once, as the user wrote it when it is in the list already. What Hobkin cannot start itself stays at the end. */
 function listOf(bindings, before, profiles, managed) {
   const read = before.map(entry => ({ entry, binding: bindingOf(entry, profiles) }));
   const wanted = bindings.filter((binding, index) => bindings.findIndex(other => sameModel(other, binding)) === index);
@@ -58,7 +58,7 @@ function writeLists(home, lists) {
     changed = true;
   }
   if (!changed) return { changed };
-  // Only hobkin's own profiles are ever cleared, once nothing names them.
+  // Only Hobkin's own profiles are ever cleared, once nothing names them.
   const used = new Set([...Object.values(tiers), Object.values(settings.favoriteModels ?? {})].flat().map(entry => entry?.harness));
   for (const name of Object.keys(managed)) {
     if (!ownedProfile(name, profiles, managed) || used.has(name)) continue;
@@ -89,7 +89,7 @@ export function saveTierModels({ root, home, models }) {
 export const tierListProblem = home => readTeamsSettings(teamsSettingsFile(home)).problem ?? null;
 
 /**
- * Keeps the first model of each list the tier's own while hobkin runs. A tier given a model that was already in its
+ * Keeps the first model of each list the tier's own while Hobkin runs. A tier given a model that was already in its
  * list trades places with it, and one given another model takes the old one's place. A list that already starts with
  * the tier's own model, or that the user never made, is left as it is.
  */

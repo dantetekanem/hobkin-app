@@ -1,6 +1,6 @@
 /**
- * The rules of the "Agents at once" control that Work and Settings share: how many work agents hobkin's work mode may
- * run together. The most is hobkin's own (`MAX_AGENTS` in its `src/cli/work/store.mjs`), which the host sends as
+ * The rules of the "Agents at once" control that Work and Settings share: how many work agents Hobkin's work mode may
+ * run together. The most is Hobkin's own (`MAX_AGENTS` in its `src/cli/work/store.mjs`), which the host sends as
  * `maxAgents`. See _specs/011-work and _specs/020-settings.
  */
 

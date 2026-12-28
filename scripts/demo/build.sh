@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Builds what the demo shots run, from one commit, in a copy: hobkin-client's window in a production build with the
-# demo page hook (page/) loaded first, and the host, hobkin's runtime and this folder's scripts as they are at that
+# demo page hook (page/) loaded first, and the host, Hobkin's runtime and this folder's scripts as they are at that
 # commit, so nobody's uncommitted work shows up in a shot. The hook hands the page the demo host's address the way the
 # Mac shell does, and lets no socket open anywhere else.
 #   scripts/demo/build.sh <out folder> [commit, default HEAD]

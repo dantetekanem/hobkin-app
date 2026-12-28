@@ -140,7 +140,7 @@ export function DecidedPanel({ listing }: { listing: Listing }) {
         </header>
         {!list.listed ? (
           <p className="px-1 text-[13.5px] leading-relaxed text-muted-foreground">
-            {state === 'loading' ? 'Reading the numbers…' : 'This host does not list the changes yet. They show once hobkin restarts.'}
+            {state === 'loading' ? 'Reading the numbers…' : 'This host does not list the changes yet. They show once Hobkin restarts.'}
           </p>
         ) : count ? (
           <ul className="flex flex-col">

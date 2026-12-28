@@ -345,7 +345,7 @@ test('new templates from one update file one item that lists them all, once, and
     told.push([decision.id, words, handOff]);
   };
   await carryOutAnswer(root, both.id, { value: 'some', deliverMain }, NOW);
-  assert.deepEqual(told, [[both.id, ROUTINE_ASKS.some, true]], 'one message to main hobkin');
+  assert.deepEqual(told, [[both.id, ROUTINE_ASKS.some, true]], 'one message to main Hobkin');
 
   const later = NOW + 60 * DAY_MS;
   assert.deepEqual(fileTemplateNews(root, { added: [runway, roles] }, later), { added: [], updated: [] }, 'the same set is not filed again');

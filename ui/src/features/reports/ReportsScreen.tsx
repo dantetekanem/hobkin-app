@@ -453,7 +453,7 @@ export function ReportsScreen() {
               ) : null}
             </AnimatePresence>
             <p className="px-3 pt-6 text-[12px] text-muted-foreground">
-              {sample ? "Sample data. hobkin's own reports show here once the host is connected." : 'Hobkin marks a report read when you open it or discuss it. Catch-ups also clear unread marks. You can undo a deletion for a few seconds.'}
+              {sample ? "Sample data. Hobkin's own reports show here once the host is connected." : 'Hobkin marks a report read when you open it or discuss it. Catch-ups also clear unread marks. You can undo a deletion for a few seconds.'}
             </p>
           </motion.div>
           {/* At the foot of the list, under the rows it is about. */}

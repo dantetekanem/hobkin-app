@@ -1,4 +1,4 @@
-# What hobkin can teach
+# What Hobkin can teach
 
 This is the design inventory for Tips, not a carousel or a list of shipped lessons. It draws on the outcomes in the numbered project specs and current app source. Each row describes a moment and what is worth learning there. A spec reference is a lead, **not** proof the feature, event, exact destination and untimed equivalent all exist in the running version. Until those four are verified, the row stays in this document. No scanning chat, guessing personal circumstances or queuing up lessons while someone is working.
 
@@ -20,13 +20,13 @@ This is the design inventory for Tips, not a carousel or a list of shipped lesso
 | A second design option emerges after a drawing exists | Ask for the alternative on the *same drawing*. What stays put makes the difference easier to see. | 040 |
 | Someone visits another screen after a drawing was opened | Its title in the menu takes them back. Leaving the canvas and closing it are different actions. | 040 |
 | The drawing is ready to hand to someone else | Save the drawing rather than screenshotting the window. The saved artifact and the live conversation serve different purposes. | 035, 040 |
-| A durable hobkin and main chat both have a canvas | Return to the hobkin that made the drawing. Each conversation keeps its own canvas; no need to ask for a redraw. | 034, 040 |
+| A durable Hobkin and main chat both have a canvas | Return to the Hobkin that made the drawing. Each conversation keeps its own canvas; no need to ask for a redraw. | 034, 040 |
 
 ## 3. Find the agent who knows
 
 | Opportunity | Something worth knowing | Source |
 |---|---|---|
-| Someone wants a separate investigation to revisit later | Start a durable hobkin rather than keeping the main chat occupied. Its conversation survives the turn. | 034 |
+| Someone wants a separate investigation to revisit later | Start a durable Hobkin rather than keeping the main chat occupied. Its conversation survives the turn. | 034 |
 | A delegated job needs a correction after the first instruction | Take the correction to the existing job’s conversation. Its agent already has the working context. | 072 |
 | A lead has helpers on distinct problems | Open the relevant helper’s activity to inspect its work before steering the lead. The lead’s latest line isn't the whole investigation. | 046 |
 | An agent consulted a specialist guide | Inspect its loaded-skills line to see which guide it actually used, rather than inferring that from its answer. | 070 |

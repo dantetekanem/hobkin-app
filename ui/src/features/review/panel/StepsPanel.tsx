@@ -55,7 +55,7 @@ export interface PanelChrome {
   verdict?: VerdictCommands | null
   /** Keeps the reviewer's notes in the host, so a verdict the host shows is done with them as they are. */
   saveNotes?: () => Promise<void>
-  /** Sends to hobkin, for a live review. */
+  /** Sends to Hobkin, for a live review. */
   ask: AskCommand | null
   /** Hears of a verdict the host did. The verdict is under way until what it does next has started. */
   landed?: (verdict: VerdictOutcome, message: string) => void | Promise<void>

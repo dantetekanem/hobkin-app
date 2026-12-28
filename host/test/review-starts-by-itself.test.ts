@@ -36,7 +36,7 @@ test('a chat merge pin suppresses preparation for both names of its head, not a 
   await reviews.settled()
 })
 
-/** A project with main and a finished hobkin branch on it. Only this test's folders are touched. */
+/** A project with main and a finished Hobkin branch on it. Only this test's folders are touched. */
 function project(t: TestContext) {
   const repo = join(temporaryDirectory(t), 'repo')
   mkdirSync(repo)
@@ -223,7 +223,7 @@ test('a tracked open pull moving is reviewed at its exact new head, once, until 
   await assessments.settled()
   assert.deepEqual(reads, [head])
 
-  // An agent reworks the change. hobkin's card still names the commit it last published.
+  // An agent reworks the change. Hobkin's card still names the commit it last published.
   const moved = rework('export const total = (a, b) => Math.round((a + b) * 100) / 100\n')
   pull = moved
   const again = rework('export const total = (a, b) => Math.round(a + b + 0)\n')
@@ -606,7 +606,7 @@ test('with "my pull requests" on, a pull request of the user’s gets an AI revi
   assert.deepEqual(started.map((job) => job.target.kind === 'pull' && job.target.number), [12, 13], 'the bot exclusion does not block an explicit review')
 })
 
-test('while hobkin cannot say whether a pull request is its own, that pull request waits, and is looked at again once hobkin can', async (t) => {
+test('while Hobkin cannot say whether a pull request is its own, that pull request waits, and is looked at again once Hobkin can', async (t) => {
   const sample = sampleReviewSource()
   let own: boolean | null = null
   const reviews = new Reviews({ store: reviewStore(temporaryDirectory(t)), sources: { change: sample, pull: sample }, work: () => ({ workAction: async () => ({}) }), card: () => null, ownPull: () => own })
@@ -615,20 +615,20 @@ test('while hobkin cannot say whether a pull request is its own, that pull reque
 
   reviews.watch(wanted)
   await reviews.settled()
-  assert.equal(reviews.status('pr:acme/shop/12').state, 'idle', 'hobkin could not be read: nothing is prepared for a pull request that may be its own')
+  assert.equal(reviews.status('pr:acme/shop/12').state, 'idle', 'Hobkin could not be read: nothing is prepared for a pull request that may be its own')
 
   own = false
   reviews.watch(wanted)
   await reviews.settled()
-  assert.equal(reviews.status('pr:acme/shop/12').state, 'ready', 'not hobkin’s: it is prepared on the next look, at the same version')
+  assert.equal(reviews.status('pr:acme/shop/12').state, 'ready', 'not Hobkin’s: it is prepared on the next look, at the same version')
 })
 
-test('a pull request one of hobkin’s changes opened is never reviewed by itself, wherever that change stands: finished, left with a note, or sent back to work', async (t) => {
+test('a pull request one of Hobkin’s changes opened is never reviewed by itself, wherever that change stands: finished, left with a note, or sent back to work', async (t) => {
   const data = temporaryDirectory(t)
   const url = (number: number) => `https://github.com/acme/shop/pull/${number}`
   mkdirSync(join(data, 'work', 'shop'), { recursive: true })
   writeFileSync(join(data, 'work', 'projects.jsonl'), `${JSON.stringify({ slug: 'shop' })}\n`)
-  // As hobkin writes them: one change sent back and being reworked, one whose run left a note, one finished.
+  // As Hobkin writes them: one change sent back and being reworked, one whose run left a note, one finished.
   const items = [
     { id: 'a1', title: 'Rework the total', state: 'doing', pr: url(12) },
     { id: 'b2', title: 'Left a note', state: 'branch', pr: url(13) },

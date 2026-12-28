@@ -22,7 +22,7 @@ test('the nudges holder records each instruction with a new id and tells the win
 })
 
 test('the client tool exposes navigation and drafting and keeps merges and ship behind the user', async () => {
-  // No handlers are needed to see what the gate lets hobkin run: list reads the registry.
+  // No handlers are needed to see what the gate lets Hobkin run: list reads the registry.
   const tool = createClientTool({ run: (name, args) => runCommand({} as never, name, args) })
   const listed = new Set((JSON.parse((await tool.execute('1', { action: 'list' })).content[0]!.text) as { name: string }[]).map(({ name }) => name))
 
@@ -33,7 +33,7 @@ test('the client tool exposes navigation and drafting and keeps merges and ship 
     'work.mode', 'work.queue', 'work.project', 'work.proposal', 'work.agents', 'work.tokens',
     'view.open', 'view.spotlight', 'view.back', 'conversation.draft',
   ]) {
-    assert.ok(listed.has(name), `${name} should be reachable by hobkin`)
+    assert.ok(listed.has(name), `${name} should be reachable by Hobkin`)
   }
 
   // Merges and ship stay the user's, and a decision answer can trigger a merge, so none of these are reachable.
@@ -50,7 +50,7 @@ test('the host tells the window to navigate, and never replays the move on a rec
   await client.live()
   const nudges = () => client.received.filter((message): message is StateMessage => message.type === 'state' && message.nudge !== undefined).map((message) => message.nudge)
 
-  // Nothing has been sent as a nudge until hobkin asks for one.
+  // Nothing has been sent as a nudge until Hobkin asks for one.
   assert.equal(nudges().length, 0)
   await client.run('view.open', { screen: 'work' })
   await client.until(() => nudges().at(-1)?.action.kind === 'open', 'the window to be sent to a screen')

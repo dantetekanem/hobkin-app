@@ -36,7 +36,7 @@ function fixture(t) {
   return { root, clock, openApp };
 }
 
-/** A command another agent runs, in its own session, while hobkin may or may not be open. */
+/** A command another agent runs, in its own session, while Hobkin may or may not be open. */
 async function hobkin(root, args, stdin = '') {
   const output = { text: '', write(chunk) { this.text += chunk; } };
   await main([...args, '--home', root], output, { input: Readable.from([stdin]) });
@@ -54,7 +54,7 @@ async function heardWith(t, app, ...messages) {
   return notes;
 }
 
-test('hobkin remind saves a reminder and says when hobkin brings it up', async t => {
+test('hobkin remind saves a reminder and says when Hobkin brings it up', async t => {
   const h = fixture(t);
 
   const later = await hobkin(h.root, ['remind', 'Renew', 'the', 'passport', '--on', '2099-01-02', '--from', 'Claude Code']);
@@ -79,7 +79,7 @@ test('a date that is not a real YYYY-MM-DD day is refused with what to type, and
   assert.equal(existsSync(join(h.root, 'runtime', 'inbox.jsonl')), false);
 });
 
-test('the same words handed twice before hobkin takes them up are saved once', async t => {
+test('the same words handed twice before Hobkin takes them up are saved once', async t => {
   const h = fixture(t);
 
   const first = await hobkin(h.root, ['remember', 'The user prefers morning appointments', '--from', 'Pi']);
@@ -93,7 +93,7 @@ test('the same words handed twice before hobkin takes them up are saved once', a
   assert.notEqual(otherDay.id, reminder.id);
 });
 
-test('a folder that is not a hobkin workspace is refused, and nothing is created in it', async t => {
+test('a folder that is not a Hobkin workspace is refused, and nothing is created in it', async t => {
   const parent = mkdtempSync(join(tmpdir(), 'hobkin-inbox-'));
   t.after(() => rmSync(parent, { recursive: true, force: true }));
   const refused = (args, input) => assert.rejects(main(args, { write() {} }, { input }), { code: 'ENOENT' });
@@ -126,12 +126,12 @@ test('hobkin decide --from files a question in Decisions that names the session 
 
   assert.equal(filed.ok, true);
   assert.deepEqual(openDecisions(h.root).map(({ id, from, answerTo }) => [id, from, answerTo]), [[filed.id, 'Claude Code', { kind: 'outside' }]]);
-  assert.match(filed.message, /main agent/, 'the asker learns that the answer goes to hobkin, not back to it');
+  assert.match(filed.message, /main agent/, 'the asker learns that the answer goes to Hobkin, not back to it');
 
   await assert.rejects(hobkin(h.root, ['decide'], asking('Ok?')), /--from/);
 });
 
-test('a key another session gives stays its own, so it can never change one of hobkin\'s questions', async t => {
+test('a key another session gives stays its own, so it can never change one of Hobkin\'s questions', async t => {
   const h = fixture(t);
   fileDecision(h.root, { key: 'pair', from: 'hobkin', question: 'Do these two?', choices: yesNo });
 
@@ -326,7 +326,7 @@ test('hobkin remember saves a memory at once, with where it came from, and the m
   assert.deepEqual(memory.source, { kind: 'remember', from: 'Claude Code' }, 'the other session\'s sentence is not the user\'s own words');
   assert.match((await hobkin(h.root, ['remember', 'The user prefers morning appointments', '--from', 'Claude Code'])).message, /^Already saved/);
   assert.equal(readMemories(h.root).memories.length, 1);
-  await assert.rejects(hobkin(h.root, ['remember', 'The wifi password: hunter22']), /a secret hobkin never keeps/);
+  await assert.rejects(hobkin(h.root, ['remember', 'The wifi password: hunter22']), /a secret Hobkin never keeps/);
 
   const app = await h.openApp();
   try {
@@ -353,7 +353,7 @@ test('hobkin remember of what another memory already says is handed to the main 
   assert.equal(readMemories(h.root).memories.length, 1);
 });
 
-test('hobkin remember typed inside a run hobkin started becomes a suggestion from that run', async t => {
+test('hobkin remember typed inside a run Hobkin started becomes a suggestion from that run', async t => {
   const { readMemories } = await import('../src/cli/memories.mjs');
   const { inboxToTell } = await import('../src/cli/inbox.mjs');
   const h = fixture(t);
@@ -383,7 +383,7 @@ test('a memory hobkin remember saved is unconfirmed: no run reads it until the u
   const main = memoryHandler(h.root, { kind: 'main' });
   assert.throws(() => main.remember({ action: 'keep', name: first.name }), /hears of it with the user's next message/);
   const durable = memoryHandler(h.root, { kind: 'hobkin', id: 'a1b2c3d4', title: 'Planner' });
-  assert.throws(() => durable.remember({ action: 'keep', name: first.name }), /Only the user or the main hobkin keeps/);
+  assert.throws(() => durable.remember({ action: 'keep', name: first.name }), /Only the user or the main Hobkin keeps/);
   const app = await h.openApp();
   try {
     await heardWith(t, app, 'hi');
@@ -398,9 +398,9 @@ test('a memory hobkin remember saved is unconfirmed: no run reads it until the u
   assert.match(runIndex(h.root, 'hobkin_recall'), /prefers-trains-under-600-km/);
 });
 
-test('hobkin remember refuses a --from that reads as the user or as hobkin, and its line says it came from another session', async t => {
+test('hobkin remember refuses a --from that reads as the user or as Hobkin, and its line says it came from another session', async t => {
   const h = fixture(t);
-  for (const from of ['you', 'User', 'me', 'hobkin', 'the main hobkin', 'Myself']) {
+  for (const from of ['you', 'User', 'me', 'hobkin', 'the main Hobkin', 'Myself']) {
     await assert.rejects(hobkin(h.root, ['remember', 'Prefers trains', '--from', from]), /reads as the user or as hobkin/, from);
   }
   await hobkin(h.root, ['remember', 'Prefers trains under 600 km', '--from', 'Claude Code']);
@@ -418,13 +418,13 @@ test('hobkin remember refuses a --from that reads as the user or as hobkin, and 
 test("hobkin remember's reply says who reads what it saved now and who once it is kept", async t => {
   const h = fixture(t);
   const saved = await hobkin(h.root, ['remember', 'Prefers trains under 600 km', '--from', 'Claude Code']);
-  assert.match(saved.message, /The main chat and durable hobkins read it now, and every other agent once the user or the main chat keeps it\./);
-  assert.doesNotMatch(saved.message, /Every agent hobkin runs reads it from now on/);
+  assert.match(saved.message, /The main chat and durable Hobkins read it now, and every other agent once the user or the main chat keeps it\./);
+  assert.doesNotMatch(saved.message, /Every agent Hobkin runs reads it from now on/);
 });
 
-test('a --from that starts with or is you, me, the user or hobkin, in any case and with or without a comma, is refused', async t => {
+test('a --from that starts with or is you, me, the user or Hobkin, in any case and with or without a comma, is refused', async t => {
   const h = fixture(t);
-  for (const from of ['You, on your phone', 'you on the laptop', 'YOU', 'Your phone', 'me, at work', 'The user', "the user's Mac", 'Hobkin, main', 'hobkin main']) {
+  for (const from of ['You, on your phone', 'you on the laptop', 'YOU', 'Your phone', 'me, at work', 'The user', "the user's Mac", 'Hobkin, main', 'Hobkin main']) {
     await assert.rejects(hobkin(h.root, ['remember', 'Prefers trains', '--from', from]), /reads as the user or as hobkin/, from);
   }
   assert.match((await hobkin(h.root, ['remember', 'Prefers trains', '--from', 'Claude Code on the laptop'])).message, /^Saved/);

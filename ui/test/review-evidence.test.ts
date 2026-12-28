@@ -134,7 +134,7 @@ test("the window reads a pull request's merge from the host's status with care: 
   assert.equal(pullMergeOf(null), null)
 })
 
-test("the first press of a yes says when hobkin's own review gives it nothing to go on, and holds nothing back", () => {
+test("the first press of a yes says when Hobkin's own review gives it nothing to go on, and holds nothing back", () => {
   const badge = (assessment: Parameters<typeof headerBadge>[1]) => headerBadge(null, assessment)
   // Its tests did not run, or it stopped: the yes goes ahead, and says so.
   assert.ok(unansweredWords(badge({ state: 'ready', head: 'h', summary: summary({ deploy: null, why: 'Baseline: tests did not run.' }) })))

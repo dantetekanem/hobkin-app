@@ -109,7 +109,7 @@ function Marker() {
  * The main canvas, while it is open, ends the agents' row as a pill, or holds the row with its controls on its own place.
  * Under the menu, on every page, the trail says where the user is and how they came (Trail.tsx); on a page with one
  * row the canvas's pill ends the trail's line instead, so the menu grows no row for it and the page never moves.
- * During a durable hobkin's split the right side grows over the chat, and `shift` keeps the menu exactly where it was,
+ * During a durable Hobkin's split the right side grows over the chat, and `shift` keeps the menu exactly where it was,
  * over the canvas, on the same spring (`transition`). The menu sizes its labels by its own width, not the right side's.
  */
 export function ScreenMenu({ shift = 0, transition }: { shift?: number; transition?: Transition }) {

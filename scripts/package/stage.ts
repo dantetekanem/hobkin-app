@@ -5,12 +5,12 @@
  *                                 [--chip aarch64] [--bun <official Bun binary>]
  *
  *   app/             the host's files, found by following its imports from host/src/main.ts, a package.json for
- *                    them, and node_modules: the host's own packages, and hobkin with its own node_modules (Pi).
+ *                    them, and node_modules: the host's own packages, and Hobkin with its own node_modules (Pi).
  *                    Prebuilt native modules for another platform or the other Mac chip are left out.
- *   bun/bin/bun    the official Bun binary for the chip: `--bun`, or the one the hobkin checkout downloaded
+ *   bun/bin/bun    the official Bun binary for the chip: `--bun`, or the one the Hobkin checkout downloaded
  *   manifest.json    what went in, from which commits, and how big each part is
  *
- * By default the client's files come from this repository's working tree and hobkin's from the checkout
+ * By default the client's files come from this repository's working tree and Hobkin's from the checkout
  * `node_modules/hobkin` links to. `--client` and `--runtime` name folders made with `git archive`, so a release is
  * staged from committed states while others edit the working trees. Both lockfiles come from those same revisions.
  *
@@ -51,7 +51,7 @@ const RUNTIME_OUT = join(MODULES, 'hobkin')
 const BUN_OUT = join(OUT, 'bun', 'bin', 'bun')
 /** The host's entry. Every other file it loads is found from here. */
 const ENTRY = 'host/src/main.ts'
-/** What hobkin's code needs from its checkout: its code, and the package.json it reads its version and pins from. */
+/** What Hobkin's code needs from its checkout: its code, and the package.json it reads its version and pins from. */
 const RUNTIME_PARTS = ['src', 'package.json']
 type PackageLock = { packages: Record<string, unknown> }
 declare const Bun: { JSONC: { parse(text: string): PackageLock } }
@@ -87,7 +87,7 @@ function nearestManifest(client: string, file: string): string {
 interface HostFiles {
   /** Paths, from the client's root, of the modules the host loads and the files they read. */
   files: string[]
-  /** The packages the host imports by name, other than hobkin. */
+  /** The packages the host imports by name, other than Hobkin. */
   packages: string[]
 }
 
@@ -111,8 +111,8 @@ export function hostFiles(client: string, runtime: string): HostFiles {
     const name = packageNameOf(specifier)
     if (name !== 'hobkin') return void packages.add(name)
     const inner = specifier.slice('hobkin/'.length)
-    if (!RUNTIME_PARTS.includes(inner.split('/')[0]!)) problems.push(`${from} uses ${specifier}, outside the parts of hobkin that are staged (${RUNTIME_PARTS.join(', ')})`)
-    else if (!existsSync(join(runtime, inner))) problems.push(`${from} uses ${specifier}, which hobkin's files do not have`)
+    if (!RUNTIME_PARTS.includes(inner.split('/')[0]!)) problems.push(`${from} uses ${specifier}, outside the parts of Hobkin that are staged (${RUNTIME_PARTS.join(', ')})`)
+    else if (!existsSync(join(runtime, inner))) problems.push(`${from} uses ${specifier}, which Hobkin's files do not have`)
   }
 
   load(ENTRY, 'the entry')
@@ -231,26 +231,26 @@ function stageHostPackages(client: string, root: RootPackage, packages: readonly
   return staged
 }
 
-/** hobkin's files, and its packages at the versions its lockfile resolves, Pi among them. */
+/** Hobkin's files, and its packages at the versions its lockfile resolves, Pi among them. */
 function stageRuntime(runtime: string, realRuntime: string): { version: string; packages: Record<string, string> } {
   for (const part of RUNTIME_PARTS) {
     cpSync(join(runtime, part), join(RUNTIME_OUT, part), { recursive: true, filter: (source) => basename(source) !== '.DS_Store' })
   }
   const files = { 'package.json': readFileSync(join(runtime, 'package.json'), 'utf8'), 'bun.lock': readFileSync(join(runtime, 'bun.lock'), 'utf8') }
-  installTree(join(RUNTIME_OUT, 'node_modules'), files, true, "hobkin's packages")
+  installTree(join(RUNTIME_OUT, 'node_modules'), files, true, "Hobkin's packages")
 
   const manifest = readJson<{ version: string; dependencies?: Record<string, string>; peerDependencies?: Record<string, string> }>(join(runtime, 'package.json'))
   const wanted = { ...manifest.dependencies, ...manifest.peerDependencies }
   const packages: Record<string, string> = {}
   for (const [name, range] of Object.entries(wanted)) {
     const folder = join(RUNTIME_OUT, 'node_modules', name)
-    if (!isFile(join(folder, 'package.json'))) throw Error(`hobkin needs ${name}, but its staged node_modules does not have it.`)
+    if (!isFile(join(folder, 'package.json'))) throw Error(`Hobkin needs ${name}, but its staged node_modules does not have it.`)
     packages[name] = versionIn(folder)
-    if (/^\d+\.\d+\.\d+$/.test(range) && packages[name] !== range) throw Error(`hobkin pins ${name} at ${range}, but ${packages[name]} was staged.`)
+    if (/^\d+\.\d+\.\d+$/.test(range) && packages[name] !== range) throw Error(`Hobkin pins ${name} at ${range}, but ${packages[name]} was staged.`)
     // The checkout's own node_modules can drift from its lockfile. The stage follows the lockfile and says when they differ.
     const live = join(realRuntime, 'node_modules', name)
     if (isFile(join(live, 'package.json')) && versionIn(live) !== packages[name]) {
-      console.warn(`warning: hobkin's checkout has ${name} ${versionIn(live)} installed, but the lockfile resolves ${packages[name]}, which was staged.`)
+      console.warn(`warning: Hobkin's checkout has ${name} ${versionIn(live)} installed, but the lockfile resolves ${packages[name]}, which was staged.`)
     }
   }
   return { version: manifest.version, packages }
@@ -385,18 +385,18 @@ function stage(args: readonly string[]): void {
   const parts: [string, number, string][] = [
     [`host files (${files.length})`, sizes.app - modules, ''],
     ['host packages', modules - runtimeAll, Object.entries(hostVersions).map(([name, version]) => `${name}@${version}`).join(' ')],
-    ['hobkin code', runtimeAll - runtimeModules, ''],
-    ['hobkin packages', runtimeModules, Object.entries(hobkin.packages).map(([name, version]) => `${name}@${version}`).join(' ')],
+    ['Hobkin code', runtimeAll - runtimeModules, ''],
+    ['Hobkin packages', runtimeModules, Object.entries(hobkin.packages).map(([name, version]) => `${name}@${version}`).join(' ')],
     ['bun', sizes.bun, ''],
     ['total', sizes.app + sizes.bun, ''],
   ]
-  console.log(`Staged ${relative(REPO, OUT)} for ${root.name} ${root.version} on ${options.chip} at ${shortCommit(manifest.app)}, hobkin ${hobkin.version} at ${shortCommit(manifest.runtime)}, Bun ${bunVersion}.`)
+  console.log(`Staged ${relative(REPO, OUT)} for ${root.name} ${root.version} on ${options.chip} at ${shortCommit(manifest.app)}, Hobkin ${hobkin.version} at ${shortCommit(manifest.runtime)}, Bun ${bunVersion}.`)
   for (const [name, bytes, detail] of parts) console.log(`  ${name.padEnd(24)} ${megabytes(bytes).padStart(9)}  ${detail}`.trimEnd())
   console.log(`  Mach-O files for ${options.chip}: bun/bin/bun${natives.kept.map((path) => `, app/${path}`).join('')}`)
   console.log(`  left out, for another platform or chip: ${natives.dropped.map((path) => `app/${path}`).join(', ') || 'nothing'}`)
   if (natives.unplaced.length) console.warn(`warning: machine code for another platform outside a platform folder, kept: ${natives.unplaced.join(', ')}`)
   console.log(`  client files from ${client}`)
-  console.log(`  hobkin files from ${runtime}`)
+  console.log(`  Hobkin files from ${runtime}`)
   console.log(`  Bun from ${bunSource}`)
 }
 

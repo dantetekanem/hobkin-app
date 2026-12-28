@@ -39,7 +39,7 @@ const routineFailureText = result => [routineFailureLine(result.routineFailure),
 export const runOutcomeText = run => diagnosed(run.result) ? routineFailureText(run.result) : run.result?.text || run.result?.error || run.error || '';
 export const completedQuietReceipt = run => ['completed', 'no_change'].includes(run.status) ? run.result?.quiet : undefined;
 
-const RESTARTED = 'Pi crashed in its code tool, and hobkin restarted it.';
+const RESTARTED = 'Pi crashed in its code tool, and Hobkin restarted it.';
 
 /** A raw error, collapsed under "Error details". Its fence is longer than any run of backticks in it, so it stays whole. */
 export function errorDetails(raw) {
@@ -97,7 +97,7 @@ export function lookStartupIncidents(runs) {
 
 /**
  * The report a finished run saves. A failed run's opens with one plain sentence of what happened, then what it wrote
- * before it failed, then its raw error collapsed when there is more of it than that sentence says. A run hobkin
+ * before it failed, then its raw error collapsed when there is more of it than that sentence says. A run Hobkin
  * restarted after Pi crashed in its code tool (`code-tool-crash.mjs`) says so: first when it failed again, last when it
  * finished, so its own first line still leads.
  */
@@ -207,7 +207,7 @@ export const isQuietRun = run => run.status === 'no_change'
   || (run.status === 'incomplete' && run.result?.workCheckpoint?.quiet === true)
   || saysNothingNew({ outcome: run.status, body: run.result?.text });
 
-// `Useful:` marks an ordinary report for hobkin and tells a reader nothing, so a report shown on screen starts at its point. The saved text keeps the word.
+// `Useful:` marks an ordinary report for Hobkin and tells a reader nothing, so a report shown on screen starts at its point. The saved text keeps the word.
 const usefulWord = /^\s*useful:[ \t]+/i;
 export const readerText = text => String(text ?? '').replace(usefulWord, '');
 
@@ -353,7 +353,7 @@ export function readReport(root, id, fallback) {
   return body;
 }
 
-/** Removes a report hobkin replaced with a newer one of its own, and its short version. The user's deleted list stays as it is. */
+/** Removes a report Hobkin replaced with a newer one of its own, and its short version. The user's deleted list stays as it is. */
 export function dropReport(root, id) {
   rmSync(reportPath(root, id), { force: true });
   rmSync(shortReportPath(root, id), { force: true });

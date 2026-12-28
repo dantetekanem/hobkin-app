@@ -21,9 +21,9 @@ const STATE: Record<GitHubConnection, { label: string; tone: string; dot: string
 
 /** What it takes to connect, while gh is not signed in. */
 const SETUP: Record<Exclude<GitHubConnection, 'connected'>, string> = {
-  missing: "gh is GitHub's command line tool. Install it with brew install gh, then run gh auth login in Terminal. hobkin never asks for a token.",
-  'signed-out': 'Run gh auth login in Terminal. hobkin uses the sign-in gh keeps, and never asks for a token.',
-  unknown: 'hobkin is asking gh whether it is signed in.',
+  missing: "gh is GitHub's command line tool. Install it with brew install gh, then run gh auth login in Terminal. Hobkin never asks for a token.",
+  'signed-out': 'Run gh auth login in Terminal. Hobkin uses the sign-in gh keeps, and never asks for a token.',
+  unknown: 'Hobkin is asking gh whether it is signed in.',
 }
 
 /** A count GitHub cut short reads as at least that many. */

@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import type { ActivityEntry } from '#shared/protocol/activity.ts'
 import { progressOf, taskCount, tasksOf, type AgentTask } from '../src/features/agent-activity/tasks.ts'
 
-// Entries as hobkin keeps them (src/cli/job-activity.mjs): the arguments as indented JSON, the result's text only.
+// Entries as Hobkin keeps them (src/cli/job-activity.mjs): the arguments as indented JSON, the result's text only.
 const call = (id: string, name: string, args: object, output: string, state: ActivityEntry['state'] = 'completed'): ActivityEntry => ({
   id: `tool:${id}`,
   kind: 'tool',

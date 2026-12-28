@@ -18,7 +18,7 @@ import { useWorkUi, type Said } from './store.ts'
  * Finished changes as one list (_specs/066-work-one-list). Every change is a short row (`ChangeRow`, spec 061) with
  * the general rate and the five grades in front, its title with its priority and small tags, one sentence, and the one
  * action that fits it. The projects are quiet headings over their rows, a visual aid only, and the chips above the
- * page filter them. The order control sits beside the section heading and the tally sits under the heading. hobkin's groups are not shown: the host
+ * page filter them. The order control sits beside the section heading and the tally sits under the heading. Hobkin's groups are not shown: the host
  * still sends them, and they are flattened here. A row opens in place to everything a card held.
  *
  * What the user said merge to leaves at once (the user, 2026-11-24: "when i do a merge it should IMMEDIATELLY remove the
@@ -63,7 +63,7 @@ export function FinishedSection({ work, only, ...shared }: { work: Pick<WorkStat
   )
 }
 
-/** What hobkin said the last time something here was carried out, with a line for each row of a group. */
+/** What Hobkin said the last time something here was carried out, with a line for each row of a group. */
 function Told({ said }: { said: Said }) {
   const still = useStill()
   const forget = useWorkUi((state) => state.forget)

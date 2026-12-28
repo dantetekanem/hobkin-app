@@ -13,7 +13,7 @@ import { hasUnsettledAgentNotes, observeAgentNotes } from '@/features/hobkins/se
 import { hasAgentDrafts, observeAgentDrafts } from '@/features/work/use-agent-draft.ts'
 import { Frame } from './Frame.tsx'
 import { PhotoCredit } from './PhotoCredit.tsx'
-// Carries out the window moves and composer drafts hobkin drives for the user (013-hobkin-access).
+// Carries out the window moves and composer drafts Hobkin drives for the user (013-hobkin-access).
 import './nudge.ts'
 import { lazyScreen } from './lazy-screen.ts'
 import { installFunctionKeyGuard } from './function-key-guard.ts'

@@ -62,14 +62,14 @@ const turnTo = (visibility: 'visible' | 'hidden') => {
   for (const listener of page.shown) listener()
 }
 
-/** hobkin idle or working, with an empty conversation, drawn by the screen. */
+/** Hobkin idle or working, with an empty conversation, drawn by the screen. */
 function startWith({ busy }: { busy: boolean }) {
   receive({ type: 'hello', protocol: 1, home: '/fake/home', model: 'live', models: null, viewState: null, owner: { state: 'live', limits: { images: 4, imageBytes: 1 } }, signIn: { status: 'signed-in' } })
   receive({ type: 'state', rev: rev++, reset: true, set: { busy }, messages: [{ op: 'reset', messages: [] }] })
   nextDraw()
 }
 
-/** hobkin stores what was sent, and works on it. */
+/** Hobkin stores what was sent, and works on it. */
 const stored = (text: string, at: number): HostMessage => ({ type: 'state', rev: rev++, set: { busy: true }, messages: [{ op: 'append', messages: [{ id: 'u1', role: 'user', content: text, at: at + 10 }] }] })
 
 /** What ChatColumn and MessageList draw: the screen's messages and the chat's outbox, and what rises in. */
@@ -115,7 +115,7 @@ test('the message just sent keeps its row until the screen draws its stored copy
   assert.deepEqual(draw(), { rows: ['u1'], arrivals: [] }, 'the stored copy takes its place without rising in')
 })
 
-test('a message sent while hobkin is idle keeps its row when hobkin stores it and then answers, within one draw', async () => {
+test('a message sent while Hobkin is idle keeps its row when Hobkin stores it and then answers, within one draw', async () => {
   startWith({ busy: false })
   const draw = drawing()
   const send = sendThrough('hello there')
@@ -130,7 +130,7 @@ test('a message sent while hobkin is idle keeps its row when hobkin stores it an
   assert.deepEqual(draw(), { rows: ['u1'], arrivals: [] })
 })
 
-test('a message sent while hobkin is idle keeps its row when hobkin answers before it stores it', async () => {
+test('a message sent while Hobkin is idle keeps its row when Hobkin answers before it stores it', async () => {
   startWith({ busy: false })
   const draw = drawing()
   const send = sendThrough('hello there')
@@ -144,11 +144,11 @@ test('a message sent while hobkin is idle keeps its row when hobkin answers befo
   nextDraw()
 
   assert.deepEqual(afterAnswer, { rows: ['sent'], arrivals: [] }, 'an answer alone does not take the row away')
-  assert.deepEqual(atNextDraw, { rows: ['sent'], arrivals: [] }, 'nor a draw that shows hobkin still idle')
+  assert.deepEqual(atNextDraw, { rows: ['sent'], arrivals: [] }, 'nor a draw that shows Hobkin still idle')
   assert.deepEqual(draw(), { rows: ['u1'], arrivals: [] })
 })
 
-test('a message sent while hobkin works stays until its copy is stored, and goes when the turn ends without it', async () => {
+test('a message sent while Hobkin works stays until its copy is stored, and goes when the turn ends without it', async () => {
   startWith({ busy: true })
   const draw = drawing()
   const send = sendThrough('and the tests too')
@@ -161,7 +161,7 @@ test('a message sent while hobkin works stays until its copy is stored, and goes
   nextDraw()
 
   assert.deepEqual(whileWorking, { rows: ['sent'], arrivals: [] })
-  assert.deepEqual(draw().rows, [], 'hobkin took it and the turn ended without storing it')
+  assert.deepEqual(draw().rows, [], 'Hobkin took it and the turn ended without storing it')
 })
 
 test('a message sent just before the window is hidden is right when it shows again', async () => {

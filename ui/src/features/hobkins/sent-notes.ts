@@ -4,16 +4,16 @@ import { hostStore } from '@/lib/host/client.ts'
 import { withKept, withReceipts, type SendingNote, type SentNote } from './conversation.ts'
 
 /**
- * What the user sent from durable hobkins' pages, by hobkin, the message on its way to each now, and the words a send
+ * What the user sent from durable Hobkins' pages, by Hobkin, the message on its way to each now, and the words a send
  * could not get to one (`034-durable-hobkins`). It is the window's, not the agent screen's: a page reads its
  * conversation again only when a turn begins or ends (`use-conversation.ts`), so what the user adds to a working turn
  * is nowhere else in the window until then, and it must still be on the page when the screen comes back from another
  * one, or is drawn afresh. A send that answers after its screen or its box is gone lands here too. It lives on
- * globalThis, so a hot update keeps it. A reload of the window empties it, and each page then reads back what hobkin
+ * globalThis, so a hot update keeps it. A reload of the window empties it, and each page then reads back what Hobkin
  * keeps with its turns (`withKept`).
  */
 
-/** Words a send could not get to a hobkin, and why. They go back into its box. */
+/** Words a send could not get to a Hobkin, and why. They go back into its box. */
 export interface Refused {
   text: string
   why: string
@@ -27,7 +27,7 @@ interface Notes {
   unconfirmed: Readonly<Record<string, UnconfirmedNote | undefined>>
   sent: Readonly<Record<string, readonly SentNote[]>>
   sending: Readonly<Record<string, SendingNote | null>>
-  /** What waits for each hobkin's box to take it back, oldest first. */
+  /** What waits for each Hobkin's box to take it back, oldest first. */
   refused: Readonly<Record<string, readonly Refused[]>>
 }
 
@@ -36,7 +36,7 @@ interface Keeper {
   /** The ids of the notes the user took back into the box. None comes back from a conversation read before then. */
   takenBack: Set<string>
   readers: Set<() => void>
-  /** Stops the copy of this file that listens for hobkin's receipts, so the next copy a hot update runs takes over. */
+  /** Stops the copy of this file that listens for Hobkin's receipts, so the next copy a hot update runs takes over. */
   stopReceipts: (() => void) | null
 }
 
@@ -81,11 +81,11 @@ function change(next: Partial<Notes>): void {
 
 const receipts = () => hostStore.getState().snapshot.steeringReceipts
 
-/** hobkin answered for a message: it is the hobkin's note from now on. */
+/** Hobkin answered for a message: it is the Hobkin's note from now on. */
 function add(id: string, note: SentNote): void {
   if (note.noteId && keeper.takenBack.has(note.noteId)) return
   const { sent } = keeper.notes
-  // A read can bring hobkin's copy back before the say answers: this window's own, with its images, takes its place.
+  // A read can bring Hobkin's copy back before the say answers: this window's own, with its images, takes its place.
   const isHobkinsCopy = (each: SentNote) => note.noteId !== undefined && each.noteId === note.noteId
   const others = (sent[id] ?? NO_NOTES).filter((each) => !isHobkinsCopy(each))
   const withNote = { ...sent, [id]: [...others, note] }
@@ -94,7 +94,7 @@ function add(id: string, note: SentNote): void {
   change({ sent: withReceipts(withNote, receipts()) })
 }
 
-/** Takes what hobkin kept of the notes the user added to these turns, for those the window no longer has. */
+/** Takes what Hobkin kept of the notes the user added to these turns, for those the window no longer has. */
 function recall(id: string, turns: readonly HobkinTurn[]): void {
   const { sent } = keeper.notes
   const held = sent[id] ?? NO_NOTES
@@ -104,7 +104,7 @@ function recall(id: string, turns: readonly HobkinTurn[]): void {
   change({ sent: withReceipts({ ...sent, [id]: recalled }, receipts()) })
 }
 
-/** The message on its way to a hobkin now, or null once its send has answered. */
+/** The message on its way to a Hobkin now, or null once its send has answered. */
 function sendingTo(id: string, note: SendingNote | null): void {
   change({ sending: { ...keeper.notes.sending, [id]: note } })
 }
@@ -141,14 +141,14 @@ export function drop(id: string, noteIds: readonly string[]): void {
   change({ sent: { ...sent, [id]: (sent[id] ?? NO_NOTES).filter(stays) } })
 }
 
-/** A send did not get these words to the hobkin: they wait for its box, which may be gone just now (`useRefused`). */
+/** A send did not get these words to the Hobkin: they wait for its box, which may be gone just now (`useRefused`). */
 export function refuse(id: string, refusal: Refused): void {
   const { refused } = keeper.notes
   const waiting = refused[id] ?? NONE_REFUSED
   change({ refused: { ...refused, [id]: [...waiting, refusal] } })
 }
 
-/** The hobkin's box takes back what waited for it, oldest first. They are the box's from now on, so each is given once. */
+/** The Hobkin's box takes back what waited for it, oldest first. They are the box's from now on, so each is given once. */
 function takeRefused(id: string): readonly Refused[] {
   const { refused } = keeper.notes
   const waiting = refused[id] ?? NONE_REFUSED
@@ -156,7 +156,7 @@ function takeRefused(id: string): readonly Refused[] {
   return waiting
 }
 
-// hobkin's receipts mark what each turn read in as they come, with the agent screen there or not.
+// Hobkin's receipts mark what each turn read in as they come, with the agent screen there or not.
 keeper.stopReceipts?.()
 keeper.stopReceipts = hostStore.subscribe(({ snapshot }, { snapshot: before }) => {
   if (snapshot.steeringReceipts === before.steeringReceipts) return
@@ -164,16 +164,16 @@ keeper.stopReceipts = hostStore.subscribe(({ snapshot }, { snapshot: before }) =
   change({ sent: withReceipts(keeper.notes.sent, snapshot.steeringReceipts) })
 })
 
-/** What the user sent from the pages and the message on its way to each hobkin, and the ways a page and its box change them. */
+/** What the user sent from the pages and the message on its way to each Hobkin, and the ways a page and its box change them. */
 export function useSentNotes() {
   const { sent, sending } = useSyncExternalStore(subscribe, read, read)
   return { sent, sending, add, recall, sendingTo, drop }
 }
 
 /**
- * Gives a hobkin's box back the words a send could not get to the hobkin (`refuse`), oldest first and each once: at
+ * Gives a Hobkin's box back the words a send could not get to the Hobkin (`refuse`), oldest first and each once: at
  * once while the box is there, and when it is back if the user left it for another agent or screen while the send was
- * out. Only that hobkin's box takes them.
+ * out. Only that Hobkin's box takes them.
  */
 export function useRefused(id: string, giveBack: (refused: readonly Refused[]) => void): void {
   const waiting = useSyncExternalStore(

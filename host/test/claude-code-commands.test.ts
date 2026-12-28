@@ -53,7 +53,7 @@ class FakeClaude extends EventEmitter {
   }
 }
 
-// What Claude Code's `initialize` lists: skills, prompt commands, its local ones, and the ones hobkin leaves out.
+// What Claude Code's `initialize` lists: skills, prompt commands, its local ones, and the ones Hobkin leaves out.
 const LISTED = [
   { name: 'humanizer', description: 'Rewrite AI-sounding text\nso it reads naturally (user)', argumentHint: '' },
   { name: 'code-review', description: 'Review the current diff', argumentHint: '[low|medium|high]' },

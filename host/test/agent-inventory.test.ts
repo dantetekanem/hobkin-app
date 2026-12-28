@@ -49,7 +49,7 @@ test('public agents CLI lists the actual scripted host inventory without startin
   const main = JSON.parse(all.out)[0]
   assert.equal(main.id, 'main:main')
   assert.equal(main.kind, 'main')
-  assert.equal(main.name, 'the main hobkin')
+  assert.equal(main.name, 'the main Hobkin')
   assert.equal(main.state, 'waiting')
   assert.equal(main.owner, 'user')
   assert.equal(main.project, 'unknown')

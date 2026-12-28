@@ -290,7 +290,7 @@ test('voice fades at silence, not at each packet boundary, and restarts softly a
   } finally { audio.stop(); fixture.restore() }
 })
 
-/** hobkin talking at an ordinary level: 24 kHz PCM16 with a loudness of about 0.2. */
+/** Hobkin talking at an ordinary level: 24 kHz PCM16 with a loudness of about 0.2. */
 const talking = (seconds: number) => new Int16Array(24_000 * seconds).fill(6554).buffer
 
 function macAudioFixture(play: () => Promise<void> = async () => {}) {
@@ -435,7 +435,7 @@ test('closing Mac voice while play is pending releases the route; raw note captu
   } finally { audio.stop(); note.stop(); f.restore() }
 })
 
-test('the user talks over hobkin at an ordinary level: its echo is held back, and the first words are not lost', async () => {
+test('the user talks over Hobkin at an ordinary level: its echo is held back, and the first words are not lost', async () => {
   const fixture = audioFixture()
   let interrupts = 0
   const sent: ArrayBuffer[] = []
@@ -464,7 +464,7 @@ test('the user talks over hobkin at an ordinary level: its echo is held back, an
     for (let i = 0; i < 5; ++i) ctx.frame(0.08)
     assert.deepEqual([interrupts, sent.length - said.length], [1, 5], 'the rest flows without interrupting again')
 
-    // Esc or a button can stop hobkin before the voice is recognized. What was being said still goes out.
+    // Esc or a button can stop Hobkin before the voice is recognized. What was being said still goes out.
     sent.length = 0
     audio.enqueuePcm24k(talking(4))
     for (let i = 0; i < 30; ++i) ctx.frame(0.01)
@@ -474,7 +474,7 @@ test('the user talks over hobkin at an ordinary level: its echo is held back, an
     assert.equal(sent.map(loudness).at(-1), 0.08)
     assert.equal(interrupts, 1)
 
-    // hobkin's last sound still rings for a moment. A word begun then is kept too.
+    // Hobkin's last sound still rings for a moment. A word begun then is kept too.
     sent.length = 0
     audio.enqueuePcm24k(talking(0.1))
     ctx.currentTime += 0.2
@@ -486,7 +486,7 @@ test('the user talks over hobkin at an ordinary level: its echo is held back, an
   } finally { audio.stop(); fixture.restore() }
 })
 
-test('hobkin turns itself down to hear whether a sound is its own echo, and turns back up when it is', async () => {
+test('Hobkin turns itself down to hear whether a sound is its own echo, and turns back up when it is', async () => {
   const fixture = audioFixture()
   let interrupts = 0
   const sent: ArrayBuffer[] = []
@@ -509,7 +509,7 @@ test('hobkin turns itself down to hear whether a sound is its own echo, and turn
     assert.deepEqual([interrupts, sent.length, volume.at(ctx.currentTime)], [0, 0, 1])
     assert.equal(echoing(50), 1, 'it asks once, then knows this room')
 
-    // The same loudness from a person stays when hobkin turns down.
+    // The same loudness from a person stays when Hobkin turns down.
     for (let i = 0; i < 12 && interrupts === 0; ++i) ctx.frame(0.25)
     assert.equal(interrupts, 1)
     assert.ok(sent.length >= 8)

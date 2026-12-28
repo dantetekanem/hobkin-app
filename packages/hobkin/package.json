@@ -6,7 +6,7 @@
   "packageManager": "bun@1.4.5",
   "trustedDependencies": [],
   "type": "module",
-  "description": "hobkin's runtime: the application, routines, work mode and the hobkin command that hobkin-client's host loads.",
+  "description": "Hobkin's runtime: the application, routines, work mode and the hobkin command that hobkin-client's host loads.",
   "bin": {
     "hobkin": "./src/cli/main.mjs"
   },

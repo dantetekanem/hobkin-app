@@ -21,7 +21,7 @@ const WATCH: AgentSchedule = {
 }
 
 test('a schedule in the shape of the contract reads as it came', () => {
-  const ended: AgentSchedule = { id: 'sch-2', owner: { kind: 'main' }, ownerTitle: 'hobkin', does: 'wake', note: 'Look again.', state: 'done', endedWhy: 'it fired once' }
+  const ended: AgentSchedule = { id: 'sch-2', owner: { kind: 'main' }, ownerTitle: 'Hobkin', does: 'wake', note: 'Look again.', state: 'done', endedWhy: 'it fired once' }
   assert.deepEqual(readAgentSchedules([WATCH, ended]), [WATCH, ended])
 })
 

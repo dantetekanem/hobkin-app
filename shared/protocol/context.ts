@@ -1,8 +1,8 @@
 /**
  * How full an agent's context is (`083-context-meter`), read the way Pi's footer reads it: the share of the model's
- * window the conversation holds and the size of that window. hobkin's runtime reads it
+ * window the conversation holds and the size of that window. Hobkin's runtime reads it
  * from the agent's engine. The snapshot carries working runs' readings under `contexts`, by run id, and a finished run's
- * row and a durable hobkin's summary carry their last as `context`. A host from before sends none.
+ * row and a durable Hobkin's summary carry their last as `context`. A host from before sends none.
  */
 
 /** One reading. */

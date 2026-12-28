@@ -12,7 +12,7 @@
  *   --no-client     no window connected
  *   --old-window    a window from before tails, which gets every feed whole
  *   --watch N       the jobs a window that reads tails watches, as N agents' pages open (1)
- *   --pi real       the agents are real `pi --mode rpc` children through hobkin's own harness (so through taskpolicy),
+ *   --pi real       the agents are real `pi --mode rpc` children through Hobkin's own harness (so through taskpolicy),
  *                   each streaming from a fake model on this machine (`host/model.ts`); it adds what they cost
  *   --limit-rss-mb M  with --pi real, stop once the children hold more than M MB together (16384)
  *   --limit-cores C   with --pi real, stop once the children use more than C cores together (8)

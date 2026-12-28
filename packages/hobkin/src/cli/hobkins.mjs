@@ -44,10 +44,10 @@ import { contextField, lastContext, savedContext, sessionFileBytes } from './con
 import { claudeSessionFile, copyPiSession, defaultClaudeProjectsDir, piSession, recordSwarmAgent } from './swarm-restore.mjs';
 
 /**
- * Durable hobkins: the hobkins the user starts with Command+N in the window and talks to directly. Each is one record in
+ * Durable Hobkins: the Hobkins the user starts with Command+N in the window and talks to directly. Each is one record in
  * the runtime's durable store, beside its runs, and one Pi conversation file under `hobkins/`. A turn is one background
  * run on that file. On Pi, the process a turn ended well in stays up for the next turn while everything it was started
- * with stays the same (`runHarness` in `harnesses.mjs`), and it closes when the hobkin ends, when hobkin closes, or after
+ * with stays the same (`runHarness` in `harnesses.mjs`), and it closes when the Hobkin ends, when Hobkin closes, or after
  * ten idle minutes. Any other turn starts a process that reopens the file, so a restart loses nothing but the turn in
  * flight. Only the user ends one. See the client's `_specs/034-durable-hobkins`.
  */
@@ -60,9 +60,9 @@ const SAID_MAX = 600;
 // A turn that has just started is not admitted yet, so its run cannot take a message for a moment. This long is waited for it.
 const SAY_TRIES = 40;
 const SAY_RETRY_MS = 50;
-const CUT_OFF = 'It was cut off when hobkin restarted. Send it a message to carry on.';
-// What a hobkin is called before anything names it.
-const UNNAMED = 'New hobkin';
+const CUT_OFF = 'It was cut off when Hobkin restarted. Send it a message to carry on.';
+// What a Hobkin is called before anything names it.
+const UNNAMED = 'New Hobkin';
 // Claude Code's model aliases and thinking levels, as the client offers them. `default` is Claude Code's own.
 const CLAUDE_MODELS = ['default', 'opus', 'sonnet', 'haiku', 'fable'];
 const CLAUDE_EFFORTS = ['default', 'low', 'medium', 'high', 'xhigh', 'max'];
@@ -81,9 +81,9 @@ const ROUTE_WINDOW_MS = 10 * 60_000;
 const ROUTE_BURST = 12;
 // At most this many wait from one sender for one recipient.
 const MOST_WAITING = 3;
-const MAIN_TITLE = 'the main hobkin';
-const NOT_A_TURN = "Nothing was sent: that is not a turn hobkin is running now. hobkin tell works only from a durable hobkin's own turn, while it runs.";
-const NO_SUCH = 'Nothing was sent: there is no hobkin with that id.';
+const MAIN_TITLE = 'the main Hobkin';
+const NOT_A_TURN = "Nothing was sent: that is not a turn Hobkin is running now. hobkin tell works only from a durable Hobkin's own turn, while it runs.";
+const NO_SUCH = 'Nothing was sent: there is no Hobkin with that id.';
 const NO_PHONE = 'Nothing was sent: no iPhone takes messages from this Mac now. Say it in your answer.';
 
 const copy = value => JSON.parse(JSON.stringify(value ?? null));
@@ -134,11 +134,11 @@ function antigravityHandoffOffer(record, run) {
 
 function senderLabel(from) {
   if (!from || from.kind === 'user') return 'User';
-  if (from.kind === 'main') return 'Main hobkin';
+  if (from.kind === 'main') return 'Main Hobkin';
   if (from.kind === 'dream') return 'Dreaming';
   if (from.kind === 'conference') return 'Conference Room';
   if (from.kind === 'schedule') return 'Schedule';
-  return from.title ? `Hobkin (${from.title})` : 'Another hobkin';
+  return from.title ? `Hobkin (${from.title})` : 'Another Hobkin';
 }
 
 function handoffSourcePrompt(source) {
@@ -186,7 +186,7 @@ function buildAntigravityHandoffPrompt(record, priorRuns, source) {
   blocks.reverse();
   const parts = [
     'This conversation was handed off from Pi to Antigravity because Pi reached Google AI Ultra’s monthly third-party app allowance.',
-    'You are continuing the same durable hobkin conversation in this workspace.',
+    'You are continuing the same durable Hobkin conversation in this workspace.',
   ];
   if (record.sessionFile) {
     parts.push(`The earlier Pi session log is at ${record.sessionFile} if you need full tool outputs from prior turns.`);
@@ -205,9 +205,9 @@ function buildAntigravityHandoffPrompt(record, priorRuns, source) {
 export { turnRunId };
 
 /**
- * What a durable hobkin is told each turn: its own directions with the rules for hobkin's memories, the canvas skill,
+ * What a durable Hobkin is told each turn: its own directions with the rules for Hobkin's memories, the canvas skill,
  * and its id for the canvas commands, Home's widgets (078-home-widgets), the user's iPhone while one takes messages
- * (104-phone-notifications), then the user's directions with the line that names them, and the index of hobkin's
+ * (104-phone-notifications), then the user's directions with the line that names them, and the index of Hobkin's
  * memories when there are any (057-shared-memory).
  */
 export function durableDirections(id, { directions = '', memories = '', nativeBrowser = false, phone = false } = {}) {
@@ -224,8 +224,8 @@ function usersDirections(root) {
   }
 }
 
-// What a durable hobkin's memory tools say when no turn of it runs.
-const NOT_A_MEMORY_TURN = "Nothing was done: that is not a turn hobkin is running now. hobkin memory reads private memories and saves only from a durable hobkin's own turn, while it runs.";
+// What a durable Hobkin's memory tools say when no turn of it runs.
+const NOT_A_MEMORY_TURN = "Nothing was done: that is not a turn Hobkin is running now. hobkin memory reads private memories and saves only from a durable Hobkin's own turn, while it runs.";
 
 function message(text) {
   if (typeof text !== 'string' || !text.trim() || text.length > MESSAGE_MAX || Buffer.byteLength(text) > MAX_MESSAGE_BYTES) {
@@ -234,13 +234,13 @@ function message(text) {
   return text;
 }
 
-/** Words one hobkin sends another: a note, not a document, so a wake holds several. */
+/** Words one Hobkin sends another: a note, not a document, so a wake holds several. */
 function note(text) {
   if (typeof text !== 'string' || !text.trim() || text.length > TELL_MAX) throw Error(TOO_LONG);
   return text;
 }
 
-/** Who sent a message, as the one who reads it answers it: `main`, or a durable hobkin's id. */
+/** Who sent a message, as the one who reads it answers it: `main`, or a durable Hobkin's id. */
 const senderId = from => (from.kind === 'main' ? 'main' : from.id);
 const senderTitle = from => (from.kind === 'main' ? MAIN_TITLE : from.title);
 
@@ -335,17 +335,17 @@ function engineOf(engine, { mode, origin } = {}) {
 }
 
 /**
- * What a hobkin does beyond talking, chosen once when it starts. `autoresearch` runs pi-autoresearch's loop in its folder
- * (080-autoresearch): a Pi extension, so it never runs on Claude Code. None is a hobkin the user talks to.
+ * What a Hobkin does beyond talking, chosen once when it starts. `autoresearch` runs pi-autoresearch's loop in its folder
+ * (080-autoresearch): a Pi extension, so it never runs on Claude Code. None is a Hobkin the user talks to.
  */
 function modeOf(mode, engine) {
   if (mode === undefined) return undefined;
-  if (mode !== 'autoresearch') throw Error('Autoresearch is the only mode a hobkin starts in.');
+  if (mode !== 'autoresearch') throw Error('Autoresearch is the only mode a Hobkin starts in.');
   if (engine.kind === 'claude' || engine.kind === 'antigravity') throw Error('Autoresearch runs on Pi: choose a tier or a Pi model.');
   return mode;
 }
 
-/** What a hobkin is named after when no name is given: its first message, or for an Autoresearch hobkin the goal after `/autoresearch`. */
+/** What a Hobkin is named after when no name is given: its first message, or for an Autoresearch Hobkin the goal after `/autoresearch`. */
 function namingWords(asked, mode) {
   if (!asked || mode !== 'autoresearch') return asked;
   const goal = asked.replace(/^\/autoresearch(?=\s|$)/, '').trim();
@@ -377,7 +377,7 @@ function madeTitle(text) {
 }
 
 /**
- * hobkin's end states as a turn reads them. A job that `incomplete` never gave its answer, so it failed; `no_change` is a
+ * Hobkin's end states as a turn reads them. A job that `incomplete` never gave its answer, so it failed; `no_change` is a
  * job that finished.
  */
 const turnStatus = status => {
@@ -385,7 +385,7 @@ const turnStatus = status => {
   return status === 'completed' || status === 'no_change' ? 'completed' : 'failed';
 };
 
-/** A run stopped by nobody was stopped by hobkin stopping or crashing. */
+/** A run stopped by nobody was stopped by Hobkin stopping or crashing. */
 const wasStopped = run => run.userStop || (run.poolChatJob && run.status === 'interrupted');
 const cutOff = run => !run || (run.status === 'interrupted' && !wasStopped(run));
 
@@ -466,15 +466,15 @@ const summaryOf = (record, runs, now) => {
 
 function requireRoom(records) {
   if (Object.values(records).filter(record => record.state !== 'ended').length >= MOST_HOBKINS) {
-    throw Object.assign(Error(`There are already ${MOST_HOBKINS} hobkins. End one first.`), { code: 'HOBKINS_FULL' });
+    throw Object.assign(Error(`There are already ${MOST_HOBKINS} Hobkins. End one first.`), { code: 'HOBKINS_FULL' });
   }
 }
 
-/** Two hobkins must never write to one conversation, so what one was restored from is taken until it ends. */
+/** Two Hobkins must never write to one conversation, so what one was restored from is taken until it ends. */
 function requireFree(records, session, name) {
   const taken = Object.values(records).find(record => record.state !== 'ended'
     && (record.restoredFrom === session || `claude:${record.engineSession}` === session));
-  if (taken) throw Error(`${name} is already restored as ${taken.title}. End that hobkin first.`);
+  if (taken) throw Error(`${name} is already restored as ${taken.title}. End that Hobkin first.`);
 }
 
 function sessionAvailable(record) {
@@ -485,12 +485,12 @@ function sessionAvailable(record) {
 
 function live(state, id) {
   const record = typeof id === 'string' ? state.hobkins?.[id] : undefined;
-  if (!record) throw Error('There is no hobkin with that id.');
-  if (record.state === 'ended') throw Error('That hobkin has ended.');
+  if (!record) throw Error('There is no Hobkin with that id.');
+  if (record.state === 'ended') throw Error('That Hobkin has ended.');
   return record;
 }
 
-/** Every hobkin that is not ended, newest first. */
+/** Every Hobkin that is not ended, newest first. */
 export function hobkinSummaries(state, now = Date.now()) {
   return Object.values(state.hobkins ?? {})
     .filter(record => record.state !== 'ended')
@@ -519,7 +519,7 @@ export async function workspaceDispatch(root, job, onAllow) {
 export class Hobkins {
   restricted = new RestrictedSessions(this);
   conference = new ConferenceBridge(this);
-  // Each hobkin's turn in flight, settled once its record is updated.
+  // Each Hobkin's turn in flight, settled once its record is updated.
   ending = new Map();
   macTurns = new Map();
   sending = new Map();
@@ -536,26 +536,26 @@ export class Hobkins {
   mainChain = null;
   // Active turns whose runner registered a mid-turn injection channel (`onReady`), keyed by run id.
   readyRuns = new Map();
-  // Per-hobkin delivery chains, so concurrent send/tick/onReady/finish calls never deliver the same message twice.
+  // Per-Hobkin delivery chains, so concurrent send/tick/onReady/finish calls never deliver the same message twice.
   delivering = new Map();
   // Active `send()` calls awaiting delivery outcomes for their persisted mail ids.
   mailOutcomes = new Map();
 
   /**
-   * `config` gives hobkin's configuration as it was opened; a turn reads the tiers fresh and falls back to it. `warms`
+   * `config` gives Hobkin's configuration as it was opened; a turn reads the tiers fresh and falls back to it. `warms`
    * says the runner's harness takes a request to start a process ahead of its turn (`warm` below). `phone` is the user's
    * iPhone (104-phone-notifications): whether it takes messages now, and one agent's words for it.
    */
   constructor({ runtime, runner, root, config, now = Date.now, warms = false, memoryKeeper, home = homedir(), autoresearchMissing = checkAutoresearch, canDispatchWindowGrant, claudeProjectsDir = defaultClaudeProjectsDir(), phone = null }) {
     Object.assign(this, { runtime, runner, root, config, now, warms, home, autoresearchMissing, canDispatchWindowGrant, claudeProjectsDir, phone });
-    // What a hobkin's memory tools reach, as that hobkin (057-shared-memory). hobkin's own posts its changes in Chat.
+    // What a Hobkin's memory tools reach, as that Hobkin (057-shared-memory). Hobkin's own posts its changes in Chat.
     this.memoryKeeper = memoryKeeper ?? (owner => memoryHandler(root, owner, { now: () => new Date(this.now()).getTime() }));
-    // Each hobkin's index of memories as its process was first started with it while hobkin runs, and what it was told since.
+    // Each Hobkin's index of memories as its process was first started with it while Hobkin runs, and what it was told since.
     this.memoryPrompts = new Map();
   }
 
   /**
-   * A hobkin's index of memories, private ones too, kept as first written while hobkin runs: its process's start stays
+   * A Hobkin's index of memories, private ones too, kept as first written while Hobkin runs: its process's start stays
    * the same turn after turn, so a kept process is kept, and what changed since reaches it as a note with its next turn.
    */
   keptMemories(record) {
@@ -617,7 +617,7 @@ export class Hobkins {
   }
 
   starting() {
-    if (this.runner.stopped) throw Error('hobkin is stopping, so it starts nothing now.');
+    if (this.runner.stopped) throw Error('Hobkin is stopping, so it starts nothing now.');
   }
 
   /**
@@ -676,7 +676,7 @@ export class Hobkins {
     const given = title == null ? '' : named(title);
     const runsOn = engineOf(engine, args);
     const checkedMode = modeOf(mode, runsOn);
-    if (origin !== undefined && origin !== 'dream') throw Error('Unsupported hobkin origin.');
+    if (origin !== undefined && origin !== 'dream') throw Error('Unsupported Hobkin origin.');
     const naming = namingWords(asked, checkedMode);
     const fields = {
       cwd: compute?.workspace?.source === 'empty' ? cwd : folder(cwd),
@@ -757,7 +757,7 @@ export class Hobkins {
   checkRestores(specs) {
     this.starting();
     const open = Object.values(this.records).filter(record => record.state !== 'ended').length;
-    if (open + specs.length > MOST_HOBKINS) throw Error(`There is room for ${Math.max(0, MOST_HOBKINS - open)} more hobkins, not ${specs.length}. End some first.`);
+    if (open + specs.length > MOST_HOBKINS) throw Error(`There is room for ${Math.max(0, MOST_HOBKINS - open)} more Hobkins, not ${specs.length}. End some first.`);
     const sessions = new Set();
     for (const spec of specs) {
       const { restoredFrom, title } = this.#restored(spec);
@@ -768,7 +768,7 @@ export class Hobkins {
   }
 
   /**
-   * Opens the real session of an ended subagent as a durable hobkin that waits for its next message. Only the host calls
+   * Opens the real session of an ended subagent as a durable Hobkin that waits for its next message. Only the host calls
    * it, with a session it verified. A Pi session is copied, so the one kept stays as it was; Claude Code resumes its own.
    */
   async restoreFromSubagent(spec) {
@@ -873,7 +873,7 @@ export class Hobkins {
   }
 
   /**
-   * Hands a waiting local Pi durable hobkin off to Antigravity CLI after a Pi Google AI Ultra third-party allowance
+   * Hands a waiting local Pi durable Hobkin off to Antigravity CLI after a Pi Google AI Ultra third-party allowance
    * failure, keeping the same conversation, workspace, and session file while continuing on Antigravity.
    */
   async handoffToAntigravity(id, { fromRun, model, effort } = {}) {
@@ -932,7 +932,7 @@ export class Hobkins {
   }
 
   /**
-   * What a hobkin's process is started with on this binding. A turn and a process started ahead of it are both given
+   * What a Hobkin's process is started with on this binding. A turn and a process started ahead of it are both given
    * this, so the turn finds that process started as its own would be.
    */
   processStart(record, { harness, model, effort, tier, effortOverride }) {
@@ -951,18 +951,18 @@ export class Hobkins {
         nativeBrowser: nativeBrowserEnabled(this.root),
         phone: this.phone?.ready() === true,
       }),
-      // The token says who the process is, and the home is where `hobkin tell` reaches hobkin.
+      // The token says who the process is, and the home is where `hobkin tell` reaches Hobkin.
       env: { [TURN_TOKEN]: this.tokenOf(record.sessionFile), [TURN_HOME]: this.root },
       // It keeps schedules for itself, which wake it with a turn or a message (056-agent-schedules).
       schedules: true,
-      // On Pi it reads and saves hobkin's memories with their tools, the first one too, since the user talks to it
+      // On Pi it reads and saves Hobkin's memories with their tools, the first one too, since the user talks to it
       // (057-shared-memory).
       ...(harness === 'pi' ? { memories: 'keeper' } : {}),
     };
   }
 
   /**
-   * Starts a waiting hobkin's Pi process ahead of its next turn, so the turn only prompts it (`startAhead` in
+   * Starts a waiting Hobkin's Pi process ahead of its next turn, so the turn only prompts it (`startAhead` in
    * `harnesses.mjs`). Nothing waits for it, no run is recorded and nothing is asked of the model. If it fails nothing is
    * said: the turn starts its own process, as it did before.
    */
@@ -1019,7 +1019,7 @@ export class Hobkins {
   }
 
   /**
-   * A waiting hobkin takes the words as its next turn. A working one hears them in the turn it is on, as `queue` says, the
+   * A waiting Hobkin takes the words as its next turn. A working one hears them in the turn it is on, as `queue` says, the
    * way Pi's keys queue a message: `steer` (the default), `follow-up` once the turn would end, or `interrupt`, which stops
    * the turn for them and gives back what it never read (`unsent`). Either way the user's words give that turn a fresh
    * message origin. `images` are the pictures the user attached, as Pi's image content, and go with the words.
@@ -1130,10 +1130,10 @@ export class Hobkins {
         await Promise.race([this.ending.get(id), wait(SAY_RETRY_MS)]);
       }
     }
-    throw Error('That hobkin is between turns. Send the message again.');
+    throw Error('That Hobkin is between turns. Send the message again.');
   }
 
-  /** Pi's Alt+Up on a working hobkin: what waits for its turn comes back as the user typed it, and the turn goes on. */
+  /** Pi's Alt+Up on a working Hobkin: what waits for its turn comes back as the user typed it, and the turn goes on. */
   async takeBack(id) {
     const record = live(await this.runtime.state(), id);
     if (record.compute?.machine || record.state !== 'working') return { unsent: [] };
@@ -1148,11 +1148,11 @@ export class Hobkins {
   }
 
   /**
-   * A schedule this hobkin keeps woke it (056-agent-schedules), with `text`, the block of what it found, `short`, the
+   * A schedule this Hobkin keeps woke it (056-agent-schedules), with `text`, the block of what it found, `short`, the
    * same cut to what a message to a working turn may be, and `from`, the schedule as the turn names its sender. A
-   * waiting hobkin takes it as a turn of its own, with a fresh message origin, and a working one
+   * waiting Hobkin takes it as a turn of its own, with a fresh message origin, and a working one
    * hears it in the turn it is on, as the user's words would reach it. Answers how,
-   * `{ gone: true }` for a hobkin that ended, or null when it cannot take it now, as between turns, to be tried again.
+   * `{ gone: true }` for a Hobkin that ended, or null when it cannot take it now, as between turns, to be tried again.
    */
   async wake(id, { text, short = text, from }) {
     const record = this.records[id];
@@ -1204,7 +1204,7 @@ export class Hobkins {
     try {
       config = loadConfig(this.root);
     } catch {
-      // A configuration that cannot be read just now leaves the tiers as hobkin last knew them.
+      // A configuration that cannot be read just now leaves the tiers as Hobkin last knew them.
     }
     // The host runs Claude Code or Antigravity CLI with its own settings, so the main binding only fills the run's record.
     if (engine.kind === 'claude') return { harness: 'claude', model: config.main.model, effort: config.main.effort };
@@ -1221,9 +1221,9 @@ export class Hobkins {
 
   /**
    * One turn as one of the runner's background jobs, started as `startSessionJob` starts a session. A turn that a
-   * message started has `from`, who sent it. Its process is given the hobkin's token, which names this turn while it
-   * runs, so `hobkin tell` from it is sent as this hobkin with its message origin (`record.count`), and the home to
-   * reach hobkin through. `images` are what the user attached to the words, as `{ images }`, or nothing.
+   * message started has `from`, who sent it. Its process is given the Hobkin's token, which names this turn while it
+   * runs, so `hobkin tell` from it is sent as this Hobkin with its message origin (`record.count`), and the home to
+   * reach Hobkin through. `images` are what the user attached to the words, as `{ images }`, or nothing.
    */
   startTurn(record, asked, from = null, began = { since: Date.now(), origin: 'run', marks: {} }, images = {}, beforeFirstModel, noteId, promptOverride, quota) {
     const n = record.turns;
@@ -1271,7 +1271,7 @@ export class Hobkins {
       // An end that came before this run was admitted had nothing to stop, so the turn stops itself.
       const current = (await this.runtime.state()).hobkins?.[record.id];
       if (current?.run !== runId) {
-        return { status: 'interrupted', noModel: true, error: 'The hobkin ended before this turn began.' };
+        return { status: 'interrupted', noModel: true, error: 'The Hobkin ended before this turn began.' };
       }
       if (moving) {
         if (current.cwd !== record.cwd || current.handoff?.intent !== record.handoff.intent
@@ -1289,7 +1289,7 @@ export class Hobkins {
       }
       mkdirSync(join(this.root, 'hobkins'), { recursive: true, mode: 0o700 });
       const start = this.processStart(record, { harness, model, effort, tier, effortOverride });
-      // What changed in hobkin's memories since its index was written goes ahead of the words, once (057-shared-memory).
+      // What changed in Hobkin's memories since its index was written goes ahead of the words, once (057-shared-memory).
       // The user's slash command goes in as typed, so Pi runs it, and the news waits for the next turn.
       // A schedule's or dream's wake is its own block already. Home goals are conversation, never Pi commands.
       let words = promptOverride ?? (from && from.kind !== 'schedule' && from.kind !== 'dream' ? messageBlock(from, asked) : asked);
@@ -1360,7 +1360,7 @@ export class Hobkins {
     void ended.then(() => {
       if (this.readyRuns.get(runId) === inbox) this.readyRuns.delete(runId);
       if (this.ending.get(record.id) === ended) this.ending.delete(record.id);
-      // The hobkin's next turn may already name its own run with the same token.
+      // The Hobkin's next turn may already name its own run with the same token.
       if (this.tokens.get(token)?.run === runId) this.tokens.delete(token);
       // A message that waited for this turn to end starts the next one.
       return this.deliver(record.id);
@@ -1478,10 +1478,10 @@ export class Hobkins {
     };
   }
 
-  /** The turn is over, so the hobkin waits, unseen, with how it ended. One the user ended stays ended. */
+  /** The turn is over, so the Hobkin waits, unseen, with how it ended. One the user ended stays ended. */
   finishTurn(id, runId, run, includedReturn = false) {
     const at = this.at();
-    // hobkin stopping cuts the turn off, as a crash does, and the next start reads it the same way.
+    // Hobkin stopping cuts the turn off, as a crash does, and the next start reads it the same way.
     const stopping = this.runner.stopped && cutOff(run);
     return this.change(hobkins => {
       const record = hobkins[id];
@@ -1623,14 +1623,14 @@ export class Hobkins {
 
   /**
    * The user's alone. It stops the turn in flight, closes the process kept for its next turn and closes the canvas, and
-   * the conversation file stays. Messages waiting for it go with it. With `idle` it ends only a hobkin that does nothing:
+   * the conversation file stays. Messages waiting for it go with it. With `idle` it ends only a Hobkin that does nothing:
    * one with a turn in flight goes on, and the answer is `ok: false`. Looking and ending are one step, so no turn begins
    * between the two. Once `signal` is aborted it ends nothing.
    */
   end(id, { idle = false, signal } = {}) { return this.#end(id, undefined, undefined, { idle, signal }); }
 
   async #end(id, check, closeEndedSession, how = {}) {
-    if (this.closing.has(id)) throw Error('That hobkin is already closing.');
+    if (this.closing.has(id)) throw Error('That Hobkin is already closing.');
     this.closing.add(id);
     const fence = { reusable: true };
     let accepting = true;
@@ -1660,7 +1660,7 @@ export class Hobkins {
     return this.change(records => {
       if (this.closing.has(id)) throw Object.assign(Error('This conversation is still closing. Try again in a moment.'), { code: 'STILL_CLOSING' });
       const record = records[id];
-      if (!record) throw Error('There is no hobkin with that id.');
+      if (!record) throw Error('There is no Hobkin with that id.');
       if (record.state === 'ended') {
         if (this.ending.has(id) || this.#heldTurns(id).length) throw Object.assign(Error('The previous turn has not released this conversation.'), { code: 'STILL_CLOSING' });
         requireRoom(records);
@@ -1714,7 +1714,7 @@ export class Hobkins {
     };
     if (ended.run) {
       this.readyRuns.delete(ended.run);
-      const stop = { source: 'user', reason: 'The user ended this hobkin.' };
+      const stop = { source: 'user', reason: 'The user ended this Hobkin.' };
       if (active) {
         // End has already committed. Cleanup belongs only to its captured controller and committed ended revision.
         const stopped = await this.runtime.cancelExactRun(ended.run, active, stop, (run, state) => {
@@ -1735,17 +1735,17 @@ export class Hobkins {
     try {
       if (readCanvases(this.root)[id]?.open) closeCanvas(this.root, id);
     } catch {
-      // The window stops drawing an ended hobkin's canvas either way.
+      // The window stops drawing an ended Hobkin's canvas either way.
     }
     fence.reusable = true;
     return { ok: true };
   }
 
   /**
-   * Changes the model or thinking level a hobkin works on. It is saved as a Pi engine for every later turn, so one that
+   * Changes the model or thinking level a Hobkin works on. It is saved as a Pi engine for every later turn, so one that
    * waits starts its next turn with it, and only what changed is passed to the turn in flight, which takes it from its
    * next step (`HobkinRuntime.changeRun`). A turn that ends meanwhile leaves the change for the next one and says why it
-   * did not take it. A hobkin on Claude Code moves among Claude Code's own (`changeClaudeEngine`).
+   * did not take it. A Hobkin on Claude Code moves among Claude Code's own (`changeClaudeEngine`).
    */
   async changeEngine(id, change) {
     const state = await this.runtime.state();
@@ -1757,7 +1757,7 @@ export class Hobkins {
     const turn = record.state === 'working' && record.run ? state.runs[record.run] : null;
     // What it works on now: the turn in flight's, which a change may have moved, else what its next turn would start with.
     const now = turn?.status === 'running' ? { model: turn.model, effort: turn.effort } : this.binding(record.engine);
-    if (!asked.model && !now.model) throw Error('Name the model too: this hobkin has no model of its own yet.');
+    if (!asked.model && !now.model) throw Error('Name the model too: this Hobkin has no model of its own yet.');
     const engine = engineOf({ kind: 'pi', model: asked.model ?? now.model, effort: asked.effort ?? now.effort }, record);
 
     const run = await this.saveEngine(id, engine);
@@ -1770,7 +1770,7 @@ export class Hobkins {
   }
 
   /**
-   * A hobkin on Claude Code moves to another of Claude Code's models or levels (079-claude-code-commands). It is saved
+   * A Hobkin on Claude Code moves to another of Claude Code's models or levels (079-claude-code-commands). It is saved
    * for every later turn, which the host starts with them, and the turn in flight takes what changed through Claude
    * Code's control channel. Claude Code's own default level is the settings', which only a turn's start reads.
    */
@@ -1790,7 +1790,7 @@ export class Hobkins {
   }
 
   /**
-   * A hobkin on Antigravity CLI moves to another Antigravity model or thinking level (`092-antigravity-cli`).
+   * A Hobkin on Antigravity CLI moves to another Antigravity model or thinking level (`092-antigravity-cli`).
    * Saved for every later turn, and pushed live to the turn in flight via ACP `session/set_config_option`.
    */
   async changeAntigravityEngine(record, { model, effort } = {}) {
@@ -1808,7 +1808,7 @@ export class Hobkins {
     return { engine, turn: await this.passToTurn(run, passed, { model: turn?.model ?? null, effort: turn?.effort ?? null }) };
   }
 
-  /** Saves what a hobkin works on for every later turn. Answers with its turn in flight, or null while it waits. */
+  /** Saves what a Hobkin works on for every later turn. Answers with its turn in flight, or null while it waits. */
   async saveEngine(id, engine) {
     const saved = await this.change(hobkins => {
       const current = hobkins[id];
@@ -1817,7 +1817,7 @@ export class Hobkins {
       current.lifecycleRevision = randomUUID();
       return { run: current.state === 'working' ? current.run : null };
     });
-    if (!saved) throw Error('That hobkin has ended.');
+    if (!saved) throw Error('That Hobkin has ended.');
     return saved.run;
   }
 
@@ -1841,16 +1841,16 @@ export class Hobkins {
       Object.assign(current, { title: name, titleBy: 'user', lifecycleRevision: randomUUID() });
       return current;
     });
-    if (!record) throw Error('That hobkin has ended.');
+    if (!record) throw Error('That Hobkin has ended.');
     return summaryOf(record);
   }
 
   /**
-   * The hobkins named only by their first message, with the words a better title is made from: what the user first
+   * The Hobkins named only by their first message, with the words a better title is made from: what the user first
    * asked, and what it first answered, once it has. One the user named, or that has a title already, is not listed.
    */
   async toTitle() {
-    // The host asks every few seconds, and most of the time no hobkin is still named by its first message.
+    // The host asks every few seconds, and most of the time no Hobkin is still named by its first message.
     const index = await this.runtime.runIndex?.();
     if (index?.toTitle === false) return [];
     const state = await this.runtime.state();
@@ -1865,7 +1865,7 @@ export class Hobkins {
       });
   }
 
-  /** A title made for it, taken once and only while its name is still its first message's. Answers with the hobkin as it is now. */
+  /** A title made for it, taken once and only while its name is still its first message's. Answers with the Hobkin as it is now. */
   async retitle(id, title) {
     live(await this.runtime.state(), id);
     const name = named(title);
@@ -1875,12 +1875,12 @@ export class Hobkins {
       if (name && current.titleBy === 'message') Object.assign(current, { title: name, titleBy: 'agent', lifecycleRevision: randomUUID() });
       return current;
     });
-    if (!record) throw Error('That hobkin has ended.');
+    if (!record) throw Error('That Hobkin has ended.');
     return summaryOf(record);
   }
 
   /**
-   * The window says this hobkin's page is on screen, so its next message may come soon. One that waits on Pi gets its
+   * The window says this Hobkin's page is on screen, so its next message may come soon. One that waits on Pi gets its
    * process started ahead of that turn, or the one kept for it kept for another ten idle minutes (`warm`). A working one
    * and one on Claude Code start nothing.
    */
@@ -1891,7 +1891,7 @@ export class Hobkins {
   }
 
   /**
-   * What Pi offers this hobkin's own session as slash commands: its turn in flight's process, or while it waits the
+   * What Pi offers this Hobkin's own session as slash commands: its turn in flight's process, or while it waits the
    * process kept for its next turn (`keptCommands`), which its page starts. None while no process holds it; asking
    * starts nothing.
    */
@@ -1919,7 +1919,7 @@ export class Hobkins {
     return { ok: true };
   }
 
-  /** The hobkin and its turns, oldest first, from the runs that were its turns. */
+  /** The Hobkin and its turns, oldest first, from the runs that were its turns. */
   async read(id) {
     const state = await (this.runtime.document?.() ?? this.runtime.state());
     const record = live(state, id);
@@ -1953,7 +1953,7 @@ export class Hobkins {
   }
 
   /**
-   * The main agent's message to a durable hobkin, through its `client` tool. While it waits the words start its next
+   * The main agent's message to a durable Hobkin, through its `client` tool. While it waits the words start its next
    * turn; while it works they are delivered mid-turn when its runner supports it (`run` names that turn) or wait for
    * the turn in flight to end (`run` is null). `queued` says no new turn was started.
    */
@@ -1962,12 +1962,12 @@ export class Hobkins {
     return { started: sent.started, queued: !sent.started, run: sent.run };
   }
 
-  /** Who the main agent can message: every durable hobkin, newest first. */
+  /** Who the main agent can message: every durable Hobkin, newest first. */
   async reach() {
     return { hobkins: await this.reachFrom(null) };
   }
 
-  /** Who a sender can reach: the main hobkin and every other durable hobkin, each with whether it works or waits. */
+  /** Who a sender can reach: the main Hobkin and every other durable Hobkin, each with whether it works or waits. */
   async reachFrom(self) {
     const others = hobkinSummaries(await this.runtime.state())
       .filter(record => record.id !== self)
@@ -2010,7 +2010,7 @@ export class Hobkins {
         if (to !== 'main') {
           if (typeof to !== 'string' || !Object.hasOwn(hobkins, to)) return { refused: NO_SUCH };
           if (hobkins[to].compute) return { refused: 'Only the user window can send turns with this external compute grant.' };
-          if (hobkins[to].state === 'ended') return { refused: 'Nothing was sent: that hobkin has ended.' };
+          if (hobkins[to].state === 'ended') return { refused: 'Nothing was sent: that Hobkin has ended.' };
         }
         state.hobkinMail ??= {};
         const title = to === 'main' ? MAIN_TITLE : hobkins[to].title;
@@ -2032,7 +2032,7 @@ export class Hobkins {
     }
   }
 
-  /** True when a working durable hobkin has a ready mid-turn injection channel on its active run. */
+  /** True when a working durable Hobkin has a ready mid-turn injection channel on its active run. */
   canSteer(record) {
     if (record?.state !== 'working' || !record.run || record.compute) return false;
     if (typeof this.runner?.messageCheck !== 'function') return false;
@@ -2097,7 +2097,7 @@ export class Hobkins {
         if (/not running|has finished/.test(String(error?.message ?? '')) && this.records[to]?.state === 'waiting') continue;
         break;
       }
-      // Remove from durable mail only once the active run accepted it, while holding the per-hobkin lock so post-turn
+      // Remove from durable mail only once the active run accepted it, while holding the per-Hobkin lock so post-turn
       // delivery never replays the same message.
       await this.change((_, state) => {
         delete state.hobkinMail?.[mail.id];
@@ -2110,8 +2110,8 @@ export class Hobkins {
   }
 
   /**
-   * Delivers waiting messages to durable hobkins, oldest first: a waiting hobkin starts its next turn with the oldest
-   * one, while a working hobkin whose runner exposes a ready mid-turn channel receives each message in flight framed
+   * Delivers waiting messages to durable Hobkins, oldest first: a waiting Hobkin starts its next turn with the oldest
+   * one, while a working Hobkin whose runner exposes a ready mid-turn channel receives each message in flight framed
    * as `<hobkin-message>`. Runners without mid-turn injection keep messages queued until the turn ends.
    */
   async deliver(only) {
@@ -2133,7 +2133,7 @@ export class Hobkins {
    */
   forMain() {
     const waiting = Object.values(this.mail).filter(mail => mail.to === 'main').sort((a, b) => a.n - b.n);
-    // The folder its sender works in goes with each, so the main agent never takes one project's hobkin for another's.
+    // The folder its sender works in goes with each, so the main agent never takes one project's Hobkin for another's.
     const folderOf = from => (from.kind === 'hobkin' && this.records[from.id]?.cwd ? { cwd: this.records[from.id].cwd } : {});
     const taken = [];
     for (const mail of waiting) {
@@ -2152,7 +2152,7 @@ export class Hobkins {
   }
 
   /**
-   * The durable hobkin whose turn runs with this token, `{ id, title }`, or null: a token no turn holds, or a hobkin that
+   * The durable Hobkin whose turn runs with this token, `{ id, title }`, or null: a token no turn holds, or a Hobkin that
    * has ended. The run also identifies the particular turn, even when the shell token is reused. The client's host names who asks with it, as `hobkin review` reaches it (086-review-rework).
    */
   turnOf(token) {
@@ -2183,7 +2183,7 @@ export class Hobkins {
     try {
       answerTell(this.root, id, answer);
     } catch {
-      // The command then says hobkin did not answer.
+      // The command then says Hobkin did not answer.
     }
   }
 
@@ -2200,7 +2200,7 @@ export class Hobkins {
     const origin = record.count ?? `turn:${turn.run}`;
     const sent = await this.send({ kind: 'hobkin', id: turn.id, title: record.title }, origin, request.to, request.text);
     const arrives = sent.to === 'main'
-      ? (this.runtime.mainFree ? 'The main hobkin hears it now, in a turn of its own.' : 'The main hobkin is busy, so it hears it as soon as its turn ends.')
+      ? (this.runtime.mainFree ? 'The main Hobkin hears it now, in a turn of its own.' : 'The main Hobkin is busy, so it hears it as soon as its turn ends.')
       : sent.started
         ? 'It started a turn there now.'
         : sent.steered
@@ -2210,7 +2210,7 @@ export class Hobkins {
   }
 
   /**
-   * What `hobkin memory` asked from a turn's shell (057-shared-memory), each answered once as the hobkin its token
+   * What `hobkin memory` asked from a turn's shell (057-shared-memory), each answered once as the Hobkin its token
    * names, with private memories, while that turn runs. The folder is looked in only once a command has made it.
    */
   takeMemoryRequests() {
@@ -2229,12 +2229,12 @@ export class Hobkins {
       try {
         answerRequest(this.root, MEMORY_REQUESTS, id, answer);
       } catch {
-        // The command then says hobkin did not answer.
+        // The command then says Hobkin did not answer.
       }
     }
   }
 
-  /** Each tick: what `hobkin tell` and `hobkin memory` asked, then messages for durable hobkins that wait. Trouble costs this tick only. */
+  /** Each tick: what `hobkin tell` and `hobkin memory` asked, then messages for durable Hobkins that wait. Trouble costs this tick only. */
   async tick() {
     try {
       await this.reconcileCompute();
@@ -2309,7 +2309,7 @@ export class Hobkins {
     return Promise.all([...this.ending.values(), ...Array.from(this.macTurns.values(), turn => turn.work)]);
   }
 
-  /** hobkin is closing, so every process kept for a hobkin's next turn closes. Resolves once they have exited. */
+  /** Hobkin is closing, so every process kept for a Hobkin's next turn closes. Resolves once they have exited. */
   closeKept() {
     for (const turn of this.macTurns.values()) turn.controller.abort();
     return Promise.all([...Object.values(this.records).map(record => closeKept(record.sessionFile)),

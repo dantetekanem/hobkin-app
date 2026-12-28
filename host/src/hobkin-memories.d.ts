@@ -1,7 +1,7 @@
 /**
- * The parts of hobkin's memories (057-shared-memory) the host and its tests call, typed here because hobkin ships plain
+ * The parts of Hobkin's memories (057-shared-memory) the host and its tests call, typed here because Hobkin ships plain
  * JavaScript. Each answer is in the shapes of `shared/protocol/memory.ts`, and the host reads it without trust, so it is
- * `unknown` here. A hobkin from before has none of these files. hobkin stays the owner of all of it.
+ * `unknown` here. A Hobkin from before has none of these files. Hobkin stays the owner of all of it.
  */
 
 declare module 'hobkin/src/cli/memory-window.mjs' {

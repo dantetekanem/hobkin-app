@@ -86,7 +86,7 @@ export function satellitesOf(children: readonly RunChild[], room: number): { sho
   return { shown: children.filter((child) => picked.has(child)), more: children.length - picked.size }
 }
 
-/** The hue hobkin's own helpers' faces take after: near its yellow eyes. */
+/** The hue Hobkin's own helpers' faces take after: near its yellow eyes. */
 export const HOBKIN_HUE = 70
 
 const NONE: readonly RunChild[] = []

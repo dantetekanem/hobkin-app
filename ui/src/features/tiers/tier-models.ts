@@ -4,7 +4,7 @@ import { CLAUDE_CODE, CLAUDE_LEVELS, claudeModelOf } from '#shared/tiers/claude-
 import { AGY_SLOT_MODEL_PATTERN, AGY_SLOT_NEEDS_TEAMS, TIER_IDS, clampEffort, type AgySlotCapability, type Effort, type HostTiers, type ModelChoice, type TierId, type TierModel } from '#shared/tiers/tiers.ts'
 
 /**
- * The models a tier offers hobkin beside its own (101-model-routing), as the Models window edits them. Pure rules, so
+ * The models a tier offers Hobkin beside its own (101-model-routing), as the Models window edits them. Pure rules, so
  * they are tested without a window or a host.
  */
 
@@ -29,7 +29,7 @@ export function tierModel(choice: ModelChoice, effort: Effort): TierModel {
   return { engine: 'pi', model: choice.id, effort: level }
 }
 
-/** A card's own model, by the same id, or nothing while hobkin has not said what it runs with. */
+/** A card's own model, by the same id, or nothing while Hobkin has not said what it runs with. */
 export interface Own {
   model: string | null
   effort: Effort | null

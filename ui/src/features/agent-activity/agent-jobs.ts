@@ -15,20 +15,20 @@ import { sampleStart } from './use-agent-activity.ts'
 
 /**
  * What one agent's lines read (`AgentLines.tsx`), the same for every agent: the jobs its steps, helpers and teams agents
- * are kept under. A run has one, its own id. hobkin's main agent has one too, `MAIN_ACTIVITY`. A durable hobkin has a run
+ * are kept under. A run has one, its own id. Hobkin's main agent has one too, `MAIN_ACTIVITY`. A durable Hobkin has a run
  * for each of its turns, `hobkin:<id>:<n>`, and its lines read every one the host still holds anything of, so what it
- * did in a turn that ended stays on its page. Its schedules belong to the hobkin itself and are read as its own (056).
+ * did in a turn that ended stays on its page. Its schedules belong to the Hobkin itself and are read as its own (056).
  */
 
 const TURN = /^hobkin:([0-9a-f]{8}):(\d+)$/
 
-/** The turn's number when `job` is one of this hobkin's turns, else null. */
+/** The turn's number when `job` is one of this Hobkin's turns, else null. */
 function turnOf(job: string, hobkin: string): number | null {
   const match = TURN.exec(job)
   return match?.[1] === hobkin ? Number(match[2]) : null
 }
 
-/** This hobkin's turns the host holds steps, helpers or teams agents of, each with its number. */
+/** This Hobkin's turns the host holds steps, helpers or teams agents of, each with its number. */
 function heldTurns(snapshot: WireSnapshot, hobkin: string): Map<string, number> {
   const turns = new Map<string, number>()
   const held = [snapshot.jobActivity as JobActivity | undefined, snapshot.jobChildren, snapshot.teamsAgents]
@@ -153,7 +153,7 @@ const tasksAcross = (lists: Lists): readonly AgentTask[] => tasksOf(together(lis
 const skillsAcross = (lists: Lists): readonly string[] => skillsOf(together(lists))
 
 /**
- * The agent's tasks, read from all its jobs in the order it took them: a durable hobkin keeps one conversation, so a task
+ * The agent's tasks, read from all its jobs in the order it took them: a durable Hobkin keeps one conversation, so a task
  * made in one turn and done in a later one reads as done. Kept as they are until a task changes.
  */
 export function useJobsTasks(jobs: readonly string[]): readonly AgentTask[] {
@@ -185,7 +185,7 @@ function sampleHelpers(jobs: readonly string[]): readonly RunChild[] {
 }
 
 /**
- * The helpers hobkin started for any of the agent's jobs, the newest job's first: the host's for a live window, the
+ * The helpers Hobkin started for any of the agent's jobs, the newest job's first: the host's for a live window, the
  * sample's before a host has answered. Kept while they say the same, so a helper that moves draws only this.
  */
 export function useJobsHelpers(jobs: readonly string[]): readonly RunChild[] {

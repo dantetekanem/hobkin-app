@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import type { ArtPoint } from './pets.ts'
 
-/** The 18 moods of hobkin's face. Same names as `src/cli/face.mjs` in hobkin. */
+/** The 18 moods of Hobkin's face. Same names as `src/cli/face.mjs` in Hobkin. */
 export const MOODS = [
   'idle',
   'hello',

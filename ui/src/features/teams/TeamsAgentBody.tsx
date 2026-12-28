@@ -16,7 +16,7 @@ import { runsOnFull, runsOnWords } from './runs-on.ts'
  * between it and the run. Controls in a custom window belong to the navigator, not this transcript.
  */
 
-/** Its face: a running one moves, a queued one waits faint, one hobkin lost track of is grey, and an ended one wears its mark. */
+/** Its face: a running one moves, a queued one waits faint, one Hobkin lost track of is grey, and an ended one wears its mark. */
 export function TeamsFace({ agent, hue, size = 14 }: { agent: ShownTeamsAgent; hue: number; size?: number }) {
   const running = agent.state === 'running'
   return (
@@ -44,7 +44,7 @@ export function faceHue(hue: number, name: string): number {
 
 const SECTION = 'mb-1.5 text-[11.5px] font-medium tracking-[0.01em] text-muted-foreground'
 
-/** Everything hobkin has of one agent, top to bottom. */
+/** Everything Hobkin has of one agent, top to bottom. */
 export function TeamsAgentBody({ agent, hue, runName, now }: { agent: ShownTeamsAgent; hue: number; runName: string; now: number }) {
   const models = useModelChoices()
   const { note } = standing(agent, now)
@@ -58,7 +58,7 @@ export function TeamsAgentBody({ agent, hue, runName, now }: { agent: ShownTeams
     const seenAt = (id: string) => kept.find((step) => step.id === id)?.at
     return kept.length ? exchangeOf(kept, [], { seenAt, ended: settled }) : []
   }, [agent.steps, settled])
-  // A step's time is the one hobkin read for it from the agent's session.
+  // A step's time is the one Hobkin read for it from the agent's session.
   const timeOf = (id: string) => {
     const at = agent.steps?.find((step) => step.id === id)?.at
     return at === undefined ? undefined : { seen: at }
@@ -76,7 +76,7 @@ export function TeamsAgentBody({ agent, hue, runName, now }: { agent: ShownTeams
           {/* The tier, model and thinking level it runs on, as far as its records say. The whole model is on hover. */}
           {runsOn.length ? <p title={runsOnFull(agent)} className="text-muted-foreground">{runsOn.join(' · ')}</p> : null}
           <p className="text-muted-foreground tabular-nums">
-            Started {startText(agent, now) || 'at a time hobkin did not see'}
+            Started {startText(agent, now) || 'at a time Hobkin did not see'}
             {ended ? ` · ${agent.state === 'done' ? 'finished' : 'failed'} ${ended}` : ''}
           </p>
           {MEANING[agent.state] ? <p className="mt-0.5 text-[12px] text-muted-foreground">{MEANING[agent.state].replace(/^./, (first) => first.toUpperCase())}.</p> : null}
@@ -133,10 +133,10 @@ export function TeamsAgentBody({ agent, hue, runName, now }: { agent: ShownTeams
       {!kept.steps && !kept.messages ? (
         <p className="text-[13px] text-muted-foreground">
           {agent.from === 'claude'
-            ? 'hobkin has nothing more of its work to show yet: Claude Code has sent none of its steps.'
+            ? 'Hobkin has nothing more of its work to show yet: Claude Code has sent none of its steps.'
             : agent.from === 'antigravity'
-              ? 'hobkin has nothing more of its work to show yet: Antigravity has written no steps for this subagent yet.'
-              : 'hobkin has nothing more of its work to show: pi-extended-teams kept no session or messages of it that hobkin can read.'}
+              ? 'Hobkin has nothing more of its work to show yet: Antigravity has written no steps for this subagent yet.'
+              : 'Hobkin has nothing more of its work to show: pi-extended-teams kept no session or messages of it that Hobkin can read.'}
         </p>
       ) : null}
     </div>

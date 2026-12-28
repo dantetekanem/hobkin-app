@@ -23,7 +23,7 @@ export interface HostArguments {
 
 export const USAGE = [
   'Usage: bun host/src/main.ts [--home <folder>] [--live] [--dev] [--signed-out] [--github] [--simulate-new-mac] [--port <number>] [--origin <url>]',
-  '  --home <folder>  the hobkin home to open. Default: .dev-home in this repository, never ~/.hobkin',
+  '  --home <folder>  the Hobkin home to open. Default: .dev-home in this repository, never ~/.hobkin',
   '  --live           use the real model. Default: a scripted model that spends nothing',
   '  --dev            serve the development UI at http://127.0.0.1:5187 on port 5188',
   '  --signed-out     with the scripted model, start with no provider connected',

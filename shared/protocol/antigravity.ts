@@ -1,6 +1,6 @@
 /**
- * Antigravity CLI (`agy`) on this Mac, and how hobkin's other agents use it (`092-antigravity-cli`).
- * The main chat always runs on Pi. Work runs, delegated jobs, routines and durable hobkins may run
+ * Antigravity CLI (`agy`) on this Mac, and how Hobkin's other agents use it (`092-antigravity-cli`).
+ * The main chat always runs on Pi. Work runs, delegated jobs, routines and durable Hobkins may run
  * through `agy acp` (Agent Client Protocol v1 over stdio JSON-RPC) instead.
  */
 
@@ -81,7 +81,7 @@ export const ANTIGRAVITY_ACP_MODE: Record<AntigravityPermission, string> = {
 export const ANTIGRAVITY_MODEL_PATTERN = /^(?:default|[a-z0-9][a-z0-9._-]{0,127})$/
 
 export interface AntigravitySettings {
-  /** hobkin's other agents run on Antigravity CLI instead of Pi. */
+  /** Hobkin's other agents run on Antigravity CLI instead of Pi. */
   enabled: boolean
   /** Which of them: Work runs, delegated jobs (`hobkin session`), and routines. */
   kinds: Record<AntigravityAgentKind, boolean>

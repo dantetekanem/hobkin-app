@@ -56,7 +56,7 @@ test('a lock nobody wrote down waits until it goes stale, even beside the record
   const child = await holder(t, directory);
   child.kill('SIGTERM');
   await once(child, 'exit');
-  // Made by a process that died before it wrote itself down, or by an older hobkin.
+  // Made by a process that died before it wrote itself down, or by an older Hobkin.
   rmSync(`${directory}.lock`, { recursive: true, force: true });
   mkdirSync(`${directory}.lock`);
 

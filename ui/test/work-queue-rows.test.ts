@@ -20,7 +20,7 @@ const row = (key: string, grade: Grade, skipped = false, slug = 'storefront'): Q
 
 const keys = (rows: readonly QueueRow[]) => rows.map(({ key }) => key)
 
-test('a long queue shows its first five rows in hobkin order, every P0 among them, and says how many it holds back', () => {
+test('a long queue shows its first five rows in Hobkin order, every P0 among them, and says how many it holds back', () => {
   const queue = [row('a', 'P1'), row('b', 'P1'), row('c', 'P2'), row('d', 'P2'), row('e', 'P3'), row('urgent', 'P0'), row('f', 'P3'), row('g', 'P3'), row('skipped', 'P2', true)]
   const shut = queueInSight(queue, false)
   assert.deepEqual(keys(shut.rows), ['a', 'b', 'c', 'd', 'e', 'urgent'], 'the P0 stays visible after the first five turns')
@@ -56,7 +56,7 @@ test('blocked P0s fill only space left by runnable rows and never extend the pre
   assert.deepEqual(keys(queueInSight(queue, true).rows), [...keys(runnable), ...keys(blocked), 'skipped'])
 })
 
-test("Start now says what hobkin said, and a refusal names the row it was for and keeps hobkin's reason", () => {
+test("Start now says what Hobkin said, and a refusal names the row it was for and keeps Hobkin's reason", () => {
   const started = 'Queued Tighten the checkout tests to start at once. It starts now as one extra worker.'
   assert.deepEqual(startNowLine('Tighten the checkout tests', { tone: 'done', text: started }), { tone: 'done', text: started })
   assert.deepEqual(startNowLine('Tighten the checkout tests', { tone: 'done', text: '' }), { tone: 'done', text: 'Tighten the checkout tests: asked to start at once.' })

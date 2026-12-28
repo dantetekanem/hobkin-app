@@ -10,7 +10,7 @@ You are splitting one change into a stack. The change is too big to review at a 
 - Branch: {{branch}}
 - {{pull}}
 
-The head above is where hobkin saw the change last. Read the change as it is now, with git, and use the head you find. If it has moved, say so in your report.
+The head above is where Hobkin saw the change last. Read the change as it is now, with git, and use the head you find. If it has moved, say so in your report.
 
 ## The job
 
@@ -27,7 +27,7 @@ These are aims. You may miss one when the code gives you no clean seam, but say 
 
 Make a git worktree for yourself, from the commit the change starts from. Work only there. Never work in the user's working folder, and never on the original branch.
 
-Make one branch for each layer, each built on the one below. Give each layer a title that says what it does, with no number in it: hobkin shows each layer's place in the stack itself. Name them so the order is plain, for example `stack/<short-name>/1-<what>`, `stack/<short-name>/2-<what>`.
+Make one branch for each layer, each built on the one below. Give each layer a title that says what it does, with no number in it: Hobkin shows each layer's place in the stack itself. Name them so the order is plain, for example `stack/<short-name>/1-<what>`, `stack/<short-name>/2-<what>`.
 
 ## The proof
 
@@ -60,7 +60,7 @@ fetch it from {{host}} with git
 <!-- no pull -->
 It is not a pull request.
 <!-- own -->
-This is hobkin's own finished change, for the project `{{project}}`. Register each layer's branch so Work lists the layers. For each one, from the bottom up, pipe `{ "title": "...", "branch": "<branch>", "state": "branch", "summary": "...", "proof": "...", "stack": "<one line saying what this is a stack of>" }` to `hobkin work item {{project}}`, with the summary saying what the layer holds and the proof saying which tests ran and what they showed. Put the same `stack` line on every layer, such as the pull request's number and title. If hobkin cannot take it, say why and leave the layers as local branches.
+This is Hobkin's own finished change, for the project `{{project}}`. Register each layer's branch so Work lists the layers. For each one, from the bottom up, pipe `{ "title": "...", "branch": "<branch>", "state": "branch", "summary": "...", "proof": "...", "stack": "<one line saying what this is a stack of>" }` to `hobkin work item {{project}}`, with the summary saying what the layer holds and the proof saying which tests ran and what they showed. Put the same `stack` line on every layer, such as the pull request's number and title. If Hobkin cannot take it, say why and leave the layers as local branches.
 <!-- mine -->
 This is the user's own pull request. Register each layer's branch so Work lists the layers. For each one, from the bottom up, pipe `{ "title": "...", "branch": "<branch>", "state": "branch", "summary": "...", "proof": "...", "stack": "<one line saying what this is a stack of>" }` to `hobkin work item <project>`, with the summary saying what the layer holds and the proof saying which tests ran and what they showed. Put the same `stack` line on every layer, such as the pull request's number and title. Use the Work project for this repository. If this repository is not a Work project, say so, and the layers stay local branches.
 <!-- other -->

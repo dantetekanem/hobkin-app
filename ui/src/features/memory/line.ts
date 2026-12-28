@@ -8,5 +8,5 @@ export function lineWords(undo: LineUndo | undefined): string | null {
   if (!undo) return null
   if (undo.state === 'sending') return 'Undoing…'
   if (undo.state === 'undone') return 'Undone.'
-  return `Not undone: ${undo.reason ?? 'hobkin did not say why.'}`
+  return `Not undone: ${undo.reason ?? 'Hobkin did not say why.'}`
 }

@@ -9,7 +9,7 @@ import { useScheduleList } from '../src/features/schedules/use-schedules.ts'
 const liveSchedule: AgentSchedule = {
   id: 'live-1',
   owner: { kind: 'main' },
-  ownerTitle: 'hobkin',
+  ownerTitle: 'Hobkin',
   name: 'Reopen Change Review Lab',
   does: 'wake',
   note: 'Restart the two paused agents.',
@@ -20,7 +20,7 @@ const liveSchedule: AgentSchedule = {
 const endedDone: AgentSchedule = {
   id: 'ended-1',
   owner: { kind: 'main' },
-  ownerTitle: 'hobkin',
+  ownerTitle: 'Hobkin',
   name: 'Verify Hushlings House',
   does: 'wake',
   note: 'Already woke once.',
@@ -31,7 +31,7 @@ const endedDone: AgentSchedule = {
 const endedExpired: AgentSchedule = {
   id: 'ended-2',
   owner: { kind: 'main' },
-  ownerTitle: 'hobkin',
+  ownerTitle: 'Hobkin',
   name: 'Expired Quota Check',
   does: 'shell',
   command: 'echo ok',

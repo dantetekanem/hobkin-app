@@ -1,6 +1,6 @@
 import type { LudicrousArea, LudicrousState } from '#shared/protocol/ludicrous.ts'
 
-/** A run that builds, for the page with no host, as the YOLO page has its sample. Nothing in it reaches hobkin. */
+/** A run that builds, for the page with no host, as the YOLO page has its sample. Nothing in it reaches Hobkin. */
 
 const area = (id: string, name: string, depends: string[], agents: number, done: number, total: number, open = true): LudicrousArea => ({
   id, name, depends, open, done: false, steps: { done, total }, agents, leader: open,

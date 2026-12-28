@@ -229,7 +229,7 @@ test('every run that is not working changes nothing', async t => {
   assert.deepEqual(h.asked, []);
 });
 
-/** hobkin with durable hobkins whose turns run in a stand-in that hands the runtime a process handle, as the real one does. */
+/** Hobkin with durable Hobkins whose turns run in a stand-in that hands the runtime a process handle, as the real one does. */
 async function hobkinsFixture(t, tierModel) {
   const root = folder(t);
   const config = initialize(root, { cwd: root, now: '2026-01-01T00:00:00Z' });
@@ -262,7 +262,7 @@ async function hobkinsFixture(t, tierModel) {
 }
 const engineOf = async (app, id) => (await app.hobkins.read(id)).hobkin.engine;
 
-test('a waiting hobkin saves the change, and its next turn starts with it', async t => {
+test('a waiting Hobkin saves the change, and its next turn starts with it', async t => {
   const h = await hobkinsFixture(t);
   const { id } = await h.app.hobkins.start({ cwd: h.project, engine: { kind: 'pi', model: 'test/model', effort: 'medium' } });
   assert.deepEqual(await h.app.hobkins.changeEngine(id, { effort: 'high' }), { engine: { kind: 'pi', model: 'test/model', effort: 'high' }, turn: null });
@@ -315,7 +315,7 @@ test('a chat on an Astra tier can opt in without changing that tier for the next
   assert.notEqual(binding.effort, 'persistent');
 });
 
-test("a working hobkin's turn takes only what changed, and keeps the change for later turns", async t => {
+test("a working Hobkin's turn takes only what changed, and keeps the change for later turns", async t => {
   const h = await hobkinsFixture(t);
   const { id, run } = await h.app.hobkins.start({ text: 'Review it.', cwd: h.project, engine: { kind: 'pi', model: 'test/model', effort: 'medium' } });
   const call = await until(() => h.calls[0]);
@@ -340,7 +340,7 @@ test("a working hobkin's turn takes only what changed, and keeps the change for 
   next.end.resolve({ status: 'completed', text: 'Done.', cost: null });
 });
 
-test('a hobkin on Claude Code saves a Claude model and level, and its turn in flight takes them', async t => {
+test('a Hobkin on Claude Code saves a Claude model and level, and its turn in flight takes them', async t => {
   const h = await hobkinsFixture(t);
   const claude = await h.app.hobkins.start({ cwd: h.project, engine: { kind: 'claude' } });
   assert.deepEqual(await h.app.hobkins.changeEngine(claude.id, { effort: 'high' }), { engine: { kind: 'claude', effort: 'high' }, turn: null });
@@ -372,7 +372,7 @@ test('a hobkin on Claude Code saves a Claude model and level, and its turn in fl
   h.calls[1].end.resolve({ status: 'completed', text: 'Done.', cost: null });
 });
 
-test('an ended hobkin, nothing asked and an unknown level save nothing', async t => {
+test('an ended Hobkin, nothing asked and an unknown level save nothing', async t => {
   const h = await hobkinsFixture(t);
   const pi = await h.app.hobkins.start({ cwd: h.project, engine: { kind: 'pi', model: 'test/model', effort: 'medium' } });
   await assert.rejects(h.app.hobkins.changeEngine(pi.id, {}), /model, a thinking level or both/);

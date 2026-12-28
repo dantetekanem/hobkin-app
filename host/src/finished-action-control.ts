@@ -92,7 +92,7 @@ export function inspectFinishedAction(seat: FinishedActionSeat, request: Finishe
     : reply || action === 'rebase' ? `Send a request${mode.enabled && !project.paused ? ' to Work (subject to holds)' : ' only when unheld (Work-off or paused refuses this pinned request; offer it again once Work resumes)'}; no run is attested.`
     : action === 'merge-pr' ? 'Merge the PR on its own host; requires the existing checks and approval.'
     : action === 'merge' ? 'Merge locally at this head; requires existing landing checks.'
-    : action === 'decline' ? 'Say no to this Work item; hobkin learns from it. Its branch and PR stay as they are.'
+    : action === 'decline' ? 'Say no to this Work item; Hobkin learns from it. Its branch and PR stay as they are.'
     : 'Mark the Work item done (close without merging); its branch and PR stay as they are.'
   const repository = project.path ?? project.remote
   const title = row.title?.trim() ?? ''

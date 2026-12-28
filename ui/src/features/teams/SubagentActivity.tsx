@@ -24,7 +24,7 @@ interface SubagentActivityProps {
   owner?: string
   /** Its name, which the navigator's way back says. */
   name: string
-  /** Down from its input opens the navigator, so the heading says so. hobkin's mind has no input of its own. */
+  /** Down from its input opens the navigator, so the heading says so. Hobkin's mind has no input of its own. */
   keys?: boolean
   className?: string
 }
@@ -36,7 +36,7 @@ interface SubagentActivityProps {
  * and name, what it is doing, and chips for the model and level it runs on, its tier, how long it has been out and what
  * its context holds. Down from the agent's empty input, or a click on a row, opens the navigator floating over the page.
  *
- * A custom window can control its live pi-extended-teams agents; hobkin's own helpers share the list as they shared the
+ * A custom window can control its live pi-extended-teams agents; Hobkin's own helpers share the list as they shared the
  * header's lines. An agent with none draws nothing. It sits in the input's part, so it draws again only when what it
  * shows changes, never for a key typed in the input.
  */
@@ -118,7 +118,7 @@ const CONTEXT_CELL = 'col-start-7 flex'
 const CHIP =
   'inline-flex h-[22px] shrink-0 items-center gap-1 rounded-full bg-surface-2 px-2 font-heading text-[11.5px] font-medium whitespace-nowrap tabular-nums [&_svg]:size-3 [&_svg]:shrink-0'
 
-/** One part as a chip at its column's right, or nothing when hobkin does not know it. */
+/** One part as a chip at its column's right, or nothing when Hobkin does not know it. */
 function Chip({ icon: Icon, cell, shown, className, children }: { icon: LucideIcon; cell: string; shown: boolean; className?: string; children: ReactNode }) {
   return (
     <span className={cn(cell, 'justify-end', shown && 'pl-1.5')}>
@@ -132,7 +132,7 @@ function Chip({ icon: Icon, cell, shown, className, children }: { icon: LucideIc
   )
 }
 
-/** A teams tier says what kind of work it is: reading or writing. One of hobkin's tiers is only a level. */
+/** A teams tier says what kind of work it is: reading or writing. One of Hobkin's tiers is only a level. */
 function tierIcon(tier: string): LucideIcon {
   if (tier.startsWith('read')) return ScanSearch
   if (tier.startsWith('write')) return PencilLine
@@ -168,7 +168,7 @@ function Chips({ line }: { line: ActivityLine }) {
   )
 }
 
-/** Its face, as hobkin draws an agent: a running one moves, and an ended one wears its mark. */
+/** Its face, as Hobkin draws an agent: a running one moves, and an ended one wears its mark. */
 function AgentFace({ agent, hue }: { agent: ActivityAgent; hue: number }) {
   if (agent.kind === 'teams') return <TeamsFace agent={agent.teams} hue={hue} size={16} />
   return <ChildHood child={agent.helper} hue={agentHue(hue, agent)} size={16} />
@@ -305,20 +305,20 @@ interface StripProps {
   className?: string
 }
 
-/** A helper's own: how it stands and what it runs on. hobkin keeps none of its steps. */
+/** A helper's own: how it stands and what it runs on. Hobkin keeps none of its steps. */
 function HelperBody({ child, hue }: { child: RunChild; hue: number }) {
   return (
     <div className="flex items-start gap-3 text-[13px] leading-snug">
       <ChildHood child={child} hue={hue} size={30} />
       <div className="min-w-0 flex-1">
         <p>{describeChild(child)}.</p>
-        <p className="mt-2 text-muted-foreground">One of hobkin's own helpers. hobkin keeps none of a helper's steps, so there is nothing more of its work to show.</p>
+        <p className="mt-2 text-muted-foreground">One of Hobkin's own helpers. Hobkin keeps none of a helper's steps, so there is nothing more of its work to show.</p>
       </div>
     </div>
   )
 }
 
-/** Where hobkin read a subagent from, and that it only shows it. */
+/** Where Hobkin read a subagent from, and that it only shows it. */
 function sourceNote(agent: ShownTeamsAgent): string {
   if (agent.from === 'claude') return 'From Claude Code’s own stream of the run.'
   if (agent.from === 'antigravity') return 'Read from Antigravity’s subagent transcript.'

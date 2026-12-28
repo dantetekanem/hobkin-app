@@ -2,7 +2,7 @@
 export const MAP_PLACES = 8
 
 /**
- * What the Work map draws for `capacity`, how many agents hobkin may run at once, with `running` of them running:
+ * What the Work map draws for `capacity`, how many agents Hobkin may run at once, with `running` of them running:
  * every running agent, then a free worker for each free place while the map has fewer than eight places, and when
  * free workers remain past that, one row that counts them (`more`). `places` is every row the map lays out.
  */

@@ -46,7 +46,7 @@ export function projectHome(model: HomeModel, board: WidgetsState): HomeProjecti
         const value = board.values[widget.id]
         summary = board.running.includes(widget.id) ? 'Running' : value?.error ? 'Error' : value?.bodyAt ?? null
         if (value?.body?.view === 'list') entries = value.body.rows.map((result, index) => ({id:`${widget.id}:${index}`,title:result.title,actions:result.url ? [{label:'Open',destination:'external:human'}] : []}))
-        if (value?.error) entries.push({id:`${widget.id}:repair`,title:'Ask hobkin',actions:[{label:'Ask hobkin',destination:'draft:unsent'}]})
+        if (value?.error) entries.push({id:`${widget.id}:repair`,title:'Ask Hobkin',actions:[{label:'Ask Hobkin',destination:'draft:unsent'}]})
         break
       }
       default: break
@@ -72,7 +72,7 @@ export function observedHome(owner: object): HomeProjection | undefined {
   const selectedCard=stage?.dataset.uiHomeSelected || null
   const suggestions = widgets.filter(node=>['ask-for-widget','board-problem'].includes(node.dataset.uiHomeWidget??'')).map(node=>{
     const id=node.dataset.uiHomeWidget!
-    return {id,kind:'suggestion',title:id==='ask-for-widget'?'Ask for a widget':'Board problem',summary:null,status:'available' as const,entries:[{id,title:id==='ask-for-widget'?'Ask for a widget':'Ask hobkin',actions:[{label:id==='ask-for-widget'?'Ask for a widget':'Ask hobkin',destination:'draft:unsent'}]}]}
+    return {id,kind:'suggestion',title:id==='ask-for-widget'?'Ask for a widget':'Board problem',summary:null,status:'available' as const,entries:[{id,title:id==='ask-for-widget'?'Ask for a widget':'Ask Hobkin',actions:[{label:id==='ask-for-widget'?'Ask for a widget':'Ask Hobkin',destination:'draft:unsent'}]}]}
   })
   return {...projection, selectedCard, sections:[...suggestions.filter(s=>s.id==='board-problem'), ...projection.sections.map(section=>{
     if (section.kind === 'stage' && selectedCard) {

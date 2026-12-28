@@ -53,11 +53,11 @@ const FADE_S = 0.2
  * is pressed on the frame, where the frame's keys read it as a key pressed in the canvas.
  *
  * Words the user selects in the drawing on screen are offered to the window's selection menu, placed where they sit in
- * the window; Comment takes them for the message box of the hobkin whose canvas it is, and the drawing lets them go
+ * the window; Comment takes them for the message box of the Hobkin whose canvas it is, and the drawing lets them go
  * (_specs/097-canvas-selection-comments).
  */
 export function LiveDrawing({ owner, url, title, revision, reloads, arrived, onOpenInBrowser }: {
-  /** Whose canvas it is: `main`, or a durable hobkin's id. A comment on words selected here goes to its message box. */
+  /** Whose canvas it is: `main`, or a durable Hobkin's id. A comment on words selected here goes to its message box. */
   owner: string
   url: string
   title: string | null

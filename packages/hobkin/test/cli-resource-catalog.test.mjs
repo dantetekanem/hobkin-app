@@ -164,11 +164,11 @@ test("nothing in a folder's .pi is listed", async t => {
   assert.ok(!existsSync(mark));
 });
 
-test("the folder's own context files leave out Pi's own and hobkin's directions", async t => {
+test("the folder's own context files leave out Pi's own and Hobkin's directions", async t => {
   const { agentDir, root } = folders(t);
   write(join(agentDir, 'settings.json'), '{}');
   write(join(agentDir, 'AGENTS.md'), 'Pi rules');
-  write(join(root, 'AGENTS.md'), "hobkin's directions");
+  write(join(root, 'AGENTS.md'), "Hobkin's directions");
   const work = join(root, 'work', 'project');
   write(join(work, 'CLAUDE.md'), 'Project rules');
   write(join(root, 'work', 'AGENTS.md'), 'Work rules');
@@ -179,7 +179,7 @@ test("the folder's own context files leave out Pi's own and hobkin's directions"
   const folderFiles = items.get('context:folder').paths.context;
   assert.ok(folderFiles.includes(join(work, 'CLAUDE.md')));
   assert.ok(folderFiles.includes(join(root, 'work', 'AGENTS.md')));
-  assert.ok(!folderFiles.includes(join(root, 'AGENTS.md')), "hobkin's directions never come in a second time");
+  assert.ok(!folderFiles.includes(join(root, 'AGENTS.md')), "Hobkin's directions never come in a second time");
   assert.ok(!folderFiles.includes(join(agentDir, 'AGENTS.md')), "Pi's AGENTS.md is context:pi, not the folder's");
   assert.deepEqual(items.get('context:pi').paths.context, [join(agentDir, 'AGENTS.md')]);
   assert.deepEqual((await buildCatalog({ agentDir, root })).items.find(item => item.id === 'context:folder').paths.context, []);
@@ -191,7 +191,7 @@ test('the catalog reads only the Pi folder it is given', async () => {
   }
 });
 
-test("hobkin's own instructions are named for each kind from the files its runs read", async t => {
+test("Hobkin's own instructions are named for each kind from the files its runs read", async t => {
   const { project } = folders(t);
   const catalog = await buildCatalog({ agentDir: join(project, 'empty-agent') });
   const files = kind => catalog.hobkin[kind].filter(part => part.path).map(part => part.path);

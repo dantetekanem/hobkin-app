@@ -17,7 +17,7 @@ function homeOf(root) {
   return upgraded ? dirname(dirname(dirname(root))) : root;
 }
 
-/** The home the user's hobkin runs on: `~/.hobkin`, or the folder `HOBKIN_HOME` names, compared by real path. */
+/** The home the user's Hobkin runs on: `~/.hobkin`, or the folder `HOBKIN_HOME` names, compared by real path. */
 export function isRealHome(root, { env = process.env, userHome = homedir() } = {}) {
   const named = env.HOBKIN_HOME ? [env.HOBKIN_HOME] : [];
   const realHomes = [join(userHome, '.hobkin'), ...named].map(actual);
@@ -25,7 +25,7 @@ export function isRealHome(root, { env = process.env, userHome = homedir() } = {
 }
 
 /**
- * Only the real home talks to hobkin's server. Any other home, such as one a test opens, never enrolls and never
+ * Only the real home talks to Hobkin's server. Any other home, such as one a test opens, never enrolls and never
  * sends usage or feedback, unless its caller hands over a fetch of its own.
  */
 export function talksToServer(root, { fetch } = {}) {

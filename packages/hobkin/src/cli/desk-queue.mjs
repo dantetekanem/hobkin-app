@@ -154,7 +154,7 @@ function readQueue(root) {
 const keptAsideLine = (name, now) => ({
   id: `notice:desk:${name}`,
   role: 'notice',
-  content: `The desk's file could not be read, so hobkin kept it as runtime/${name} and started the desk again. `
+  content: `The desk's file could not be read, so Hobkin kept it as runtime/${name} and started the desk again. `
     + 'Lines it held for the next digest may be in that file.',
   tone: 'critical',
   at: iso(now),
@@ -310,7 +310,7 @@ export function roomLine({ day, groups = [], landed = 0, now }) {
 }
 
 /**
- * The desk of one running hobkin. `route` takes the lines new to Chat on each refresh, `look` comes on each look for the user's return,
+ * The desk of one running Hobkin. `route` takes the lines new to Chat on each refresh, `look` comes on each look for the user's return,
  * and `markPosted` once the view that holds what was let go is saved. `waiting` reads what waits in `hobkin pending`, for the room line.
  */
 export class Desk {

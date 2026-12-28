@@ -12,11 +12,11 @@
 
 ## Outcome
 
-An agent in a session hobkin runs can say "carry on at 7:30" or "carry on in 30 minutes, to read the monitoring again", and end its turn. The run is neither finished nor failed. It waits with no Pi process and no place taken, and at its time hobkin starts it again on its own session with its own note. Its one report is filed when it really ends. On 2026-11-21 two deploy sessions that had to watch production for 30 minutes stopped on Pi's `task_wait`, and hobkin filed each as "The run failed: Pi did not finish a response (toolUse)". The user: "it was deployed".
+An agent in a session Hobkin runs can say "carry on at 7:30" or "carry on in 30 minutes, to read the monitoring again", and end its turn. The run is neither finished nor failed. It waits with no Pi process and no place taken, and at its time Hobkin starts it again on its own session with its own note. Its one report is filed when it really ends. On 2026-11-21 two deploy sessions that had to watch production for 30 minutes stopped on Pi's `task_wait`, and Hobkin filed each as "The run failed: Pi did not finish a response (toolUse)". The user: "it was deployed".
 
 ## Decisions
 
-- hobkin's way to wait is the `hobkin_wait` tool, with `minutes` (more than 0, at most 1440) or `at` (a 24-hour `HH:MM` clock time, the next one to come, in the user's time zone), and `note`, what to do then. hobkin loads it into the runs that can wait. It reaches the host over the run's own bridge (`bridge.mjs`), the same pipe Pi already talks on, so the run is known without an id of its own. The host answers with the time it will start again.
+- Hobkin's way to wait is the `hobkin_wait` tool, with `minutes` (more than 0, at most 1440) or `at` (a 24-hour `HH:MM` clock time, the next one to come, in the user's time zone), and `note`, what to do then. Hobkin loads it into the runs that can wait. It reaches the host over the run's own bridge (`bridge.mjs`), the same pipe Pi already talks on, so the run is known without an id of its own. The host answers with the time it will start again.
 - The runs that can wait are the sessions `hobkin session` starts (`session-jobs.mjs`): the deploys and their watches run there. Work runs and routines keep their own lifecycles and do not get the tool.
 - A turn that asked to wait and then ended in the ordinary way (stop reason `stop`) ends the run as `waiting`. A wait belongs to the turn that asked for it: a later turn of the same process clears it. A run whose agents are still out is told it cannot wait yet.
 - A waiting run's record keeps status `waiting` and `wait`: `until`, `note`, `askedAt`, `said` (its last words), `waits` (how many times it has waited) and `freshSession`. It holds no process, no runner job and no place in the count of routines and sessions. No report is saved and nothing is logged as finished.
@@ -31,7 +31,7 @@ An agent in a session hobkin runs can say "carry on at 7:30" or "carry on in 30 
 
 ## Out of scope
 
-- Waits for Work runs, routines and durable hobkins.
+- Waits for Work runs, routines and durable Hobkins.
 - Waking a waiting run early with a message.
 - How the window shows a waiting run, and its Stop button for one. The client's `agent.stop` accepts only `running` today.
 - Any change to the user's Pi packages.
@@ -41,7 +41,7 @@ An agent in a session hobkin runs can say "carry on at 7:30" or "carry on in 30 
 - A1. A session whose agent calls `hobkin_wait` and ends its turn ends that run as `waiting`: no report is filed, its Pi process has exited, its place is free for another session, and its record says until when and why.
 - A2. At its time the waiting session starts again on the same session file with its note and the minutes since it asked, and when it ends it files exactly one report.
 - A3. A waiting session whose time has come while every place is taken stays waiting, and starts on the first tick with a free place.
-- A4. A wait survives a restart of hobkin, and a hobkin that opens after the time has passed starts the run on its first tick.
+- A4. A wait survives a restart of Hobkin, and a Hobkin that opens after the time has passed starts the run on its first tick.
 - A5. Stopping a waiting session ends it `interrupted` with its report filed and the user's stop recorded, and it never starts again.
 - A6. A wait longer than 24 hours, or a run's 13th wait, is refused in the tool's answer, and the run ends as usual with its report.
 - A7. A run that stops on `task_wait` or `schedule_task` is told once, as a follow-up prompt, to cancel what it scheduled and use `hobkin_wait`, and it goes on instead of failing. A run that cannot wait is told to finish and report.
@@ -54,7 +54,7 @@ An agent in a session hobkin runs can say "carry on at 7:30" or "carry on in 30 
 - A1. `test/cli-run-waits.test.mjs` › "a session that asks to wait ends its turn waiting, with no report, no process and its place free"
 - A2. `test/cli-run-waits.test.mjs` › "at its time a waiting session starts again on its own session with its note and files one report"
 - A3. `test/cli-run-waits.test.mjs` › "a waiting session whose time has come starts only when a place is free"
-- A4. `test/cli-run-waits.test.mjs` › "a wait outlives a restart and starts at once when its time passed while hobkin was closed"
+- A4. `test/cli-run-waits.test.mjs` › "a wait outlives a restart and starts at once when its time passed while Hobkin was closed"
 - A5. `test/cli-run-waits.test.mjs` › "stopping a waiting session ends it with its report and it never starts again"
 - A6. `test/cli-run-waits.test.mjs` › "a wait over 24 hours or past the twelfth is refused in the tool's answer and the run ends as usual"
 - A7. `test/cli-run-waits.test.mjs` › "a run that stops on task_wait is told once to use hobkin_wait and goes on"

@@ -103,10 +103,10 @@ export interface MemoryState {
   addNote(review: Review, note: NewNote): Note | null
   /** Changes a note's words or its intent. A note left with no words is removed. */
   editNote(review: Review, id: string, change: { text?: string; intent?: NoteIntent }): void
-  /** Moves a note to the lines hobkin placed it on, in the words it gave it there. */
+  /** Moves a note to the lines Hobkin placed it on, in the words it gave it there. */
   moveNote(review: Review, id: string, target: NoteTarget, text: string): void
   removeNote(review: Review, id: string): void
-  /** Marks notes as sent: questions handed over to hobkin, comments that went with a verdict. None is sent twice. */
+  /** Marks notes as sent: questions handed over to Hobkin, comments that went with a verdict. None is sent twice. */
   markSent(review: Review, ids: readonly string[], at: number): void
   setDraft(review: Review, draft: NoteDraft | null): void
   setPanelShare(share: number): void
@@ -456,7 +456,7 @@ export function createReviewMemory(storage: StateStorage = memoryStorage(), { ev
         name: STORAGE_NAME,
         version: 1,
         storage: writer,
-        // A conversation an earlier version kept beside a review is left behind: hobkin's chat holds it.
+        // A conversation an earlier version kept beside a review is left behind: Hobkin's chat holds it.
         partialize: ({ reviews, unsyncedNotes, panelShare, splitDiff, panelPinned, reviewMode }) => ({ reviews, unsyncedNotes, panelShare, splitDiff, panelPinned, reviewMode }),
         merge: (persisted, current) => {
           const saved = isRecord(persisted) ? persisted : {}

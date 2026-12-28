@@ -25,7 +25,7 @@ class Line implements TalkLine {
   get ms(): number { return this.pieces.reduce((sum, one) => sum + one.length, 0) / 48 }
 }
 
-/** A conversation whose voice service and hobkin a test plays, at a clock it moves. */
+/** A conversation whose voice service and Hobkin a test plays, at a clock it moves. */
 function conversation(t: TestContext) {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1_000_000 })
   const voices: FakeProvider[] = [], questions: { input: VoiceBrainTurnInput; answer: (text: string) => void }[] = []
@@ -89,7 +89,7 @@ test('the phone has the voice three seconds ahead of the ear, and gets nothing m
   assert.equal(Math.round(line.ms - sent), 500, 'the next answer starts at once')
 })
 
-test('hobkin stops when the lease of the phone that went away would have run out, and says so', async (t) => {
+test('Hobkin stops when the lease of the phone that went away would have run out, and says so', async (t) => {
   const { talk, voices, questions } = conversation(t)
   talk.open()
   ready(voices[0])
@@ -109,7 +109,7 @@ test('hobkin stops when the lease of the phone that went away would have run out
   assert.equal(questions[1]?.input.signal.aborted, false, 'the time of the lost lease does not count on the new one')
 })
 
-test('hobkin does not talk into what the user is saying, and an addition still changes the answer', async (t) => {
+test('Hobkin does not talk into what the user is saying, and an addition still changes the answer', async (t) => {
   const { talk, voices, questions } = conversation(t)
   const says = (text: string) => from(voices[0], { serverContent: { inputTranscription: { text } } })
   talk.open()
@@ -137,7 +137,7 @@ test('hobkin does not talk into what the user is saying, and an addition still c
   assert.match(told(voices[0]).join(), /tomorrow all day/, 'in silence it answers at once')
 })
 
-test('in a loud room hobkin does not wait for silence for good', async (t) => {
+test('in a loud room Hobkin does not wait for silence for good', async (t) => {
   const { talk, voices, questions } = conversation(t)
   talk.open()
   ready(voices[0])
@@ -153,7 +153,7 @@ test('in a loud room hobkin does not wait for silence for good', async (t) => {
   assert.match(told(voices[0]).join(), /Nothing until noon/)
 })
 
-test('an answer waits for a voice service that is gone, and hobkin goes on with its work', async (t) => {
+test('an answer waits for a voice service that is gone, and Hobkin goes on with its work', async (t) => {
   const { talk, voices, questions } = conversation(t)
   talk.open()
   ready(voices[0])

@@ -139,7 +139,7 @@ export function DreamTile() {
 
   const chosenSpan = HISTORY_SPANS.find((item) => item.value === historySpan) ?? HISTORY_SPANS[0]!
   const statusText = !hasHost
-    ? 'Sample values. hobkin keeps dreaming state locally on this Mac.'
+    ? 'Sample values. Hobkin keeps dreaming state locally on this Mac.'
     : problem ?? (status?.running ? formatLastDream(status) : (notice ?? (status ? formatLastDream(status) : 'Reading dreaming settings…')))
 
   return (

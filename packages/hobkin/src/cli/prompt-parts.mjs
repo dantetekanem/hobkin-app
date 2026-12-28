@@ -41,7 +41,7 @@ function sinceNote({ decided = [], added = [], gone = [], remembered = [], forgo
 export const withoutSinceNote = text => text.replace(NOTE, '');
 
 const NO_MEMORIES = Object.freeze({ index: '', entries: [] });
-/** hobkin's memories as a reader gives them (`memorySnapshot` in `memories.mjs`), or none: a failure there never costs a turn. */
+/** Hobkin's memories as a reader gives them (`memorySnapshot` in `memories.mjs`), or none: a failure there never costs a turn. */
 function memoriesOf(read) {
   try {
     const value = read?.();
@@ -51,7 +51,7 @@ function memoriesOf(read) {
   }
 }
 
-/** What changed in hobkin's memories between two snapshots, as the note's lines: by name and description, and by name for one gone. */
+/** What changed in Hobkin's memories between two snapshots, as the note's lines: by name and description, and by name for one gone. */
 function memoryNews(before, after) {
   const was = new Map(before.entries.map(entry => [entry.name, entry.version]));
   const is = new Set(after.entries.map(entry => entry.name));
@@ -62,7 +62,7 @@ function memoryNews(before, after) {
 }
 
 /**
- * `memory` and `decided` read the two lists as they are now, `memories`, when given, hobkin's memories as an index and
+ * `memory` and `decided` read the two lists as they are now, `memories`, when given, Hobkin's memories as an index and
  * its entries (057-shared-memory), and `directions`, when given, the user's directions as one text. The keeper hands out
  * each as last written into the prompt, and `news` says what the agent has not been told since.
  *

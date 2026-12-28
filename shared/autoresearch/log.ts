@@ -2,7 +2,7 @@ import type { LoopTiming } from './format.ts'
 
 /**
  * An autoresearch session's log as pi-autoresearch reads it back (`reconstructJsonlState` in its `jsonl.ts`), for the
- * dashboard hobkin draws (_specs/080-autoresearch). `.auto/log.jsonl` holds one JSON object a line: a config header
+ * dashboard Hobkin draws (_specs/080-autoresearch). `.auto/log.jsonl` holds one JSON object a line: a config header
  * (`{"type":"config",…}`) starts a segment, and each run (`{"run":N,…}`) belongs to the segment before it. Pure.
  */
 

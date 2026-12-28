@@ -1,5 +1,5 @@
 /**
- * Checking a change to when a routine runs, before anything is written. The limits are hobkin's
+ * Checking a change to when a routine runs, before anything is written. The limits are Hobkin's
  * (`scheduleTimes` in `src/cli/schedules.mjs`): a time is HH:mm in 24-hour time, a routine has 1 to 48
  * different times a day, and a window stays inside one day with a gap of 1 to 1440 whole minutes and at
  * most 48 checks. A value that breaks one is refused here, with a message that says what to change.
@@ -43,7 +43,7 @@ export function checkTimes(text: string): Checked<TimesEdit> {
   }
   if (times.length > MOST_A_DAY) return refuse(`A routine can run at most ${MOST_A_DAY} times a day. This lists ${times.length}.`)
 
-  // One time is written as one time, as hobkin's own files have it. Several are a list, in order.
+  // One time is written as one time, as Hobkin's own files have it. Several are a list, in order.
   const at = times.length === 1 ? times[0]! : times.toSorted()
   return { ok: true, value: { at } }
 }

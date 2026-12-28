@@ -27,7 +27,7 @@ test('quotes wait per box, the same words once, the oldest going past the limit,
   reset()
   addQuote('main', 'one', null)
   addQuote('main', 'one', null)
-  addQuote('hobkin:abc', 'elsewhere', 'From hobkin’s main conversation')
+  addQuote('hobkin:abc', 'elsewhere', 'From Hobkin’s main conversation')
   assert.deepEqual(quotesOf(useQuotes.getState(), 'main').map(({ text }) => text), ['one'])
   for (let n = 2; n <= MOST_QUOTES + 1; n++) addQuote('main', `q${n}`, null)
   const main = quotesOf(useQuotes.getState(), 'main')

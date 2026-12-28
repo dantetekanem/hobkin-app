@@ -6,7 +6,7 @@ import { keptSteps } from './teams-agents.mjs';
  * The subagents a Claude Code run starts, shown as a run's pi-extended-teams agents are (`046-teams-layer`, "Claude
  * Code's own subagents"). A wrapper: it turns what the host's Claude stream says of each subagent
  * (`host/src/claude-code/stream.ts`) into rows of the teams agents' own shape, so the rows under the input and the
- * navigator draw them unchanged. Display only: hobkin never starts, stops or messages them, and nothing here is
+ * navigator draw them unchanged. Display only: Hobkin never starts, stops or messages them, and nothing here is
  * custody, a stop target or a cost.
  *
  * A row starts with its call (`subagent_start`). The subagent's own steps (`subagent_event`) and what Claude Code says
@@ -55,7 +55,7 @@ function headline(text) {
 }
 
 export class ClaudeAgents {
-  /** By run id, in the order hobkin first saw each: its rows by call id, and whether it still runs. */
+  /** By run id, in the order Hobkin first saw each: its rows by call id, and whether it still runs. */
   runs = new Map();
   published = {};
   publishedText = '{}';
@@ -65,7 +65,7 @@ export class ClaudeAgents {
     Object.assign(this, { now, mostSteps });
   }
 
-  /** One event of a run, as hobkin received it. It is only read: nothing in it is changed or kept whole. */
+  /** One event of a run, as Hobkin received it. It is only read: nothing in it is changed or kept whole. */
   observe(runId, event) {
     try {
       if (this.follow(runId, event)) this.dirty = true;
@@ -186,7 +186,7 @@ export class ClaudeAgents {
     return changed;
   }
 
-  /** Running first, then those whose end hobkin never saw, then failures, then the rest, each in the order they started. */
+  /** Running first, then those whose end Hobkin never saw, then failures, then the rest, each in the order they started. */
   rowsOf(run) {
     return [...run.rows.values()]
       .map((row, index) => ({ row: this.project(run, row), index }))

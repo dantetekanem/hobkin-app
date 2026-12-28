@@ -6,12 +6,12 @@ import { SCHEDULE_TOKEN } from './agent-schedule-runner.mjs';
 /**
  * `hobkin schedule`: how a run on Claude Code, which has no tool bridge, keeps schedules for itself
  * (056-agent-schedules), as the `hobkin_schedule` and `hobkin_schedules` tools do for a run on Pi. It runs in the run's
- * own shell, another process, so it hands the request to the running hobkin as a file in its home and waits for the
+ * own shell, another process, so it hands the request to the running Hobkin as a file in its home and waits for the
  * answer, the way `hobkin tell` does. Who asks is never typed: the host gives the run's process a token of its own,
- * and hobkin names the run from it (`HobkinApplication.takeScheduleRequests`).
+ * and Hobkin names the run from it (`HobkinApplication.takeScheduleRequests`).
  */
 
-/** The environment a run on Claude Code carries for this: its token, and the home of the hobkin that runs it. */
+/** The environment a run on Claude Code carries for this: its token, and the home of the Hobkin that runs it. */
 export const SCHEDULE_ENVIRONMENT = Object.freeze({ token: SCHEDULE_TOKEN, home: TURN_HOME });
 export const SCHEDULE_REQUESTS = 'schedule-requests';
 
@@ -19,7 +19,7 @@ const TOKEN = /^[0-9a-f]{32}$/;
 const ACTIONS = ['list', 'cancel', 'pause', 'resume', 'run'];
 const MOST_INPUT = 65536;
 export const SCHEDULE_USAGE = 'Usage: hobkin schedule [list | make | cancel <id> | pause <id> | resume <id> | run <id>]. make reads the schedule as JSON on standard input, with the fields hobkin_schedule takes: note, and command, in or at, every, wakeOn, stopOn, pendingExit, maxRuns, maxWakes, expiresIn, timeoutMs and name.';
-const OUTSIDE = "Nothing was done: hobkin schedule works only inside a run hobkin started, which tells hobkin who is asking.";
+const OUTSIDE = "Nothing was done: hobkin schedule works only inside a run Hobkin started, which tells Hobkin who is asking.";
 
 async function readAll(input) {
   const pieces = [];
@@ -36,14 +36,14 @@ async function readAll(input) {
 export const scheduleRequests = root => requestFolder(root, SCHEDULE_REQUESTS);
 
 /**
- * Whether `hobkin schedule` has ever asked in this home: its folder exists once it has. The running hobkin answers what
+ * Whether `hobkin schedule` has ever asked in this home: its folder exists once it has. The running Hobkin answers what
  * is in it on every tick from then on, a token it no longer holds included, so no command waits out its answer time.
  */
 export const scheduleAskedHere = root => existsSync(join(root, 'runtime', SCHEDULE_REQUESTS));
 
 /**
  * `hobkin schedule [list | make | cancel <id> | pause <id> | resume <id> | run <id>]`. It answers with what the running
- * hobkin said, and throws its refusal.
+ * Hobkin said, and throws its refusal.
  */
 export async function runScheduleCommand(root, args, { env = process.env, input = process.stdin, waitMs } = {}) {
   const token = env[SCHEDULE_TOKEN];

@@ -10,22 +10,22 @@ interface AgentImages {
   /** Why the last image for an agent was not attached, by the agent. */
   problems: Record<string, string>
 
-  /** Attaches images to the agent's message, as the main input does, with hobkin's limits on each message. */
+  /** Attaches images to the agent's message, as the main input does, with Hobkin's limits on each message. */
   attach: (agent: string, files: readonly File[]) => void
   detach: (agent: string, id: string) => void
   /** The images go with the message being sent: the tray empties. Their previews stay with the message. */
   take: (agent: string) => readonly Attachment[]
-  /** A message that did not go gives its images back, unless others were attached since. hobkin lets go of those. */
+  /** A message that did not go gives its images back, unless others were attached since. Hobkin lets go of those. */
   restore: (agent: string, attachments: readonly Attachment[]) => void
   clearProblem: (agent: string) => void
 }
 
-/** The images attached for an agent's message. A message can go once hobkin holds every one of them. */
+/** The images attached for an agent's message. A message can go once Hobkin holds every one of them. */
 export const imagesReady = (attachments: readonly Attachment[]) => attachments.every(({ handle }) => handle !== undefined)
 
 /**
- * The images attached to each agent's message while it is written: an agent's canvas and a durable hobkin's page.
- * They live as long as the window, so moving between agents keeps each one's. hobkin holds the images themselves.
+ * The images attached to each agent's message while it is written: an agent's canvas and a durable Hobkin's page.
+ * They live as long as the window, so moving between agents keeps each one's. Hobkin holds the images themselves.
  */
 export const useAgentImages = create<AgentImages>()((set, get) => {
   const trayOf = (agent: string) => get().trays[agent] ?? NONE
@@ -82,7 +82,7 @@ export const useAgentImages = create<AgentImages>()((set, get) => {
   }
 })
 
-// A hot update of this file keeps what each tray holds, since hobkin holds those images for it.
+// A hot update of this file keeps what each tray holds, since Hobkin holds those images for it.
 const kept = import.meta.hot?.data as Partial<Pick<AgentImages, 'trays' | 'problems'>> | undefined
 if (kept?.trays) useAgentImages.setState({ trays: kept.trays, problems: kept.problems ?? {} })
 import.meta.hot?.dispose((data) => {

@@ -2,7 +2,7 @@ declare module 'hobkin/src/cli/routine-templates.mjs' {
   type Goal = 'job' | 'business' | 'project' | 'life' | 'code'
   type Gift = 'report' | 'action' | 'critical' | 'follow-up'
 
-  /** One template as hobkin reads it. A part the template leaves out is null or empty. */
+  /** One template as Hobkin reads it. A part the template leaves out is null or empty. */
   export interface Template {
     id: string
     title: string

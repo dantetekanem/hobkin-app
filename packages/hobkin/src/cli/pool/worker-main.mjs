@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // `hobkin worker` as a process of its own (085-compute-pool): what SSH or the local link runs for each request, and the
-// detached runner an accepted job starts. It needs nothing of hobkin's home or its app.
+// detached runner an accepted job starts. It needs nothing of Hobkin's home or its app.
 import { runWorkerCommand } from './worker-command.mjs';
 
 const args = process.argv.slice(2);

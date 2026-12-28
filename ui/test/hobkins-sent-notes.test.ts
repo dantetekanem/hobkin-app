@@ -59,14 +59,14 @@ async function openScreen() {
   return { mounted, notes: () => seen.notes! }
 }
 
-/** The words the user sent that the page draws among a hobkin's turns, as its screen draws them. */
+/** The words the user sent that the page draws among a Hobkin's turns, as its screen draws them. */
 function wordsOnPage(read: HobkinConversation, hobkin: HobkinSummary, sent: readonly SentNote[]): string[] {
   const shown = sent.filter((note) => !waitsForTurn(note, hobkin))
   const rows = pageRows(pageTurns(read, hobkin, shown), { sending: null, activity: null })
   return rows.flatMap((row) => (row.kind === 'said' ? [row.text] : []))
 }
 
-test('what the user sent to a working hobkin is still on its page when the agent screen is left and opened again', async () => {
+test('what the user sent to a working Hobkin is still on its page when the agent screen is left and opened again', async () => {
   const id = 'aaaa0001'
   const hobkin = working(id)
   // The conversation as the page read it when the turn began, before anything was added to it. It is not read again
@@ -110,11 +110,11 @@ test('a message whose send answers after the screen was left is kept, and no lon
   await again.mounted.unmount()
 })
 
-test('words a send could not get to a hobkin go back into its box once: at once while it is there, or when it is back', async () => {
+test('words a send could not get to a Hobkin go back into its box once: at once while it is there, or when it is back', async () => {
   const id = 'aaaa0006'
   const tooLong = { text: 'A long message for a working turn.', why: 'While it works, a message is at most 4096 characters.' }
-  const betweenTurns = { text: 'And one more thing.', why: 'That hobkin is between turns. Send the message again.' }
-  /** A hobkin's box, as it takes back what a send could not get there. */
+  const betweenTurns = { text: 'And one more thing.', why: 'That Hobkin is between turns. Send the message again.' }
+  /** A Hobkin's box, as it takes back what a send could not get there. */
   const openBox = async (hobkin: string) => {
     const back: { text: string; why: string }[] = []
     const Box = () => {
@@ -124,19 +124,19 @@ test('words a send could not get to a hobkin go back into its box once: at once 
     return { mounted: await mountCounting(() => createElement(Box)), back }
   }
 
-  // hobkin refuses the words while their box is there: they are back in it at once.
+  // Hobkin refuses the words while their box is there: they are back in it at once.
   const box = await openBox(id)
   await box.mounted.change(() => refuse(id, tooLong))
   assert.deepEqual(box.back, [tooLong])
 
-  // The user moves to another agent while a send is out, and hobkin refuses it once the box is gone.
+  // The user moves to another agent while a send is out, and Hobkin refuses it once the box is gone.
   await box.mounted.unmount()
   const other = await openBox('aaaa0007')
   await other.mounted.change(() => refuse(id, betweenTurns))
-  assert.deepEqual(other.back, [], "another hobkin's box takes nothing of it")
+  assert.deepEqual(other.back, [], "another Hobkin's box takes nothing of it")
   await other.mounted.unmount()
 
-  // Back on the hobkin, its box takes the words, once.
+  // Back on the Hobkin, its box takes the words, once.
   const again = await openBox(id)
   assert.deepEqual(again.back, [betweenTurns])
   await again.mounted.change(() => {})
@@ -157,7 +157,7 @@ test('a receipt that comes while the agent screen is away marks the note read', 
   await first.mounted.unmount()
 
   send({ type: 'state', rev: rev++, set: { steeringReceipts: { [runOf(id, 1)]: [{ noteId, at: 5200 }] } } })
-  // hobkin keeps only its newest receipts: by the time the screen is back, this one is gone.
+  // Hobkin keeps only its newest receipts: by the time the screen is back, this one is gone.
   send({ type: 'state', rev: rev++, set: { steeringReceipts: {} } })
 
   const again = await openScreen()
@@ -168,7 +168,7 @@ test('a receipt that comes while the agent screen is away marks the note read', 
 test('a note taken back into the box stays off the page, whatever a conversation read before then still holds', async () => {
   const id = 'aaaa0004'
   const noteId = '00000000-0000-4000-8000-000000000004'
-  // The note as hobkin keeps it with the turn, and as this window sent it.
+  // The note as Hobkin keeps it with the turn, and as this window sent it.
   const kept: KeptNote = { noteId, text: 'Rename the folder.', at: 6000, queue: 'follow-up' }
   const own: SentNote = { text: kept.text, at: 5990, run: runOf(id, 1), started: false, noteId, queue: 'follow-up' }
   const screen = await openScreen()
@@ -185,7 +185,7 @@ test('a note taken back into the box stays off the page, whatever a conversation
   await screen.mounted.change(() => screen.notes().recall(id, [turnOf(id, [kept])]))
   assert.deepEqual(screen.notes().sent[id], [])
 
-  // What hobkin kept of a note this window never had still comes back.
+  // What Hobkin kept of a note this window never had still comes back.
   const other: KeptNote = { noteId: '00000000-0000-4000-8000-000000000005', text: 'Keep the old name.', at: 6100, queue: 'steer' }
   await screen.mounted.change(() => screen.notes().recall(id, [turnOf(id, [kept, other])]))
   assert.deepEqual(screen.notes().sent[id]?.map((note) => note.text), ['Keep the old name.'])

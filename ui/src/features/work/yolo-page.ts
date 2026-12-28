@@ -9,11 +9,11 @@ import { dateLabel, dayName, whenText } from '../routines/words.ts'
 
 /**
  * What the YOLO mode page and the button that opens it say (049-yolo-mode). Where each project's readiness work stands,
- * what holds it back and where each of its parts stands are hobkin's, read from its work status. These are only the words,
+ * what holds it back and where each of its parts stands are Hobkin's, read from its work status. These are only the words,
  * and which button can be pressed.
  */
 
-/** Whether hobkin sends this project's own switch. One older than the switch sends none, and the page then shows none. */
+/** Whether Hobkin sends this project's own switch. One older than the switch sends none, and the page then shows none. */
 export const hasSwitch = (project: YoloProject): boolean => typeof project.on === 'boolean'
 
 /** Whether YOLO mode works on this project by its own switch. A project with no switch is as the main switch says. */
@@ -21,7 +21,7 @@ export const isOn = (project: YoloProject): boolean => project.on !== false
 
 /**
  * The projects in the order the page shows them: those YOLO mode is on for first, then the ones it is off for, each group in
- * hobkin's order. `kept` is the order the page opened with, which holds while it is open, so a project whose switch was just
+ * Hobkin's order. `kept` is the order the page opened with, which holds while it is open, so a project whose switch was just
  * pressed stays under the pointer and moves to its group on the next visit. A project new since goes at the end, in its group.
  */
 export function projectOrder(projects: readonly YoloProject[], kept: readonly string[] | null): YoloProject[] {
@@ -35,29 +35,29 @@ export function projectOrder(projects: readonly YoloProject[], kept: readonly st
   return [...known, ...added]
 }
 
-/** The one quiet line a project YOLO mode is off for shows in place of its card, with its count of waiting changes when hobkin sends them. */
+/** The one quiet line a project YOLO mode is off for shows in place of its card, with its count of waiting changes when Hobkin sends them. */
 export function offLine({ changes }: YoloProject): string {
   const count = changes?.length ?? 0
   if (!count) return 'YOLO mode is off here: its changes wait for you.'
   return `YOLO mode is off here: its ${count} finished ${count === 1 ? 'change waits' : 'changes wait'} for you.`
 }
 
-/** What a project's switch is before the user touched it, said once over the projects while hobkin sends switches. */
+/** What a project's switch is before the user touched it, said once over the projects while Hobkin sends switches. */
 export function switchesSay({ projects }: YoloState): string | null {
   if (!projects.some(hasSwitch)) return null
   return 'Each project has its own switch. A project you had when the switches came stays on until you turn it off, and one taken on Work later starts off.'
 }
 
 /**
- * Where hobkin takes pull requests: one merges a pass on each project, and the next can merge on checks from before the first landed, which
- * only a repository that requires branches to be up to date prevents. Null where hobkin takes none.
+ * Where Hobkin takes pull requests: one merges a pass on each project, and the next can merge on checks from before the first landed, which
+ * only a repository that requires branches to be up to date prevents. Null where Hobkin takes none.
  */
 export function pullsSay({ pullRequests }: YoloState): string | null {
   if (!pullRequests) return null
   return 'A pull request merges one a pass on each project. The next one can merge on the pass after, on checks that ran before the first landed, unless its repository requires branches to be up to date before merging.'
 }
 
-/** The sample after a project's switch is pressed, so the page answers with no host as hobkin would. */
+/** The sample after a project's switch is pressed, so the page answers with no host as Hobkin would. */
 export const sampleSwitch = (yolo: YoloState, slug: string, on: boolean): YoloState => ({
   ...yolo,
   projects: yolo.projects.map((project) => (project.slug === slug ? { ...project, on } : project)),
@@ -65,7 +65,7 @@ export const sampleSwitch = (yolo: YoloState, slug: string, on: boolean): YoloSt
 
 /** What the gates count, for their title and a reader. Only the projects YOLO mode is on for pass through them. */
 export const GATES_COUNTS = (rate: number): string =>
-  `Of the finished changes waiting now on the projects YOLO mode is on for, how many are rated ${rate} or more, and how many of those nothing holds. hobkin keeps no history of each gate, so this counts now.`
+  `Of the finished changes waiting now on the projects YOLO mode is on for, how many are rated ${rate} or more, and how many of those nothing holds. Hobkin keeps no history of each gate, so this counts now.`
 
 /** The button on Work's header, at a glance: "Off", or "On · 2 of 5 ready". */
 export function yoloAtAGlance({ on, ready, projects }: YoloState): string {
@@ -74,7 +74,7 @@ export function yoloAtAGlance({ on, ready, projects }: YoloState): string {
 }
 
 /**
- * The report hobkin keeps on a project while YOLO mode is on: ready or what holds it, the plan, what will merge and what
+ * The report Hobkin keeps on a project while YOLO mode is on: ready or what holds it, the plan, what will merge and what
  * merged and deployed. Reports lists it as that project's `yolo` work. Null before its first.
  */
 export function yoloReportId({ slug }: YoloProject, reports: ReadonlyArray<{ id: string; scheduleId?: string }>): string | null {
@@ -83,13 +83,13 @@ export function yoloReportId({ slug }: YoloProject, reports: ReadonlyArray<{ id:
 
 export type ReadinessTone = 'ok' | 'live' | 'warn' | 'quiet'
 
-/** The branch a project's readiness waits on, as its card on Work shows it, and the group hobkin put that card in. */
+/** The branch a project's readiness waits on, as its card on Work shows it, and the group Hobkin put that card in. */
 export interface WaitingChange {
   change: FinishedChange
   group: FinishedGroupName
 }
 
-/** The finished card of a project's readiness work that waits for the user's yes. A hobkin older than `item` does not say which it is. */
+/** The finished card of a project's readiness work that waits for the user's yes. A Hobkin older than `item` does not say which it is. */
 export function waitingChange(project: YoloProject, finished: FinishedGroup[]): WaitingChange | null {
   if (project.work !== 'waiting' || !project.item) return null
   for (const { name, changes } of finished) {
@@ -113,18 +113,18 @@ export interface ReadinessRow {
   tone: ReadinessTone
   /** When its readiness was last recorded, or that it never was. */
   checked: string
-  /** What is happening, or what the last check found missing, in hobkin's words. */
+  /** What is happening, or what the last check found missing, in Hobkin's words. */
   detail: string
   /** Run readiness before any check and Check again after one. While its branch waits, the yes or Open on Work. */
   action: string
   press: ReadinessPress
   /** Its card's own words for a yes, when the button is one. */
   title?: string
-  /** Not while it runs: hobkin would refuse. */
+  /** Not while it runs: Hobkin would refuse. */
   canRun: boolean
 }
 
-/** A project's row. A hobkin older than the page does not say where the work stands, and its row can still start it. */
+/** A project's row. A Hobkin older than the page does not say where the work stands, and its row can still start it. */
 export function readinessRow(
   project: YoloProject,
   { workOn, now, zone, waiting = null }: { workOn: boolean; now: number; zone: string; waiting?: WaitingChange | null },
@@ -159,7 +159,7 @@ export function readinessRow(
       }
   }
 
-  // Landed, closed, or a hobkin that does not say: the last check's result stands.
+  // Landed, closed, or a Hobkin that does not say: the last check's result stands.
   if (project.ready) return { ...base, state: 'Ready', tone: 'ok', detail: stillSetUp(project.parts ?? []) }
   return { ...base, state: 'Being set up', tone: 'warn', detail: project.needs.join(' ') }
 }
@@ -191,7 +191,7 @@ export interface PartRow {
   /** Where it stands, in a word or three. */
   state: string
   tone: ReadinessTone
-  /** hobkin's line for it, or why its PR did not open. */
+  /** Hobkin's line for it, or why its PR did not open. */
   line: string
   open: PartOpen | null
 }
@@ -246,7 +246,7 @@ export function inPlace({ parts = [] }: YoloProject): string | null {
 }
 
 /**
- * The yes on the row itself when hobkin rates the branch ready to merge, or ready once it is brought up to date. When
+ * The yes on the row itself when Hobkin rates the branch ready to merge, or ready once it is brought up to date. When
  * its card needs the user, or the window cannot find it, the button opens it on Work to be read there first.
  */
 function waitingYes(waiting: WaitingChange | null): Pick<ReadinessRow, 'action' | 'press' | 'detail' | 'title'> {
@@ -391,7 +391,7 @@ export function trustTiles(known: readonly MetricsDay[] | null, note: string | n
       label: 'By itself',
       figure: known ? shareWords(shareOf(byItself, merged)) : NO_DATA,
       context: !known ? missing : merged ? `${countWords(byItself)} of ${countWords(merged)} merges in 30 days` : 'nothing merged in 30 days',
-      counts: 'Of the changes merged over 30 days on every project, the share hobkin merged by itself in YOLO mode. The bars are that share for each day.',
+      counts: 'Of the changes merged over 30 days on every project, the share Hobkin merged by itself in YOLO mode. The bars are that share for each day.',
       series: series((day) => shareOf(day.mergedByItself, day.mergedByItself + day.mergedByYou)),
       most: 1,
     },
@@ -402,7 +402,7 @@ export function trustTiles(known: readonly MetricsDay[] | null, note: string | n
       label: 'Regressed after deploy',
       ...(known && byItself ? { figure: countWords(total.regressed), after: `of ${countWords(byItself)}` } : { figure: NO_DATA }),
       context: !known ? missing : byItself ? 'merged by itself in 30 days' : 'nothing by itself in 30 days',
-      counts: 'Of the changes hobkin merged by itself over 30 days on every project, those whose reading after their deploy regressed. The bars are those regressions by day.',
+      counts: 'Of the changes Hobkin merged by itself over 30 days on every project, those whose reading after their deploy regressed. The bars are those regressions by day.',
       series: series((day) => day.regressed),
     },
     {
@@ -418,7 +418,7 @@ export function trustTiles(known: readonly MetricsDay[] | null, note: string | n
   ]
 }
 
-/** One reason that holds finished changes for the user, in hobkin's words, and how many it holds. */
+/** One reason that holds finished changes for the user, in Hobkin's words, and how many it holds. */
 export interface GateHold {
   reason: string
   count: number
@@ -537,7 +537,7 @@ export function mergedLine(known: readonly MetricsDay[] | null, note: string | n
   return `Over 30 days: ${countWords(total.mergedByItself)} merged by itself, ${countWords(total.mergedByYou)} on your yes.`
 }
 
-/** The sample after Run readiness, so the page answers with no host as hobkin would: the work is queued. */
+/** The sample after Run readiness, so the page answers with no host as Hobkin would: the work is queued. */
 export const sampleReadiness = (yolo: YoloState, slug: string): YoloState => ({
   ...yolo,
   projects: yolo.projects.map((project) => (project.slug === slug ? { ...project, work: 'queued' } : project)),

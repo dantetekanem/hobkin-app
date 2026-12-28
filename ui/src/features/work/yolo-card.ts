@@ -6,7 +6,7 @@ import { isOn, partPress, type ReadinessRow, type ReviewRatings, type VerdictAct
 
 /**
  * What a project's card on the YOLO page says (049-yolo-mode): one verdict, the few things that stop it, and each waiting
- * change in a word. These are only the words and the presses that exist today; whether a change merges is hobkin's.
+ * change in a word. These are only the words and the presses that exist today; whether a change merges is Hobkin's.
  */
 
 /** What the card reads besides the project: the main switch and rate, what holds every merge, and the project's readiness row. */
@@ -14,12 +14,12 @@ export interface CardRead {
   on: boolean
   rate: number
   lowest: number
-  /** hobkin's words for why nothing merges anywhere: work mode off or paused. */
+  /** Hobkin's words for why nothing merges anywhere: work mode off or paused. */
   waits: string | null
   paused: boolean
-  /** Whether hobkin takes a change waiting on its pull request at all. A hobkin that does not say takes none. */
+  /** Whether Hobkin takes a change waiting on its pull request at all. A Hobkin that does not say takes none. */
   pullRequests?: boolean
-  /** The rules for every project, when hobkin sends them. A card names the setting that holds a change only then. */
+  /** The rules for every project, when Hobkin sends them. A card names the setting that holds a change only then. */
   rules?: YoloRules
   readiness: ReadinessRow
 }
@@ -32,7 +32,7 @@ export interface CardVerdict {
 
 /** One thing that stops changes merging, said once, with how many changes it holds and the press that moves it, when there is one. */
 export interface Blocker {
-  /** What makes two reasons the same one: a name for those the window knows, hobkin's sentence for the rest. */
+  /** What makes two reasons the same one: a name for those the window knows, Hobkin's sentence for the rest. */
   key: string
   text: string
   /** The whole of it for a tooltip, when the line cuts something. */
@@ -61,7 +61,7 @@ export interface ProjectCard {
   changes: CardChange[]
 }
 
-// hobkin's sentences the window can read (`whyItAsks` in its yolo-pass.mjs, `PULLS_OFF` in yolo-pulls.mjs, `whyLeftOut` in reads.mjs).
+// Hobkin's sentences the window can read (`whyItAsks` in its yolo-pass.mjs, `PULLS_OFF` in yolo-pulls.mjs, `whyLeftOut` in reads.mjs).
 const PULLS_OFF = 'its pull request merges by itself once that is turned on'
 const UNRATED = /^(no review has scored it|its review has not rated it)/
 const PAUSED = 'its project is paused'
@@ -72,7 +72,7 @@ const OFF = /^YOLO mode is off\b/
 
 type Reason = { key: string; state: string; tone: VerdictTone }
 
-/** What one of hobkin's sentences means to the window. A sentence it does not know is its own reason, kept as written. */
+/** What one of Hobkin's sentences means to the window. A sentence it does not know is its own reason, kept as written. */
 function reasonOf(why: string): Reason {
   if (why === PULLS_OFF) return { key: 'pulls', state: 'Pull requests off', tone: 'warn' }
   if (UNRATED.test(why)) return { key: 'unrated', state: 'Not rated', tone: 'quiet' }
@@ -203,7 +203,7 @@ export function projectCard(project: YoloProject, read: CardRead, reviews: Reado
       }
       switch (found.key) {
         case 'pulls':
-          return { ...rest, text: 'Pull requests do not merge by themselves yet: switched off in hobkin' }
+          return { ...rest, text: 'Pull requests do not merge by themselves yet: switched off in Hobkin' }
         case 'unrated':
           return { ...rest, text: 'Needs a rating for automatic merge', press: only ? { label: 'Open review', press: { do: 'review', slug: project.slug, item: only } } : null }
         case 'note':

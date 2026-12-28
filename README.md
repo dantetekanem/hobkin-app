@@ -1,14 +1,14 @@
-# hobkin
+# Hobkin
 
 The proactive layer for your coding agents.
 
-Your coding agent waits for you. hobkin doesn't. It's a Mac app that runs on top of the agents you already use. It keeps an eye on your projects and your day, does what's safe to do on a branch, and brings you the rest to decide.
+Your coding agent waits for you. Hobkin doesn't. It's a Mac app that runs on top of the agents you already use. It keeps an eye on your projects and your day, does what's safe to do on a branch, and brings you the rest to decide.
 
-You talk to hobkin on the left side of the window. The right side shows its work: the projects it's moving forward, the changes waiting for your review, the reports it wrote while you were away, and anything it wants to show you. One hobkin hands work to many agents, and you can watch each of them at work.
+You talk to Hobkin on the left side of the window. The right side shows its work: the projects it's moving forward, the changes waiting for your review, the reports it wrote while you were away, and anything it wants to show you. One Hobkin hands work to many agents, and you can watch each of them at work.
 
-hobkin's main chat runs on the [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) coding agent using your OpenAI (ChatGPT) subscription or an API key. Its other agents (Work, delegated jobs, and routines) can also run on Claude Code or Antigravity once you turn them on in Settings. Everything it keeps lives in one folder on your Mac, `~/.hobkin`.
+Hobkin's main chat runs on the [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) coding agent using your OpenAI (ChatGPT) subscription or an API key. Its other agents (Work, delegated jobs, and routines) can also run on Claude Code or Antigravity once you turn them on in Settings. Everything it keeps lives in one folder on your Mac, `~/.hobkin`.
 
-hobkin requires an Apple silicon Mac running macOS 14 or newer. New builds and updates are not available for Intel Macs, Windows or Linux.
+Hobkin requires an Apple silicon Mac running macOS 14 or newer. New builds and updates are not available for Intel Macs, Windows or Linux.
 
 ## Install
 
@@ -16,7 +16,7 @@ hobkin requires an Apple silicon Mac running macOS 14 or newer. New builds and u
 
 - **Apple silicon:** [hobkin-macos-arm-0.7.4.dmg](https://downloads.hobkin.dev/hobkin-macos-arm-0.7.4.dmg)
 
-Open the `.dmg`, drag **hobkin** into **Applications**, and launch it.
+Open the `.dmg`, drag **Hobkin** into **Applications**, and launch it.
 
 **What you need:**
 - **Main chat (required):** an OpenAI (ChatGPT) subscription or an API key. Hobkin bundles Bun and Pi, so you don't need Node or a separate Pi install.
@@ -24,10 +24,10 @@ Open the `.dmg`, drag **hobkin** into **Applications**, and launch it.
 
 ### Build from source
 
-You can also let a coding agent such as Claude Code or Codex build hobkin from source. Paste this into it:
+You can also let a coding agent such as Claude Code or Codex build Hobkin from source. Paste this into it:
 
 ```text
-Install hobkin from https://github.com/dantetekanem/hobkin-app on this Mac and start it.
+Install Hobkin from https://github.com/dantetekanem/hobkin-app on this Mac and start it.
 1. Check for Apple's Command Line Tools with `xcode-select -p`. If missing, run `xcode-select --install`
    and wait for me to finish the installer. Clone the repository and enter the checkout.
 2. Read the required Bun version from `engines.bun` in package.json.
@@ -35,9 +35,9 @@ Install hobkin from https://github.com/dantetekanem/hobkin-app on this Mac and s
    if they match. For anything missing or the wrong version, use an approved installer or ask me for
    the managed package. Don't install a version manager. Once the checks pass, run `bun run bootstrap`.
 3. Run `bun run tauri dev` in the foreground in the current shell. The first build takes a few minutes. UI saves reload once speech and unsaved drafts are clear. Native changes take effect the next time you build and open the app; the native dev watcher cannot safely restart a recording window.
-   Don't open or copy Terminal, add anything to the Dock, create a launcher, or run hobkin in the background.
+   Don't open or copy Terminal, add anything to the Dock, create a launcher, or run Hobkin in the background.
    If you can't keep a foreground command attached, stop and give me the command to run myself.
-4. When the hobkin window opens, tell me to follow its setup there. Don't sign in to anything for me.
+4. When the Hobkin window opens, tell me to follow its setup there. Don't sign in to anything for me.
 If a step fails, stop and show me its last lines of output.
 ```
 
@@ -50,7 +50,7 @@ Or do it yourself:
    cd hobkin-app
    ```
 
-2. Check the tools in the shell you'll use to start hobkin. The checkout's `package.json` pins Bun (`engines.bun` and `packageManager`). If the versions match, skip installation. On a managed Mac, use your company's software catalog or ask IT for the pinned versions. The commands below use the tools on your `PATH`.
+2. Check the tools in the shell you'll use to start Hobkin. The checkout's `package.json` pins Bun (`engines.bun` and `packageManager`). If the versions match, skip installation. On a managed Mac, use your company's software catalog or ask IT for the pinned versions. The commands below use the tools on your `PATH`.
 
    | Tool | Check | If you install it yourself |
    | --- | --- | --- |
@@ -59,7 +59,7 @@ Or do it yourself:
 
    Once `bun --version` matches `engines.bun` and both Rust commands work, run `bun run bootstrap`.
 
-   `bootstrap` installs hobkin's runtime in `packages/hobkin` first, then the app, each from its lockfile.
+   `bootstrap` installs Hobkin's runtime in `packages/hobkin` first, then the app, each from its lockfile.
 
 3. Start the app in the foreground from that same shell:
 
@@ -69,17 +69,17 @@ Or do it yourself:
 
    The first start builds the Mac shell, which takes a few minutes.
 
-4. Follow the setup. Hobkin includes Pi and runs it with Bun; you don't need Node or a global Pi installation. The setup screen lists any additional tools and Pi packages you can install. The TLA+ tools set themselves up in the background. Then you connect a model: an OpenAI (ChatGPT) subscription or an API key. hobkin picks its first models from that account, and Settings changes them. Settings › Check this Mac runs the same check at any time.
+4. Follow the setup. Hobkin includes Pi and runs it with Bun; you don't need Node or a global Pi installation. The setup screen lists any additional tools and Pi packages you can install. The TLA+ tools set themselves up in the background. Then you connect a model: an OpenAI (ChatGPT) subscription or an API key. Hobkin picks its first models from that account, and Settings changes them. Settings › Check this Mac runs the same check at any time.
 
 ### Rehearse installation on a test Mac
 
 Run `bun run qa` on an Apple silicon Mac with Xcode, the pinned official Bun, Rust and cached Bun/Cargo dependencies. Shut down the prepared virtual Mac at `~/Virtual Machines/Hobkin QA/Test Mac.bundle` first.
 
-The command builds committed HEAD, checks the locally signed installer, and opens that guest with **Hobkin QA** mounted read-only. Open the DMG there and drag **hobkin** into **Applications**. Installation and sign-in are manual. The command never resets the guest, opens Hobkin on the host, notarizes or publishes. The DMG and build details stay under `dist/qa.noindex/`.
+The command builds committed HEAD, checks the locally signed installer, and opens that guest with **Hobkin QA** mounted read-only. Open the DMG there and drag **Hobkin** into **Applications**. Installation and sign-in are manual. The command never resets the guest, opens Hobkin on the host, notarizes or publishes. The DMG and build details stay under `dist/qa.noindex/`.
 
 ### Updates
 
-When a new version of hobkin is out on GitHub, the window says "New version available". Press Update, and an agent brings your copy up to date and installs its packages, and hobkin restarts into it once nothing is running. If your copy is on another branch or has changes of its own, the agent asks you before it touches them.
+When a new version of Hobkin is out on GitHub, the window says "New version available". Press Update, and an agent brings your copy up to date and installs its packages, and Hobkin restarts into it once nothing is running. If your copy is on another branch or has changes of its own, the agent asks you before it touches them.
 
 ## Edit window preferences as JSON
 
@@ -107,21 +107,21 @@ This is not an export of Hobkin’s home. Model tiers and other host settings ke
 
 ### Talk to it
 
-Write to hobkin the way you'd write to a colleague. A small pet sits beside the input, and its face follows hobkin's mood. You can pick its look in Settings: Round, Ears, Antenna or Sprout. You can paste images, and open a full Markdown editor for long prompts. When hobkin drafts an email or a message for you, the draft comes as a block with a Copy button on top.
+Write to Hobkin the way you'd write to a colleague. A small pet sits beside the input, and its face follows Hobkin's mood. You can pick its look in Settings: Round, Ears, Antenna or Sprout. You can paste images, and open a full Markdown editor for long prompts. When Hobkin drafts an email or a message for you, the draft comes as a block with a Copy button on top.
 
-### A hobkin of your own
+### A Hobkin of your own
 
-Press Command+N to start a hobkin of your own, one that you direct yourself. It keeps its whole conversation and is still there after a restart. Only you can end it. You can run it on one of your four model tiers, on Claude Code, on Antigravity, or on any model Pi can reach. Choose Autoresearch to give it a goal and run [pi-autoresearch](https://github.com/davebcn87/pi-autoresearch)'s loop on a tier: it tries an idea, measures it, keeps what helps and reverts what doesn't, and its page shows the loop's dashboard as Pi does. Type `/` to use Pi's commands, such as switching the model in the middle of a conversation.
+Press Command+N to start a Hobkin of your own, one that you direct yourself. It keeps its whole conversation and is still there after a restart. Only you can end it. You can run it on one of your four model tiers, on Claude Code, on Antigravity, or on any model Pi can reach. Choose Autoresearch to give it a goal and run [pi-autoresearch](https://github.com/davebcn87/pi-autoresearch)'s loop on a tier: it tries an idea, measures it, keeps what helps and reverts what doesn't, and its page shows the loop's dashboard as Pi does. Type `/` to use Pi's commands, such as switching the model in the middle of a conversation.
 
-Your hobkins can start helper agents, keep their own task lists, and set timers for themselves. Ask one to watch a pull request, and it sets a timer that wakes it only when the checks fail or finish. Each timer shows near the input with the time it fires next, and you can run it now, pause it or cancel it. As in other agent tools, you can stop an agent, let it keep going, or send it a message in the middle of its turn. Ctrl+Tab moves between agents.
+Your Hobkins can start helper agents, keep their own task lists, and set timers for themselves. Ask one to watch a pull request, and it sets a timer that wakes it only when the checks fail or finish. Each timer shows near the input with the time it fires next, and you can run it now, pause it or cancel it. As in other agent tools, you can stop an agent, let it keep going, or send it a message in the middle of its turn. Ctrl+Tab moves between agents.
 
 ### Twenty side projects, all moving
 
-Turn on Work, hobkin's work mode, and point it at a folder. hobkin finds the repositories in it and proposes projects. It starts nothing until you take one. Agents study each project you take and put what they find into one queue, graded P0 to P3. Every change happens on its own branch, so git can always undo it. Agents never commit to your default branch, and deploying stays with you.
+Turn on Work, Hobkin's work mode, and point it at a folder. Hobkin finds the repositories in it and proposes projects. It starts nothing until you take one. Agents study each project you take and put what they find into one queue, graded P0 to P3. Every change happens on its own branch, so git can always undo it. Agents never commit to your default branch, and deploying stays with you.
 
-A project doesn't have to be code. Give hobkin a folder and a goal, and it lists the steps toward that goal and works through them. A code project gets a run guide: how to start it on your Mac, set up its database and try a change. An agent writes the guide from the project's own docs and scripts, then follows it to make sure it works.
+A project doesn't have to be code. Give Hobkin a folder and a goal, and it lists the steps toward that goal and works through them. A code project gets a run guide: how to start it on your Mac, set up its database and try a change. An agent writes the guide from the project's own docs and scripts, then follows it to make sure it works.
 
-Finished work comes back to you in one list, and each change shows its grades. You can merge a change, ask for changes in your own words, or say no. hobkin learns from each no. If a change grew too big to read, "Make it a stack" has an agent split it into small layers that land in order.
+Finished work comes back to you in one list, and each change shows its grades. You can merge a change, ask for changes in your own words, or say no. Hobkin learns from each no. If a change grew too big to read, "Make it a stack" has an agent split it into small layers that land in order.
 
 ### Read a change like a story
 
@@ -129,37 +129,37 @@ Change Review turns a finished change into something you can follow. It draws th
 
 Every review rates the change from 1 to 10 on five questions: coverage, proof, safety, visibility and rollback. Each score comes with a line of evidence, and together they give one overall rate. A change that could break something is marked "Risky to deploy", with the reason. If you'd rather read the diff, open the same review as code.
 
-Reviews work on GitHub pull requests too: your own, and the ones waiting for your review. When ten or more are waiting, hobkin offers to take you through them one after another, so you never have to pick the next one from a long list.
+Reviews work on GitHub pull requests too: your own, and the ones waiting for your review. When ten or more are waiting, Hobkin offers to take you through them one after another, so you never have to pick the next one from a long list.
 
 ### YOLO mode, when you want it
 
-In YOLO mode, hobkin merges a change without asking you when the change passes rules you set. YOLO mode is off until you turn it on. You set the lowest rate you'll accept and the rules that matter to you: tests pass on the default branch, there's a known way to undo the change, the change is small enough, and certain paths always ask you first. hobkin merges only what passes every rule. Everything else still waits for you.
+In YOLO mode, Hobkin merges a change without asking you when the change passes rules you set. YOLO mode is off until you turn it on. You set the lowest rate you'll accept and the rules that matter to you: tests pass on the default branch, there's a known way to undo the change, the change is small enough, and certain paths always ask you first. Hobkin merges only what passes every rule. Everything else still waits for you.
 
 ### Proofs for the tricky parts
 
-When an agent changes a state machine, it writes a TLA+ model of it. hobkin checks the model with TLC. When the model comes with a written proof, hobkin also checks the proof with TLAPS. You can read the result as math, in plain words, or as a state graph you step through node by node, including any counterexamples.
+When an agent changes a state machine, it writes a TLA+ model of it. Hobkin checks the model with TLC. When the model comes with a written proof, Hobkin also checks the proof with TLAPS. You can read the result as math, in plain words, or as a state graph you step through node by node, including any counterexamples.
 
 ### Reports, routines, and the things you'd forget
 
-Tell hobkin what to watch and when, such as a morning brief, your review queue or a deadline coming up. Each of these is a routine: a check that runs on its schedule and writes a short report. It only alerts you when something changed. When reports pile up, hobkin writes one catch-up with what you missed and what's worth opening.
+Tell Hobkin what to watch and when, such as a morning brief, your review queue or a deadline coming up. Each of these is a routine: a check that runs on its schedule and writes a short report. It only alerts you when something changed. When reports pile up, Hobkin writes one catch-up with what you missed and what's worth opening.
 
-When hobkin has a question for you, nothing else stops to wait for your answer. The question waits in Action Items until you get to it. If something needs you while the hobkin window is in the background, your Mac notifies you once.
+When Hobkin has a question for you, nothing else stops to wait for your answer. The question waits in Action Items until you get to it. If something needs you while the Hobkin window is in the background, your Mac notifies you once.
 
 ### Home, the way you want it
 
-Home is made of widgets: hobkin's own, such as what needs you and how your week went, and any you ask hobkin for. Ask for a clock in another city, your Mac's CPU, memory and disk, the weather, or a number from hobkin's own records, and hobkin builds the widget, tries it and puts it on Home. Each widget keeps itself fresh, and Refresh updates it now. When one stops working, it says why and offers to ask hobkin to fix it.
+Home is made of widgets: Hobkin's own, such as what needs you and how your week went, and any you ask Hobkin for. Ask for a clock in another city, your Mac's CPU, memory and disk, the weather, or a number from Hobkin's own records, and Hobkin builds the widget, tries it and puts it on Home. Each widget keeps itself fresh, and Refresh updates it now. When one stops working, it says why and offers to ask Hobkin to fix it.
 
 ### A canvas to show you things
 
-The right side of the window is a canvas, for when a picture explains something better. It holds pages hobkin draws, a whiteboard, a real browser for web pages, and previews of the files and images you click in a report or a chat.
+The right side of the window is a canvas, for when a picture explains something better. It holds pages Hobkin draws, a whiteboard, a real browser for web pages, and previews of the files and images you click in a report or a chat.
 
 ### One memory for every agent
 
-hobkin remembers what matters about you and your work, and every agent it runs knows it: the chat, your own hobkins, Work runs and routines, on Pi, Claude Code, and Antigravity. One page lists everything it remembers and where each memory came from. There you can add a memory, correct one, or make hobkin forget one.
+Hobkin remembers what matters about you and your work, and every agent it runs knows it: the chat, your own Hobkins, Work runs and routines, on Pi, Claude Code, and Antigravity. One page lists everything it remembers and where each memory came from. There you can add a memory, correct one, or make Hobkin forget one.
 
 ### Your models, your tools
 
-When hobkin hands work to other agents, that work runs on one of four tiers: fast, mid, high and max. For each tier, you pick a model and a thinking level, and you can add others from any subscription: Claude, OpenAI or Antigravity. hobkin picks one for each job by what the work needs and by what is left of each subscription, and Home shows you what is left. It keeps one line about how each choice went, without names or text, on your Mac only. Settings lists every Pi skill and extension, so you can read them, switch them off or update them in one place.
+When Hobkin hands work to other agents, that work runs on one of four tiers: fast, mid, high and max. For each tier, you pick a model and a thinking level, and you can add others from any subscription: Claude, OpenAI or Antigravity. Hobkin picks one for each job by what the work needs and by what is left of each subscription, and Home shows you what is left. It keeps one line about how each choice went, without names or text, on your Mac only. Settings lists every Pi skill and extension, so you can read them, switch them off or update them in one place.
 
 ### Keyboard first
 
@@ -175,15 +175,15 @@ Some data does leave your Mac:
 
 - Your messages, and what your agents read while they work, go to your AI model provider.
 - A tool you connect, such as GitHub, gets what your agents send it.
-- hobkin sends usage counts to its own server only if you say yes during the setup. They hold fixed words and counts, never your messages, names or file paths. Settings turns them on or off at any time.
-- Feedback goes to hobkin's server only when you send it.
-- hobkin looks on GitHub for a new version of itself.
+- Hobkin sends usage counts to its own server only if you say yes during the setup. They hold fixed words and counts, never your messages, names or file paths. Settings turns them on or off at any time.
+- Feedback goes to Hobkin's server only when you send it.
+- Hobkin looks on GitHub for a new version of itself.
 
 The runtime's README has the details, in [what leaves your machine](packages/hobkin/README.md#what-leaves-your-machine).
 
 ## How it's built
 
-hobkin has three parts: a Tauri 2 window, a React 19 interface, and a Bun host that runs hobkin's runtime from `packages/hobkin`. Every feature has a spec in [`_specs/`](_specs) that says what it must do and which tests prove it.
+Hobkin has three parts: a Tauri 2 window, a React 19 interface, and a Bun host that runs Hobkin's runtime from `packages/hobkin`. Every feature has a spec in [`_specs/`](_specs) that says what it must do and which tests prove it.
 
 Run the tests with `bun run test` and check the types with `bun run typecheck`.
 

@@ -4,7 +4,7 @@ import { WebSocketServer, type WebSocket } from 'ws'
 import { isLoopbackPage, refusalFor } from './access.ts'
 
 const LOOPBACK = '127.0.0.1'
-/** Room for the largest image hobkin takes (64 MB), which arrives in base64 inside one command. */
+/** Room for the largest image Hobkin takes (64 MB), which arrives in base64 inside one command. */
 const MAX_MESSAGE_BYTES = 96 * 1024 * 1024
 
 export interface ServerOptions {

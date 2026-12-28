@@ -72,7 +72,7 @@ function LookRow() {
 
 /**
  * How a review opens, Graph or Code, kept in the window (spec 071), and which way its graph reads (spec 006). Then the two tiers an AI review runs on, set here in Settings (017-model-tiers): the Reviewer, which builds the review,
- * and Quick, which checks it once. A choice is saved at once, in hobkin's own settings through the host, and the next
+ * and Quick, which checks it once. A choice is saved at once, in Hobkin's own settings through the host, and the next
  * review uses it. The Models window sets the same two, beside the tiers' models.
  */
 export function ReviewTile() {
@@ -83,7 +83,7 @@ export function ReviewTile() {
   const [saving, setSaving] = useState<ReviewRole | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
 
-  // What hobkin has now, in case nothing else has asked yet.
+  // What Hobkin has now, in case nothing else has asked yet.
   useEffect(() => {
     if (!hasHost) return
     let stopped = false

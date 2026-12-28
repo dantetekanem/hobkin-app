@@ -12,7 +12,7 @@ export const HOBKIN_WINDOW_PLACES: readonly string[] = [
   '[::1]:4848',
 ]
 
-export const OWN_WINDOW_REFUSAL = "That address is hobkin's own window; an agent's browser does not open it."
+export const OWN_WINDOW_REFUSAL = "That address is Hobkin's own window; an agent's browser does not open it."
 
 const THIS_COMPUTER = 'this-computer'
 const DEFAULT_PORTS: Readonly<Record<string, string>> = { 'http:': '80', 'https:': '443', 'ws:': '80', 'wss:': '443' }

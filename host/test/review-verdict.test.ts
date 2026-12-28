@@ -35,8 +35,8 @@ function learningSpy() {
 const SHOWN = [{ filename: 'src/cli/runtime.mjs', patch: ['@@ -545,4 +545,6 @@', ' a', ' b', ' c', '+d', '+e', ' f'].join('\n') }]
 
 /**
- * Reviews over a review already in the home, with a fake hobkin and a fake gh that only write down what they were asked.
- * `plan` is what hobkin says deleting the change's branch takes; `branch` lets a test refuse that look, change it, or fail the deletion.
+ * Reviews over a review already in the home, with a fake Hobkin and a fake gh that only write down what they were asked.
+ * `plan` is what Hobkin says deleting the change's branch takes; `branch` lets a test refuse that look, change it, or fail the deletion.
  * `timeline` is every call to either, in the order they came.
  */
 function seated(t: TestContext, id: string, { card = { landing: 'merge', yes: 'Merge hobkin/7d02c9 into main on this machine. Nothing is pushed.', branch: 'hobkin/7d02c9-say-what-hobkin-is-doing', pr: null } as ChangeCard | null, publish, plan = null as unknown, grammar, landing, shown, placement }: { card?: ChangeCard | null; publish?: Publisher; plan?: unknown; grammar?: GrammarAsk; landing?: ReviewLanding; shown?: { filename: string; patch: string }[]; placement?: PlaceAsk } = {}) {
@@ -66,7 +66,7 @@ function seated(t: TestContext, id: string, { card = { landing: 'merge', yes: 'M
           return { message: 'It deletes its branch.', plan: branch.plan }
         }
         if (args[0] === 'deleteBranch' && branch.fail) throw new Error(branch.fail)
-        return { ok: true, message: `hobkin did ${String(args[0])}.` }
+        return { ok: true, message: `Hobkin did ${String(args[0])}.` }
       },
     }),
     card: () => card,
@@ -108,7 +108,7 @@ test("approve and merge calls the card's action and passes its refusal through",
   assert.deepEqual(actions, [], 'a preview does nothing')
 
   // The yes lands it the way its card would, pinned to the commit the review was built from.
-  assert.deepEqual(await reviews.verdict(id, 'approve-merge', '', preview.confirm), { message: 'hobkin did merge.' })
+  assert.deepEqual(await reviews.verdict(id, 'approve-merge', '', preview.confirm), { message: 'Hobkin did merge.' })
   assert.deepEqual(actions, [['merge', 'hobkin', '7d02c9', { head: sample.change.head }]])
 
   const asked = () => reviews.list().reviews.find((item) => item.id === id)?.mergeAsked
@@ -118,7 +118,7 @@ test("approve and merge calls the card's action and passes its refusal through",
   // The review itself still opens for whoever has it on screen, until they leave it.
   assert.equal(reviews.get(id).review.id, sample.id)
 
-  // hobkin's own refusal, such as a branch that moved, comes back as it is.
+  // Hobkin's own refusal, such as a branch that moved, comes back as it is.
   refuse('The branch moved since the card was shown.')
   await assert.rejects(reviews.verdict(id, 'approve-merge', '', preview.confirm), /The branch moved since the card was shown\./)
   // The user said merge and it did not merge: the list keeps that, with why, and so does the review's own status.
@@ -237,7 +237,7 @@ test('a pull request gets one GitHub review through gh, exactly as it was shown,
   notes([
     note('n1', { target: { kind: 'lines', fileId: 'src/cli/runtime.mjs', side: 'added', startLine: 176, endLine: 178, hash: 'stale' }, text: 'Read as one.' }),
     note('n2', { target: { kind: 'node', node: sendNode }, text: 'Name it after what it holds.' }),
-    note('n3', { intent: 'question', text: 'For hobkin only.' }),
+    note('n3', { intent: 'question', text: 'For Hobkin only.' }),
   ])
 
   const preview = await reviews.preview(id, 'request-changes', 'Two things.')
@@ -249,7 +249,7 @@ test('a pull request gets one GitHub review through gh, exactly as it was shown,
   assert.deepEqual(preview.post?.comments, [{ path: 'src/cli/runtime.mjs', side: 'RIGHT', line: 548, body: 'Name it after what it holds.' }])
   assert.equal(preview.post!.body, 'Two things.\n\nAbout src/cli/runtime.mjs, lines 176 to 178, as changed: Read as one.')
   assert.ok(preview.lines.includes('One comment not on a line GitHub shows goes on the line it is about.'), preview.lines.join('\n'))
-  assert.equal(preview.post!.body!.includes('For hobkin only'), false)
+  assert.equal(preview.post!.body!.includes('For Hobkin only'), false)
 
   const done = await reviews.verdict(id, 'request-changes', 'Two things.', preview.confirm)
   assert.equal(done.message, 'Posted to GitHub: https://github.com/acme/shop/pull/482#pullrequestreview-1')
@@ -257,7 +257,7 @@ test('a pull request gets one GitHub review through gh, exactly as it was shown,
   assert.deepEqual(posts[0]!.args, ['api', '--hostname', 'github.com', '--method', 'POST', 'repos/acme/shop/pulls/482/reviews', '--input', '-'])
   assert.deepEqual(JSON.parse(posts[0]!.input!), preview.post)
 
-  // The comments went with it, so they are marked sent and are not posted again. The question stays for hobkin.
+  // The comments went with it, so they are marked sent and are not posted again. The question stays for Hobkin.
   const after = store.notes(target).entries.map((entry) => (entry.op === 'put' ? [entry.note.id, entry.note.sent ?? null] : null))
   assert.deepEqual(after, [['n1', 1000], ['n2', 1000], ['n3', null]])
   // With every comment sent, a comment would say nothing, so it is refused before anything is sent.
@@ -269,12 +269,12 @@ test("a review posts the review's comments once, the agent's too, each on a line
   const { reviews, posts, notes, store, target } = seated(t, id, { shown: SHOWN })
   notes([
     note('n1', { text: 'Rename it later.' }),
-    note('n2', { author: 'hobkin', text: 'hobkin thinks this needs a test.' }),
+    note('n2', { author: 'hobkin', text: 'Hobkin thinks this needs a test.' }),
   ])
   const preview = await reviews.preview(id, 'comment', '')
   // Both were written on the step about connectMain and send: they go on send's first changed line, never in one message.
   const on548 = (body: string) => ({ path: 'src/cli/runtime.mjs', side: 'RIGHT', line: 548, body })
-  assert.deepEqual(preview.post, { event: 'COMMENT', commit_id: sample.change.head, comments: [on548('Rename it later.'), on548('hobkin thinks this needs a test.')] })
+  assert.deepEqual(preview.post, { event: 'COMMENT', commit_id: sample.change.head, comments: [on548('Rename it later.'), on548('Hobkin thinks this needs a test.')] })
   await reviews.verdict(id, 'comment', '', preview.confirm)
   assert.deepEqual(posts.map((post) => JSON.parse(post.input!)), [preview.post])
   const sent = store.notes(target).entries.map((entry) => (entry.op === 'put' ? [entry.note.id, entry.note.sent ?? null] : null))
@@ -544,10 +544,10 @@ test("a pull request's review says before any press how its CI stands and whethe
   assert.deepEqual([reviews.status(id).merge?.state, reviews.status(id).merge?.ci?.state, reviews.status(id).merge?.ci?.failed], ['behind', 'failed', ['build']])
 })
 
-test("checks hobkin could not read hold back no merge: GitHub, which enforces its own rules, decides it, and the user is told", async (t) => {
+test("checks Hobkin could not read hold back no merge: GitHub, which enforces its own rules, decides it, and the user is told", async (t) => {
   for (const [unread, words] of [
-    [{ rulesDenied: true }, 'hobkin could not read its required checks or branch protection'],
-    [{ viewUnread: true }, 'hobkin could not read its checks'],
+    [{ rulesDenied: true }, 'Hobkin could not read its required checks or branch protection'],
+    [{ viewUnread: true }, 'Hobkin could not read its checks'],
   ] as const) {
     const { id, reviews, sent } = pullSeat(t, unread)
     await reviews.lookAgain(id)
@@ -753,7 +753,7 @@ test("an exact merge, as a review's own agent asks it, goes only at the reviewed
   await assert.rejects(confirming.reviews.verdict(confirming.id, 'approve-merge', '', asked.confirm, reviewed, true), /moved to fffffff after its review at 7d02c99/)
   assert.deepEqual(confirming.sent(), [])
 
-  // Pushed just as the merge is asked, after hobkin's last read: GitHub refuses the merge it was held to.
+  // Pushed just as the merge is asked, after Hobkin's last read: GitHub refuses the merge it was held to.
   const racing = pullSeat(t)
   const raced = await racing.reviews.preview(racing.id, 'approve-merge', '', reviewed, true)
   racing.github.pushOnMerge = NEWER
@@ -840,15 +840,15 @@ test('a discard with no words only closes, and a close GitHub refuses says why a
   assert.equal(refused.reviews.list().reviews.some((item) => item.id === refused.id), true)
 })
 
-test("discarding a finished change is hobkin's own no, and closes its pull request when one is open", async (t) => {
+test("discarding a finished change is Hobkin's own no, and closes its pull request when one is open", async (t) => {
   const id = reviewIdOf({ kind: 'change', slug: 'hobkin', item: '7d02c9' })
   const local = seated(t, id)
   // A discard never needs a comment, and never waits on the review being for the newest commit.
   await local.moveOn()
   const preview = await local.reviews.preview(id, 'discard', '', sample.change.head.slice(0, 12))
-  assert.deepEqual(preview.lines, ['Say no to this change. hobkin does not work on it again, and learns from the no.', 'Its branch stays.'])
+  assert.deepEqual(preview.lines, ['Say no to this change. Hobkin does not work on it again, and learns from the no.', 'Its branch stays.'])
   assert.deepEqual(local.actions, [], 'a preview does nothing')
-  assert.deepEqual(await local.reviews.verdict(id, 'discard', '', preview.confirm, sample.change.head.slice(0, 12)), { message: 'hobkin did decline.' })
+  assert.deepEqual(await local.reviews.verdict(id, 'discard', '', preview.confirm, sample.change.head.slice(0, 12)), { message: 'Hobkin did decline.' })
   assert.deepEqual(local.actions, [['decline', 'hobkin', '7d02c9']])
   assert.deepEqual(local.posts, [], 'with no pull request, nothing goes to GitHub')
   assert.equal(local.reviews.list().reviews.some((item) => item.id === id), false, 'and its review leaves the list')
@@ -857,15 +857,15 @@ test("discarding a finished change is hobkin's own no, and closes its pull reque
   const open = seated(t, id, { card: { landing: 'mergePr', yes: 'Merge its pull request.', branch: 'hobkin/7d02c9-say-what-hobkin-is-doing', pr: 'https://github.com/acme/shop/pull/482' } })
   const withPull = await open.reviews.preview(id, 'discard', '')
   assert.deepEqual(withPull.lines, [
-    'Say no to this change. hobkin does not work on it again, and learns from the no.',
+    'Say no to this change. Hobkin does not work on it again, and learns from the no.',
     'Close its pull request on GitHub without merging it, as you: https://github.com/acme/shop/pull/482',
     'Its branch stays.',
   ])
-  assert.deepEqual(await open.reviews.verdict(id, 'discard', '', withPull.confirm), { message: 'hobkin did decline. Closed https://github.com/acme/shop/pull/482 without merging it.' })
+  assert.deepEqual(await open.reviews.verdict(id, 'discard', '', withPull.confirm), { message: 'Hobkin did decline. Closed https://github.com/acme/shop/pull/482 without merging it.' })
   assert.deepEqual(sentTo(open.posts), [['PATCH', 'repos/acme/shop/pulls/482', { state: 'closed' }]])
   assert.deepEqual(open.actions, [['decline', 'hobkin', '7d02c9']])
 
-  // hobkin's refusal comes back as it is, and the review stays for another try.
+  // Hobkin's refusal comes back as it is, and the review stays for another try.
   const held = seated(t, id)
   held.refuse('"Say what hobkin is doing" is running, so it cannot be declined now.')
   const again = await held.reviews.preview(id, 'discard', '')
@@ -975,7 +975,7 @@ test('a branch in a fork or a repository’s default branch is never deleted fro
 
 const BRANCH = 'hobkin/7d02c9-say-what-hobkin-is-doing'
 const TREE = join(homedir(), '.hobkin/work/hobkin/trees/7d02c9-say-what-hobkin-is-doing')
-/** What hobkin says deleting the change's branch takes: here and on GitHub, with its worktree and the files git ignores in it, and two commits only on it. */
+/** What Hobkin says deleting the change's branch takes: here and on GitHub, with its worktree and the files git ignores in it, and two commits only on it. */
 const PLAN = { branch: BRANCH, here: sample.change.head, remote: { name: 'origin', url: 'git@github.com:acme/shop.git', sha: sample.change.head }, worktree: TREE, ignored: ['.env', 'build/', 'dist/', 'node_modules/', 'tmp/'], lost: 2 }
 const WITH_PULL: ChangeCard = { landing: 'mergePr', yes: 'Merge its pull request.', branch: BRANCH, pr: 'https://github.com/acme/shop/pull/482' }
 
@@ -983,49 +983,49 @@ test('discard declines an update in progress; completed work only leaves the lis
   const id = reviewIdOf({ kind: 'change', slug: 'hobkin', item: '7d02c9' })
   const asked = seated(t, id, { card: null, landing: { state: 'refreshing', at: '2026-11-21T10:00:00.000Z', message: 'Updating for review.' } })
   const preview = await asked.reviews.preview(id, 'discard', '')
-  assert.deepEqual(preview.lines, ['Say no to this change. hobkin does not work on it again, and learns from the no.', 'The update is not approval to merge.', 'Its branch stays.'])
+  assert.deepEqual(preview.lines, ['Say no to this change. Hobkin does not work on it again, and learns from the no.', 'The update is not approval to merge.', 'Its branch stays.'])
   assert.deepEqual(asked.actions, [], 'a preview does nothing')
-  assert.deepEqual(await asked.reviews.verdict(id, 'discard', '', preview.confirm), { message: 'hobkin did decline.' })
+  assert.deepEqual(await asked.reviews.verdict(id, 'discard', '', preview.confirm), { message: 'Hobkin did decline.' })
   assert.deepEqual(asked.actions, [['decline', 'hobkin', '7d02c9']])
   assert.equal(asked.reviews.list().reviews.some((item) => item.id === id), false, 'and its review leaves the list')
 
   // Said no to, closed or dropped elsewhere: there is no no to give, so only the review goes, and its branch with it when asked.
   const over = seated(t, id, { card: null, plan: PLAN })
   const quiet = await over.reviews.preview(id, 'discard', '')
-  assert.deepEqual(quiet.lines, ['hobkin is done with this change already, so it only leaves this list.', 'Its branch stays.'])
-  assert.deepEqual(await over.reviews.verdict(id, 'discard', '', quiet.confirm), { message: 'hobkin was done with this change already, so it only left the list.' })
-  assert.deepEqual(over.actions, [], 'hobkin is told nothing')
+  assert.deepEqual(quiet.lines, ['Hobkin is done with this change already, so it only leaves this list.', 'Its branch stays.'])
+  assert.deepEqual(await over.reviews.verdict(id, 'discard', '', quiet.confirm), { message: 'Hobkin was done with this change already, so it only left the list.' })
+  assert.deepEqual(over.actions, [], 'Hobkin is told nothing')
   assert.equal(over.reviews.list().reviews.some((item) => item.id === id), false)
 
   const gone = seated(t, id, { card: null, plan: PLAN })
   const branch = await gone.reviews.preview(id, 'discard-branch', '')
-  assert.deepEqual(branch.lines.slice(0, 2), ['hobkin is done with this change already, so it only leaves this list.', `Then delete its branch ${BRANCH} on this Mac and on GitHub, in acme/shop.`])
-  assert.equal((await gone.reviews.verdict(id, 'discard-branch', '', branch.confirm)).message, 'It left the list. hobkin did deleteBranch.')
+  assert.deepEqual(branch.lines.slice(0, 2), ['Hobkin is done with this change already, so it only leaves this list.', `Then delete its branch ${BRANCH} on this Mac and on GitHub, in acme/shop.`])
+  assert.equal((await gone.reviews.verdict(id, 'discard-branch', '', branch.confirm)).message, 'It left the list. Hobkin did deleteBranch.')
   assert.deepEqual(gone.actions.map((action) => action[0]), ['deleteBranch', 'deleteBranch', 'deleteBranch'], 'no decline: only the look, the look again, and the delete')
 
   // Anything but a no still needs the finished card.
-  await assert.rejects(seated(t, id, { card: null }).reviews.preview(id, 'approve', ''), /hobkin no longer lists this change as finished/)
+  await assert.rejects(seated(t, id, { card: null }).reviews.preview(id, 'approve', ''), /Hobkin no longer lists this change as finished/)
 })
 
-test("discarding a finished change and deleting its branch: its pull request closed, hobkin's no, then the branch hobkin deletes, exactly as shown", async (t) => {
+test("discarding a finished change and deleting its branch: its pull request closed, Hobkin's no, then the branch Hobkin deletes, exactly as shown", async (t) => {
   const id = reviewIdOf({ kind: 'change', slug: 'hobkin', item: '7d02c9' })
   const seat = seated(t, id, { card: WITH_PULL, plan: PLAN })
   seat.notes([note('n1', { text: 'Rename it later.' })])
 
   const preview = await seat.reviews.preview(id, 'discard-branch', '')
   assert.deepEqual(preview.lines, [
-    'Say no to this change. hobkin does not work on it again, and learns from the no.',
+    'Say no to this change. Hobkin does not work on it again, and learns from the no.',
     'Close its pull request on GitHub without merging it, as you: https://github.com/acme/shop/pull/482',
     `Then delete its branch ${BRANCH} on this Mac and on GitHub, in acme/shop.`,
     'Remove the worktree that holds it, at ~/.hobkin/work/hobkin/trees/7d02c9-say-what-hobkin-is-doing.',
     'Files git ignores in its worktree go with it: ".env", "build/", "dist/" and 2 more.',
     '2 commits on no other branch or tag on this Mac are lost.',
   ])
-  assert.deepEqual(seat.actions, [['deleteBranch', 'hobkin', '7d02c9', { look: true }]], 'a preview only asks hobkin what it would delete')
+  assert.deepEqual(seat.actions, [['deleteBranch', 'hobkin', '7d02c9', { look: true }]], 'a preview only asks Hobkin what it would delete')
   assert.deepEqual(seat.posts, [])
 
   const done = await seat.reviews.verdict(id, 'discard-branch', '', preview.confirm)
-  assert.equal(done.message, 'Closed https://github.com/acme/shop/pull/482 without merging it. hobkin took the no. hobkin did deleteBranch.')
+  assert.equal(done.message, 'Closed https://github.com/acme/shop/pull/482 without merging it. Hobkin took the no. Hobkin did deleteBranch.')
   // The yes looks once more, so it does only what was shown: then the close, the no and the deletion, in that order.
   assert.deepEqual(seat.timeline, ['work deleteBranch', 'work deleteBranch', 'gh PATCH repos/acme/shop/pulls/482', 'work decline', 'work deleteBranch'])
   assert.deepEqual(seat.actions.at(-1), ['deleteBranch', 'hobkin', '7d02c9', { expect: PLAN }], 'it deletes exactly what was shown')
@@ -1053,7 +1053,7 @@ test('what deleting the branch takes is said as it is: on this Mac, on GitHub or
     'No commit is lost: every one on it is on another branch or tag on this Mac.',
   ])
   assert.equal((await linesFor({ ...PLAN, remote: null, worktree: null, lost: 0, sharing: [describe, { id: 'd4e5f6', title: 'Fix its proof' }] }))[1], `Drop "Describe ${BRANCH}" and "Fix its proof" too, which work on that branch.`)
-  // A tree with nothing ignored in it says nothing of them, nor does what an older hobkin says without the list.
+  // A tree with nothing ignored in it says nothing of them, nor does what an older Hobkin says without the list.
   const { ignored: _ignored, ...older } = PLAN
   assert.equal((await linesFor({ ...PLAN, ignored: [] })).some((line) => line.startsWith('Files git ignores')), false)
   assert.equal((await linesFor(older)).some((line) => line.startsWith('Files git ignores')), false)
@@ -1064,7 +1064,7 @@ test('what deleting the branch takes is said as it is: on this Mac, on GitHub or
   assert.deepEqual(await linesFor({ ...PLAN, remote: { name: 'origin', url: '/srv/git/shop.git', sha }, worktree: null, lost: null }), [`Then delete its branch ${BRANCH} on this Mac and on origin, at /srv/git/shop.git.`, 'Commits on no other branch or tag on this Mac are lost.'])
 })
 
-test("hobkin's refusal comes before anything is done, a branch that changed since is refused, and a deletion that fails after the no says what was done", async (t) => {
+test("Hobkin's refusal comes before anything is done, a branch that changed since is refused, and a deletion that fails after the no says what was done", async (t) => {
   const id = reviewIdOf({ kind: 'change', slug: 'hobkin', item: '7d02c9' })
 
   const held = seated(t, id, { card: WITH_PULL, plan: PLAN })
@@ -1083,7 +1083,7 @@ test("hobkin's refusal comes before anything is done, a branch that changed sinc
   const failing = seated(t, id, { plan: PLAN })
   const asked = await failing.reviews.preview(id, 'discard-branch', '')
   failing.branch.fail = `Removed its worktree, but ${BRANCH} was not deleted on this Mac: cannot lock ref`
-  await assert.rejects(failing.reviews.verdict(id, 'discard-branch', '', asked.confirm), new RegExp(`hobkin took the no, but its branch was not deleted: Removed its worktree, but ${BRANCH} was not deleted on this Mac: cannot lock ref$`))
+  await assert.rejects(failing.reviews.verdict(id, 'discard-branch', '', asked.confirm), new RegExp(`Hobkin took the no, but its branch was not deleted: Removed its worktree, but ${BRANCH} was not deleted on this Mac: cannot lock ref$`))
   assert.deepEqual(failing.actions.map((action) => action[0]), ['deleteBranch', 'deleteBranch', 'decline', 'deleteBranch'])
   assert.equal(failing.reviews.list().reviews.some((item) => item.id === id), false, 'the no went, so its review leaves the list')
 })

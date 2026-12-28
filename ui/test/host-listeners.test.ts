@@ -53,9 +53,9 @@ test('a start-over that does not say which runs there are keeps the notes, and a
   useAgentThreads.setState({ notes: {} })
   useAgentThreads.getState().say('r1', 'Use the staging database')
   useAgentThreads.getState().say('r2', 'Take your time')
-  useAgentThreads.getState().say('hobkin:0a1b2c3d', 'A durable hobkin is never a run of the list')
+  useAgentThreads.getState().say('hobkin:0a1b2c3d', 'A durable Hobkin is never a run of the list')
 
-  // hobkin starts over: its state comes before its snapshot is read, with no runs and no activity in it.
+  // Hobkin starts over: its state comes before its snapshot is read, with no runs and no activity in it.
   send({ type: 'state', rev: rev++, reset: true, set: {} })
   assert.deepEqual(Object.keys(useAgentThreads.getState().notes), ['r1', 'r2', 'hobkin:0a1b2c3d'], 'nothing is forgotten')
 

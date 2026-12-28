@@ -8,7 +8,7 @@ import { changeSource, pullSource } from '../src/review/sources.ts'
 import { Reviews } from '../src/review/reviews.ts'
 import { temporaryDirectory } from './support.ts'
 
-/** A repository with a main branch and a finished hobkin branch on top of it. Only this test's folder is touched. */
+/** A repository with a main branch and a finished Hobkin branch on top of it. Only this test's folder is touched. */
 function repository(t: TestContext) {
   const repo = join(temporaryDirectory(t), 'repo')
   mkdirSync(repo)
@@ -26,7 +26,7 @@ function repository(t: TestContext) {
   write('test/doing.test.ts', "import { doingAfter } from '../src/doing.ts'\n\ntest('a tool says it is working', () => {\n  assert.equal(doingAfter('', { type: 'tool' }), 'working')\n})\n")
   write(
     '_specs/7d02c9-say-what-hobkin-is-doing/spec.md',
-    '---\n{ "id": "7d02c9-say-what-hobkin-is-doing", "title": "Say what hobkin is doing", "kind": "work", "status": "done", "depends": [], "updated": "2026-11-10" }\n---\n# Say what hobkin is doing\n\n## Outcome\nA tool says hobkin is working.\n\n## Acceptance\n- A1. A tool says working.\n\n## Proof\n- A1. `test/doing.test.ts` › "a tool says it is working"\n',
+    '---\n{ "id": "7d02c9-say-what-hobkin-is-doing", "title": "Say what hobkin is doing", "kind": "work", "status": "done", "depends": [], "updated": "2026-11-10" }\n---\n# Say what hobkin is doing\n\n## Outcome\nA tool says Hobkin is working.\n\n## Acceptance\n- A1. A tool says working.\n\n## Proof\n- A1. `test/doing.test.ts` › "a tool says it is working"\n',
   )
   git('add', '.')
   git('commit', '--quiet', '-m', 'Say what hobkin is doing')

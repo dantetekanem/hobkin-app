@@ -10,19 +10,19 @@ import { askCovers, outwardKind, outwardVerdict } from './outward.mjs';
  * acts outward in the user's name (`outward.mjs`) is recorded as one `outward_attempt` with its kind, the verdict a guard
  * would give, and the kind of run. It never records the call's arguments, recipients or text. The home is the one that
  * keeps the run's conversation, or else the one the run names in `HOBKIN_HOME`. With neither it records nothing, so a Pi
- * outside hobkin, or a test, never writes into the user's real home. The main chat loads it (`mainSdkResources` in
- * `pi-extensions.mjs`), and so does every run with tools that hobkin names extensions for, which is every run without a
+ * outside Hobkin, or a test, never writes into the user's real home. The main chat loads it (`mainSdkResources` in
+ * `pi-extensions.mjs`), and so does every run with tools that Hobkin names extensions for, which is every run without a
  * configured launcher (`namingExtensions` in `harnesses.mjs`).
  */
 export const outwardGuardExtension = fileURLToPath(import.meta.url);
 
-/** The variable that names the kind of run, when hobkin gives it one. */
+/** The variable that names the kind of run, when Hobkin gives it one. */
 export const RUN_KIND_ENV = 'HOBKIN_RUN_KIND';
 const RUN_KINDS = ['main', 'routine', 'session', 'work', 'durable'];
 
 /**
  * The kind of run: the one its variable names, or the one the place of its conversation says. The main chat keeps its
- * conversation in `sessions/main…`, a durable hobkin in `hobkins/`, and only a session job has `hobkin_done`
+ * conversation in `sessions/main…`, a durable Hobkin in `hobkins/`, and only a session job has `hobkin_done`
  * (`done-extension.mjs`). Routines and Work runs both keep theirs in `jobs/`, so without the variable they are `unknown`.
  */
 function runKindOf(pi, file, env) {
@@ -34,7 +34,7 @@ function runKindOf(pi, file, env) {
   return 'unknown';
 }
 
-// Each hobkin conversation is kept one folder below its home, so a run records into the home it belongs to.
+// Each Hobkin conversation is kept one folder below its home, so a run records into the home it belongs to.
 const KEPT_IN = new Set(['sessions', 'jobs', 'hobkins']);
 
 function homeOf(file, env) {

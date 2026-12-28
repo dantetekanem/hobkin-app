@@ -86,8 +86,8 @@ interface Words {
 
 const WAITING_WORDS: Words = {
   tone: 'quiet',
-  label: 'Waiting for hobkin',
-  title: 'Home fills in once hobkin says what it knows',
+  label: 'Waiting for Hobkin',
+  title: 'Home fills in once Hobkin says what it knows',
   detail: null,
   chips: [],
 }
@@ -344,7 +344,7 @@ const WORK: HomeTarget = { to: 'screen', screen: 'work' }
 function Lane({ running, unavailable, still, className }: { running: HomeModel['running']; unavailable: boolean; still: boolean; className?: string }) {
   const { rows: shown, more } = running
   let quiet = 'Nobody is at work right now.'
-  if (unavailable) quiet = 'Waiting for hobkin.'
+  if (unavailable) quiet = 'Waiting for Hobkin.'
   else if (running.held) quiet = `Work held: ${running.held}`
   return (
     <div aria-label="Agents at work" className={cn('flex min-h-[200px] min-w-0 flex-col justify-end gap-3 @max-[760px]:min-h-[120px]', className)}>
@@ -362,7 +362,7 @@ function Lane({ running, unavailable, still, className }: { running: HomeModel['
   )
 }
 
-/** hobkin itself, on the left of the stage. Its eyes follow the pointer across the stage unless the app is still. */
+/** Hobkin itself, on the left of the stage. Its eyes follow the pointer across the stage unless the app is still. */
 function HobColumn({ mood, still, within }: { mood: HomeModel['header']['mood']; still: boolean; within: RefObject<HTMLElement | null> }) {
   return (
     <div className="flex justify-center self-end @max-[760px]:row-start-2">
@@ -379,7 +379,7 @@ function HobColumn({ mood, still, within }: { mood: HomeModel['header']['mood'];
 }
 
 /**
- * The top of Home: a sky with hobkin on the left, the pager card in the middle and the agents at work on the right.
+ * The top of Home: a sky with Hobkin on the left, the pager card in the middle and the agents at work on the right.
  * Nothing sits over anything else; the grid places every piece. With No Pet chosen, the card and the lane share the stage.
  */
 export function Stage({ model, unavailable, onDismiss }: { model: HomeModel; unavailable: boolean; onDismiss: (id: string) => void }) {
@@ -392,7 +392,7 @@ export function Stage({ model, unavailable, onDismiss }: { model: HomeModel; una
   if (!pet) {
     const { rows, more, held, slots } = model.running
     return (
-      <section aria-label="hobkin right now" className="@container">
+      <section aria-label="Hobkin right now" className="@container">
         <div className="grid gap-3 @min-[760px]:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
           <StageCard {...card} />
           {showingWork && <Section title="Agents at work" aside={<span className="text-xs text-muted-foreground">{slots}</span>}>
@@ -404,7 +404,7 @@ export function Stage({ model, unavailable, onDismiss }: { model: HomeModel; una
     )
   }
   return (
-    <section ref={stage} aria-label="hobkin right now" data-still={still || undefined} className="home-scene @container relative isolate overflow-hidden rounded-[24px] border border-border">
+    <section ref={stage} aria-label="Hobkin right now" data-still={still || undefined} className="home-scene @container relative isolate overflow-hidden rounded-[24px] border border-border">
       <Sky now={model.upcoming.day.now} />
       <div
         className={cn(

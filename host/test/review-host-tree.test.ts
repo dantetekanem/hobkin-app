@@ -88,7 +88,7 @@ test('a folder at the tree’s place that is not a worktree of the repository is
   await assert.rejects(readyHostTree({ tree: { ...tree, path: elsewhere }, repo, base, head }), /not a worktree of/)
 })
 
-test("a change review on a host with a tree of its own runs in that tree, never in a worktree of hobkin's, and pull request trees stay apart for each host", async (t) => {
+test("a change review on a host with a tree of its own runs in that tree, never in a worktree of Hobkin's, and pull request trees stay apart for each host", async (t) => {
   const { dir, repo, base, head } = repository(t)
   const path = join(dir, 'tree')
   const root = temporaryDirectory(t)
@@ -98,6 +98,6 @@ test("a change review on a host with a tree of its own runs in that tree, never 
   const used = await assessments.inTree(named, repo, head, async (at) => at, undefined, base)
   assert.equal(used, path)
   assert.equal(gitAt(path, 'rev-parse', 'HEAD'), head)
-  assert.equal(existsSync(treeOf(root, named)), false, "hobkin's own worktree is never made for it")
+  assert.equal(existsSync(treeOf(root, named)), false, "Hobkin's own worktree is never made for it")
   assert.notEqual(treeOf(root, named), treeOf(root, { ...named, host: undefined }), 'a named host’s pull request trees are apart from GitHub’s')
 })

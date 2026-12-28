@@ -16,7 +16,7 @@ import { usePresence } from './use-presence.ts'
 const MINUTE_MS = 60000
 const MAIN = { kind: 'main' } as const
 
-// The frame's sample conversation, in the shape hobkin's messages have, a minute apart and ending now.
+// The frame's sample conversation, in the shape Hobkin's messages have, a minute apart and ending now.
 const loadedAt = Date.now()
 const SAMPLE: ChatMessage[] = sampleMessages.map((message, index) => ({
   id: `sample:${message.id}`,
@@ -28,7 +28,7 @@ const SAMPLE: ChatMessage[] = sampleMessages.map((message, index) => ({
 
 /**
  * The conversation column. The frame mounts this file and it fills the space it is given.
- * It shows hobkin's stored conversation, the reply being written and what was just sent, and holds the input.
+ * It shows Hobkin's stored conversation, the reply being written and what was just sent, and holds the input.
  * A browser tab with no host shows the frame's sample conversation, labelled as sample data. The Mac window never
  * does: until its host first answers it says it is connecting.
  */
@@ -63,7 +63,7 @@ export function ChatColumn() {
           days={days}
           epoch={hasHost ? epoch : -1}
           scroll={scroll}
-          empty={connecting ? 'Connecting to hobkin…' : 'Nothing has been said yet. Write to hobkin below.'}
+          empty={connecting ? 'Connecting to Hobkin…' : 'Nothing has been said yet. Write to Hobkin below.'}
           label={hasHost ? undefined : 'Sample data'}
         />
       </div>

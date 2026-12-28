@@ -1,12 +1,12 @@
 /**
- * The part of hobkin's merge bookkeeping the host uses to settle a pull request merged outside the app, typed here
- * because hobkin ships plain JavaScript. Paths and signatures are those of `packages/hobkin` on `main`.
+ * The part of Hobkin's merge bookkeeping the host uses to settle a pull request merged outside the app, typed here
+ * because Hobkin ships plain JavaScript. Paths and signatures are those of `packages/hobkin` on `main`.
  */
 
 declare module 'hobkin/src/cli/work/unmerged.mjs' {
   /** The default branch tip that deploy approval would select from the local refs. */
   export function landingTip(repo: string, base: string): Promise<string | null>
-  /** A pull request as hobkin's survey reads it from GitHub. */
+  /** A pull request as Hobkin's survey reads it from GitHub. */
   export interface SurveyPull {
     number?: number
     title?: string

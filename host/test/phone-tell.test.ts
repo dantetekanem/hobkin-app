@@ -43,7 +43,7 @@ async function paired(t: TestContext, { registered = true, key = true } = {}) {
   return { at, client, sent, tell }
 }
 
-test("the main hobkin's words reach the phone as the Companion's, without what must not leave this Mac", async (t) => {
+test("the main Hobkin's words reach the phone as the Companion's, without what must not leave this Mac", async (t) => {
   const { at, sent, tell } = await paired(t)
   at.mac = { isUnlocked: false, idleMs: 1_000 }
   assert.match(await tell('The site is down. See /Users/someone/log.'), /Apple has it/)
@@ -68,7 +68,7 @@ test('a Mac without the key for Apple, or a phone that never registered, sends n
   }
 })
 
-test('the main hobkin finds the command, and when to use it, among those it may run', async () => {
+test('the main Hobkin finds the command, and when to use it, among those it may run', async () => {
   const tool = createClientTool({ run: async () => assert.fail('nothing runs') })
   const { details } = await tool.execute('1', { action: 'describe', name: 'phone.tell' })
   assert.match(JSON.stringify(details), /cannot go on without them/)

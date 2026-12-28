@@ -1,7 +1,7 @@
 /**
  * What a change review's model calls took (spec 058, A7), kept beside the review in `usage.json` in its change
  * review's folder: one entry for each call, with the tier and model it ran on, the model's own token counts and the
- * cost when Pi gives one. `tokens` is what hobkin counts as tokens: fresh input, what was written to the cache, and the
+ * cost when Pi gives one. `tokens` is what Hobkin counts as tokens: fresh input, what was written to the cache, and the
  * output. A call whose model gave no count is kept with none, so it says it ran without guessing what it took.
  */
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'

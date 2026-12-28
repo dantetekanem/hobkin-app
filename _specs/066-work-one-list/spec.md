@@ -28,7 +28,7 @@ The mock the user was shown for this: `changes-list-mock.html` (https://claude.a
 
 ### What was wrong
 
-- The four groups are hobkin's own categories. The user does not think in them, and a change sat in one because of how it could land, not because of what it was.
+- The four groups are Hobkin's own categories. The user does not think in them, and a change sat in one because of how it could land, not because of what it was.
 - The grades, the one thing the user decides by, were in the open row, a click away.
 - Each group's yes ("Merge all 14") asked for trust in a list the user had not read.
 
@@ -41,7 +41,7 @@ The mock the user was shown for this: `changes-list-mock.html` (https://claude.a
 
 ### A row
 
-- In front, in the same place on every row: the general rate and the five grades, Cover, Proof, Safe, Watch and Undo. Their numbers are hobkin's scores for the change, in the order the host sends them.
+- In front, in the same place on every row: the general rate and the five grades, Cover, Proof, Safe, Watch and Undo. Their numbers are Hobkin's scores for the change, in the order the host sends them.
 - A change not graded says why in that same place, in two or three words: "grading" while its review runs or waits, "review failed", "not reviewed", "not graded". It is never blank and never a dash.
 - The block is compact and has one size whatever it holds (the rate and five grades fit it exactly, and so do the words), so the row's height does not change when the grades land and the title keeps the room.
 - Then the title with its priority and its place in a stack ("1 of 5"), small tags, and one sentence.
@@ -62,8 +62,8 @@ Small, in this order: "left you a note", "conflicts", "N behind", "changes reque
 
 ### The one action
 
-- Merge, in hobkin's own words for that change (the label of its merge choice), only when the change is rated at or above the user's lowest rate, from the YOLO rules when the window has them and 8 whenever they give none, and nothing is in the way: no note, no conflict, not behind, no layer under it, no grade under its floor, scores not for an older commit, and not rated risky.
-- Refresh code when it is behind or conflicts and has a choice that brings it up to date. It does hobkin's own yes for that change, which refreshes and then merges, or has an agent rebase it, and its tooltip says so.
+- Merge, in Hobkin's own words for that change (the label of its merge choice), only when the change is rated at or above the user's lowest rate, from the YOLO rules when the window has them and 8 whenever they give none, and nothing is in the way: no note, no conflict, not behind, no layer under it, no grade under its floor, scores not for an older commit, and not rated risky.
+- Refresh code when it is behind or conflicts and has a choice that brings it up to date. It does Hobkin's own yes for that change, which refreshes and then merges, or has an agent rebase it, and its tooltip says so.
 - Review otherwise, and always for a row with a note.
 - Make it a stack stays in Change Review, beside Refresh review, above 300 lines. It is not a row's action.
 - Everything else a card could do stays in the open row: Ask for changes with its reply box, Close without merging, Review again, Open PR, and the rest.
@@ -71,7 +71,7 @@ Small, in this order: "left you a note", "conflicts", "N behind", "changes reque
 ### The menu
 
 - Every row, and every layer's line in a stack, has a "⋯" right after its one action, in a fixed place. It is one of the row's own controls and opens the app's dropdown menu, which Escape closes.
-- It lists every choice hobkin gave the change, in its words and order (merge, refresh and merge, have an agent rebase it, show the diff, open the PR, review it again, cancel it, close without merging), Review first when none of them opens the change, Make it a stack above 300 lines, and a reply (Reply to its note, or Ask for changes).
+- It lists every choice Hobkin gave the change, in its words and order (merge, refresh and merge, have an agent rebase it, show the diff, open the PR, review it again, cancel it, close without merging), Review first when none of them opens the change, Make it a stack above 300 lines, and a reply (Reply to its note, or Ask for changes).
 - Close without merging asks twice, as it does in the open row. The menu holds its list and its stack store only while it is open.
 
 ### The order
@@ -81,7 +81,7 @@ An order control in a fixed place beside the section's heading, and the choice l
 - Easiest first, the default: a stack together, bottom first; rated before unrated; the highest rate; the highest priority; the smallest.
 - Priority, then the higher rate.
 - Best grade: the highest rate, unrated last.
-- Oldest: the longest since hobkin wrote it.
+- Oldest: the longest since Hobkin wrote it.
 - Smallest: the fewest lines.
 
 A tie keeps the order the host sent. A stack is one entry: it takes its bottom layer's rate, its best priority, its oldest time and the sum of its lines.

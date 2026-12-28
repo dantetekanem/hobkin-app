@@ -70,7 +70,7 @@ export function redact(text, { home = homedir() } = {}) {
 
 const clientValue = value => (CLIENT_VALUE.test(String(value)) ? String(value) : 'unknown');
 
-/** The running hobkin and machine, in the form the server takes. Nothing else about the machine goes. */
+/** The running Hobkin and machine, in the form the server takes. Nothing else about the machine goes. */
 export const clientFacts = () => ({
   hobkin_version: clientValue(HOBKIN_VERSION),
   platform: clientValue(process.platform),
@@ -136,7 +136,7 @@ export function chatDraft(words, { now = Date.now(), client, home } = {}) {
 }
 
 /** The exact bytes and their SHA-256, under a line that says redaction is best effort. Not sending comes first. */
-export function feedbackQuestion(draft, { intro = "Send this to hobkin's developers?" } = {}) {
+export function feedbackQuestion(draft, { intro = "Send this to Hobkin's developers?" } = {}) {
   const lines = [
     `${intro} Only these bytes go, and only after your yes. Redaction is best effort, so check it for anything private first.`,
     draft.body,

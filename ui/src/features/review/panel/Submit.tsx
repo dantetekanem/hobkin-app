@@ -43,7 +43,7 @@ export interface VerdictProps {
   saveNotes?: () => Promise<void>
   /** Hears of a verdict the host did, with its words. */
   landed?: (verdict: VerdictOutcome, message: string) => void | Promise<void>
-  /** Sends the review's agent a message when explicitly asked, or null where hobkin is not connected. */
+  /** Sends the review's agent a message when explicitly asked, or null where Hobkin is not connected. */
   ask?: AskCommand | null
   /** How the host says the review stands: how its change lands, and the commit the change is at now. */
   status?: ReviewStatus | null
@@ -377,7 +377,7 @@ export function Submit({ review, notes, decision, risks, live, verdict, saveNote
     if (opening) actNow.current({ do: 'press', verdict: opening })
   }, [asked.key, opening])
 
-  // A yes is never held back by what hobkin's own review could not show either, as tests that did not run: its first
+  // A yes is never held back by what Hobkin's own review could not show either, as tests that did not run: its first
   // press says so, and offers to run the review again, as the header does, unless a run is under way. That takes the yes back.
   const answer = headerBadge(null, status ? assessmentOf(status) : undefined)
   const unansweredSaid = unansweredWords(answer)
@@ -684,7 +684,7 @@ interface Suggestion {
   register(button: HTMLButtonElement, preview: VerdictPreview, original: string, words: string): (() => void) | undefined
 }
 
-/** What a yes is told while hobkin's own review gives it nothing to go on, and the way to run that review again. */
+/** What a yes is told while Hobkin's own review gives it nothing to go on, and the way to run that review again. */
 interface Unanswered {
   words: string
   /** The words of the way to run it again. */

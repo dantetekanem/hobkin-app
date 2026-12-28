@@ -267,7 +267,7 @@ test('VoiceBridge handles start, pause audio gating, tool execution, navigation,
   assert.ok(providerSocket.closedWith !== null)
 })
 
-test('executeVoiceTool targets the currently open durable hobkin when id is omitted', async () => {
+test('executeVoiceTool targets the currently open durable Hobkin when id is omitted', async () => {
   const said: Array<{ id: string; text: string }> = []
   const seat = makeSeat({
     sayHobkin: async (id, text) => {
@@ -595,7 +595,7 @@ test('render_html opens raw HTML as an interactive browser page without forcing 
     },
   })
 
-  // When viewing a durable hobkin whose canvas is open, render_html targets that hobkin and emits no canvas navigation.
+  // When viewing a durable Hobkin whose canvas is open, render_html targets that Hobkin and emits no canvas navigation.
   const onAgent = await executeVoiceTool(
     seat,
     'render_html',
@@ -691,7 +691,7 @@ test('Cancel aborts in-flight tool commands where talking over does not, suppres
   )
   await new Promise((r) => setTimeout(r, 10))
 
-  // Talking over hobkin only quiets it.
+  // Talking over Hobkin only quiets it.
   clientSocket.emit('message', JSON.stringify({ type: 'interrupt' }), false)
   await new Promise((r) => setTimeout(r, 15))
   assert.equal(aborted, false)
@@ -1314,7 +1314,7 @@ test('VoiceBridge silently feeds step intel on manual keyboard moves and pushes 
   }
 })
 
-test('VoiceBridge never disrupts voice mode with short routines, background runs, dream hobkins, or pre-existing finished hobkins', async () => {
+test('VoiceBridge never disrupts voice mode with short routines, background runs, dream Hobkins, or pre-existing finished Hobkins', async () => {
   const clientSocket = new FakeSocket()
   const providerSocket = new FakeSocket()
   const bridge = new VoiceBridge({
@@ -1334,7 +1334,7 @@ test('VoiceBridge never disrupts voice mode with short routines, background runs
   providerSocket.emit('open')
   providerSocket.emit('message', Buffer.from(JSON.stringify({ setupComplete: {} })))
 
-  // Short routine starts and finishes, pre-existing routine finishes, dream hobkin finishes, and old pre-session hobkin appears.
+  // Short routine starts and finishes, pre-existing routine finishes, dream Hobkin finishes, and old pre-session Hobkin appears.
   bridge.observeHostState({
     runs: [
       { id: 'routine-run-1', title: 'Email follow-ups', state: 'completed', kind: 'background', scheduleId: 'email-follow-ups' },
@@ -1361,6 +1361,6 @@ test('VoiceBridge never disrupts voice mode with short routines, background runs
     .map((raw) => JSON.parse(String(raw)) as { clientContent?: { turns?: Array<{ parts?: Array<{ text?: string }> }> } })
     .filter((msg) => msg.clientContent?.turns?.[0]?.parts?.[0]?.text?.includes('[LIVE AGENT UPDATE'))
 
-  assert.equal(proactiveMessages.length, 0, 'routines, background runs, dream hobkins, and old finished hobkins must never interrupt voice mode')
+  assert.equal(proactiveMessages.length, 0, 'routines, background runs, dream Hobkins, and old finished Hobkins must never interrupt voice mode')
   bridge.close()
 })

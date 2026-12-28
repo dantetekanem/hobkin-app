@@ -38,7 +38,7 @@ const PERMISSIONS: readonly { value: ClaudePermission; label: string; says: stri
 ]
 
 /**
- * Which of hobkin's other agents run on Claude Code instead of Pi, and how (033-claude-code-agents). A change is
+ * Which of Hobkin's other agents run on Claude Code instead of Pi, and how (033-claude-code-agents). A change is
  * saved at once through the host and the tile shows what the host answers. The main chat stays on Pi.
  */
 export function ClaudeCodeTile() {
@@ -117,7 +117,7 @@ function Setting({ label, children }: { label: string; children: React.ReactNode
 
 /** What the tile says while it has no choices to offer. */
 function whyNoChoices(hasHost: boolean, missing: boolean, readProblem: string | null): string {
-  if (!hasHost) return 'Connect to hobkin to run its agents on Claude Code.'
+  if (!hasHost) return 'Connect to Hobkin to run its agents on Claude Code.'
   if (missing) return 'Claude Code is not installed on this Mac. Get it in Subscriptions.'
   if (readProblem) return `Could not look for Claude Code. ${readProblem}`
   return 'Looking for Claude Code…'

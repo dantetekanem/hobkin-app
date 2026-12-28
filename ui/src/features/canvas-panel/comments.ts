@@ -4,8 +4,8 @@ import type { QuoteTarget } from '@/features/selection/quotes.ts'
 import type { SelectionBox } from './live-frame.ts'
 
 /**
- * Comments on a canvas (_specs/097-canvas-selection-comments). Words selected in a drawing or a page on a hobkin's
- * canvas go to the message box of the hobkin whose canvas it is, the one that drew it or showed the page, with a line
+ * Comments on a canvas (_specs/097-canvas-selection-comments). Words selected in a drawing or a page on a Hobkin's
+ * canvas go to the message box of the Hobkin whose canvas it is, the one that drew it or showed the page, with a line
  * that says where they were picked. Pure, so the rules are tested without a window.
  */
 
@@ -13,7 +13,7 @@ import type { SelectionBox } from './live-frame.ts'
 const SESSION_OWNER = 'session-'
 
 /**
- * The box a comment on `owner`'s canvas goes to: the main conversation's for the main canvas, a durable hobkin's own
+ * The box a comment on `owner`'s canvas goes to: the main conversation's for the main canvas, a durable Hobkin's own
  * talk box for its canvas, and a session's talk box on its page for a session's canvas.
  */
 export function quoteTargetOf(owner: string): QuoteTarget {
@@ -28,7 +28,7 @@ const LONGEST_ADDRESS = 300
 
 const cut = (text: string, most: number): string => (text.length > most ? `${text.slice(0, most).trimEnd()}…` : text)
 
-/** A page's address as said to the hobkin, or null when it is not one the canvas shows. */
+/** A page's address as said to the Hobkin, or null when it is not one the canvas shows. */
 function pageAddress(address: string | null | undefined): string | null {
   if (!address) return null
   try {
@@ -38,7 +38,7 @@ function pageAddress(address: string | null | undefined): string | null {
   }
 }
 
-/** Where words were picked on a canvas, said for the hobkin: a drawing by its title, a page by the address it is on. */
+/** Where words were picked on a canvas, said for the Hobkin: a drawing by its title, a page by the address it is on. */
 export function canvasSource(kind: 'drawing' | 'page', title: string | null, address: string | null): string {
   if (kind === 'page') {
     const page = pageAddress(address)

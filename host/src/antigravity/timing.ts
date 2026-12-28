@@ -2,7 +2,7 @@ import { turnKind, type Measure, type Stage, type TurnContext } from '../claude-
 
 /**
  * Turn timing & token accounting for an Antigravity CLI (`agy acp`) turn (`092-antigravity-cli`), matching
- * hobkin's `run_performance` event schema (`packages/hobkin/src/cli/turn-metrics.mjs`). Pure: no I/O, never throws.
+ * Hobkin's `run_performance` event schema (`packages/hobkin/src/cli/turn-metrics.mjs`). Pure: no I/O, never throws.
  */
 
 export interface AntigravityTimingStart {

@@ -9,9 +9,9 @@ const NONE: readonly AgentSchedule[] = []
 const NO_RUNS: readonly PlacedRun[] = []
 
 /**
- * Every run of a place's own schedules, in the order they ended, for its conversation (`runs.ts`): read from hobkin
+ * Every run of a place's own schedules, in the order they ended, for its conversation (`runs.ts`): read from Hobkin
  * with `schedule.runs` when the page opens and again each time one of them runs, so a reload has them all. A schedule
- * that ended long ago and left the snapshot's list keeps its runs here while hobkin keeps them. None with no host,
+ * that ended long ago and left the snapshot's list keeps its runs here while Hobkin keeps them. None with no host,
  * before the first read, and from a host that keeps none. An answer for a key that has changed since is dropped.
  */
 export function useScheduleRuns(place: SchedulePlace): readonly PlacedRun[] {

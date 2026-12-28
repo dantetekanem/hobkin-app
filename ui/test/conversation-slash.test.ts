@@ -5,7 +5,7 @@ import { closedSlash, slashKey, slashList, slashTyped, type SlashList } from '..
 
 const command = (name: string, count = 0, source: SlashCommand['source'] = 'hobkin'): SlashCommand => ({ name, description: `what ${name} does`, source, count })
 
-// hobkin's own in the terminal app's order, then Pi's.
+// Hobkin's own in the terminal app's order, then Pi's.
 const COMMANDS = [
   command('/help', 2),
   command('/setup'),
@@ -27,7 +27,7 @@ test('an opening slash lists the five most used, and a later slash lists nothing
   assert.equal(open('/')?.rows.length, 5, 'never more than five')
   assert.deepEqual(open('/')?.rows[0], { name: '/clear', description: 'what /clear does', source: 'hobkin', count: 9 })
 
-  // While nothing has been counted yet, the list's own order stands: hobkin's commands first.
+  // While nothing has been counted yet, the list's own order stands: Hobkin's commands first.
   const fresh = COMMANDS.map((listed) => ({ ...listed, count: 0 }))
   assert.deepEqual(names(slashList('/', fresh, closedSlash)), ['/help', '/setup', '/clear', '/reset', '/work'])
 

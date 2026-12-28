@@ -83,7 +83,7 @@ test('what the survey filed for a backup is dropped at the next survey with its 
   assert.deepEqual(untouched.map(({ reason }) => reason), [undefined, undefined, undefined, undefined]);
 });
 
-test('a backup outside hobkin\'s branches is not where the work it copies landed', async t => {
+test('a backup outside Hobkin\'s branches is not where the work it copies landed', async t => {
   const h = workspace(t);
   branched(h.checkout, 'hobkin/abc-fix');
   const work = filedAs(h, 'work', { state: 'branch', branch: 'hobkin/abc-fix' });

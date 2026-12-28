@@ -6,11 +6,11 @@ import { stackNameOf } from './stacks.mjs';
 import { landingTip } from './unmerged.mjs';
 
 /**
- * A branch an agent made outside work mode, such as a `hobkin session`'s, registered as finished work, so it goes the way hobkin's own does:
+ * A branch an agent made outside work mode, such as a `hobkin session`'s, registered as finished work, so it goes the way Hobkin's own does:
  * its review, a fix if the review finds it risky, the merge on the user's yes, "Deploy now?" and its issue's closing. The branch keeps its name,
  * since the survey reads any branch a finished item names, and nothing on it is moved or rewritten. It has to be a real local branch holding
- * commits the default branch lacks, and one no open item names yet. The issue an item came from stays hobkin's or the user's word, so `issue`
- * only says which of hobkin's own items for an issue the branch is for, and it puts the branch there. `stack` says what the branch's stack is of, when it
+ * commits the default branch lacks, and one no open item names yet. The issue an item came from stays Hobkin's or the user's word, so `issue`
+ * only says which of Hobkin's own items for an issue the branch is for, and it puts the branch there. `stack` says what the branch's stack is of, when it
  * is one layer of several, and is kept on the item as one short line.
  */
 
@@ -42,7 +42,7 @@ async function branchTip(repo, project, branch) {
   return tip;
 }
 
-/** hobkin's own open item for the issue, when there is one, and it can take this branch. */
+/** Hobkin's own open item for the issue, when there is one, and it can take this branch. */
 function issueItem(root, project, items, issue) {
   const item = items.find(entry => !OVER.includes(entry.state) && sameIssue(issue)(entry));
   if (!item) return null;
@@ -75,7 +75,7 @@ export async function adoptBranch(root, reference, { title, branch, state = 'bra
   if (outcome.state === 'open') return { ok: true, id: item.id, message: `Registered ${branch} on ${nameOf(project)} as unfinished work: "${item.title}". ${outcome.left}` };
 
   const where = own ? `, the item for ${issue.repo}#${issue.number}` : '';
-  const unlinked = issue && !own ? ` hobkin has no item for ${issue.repo}#${issue.number}, so it is not linked: the user adds the issue from the GitHub page.` : '';
+  const unlinked = issue && !own ? ` Hobkin has no item for ${issue.repo}#${issue.number}, so it is not linked: the user adds the issue from the GitHub page.` : '';
   const message = `Registered ${branch} on ${nameOf(project)} as finished work: "${item.title}"${where}. It waits with the rest of the finished work for its review and the user's yes.${unlinked}`;
   return { ok: true, id: item.id, message };
 }

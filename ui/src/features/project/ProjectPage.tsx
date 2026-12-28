@@ -69,7 +69,7 @@ export function ProjectView({ slug, page, live, guide = NO_PRESS }: { slug: stri
         ) : (
           <Unknown name={page.name} line={page.line} />
         )}
-        {live ? null : <p className="px-1 text-[12px] text-muted-foreground">Sample data. No host is running, so nothing here reaches hobkin.</p>}
+        {live ? null : <p className="px-1 text-[12px] text-muted-foreground">Sample data. No host is running, so nothing here reaches Hobkin.</p>}
       </div>
     </div>
   )

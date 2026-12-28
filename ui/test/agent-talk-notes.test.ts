@@ -22,7 +22,7 @@ test("a note sent into an agent's turn waits above the box until the turn reads 
   assert.deepEqual(useAgentThreads.getState().notes.run, [])
 })
 
-test("a note sent into a durable hobkin's turn waits while that turn works and has not read it", () => {
+test("a note sent into a durable Hobkin's turn waits while that turn works and has not read it", () => {
   const working = { state: 'working', run: 'hobkin:a1b2c3d4:2' } as HobkinSummary
   const note = { text: 'Only weekdays', at: 1, run: 'hobkin:a1b2c3d4:2', started: false, queue: 'steer' as const }
 

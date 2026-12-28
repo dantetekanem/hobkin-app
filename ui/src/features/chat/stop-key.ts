@@ -2,7 +2,7 @@
 export const STOP_ARMED_MS = 3_000
 
 /**
- * What an Escape does while hobkin is working. One press never stops a run: Escape is also how the keyboard leaves a
+ * What an Escape does while Hobkin is working. One press never stops a run: Escape is also how the keyboard leaves a
  * field or closes what is open, so a single press is too easy to make by mistake. The first press arms the stop and
  * the window says so; a second within `STOP_ARMED_MS` stops. `armedAt` is when the stop was armed, or null.
  */

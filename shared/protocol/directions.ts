@@ -1,6 +1,6 @@
 /**
- * hobkin's directions: `AGENTS.md` in its home, which every agent it runs follows (`src/cli/directions.mjs` in hobkin).
- * hobkin reads it whole or not at all, so the editor keeps to the same cap.
+ * Hobkin's directions: `AGENTS.md` in its home, which every agent it runs follows (`src/cli/directions.mjs` in Hobkin).
+ * Hobkin reads it whole or not at all, so the editor keeps to the same cap.
  */
 export const DIRECTIONS_MAX_BYTES = 65536
 
@@ -12,7 +12,7 @@ export interface DirectionsFile {
   text: string
   /** The sha256 of the file's bytes, or `missing`. A save sends it back, and the host refuses when the file moved on. */
   version: string
-  /** False while there is no AGENTS.md: `text` is then the default hobkin writes there the first time it reads it. */
+  /** False while there is no AGENTS.md: `text` is then the default Hobkin writes there the first time it reads it. */
   exists: boolean
 }
 

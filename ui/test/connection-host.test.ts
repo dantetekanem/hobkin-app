@@ -84,7 +84,7 @@ test('the UI talks to a real host, and finds it again after a restart', { timeou
   assert.equal(ui.state().home, root)
   assert.deepEqual(ui.shown(), [])
 
-  // A command goes out, and the reply comes back first as live text and then as hobkin's stored message.
+  // A command goes out, and the reply comes back first as live text and then as Hobkin's stored message.
   assert.deepEqual(Object.keys(await ui.connection.command('conversation.send', { text: 'Hello' })).sort(), ['id', 'queued'])
   await ui.until((state) => state.snapshot.busy === false && state.messages.length === 2, 'the stored reply')
   assert.deepEqual(ui.shown(), ['user: Hello', 'assistant: You said: Hello'])

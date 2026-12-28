@@ -1,6 +1,6 @@
 /**
- * Local automatic backup of hobkin's own records in its home, each a timestamped .zip. Working copies of projects, what
- * runs leave beside their reports, run transcripts and the search index are left out, and so is anything hobkin did not
+ * Local automatic backup of Hobkin's own records in its home, each a timestamped .zip. Working copies of projects, what
+ * runs leave beside their reports, run transcripts and the search index are left out, and so is anything Hobkin did not
  * write that agents or other programs left in the home. The host does the work; the window shows it.
  */
 export const BACKUP_CADENCES = ['hourly', 'daily'] as const
@@ -48,14 +48,14 @@ export interface BackupState {
    */
   skipped: { name: string; paths: string[] } | null
   /**
-   * What the newest backup left out because hobkin did not write it (an agent's build, a VM, a download) at the home's
+   * What the newest backup left out because Hobkin did not write it (an agent's build, a VM, a download) at the home's
    * root, in `runtime/` or in a project's folder, largest first, while that backup is kept. Not a failure: a restore
    * leaves them where they are. Null when there was none.
    */
   strays: { name: string; entries: BackupStray[] } | null
 }
 
-/** Something a backup left out as not hobkin's own, by path in the home, with its size on disk when it could be measured. */
+/** Something a backup left out as not Hobkin's own, by path in the home, with its size on disk when it could be measured. */
 export interface BackupStray {
   path: string
   bytes: number | null

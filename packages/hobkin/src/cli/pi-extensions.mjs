@@ -10,19 +10,19 @@ const PI_BUILT_INS = ['llama.cpp', 'codemode', 'tool-search', 'mcp'];
 // Hobkin has its own face and runs Antigravity natively through `agy acp`. These stay out of the chat and background runs.
 const LEFT_OUT = ['pi-emote', 'pi-antigravity'];
 /**
- * The main chat compacts by hobkin's rule and keeps hobkin's memory. One package holds compaction off until the window is nearly full, which let
- * the chat reach 420K tokens and lose its own past, and one adds a second memory beside hobkin's. The scheduler gave the main agent timers of its
- * own beside hobkin's routines, and posted what they found as if the user had typed it. Durable chats also need Pi's native threshold and
+ * The main chat compacts by Hobkin's rule and keeps Hobkin's memory. One package holds compaction off until the window is nearly full, which let
+ * the chat reach 420K tokens and lose its own past, and one adds a second memory beside Hobkin's. The scheduler gave the main agent timers of its
+ * own beside Hobkin's routines, and posted what they found as if the user had typed it. Durable chats also need Pi's native threshold and
  * overflow recovery: preserve mode cancels both, including on reopening a full conversation. Other jobs keep their own compaction policy.
  */
 export const LEFT_OUT_OF_DURABLE_CHAT = ['pi-cache-compact-preserved-messages'];
 export const LEFT_OUT_OF_THE_MAIN_CHAT = [...LEFT_OUT_OF_DURABLE_CHAT, 'pi-memory', 'pi-scheduler'];
 /**
- * hobkin gives every run its own of these: `tool_search`, which also loads the tools that wait (`tool-loading-extension.mjs`,
+ * Hobkin gives every run its own of these: `tool_search`, which also loads the tools that wait (`tool-loading-extension.mjs`,
  * 103-lean-start), and the two extensions a user may have named in Pi's settings so their own Pi starts lean too.
  */
 export const LEFT_OUT_FOR_HOBKINS_OWN = Object.freeze(['builtin:tool-search', 'load-skill-extension.mjs', 'tool-loading-extension.mjs']);
-/** A run that reads hobkin's memories has one memory, hobkin's: the Pi memory package stays out of it (057-shared-memory). */
+/** A run that reads Hobkin's memories has one memory, Hobkin's: the Pi memory package stays out of it (057-shared-memory). */
 export const LEFT_OUT_WITH_MEMORIES = Object.freeze(['pi-memory']);
 
 const keptWithout = names => ({ enabled, path }) => enabled && !path.split(sep).some(part => names.includes(part));
@@ -45,7 +45,7 @@ export async function autoresearchMissing(cwd, paths = extensionPaths) {
   try {
     return (await paths(cwd)).some(path => path.split(sep).includes('pi-autoresearch')) ? null : AUTORESEARCH_MISSING;
   } catch (error) {
-    return `hobkin could not read which extensions Pi loads here: ${error instanceof Error ? error.message : String(error)}`;
+    return `Hobkin could not read which extensions Pi loads here: ${error instanceof Error ? error.message : String(error)}`;
   }
 }
 
@@ -63,7 +63,7 @@ export function mainSdkResources(selection, candidates = [], root) {
   const builtinPaths = ['builtin:codemode', 'builtin:tool-search'];
   const instructions = paths('instructions').map(path => ({ path, content: readFileSync(path, 'utf8') }));
   const skills = paths('skills'), templates = paths('templates'), extensions = paths('extensions');
-  // hobkin's own skills load whatever is chosen. Only the chosen ones must load for the chat to start.
+  // Hobkin's own skills load whatever is chosen. Only the chosen ones must load for the chat to start.
   const loadedSkills = [...hobkinSkills(root), ...skills];
   const selectedOnly = (items, allowed, key) => {
     if (items.some(item => !allowed.includes(item[key]))) throw Error('Unexpected inherited resource re-enabled.');

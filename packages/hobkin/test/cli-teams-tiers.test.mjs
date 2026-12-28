@@ -19,7 +19,7 @@ const config = {
   tiers: { mid: { model: 'openai/mid', effort: 'medium' }, max: { model: 'openai/max', effort: 'max' } },
 };
 
-test('each of hobkin\'s tiers drives the two teams tiers for the same use, with the model and level it runs on now', () => {
+test('each of Hobkin\'s tiers drives the two teams tiers for the same use, with the model and level it runs on now', () => {
   assert.deepEqual(teamsTiersOf, {
     fast: { read: 'read-collect', write: 'write-patch' },
     mid: { read: 'read-review', write: 'write-feature' },
@@ -100,7 +100,7 @@ test('nothing is written when the tiers are already the same', () => {
   assert.deepEqual(writeTeamsTiers(teamsSettingsFile(place()), {}), { changed: false }, 'no tiers to give, no file made');
 });
 
-test('a file hobkin cannot make sense of is left alone and its problem told in plain words', () => {
+test('a file Hobkin cannot make sense of is left alone and its problem told in plain words', () => {
   const home = place();
   const file = teamsSettingsFile(home);
   mkdirSync(join(file, '..'), { recursive: true });
@@ -135,7 +135,7 @@ test('a settings file that is a link is written where it points, and stays a lin
   assert.deepEqual(read(real).favoriteModels, teamsTiers(config));
 });
 
-/** A hobkin home with a chat and a checks model, and a user's home of its own for teams' settings. */
+/** A Hobkin home with a chat and a checks model, and a user's home of its own for teams' settings. */
 function runningHobkin() {
   const root = place();
   const home = place();
@@ -156,7 +156,7 @@ async function until(done, what) {
   }
 }
 
-test('while hobkin runs, its first tick writes the tiers, and each change to them writes again', () => {
+test('while Hobkin runs, its first tick writes the tiers, and each change to them writes again', () => {
   const { file, keeper, save } = runningHobkin();
   keeper.tick();
   assert.deepEqual(read(file).favoriteModels['read-collect'], { model: 'anthropic/checks', thinking: 'low' });
@@ -171,7 +171,7 @@ test('while hobkin runs, its first tick writes the tiers, and each change to the
   assert.deepEqual(read(file).favoriteModels['write-system'], { model: 'anthropic/newer', thinking: 'xhigh' });
 });
 
-test('a tier changed in teams stays until hobkin\'s own tiers change, and nothing else of hobkin\'s settings rewrites it', () => {
+test('a tier changed in teams stays until Hobkin\'s own tiers change, and nothing else of Hobkin\'s settings rewrites it', () => {
   const { file, keeper, save } = runningHobkin();
   keeper.tick();
   const pickedInPi = read(file);
@@ -195,7 +195,7 @@ test('a bad file is told once in Chat, left alone, and kept again once it is fix
 
   const told = clientNoticesToPost(root);
   assert.equal(told.length, 1);
-  assert.match(told[0].line, /^hobkin cannot keep pi-extended-teams' tiers equal to its own: .*settings\.json is not valid JSON, so it was left as it is\.$/);
+  assert.match(told[0].line, /^Hobkin cannot keep pi-extended-teams' tiers equal to its own: .*settings\.json is not valid JSON, so it was left as it is\.$/);
   assert.equal(readFileSync(file, 'utf8'), '{ broken');
 
   writeFileSync(file, '{}');
@@ -203,7 +203,7 @@ test('a bad file is told once in Chat, left alone, and kept again once it is fix
   assert.deepEqual(read(file).favoriteModels['read-analyze'], { model: 'anthropic/chat', thinking: 'high' });
 });
 
-test('hobkin keeps the tiers of the home it is given from the moment it opens', async t => {
+test('Hobkin keeps the tiers of the home it is given from the moment it opens', async t => {
   const { root, home, file, save } = runningHobkin();
   save({
     // The chat runs on the fixture's own model, as the fake Pi does.

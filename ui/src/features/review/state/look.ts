@@ -68,7 +68,7 @@ export function placeOfPart(node: ReviewNode, files: readonly ReviewFile[]): { f
 }
 
 /**
- * The step a note taken in the code view is on, which says where it was taken when hobkin or an agent reads it: the
+ * The step a note taken in the code view is on, which says where it was taken when Hobkin or an agent reads it: the
  * first step that shows its lines, else the first that shows its file; for a note about a part, the first step that
  * shows that part, else its file. Null when no step shows any of them. `expand` gives the parts a step's focus stands
  * for (a card's tests, a group's members), and `partOf` finds a part by its id.

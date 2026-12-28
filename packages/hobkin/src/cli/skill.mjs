@@ -19,7 +19,7 @@ export function installSkill(options) {
     'Agents that load skills from that folder pick it up in their next session.',
     'For Claude Code, run: hobkin skill install --to ~/.claude/skills',
     'For any other agent, run hobkin skill install --to <its skills folder>, or have it read what hobkin skill prints.',
-    'Run it again after updating hobkin, so the copy stays current.',
+    'Run it again after updating Hobkin, so the copy stays current.',
     '',
   ].join('\n');
 }

@@ -42,7 +42,7 @@ function noteOf(skill: SkillEntry): { text: string; warn: boolean } | null {
 
 /**
  * Skills: every skill Pi has, from its own folder, the Agent Skills folder, its settings and its packages. Each can be
- * turned off and on, read in full, and handed to main hobkin with a change asked for in the user's words. With a host,
+ * turned off and on, read in full, and handed to main Hobkin with a change asked for in the user's words. With a host,
  * what shows is what it read from Pi, and a switch changes Pi's settings through Pi's own code. Spec:
  * 039-skills-and-extensions. This file is the entry the frame mounts.
  *
@@ -131,7 +131,7 @@ export function SkillsScreen() {
         {/* The page loads on demand and may arrive after the canvas has played its entrance, so it starts its own. */}
         <motion.div variants={pieces} initial="enter" animate="center" className={`flex flex-col gap-10 ${SCREEN_COLUMN}`}>
           <Hero>
-            <PageHeading title="Skills" line="What Pi's agents can load when a task calls for it, each one a SKILL.md file. Turn one off, read it whole, or ask hobkin to change it." />
+            <PageHeading title="Skills" line="What Pi's agents can load when a task calls for it, each one a SKILL.md file. Turn one off, read it whole, or ask Hobkin to change it." />
           </Hero>
           <Rise>
             <Part

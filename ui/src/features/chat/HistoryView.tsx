@@ -39,7 +39,7 @@ export function HistoryView({ title, when, source = 'main', conversation, error,
   }, [conversation])
   const said = (words: string) => <li className="py-10 text-center text-[14px] text-muted-foreground">{words}</li>
   const now = Date.now()
-  const assistant = source === 'main' ? 'hobkin' : historyBadge[source]
+  const assistant = source === 'main' ? 'Hobkin' : historyBadge[source]
 
   return (
     <motion.section

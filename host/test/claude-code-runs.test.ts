@@ -58,7 +58,7 @@ test("the window's runs say which are on Claude Code, by the harness id the rout
       { title: 'jobs/broken.json: unreadable', state: 'invalid' },
     ],
   }
-  assert.equal(runs.mark(snapshot), snapshot, 'with nothing on Claude Code the snapshot is as hobkin gave it')
+  assert.equal(runs.mark(snapshot), snapshot, 'with nothing on Claude Code the snapshot is as Hobkin gave it')
 
   runs.routed('w1')
   const marked = runs.mark(snapshot)
@@ -69,7 +69,7 @@ test("the window's runs say which are on Claude Code, by the harness id the rout
     { title: 'jobs/broken.json: unreadable', state: 'invalid' },
   ])
   assert.equal(marked.connection, 'connected')
-  assert.equal('onClaudeCode' in snapshot.runs[0]!, false, "hobkin's own rows are left as they were")
+  assert.equal('onClaudeCode' in snapshot.runs[0]!, false, "Hobkin's own rows are left as they were")
   // The host's own handlers ask the same of a row, such as /model on a run's page (079-claude-code-commands).
   assert.deepEqual(snapshot.runs.map((row) => runs.has(row)), [true, false, false])
   assert.equal(runs.mark(snapshot).runs, marked.runs, 'the same runs while nothing changed, so they are not sent again')

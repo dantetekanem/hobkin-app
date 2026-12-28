@@ -90,7 +90,7 @@ test("Northern lights is the app's own theme: it comes back after a restart, is 
     assert.equal(frames.length, 2)
     assert.deepEqual(ran.filter(([name]) => name === 'appearance.use').at(-1), ['appearance.use', { theme: 'northern-lights' }])
 
-    // hobkin puts the app on it too.
+    // Hobkin puts the app on it too.
     setThemeChoice('light')
     hostStore.setState({ appearance: { id: 5, name: null, palette, use: 'northern-lights' } })
     assert.equal(properties.get('--hb-custom-bg'), palette.background)

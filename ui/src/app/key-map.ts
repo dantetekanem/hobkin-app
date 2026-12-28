@@ -51,7 +51,7 @@ export interface KeyContext {
   board?: { owner: string; kind: 'page' | 'drawing' } | null
   /**
    * The canvas on screen, if any (`040-canvas-board`), and where its agent takes the keyboard: the message input for the
-   * main canvas, the page's talk box for a durable hobkin's split. A canvas showing only as a pill is not on screen.
+   * main canvas, the page's talk box for a durable Hobkin's split. A canvas showing only as a pill is not on screen.
    */
   canvasShowing?: { owner: string; agent: 'input' | 'talk' } | null
 }
@@ -89,7 +89,7 @@ export type KeyAction =
   | { do: 'switch-agent'; step: 1 | -1 }
 
 /**
- * The agent beside the one open, in the agents list's order (durable hobkins first, then the rest): `step` 1 is the next,
+ * The agent beside the one open, in the agents list's order (durable Hobkins first, then the rest): `step` 1 is the next,
  * -1 the one before, wrapping round. One no longer listed starts at the first, or the last going back. Null when there
  * is no other agent to go to.
  */
@@ -168,7 +168,7 @@ export function resolveKey(press: KeyPress, context: KeyContext): KeyAction | nu
     if (context.typing && context.zone !== 'input' && !context.agentComposer) return null
     return action
   }
-  // Command+J opens hobkin's mind, its main agent at work, beside the chat, and closes it again. Matched by where J sits.
+  // Command+J opens Hobkin's mind, its main agent at work, beside the chat, and closes it again. Matched by where J sits.
   if (press.meta && !press.ctrl && !press.alt && !press.shift && press.code === 'KeyJ') {
     return context.inOverlay && context.zone !== 'canvas' ? null : { do: 'toggle-mind' }
   }
@@ -223,7 +223,7 @@ function commandKey(key: string, context: KeyContext): KeyAction | null {
   }
   // Command+K finds anything and goes there, as Spotlight does (026-spotlight).
   if (key === 'k') return { do: 'open-spotlight' }
-  // Command+N starts a durable hobkin the user drives themselves (034-durable-hobkins).
+  // Command+N starts a durable Hobkin the user drives themselves (034-durable-hobkins).
   if (key === 'n') return { do: 'new-hobkin' }
   if (key === 'l') return { do: 'focus-input' }
   // Message boxes submit their own draft. Elsewhere Command+Enter focuses the main input.

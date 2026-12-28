@@ -147,7 +147,7 @@ test('a key from a drawing reaches the app only from the set it passes on, and o
 test('a canvas closed here is gone at once, until the host says something new, and each canvas reloads on its own', () => {
   boards().closeHere('0123abcd', DRAWING)
   assert.equal(windowCanvas(DRAWING, hereOf(boards(), '0123abcd'))?.open, false)
-  assert.equal(windowCanvas(DRAWING, hereOf(boards(), 'main')), DRAWING, "another hobkin's canvas stays")
+  assert.equal(windowCanvas(DRAWING, hereOf(boards(), 'main')), DRAWING, "another Hobkin's canvas stays")
   assert.equal(windowCanvas({ ...DRAWING, revision: 2 }, hereOf(boards(), '0123abcd'))?.open, true)
 
   boards().reload('main')
@@ -168,7 +168,7 @@ test('Save shows for a drawing only and says where the file went, until the canv
   assert.deepEqual(owners, ['main'])
   assert.deepEqual(savedNote(boards().boards.main, DRAWING), { path: '/Users/me/Downloads/plan.html' })
 
-  // The same canvas said again keeps the note; a new revision has none. Another hobkin's canvas never had it.
+  // The same canvas said again keeps the note; a new revision has none. Another Hobkin's canvas never had it.
   assert.ok(savedNote(boards().boards.main, { ...DRAWING }))
   assert.equal(savedNote(boards().boards.main, { ...DRAWING, revision: 2 }), null)
   assert.equal(savedNote(boards().boards['0123abcd'], DRAWING), null)

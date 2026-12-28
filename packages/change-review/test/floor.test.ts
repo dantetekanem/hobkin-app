@@ -36,7 +36,7 @@ describe('floor table rows', () => {
     assert.deepEqual(notRun.finding, { rule: 'tests-not-run', text: 'contract change, its tests did not run', by: 'floor' })
     const ci = run({ effect: 'interface', proof: 'ci-passed', exposure: 'at-load' })
     assert.deepEqual([ci.level, ci.rule, ci.finding], ['mid', 4, undefined])
-    assert.equal(ci.why, 'It changes an interface other code uses, it takes effect at load, and tests passed in CI at this commit; hobkin did not run them.')
+    assert.equal(ci.why, 'It changes an interface other code uses, it takes effect at load, and tests passed in CI at this commit; Hobkin did not run them.')
     const shown = run({ effect: 'data', proof: 'lifecycle' })
     assert.deepEqual([shown.level, shown.rule, shown.finding], ['mid', 4, undefined])
     assert.equal(shown.why, 'It changes data it writes, sends or keeps, and a test goes through a request to it.')
@@ -49,10 +49,10 @@ describe('floor table rows', () => {
     assert.equal(run({ proof: 'none', exposure: 'nobody-yet', undo: 'flag' }).rule, 5, 'a flag does not stand in for a test')
     assert.notEqual(run({ proof: 'none', runsInRequest: false }).rule, 5)
   })
-  it('row 5: tests that passed in CI at this commit are said at mid, with no missing-test finding: they ran, but hobkin did not see what they reach', () => {
+  it('row 5: tests that passed in CI at this commit are said at mid, with no missing-test finding: they ran, but Hobkin did not see what they reach', () => {
     const ci = run({ proof: 'ci-passed' })
     assert.deepEqual([ci.level, ci.rule, ci.critical, ci.finding], ['mid', 5, false, undefined])
-    assert.equal(ci.why, 'Tests passed in CI at this commit; hobkin did not run them, so which lines they reach is not shown.')
+    assert.equal(ci.why, 'Tests passed in CI at this commit; Hobkin did not run them, so which lines they reach is not shown.')
     assert.equal(run({ proof: 'ci-passed', exposure: 'not-established' }).level, 'mid')
   })
   it('row 6: direct tests alone are mid, and say what they leave unshown', () => {
@@ -95,7 +95,7 @@ describe('floor table rows', () => {
     assert.equal(run({ ...flagged, conditionOnProven: true }).rule, 11)
     assert.equal(run({ ...flagged, offPathProven: true }).level, 'mid')
   })
-  it('row 10: tests that passed in CI never make a change safe: hobkin did not run them', () => {
+  it('row 10: tests that passed in CI never make a change safe: Hobkin did not run them', () => {
     const outside = run({ proof: 'ci-passed', runsInRequest: false, exposure: 'nobody-yet', undo: 'flag', conditionOnProven: true, offPathProven: true })
     assert.deepEqual([outside.level, outside.rule], ['mid', 11])
   })

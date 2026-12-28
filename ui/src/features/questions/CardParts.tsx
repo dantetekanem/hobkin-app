@@ -3,11 +3,11 @@ import { cn } from '@/lib/utils.ts'
 import { factsOf, ruleOf, sureWords } from './card.ts'
 import type { Choice, Question } from './queue.ts'
 
-/** hobkin's pick, marked on its choice, with how sure hobkin is when the card says. */
+/** Hobkin's pick, marked on its choice, with how sure Hobkin is when the card says. */
 export function PickMark({ sure, className }: { sure?: Sure | undefined; className?: string }) {
   return (
     <span className={cn('eyebrow shrink-0 text-sun-fg', className)}>
-      hobkin's pick
+      Hobkin's pick
       {sure ? <span className="text-muted-foreground"> · {sureWords(sure)}</span> : null}
     </span>
   )
@@ -28,7 +28,7 @@ export function ChoiceText({ choice, question, className }: { choice: Choice; qu
   )
 }
 
-/** What the card says of itself, in one quiet line: whether it can be undone, and what hobkin does if nobody answers. */
+/** What the card says of itself, in one quiet line: whether it can be undone, and what Hobkin does if nobody answers. */
 export function CardFactsLine({ question, now, className }: { question: Question; now: number; className?: string }) {
   const line = factsOf(question, now).join(' · ')
   if (!line) return null

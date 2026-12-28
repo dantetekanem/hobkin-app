@@ -279,7 +279,7 @@ test('a stop that outlasted its wait lets go once Pi stops, and Chat says so onc
   await until(() => h.runtime.mainFree);
   assert.ok(changes > before, 'the window hears it');
   assert.equal(h.runtime.mainTurn, null);
-  assert.deepEqual(stopLines(h).map(action => action.line), ['You stopped hobkin.']);
+  assert.deepEqual(stopLines(h).map(action => action.line), ['You stopped Hobkin.']);
   assert.equal(await h.runtime.interrupt(), null, 'nothing is left to stop');
   h.session.prompt = async (_text, opts) => { h.calls.prompt++; opts.preflightResult('started'); };
   assert.deepEqual(await h.runtime.send('Next', 'next'), { id: 'next' });
@@ -298,7 +298,7 @@ test('one with a message Pi never read keeps the conversation until the next sto
   h.tool.resolve();
   await until(() => h.runtime.mainTurn?.cancellationConfirmed && h.state.runs.original.status === 'interrupted');
   await tick();
-  await assert.rejects(h.runtime.send('A new question', 'new'), { message: 'Stop hobkin again to get back what it had not read.' });
+  await assert.rejects(h.runtime.send('A new question', 'new'), { message: 'Stop Hobkin again to get back what it had not read.' });
   assert.equal(h.runtime.mainFree, false, 'the conversation stays held');
   assert.equal(stopLines(h).length, 0);
   assert.deepEqual(await h.runtime.interrupt(), ['Also check the tests']);

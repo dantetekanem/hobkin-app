@@ -17,7 +17,7 @@ type Runs = Awaited<ReturnType<OlderStepsSeat['state']>>['runs']
 
 /**
  * A home with one work run that made 300 steps, saved by Pi's own session manager as Pi saves them, and the feed
- * hobkin keeps of it: its newest 200 steps, a long output cut to its ends.
+ * Hobkin keeps of it: its newest 200 steps, a long output cut to its ends.
  */
 async function savedRun(t: Parameters<typeof temporaryDirectory>[0], runs?: Runs) {
   const data = temporaryDirectory(t)
@@ -73,8 +73,8 @@ const turnJob = (n: number) => `hobkin:${HOBKIN}:${n}`
 const iso = (at: number) => new Date(at).toISOString()
 
 /**
- * A home with a durable hobkin whose two turns Pi saved one after the other in its one conversation file, the runs hobkin
- * records for those turns, and the feed hobkin keeps of each turn, which starts anew with the turn.
+ * A home with a durable Hobkin whose two turns Pi saved one after the other in its one conversation file, the runs Hobkin
+ * records for those turns, and the feed Hobkin keeps of each turn, which starts anew with the turn.
  */
 async function durableTurns(t: Parameters<typeof temporaryDirectory>[0], change: (runs: Runs) => Runs = (runs) => runs) {
   const data = temporaryDirectory(t)
@@ -101,7 +101,7 @@ async function durableTurns(t: Parameters<typeof temporaryDirectory>[0], change:
     say({ role: 'assistant', content: [{ type: 'text', text: `Answer ${n}.` }], stopReason: 'stop', timestamp: Date.now() })
     const finishedAt = Date.now()
     await new Promise((done) => setTimeout(done, 5))
-    // hobkin names each turn's run apart from the conversation file, which only the hobkin's own id names.
+    // Hobkin names each turn's run apart from the conversation file, which only the Hobkin's own id names.
     const run = { kind: 'background', harness: 'pi', harnessId: crypto.randomUUID(), hobkin: { id: HOBKIN, turn: n }, startedAt: iso(startedAt), finishedAt: iso(finishedAt) }
     return { feed: feed.snapshot(), run }
   }
@@ -117,7 +117,7 @@ async function durableTurns(t: Parameters<typeof temporaryDirectory>[0], change:
 
 const timeless = ({ at: _, ...step }: { at?: number }) => step
 
-test("a durable hobkin's turn reads its own steps from the hobkin's conversation, and none of another turn's", async (t) => {
+test("a durable Hobkin's turn reads its own steps from the Hobkin's conversation, and none of another turn's", async (t) => {
   const { first, second, handlers } = await durableTurns(t)
   type Page = { steps: { id: string; at?: number }[]; more: boolean; found: boolean }
   const read = async (args: { job: string; before?: string; at?: number }) => {
@@ -138,7 +138,7 @@ test("a durable hobkin's turn reads its own steps from the hobkin's conversation
   assert.deepEqual(await runCommand(handlers, 'activity.output', { job: turnJob(3), id: 'tool:project-edit' }), { ok: true, value: { id: 'tool:project-edit', output: 'ok project-edit', length: 15 } })
 })
 
-test("a durable turn on Claude Code, one with no hobkin id or no start, and a conversation that is not a file in the hobkins folder are refused", async (t) => {
+test("a durable turn on Claude Code, one with no Hobkin id or no start, and a conversation that is not a file in the Hobkins folder are refused", async (t) => {
   const refused = async (change: (runs: Runs) => Runs) => {
     const { handlers } = await durableTurns(t, change)
     const answer = await runCommand(handlers, 'activity.before', { job: turnJob(1) })
@@ -146,7 +146,7 @@ test("a durable turn on Claude Code, one with no hobkin id or no start, and a co
   }
   const turnOne = (runs: Runs, run: Runs[string]) => ({ ...runs, [turnJob(1)]: { ...runs[turnJob(1)], ...run } })
   assert.equal(await refused((runs) => turnOne(runs, { harness: 'claude' })), 'unavailable', 'a Claude Code turn')
-  assert.equal(await refused((runs) => turnOne(runs, { hobkin: { id: '../../outside' } })), 'unavailable', 'an id that is no hobkin id')
+  assert.equal(await refused((runs) => turnOne(runs, { hobkin: { id: '../../outside' } })), 'unavailable', 'an id that is no Hobkin id')
   assert.equal(await refused((runs) => turnOne(runs, { startedAt: 'never' })), 'unavailable', 'a turn with no start')
 
   const { data, file, handlers } = await durableTurns(t)
@@ -155,7 +155,7 @@ test("a durable turn on Claude Code, one with no hobkin id or no start, and a co
   rmSync(file)
   symlinkSync(outside, join(data, 'hobkins', `${HOBKIN}.jsonl`))
   const linked = await runCommand(handlers, 'activity.before', { job: turnJob(1) })
-  assert.equal(linked.ok ? 'answered' : linked.error.code, 'unavailable', 'a link out of the hobkins folder')
+  assert.equal(linked.ok ? 'answered' : linked.error.code, 'unavailable', 'a link out of the Hobkins folder')
 })
 
 test('a run the host does not know, one with no Pi session, and a session that is not a file in the jobs folder are refused', async (t) => {
@@ -164,7 +164,7 @@ test('a run the host does not know, one with no Pi session, and a session that i
     const answer = await runCommand(handlers, 'activity.before', { job })
     return answer.ok ? 'answered' : answer.error.code
   }
-  assert.equal(await refused({}), 'unavailable', 'a run hobkin has no record of')
+  assert.equal(await refused({}), 'unavailable', 'a run Hobkin has no record of')
   assert.equal(await refused({ [JOB]: { kind: 'background', harness: 'claude', harnessId: HARNESS_ID } }), 'unavailable', 'a Claude Code run')
   assert.equal(await refused({ [JOB]: { kind: 'background', harness: 'pi', harnessId: '../../outside' } }), 'unavailable', 'an id that is no session id')
 

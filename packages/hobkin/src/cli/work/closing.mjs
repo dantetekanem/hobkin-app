@@ -60,8 +60,8 @@ export async function restoreWaitingWork(root, { only, itemId, now = Date.now() 
 }
 
 /**
- * The survey, what it showed needs closing, then the pulse on what has landed. These write only hobkin's own records. No review starts here: Change
- * Review rates each finished change itself, and hobkin's own scored run starts only from a card's Review button.
+ * The survey, what it showed needs closing, then the pulse on what has landed. These write only Hobkin's own records. No review starts here: Change
+ * Review rates each finished change itself, and Hobkin's own scored run starts only from a card's Review button.
  */
 export async function surveyAndClose(root, options = {}) {
   const survey = await surveyUnmerged(root, options);

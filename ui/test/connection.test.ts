@@ -125,7 +125,7 @@ test('reconnects and replaces stale state', async () => {
   assert.deepEqual(await sent, { id: 'run', queued: false })
 
   const refused = h.connection.command('conversation.send', { text: 'x' })
-  second.receive({ type: 'result', id: JSON.parse(second.sent[1]!).id, ok: false, error: { code: 'unavailable', message: 'hobkin is still starting.' } })
+  second.receive({ type: 'result', id: JSON.parse(second.sent[1]!).id, ok: false, error: { code: 'unavailable', message: 'Hobkin is still starting.' } })
   await assert.rejects(refused, /still starting/)
 })
 
@@ -177,7 +177,7 @@ test('with no host the frame keeps its sample data and keeps looking', async () 
   assert.equal(h.timers.length, 0, 'a stopped connection stops looking')
 })
 
-test('the question hobkin is asking is held until it is answered, put off, or the host goes away', () => {
+test('the question Hobkin is asking is held until it is answered, put off, or the host goes away', () => {
   const question = { id: 'q1', from: 'hobkin', question: 'Ship it?', choices: [{ value: 'yes', label: 'Yes' }, { value: 'no', label: 'No' }], other: true, askedAt: 1, expiresAt: 30001 }
   let state = applyHostMessage(initialHostState, hello('/home/one'))
   assert.equal(state.question, null)

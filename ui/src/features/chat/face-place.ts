@@ -1,9 +1,9 @@
 import { PET_FOOT_Y } from '@/avatar/pets.ts'
 
 /**
- * Where hobkin's face stands beside the input. Its art is drawn in a box wider and taller than the pet, so the box's
+ * Where Hobkin's face stands beside the input. Its art is drawn in a box wider and taller than the pet, so the box's
  * empty edges hang past the face's place: its body on the conversation's left edge, its feet on the input's bottom
- * line, and its head over the input's row, beside the line that says what hobkin is doing. The agents' faces stand
+ * line, and its head over the input's row, beside the line that says what Hobkin is doing. The agents' faces stand
  * under it in the same column (`AgentsDock.tsx`).
  */
 

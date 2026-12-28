@@ -195,7 +195,7 @@ test('after a merge only the next change in line is built', async (t) => {
   watch(watchedChanges(5), 10)
   await settle()
 
-  // c1 merged: hobkin no longer lists it, and the rest move up.
+  // c1 merged: Hobkin no longer lists it, and the rest move up.
   watch(watchedChanges(5).slice(1), 10)
   await settle()
   for (let round = 0; round < 5; round += 1) {
@@ -213,7 +213,7 @@ test('a queued review of a change sent back to work is dropped, and its row says
   await settle()
   assert.deepEqual(started, ['change:shop:c1'], 'c2 and c3 wait in the queue while c1 starts')
 
-  // An agent takes c3 back: hobkin no longer lists it as finished.
+  // An agent takes c3 back: Hobkin no longer lists it as finished.
   atWork.add('change:shop:c3')
   watch(watchedChanges(3).filter((entry) => entry.id !== 'change:shop:c3'))
   release()
@@ -294,7 +294,7 @@ test("pull requests the workload names wait in their repository's line like chan
   // An older list names no commit: the row says so.
   assert.equal(
     reviews.status('pr:acme/shop/5').turn?.why,
-    "Waits its turn: 4 ahead in acme/shop. Not reviewed yet, so nothing checks it by itself. GitHub's list did not say its commit, and hobkin has read none of it yet. Nor did it say when it was opened or pushed, so its wait counts from its last update there.",
+    "Waits its turn: 4 ahead in acme/shop. Not reviewed yet, so nothing checks it by itself. GitHub's list did not say its commit, and Hobkin has read none of it yet. Nor did it say when it was opened or pushed, so its wait counts from its last update there.",
   )
 })
 
@@ -322,7 +322,7 @@ test('a pull request on a code host other than GitHub names that host when it wa
   await new Promise((resolve) => setTimeout(resolve, 30))
 
   const why = reviews.status(last).turn?.why ?? ''
-  assert.match(why, /corp's list did not say its commit, and hobkin has read none of it yet\. Nor did it say when/)
+  assert.match(why, /corp's list did not say its commit, and Hobkin has read none of it yet\. Nor did it say when/)
   assert.doesNotMatch(why, /GitHub/)
 
   reviews.prepare(last, { asked: true })
@@ -332,10 +332,10 @@ test('a pull request on a code host other than GitHub names that host when it wa
   assert.ok(log.includes('Asking corp where #5 is.'), log.join('\n'))
 })
 
-test('the line\'s clock is when a change finished, not when hobkin last wrote it', async (t) => {
+test('the line\'s clock is when a change finished, not when Hobkin last wrote it', async (t) => {
   const { reviews, watch, started, settle } = background(t, { finishedAt: (id) => (id === 'change:shop:c5' ? new Date(Date.now() - 72 * 60 * 60 * 1000).toISOString() : null) })
 
-  // hobkin wrote every item just now, which is no finish.
+  // Hobkin wrote every item just now, which is no finish.
   watch(watchedChanges(5))
   await settle()
 
@@ -343,7 +343,7 @@ test('the line\'s clock is when a change finished, not when hobkin last wrote it
   assert.equal(reviews.status('change:shop:c3').turn?.ahead, 3)
 })
 
-test("a change's clock is when hobkin finished it, as its items say; else when its head was committed, never later than now", async (t) => {
+test("a change's clock is when Hobkin finished it, as its items say; else when its head was committed, never later than now", async (t) => {
   const repo = temporaryDirectory(t)
   const commit = (message: string, committed: string) => {
     const env = { ...process.env, GIT_AUTHOR_DATE: '2026-11-02T08:00:00Z', GIT_COMMITTER_DATE: committed }
@@ -354,7 +354,7 @@ test("a change's clock is when hobkin finished it, as its items say; else when i
   // Written three weeks ago and amended this morning, and one dated next year.
   const amended = commit('Amended', '2026-11-23T08:00:00Z')
   const ahead = commit('From the future', '2027-01-01T00:00:00Z')
-  // hobkin's log of the shop's items: filed, finished, sent back, finished again, then a note written to it.
+  // Hobkin's log of the shop's items: filed, finished, sent back, finished again, then a note written to it.
   const data = temporaryDirectory(t)
   mkdirSync(join(data, 'work', 'shop'), { recursive: true })
   const lines = [

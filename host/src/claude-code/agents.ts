@@ -40,7 +40,7 @@ export interface ClaudeCodeHooks {
   confirmAgySlotEdit?: (edit: { name: string; runId: string; file: string }, signal: AbortSignal) => Promise<boolean>
   agySlotBindings?: (cwd: string) => Promise<Record<string, { model: string; effort: string }>>
   runs?: ClaudeRuns
-  /** The environment a run on Claude Code keeps its schedules with, from hobkin's runtime (056-agent-schedules). */
+  /** The environment a run on Claude Code keeps its schedules with, from Hobkin's runtime (056-agent-schedules). */
   scheduling?: HarnessRoute['scheduling']
   /** Pi's AGENTS.md for a run that would otherwise lack its rules, read for each run (`sharedPiDirections`). */
   sharedPi?: () => string
@@ -55,8 +55,8 @@ export interface ClaudeCodeHooks {
 }
 
 /**
- * The `runHarness` a live home gives hobkin (`033-claude-code-agents`). A run the settings leave on Pi gets hobkin's own
- * harness, built as hobkin builds it when given none (`HobkinApplication.open`). With a launcher configured, hobkin
+ * The `runHarness` a live home gives Hobkin (`033-claude-code-agents`). A run the settings leave on Pi gets Hobkin's own
+ * harness, built as Hobkin builds it when given none (`HobkinApplication.open`). With a launcher configured, Hobkin
  * puts it on each request and runs the plain harness, so this does the same. The rest run on Claude Code.
  */
 export async function agentHarness(hooks: ClaudeCodeHooks, runFor: HarnessRoute['runFor']): Promise<Harness> {

@@ -21,7 +21,7 @@ const change = (over: Partial<FinishedChange> = {}): FinishedChange =>
 const on = { canReview: true, reviewing: false, canReply: true }
 const summary = (items: ReturnType<typeof menuItemsOf>) => items.map(({ kind, label }) => `${kind}:${label}`)
 
-test('the menu lists every choice in hobkin\'s words and order, then a way to reply', () => {
+test('the menu lists every choice in Hobkin\'s words and order, then a way to reply', () => {
   assert.deepEqual(summary(menuItemsOf(change({ pr: 'https://x.invalid/pull/1' }), on)), [
     'choice:Merge it',
     'review:Show the diff',

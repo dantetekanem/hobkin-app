@@ -64,7 +64,7 @@ const SIGN_IN_PAGES: Record<SignInProgram, Omit<ProgramSignIn, 'attempt'>> = {
 
 const versionOf = (name: string) => PI_PACKAGES.find((known) => known.name === name)?.source.split('@').at(-1) ?? null
 
-/** Where each program would be, or null while it is not there. hobkin's own Node keeps npm and what npm installs. */
+/** Where each program would be, or null while it is not there. Hobkin's own Node keeps npm and what npm installs. */
 function finder(mac: Mac, root: string): (name: string) => string | null {
   const own = (name: string, there: boolean) => (there ? join(root, 'tools', 'bin', name) : null)
   return (name) => {
@@ -164,9 +164,9 @@ async function signsInAfter(delay: () => number): Promise<ModelAccess> {
 }
 
 export interface SimulatedMacOptions {
-  /** The home the host serves, which hobkin's own installs would use. */
+  /** The home the host serves, which Hobkin's own installs would use. */
   root: string
-  /** It is the real hobkin home, which a simulation never runs on. */
+  /** It is the real Hobkin home, which a simulation never runs on. */
   real?: boolean
   /** How long each install and sign-in takes, in milliseconds. 1 to 3 seconds at random when not given. */
   delay?: () => number
@@ -176,7 +176,7 @@ export interface SimulatedMacOptions {
 export type SimulatedMac = Required<Pick<HostOptions, 'access' | 'claudeStatus' | 'antigravityStatus' | 'simulation'>>
 
 export function simulatedNewMac({ root, real = false, delay = aMoment }: SimulatedMacOptions): SimulatedMac {
-  if (real) throw Error(`${root} is the real hobkin home. A simulated new Mac runs only on a new folder named with --home.`)
+  if (real) throw Error(`${root} is the real Hobkin home. A simulated new Mac runs only on a new folder named with --home.`)
 
   const mac: Mac = {
 
@@ -272,7 +272,7 @@ export function simulatedNewMac({ root, real = false, delay = aMoment }: Simulat
   }
   const signingIn = new Map<SignInProgram, { attempt: string; ended: Promise<ProgramSignInEnd> }>()
 
-  // hobkin's model and tiers as the home held them when first asked, then as the first models set them, in memory only.
+  // Hobkin's model and tiers as the home held them when first asked, then as the first models set them, in memory only.
   let held: HostTiers | null = null
   const tiersNow = async () => (held ??= await readHostTiers(root))
   const ownOf = ({ tiers }: TiersChange) => {

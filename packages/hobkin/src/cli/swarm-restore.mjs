@@ -9,7 +9,7 @@ import { atomicJson } from './config.mjs';
 import { efforts } from './schedules.mjs';
 
 /**
- * The subagents each leading agent spawned, kept so the user can be offered them again as durable hobkins. Only a real
+ * The subagents each leading agent spawned, kept so the user can be offered them again as durable Hobkins. Only a real
  * session file on this Mac makes one restorable, and that is checked again each time it is asked: nothing here ever
  * makes up a session, or guesses between two.
  *
@@ -45,7 +45,7 @@ export const defaultClaudeProjectsDir = () => join(process.env.CLAUDE_CONFIG_DIR
 export const encodeClaudeProjectDir = cwd => cwd.replace(/[^A-Za-z0-9]/g, '-');
 
 export function checkSwarmParent(parentId) {
-  if (typeof parentId !== 'string' || !PARENT.test(parentId)) throw Error('A leading agent is main or the id of a durable hobkin.');
+  if (typeof parentId !== 'string' || !PARENT.test(parentId)) throw Error('A leading agent is main or the id of a durable Hobkin.');
   return parentId;
 }
 
@@ -332,10 +332,10 @@ export function resolveRestorableSwarm(root, parentId, keys, options) {
   return records;
 }
 
-/** The engine a restored agent goes on with, as a durable hobkin names it (`engineOf` in `hobkins.mjs`). */
+/** The engine a restored agent goes on with, as a durable Hobkin names it (`engineOf` in `hobkins.mjs`). */
 export function restoredEngine({ engine, model, effort }) {
   if (engine === 'pi') return { kind: 'pi', model, effort: efforts.pi.includes(effort) ? effort : 'medium' };
-  // Claude Code takes full model names too, but a hobkin keeps only the family, and leaves any other to its settings.
+  // Claude Code takes full model names too, but a Hobkin keeps only the family, and leaves any other to its settings.
   const family = /^(?:claude-)?(opus|sonnet|haiku|fable)(?![a-z])/.exec(model ?? '')?.[1];
   return {
     kind: 'claude',

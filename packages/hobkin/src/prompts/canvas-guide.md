@@ -17,7 +17,7 @@ A drawing never replaces the answer: say in a line what you drew.
 
 ## The commands
 
-Add `--hobkin <id>` to any of them for a durable hobkin's own canvas.
+Add `--hobkin <id>` to any of them for a durable Hobkin's own canvas.
 
 - `hobkin canvas draw <file> [--title <text>]` opens the canvas on the HTML document in that file, or changes the drawing already there. Use `-` to send it on standard input.
 - `hobkin canvas show <url> [--title <text>]` opens the canvas on an http or https page instead, such as an app you are testing. Other addresses are refused.
@@ -26,7 +26,7 @@ Add `--hobkin <id>` to any of them for a durable hobkin's own canvas.
 - `hobkin canvas close` closes the canvas. The drawing file stays.
 - `hobkin canvas guide` prints this guide.
 
-Every hobkin has one canvas of its own. A durable hobkin is told its id in its directions and passes it with `--hobkin`. The main hobkin leaves the flag out.
+Every Hobkin has one canvas of its own. A durable Hobkin is told its id in its directions and passes it with `--hobkin`. The main Hobkin leaves the flag out.
 
 ## Changing a drawing
 

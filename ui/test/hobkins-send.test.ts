@@ -5,7 +5,7 @@ import type { HobkinConversation, HobkinSummary, HobkinTurn, KeptNote } from '#s
 import { atOf } from '../src/features/agent-activity/steps.ts'
 import { pageRows, pageTurns, waitsForTurn, withKept, withReceipts, type PageRow, type SendingNote, type SentNote, type TurnActivity } from '../src/features/hobkins/conversation.ts'
 
-// Every state a durable hobkin's page passes through from Enter until the host has caught up, in the order the host
+// Every state a durable Hobkin's page passes through from Enter until the host has caught up, in the order the host
 // sends them: the say's answer comes before the snapshot that shows the new turn, and the read comes after both.
 
 const id = '0a1b2c3d'
@@ -36,7 +36,7 @@ const turn = (n: number, asked: string, status: HobkinTurn['status'], reply: str
   endedAt: status === 'running' ? null : `2026-11-13T12:0${n}:30.000Z`,
 })
 
-const earlier = [turn(1, 'hey', 'completed', "Hey! What's up?"), turn(2, 'tell the main hobkin that i love him', 'completed', 'Passed it along.')]
+const earlier = [turn(1, 'hey', 'completed', "Hey! What's up?"), turn(2, 'tell the main Hobkin that i love him', 'completed', 'Passed it along.')]
 const waiting = summary({})
 const working = summary({ state: 'working', turns: 3, run: runOf(3), waiting: null })
 const before: HobkinConversation = { hobkin: waiting, turns: earlier }
@@ -72,7 +72,7 @@ test('a message that starts a turn shows once, under one key, from Enter until t
     pageRows(pageTurns(before, waiting, []), { sending: null, activity: null }),
     // Enter: the message is on its way.
     pageRows(pageTurns(before, waiting, []), { sending, activity: null }),
-    // The say answers: it began turn 3. The snapshot still says the hobkin waits.
+    // The say answers: it began turn 3. The snapshot still says the Hobkin waits.
     pageRows(pageTurns(before, waiting, sent), { sending: null, activity: null }),
     // The snapshot: it works on turn 3, which no read has yet.
     pageRows(pageTurns(before, working, sent), { sending: null, activity: null }),
@@ -148,7 +148,7 @@ test('every row says when it happened: a message when it was asked or sent, a st
     ['answer', Date.parse('2026-11-13T12:01:30.000Z')],
     ['said', Date.parse('2026-11-13T12:02:00.000Z')],
     ['answer', Date.parse('2026-11-13T12:02:30.000Z')],
-    // hobkin's own time for the message, once a read has it.
+    // Hobkin's own time for the message, once a read has it.
     ['said', Date.parse('2026-11-13T12:03:00.000Z')],
     ['step', 1100],
     // What the user added, and what is on its way: when they pressed Enter.
@@ -162,36 +162,36 @@ test('every row says when it happened: a message when it was asked or sent, a st
   assert.deepEqual(when(pageRows(pageTurns(odd, summary({ turns: 3 }), []), { sending: null, activity: null })).at(-1), ['answer', null])
 })
 
-test('a read that has a turn running while the hobkin already waited says so', () => {
-  // Not caught in flight: the read's own hobkin was waiting, so the page has no steps to keep and says what it has.
+test('a read that has a turn running while the Hobkin already waited says so', () => {
+  // Not caught in flight: the read's own Hobkin was waiting, so the page has no steps to keep and says what it has.
   const odd: HobkinConversation = { hobkin: summary({ turns: 3 }), turns: [...earlier, turn(3, 'das', 'running')] }
   const rows = pageRows(pageTurns(odd, summary({ turns: 3 }), []), { sending: null, activity: null })
   assert.deepEqual(rows.slice(-2).map((row) => row.kind), ['said', 'answer'])
   assert.ok(rows.every((row) => row.kind !== 'thinking'))
 })
 
-/** Each message the user's page shows, with its mark: null for words another hobkin sent. */
+/** Each message the user's page shows, with its mark: null for words another Hobkin sent. */
 const marks = (rows: readonly PageRow[]) => rows.flatMap((row) => (row.kind === 'said' ? [[row.text, row.delivery]] : []))
 
-test('a message that starts a turn shows a faint check on its way, one once hobkin has it, and two once that turn began', () => {
+test('a message that starts a turn shows a faint check on its way, one once Hobkin has it, and two once that turn began', () => {
   const sending: SendingNote = { text: 'das', at: 1000 }
   const sent: SentNote[] = [{ text: 'das', at: 1000, run: runOf(3), started: true, noteId: '00000000-0000-4000-8000-000000000003' }]
   const read: HobkinConversation = { hobkin: working, turns: [...earlier, turn(3, 'das', 'running')] }
   const last = (rows: readonly PageRow[]) => marks(rows).at(-1)
 
-  // What the user sent in turns hobkin has read back was taken in long ago.
+  // What the user sent in turns Hobkin has read back was taken in long ago.
   assert.deepEqual(marks(pageRows(pageTurns(before, waiting, []), { sending: null, activity: null })), [
     ['hey', 'received'],
-    ['tell the main hobkin that i love him', 'received'],
+    ['tell the main Hobkin that i love him', 'received'],
   ])
   assert.deepEqual(last(pageRows(pageTurns(before, waiting, []), { sending, activity: null })), ['das', 'sending'])
-  // The say answered, and the snapshot still says the hobkin waits: hobkin has it, and its turn has not begun.
+  // The say answered, and the snapshot still says the Hobkin waits: Hobkin has it, and its turn has not begun.
   assert.deepEqual(last(pageRows(pageTurns(before, waiting, sent), { sending: null, activity: null })), ['das', 'waiting'])
   assert.deepEqual(last(pageRows(pageTurns(before, working, sent), { sending: null, activity: null })), ['das', 'received'])
   assert.deepEqual(last(pageRows(pageTurns(read, working, sent), { sending: null, activity: null })), ['das', 'received'])
 })
 
-test('a message added while a turn works shows two checks once hobkin has its receipt, and keeps them', () => {
+test('a message added while a turn works shows two checks once Hobkin has its receipt, and keeps them', () => {
   const read: HobkinConversation = { hobkin: working, turns: [...earlier, turn(3, 'das', 'running')] }
   const ended = summary({ turns: 3 })
   const done: HobkinConversation = { hobkin: ended, turns: [...earlier, turn(3, 'das', 'completed', 'Done.')] }
@@ -220,7 +220,7 @@ test('a message added while a turn works shows two checks once hobkin has its re
   const steps = activityOf([tool('a'), tool('b')], { 'tool:a': 1100, 'tool:b': 1400 })
   assert.deepEqual(newest(received, { activity: steps }), ['also the README', 'received'])
 
-  // Once seen, the receipt stays: hobkin may let it go, as it does on a restart.
+  // Once seen, the receipt stays: Hobkin may let it go, as it does on a restart.
   const kept = { [id]: received }
   assert.equal(withReceipts(kept, {}), kept)
   assert.equal(withReceipts(kept, undefined), kept)
@@ -230,7 +230,7 @@ test('a message added while a turn works shows two checks once hobkin has its re
 test('a message the turn ended without reading says so, and one sent with no id keeps one check', () => {
   const opened: SentNote = { text: 'das', at: 1000, run: runOf(3), started: true }
   const added: SentNote = { text: 'also the README', at: 1200, run: runOf(3), started: false, noteId: '00000000-0000-4000-8000-000000000001' }
-  // A command Pi took as a message has no note id, so hobkin can give no receipt for it.
+  // A command Pi took as a message has no note id, so Hobkin can give no receipt for it.
   const command: SentNote = { text: '/review', at: 1250, run: runOf(3), started: false }
   const read: HobkinConversation = { hobkin: working, turns: [...earlier, turn(3, 'das', 'running')] }
   const ended = summary({ turns: 3 })
@@ -248,7 +248,7 @@ test('a message the turn ended without reading says so, and one sent with no id 
 })
 
 test('a message added while a turn works shows again, with its mark, when the page comes back without it', () => {
-  // A reload, a hot update or another screen took the page's own copy: what hobkin kept with the turn is what it reads back.
+  // A reload, a hot update or another screen took the page's own copy: what Hobkin kept with the turn is what it reads back.
   const noteId = '00000000-0000-4000-8000-000000000001'
   const kept: KeptNote = { noteId, text: 'Delegate it through team-leader.', at: 1200, queue: 'steer' }
   const read: HobkinConversation = { hobkin: working, turns: [...earlier, { ...turn(3, 'lets prototype it', 'running'), notes: [kept] }] }
@@ -263,7 +263,7 @@ test('a message added while a turn works shows again, with its mark, when the pa
     ['Delegate it through team-leader.', 'received'],
   ])
 
-  // After a restart hobkin has no receipt of its own, and the note says it was read; once the turn is over it is above its answer.
+  // After a restart Hobkin has no receipt of its own, and the note says it was read; once the turn is over it is above its answer.
   const done: HobkinConversation = { hobkin: summary({ turns: 3 }), turns: [...earlier, { ...turn(3, 'lets prototype it', 'completed', 'Delegated.'), notes: [{ ...kept, receivedAt: 1300 }] }] }
   const rows = pageRows(pageTurns(done, summary({ turns: 3 }), withKept([], done.turns)), { sending: null, activity: null })
   assert.deepEqual(rows.slice(-3).map((row) => (row.kind === 'said' ? [row.text, row.delivery, row.at] : row.kind)), [

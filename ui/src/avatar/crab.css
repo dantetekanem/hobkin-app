@@ -5,7 +5,7 @@
  *
  * Like the face, the crab plays its mood's motion when the mood changes, for the whole number of loops closest to two
  * seconds, and rests in the loop's last frame (mood-play.ts); under Lively it loops instead (below). Its loops run on
- * periods and starts of their own, so the crab never moves in step with hobkin beside it. hobkin is on its left:
+ * periods and starts of their own, so the crab never moves in step with Hobkin beside it. Hobkin is on its left:
  * leaning in is a turn to the left about its feet, and its left claw is the near one.
  */
 
@@ -30,7 +30,7 @@
 .hob-crab .hob-layer.hob-c-thinking { animation: hob-crab-sway 3.6s ease-in-out -0.9s 1 forwards; }
 .hob-crab .hob-layer.hob-c-searching { animation: hob-crab-scuttle 1.9s ease-in-out 1 forwards; }
 .hob-crab .hob-layer.hob-c-listening { animation: hob-crab-lean 3.4s ease-in-out -1.5s 1 forwards; }
-/* Half a hop after hobkin's, so the two take turns. */
+/* Half a hop after Hobkin's, so the two take turns. */
 .hob-crab .hob-layer.hob-c-happy { animation: hob-crab-hop 0.9s cubic-bezier(0.3, 0.7, 0.4, 1) -0.45s 2 forwards; }
 .hob-crab .hob-layer.hob-c-surprised { animation: hob-pop 2.4s ease-out -0.6s 1 forwards; }
 .hob-crab .hob-layer.hob-c-sad { animation: hob-crab-sad 4.4s ease-in-out 1 forwards; }
@@ -49,7 +49,7 @@
 .hob-crab .hob-c-sleepy .hob-claw-l { transform: rotate(-22deg); }
 .hob-crab .hob-c-sleepy .hob-claw-r { transform: rotate(22deg); }
 
-/* While the run works the claws tap, one after the other, as hobkin's hands type. */
+/* While the run works the claws tap, one after the other, as Hobkin's hands type. */
 .hob-crab .hob-c-working .hob-layer.hob-claw-l { animation: hob-crab-tap-l 0.5s ease-in-out 4 forwards; }
 .hob-crab .hob-c-working .hob-layer.hob-claw-r { animation: hob-crab-tap-r 0.5s ease-in-out -0.25s 4 forwards; }
 .hob-crab .hob-c-happy .hob-layer.hob-claw-l { animation: hob-crab-cheer-l 0.9s cubic-bezier(0.3, 0.7, 0.4, 1) -0.45s 2 forwards; }
@@ -80,8 +80,8 @@
 }
 
 /*
- * The greeting, when the pair first shows for a run and when the run finishes: the crab leans toward hobkin and lifts its
- * near claw for a bump while hobkin leans back toward it (.pals-face-greet), then both settle. It waits for the page's
+ * The greeting, when the pair first shows for a run and when the run finishes: the crab leans toward Hobkin and lifts its
+ * near claw for a bump while Hobkin leans back toward it (.pals-face-greet), then both settle. It waits for the page's
  * own entrance to land first.
  */
 .hob-crab .hob-layer.hob-crab-greet { animation: hob-crab-greet 1.1s cubic-bezier(0.77, 0, 0.175, 1) 0.35s both; }
@@ -105,7 +105,7 @@
 @keyframes hob-crab-greet { 0%, 100% { transform: translateX(0) rotate(0); } 35%, 62% { transform: translateX(-2.34375%) rotate(-7deg); } }
 @keyframes hob-crab-bump { 0%, 100% { transform: rotate(0); } 35% { transform: rotate(26deg); } 48% { transform: rotate(18deg); } 62% { transform: rotate(26deg); } }
 
-/* The pair (Pals.tsx): hobkin's face leans back toward the crab during the greeting. */
+/* The pair (Pals.tsx): Hobkin's face leans back toward the crab during the greeting. */
 .pals { display: inline-flex; align-items: flex-end; flex: none; }
 .pals-face { display: block; flex: none; transform-origin: 50% 100%; }
 .pals-face-greet { animation: pals-face-greet 1.1s cubic-bezier(0.77, 0, 0.175, 1) 0.35s both; }

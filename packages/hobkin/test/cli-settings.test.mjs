@@ -256,7 +256,7 @@ function catalogThatChanges() {
   };
 }
 
-test('a model added to models.json while hobkin runs is found, with no restart', async t => {
+test('a model added to models.json while Hobkin runs is found, with no restart', async t => {
   const root = fixture(t);
   const { runtime } = catalogThatChanges();
 

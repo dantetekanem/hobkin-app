@@ -5,7 +5,7 @@ import { changeNativeMemoryNow } from './memory-now-controls.mjs';
 /**
  * What the app's host calls for the window's Memory page (057-shared-memory), one function a command: `memory.list`,
  * `memory.save`, `memory.forget`, `memory.undo` and `memory.now.change`, in the shapes of the app's
- * `shared/protocol/memory.ts`. Every change is the user's, from the window. A refusal answers in hobkin's plain words;
+ * `shared/protocol/memory.ts`. Every change is the user's, from the window. A refusal answers in Hobkin's plain words;
  * anything else thrown is a failure.
  */
 
@@ -53,7 +53,7 @@ export function memoryList(root, { now = Date.now() } = {}) {
   return { memories, ...nowList(root), unreadable, ...unavailable };
 }
 
-const FOLDER_UNREADABLE = "hobkin could not read its memories folder, so none can be shown. Check that the memories folder in hobkin's data folder is yours and not locked.";
+const FOLDER_UNREADABLE = "Hobkin could not read its memories folder, so none can be shown. Check that the memories folder in Hobkin's data folder is yours and not locked.";
 
 /**
  * `memory.save`: with no `version` it adds a memory, named from its description when it has no name; with one it

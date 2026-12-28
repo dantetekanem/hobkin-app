@@ -212,7 +212,7 @@ test('later evidence reviews an already handed-off action without replaying its 
     const annotate = (id, evidence = note) => runActionCommand(root, ['annotate', id], [JSON.stringify({ evidence })], NOW + 1);
     const first = fixture('Review a check');
     await assert.rejects(annotate(first), /handed-off/);
-    beginActionSelection(root, { id: first, title: 'Review a check', choice: 'Do it with hobkin' }, NOW);
+    beginActionSelection(root, { id: first, title: 'Review a check', choice: 'Do it with Hobkin' }, NOW);
     handDecision(root, first, NOW);
     finishActionSelection(root, first, 'completed');
     const original = recordedDecision(root, first);

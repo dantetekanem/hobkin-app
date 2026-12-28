@@ -43,7 +43,7 @@ export function gatherHomeInput(now: number, host: HostState, reports: Reports, 
     now,
     live,
     dismissed,
-    // Proactive thoughts hobkin surfaces in the tip strip. Empty until hobkin's tool writes them into the snapshot.
+    // Proactive thoughts Hobkin surfaces in the tip strip. Empty until Hobkin's tool writes them into the snapshot.
     thoughts: (host.snapshot as { homeThoughts?: unknown }).homeThoughts ?? null,
     reports: newestFirst(reports.inbox.reports),
     read: reports.inbox.read,

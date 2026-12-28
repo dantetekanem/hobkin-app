@@ -13,7 +13,7 @@ interface RecentBriefProps {
 }
 
 /**
- * Floating catch-up brief anchored directly above a durable hobkin's composer after going idle
+ * Floating catch-up brief anchored directly above a durable Hobkin's composer after going idle
  * (or on demand via `/recap`). Shows what the session is about, its project when applicable,
  * what has been done, and anything pending—without touching the agent's conversation context.
  */

@@ -72,7 +72,7 @@ test('Unified Hot Memory Tree organizes memories and compiled routines by branch
   assert.match(sharedSummary, /email-follow-ups/);
   assert.doesNotMatch(sharedSummary, /financial-freedom/);
 
-  // 2. Private tree (Main chat / durable hobkins) includes both.
+  // 2. Private tree (Main chat / durable Hobkins) includes both.
   const privateTree = buildMemoryTree(root, { private: true, now: NOW });
   assert.equal(privateTree.totalRoutines, 3);
   assert.ok(privateTree.routineBranches.finances?.some(r => r.id === 'financial-freedom'));

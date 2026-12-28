@@ -95,7 +95,7 @@ test('best grade puts the highest rate first and the unrated last', () => {
   assert.deepEqual(ordered('grade', list), ['c', 'a', 'b'])
 })
 
-test('oldest puts the longest since hobkin wrote it first, and a change with no time last', () => {
+test('oldest puts the longest since Hobkin wrote it first, and a change with no time last', () => {
   const list = [change('new', { at: '2026-11-24T10:00:00Z' }), change('none'), change('old', { at: '2026-11-20T10:00:00Z' })]
   assert.deepEqual(ordered('oldest', list), ['old', 'new', 'none'])
 })
@@ -195,7 +195,7 @@ test('the tags run: note, conflicts, behind, pull request trouble, then size abo
 const REFRESH = { value: 'refreshMerge', label: 'Refresh and merge it' } as const
 const REBASE = { value: 'rebase', label: 'Have an agent rebase it' } as const
 
-test('Merge, in hobkin\'s words, only at the lowest rate or more with nothing in the way', () => {
+test('Merge, in Hobkin\'s words, only at the lowest rate or more with nothing in the way', () => {
   assert.deepEqual(actionOf(change('a'), 8), { kind: 'merge', choice: 'merge', label: 'Merge it' })
   assert.deepEqual(actionOf(change('a', { scoring: scoring(8) }), 8).kind, 'merge')
   assert.equal(actionOf(change('b', { scoring: scoring(7.9) }), 8).kind, 'review')

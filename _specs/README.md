@@ -1,8 +1,8 @@
 # Specs
 
-Work in this project starts from a spec. An agent or a person writes down what will be true when the work is done, how that will be proven, and the steps to get there. hobkin's Change Review reads the same files to tell the story of a change, so the format is small and strict.
+Work in this project starts from a spec. An agent or a person writes down what will be true when the work is done, how that will be proven, and the steps to get there. Hobkin's Change Review reads the same files to tell the story of a change, so the format is small and strict.
 
-The convention is the same in every project hobkin works on.
+The convention is the same in every project Hobkin works on.
 
 ## Layout
 
@@ -15,7 +15,7 @@ The convention is the same in every project hobkin works on.
 
 `<id>` is a unique kebab-case name. It does not change once work starts.
 
-- hobkin's work agents use the item id and slug, the same text as the branch after `hobkin/`. Branch `hobkin/3fa9c1-fix-login-redirect` has its spec in `_specs/3fa9c1-fix-login-redirect/`.
+- Hobkin's work agents use the item id and slug, the same text as the branch after `hobkin/`. Branch `hobkin/3fa9c1-fix-login-redirect` has its spec in `_specs/3fa9c1-fix-login-redirect/`.
 - People planning ahead may use a number and a slug, such as `004-signin`.
 
 ## spec.md

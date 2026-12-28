@@ -66,7 +66,7 @@ test('keep working holds until the time the question named, so the next day asks
   assert.equal(offerSubscriptionPause(root, { ...week, until: NOW + 6 * DAY }, NOW + 4 * DAY + HOUR), true, 'past that time it asks again');
 });
 
-test('hobkin closing a question once the window caught up is no keep working from the user, so a later day asks again', t => {
+test('Hobkin closing a question once the window caught up is no keep working from the user, so a later day asks again', t => {
   const root = home(t);
   const DAY = 24 * HOUR;
   const week = { ...ahead, until: NOW + 4 * DAY };

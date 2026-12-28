@@ -11,7 +11,7 @@ export interface ReplyTo {
   kind?: 'report' | 'routine' | 'item'
   /** A routine's file, from the routines folder down. */
   file?: string
-  /** An action item's own words, which go to hobkin with the message since hobkin keeps no item to look up by id. */
+  /** An action item's own words, which go to Hobkin with the message since Hobkin keeps no item to look up by id. */
   body?: string
 }
 
@@ -24,7 +24,7 @@ interface ReportReplyState {
 
 /**
  * "Reply in chat": the report the user's next message is about. The composer reads this to show the report on
- * the input and to send it along (hobkin's `send(text, report)`), and clears it once the message goes or the
+ * the input and to send it along (Hobkin's `send(text, report)`), and clears it once the message goes or the
  * user drops it. Until the composer is wired, the Reports screen is the only place that shows it.
  */
 export const useReportReply = create<ReportReplyState>()((set) => ({
@@ -38,7 +38,7 @@ export function replyToReport(report: Report): void {
   useReportReply.getState().attach({ id: report.id, title: report.title })
 }
 
-/** Puts a routine on the next message. hobkin's `about` only knows reports, so it goes as a line of words (`withRoutineReference`). */
+/** Puts a routine on the next message. Hobkin's `about` only knows reports, so it goes as a line of words (`withRoutineReference`). */
 export function replyToRoutine(routine: { id: string; title: string; file: string }): void {
   useReportReply.getState().attach({ id: routine.id, title: routine.title, kind: 'routine', file: routine.file })
 }

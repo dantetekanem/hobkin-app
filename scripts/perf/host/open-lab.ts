@@ -3,14 +3,14 @@
  * scripted, backups off) on a temporary home, with long synthetic conversations, and a fake window (`open-window.ts`,
  * another process) that opens agents' pages the way the window does.
  *
- * Seeding (`--seed`) writes, through hobkin's own runtime: finished background runs with reports (as `lab.ts` seeds),
- * durable hobkin A with `--turns` turns and hobkin B with `--b-turns`, each turn 5 to 30 tool calls (long bash output,
+ * Seeding (`--seed`) writes, through Hobkin's own runtime: finished background runs with reports (as `lab.ts` seeds),
+ * durable Hobkin A with `--turns` turns and Hobkin B with `--b-turns`, each turn 5 to 30 tool calls (long bash output,
  * file reads, edits with diffs, writes) and a long Markdown answer. The runtime records each turn as it does any; the
- * lab's harness writes what Pi would save to the hobkin's conversation (`hobkins/<id>.jsonl`): a Pi session header,
+ * lab's harness writes what Pi would save to the Hobkin's conversation (`hobkins/<id>.jsonl`): a Pi session header,
  * then each message as an entry naming its parent, so `run-steps.mjs` reads it as it reads Pi's.
  *
  * Measuring starts a busy work run that has made `--work-calls` tool calls (its feed holds the newest 200, its session
- * `jobs/<harnessId>.jsonl` all of them), then the window opens hobkin A cold and again, B, A once more, the busy run's
+ * `jobs/<harnessId>.jsonl` all of them), then the window opens Hobkin A cold and again, B, A once more, the busy run's
  * page and its older steps, watches the run streaming with and without older pages held, then sends A a working turn.
  * Last it times the runtime's readers one at a time in this process, through the host's own handlers.
  *
@@ -354,7 +354,7 @@ async function openHost(root: string) {
   writeFileSync(join(BACKUPS, 'config.json'), JSON.stringify({ enabled: false, cadence: 'daily', limit: 1 }))
   const host = opened.host = await startHost({ root, port: 0, origins: [DEV_UI_ORIGIN], backupsDir: BACKUPS, log: (line: string) => log(`host: ${line}`) })
   if (host.port === 5188) throw Error('The lab host must never take the live port.')
-  await until(() => Boolean(app?.hobkins && app.snapshot), 'hobkin to open')
+  await until(() => Boolean(app?.hobkins && app.snapshot), 'Hobkin to open')
   // The main chat is not needed here; a scripted main that does not connect is only noted.
   await until(() => app.snapshot?.connection === 'connected', 'the main chat', 20_000).catch(() => log('the scripted main chat did not connect; going on without it'))
   return host
@@ -369,10 +369,10 @@ function directorStart(key: string, title: string) {
 
 const ENGINE = { kind: 'pi', model: 'lab/model', effort: 'high' }
 
-/** Waits for a hobkin's turn in flight to end and its record to say so. */
+/** Waits for a Hobkin's turn in flight to end and its record to say so. */
 async function turnEnds(id: string) {
   await app.hobkins.ending.get(id)
-  await until(() => app.hobkins.records[id]?.state === 'waiting', `hobkin ${id} to wait`, 60_000)
+  await until(() => app.hobkins.records[id]?.state === 'waiting', `Hobkin ${id} to wait`, 60_000)
   // The next turn starts at a later millisecond, so no saved message is in two turns' bounds.
   await sleep(3)
 }
@@ -383,7 +383,7 @@ async function seedHobkin(turns: number, first: string): Promise<string> {
   for (let turn = 2; turn <= turns; turn++) {
     await app.hobkins.say(id, { text: `${sentence()} ${random() < 0.3 ? markdown(between(200, 1500)) : ''}`.trim() })
     await turnEnds(id)
-    if (turn % 50 === 0) log(`hobkin ${id}: ${turn} turns`)
+    if (turn % 50 === 0) log(`Hobkin ${id}: ${turn} turns`)
   }
   return id
 }
@@ -400,11 +400,11 @@ async function seedHome() {
     await app.refresh()
   }
   log(`${RUNS} runs seeded in ${Math.round(performance.now() - t0)} ms`)
-  const a = await seedHobkin(TURNS, 'Lab hobkin A: work through the client host and say what you changed.')
-  const b = await seedHobkin(B_TURNS, 'Lab hobkin B: a shorter conversation to switch to.')
+  const a = await seedHobkin(TURNS, 'Lab Hobkin A: work through the client host and say what you changed.')
+  const b = await seedHobkin(B_TURNS, 'Lab Hobkin B: a shorter conversation to switch to.')
   await app.refresh()
   noteChildren()
-  log(`seeded in ${Math.round(performance.now() - t0)} ms: hobkins ${a} (${TURNS} turns), ${b} (${B_TURNS} turns)`)
+  log(`seeded in ${Math.round(performance.now() - t0)} ms: Hobkins ${a} (${TURNS} turns), ${b} (${B_TURNS} turns)`)
   await running.close()
   return { seconds: (performance.now() - t0) / 1000, a, b }
 }
@@ -536,7 +536,7 @@ async function measured() {
     .filter((record) => record.state !== 'ended')
     .sort((left, right) => left.createdAt.localeCompare(right.createdAt))
   const [a, b] = hobkins
-  if (!a || !b) throw Error('The seeded home has no hobkins A and B.')
+  if (!a || !b) throw Error('The seeded home has no Hobkins A and B.')
   const fileOf = (id: string) => join(app.runtime.directory, 'hobkins', `${id}.jsonl`)
   const sizes = {
     runtimeDocumentBytes: JSON.stringify(await app.runtime.document()).length,
@@ -626,7 +626,7 @@ async function measured() {
   await sleep(300)
   const tailStream = await stream('busy-tail', false)
 
-  // A working turn on hobkin A's open page.
+  // A working turn on Hobkin A's open page.
   await window.step('open-hobkin', { id: a.id })
   const turn = await publishes(() => window.step('working-turn', { id: a.id, text: 'Lab: one more long turn with many tool calls.' }))
   await window.step('leave')

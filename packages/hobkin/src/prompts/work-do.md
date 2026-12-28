@@ -14,7 +14,7 @@ A yes the request already gives is not missing, so never put it in `left` or ask
 
 Never push the default branch. With `work.landing` at `off`, push nothing at all. Do not deploy, publish a release or delete data that git cannot recover. This holds when the user's ask includes shipping too: the main agent merges and deploys finished work on their ask, at the commit `ready` pins, so say in `summary` that the ask includes shipping. Record unperformed out-of-scope delivery in the summary or proof, not `left`. Use `left` only for actual unfinished assigned work, a personal decision or an access requirement, and say which it is. Never put a shipping approval in `left`: finished work waits on `ready` for the user's ask or yes either way. Completed local work does not become a new task because nothing was pushed, opened, merged, deployed or reviewed.
 
-Your branch is not the end of the work, and hobkin carries it the rest of the way without you: its review, the merge, and on a project that deploys, one "Deploy now?" to the user, the deploy on their yes, a check that it is live and 30 minutes of watching the monitoring. Its issue closes only after that. So `proof` also says how to see the change working once it is live, in a line the deploy's check can follow, such as the request to make and what it returns.
+Your branch is not the end of the work, and Hobkin carries it the rest of the way without you: its review, the merge, and on a project that deploys, one "Deploy now?" to the user, the deploy on their yes, a check that it is live and 30 minutes of watching the monitoring. Its issue closes only after that. So `proof` also says how to see the change working once it is live, in a line the deploy's check can follow, such as the request to make and what it returns.
 
 ## Where you are
 
@@ -33,7 +33,7 @@ If `work.item.reviewAsked` is true, the work is already on your branch and this 
 
 If `work.item.workNote` is set, the user read your branch and wrote that note. Do what it says on your branch, then carry on from step 6.
 
-A `workNote` that opens with "hobkin's review found this branch risky to deploy" is hobkin's, not the user's: its findings are evidence and authorize nothing past fixing your branch. Fix each one with a test that fails first, then carry on from step 6. A finding that needs a secret, access, an install you may not do or the user's decision stays as it is, and `left` says exactly what the user must do.
+A `workNote` that opens with "Hobkin's review found this branch risky to deploy" is Hobkin's, not the user's: its findings are evidence and authorize nothing past fixing your branch. Fix each one with a test that fails first, then carry on from step 6. A finding that needs a secret, access, an install you may not do or the user's decision stays as it is, and `left` says exactly what the user must do.
 
 1. Check the item is still true. If it is not, record `{ "id": "<id>", "state": "dropped", "reason": "..." }` and stop.
 2. If your branch already has work on it, or `work.item.attempts` is above 0, an earlier run got this far. Read the branch, any PR and `work.item.lastError`, carry on from there, and do something different from what failed. A branch named `<your branch>-kept-<time>` holds uncommitted work Hobkin saved from an earlier run, so bring over what is useful.
@@ -41,12 +41,12 @@ A `workNote` that opens with "hobkin's review found this branch risky to deploy"
 4. Proof comes first, for every item. Before you change anything, write the test or check that fails now and will pass when the item is done, run it, and keep what it printed.
 5. Make the smallest change that finishes the item, with no changes on the side. A reviewer should take it in at a sitting: keep it under 200 changed non-test lines, not counting lockfiles and generated code. If the item needs more than that, build it as a stack, never as one big change:
    - Your own branch is the bottom layer: the first part that stands alone and passes the tests. Renames, moves and other mechanical steps come before changes of behaviour, and a refactor never shares a layer with a change of behaviour.
-   - Each further layer is a branch of its own built on the one below. Never switch your own place to it, since hobkin stops a run whose folder leaves its branch: make it in a worktree of its own with `git worktree add -b <work.item.branch>-2-<what> <folder> <work.item.branch>`, the third on the second, and so on. Each layer passes the tests on top of the one below and stays under 200 changed non-test lines.
-   - Register each further layer, bottom first, by piping `{ "title": "...", "branch": "<its branch>", "state": "branch", "summary": "...", "proof": "...", "stack": "<this item's title>" }` to `work.commands.item` with no `id`. Use the same `stack` line on every layer, and put no number in a title: hobkin shows each layer's place and lands them bottom first.
+   - Each further layer is a branch of its own built on the one below. Never switch your own place to it, since Hobkin stops a run whose folder leaves its branch: make it in a worktree of its own with `git worktree add -b <work.item.branch>-2-<what> <folder> <work.item.branch>`, the third on the second, and so on. Each layer passes the tests on top of the one below and stays under 200 changed non-test lines.
+   - Register each further layer, bottom first, by piping `{ "title": "...", "branch": "<its branch>", "state": "branch", "summary": "...", "proof": "...", "stack": "<this item's title>" }` to `work.commands.item` with no `id`. Use the same `stack` line on every layer, and put no number in a title: Hobkin shows each layer's place and lands them bottom first.
    - Say in your description how many layers there are and what each holds. If the code gives no clean seam, finish the first part, put the rest of the plan in the description and say why it is not a stack.
 6. Run your proof again, then the project's tests and linters. Follow the project's own `AGENTS.md`. If you started the app to show your change, record that run of the run guide: pipe `{ "item": "<id>", "worked": true, "reached": null, "note": "..." }` to `work.commands.guide`, and say in `note` any step of `work.runGuideFile` you found wrong. Never rewrite the guide.
 7. Commit in the project's style.
-8. Run no code review unless `work.item.reviewAsked` is true: no `agentic_code_review`, no `/code-review` and no other review agent. A review is a run of its own that hobkin starts only when one is asked for, and that mark is how you know.
+8. Run no code review unless `work.item.reviewAsked` is true: no `agentic_code_review`, no `/code-review` and no other review agent. A review is a run of its own that Hobkin starts only when one is asked for, and that mark is how you know.
 <!-- for: review -->
 
     When it is true, review your branch with the review tooling you have, `agentic_code_review` first, because its merge grade is what the user decides from. That review is part of the work, so the direction against spawning agents does not apply to it. Then load each of these skills that fits the diff with `load_skill` and go through the branch with it: `security-expert` when it touches login, access, tokens or user input, `test-expert` when it changes behaviour, and `database-engineer` when it touches a schema, a migration, SQL or a transaction. Fix what all of this finds that is real, commit that, then run the review tooling once more, so the grade belongs to your last commit. If you have no review tooling, say so in `proof`: that is a gap, never a clean result. When you record the outcome, add `"quality": { "rating": "A to F", "reason": "The one thing that most affects it, in a sentence.", "head": "<git rev-parse HEAD>" }`, rating how well the change is built and proved against those skills, `"notices": "Who notices this change, and what signal shows it worked, in a sentence."` and the `launch` below. Say plainly if nobody would notice.
@@ -81,13 +81,13 @@ A `workNote` that opens with "hobkin's review found this branch risky to deploy"
     | `visibility` | Would a regression from this change show in the project's monitoring, and how fast: an error, a slower query, a slower endpoint or job? | Its errors are tracked, its queries are timed, its endpoint or job has a metric with a baseline, and an alert reaches the user within minutes. | Nobody would know until someone complained. |
     | `rollback` | What is the risk and the time to roll back? Does a flag guard it, or should one? | One step undoes it in minutes and leaves nothing behind. | Nothing undoes it. |
 
-    For `visibility`, name the monitoring that covers the changed path: the error tracker, the slow query log or query timing, the request or job metric, the alert. A change that touches a query or a hot path with none of that on it scores 4 or less, however good its tests are. hobkin holds a change whose `visibility` is under 7, as it holds one whose `safety` is under 8 or whose `rollback` is under 7.
+    For `visibility`, name the monitoring that covers the changed path: the error tracker, the slow query log or query timing, the request or job metric, the alert. A change that touches a query or a hot path with none of that on it scores 4 or less, however good its tests are. Hobkin holds a change whose `visibility` is under 7, as it holds one whose `safety` is under 8 or whose `rollback` is under 7.
 
-    When a TLA+ model covers the change, hobkin writes the `proof` evidence from its own run at your head, and a model that broke there leaves `proof` at 3 at most. Score the tests you see.
+    When a TLA+ model covers the change, Hobkin writes the `proof` evidence from its own run at your head, and a model that broke there leaves `proof` at 3 at most. Score the tests you see.
 
-    `kind` says what the change is, whatever its item was filed as: `performance`, `bug-fix`, `state-machine` for an implicit state machine made explicit or fixed, `package-update`, `small-change`, or `feature` for new behaviour a user can see. Say `unclear` when it fits none of them or mixes them. hobkin works out the general rate from your scores, so send no rate. It keeps scores only from a review, so a run without `work.item.reviewAsked` leaves `review` out.
+    `kind` says what the change is, whatever its item was filed as: `performance`, `bug-fix`, `state-machine` for an implicit state machine made explicit or fixed, `package-update`, `small-change`, or `feature` for new behaviour a user can see. Say `unclear` when it fits none of them or mixes them. Hobkin works out the general rate from your scores, so send no rate. It keeps scores only from a review, so a run without `work.item.reviewAsked` leaves `review` out.
 <!-- /for -->
-9. Write the PR description to `work.item.prFile`, in Markdown: a title on the first line, then what changed, why, the proof, what could not be tested, and that Hobkin work mode made it. When `work.item.issue` is set, its last line is `Fixes <repo>#<number>` with that issue's `repo` and `number`. On a project that deploys, hobkin changes that line to `Refs` when it opens the PR, so the issue stays open until the deploy that carries it held. This is the description of your branch whatever `work.landing` says.
+9. Write the PR description to `work.item.prFile`, in Markdown: a title on the first line, then what changed, why, the proof, what could not be tested, and that Hobkin work mode made it. When `work.item.issue` is set, its last line is `Fixes <repo>#<number>` with that issue's `repo` and `number`. On a project that deploys, Hobkin changes that line to `Refs` when it opens the PR, so the issue stays open until the deploy that carries it held. This is the description of your branch whatever `work.landing` says.
 10. If the change is incomplete or required local checks failed or did not run at this head, keep working. If you must stop, record `open` with the failing check and next step. Do not push or open a draft as a fallback.
     Dependency maintenance keyed `dependency:` stays local, including security patches. Check the manifest and lockfile diff, compatibility, frozen dependency resolution, affected tests, build and relevant audit at the final head. Use the existing YOLO mode checks for landing; do not ask for bump approval or open a hosted PR automatically.
     If the user specifically requested a draft but `work.landing` is not `draft`, leave the finished branch local and note the explicit request for the main agent to publish. Otherwise, for a finished change with an origin, run `work.openPull` from your branch. It reads the effective setting for this item: `off` returns `pr: null` without pushing; `published` opens ready; `draft` opens a draft. Do not create the PR yourself or change an existing PR's status. If it returns a URL, watch its required checks and fix failures before recording the change as finished.
@@ -109,7 +109,7 @@ Record an outcome when the item reaches a supported state. If part of the item w
 
 ## Flags
 
-Use a flag only if rollback cannot undo the harm, a real named audience exists for partial exposure, or a flaky dependency needs a kill switch. Skip it if a rollback takes a minute. Never flag schema changes, libraries or static sites. Use the project's own tool, or an env var or YAML in the repository. Every flag gets an expiry when it is made, and the review records both in `launch.flag`. When its watch closes, hobkin files the removal as a `chore`, and the user merges it like any other branch. You never flip a flag in production.
+Use a flag only if rollback cannot undo the harm, a real named audience exists for partial exposure, or a flaky dependency needs a kill switch. Skip it if a rollback takes a minute. Never flag schema changes, libraries or static sites. Use the project's own tool, or an env var or YAML in the repository. Every flag gets an expiry when it is made, and the review records both in `launch.flag`. When its watch closes, Hobkin files the removal as a `chore`, and the user merges it like any other branch. You never flip a flag in production.
 
 ## A state machine
 
@@ -117,18 +117,18 @@ When your change touches a state machine, one the code names or one hidden in fl
 
 - Keep it small enough to check in minutes: two or three of each thing, and a bound on anything that counts up.
 - `\* models: <path>, <path>` names the files it models. Above each action, `\* code: <path>:<line>` names the code it stands for. Above each definition, `\* words:` says what it means in one plain sentence.
-- Every action must fire. hobkin does not count a run where one never fired, because that run checked nothing the action guards.
-- After your last commit, run `work.commands.proof` with the spec's path and `--head "$(git rev-parse HEAD)"`. hobkin checks it itself and prints the run's id and how it ended. Never run `java` or TLC yourself, and install nothing for it. If it says its tools are missing, say so in `proof` and carry on.
+- Every action must fire. Hobkin does not count a run where one never fired, because that run checked nothing the action guards.
+- After your last commit, run `work.commands.proof` with the spec's path and `--head "$(git rev-parse HEAD)"`. Hobkin checks it itself and prints the run's id and how it ended. Never run `java` or TLC yourself, and install nothing for it. If it says its tools are missing, say so in `proof` and carry on.
 - Cite the run's id and how it ended in `proof`. A model that breaks has found a bug in the code or a gap in the model: fix the one it is, commit, and check again.
 
 A model check covers the small world it was given, and it is about the model, not the code. Never write that the code is proved.
 
-A branch that holds only models, notes under `_specs/` and tests is proof work, which hobkin lands by itself: `hobkin guide proofs` says how to build one.
+A branch that holds only models, notes under `_specs/` and tests is proof work, which Hobkin lands by itself: `hobkin guide proofs` says how to build one.
 
 <!-- for: proofs -->
 ### Proof work lands by itself
 
-A branch that holds only TLA+ models and their `.cfg` files under `_specs/tla/`, notes under `_specs/` and test files is proof work. hobkin lands it without a review, a rating or the user's yes, on any project, whatever YOLO mode or the project's readiness says: once your run ends it builds the commit that would land, checks each model your branch changes there itself (SANY, TLC with every action fired, and strict TLAPS when the spec has a proof), runs each test file your branch changes, with its package's `typecheck` for a TypeScript test, and merges that commit when all of it passes. You never merge. Nothing you report lands anything, and nothing you report holds it back: what hobkin's own checks find decides. So:
+A branch that holds only TLA+ models and their `.cfg` files under `_specs/tla/`, notes under `_specs/` and test files is proof work. Hobkin lands it without a review, a rating or the user's yes, on any project, whatever YOLO mode or the project's readiness says: once your run ends it builds the commit that would land, checks each model your branch changes there itself (SANY, TLC with every action fired, and strict TLAPS when the spec has a proof), runs each test file your branch changes, with its package's `typecheck` for a TypeScript test, and merges that commit when all of it passes. You never merge. Nothing you report lands anything, and nothing you report holds it back: what Hobkin's own checks find decides. So:
 
 - Keep proof work on a branch with no code on it. A branch that also changes code is a change like any other, and waits for its review and the usual yes.
 - Work in whole, checked steps: a model with its `.cfg` beside it, a line in the spec it proves that names both, and its conformance test when it has one. Commit a step only once `work.commands.proof` says it holds at your head, so every commit on your branch can land. A proof left `OMITTED` or failing keeps the whole branch from landing.
@@ -137,7 +137,7 @@ A branch that holds only TLA+ models and their `.cfg` files under `_specs/tla/`,
 
 <!-- /for -->
 <!-- for: model-asked -->
-## A model hobkin sent back for
+## A model Hobkin sent back for
 
 When `work.item.modelAsked` is set, your branch is finished and its review has scored it, but it changes a state machine no model covers. `work.item.modelAsked.machines` names each machine and the files of it your branch changes. This takes the place of the steps above:
 
@@ -151,7 +151,7 @@ When `work.item.modelAsked` is set, your branch is finished and its review has s
 <!-- for: yolo-ready -->
 ## A YOLO readiness item
 
-When `work.item.key` is `yolo:ready`, the job is to make this project ready for YOLO mode, where hobkin merges and deploys small changes by itself, and not to report whether it is. YOLO mode may run on a project once its tests pass on the default branch, its way back is known, and no TLA+ model there breaks. The other parts are improvements hobkin still sets up and shows. Check each part by running it. Never deploy, roll back or flip a flag in production to find out.
+When `work.item.key` is `yolo:ready`, the job is to make this project ready for YOLO mode, where Hobkin merges and deploys small changes by itself, and not to report whether it is. YOLO mode may run on a project once its tests pass on the default branch, its way back is known, and no TLA+ model there breaks. The other parts are improvements Hobkin still sets up and shows. Check each part by running it. Never deploy, roll back or flip a flag in production to find out.
 
 | Part | In place when |
 |---|---|
@@ -162,13 +162,13 @@ When `work.item.key` is `yolo:ready`, the job is to make this project ready for 
 | `logs` | Logs can be searched, by request or job, for what happened after a deploy. |
 | `alerts` | An alert from any of these reaches the user, by a route that works today. |
 | `rollback` | One named step undoes a change, and the project has a flag mechanism where a rollback alone could not undo the harm. |
-| `deploy` | A deploy path hobkin can run and undo is written down: the command, and the command that takes it back. A project nothing deploys, such as a library, is in place with `"deploys": false`. |
+| `deploy` | A deploy path Hobkin can run and undo is written down: the command, and the command that takes it back. A project nothing deploys, such as a library, is in place with `"deploys": false`. |
 
 Each part ends in one of these, and never as only what is missing:
 
 - In place on the default branch: `{ "ready": true, "how": "..." }`. A monitoring part this project has no use for, such as slow queries where there is no database, takes `{ "notApplicable": "the reason" }`. Tests, rollback and deploy never do.
-- Not in place: make its change on a branch of its own, so each can be merged alone. Never switch your own place to it, since hobkin stops a run whose folder leaves its branch: make it in a worktree of its own with `git worktree add -b <work.item.branch>-<part> <a new folder outside the project> <default branch>`, commit there, run its proof there, and remove that worktree with `git worktree remove` when you are done. Put small related parts on one branch, such as error tracking and the alert it raises. Set up what is missing for this project's stack with the tools it already uses. Record `{ "branch": "<that branch>", "how": "What it sets up, in a line.", "proof": "What you ran and what it printed, in a line." }`. When the project's PR setting permits, hobkin pushes each branch and opens its PR, with a description it writes from these lines, so push nothing and open no PR yourself.
-- Needs something only the user can give, such as a secret, an account, a sign-up, a payment or a step that runs only in production: add `"user": { "title": "Put SENTRY_DSN in production", "step": "The exact step: which variable goes where, or which command to run, and where." }`. hobkin files one Action Item for each title, so give the same title to every part that waits on the same step. A part can have a branch and a step at once, such as the code that reports errors and the secret it needs. Then carry on with the other parts.
+- Not in place: make its change on a branch of its own, so each can be merged alone. Never switch your own place to it, since Hobkin stops a run whose folder leaves its branch: make it in a worktree of its own with `git worktree add -b <work.item.branch>-<part> <a new folder outside the project> <default branch>`, commit there, run its proof there, and remove that worktree with `git worktree remove` when you are done. Put small related parts on one branch, such as error tracking and the alert it raises. Set up what is missing for this project's stack with the tools it already uses. Record `{ "branch": "<that branch>", "how": "What it sets up, in a line.", "proof": "What you ran and what it printed, in a line." }`. When the project's PR setting permits, Hobkin pushes each branch and opens its PR, with a description it writes from these lines, so push nothing and open no PR yourself.
+- Needs something only the user can give, such as a secret, an account, a sign-up, a payment or a step that runs only in production: add `"user": { "title": "Put SENTRY_DSN in production", "step": "The exact step: which variable goes where, or which command to run, and where." }`. Hobkin files one Action Item for each title, so give the same title to every part that waits on the same step. A part can have a branch and a step at once, such as the code that reports errors and the secret it needs. Then carry on with the other parts.
 
 Before you record the outcome, pipe every part to `work.commands.yolo`:
 

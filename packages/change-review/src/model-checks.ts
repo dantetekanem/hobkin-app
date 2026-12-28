@@ -1,6 +1,6 @@
 /**
  * TLA+ model checks in a change review (050-tla-proofs): what TLC said at the reviewed head of each model the change
- * adds, edits or touches a file of, from the runs hobkin made itself. A check is evidence like a test that ran. A model
+ * adds, edits or touches a file of, from the runs Hobkin made itself. A check is evidence like a test that ran. A model
  * the diff adds or edits is shown holding by a check that holds; a failure at head alone does not establish merge impact. For a file a model
  * names in `\* models:`, the check is said in its level's reasons and never sets the level: a model is not a test of the
  * lines, so it lowers no break found in them.
@@ -106,7 +106,7 @@ export function applyModelChecks(nodes: ReviewNode[], checks: readonly ModelChec
     if (own) {
       node.extras.model = modelOf(own)
       // TLC, not a test, decides a model: a check that holds or breaks is its proof.
-      if (own.result === 'violated' || holdsAsEvidence(own)) node.facts.proof = { value: 'not-applicable', evidence: `a TLA+ model, checked by TLC at this commit in hobkin's run ${own.run}` }
+      if (own.result === 'violated' || holdsAsEvidence(own)) node.facts.proof = { value: 'not-applicable', evidence: `a TLA+ model, checked by TLC at this commit in Hobkin's run ${own.run}` }
     }
     const candidates = checksByModeledPath.get(node.path)
     if (!candidates) continue

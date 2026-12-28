@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { runCommand } from '../src/commands.ts'
 import { workHandlers, type WorkApp } from '../src/work.ts'
 
-/** Stands in for hobkin's application: it writes down every work action it is asked for, and answers with `answer`. */
+/** Stands in for Hobkin's application: it writes down every work action it is asked for, and answers with `answer`. */
 function fakeHobkin(answer: unknown) {
   const calls: unknown[][] = []
   const app: WorkApp = {
@@ -18,7 +18,7 @@ function fakeHobkin(answer: unknown) {
 
 const key = 'item:storefront:a1a1a1'
 
-test("Start now is hobkin's own now work action, and what hobkin says of it comes back", async () => {
+test("Start now is Hobkin's own now work action, and what Hobkin says of it comes back", async () => {
   const said = 'Queued "Fix the cart" on storefront to start at once. It starts now as one extra worker.'
   const { calls, handlers } = fakeHobkin({ ok: true, message: said, key })
 
@@ -26,8 +26,8 @@ test("Start now is hobkin's own now work action, and what hobkin says of it come
   assert.deepEqual(calls, [['now', key]])
 })
 
-test('the other queue actions answer as they did, because hobkin says nothing of them', async () => {
-  // hobkin's `run`, `later` and `back` answer with work mode's saved settings, which hold no message.
+test('the other queue actions answer as they did, because Hobkin says nothing of them', async () => {
+  // Hobkin's `run`, `later` and `back` answer with work mode's saved settings, which hold no message.
   const { calls, handlers } = fakeHobkin({ enabled: true, queueNext: [key], queueNow: [] })
 
   for (const action of ['run', 'skip', 'back'] as const) {

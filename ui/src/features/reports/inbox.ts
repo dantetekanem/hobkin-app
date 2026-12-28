@@ -36,11 +36,11 @@ export function filterOf({ kind, category, routineId, title, inbox, unreadOnly, 
   return { kind, category, routineId, title, unread: unreadOnly ? { read: inbox.read, kept } : null }
 }
 
-/** How long a deleted report can still be brought back. hobkin is told only once this has passed, because its delete cannot be undone. */
+/** How long a deleted report can still be brought back. Hobkin is told only once this has passed, because its delete cannot be undone. */
 export const UNDO_MS = 8000
 
 export interface Inbox {
-  /** In the order hobkin gave them. */
+  /** In the order Hobkin gave them. */
   reports: readonly Report[]
   read: ReadonlySet<string>
   /** The report deleted last, where it was in the list, and until when its undo line shows. */
@@ -55,7 +55,7 @@ export function isUnread(inbox: Inbox, id: string): boolean {
   return !inbox.read.has(id)
 }
 
-/** Newest first, as hobkin lists them. Reports without a time come last, and equal times keep their order. */
+/** Newest first, as Hobkin lists them. Reports without a time come last, and equal times keep their order. */
 export function newestFirst(reports: readonly Report[]): Report[] {
   return reports.toSorted((left, right) => (right.at ?? '').localeCompare(left.at ?? ''))
 }

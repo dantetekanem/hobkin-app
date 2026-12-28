@@ -14,7 +14,7 @@ import { useBoard } from './use-board.ts'
 
 /**
  * One owner's canvas: the area that shows its page or drawing (`040-canvas-board`). The main canvas's place and a
- * durable hobkin's split each mount one, so both can be on screen while one gives way to the other. It reads the
+ * durable Hobkin's split each mount one, so both can be on screen while one gives way to the other. It reads the
  * canvas straight from the host's state, and one on its way out keeps showing what it showed, out of the keyboard's way.
  *
  * The area is where the keyboard is "in the canvas": Escape there closes it, Command+S saves a drawing (`keys.ts`).

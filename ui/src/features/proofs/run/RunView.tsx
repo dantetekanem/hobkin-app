@@ -52,7 +52,7 @@ const LOG_ROW = 52
 /**
  * The Run tab of a proof run (050-tla-proofs, screen 1): the check with its steps, TLC's counters and how fast new
  * states come in; what it found, in an area of one height whose buttons never move; what must stay true and which
- * actions ran; and beside them what hobkin is doing and where each action lives in the code.
+ * actions ran; and beside them what Hobkin is doing and where each action lives in the code.
  */
 export function RunView({ run, now, zone, onTab, onCode, summary = true }: RunViewProps) {
   return (
@@ -369,8 +369,8 @@ function Doing({ run, zone }: { run: ProofRun; zone: string }) {
   const still = useStill()
   const rows = logRows(run, zone)
   return (
-    <section aria-label="What hobkin is doing" className={cn(CARD, 'flex flex-col gap-3 px-5 py-[18px]')}>
-      <h2 className="font-heading text-[15px] font-semibold">What hobkin is doing</h2>
+    <section aria-label="What Hobkin is doing" className={cn(CARD, 'flex flex-col gap-3 px-5 py-[18px]')}>
+      <h2 className="font-heading text-[15px] font-semibold">What Hobkin is doing</h2>
       <ol className="relative flex flex-col overflow-hidden" style={{ height: LOG_LINES * LOG_ROW }}>
         <AnimatePresence initial={false} mode="popLayout">
           {rows.map((row, index) => (
@@ -402,7 +402,7 @@ function Doing({ run, zone }: { run: ProofRun; zone: string }) {
             </motion.li>
           ))}
         </AnimatePresence>
-        {rows.length ? null : <li className="text-[12.5px] text-muted-foreground">Nothing yet. Each step shows here as hobkin takes it.</li>}
+        {rows.length ? null : <li className="text-[12.5px] text-muted-foreground">Nothing yet. Each step shows here as Hobkin takes it.</li>}
       </ol>
     </section>
   )

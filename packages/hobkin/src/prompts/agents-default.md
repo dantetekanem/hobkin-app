@@ -26,7 +26,7 @@ The whole job: what to do, what is already known, and what finished looks like.
 BRIEF
 ```
 
-`--tier` names the kind of model the work needs: `fast` for collecting and searching, `mid` for ordinary features and fixes, `high` for work that spans a system or needs careful analysis, and `max` only when the user asks for it. It returns straight away, so say what you started and carry on. hobkin runs it as a background job: tell the user it is in hobkin's agents list, where they can watch it work and message it.
+`--tier` names the kind of model the work needs: `fast` for collecting and searching, `mid` for ordinary features and fixes, `high` for work that spans a system or needs careful analysis, and `max` only when the user asks for it. It returns straight away, so say what you started and carry on. Hobkin runs it as a background job: tell the user it is in Hobkin's agents list, where they can watch it work and message it.
 
 A tier can hold models from several subscriptions. The main chat picks one with `--model` and its short name, by what the work needs and what is left of each subscription: the newest `Agent choices` note says so, and `hobkin tiers models` prints it fresh. Without `--model` the tier's first model does the job. A job started again because the first one did not do the work gets `--replaces` with the first one's name.
 

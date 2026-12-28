@@ -3,7 +3,7 @@ import { dayKey, timeOf } from './time.ts'
 
 /**
  * What the Reports home says before a report is open: what needs the user, what is new since they last looked, and
- * how the week's runs ended. Read only from the reports and hobkin's own read rollup (`reportAttention`). Pure, so
+ * how the week's runs ended. Read only from the reports and Hobkin's own read rollup (`reportAttention`). Pure, so
  * the rules can be tested without a window. Every list here is newest first, as the screen draws it.
  */
 
@@ -55,7 +55,7 @@ export interface Fresh {
 }
 
 /**
- * What came since the user last looked: the latest read hobkin recorded for any routine, or the newest report the
+ * What came since the user last looked: the latest read Hobkin recorded for any routine, or the newest report the
  * user has read, whichever is later. Null when they have read nothing.
  */
 export function sinceLastLook(list: readonly Report[], read: ReadonlySet<string>, attention: unknown): Fresh | null {
@@ -76,7 +76,7 @@ export function sinceLastLook(list: readonly Report[], read: ReadonlySet<string>
 
 /**
  * Whether the home offers Catch me up (069-report-catch-up): while an unread report is one a catch-up could cover.
- * hobkin's catch-up leaves earlier catch-ups out, so one that is the only unread report offers nothing.
+ * Hobkin's catch-up leaves earlier catch-ups out, so one that is the only unread report offers nothing.
  */
 export function catchUpOffered(list: readonly Report[], read: ReadonlySet<string>): boolean {
   return list.some((report) => !read.has(report.id) && kindOf(report) !== 'catch-up')

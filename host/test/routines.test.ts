@@ -21,7 +21,7 @@ async function hostWithRoutine(t: TestContext) {
 type Schedule = { id: string; enabled: boolean; expectedDefinition?: string; at?: unknown; window?: unknown }
 const recap = (view: View) => (view.snapshot.schedules as Schedule[] | undefined)?.find(({ id }) => id === 'recap')
 
-test("a routine's switch and times change its file through hobkin, and the snapshot has it before the answer", async (t) => {
+test("a routine's switch and times change its file through Hobkin, and the snapshot has it before the answer", async (t) => {
   const { client, file } = await hostWithRoutine(t)
 
   const previousDefinition = recap(client.view)?.expectedDefinition
@@ -38,7 +38,7 @@ test("a routine's switch and times change its file through hobkin, and the snaps
   assert.equal(recap(client.view)?.at, undefined)
   assert.ok(readFileSync(file, 'utf8').endsWith('---\nSay good morning.\n'), 'the rest of the file stays')
 
-  // What hobkin would not load is refused in its words, and nothing changes.
+  // What Hobkin would not load is refused in its words, and nothing changes.
   const refused = await client.command('routine.times', { id: 'recap', window: { ...window, everyMinutes: 1 } })
   assert.equal(refused.ok ? null : refused.error.message, 'window may contain at most 48 checks per day')
   assert.deepEqual(recap(client.view)?.window, window)
@@ -72,7 +72,7 @@ test('annual occasions save through the host, preserve distinct calendar slots a
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8').split('---')[1]!).events.map((e: { id: string }) => e.id), ['two'])
 })
 
-test('Run now starts a routine once through hobkin, even while it is off, and an unknown one is refused', async (t) => {
+test('Run now starts a routine once through Hobkin, even while it is off, and an unknown one is refused', async (t) => {
   const { client } = await hostWithRoutine(t)
 
   const pinned=recap(client.view)?.expectedDefinition

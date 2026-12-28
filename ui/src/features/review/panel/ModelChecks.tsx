@@ -44,7 +44,7 @@ export function ModelChecks({ rows, heading }: { rows: readonly ModelRow[]; head
                   data-stop
                   data-proof-from={from}
                   aria-expanded={words === 'Close run'}
-                  title={`${row.file}: ${row.said}. hobkin ran this check itself. ${words === 'Close run' ? 'Open beside the review: press to close it (Esc).' : 'Opens it beside the review.'}`}
+                  title={`${row.file}: ${row.said}. Hobkin ran this check itself. ${words === 'Close run' ? 'Open beside the review: press to close it (Esc).' : 'Opens it beside the review.'}`}
                   onClick={() => pressRow(store.getState(), run, from)}
                   className={cn('rv-matter flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1 text-left', words === 'Close run' && 'bg-secondary')}
                 >

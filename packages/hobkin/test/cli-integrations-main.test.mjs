@@ -156,7 +156,7 @@ test("in the session child the offered tools join the main conversation's exact 
   assert.doesNotThrow(() => offered.opened.services.assertMainInvariants());
 });
 
-test("hobkin's application hands its option to the main conversation as it opens", async t => {
+test("Hobkin's application hands its option to the main conversation as it opens", async t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-integrations-app-')));
   const config = initialize(root, { cwd: root, now: '2026-01-01T00:00:00Z' });
   config.main.model = 'fixture/local';

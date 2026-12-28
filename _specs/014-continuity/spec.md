@@ -12,7 +12,7 @@
 
 ## Outcome
 
-Nothing is lost between sittings or between front ends. The app reopens where the user left it. Work that was running survives closing the window, and a crash never repeats work. Each run still inherits its own memory. The terminal app and the client show the same hobkin.
+Nothing is lost between sittings or between front ends. The app reopens where the user left it. Work that was running survives closing the window, and a crash never repeats work. Each run still inherits its own memory. The terminal app and the client show the same Hobkin.
 
 ## Decisions
 
@@ -24,23 +24,23 @@ Nothing is lost between sittings or between front ends. The app reopens where th
 
 ### Work survives a quit
 
-- hobkin's receipts stay the rule: a run is admitted before it starts and finished before it is reported, and a run without a receipt becomes interrupted and is never replayed.
+- Hobkin's receipts stay the rule: a run is admitted before it starts and finished before it is reported, and a run without a receipt becomes interrupted and is never replayed.
 - Closing the window while agents or routines are running asks one question with two answers: keep working in the background, or stop the work and quit. The terminal app asks the same question for agents in panes.
 - "Keep working" closes the window and leaves the host running. Opening the app again attaches to that host through `client/host.json`.
 - "Stop the work" interrupts the runs, waits for their receipts and exits the host.
 - With nothing running, closing the window exits the host.
 - While work runs, the host keeps the Mac awake, as the terminal app does. The display may still sleep.
-- A message the user sent that the model never read comes back to the input (the user, 2026-11-23: "the main agent is terrible, terrible tracking context. is he losing new messages?"). A message sent while the main agent works is steered into its turn, and the model reads it after the tool calls under way. Stop already hands the unread ones back. A close, a restart onto newer code and a crash did not: the words were gone, and the news they carried, such as a session that ended, was already marked heard. Now hobkin keeps what was not read. At a close it asks the session for its unread queue. After a crash, a steered message whose words are not in the session file was not read. When hobkin opens again those words are in the window's input, ahead of what the user had typed, once. hobkin does not send them to the model again by itself, so "never replayed" holds. News counts as heard only once the model read the message that carried it.
+- A message the user sent that the model never read comes back to the input (the user, 2026-11-23: "the main agent is terrible, terrible tracking context. is he losing new messages?"). A message sent while the main agent works is steered into its turn, and the model reads it after the tool calls under way. Stop already hands the unread ones back. A close, a restart onto newer code and a crash did not: the words were gone, and the news they carried, such as a session that ended, was already marked heard. Now Hobkin keeps what was not read. At a close it asks the session for its unread queue. After a crash, a steered message whose words are not in the session file was not read. When Hobkin opens again those words are in the window's input, ahead of what the user had typed, once. Hobkin does not send them to the model again by itself, so "never replayed" holds. News counts as heard only once the model read the message that carried it.
 
 ### Memory from run to run
 
-- hobkin's rules are unchanged: a run gets its routine's working memory, recent log lines and latest outcome (`src/prompts/background.md`, "Continuity"). The client shows these in a routine's detail (`010-routines`).
+- Hobkin's rules are unchanged: a run gets its routine's working memory, recent log lines and latest outcome (`src/prompts/background.md`, "Continuity"). The client shows these in a routine's detail (`010-routines`).
 
 ### The same data as the terminal app
 
 - One home, one owner at a time. The lock decides, and the client waits its turn (`002-host`).
-- The client writes only inside `client/`, `canvas/` and `work/<slug>/reviews/`, plus whatever hobkin's own code writes.
-- The first-run setup's answers are kept in `client/setup.json` (`025-onboarding`), written whole under another name and moved into place, private to the user. hobkin's own copy of them (`setup.json`) and what the setup hands work mode are written by hobkin's own code.
+- The client writes only inside `client/`, `canvas/` and `work/<slug>/reviews/`, plus whatever Hobkin's own code writes.
+- The first-run setup's answers are kept in `client/setup.json` (`025-onboarding`), written whole under another name and moved into place, private to the user. Hobkin's own copy of them (`setup.json`) and what the setup hands work mode are written by Hobkin's own code.
 - Earlier main sessions, one for each `/reset`, are listed read-only in the sidebar's History section.
 
 ## Out of scope
@@ -59,8 +59,8 @@ Nothing is lost between sittings or between front ends. The app reopens where th
 - A7. A reload of the window, or a crash of the UI alone, reattaches to the running host and loses no message.
 - A8. The History section lists earlier main sessions with their dates. Opening one shows its messages read-only.
 - A9. While a run is active the Mac does not idle-sleep, and it can sleep again once nothing is running.
-- A10. News a message carries (a session that ended, a card's action, a handed-over message, the brief) counts as heard only once the model has read that message. A message steered into a running turn and never read, because the turn was stopped or hobkin closed or crashed, leaves its news unheard, and the next message carries it.
-- A11. A message hobkin accepted that the model never read is not lost when hobkin closes, restarts or crashes. When hobkin opens again it is in the window's input, ahead of what was typed there, once. hobkin never sends it to the model again by itself.
+- A10. News a message carries (a session that ended, a card's action, a handed-over message, the brief) counts as heard only once the model has read that message. A message steered into a running turn and never read, because the turn was stopped or Hobkin closed or crashed, leaves its news unheard, and the next message carries it.
+- A11. A message Hobkin accepted that the model never read is not lost when Hobkin closes, restarts or crashes. When Hobkin opens again it is in the window's input, ahead of what was typed there, once. Hobkin never sends it to the model again by itself.
 
 ## Proof
 
@@ -79,19 +79,19 @@ Shared boundaries still require proof: host ownership and recovery (002-host), a
 - A3. `host/test/lifecycle.test.ts` › "a detached host finishes its run and a new window attaches"
 - A4. `host/test/lifecycle.test.ts` › "stop interrupts with a receipt and nothing replays"
 - A5. `host/test/recovery.test.ts` › "marks an unfinished run interrupted and does not replay it"
-- A6. `host/test/shared-home.test.ts` › "hobkin's own application opens a home the client used"
+- A6. `host/test/shared-home.test.ts` › "Hobkin's own application opens a home the client used"
 - A7. `ui/test/connection.test.ts` › "reconnects and replaces stale state"
 - A8. `host/test/history.test.ts` › "lists earlier main sessions read-only"
 - A9. check: `pmset -g assertions` shows the assertion during a run and not after.
 - A10. `hobkin/test/cli-unread.test.mjs` › "a steered message counts as read once Pi puts it into the turn, and one a stop takes back never does", › "the news a steered message carries stays unheard until the model reads it, and a stop leaves it for the next message" and › "the news a steered message carries is heard once the model reads it, and the next message does not carry it again"
-- A11. `hobkin/test/cli-unread.test.mjs` › "a close keeps what the model never read, and the next open keeps it once and sends nothing", › "a close whose queue never answers goes on without it", › "after a crash, steering whose words the session file does not hold is kept, and nothing is sent again" and › "after a close, what the model never read waits in the snapshot for the window, without hobkin's notes, until the user sends again"; `ui/test/chat-unread.test.ts` › "what hobkin kept of the words it never read goes into the input once it is open, and a new connection does not add it again"; `ui/test/conversation-draft.test.ts` › "what hobkin kept of the words it never read goes ahead of the draft once, and a reload does not add it again"
+- A11. `hobkin/test/cli-unread.test.mjs` › "a close keeps what the model never read, and the next open keeps it once and sends nothing", › "a close whose queue never answers goes on without it", › "after a crash, steering whose words the session file does not hold is kept, and nothing is sent again" and › "after a close, what the model never read waits in the snapshot for the window, without Hobkin's notes, until the user sends again"; `ui/test/chat-unread.test.ts` › "what Hobkin kept of the words it never read goes into the input once it is open, and a new connection does not add it again"; `ui/test/conversation-draft.test.ts` › "what Hobkin kept of the words it never read goes ahead of the draft once, and a reload does not add it again"
 
 ## Steps
 
 - [ ] S1 (A1). View state: the file, the command, restore before first paint.
 - [ ] S2 (A2, A3, A4). Window close choices, the detached host and re-attach, in the Tauri shell and the host.
 - [ ] S3 (A5, A7). Recovery checks for a killed host and a reloaded window.
-- [ ] S4 (A6). The shared-home test against hobkin's application, both directions.
+- [ ] S4 (A6). The shared-home test against Hobkin's application, both directions.
 - [ ] S5 (A8). History of earlier sessions.
 - [ ] S6 (A9). Stay awake while work runs.
 - [x] S7 (A10). Runtime: news is marked heard when the model read the message that carried it. hobkin 491bb3b. Run with fake sessions only: the path through Pi's own process was checked by reading.

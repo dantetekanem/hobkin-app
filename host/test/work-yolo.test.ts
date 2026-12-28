@@ -8,7 +8,7 @@ import { Client, hostFor, temporaryDirectory } from './support.ts'
 import { ownerReadiness } from 'hobkin/src/cli/work/offline-owner-view.mjs'
 import { writeHostFile } from '../src/host-file.ts'
 
-/** Stands in for hobkin's application: it only writes down what it was asked. */
+/** Stands in for Hobkin's application: it only writes down what it was asked. */
 function fakeHobkin() {
   const calls: unknown[][] = []
   const app: WorkApp = {
@@ -25,7 +25,7 @@ function fakeHobkin() {
 
 const score = (value: number) => ({ score: value, evidence: 'What the review saw.' })
 
-/** A finished change as hobkin lists it, with what its review scored it (`readyRow` in its `src/cli/work/reads.mjs`). */
+/** A finished change as Hobkin lists it, with what its review scored it (`readyRow` in its `src/cli/work/reads.mjs`). */
 const change = (item: string, review: Record<string, unknown> | null) => ({
   slug: 'api',
   project: 'api',
@@ -99,18 +99,18 @@ test("a finished change's card carries the same scores in parts", () => {
 })
 
 test('only the window changes YOLO mode', async (t) => {
-  // hobkin's own store in a home of the test's.
+  // Hobkin's own store in a home of the test's.
   const root = temporaryDirectory(t)
   const { app, calls } = fakeHobkin()
   const handlers = workHandlers({ app: () => app, root: () => root })
   const reported = async () => workFrom({ work: await runWorkCommand(root, []), waiting: null })!.yolo!
 
-  // The rules and their defaults are hobkin's own to test (063-yolo-settings-and-grades, its cli-yolo-change-rules test).
+  // The rules and their defaults are Hobkin's own to test (063-yolo-settings-and-grades, its cli-yolo-change-rules test).
   const { rules, ...status } = await reported()
   assert.ok(rules)
   assert.deepEqual(status, { on: false, rate: 8, lowest: 1, highest: 10, ready: 0, waits: 'work mode is off', pullRequests: false, projects: [] }, 'off until the user turns it on, taking no pull request')
 
-  // hobkin's own tool is refused, and does not even list it.
+  // Hobkin's own tool is refused, and does not even list it.
   const tool = createClientTool({ run: (name, args) => runCommand(handlers, name, args) })
   await assert.rejects(tool.execute('1', { action: 'run', name: 'work.yolo', args: { on: true } }), /needs the user's yes in the window/)
   const listed = (JSON.parse((await tool.execute('2', { action: 'list' })).content[0]!.text) as { name: string }[]).map(({ name }) => name)
@@ -149,7 +149,7 @@ test('with Work off the window verifies the installed checkout without starting 
   assert.deepEqual(calls, ['hobkin-app'])
 })
 
-test("the window runs one project's readiness now through hobkin's own work action, and hobkin's tool cannot", async (t) => {
+test("the window runs one project's readiness now through Hobkin's own work action, and Hobkin's tool cannot", async (t) => {
   const calls: unknown[][] = []
   const said = 'Queued "Get api ready for YOLO mode" on api to start at once. It starts now.'
   const app: WorkApp = {
@@ -165,7 +165,7 @@ test("the window runs one project's readiness now through hobkin's own work acti
   assert.deepEqual(await runCommand(handlers, 'work.yolo.ready', { slug: 'api' }), { ok: true, value: { message: said } })
   assert.deepEqual(calls, [['ready', 'api']])
 
-  // hobkin's refusal comes back in its own words.
+  // Hobkin's refusal comes back in its own words.
   const waiting = await runCommand(handlers, 'work.yolo.ready', { slug: 'web' })
   assert.match(!waiting.ok ? waiting.error.message : '', /waits for your yes on its branch/)
 
@@ -176,6 +176,6 @@ test("the window runs one project's readiness now through hobkin's own work acti
 
   // It spends an agent's run, so it is the user's click alone.
   const tool = createClientTool({ run: (name, args) => runCommand(handlers, name, args) })
-  await assert.rejects(tool.execute('1', { action: 'run', name: 'work.yolo.ready', args: { slug: 'api' } }), /hobkin cannot run work\.yolo\.ready/)
+  await assert.rejects(tool.execute('1', { action: 'run', name: 'work.yolo.ready', args: { slug: 'api' } }), /Hobkin cannot run work\.yolo\.ready/)
   assert.deepEqual(calls, [['ready', 'api'], ['ready', 'web']])
 })

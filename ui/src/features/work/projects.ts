@@ -6,7 +6,7 @@ import { timeOf, waited } from '../reports/time.ts'
 /** A priority's place, the most pressing first. */
 export const GRADE_ORDER: Record<Grade, number> = { P0: 0, P1: 1, P2: 2, P3: 3 }
 
-/** Projects hobkin works on, paused ones included, by priority and then in hobkin's order. */
+/** Projects Hobkin works on, paused ones included, by priority and then in Hobkin's order. */
 export function trackedProjects(projects: readonly WorkProject[]): WorkProject[] {
   return projects.filter(({ state }) => state === 'chosen').sort((a, b) => GRADE_ORDER[a.priority] - GRADE_ORDER[b.priority])
 }
@@ -17,7 +17,7 @@ const DISCOVERY_ORDER: Record<string, number> = {
   dropped: 2,
 }
 
-/** Projects hobkin knows and does not work on: proposals first, then skipped, then dropped, each in hobkin's order. */
+/** Projects Hobkin knows and does not work on: proposals first, then skipped, then dropped, each in Hobkin's order. */
 export function discoverableProjects(projects: readonly WorkProject[]): WorkProject[] {
   return projects.filter(({ state }) => state !== 'chosen').sort((a, b) => (DISCOVERY_ORDER[a.state] ?? 3) - (DISCOVERY_ORDER[b.state] ?? 3))
 }
@@ -28,7 +28,7 @@ export const isGoal = (project: Pick<WorkProject, 'kind'>): boolean => project.k
 const plural = (amount: number, one: string, many = `${one}s`) => `${amount} ${amount === 1 ? one : many}`
 
 /**
- * What a project has going, in hobkin's words. A goal says Goal, then its steps to do, done and left for the user,
+ * What a project has going, in Hobkin's words. A goal says Goal, then its steps to do, done and left for the user,
  * always: it has no pull requests or branches to count.
  */
 export function projectFacts(project: WorkProject, now: number): string {

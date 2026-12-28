@@ -141,7 +141,7 @@ export function useAgentSlash({ agent, text, setText, open, onRun }: AgentSlashO
 }
 
 interface PageSlashOptions extends Omit<AgentSlashOptions, 'onRun' | 'setText'> {
-  /** The agent's id in the window's lists: a run's id, or a durable hobkin's agent id. */
+  /** The agent's id in the window's lists: a run's id, or a durable Hobkin's agent id. */
   agentId: string
   setText: Dispatch<SetStateAction<string>>
   /** The lines under the box: why not, or what was done. */
@@ -151,7 +151,7 @@ interface PageSlashOptions extends Omit<AgentSlashOptions, 'onRun' | 'setText'> 
   onSent: (words: string, sent: { run: string; started: boolean }) => void
   /** Claude Code answered an info command by itself, such as /usage: the page shows its words (079-claude-code-commands). */
   onShown: (answer: CommandAnswer) => void
-  /** Durable hobkins show a two-line floating brief on `/recap`. */
+  /** Durable Hobkins show a two-line floating brief on `/recap`. */
   onRecap?: (options: { fresh: boolean }) => void
 }
 

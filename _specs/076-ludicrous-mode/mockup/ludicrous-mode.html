@@ -4,7 +4,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap">
 <style>
-/* Layout: one hobkin page column inside a window frame. Controls sit in one bar at the top and never move; the body under it swaps by state. */
+/* Layout: one Hobkin page column inside a window frame. Controls sit in one bar at the top and never move; the body under it swaps by state. */
 :root {
   --bg: #f0ead6;
   --surface: #f8f4e8;
@@ -123,7 +123,7 @@ textarea.input { font-family: var(--font-text); font-size: 14px; line-height: 1.
 figure { margin: 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 figcaption { font-size: 12.5px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; }
 figcaption svg { vertical-align: -2px; }
-/* Map: hobkin's Work world (WorldMap.tsx, world.css), with the plan's areas as its islands. */
+/* Map: Hobkin's Work world (WorldMap.tsx, world.css), with the plan's areas as its islands. */
 .worldhead { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; }
 .worldhead p { margin: 0; font-size: 12px; color: var(--muted); }
 .globebox { overflow-x: auto; }
@@ -304,7 +304,7 @@ figcaption.world-caption { display: block; margin: 6px auto 0; max-width: 78ch; 
         <p>Tell it what you want. <strong>Five planning agents</strong> pull your idea apart, challenge each other's drafts, and come back with <strong>a plan and a spec for every part of the project</strong>. When you approve it, <strong>a swarm of agents</strong> starts building and keeps going until it's done.</p>
         <p><strong>It holds nothing back.</strong> It spends <strong>every token you have</strong> and runs your computer at <strong>full power</strong>, so expect the fan to spin like crazy. Your other work keeps going, only slower. If your subscription runs out, Ludicrous waits for the reset and carries on by itself.</p>
         <p><strong>Nothing waits for your review.</strong> Agents commit to one branch as they go, and you get <strong>a single pull request</strong> at the end, maybe a million lines long. You won't see what each agent is doing. You'll see how many are working in each part of the project, and how far each part has come.</p>
-        <p><strong>Stop kills every agent instantly.</strong> hobkin keeps what they finished and puts it in the pull request.</p>
+        <p><strong>Stop kills every agent instantly.</strong> Hobkin keeps what they finished and puts it in the pull request.</p>
         <p class="end">Save it for your most ambitious work. Don't think <span class="dim">&ldquo;add a feature&rdquo;</span>. Think &ldquo;create the whole platform&rdquo;.</p>
       </section>
 
@@ -316,7 +316,7 @@ figcaption.world-caption { display: block; margin: 6px auto 0; max-width: 78ch; 
             <label><input type="radio" name="proj" id="projOld" value="old">A project Work has</label>
           </div>
           <input class="input" id="folder" value="~/Code/tidepool" aria-label="Folder">
-          <p class="say" id="folderSay">An empty folder. hobkin starts a git repository here, with no remote.</p>
+          <p class="say" id="folderSay">An empty folder. Hobkin starts a git repository here, with no remote.</p>
         </div>
         <div class="field">
           <span class="eyebrow">Who else works here</span>
@@ -327,7 +327,7 @@ figcaption.world-caption { display: block; margin: 6px auto 0; max-width: 78ch; 
           <div class="seg" role="radiogroup" aria-labelledby="tierLabel">
             <label><input type="radio" name="tier" value="30">30</label>
             <label><input type="radio" name="tier" value="50">50</label>
-            <label><input type="radio" name="tier" value="100" checked>100<span class="pick">hobkin's pick</span></label>
+            <label><input type="radio" name="tier" value="100" checked>100<span class="pick">Hobkin's pick</span></label>
           </div>
           <p class="say" id="tierSay"></p>
           <p class="models">Agents at once. Same plan and same quality at every setting: more agents finish sooner and use more of your computer.</p>
@@ -380,14 +380,14 @@ figcaption.world-caption { display: block; margin: 6px auto 0; max-width: 78ch; 
       <blockquote class="quote" id="ideaQuote"></blockquote>
     </div>
 
-    <!-- Map: plan ready, building, waiting, stopped, done. hobkin's Work world, with the plan's areas as islands. -->
+    <!-- Map: plan ready, building, waiting, stopped, done. Hobkin's Work world, with the plan's areas as islands. -->
     <figure id="mapFig" hidden>
       <div class="worldhead">
         <span class="eyebrow">tidepool · 7 islands</span>
         <p id="mapTotals"></p>
       </div>
       <div class="globebox">
-        <div class="world" id="world" role="img" aria-label="The plan's seven areas as islands on hobkin's globe, with how many agents work on each and how many of its steps are done.">
+        <div class="world" id="world" role="img" aria-label="The plan's seven areas as islands on Hobkin's globe, with how many agents work on each and how many of its steps are done.">
           <div class="layer world-sea" aria-hidden="true">
             <svg viewBox="0 0 1000 1000" class="world-grid" id="worldGrid"></svg>
             <svg viewBox="0 0 1000 1000" class="world-current" style="animation-duration: 170s"><circle cx="500" cy="500" r="190" stroke-dasharray="3 30"/></svg>
@@ -485,7 +485,7 @@ figcaption.world-caption { display: block; margin: 6px auto 0; max-width: 78ch; 
   const hm = min => { const h = Math.floor(min / 60), m = Math.round(min % 60); return h ? `${h} h ${String(m).padStart(2, '0')} m` : `${m} m`; };
   const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  /* ---------- The map: hobkin's Work world, with the plan's areas as islands ---------- */
+  /* ---------- The map: Hobkin's Work world, with the plan's areas as islands ---------- */
   // The layout is the World's own (world-layout.ts): a coast and islets from each slug, places like a sunflower's seeds,
   // and agents on standing rings. Foundation sits at the pole.
   const GLOBE = 1000, POLE = 500, TURN = Math.PI * 2, GOLDEN = Math.PI * (3 - Math.sqrt(5));
@@ -1015,7 +1015,7 @@ figcaption.world-caption { display: block; margin: 6px auto 0; max-width: 78ch; 
   const TIER_SAYS = {
     30: 'Takes the longest and leaves most of your computer free.',
     50: 'Faster, with room left for your other work.',
-    100: "The fastest. It uses everything this computer has: 16 cores and 64 GB, hobkin's pick.",
+    100: "The fastest. It uses everything this computer has: 16 cores and 64 GB, Hobkin's pick.",
   };
 
   function paintOpening() {
@@ -1024,12 +1024,12 @@ figcaption.world-caption { display: block; margin: 6px auto 0; max-width: 78ch; 
     const say = $('folderSay');
     say.textContent = old
       ? 'Work has this project. 2 files are changed and not committed: commit them or put them away first, since Ludicrous works in this folder on its own branch.'
-      : 'An empty folder. hobkin starts a git repository here, with no remote.';
+      : 'An empty folder. Hobkin starts a git repository here, with no remote.';
     say.classList.toggle('hold', old);
     const alone = $('alone');
     alone.classList.toggle('warn', old);
     alone.innerHTML = old
-      ? '<strong>Nobody else should work on harbor while Ludicrous runs.</strong> Not you, not another agent, not hobkin\'s own Work. Anything else that changes these files will conflict with the run\'s agents. hobkin pauses its own Work on harbor until the run\'s pull request is merged or closed.'
+      ? '<strong>Nobody else should work on harbor while Ludicrous runs.</strong> Not you, not another agent, not Hobkin\'s own Work. Anything else that changes these files will conflict with the run\'s agents. Hobkin pauses its own Work on harbor until the run\'s pull request is merged or closed.'
       : '<strong>Nobody else is on tidepool.</strong> A new project is Ludicrous\'s alone, so nothing else can conflict with its agents.';
     $('projectChip').textContent = old ? 'harbor' : 'new project';
     const tier = document.querySelector('input[name="tier"]:checked').value;
@@ -1079,7 +1079,7 @@ figcaption.world-caption { display: block; margin: 6px auto 0; max-width: 78ch; 
     $('prSize').innerHTML = done
       ? '<span class="add">+1,041,880</span> <span class="del">−3,114</span> · 7,206 files'
       : '<span class="add">+684,210</span> <span class="del">−1,902</span> · 4,812 files';
-    $('prNote').textContent = done ? 'hobkin never merges it. That is yours.' : 'The next Go Ludicrous pushes to this same pull request.';
+    $('prNote').textContent = done ? 'Hobkin never merges it. That is yours.' : 'The next Go Ludicrous pushes to this same pull request.';
   }
 
   function stopTicker() { if (loop) { cancelAnimationFrame(loop); loop = 0; } }

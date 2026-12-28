@@ -52,7 +52,7 @@ const drawnImages = new Map<string, string>()
 /**
  * A pull request's description in a panel of its own (spec 086): it comes out from under the review's panel on its
  * right, the full height of the review, as if the panel grew to read it, and floats over the graph, so nothing under it
- * moves. It draws the description's Markdown with its pictures, tables, lists and code. "Make it brief" asks hobkin for
+ * moves. It draws the description's Markdown with its pictures, tables, lists and code. "Make it brief" asks Hobkin for
  * the description rewritten the Presidential Brief way, kept on this Mac, and the reader moves between it and the words
  * as written. Escape, or its close button, puts it away.
  *
@@ -137,7 +137,7 @@ function DescriptionBody({ command }: { command: DescriptionCommand | null }) {
       <footer className="flex shrink-0 items-center gap-2 border-t border-border px-5 py-2.5 text-[12.5px] text-muted-foreground">
         {reading && command ? (
           <>
-            <span className="min-w-0 flex-1 truncate">Made brief by hobkin and kept on this Mac. Nothing is posted.</span>
+            <span className="min-w-0 flex-1 truncate">Made brief by Hobkin and kept on this Mac. Nothing is posted.</span>
             <button type="button" disabled={brief.busy} onClick={() => void makeBrief(review.id, command, true)} className="pressable flex items-center gap-1 rounded-full px-2 py-1 font-medium disabled:opacity-60 [&_svg]:size-3.5">
               <RefreshCw aria-hidden="true" className={cn(brief.busy && 'animate-spin')} />
               Make it again
@@ -175,7 +175,7 @@ function ViewSwitch({ review, view }: { review: string; view: Brief['view'] }) {
   )
 }
 
-/** "Make it brief": asks hobkin for the brief, and says so while it is being made. */
+/** "Make it brief": asks Hobkin for the brief, and says so while it is being made. */
 function MakeBrief({ review, busy, command }: { review: string; busy: boolean; command: DescriptionCommand }) {
   return (
     <button

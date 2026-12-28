@@ -80,7 +80,7 @@ test('ten updates to a running command draw the steps ten times and nothing else
   await mounted.unmount()
 })
 
-test("a durable hobkin's face draws when the turn's tool starts or ends, not for what it prints", async () => {
+test("a durable Hobkin's face draws when the turn's tool starts or ends, not for what it prints", async () => {
   send(steps(update(bash('3', 'pnpm build'))))
   let draws = 0
   let mood: string | undefined

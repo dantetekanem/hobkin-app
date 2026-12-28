@@ -7,11 +7,11 @@ import type { ReviewRow } from './ai-reviews.ts'
 
 /**
  * Where each Review row stands in its stack (_specs/067-review-list-one-list, "Stacks and one row each"). A layer is read
- * from hobkin's finished changes, from the open pull requests' branches (`pullStacks`), or from both. Pure, so it is
+ * from Hobkin's finished changes, from the open pull requests' branches (`pullStacks`), or from both. Pure, so it is
  * tested without a window.
  */
 
-/** A layer the user already said merge to: hobkin took it out of its stack, and the frame still draws it, as a quiet line. */
+/** A layer the user already said merge to: Hobkin took it out of its stack, and the frame still draws it, as a quiet line. */
 export interface MergingLayer {
   key: string
   title: string
@@ -94,7 +94,7 @@ function placesOf(members: readonly Node[], pullPlaces: ReadonlyMap<string, Stac
     const over = branch ? members.find((other) => keys.has(other) && other.pull?.baseBranch === branch) : undefined
     if (!keys.has(node) && over) keys.set(node, keys.get(over)! - 0.5)
   }
-  // Else beside a layer of the same hobkin stack that has its place, by hobkin's own distance between them.
+  // Else beside a layer of the same Hobkin stack that has its place, by Hobkin's own distance between them.
   for (const node of members) {
     const own = node.change?.stack
     const near = own ? members.find((other) => keys.has(other) && other.change?.stack?.id === own.id) : undefined
@@ -116,9 +116,9 @@ function placesOf(members: readonly Node[], pullPlaces: ReadonlyMap<string, Stac
 }
 
 /**
- * Where each row stands in its stack. A change that is in a stack of hobkin's has its place from it. A layer that is also
+ * Where each row stands in its stack. A change that is in a stack of Hobkin's has its place from it. A layer that is also
  * one of the user's open pull requests, in a stack of pull requests, takes its place from the pull requests' order, and
- * the whole stack is numbered by it, since hobkin leaves a layer the user said merge to out of its own count: a stack
+ * the whole stack is numbered by it, since Hobkin leaves a layer the user said merge to out of its own count: a stack
  * is joined when a pull request is the change's own, is at its commit, or is on its branch, or a change's branch is the
  * base of a pull request. A pull request in a stack with no change has its place from the pull requests alone.
  */
@@ -126,7 +126,7 @@ export function placeLookup(changes: readonly FinishedChange[], pulls: readonly 
   const nodes = nodesOf(changes, pulls, merging)
   const pullPlaces = pullStacks(pulls)
 
-  // A stack is the layers joined by a pull request stack, by hobkin's, or by a branch that is another's base.
+  // A stack is the layers joined by a pull request stack, by Hobkin's, or by a branch that is another's base.
   const parent = new Map<Node, Node>(nodes.map((node) => [node, node]))
   const root = (node: Node): Node => {
     const up = parent.get(node)!

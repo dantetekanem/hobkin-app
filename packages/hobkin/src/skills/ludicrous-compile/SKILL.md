@@ -18,7 +18,7 @@ The report is what the user reads first about the run, and the pull request's de
 <details><summary>How it was checked</summary>
 
 - The commands you ran on the branch head, and what each gave.
-- What hobkin counted: agents, time and tokens, as your task gives them.
+- What Hobkin counted: agents, time and tokens, as your task gives them.
 - The unfinished work saved as patches, packet by packet.
 
 </details>

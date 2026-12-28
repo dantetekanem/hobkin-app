@@ -9,7 +9,7 @@ import { connectSections, reachSince } from '../src/features/signin/connect.ts'
 import { applyHostMessage, canUseModel, initialHostState, type HostState } from '../src/lib/host/state.ts'
 
 const { availabilityOf } = availability
-const stopControls = { home: '/home', epoch: 'owner:1', targets: [{ kind: 'main' as const, runId: 'turn:1', parentId: null, rootId: 'turn:1', label: 'hobkin', canStop: true, canForce: true }] }
+const stopControls = { home: '/home', epoch: 'owner:1', targets: [{ kind: 'main' as const, runId: 'turn:1', parentId: null, rootId: 'turn:1', label: 'Hobkin', canStop: true, canForce: true }] }
 const provider = (id: string, routes: Partial<ProviderAccess>, connected = false): ProviderAccess => ({ id, name: id[0]!.toUpperCase() + id.slice(1), ...routes, connected })
 
 const MODELS: ModelsState = {
@@ -142,7 +142,7 @@ test('the conversation waits for a model, whichever provider it comes from', () 
   })
   const none = applyHostMessage(initialHostState, hello({ ...MODELS, models: [] }, { status: 'signed-out' }))
   assert.equal(canUseModel(none), false)
-  assert.deepEqual(availabilityOf(none), { ready: false, reason: 'Connect a model to talk to hobkin.' })
+  assert.deepEqual(availabilityOf(none), { ready: false, reason: 'Connect a model to talk to Hobkin.' })
 
   // A second provider's sign-in takes nothing away while the first still answers.
   const second = applyHostMessage(initialHostState, hello(MODELS, { status: 'signing-in', provider: 'anthropic', lines: [] }))

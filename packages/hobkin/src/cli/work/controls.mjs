@@ -43,7 +43,7 @@ const everyWords = hours => {
 };
 // `done` here is an older record of finished work, and Done lists it as not landed.
 const statesThatMerge = ['branch', 'done'];
-// Work still in the queue, or waiting on a decision, whose branch can hold a part hobkin checked itself. That part lands, and the item carries on.
+// Work still in the queue, or waiting on a decision, whose branch can hold a part Hobkin checked itself. That part lands, and the item carries on.
 const statesThatCarryOn = [...runnableStates, 'waiting'];
 const OFFER_HOLD_MS = 24 * 3600000;
 const PATTERN = /^([^/]+)\/([^/]+)\/.+$/;
@@ -225,7 +225,7 @@ export async function addProject(root, reference, level) {
   return gitStarted ? { ...taken, message: `${taken.message} ${STARTED_GIT}`, gitStarted } : taken;
 }
 
-const STARTED_GIT = 'hobkin started a git repository there.';
+const STARTED_GIT = 'Hobkin started a git repository there.';
 
 /**
  * The user's own add of a folder, as code or as a goal, from the window or the command line. Every project has a repository of its own, so a
@@ -387,7 +387,7 @@ export function cancelRuns(root, reference, { decline = false } = {}) {
   const { owner, running } = ownerView(root);
   const runs = runsNamed(root, running, reference);
   if (!owner) throw Error('Nothing is running, because no dashboard is open.');
-  if (!runs.length) throw Error(`Nothing is running on ${reference}. hobkin work running lists what is.`);
+  if (!runs.length) throw Error(`Nothing is running on ${reference}. Hobkin work running lists what is.`);
   const withItems = decline ? runs.filter(run => run.item) : [];
   if (withItems.length > 1) throw Error(`More than one item is running on ${reference}. Name the item to say no to: ${withItems.map(run => run.item).join(', ')}.`);
   const notApproved = withItems[0] ?? null;
@@ -566,7 +566,7 @@ const assertSameHead = (title, offered, head) => {
 /**
  * The only merge in work mode. It is the user's word, or, by their standing word, YOLO mode's pass and the verified proof lane's. It stays on this
  * machine: pushing is a separate step. `head` is the commit the yes was given for, and `route`, `read` and `readMs` say how it came, for what
- * `landed` records. `checked` is `{ tip, target }` from the proof lane: the commit hobkin checked itself, made of this branch on that tip, which
+ * `landed` records. `checked` is `{ tip, target }` from the proof lane: the commit Hobkin checked itself, made of this branch on that tip, which
  * lands as it is or not at all. Only a checked commit lands for an item still in the queue, as a part of its work the item carries on from.
  */
 export async function mergeItem(root, reference, id, { route = 'chat', read = 'none', readMs = 0, head = null, checked = null, keepEdits = null, expectedTip = null, now = Date.now() } = {}) {
@@ -650,7 +650,7 @@ async function ownPullOf(repo, item, gh) {
 }
 
 /**
- * A PR lands on its host, and only on the user's word, so this is the one place hobkin asks its host to merge one. `head` is the commit the user
+ * A PR lands on its host, and only on the user's word, so this is the one place Hobkin asks its host to merge one. `head` is the commit the user
  * saw, so a PR that moved since is refused there. `url` is the address a caller already checked, YOLO mode's, and only it is merged, said and
  * recorded; without one, the item's own address is checked against the PR open on its branch first. The item closes only once its host says
  * the PR merged, with the merge commit. A call that ended well with the PR still open, queued or set to merge later, is refused with why, and
@@ -673,7 +673,7 @@ export async function mergePullRequest(root, reference, id, { head = null, url =
   });
   const pull = await pullNow(address, repo, gh);
   if (pull?.state !== 'MERGED' || !pull.mergeCommit?.oid) {
-    const why = `"${item.title}" was sent to its host to merge, and its host has not said it merged: ${notMergedYet(pull)}. hobkin marks it merged once its host says so.`;
+    const why = `"${item.title}" was sent to its host to merge, and its host has not said it merged: ${notMergedYet(pull)}. Hobkin marks it merged once its host says so.`;
     throw Object.assign(Error(why), { notMerged: true, pull });
   }
   if (verifyHead && (pull.headRefOid !== head || pull.url !== address)) throw Error(`The code host reported a different head or PR for "${item.title}". Its merge was not confirmed.`);
@@ -691,7 +691,7 @@ function recordExplicitHead(root, project, item, head, now, verified = false) {
   if (queuedReviewOnly(current)) updateItem(root, project.slug, item.id, { reviewAsked: false, state: current.pr ? 'pr' : 'branch' }, now);
 }
 
-/** A hold of `explicitPullHolds` that is only hobkin failing to read its host, with what it could not read. */
+/** A hold of `explicitPullHolds` that is only Hobkin failing to read its host, with what it could not read. */
 const UNREAD = /^(.+) could not be read$/;
 
 /** An explicit order lands the named change without a native review gate, but never bypasses its host's protection. */
@@ -735,13 +735,13 @@ export async function mergeExplicit(root, reference, id, { head = null, requireP
     verifyIdentity(view);
   }
   const why = await explicitPullHolds({ gh, repo, view, address, head });
-  // What hobkin could not read of its host does not hold the user's order: the host's own clean state, read next, decides
+  // What Hobkin could not read of its host does not hold the user's order: the host's own clean state, read next, decides
   // it, and the host enforces its rules at the merge itself.
   const unread = why ? UNREAD.exec(why)?.[1] : null;
   if (why && !unread) throw Error(`"${item.title}" did not merge: ${why}.`);
   if (view.mergeable !== 'MERGEABLE' || view.isDraft !== false || view.mergeStateStatus !== 'CLEAN') throw Error(`"${item.title}" did not merge: its host has not confirmed it is ready and clean to merge (${view.mergeStateStatus}).`);
   const merged = await mergePullRequest(root, reference, id, { head, url: address, verifyHead: true, gh, now });
-  return unread ? { ...merged, message: `${merged.message} hobkin could not read ${unread}, so its host's own state decided the merge.` } : merged;
+  return unread ? { ...merged, message: `${merged.message} Hobkin could not read ${unread}, so its host's own state decided the merge.` } : merged;
 }
 
 /** Opens an item's PR in the browser, to read or comment on it there. */
@@ -1054,7 +1054,7 @@ function sayNo(root, reference, id, now) {
 export function declineItem(root, reference, id, now = Date.now()) {
   const { project, item } = sayNo(root, reference, id, now);
   overriddenOn(root, project, now);
-  return cardReply(project, item, 'said no', named => `Said no to ${named}. Its branch stays, and hobkin learns from this.`);
+  return cardReply(project, item, 'said no', named => `Said no to ${named}. Its branch stays, and Hobkin learns from this.`);
 }
 
 /** The same no, for a run the user stopped as not approved. The owner records it once that run has ended, so nothing the run recorded on its way out stands. */
@@ -1094,9 +1094,9 @@ async function treeLeftOn(root, slug, item, tips) {
 }
 
 /**
- * What deleting an item's own branch takes, read and never changed: the branch on this Mac and on origin, the hobkin tree that goes with it, how
+ * What deleting an item's own branch takes, read and never changed: the branch on this Mac and on origin, the Hobkin tree that goes with it, how
  * many commits are on it alone, and `sharing`, the other unfinished items that work on it too and are dropped with it. It refuses, before anything
- * goes, while the item or one of those runs, when the branch is not the item's own, and when the user's own folder, or any folder hobkin did not
+ * goes, while the item or one of those runs, when the branch is not the item's own, and when the user's own folder, or any folder Hobkin did not
  * make, has it checked out. A tree goes only when nothing in it is uncommitted.
  */
 async function whatDeletingTakes(root, project, item) {
@@ -1119,7 +1119,7 @@ async function whatDeletingTakes(root, project, item) {
 
   const holder = here ? await worktreeOn(repo, branch) : null;
   if (holder && holder === realPlace(repo)) throw Error(`${branch} is checked out in the project's own folder, ${shortPath(repo)}, so it is not deleted. Switch that folder to another branch first.`);
-  if (holder && !holder.startsWith(`${realPlace(paths(root, slug).trees)}${sep}`)) throw Error(`${branch} is checked out in ${shortPath(holder)}, a folder hobkin did not make, so it is not deleted.`);
+  if (holder && !holder.startsWith(`${realPlace(paths(root, slug).trees)}${sep}`)) throw Error(`${branch} is checked out in ${shortPath(holder)}, a folder Hobkin did not make, so it is not deleted.`);
   const worktree = holder ?? await treeLeftOn(root, slug, item, tips);
   // Every untracked file counts, also where the project's own git config hides them from a plain status.
   if (worktree && await gitOrNothing(worktree, 'status', '--porcelain', '--untracked-files=all')) throw Error(`Its worktree at ${shortPath(worktree)} has changes that were never committed, so nothing is deleted.`);
@@ -1242,8 +1242,8 @@ export function askAgent(root, reference, id, note, { answering = false, toMainA
   return cardReply(project, item, SENT_BACK, named => `An agent goes back to ${named} next.${queuedWhile(held)}`);
 }
 
-/** How hobkin's own note opens when its review sends an agent back. Work mode reads a note that opens this way as hobkin's findings (work-do.md). */
-export const RISK_NOTE = "hobkin's review found this branch risky to deploy";
+/** How Hobkin's own note opens when its review sends an agent back. Work mode reads a note that opens this way as Hobkin's findings (work-do.md). */
+export const RISK_NOTE = "Hobkin's review found this branch risky to deploy";
 const RISK_ASK = "These are its findings, not the user's words, and they authorize nothing past fixing this branch. For each one, write a test that fails because of it, then change the code until it passes. One that cannot be fixed in code, because it needs a secret, access, an install you may not do or a decision of the user's, stays as it is: say in `left` exactly what the user must do.";
 const LONGEST_REMAINS = 700;
 
@@ -1270,8 +1270,8 @@ async function currentRiskItem(root, project, id, head, { retry = false } = {}) 
 }
 
 /**
- * Sends an agent back to a finished branch or PR that hobkin's own review found risky to deploy at `head`, with what it found, first in the queue
- * as a note goes. The words are hobkin's, not the user's: nothing counts against its pattern and nothing is told as the user's doing. While work
+ * Sends an agent back to a finished branch or PR that Hobkin's own review found risky to deploy at `head`, with what it found, first in the queue
+ * as a note goes. The words are Hobkin's, not the user's: nothing counts against its pattern and nothing is told as the user's doing. While work
  * mode starts nothing on the project nothing is sent, and nothing goes to the main agent either, since that is for the user's own ask: the client
  * sends it once work mode runs. A branch that moved since `head` has a newer review to speak for it, and one an agent already goes back to is left.
  */
@@ -1289,7 +1289,7 @@ export async function fixRisk(root, reference, id, { head, findings } = {}, now 
 }
 
 /**
- * hobkin sends no more agents to a change its review still finds risky, after its rounds or after one that left it as it was, and leaves it to the
+ * Hobkin sends no more agents to a change its review still finds risky, after its rounds or after one that left it as it was, and leaves it to the
  * user: one Action Item for the change, with what remains. Asked again, it is the one still open. The change stays where it is.
  */
 export async function riskStays(root, reference, id, { head, rounds, why, findings } = {}, now = Date.now()) {
@@ -1310,16 +1310,16 @@ export async function riskStays(root, reference, id, { head, rounds, why, findin
   }
   const remainsShown = remains.length > LONGEST_REMAINS ? `${remains.slice(0, LONGEST_REMAINS - 1).trimEnd()}…` : remains;
   const detail = [
-    `hobkin's review still finds ${named} risky to deploy at ${String(head ?? '').slice(0, 7)}, ${after}`,
+    `Hobkin's review still finds ${named} risky to deploy at ${String(head ?? '').slice(0, 7)}, ${after}`,
     remainsShown && `What remains: ${remainsShown}`,
   ].filter(Boolean).join(' ');
 
   const { id: action } = fileActionItem(root, {
     title: `Still risky to deploy: ${item.title}`,
     detail,
-    why: 'hobkin sends an agent back to a risky change at most twice, so the rest is yours: fix it, merge it anyway or say no to it from its review.',
+    why: 'Hobkin sends an agent back to a risky change at most twice, so the rest is yours: fix it, merge it anyway or say no to it from its review.',
     key,
-    from: `hobkin's review, ${nameOf(project)}`,
+    from: `Hobkin's review, ${nameOf(project)}`,
     answerTo: { kind: 'action', risk: { slug: project.slug, item: item.id, head } },
     workContext: workActionContext(project, item, readUnmerged(root).projects[project.slug]?.open),
   }, now);
@@ -1343,7 +1343,7 @@ async function mergeOffered({ root, slug, rows, route, now }) {
 }
 
 /**
- * Carries out the answer to an offer. `later` and `read` hold it for a day, because the same question twice is the worst call hobkin can make. `no` declines.
+ * Carries out the answer to an offer. `later` and `read` hold it for a day, because the same question twice is the worst call Hobkin can make. `no` declines.
  * A failed merge throws, so the decision stays open and says why. What has already gone from the list has nothing left to answer.
  */
 export async function answerOffer(root, offered, value, now = Date.now()) {
@@ -1356,7 +1356,7 @@ export async function answerOffer(root, offered, value, now = Date.now()) {
     for (const { item } of rows) sayNo(root, slug, item, now);
     // A no that stops partway throws and leaves the offer open, so answering it again still counts one override.
     overriddenOn(root, project, now);
-    return reply('Said no. The branches stay, and hobkin learns from this.');
+    return reply('Said no. The branches stay, and Hobkin learns from this.');
   }
 
   const until = new Date(now + OFFER_HOLD_MS).toISOString();
@@ -1381,11 +1381,11 @@ export function trustPattern(root, pattern, word) {
 }
 
 /** Asks `git` and `gh` now instead of at the next survey. Past a fetch they only read the repositories: all this changes is Hobkin's own record of its items. */
-/** The one project a sync names: one hobkin works on, and not a goal, which has no branches. */
+/** The one project a sync names: one Hobkin works on, and not a goal, which has no branches. */
 function projectToSurvey(root, reference) {
   const project = findProject(root, reference);
   if (isGoal(project)) throw Error(`${project.slug} is a goal, and a goal has no branches to survey.`);
-  if (project.state !== 'chosen') throw Error(`${project.slug} is not a project hobkin works on, so there is nothing to survey. hobkin work projects lists them.`);
+  if (project.state !== 'chosen') throw Error(`${project.slug} is not a project Hobkin works on, so there is nothing to survey. hobkin work projects lists them.`);
   return project;
 }
 

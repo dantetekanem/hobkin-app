@@ -7,10 +7,10 @@ import { TIER_IDS, type TierId } from '#shared/tiers/tiers.ts'
 import { withAntigravityDirections } from '../antigravity/directions.ts'
 import { scheduleDirections, withSharedPi } from './directions.ts'
 
-/** hobkin's harness: a run request and the callbacks hobkin passes with it, answered by the run's result. */
+/** Hobkin's harness: a run request and the callbacks Hobkin passes with it, answered by the run's result. */
 export type Harness = (request: Record<string, unknown>, options?: unknown) => Promise<unknown>
 
-/** What hobkin's record of a run says about it. */
+/** What Hobkin's record of a run says about it. */
 export interface RunFacts {
   id?: string
   scheduleId?: string | null
@@ -46,11 +46,11 @@ export interface ClaudeLaunch {
   title: string
   directions: string
   /**
-   * Claude in Chrome, for the agents the user talks to: a durable hobkin and a job from `hobkin session`. Work runs and
+   * Claude in Chrome, for the agents the user talks to: a durable Hobkin and a job from `hobkin session`. Work runs and
    * routines run with no one there to allow a browser task, so they start without it.
    */
   chrome?: boolean
-  /** The environment Claude Code starts with, when hobkin gives the run's process something of its own. */
+  /** The environment Claude Code starts with, when Hobkin gives the run's process something of its own. */
   env?: NodeJS.ProcessEnv
 }
 
@@ -71,22 +71,22 @@ function buildOf(request: Record<string, unknown>): BuildDirections | undefined 
 }
 
 export interface HarnessRoute {
-  /** hobkin's own Pi harness, as hobkin would have built it. */
+  /** Hobkin's own Pi harness, as Hobkin would have built it. */
   pi: Harness
   claude: (request: Record<string, unknown>, options: unknown, launch: ClaudeLaunch) => Promise<unknown>
   /** The settings, with the tiers on Claude Code when the host keeps any. */
   settings: () => ClaudeCodeSettings & { tiers?: ClaudeTiers }
   /**
-   * The tier of a Work run from a runtime before Work runs named their tier, worked out from hobkin's data root, which
-   * hobkin passes each run as `metricsRoot`.
+   * The tier of a Work run from a runtime before Work runs named their tier, worked out from Hobkin's data root, which
+   * Hobkin passes each run as `metricsRoot`.
    */
   workTier?: (run: RunFacts, root: string | undefined) => TierId | null
   findClaude: () => string | null
-  /** hobkin's record of the running run with this harness id. Looking for it gives up once the run is stopped. */
+  /** Hobkin's record of the running run with this harness id. Looking for it gives up once the run is stopped. */
   runFor: (harnessId: string, signal?: AbortSignal) => Promise<RunFacts | undefined>
   /** What a run with this purpose is told, put together from its parts when it is a build that names them (097-build-pulse). */
   directions: (purpose: string | undefined, build?: BuildDirections) => string
-  /** Pi's AGENTS.md for a durable hobkin that would otherwise lack it, read for each turn (`sharedPiDirections`). */
+  /** Pi's AGENTS.md for a durable Hobkin that would otherwise lack it, read for each turn (`sharedPiDirections`). */
   sharedPi?: () => string
   /** Antigravity CLI routing hooks (`092-antigravity-cli`). Optional so existing Claude-only callers stay unchanged. */
   antigravity?: {
@@ -100,15 +100,15 @@ export interface HarnessRoute {
   }
   /**
    * The environment a run on Claude Code keeps its schedules with through `hobkin schedule` (056-agent-schedules), or null
-   * for one that keeps none. `commands` says whether hobkin may run a command for it. Absent on a runtime without them.
+   * for one that keeps none. `commands` says whether Hobkin may run a command for it. Absent on a runtime without them.
    */
   scheduling?: (harnessId: string, options: { commands: boolean }) => Promise<unknown>
 }
 
-// Only agents that use tools move. Reflection, compatibility checks, the humanizer and the rest of hobkin's own upkeep stay on Pi.
+// Only agents that use tools move. Reflection, compatibility checks, the humanizer and the rest of Hobkin's own upkeep stay on Pi.
 const WORK_PURPOSES = new Set(['work-discover', 'work-look', 'work-do'])
 
-/** A run of hobkin's own upkeep: one with a purpose that is not Work's. */
+/** A run of Hobkin's own upkeep: one with a purpose that is not Work's. */
 const isUpkeep = (purpose: unknown) => typeof purpose === 'string' && !WORK_PURPOSES.has(purpose)
 
 /** The kind of agent a run is, or null for one that stays on Pi whatever the settings. */
@@ -214,7 +214,7 @@ export type KeptSessionEngineResult =
   | { engine: { kind: 'claude' | 'antigravity'; model?: string; effort?: string }; selectedTier?: TierId }
 
 /**
- * Resolves the engine for a kept `hobkin session --keep` durable hobkin: honors explicit `--engine` pins and
+ * Resolves the engine for a kept `hobkin session --keep` durable Hobkin: honors explicit `--engine` pins and
  * configured Antigravity/Claude Code tier overrides, failing closed if the selected CLI is missing or conflicts
  * instead of silently falling back to Pi.
  */
@@ -286,14 +286,14 @@ export function resolveKeptSessionEngine(
   return { engine: { kind: 'tier', tier, ...(effort === undefined ? {} : { effort }) } }
 }
 
-/** hobkin's data root, which it gives every run it starts as `metricsRoot`. */
+/** Hobkin's data root, which it gives every run it starts as `metricsRoot`. */
 const rootOf = (options: unknown): string | undefined => {
   const root = (options as { metricsRoot?: unknown } | undefined)?.metricsRoot
   return typeof root === 'string' ? root : undefined
 }
 
 /**
- * The tier a run runs at: the one its request or its record names, as hobkin gives every Work run and delegated job its
+ * The tier a run runs at: the one its request or its record names, as Hobkin gives every Work run and delegated job its
  * tier. A runtime from before named none for a Work run, so for it the tier is worked out from the project's level
  * (`workTier`). Null for a run on no tier, such as one that finds projects.
  */
@@ -304,11 +304,11 @@ const tierOf = (request: Record<string, unknown>, run: RunFacts, root: string | 
 const isEnv = (value: unknown): value is Record<string, string> =>
   typeof value === 'object' && value !== null && !Array.isArray(value) && Object.values(value).every((entry) => typeof entry === 'string')
 
-/** The token that makes a shell's `hobkin` commands a durable hobkin's own (`TURN_TOKEN` in hobkin's `hobkin-tell.mjs`). */
+/** The token that makes a shell's `hobkin` commands a durable Hobkin's own (`TURN_TOKEN` in Hobkin's `hobkin-tell.mjs`). */
 const TURN_TOKEN = 'HOBKIN_TURN'
 
 /**
- * What hobkin's runtime put in a run's environment, such as its name in `HOBKIN_RUN` (057-shared-memory), over the
+ * What Hobkin's runtime put in a run's environment, such as its name in `HOBKIN_RUN` (057-shared-memory), over the
  * host's, or nothing when it put nothing. A run that is not a durable turn never gets a turn's token, so `hobkin memory`
  * in its shell never reads a private memory.
  */
@@ -328,7 +328,7 @@ function hostEnvironment(): NodeJS.ProcessEnv {
 
 /**
  * What the run's runtime gives it for `hobkin schedule`, or nothing when it has none for the run or fails to say. Only
- * a run whose Claude Code permissions are "all" may have hobkin run a command for it; hobkin holds that to its token.
+ * a run whose Claude Code permissions are "all" may have Hobkin run a command for it; Hobkin holds that to its token.
  */
 async function schedulingFor(route: HarnessRoute, harnessId: string, commands: boolean): Promise<Record<string, string> | null> {
   try {
@@ -353,7 +353,7 @@ function withScheduling(
 }
 
 /**
- * What a durable hobkin chose for Claude Code, over the settings: its model, and its thinking level. `default` for the
+ * What a durable Hobkin chose for Claude Code, over the settings: its model, and its thinking level. `default` for the
  * level means Claude Code's own, so none is passed: the settings then follow the run's level, and the run is given none.
  * Anything that is not one of Claude Code's own words is left out, and the settings stand.
  */
@@ -384,12 +384,12 @@ function durableAntigravityChoice(chosen: unknown): { settings: Partial<Pick<Ant
 }
 
 /**
- * The `runHarness` the host gives hobkin: a run whose kind or tier the settings send to Claude Code or Antigravity CLI
+ * The `runHarness` the host gives Hobkin: a run whose kind or tier the settings send to Claude Code or Antigravity CLI
  * runs there, and every other run goes to Pi untouched. With both off and no tier on either, nothing is even looked up.
  */
 export function routeHarness(route: HarnessRoute): Harness {
   return async (request, options) => {
-    // A durable hobkin on Claude Code (034-durable-hobkins) runs there whatever the settings say about agents, with
+    // A durable Hobkin on Claude Code (034-durable-hobkins) runs there whatever the settings say about agents, with
     // nothing asked, and its own directions. The model and effort are the ones it chose, or the settings'. Only a
     // durable turn takes this way: any other request that names Claude routes as before, so nothing else runs with
     // nothing asked.
@@ -406,7 +406,7 @@ export function routeHarness(route: HarnessRoute): Harness {
           durable: true,
           claude,
           settings: durable,
-          title: run?.title?.trim() || 'A hobkin',
+          title: run?.title?.trim() || 'A Hobkin',
           chrome: false,
           directions: typeof request.directions === 'string' ? request.directions : '',
           env: hostEnvironment(),
@@ -419,12 +419,12 @@ export function routeHarness(route: HarnessRoute): Harness {
         durable: true,
         claude,
         settings: durable,
-        title: run?.title?.trim() || 'A hobkin',
+        title: run?.title?.trim() || 'A Hobkin',
         chrome: true,
         ...withScheduling(
           {
             directions: withSharedPi(typeof request.directions === 'string' ? request.directions : '', route.sharedPi?.() ?? ''),
-            // The turn's token and home, so `hobkin tell` from Claude's shell is sent as this hobkin, as on Pi.
+            // The turn's token and home, so `hobkin tell` from Claude's shell is sent as this Hobkin, as on Pi.
             ...(isEnv(request.env) ? { env: { ...process.env, ...request.env } } : {}),
           },
           scheduling,
@@ -433,7 +433,7 @@ export function routeHarness(route: HarnessRoute): Harness {
       })
     }
 
-    // A durable hobkin on Antigravity CLI (092-antigravity-cli) runs bypassed (`--dangerously-skip-permissions`)
+    // A durable Hobkin on Antigravity CLI (092-antigravity-cli) runs bypassed (`--dangerously-skip-permissions`)
     // with warm session continuity and its own directions.
     if (request.harness === 'antigravity' && request.purpose === 'durable' && route.antigravity) {
       const agy = route.antigravity.findAgy()
@@ -447,7 +447,7 @@ export function routeHarness(route: HarnessRoute): Harness {
         ...(run?.id ? { runId: run.id } : {}),
         agy,
         settings: durable,
-        title: run?.title?.trim() || 'A hobkin',
+        title: run?.title?.trim() || 'A Hobkin',
         durable: true,
         ...withScheduling(
           {

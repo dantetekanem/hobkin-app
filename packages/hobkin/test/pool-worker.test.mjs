@@ -204,7 +204,7 @@ test('init makes a private worker home with an identity and a pairing code kept 
   assert.equal(JSON.parse(readFileSync(join(home, 'worker.json'), 'utf8')).slots, 3, 'a refused change changes nothing');
 });
 
-test('the worker refuses to run as root and never takes a hobkin home for its own', async t => {
+test('the worker refuses to run as root and never takes a Hobkin home for its own', async t => {
   const root = scratch(t);
   const home = join(root, 'worker');
   const output = sink();
@@ -221,7 +221,7 @@ test('the worker refuses to run as root and never takes a hobkin home for its ow
   mkdirSync(hobkin);
   const inside = sink();
   assert.equal(await runWorkerCommand(['init', '--home', join(hobkin, 'worker')], { output, errors: inside, env: { ...ENV, HOBKIN_HOME: hobkin } }), 1);
-  assert.match(inside.text, /hobkin home/);
+  assert.match(inside.text, /Hobkin home/);
   assert.equal(await runWorkerCommand(['init', '--home', hobkin], { output, errors: inside, env: { ...ENV, HOBKIN_HOME: hobkin } }), 1);
   assert.deepEqual(readdirSync(hobkin), []);
 
@@ -404,7 +404,7 @@ test('the agent runs in the job workspace with its session, model and effort, an
   assert.deepEqual(seen.argv.slice(0, -1), ['--session', join(home, 'jobs', job.id, 'agent-session.jsonl'), '--model', 'worker/model', '--thinking', 'high']);
   const prompt = seen.argv.at(-1);
   assert.ok(prompt.includes(`Work only in ${workspace}.`), prompt);
-  assert.match(prompt, /hobkin pool worker/);
+  assert.match(prompt, /Hobkin pool worker/);
   assert.match(prompt, /Never push, publish or deploy/);
   assert.match(prompt, /last reply is your report/);
   assert.ok(prompt.endsWith('\n\n## Task\n\nCount the files.'), prompt);

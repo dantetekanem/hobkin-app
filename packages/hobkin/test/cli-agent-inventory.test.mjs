@@ -31,7 +31,7 @@ test('inventory is data-only, distinguishes duplicate names and ids across kinds
   const address = JSON.stringify({ port, token });
   writeFileSync(join(root, 'client', 'host.json'), address);
   const expected = [
-    { kind: 'main', id: 'main:main', name: 'the main hobkin', state: 'waiting', owner: 'user', project: 'unknown', model: 'anthropic/claude-sonnet', effort: 'high' },
+    { kind: 'main', id: 'main:main', name: 'the main Hobkin', state: 'waiting', owner: 'user', project: 'unknown', model: 'anthropic/claude-sonnet', effort: 'high' },
     { kind: 'durable', id: 'durable:a1b2c3d4', name: 'Same', state: 'waiting', owner: 'user', project: 'unknown', model: 'openai/gpt-5', effort: 'low' },
     { kind: 'job', id: 'job:a1b2c3d4', name: 'Same', state: 'running', owner: 'unknown', project: 'fixture-project', model: 'openai/gpt-5', effort: 'medium' },
     { kind: 'job', id: 'job:idle-job', name: 'Idle job', state: 'idle', owner: 'unknown', project: 'unknown', model: 'unknown', effort: 'unknown' },

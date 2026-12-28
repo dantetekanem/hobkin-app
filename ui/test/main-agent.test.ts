@@ -37,7 +37,7 @@ test('the mind is not one of the numbered screens', () => {
   assert.ok(!walkScreens({ screen: 'mind', reviewOpen: false, outOfMenu: [] }).includes('mind'))
 })
 
-test('between steps the mind counts how long hobkin has been quiet: from its last step, or from a turn that began after it', () => {
+test('between steps the mind counts how long Hobkin has been quiet: from its last step, or from a turn that began after it', () => {
   const now = 1_000_000
   assert.equal(quietSince(now - 12_000, null), now - 12_000, 'from the last step')
   assert.equal(quietSince(now - 30_000, now - 5_000), now - 5_000, 'from a turn that began after the last step')

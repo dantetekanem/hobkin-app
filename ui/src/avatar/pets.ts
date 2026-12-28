@@ -10,7 +10,7 @@ export const PETS = ['round', 'ears', 'antenna', 'sprout'] as const
 
 export type Pet = (typeof PETS)[number]
 
-/** The pet hobkin wears until the user picks another. */
+/** The pet Hobkin wears until the user picks another. */
 export const DEFAULT_PET: Pet = 'ears'
 
 export const PET_LABEL: Record<Pet, string> = {

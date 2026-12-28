@@ -13,12 +13,12 @@ import {
 } from '#shared/protocol/question.ts'
 import { Unavailable } from './commands.ts'
 
-/** What hobkin knows about a filed question beyond its words. */
+/** What Hobkin knows about a filed question beyond its words. */
 export type FiledDetails = Partial<Pick<PendingQuestion, 'from' | 'tldr' | 'recommended' | 'why'>> & CardFacts
 
 /**
  * A filed question as the sheet shows it: who filed it, its summary, its pick and why, and what the card says of itself
- * (075 S7). hobkin asks it with its words and choices only, so the rest comes from its record. What it does not say is left out.
+ * (075 S7). Hobkin asks it with its words and choices only, so the rest comes from its record. What it does not say is left out.
  */
 export function filedDetails({ from, tldr, recommended, why, ...card }: Decision): FiledDetails {
   return {
@@ -43,9 +43,9 @@ export interface QuestionsOptions {
   canShow: () => boolean
   /** Whether the user is writing a message. A question nobody waits on stays out of their way. */
   typing: () => boolean
-  /** What hobkin knows about a filed question beyond its words: who asked, why, what they recommend, and what the card says of itself. */
+  /** What Hobkin knows about a filed question beyond its words: who asked, why, what they recommend, and what the card says of itself. */
   describe?: (request: QuestionRequest) => FiledDetails
-  /** A cap on how long a question nobody waits on stays up. hobkin's own time applies without it. */
+  /** A cap on how long a question nobody waits on stays up. Hobkin's own time applies without it. */
   maxWaitMs?: number
 }
 
@@ -100,9 +100,9 @@ function stepAnswers(steps: readonly QuestionStep[], answers: readonly GivenRepl
 }
 
 /**
- * hobkin's `askQuestion`, answered through the UI. One question at a time, a question someone waits on takes the
- * place of one nobody waits on, and a question that times out or is put off resolves to null, which hobkin files under
- * Action items, the main agent's own questions included. Undefined means it could not be asked at all, and hobkin
+ * Hobkin's `askQuestion`, answered through the UI. One question at a time, a question someone waits on takes the
+ * place of one nobody waits on, and a question that times out or is put off resolves to null, which Hobkin files under
+ * Action items, the main agent's own questions included. Undefined means it could not be asked at all, and Hobkin
  * tries again later.
  */
 export class Questions {
@@ -225,14 +225,14 @@ export class Questions {
     }
   }
 
-  /** "Later": it leaves the screen, and hobkin keeps it under Action items. */
+  /** "Later": it leaves the screen, and Hobkin keeps it under Action items. */
   defer(id: string, revision?: string): void {
     this.opened(id, revision).finish(null)
   }
 
   /**
    * The host is closing. A quit must not reach the asker as an answer, nor as the user putting it off, which would leave it in
-   * Action items while the next start asks it again. It could not be asked, so hobkin asks again later.
+   * Action items while the next start asks it again. It could not be asked, so Hobkin asks again later.
    */
   close(): void {
     this.open?.finish(undefined)

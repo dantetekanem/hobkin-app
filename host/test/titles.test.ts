@@ -113,7 +113,7 @@ test('a title is one short line whatever the model writes', () => {
   assert.equal(cleanTitle('x'.repeat(100))!.length, 48)
 })
 
-test('a hobkin named from its first message takes the title made for it', async (t) => {
+test('a Hobkin named from its first message takes the title made for it', async (t) => {
   const retitled: [string, string][] = []
   const hobkins = {
     toTitle: async () => [{ id: 'h1', words: ['Watch my budget'] }, { id: 'h2', words: ['Summarise the news'] }],

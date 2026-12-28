@@ -27,7 +27,7 @@ function effortOf(level: string | undefined): Effort | null {
 }
 
 /**
- * What an agent works on: its run's own model, a durable hobkin's engine, or, between a tier hobkin's turns and for a
+ * What an agent works on: its run's own model, a durable Hobkin's engine, or, between a tier Hobkin's turns and for a
  * sample agent with no host (`run` undefined), what its tier runs with now. A run that names no model has none: a
  * running agent keeps the model it started on, so its tier says nothing of it.
  */
@@ -56,7 +56,7 @@ export function agentModelOf(
 
 const isTier = (value: unknown): value is TierId => TIER_IDS.includes(value as TierId)
 
-/** The tier on the agent's own record: a durable hobkin's tier engine, a run's tier from hobkin, or a sample agent's. */
+/** The tier on the agent's own record: a durable Hobkin's tier engine, a run's tier from Hobkin, or a sample agent's. */
 function recordedTier(agent: Pick<RunningAgent, 'tier' | 'durable'>, run: Pick<RunSummary, 'tier'> | undefined): TierId | null {
   const engine = agent.durable?.engine
   if (engine) return engine.kind === 'tier' ? engine.tier : null
@@ -71,10 +71,10 @@ const runsWith = (tier: AgentModel, current: AgentModel) =>
 /**
  * The tier an agent runs on now, for the pill, or null when it runs on a model of its own. The tier comes from the
  * agent's record, never from its model alone: a routine on no tier is not read as the tier that runs the same model.
- * hobkin keeps a run's tier when its model changes, so the record stands only while the agent works on what that tier
- * runs with now; moved to another tier's model and level, it runs on that one. A durable hobkin moved to a tier from
+ * Hobkin keeps a run's tier when its model changes, so the record stands only while the agent works on what that tier
+ * runs with now; moved to another tier's model and level, it runs on that one. A durable Hobkin moved to a tier from
  * the pill is saved on that tier's Pi model, so a Pi engine runs on the tier it matches. On Claude Code the record
- * stands: its model is never a tier's, and hobkin cannot change it.
+ * stands: its model is never a tier's, and Hobkin cannot change it.
  */
 export function agentTierOf(
   agent: Pick<RunningAgent, 'tier' | 'durable' | 'onClaudeCode' | 'onAntigravity'>,
@@ -121,11 +121,11 @@ export function modelWords(model: string | null, choices: readonly ModelChoice[]
   return slash < 0 ? model : model.slice(slash + 1)
 }
 
-/** Whether an agent runs on Claude Code: a durable hobkin by its engine, or a run the host sent there. */
+/** Whether an agent runs on Claude Code: a durable Hobkin by its engine, or a run the host sent there. */
 export const onClaudeCode = (agent: Pick<RunningAgent, 'durable' | 'onClaudeCode'>): boolean =>
   agent.durable ? agent.durable.engine.kind === 'claude' : agent.onClaudeCode === true
 
-/** Whether an agent runs on Antigravity CLI: a durable hobkin by its engine, or a run the host sent there. */
+/** Whether an agent runs on Antigravity CLI: a durable Hobkin by its engine, or a run the host sent there. */
 export const onAntigravity = (agent: Pick<RunningAgent, 'durable' | 'onAntigravity'>): boolean =>
   agent.durable ? agent.durable.engine.kind === 'antigravity' : agent.onAntigravity === true
 
@@ -143,7 +143,7 @@ export function choicesFor(
 }
 
 /**
- * Where a change for this agent goes, or why it has none: a working run by its run (`agent.change`), a durable hobkin
+ * Where a change for this agent goes, or why it has none: a working run by its run (`agent.change`), a durable Hobkin
  * by its id (`hobkin.change`). One on Claude Code or Antigravity moves among that CLI's own models.
  */
 export function changeTarget(agent: Pick<RunningAgent, 'id' | 'durable' | 'onClaudeCode' | 'onAntigravity' | 'waits'>): { target: ChangeTarget } | { why: string } {

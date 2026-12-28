@@ -168,7 +168,7 @@ export function changeCall(units: readonly Pick<Unit, 'level'>[]): string {
 
 /**
  * The review's notices that limit how far it can be trusted, each said as a catch in plain words, the one that limits it
- * most first. Every other notice is hobkin's own limit and stays in the panel's notes (the user, 2026-12-03).
+ * most first. Every other notice is Hobkin's own limit and stays in the panel's notes (the user, 2026-12-03).
  */
 const TRUST_LIMITS: readonly (readonly [RegExp, (found: RegExpMatchArray) => string])[] = [
   [/Callers and callees are not shown:/, () => 'Callers are not shown: the scan did not run.'],

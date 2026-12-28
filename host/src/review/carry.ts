@@ -389,7 +389,7 @@ export async function carryReview({
   head: string
   scan: CarryInput['scan']
   tests?: TestRun
-  /** How much of the project's checks hobkin runs itself (spec 098). `again`, as when not given: the tests run here. */
+  /** How much of the project's checks Hobkin runs itself (spec 098). `again`, as when not given: the tests run here. */
   checks?: ChecksMode
   /** What the code host says of a commit's checks now, or null when it cannot be read. Asked only when `checks` is not `again`. */
   hostedAt?: (head: string) => Promise<HostedChecks | null | undefined>

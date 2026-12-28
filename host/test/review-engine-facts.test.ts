@@ -371,7 +371,7 @@ test('a test that did not run here but ran in CI shows how it went there, with i
   const test = titled(shown.nodes, 'says researching')
   assert.equal(test.status, 'passed')
   assert.deepEqual(test.ranIn, { place: 'ci', job: 'javascript-tests', url: ci.url })
-  assert.match(test.summary, /It passed in CI \(javascript-tests\) at the change's commit; hobkin did not run it here\.$/)
+  assert.match(test.summary, /It passed in CI \(javascript-tests\) at the change's commit; Hobkin did not run it here\.$/)
   assert.deepEqual(validateReview(shown), [])
 })
 
@@ -405,11 +405,11 @@ test("the change review's way in stands where the host found none, its words who
 test('a zone the Reviewer named is shown by its name', async (t) => {
   const { review, files } = await prepared()
   const zone = titled(review.nodes, 'doingAfter').zone!
-  const assessments = reviewed(t, review, { nodes: [doingAfterNode], zones: [{ id: zone, layer: 'root', subject: 'doing', label: 'Top level · doing', told: 'What hobkin is doing' }] })
+  const assessments = reviewed(t, review, { nodes: [doingAfterNode], zones: [{ id: zone, layer: 'root', subject: 'doing', label: 'Top level · doing', told: 'What Hobkin is doing' }] })
 
   const shown = assessments.present(TARGET, review, files)!
 
-  assert.equal(shown.zones?.find((entry) => entry.id === zone)?.label, 'What hobkin is doing')
+  assert.equal(shown.zones?.find((entry) => entry.id === zone)?.label, 'What Hobkin is doing')
 })
 
 test('named unchanged test results do not collapse onto an earlier aggregate file node', async (t) => {

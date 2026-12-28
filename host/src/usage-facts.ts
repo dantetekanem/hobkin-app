@@ -29,7 +29,7 @@ export function parseDu(output: string): number | null {
 
 const inFlightUsage = new Map<string, Promise<UsageFacts>>()
 
-/** Read from hobkin's own files and never written: `initializedAt` in its config, and its main conversation files. */
+/** Read from Hobkin's own files and never written: `initializedAt` in its config, and its main conversation files. */
 export function usageFacts(root: string, backups: string): Promise<UsageFacts> {
   const data = resolve(resolveDataRoot(root))
   const key = `${data}\0${backups}`

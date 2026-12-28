@@ -36,7 +36,7 @@ Numbers
 - `finished` counts each change once, on the day it first reached Finished changes. Each period asked for keeps its own answer for a minute.
 - `decided` lists each change merged or declined in the period, newest first and 500 at most, from the same records as the day counts, so a chart can open the list of what it counts and a project's page can list what merged lately.
 - The numbers are folded from records that exist already (`notes.md`, "Records the numbers can be folded from"), so the first read shows history. A source that cannot be read is named in `gaps` and the rest still counts.
-- hobkin folds its own records in a new module and the host adds what only it keeps (the AI reviews). Neither reads the other's files.
+- Hobkin folds its own records in a new module and the host adds what only it keeps (the AI reviews). Neither reads the other's files.
 - Two records are added so the numbers stay right from now on: a stop from the window (`work_stopped`), and the item on each line of `tokens.jsonl`. Stops have no history before 2026-11-21.
 - Merges, declines and send-backs are read from each item's own record (`landed.route`, the declined state, its pushbacks), which covers a yes given in chat or on another machine. A missing file is not a gap: nothing was written yet. A pull request's AI review counts in the total for all projects only.
 - A change counts as merged by itself when its route is `yolo`, and by the user for every other route. First pass means merged or declined without `done_sent_back` before it.
@@ -52,7 +52,7 @@ Work
 
 YOLO mode
 - Under the switchboard: the share merged by itself, how many of those regressed after their deploy, and how many changes were held for the user, over 30 days.
-- A funnel says, of the changes finished now, how many are rated at or above the user's rate and how many of those nothing holds, with the reasons that hold the rest counted beside it in hobkin's words. hobkin keeps no history of each gate, so the funnel counts now and says so; the 30-day totals of merges by itself and on the user's yes stand next to it.
+- A funnel says, of the changes finished now, how many are rated at or above the user's rate and how many of those nothing holds, with the reasons that hold the rest counted beside it in Hobkin's words. Hobkin keeps no history of each gate, so the funnel counts now and says so; the 30-day totals of merges by itself and on the user's yes stand next to it.
 - One chart of merges by itself for each day, over all projects.
 - A project card's name opens the project. A row of Next to merge opens its review, and its model opens the proof.
 
@@ -67,10 +67,10 @@ Workload
   - tokens a day: any whole number of millions from 1 up, not only 10 to 200;
   - hours: always, or a window of local time outside which nothing new starts;
   - ship first: the number of finished changes waiting on one project at which new work on that project is held, and whether the rule is on;
-  - whether hobkin scores finished changes by itself (`reviewOnFinish`);
+  - whether Hobkin scores finished changes by itself (`reviewOnFinish`);
   - which pull requests get an AI review by themselves: mine, those waiting for my review, or none.
 - Each is kept in `<home>/work/mode.json` beside the settings there now, set through one host command, `work.workload` (agents and tokens a day keep `work.agents` and `work.tokens`), and enforced in `planOf` with the forecast agreeing.
-- The cap counts new changes: an item's first run in a local day. A review or a fix of a finished change, a later run of the same item and a look do not count. The hours and the cap hold only new work that would start by itself, the same rows ship first holds. What the user picks still starts, and so do the look after a deploy, work on a finished change (its review, a fix, the refresh before a merge), an item already started, and urgent work. A pick hobkin makes for itself is not the user's pick. Nothing running is stopped.
+- The cap counts new changes: an item's first run in a local day. A review or a fix of a finished change, a later run of the same item and a look do not count. The hours and the cap hold only new work that would start by itself, the same rows ship first holds. What the user picks still starts, and so do the look after a deploy, work on a finished change (its review, a fix, the refresh before a merge), an item already started, and urgent work. A pick Hobkin makes for itself is not the user's pick. Nothing running is stopped.
 - When several things hold work mode, the line names the one that ends last, with its time.
 - The host publishes `workload`, `holding` (a kind, until when, a sentence), `outlook` (started today, more today, when the next starts) and `allowance` on the work state, all optional.
 - The sheet ends with the forecast for the settings as they stand: about how many changes start today, and when the next one starts.
@@ -125,7 +125,7 @@ Kept from before
 
 ## Out of scope
 
-- hobkin reading Change Review's answers for its land offers and YOLO mode (spec 045, S13 and S14).
+- Hobkin reading Change Review's answers for its land offers and YOLO mode (spec 045, S13 and S14).
 - Cost in dollars. The numbers are in tokens.
 - A chart library.
 - Changing YOLO mode's gates, or what a proof must show.
@@ -180,16 +180,16 @@ Partial formal checkpoint for A3 (ordinary navigation only): [WorkTrail.tla](../
 - A2. `ui/test/trail-keep.test.ts` › "Work comes back from a review opened on AI Reviews on that tab, with what it kept"
 - A3. `ui/test/trail-stack.test.ts` › "opening a menu page from the menu, Command with a number or the spotlight starts a new trail" and › "the trail never holds more than six places, and the oldest leave first"
 - A4. `ui/test/project-page.test.ts` › "a busy project's page reads its heading, tiles and flow from what Work, YOLO mode and the numbers know" and › "a project with nothing yet keeps every section and says in each that it has nothing"; `ui/test/work-world.test.ts` › "an island opens its project's page on a click and on Enter, with World on the trail before it"; `ui/test/work-yolo-page.test.ts` › "a project card's name opens the project's page, and a change next to merge opens its review, or its card on Work when there is no review to name"
-- A5. In hobkin, `test/cli-work-metrics.test.mjs` › "work.metrics has one day for each local day of the period, zeros included, for all projects and for each" and › "a line or a file that cannot be read is named in gaps, and the rest still counts"; here, `host/test/metrics.test.ts` › "work.metrics adds the AI reviews the host keeps to hobkin fold: each answer on its day, one that stopped before it, and how long they took"
-- A6. In hobkin, `test/cli-work-metrics.test.mjs` › "a change merged by YOLO mode counts as merged by itself and any other as merged by the user, and one merged after being sent back is not first pass"
+- A5. In Hobkin, `test/cli-work-metrics.test.mjs` › "work.metrics has one day for each local day of the period, zeros included, for all projects and for each" and › "a line or a file that cannot be read is named in gaps, and the rest still counts"; here, `host/test/metrics.test.ts` › "work.metrics adds the AI reviews the host keeps to Hobkin fold: each answer on its day, one that stopped before it, and how long they took"
+- A6. In Hobkin, `test/cli-work-metrics.test.mjs` › "a change merged by YOLO mode counts as merged by itself and any other as merged by the user, and one merged after being sent back is not first pass"
 - A7. `shared/test/metrics-rates.test.ts` › "a rate with nothing under it is null, never 0 or 100 percent of nothing"; `ui/test/numbers-format.test.ts` › "a tile with nothing under it reads \"no data yet\", never 0% or 100%"
 - A8. `ui/test/work-tiles.test.ts` › "the six tiles read what waits, the AI reviews and today's tokens from Work, and the rest from the numbers" and › "a tile opens the Numbers tab at the chart it stands for"
 - A9. `ui/test/work-numbers-open.test.ts` › "what a chart opens: merged, first pass and the two waits list the changes behind them, AI reviews its tab, a project row its page, and proofs and tokens nothing"; `ui/test/numbers-board.test.ts` › "the board draws the days of its period, the newest last"
-- A10. `ui/test/work-status-line.test.ts` › "the line names the one thing that holds work mode in hobkin's words, with the control that changes it" and › "while nothing holds work mode, the line says when the next change starts and how many more start today"; `host/test/work-workload.test.ts` › "the work state says what holds work mode and until when, with the outlook, from hobkin itself"
-- A11. In hobkin, `test/cli-work-store.test.mjs` › "each workload setting is kept in the mode file, so it is still there when hobkin starts again"; here, `host/test/work-workload.test.ts` › "the workload is set from the window, answered as it stands, and kept in hobkin's own file, so a new host reads it again"
-- A12. In hobkin, `test/cli-work-workload.test.mjs` › "with a cap of 3 changes a day, a fourth run does not start that day and starts the next" and › "with hours of 09:00 to 18:00, nothing new starts at 20:00, running agents finish, and work starts again at 09:00"
-- A13. In hobkin, `test/cli-work-workload.test.mjs` › "with ship first off, new work starts while 8 finished changes wait, and the bar is the user's number"
-- A14. In hobkin, `test/cli-work-workload.test.mjs` › "a home that set none of the workload starts work exactly as before"
+- A10. `ui/test/work-status-line.test.ts` › "the line names the one thing that holds work mode in Hobkin's words, with the control that changes it" and › "while nothing holds work mode, the line says when the next change starts and how many more start today"; `host/test/work-workload.test.ts` › "the work state says what holds work mode and until when, with the outlook, from Hobkin itself"
+- A11. In Hobkin, `test/cli-work-store.test.mjs` › "each workload setting is kept in the mode file, so it is still there when Hobkin starts again"; here, `host/test/work-workload.test.ts` › "the workload is set from the window, answered as it stands, and kept in Hobkin's own file, so a new host reads it again"
+- A12. In Hobkin, `test/cli-work-workload.test.mjs` › "with a cap of 3 changes a day, a fourth run does not start that day and starts the next" and › "with hours of 09:00 to 18:00, nothing new starts at 20:00, running agents finish, and work starts again at 09:00"
+- A13. In Hobkin, `test/cli-work-workload.test.mjs` › "with ship first off, new work starts while 8 finished changes wait, and the bar is the user's number"
+- A14. In Hobkin, `test/cli-work-workload.test.mjs` › "a home that set none of the workload starts work exactly as before"
 - A15. `host/test/review-starts-by-itself.test.ts` › "a finished change's review that was cut short starts again by itself, once for its commit"
 - A16. `host/test/review-starts-by-itself.test.ts` › "a finished change whose branch moved is reviewed at the new commit by itself within a minute, while its card still names the older one"
 - A17. `host/test/review-starts-by-itself.test.ts` › "a finished change whose review has not started is listed as waiting its turn, and one the user removed is not"; `ui/test/work-ai-reviews.test.ts` › "a finished change whose review has not started shows as waiting its turn, after those under way; a stopped one that waits for nothing stays out"
@@ -216,14 +216,14 @@ Partial formal checkpoint for A3 (ordinary navigation only): [WorkTrail.tla](../
 ## Steps
 
 - [x] S1 (A7). The numbers contract: `shared/protocol/metrics.ts` and its rates.
-- [x] S2 (A5, A6). hobkin folds its records by day, records a stop from the window and the item on each token line; the host adds the AI reviews and answers `work.metrics`.
+- [x] S2 (A5, A6). Hobkin folds its records by day, records a stop from the window and the item on each token line; the host adds the AI reviews and answers `work.metrics`.
 - [x] S3 (A1, A2, A3). The trail: one return stack, places that restore, the trail in the frame, Escape.
 - [x] S4 (A33). The pointer and hover rule, `pressable`, the arrow on rows that open, and no hover on what does not act.
 - [x] S5 (A19, A20, A22). The host lays attention and buckets on a review's nodes, and detail goes to what matters.
 - [x] S6 (A15, A16, A17, A18). AI reviews start by themselves: cut short, a moved branch, waiting rows, pull requests by the workload.
 - [x] S7 (A19, A20, A21, A22, A23, A25, A26). The review window: Focus, groups, the outline, seen marks, next unseen, the budget, saved at most once a second, its place kept.
 - [x] S8 (A28, A29, A30, A31, A32). Proofs: check and proof together, the keys, positions, kept state, stops, a panel that can sit in another page.
-- [x] S9 (A11, A12, A13, A14). The workload in hobkin and the host: the settings, `planOf`, the forecast, `work.workload`, the allowance answer.
+- [x] S9 (A11, A12, A13, A14). The workload in Hobkin and the host: the settings, `planOf`, the forecast, `work.workload`, the allowance answer.
 - [x] S10 (A8, A9, A10, A11). Work: tiles, the status line, Numbers, the workload sheet, rows that are buttons.
 - [x] S11 (A4). The project's page, and World and YOLO mode opening it.
 - [x] S12 (A8, A9). YOLO mode's trust figures, funnel and chart, and World's card.

@@ -61,7 +61,7 @@ test('a second press while the chooser is open gets the first one\'s answer, and
   await third
 })
 
-test("only the window sends it: hobkin's client tool neither lists nor runs it", async () => {
+test("only the window sends it: Hobkin's client tool neither lists nor runs it", async () => {
   const ran: string[] = []
   const tool = createClientTool({ run: async (name) => (ran.push(name), { ok: true, value: {} }) })
   assert.equal(COMMANDS['work.folder.pick'].runs, 'host')

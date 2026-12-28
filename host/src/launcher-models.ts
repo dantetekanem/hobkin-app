@@ -4,7 +4,7 @@ import type { ModelChoice, ModelsState, ProviderAccess } from '#shared/protocol/
 import type { ModelAccess } from './model-access.ts'
 
 /**
- * The launcher named in hobkin's `config.json`, as hobkin's own `hobkin setup` check treats it (its
+ * The launcher named in Hobkin's `config.json`, as Hobkin's own `hobkin setup` check treats it (its
  * `src/cli/launcher.mjs`, `src/cli/setup.mjs`): a command that starts Pi, so a Pi that company tooling wraps. Pi inside
  * this process never sees the providers or credentials the launcher brings, so the launcher is asked for its models,
  * with `--no-approve --list-models`, and counts as one connected account.

@@ -4,7 +4,7 @@
  * Settings, the high tier and the fast tier until they do. Each is one question in a Pi session
  * of its own, with no tools: it reads no file, runs nothing and changes nothing. Whatever it answers is checked by the
  * change review before anyone sees it. When the home names a launcher, which gives Pi its credentials, each question
- * is one run of the launcher's Pi instead, as hobkin's own jobs without tools run.
+ * is one run of the launcher's Pi instead, as Hobkin's own jobs without tools run.
  *
  * A large change is also read by scouts before the Reviewer (spec 086): one session per area on the mid tier, each with
  * three read-only tools held inside the review's checkout and a budget of file reads. A scout writes nothing, runs no
@@ -25,7 +25,7 @@ import type { ModelRunner } from '../../../packages/change-review/src/types.ts'
 import { loadPiCodingAgent } from '../pi.ts'
 import { tokensOf, type CallTokens, type CallUsage } from './usage.ts'
 
-/** A model and how hard it thinks, as hobkin's tiers store them (`017-model-tiers`), with where it came from: the tier itself, or the setting that tier follows while it has no model of its own. */
+/** A model and how hard it thinks, as Hobkin's tiers store them (`017-model-tiers`), with where it came from: the tier itself, or the setting that tier follows while it has no model of its own. */
 export interface TierChoice {
   tier: TierId | 'main' | 'background'
   model: string
@@ -35,13 +35,13 @@ export interface TierChoice {
 /** Building a review is careful reading, so it thinks hard whatever effort the tier names. */
 export const REVIEW_EFFORT = 'high'
 
-/** hobkin's config.json, as far as a review reads it. */
+/** Hobkin's config.json, as far as a review reads it. */
 interface TiersConfig {
   main?: { model?: string | null; effort?: string }
   background?: { harness?: string; model?: string | null; effort?: string }
   tiers?: Partial<Record<string, { model?: string; effort?: string } | null>>
   review?: Partial<Record<ReviewRole, string>>
-  /** The command that starts Pi with the user's credentials, as hobkin's config names it. */
+  /** The command that starts Pi with the user's credentials, as Hobkin's config names it. */
   launcher?: { command: string[]; env?: Record<string, string>; managedExtensions?: boolean }
 }
 
@@ -55,8 +55,8 @@ const readConfig = (root: string): TiersConfig | null => {
 }
 
 /**
- * What a review role runs on: the tier the user named for it in hobkin's config.json (`review`), else its default,
- * read the way hobkin reads a tier (`src/cli/tiers.mjs` there). A tier with a model of its own runs on it. One
+ * What a review role runs on: the tier the user named for it in Hobkin's config.json (`review`), else its default,
+ * read the way Hobkin reads a tier (`src/cli/tiers.mjs` there). A tier with a model of its own runs on it. One
  * without follows the chat model, and `fast` follows the checks model, never another tier that happens to be set.
  * Null when nothing names a model.
  */
@@ -214,7 +214,7 @@ async function askLauncher({ launcher, choice, system, prompt, signal, program }
 /** The last line a program wrote that says something. */
 const lastLine = (text: string) => text.trim().split('\n').filter((line) => line.trim()).at(-1)?.trim() ?? ''
 
-/** Where a live agent runs: the home, hobkin's data folder (its config.json names the tiers), and Pi's models. */
+/** Where a live agent runs: the home, Hobkin's data folder (its config.json names the tiers), and Pi's models. */
 interface PiAgentPlace {
   root: string
   data: () => string
@@ -271,7 +271,7 @@ interface SessionTools {
  * back from is refused.
  */
 async function openSession({ root, models, choice, system, pi, tools }: SessionPlace & { tools?: SessionTools }): Promise<PiSession> {
-  // Resolved the way hobkin resolves its own models, so a tier names a model the same way everywhere.
+  // Resolved the way Hobkin resolves its own models, so a tier names a model the same way everywhere.
   const resolved = pi.resolveCliModel({ cliModel: choice.model, modelRuntime: models })
   if (resolved.error || resolved.warning || !resolved.model) throw new Error(`The ${choice.tier} tier's model, ${choice.model}, cannot be used: ${resolved.error ?? resolved.warning ?? 'Pi does not have it.'}`)
   const model = resolved.model

@@ -187,11 +187,11 @@ export function setThemeChoice(next: ThemeChoice, origin?: { x: number; y: numbe
   tellHostTheme(next, { connected: host.link === 'open', run: runCommand })
 }
 
-/** Shows a choice in this window. A theme hobkin asked for comes here, since the host already knows it. */
+/** Shows a choice in this window. A theme Hobkin asked for comes here, since the host already knows it. */
 function showThemeChoice(next: ThemeChoice, origin?: { x: number; y: number }) {
   const settings = useSettings.getState()
   if (next === 'custom') {
-    // A fresh custom theme starts from the colors showing now, unnamed until hobkin gives it a title.
+    // A fresh custom theme starts from the colors showing now, unnamed until Hobkin gives it a title.
     if (!customPalette()) {
       settings.setPalette(current() === 'dark' ? DARK_PALETTE : LIGHT_PALETTE)
       useSettings.setState({ themeName: null })
@@ -236,7 +236,7 @@ system.addEventListener('change', followMac)
 
 // Opacity and the custom colors apply as they change, without the reveal: they move in small steps.
 const stopSettings = useSettings.subscribe((state, before) => {
-  // hobkin put the app on a built-in theme: show it as a click on that choice would.
+  // Hobkin put the app on a built-in theme: show it as a click on that choice would.
   if (state.requestedTheme && state.requestedTheme !== before.requestedTheme) {
     const requested = state.requestedTheme
     useSettings.setState({ requestedTheme: null })

@@ -5,7 +5,7 @@ import { createReviewRemoval, removeChoices, submitOf } from '../src/features/re
 const CHANGE = 'change:hobkin:7d02c9'
 const PULL = 'pr:acme/shop/482'
 
-test('Remove deletes the branch too for hobkin\'s own change and the user\'s own pull request, and only the review for another author\'s', () => {
+test('Remove deletes the branch too for Hobkin\'s own change and the user\'s own pull request, and only the review for another author\'s', () => {
   assert.equal(submitOf(CHANGE, undefined, 0).remove, 'both')
   assert.equal(submitOf(PULL, { author: 'me', mine: true }, 0).remove, 'both')
   assert.equal(submitOf(PULL, { author: 'dev', mine: false }, 0).remove, 'review')

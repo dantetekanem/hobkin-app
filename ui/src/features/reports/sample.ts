@@ -1,7 +1,7 @@
 import { countsAsRead, type Report } from './report.ts'
 
 /**
- * Sample reports, shaped as hobkin lists them, until the host supplies hobkin's own (012-reports-actions).
+ * Sample reports, shaped as Hobkin lists them, until the host supplies Hobkin's own (012-reports-actions).
  * Scheduled reports come from routines. A `work.` schedule is work mode, so those count as work done.
  * Times are counted back from when the app opened, so the days read the same whenever it runs.
  */
@@ -32,7 +32,7 @@ Next: Read the dependency look before the 10:00 standup.
 
 ## Overnight
 
-- The status line change for **hobkin** finished with its tests passing. It waits in Action Items for a merge decision.
+- The status line change for **Hobkin** finished with its tests passing. It waits in Action Items for a merge decision.
 - A look at **billing-api** filed 4 items in the queue.
 - The dependency look found a [security advisory](https://example.com/advisories/jsonwebtoken) that affects billing-api.
 
@@ -126,7 +126,7 @@ Next: Read it in Change Review, then merge it from Action Items.
 
 ## What changed
 
-- A status line above the input says in one word what hobkin is doing: thinking, writing, working or researching.
+- A status line above the input says in one word what Hobkin is doing: thinking, writing, working or researching.
 - The line shows how long the turn has run, and goes away when the turn ends.
 - Nothing else in the chat moved.
 
@@ -153,7 +153,7 @@ Branch \`hobkin/7d02c9-say-what-hobkin-is-doing\`: 111 lines added and 2 removed
     at: when(1, 22, 10),
     outcome: 'completed',
     body: `Blocked: The vendor's status page now asks for a login, so the check cannot read it.
-Next: Sign in once in the browser hobkin uses, or give the routine a read-only token.
+Next: Sign in once in the browser Hobkin uses, or give the routine a read-only token.
 
 ## What happened
 
@@ -239,20 +239,20 @@ Five items finished, two are waiting on you, and one stopped early.
 
 | Project | Finished | Waiting on you | Stopped |
 | --- | ---: | ---: | ---: |
-| hobkin | 2 | 1 | 0 |
+| Hobkin | 2 | 1 | 0 |
 | billing-api | 1 | 1 | 0 |
 | storefront | 1 | 0 | 0 |
 | docs-site | 0 | 0 | 1 |
 | orchard | 1 | 0 | 0 |
 
-The two waiting on you are the status line change for **hobkin** and the webhook secret for **billing-api**. Both are in Action Items.
+The two waiting on you are the status line change for **Hobkin** and the webhook secret for **billing-api**. Both are in Action Items.
 
 ## Routines
 
 - **Morning recap** ran every day. 5 of its 7 reports were opened.
 - **Inbox sweep** archived 61 emails and asked about 3. None were wrong.
 - **Status page watch** has been blocked since Monday night. It needs a login.
-- **Reading list** found something on 2 of 7 days. hobkin asks in Action Items whether it should run weekly.
+- **Reading list** found something on 2 of 7 days. Hobkin asks in Action Items whether it should run weekly.
 
 ## Spend
 
@@ -331,7 +331,7 @@ Read last week's review in [the archive](https://example.com/hobkin/reviews).`,
     readState: 'caught-up',
     body: `The run stopped: the backup bucket did not answer within 60 seconds.
 
-It tries again at 03:00 tomorrow. If it fails twice in a row, hobkin says so in the conversation.
+It tries again at 03:00 tomorrow. If it fails twice in a row, Hobkin says so in the conversation.
 
 ${FENCE}text
 GET https://backups.example.com/nightly/latest.tar.zst

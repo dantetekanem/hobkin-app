@@ -80,7 +80,7 @@ const checks = {
   noModelBreaks: switchOf('Merging only while no model breaks on the default branch'),
   brokenModelFixMayMerge: switchOf('A change that makes a broken model hold merging while it breaks'),
   holdAfterRegression: switchOf('Holding a project after a regression its deploy showed'),
-  mergePulls: switchOf('Merging hobkin\'s own pull requests'),
+  mergePulls: switchOf('Merging Hobkin\'s own pull requests'),
   mergeWhenChecksUnlisted: switchOf('Merging a pull request when GitHub\'s required checks cannot be listed'),
   lowestRate: rate => {
     if (!Number.isFinite(rate)) throw Error(`The lowest general rate is a number from ${LOWEST_RATE} to ${HIGHEST_RATE}.`);

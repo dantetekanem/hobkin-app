@@ -13,7 +13,7 @@ const render = (text: string) => renderToStaticMarkup(createElement(Markdown, { 
 const HOME = '/Users/someone/.hobkin'
 const PIXEL = 'data:image/png;base64,iVBORw0KGgo='
 
-/** hobkin's home as `hobkin link` left it: a card for each address, and the files the host was asked for. */
+/** Hobkin's home as `hobkin link` left it: a card for each address, and the files the host was asked for. */
 function home(cards: Record<string, object>, pictures: Record<string, string> = {}) {
   const asked: string[] = []
   const files = new Map<string, FileContent>()

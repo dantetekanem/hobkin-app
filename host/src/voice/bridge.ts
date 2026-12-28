@@ -232,7 +232,7 @@ export function projectSnapshotAgents(
     }
   }
 
-  // Whose agent or job the phone may not see stays off it as well. A durable hobkin's turns are listed under it, or not at all.
+  // Whose agent or job the phone may not see stays off it as well. A durable Hobkin's turns are listed under it, or not at all.
   const hidden = new Set(
     [...(snapshot.hobkins ?? []), ...(snapshot.runs ?? [])].flatMap((row) => (visibleMetadata(row) ? [] : [row.id, 'run' in row ? row.run : null])),
   )
@@ -356,7 +356,7 @@ interface ActiveSession {
   pendingAssistantSpeech: string
   brainConsumedSeq: number
   recentAgentUpdates: string[]
-  /** The last main chat message hobkin's voice session knows of. Undefined before the session starts. */
+  /** The last main chat message Hobkin's voice session knows of. Undefined before the session starts. */
   brainSeenMessage?: string | null
   deferredResponses: Map<string, { id: string; name: string; response: Record<string, unknown> }>
   backgroundLookups: Map<string, { name: string; fingerprint: string; controller: AbortController; startedAt: number; gen: number }>
@@ -494,7 +494,7 @@ export class VoiceBridge {
     const systemInstruction = fullAccess && channel.lease.mode === 'relay_audio'
       ? [
           voicePresetOf(voice).direction,
-          `WHAT YOU ARE: the live voice channel on ${ownerName} iPhone connected directly to hobkin on their Mac. You carry their words to hobkin and hobkin’s words back. You are not the one who thinks or acts—hobkin is.`,
+          `WHAT YOU ARE: the live voice channel on ${ownerName} iPhone connected directly to Hobkin on their Mac. You carry their words to Hobkin and Hobkin’s words back. You are not the one who thinks or acts—Hobkin is.`,
           ownerSound ? `HOW YOU SOUND (tone, accent, and pace only):\n${ownerSound}` : '',
           [
             'EACH TIME THE USER SPEAKS:',
@@ -600,14 +600,14 @@ export class VoiceBridge {
                     },
               )
           : null,
-        // hobkin's own session has all the tools of a phone with full access.
+        // Hobkin's own session has all the tools of a phone with full access.
         runTool: fullAccess ? null : (call, signal) => execute(p, call.name, call.args, signal),
         log: this.log,
       })
 
     /** The conversation this session is on. */
     let talk: RemoteTalk | null = null
-    /** What carries hobkin's voice in this session. A call that goes straight to Google has none. */
+    /** What carries Hobkin's voice in this session. A call that goes straight to Google has none. */
     let audio: InstanceType<typeof RelayAudioSession> | null = null
     const line: TalkLine = {
       get isLive() {
@@ -1031,7 +1031,7 @@ export class VoiceBridge {
 
   /**
    * Observes live Hobkin host state transitions while a voice session is open.
-   * Only interactive durable hobkin agents finishing a live turn queue proactive updates
+   * Only interactive durable Hobkin agents finishing a live turn queue proactive updates
    * (delivered at quiet turn boundaries). Routines, short schedules, dream jobs, work runs,
    * and raw `snapshot.runs` never interrupt Voice Mode.
    */
@@ -1094,7 +1094,7 @@ export class VoiceBridge {
     if (Array.isArray(snapshot.hobkins)) {
       for (const h of snapshot.hobkins) {
         if (!h?.id) continue
-        // Never interrupt Voice Mode for background/dream-origin hobkins.
+        // Never interrupt Voice Mode for background/dream-origin Hobkins.
         if (h.origin && h.origin !== 'user') continue
         const state = h.state ?? 'waiting'
         const title = h.title?.trim() || h.id
@@ -1156,7 +1156,7 @@ export class VoiceBridge {
     const text = redactSecret(detail, session.startOptions?.resolved.apiKey)
     session.recentAgentUpdates.push(text)
     if (session.recentAgentUpdates.length > MAX_AGENT_UPDATES_FOR_BRAIN) session.recentAgentUpdates.shift()
-    // The channel only says who finished. What it means is hobkin's to tell, and hobkin has the details above.
+    // The channel only says who finished. What it means is Hobkin's to tell, and Hobkin has the details above.
     const spoken = session.startOptions?.brainMode ? `Agent "${title}" finished${hasQuestion ? ' and asks a question' : ''}.` : text
     this.enqueueDelivery(session, { kind: 'agent', id, text: spoken, transcriptText: spoken })
   }
@@ -1532,7 +1532,7 @@ export class VoiceBridge {
   }
 
   /**
-   * The user talked over hobkin, or pressed a control. Either stops its voice at once. What the user asked for keeps
+   * The user talked over Hobkin, or pressed a control. Either stops its voice at once. What the user asked for keeps
    * running, since talking is not cancelling: only `cancel` stops the work too.
    */
   private handleUserInterrupt(
@@ -1571,7 +1571,7 @@ export class VoiceBridge {
     if (!session.paused && session.live?.isReady) this.setPhase(session, working ? 'thinking' : 'listening')
   }
 
-  /** hobkin already has this request. The provider drops its open calls when the user talks over it, and that must not undo it. */
+  /** Hobkin already has this request. The provider drops its open calls when the user talks over it, and that must not undo it. */
   private handedOver(session: ActiveSession, id: string): boolean {
     return session.activeBrainId === id || session.watchedMainDelegations.has(id) || session.backgroundLookups.get(id)?.name === 'ask_companion'
   }
@@ -1801,7 +1801,7 @@ export class VoiceBridge {
       }
     }
 
-    // Without its own session, hobkin is reached through the main chat. The voice model never gets the tools instead.
+    // Without its own session, Hobkin is reached through the main chat. The voice model never gets the tools instead.
     const brainMode = !agent && this.options.createBrain !== undefined
     session.brainSession = brainSession
     if (brainMode) this.newMainChat(session)
@@ -2449,7 +2449,7 @@ export class VoiceBridge {
     return intel ? formatStepIntel(intel) : undefined
   }
 
-  /** hobkin gets the request: its own voice session, or the main chat when that could not start. */
+  /** Hobkin gets the request: its own voice session, or the main chat when that could not start. */
   private async askHobkin(session: ActiveSession, call: GeminiToolCall): Promise<void> {
     if (session.brainSession) return this.executeBrainThink(session, call)
     return this.executeCompanionDelegation(session, { ...call, args: { question: call.args.request } })
@@ -2612,7 +2612,7 @@ export class VoiceBridge {
       await this.askHobkin(session, call)
       return
     }
-    // Where the screen does not settle what the user meant, hobkin works it out. The voice model gets no second guess.
+    // Where the screen does not settle what the user meant, Hobkin works it out. The voice model gets no second guess.
     const place = channel && name === 'go_to' ? resolveVoicePlace(args, session.context, voiceScreenNamed) : null
     if (channel && ((name === 'go_to' && !place) || (name === 'review_step' && !session.context?.openReview))) {
       const said = [args.what, args.list, args.number, args.step].filter((part) => typeof part === 'string' || typeof part === 'number').join(' ')
@@ -2780,7 +2780,7 @@ export class VoiceBridge {
     }
 
     if (this.seat.reviewGet || this.seat.reviewMap) void this.contextReviewCache(session, reviewId)
-    // hobkin gets the step with each request. The voice model does not, or it would answer for hobkin.
+    // Hobkin gets the step with each request. The voice model does not, or it would answer for Hobkin.
     if (session.startOptions?.brainMode) return
 
     const focusKey = reviewState?.nodeId ?? reviewState?.focus?.[0] ?? ''

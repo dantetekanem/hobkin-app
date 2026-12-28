@@ -10,14 +10,14 @@ import { workFrom, workHandlers, type WorkApp } from '../src/work.ts'
 import { temporaryDirectory } from './support.ts'
 
 /*
- * The user's workload (053-work-control-room): set from the window through `work.workload`, kept by hobkin in its own
- * mode file, and published on the work state with what holds work mode, the outlook and hobkin's open allowance request.
+ * The user's workload (053-work-control-room): set from the window through `work.workload`, kept by Hobkin in its own
+ * mode file, and published on the work state with what holds work mode, the outlook and Hobkin's open allowance request.
  */
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
 
-/** Stands in for hobkin's application: its work actions are hobkin's own commands on the test's home. */
+/** Stands in for Hobkin's application: its work actions are Hobkin's own commands on the test's home. */
 function fakeHobkin(root: string) {
   const calls: unknown[][] = []
   const app: WorkApp = {
@@ -53,7 +53,7 @@ function nextTime(clock: string): string {
 }
 const modeFile = (root: string) => join(root, 'work', 'mode.json')
 
-test('the workload is set from the window, answered as it stands, and kept in hobkin\'s own file, so a new host reads it again', async (t) => {
+test('the workload is set from the window, answered as it stands, and kept in Hobkin\'s own file, so a new host reads it again', async (t) => {
   const root = temporaryDirectory(t)
   const { handlers, calls } = handlersOf(root)
 
@@ -68,7 +68,7 @@ test('the workload is set from the window, answered as it stands, and kept in ho
     reviewOnFinish: false,
     reviewPulls: 'none',
   }
-  assert.deepEqual((await stateOf(root)).workload, defaults, "hobkin's defaults for a home that set nothing")
+  assert.deepEqual((await stateOf(root)).workload, defaults, "Hobkin's defaults for a home that set nothing")
 
   const change = {
     changesADay: 3,
@@ -84,7 +84,7 @@ test('the workload is set from the window, answered as it stands, and kept in ho
   assert.deepEqual(set, { ok: true, value: expected })
   assert.deepEqual(calls, [['refresh']], 'the window hears of it at once')
   assert.deepEqual((await stateOf(root)).workload, expected)
-  // What a host started again reads: hobkin's file itself.
+  // What a host started again reads: Hobkin's file itself.
   assert.deepEqual(workloadOf(JSON.parse(readFileSync(modeFile(root), 'utf8'))), expected)
 
   // Any subset, and no cap and always are settings too.
@@ -124,12 +124,12 @@ test('work.workload takes only what it can keep, checked before anything is writ
     const secretLike = properties.filter((property) => /key|token|secret|password|credential/i.test(property))
     assert.deepEqual(secretLike, [], name)
   }
-  assert.equal(COMMANDS['work.workload'].hobkin, true, 'hobkin may set it, as it sets agents and tokens')
+  assert.equal(COMMANDS['work.workload'].hobkin, true, 'Hobkin may set it, as it sets agents and tokens')
   assert.equal('hobkin' in COMMANDS['work.allowance'], false, 'only the user raises today\'s tokens')
   assert.equal(checkArguments('work.allowance', { at: 'yesterday' }).ok, false)
 })
 
-test('the work state says what holds work mode and until when, with the outlook, from hobkin itself', async (t) => {
+test('the work state says what holds work mode and until when, with the outlook, from Hobkin itself', async (t) => {
   const root = temporaryDirectory(t)
   const { handlers } = handlersOf(root)
   assert.deepEqual((await stateOf(root)).holding, { kind: 'off', until: null, line: 'Work mode is off, so nothing starts by itself.' })
@@ -148,7 +148,7 @@ test('the work state says what holds work mode and until when, with the outlook,
   // The words that were there stay.
   assert.match(work.forecast ?? '', /^Next 8h: /)
 
-  // A hobkin older than these sends none of them, and the window draws without them.
+  // A Hobkin older than these sends none of them, and the window draws without them.
   const older = workFrom({ work: { enabled: true, agents: 2, agentsAllowed: 2, plan: [], projects: [] }, waiting: null })!
   assert.deepEqual(['workload', 'holding', 'outlook', 'allowance'].filter((field) => field in older), [])
 })
@@ -158,7 +158,7 @@ test("an open allowance request is on the work state, and the window's answer ad
   const { handlers, calls } = handlersOf(root)
   await runWorkCommand(root, ['start', temporaryDirectory(t)])
   const at = new Date().toISOString()
-  // As hobkin writes its request into its mode file once the day's tokens are spent.
+  // As Hobkin writes its request into its mode file once the day's tokens are spent.
   const asked = {
     day: new Date().toDateString(),
     at,
@@ -176,7 +176,7 @@ test("an open allowance request is on the work state, and the window's answer ad
 
   const raised = await runCommand(handlers, 'work.allowance', { at })
   assert.deepEqual(raised, { ok: true, value: { tokens: 200_000_000 } })
-  assert.deepEqual(calls, [['allow']], "hobkin's own work action answers it")
+  assert.deepEqual(calls, [['allow']], "Hobkin's own work action answers it")
   const after = await stateOf(root)
   assert.deepEqual([after.dailyTokens, after.allowance], [200_000_000, null])
 
@@ -187,14 +187,14 @@ test("an open allowance request is on the work state, and the window's answer ad
   assert.deepEqual(calls, [['allow']])
 })
 
-test('with a hobkin older than the workload, the host still answers: the state leaves the workload out and work.workload says this hobkin has none', async (t) => {
+test('with a Hobkin older than the workload, the host still answers: the state leaves the workload out and work.workload says this Hobkin has none', async (t) => {
   const root = temporaryDirectory(t)
   const { app, calls } = fakeHobkin(root)
-  // An older hobkin's store has no workload functions.
+  // An older Hobkin's store has no workload functions.
   const handlers = workHandlers({ app: () => app, root: () => root, workload: {} })
 
   const outcome = await runCommand(handlers, 'work.workload', { changesADay: 3 })
-  assert.deepEqual(outcome, { ok: false, error: { code: 'unavailable', message: 'This hobkin keeps no workload yet. Update hobkin to set it from here.' } })
+  assert.deepEqual(outcome, { ok: false, error: { code: 'unavailable', message: 'This Hobkin keeps no workload yet. Update Hobkin to set it from here.' } })
   assert.deepEqual(calls, [], 'nothing was written or refreshed')
   assert.equal(workFrom({ work: { enabled: false, agents: 2, agentsAllowed: 2, plan: [], projects: [] }, waiting: null })!.workload, undefined)
 })

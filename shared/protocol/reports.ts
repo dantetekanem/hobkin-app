@@ -1,6 +1,6 @@
 /**
- * The reports catch-up (069-report-catch-up): one short report hobkin writes over the unread reports no catch-up has
- * covered, daily and when they pile up. The settings live in hobkin's home; the host passes them on.
+ * The reports catch-up (069-report-catch-up): one short report Hobkin writes over the unread reports no catch-up has
+ * covered, daily and when they pile up. The settings live in Hobkin's home; the host passes them on.
  */
 export interface CatchUpState {
   /** The daily time, `HH:MM` local, or null when the daily catch-up is off. */
@@ -16,5 +16,5 @@ export interface CatchUpState {
   uncovered: number
 }
 
-/** A report's read state as hobkin sends it: read in the reader, counted by a catch-up, or neither when unread. */
+/** A report's read state as Hobkin sends it: read in the reader, counted by a catch-up, or neither when unread. */
 export type ReportReadState = 'read' | 'caught-up'

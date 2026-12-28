@@ -11,10 +11,10 @@ test('the heading says which triggers are on', () => {
   assert.equal(catchUpValue({ ...hobkin, pileUp: null }), 'Daily at 08:00')
   assert.equal(catchUpValue({ ...hobkin, daily: null }), 'At 8 unread')
   assert.equal(catchUpValue({ ...hobkin, daily: null, pileUp: null }), 'Off')
-  assert.equal(catchUpValue(SAMPLE_CATCH_UP), 'Daily at 08:00 and at 8 unread', "with no host the tile shows hobkin's defaults")
+  assert.equal(catchUpValue(SAMPLE_CATCH_UP), 'Daily at 08:00 and at 8 unread', "with no host the tile shows Hobkin's defaults")
 })
 
-test('a typed time and pile size are read as hobkin takes them, or not at all', () => {
+test('a typed time and pile size are read as Hobkin takes them, or not at all', () => {
   assert.equal(parseDaily('07:30'), '07:30')
   assert.equal(parseDaily('07:30:00'), '07:30', 'a time field that sends seconds')
   assert.equal(parseDaily('24:00'), null)
@@ -26,7 +26,7 @@ test('a typed time and pile size are read as hobkin takes them, or not at all', 
   assert.equal(parsePile('1001'), null)
 })
 
-test("the triggers read hobkin's settings, save each change, come back with the value they had and go back when hobkin refuses", async (t) => {
+test("the triggers read Hobkin's settings, save each change, come back with the value they had and go back when Hobkin refuses", async (t) => {
   const calls: unknown[] = []
   let saved = { ...hobkin }
   let refuse = false
@@ -60,6 +60,6 @@ test("the triggers read hobkin's settings, save each change, come back with the 
   const changing = useCatchUp.getState().change({ daily: '09:00' })
   assert.equal(useCatchUp.getState().state?.daily, '09:00', 'the row moves at once')
   await changing
-  assert.equal(useCatchUp.getState().state?.daily, '07:15', 'and goes back when hobkin did not save it')
+  assert.equal(useCatchUp.getState().state?.daily, '07:15', 'and goes back when Hobkin did not save it')
   assert.equal(useCatchUp.getState().problem, 'Not saved: The daily time is HH:MM, such as 08:00.')
 })

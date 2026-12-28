@@ -1,8 +1,8 @@
 import { efforts } from './schedules.mjs';
 
 /**
- * The tiers hobkin delegates by: a job names the tier its work needs, and may name one of its models (`agent-choices/models.mjs`). A tier is a model and an effort
- * the user picks, kept in `config.json` under `tiers`. One that is not set follows a model hobkin already has: `fast`
+ * The tiers Hobkin delegates by: a job names the tier its work needs, and may name one of its models (`agent-choices/models.mjs`). A tier is a model and an effort
+ * the user picks, kept in `config.json` under `tiers`. One that is not set follows a model Hobkin already has: `fast`
  * the checks model, since it collects and searches, and the others the chat model, since they write what gets merged.
  */
 export const tierNames = ['fast', 'mid', 'high', 'max'];

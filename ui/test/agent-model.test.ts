@@ -13,7 +13,7 @@ const choices = [astra, opus, claudeCodeOpus]
 /** What every tier runs with in these tests. */
 const tierModel = () => ({ model: astra.id, effort: 'xhigh' as const })
 
-/** A durable hobkin on `engine`, between turns, or working on its turn `t1`. */
+/** A durable Hobkin on `engine`, between turns, or working on its turn `t1`. */
 function hobkin(engine: HobkinEngine, state: DurableMark['state'] = 'waiting') {
   const durable: DurableMark = { id: 'h1', state, run: state === 'working' ? 't1' : null, unseen: false, engine, cwd: '/projects/h1' }
   return { id: 'hobkin:h1', tier: 'mid' as const, durable }
@@ -33,14 +33,14 @@ test('the pill names the tier from the agent’s record while it works on what t
 
   assert.equal(agentTierOf(session, { tier: 'high' }, TIERS.high, byTier), 'high')
   assert.equal(tierWords('high'), 'High tier')
-  // Moved to what Max runs with, from the pill, it runs on Max: hobkin keeps the tier it started on.
+  // Moved to what Max runs with, from the pill, it runs on Max: Hobkin keeps the tier it started on.
   assert.equal(agentTierOf(session, { tier: 'high' }, TIERS.max, byTier), 'max')
   // On a model no tier runs with, it runs on a model of its own.
   assert.equal(agentTierOf(session, { tier: 'high' }, { model: opus.id, effort: 'low' }, byTier), null)
   // What it works on, or what its tier runs with, not known yet: its record stands.
   assert.equal(agentTierOf(session, { tier: 'high' }, { model: null, effort: null }, byTier), 'high')
   assert.equal(agentTierOf(session, { tier: 'high' }, TIERS.max, () => ({ model: null, effort: null })), 'high')
-  // On Claude Code its model is never a tier's, and hobkin cannot change it: its record stands.
+  // On Claude Code its model is never a tier's, and Hobkin cannot change it: its record stands.
   assert.equal(agentTierOf({ ...session, onClaudeCode: true }, { tier: 'high' }, { model: 'claude-code/opus', effort: null }, byTier), 'high')
 })
 
@@ -52,7 +52,7 @@ test('an agent with no tier on record never reads as one, and a sample agent rea
   assert.equal(agentTierOf({ tier: 'max' }, undefined, TIERS.max, byTier), 'max')
 })
 
-test('a durable hobkin runs on its tier engine, or on the tier whose model and level its Pi engine has', () => {
+test('a durable Hobkin runs on its tier engine, or on the tier whose model and level its Pi engine has', () => {
   assert.equal(agentTierOf(hobkin({ kind: 'tier', tier: 'high' }), undefined, TIERS.high, byTier), 'high')
   // A tier chosen from the pill is saved as that tier's model and level.
   assert.equal(agentTierOf(hobkin({ kind: 'pi', model: opus.id, effort: 'high' }), undefined, TIERS.max, byTier), 'max')
@@ -96,7 +96,7 @@ test("a run works on its own model, and on none when the host names none", () =>
   assert.deepEqual(agentModelOf(run, undefined, tierModel), { model: astra.id, effort: 'xhigh' })
 })
 
-test("a durable hobkin works on its engine's model, and on a tier its turn's or the tier's", () => {
+test("a durable Hobkin works on its engine's model, and on a tier its turn's or the tier's", () => {
   assert.deepEqual(agentModelOf(hobkin({ kind: 'pi', model: opus.id, effort: 'low' }), undefined, tierModel), { model: opus.id, effort: 'low' })
   assert.deepEqual(agentModelOf(hobkin({ kind: 'claude', model: 'opus', effort: 'high' }), undefined, tierModel), { model: 'claude-code/opus', effort: 'high' })
   assert.deepEqual(agentModelOf(hobkin({ kind: 'claude' }), undefined, tierModel), { model: 'claude-code/default', effort: null })
@@ -112,7 +112,7 @@ test("a durable hobkin works on its engine's model, and on a tier its turn's or 
   assert.deepEqual(agentModelOf(hobkin({ kind: 'tier', tier: 'high', effort: 'high' }), undefined, tierModel), { model: astra.id, effort: 'high' })
 })
 
-test('a working run changes by its run, a durable hobkin by its id, and a waiting run not at all', () => {
+test('a working run changes by its run, a durable Hobkin by its id, and a waiting run not at all', () => {
   assert.deepEqual(changeTarget({ id: 'r1' }), { target: { agent: 'r1' } })
   assert.deepEqual(changeTarget(hobkin({ kind: 'tier', tier: 'mid' })), { target: { hobkin: 'h1' } })
   assert.ok('why' in changeTarget({ id: 'r3', waits: { until: '2026-11-25T07:00:00Z' } }))

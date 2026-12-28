@@ -2,15 +2,15 @@ import { expect, test } from 'bun:test'
 import { mkdtempSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-// @ts-expect-error hobkin CLI modules are plain ESM without .d.ts declarations
+// @ts-expect-error Hobkin CLI modules are plain ESM without .d.ts declarations
 import { initialize } from '../../../packages/hobkin/src/cli/config.mjs'
-// @ts-expect-error hobkin CLI modules are plain ESM without .d.ts declarations
+// @ts-expect-error Hobkin CLI modules are plain ESM without .d.ts declarations
 import { HobkinApplication } from '../../../packages/hobkin/src/cli/application.mjs'
-// @ts-expect-error hobkin CLI modules are plain ESM without .d.ts declarations
+// @ts-expect-error Hobkin CLI modules are plain ESM without .d.ts declarations
 import { readReport } from '../../../packages/hobkin/src/cli/reports.mjs'
-// @ts-expect-error hobkin test helpers are plain ESM without .d.ts declarations
+// @ts-expect-error Hobkin test helpers are plain ESM without .d.ts declarations
 import { removeAfterTests } from '../../../packages/hobkin/test/helpers/fixture-home.mjs'
-// @ts-expect-error hobkin test helpers are plain ESM without .d.ts declarations
+// @ts-expect-error Hobkin test helpers are plain ESM without .d.ts declarations
 import { fakePi } from '../../../packages/hobkin/test/helpers/pi-session.mjs'
 import hostFactory from '../host.ts'
 import type { Screen } from '../contract.ts'

@@ -32,7 +32,7 @@ test('antigravitySkillsSection inherits Hobkin + enabled Pi skills, follows syml
     mkdirSync(join(root, 'skills'), { recursive: true })
     symlinkSync(haDir, join(root, 'skills', 'home-assistant-manager'))
 
-    // Pi personal skills: direct, symlinked, nested synced/, disabled, disable-model-invocation, external hobkin, duplicate herdr.
+    // Pi personal skills: direct, symlinked, nested synced/, disabled, disable-model-invocation, external Hobkin, duplicate herdr.
     writeSkill(join(agentDir, 'skills', 'write-swift'), '---\nname: write-swift\ndescription: Modern Swift guidelines\n---\n')
     const railsDir = join(external, 'rails-engineer')
     writeSkill(railsDir, '---\nname: rails-engineer\ndescription: "Build Rails apps cleanly"\n---\n')

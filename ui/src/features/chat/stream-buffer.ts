@@ -17,7 +17,7 @@ const MARKERS = /^(?:\s*(?:>|[-*+](?=\s)|\d{1,9}[.)](?=\s)|#{1,6}(?=\s)|\[[ xX]\
 const SPACE = /\s/
 const PUNCTUATION = /[\p{P}\p{S}]/u
 
-/** What hobkin draws as a card, not as code: its words are data, and drawn half-written they would be a broken card. */
+/** What Hobkin draws as a card, not as code: its words are data, and drawn half-written they would be a broken card. */
 const CARD_FENCE = /^\s*hobkin-(?:pet|files|project)(?:\s|$)/
 
 /** Quote marks and indentation before a line's own text, as a code block in a quote has them. */

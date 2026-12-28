@@ -69,7 +69,7 @@ export function retirePickUp(root, now = Date.now()) {
   }
 }
 
-/** Carries out the answer, and only code calls this: the keys come from the decision hobkin filed. */
+/** Carries out the answer, and only code calls this: the keys come from the decision Hobkin filed. */
 export function answerPickUp(root, value, keys) {
   if (value === 'auto') {
     chooseAutoPick(root, true);

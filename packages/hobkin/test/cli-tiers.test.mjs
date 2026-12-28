@@ -20,13 +20,13 @@ test('a tier that is not set follows the checks model when it is fast, and the c
   }
 });
 
-test('a job that names no tier, or one hobkin does not have, is ordinary work: mid', () => {
+test('a job that names no tier, or one Hobkin does not have, is ordinary work: mid', () => {
   assert.equal(tierBinding(config).tier, 'mid');
   assert.equal(tierBinding(config, 'huge').tier, 'mid');
   assert.deepEqual(tierNames, ['fast', 'mid', 'high', 'max']);
 });
 
-test('tiers in the configuration are a model and an effort for each name hobkin has, and nothing else', () => {
+test('tiers in the configuration are a model and an effort for each name Hobkin has, and nothing else', () => {
   assert.equal(validateTiers(undefined), undefined);
   const tiers = { fast: { model: 'p/quick', effort: 'low' }, high: null };
   assert.equal(validateTiers(tiers), tiers);

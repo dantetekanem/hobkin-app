@@ -35,7 +35,7 @@ const DEFAULT_MAX_BYTES = 20_480
 const MAX_FRONTMATTER_READ = 8192
 const MAX_DESC_CHARS = 140
 const MAX_WALK_DEPTH = 4
-// `durable.md` explicitly tells durable hobkins never to load the external `hobkin` skill.
+// `durable.md` explicitly tells durable Hobkins never to load the external `hobkin` skill.
 const ALWAYS_EXCLUDED_NAMES = new Set(['hobkin'])
 
 const realOrSame = (path: string): string => {

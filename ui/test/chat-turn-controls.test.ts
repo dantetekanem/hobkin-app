@@ -25,7 +25,7 @@ mock.method(HostConnection.prototype, 'start', () => {
 /** Each command the store sent, with a way to answer it. */
 const sent: { name: string; args: Record<string, unknown>; answer: (value: unknown) => void; refuse: (error: Error) => void }[] = []
 mock.method(HostConnection.prototype, 'command', (name: string, args: Record<string, unknown> = {}) =>
-  // The list of commands is asked for each time hobkin opens, and has nothing to do with these keys.
+  // The list of commands is asked for each time Hobkin opens, and has nothing to do with these keys.
   name === 'slash.list' ? Promise.resolve({ commands: [] }) : new Promise((answer, refuse) => sent.push({ name, args, answer, refuse })))
 const { hostStore } = await import('../src/lib/host/client.ts')
 const { applyHostMessage } = await import('../src/lib/host/state.ts')
@@ -44,7 +44,7 @@ const receive = (message: HostMessage) => hostStore.setState((state) => applyHos
 const settle = () => new Promise((resolve) => setImmediate(resolve))
 const turn: StopControlTarget = { kind: 'main', runId: 'turn:A', parentId: null, rootId: 'turn:A', label: 'Main conversation', canStop: true, canForce: true }
 
-/** hobkin live, working on a turn of the main chat or idle. */
+/** Hobkin live, working on a turn of the main chat or idle. */
 function hobkin({ working, mainStopped = null }: { working: boolean; mainStopped?: string | null }) {
   receive({ type: 'hello', protocol: 1, home: '/fake/home', model: 'live', models: null, viewState: null, owner: { state: 'live', limits: { images: 4, imageBytes: 1 } }, signIn: { status: 'signed-in' } })
   receive({ type: 'state', rev: rev++, reset: true, set: { busy: working, mainStopped, stopControls: { home: '/fake/home', epoch: 'e1', targets: working ? [turn] : [] } }, messages: [{ op: 'reset', messages: [] }] })

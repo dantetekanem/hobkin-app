@@ -32,7 +32,7 @@ test('job activity travels as steps: the growing entry alone, never the whole ke
   assert.equal(first?.set?.jobActivity, undefined, 'not in the keys that change')
   assert.deepEqual(first?.activity, [{ op: 'reset', job: 'r1', entries: [...reads, said('9:0', 'I will')] }])
 
-  // hobkin rebuilds every entry on each refresh, many times a second while the agent writes.
+  // Hobkin rebuilds every entry on each refresh, many times a second while the agent writes.
   const growing = sync.update(facts({ r1: [...reads.map((entry) => ({ ...entry })), said('9:0', 'I will look')] }))
   assert.deepEqual(growing, { type: 'state', rev: 2, activity: [{ op: 'update', job: 'r1', entry: said('9:0', 'I will look') }] })
   assert.ok(JSON.stringify(growing).length < 300, 'a few words cost a few words')
@@ -48,7 +48,7 @@ test('a job the host keeps after it ended sends nothing more, and a job gone is 
   const facts = (jobActivity: Record<string, ActivityEntry[]>) => ({ owner, signIn, models: null, snapshot: keeper.keep({ jobActivity }) })
 
   sync.update(facts({ done: [said('1:0', 'Finished.')], r1: [said('2:0', 'Reading')] }))
-  // hobkin drops the ended job. The host keeps its last activity, as it was.
+  // Hobkin drops the ended job. The host keeps its last activity, as it was.
   assert.deepEqual(sync.update(facts({ r1: [said('2:0', 'Reading'), read('a', 'text')] }))?.activity, [{ op: 'append', job: 'r1', entries: [read('a', 'text')] }])
   assert.deepEqual(sync.update(facts({ r1: [said('2:0', 'Reading'), read('a', 'text')] })), null)
 
@@ -64,14 +64,14 @@ test('a new owner starts over with every job whole', () => {
   assert.deepEqual(message?.activity, [{ op: 'reset', job: 'r1', entries: [said('1:0', 'Hi')] }])
 })
 
-test('a run that ended keeps its spawned agents as hobkin last sent them, and a UI that connects later gets them whole', () => {
+test('a run that ended keeps its spawned agents as Hobkin last sent them, and a UI that connects later gets them whole', () => {
   const keeper = new ActivityKeeper()
   const sync = new StateSync({ owner, signIn, models: null })
   const facts = (snapshot: object) => ({ owner, signIn, models: null, snapshot: keeper.keep(snapshot) })
   const scout = { name: 'scout', role: 'read', state: 'running', startedAt: 1 } as const
 
   assert.deepEqual(sync.update(facts({ jobActivity: { r1: [] }, jobChildren: { r1: [scout] } }))?.set?.jobChildren, { r1: [scout] })
-  // hobkin publishes an ended run once more, with what never reported marked stopped, then drops it.
+  // Hobkin publishes an ended run once more, with what never reported marked stopped, then drops it.
   sync.update(facts({ jobActivity: { r1: [] }, jobChildren: { r1: [{ ...scout, state: 'stopped' }] } }))
   assert.equal(sync.update(facts({ jobActivity: {}, jobChildren: {} })), null, 'the ended run stands as it was sent')
   assert.deepEqual(sync.full().set?.jobChildren, { r1: [{ ...scout, state: 'stopped' }] })
@@ -124,7 +124,7 @@ test('helper rows that did not change keep their lists, so a publish with nothin
   const keeper = new ActivityKeeper()
   const sync = new StateSync({ owner, signIn, models: null })
   const row = (state: RunChild['state']): RunChild => ({ id: 'h', parentId: 'r', rootId: 'r', depth: 1, name: 'scout', state })
-  // hobkin copies every helper row on each publish.
+  // Hobkin copies every helper row on each publish.
   const published = (state: RunChild['state']) => keeper.keep({ jobActivity: { r: [] }, jobChildren: { r: [row(state)] }, mainChildren: [row(state)] })
   const first = published('running')
   sync.update({ owner, signIn, models: null, snapshot: first })
@@ -137,7 +137,7 @@ test('helper rows that did not change keep their lists, so a publish with nothin
   assert.notEqual(moved.jobChildren, first.jobChildren)
   assert.deepEqual(sync.update({ owner, signIn, models: null, snapshot: moved })?.set, { jobChildren: { r: [row('completed')] }, mainChildren: [row('completed')] })
 
-  // A run still writing whose helpers hobkin no longer lists keeps them as last known, and they stay the same list.
+  // A run still writing whose helpers Hobkin no longer lists keeps them as last known, and they stay the same list.
   const gone = () => keeper.keep({ jobActivity: { r: [] }, jobChildren: {} })
   const known = gone()
   assert.deepEqual(known.jobChildren, { r: [row('completed')] })

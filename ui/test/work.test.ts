@@ -38,7 +38,7 @@ test('work mode comes with state messages, and goes when the host says it has no
   assert.equal(state.work, null, 'a reset without it means the host has none to show')
 })
 
-test("each action of the screen is one of hobkin's work actions, at the commit its card showed", () => {
+test("each action of the screen is one of Hobkin's work actions, at the commit its card showed", () => {
   const work = sampleWork()
   const ready = work.finished.find(({ name }) => name === 'merge')!
   const change = ready.changes[0]!
@@ -66,7 +66,7 @@ test("each action of the screen is one of hobkin's work actions, at the commit i
   })
 })
 
-test('the sample answers as hobkin would: a refused merge keeps its card, and a group says how each row went', () => {
+test('the sample answers as Hobkin would: a refused merge keeps its card, and a group says how each row went', () => {
   const work = sampleWork()
   const all = work.finished.flatMap(({ changes }) => changes)
   const moved = all.find(({ key }) => key === 'storefront:4c9e21')!
@@ -92,7 +92,7 @@ test('the main project list is the tracked ones by priority, and discovery holds
   const base = sampleWork().projects[0]!
   const make = (slug: string, state: typeof base.state, priority: typeof base.priority, paused = false) => ({ ...base, slug, name: slug, state, priority, paused })
   const all = [make('a', 'skipped', 'P0'), make('b', 'chosen', 'P2'), make('c', 'proposed', 'P1'), make('d', 'chosen', 'P0', true), make('e', 'dropped', 'P0'), make('f', 'chosen', 'P2'), make('g', 'proposed', 'P3')]
-  assert.deepEqual(trackedProjects(all).map(({ slug }) => slug), ['d', 'b', 'f'], 'paused stays, by priority, ties in hobkin order')
+  assert.deepEqual(trackedProjects(all).map(({ slug }) => slug), ['d', 'b', 'f'], 'paused stays, by priority, ties in Hobkin order')
   assert.deepEqual(discoverableProjects(all).map(({ slug }) => slug), ['c', 'g', 'a', 'e'])
   assert.deepEqual(all.map(({ slug }) => slug), ['a', 'b', 'c', 'd', 'e', 'f', 'g'], 'the input is left as it was')
 })

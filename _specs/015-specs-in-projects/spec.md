@@ -1,28 +1,28 @@
 ---
 {
   "id": "015-specs-in-projects",
-  "title": "Specs in every project hobkin changes",
+  "title": "Specs in every project Hobkin changes",
   "kind": "work",
   "status": "draft",
   "depends": ["005-review-model"],
   "updated": "2026-11-09"
 }
 ---
-# Specs in every project hobkin changes
+# Specs in every project Hobkin changes
 
 ## Outcome
 
-When a hobkin agent takes an item, it writes the spec first: what will be true, how it will be proven, and the steps. The spec travels on the branch with the code. Change Review then has a real spec to read, with acceptance lines wired to the tests that prove them.
+When a Hobkin agent takes an item, it writes the spec first: what will be true, how it will be proven, and the steps. The spec travels on the branch with the code. Change Review then has a real spec to read, with acceptance lines wired to the tests that prove them.
 
 ## Decisions
 
-- This is a change to hobkin's work prompts (`src/prompts/work-do.md`), made on the `client-host` branch.
+- This is a change to Hobkin's work prompts (`src/prompts/work-do.md`), made on the `client-host` branch.
 - The agent writes `_specs/<item id>-<slug>/spec.md` in the project, in the format of `_specs/README.md`, before it changes code. The folder name is the branch name after `hobkin/`.
 - If the project has no `_specs/README.md`, the agent adds it in the same change, so the convention is explained where it is used.
 - The agent checks a step's box when its proof passes and starts the commit subject with the step id.
 - The item's `proof` text stays. It now names the Proof lines it ran.
-- A project can turn specs off with one line in its `directions.md`. hobkin then works as it does today, and Change Review says the change has no spec.
-- hobkin does not make a missing or weak spec block a merge. Change Review shows unproven acceptance lines, and the user decides.
+- A project can turn specs off with one line in its `directions.md`. Hobkin then works as it does today, and Change Review says the change has no spec.
+- Hobkin does not make a missing or weak spec block a merge. Change Review shows unproven acceptance lines, and the user decides.
 
 ## Out of scope
 
@@ -40,17 +40,17 @@ When a hobkin agent takes an item, it writes the spec first: what will be true, 
 
 ## Proof
 
-- A1. `test/cli-work-spec.test.mjs` (in hobkin) › "a do run writes a spec that parses"
-- A2. `test/cli-work-spec.test.mjs` (in hobkin) › "every acceptance line names an existing test"
-- A3. `test/cli-work-spec.test.mjs` (in hobkin) › "checked steps match commit subjects"
-- A4. `test/cli-work-spec.test.mjs` (in hobkin) › "directions can turn specs off"
+- A1. `test/cli-work-spec.test.mjs` (in Hobkin) › "a do run writes a spec that parses"
+- A2. `test/cli-work-spec.test.mjs` (in Hobkin) › "every acceptance line names an existing test"
+- A3. `test/cli-work-spec.test.mjs` (in Hobkin) › "checked steps match commit subjects"
+- A4. `test/cli-work-spec.test.mjs` (in Hobkin) › "directions can turn specs off"
 - A5. check: run work mode on a sample project in the development home and open the finished change.
-- A6. `test/cli-work-spec.test.mjs` (in hobkin) › "an unproven line stays unchecked and is reported"
+- A6. `test/cli-work-spec.test.mjs` (in Hobkin) › "an unproven line stays unchecked and is reported"
 
 ## Steps
 
-- [ ] S1 (A1, A2, A3, A6). hobkin: the work prompt, with a scripted-model test for the contract.
-- [ ] S2 (A4). hobkin: the opt-out read from `directions.md`.
+- [ ] S1 (A1, A2, A3, A6). Hobkin: the work prompt, with a scripted-model test for the contract.
+- [ ] S2 (A4). Hobkin: the opt-out read from `directions.md`.
 - [ ] S3 (A5). Client: a full run in the development home through to Change Review.
 
 ## Formal evidence (partial)

@@ -32,13 +32,13 @@ function world(overrides: GuideRuntime = {}) {
   return { calls, refreshed, handlers: make(runtime), without: make({}) }
 }
 
-test("a read passes hobkin's guide through", async () => {
+test("a read passes Hobkin's guide through", async () => {
   const { handlers, calls } = world()
   assert.deepEqual(await runCommand(handlers, 'work.guide.read', { slug: 'storefront' }), { ok: true, value: guide })
   assert.deepEqual(calls, ['read /root storefront'])
 })
 
-test("a read passes hobkin's refusal on in its words", async () => {
+test("a read passes Hobkin's refusal on in its words", async () => {
   const { handlers } = world({
     readRunGuide: () => {
       throw Error('A goal has no run guide.')
@@ -47,14 +47,14 @@ test("a read passes hobkin's refusal on in its words", async () => {
   assert.deepEqual(await runCommand(handlers, 'work.guide.read', { slug: 'notes' }), { ok: false, error: { code: 'failed', message: 'A goal has no run guide.' } })
 })
 
-test("a write passes hobkin's line on and reads hobkin again", async () => {
+test("a write passes Hobkin's line on and reads Hobkin again", async () => {
   const { handlers, calls, refreshed } = world()
   assert.deepEqual(await runCommand(handlers, 'work.guide.write', { slug: 'storefront' }), { ok: true, value: { message: 'Filed a guide look for storefront.' } })
   assert.deepEqual(calls, ['request /root storefront'])
   assert.deepEqual(refreshed, ['refresh'])
 })
 
-test("a write passes hobkin's refusal on in its words, and refreshes nothing", async () => {
+test("a write passes Hobkin's refusal on in its words, and refreshes nothing", async () => {
   const { handlers, refreshed } = world({
     requestRunGuide: () => {
       throw Error('storefront is not taken.')
@@ -64,14 +64,14 @@ test("a write passes hobkin's refusal on in its words, and refreshes nothing", a
   assert.deepEqual(refreshed, [])
 })
 
-test('a hobkin without the functions answers unavailable for both', async () => {
+test('a Hobkin without the functions answers unavailable for both', async () => {
   const { without } = world()
-  const unavailable = { ok: false, error: { code: 'unavailable', message: 'This hobkin cannot keep run guides yet. Update hobkin.' } }
+  const unavailable = { ok: false, error: { code: 'unavailable', message: 'This Hobkin cannot keep run guides yet. Update Hobkin.' } }
   assert.deepEqual(await runCommand(without, 'work.guide.read', { slug: 'storefront' }), unavailable)
   assert.deepEqual(await runCommand(without, 'work.guide.write', { slug: 'storefront' }), unavailable)
 })
 
-test("hobkin's client tool lists both and runs them through the host", async () => {
+test("Hobkin's client tool lists both and runs them through the host", async () => {
   const { handlers } = world()
   const tool = createClientTool({ run: (name, args) => runCommand(handlers, name, args) })
   const listed = ((await tool.execute('1', { action: 'list' })).details as { name: string }[]).map((command) => command.name)

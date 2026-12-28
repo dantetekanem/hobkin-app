@@ -9,7 +9,7 @@ const filed = (state: string, pr: string | null = null): IssueWork => ({ slug: '
 const card = (group: FinishedGroupName): WorkPlace => ({ on: 'card', group })
 const CARD = '[data-change="storefront:caa304"]'
 
-test("a filed issue's chip says what its hobkin item waits on, and leads to where the user can act on it", () => {
+test("a filed issue's chip says what its Hobkin item waits on, and leads to where the user can act on it", () => {
   // Every finished state reads the same at the same card.
   const chipsAt = (place: WorkPlace) => ['branch', 'pr', 'waiting'].map((state) => issueChip(filed(state), place))
   const leadsToCard = (label: string) => ({ label, tone: 'warn', target: CARD })
@@ -44,7 +44,7 @@ test('the other states say where the item stands, and a queued one opens its row
     open: 'In queue',
     stuck: 'In queue',
     doing: 'Working',
-    // A merge is the work done: hobkin closes the issue as it merges.
+    // A merge is the work done: Hobkin closes the issue as it merges.
     merged: 'Done',
     done: 'Done',
     declined: 'Declined',
@@ -70,9 +70,9 @@ test('an issue whose work is finished can be worked on again: the one action onc
   const again = (state: string) => workAgain(filed(state))
 
   for (const state of ['merged', 'done', 'declined', 'dropped']) assert.equal(again(state), 'action', state)
-  // On a branch or in a PR its chip leads to the yes it waits for; hobkin still takes a follow-up.
+  // On a branch or in a PR its chip leads to the yes it waits for; Hobkin still takes a follow-up.
   for (const state of ['branch', 'pr']) assert.equal(again(state), 'menu', state)
-  // hobkin refuses while the work is in the queue, running or waiting, so the row never offers it then.
+  // Hobkin refuses while the work is in the queue, running or waiting, so the row never offers it then.
   for (const state of ['open', 'stuck', 'doing', 'waiting', 'noted']) assert.equal(again(state), null, state)
   assert.equal(workAgain(null), null, 'with nothing filed it is Add to queue')
 })
@@ -81,7 +81,7 @@ test("an issue's menu holds everything its row can do, filing or working on it a
   const menu = (work: IssueWork | null, rest: { added?: boolean; onWork?: boolean; pr?: boolean } = {}) => issueMenu(work, { added: false, onWork: false, pr: false, ...rest })
 
   assert.deepEqual(menu(null), ['add', 'github', 'close'])
-  assert.deepEqual(menu(null, { added: true }), ['github', 'close'], 'just added, before the host says which item hobkin filed')
+  assert.deepEqual(menu(null, { added: true }), ['github', 'close'], 'just added, before the host says which item Hobkin filed')
   assert.deepEqual(menu(filed('merged'), { pr: true }), ['again', 'pr', 'github', 'close'])
   assert.deepEqual(menu(filed('pr'), { onWork: true, pr: true }), ['again', 'work', 'pr', 'github', 'close'])
   assert.deepEqual(menu(filed('doing'), { onWork: true }), ['work', 'github', 'close'])

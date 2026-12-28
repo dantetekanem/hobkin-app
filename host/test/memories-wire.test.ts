@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { toWire } from '../src/state-sync.ts'
 
-// The quiet lines hobkin posts when an agent changes a memory (057-shared-memory), on their way to the window. Invented.
+// The quiet lines Hobkin posts when an agent changes a memory (057-shared-memory), on their way to the window. Invented.
 const NOTED = { id: 'notice:memory-1', role: 'notice', tone: 'quiet', content: 'Remembered from Claude Code: Lives in Lisbon', memory: { change: 'chg-1', name: 'lives-in-lisbon', did: 'added' } }
 const PLAIN = { id: 'notice:2', role: 'notice', tone: 'quiet', content: 'Noted from Claude Code: the user lives in Lisbon' }
 

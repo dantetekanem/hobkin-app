@@ -16,7 +16,7 @@ A production build makes an app and DMG for Apple silicon Macs on macOS 14 or ne
 
 ## Decisions
 
-- The app carries its host, hobkin's runtime (`packages/hobkin`), Pi and the official Bun pinned by `engines.bun`.
+- The app carries its host, Hobkin's runtime (`packages/hobkin`), Pi and the official Bun pinned by `engines.bun`.
 - A release build opens `~/.hobkin`. `HOBKIN_CLIENT_HOME` points it elsewhere.
 - `BUILD_CHIPS` in `scripts/package/feed.ts` selects Apple silicon only. The DMG is `hobkin-macos-arm-<version>.dmg`. The updater reads `darwin-aarch64` from `latest.json` and downloads `hobkin-<version>-aarch64.app.tar.gz`. Prior Intel artifacts may remain on disk but are not gathered or advertised.
 - Builds come from commits, never from the working folder. `scripts/package/build.ts` exports the commit with `git archive`, installs its packages from frozen Bun lockfiles offline, and runs that commit's own `stage.ts`, `sign.ts`, `check.ts` and `tauri build`.
@@ -31,7 +31,7 @@ A production build makes an app and DMG for Apple silicon Macs on macOS 14 or ne
 - `release.ts` uploads nothing. It writes the files and `notes.md` to `dist/release/` and prints the `gh release create` command that publishes them. gh uploads the assets to a draft and publishes it once they are all there, so no app reads a feed whose archives are missing.
 - The repository is private today. Until it is public, the endpoint and every asset link need a GitHub sign-in, so installed apps find no update, and the DMG links work only for people with access to the repository.
 - The old download route, `https://api.hobkin.dev/downloads/`, was removed on 2026-11-26. Installed 0.1.19 apps poll `https://api.hobkin.dev/downloads/latest.json`, so they will find no update, and their users download a new DMG once. Each installed app has its endpoint compiled in, so a later move away from GitHub must keep `latest.json` answering at the GitHub endpoint, or redirect it, until the apps that poll it have updated.
-- hobkin's TLAPS setup downloads tlapm's 1.6.0-pre build, which upstream rebuilds in place. The build of 2026-11-26 is kept as a pre-release of this repository (see "TLAPS on GitHub"). `packages/hobkin/src/cli/proof/tools.mjs` keeps the upstream link until the repository is public and that release exists.
+- Hobkin's TLAPS setup downloads tlapm's 1.6.0-pre build, which upstream rebuilds in place. The build of 2026-11-26 is kept as a pre-release of this repository (see "TLAPS on GitHub"). `packages/hobkin/src/cli/proof/tools.mjs` keeps the upstream link until the repository is public and that release exists.
 
 ## Out of scope
 
@@ -115,7 +115,7 @@ bun scripts/package/release.ts "What changed."
 `release.ts` ends with the command that publishes the release, to run from the repository folder, such as:
 
 ```
-gh release create v<version> --repo dantetekanem/hobkin-app --target <commit> --title 'hobkin <version>' --notes-file dist/release/notes.md --latest dist/release/hobkin-macos-arm-<version>.dmg dist/release/hobkin-<version>-aarch64.app.tar.gz dist/release/latest.json
+gh release create v<version> --repo dantetekanem/hobkin-app --target <commit> --title 'Hobkin <version>' --notes-file dist/release/notes.md --latest dist/release/hobkin-macos-arm-<version>.dmg dist/release/hobkin-<version>-aarch64.app.tar.gz dist/release/latest.json
 ```
 
 The Apple ID route takes `APPLE_ID`, `APPLE_PASSWORD` (an app-specific password) and `APPLE_TEAM_ID` in place of the three `APPLE_API_*` variables.
@@ -128,7 +128,7 @@ The file is `tlapm-1.6.0-pre-arm64-darwin.tar.gz`, 40986905 bytes, sha256 `c82b5
 curl -fLO https://github.com/tlaplus/tlapm/releases/download/1.6.0-pre/tlapm-1.6.0-pre-arm64-darwin.tar.gz
 shasum -a 256 tlapm-1.6.0-pre-arm64-darwin.tar.gz   # c82b5edf853359bf20fb0d7c177ac89b040939f9f829d4eaaf923f79c81a3826
 stat -f %z tlapm-1.6.0-pre-arm64-darwin.tar.gz        # 40986905
-gh release create tlaps-1.6.0-pre-2026-11-26 --repo dantetekanem/hobkin-app --prerelease --latest=false --title 'TLAPS 1.6.0-pre, build of 2026-11-26' --notes 'tlapm 1.6.0-pre for Apple silicon, as https://github.com/tlaplus/tlapm/releases/tag/1.6.0-pre published it on 2026-11-26. hobkin checks its sha256 before it installs it.' tlapm-1.6.0-pre-arm64-darwin.tar.gz
+gh release create tlaps-1.6.0-pre-2026-11-26 --repo dantetekanem/hobkin-app --prerelease --latest=false --title 'TLAPS 1.6.0-pre, build of 2026-11-26' --notes 'tlapm 1.6.0-pre for Apple silicon, as https://github.com/tlaplus/tlapm/releases/tag/1.6.0-pre published it on 2026-11-26. Hobkin checks its sha256 before it installs it.' tlapm-1.6.0-pre-arm64-darwin.tar.gz
 ```
 
 Its link is then `https://github.com/dantetekanem/hobkin-app/releases/download/tlaps-1.6.0-pre-2026-11-26/tlapm-1.6.0-pre-arm64-darwin.tar.gz`.

@@ -81,7 +81,7 @@ test('ChatAvatar shows the total listed agents count badge near the pet when 4 o
       assert.ok(six, 'shown when 4 or more agents are listed')
       assert.equal(six.attributes['data-running-hobkins-count'], '6')
       assert.equal(six.textContent, '6')
-      assert.equal(pet.attributes['aria-label'], 'hobkin, 6 agents')
+      assert.equal(pet.attributes['aria-label'], 'Hobkin, 6 agents')
       assert.ok('data-mood' in (pet.firstChild?.attributes ?? {}), 'Hob remains the first child')
 
       // 6 working + 3 waiting + 1 running job = 10 listed -> updates to 10.
@@ -109,7 +109,7 @@ test('ChatAvatar shows the total listed agents count badge near the pet when 4 o
       }
       await view.change(() => setSnapshot(active))
       assert.equal(findBadge(pet)?.textContent, '10+5')
-      assert.equal(pet.attributes['aria-label'], 'hobkin, 10 agents, 5 active subagents')
+      assert.equal(pet.attributes['aria-label'], 'Hobkin, 10 agents, 5 active subagents')
       assert.equal(pet.attributes.title, '10 agents, 5 active subagents')
 
       await view.change(() => hostStore.setState({ snapshotReady: false }))
@@ -126,7 +126,7 @@ test('ChatAvatar shows the total listed agents count badge near the pet when 4 o
         jobChildren: active.jobChildren,
       }))
       assert.equal(findBadge(pet)?.textContent, '10+1')
-      assert.equal(pet.attributes['aria-label'], 'hobkin, 10 agents, 1 active subagent')
+      assert.equal(pet.attributes['aria-label'], 'Hobkin, 10 agents, 1 active subagent')
       await view.change(() => setSnapshot(listed))
       assert.equal(findBadge(pet)?.textContent, '10')
       assert.equal(pet.attributes.title, '10 agents')

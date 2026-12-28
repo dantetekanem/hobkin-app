@@ -41,7 +41,7 @@ export interface StateGraph {
   broken: boolean
   /** TLC dumped the graph. Without it, the graph is the counterexample alone. */
   dumped: boolean
-  /** Why there is no dump, in a sentence: hobkin's note, or a plain default. Null with a dump. */
+  /** Why there is no dump, in a sentence: Hobkin's note, or a plain default. Null with a dump. */
   why: string | null
   /** Distinct states in the whole model. */
   total: number
@@ -106,7 +106,7 @@ function push<Key, Value>(map: Map<Key, Value[]>, key: Key, value: Value) {
 
 const NO_DUMP = "TLC did not dump this model's graph."
 
-/** Why a run has no dump, as one sentence: hobkin's note, or the plain default. */
+/** Why a run has no dump, as one sentence: Hobkin's note, or the plain default. */
 function whyNoDump(note: string | undefined): string {
   const said = note?.trim()
   if (!said) return NO_DUMP

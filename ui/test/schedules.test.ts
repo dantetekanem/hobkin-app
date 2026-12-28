@@ -118,15 +118,15 @@ test('the main chat shows only the schedules it made, and a page shows only its 
   assert.deepEqual(schedulesIn(all, { kind: 'main' }).map(({ id }) => id), ['m'], 'an agent’s schedule shows on its page, not in the main chat')
   assert.deepEqual(schedulesIn(all, { kind: 'run', id: 'run-412' }).map(({ id }) => id), ['s1'])
   assert.deepEqual(schedulesIn(all, { kind: 'hobkin', id: 'hb1' }).map(({ id }) => id), ['h'])
-  assert.deepEqual(schedulesIn(all, { kind: 'hobkin', id: 'run-412' }), [], 'a hobkin is not a run of the same id')
+  assert.deepEqual(schedulesIn(all, { kind: 'hobkin', id: 'run-412' }), [], 'a Hobkin is not a run of the same id')
   assert.deepEqual(schedulesIn([{ id: 'nobody' }], { kind: 'main' }), [], 'one with no owner is no one’s, the main chat’s included')
   assert.deepEqual(schedulesIn([{ id: 'nobody' }], { kind: 'run', id: 'run-412' }), [])
 })
 
-test('an agent’s lines read its own schedules by the id the window names it with: a run, a durable hobkin, hobkin’s main agent', () => {
+test('an agent’s lines read its own schedules by the id the window names it with: a run, a durable Hobkin, Hobkin’s main agent', () => {
   assert.deepEqual(placeOfAgent('run-412'), { kind: 'run', id: 'run-412' })
-  assert.deepEqual(placeOfAgent('hobkin:abcd1234'), { kind: 'hobkin', id: 'abcd1234' }, 'every turn’s schedules are the hobkin’s (056 A13)')
-  assert.deepEqual(placeOfAgent('#main'), { kind: 'main' }, 'hobkin’s mind')
+  assert.deepEqual(placeOfAgent('hobkin:abcd1234'), { kind: 'hobkin', id: 'abcd1234' }, 'every turn’s schedules are the Hobkin’s (056 A13)')
+  assert.deepEqual(placeOfAgent('#main'), { kind: 'main' }, 'Hobkin’s mind')
 })
 
 test('the schedules line counts the live ones, as the other lines count theirs, and is not drawn with none live', () => {
@@ -151,7 +151,7 @@ test('a face in the agents list is lit while its agent keeps a live schedule, an
   assert.equal(faceRing([done, { ...done, id: 'c', state: 'cancelled' }, { ...done, id: 'f', state: 'failed' }], NOW), null, 'only ended ones')
 })
 
-test('each face is lit by its own agent’s schedules alone, a durable hobkin’s and a run’s alike, by the id the list names it with', () => {
+test('each face is lit by its own agent’s schedules alone, a durable Hobkin’s and a run’s alike, by the id the list names it with', () => {
   const all: AgentSchedule[] = [
     watch,
     { ...watch, id: 'h', owner: { kind: 'hobkin', id: 'abcd1234' } },
@@ -246,7 +246,7 @@ test('what a schedule does and whose it is', () => {
   assert.deepEqual(doesWords({ id: 'w', does: 'wake', note: 'Look at the deploy' }), { kind: 'wake', text: 'Look at the deploy' })
   assert.equal(ownerWords(watch), 'Ship 412')
   assert.equal(ownerWords({ id: 'm', owner: { kind: 'main' } }), 'hobkin')
-  assert.equal(ownerWords({ id: 'h', owner: { kind: 'hobkin', id: 'hb1' } }), 'a durable hobkin')
+  assert.equal(ownerWords({ id: 'h', owner: { kind: 'hobkin', id: 'hb1' } }), 'a durable Hobkin')
   assert.equal(ownerWords({ id: 'x' }), 'an agent')
 })
 
@@ -254,7 +254,7 @@ test('the sample schedules keep counting down: a repeating one that came due mov
   const sample = sampleSchedules(NOW)
   assert.ok(sample.some(({ owner }) => owner?.kind === 'main'), 'the main chat has its own')
   assert.ok(sample.some(({ owner }) => owner?.kind === 'run'), 'an agent has its own')
-  assert.ok(sample.some(({ owner }) => owner?.kind === 'hobkin'), 'a durable hobkin has its own')
+  assert.ok(sample.some(({ owner }) => owner?.kind === 'hobkin'), 'a durable Hobkin has its own')
   const later = NOW + 10 * MINUTE
   for (const schedule of rollSample(sample, later)) {
     if (schedule.state === 'waiting' && schedule.every) assert.ok(Date.parse(schedule.nextAt!) > later, `${schedule.id} is not overdue`)

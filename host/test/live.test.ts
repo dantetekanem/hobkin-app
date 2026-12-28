@@ -28,7 +28,7 @@ globalThis.fetch = async (input, init) => {
 const HERDR_PANE = { HERDR_ENV: '1', HERDR_WORKSPACE_ID: 'w-test', HERDR_TAB_ID: 't-test', HERDR_PANE_ID: 'p-test' }
 const reply = (view: Client['view'], text: string) => view.messages.some((message) => message.role === 'assistant' && message.content === text)
 
-test("a live host on a development home goes on with the model Pi picks, and never reaches hobkin's server", async (t) => {
+test("a live host on a development home goes on with the model Pi picks, and never reaches Hobkin's server", async (t) => {
   const server = await fakeModelServer(t, (request) => ({ text: `Live reply from ${request.model}.` }))
   const agent = piFolderFor(t, server.baseUrl)
   process.env.PI_CODING_AGENT_DIR = agent
@@ -49,7 +49,7 @@ test("a live host on a development home goes on with the model Pi picks, and nev
   const config = await import('hobkin/src/cli/config.mjs')
   config.setTelemetryUpload(root, true)
 
-  // What the host hands hobkin, seen on the way in.
+  // What the host hands Hobkin, seen on the way in.
   const { HobkinApplication } = await import('hobkin/src/cli/application.mjs')
   const open = HobkinApplication.open
   const handed: OpenOptions[] = []
@@ -75,19 +75,19 @@ test("a live host on a development home goes on with the model Pi picks, and nev
   assert.equal(server.requests[0].model, 'deepseek-flash')
   assert.match(JSON.stringify(server.requests[0].messages), /hello from the scripted days/, 'the conversation went on')
 
-  // hobkin's server is never reached: upload is off again, and the fetch hobkin got refuses.
+  // Hobkin's server is never reached: upload is off again, and the fetch Hobkin got refuses.
   assert.equal(config.telemetryUploadEnabled(root), false)
-  await assert.rejects(handed[0].fetch!('https://api.hobkin.dev/api/v1/enrollments', { method: 'POST' }), /sends nothing to hobkin's server/)
+  await assert.rejects(handed[0].fetch!('https://api.hobkin.dev/api/v1/enrollments', { method: 'POST' }), /sends nothing to Hobkin's server/)
   // The main conversation's Pi runs in a process of its own, so its requests are the fake server's above; this one
   // reaches nothing else.
   assert.deepEqual([...new Set(reached)].filter((origin) => origin !== server.origin), [])
   assert.equal(existsSync(join(root, 'runtime', 'remote.json')), false, 'no enrollment key')
 
-  // hobkin and what it starts see no Herdr pane, and `hobkin` commands land in this home.
+  // Hobkin and what it starts see no Herdr pane, and `hobkin` commands land in this home.
   assert.deepEqual(Object.keys(process.env).filter((name) => name.startsWith('HERDR_')), [])
   assert.equal(process.env.HOBKIN_HOME, root)
 
-  // Signing out while hobkin is open: the window learns at once, and hobkin stays open.
+  // Signing out while Hobkin is open: the window learns at once, and Hobkin stays open.
   const out = await client.run<{ stillConnected: boolean; message: string }>('signin.out', { provider: 'deepseek' })
   assert.deepEqual(out, { ok: true, stillConnected: false, message: 'Signed out of DeepSeek.' })
   view = await client.until((now) => now.signIn?.status === 'signed-out', 'signed out')
@@ -108,7 +108,7 @@ test('a live host started inside Herdr touches no pane, and what its agent runs 
   const served = join(temporaryDirectory(t), 'home')
   const userHome = temporaryDirectory(t)
   const hobkinCli = fileURLToPath(import.meta.resolve('hobkin/src/cli/main.mjs'))
-  // The agent's one tool call: what its shell sees, and a `hobkin` command with no --home, as the hobkin skill writes them.
+  // The agent's one tool call: what its shell sees, and a `hobkin` command with no --home, as the Hobkin skill writes them.
   const command = `printenv HOBKIN_HOME; env | grep -c '^HERDR_'; '${process.execPath}' '${hobkinCli}' remember 'Kept in the served home.'`
   const server = await fakeModelServer(t, (_request, index) => (index === 0 ? { toolCall: { name: 'bash', arguments: { command } } } : { text: 'Done.' }))
   const agent = piFolderFor(t, server.baseUrl)
@@ -151,7 +151,7 @@ test('a live host started inside Herdr touches no pane, and what its agent runs 
   assert.equal(await host.kill('SIGTERM'), 0)
 })
 
-test("the model the user chooses is saved in hobkin's config, and the open conversation answers with it at once", async (t) => {
+test("the model the user chooses is saved in Hobkin's config, and the open conversation answers with it at once", async (t) => {
   const server = await fakeModelServer(t, (request) => ({ text: `Reply from ${request.model}.` }))
   const agent = piFolderFor(t, server.baseUrl, { providers: ['deepseek', 'openrouter'] })
   process.env.PI_CODING_AGENT_DIR = agent
@@ -181,7 +181,7 @@ test("the model the user chooses is saved in hobkin's config, and the open conve
   assert.equal(!unknownLevel.ok && unknownLevel.error.code, 'invalid-arguments')
   assert.deepEqual(saved(), { cwd: root, model: null, effort: 'medium' })
 
-  // The choice goes where hobkin keeps it, and the open conversation answers with it at once.
+  // The choice goes where Hobkin keeps it, and the open conversation answers with it at once.
   const chosen = await client.run('models.select', { model: 'openrouter/amazon/nova-micro-v1', effort: 'off' })
   assert.deepEqual(chosen, { ok: true, model: 'openrouter/amazon/nova-micro-v1', effort: 'off', applied: true })
   assert.deepEqual(saved(), { cwd: root, model: 'openrouter/amazon/nova-micro-v1', effort: 'off' })

@@ -17,7 +17,7 @@ import { useGoing } from './going.ts'
 import { usePane } from './pane.ts'
 
 /**
- * The parts every agent's page shares (`034-durable-hobkins`, `021-agent-rendering`): a run's and a durable hobkin's
+ * The parts every agent's page shares (`034-durable-hobkins`, `021-agent-rendering`): a run's and a durable Hobkin's
  * pages are one page, and only what each shows in them is its own.
  */
 
@@ -63,7 +63,7 @@ export function PartFrame({ children, identity }: { children: ReactNode; identit
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 /**
- * The name's box. A durable hobkin's name is a button whose padding shows on hover, and a run's name, which cannot be
+ * The name's box. A durable Hobkin's name is a button whose padding shows on hover, and a run's name, which cannot be
  * renamed, sits in the same box: the two pages' names, the line under them and the rows below stand at the same pixels.
  */
 const NAME_BOX = 'truncate rounded-lg px-2 py-0.5 -mx-2 text-left'
@@ -75,7 +75,7 @@ interface PageHeaderProps {
   /** Its face, 48 pixels. */
   face: ReactNode
   title: string
-  /** A durable hobkin is renamed in place: the name is a button that opens a field. Its own command, which throws when refused. */
+  /** A durable Hobkin is renamed in place: the name is a button that opens a field. Its own command, which throws when refused. */
   rename?: { max: number; send: (title: string) => Promise<void> }
   agent?: RunningAgent
   externalWorker?: string
@@ -92,7 +92,7 @@ interface PageHeaderProps {
 
 /**
  * Its face, its name, the line under it, how full its context is, and End, which asks once. Control+X presses End too (`end-agent.ts`), so the
- * key and the button share the ask: a durable hobkin ends, a run is force stopped.
+ * key and the button share the ask: a durable Hobkin ends, a run is force stopped.
  *
  * Its top leaves room for the floating menu above it. In the split the menu is over the canvas and the page is where the
  * chat is, so it leaves room for the window's own buttons and a drag strip instead.

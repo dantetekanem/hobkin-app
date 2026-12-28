@@ -1,6 +1,6 @@
 # Models: the cfg, the state space and liveness
 
-The keywords and behavior below were checked against the TLC that hobkin runs, v1.7.4 from tla2tools.jar.
+The keywords and behavior below were checked against the TLC that Hobkin runs, v1.7.4 from tla2tools.jar.
 
 ## The cfg file
 
@@ -28,7 +28,7 @@ Constant values:
 - `None = None` makes `None` a single model value. It is the usual "no owner" or "no value".
 - `Limit <- SmallLimit` replaces the constant with the definition `SmallLimit` from the spec. Use it for values the cfg cannot write, such as a function or a set of records.
 
-hobkin reads the cfg too. It lists the INVARIANT and PROPERTY names as the run's rules, adds deadlock as a rule unless `CHECK_DEADLOCK FALSE`, and shows the constant assignments as the model's size. Keep all of that in the one cfg beside the spec.
+Hobkin reads the cfg too. It lists the INVARIANT and PROPERTY names as the run's rules, adds deadlock as a rule unless `CHECK_DEADLOCK FALSE`, and shows the constant assignments as the model's size. Keep all of that in the one cfg beside the spec.
 
 ## Model values and symmetry
 
@@ -72,7 +72,7 @@ Signs a model is too big: the distinct state count keeps climbing with no sign o
 
 The temporal operators TLC checks:
 
-- `[]P`: P always holds. For a state predicate P, TLC checks this like an invariant. List P under INVARIANT instead, so hobkin reports it as one.
+- `[]P`: P always holds. For a state predicate P, TLC checks this like an invariant. List P under INVARIANT instead, so Hobkin reports it as one.
 - `<>P`: P holds at some point. It stays satisfied even if P turns false later.
 - `P ~> Q`: every time P holds, Q holds then or later.
 - `[]<>P`: P holds again and again, forever.
@@ -87,7 +87,7 @@ Put fairness on each instance when every one must progress: `\A j \in Jobs : WF_
 
 Checked on the JobLease example: `RunningEnds == \A j \in Jobs : status[j] = "running" ~> status[j] # "running"` breaks under plain `Spec`, with a trace that ends in Stuttering while a job runs. It holds under `Spec /\ \A j \in Jobs : WF_vars(Expire(j))`. `<>(\A j \in Jobs : status[j] = "done")` breaks even with weak fairness on every Claim and Finish, because Expire can use up a job's tries. That is the model telling the truth: the code gives up on a job.
 
-TLC says only "Temporal properties were violated", never which one, so hobkin cannot name the broken property when the cfg has several. While you work on one, check it alone with a separate cfg, run with `--cfg` as in the next section. Liveness checking is slower than safety, so keep liveness models small.
+TLC says only "Temporal properties were violated", never which one, so Hobkin cannot name the broken property when the cfg has several. While you work on one, check it alone with a separate cfg, run with `--cfg` as in the next section. Liveness checking is slower than safety, so keep liveness models small.
 
 ## Testing a candidate inductive invariant with TLC
 

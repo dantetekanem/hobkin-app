@@ -12,7 +12,7 @@
 
 ## Outcome
 
-A job hobkin's chat hands out works in the user's own folder, stays alive after its turn, hears the user and its own agents while it lives, can ask the user and wait for the answer, merges its own branch when the user's ask covers it, always reports back to the chat, and ends only when its agent says it is done. Nothing waits by the clock.
+A job Hobkin's chat hands out works in the user's own folder, stays alive after its turn, hears the user and its own agents while it lives, can ask the user and wait for the answer, merges its own branch when the user's ask covers it, always reports back to the chat, and ends only when its agent says it is done. Nothing waits by the clock.
 
 The user, 2026-11-24: "review how hobkins work when asked, they keep creating worktree, doesnt merge, doesnt connect, doesnt ask. spend tokens for NOTHING", then "hobkin_wait was added to avoid autokill from spawned agents. this is just dumb as fuck" and "the main agent should decide it is done and kill itself or not". `hobkin_wait` is already gone from what agents are offered (hobkin d93bc17). On merging, the user chose: the job merges its branch itself when the ask names the change and its tests pass.
 
@@ -30,15 +30,15 @@ The user, 2026-11-24: "review how hobkins work when asked, they keep creating wo
 
 ### Life
 
-- A job runs with `untilDone`. Its turn ending does not end it: hobkin keeps its process, idle, taking messages.
+- A job runs with `untilDone`. Its turn ending does not end it: Hobkin keeps its process, idle, taking messages.
 - `hobkin_done { report }` is the only way a job ends itself. Its report is the job's report, as the last reply was before.
 - While it lives, the user's messages, its own agents' reports and its live schedules each start a turn on the same process. A schedule never ends a job as `waiting` any more.
-- The user can stop a job from the window at any time, as today. hobkin sets no idle limit of its own on a living job.
+- The user can stop a job from the window at any time, as today. Hobkin sets no idle limit of its own on a living job.
 - A living job that is idle does not count against routines' concurrency (`runner.mjs` `scheduledJobCount`).
 
 ### Asking
 
-- A job asks the user in its reply and ends its turn. hobkin tells the chat and the user that reply, as it tells a durable hobkin's, and the user's answer reaches the job as a message.
+- A job asks the user in its reply and ends its turn. Hobkin tells the chat and the user that reply, as it tells a durable Hobkin's, and the user's answer reaches the job as a message.
 
 ### Where it works and merging
 
@@ -69,7 +69,7 @@ The user, 2026-11-24: "review how hobkins work when asked, they keep creating wo
 - A5. `session-job.md` keeps the job in its folder (until 2026-11-27 also "with no worktree", which it no longer says), honors read-only scope and the user's chosen checkout even on dirty, divergent `main`, asks before destructive overlap, merges a branch it made locally when the ask names the change and its tests pass, never pushes, files no Work items, and ends with `hobkin_done`.
 - A6. After a restart, a job that was cut off ends its session with a report saying so and wakes the chat.
 - A7. A card choice that could not be sent is sent on the next try.
-- A8. Everything the chat hears of a job or a durable hobkin, a turn it ended, its end or its message, names the folder it works in (`cwd`). A job the user stopped is told as over, with its brief, its report as written before the stop and its schedules as ended.
+- A8. Everything the chat hears of a job or a durable Hobkin, a turn it ended, its end or its message, names the folder it works in (`cwd`). A job the user stopped is told as over, with its brief, its report as written before the stop and its schedules as ended.
 
 ## Formal evidence (display slice)
 
@@ -82,6 +82,6 @@ The user, 2026-11-24: "review how hobkins work when asked, they keep creating wo
 - [x] S2 (A1, A2, A3). Runtime: hobkin b8e2e26, 4b19f5b, ca2a4d3, debb6e7 (`idle`, `idleSince` on a run in the snapshot). `test/cli-jobs-live-until-done.test.mjs` 14 of 14 on an export of main.
 - [x] S3 (A4, A5). Runtime: hobkin 35ae661 (`session-job.md`, the main may do a job of a few commands), 4eea6b5 (`v2-runtime.md` matches). Left: `src/cli/session.mjs`'s closing words still say not to merge; another agent holds uncommitted edits there. A job may push only when it is a push or deploy the user said yes to.
 - [x] S4 (A6, A7). Runtime: hobkin 3564e0e, d8ca6f6.
-- [x] S5 (A1, A2). The window: a living idle job reads as idle, not working, and Stop ends it. The host passes `runs` whole, so `idle` and `idleSince` only needed their types on `RunSummary`. The dock says "idle since 10:51 PM · its last words" with its face at rest and counts it apart ("1 working · 1 idle"), Home's chip leaves it out and its card says Idle, and the agent page says "Idle since 10:51 PM · waiting for a message" where Thinking was. Stop is unchanged: the run stays among hobkin's active runs while it lives, so hobkin lists its stop control (read in hobkin's `runtime.mjs` and `harnesses.mjs`, not run). `ui/test/run-idle.test.ts` 5 of 5. Not seen in the window.
+- [x] S5 (A1, A2). The window: a living idle job reads as idle, not working, and Stop ends it. The host passes `runs` whole, so `idle` and `idleSince` only needed their types on `RunSummary`. The dock says "idle since 10:51 PM · its last words" with its face at rest and counts it apart ("1 working · 1 idle"), Home's chip leaves it out and its card says Idle, and the agent page says "Idle since 10:51 PM · waiting for a message" where Thinking was. Stop is unchanged: the run stays among Hobkin's active runs while it lives, so Hobkin lists its stop control (read in Hobkin's `runtime.mjs` and `harnesses.mjs`, not run). `ui/test/run-idle.test.ts` 5 of 5. Not seen in the window.
 - [x] S6 (A1, A4). A job started through a configured launcher lives until it is done too: it gets `hobkin_done` beside the launcher's own extensions and reads `session-job.md`, so a turn that asks no longer ends it. Runtime: 63229b86, de63741c. `test/cli-jobs-live-until-done.test.mjs` 17 of 17. Agents a job or the main chat spawns with pi-extended-teams that wait on an answer stay alive until the reply too (pi-extended-teams 36ec637, b903cc6).
-- [x] S7 (A8). Runtime: 0f891ab07 (the folder on a session's end and on a job's idle reply), 6f88f6845 (a stopped session told as over, with its brief), 8335c07cc (the folder on a durable hobkin's message). `v2-runtime.md` in the same commits, and da1452108: main reads a short name for work in flight as that work, and building something used before a deploy deploys nothing. `cli-session-log` 4 of 4, `cli-jobs-live-until-done` 19 of 19 and `cli-hobkins` 41 of 41 on an export of main. Main's prompt was read through, not tried on a model.
+- [x] S7 (A8). Runtime: 0f891ab07 (the folder on a session's end and on a job's idle reply), 6f88f6845 (a stopped session told as over, with its brief), 8335c07cc (the folder on a durable Hobkin's message). `v2-runtime.md` in the same commits, and da1452108: main reads a short name for work in flight as that work, and building something used before a deploy deploys nothing. `cli-session-log` 4 of 4, `cli-jobs-live-until-done` 19 of 19 and `cli-hobkins` 41 of 41 on an export of main. Main's prompt was read through, not tried on a model.

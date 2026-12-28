@@ -840,7 +840,7 @@ test('after the study the agent looks for work and starts on what is open, on a 
   // Each run is told what its own kind of work needs, and nothing about the others (103-lean-start).
   assert.deepEqual(h.calls.filter(call => call.purpose === 'work-look').slice(0, 2).map(call => call.workAbout), [['study'], ['security']]);
   assert.deepEqual(run.workAbout, ['order', 'item']);
-  // hobkin checks a TLA+ model itself: a look's check is for its project, and an item's for that item.
+  // Hobkin checks a TLA+ model itself: a look's check is for its project, and an item's for that item.
   const look = h.calls.find(call => call.purpose === 'work-look');
   assert.match(h.work(look).commands.proof, /proof check --project api --home/);
   assert.match(h.work(run).commands.proof, new RegExp(`proof check --project api --item ${h.work(run).item.id} --home`));
@@ -1393,7 +1393,7 @@ test('a work agent takes the user\'s words while it works, by its schedule, and 
   await assert.rejects(h.runner.messageCheck({ scheduleId: 'work.api.do', message: 'Too late.' }), /not running/);
 });
 
-/** What an older hobkin, which ran work in terminal panes, wrote down as it closed for an agent it left at work, and a new hobkin on that home. */
+/** What an older Hobkin, which ran work in terminal panes, wrote down as it closed for an agent it left at work, and a new Hobkin on that home. */
 async function leftInAPane(t, { reported = null } = {}) {
   const first = fixture(t);
   await readyToDo(first);
@@ -1409,7 +1409,7 @@ async function leftInAPane(t, { reported = null } = {}) {
   return { next: fixture(t, undefined, first), id };
 }
 
-test('an agent an older hobkin left at work as it closed is settled from its report, with no new run for it', async t => {
+test('an agent an older Hobkin left at work as it closed is settled from its report, with no new run for it', async t => {
   const { next } = await leftInAPane(t, { reported: 'Useful: Finished.\n' });
   const offered = [];
   next.director.onDraftDone = draft => offered.push(draft);
@@ -1423,7 +1423,7 @@ test('an agent an older hobkin left at work as it closed is settled from its rep
   assert.deepEqual(JSON.parse(readFileSync(join(next.root, 'work', 'handed.json'), 'utf8')), [], 'it is picked up only once');
 });
 
-test('one with no report waits at the end of the queue for the user, since hobkin cannot see it end', async t => {
+test('one with no report waits at the end of the queue for the user, since Hobkin cannot see it end', async t => {
   const { next, id } = await leftInAPane(t);
 
   await next.tick();
@@ -2453,7 +2453,7 @@ test('two items of one project run at once, each kept and settled on its own', {
   assert.notEqual(readItems(h.root, 'api').find(entry => entry.id === second.id).state, 'doing');
 });
 
-test('a durable hobkin turn takes no worker, and a work run or a routine does', t => {
+test('a durable Hobkin turn takes no worker, and a work run or a routine does', t => {
   const h = fixture(t);
   h.runner.jobs.set('hobkin:deadbeef:1', Promise.resolve());
   assert.equal(h.director.outlook().checks, 0);

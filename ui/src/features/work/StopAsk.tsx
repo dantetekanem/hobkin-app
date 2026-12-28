@@ -22,7 +22,7 @@ export function useStopResult(runId: string | null): string | null {
 
 /**
  * A stop asked from the agents list (its x) asks here first, on the page of the agent it stops: `runId` is the page's
- * run, or the run of a durable hobkin's turn in flight. Cancel or Escape takes it back to where the keyboard was.
+ * run, or the run of a durable Hobkin's turn in flight. Cancel or Escape takes it back to where the keyboard was.
  * Stop for the turn is the message box's own (`useTalkControls`), and End the header's.
  */
 export function StopAsk({ runId }: { runId: string }) {

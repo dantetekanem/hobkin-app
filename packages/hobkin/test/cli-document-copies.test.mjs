@@ -92,7 +92,7 @@ test('a run\'s harness finds its admission in the run index, without reading the
   assert.equal(state.mock.callCount(), 0);
 });
 
-test('looking for hobkins to title reads no runs while none is still named by its first message', async t => {
+test('looking for Hobkins to title reads no runs while none is still named by its first message', async t => {
   const app = await open(t);
   await app.runtime.change(document => {
     const createdAt = '2026-01-02T09:00:00.000Z';

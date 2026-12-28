@@ -19,7 +19,7 @@ function Link({ href, children, target }: { href: string; children: string; targ
   )
 }
 
-/** The foot of Settings: the version, who made hobkin and where it lives. */
+/** The foot of Settings: the version, who made Hobkin and where it lives. */
 export function AboutLine() {
   return (
     <p data-readings-about="" tabIndex={-1} className="mx-auto mt-6 flex flex-wrap justify-center gap-x-3 text-[12px] text-muted-foreground">

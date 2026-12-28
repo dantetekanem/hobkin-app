@@ -149,7 +149,7 @@ test('only an explicitly injected reply can keep a test main local', { timeout: 
   const hobkinTool = { name: 'hobkin_memory' }
   fixture.pi = () => ({ ModelRuntime: { create: async () => ({}) }, SettingsManager: { inMemory: (value: unknown) => { assert.deepEqual(value, settings); return settings } },
     createAgentSession: async (options: Record<string, unknown>) => {
-      // hobkin checks that its main session has exactly the tools it gave, so the app's tools are not added here.
+      // Hobkin checks that its main session has exactly the tools it gave, so the app's tools are not added here.
       assert.deepEqual(options.tools, ['bash', 'hobkin_memory'])
       assert.deepEqual(options.customTools, [hobkinTool])
       assert.equal(options.settingsManager, settings)
@@ -374,7 +374,7 @@ test('model selection awaits native apply and preserves its effective failure', 
   fail = true; assert.equal((await value.selectModel(saved.model, saved.effort)).applied, false)
 })
 
-test('a startup hobkin begins by itself gets its own slot, a failed one leaves the main as it was, and the next becomes the main the window hears', { timeout: 10000 }, async () => {
+test('a startup Hobkin begins by itself gets its own slot, a failed one leaves the main as it was, and the next becomes the main the window hears', { timeout: 10000 }, async () => {
   const { value, open, changes } = owner(), initial = startup(), application = app(), oldMain = application.runtime.main
   let callback!: NonNullable<OpenOptions['onMainStartup']>
   fixture.open = async (_root, options) => {

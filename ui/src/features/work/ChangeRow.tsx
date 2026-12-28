@@ -91,7 +91,7 @@ function When({ at }: { at: string | undefined }) {
   if (written === null) return <span className="h-4" />
 
   return (
-    <span title={`${dayLabel(written, now)}, ${clockTime(written)}, when hobkin last wrote it`} className="h-4 whitespace-nowrap">
+    <span title={`${dayLabel(written, now)}, ${clockTime(written)}, when Hobkin last wrote it`} className="h-4 whitespace-nowrap">
       {whenWords(at, now)}
     </span>
   )

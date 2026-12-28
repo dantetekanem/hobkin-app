@@ -11,7 +11,7 @@ import { STATE_WORD, type Tone } from './words.ts'
 
 const MOOD: Record<RoutineState, Mood> = { on: 'idle', off: 'sleepy', held: 'sad', running: 'working' }
 
-/** The small hobkin that runs a routine. It works while the routine runs and holds still otherwise. */
+/** The small Hobkin that runs a routine. It works while the routine runs and holds still otherwise. */
 export function RoutineHood({ id, state, size = 26 }: { id: string; state: RoutineState; size?: number }) {
   return (
     <span className={cn('grid shrink-0 place-items-center transition-opacity duration-[450ms] ease-[ease]', state === 'off' && 'opacity-45')} style={{ width: size + 8, height: size + 8 }}>

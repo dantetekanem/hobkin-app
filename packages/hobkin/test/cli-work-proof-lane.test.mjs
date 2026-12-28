@@ -84,7 +84,7 @@ const passingRun = ({ tree, spec, head, slug, item }, change = {}) => ({
   ...change,
 });
 
-/** hobkin's checker and test runner, standing in for TLC, TLAPS and Node: each call is kept, and `change` alters what a check found. */
+/** Hobkin's checker and test runner, standing in for TLC, TLAPS and Node: each call is kept, and `change` alters what a check found. */
 function tools(change = {}, tests = {}) {
   const checked = [];
   const tested = [];
@@ -165,7 +165,7 @@ test('a branch of tests with no model is proof work where safety work is on, and
   assert.equal(held.waiting[0].why, `it rewrites ${TEST}, and words taken out of a spec or a test wait for your yes`);
 });
 
-test('verified proof work lands by itself at the commit hobkin checked, with YOLO mode off and its project not ready', async t => {
+test('verified proof work lands by itself at the commit Hobkin checked, with YOLO mode off and its project not ready', async t => {
   const h = workspace(t);
   const change = proofWork(h, 'Model the schedule');
   await survey(h);
@@ -219,7 +219,7 @@ test('a branch behind the default branch is checked and landed as its merge, nev
   assert.equal(git(h.checkouts.api, 'log', '-1', '--format=%s', 'main'), 'Merge verified proof: RoutineSchedule');
 });
 
-test('a model that fails any of hobkin\'s own checks never lands, and says which', async t => {
+test('a model that fails any of Hobkin\'s own checks never lands, and says which', async t => {
   const failures = {
     'breaks': [{ outcome: 'broken', broken: 'Safe' }, /RoutineSchedule\.tla breaks: Safe/],
     'never finished': [{ outcome: 'stopped', message: 'Stopped at the time limit of 20 minutes.' }, /did not hold: Stopped at the time limit/],
@@ -246,7 +246,7 @@ test('a model that fails any of hobkin\'s own checks never lands, and says which
   }
 });
 
-test('a check that hobkin could not run at all leaves the change waiting', async t => {
+test('a check that Hobkin could not run at all leaves the change waiting', async t => {
   const h = workspace(t);
   proofWork(h, 'Model the schedule');
   await survey(h);
@@ -294,7 +294,7 @@ test('the checked part of an item still open lands, and the item carries on from
   assert.equal(item.landedParts[0].sha, git(h.checkouts.api, 'rev-parse', 'main'));
 });
 
-test('a conformance test rides along only when hobkin ran it at that commit and it passed', async t => {
+test('a conformance test rides along only when Hobkin ran it at that commit and it passed', async t => {
   const files = { ...proofFiles(), [TEST]: 'import { test } from "node:test";\ntest("conforms", () => {});\n' };
   const passed = workspace(t);
   proofWork(passed, 'Model the schedule', { files });
@@ -315,7 +315,7 @@ test('a conformance test rides along only when hobkin ran it at that commit and 
   assert.ok(!onMain(failed, TEST));
 });
 
-test('hobkin runs a changed test itself with Node\'s own runner at the commit that would land, and one it cannot run waits', async t => {
+test('Hobkin runs a changed test itself with Node\'s own runner at the commit that would land, and one it cannot run waits', async t => {
   const manifest = { 'package.json': '{ "type": "module", "scripts": { "test": "node --test" } }\n' };
   const passing = 'import { test } from "node:test";\ntest("fires once", () => {});\n';
   const failing = 'import assert from "node:assert/strict";\nimport { test } from "node:test";\ntest("fires once", () => assert.equal(1, 2));\n';
@@ -350,7 +350,7 @@ test('hobkin runs a changed test itself with Node\'s own runner at the commit th
   await survey(unknown);
   const waits = await pass(unknown, real());
   assert.deepEqual(waits.merged, []);
-  assert.match(waits.waiting[0].why, /hobkin cannot run its test host\/test\/routine-conformance\.test\.mjs itself/);
+  assert.match(waits.waiting[0].why, /Hobkin cannot run its test host\/test\/routine-conformance\.test\.mjs itself/);
 });
 
 test('a changed Bun test runs with its package\'s own runner', async t => {
@@ -382,11 +382,11 @@ test('a changed Bun test runs with its package\'s own runner', async t => {
   // Bun is used only where the package runs it, and a machine with no Bun says so, never that the test failed.
   const other = await withBunTest(bunTest('test("fires once", () => expect(1).toBe(1));'), { packaged: '{ "scripts": { "test": "vitest run" } }\n' });
   assert.deepEqual(other.merged, []);
-  assert.equal(other.waiting[0].why, `hobkin cannot run its test ${TEST} itself, since its package runs neither Node's test runner nor Bun's`);
+  assert.equal(other.waiting[0].why, `Hobkin cannot run its test ${TEST} itself, since its package runs neither Node's test runner nor Bun's`);
 
   const noBun = await withBunTest(bunTest('test("fires once", () => expect(1).toBe(1));'), { test: asked => runTestFile({ ...asked, bun: join(asked.tree, 'no-bun-here') }) });
   assert.deepEqual(noBun.merged, []);
-  assert.equal(noBun.waiting[0].why, `hobkin cannot run its test ${TEST} itself, since Bun is not installed where hobkin runs`);
+  assert.equal(noBun.waiting[0].why, `Hobkin cannot run its test ${TEST} itself, since Bun is not installed where Hobkin runs`);
 });
 
 test('a candidate tree already answered is not checked again', async t => {
@@ -693,12 +693,12 @@ test('YOLO mode asks no rating of proof work and never merges it by one: it is t
   const head = 'a'.repeat(40);
   const asked = {
     yolo: { on: true, rate: 8 }, on: true, readiness: { ready: true }, landable: true, row: {},
-    proof: 'hobkin checks it on its next pass',
+    proof: 'Hobkin checks it on its next pass',
     unit: { kind: 'branch', sha: head, diffBase: 'b'.repeat(40), paths: [MODEL, CONFIG, NOTE], size: { files: 3, additions: 30 }, area: '_specs/tla' },
     item: { state: 'branch', kind: 'improvement', review: { by: 'change-review', head, base: 'b'.repeat(40), kind: 'state-machine', scores } },
   };
   const holds = [...holdsOf(asked)];
-  assert.deepEqual(holds.map(({ why }) => why), ['it is proof work, which lands once hobkin\'s own checks pass: hobkin checks it on its next pass']);
+  assert.deepEqual(holds.map(({ why }) => why), ['it is proof work, which lands once Hobkin\'s own checks pass: Hobkin checks it on its next pass']);
   assert.ok(holds.every(hold => !hold.needsReview));
 });
 
@@ -709,7 +709,7 @@ test('hobkin work proofs says what waits and why, and with land it lands what pa
   writeMode(h.root, { enabled: false });
 
   const before = await runWorkCommand(h.root, ['proofs'], null);
-  assert.deepEqual(before.waiting.map(({ item, why }) => [item, why]), [[work.id, 'hobkin checks it on its next pass']]);
+  assert.deepEqual(before.waiting.map(({ item, why }) => [item, why]), [[work.id, 'Hobkin checks it on its next pass']]);
 
   const lane = tools();
   const landed = await runWorkCommand(h.root, ['proofs', 'land'], null, { proofTools: lane });
@@ -757,7 +757,7 @@ test('a run that leaves proof work on its branch has it checked and landed befor
   assert.ok(existsSync(join(runs()[1].cwd, MODEL)), 'from a branch that holds what landed');
 });
 
-/** Proof work hobkin opened a pull request for, as the code host a test plays has it, surveyed. */
+/** Proof work Hobkin opened a pull request for, as the code host a test plays has it, surveyed. */
 async function proofPull(h, { draft = false } = {}) {
   const branch = 'hobkin/model-the-schedule';
   const head = branchWith(h.checkouts.api, branch, proofFiles());
@@ -785,7 +785,7 @@ test('proof work waiting on its own pull request is checked at its head and merg
   assert.equal(item.landed.route, 'proof');
 });
 
-test('a pull request of tests alone is run by hobkin at its head before its host is asked to merge it', async t => {
+test('a pull request of tests alone is run by Hobkin at its head before its host is asked to merge it', async t => {
   const h = workspace(t);
   setSafety(h.root, 'on');
   const branch = 'hobkin/pin-the-app';

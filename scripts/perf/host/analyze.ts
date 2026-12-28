@@ -1,5 +1,5 @@
 /**
- * Reads a `.cpuprofile` from `host-load.ts --profile`: self time by area (host/src, shared, the hobkin runtime, node,
+ * Reads a `.cpuprofile` from `host-load.ts --profile`: self time by area (host/src, shared, the Hobkin runtime, node,
  * GC), the top functions by self and by total time, and on request who calls a function or the total time of every
  * function that matches a pattern (for awaited code whose stacks split).
  * Usage: node scripts/perf/host/analyze.ts <file.cpuprofile> [top=15] [--callers <function> [depth=4]] [--total <regex>]
@@ -22,7 +22,7 @@ const area = ({ callFrame: { url, functionName } }: Node) => {
   if (url.startsWith(`${CLIENT}shared/`)) return 'shared'
   if (url.startsWith(`${CLIENT}scripts/perf/`)) return 'lab driver'
   if (url.includes('/node_modules/ws/')) return 'ws'
-  if (url.startsWith(`${RUNTIME}src/`)) return 'hobkin runtime'
+  if (url.startsWith(`${RUNTIME}src/`)) return 'Hobkin runtime'
   if (url.startsWith(RUNTIME)) return 'runtime deps'
   if (url.startsWith('node:')) return 'node internals'
   return `other: ${short(url).split('/').slice(0, 3).join('/')}`

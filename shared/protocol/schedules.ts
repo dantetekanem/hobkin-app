@@ -1,12 +1,12 @@
 /**
- * The schedules an agent keeps for itself (`056-agent-schedules`): a command hobkin runs on a timer, or a plain timed
+ * The schedules an agent keeps for itself (`056-agent-schedules`): a command Hobkin runs on a timer, or a plain timed
  * wake, that brings the agent back when there is something for it to do, such as a pull request's checks turning red.
- * The agent makes one with hobkin's `hobkin_schedule` tool, and the snapshot carries them all under `agentSchedules`.
+ * The agent makes one with Hobkin's `hobkin_schedule` tool, and the snapshot carries them all under `agentSchedules`.
  * They are not the user's routines (`010-routines`), which the snapshot has always called `schedules`. A host from
  * before sends none, and every field but `id` may be missing.
  */
 
-/** Who made a schedule, and so who it wakes: the main chat, a durable hobkin by its id, or a run by its id. */
+/** Who made a schedule, and so who it wakes: the main chat, a durable Hobkin by its id, or a run by its id. */
 export interface AgentScheduleOwner {
   kind: 'main' | 'hobkin' | 'run'
   id?: string
@@ -41,7 +41,7 @@ export interface AgentScheduleRun {
 export interface AgentSchedule {
   id: string
   owner?: AgentScheduleOwner
-  /** The owner's name as the window shows it: "hobkin", a durable hobkin's name or a run's title. */
+  /** The owner's name as the window shows it: "Hobkin", a durable Hobkin's name or a run's title. */
   ownerTitle?: string
   /** The agent's own name for it, such as "Watch CI for #412". */
   name?: string
@@ -88,7 +88,7 @@ export interface AgentScheduleRuns {
   runs: AgentScheduleRunRecord[]
 }
 
-/** What `schedule.runs` takes: whose schedules, the main chat or a durable hobkin or a run by its id. */
+/** What `schedule.runs` takes: whose schedules, the main chat or a durable Hobkin or a run by its id. */
 export interface ScheduleRunsOf {
   kind: AgentScheduleOwner['kind']
   id?: string
@@ -115,7 +115,7 @@ const OWNERS: readonly AgentScheduleOwner['kind'][] = ['main', 'hobkin', 'run']
 const ID_MAX = 128
 /** As long as the tools let an agent write each, and the rest short enough for a row. */
 const WORDS_MAX = { name: 80, command: 4000, note: 1000, ownerTitle: 120, endedWhy: 200, line: 200 } as const
-/** The most runs of one schedule the window reads, as many as hobkin keeps, and the most of a run's last lines. */
+/** The most runs of one schedule the window reads, as many as Hobkin keeps, and the most of a run's last lines. */
 export const SCHEDULE_RUNS_MAX = 200
 const TAIL_MAX = 2000
 

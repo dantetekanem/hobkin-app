@@ -118,7 +118,7 @@ test('a test home holding a key sends no usage and no feedback through the real 
   assert.deepEqual(reached, []);
 });
 
-test('the real home enrolls with hobkin\'s server through the real fetch', async t => {
+test('the real home enrolls with Hobkin\'s server through the real fetch', async t => {
   const root = home(t);
   nameHobkinHome(t, root);
   setTelemetryUpload(root, true);

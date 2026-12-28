@@ -34,7 +34,7 @@ test("the six tiles read what waits, the AI reviews and today's tokens from Work
   for (const one of tiles) assert.equal(one.series.length, 30, one.key)
 })
 
-test('the waiting tile says how long the oldest has waited when every change says when hobkin last wrote it, and how many need the user when one does not', () => {
+test('the waiting tile says how long the oldest has waited when every change says when Hobkin last wrote it, and how many need the user when one does not', () => {
   const work = sampleWork(NOW)
   assert.equal(oldestAtOf(work), NOW - 26 * 3_600_000)
   const waitingTile = (state: typeof work) => {

@@ -89,7 +89,7 @@ const broke = { outcome: 'broken', broken: 'MergedAtReviewedHead', traceLength: 
 const survey = h => surveyUnmerged(h.root, { now: NOW, gh: async () => '[]', reviews: join(h.base, 'no-reviews') });
 const rowOf = (h, { id }) => readyItems(h.root).find(row => row.item === id);
 
-/** A spawn that starts nothing, keeping what hobkin asked for. `pid` stands for the child: the test's own process is one that is alive. */
+/** A spawn that starts nothing, keeping what Hobkin asked for. `pid` stands for the child: the test's own process is one that is alive. */
 function fakeSpawn(pid = 2 ** 22 + 1) {
   const calls = [];
   const spawn = (command, args, options) => {
@@ -154,7 +154,7 @@ test('a run covers a change whose files its spec models, and counts only when it
   }]);
 });
 
-test('hobkin checks a reviewed manifest model at an open PR head when strict evidence is missing', async t => {
+test('Hobkin checks a reviewed manifest model at an open PR head when strict evidence is missing', async t => {
   const h = workspace(t);
   mkdirSync(join(h.checkout, '_specs', 'tla', 'proof'), { recursive: true });
   withSpec(h, PR_SPEC);
@@ -213,7 +213,7 @@ test('a proof branch is marked when its GitHub PR survey fails, but the branch s
   assert.equal(possiblyTruncated.pullsUnknown, true, 'a full page at the configured cap may omit an open PR');
 });
 
-test('hobkin checks each model of a finished change that no run speaks for at its head, with YOLO mode off and whether or not the change edited the spec', async t => {
+test('Hobkin checks each model of a finished change that no run speaks for at its head, with YOLO mode off and whether or not the change edited the spec', async t => {
   const h = workspace(t);
   withSpec(h);
   setYolo(h.root, { on: false }, NOW);
@@ -243,7 +243,7 @@ test('hobkin checks each model of a finished change that no run speaks for at it
   assert.equal(calls.length, 2, 'a model a run speaks for at its head is not checked, and neither is a change not finished');
 });
 
-test('hobkin checks one model of a finished change at a time, never one it tried this week, and none while work mode is off', async t => {
+test('Hobkin checks one model of a finished change at a time, never one it tried this week, and none while work mode is off', async t => {
   const h = workspace(t);
   withSpec(h);
   const first = finished(h, 'Fix merge');
@@ -267,7 +267,7 @@ test('hobkin checks one model of a finished change at a time, never one it tried
   assert.equal(calls.length, 2, 'a check tried this week is not tried again');
 });
 
-test('hobkin checks each model on the default branch itself once a week, and one that breaks there shows on its project', async t => {
+test('Hobkin checks each model on the default branch itself once a week, and one that breaks there shows on its project', async t => {
   const h = workspace(t);
   withSpec(h);
   withSpec(h, QUEUE, specText('queue.txt', 'ReviewQueue'));

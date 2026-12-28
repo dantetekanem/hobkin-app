@@ -8,7 +8,7 @@ import { Unavailable, type HostHandlers } from './commands.ts'
 import { projectsAt, type SetupWorkRuntime } from './setup-work.ts'
 
 /**
- * New project (059-new-project): what hobkin sees at a folder the user typed, and the add. The add is hobkin's own
+ * New project (059-new-project): what Hobkin sees at a folder the user typed, and the add. The add is Hobkin's own
  * `newProject`, which starts a git repository in a folder that has none, writes the user's words to the project's
  * directions and takes the project at the level for one added by hand. Nothing here starts a study.
  */
@@ -20,7 +20,7 @@ export interface NewProjectRequest {
   level: string
 }
 
-/** hobkin's answer to an add: the project as it took it, and its own line about what happens next. */
+/** Hobkin's answer to an add: the project as it took it, and its own line about what happens next. */
 export interface ProjectAdded {
   ok: true
   message: string
@@ -29,10 +29,10 @@ export interface ProjectAdded {
   kind: ProjectKind
 }
 
-/** hobkin's functions the New project popup uses. Tests hand in others. */
+/** Hobkin's functions the New project popup uses. Tests hand in others. */
 export interface NewProjectRuntime {
   readProjects: SetupWorkRuntime['readProjects']
-  /** Only a hobkin that has the add has it. Looked up on the module, never imported by name, so an older hobkin still loads. */
+  /** Only a Hobkin that has the add has it. Looked up on the module, never imported by name, so an older Hobkin still loads. */
   newProject?: (root: string, request: NewProjectRequest) => Promise<ProjectAdded> | ProjectAdded
 }
 
@@ -53,7 +53,7 @@ const STATE_WORDS: Record<ProjectState, string> = {
 
 type KnownRecord = ReturnType<SetupWorkRuntime['readProjects']>[number]
 
-/** The project work mode has for the folder, as the window reads it. A record with no state hobkin knows reads as proposed. */
+/** The project work mode has for the folder, as the window reads it. A record with no state Hobkin knows reads as proposed. */
 function knownProject(record: KnownRecord): NonNullable<FolderLook['known']> {
   const state = PROJECT_STATES.find((known) => known === record.state) ?? 'proposed'
   return { slug: record.slug, name: record.name ?? record.slug, state }
@@ -95,15 +95,15 @@ export function lookAt(root: string, typed: string, runtime: Pick<NewProjectRunt
 }
 
 export interface NewProjectSeat {
-  /** The folder the home's data is in. Throws, with the reason, while hobkin is not open in this host. */
+  /** The folder the home's data is in. Throws, with the reason, while Hobkin is not open in this host. */
   root: () => string
-  /** Reads hobkin's state again, so the window shows the project at once. */
+  /** Reads Hobkin's state again, so the window shows the project at once. */
   refresh: () => Promise<unknown>
   runtime?: NewProjectRuntime
   home?: string
 }
 
-/** Why a look says the folder cannot be added, in plain words, or null when it can. Either kind goes in any folder: hobkin starts a repository where there is none. */
+/** Why a look says the folder cannot be added, in plain words, or null when it can. Either kind goes in any folder: Hobkin starts a repository where there is none. */
 function refusalFor(look: FolderLook): string | null {
   if (look.found === 'missing') return `There is no folder at ${look.typed}.`
   if (look.found === 'file') return `${look.typed} is a file, not a folder.`
@@ -120,14 +120,14 @@ export function newProjectHandlers({ root, refresh, runtime = HOBKIN_NEW_PROJECT
       const look = lookAt(base, folder, runtime, home)
       const refusal = refusalFor(look)
       if (refusal) throw Error(refusal)
-      if (!runtime.newProject) throw new Unavailable('This hobkin cannot add a project from here yet. Update hobkin.')
-      // hobkin's refusal is passed on as it said it.
+      if (!runtime.newProject) throw new Unavailable('This Hobkin cannot add a project from here yet. Update Hobkin.')
+      // Hobkin's refusal is passed on as it said it.
       // A look that is not refused found a folder.
       const path = look.folder ?? folder
       const request: NewProjectRequest = { path, kind, level: 'important', ...(wants === undefined ? {} : { wants }) }
       const added = await runtime.newProject(base, request)
 
-      // The project is in hobkin's files either way. Without the read the window catches up at hobkin's next change.
+      // The project is in Hobkin's files either way. Without the read the window catches up at Hobkin's next change.
       await refresh().catch(() => {})
       return { slug: added.slug, name: added.name, kind: added.kind, message: added.message }
     },

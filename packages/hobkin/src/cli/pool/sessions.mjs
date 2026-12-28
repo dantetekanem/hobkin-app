@@ -9,14 +9,14 @@ import { MACHINE_NAME, MOST_BRIEF_BYTES, TOOL } from './protocol.mjs';
  * Ordinary delegation to the compute pool (085-compute-pool): a session handed to another machine the user paired.
  * It starts as `hobkin session` starts any session, with its brief and its start in the session log, and its end lands
  * where a local session's does, so the conversation that asked hears of it the same way. Only the job differs: it is a
- * pool job the coordinator places and sends, never a session request, so a hobkin that predates the pool can never pick
+ * pool job the coordinator places and sends, never a session request, so a Hobkin that predates the pool can never pick
  * it up and run it here instead.
  */
 
 /** What a worker's agent is told about its end. It cannot reach this Mac's files, so its last reply is its report. */
 export const poolFinishing = () => `\n\n## When you finish
 
-You run on a machine in the user's compute pool, not on their Mac. Your last reply is your report: hobkin carries it back to the conversation that asked, so start it with the point. If you changed files, leave the changes uncommitted in your workspace. They return to the user as a patch, and nothing applies or publishes it for them.
+You run on a machine in the user's compute pool, not on their Mac. Your last reply is your report: Hobkin carries it back to the conversation that asked, so start it with the point. If you changed files, leave the changes uncommitted in your workspace. They return to the user as a patch, and nothing applies or publishes it for them.
 `;
 
 /** The model and effort the session's tier names on this Mac, which the worker uses unless its own setting says otherwise. */

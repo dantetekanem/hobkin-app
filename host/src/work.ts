@@ -42,15 +42,15 @@ import { Unavailable, type HostHandlers } from './commands.ts'
 import { NO_YOLO_RULES, rulesAnswered, yoloFrom, type YoloRulesRuntime } from './work-yolo.ts'
 
 /**
- * Work mode for the Work screen: read from hobkin's own snapshot with hobkin's own rules, and every action the
- * screen takes carried out by one of hobkin's own work actions. Nothing here decides anything hobkin does not.
+ * Work mode for the Work screen: read from Hobkin's own snapshot with Hobkin's own rules, and every action the
+ * screen takes carried out by one of Hobkin's own work actions. Nothing here decides anything Hobkin does not.
  * Spec: 011-work.
  */
 
-/** What the host needs of hobkin's application for work mode (`workAction` in its `src/cli/application.mjs`). */
+/** What the host needs of Hobkin's application for work mode (`workAction` in its `src/cli/application.mjs`). */
 export interface WorkApp {
   workAction(action: string, slug?: unknown, value?: unknown, extra?: unknown): Promise<unknown>
-  /** Reads hobkin's state again, so the window sees a change made outside a work action at once. */
+  /** Reads Hobkin's state again, so the window sees a change made outside a work action at once. */
   refresh(): Promise<unknown>
 }
 
@@ -61,7 +61,7 @@ interface Safety {
 }
 
 /**
- * One score and its evidence. When hobkin's own model checks at the change's head wrote the proof score's evidence, it
+ * One score and its evidence. When Hobkin's own model checks at the change's head wrote the proof score's evidence, it
  * is marked `by: 'hobkin'` with the run that says so (`withModelChecks` in its `src/cli/work/classified.mjs`).
  */
 interface Score {
@@ -71,7 +71,7 @@ interface Score {
   run?: string
 }
 
-/** What a review scored a change, with the rate and the broken floors hobkin worked out (`scoresOf` in its `src/cli/work/classified.mjs`). */
+/** What a review scored a change, with the rate and the broken floors Hobkin worked out (`scoresOf` in its `src/cli/work/classified.mjs`). */
 interface ReviewScores {
   kind: string
   rate: number
@@ -82,11 +82,11 @@ interface ReviewScores {
   missing?: string | null
   head?: string
   base?: string | null
-  /** Who gave them: `change-review` for Change Review's own grades, kept by hobkin (spec 063). An older hobkin sends none. */
+  /** Who gave them: `change-review` for Change Review's own grades, kept by Hobkin (spec 063). An older Hobkin sends none. */
   by?: string
 }
 
-/** A finished change as hobkin lists it: one of its `readyItems` or `pullRequestRows` (`src/cli/work/reads.mjs`). */
+/** A finished change as Hobkin lists it: one of its `readyItems` or `pullRequestRows` (`src/cli/work/reads.mjs`). */
 interface ReadyRow {
   slug: string
   project?: string
@@ -111,15 +111,15 @@ interface ReadyRow {
   holds?: number
   proved?: boolean
   unread?: string | null
-  /** The TLA+ models that cover it, and what hobkin's own runs at its head say of each. */
+  /** The TLA+ models that cover it, and what Hobkin's own runs at its head say of each. */
   models?: ModelFact[]
-  /** When hobkin last wrote its item: its `updatedAt`. */
+  /** When Hobkin last wrote its item: its `updatedAt`. */
   at?: string | null
-  /** Its place in a stack, read without trust: a hobkin older than stacks sends none. */
+  /** Its place in a stack, read without trust: a Hobkin older than stacks sends none. */
   stack?: unknown
 }
 
-/** A row of hobkin's queue (`planRow` in its `src/cli/work/commands.mjs`). */
+/** A row of Hobkin's queue (`planRow` in its `src/cli/work/commands.mjs`). */
 export interface PlanRow {
   key: string
   kind: string
@@ -158,20 +158,20 @@ interface ProjectStatus {
   merged?: number
   nextLookAt?: string | null
   lookError?: string | null
-  /** Its TLA+ models on the default branch and hobkin's latest run of each. */
+  /** Its TLA+ models on the default branch and Hobkin's latest run of each. */
   models?: ModelFact[]
   /** The goals the user wrote for it (080-project-goals), read without trust below. */
   goals?: unknown
 }
 
-/** hobkin's `workStatus`, as the snapshot's `work` holds it. */
+/** Hobkin's `workStatus`, as the snapshot's `work` holds it. */
 interface WorkStatus {
   enabled?: boolean
   folder?: string | null
   autoPick?: boolean
   agents?: number
   agentsAllowed?: number
-  /** Whether hobkin has read the subscription's usage. Until it has, work mode runs one agent at a time. */
+  /** Whether Hobkin has read the subscription's usage. Until it has, work mode runs one agent at a time. */
   subscription?: { known?: boolean } | null
   /** The day's limit, and what has been spent of it so far, in fresh tokens. */
   dailyTokens?: number
@@ -182,9 +182,9 @@ interface WorkStatus {
   queued?: number
   plan?: PlanRow[]
   projects?: ProjectStatus[]
-  /** YOLO mode and each project's readiness, from a hobkin that has it. */
+  /** YOLO mode and each project's readiness, from a Hobkin that has it. */
   yolo?: YoloState | null
-  /** The user's workload, what holds work mode, the rest of today and an open request for more tokens, from a hobkin that has them (053-work-control-room). */
+  /** The user's workload, what holds work mode, the rest of today and an open request for more tokens, from a Hobkin that has them (053-work-control-room). */
   workload?: Record<string, unknown>
   holding?: { kind?: string; until?: string | null; line?: string } | null
   outlook?: { startedToday?: number; moreToday?: number; nextAt?: string | null } | null
@@ -192,8 +192,8 @@ interface WorkStatus {
 }
 
 /**
- * The workload's functions, which only a hobkin with the workload has (053-work-control-room). They are looked up on the module, never imported by
- * name, so the host still loads with an older hobkin, whose state then leaves the workload out and whose `work.workload` says it has none.
+ * The workload's functions, which only a Hobkin with the workload has (053-work-control-room). They are looked up on the module, never imported by
+ * name, so the host still loads with an older Hobkin, whose state then leaves the workload out and whose `work.workload` says it has none.
  */
 export interface WorkloadRuntime {
   setWorkload?: (root: string, change: Parameters<typeof hobkinStore.setWorkload>[1]) => Record<string, unknown>
@@ -202,7 +202,7 @@ export interface WorkloadRuntime {
 const newerStore = hobkinStore as Partial<typeof hobkinStore>
 const HOBKIN_WORKLOAD: WorkloadRuntime = { setWorkload: newerStore.setWorkload, workloadOf: newerStore.workloadOf }
 
-/** Each project's own YOLO mode switch, which only a hobkin that has it can set. Looked up on the module, as the workload is. */
+/** Each project's own YOLO mode switch, which only a Hobkin that has it can set. Looked up on the module, as the workload is. */
 export interface YoloRuntime extends YoloRulesRuntime {
   setYoloProject?: typeof hobkinYolo.setYoloProject
 }
@@ -220,7 +220,7 @@ function hoursFrom(value: unknown): WorkHours | null {
   return { from: hours.from, to: hours.to }
 }
 
-/** The workload as hobkin sends it. Its own `workloadOf` made it, so this only keeps the window from a shape it cannot draw. */
+/** The workload as Hobkin sends it. Its own `workloadOf` made it, so this only keeps the window from a shape it cannot draw. */
 function workloadFrom(value: Record<string, unknown>): Workload | null {
   const { agents, autoPick, changesADay, dailyTokens, hours, shipFirst, shipFirstAt, reviewOnFinish, reviewPulls } = value
   if (!isCount(agents) || !isCount(dailyTokens) || !isCount(shipFirstAt)) return null
@@ -238,7 +238,7 @@ function workloadFrom(value: Record<string, unknown>): Workload | null {
   }
 }
 
-/** What holds work mode, as hobkin says it. One of a kind the window does not know is left out, so the window says nothing wrong. */
+/** What holds work mode, as Hobkin says it. One of a kind the window does not know is left out, so the window says nothing wrong. */
 function holdingFrom(holding: WorkStatus['holding']): WorkHolding | null {
   if (!holding || !HOLDING_KINDS.includes(holding.kind as HoldingKind)) return null
   return { kind: holding.kind as HoldingKind, until: holding.until ?? null, line: holding.line ?? '' }
@@ -263,7 +263,7 @@ function allowanceFrom(asked: WorkStatus['allowanceRequest']): AllowanceRequest 
   }
 }
 
-/** The four, each only when hobkin sends it, since every field the window reads of them is optional. */
+/** The four, each only when Hobkin sends it, since every field the window reads of them is optional. */
 function workloadPartsOf(work: WorkStatus): Partial<WorkState> {
   const workload = work.workload ? workloadFrom(work.workload) : null
   return {
@@ -285,10 +285,10 @@ function agentsHeldBy({ agents = 0, agentsAllowed = agents, subscription }: Work
   return `Work mode runs ${count(agents, 'agent')} at a time for now.`
 }
 
-/* What an approval card says and offers, in hobkin's words. */
+/* What an approval card says and offers, in Hobkin's words. */
 
 const LONGEST_CARD_LINE = 280
-/** hobkin sends a proof whole up to this, and a card shows a few lines of it and all of it on Show all (`LONGEST_PROOF` in its `src/cli/work/reads.mjs`). */
+/** Hobkin sends a proof whole up to this, and a card shows a few lines of it and all of it on Show all (`LONGEST_PROOF` in its `src/cli/work/reads.mjs`). */
 const LONGEST_PROOF = 2000
 /** One line whatever an agent wrote, and short enough to read at a glance. A longer one ends at its last whole word, with an ellipsis. */
 const cardLine = (text: string | null | undefined, most = LONGEST_CARD_LINE): string | null => {
@@ -318,7 +318,7 @@ const KIND_WORDS: Record<string, string> = {
   feature: 'Feature',
   unclear: 'Unclear kind',
 }
-/** The five scores in the order hobkin asks them, in the card's words. */
+/** The five scores in the order Hobkin asks them, in the card's words. */
 const SCORE_WORDS = [
   ['coverage', 'coverage'],
   ['proof', 'proof'],
@@ -329,7 +329,7 @@ const SCORE_WORDS = [
 
 /**
  * What a review scored the change, in one line. A score says how well a question is answered and is never the review's
- * level, which is the risk of a break. A floor hobkin holds a change by is named, and scores for an older commit say so.
+ * level, which is the risk of a break. A floor Hobkin holds a change by is named, and scores for an older commit say so.
  */
 function scoreLine({ review }: ReadyRow): string | null {
   if (!review) return null
@@ -341,18 +341,18 @@ function scoreLine({ review }: ReadyRow): string | null {
 }
 
 /**
- * hobkin's own scores as a review's ratings (spec 058): by hobkin, with what proof is still missing and the commit they
+ * Hobkin's own scores as a review's ratings (spec 058): by Hobkin, with what proof is still missing and the commit they
  * were made at, both of which the card's words leave out. Undefined with no scores, or scores of no known commit.
  */
 export function hobkinNeedsOf({ review }: ReadyRow): ReviewNeeds | undefined {
   if (!review) return undefined
-  // Change Review's own grades, which hobkin keeps for YOLO mode, are the review's ratings already: nothing of hobkin's to show beside them.
+  // Change Review's own grades, which Hobkin keeps for YOLO mode, are the review's ratings already: nothing of Hobkin's to show beside them.
   if (review.by === 'change-review') return undefined
   const floors = review.floors.map(({ criterion, score, needs }) => ({ name: criterion, score, needs }))
   return readNeeds({ kind: review.kind, scores: review.scores, missing: review.missing ?? undefined, rate: review.rate, floors, head: review.head, by: 'hobkin' })
 }
 
-/** The card's scores, with hobkin's as a review's ratings beside them for the review host to read (`needs`). */
+/** The card's scores, with Hobkin's as a review's ratings beside them for the review host to read (`needs`). */
 export type HobkinScoring = ChangeScores & { needs?: ReviewNeeds }
 
 /** The same scores in parts, for the review: the card's words for the kind and each score, with its evidence. */
@@ -373,7 +373,7 @@ function scoringOf(entry: ReadyRow): HobkinScoring | null {
 }
 
 /**
- * The layer a stacked change waits for, in words: hobkin lands a stack bottom first and refuses a layer while the one
+ * The layer a stacked change waits for, in words: Hobkin lands a stack bottom first and refuses a layer while the one
  * under it has not landed (060-make-it-a-stack). Null for a change that waits for no layer.
  */
 function layerItWaitsFor(entry: ReadyRow, place?: StackPlace): string | null {
@@ -416,7 +416,7 @@ function choicesOf(entry: ReadyRow, landing: ChangeChoice, waitsFor: string | nu
 
 /**
  * Why a change is in its group. For one that needs the user, the first thing that stands in the way of one yes,
- * in the order hobkin checks them (`oneYesCarries` in `src/cli/work/groups.mjs`), in its own words where it has them.
+ * in the order Hobkin checks them (`oneYesCarries` in `src/cli/work/groups.mjs`), in its own words where it has them.
  */
 function reasonOf(entry: ReadyRow, group: GroupName, waitsFor: string | null): string {
   if (waitsFor) return sentence(`${waitsFor} lands first`)
@@ -433,7 +433,7 @@ function reasonOf(entry: ReadyRow, group: GroupName, waitsFor: string | null): s
   return 'It needs you to open it.'
 }
 
-/** The proof score's evidence and run, when hobkin's own model checks wrote it rather than the review. */
+/** The proof score's evidence and run, when Hobkin's own model checks wrote it rather than the review. */
 function proofCheckOf({ review }: ReadyRow): FinishedChange['proofCheck'] {
   const proof = review?.scores.proof
   if (proof?.by !== 'hobkin' || !proof.run) return null
@@ -498,7 +498,7 @@ const GRADE_ORDER = new Map<string, number>(grades.map((grade, index) => [grade,
 /** The most urgent first. The sort is stable, so rows of one grade keep the order that puts the easiest yes first. */
 const urgency = ({ grade }: ReadyRow) => (grade ? (GRADE_ORDER.get(grade) ?? grades.length) : grades.length)
 
-/** Finished work in hobkin's groups: what merges as it is, what refreshes first, and what needs the user. */
+/** Finished work in Hobkin's groups: what merges as it is, what refreshes first, and what needs the user. */
 function finishedFrom(rows: readonly ReadyRow[]): FinishedGroup[] {
   const approval = rows.filter(asksForAYes).toSorted((first, second) => urgency(first) - urgency(second))
   return approvalGroups(approval).map(({ name, rows: entries }) => {
@@ -519,7 +519,7 @@ function finishedFrom(rows: readonly ReadyRow[]): FinishedGroup[] {
 const bottomFirst = (first: FinishedChange, second: FinishedChange) => (first.stack?.layer ?? 0) - (second.stack?.layer ?? 0)
 
 /**
- * A stack stands whole, in the group its bottom layer is in (060-make-it-a-stack). hobkin files a layer that waits
+ * A stack stands whole, in the group its bottom layer is in (060-make-it-a-stack). Hobkin files a layer that waits
  * for the one under it with what needs the user, but it needs nothing from the user yet, so it goes under its bottom
  * layer, bottom first, after what that group already held. A waiting layer whose bottom is in no group stays where it
  * was, and a group left with nothing is not sent.
@@ -575,7 +575,7 @@ const PROJECT_STATES: readonly ProjectState[] = ['chosen', 'proposed', 'skipped'
 /** How many of a goal's tasks, which may be none. */
 const isTaskCount = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 0
 
-/** One goal of hobkin's status, or null for a record that is not one. */
+/** One goal of Hobkin's status, or null for a record that is not one. */
 function goalOf(value: unknown): WorkGoal | null {
   if (typeof value !== 'object' || value === null) return null
   const { id, words, state, phase, hobkin, tasks, at } = value as Record<string, unknown>
@@ -642,7 +642,7 @@ function projectsFrom(projects: readonly ProjectStatus[]): WorkProject[] {
 }
 
 /**
- * Work mode as the Work screen draws it, from hobkin's snapshot: its switch, its queue in its order, the projects it
+ * Work mode as the Work screen draws it, from Hobkin's snapshot: its switch, its queue in its order, the projects it
  * knows, and the finished changes in the groups one yes can finish, as the terminal's Decisions lists them.
  * Null for a snapshot with no work mode in it, such as the view the terminal saved.
  */
@@ -686,16 +686,16 @@ export function homeEvidence(work: WorkState | null, openAt: (url: string, head:
 }
 
 export interface WorkSeat {
-  /** hobkin's application. Throws, with the reason, while hobkin is not open in this host. */
+  /** Hobkin's application. Throws, with the reason, while Hobkin is not open in this host. */
   app: () => WorkApp
   /** The live owner's exact native Work projection. */
   capture?: () => { app: WorkApp; home: string; epoch: string; work: WorkState | null } | null
   /** The folder the home's data is in. */
   root: () => string
-  /** hobkin's workload functions, when it has them. The ones hobkin's store exports unless a test says otherwise. */
+  /** Hobkin's workload functions, when it has them. The ones Hobkin's store exports unless a test says otherwise. */
   workload?: WorkloadRuntime
   offlineReady?: (slug: string) => Promise<void>
-  /** hobkin's setter of one project's YOLO mode switch, when it has one. hobkin's own unless a test says otherwise. */
+  /** Hobkin's setter of one project's YOLO mode switch, when it has one. Hobkin's own unless a test says otherwise. */
   yolo?: YoloRuntime
 }
 
@@ -730,13 +730,13 @@ interface Reply {
 
 const messageOf = (result: unknown) => String((result as Reply | null)?.message ?? '')
 
-/** The Work screen's commands. Each is one of hobkin's own work actions, and a refusal comes back in hobkin's words. */
+/** The Work screen's commands. Each is one of Hobkin's own work actions, and a refusal comes back in Hobkin's words. */
 export function workHandlers({ app, root, capture, offlineReady, workload = HOBKIN_WORKLOAD, yolo = HOBKIN_YOLO }: WorkSeat): Pick<HostHandlers, WorkCommand> {
   const done = { ok: true } as const
   return {
     'work.mode': async ({ on, folder }) => {
       if (on) {
-        // hobkin's own switch, from the folder given or the one it keeps. It files what to start first for the user and starts nothing.
+        // Hobkin's own switch, from the folder given or the one it keeps. It files what to start first for the user and starts nothing.
         await app().workAction('start', folder)
         return { enabled: true }
       }
@@ -762,7 +762,7 @@ export function workHandlers({ app, root, capture, offlineReady, workload = HOBK
       return done
     },
     'work.agents': async ({ agents }) => {
-      // hobkin's work actions have no key for this. It is `hobkin work agents`, which writes work mode's own file.
+      // Hobkin's work actions have no key for this. It is `hobkin work agents`, which writes work mode's own file.
       const mode = setAgents(root(), agents)
       await app().refresh()
       return { agents: mode.agents }
@@ -775,8 +775,8 @@ export function workHandlers({ app, root, capture, offlineReady, workload = HOBK
     },
     'work.workload': async (change) => {
       const { setWorkload, workloadOf } = workload
-      if (!setWorkload || !workloadOf) throw new Unavailable('This hobkin keeps no workload yet. Update hobkin to set it from here.')
-      // Not a work action either: hobkin's own setter checks every value before it writes any, and the plan reads them at its next tick.
+      if (!setWorkload || !workloadOf) throw new Unavailable('This Hobkin keeps no workload yet. Update Hobkin to set it from here.')
+      // Not a work action either: Hobkin's own setter checks every value before it writes any, and the plan reads them at its next tick.
       const mode = setWorkload(root(), change)
       await app().refresh()
       return workloadOf(mode)
@@ -785,7 +785,7 @@ export function workHandlers({ app, root, capture, offlineReady, workload = HOBK
       // Once for a request: the window names the request it saw, so a second click, or one on a request since answered or replaced, raises nothing.
       const open = currentRequest(readMode(root()))
       if (open?.at !== at) throw new Error('That request for more tokens today is answered already, so nothing was raised.')
-      // hobkin's own yes to its request, which adds today's amount again until midnight.
+      // Hobkin's own yes to its request, which adds today's amount again until midnight.
       await app().workAction('allow')
       return { tokens: dailyLimit(readMode(root())) }
     },
@@ -796,7 +796,7 @@ export function workHandlers({ app, root, capture, offlineReady, workload = HOBK
       await app().refresh()
       return { on: yolo.on, rate: yolo.rate }
     },
-    // hobkin's own work action, which starts the readiness run the way Start now starts a queue row. It merges nothing.
+    // Hobkin's own work action, which starts the readiness run the way Start now starts a queue row. It merges nothing.
     'work.yolo.ready': async ({ slug }) => {
       if (offlineReady && slug === 'hobkin-app' && !readMode(root()).enabled) {
         await offlineReady(slug)
@@ -810,13 +810,13 @@ export function workHandlers({ app, root, capture, offlineReady, workload = HOBK
     'work.yolo.project': async ({ slug, on }) => {
       // The user's click alone, as with the main switch, so the host calls the runtime's own setter.
       const { setYoloProject } = yolo
-      if (!setYoloProject) throw new Unavailable('This hobkin has no YOLO mode switch for each project yet. Update hobkin to set one from here.')
+      if (!setYoloProject) throw new Unavailable('This Hobkin has no YOLO mode switch for each project yet. Update Hobkin to set one from here.')
       const set = setYoloProject(root(), slug, on)
       await app().refresh()
       return { slug: set.slug, on: set.on }
     },
     'work.yolo.rules': async ({ slug, rules, clear }) => {
-      // The user's click alone: the command is outside, and hobkin has no `hobkin work` command for it, so the host calls the
+      // The user's click alone: the command is outside, and Hobkin has no `hobkin work` command for it, so the host calls the
       // runtime's own setter, which checks every value before it writes any and refuses in its own words.
       const { setYoloRules } = yolo
       if (!setYoloRules) throw new Unavailable(NO_YOLO_RULES)

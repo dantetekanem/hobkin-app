@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { DEFAULT_PET, PETS, PET_CHOICES, characterPet, drawingOf, petOr } from '../src/avatar/pets.ts'
 
-test('hobkin wears Ears until the user picks another pet', () => {
+test('Hobkin wears Ears until the user picks another pet', () => {
   assert.equal(DEFAULT_PET, 'ears')
   assert.deepEqual([...PETS], ['round', 'ears', 'antenna', 'sprout'], 'the sheet order, so Ears is the second')
 })

@@ -49,7 +49,7 @@ function argument(args, flag) {
   return args[at] === flag ? args[at + 1] : args[at].slice(flag.length + 1);
 }
 
-/** How hobkin would start an entry of teams' list, or null for one it cannot start exactly as written. */
+/** How Hobkin would start an entry of teams' list, or null for one it cannot start exactly as written. */
 export function bindingOf(entry, profiles) {
   if (!isObject(entry)) return null;
   if (typeof entry.harness !== 'string') {

@@ -1,28 +1,28 @@
 /**
- * What hobkin does when the AI review of its own finished change says risky to deploy (spec 032, A37 to A39): it sends
+ * What Hobkin does when the AI review of its own finished change says risky to deploy (spec 032, A37 to A39): it sends
  * an agent back to make the change safe, once for each commit and at most twice for a change, then leaves it to the
- * user with one Action Item. A pull request is never sent back, since only hobkin's own work items are its to fix, and
+ * user with one Action Item. A pull request is never sent back, since only Hobkin's own work items are its to fix, and
  * neither is a commit the user gave a verdict on. What was done is kept in the home beside the change's reviews, so a
  * restart sends nothing twice. Both answers here are pure.
  */
 import type { RiskFix } from '#shared/review/assessment.ts'
 
-/** How many times hobkin sends an agent back to one change before it is the user's. */
+/** How many times Hobkin sends an agent back to one change before it is the user's. */
 export const RISK_ROUNDS = 2
 
 /** What was done about a change's risky answers. */
 export interface RiskRecord {
   /** Each time an agent went back, at the commit the review that sent it was of. */
   rounds: { head: string; at: string }[]
-  /** The commits the user gave a verdict on. hobkin sends nothing for those. */
+  /** The commits the user gave a verdict on. Hobkin sends nothing for those. */
   answered: string[]
-  /** hobkin stopped: at which commit, why, and the Action Item that says what the user must do. */
+  /** Hobkin stopped: at which commit, why, and the Action Item that says what the user must do. */
   waiting: { head: string; at: string; why: 'rounds' | 'unchanged'; action: string | null } | null
 }
 
 export const NO_RISK_RECORD: RiskRecord = { rounds: [], answered: [], waiting: null }
 
-/** Where hobkin's own work on a change stands now, as its items and the Work screen have it. */
+/** Where Hobkin's own work on a change stands now, as its items and the Work screen have it. */
 export interface RiskWork {
   /** `working`: back in the queue or running. `finished`: a finished branch or PR. `over`: merged, said no to, dropped or gone. */
   at: 'working' | 'finished' | 'over'
@@ -30,7 +30,7 @@ export interface RiskWork {
   head: string | null
   /** What its last run left for the user, on a "Left for you" card. */
   left: string | null
-  /** Why work mode starts nothing on its project now, in hobkin's words. Null while it runs. */
+  /** Why work mode starts nothing on its project now, in Hobkin's words. Null while it runs. */
   held: string | null
 }
 
@@ -51,7 +51,7 @@ export function riskStep(record: RiskRecord, head: string, work: RiskWork): Risk
   return { do: 'send', round: record.rounds.length + 1 }
 }
 
-/** What the window says hobkin does about a risky answer at `head`, or undefined when it does nothing for it. */
+/** What the window says Hobkin does about a risky answer at `head`, or undefined when it does nothing for it. */
 export function riskShown(record: RiskRecord, head: string, work: RiskWork | null): RiskFix | undefined {
   if (!work || work.at === 'over' || record.answered.includes(head)) return undefined
 

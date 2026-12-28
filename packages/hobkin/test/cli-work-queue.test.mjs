@@ -525,7 +525,7 @@ test('changes left in the folder at the end keep it where it is, and Chat hears 
   assert.deepEqual(lines, ['api\'s folder stays on the branch for "fix", because it has uncommitted changes. Nothing in it was changed.']);
 });
 
-test('the folder hobkin runs from is never switched, so its work goes to a worktree', async t => {
+test('the folder Hobkin runs from is never switched, so its work goes to a worktree', async t => {
   const h = director(t);
   const checkout = studied(h, 'api');
   h.director.ownFolder = checkout;

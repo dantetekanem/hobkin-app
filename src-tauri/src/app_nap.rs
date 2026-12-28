@@ -123,14 +123,14 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn guard_acquires_and_ends_activity_idempotently() {
-        let guard = AppNapGuard::begin("hobkin unit test background browser activity");
+        let guard = AppNapGuard::begin("Hobkin unit test background browser activity");
         assert!(guard.is_active());
         guard.end();
         assert!(!guard.is_active());
         guard.end();
         assert!(!guard.is_active());
 
-        let dropped_guard = AppNapGuard::begin("hobkin unit test drop cleanup");
+        let dropped_guard = AppNapGuard::begin("Hobkin unit test drop cleanup");
         assert!(dropped_guard.is_active());
         drop(dropped_guard);
     }

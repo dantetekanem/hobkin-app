@@ -23,7 +23,7 @@ export async function frozenInstaller(work, tools) {
   await copyFile(process.execPath, bun);
   const sandbox = (args, cwd, runtime = bun, cas = tools) => exec('/usr/bin/sandbox-exec', ['-D', `WORK=${work}`, '-D', `TOOLS=${tools}`, '-D', `CAS=${cas}`, '-p', profile, runtime, ...args], { cwd, env, timeout: 120000, maxBuffer: 16 * 1024 * 1024 });
   async function install(cwd) {
-    // hobkin runs on Bun only: a revision without a Bun lockfile cannot be installed offline here.
+    // Hobkin runs on Bun only: a revision without a Bun lockfile cannot be installed offline here.
     if (!existsSync(join(cwd, 'bun.lock'))) throw Error('No supported frozen install in this revision.');
     // A private clone of the cache: the installer cannot write the owner's packages.
     const cache = join(work, 'bun-cache');

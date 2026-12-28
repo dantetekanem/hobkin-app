@@ -1,6 +1,6 @@
 /**
  * "Make it a stack" (spec 060): a press asks the host to start an agent that splits the change into layers, then opens
- * that agent's page. hobkin's code plans nothing. This is the button's state and what a press does, as plain data and one
+ * that agent's page. Hobkin's code plans nothing. This is the button's state and what a press does, as plain data and one
  * small store, so the review's panel and the rows of the AI Reviews list share it and each case is tested without a window.
  */
 import { createStore } from 'zustand/vanilla'
@@ -8,7 +8,7 @@ import { createStore } from 'zustand/vanilla'
 /** Changes above this size get a prominent stack button. */
 export const BIG_CHANGE_LINES = 300
 
-/** What the host answers: the hobkin it started, or the one already there for this change (`already`, nothing new started). */
+/** What the host answers: the Hobkin it started, or the one already there for this change (`already`, nothing new started). */
 export interface StackStarted {
   hobkin: string
   run: string | null
@@ -55,7 +55,7 @@ const messageOf = (error: unknown) => (error instanceof Error ? error.message : 
 
 /**
  * What a press does. With no host (a sample review) it says so and starts nothing. Otherwise it asks the host once: while
- * that call is on its way a second press is ignored, and when it answers `opened` gets the hobkin so the window can show
+ * that call is on its way a second press is ignored, and when it answers `opened` gets the Hobkin so the window can show
  * its page. A refusal is kept as `error` until the next press.
  */
 export function createStackStart({ id, live, command, opened, sample = SAMPLE_STACK }: { id: string; live: boolean; command: StackCommand; opened: (hobkin: string) => void; sample?: string }) {

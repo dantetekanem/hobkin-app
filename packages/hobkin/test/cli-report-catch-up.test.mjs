@@ -32,7 +32,7 @@ function home(t) {
 
 const output = () => ({ text: '', write(chunk) { this.text += chunk; } });
 
-/** A saved list of reports, as the running hobkin leaves it for `hobkin reports`. */
+/** A saved list of reports, as the running Hobkin leaves it for `hobkin reports`. */
 function savedView(root, reports) {
   mkdirSync(join(root, 'runtime'), { recursive: true, mode: 0o700 });
   writeFileSync(join(root, 'runtime/view.json'), JSON.stringify({ version: 1, reports }));
@@ -53,7 +53,7 @@ const CATCH_UP_TEXT = 'Useful: Two invoices came in, and the mail check found no
 const writesCatchUp = () => ({ status: 'completed', text: CATCH_UP_TEXT, cost: null });
 
 /**
- * hobkin itself on a home whose reads were watched from the start, with no model: each catch-up's model run gets
+ * Hobkin itself on a home whose reads were watched from the start, with no model: each catch-up's model run gets
  * `answer(request)`, and any other model run fails, as one with no model would. Both triggers start off, so only a
  * test's own ask or the triggers it sets start a catch-up, and its first tick is over before the test goes on.
  */
@@ -80,7 +80,7 @@ async function openHobkin(t, root, options = {}) {
   return { app, asked, purposes };
 }
 
-/** A routine's run that finished with `text` as its report, listed once hobkin refreshes. */
+/** A routine's run that finished with `text` as its report, listed once Hobkin refreshes. */
 async function finishRun(app, id, text, { scheduleId = 'digest', title = 'Digest', status = 'completed', trigger } = {}) {
   await app.runtime.admit({ id, kind: 'background', scheduleId, title, ...(trigger ? { trigger } : {}) });
   await app.runtime.finish(id, { status, text, ...(status === 'failed' ? { error: text } : {}) });
@@ -187,7 +187,7 @@ test('hobkin reports gives each report its read state: read, caught-up or unread
   assert.equal(reports[0].routineId, 'routine-c');
 });
 
-test('hobkin\'s snapshot marks a report read or caught-up, and an unread one with nothing', { timeout: 20000 }, async t => {
+test('Hobkin\'s snapshot marks a report read or caught-up, and an unread one with nothing', { timeout: 20000 }, async t => {
   const root = home(t);
   const { app } = await openHobkin(t, root);
   for (const id of ['opened', 'covered', 'unread']) await finishRun(app, id, `Useful: ${id}.`);
@@ -258,9 +258,9 @@ test('a catch-up covers exactly the uncovered unread reports, once it has finish
   app.recordReportRead({ id: 'opened-1', dwellMs: 5000 });
   await app.refresh();
 
-  assert.deepEqual(startCatchUp(root, app), { message: 'hobkin is writing a catch-up of 2 unread reports. It shows in Reports when it is done, in about a minute.' });
+  assert.deepEqual(startCatchUp(root, app), { message: 'Hobkin is writing a catch-up of 2 unread reports. It shows in Reports when it is done, in about a minute.' });
   assert.equal(readCatchUp(root).running, true);
-  assert.deepEqual(startCatchUp(root, app), { message: 'hobkin is already writing a catch-up. Reports that came in since go in the next one.' });
+  assert.deepEqual(startCatchUp(root, app), { message: 'Hobkin is already writing a catch-up. Reports that came in since go in the next one.' });
   await until(() => asked.length);
 
   const [request] = asked;
@@ -438,7 +438,7 @@ test('a catch-up that fails covers nothing, and with nothing uncovered none star
   assert.deepEqual(readCatchUp(root), { daily: null, pileUp: null, running: false, lastAt: null, uncovered: 1 });
 });
 
-test('with no fast model to write it, no catch-up starts and hobkin says so', { timeout: 20000 }, async t => {
+test('with no fast model to write it, no catch-up starts and Hobkin says so', { timeout: 20000 }, async t => {
   const root = home(t);
   const { app, asked } = await openHobkin(t, root);
   await finishRun(app, 'digest-1', 'Useful: The digest found two invoices.');
@@ -449,7 +449,7 @@ test('with no fast model to write it, no catch-up starts and hobkin says so', { 
   delete config.background.model;
   atomicJson(join(root, 'config.json'), config);
 
-  assert.deepEqual(startCatchUp(root, app), { message: 'hobkin has no fast model to write a catch-up with. Choose one for the fast tier in Settings.' });
+  assert.deepEqual(startCatchUp(root, app), { message: 'Hobkin has no fast model to write a catch-up with. Choose one for the fast tier in Settings.' });
   assert.equal(asked.length, 0);
 });
 
@@ -539,7 +539,7 @@ test('a pile-up starts a catch-up when a report finishes and the uncovered count
   assert.equal(readCatchUp(root).running, false, 'turned off');
 });
 
-test('hobkin reports catch-up asks the running hobkin for one on its next tick, or says there is nothing to catch up on', { timeout: 20000 }, async t => {
+test('hobkin reports catch-up asks the running Hobkin for one on its next tick, or says there is nothing to catch up on', { timeout: 20000 }, async t => {
   const root = home(t);
   const { app, asked } = await openHobkin(t, root);
   const ask = async () => {
@@ -554,7 +554,7 @@ test('hobkin reports catch-up asks the running hobkin for one on its next tick, 
 
   await finishRun(app, 'digest-1', 'Useful: The digest found two invoices.');
   await app.refresh();
-  assert.deepEqual(await ask(), { message: 'Asked hobkin for a catch-up of 1 unread report. It starts within a second while hobkin runs, and shows in Reports when it is done.' });
+  assert.deepEqual(await ask(), { message: 'Asked Hobkin for a catch-up of 1 unread report. It starts within a second while Hobkin runs, and shows in Reports when it is done.' });
   const status = async () => {
     const printed = output();
     assert.equal(await main(['reports', 'catch-up', 'status', '--home', root], printed), 0);

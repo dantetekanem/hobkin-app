@@ -23,7 +23,7 @@ const startAgent = options => {
   return { systemPrompt: () => handlers.before_agent_start(turn).systemPrompt };
 };
 
-test('Pi loads the extension hobkin names for the agents its runs spawn', async t => {
+test('Pi loads the extension Hobkin names for the agents its runs spawn', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'hobkin-agent-directions-pi-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const loader = new DefaultResourceLoader({
@@ -80,7 +80,7 @@ test('an agent reads the directions of the home HOBKIN_HOME names, as a hobkin c
   assert.match(agent.systemPrompt(), /Ask before sending\./);
 });
 
-test("a hobkin run's Pi starts with the extension named for every agent it spawns", async t => {
+test("a Hobkin run's Pi starts with the extension named for every agent it spawns", async t => {
   const cwd = mkdtempSync(join(tmpdir(), 'hobkin-agent-directions-run-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   let env;
@@ -114,6 +114,6 @@ test('a teams agent also starts with the index of shared memories, never a priva
   addMemory(root, { name: 'lives-in-lisbon', kind: 'user', description: 'Lives in Lisbon' }, as);
   addMemory(root, { name: 'partner-name', kind: 'user', description: 'Partner is called Ana', private: true }, as);
   const prompt = startAgent({ root }).systemPrompt();
-  assert.match(prompt, /## Directions[\s\S]*Write plainly\.\n\n## What hobkin remembers\n[\s\S]*- lives-in-lisbon: Lives in Lisbon$/);
+  assert.match(prompt, /## Directions[\s\S]*Write plainly\.\n\n## What Hobkin remembers\n[\s\S]*- lives-in-lisbon: Lives in Lisbon$/);
   assert.doesNotMatch(prompt, /partner|Ana|hobkin_recall/);
 });

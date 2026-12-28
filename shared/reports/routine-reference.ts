@@ -1,6 +1,6 @@
 const REFERENCE = /^About the routine “(.+?)” \((.+?)\):\n\n/
 
-/** The line that begins a routine reply, so hobkin's chat can read the routine's file: the text sent is this and the user's words. */
+/** The line that begins a routine reply, so Hobkin's chat can read the routine's file: the text sent is this and the user's words. */
 export function withRoutineReference(routine: { title: string; file?: string }, words: string): string {
   return `About the routine “${routine.title}” (${routine.file}):\n\n${words}`
 }

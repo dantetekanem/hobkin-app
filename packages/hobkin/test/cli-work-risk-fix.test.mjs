@@ -34,7 +34,7 @@ function finished(h, branch, change = {}) {
 
 const read = (h, id) => readItems(h.root, 'api').find(item => item.id === id);
 
-test("hobkin's review sends an agent back to its own risky change with the findings, in hobkin's words and first in the queue", async t => {
+test("Hobkin's review sends an agent back to its own risky change with the findings, in Hobkin's words and first in the queue", async t => {
   const h = workspace(t);
   const { id, head } = finished(h, 'hobkin/4c9e21-round');
 
@@ -43,7 +43,7 @@ test("hobkin's review sends an agent back to its own risky change with the findi
   const item = read(h, id);
   assert.equal(item.state, 'open', 'it goes round again from its branch');
   assert.equal(item.branch, 'hobkin/4c9e21-round');
-  assert.ok(item.workNote.startsWith(RISK_NOTE), 'the note opens with the words work mode reads as hobkin\'s own');
+  assert.ok(item.workNote.startsWith(RISK_NOTE), 'the note opens with the words work mode reads as Hobkin\'s own');
   assert.match(item.workNote, new RegExp(`at ${head.slice(0, 7)}\\b`));
   assert.match(item.workNote, /not the user's words/);
   assert.match(item.workNote, /a test that fails/);

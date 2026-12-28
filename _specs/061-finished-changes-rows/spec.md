@@ -59,7 +59,7 @@ The user, 2026-11-24, with a picture of two "Left for you" cards filling a scree
 
 - A stack keeps its one quiet heading. Its bottom layer is a row like any other, with "1 of 5" before its title, and the layers above stay one line each. A layer's line opens as it does today.
 - A group keeps its heading, its count and its one yes. (Replaced by spec 066-work-one-list: Work has no groups, no group sentence and no group yes.)
-- The lines that say what hobkin answered, and a refusal, stay where a card had them.
+- The lines that say what Hobkin answered, and a refusal, stay where a card had them.
 
 ## Out of scope
 

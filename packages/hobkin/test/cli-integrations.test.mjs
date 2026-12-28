@@ -45,7 +45,7 @@ test('each kind of agent is offered the tools that name it, a tool naming none g
   assert.deepEqual(integrationOffer(host(), 'runs', { only: ['notes_add'] }).tools.map(tool => tool.name), ['notes_add'], "a workflow's run gets the tools it names");
 });
 
-test("a tool that is not well formed, or would stand in for Pi's or hobkin's own, is left out", () => {
+test("a tool that is not well formed, or would stand in for Pi's or Hobkin's own, is left out", () => {
   const offered = integrationOffer(host([
     { ...anyAgent, name: 'bash' },
     { ...anyAgent, name: 'hobkin_memory' },
@@ -122,7 +122,7 @@ function job(t, extra = {}) {
   return { id: '0c3f6d3e-8f43-4a7e-9f7e-2b1c0f6a9d11', harness: 'pi', cwd, model: null, effort: 'medium', prompt: 'Look.', sessionFile: join(cwd, 'job.jsonl'), ...extra };
 }
 
-test('a run or a durable hobkin offered tools loads the extension with its offer, and one offered nothing loads nothing new', async t => {
+test('a run or a durable Hobkin offered tools loads the extension with its offer, and one offered nothing loads nothing new', async t => {
   const agentDir = mkdtempSync(join(tmpdir(), 'hobkin-agent-'));
   const previous = process.env.PI_CODING_AGENT_DIR;
   process.env.PI_CODING_AGENT_DIR = agentDir;
@@ -213,7 +213,7 @@ function owning(integrations, admission) {
   return { wrapped, handed };
 }
 
-test("the application hands each run and each durable hobkin's turn its own offer, named by its run, and nothing without the option", async () => {
+test("the application hands each run and each durable Hobkin's turn its own offer, named by its run, and nothing without the option", async () => {
   const given = host();
   const run = owning(given, { id: 'check:2026-11-24', harnessId: 'h-1' });
   await run.wrapped({ id: 'h-1', cwd: '/tmp' });

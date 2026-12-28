@@ -2,7 +2,7 @@ import { specName } from './proofs.mjs';
 
 /**
  * What a review says of a finished change, beside its grade: five scores from 1 to 10, each with a line of evidence, and the kind of change it is.
- * The review sends the scores and hobkin works out the rest here, so no run can send a rate. A score says how well a question is answered, and
+ * The review sends the scores and Hobkin works out the rest here, so no run can send a rate. A score says how well a question is answered, and
  * never how risky the change is: that is the review's level.
  */
 
@@ -16,7 +16,7 @@ export const SMALL_KINDS = KINDS.slice(0, 5);
 // needs a person.
 // A 4 or less means the review found that part missing or wrong.
 export const USUAL_FLOORS = { coverage: 5, proof: 5, safety: 8, visibility: 7, rollback: 7 };
-// A model hobkin checked broke at the change's head, so the proof it was given shows the change wrong.
+// A model Hobkin checked broke at the change's head, so the proof it was given shows the change wrong.
 const BROKEN_MODEL_PROOF = 3;
 const COMMIT = /^[0-9a-f]{40}$/;
 const HEX_OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -123,7 +123,7 @@ function normalizeReview(review) {
   const { kind, scores, head, missing, decision, rate } = review ?? {};
   if (!KINDS.includes(kind)) throw Error(`A review's kind must be one of: ${KINDS.join(', ')}`);
   if (!COMMIT.test(head ?? '')) throw Error('A review needs head, the full commit it read, as git rev-parse HEAD prints it.');
-  if (rate !== undefined) throw Error('A review sends no rate: hobkin works it out from the scores.');
+  if (rate !== undefined) throw Error('A review sends no rate: Hobkin works it out from the scores.');
   const kept = {};
   for (const criterion of CRITERIA) {
     const { score, evidence, facts } = scores?.[criterion] ?? {};
@@ -143,12 +143,12 @@ function normalizeReview(review) {
   };
 }
 
-/** Refuses a review hobkin could not stand behind, saying which part is wrong. */
+/** Refuses a review Hobkin could not stand behind, saying which part is wrong. */
 export function assertReview(review) {
   normalizeReview(review);
 }
 
-/** A review as hobkin keeps it: only what it asked for, checked. */
+/** A review as Hobkin keeps it: only what it asked for, checked. */
 export function keptReview(review) {
   return normalizeReview(review);
 }
@@ -165,8 +165,8 @@ export const brokenFloors = (scores, floors = USUAL_FLOORS) => CRITERIA
   .filter(({ score, needs }) => score < needs);
 
 /**
- * The scores with what hobkin's own model checks at the change's head say (`modelFacts` in `proofs.mjs`). Once any model ran there, the proof
- * score's evidence is those runs, each named by its model, and marked as hobkin's, and a model that broke there leaves it at 3 at most. A model
+ * The scores with what Hobkin's own model checks at the change's head say (`modelFacts` in `proofs.mjs`). Once any model ran there, the proof
+ * score's evidence is those runs, each named by its model, and marked as Hobkin's, and a model that broke there leaves it at 3 at most. A model
  * nobody ran is no evidence.
  */
 export function withModelChecks(scores, models = []) {
@@ -184,9 +184,9 @@ export function withModelChecks(scores, models = []) {
   return { ...scores, proof };
 }
 
-/** A kept review with what hobkin works out from it, and from its own model checks at the change's head. */
+/** A kept review with what Hobkin works out from it, and from its own model checks at the change's head. */
 export function scoresOf({ kind, scores: reviewed, head, missing = null, decision = null, by }, models = [], floors = USUAL_FLOORS) {
   const scores = withModelChecks(reviewed, models);
-  // Whose grades they are goes with them, so a reader never takes Change Review's grades for a run of hobkin's own.
+  // Whose grades they are goes with them, so a reader never takes Change Review's grades for a run of Hobkin's own.
   return { kind, scores, rate: generalRate(scores), floors: brokenFloors(scores, floors), missing, ...(decision ? { decision } : {}), head, ...(by ? { by } : {}) };
 }

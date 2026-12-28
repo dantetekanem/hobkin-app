@@ -1,20 +1,20 @@
 ---
 {
   "id": "073-windows-linux",
-  "title": "hobkin on Windows and Linux",
+  "title": "Hobkin on Windows and Linux",
   "kind": "work",
   "status": "draft",
   "depends": [],
   "updated": "2026-11-26"
 }
 ---
-# hobkin on Windows and Linux
+# Hobkin on Windows and Linux
 
 ## Outcome
 
-The app installs and runs on Windows x64 and Linux x64 the way it does on a Mac: the window starts its host, the host opens hobkin, agents run Pi with its bash tool, the first-run setup gets the dependencies, and updates arrive through the same feed. Mac builds stay as they are.
+The app installs and runs on Windows x64 and Linux x64 the way it does on a Mac: the window starts its host, the host opens Hobkin, agents run Pi with its bash tool, the first-run setup gets the dependencies, and updates arrive through the same feed. Mac builds stay as they are.
 
-The user, 2026-11-25: "can i have tauri compiling for windows/linux? for hobkin. and also the dependencies", then "i just want to know if can, write a plan, that is enough" and "not now for windows/linux". So this is a plan only: it can be done, and nothing here is built yet. Paths below are from a read-only survey of hobkin-client (C) and hobkin (H) on 2026-11-25.
+The user, 2026-11-25: "can i have tauri compiling for windows/linux? for hobkin. and also the dependencies", then "i just want to know if can, write a plan, that is enough" and "not now for windows/linux". So this is a plan only: it can be done, and nothing here is built yet. Paths below are from a read-only survey of hobkin-client (C) and Hobkin (H) on 2026-11-25.
 
 ## Decisions
 
@@ -27,7 +27,7 @@ Most of the Rust is already behind macOS-only switches (`src-tauri/src/backdrop.
 - `scripts/package/tauri.release.conf.json` builds only `app` and `dmg`, has a `macOS` block and points its resources at `dist/package/node/`. Windows needs a `tauri.windows.conf.json` (NSIS) and Linux a `tauri.linux.conf.json` (AppImage and deb).
 - `stage.ts:46` and `:252-281` and `rules.ts:249-262` expect an arm64 Mac Node, run codesign and otool, and use `node/bin/node`. Each target downloads its own Node from nodejs.org and checks it against SHASUMS256, as `host/src/pi/node.ts` already does.
 - `release.ts:26-55` (Info.plist, .dmg, .app.tar.gz) and `feed.ts:13` and `:49` (`darwin-${Chip}`) need Windows and Linux entries; the updater's platform keys are `windows-x86_64` and `linux-x86_64`.
-- The repository has no workflows. hobkin's runtime is inside it, in `packages/hobkin` (`link:packages/hobkin` in `package.json`), so a build clones one repository.
+- The repository has no workflows. Hobkin's runtime is inside it, in `packages/hobkin` (`link:packages/hobkin` in `package.json`), so a build clones one repository.
 
 ### What breaks running on Windows
 
@@ -55,7 +55,7 @@ Most of the Rust is already behind macOS-only switches (`src-tauri/src/backdrop.
 
 ### Dependencies
 
-- Both systems bundle the whole Node (26.3.1, with npm), replacing the Mac-only step that installs hobkin's own Node (`pi/node.ts:37`). Pi runs from the bundle (`node …/pi-coding-agent/dist/bundle/cli.js`), not a global `npm -g` install. qmd and pi-coder install with npm under `~/.hobkin`, since the bundle is read-only.
+- Both systems bundle the whole Node (26.3.1, with npm), replacing the Mac-only step that installs Hobkin's own Node (`pi/node.ts:37`). Pi runs from the bundle (`node …/pi-coding-agent/dist/bundle/cli.js`), not a global `npm -g` install. qmd and pi-coder install with npm under `~/.hobkin`, since the bundle is read-only.
 - Pi needs Node 22.19 or newer. On native Windows its bash tool runs through Git Bash (`shellPath`, then `%ProgramFiles%\Git\bin\bash.exe`, then `bash.exe` on PATH); PowerShell is optional and WSL is an alternative. Linux needs nothing more.
 - Windows setup offers to install Git for Windows (git and Pi's bash) and gh with `winget`, only once the user agrees. WebView2 comes with the NSIS installer.
 - Linux: the deb declares webkit2gtk; setup shows the apt or dnf commands for git, gh and zip and never runs sudo.
@@ -75,13 +75,13 @@ Recommended: GitHub Actions with tauri-action, `windows-latest` for NSIS and `ub
 
 - Signing for Windows (SmartScreen warns about an unsigned app, as the Mac alpha is unsigned too) until the user decides to pay for it.
 - arm64 builds for Windows and Linux.
-- WSL as the place hobkin runs.
+- WSL as the place Hobkin runs.
 
 ## Acceptance
 
-- A1. A Windows x64 NSIS installer and a Linux x64 AppImage and deb are built from exported commits of hobkin-client and hobkin.
+- A1. A Windows x64 NSIS installer and a Linux x64 AppImage and deb are built from exported commits of hobkin-client and Hobkin.
 - A2. On Windows and on Linux the window starts its host, connects, and restarts the host on the user's word; quitting leaves no host or Pi process behind.
-- A3. A work agent and a durable hobkin run Pi with its bash tool on both systems.
+- A3. A work agent and a durable Hobkin run Pi with its bash tool on both systems.
 - A4. The first-run setup reports each dependency on both systems and installs only with the user's agreement.
 - A5. An installed Windows or Linux app updates from `latest.json` without quitting mid-session.
 - A6. On Windows a click on a link to a program file (`.exe`, `.bat`, `.cmd`, `.ps1`, `.lnk`, `.msi`) never opens it.
@@ -90,7 +90,7 @@ Recommended: GitHub Actions with tauri-action, `windows-latest` for NSIS and `ub
 
 - A1. check: the workflow's run builds each package from the two exported commits.
 - A2. check: start, restart and quit on a Windows and a Linux machine, then list the processes left.
-- A3. check: one agent and one durable hobkin run a bash command on each system.
+- A3. check: one agent and one durable Hobkin run a bash command on each system.
 - A4. check: first run on a clean Windows and a clean Linux machine.
 - A5. check: install one version, publish the next, and see the app offer the restart.
 - A6. A test of the file-open rule with each of those names.
@@ -110,5 +110,5 @@ Recommended: GitHub Actions with tauri-action, `windows-latest` for NSIS and `ub
 - Build in GitHub Actions with the updater key as a secret, or let CI build and sign the update files on the Mac?
 - AppImage and deb both, or one Linux format?
 - What should the `⌘` keys become: Ctrl, with clashes moved, or another key?
-- A native title bar, or a frameless window with hobkin's own controls?
+- A native title bar, or a frameless window with Hobkin's own controls?
 - Keep a global `pi` as an option, or the bundled Pi only?

@@ -9,7 +9,7 @@ import { spring, tween } from '@/lib/motion.ts'
 import { useStill } from './still.ts'
 
 /**
- * One line at the foot of the screen: a delete that can still be undone, where a reply is going, or what hobkin
+ * One line at the foot of the screen: a delete that can still be undone, where a reply is going, or what Hobkin
  * said of something it was asked to do, in its own words (`refused` when it would not).
  */
 export type Line =

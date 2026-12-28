@@ -5,7 +5,7 @@ import { useNewHobkin } from './store.ts'
 export type PalKind = 'claude' | 'antigravity' | null
 
 /**
- * Which companion pal a durable hobkin's page draws beside its face (`claude` crab or `antigravity` Gemini sparkle).
+ * Which companion pal a durable Hobkin's page draws beside its face (`claude` crab or `antigravity` Gemini sparkle).
  * Known from the moment this window starts one, before the host lists it, and kept once it has ended, so the header
  * never changes its width.
  */

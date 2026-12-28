@@ -1,10 +1,10 @@
 /**
  * A pull request's code on this Mac, for its change review (spec 032). The user's own clone of its repository is used
- * when there is one: a folder hobkin knows a project in, or a folder beside those, with a remote on GitHub that names
- * the repository. Without one, hobkin makes its own: a blobless clone through gh in its client folder, so a private
+ * when there is one: a folder Hobkin knows a project in, or a folder beside those, with a remote on GitHub that names
+ * the repository. Without one, Hobkin makes its own: a blobless clone through gh in its client folder, so a private
  * repository works and a file is fetched only once something reads it.
  *
- * The pull request's head and the branch it merges into are fetched into refs only hobkin uses
+ * The pull request's head and the branch it merges into are fetched into refs only Hobkin uses
  * (`refs/hobkin/review/pull/<n>/head` and `…/base`). Nothing else moves: no branch, no remote-tracking ref, no
  * FETCH_HEAD, no index and no working tree of the user's. The review worktree is made from those commits afterwards.
  */
@@ -24,12 +24,12 @@ export type Say = (text: string) => void
 
 export interface PullCheckout {
   /**
-   * Fetches the pull request at `head`, and the branch it merges into, into hobkin's own refs. Answers the repository's
+   * Fetches the pull request at `head`, and the branch it merges into, into Hobkin's own refs. Answers the repository's
    * folder and the commit the change starts from: where `head` and that branch, as just fetched, last met.
    */
   fetch(target: PullTarget, pull: { head: string; baseBranch: string; headBranch?: string }, say?: Say): Promise<{ repo: string; base: string }>
   /**
-   * Where a named host's pull request at `head` starts now: the branch it merges into fetched again into hobkin's base
+   * Where a named host's pull request at `head` starts now: the branch it merges into fetched again into Hobkin's base
    * ref, and where `head` meets it. Null when no clone here has `head` yet, as for one never read here: nothing is cloned
    * or fetched to say it. GitHub says it through its API, so a GitHub pull request gets null.
    */
@@ -51,17 +51,17 @@ const CLONE_TIMEOUT_MS = 20 * 60_000
 interface Clone {
   folder: string
   remote: string
-  /** hobkin made it, in its own folder: its files come from GitHub as they are read. */
+  /** Hobkin made it, in its own folder: its files come from GitHub as they are read. */
   own: boolean
 }
 
-/** The refs a pull request is fetched into, apart for each named code host. Only hobkin writes or reads them. */
+/** The refs a pull request is fetched into, apart for each named code host. Only Hobkin writes or reads them. */
 export function pullRefs(target: PullTarget): { head: string; base: string } {
   const at = `refs/hobkin/review/${target.host ? `${target.host}/` : ''}pull/${target.number}`
   return { head: `${at}/head`, base: `${at}/base` }
 }
 
-/** Where hobkin keeps its own clone of a repository: beside its review trees, in its client folder, apart for each named code host. */
+/** Where Hobkin keeps its own clone of a repository: beside its review trees, in its client folder, apart for each named code host. */
 export const ownCloneOf = (root: string, target: PullTarget) => join(root, 'client', 'review-clones', ...(target.host ? [target.host] : []), target.owner, target.repo)
 
 /** A host's word with the pull request's repository and its number or branch filled in. */
@@ -111,14 +111,14 @@ export function pullCheckout({
   credentialHelper = null,
   hostOf = () => undefined,
 }: {
-  /** The home: hobkin's own clones go in its client folder. */
+  /** The home: Hobkin's own clones go in its client folder. */
   root: string
-  /** The folders hobkin knows projects in. The folders beside them are looked in too. */
+  /** The folders Hobkin knows projects in. The folders beside them are looked in too. */
   folders: () => readonly string[]
   /** gh, to clone a repository the user has no clone of, with the login gh already has. */
   gh: GhCall
   git?: GitRun
-  /** How git in hobkin's own clone signs in to GitHub later, such as `!gh auth git-credential`. Null leaves git's own. */
+  /** How git in Hobkin's own clone signs in to GitHub later, such as `!gh auth git-credential`. Null leaves git's own. */
   credentialHelper?: string | null
   /** A code host the home names, by its short name, as the code host file has it now. */
   hostOf?: (name: string) => CodeHost | undefined
@@ -140,7 +140,7 @@ export function pullCheckout({
     }
   }
 
-  /** The user's own clone of the repository, or null: hobkin's project folders first, then the folders beside them. */
+  /** The user's own clone of the repository, or null: Hobkin's project folders first, then the folders beside them. */
   async function userClone(key: string): Promise<Clone | null> {
     const known = folders().map((folder) => resolve(folder))
     const beside = (await Promise.all([...new Set(known.map((folder) => dirname(folder)))].map(foldersIn))).flat()
@@ -152,11 +152,11 @@ export function pullCheckout({
     return null
   }
 
-  /** hobkin's own clone: blobless, with no checkout, made whole beside where it goes and then moved in, so a failed clone leaves nothing. */
+  /** Hobkin's own clone: blobless, with no checkout, made whole beside where it goes and then moved in, so a failed clone leaves nothing. */
   async function ownClone(target: PullTarget, key: string, say?: Say): Promise<Clone> {
     const folder = ownCloneOf(root, target)
     if (await isClone(folder)) return { folder, remote: 'origin', own: true }
-    say?.(`There is no clone of ${key} on this Mac, so hobkin makes its own. Its files come from GitHub as they are read.`)
+    say?.(`There is no clone of ${key} on this Mac, so Hobkin makes its own. Its files come from GitHub as they are read.`)
     const making = `${folder}.cloning-${process.pid}`
     await rm(making, { recursive: true, force: true })
     await mkdir(dirname(folder), { recursive: true, mode: 0o700 })
@@ -178,13 +178,13 @@ export function pullCheckout({
   /** Whether a folder is a repository git can read: a bare clone counts. */
   const isRepository = (folder: string) => git(folder, 'rev-parse', '--git-dir').then(() => true, () => false)
 
-  /** A named host's repository on this Mac already: the user's own clone the code host file lists, else hobkin's own. Null when neither is. */
+  /** A named host's repository on this Mac already: the user's own clone the code host file lists, else Hobkin's own. Null when neither is. */
   async function hostClone(target: PullTarget, host: CodeHost, say?: Say): Promise<Clone | null> {
     const key = `${target.owner}/${target.repo}`
     const address = filled(host.git, target)
     const listed = host.clones[key]
     if (listed && (await isRepository(listed))) {
-      say?.(`Using the clone of ${key} at ${shown(listed)}. Only hobkin's own refs change in it.`)
+      say?.(`Using the clone of ${key} at ${shown(listed)}. Only Hobkin's own refs change in it.`)
       return { folder: listed, remote: address, own: false }
     }
     const folder = ownCloneOf(root, target)
@@ -192,7 +192,7 @@ export function pullCheckout({
   }
 
   /**
-   * A named host's repository on this Mac: the user's own clone the code host file lists, else hobkin's own, made with
+   * A named host's repository on this Mac: the user's own clone the code host file lists, else Hobkin's own, made with
    * git from the host's git address. Its fetches name that address, so no remote of the user's is used or changed.
    */
   async function hostPlace(target: PullTarget, host: CodeHost, say?: Say): Promise<Clone> {
@@ -201,7 +201,7 @@ export function pullCheckout({
     const key = `${target.owner}/${target.repo}`
     const address = filled(host.git, target)
     const folder = ownCloneOf(root, target)
-    say?.(`There is no clone of ${key} from ${host.name} on this Mac, so hobkin makes its own. Its files come from ${host.name} as they are read.`)
+    say?.(`There is no clone of ${key} from ${host.name} on this Mac, so Hobkin makes its own. Its files come from ${host.name} as they are read.`)
     const making = `${folder}.cloning-${process.pid}`
     await rm(making, { recursive: true, force: true })
     await mkdir(dirname(folder), { recursive: true, mode: 0o700 })
@@ -244,7 +244,7 @@ export function pullCheckout({
     const known = found.get(key)
     if (known && await isClone(known.folder)) return known
     const clone = (await userClone(key)) ?? (await ownClone(target, key, say))
-    if (!clone.own) say?.(`Using the clone of ${key} at ${shown(clone.folder)}. Only hobkin's own refs change in it.`)
+    if (!clone.own) say?.(`Using the clone of ${key} at ${shown(clone.folder)}. Only Hobkin's own refs change in it.`)
     found.set(key, clone)
     return clone
   }
@@ -253,7 +253,7 @@ export function pullCheckout({
   const has = (folder: string, commit: string) => git(folder, 'rev-parse', '--verify', '--quiet', `${commit}^{commit}`).then(() => true, () => false)
 
   /**
-   * Fetches into hobkin's refs only: no tags, no FETCH_HEAD, and no remote-tracking ref, which git would otherwise move
+   * Fetches into Hobkin's refs only: no tags, no FETCH_HEAD, and no remote-tracking ref, which git would otherwise move
    * for a branch its remote's settings name.
    */
   const fetchInto = async (target: PullTarget, clone: Clone, refspecs: string[]) => {

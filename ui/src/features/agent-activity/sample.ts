@@ -1,7 +1,7 @@
 import type { ActivityEntry } from '#shared/protocol/activity.ts'
 
 /**
- * Made-up activity for two of the frame's sample agents (ui/src/app/running-agents.ts), in hobkin's own shape
+ * Made-up activity for two of the frame's sample agents (ui/src/app/running-agents.ts), in Hobkin's own shape
  * (`src/cli/job-activity.mjs`): the agent's words, and tool calls with their arguments as JSON text, their output
  * and their state. With no host the canvas draws this, so it can be seen and checked.
  */
@@ -23,7 +23,7 @@ const call = (id: string, name: string, args: object, state: ActivityEntry['stat
   kind: 'tool',
   name,
   state,
-  // As hobkin keeps them: the arguments as indented JSON.
+  // As Hobkin keeps them: the arguments as indented JSON.
   input: JSON.stringify(args, null, 2),
   output,
 })

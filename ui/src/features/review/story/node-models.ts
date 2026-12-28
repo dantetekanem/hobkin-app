@@ -1,8 +1,8 @@
 /**
  * The TLA+ model checks a review shows (050-tla-proofs in Change Review; the user, 2026-11-20: "I want to see TLA+
- * running in the UI we worked, there in review."): which hobkin change a review is of, which files are models, what
+ * running in the UI we worked, there in review."): which Hobkin change a review is of, which files are models, what
  * TLC said of each at the reviewed head for a node's card, and a row for each model in the panel. A pull request
- * has no hobkin item: it uses the reviewed head. Pure.
+ * has no Hobkin item: it uses the reviewed head. Pure.
  */
 import type { ProofRunSummary, ProofsState } from '#shared/protocol/proofs.ts'
 import { targetOfReviewId } from '#shared/review/ids.ts'
@@ -10,14 +10,14 @@ import type { Review, ReviewFile, ReviewModel, ReviewNode } from '#shared/review
 import { runsForItem, sameHead, specFile } from '../../proofs/proof-match.ts'
 import { namesOf, neverFired, stepsToBreak, type Tone } from '../../proofs/run/run-view.ts'
 
-/** A hobkin change as reviewed: its project, its item, and the head the review was made at. */
+/** A Hobkin change as reviewed: its project, its item, and the head the review was made at. */
 export interface ReviewedChange {
   project?: string
   item?: string
   head: string
 }
 
-/** The hobkin change a review is of, at the head it was reviewed at. A pull request has only its head. Null for a sample. */
+/** The Hobkin change a review is of, at the head it was reviewed at. A pull request has only its head. Null for a sample. */
 export function reviewedChange(review: Pick<Review, 'id'> & { change: Pick<Review['change'], 'head'> }): ReviewedChange | null {
   const target = targetOfReviewId(review.id)
   if (target?.kind === 'pull' && review.change.head) return { head: review.change.head }
@@ -150,7 +150,7 @@ function rowSaid(run: ProofRunSummary): { said: string; tone: Tone } {
 
 /**
  * The panel's TLA+ models, one row each, ordered by file so a row keeps its place as runs come and go: each model the
- * change edits and each model hobkin checked for the item, with what TLC said of it at the reviewed head. A check of an
+ * change edits and each model Hobkin checked for the item, with what TLC said of it at the reviewed head. A check of an
  * older commit still opens, and says it is older. A model nothing checked has a row too, so a check that starts takes
  * its place.
  */

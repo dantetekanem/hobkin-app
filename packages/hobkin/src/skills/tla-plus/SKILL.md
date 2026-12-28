@@ -1,9 +1,9 @@
 ---
 name: tla-plus
-description: How to write, check and fix TLA+ models of code state machines, and TLAPS proofs of them, the way hobkin's proof check runs them (SANY, then TLC with the .cfg beside the spec, then tlapm --strict). Covers choosing variables, TypeOK, Init and Next, cfg files, invariants, deadlock, liveness and fairness, keeping the state space small, reading counterexamples and parse errors, and inductive-invariant proofs. Use when you write or fix a spec under _specs/tla/, its .cfg or a TLAPS proof, or when a proof check run breaks, fails or reports an action that never fired.
+description: How to write, check and fix TLA+ models of code state machines, and TLAPS proofs of them, the way Hobkin's proof check runs them (SANY, then TLC with the .cfg beside the spec, then tlapm --strict). Covers choosing variables, TypeOK, Init and Next, cfg files, invariants, deadlock, liveness and fairness, keeping the state space small, reading counterexamples and parse errors, and inductive-invariant proofs. Use when you write or fix a spec under _specs/tla/, its .cfg or a TLAPS proof, or when a proof check run breaks, fails or reports an action that never fired.
 ---
 
-# TLA+ models and TLAPS proofs in hobkin
+# TLA+ models and TLAPS proofs in Hobkin
 
 Your work directions already say where a model goes, which comments it carries and how to run the check. This skill is the knowledge behind those rules: how to model a piece of code so that the check means something, how to read what comes back, and how to write a proof that TLAPS accepts.
 
@@ -14,7 +14,7 @@ Read the files beside this one when you need them:
 - `proofs.md`: the TLAPS proof language, the backends, what TLAPS handles badly, and how to read a failed obligation.
 - `example/JobLease.tla` and `example/JobLease.cfg`: a small complete model with an inductive-invariant proof. The walkthrough is at the end of this file.
 
-## What hobkin runs and records
+## What Hobkin runs and records
 
 `work.commands.proof <spec> --head <sha>` runs three steps on the spec and the `<Machine>.cfg` beside it:
 
@@ -66,14 +66,14 @@ Spec == Init /\ [][Next]_vars
 The rules that keep it checkable:
 
 - Every action says what happens to every variable: a primed assignment, or the variable in its `UNCHANGED`. TLC stops with an error when an action leaves one out.
-- `Next` is a disjunction of named actions, with `\E` for their parameters. TLC reports coverage by operator name. A disjunct written inline in `Next` is reported as `Next`, and hobkin adds those together, so a dead inline branch hides behind a live one.
+- `Next` is a disjunction of named actions, with `\E` for their parameters. TLC reports coverage by operator name. A disjunct written inline in `Next` is reported as `Next`, and Hobkin adds those together, so a dead inline branch hides behind a live one.
 - `vars` lists every variable, and `Spec == Init /\ [][Next]_vars`. `[Next]_vars` also allows steps that change none of `vars`. TLA+ specs are written that way on purpose, and it is why a liveness property needs fairness. Add fairness to `Spec` only when the cfg checks a liveness property, and only for actions the code really guarantees will happen.
 - Ids are model values (`Jobs = {j1, j2}`), never numbers, unless the code does arithmetic on them. "No value" is its own model value, `None = None`, with an ASSUME that it is none of the ids.
 - Anything that counts up has a bound. Take the bound from the code when it has one (a retry limit becomes `tries[j] < MaxTries` in the guard). When the code has no limit, bound it in the cfg with CONSTRAINT and say that the check covers only runs inside the bound.
 - Two or three of each thing. Most bugs need two actors and one shared thing to show up. Three is for bugs that need a third party, such as two workers and a reaper.
-- Aim for a state space TLC finishes in a few minutes. Tens of thousands to a few million states is the usual range. hobkin draws the state graph only up to 50,000 states. `models.md` lists what to cut when it grows.
+- Aim for a state space TLC finishes in a few minutes. Tens of thousands to a few million states is the usual range. Hobkin draws the state graph only up to 50,000 states. `models.md` lists what to cut when it grows.
 
-Put `\* code: <path>:<line>` above each action, naming the line where the transition happens: the write, or the call that makes it. hobkin reads a `\* words:` or `\* code:` comment only when it starts at column 0 directly above the definition, with no blank line between. A `\* words:` line above `EXTENDS` describes the module itself.
+Put `\* code: <path>:<line>` above each action, naming the line where the transition happens: the write, or the call that makes it. Hobkin reads a `\* words:` or `\* code:` comment only when it starts at column 0 directly above the definition, with no blank line between. A `\* words:` line above `EXTENDS` describes the module itself.
 
 ## What to check
 
@@ -87,7 +87,7 @@ Deadlock is a state where no action is enabled. TLC reports it by default, and i
 
 ## Every action must fire
 
-hobkin counts an action as fired when TLC's coverage shows it found at least one new distinct state. That is stricter than "it was enabled". An action whose every successor was already found by another action reports 0, and the run then does not count. This happens to a reset that returns to the initial state and to a toggle back to a state reached earlier.
+Hobkin counts an action as fired when TLC's coverage shows it found at least one new distinct state. That is stricter than "it was enabled". An action whose every successor was already found by another action reports 0, and the run then does not count. This happens to a reset that returns to the initial state and to a toggle back to a state reached earlier.
 
 When an action shows 0, find out why:
 
@@ -109,9 +109,9 @@ A `stopped` outcome at the time limit means the state space is too big. TLC foun
 
 ## Proofs with TLAPS
 
-TLC checks one small world. A TLAPS proof shows a safety property for every size of world the ASSUMEs allow, but it costs much more effort. Write one when the brief asks for it, or when the property matters at sizes TLC cannot reach. hobkin runs TLAPS only after the model holds.
+TLC checks one small world. A TLAPS proof shows a safety property for every size of world the ASSUMEs allow, but it costs much more effort. Write one when the brief asks for it, or when the property matters at sizes TLC cannot reach. Hobkin runs TLAPS only after the model holds.
 
-The proof goes in the same spec file, after the definitions it uses, and the spec says `EXTENDS TLAPS` for `PTL` and the backend names. hobkin finds `TLAPS.tla` only through the TLAPS install on the machine. Without one, SANY stops with "Cannot find source file for module TLAPS". Say so in `proof` and carry on.
+The proof goes in the same spec file, after the definitions it uses, and the spec says `EXTENDS TLAPS` for `PTL` and the backend names. Hobkin finds `TLAPS.tla` only through the TLAPS install on the machine. Without one, SANY stops with "Cannot find source file for module TLAPS". Say so in `proof` and carry on.
 
 The standard safety proof has three parts:
 

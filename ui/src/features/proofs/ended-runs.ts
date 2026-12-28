@@ -3,7 +3,7 @@ import type { ProofRun } from '#shared/protocol/proofs.ts'
 /**
  * The whole of each proof run that ended, as `proof.get` answered it (053-work-control-room, "Proofs"). A run that ended
  * never changes, and Run again starts a run of its own, so it is read once while the app is open: opening it again,
- * or coming back to it with J and K, asks hobkin nothing. The newest few are kept.
+ * or coming back to it with J and K, asks Hobkin nothing. The newest few are kept.
  */
 
 const MOST = 30

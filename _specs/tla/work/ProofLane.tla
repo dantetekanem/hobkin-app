@@ -40,7 +40,7 @@ Build == /\ ~done
          /\ UNCHANGED <<tip, head, change, done, doneTip, doneHead, doneChange, kept, mode, safety, usedRead, rested>>
 
 \* code: packages/hobkin/src/cli/work/proof-lane.mjs:511
-\* words: hobkin checks proof work at the built commit: every changed model and every changed test (rejecting skipped or todo cases), never skipping tests when a model is present, and keeps a strict test pass for that commit.
+\* words: Hobkin checks proof work at the built commit: every changed model and every changed test (rejecting skipped or todo cases), never skipping tests when a model is present, and keeps a strict test pass for that commit.
 Check == /\ made /\ ~done /\ ProofWork(madeChange, safety)
          /\ (mode = "again" \/ ~HasTests(madeChange) \/ <<madeTip, madeHead>> \notin kept)
          /\ passed' = GoodFor(madeChange, <<madeTip, madeHead>>)

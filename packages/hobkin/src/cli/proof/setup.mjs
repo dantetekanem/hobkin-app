@@ -74,7 +74,7 @@ async function installArchive({ get, unpack, build, what, folder, mismatch }) {
 /** The pinned Java runtime for this Mac's chip, a macOS bundle, unpacked into `<home>/tools/java`. */
 async function installJava({ home, get, unpack, platform, arch, runtime }) {
   const build = platform === 'darwin' ? runtime.builds[arch] : null;
-  if (!build) return { problem: 'hobkin installs Java only on a Mac.' };
+  if (!build) return { problem: 'Hobkin installs Java only on a Mac.' };
   const what = `Java ${runtime.version}`;
   return installArchive({
     get,
@@ -92,7 +92,7 @@ async function setupTlc({ home, get, java, unpack, platform, arch, javaRuntime, 
   let installed = null;
   if (!found.path) {
     const javaSaid = await installJava({ home, get, unpack, platform, arch, runtime: javaRuntime });
-    if (javaSaid.problem) return { ok: false, message: `${found.problem} ${javaSaid.problem} hobkin kept nothing.` };
+    if (javaSaid.problem) return { ok: false, message: `${found.problem} ${javaSaid.problem} Hobkin kept nothing.` };
     installed = javaSaid.installed;
     found = await java({ home });
     if (!found.path) return { ok: false, message: `${installed} was installed into ${javaFolder(home)} but does not run: ${found.problem}` };
@@ -107,9 +107,9 @@ async function setupTlc({ home, get, java, unpack, platform, arch, javaRuntime, 
 
   const got = await get(pinned.url, `TLC ${pinned.version}`);
   const before = installed ? `${javaWords}. ` : '';
-  if (got.problem) return { ok: false, message: `${before}${got.problem} hobkin kept no TLC.` };
+  if (got.problem) return { ok: false, message: `${before}${got.problem} Hobkin kept no TLC.` };
   if (!matches(got.bytes, pinned)) {
-    return { ok: false, message: `${before}The download did not match TLC ${pinned.version}'s pinned ${checked(pinned)}, so hobkin kept no TLC.` };
+    return { ok: false, message: `${before}The download did not match TLC ${pinned.version}'s pinned ${checked(pinned)}, so Hobkin kept no TLC.` };
   }
 
   mkdirSync(dirname(jar), { recursive: true });
@@ -133,7 +133,7 @@ async function setupTlaps({ home, get, unpack, platform, arch, tlaps, tlapm }) {
   if (found) return `TLAPS is already at ${found}.`;
   const onMac = platform === 'darwin';
   const build = onMac ? tlaps.builds[arch] : null;
-  if (!build) return `TLAPS has a build only for Apple-silicon Macs, so hobkin did not install it ${onMac ? 'on this Mac' : 'here'}.`;
+  if (!build) return `TLAPS has a build only for Apple-silicon Macs, so Hobkin did not install it ${onMac ? 'on this Mac' : 'here'}.`;
 
   const what = `TLAPS ${tlaps.version}`;
   const said = await installArchive({
@@ -142,15 +142,15 @@ async function setupTlaps({ home, get, unpack, platform, arch, tlaps, tlapm }) {
     build,
     what,
     folder: tlapsFolder(home),
-    mismatch: `The ${what} download did not match hobkin's pinned sha256, so it was damaged or changed on the way.`,
+    mismatch: `The ${what} download did not match Hobkin's pinned sha256, so it was damaged or changed on the way.`,
   });
-  if (said.problem) return `${said.problem} hobkin kept no TLAPS.`;
+  if (said.problem) return `${said.problem} Hobkin kept no TLAPS.`;
   return `Installed ${what} into ${tlapsFolder(home)}, checked by its pinned sha256.`;
 }
 
 /**
  * `hobkin proof setup`, the first-run setup and the YOLO page's button: installs what a model check and a proof need into
- * hobkin's home and keeps each only when its pinned checksum matches. On a Mac with no Java 11 or newer it installs the
+ * Hobkin's home and keeps each only when its pinned checksum matches. On a Mac with no Java 11 or newer it installs the
  * pinned Java runtime into `<home>/tools/java`, then the pinned tla2tools.jar into `<home>/tools/tla/`, then, on an
  * Apple-silicon Mac with no tlapm, the pinned TLAPS into `<home>/tools/tlaps`. What is already there is kept. It is ok
  * once a model check can run: TLAPS failing leaves Java and TLC in place and is said in the same line.

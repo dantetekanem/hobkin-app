@@ -6,7 +6,7 @@ import { sampleWork } from '../src/features/work/sample.ts'
 
 const leftCards = (work = sampleWork()) => work.finished.find(({ name }) => name === 'left')?.changes ?? []
 
-test("Close without merging on a Left for you card is hobkin's own done, and pins the reviewed card identity without merging", () => {
+test("Close without merging on a Left for you card is Hobkin's own done, and pins the reviewed card identity without merging", () => {
   const [change] = leftCards()
   assert.ok(change, 'the sample has a Left for you card')
   assert.ok(change.at && change.branch && change.head, 'the sample carries a reviewed revision')
@@ -24,7 +24,7 @@ test('a Left for you card offers no merge: only its review, a note back to the a
   }
 })
 
-test('with no host, closing one answers as hobkin does and the card leaves; the group goes with its last card', () => {
+test('with no host, closing one answers as Hobkin does and the card leaves; the group goes with its last card', () => {
   const work = sampleWork()
   const [change, ...others] = leftCards(work)
 

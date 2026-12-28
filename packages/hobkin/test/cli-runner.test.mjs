@@ -1460,7 +1460,7 @@ test("the user's notes stay on their run's record with their receipts, and what 
   await runner.messageCheck({ scheduleId: 'check', runId: 'run', noteId: month, message: 'Plan the month instead', queue: 'interrupt' });
   assert.deepEqual(kept(), [{ noteId: month, text: 'Plan the month instead', at: 123, queue: 'interrupt' }], 'what the interrupted turn never read leaves too');
 
-  // Its page reads them back, and a run hobkin does not know has none.
+  // Its page reads them back, and a run Hobkin does not know has none.
   assert.deepEqual(await runner.notesOf('run'), kept());
   assert.deepEqual(await runner.notesOf('gone'), []);
 });
@@ -1479,7 +1479,7 @@ test('messageCheck accepts up to 32768 characters by default and honors a higher
     await runner.messageCheck({ scheduleId: 'hobkin.a1b2c3d4', runId: 'run', message: longTranscript }, { durable: true }),
     { scheduleId: 'hobkin.a1b2c3d4', status: 'queued' },
   );
-  const framed = `<hobkin-message>\n${JSON.stringify({ from: 'main', title: 'the main hobkin', text: 'x'.repeat(32769) })}\n</hobkin-message>`;
+  const framed = `<hobkin-message>\n${JSON.stringify({ from: 'main', title: 'the main Hobkin', text: 'x'.repeat(32769) })}\n</hobkin-message>`;
   await assert.rejects(
     runner.messageCheck({ scheduleId: 'hobkin.a1b2c3d4', runId: 'run', message: framed }, { durable: true }),
     /at most 32768 characters/,

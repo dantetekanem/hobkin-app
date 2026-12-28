@@ -72,7 +72,7 @@ function useWaiting(run: string | null): Waiting | null {
 }
 
 /**
- * The working line over a run's talk box (working-line.ts), a durable hobkin's or a started agent's: a verb for what the agent
+ * The working line over a run's talk box (working-line.ts), a durable Hobkin's or a started agent's: a verb for what the agent
  * is doing, thinking, running a command or working, from the lists Settings keeps; then the time, the tokens and the quiet
  * notice. What a command is shows on its own row. Without a pulse it shows `fallback`, what the place showed before.
  */

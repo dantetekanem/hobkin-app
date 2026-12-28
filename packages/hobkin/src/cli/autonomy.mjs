@@ -33,7 +33,7 @@ export const autonomyPath = root => join(root, 'runtime', 'autonomy.json');
 /** The five levels, from the one the user watches most to the one they watch least. */
 export const LEVELS = ['draft', 'recommend', 'deadline', 'report', 'log'];
 
-/** Where a class starts when nothing set it: hobkin recommends and the user decides. */
+/** Where a class starts when nothing set it: Hobkin recommends and the user decides. */
 const STARTING_LEVEL = 'recommend';
 
 /** Review times kept one by one, for the median. The sum and the count keep every one. */
@@ -79,7 +79,7 @@ const count = value => (Number.isInteger(value) && value >= 0 ? value : 0);
 const isMinutes = value => Number.isFinite(value) && value >= 0;
 const record = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
-/** A row as saved, with what a hand edit or an older file lacks filled in. A level hobkin does not know is the class's start. */
+/** A row as saved, with what a hand edit or an older file lacks filled in. A level Hobkin does not know is the class's start. */
 function rowOf(taskClass, saved = {}) {
   const reviews = record(saved.reviewMinutes) ? saved.reviewMinutes : {};
   const recentReviews = Array.isArray(reviews.recent) ? reviews.recent : [];
@@ -110,7 +110,7 @@ function readLedger(root) {
   }
 }
 
-/** Each class hobkin knows, with the standing ones that have no run yet, by task class. */
+/** Each class Hobkin knows, with the standing ones that have no run yet, by task class. */
 export function readAutonomy(root) {
   const saved = readLedger(root);
   const keys = [...new Set([...Object.keys(SEEDED_LEVELS), ...Object.keys(saved)])].toSorted();
@@ -202,7 +202,7 @@ export function declinePromotion(root, taskClass) {
 export const codeBranchClass = slug => `${CODE_BRANCH_WORK}:${slug}`;
 
 /**
- * The task class a session's brief names on a line of its own, `Task class: code-fix:hobkin`, or null when no line names one. A class hobkin
+ * The task class a session's brief names on a line of its own, `Task class: code-fix:hobkin`, or null when no line names one. A class Hobkin
  * cannot read is refused, so the brief's writer fixes it before the session starts.
  */
 export function taskClassIn(brief) {

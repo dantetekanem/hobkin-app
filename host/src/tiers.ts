@@ -1,5 +1,5 @@
 /**
- * hobkin's tiers for delegated work (`017-model-tiers`), read and saved through hobkin's own code: they live in its
+ * Hobkin's tiers for delegated work (`017-model-tiers`), read and saved through Hobkin's own code: they live in its
  * `config.json`, and the terminal app sees the same ones. A tier is a model and a thinking level; the two tiers a
  * change review uses, Reviewer and Quick, are kept with them.
  */
@@ -31,7 +31,7 @@ export async function readGuardedHostTiers(root: string, teamsHome?: string, opt
   return asHost(readGuardedTiers(root, teamsHome, undefined, capability?.agy.supported), capability)
 }
 
-/** The tiers as hobkin holds them now: the chat's model, each tier as it runs, and the review's two tiers. */
+/** The tiers as Hobkin holds them now: the chat's model, each tier as it runs, and the review's two tiers. */
 export async function readHostTiers(root: string, teamsHome?: string, options?: AgySlotOptions): Promise<HostTiers> {
   const { readTiers } = await import('hobkin/src/cli/settings.mjs')
   const capability = await slotCapabilities(teamsHome, options)
@@ -39,7 +39,7 @@ export async function readHostTiers(root: string, teamsHome?: string, options?: 
 }
 
 /**
- * Saves a change in one write, or nothing: hobkin checks every model and thinking level against its own harness.
+ * Saves a change in one write, or nothing: Hobkin checks every model and thinking level against its own harness.
  * `modelRuntime` is the Pi catalog, as the open conversation has it.
  */
 export async function applyHostTiers(root: string, change: TiersChange, modelRuntime: unknown, teamsHome: string | undefined, guard: TierGuard, options?: AgySlotOptions): Promise<GuardedHostTiers>

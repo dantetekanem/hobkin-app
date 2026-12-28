@@ -73,7 +73,7 @@ function fixture(t: Parameters<typeof temporaryDirectory>[0], seat: Partial<Hobk
 
 const start = (cwd: string, engine: unknown = { kind: 'tier', tier: 'fast' }) => ({ text: 'Fix it.', cwd, engine })
 
-test('the main hobkin reads a hobkin\'s turns and cannot start one or speak as the user', async (t) => {
+test('the main Hobkin reads a Hobkin\'s turns and cannot start one or speak as the user', async (t) => {
   const { handlers } = fixture(t)
   const tool = createClientTool({ run: (name, args) => runCommand(handlers, name, args) })
 
@@ -88,7 +88,7 @@ test('the main hobkin reads a hobkin\'s turns and cannot start one or speak as t
   ]
   for (const [name, args] of refused) {
     await assert.rejects(tool.execute('3', { action: 'run', name, args }), /cannot run/, name)
-    assert.ok(!listed.some((command) => command.name === name), `${name} is not listed for hobkin`)
+    assert.ok(!listed.some((command) => command.name === name), `${name} is not listed for Hobkin`)
   }
 })
 
@@ -168,7 +168,7 @@ test('only the live window can submit the next externally authorized turn', asyn
   assert.deepEqual(calls, ['window', 'ordinary'])
 })
 
-test('the main hobkin lists and messages hobkins through the client tool', async (t) => {
+test('the main Hobkin lists and messages Hobkins through the client tool', async (t) => {
   const calls: unknown[][] = []
   const reached = { hobkins: [{ id: 'a1b2c3d4', title: 'Fix the tests', state: 'waiting' as const }] }
   const runtime = {
@@ -185,14 +185,14 @@ test('the main hobkin lists and messages hobkins through the client tool', async
   assert.deepEqual(told.details, { started: true, queued: false, run: 'hobkin:a1b2c3d4:2' })
   assert.deepEqual(calls, [['reach'], ['tell', 'a1b2c3d4', { text: 'The user wants the tests fixed first.' }]])
 
-  // A message is a note: a longer one is refused before it reaches the runtime, and so is one with no hobkin.
+  // A message is a note: a longer one is refused before it reaches the runtime, and so is one with no Hobkin.
   await assert.rejects(tool.execute('4', { action: 'run', name: 'hobkin.tell', args: { id: 'a1b2c3d4', text: 'x'.repeat(4097) } }))
   await assert.rejects(tool.execute('5', { action: 'run', name: 'hobkin.tell', args: { text: 'Hello' } }))
   assert.equal(calls.length, 2)
 
-  // A runtime with durable hobkins but from before messages says to restart.
+  // A runtime with durable Hobkins but from before messages says to restart.
   const { handlers: older } = fixture(t, {}, { read: async () => conversation })
-  const sentence = 'This hobkin cannot pass messages between hobkins yet. Restart the app to load them.'
+  const sentence = 'This Hobkin cannot pass messages between Hobkins yet. Restart the app to load them.'
   for (const [name, args] of [['hobkin.list', {}], ['hobkin.tell', { id: 'a1b2c3d4', text: 'Hi' }]] as const) {
     assert.deepEqual(await runCommand(older, name, args), { ok: false, error: { code: 'unavailable', message: sentence } }, name)
   }
@@ -231,7 +231,7 @@ test('a Home Autoresearch conversation keeps its mode without checking the exten
   assert.equal('mode' in (calls[1]![1] as object), false)
 })
 
-test('a Claude hobkin is refused with the reason while Claude Code cannot run', async (t) => {
+test('a Claude Hobkin is refused with the reason while Claude Code cannot run', async (t) => {
   const { handlers, calls, home } = fixture(t, { claudeMissing: async () => 'Claude Code is not installed on this Mac.' })
   await assert.rejects(Promise.resolve(handlers['hobkin.start']!(start(home, { kind: 'claude' }) as never)), (error: Error) => error instanceof Unavailable && error.message === 'Claude Code is not installed on this Mac.')
   await handlers['hobkin.start']!(start(home) as never)
@@ -304,7 +304,7 @@ test('a displayed tier launch must still match the current CLI override before i
   assert.equal(starts.length, 4, 'only matching tier choices and explicitly exempt launches may start')
 })
 
-test('a failed provenance write reports the created hobkin instead of requesting another launch', async (t) => {
+test('a failed provenance write reports the created Hobkin instead of requesting another launch', async (t) => {
   const calls: string[] = []
   const receipt = { id: summary.id, run: null }
   const { handlers, home } = fixture(t, {}, {
@@ -329,10 +329,10 @@ test('a Pi model that cannot run is refused with the reason', async (t) => {
   assert.equal(calls.length, 0)
 })
 
-test('a runtime from before durable hobkins says to restart the app', async (t) => {
+test('a runtime from before durable Hobkins says to restart the app', async (t) => {
   const { home } = fixture(t)
   const old = hobkinHandlers({ app: () => ({}) as never, claudeMissing: async () => null, modelProblem: () => null, home })
-  const sentence = 'This hobkin does not have durable hobkins yet. Restart the app to load them.'
+  const sentence = 'This Hobkin does not have durable Hobkins yet. Restart the app to load them.'
   const commands = [
     ['hobkin.start', start(home)],
     ['hobkin.say', { id: 'a1b2c3d4', text: 'x' }],
@@ -348,11 +348,11 @@ test('a runtime from before durable hobkins says to restart the app', async (t) 
 })
 
 test("a runtime refusal becomes the command's reason", async (t) => {
-  const refusing = new Proxy({}, { get: () => async () => { throw new Error('Twelve hobkins are kept. End one first.') } })
+  const refusing = new Proxy({}, { get: () => async () => { throw new Error('Twelve Hobkins are kept. End one first.') } })
   const { handlers, home } = fixture(t, {}, refusing)
   const outcome = await runCommand(handlers, 'hobkin.start', start(home))
-  assert.deepEqual(outcome, { ok: false, error: { code: 'unavailable', message: 'Twelve hobkins are kept. End one first.' } })
-  assert.deepEqual(await runCommand(handlers, 'hobkin.end', { id: 'a1b2c3d4' }), { ok: false, error: { code: 'unavailable', message: 'Twelve hobkins are kept. End one first.' } })
+  assert.deepEqual(outcome, { ok: false, error: { code: 'unavailable', message: 'Twelve Hobkins are kept. End one first.' } })
+  assert.deepEqual(await runCommand(handlers, 'hobkin.end', { id: 'a1b2c3d4' }), { ok: false, error: { code: 'unavailable', message: 'Twelve Hobkins are kept. End one first.' } })
 })
 
 test('the other commands pass straight through', async (t) => {
@@ -369,7 +369,7 @@ test('the other commands pass straight through', async (t) => {
   ])
 })
 
-test('a message to a hobkin passes the time the user sent it on unchanged, and leaves it out when none came', async (t) => {
+test('a message to a Hobkin passes the time the user sent it on unchanged, and leaves it out when none came', async (t) => {
   const { handlers, calls } = fixture(t)
   await runCommand(handlers, 'hobkin.say', { id: 'a1b2c3d4', text: 'Go on.', sentAt: 1763114400000 })
   await runCommand(handlers, 'hobkin.say', { id: 'a1b2c3d4', text: 'And then?' })
@@ -427,8 +427,8 @@ test('launch provenance is native record data, read in snapshots and after reope
   }
 })
 
-test('a hobkin started from the window runs its turn, waits, takes another message and ends', async (t) => {
-  // The real host over hobkin's real runtime, with the scripted job runner, which answers at once and runs no model.
+test('a Hobkin started from the window runs its turn, waits, takes another message and ends', async (t) => {
+  // The real host over Hobkin's real runtime, with the scripted job runner, which answers at once and runs no model.
   const host = await hostFor(t)
   const client = await Client.connect(host)
   afterTest(t, () => client.close())
@@ -445,7 +445,7 @@ test('a hobkin started from the window runs its turn, waits, takes another messa
     [waiting.id, waiting.title, waiting.cwd, waiting.engine, waiting.turns, waiting.run, waiting.last?.status, waiting.waiting?.seen],
     [started.id, 'Look at the tests.', folder, { kind: 'tier', tier: 'fast' }, 1, null, 'completed', false],
   )
-  // Its turn is the hobkin's own: no report of it waits in Reports.
+  // Its turn is the Hobkin's own: no report of it waits in Reports.
   assert.equal((client.view.snapshot as { reports?: { id: string }[] }).reports?.some((report) => report.id === started.run) ?? false, false)
 
   const said = await client.run<{ started: boolean; queued: boolean; run: string }>('hobkin.say', { id: started.id, text: 'And the build?' })
@@ -466,13 +466,13 @@ test('a hobkin started from the window runs its turn, waits, takes another messa
   assert.equal(!refused.ok && refused.error.code, 'unavailable')
 
   await client.run('hobkin.end', { id: started.id })
-  await client.until(() => hobkins().length === 0, 'the hobkin to leave the list')
+  await client.until(() => hobkins().length === 0, 'the Hobkin to leave the list')
 
   // Started with nothing to do, it waits with no turn, and its first message is its first turn and its name.
   const empty = await client.run<{ id: string; run: string | null }>('hobkin.start', { cwd: folder, engine: { kind: 'tier', tier: 'fast' } })
   assert.equal(empty.run, null)
-  await client.until(() => hobkins()[0]?.id === empty.id, 'the new hobkin to be listed')
-  assert.deepEqual([hobkins()[0]!.title, hobkins()[0]!.state, hobkins()[0]!.turns, hobkins()[0]!.run], ['New hobkin', 'waiting', 0, null])
+  await client.until(() => hobkins()[0]?.id === empty.id, 'the new Hobkin to be listed')
+  assert.deepEqual([hobkins()[0]!.title, hobkins()[0]!.state, hobkins()[0]!.turns, hobkins()[0]!.run], ['New Hobkin', 'waiting', 0, null])
   assert.deepEqual(await client.run('hobkin.say', { id: empty.id, text: 'Count the tests.' }), { started: true, queued: false, run: `hobkin:${empty.id}:1` })
   await client.until(() => hobkins()[0]?.turns === 1 && hobkins()[0]?.state === 'waiting', 'its first turn to end')
   assert.equal(hobkins()[0]!.title, 'Count the tests.')

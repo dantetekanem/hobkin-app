@@ -12,13 +12,13 @@
 
 ## Outcome
 
-On an agent's page, the user drags any other agent, a durable hobkin or one hobkin started, from the agents row of the screen menu (or the agents list under the chat) onto the page. While they drag, the page shows where the agent will land: the half it takes, left, right, top or bottom, with its face and name, and where the agent already there goes. Letting go puts both on the screen, side by side or one over the other, each with its own header, conversation and talk box, both live. The menu's row draws the two as one joined item, and the agents list marks both. Separate, beside End ⌃X in each header, or ⌃Z, goes back to the page that was open before. Dragging a page's face to another side rearranges the two, and the line between them resizes them.
+On an agent's page, the user drags any other agent, a durable Hobkin or one Hobkin started, from the agents row of the screen menu (or the agents list under the chat) onto the page. While they drag, the page shows where the agent will land: the half it takes, left, right, top or bottom, with its face and name, and where the agent already there goes. Letting go puts both on the screen, side by side or one over the other, each with its own header, conversation and talk box, both live. The menu's row draws the two as one joined item, and the agents list marks both. Separate, beside End ⌃X in each header, or ⌃Z, goes back to the page that was open before. Dragging a page's face to another side rearranges the two, and the line between them resizes them.
 
 ## Decisions
 
 ### The user's words
 
-- 2026-12-04: "this is for durable or spawned agents in hobkin. basically, i can drag any of them from the small menu into the main screen and combine the screen. vertical / horizontal. so it will adapt to the screen, the list one will also adapt for combined and i can see both running. should have a fantastic interface on dragging, showing the area to drop, which side favors is done, and more importantly, a clear button (near End ^X) to undo that, and go back to previous state, also resort the screen dragging".
+- 2026-12-04: "this is for durable or spawned agents in Hobkin. basically, i can drag any of them from the small menu into the main screen and combine the screen. vertical / horizontal. so it will adapt to the screen, the list one will also adapt for combined and i can see both running. should have a fantastic interface on dragging, showing the area to drop, which side favors is done, and more importantly, a clear button (near End ^X) to undo that, and go back to previous state, also resort the screen dragging".
 - 2026-12-04, after trying it in the live window: "this looks great, lets push (all commits) and bump 1 version".
 
 ### What forms a pair
@@ -35,7 +35,7 @@ On an agent's page, the user drags any other agent, a durable hobkin or one hobk
 - The open agent is the one the user last clicked, typed in or opened from the menu or the list. Clicking an agent of the pair in the menu or the list makes it the open one without leaving the pair.
 - Opening an agent outside the pair shows that agent alone. The pair stays as it was, and opening either of its agents shows both again.
 - The pair is kept on disk, so a reload or a new launch shows it again. A pair one of whose agents has left the list stays on screen while the user is on it, and comes apart once they leave it.
-- A durable hobkin's own canvas does not open its split while it shares the screen.
+- A durable Hobkin's own canvas does not open its split while it shares the screen.
 
 ### Coming apart
 
@@ -53,7 +53,7 @@ On an agent's page, the user drags any other agent, a durable hobkin or one hobk
 ## Out of scope
 
 - ~~More than two agents on one screen.~~ In scope since 2026-12-04: `091-agents-in-a-grid`.
-- The main chat, hobkin's mind and any screen other than an agent's page as one side of a pair.
+- The main chat, Hobkin's mind and any screen other than an agent's page as one side of a pair.
 - Dragging an agent between windows.
 
 ## Acceptance

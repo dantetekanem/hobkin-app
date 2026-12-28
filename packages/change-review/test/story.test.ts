@@ -180,7 +180,7 @@ test('the conclusion says which units only CI ran tests for, apart from those no
   const withProof = (id: string, value: 'ci-passed' | 'none'): Unit => ({ ...exampleUnits.units[0]!, id, facts: { ...exampleUnits.units[0]!.facts, proof: { value, evidence: '' } } })
   const units: Units = { ...exampleUnits, attention: { units: 2, reading_minutes: 4 }, units: [withProof('u1', 'none'), withProof('u2', 'ci-passed')] }
   const markdown = renderStory({ triage: exampleTriage, graph: exampleGraph(units.units), units })
-  assert.match(markdown, /\*\*Proof:\*\* .*No test shows unit 1\. Tests passed in CI at this commit for unit 2; hobkin did not run them\./)
+  assert.match(markdown, /\*\*Proof:\*\* .*No test shows unit 1\. Tests passed in CI at this commit for unit 2; Hobkin did not run them\./)
 })
 
 test('what the blind check led to is reported in the conclusion', () => {

@@ -135,7 +135,7 @@ test("the host's timer reads the canvases of a home that opens later, moves, or 
   store.showPage(first, 'main', { url: 'http://localhost:3000/first' })
   store.showPage(second, 'main', { url: 'http://localhost:3000/second' })
   let open: string | null = null
-  const { canvases } = setup(t, { root: () => open ?? assert.fail('hobkin is not open') })
+  const { canvases } = setup(t, { root: () => open ?? assert.fail('Hobkin is not open') })
   canvases.watch()
   canvases.poll()
   assert.deepEqual(canvases.main, CANVAS_CLOSED)
@@ -185,7 +185,7 @@ test('the kit and the runtime go in right after the doctype, or first when there
   const base = await serving(t, canvases)
   const put = `<style data-hb-runtime>${runtime.css}</style><script data-hb-runtime>${runtime.js}</script>`
 
-  // Each drawing as hobkin wrote it, split where the two go in.
+  // Each drawing as Hobkin wrote it, split where the two go in.
   const cases: [before: string, after: string][] = [
     ['<!doctype html>', '<title>t</title><p>café ✏️</p>'],
     ['<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN">', '\n<html><body><p>upper case</p>'],
@@ -223,7 +223,7 @@ test('a drawing is served exactly as before when the runtime cannot be read', as
   assert.deepEqual(bytes, readFileSync(store.drawingFile(root, 'main')))
 })
 
-test('hobkin draws, reads, saves and closes through the client tool', async (t) => {
+test('Hobkin draws, reads, saves and closes through the client tool', async (t) => {
   const { root, downloads, changes, canvases } = setup(t)
   const tool = createClientTool({ run: (name, args) => runCommand(canvasHandlers(canvases), name, args) })
   const run = async (name: string, args: Record<string, unknown> = {}) => JSON.parse((await tool.execute('1', { action: 'run', name, args })).content[0]!.text)
@@ -249,7 +249,7 @@ test('hobkin draws, reads, saves and closes through the client tool', async (t) 
   assert.equal((await run('canvas.save')).path, join(downloads, 'my-plan-2.html'))
   await assert.rejects(tool.execute('1', { action: 'run', name: 'canvas.save', args: { path: saved.path } }), /already exists/)
 
-  // Another hobkin's canvas is its own.
+  // Another Hobkin's canvas is its own.
   await run('canvas.show', { url: 'http://localhost:3000/', hobkin: DURABLE })
   assert.equal(canvases.main.kind, 'drawing')
   assert.equal(canvases.others()[DURABLE]?.kind, 'page')

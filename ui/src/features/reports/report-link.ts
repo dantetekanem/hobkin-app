@@ -1,5 +1,5 @@
 /**
- * A link from one report to another (069-report-catch-up): hobkin's catch-up names each report it covers as
+ * A link from one report to another (069-report-catch-up): Hobkin's catch-up names each report it covers as
  * `[title](hobkin-report:<id>)`, and the reader opens that report instead of sending the address to the browser.
  */
 export const REPORT_LINK = 'hobkin-report:'

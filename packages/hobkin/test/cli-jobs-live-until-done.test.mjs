@@ -19,7 +19,7 @@ import { fakePi } from './helpers/pi-session.mjs';
 
 const id = 'f094b0ba-036c-4abc-9198-745fd1226765';
 const ASKED = 'Which branch should the fix go on?';
-const CUT_OFF = /^This job was cut off when hobkin closed or restarted, before its agent said it was done\./;
+const CUT_OFF = /^This job was cut off when Hobkin closed or restarted, before its agent said it was done\./;
 // The report's editor and its short version are runs of their own, and these tests leave them out.
 const notHere = { status: 'failed', cost: null, error: 'Not in this test.' };
 
@@ -38,7 +38,7 @@ function request(t, extra = {}) {
   };
 }
 
-/** A job's request as hobkin names its extensions: it lives until its agent calls `hobkin_done`. */
+/** A job's request as Hobkin names its extensions: it lives until its agent calls `hobkin_done`. */
 const living = (t, extra = {}) => request(t, { untilDone: true, extensions: [doneExtension], ...extra });
 
 /**
@@ -162,7 +162,7 @@ function heldCall(calls, request, options, said = '') {
 /** Sessions run as held calls kept in `calls`, saying `said` when stopped. Other runs are left out. */
 const sessionCalls = (calls, said) => async (request, options) => (request.purpose ? notHere : heldCall(calls, request, options, said));
 
-/** hobkin's own harness for sessions, extensions named, on a fake Pi that runs `program`. Other runs are left out. */
+/** Hobkin's own harness for sessions, extensions named, on a fake Pi that runs `program`. Other runs are left out. */
 const sessionsOn = (program, pids) => (request, options) => {
   if (request.purpose) return Promise.resolve(notHere);
   return namingExtensions(runHarness)(request, { ...options, spawnProcess: fake(program, pids) });
@@ -223,7 +223,7 @@ test('a session job started through a configured launcher that asks lives on, he
     if (prompts === 1) { say(${JSON.stringify(ASKED)}); settled(); }
     else done('Useful: Fixed on fix-totals.', () => { say('Ending.'); settled(); });
   `, { provider: 'fixture', id: 'local' });
-  // hobkin's own harness, as the app starts it through the launcher: Pi's extensions are the launcher's to find.
+  // Hobkin's own harness, as the app starts it through the launcher: Pi's extensions are the launcher's to find.
   const throughLauncher = (request, options) => {
     if (request.purpose) return Promise.resolve(notHere);
     return runHarness(request, { ...options, spawnProcess: fake(program, pids) });
@@ -364,13 +364,13 @@ test("hobkin_done asks the host over the job's own bridge and answers in the hos
   const asked = [];
   const input = async (title, placeholder) => {
     asked.push([title, JSON.parse(placeholder)]);
-    return JSON.stringify({ ok: true, result: { text: 'hobkin ends this job when this turn ends.' } });
+    return JSON.stringify({ ok: true, result: { text: 'Hobkin ends this job when this turn ends.' } });
   };
 
   const answer = await createDoneTool().execute('call', { report: 'Useful: Done.' }, undefined, undefined, { mode: 'rpc', ui: { input } });
 
   assert.deepEqual(asked, [[BRIDGE, { op: 'done', report: 'Useful: Done.' }]]);
-  assert.equal(answer.content[0].text, 'hobkin ends this job when this turn ends.');
+  assert.equal(answer.content[0].text, 'Hobkin ends this job when this turn ends.');
 });
 
 test("a living job reads its own short prompt in place of the routines' one, and any other run keeps its own", t => {
@@ -403,7 +403,7 @@ test('a card choice the main agent could not be sent is sent on the next try, on
   assert.match(woken[0], /^<hobkin-wake>\n\{"handOff":\[[\s\S]*Browse older payment installments/);
 });
 
-test('a job hobkin closes on ends its session with a report that says it was cut off, and the chat is woken', async t => {
+test('a job Hobkin closes on ends its session with a report that says it was cut off, and the chat is woken', async t => {
   const h = home(t);
   const calls = [];
   const app = await h.open({ runHarness: sessionCalls(calls, ASKED) });
@@ -428,7 +428,7 @@ test('after a crash, a job that was cut off ends its session with a report that 
   const session = { name, title: 'Fix totals', cwd: h.root, brief: join(handoffs, `${name}.md`), report: join(handoffs, `${name}.report.md`), wake: true };
   recordSessionStart(h.root, session);
   const first = await h.open();
-  // The run as hobkin left it when its process died: admitted and never finished.
+  // The run as Hobkin left it when its process died: admitted and never finished.
   await first.runtime.admit({
     id: `session:${name}`,
     kind: 'background',

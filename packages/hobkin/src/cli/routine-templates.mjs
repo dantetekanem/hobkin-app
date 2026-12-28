@@ -104,7 +104,7 @@ function parseTemplateFile(file, source) {
   };
 }
 
-/** One template file. hobkin's own must say what a card shows; a person's own needs only what setup matches on. */
+/** One template file. Hobkin's own must say what a card shows; a person's own needs only what setup matches on. */
 export function readTemplate(file, source) {
   const cache = source === 'hobkin' ? templateCaches.hobkin : templateCaches.yours;
   return copyJson(readVersioned(cache, file, () => parseTemplateFile(file, source), 256));
@@ -139,7 +139,7 @@ function readSeen(root) {
 }
 
 /**
- * hobkin's own templates the user has not heard of yet, by name and version, from what an earlier open saw. A newer version is news too,
+ * Hobkin's own templates the user has not heard of yet, by name and version, from what an earlier open saw. A newer version is news too,
  * because a routine made from the old one does not change by itself. The first look only remembers, because setup offers them all anyway.
  * Templates of the user's own are never news, and what this returns is remembered as told.
  */
@@ -170,7 +170,7 @@ export function templateNotice({ added, updated }) {
 }
 
 /**
- * What setup can offer: hobkin's templates and the user's own, one per name, with the user's winning. Adding one is adding a file.
+ * What setup can offer: Hobkin's templates and the user's own, one per name, with the user's winning. Adding one is adding a file.
  * A template that cannot be read is reported, not listed. `rules` go into every routine made from a template.
  */
 export function listTemplates(root) {

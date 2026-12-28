@@ -29,7 +29,7 @@ test('the host takes the folder as it is, and offers agents one native tool name
     changed: () => {},
     connected: () => true,
     hobkin: () => {
-      throw new Unavailable('hobkin is not open')
+      throw new Unavailable('Hobkin is not open')
     },
     dataRoot: () => temporaryFolder(t),
     snapshotWork: () => undefined,
@@ -42,10 +42,10 @@ test('the host takes the folder as it is, and offers agents one native tool name
   const tools = runtime.tools().filter((tool) => tool.name.startsWith('browser'))
   assert.deepEqual(tools.map((tool) => tool.name), ['browser_run'])
   const [tool] = tools
-  assert.equal(tool!.agents, undefined, 'the main chat, runs and durable hobkins all get it')
+  assert.equal(tool!.agents, undefined, 'the main chat, runs and durable Hobkins all get it')
   assert.equal((tool!.parameters as { type: string }).type, 'object')
 
-  // A call comes in the way hobkin's runtime makes it: by the full name, with the agent the host knows.
+  // A call comes in the way Hobkin's runtime makes it: by the full name, with the agent the host knows.
   const help = await runtime.callTool('browser_run', { do: 'help' }, { agent: '#main', id: 'c1' })
   assert.equal(help.failed, undefined)
   assert.match(help.text, /^# The browser tool/)
@@ -60,7 +60,7 @@ test('the host takes the folder as it is, and offers agents one native tool name
 
   const ownWindow = await runtime.callTool('browser_run', { do: 'open', url: 'http://127.0.0.1:5187/' }, { agent: '#main', id: 'c4' })
   assert.equal(ownWindow.failed, true)
-  assert.match(ownWindow.text, /hobkin's own window/)
+  assert.match(ownWindow.text, /Hobkin's own window/)
 
   assert.deepEqual(logs.filter((line) => line.includes('failed')), [], 'a refusal is an answer, not a fault in the log')
 })

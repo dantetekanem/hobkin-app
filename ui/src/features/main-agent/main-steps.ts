@@ -10,7 +10,7 @@ import { mainActivityOf } from './mind.ts'
 import { SAMPLE_MAIN } from './sample.ts'
 
 /**
- * What hobkin's mind reads of its main agent's steps, each part of it only what it shows: the host's steps while one is
+ * What Hobkin's mind reads of its main agent's steps, each part of it only what it shows: the host's steps while one is
  * connected, the sample's before. A part draws again only when what it shows changes, not for every step.
  */
 
@@ -35,7 +35,7 @@ function timeSteps(entries: readonly ActivityEntry[], now: number) {
   }
 }
 
-/** The face says what the steps say: a tool running, a pause between steps, or rest between turns. hobkin's thinking itself is never shown. */
+/** The face says what the steps say: a tool running, a pause between steps, or rest between turns. Hobkin's thinking itself is never shown. */
 export function moodOf(entries: readonly ActivityEntry[], busy: boolean): Mood {
   if (!busy) return 'idle'
   const last = entries.at(-1)
@@ -78,7 +78,7 @@ export function useMainSteps(): Entries {
 export interface Head {
   any: boolean
   steps: number
-  /** The face while hobkin is busy. */
+  /** The face while Hobkin is busy. */
   mood: Mood
   /** Between steps. */
   thinking: boolean

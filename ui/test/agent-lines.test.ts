@@ -57,7 +57,7 @@ send({
   ],
 })
 
-test("an agent's jobs: a run's own, the main agent's, and a durable hobkin's turns the host holds anything of, the one in flight first", () => {
+test("an agent's jobs: a run's own, the main agent's, and a durable Hobkin's turns the host holds anything of, the one in flight first", () => {
   const snapshot = {
     hobkins: [{ id: HOBKIN, run: turn(5) }],
     jobActivity: { [turn(5)]: [], [turn(2)]: [], 'hobkin:ffff0000:9': [], 'run-1': [] },
@@ -68,10 +68,10 @@ test("an agent's jobs: a run's own, the main agent's, and a durable hobkin's tur
   assert.deepEqual(agentJobs(snapshot, MAIN), [MAIN])
   // The one in flight first, then the newest: by the turn's number, not as text.
   assert.deepEqual(agentJobs(snapshot, `hobkin:${HOBKIN}`), [turn(5), turn(11), turn(3), turn(2)])
-  assert.deepEqual(agentJobs({} as WireSnapshot, `hobkin:${HOBKIN}`), [], 'a hobkin the host holds nothing of')
+  assert.deepEqual(agentJobs({} as WireSnapshot, `hobkin:${HOBKIN}`), [], 'a Hobkin the host holds nothing of')
 })
 
-test("a durable hobkin's tasks and skills read across its turns, oldest first, and draw again only when a task or a skill changes", async () => {
+test("a durable Hobkin's tasks and skills read across its turns, oldest first, and draw again only when a task or a skill changes", async () => {
   const draws = { tasks: 0, skills: 0 }
   const read = { tasks: [] as ReturnType<typeof useJobsTasks>, skills: [] as ReturnType<typeof useJobsSkills> }
   const jobs = [turn(2), turn(1)]

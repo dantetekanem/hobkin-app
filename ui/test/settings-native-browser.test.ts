@@ -14,7 +14,7 @@ test('Use native Hobkin browser reads off by default, saves a toggle and rolls b
   })
   useNativeBrowser.setState({ on: null, saving: false, problem: null })
 
-  assert.equal(nativeBrowserValue(null), 'Off', 'until hobkin answers it reads as off, matching fresh homes')
+  assert.equal(nativeBrowserValue(null), 'Off', 'until Hobkin answers it reads as off, matching fresh homes')
   await useNativeBrowser.getState().load()
   assert.equal(useNativeBrowser.getState().on, false)
   assert.equal(nativeBrowserValue(false), 'Off')
@@ -30,7 +30,7 @@ test('Use native Hobkin browser reads off by default, saves a toggle and rolls b
   assert.equal(useNativeBrowser.getState().on, false, 'the switch moves at once')
   assert.equal(useNativeBrowser.getState().saving, true)
   await turning
-  assert.equal(useNativeBrowser.getState().on, true, 'and goes back when hobkin did not save it')
+  assert.equal(useNativeBrowser.getState().on, true, 'and goes back when Hobkin did not save it')
   assert.equal(useNativeBrowser.getState().saving, false)
   assert.match(useNativeBrowser.getState().problem ?? '', /Not saved: config\.json could not be written\./)
 })

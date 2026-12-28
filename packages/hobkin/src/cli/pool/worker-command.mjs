@@ -7,7 +7,7 @@ import { runJob } from './worker-runner.mjs';
  * `hobkin worker` (085-compute-pool), on the machine that joins the user's compute pool, as an unprivileged user:
  * `init` makes or changes the worker, `show` prints it, `op` answers one request from the coordinator on the Mac, and
  * `run` is the runner an accepted job starts. Its home is its own, `~/.hobkin-worker` unless `--home` or
- * `HOBKIN_WORKER_HOME` names another, and never a hobkin home.
+ * `HOBKIN_WORKER_HOME` names another, and never a Hobkin home.
  */
 
 const USAGE = `Usage: hobkin worker <command> [--home folder]
@@ -164,7 +164,7 @@ async function check({ flags, rest }, { output, env }) {
   } else {
     const [project, name] = rest;
     if (rest.length !== 2) throw Error(CHECK_USAGE);
-    if (!CHECK_PROJECT.test(project)) throw Error(`${project} is no project name: hobkin's short name for it is lowercase letters, digits and dashes, such as api.`);
+    if (!CHECK_PROJECT.test(project)) throw Error(`${project} is no project name: Hobkin's short name for it is lowercase letters, digits and dashes, such as api.`);
     if (!CHECK_NAME.test(name)) throw Error(`${name} is no check name: letters, digits, dots, dashes and underscores, up to 64 characters, such as test.`);
     if (flags.off) {
       if (['command', 'cwd', 'seconds', 'output-kib'].some(flag => flags[flag] !== undefined)) throw Error('--off takes the check off and takes no other option.');

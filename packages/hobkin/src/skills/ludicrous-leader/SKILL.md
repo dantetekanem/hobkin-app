@@ -21,7 +21,7 @@ Three commands are on your PATH: `land`, `check` and `wait`. Your area's id is i
 - `after`: packets that must be done first. Leave it out when there are none.
 - A fix packet that `check` files has a `fix` field: the check that failed, the commit that brought it and the trail whose assumption was wrong.
 
-hobkin starts a worker for each ready packet as soon as the tier has room, a share for each area by how many ready packets it has. The run's packet states are in `$LUDICROUS_RUN/packets.json`: `running`, `done`, `back` (ready again) or `failed` (ended three times without landing).
+Hobkin starts a worker for each ready packet as soon as the tier has room, a share for each area by how many ready packets it has. The run's packet states are in `$LUDICROUS_RUN/packets.json`: `running`, `done`, `back` (ready again) or `failed` (ended three times without landing).
 
 ## status.json
 

@@ -27,7 +27,7 @@ interface AgentRuns {
   tiers: Record<TierId, AgentModel>
 }
 
-/** What an agent of the dock works on now: its run's model, its hobkin's engine, or what its tier runs with. */
+/** What an agent of the dock works on now: its run's model, its Hobkin's engine, or what its tier runs with. */
 function useAgentRuns(agent: RunningAgent): AgentRuns {
   const live = useHasHost()
   const runId = agent.durable ? agent.durable.run : agent.id
@@ -53,8 +53,8 @@ function useAgentRuns(agent: RunningAgent): AgentRuns {
 
 /**
  * The tier at the end of an agent's row in the dock, or its model when it runs on none, with the whole model on hover.
- * Pressed, it opens a small choice of hobkin's tiers, the models Pi can use now and the levels of the one the agent
- * works on, and a choice goes to hobkin at once; hobkin's answer or refusal shows in the same place. An agent hobkin
+ * Pressed, it opens a small choice of Hobkin's tiers, the models Pi can use now and the levels of the one the agent
+ * works on, and a choice goes to Hobkin at once; Hobkin's answer or refusal shows in the same place. An agent Hobkin
  * cannot change (on Claude Code, or a run that waits for its time) shows its tier or model only.
  */
 export const AgentModelPill = memo(function AgentModelPill({ agent }: { agent: RunningAgent }) {
@@ -117,7 +117,7 @@ interface ModelChoicePopoverProps {
   full: string
 }
 
-/** What a choice sends for this agent, hobkin's answer to it, and whether one is on its way. */
+/** What a choice sends for this agent, Hobkin's answer to it, and whether one is on its way. */
 function useModelChange(target: ChangeTarget, { current, tiers }: AgentRuns) {
   const live = useHasHost()
   const [busy, setBusy] = useState(false)
@@ -264,7 +264,7 @@ function ChoiceOver({ agent, target, open, onOpenChange, anchor, back }: ChoiceO
   )
 }
 
-/** hobkin's answer to the last choice: what the agent works on now, or why not. */
+/** Hobkin's answer to the last choice: what the agent works on now, or why not. */
 export interface Answer {
   ok: boolean
   words: string
@@ -288,8 +288,8 @@ interface ModelChoiceBodyProps {
 }
 
 /**
- * The choice itself: hobkin's tiers with the one it runs on chosen, a search, Pi's models by provider with the current
- * one checked, the current model's levels, and a line for hobkin's answer. Thinking levels can wrap so all choices
+ * The choice itself: Hobkin's tiers with the one it runs on chosen, a search, Pi's models by provider with the current
+ * one checked, the current model's levels, and a line for Hobkin's answer. Thinking levels can wrap so all choices
  * remain reachable, including Persistent on a supported chat.
  */
 export function ModelChoiceBody({ title, current, tier, tiers, harnessNote, models, busy, answer, onTier, onModel, onEffort, localPiChat }: ModelChoiceBodyProps) {
@@ -300,7 +300,7 @@ export function ModelChoiceBody({ title, current, tier, tiers, harnessNote, mode
   const offerPersistent = localPiChat && models.some((model) => model.id === current.model && model.persistent === true)
   const fixed = effortsOf(current.model, models)
   const efforts: readonly ChatEffort[] = offerPersistent ? [...fixed, 'persistent'] : fixed
-  const status = busy ? 'Asking hobkin…' : (answer?.words ?? (tiers ? 'It takes a new tier, model or level from its next step.' : 'It takes a new model or level from its next step.'))
+  const status = busy ? 'Asking Hobkin…' : (answer?.words ?? (tiers ? 'It takes a new tier, model or level from its next step.' : 'It takes a new model or level from its next step.'))
 
   return (
     <>
@@ -334,7 +334,7 @@ export function ModelChoiceBody({ title, current, tier, tiers, harnessNote, mode
           })}
         </div>
       ) : (
-        // hobkin's tiers run on Pi, so an agent on Claude Code or Antigravity has none: the row keeps its height for the line instead.
+        // Hobkin's tiers run on Pi, so an agent on Claude Code or Antigravity has none: the row keeps its height for the line instead.
         <p className="flex h-6 items-center px-1 text-[11px] text-muted-foreground">{harnessNote ?? "Claude Code's own models and levels"}</p>
       )}
       <label className="flex h-8 items-center gap-2 rounded-full border border-input bg-surface px-3 transition-colors duration-[160ms] ease-[ease] focus-within:border-ring">

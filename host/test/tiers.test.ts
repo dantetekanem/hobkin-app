@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import { applyHostTiers, readHostTiers } from '../src/tiers.ts'
 import { temporaryDirectory } from './support.ts'
 
-/** A home as hobkin makes one, with a chat model and a checks model. */
+/** A home as Hobkin makes one, with a chat model and a checks model. */
 async function home(t: Parameters<typeof temporaryDirectory>[0]): Promise<string> {
   const root = temporaryDirectory(t)
   const { initialize } = await import('hobkin/src/cli/config.mjs')
@@ -21,7 +21,7 @@ const catalog = {
   getModel: (provider: string, id: string) => (provider === 'fake' && id === 'strong' ? { provider, id, reasoning: true } : undefined),
 }
 
-test("the window reads hobkin's own tiers: the chat's model, each tier as it runs now, and the review's two tiers", async (t) => {
+test("the window reads Hobkin's own tiers: the chat's model, each tier as it runs now, and the review's two tiers", async (t) => {
   const root = await home(t)
   const { slots, ...runTiers } = await readHostTiers(root)
   assert.deepEqual(slots?.fast.write, { engine: 'pi', model: 'fake/checks', effort: 'low', follows: 'tier', runs: true })
@@ -37,7 +37,7 @@ test("the window reads hobkin's own tiers: the chat's model, each tier as it run
   })
 })
 
-test('a change is saved by hobkin in its config.json and read back, and a refused one saves nothing', async (t) => {
+test('a change is saved by Hobkin in its config.json and read back, and a refused one saves nothing', async (t) => {
   const root = await home(t)
   const saved = await applyHostTiers(root, { tiers: { high: { model: 'fake/strong', effort: 'high' } }, review: { reviewer: 'max' } }, catalog)
   assert.deepEqual(saved.tiers.high, { model: 'fake/strong', effort: 'high', follows: null })

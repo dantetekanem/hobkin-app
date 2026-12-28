@@ -113,7 +113,7 @@ export function PreparingGraph({ loader, closeReview }: { loader: ReviewLoader; 
   )
 }
 
-/** What is reviewed, and how the review of it stands, with hobkin at work beside it. */
+/** What is reviewed, and how the review of it stands, with Hobkin at work beside it. */
 function Header({ run, awaiting, reduced }: { run: Run; awaiting: boolean; reduced: boolean }) {
   const { subject } = run
   const Place = subject?.kind === 'change' ? FolderGit2 : GitPullRequest
@@ -168,7 +168,7 @@ function Ask({ start, close }: { start: () => void; close: () => void }) {
   return (
     <section aria-label="Start review" className="flex flex-col items-start gap-5 rounded-3xl bg-background p-6">
       <p className="max-w-[62ch] text-[16px] leading-relaxed text-pretty">
-        hobkin reads the change, runs its tests and rates the risk of each part, then walks you through it. It runs in the background: you can close this window, and hobkin tells you in the chat when the review is ready.
+        Hobkin reads the change, runs its tests and rates the risk of each part, then walks you through it. It runs in the background: you can close this window, and Hobkin tells you in the chat when the review is ready.
       </p>
       <div className="flex flex-wrap items-center gap-3">
         <Button data-stop="" className="h-11 gap-2 px-5 text-[15px] font-semibold" onClick={start}>
@@ -187,7 +187,7 @@ function CloseLine({ close }: { close: () => void }) {
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-2xl bg-background px-4 py-3">
       <BellRing className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
-      <p className="min-w-[14rem] flex-1 text-[15px] text-pretty">You can close this window. The review will be ready in the background, and hobkin will tell you in the chat.</p>
+      <p className="min-w-[14rem] flex-1 text-[15px] text-pretty">You can close this window. The review will be ready in the background, and Hobkin will tell you in the chat.</p>
       <Button data-stop="" variant="outline" className="h-9 px-4 text-[14px]" onClick={close}>
         Close and keep it running
       </Button>

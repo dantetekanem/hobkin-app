@@ -83,7 +83,7 @@ export function agentOperatorSeat(options: OperatorOptions, testConfirmation?: A
       // Older runtimes may still supply a read-only observation of the main conversation.
       if (!seenIds.has('main:main')) {
         const main = owner.snapshot?.main as { model?: string; effort?: string } | undefined
-        agents.push({ id: 'main:main', kind: 'main', name: 'the main hobkin', state: typeof owner.snapshot?.busy !== 'boolean' ? 'unknown' : owner.snapshot.busy ? 'working' : 'waiting', generation: `observed:${binding.epoch}`, ...(main?.model ? { model: main.model } : {}), ...(main?.effort ? { effort: main.effort } : {}) })
+        agents.push({ id: 'main:main', kind: 'main', name: 'the main Hobkin', state: typeof owner.snapshot?.busy !== 'boolean' ? 'unknown' : owner.snapshot.busy ? 'working' : 'waiting', generation: `observed:${binding.epoch}`, ...(main?.model ? { model: main.model } : {}), ...(main?.effort ? { effort: main.effort } : {}) })
       }
       return { home: binding.home, epoch: binding.epoch, agents }
     } catch { return null }

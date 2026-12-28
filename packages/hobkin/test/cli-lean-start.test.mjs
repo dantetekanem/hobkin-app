@@ -4,7 +4,7 @@ import { backgroundDirections, workDirections } from '../src/cli/harnesses.mjs';
 import { durableDirections } from '../src/cli/hobkins.mjs';
 
 /**
- * The most hobkin says to each kind of agent before its work, in characters, without the user's own directions and
+ * The most Hobkin says to each kind of agent before its work, in characters, without the user's own directions and
  * memories. A thousand are about 230 tokens at the start of every conversation. When one is over, move what only some
  * turns need to a guide (`hobkin guide <topic>`) before you raise its limit. 103-lean-start.
  */
@@ -21,7 +21,7 @@ const directions = {
   'work-do': () => workDirections('work-do', { nativeBrowser: true, workAbout: ['order', 'item'] }),
 };
 
-test('what hobkin says to each kind of agent stays under its limit', () => {
+test('what Hobkin says to each kind of agent stays under its limit', () => {
   for (const [kind, most] of Object.entries(MOST_CHARS)) {
     const { length } = directions[kind]();
     assert.ok(length > 1000 && length <= most, `${kind}: ${length} characters, and its limit is ${most}`);

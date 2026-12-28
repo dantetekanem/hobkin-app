@@ -11,7 +11,7 @@ const TIMEOUT_MS = 15000;
 const MAX_WAIT_MS = 5000;
 const FIRST_WAIT_MS = 500;
 const NETWORK = { ok: false, status: 0, code: 'network', message: 'The server could not be reached.', retryable: true };
-const REDIRECT = { code: 'redirect', message: 'The server answered with a redirect, which hobkin does not follow.', retryable: false };
+const REDIRECT = { code: 'redirect', message: 'The server answered with a redirect, which Hobkin does not follow.', retryable: false };
 
 const retryable = status => status === 429 || status >= 500;
 const isRedirect = response => response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400);
@@ -45,7 +45,7 @@ async function refusal(response, now) {
 }
 
 /**
- * Signed requests to the hobkin server. Every outcome is a plain result, never a throw. A network failure, a 429 and a
+ * Signed requests to the Hobkin server. Every outcome is a plain result, never a throw. A network failure, a 429 and a
  * 5xx are tried again a few times, each with the same bytes and a fresh timestamp, nonce and signature. A refusal is
  * never tried again, a redirect is never followed, and a wait longer than a few seconds goes back to the caller.
  */

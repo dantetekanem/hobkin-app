@@ -1,6 +1,6 @@
 /*
- * The tools each kind of agent does without when hobkin starts Pi through a configured launcher. A launcher loads its own
- * extensions (`launcher.mjs`), so hobkin cannot name the ones a run needs as it does without one (`namingExtensions` in
+ * The tools each kind of agent does without when Hobkin starts Pi through a configured launcher. A launcher loads its own
+ * extensions (`launcher.mjs`), so Hobkin cannot name the ones a run needs as it does without one (`namingExtensions` in
  * `harnesses.mjs`), and every agent would be offered every tool they bring. The user lists them for each kind in
  * config.json, by name or as `*` patterns, under `launcherExcludeTools`, such as
  * `{ "main": ["delegate_task", "queue_*"], "routine": ["delegate_task"] }`. A kind with no list keeps every tool. Pi leaves

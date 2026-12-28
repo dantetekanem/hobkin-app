@@ -105,7 +105,7 @@ export function mountedPage() {
   const document = Object.assign(page, {
     defaultView: window, visibilityState: 'visible', body, documentElement: body, activeElement: body,
     getElementById: () => null, hasFocus: () => true, elementFromPoint: () => hit,
-    querySelector: (s: string) => s === '[data-active-canvas-screen]' ? main : s === '[data-chat-side] [data-part="composer"] textarea[aria-label="Message hobkin"]' ? chat : s === '[data-chat-side] [data-agents-dock]' ? dock : s === '[data-spotlight][role="dialog"]' && showPanel ? panel : null,
+    querySelector: (s: string) => s === '[data-active-canvas-screen]' ? main : s === '[data-chat-side] [data-part="composer"] textarea[aria-label="Message Hobkin"]' ? chat : s === '[data-chat-side] [data-agents-dock]' ? dock : s === '[data-spotlight][role="dialog"]' && showPanel ? panel : null,
     querySelectorAll: (s: string) => [...(s.includes('[role="dialog"]') ? [...(showPanel ? [panel] : []), ...(showDialog ? [dialog] : [])] : []), ...byMarker([...overlays, ...marked], s)],
   })
   const mount = (screen: string, mountedId?: string) => {

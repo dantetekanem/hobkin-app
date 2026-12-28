@@ -70,12 +70,12 @@ async function closeIssue(item, items, gh, deployed = null) {
     if (!state) throw Error('gh did not say whether it is still open.');
     if (state === 'CLOSED') return { issue: 'already', said: `GitHub had already closed ${named}.` };
 
-    const comment = `Fixed by ${fixedBy(item, items)}, merged by hobkin${deployed ? ` and ${liveWords(deployed)}` : '.'}`;
+    const comment = `Fixed by ${fixedBy(item, items)}, merged by Hobkin${deployed ? ` and ${liveWords(deployed)}` : '.'}`;
     await gh(['issue', 'close', String(number), '--repo', repo, '--reason', 'completed', '--comment', comment]);
     return { issue: 'closed', said: `Closed ${named} on GitHub.` };
   } catch (error) {
     const why = firstLine(error.stderr || error.message) || 'gh did not say why.';
-    return { issue: 'failed', said: `hobkin could not close ${named} on GitHub: ${why}` };
+    return { issue: 'failed', said: `Hobkin could not close ${named} on GitHub: ${why}` };
   }
 }
 

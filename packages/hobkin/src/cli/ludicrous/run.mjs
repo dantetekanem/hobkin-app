@@ -9,7 +9,7 @@ import { controlGit, projectCheckout, requireClean, runFields } from './control-
 import { answersChangePlan, ROUND_OF } from './planning.mjs';
 
 /**
- * Ludicrous mode (076): one run at a time builds a whole project with a full tier of agents. This file holds the run's record in hobkin's
+ * Ludicrous mode (076): one run at a time builds a whole project with a full tier of agents. This file holds the run's record in Hobkin's
  * home (`ludicrous/<run>/run.json`), its phases, the machine tier and the hold that keeps Work off the project. The conductor
  * (`conductor.mjs`) starts and stops the agents. The window and the pinned native confirmation path enter the same transitions.
  */
@@ -88,7 +88,7 @@ const SPEED = { 30: 'Takes the longest', 50: 'Done in about three fifths of the 
 
 /**
  * The three tiers on this computer: what each needs, whether it fits beside a quarter of the memory kept for everything else (never under
- * 8 GB) and the check runs, and the line the page shows for it. hobkin picks the largest that fits, and 30 when none does.
+ * 8 GB) and the check runs, and the line the page shows for it. Hobkin picks the largest that fits, and 30 when none does.
  */
 export function machineTiers({ cores, memoryMb, stdioMcp = 0 }) {
   const checks = Math.min(MOST_CHECKS, Math.max(1, Math.floor(cores / CORES_PER_CHECK)));

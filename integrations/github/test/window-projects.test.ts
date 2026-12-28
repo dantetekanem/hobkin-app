@@ -25,7 +25,7 @@ const project = (slug: string, rest: Partial<WorkProject> = {}): WorkProject => 
   ...rest,
 })
 
-// Out of priority order, as hobkin may send them, with every way a project can stand.
+// Out of priority order, as Hobkin may send them, with every way a project can stand.
 const PROJECTS: WorkProject[] = [
   project('docs-site', { priority: 'P2', repo: 'hobkin-sample/docs' }),
   project('quiet', { priority: 'P3', repo: 'hobkin-sample/quiet' }),
@@ -37,7 +37,7 @@ const PROJECTS: WorkProject[] = [
   project('older-host'),
 ]
 
-/** An issue in a repository no project of hobkin's is. */
+/** An issue in a repository no project of Hobkin's is. */
 const elsewhere: GitHubIssue = { repo: 'someone/else', number: 3, title: 'Not ours', labels: [], updatedAt: new Date(NOW).toISOString(), url: 'https://github.com/someone/else/issues/3', assigned: true, authored: false }
 
 /** A pull request the AI reviewed that GitHub's lists no longer hold. Its review names the project, not the repository. */
@@ -51,7 +51,7 @@ function page(): GitHubPage {
 
 const summary = (tabs: ReturnType<typeof projectTabs>) => tabs.map(({ slug, label, count }) => [slug, label, count])
 
-test('the tabs are All, then each project hobkin works on, by its repository on GitHub, each with how many open pull requests and issues it holds', () => {
+test('the tabs are All, then each project Hobkin works on, by its repository on GitHub, each with how many open pull requests and issues it holds', () => {
   // The sample: storefront has 2 reviews asked, 2 of the user's own and 5 issues; the api 1, 3 and 2; the docs 1, 1 and 2.
   assert.deepEqual(summary(projectTabs(PROJECTS, page())), [
     [null, 'All', 20],
@@ -62,7 +62,7 @@ test('the tabs are All, then each project hobkin works on, by its repository on 
   ])
 })
 
-test('with no project hobkin works on that is on GitHub there are no tabs, so the row does not show', () => {
+test('with no project Hobkin works on that is on GitHub there are no tabs, so the row does not show', () => {
   assert.deepEqual(projectTabs([], page()), [])
   assert.deepEqual(projectTabs(PROJECTS.filter(({ state, repo }) => state !== 'chosen' || !repo), page()), [])
 })
@@ -135,7 +135,7 @@ test('project availability preserves the remembered projection or falls back to 
   assert.throws(() => assert.deepEqual([1, 2], [1, 2, 3]), 'retaining the unavailable project filter is incompatible')
 })
 
-test('the chosen tab is the one remembered, and a project hobkin no longer works on falls back to All', () => {
+test('the chosen tab is the one remembered, and a project Hobkin no longer works on falls back to All', () => {
   const tabs = projectTabs(PROJECTS, page())
   assert.equal(chosenTab(tabs, 'billing-api')?.slug, 'billing-api')
   assert.equal(chosenTab(tabs, 'quiet')?.count, 0, 'a project with nothing open can still be chosen')

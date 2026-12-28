@@ -21,7 +21,7 @@ export interface Moved {
 
 /** How the yes lands a finished change, as the preview says it and the verdict does it. */
 export interface MergePlan {
-  /** hobkin's own merge, its pull request's merge on GitHub, or a refresh first, only when it conflicts. */
+  /** Hobkin's own merge, its pull request's merge on GitHub, or a refresh first, only when it conflicts. */
   route: 'merge' | 'mergePr' | 'refreshMerge'
   into: string
   merges: Merges
@@ -35,7 +35,7 @@ export interface MergePlan {
 
 const isAncestor = (git: GitRun, repo: string, older: string, newer: string) => git(repo, 'merge-base', '--is-ancestor', older, newer).then(() => true, () => false)
 
-/** The tip a merge goes onto: the local branch, unless the remote's is newer, as hobkin's own merge takes it. */
+/** The tip a merge goes onto: the local branch, unless the remote's is newer, as Hobkin's own merge takes it. */
 async function tipOf(git: GitRun, repo: string, into: string): Promise<string | null> {
   const tip = (ref: string) => git(repo, 'rev-parse', '--verify', '--quiet', ref).then((sha) => sha || null, () => null)
   const [local, remote] = await Promise.all([tip(`refs/heads/${into}`), tip(`refs/remotes/origin/${into}`)])

@@ -103,7 +103,7 @@ test('preview messages are explicitly local, not queued for a real agent', { tim
   assert.equal(useAgentThreads.getState().notes.sample![0]!.delivery, 'local')
 })
 
-test('notes a page lost come back from what hobkin kept, each once, in the order they were sent, with their marks', { timeout: 1000 }, async () => {
+test('notes a page lost come back from what Hobkin kept, each once, in the order they were sent, with their marks', { timeout: 1000 }, async () => {
   hostStore.setState(initialHostState, true)
   useAgentThreads.setState({ notes: {} })
   const [weekdays, holidays, month] = ['1', '2', '3'].map((n) => `00000000-0000-4000-8000-00000000000${n}`)

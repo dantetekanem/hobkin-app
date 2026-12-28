@@ -141,7 +141,7 @@ test('a command is read for the checks it ran, the commit, the look and the reco
   assert.deepEqual(commandFacts('bun test test/a.test.mjs -t "one case"'), [{ kind: 'test', whole: false, files: ['test/a.test.mjs'], filtered: true }]);
   assert.deepEqual(commandFacts('bun test test/a.test.mjs --test-name-pattern=one'), [{ kind: 'test', whole: false, files: ['test/a.test.mjs'], filtered: true }]);
 
-  // hobkin's own commands, as the request gives them: a model check, the outcome, a look, a run of the guide, a read of what is known.
+  // Hobkin's own commands, as the request gives them: a model check, the outcome, a look, a run of the guide, a read of what is known.
   const hobkin = '\'/Applications/hobkin.app/bun\' \'/x/main.mjs\'';
   assert.deepEqual(commandFacts(`${hobkin} proof check _specs/tla/work/BuildPulse.tla --head abc123 --home '/h'`), [{ kind: 'model', spec: '_specs/tla/work/BuildPulse.tla' }]);
   assert.deepEqual(commandFacts(`${hobkin} work item api --home '/h' <<'JSON'\n{"id":"ab12cd","state":"pr","proof":"..."}\nJSON`), [{ kind: 'record', state: 'pr' }]);

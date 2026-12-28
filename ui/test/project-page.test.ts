@@ -19,7 +19,7 @@ const AGENTS: AgentLike[] = [
   { id: 'a2', title: 'Look for dependency updates', project: 'billing-api', doing: 'reading the changelog', kind: 'work', hue: 200 },
   { id: 'a3', title: 'Morning recap', project: 'routine', doing: 'writing the report', kind: 'routine', hue: 86 },
   { id: 'a4', title: 'Tighten the checkout tests', project: 'storefront', doing: 'reading the test file', kind: 'work', hue: 20, asks: 'Keep the old fixtures?' },
-  { id: 'hobkin:h1', title: 'A hobkin of the user', project: 'storefront', doing: 'waiting', kind: 'session', hue: 10 },
+  { id: 'hobkin:h1', title: 'A Hobkin of the user', project: 'storefront', doing: 'waiting', kind: 'session', hue: 10 },
 ]
 
 const at = (day: number, hour: number) => new Date(2026, 10, day, hour).toISOString()
@@ -127,7 +127,7 @@ test('the sections list what waits, what works and what is queued here, each row
   assert.equal(shipping!.answer?.state, 'running')
   assert.equal(shipping!.needsYou, false)
 
-  // Its own work agents, the one waiting for the user first. Other projects', routines and the user's hobkins are not here.
+  // Its own work agents, the one waiting for the user first. Other projects', routines and the user's Hobkins are not here.
   assert.deepEqual(
     page.atWork.rows.map(({ id, asks }) => [id, asks]),
     [
@@ -181,7 +181,7 @@ test('merged lately lists its changes merged or declined, newest first, saying w
   assert.match(page.readiness.inPlace ?? '', /^In place: Tests, Slow queries/)
 })
 
-test('with a change that does not say when hobkin last wrote it, the waiting tile says how many need the user and how many are ready', () => {
+test('with a change that does not say when Hobkin last wrote it, the waiting tile says how many need the user and how many are ready', () => {
   const untimed = work((state) => ({
     ...state,
     finished: state.finished.map((group) => ({ ...group, changes: group.changes.map(({ at: _gone, ...change }) => change) })),

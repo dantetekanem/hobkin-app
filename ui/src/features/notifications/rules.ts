@@ -17,7 +17,7 @@ export type Destination =
   | { to: 'item'; id: string }
   /** Action Items, where a question that left the sheet waits. */
   | { to: 'actions' }
-  /** A durable hobkin's page. */
+  /** A durable Hobkin's page. */
   | { to: 'hobkin'; id: string }
   /** A review, by its id. */
   | { to: 'review'; id: string }
@@ -27,8 +27,8 @@ export type Destination =
 export type NeedKind = 'question' | 'item' | 'hobkin' | 'review' | 'notice' | 'digest'
 
 /**
- * How a need reaches the user, by the level hobkin's desk gave it (075-chief-of-staff S5): `chime`, a notification with
- * hobkin's chime, as every need had before levels; `soft`, one notification with the softer nudge, for a digest; `cue`,
+ * How a need reaches the user, by the level Hobkin's desk gave it (075-chief-of-staff S5): `chime`, a notification with
+ * Hobkin's chime, as every need had before levels; `soft`, one notification with the softer nudge, for a digest; `cue`,
  * the nudge alone with no notification, for a line for today that came at a pause.
  */
 export type Reach = 'chime' | 'soft' | 'cue'
@@ -79,7 +79,7 @@ function questionNeed(question: PendingQuestion): Need {
   return {
     id: question.id,
     kind: 'question',
-    title: line(!asker || asker === 'hobkin' ? 'hobkin asks' : `${asker} asks`, LONGEST_TITLE),
+    title: line(!asker || asker === 'hobkin' ? 'Hobkin asks' : `${asker} asks`, LONGEST_TITLE),
     body: line(more > 0 ? `${heading} And ${more} more ${more === 1 ? 'question' : 'questions'}.` : heading),
     opens: { to: 'question' },
     reach: 'chime',
@@ -104,16 +104,16 @@ const ENDED: Record<NonNullable<HobkinSummary['last']>['status'], string> = {
 const hobkinNeed = (hobkin: HobkinSummary, since: string): Need => ({
   id: `hobkin:${hobkin.id}:${since}`,
   kind: 'hobkin',
-  title: line(hobkin.title || 'A hobkin', LONGEST_TITLE),
+  title: line(hobkin.title || 'A Hobkin', LONGEST_TITLE),
   body: hobkin.last ? ENDED[hobkin.last.status] : 'It waits for you.',
   opens: { to: 'hobkin', id: hobkin.id },
   reach: hobkin.origin === 'dream' ? 'soft' : 'chime',
 })
 
 /**
- * What a Chat line tells while it is fresh. A digest is one soft notification. A line hobkin's desk let through by
+ * What a Chat line tells while it is fresh. A digest is one soft notification. A line Hobkin's desk let through by
  * itself goes by its level: P0 with the chime, a P1 as the nudge alone, P2 and P3 not at all. A line without a level,
- * from a hobkin before the desk, tells only that a review is ready, as before.
+ * from a Hobkin before the desk, tells only that a review is ready, as before.
  */
 function lineNeed(message: ChatMessage, now: number): Need | null {
   if (message.role !== 'notice' || message.routineOrigin) return null
@@ -142,7 +142,7 @@ function lineNeed(message: ChatMessage, now: number): Need | null {
   const reach = reachOfLevel(level)
   if (reach === null) return null
 
-  // hobkin's notice that a review is ready names it; the shared message type does not declare the field.
+  // Hobkin's notice that a review is ready names it; the shared message type does not declare the field.
   const review = (message as { review?: unknown }).review
   if (typeof review === 'string' && review) {
     return {
@@ -175,7 +175,7 @@ function reachOfLevel(level: NoticeLevel | null): Reach | null {
 
 /**
  * Everything that needs the user now, each once: the question on the sheet, each new action item, each durable
- * hobkin that waits and has not been looked at, and each Chat line that tells (`lineNeed`). A question hobkin filed keeps
+ * Hobkin that waits and has not been looked at, and each Chat line that tells (`lineNeed`). A question Hobkin filed keeps
  * its id on the sheet and under Action Items, so it is one need wherever it is. The main agent's own question that the
  * user put off is filed anew under Action Items; it was told as the question, so its item is not told again.
  */
@@ -205,5 +205,5 @@ export type NoticePermission = 'granted' | 'denied' | 'prompt' | 'unknown' | 'un
 
 /** The line Settings shows: only after a refusal, with how to turn notifications on. */
 export function permissionLine(state: NoticePermission): string | null {
-  return state === 'denied' ? 'Notifications are off for hobkin. To have them, turn them on in System Settings › Notifications › hobkin.' : null
+  return state === 'denied' ? 'Notifications are off for Hobkin. To have them, turn them on in System Settings › Notifications › Hobkin.' : null
 }

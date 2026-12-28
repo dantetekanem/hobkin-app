@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import { brotliCompressSync } from 'node:zlib'
 import { clearCodegenAssets, findCodegenAssetDirs, verifyCodegenAssets } from '../../scripts/package/codegen-assets.ts'
 
-test('clearCodegenAssets removes only hobkin tauri-codegen-assets folders', (t) => {
+test('clearCodegenAssets removes only Hobkin tauri-codegen-assets folders', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'hobkin-codegen-assets-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
 

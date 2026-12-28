@@ -52,7 +52,7 @@ export interface TalkControls {
 }
 
 /**
- * The controls of an agent's message box, the same for a run and a durable hobkin as for the main chat: Enter steers the
+ * The controls of an agent's message box, the same for a run and a durable Hobkin as for the main chat: Enter steers the
  * turn in flight, Alt+Enter follows it up, Control+Enter stops it and sends at once, Alt+Up takes back what waits, Enter in
  * an empty box continues a turn the user stopped, and Escape twice or Control+C stops the turn. Stop and force reach the
  * turn's run as the host's stop controls have it (`talkTurn`).

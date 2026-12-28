@@ -19,7 +19,7 @@ import { agentQuestionId, answeredAgents, nextAsking, waitingFirst } from './ask
 import { useView } from './view-store.ts'
 
 /**
- * The agents working right now, for the frame. With a host connected they are hobkin's own: every run that is
+ * The agents working right now, for the frame. With a host connected they are Hobkin's own: every run that is
  * not the main conversation (agents it started, routines running), with what each is doing and its mood from
  * its activity. With no host they are sample values: as many as the "Agents at once" setting allows, two of
  * them waiting for the user, to show what that looks like.
@@ -93,7 +93,7 @@ function running(limit: number, answered: readonly string[]): RunningAgent[] {
 }
 
 /**
- * hobkin's agents with a host: the user's durable hobkins, then every run at work that is not the main conversation,
+ * Hobkin's agents with a host: the user's durable Hobkins, then every run at work that is not the main conversation,
  * taken from the host at most five times a second (`listStore`). The open agent's page follows every frame (`useAgent`).
  * Each agent keeps its identity while it says the same, and the list while every agent does, so a row draws again
  * only for its own agent. `withUpdate` says whether the reader draws an agent's latest words: one that does not is
@@ -154,13 +154,13 @@ export function othersCount({ working, waiting, idle = 0 }: { working: number; w
   return parts.filter(Boolean).join(' · ')
 }
 
-/** An agent of a list whose face holds still: a durable hobkin between its turns, a living job idle between its own, or a run that waits for its time. */
+/** An agent of a list whose face holds still: a durable Hobkin between its turns, a living job idle between its own, or a run that waits for its time. */
 export const atRest = (agent: Pick<RunningAgent, 'durable' | 'waits' | 'idle'>): boolean => agent.durable?.state === 'waiting' || agent.waits !== undefined || agent.idle !== undefined
 
 /** The minimum number of listed agents before showing the count badge near the pet (matching the 4 visible dock rows). */
 export const RUNNING_BADGE_MIN = 4
 
-/** How many listed hobkins and agents are actively working right now, excluding waiting and idle ones. */
+/** How many listed Hobkins and agents are actively working right now, excluding waiting and idle ones. */
 export function activeAgentCount(agents: readonly Pick<RunningAgent, 'durable' | 'waits' | 'idle'>[]): number {
   return agents.reduce((count, agent) => count + (atRest(agent) ? 0 : 1), 0)
 }
@@ -170,7 +170,7 @@ export function petRunningBadge(agents: readonly Pick<RunningAgent, 'durable' | 
   return agents.length >= RUNNING_BADGE_MIN ? agents.length : null
 }
 
-/** How many hobkins and agents are listed in the dock right now; re-renders only when the count itself changes. */
+/** How many Hobkins and agents are listed in the dock right now; re-renders only when the count itself changes. */
 export function useListedAgentCount(): number {
   const live = useHasHost()
   const hosted = useListHost((state) => (live ? listedAgents(state.snapshot).length : 0))
@@ -196,7 +196,7 @@ export function useActiveSubagentCount(): number {
   return useListHost(select)
 }
 
-/** How many hobkins and agents are actively working right now; re-renders only when the count itself changes. */
+/** How many Hobkins and agents are actively working right now; re-renders only when the count itself changes. */
 export function useActiveAgentCount(): number {
   const live = useHasHost()
   const hosted = useListHost((state) => (live ? activeAgentCount(listedAgents(state.snapshot)) : 0))
@@ -219,7 +219,7 @@ export const agentControls = createAgentControls({
   selected: () => {
     const view = useView.getState()
     const host = hostStore.getState()
-    // A durable hobkin is stopped through the run of its turn in flight. Stop never ends the hobkin.
+    // A durable Hobkin is stopped through the run of its turn in flight. Stop never ends the Hobkin.
     const runId = view.screen === 'agent' ? (turnInFlight(host.snapshot, view.openAgent) ?? view.openAgent) : null
     const control =
       view.screen === 'agent'
@@ -237,7 +237,7 @@ export const agentControls = createAgentControls({
       }
     }
 
-    // A run that waits holds no process, so hobkin lists no live control for it: the host stops it from its record.
+    // A run that waits holds no process, so Hobkin lists no live control for it: the host stops it from its record.
     if ((!hasHost(host) || agent?.waits !== undefined) && agent) {
       return { ...agent, source: `${host.home}:${host.epoch}` }
     }
@@ -265,15 +265,15 @@ import.meta.hot?.dispose(unsubscribeControls)
 
 /** What the agent asked, also after the user has answered it, so the canvas can keep the exchange. */
 export function questionOf(id: string | null): string | undefined {
-  // Sample agents only. A real agent's question reaches the user through hobkin's own questions (the question sheet).
+  // Sample agents only. A real agent's question reaches the user through Hobkin's own questions (the question sheet).
   if (hasHost(hostStore.getState())) return undefined
   return POOL.find((entry) => entry.id === id)?.asks
 }
 
-/** What some sample agents have done so far, in hobkin's activity shape, by agent id. A real agent's comes from the host (`useAgentActivity`). */
+/** What some sample agents have done so far, in Hobkin's activity shape, by agent id. A real agent's comes from the host (`useAgentActivity`). */
 export { SAMPLE_ACTIVITY } from '@/features/agent-activity/sample.ts'
 
-/** The run of a durable hobkin's turn in flight, for its agent id. Null for any other agent, and while it waits. */
+/** The run of a durable Hobkin's turn in flight, for its agent id. Null for any other agent, and while it waits. */
 function turnInFlight(snapshot: WireSnapshot, agentId: string | null): string | null {
   const id = hobkinOfAgent(agentId)
   return id ? (snapshot.hobkins?.find((hobkin) => hobkin.id === id)?.run ?? null) : null

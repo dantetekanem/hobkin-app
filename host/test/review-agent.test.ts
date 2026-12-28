@@ -18,7 +18,7 @@ test('the Reviewer builds a review on the high tier with high thinking, whatever
   assert.deepEqual(reviewTier(root), { tier: 'high', model: 'anthropic/claude-opus-5-5', effort: 'high' })
 })
 
-test('a tier means for a review what it means for hobkin: one with no model of its own follows the chat model, and fast the checks model', (t) => {
+test('a tier means for a review what it means for Hobkin: one with no model of its own follows the chat model, and fast the checks model', (t) => {
   // Another tier that is set is never taken in its place: only the fast tier is set, and the Reviewer still runs on the chat model.
   assert.deepEqual(reviewTier(home(t, { main: { model: 'p/main', effort: 'medium' }, tiers: { fast: { model: 'p/fast', effort: 'low' } } })), { tier: 'main', model: 'p/main', effort: 'high' })
   assert.deepEqual(checkerTier(home(t, { main: { model: 'p/main', effort: 'xhigh' }, background: { harness: 'pi', model: 'p/checks', effort: 'minimal' }, tiers: { high: { model: 'p/high', effort: 'high' } } })), { tier: 'background', model: 'p/checks', effort: 'minimal' })
@@ -40,7 +40,7 @@ test('each review role runs on the tier the user named for it', (t) => {
   const config = { main: { model: 'p/main', effort: 'medium' }, tiers: { mid: { model: 'p/mid', effort: 'low' }, max: { model: 'p/max', effort: 'xhigh' } }, review: { reviewer: 'max', quick: 'mid' } }
   assert.deepEqual(reviewTier(home(t, config)), { tier: 'max', model: 'p/max', effort: 'high' })
   assert.deepEqual(checkerTier(home(t, config)), { tier: 'mid', model: 'p/mid', effort: 'low' })
-  // A name hobkin does not have is no choice: the role keeps its default.
+  // A name Hobkin does not have is no choice: the role keeps its default.
   assert.deepEqual(reviewTier(home(t, { ...config, review: { reviewer: 'huge' } })), { tier: 'main', model: 'p/main', effort: 'high' })
 })
 
@@ -177,7 +177,7 @@ test("a model call says what it took, in tokens, from the model's own count, and
   await askSession(answering({ input: 1200, output: 300, cacheRead: 5000, cacheWrite: 100, cost: { total: 0.02 } }), 'Rate it.', new AbortController().signal, (usage) => took.push(usage))
   await askSession(answering(), 'Rate it.', new AbortController().signal, (usage) => took.push(usage))
 
-  // Fresh tokens are what hobkin counts as tokens: input, what was written to the cache, and output.
+  // Fresh tokens are what Hobkin counts as tokens: input, what was written to the cache, and output.
   assert.deepEqual(took, [{ input: 1200, output: 300, cacheRead: 5000, cacheWrite: 100, tokens: 1600, cost: 0.02 }])
 })
 

@@ -6,7 +6,7 @@ import { cn } from '@/lib/utils.ts'
 import type { ProjectTab } from './project-filter.ts'
 
 /**
- * The GitHub page's quick filter, one quiet row: All, then each project hobkin works on, with how many open pull requests
+ * The GitHub page's quick filter, one quiet row: All, then each project Hobkin works on, with how many open pull requests
  * and issues each holds. It narrows the whole page, under both of its tabs. The chosen one is the row's stop in the walk,
  * and Left and Right, Home and End choose another, the keyboard going with it. The pill under the chosen one travels to
  * the next on a spring, and under Still it simply moves. Spec: 024-github.

@@ -12,12 +12,12 @@
 
 ## Outcome
 
-Selecting text anywhere in hobkin's window shows a small menu beside it. Comment puts the slice above the message box it belongs to, and it goes as a quote with the user's next message there (the user, 2026-12-06: "if i do select a text in a hobkin window, it should show some options like "Comment this", which will let me reference that part in a response, almost like replying reports work, but i can slice anything"). Copy copies it.
+Selecting text anywhere in Hobkin's window shows a small menu beside it. Comment puts the slice above the message box it belongs to, and it goes as a quote with the user's next message there (the user, 2026-12-06: "if i do select a text in a hobkin window, it should show some options like "Comment this", which will let me reference that part in a response, almost like replying reports work, but i can slice anything"). Copy copies it.
 
 ## Decisions
 
 - The menu (`ui/src/features/selection/SelectionMenu.tsx`) shows after a selection made with the pointer or the keyboard, outside text boxes: above it, or below when there is no room. Pressing it keeps the selection. It hides on Escape, a press elsewhere, an empty selection, or when the selection scrolls out of view. An area marked `data-no-selection-menu` never shows it.
-- A slice goes to the box of the page it was picked on: a durable hobkin's page marks its box with `data-quote-box`, and everything else goes to the main conversation's box (`slice.ts`). Its chip says where it came from when that is not the box's own page: an agent's page, another screen by its name, or hobkin's main conversation.
+- A slice goes to the box of the page it was picked on: a durable Hobkin's page marks its box with `data-quote-box`, and everything else goes to the main conversation's box (`slice.ts`). Its chip says where it came from when that is not the box's own page: an agent's page, another screen by its name, or Hobkin's main conversation.
 - Slices wait above their box as chips, like a report being replied to: at most 6 a box, the same words once, each at most 3,000 characters with its spacing tidied. Drop removes one (`quotes.ts`, `QuoteChips.tsx`).
 - Sending takes the box's slices and puts them before the words as Markdown quotes, each after a line saying where it came from when that is known. A send that fails puts them back, ahead of any picked meanwhile.
 - Slices live in the window's memory only: they are not drafts and do not survive a reload.
@@ -42,4 +42,4 @@ Selecting text anywhere in hobkin's window shows a small menu beside it. Comment
 - A2. `ui/test/selection-quotes.test.ts` › "a slice is kept without the space around its lines, and a long one is cut"
 - A3. `ui/test/selection-quotes.test.ts` › "quotes wait per box, the same words once, the oldest going past the limit, and Drop removes one"
 - A4. `ui/test/selection-quotes.test.ts` › "a send takes the quotes of its box, and one that does not go gives them back ahead of any picked meanwhile"
-- A5. check: select words of a reply in the main conversation and on a durable hobkin's page. The menu shows beside them, Comment adds a chip above that page's box, and sending puts the words before the message as a quote.
+- A5. check: select words of a reply in the main conversation and on a durable Hobkin's page. The menu shows beside them, Comment adds a chip above that page's box, and sending puts the words before the message as a quote.

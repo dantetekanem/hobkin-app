@@ -6,7 +6,7 @@ import { modelWords, tierWords } from '../../app/agent-model.ts'
  * model pill uses (agent-model.ts). A part its record does not have is left out. Pure, so it is tested without a window.
  */
 export interface RunsOn {
-  /** hobkin's tier, or a pi-extended-teams tier such as `read-collect`. */
+  /** Hobkin's tier, or a pi-extended-teams tier such as `read-collect`. */
   modelSlot?: string
   model?: string
   thinking?: string

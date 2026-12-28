@@ -4,22 +4,22 @@ import { hobkinSessionName } from '#shared/protocol/hobkins.ts'
 import { runStepOutput, runStepsBefore } from 'hobkin/src/cli/run-steps.mjs'
 import { Unavailable, type HostHandlers } from './commands.ts'
 
-/** hobkin's record of a run, as far as finding its saved session goes. */
+/** Hobkin's record of a run, as far as finding its saved session goes. */
 interface SavedRun {
   kind?: string
   harness?: string
   harnessId?: string
   legacy?: boolean
-  /** A durable hobkin's turn: the hobkin it belongs to. */
+  /** A durable Hobkin's turn: the Hobkin it belongs to. */
   hobkin?: { id?: string; turn?: number; projectSessionTurn?: number }
   startedAt?: string
   finishedAt?: string
 }
 
 export interface OlderStepsSeat {
-  /** hobkin's data folder. */
+  /** Hobkin's data folder. */
   data: () => string
-  /** hobkin's record of its runs. */
+  /** Hobkin's record of its runs. */
   state: () => Promise<{ runs: Record<string, SavedRun> }>
 }
 
@@ -46,8 +46,8 @@ async function ownFile(seat: OlderStepsSeat, folderName: string, name: string, w
 }
 
 /**
- * A durable hobkin's turn, read from its own workspace session (034, 085) between the turn's
- * start and end, as hobkin recorded them. A turn on Claude Code saves no Pi conversation.
+ * A durable Hobkin's turn, read from its own workspace session (034, 085) between the turn's
+ * start and end, as Hobkin recorded them. A turn on Claude Code saves no Pi conversation.
  */
 async function turnOf(seat: OlderStepsSeat, run: SavedRun): Promise<Saved> {
   const name = hobkinSessionName(run.hobkin?.id ?? '', run.hobkin?.projectSessionTurn)
@@ -55,21 +55,21 @@ async function turnOf(seat: OlderStepsSeat, run: SavedRun): Promise<Saved> {
   if (run.kind !== 'background' || (run.harness !== 'pi' && run.harness !== 'antigravity') || !name || !Number.isFinite(since)) {
     throw new Unavailable('This turn has no saved Pi conversation to read its steps from.')
   }
-  const why = "The hobkin's saved conversation is missing or unavailable: only a regular file in its own hobkins folder is read."
+  const why = "The Hobkin's saved conversation is missing or unavailable: only a regular file in its own Hobkins folder is read."
   const file = await ownFile(seat, 'hobkins', name, why)
   const until = Date.parse(run.finishedAt ?? '')
   return { file, since, ...(Number.isFinite(until) ? { until } : {}) }
 }
 
 /**
- * A run's saved Pi session, found from hobkin's own record of the run, never from what the window says, and read only
+ * A run's saved Pi session, found from Hobkin's own record of the run, never from what the window says, and read only
  * as a regular file in the home's own folder for it: every native Pi job saves `jobs/<harnessId>.jsonl`, and a durable
- * hobkin's turns save to the hobkin's conversation.
+ * Hobkin's turns save to the Hobkin's conversation.
  */
 async function sessionOf(seat: OlderStepsSeat, job: string): Promise<Saved> {
   const { runs } = await seat.state()
   const run = Object.hasOwn(runs, job) ? runs[job] : undefined
-  if (!run) throw new Unavailable('That run is not one hobkin knows.')
+  if (!run) throw new Unavailable('That run is not one Hobkin knows.')
   if (run.hobkin) return turnOf(seat, run)
   if (run.kind !== 'background' || (run.harness !== 'pi' && run.harness !== 'antigravity') || run.legacy || !UUID.test(run.harnessId ?? '')) {
     throw new Unavailable('This run has no saved Pi session to read its earlier steps from.')
@@ -78,7 +78,7 @@ async function sessionOf(seat: OlderStepsSeat, job: string): Promise<Saved> {
   return { file: await ownFile(seat, 'jobs', `${run.harnessId}.jsonl`, why) }
 }
 
-/** hobkin's reading of a saved session, with a session it cannot read said as one that is not available. */
+/** Hobkin's reading of a saved session, with a session it cannot read said as one that is not available. */
 function readSaved<Value>(read: () => Value): Value {
   try {
     return read()

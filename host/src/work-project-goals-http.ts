@@ -53,7 +53,7 @@ function observe(seat: GoalSeat, r: Payload) {
   let folder: string | null = null
   if (r.action === 'add') {
     folder = [project.path, files.clone].find((place): place is string => typeof place === 'string' && existsSync(place)) ?? null
-    if (!folder) throw new Unavailable(`hobkin has no folder for ${project.name ?? r.project} on this Mac, so it cannot plan a goal there.`)
+    if (!folder) throw new Unavailable(`Hobkin has no folder for ${project.name ?? r.project} on this Mac, so it cannot plan a goal there.`)
   }
   const directory = folder ? statSync(folder, { bigint: true }) : null
   if (directory && !directory.isDirectory()) return null

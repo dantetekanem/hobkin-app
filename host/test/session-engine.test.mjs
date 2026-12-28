@@ -230,7 +230,7 @@ test('per-job Pi effort overrides flow through ordinary and durable delegations,
     const durableRead1 = await app.hobkins.read(durableSummary.id);
     assert.deepEqual([durableRead1.turns[0].status, durableRead1.turns[0].requestedEffort, durableRead1.turns[0].effectiveEffort], ['completed', 'high', 'high']);
 
-    // Second turn on the same durable hobkin retains the overridden effort.
+    // Second turn on the same durable Hobkin retains the overridden effort.
     await app.hobkins.say(durableSummary.id, { text: 'Second turn.' });
     await app.hobkins.idle();
     const durableRead2 = await app.hobkins.read(durableSummary.id);
@@ -358,7 +358,7 @@ test('kept sessions follow Antigravity tier overrides, honor explicit --engine a
     assert.equal(piRuns.length, 0, 'kept high-tier session must never silently fall back to Pi');
     assert.deepEqual(agyRuns.at(-1), { harness: 'antigravity', purpose: 'durable', durable: true, model: 'gemini-4-neon', effort: 'xhigh' });
 
-    // 2. Explicit `hobkin session --engine antigravity --keep` (without --tier) starts a durable Antigravity hobkin.
+    // 2. Explicit `hobkin session --engine antigravity --keep` (without --tier) starts a durable Antigravity Hobkin.
     await queue(['--engine', 'antigravity', '--keep', '--title', 'Explicit Agy Kept']);
     await app.tickSessions();
     await app.hobkins.idle();
@@ -372,7 +372,7 @@ test('kept sessions follow Antigravity tier overrides, honor explicit --engine a
     assert.equal(readFileSync(agyJob.report, 'utf8'), 'Useful: Ran on Antigravity.');
     assert.deepEqual(agyRuns.at(-1), { harness: 'antigravity', purpose: undefined, durable: false, model: 'gemini-4-neon', effort: 'high' });
 
-    // 4. When `agy` is missing, `hobkin session --tier high --keep` fails closed without starting a Pi durable hobkin.
+    // 4. When `agy` is missing, `hobkin session --tier high --keep` fails closed without starting a Pi durable Hobkin.
     agyBinary = null;
     const missingAgy = await queue(['--tier', 'high', '--keep', '--title', 'Missing Agy']);
     await app.tickSessions();

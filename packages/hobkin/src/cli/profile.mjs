@@ -9,7 +9,7 @@ const MAX_FILE_BYTES = 4096;
 const USAGE = 'Usage: hobkin profile [name <text> | call <text> | email <text> | computer personal|work | clear [name | call | email | computer]]';
 const CONTROL_CHARACTER = /[\x00-\x1f\x7f-\x9f]/;
 const EMAIL = /^[^\s@]+@[^\s@]+$/;
-// Whose computer this is. hobkin asks different things on a work computer.
+// Whose computer this is. Hobkin asks different things on a work computer.
 const COMPUTERS = ['personal', 'work'];
 const fields = { name: 'name', call: 'callMe', email: 'email', computer: 'computer' };
 

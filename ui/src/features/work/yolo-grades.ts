@@ -30,7 +30,7 @@ export function ratingCell(rating: ChangeRating | undefined, numbers: NeedNumber
   if (!rating) {
     return numbers
       ? { text: ratedText(numbers.rate || undefined), rated: true, bad: false, older: null, tip: 'Rated by its review.' }
-      : { text: 'Rating not reported', rated: false, bad: false, older: null, tip: 'This hobkin does not say where its ratings stand.' }
+      : { text: 'Rating not reported', rated: false, bad: false, older: null, tip: 'This Hobkin does not say where its ratings stand.' }
   }
   const older = rating.older ? `older ${rating.older.rate} at ${short(rating.older.head)}` : null
   const tip = [rating.text, rating.older?.text].filter(Boolean).join(' ')

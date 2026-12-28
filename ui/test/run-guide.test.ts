@@ -43,10 +43,10 @@ test('a stopped run whose step is not one of the guide\'s headings says what it 
   assert.equal(guideRunLine(read({ text: 'No headings here.', lastRun: nowhere }), NOW).text, 'Last run 3 days ago: it did not work')
 })
 
-test('a guide never run, one being read, one that could not be read and one hobkin refuses each say so in the same line', () => {
+test('a guide never run, one being read, one that could not be read and one Hobkin refuses each say so in the same line', () => {
   assert.deepEqual(guideRunLine(read(), NOW), { text: 'Not run yet', tone: 'quiet' })
   assert.deepEqual(guideRunLine({ state: 'reading' }, NOW), { text: 'Reading the run guide…', tone: 'quiet' })
-  assert.deepEqual(guideRunLine({ state: 'failed', error: 'This hobkin cannot keep run guides yet. Update hobkin.' }, NOW), { text: 'This hobkin cannot keep run guides yet. Update hobkin.', tone: 'bad' })
+  assert.deepEqual(guideRunLine({ state: 'failed', error: 'This Hobkin cannot keep run guides yet. Update Hobkin.' }, NOW), { text: 'This Hobkin cannot keep run guides yet. Update Hobkin.', tone: 'bad' })
   assert.deepEqual(guideRunLine(read({ refused: 'A goal has no run guide.' }), NOW), { text: 'A goal has no run guide.', tone: 'quiet' })
 })
 
@@ -80,20 +80,20 @@ test('the button writes a guide when there is none, checks one again, and says Q
   assert.deepEqual(guideButton(read({ text: null, pending: 'writing' }), false), { label: 'Writing', disabled: true })
 })
 
-test('the button waits while the guide is read or a press is on its way, and cannot be pressed for a project hobkin refuses', () => {
+test('the button waits while the guide is read or a press is on its way, and cannot be pressed for a project Hobkin refuses', () => {
   assert.deepEqual(guideButton({ state: 'reading' }, false), { label: 'Reading…', disabled: true })
   assert.deepEqual(guideButton(read(), true), { label: 'Check it again', disabled: true })
   assert.deepEqual(guideButton(read({ text: null, refused: 'Not taken.' }), false), { label: 'Write the run guide', disabled: true })
   assert.deepEqual(guideButton({ state: 'failed', error: 'Lost the host.' }, false), { label: 'Retry read', disabled: false })
 })
 
-test('a press passes hobkin\'s line on, and its refusal in its own words', async () => {
+test('a press passes Hobkin\'s line on, and its refusal in its own words', async () => {
   assert.deepEqual(await askForGuide(async () => ({ message: 'A guide look waits at the front of the queue.' })), { tone: 'done', text: 'A guide look waits at the front of the queue.' })
   assert.deepEqual(
     await askForGuide(async () => {
-      throw new Error('hobkin does not work on old-landing.')
+      throw new Error('Hobkin does not work on old-landing.')
     }),
-    { tone: 'refused', text: 'hobkin does not work on old-landing.' },
+    { tone: 'refused', text: 'Hobkin does not work on old-landing.' },
   )
 })
 
@@ -115,7 +115,7 @@ test('a goal\'s page has no Run guide section', () => {
   assert.equal(page.runGuide, null)
 })
 
-test('the sample has a guide that worked, one that stopped, a project with none and a goal hobkin refuses', () => {
+test('the sample has a guide that worked, one that stopped, a project with none and a goal Hobkin refuses', () => {
   assert.equal(sampleRunGuide('storefront', NOW).lastRun?.worked, true)
   assert.equal(sampleRunGuide('billing-api', NOW).lastRun?.worked, false)
   assert.equal(sampleRunGuide('docs-site', NOW).text, null)

@@ -13,7 +13,7 @@ import { forgetUnread, keepUnread, readUnread } from '../src/cli/unread.mjs';
 import { cardActionsToTell, recordCardAction } from '../src/cli/work/card-actions.mjs';
 
 /**
- * Pi as hobkin's runtime meets it, with no model: a turn runs until the test ends it, and a message sent meanwhile waits in Pi's
+ * Pi as Hobkin's runtime meets it, with no model: a turn runs until the test ends it, and a message sent meanwhile waits in Pi's
  * queue until the test lets Pi read it, as Pi does after the tool calls under way. What Pi reads goes into the real session file.
  */
 function steeringPi(root) {
@@ -264,7 +264,7 @@ test('after a crash, steering whose words the session file does not hold is kept
   assert.deepEqual(h.pi.prompts, prompts);
 });
 
-test('after a close, what the model never read waits in the snapshot for the window, without hobkin\'s notes, until the user sends again', async t => {
+test('after a close, what the model never read waits in the snapshot for the window, without Hobkin\'s notes, until the user sends again', async t => {
   const h = home(t);
   let app = await HobkinApplication.open(h.root, { createMain: h.createMain, runHarness });
   await app.send('Start on the release');
@@ -278,7 +278,7 @@ test('after a close, what the model never read waits in the snapshot for the win
   t.after(() => app.close());
   const view = await app.refresh();
   assert.deepEqual(view.unread.map(({ text }) => text), ['Also check the budget']);
-  assert.deepEqual(h.pi.prompts, prompts, 'hobkin sends nothing by itself');
+  assert.deepEqual(h.pi.prompts, prompts, 'Hobkin sends nothing by itself');
   assert.deepEqual(unheard(h.root), ['hobkin-land-1']);
 
   await app.send('Also check the budget, please');

@@ -17,7 +17,7 @@ test('a day that is used up says Work mode starts nothing new', () => {
   assert.deepEqual([over!.share, over!.reached], [1, true], 'the bar stops at full')
 })
 
-test('usage hobkin has not reported is unavailable, not zero', () => {
+test('usage Hobkin has not reported is unavailable, not zero', () => {
   assert.equal(budgetUse(null, 100_000_000), null)
   assert.equal(budgetUse(5, null), null)
   assert.equal(budgetUse(5, 0), null)

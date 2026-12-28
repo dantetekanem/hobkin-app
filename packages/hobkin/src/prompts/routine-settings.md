@@ -6,7 +6,7 @@ Edit the requested Markdown files under the supplied routines path. Preserve tim
 
 For a repeating check with a definite end, start the instructions after the metadata with `Delete routine when: <specific evidence that ends the whole task>` on one line. Use this for generated follow-ups too. When the user confirms that task is done, remove only its matching routine file and keep its reports, notes and history. Do not recreate a closed case. Off is for a pause or manual use, never for completion. A successful run, silence or a passed deadline does not finish an unresolved case.
 
-When the user wants a new routine, `hobkin routines templates` lists ready ones, theirs and hobkin's, each with what it reports, when it runs best, what it needs and who it fits. Start from the template that fits, as setup does: fill in what is in angle brackets for them, and add the `rules` it prints.
+When the user wants a new routine, `hobkin routines templates` lists ready ones, theirs and Hobkin's, each with what it reports, when it runs best, what it needs and who it fits. Start from the template that fits, as setup does: fill in what is in angle brackets for them, and add the `rules` it prints.
 
 - `at`: one `"HH:mm"` or 1 to 48 distinct times, such as `["09:00", "12:00", "18:00"]`.
 - `window`: replace `at` with `"window": { "start": "08:00", "end": "17:00", "everyMinutes": 60 }` for ten hourly checks. Start at `start`; include `end` only on the interval. Windows stay within one local day, allow at most 48 checks and never run after the end minute. Do not combine `at` and `window`.

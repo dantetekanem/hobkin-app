@@ -37,7 +37,7 @@ import { agentControls, agentCounts, askAgent, atRest, othersCount, useAgentCont
 import { holdStill, useStill } from './still.ts'
 import { useView } from './view-store.ts'
 
-/** The face's column beside each agent's box: as wide as the one hobkin's own face has beside the input (`face-place.ts`). */
+/** The face's column beside each agent's box: as wide as the one Hobkin's own face has beside the input (`face-place.ts`). */
 const FACE_CELL = { width: FACE_COLUMN } as const
 /**
  * What a box keeps from its edges, which are the input's own: its words start where the input's paperclip does, and its
@@ -59,11 +59,11 @@ const BOX_INSET = 'pr-[7px] pl-4 no-pet:pl-0'
  * from anywhere, opens its question in the same sheet Action Items uses.
  *
  * An agent that spawned helpers shows their small faces beside its model, each showing how it stands. They are not
- * rows of their own: hobkin cannot open, stop or message them. The helpers hobkin's own chat spawned stand on one
+ * rows of their own: Hobkin cannot open, stop or message them. The helpers Hobkin's own chat spawned stand on one
  * line of their own above the agents while any is out, and the list is drawn for them alone too. Walking passes
  * them by: they are not agents to open.
  *
- * The user's durable hobkins (034-durable-hobkins) come first with no header, then a thin line, then the agents that
+ * The user's durable Hobkins (034-durable-hobkins) come first with no header, then a thin line, then the agents that
  * come and go under their count. With no agents at work there is neither count nor line. Up and Down walk both
  * groups as one list.
  *
@@ -110,7 +110,7 @@ export function AgentsDock() {
   const known = useRef<ReadonlySet<string>>(present)
   const id = useId()
   const helpers = helpersNow(useMainChildren())
-  // With No Pet, hobkin's own face is not drawn, so its row starts at the words.
+  // With No Pet, Hobkin's own face is not drawn, so its row starts at the words.
   const drawsPet = usePetChoice() !== 'none'
   const partners = useMemo(() => partnersIn(menuItems(agents.map((agent) => agent.id), grids)), [agents, grids])
   const shownGrid = onAgent ? gridOf(grids, openAgent) : null
@@ -159,7 +159,7 @@ export function AgentsDock() {
     follow(index)
   }
 
-  // A durable hobkin is never ended from here: x stops only its turn in flight, and while it waits there is none.
+  // A durable Hobkin is never ended from here: x stops only its turn in flight, and while it waits there is none.
   const stop = (agent: RunningAgent) => {
     if (!agent.durable) agentControls.request(agent.id)
     else if (agent.durable.run) agentControls.request(agent.durable.run)
@@ -203,7 +203,7 @@ export function AgentsDock() {
               ) : null}
               <span className={cn('flex min-w-0 flex-1 items-center gap-2.5 py-1.5', BOX_INSET)}>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px] leading-tight">hobkin's helpers</span>
+                  <span className="block truncate text-[13px] leading-tight">Hobkin's helpers</span>
                   <span className="block truncate text-[11px] text-muted-foreground">{childrenSummary(helpers)}</span>
                 </span>
                 <ChildFaces spawned={helpers} hue={HOBKIN_HUE} />
@@ -272,7 +272,7 @@ export function AgentsDock() {
               {/* The whole list's height, with each piece at its own place in it, so rows out of view need not be drawn. */}
               <div className="relative" style={{ height: whole }}>
                 <AnimatePresence initial={false} custom={present}>
-                  {/* The agents that come and go start under their count, and under a line when durable hobkins sit above. */}
+                  {/* The agents that come and go start under their count, and under a line when durable Hobkins sit above. */}
                   {heads.line === null ? null : <GroupLine key="line" still={still} top={heads.line} whole={whole} />}
                   {heads.head === null ? null : <OthersHead key="head:others" still={still} top={heads.head} whole={whole} count={othersCount(counts)} needYou={counts.needYou} />}
                   {rowsInView(shape, scrollTop, at).map((index) => {
@@ -418,13 +418,13 @@ const AgentRow = memo(function AgentRow({ agent, top, whole, known, selected, be
   const asks = agent.asks
   // Dragged onto an agent's page, it joins it there (`091-agents-in-a-grid`).
   const drag = useAgentDrag(agent.id, 'list')
-  // A durable hobkin between turns, or a run waiting for its time: its face holds still and its label says it waits.
+  // A durable Hobkin between turns, or a run waiting for its time: its face holds still and its label says it waits.
   const waits = atRest(agent)
   const faceSize = faceBeside ? (agent.durable ? 22 : 24) : 28
   const face = <AgentHood hue={agent.hue} size={faceSize} mood={agent.mood} asking={Boolean(asks)} working={!waits} />
   const faceCell = (
     <span className="grid w-7 shrink-0 place-items-center no-pet:w-12 no-pet:-mr-2 no-pet:[&_[role=img]]:bg-transparent">
-      {/* A durable hobkin stays: its face sits in a faint ring, apart from the agents that come and go. The ring is lit
+      {/* A durable Hobkin stays: its face sits in a faint ring, apart from the agents that come and go. The ring is lit
           in the sun while it keeps a live schedule. */}
       {agent.durable ? (
         <ScheduleRing agentId={agent.id} activeResearch={agent.activeResearch} className="grid size-7 place-items-center rounded-full ring-1 ring-border-strong/50 no-pet:ring-0">
@@ -542,7 +542,7 @@ const AgentRow = memo(function AgentRow({ agent, top, whole, known, selected, be
           </span>
           <AgentWords agent={agent} />
         </span>
-        {/* Its helpers by the agent's own id, as its screen finds them: a durable hobkin's turn has an id of its own that holds none. */}
+        {/* Its helpers by the agent's own id, as its screen finds them: a durable Hobkin's turn has an id of its own that holds none. */}
         <ChildCluster runId={agent.id} hue={agent.hue} summaryId={`${id}-${agent.id}-children`} />
         {/* The model it works on now, which opens a choice of another (AgentModelChoice.tsx). */}
         <AgentModelPill agent={agent} />
@@ -612,7 +612,7 @@ function GroupHead({ still, top, whole, children }: { still: boolean; top: numbe
   )
 }
 
-/** The thin line between the durable hobkins and the other agents. */
+/** The thin line between the durable Hobkins and the other agents. */
 const GroupLine = memo(function GroupLine({ still, top, whole }: { still: boolean; top: number; whole: number }) {
   return (
     <motion.div

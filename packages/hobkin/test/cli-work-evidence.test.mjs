@@ -254,7 +254,7 @@ test("a pull request's workflow run tested a merge with a base GitHub does not n
   assert.ok(asked.some(path => path.includes(`actions/runs?head_sha=${head}`)), 'the workflow runs are read at the commit');
 });
 
-test('a run hobkin cannot place keeps a pass of its name from being kept, and so does a list of runs longer than was read', async t => {
+test('a run Hobkin cannot place keeps a pass of its name from being kept, and so does a list of runs longer than was read', async t => {
   const { root, checkout } = workspace(t);
   const head = git(checkout, 'rev-parse', 'HEAD');
   const run = (name, conclusion, more = {}) => ({ name, status: 'completed', conclusion, head_sha: head, html_url: `https://example.com/runs/${name}/${conclusion}`, ...more });

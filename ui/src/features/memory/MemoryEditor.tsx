@@ -96,7 +96,7 @@ export function MemoryEditor({ label, draft, dirty, busy, refused, onChange, onS
           <Switch id={`${id}-private`} data-key-stop="" checked={draft.private} onCheckedChange={(on) => change({ private: on })} aria-describedby={`${id}-private-line`} />
           <span className="text-[13.5px] font-medium">Private</span>
           <span id={`${id}-private-line`} className="text-[12px] text-muted-foreground">
-            Only the main chat and durable hobkins get it
+            Only the main chat and durable Hobkins get it
           </span>
         </label>
 

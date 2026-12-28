@@ -10,7 +10,7 @@ import { runCommand } from '../src/commands.ts'
 import { memoryHandlers, memoryOperationsAt } from '../src/memories.ts'
 import { afterTest, Client, hostFor, temporaryDirectory } from './support.ts'
 
-// hobkin's own memory functions (its src/cli/memory-window.mjs) on a temporary home. Invented memories.
+// Hobkin's own memory functions (its src/cli/memory-window.mjs) on a temporary home. Invented memories.
 
 async function window(t: import('node:test').TestContext) {
   const root = temporaryDirectory(t)
@@ -23,7 +23,7 @@ async function window(t: import('node:test').TestContext) {
   return { root, run }
 }
 
-test("the window's add, change, forget and undo go through hobkin's runtime as the user's own, from the window", async (t) => {
+test("the window's add, change, forget and undo go through Hobkin's runtime as the user's own, from the window", async (t) => {
   const { root, run } = await window(t)
   assert.deepEqual((await run<MemoryList>('memory.list', {})).memories, [])
 
@@ -81,7 +81,7 @@ test("a memory an agent saves reaches the window as a quiet line with its note, 
   const stampAtStart = first.snapshot.memoriesStamp
   assert.match(String(stampAtStart), /^[0-9a-f]{16}$/)
 
-  // Another of the user's sessions, here a Claude Code one, hands hobkin a fact with `hobkin remember`, which saves it at once.
+  // Another of the user's sessions, here a Claude Code one, hands Hobkin a fact with `hobkin remember`, which saves it at once.
   const handed = remember(resolveDataRoot(host.root), { words: ['The', 'user', 'lives', 'in', 'Lisbon'], from: 'Claude Code' }, Date.now(), { env: {} })
   assert.ok(handed.memory, handed.message)
   await window.command('app.refresh', {})
@@ -110,7 +110,7 @@ test("a memory an agent saves reaches the window as a quiet line with its note, 
   assert.equal(kept.memory.unconfirmed, undefined)
   assert.equal((await listMemory())?.unconfirmed, undefined)
 
-  // The line's change is one hobkin knows, which the keep has moved past; the keep's own change can be taken back.
+  // The line's change is one Hobkin knows, which the keep has moved past; the keep's own change can be taken back.
   await window.command('app.refresh', {})
   const stampAfterKeep = (await window.until((view) => view.snapshot.memoriesStamp !== stampAfterAdd, 'a stamp after the keep')).snapshot.memoriesStamp
   const tooLate = await window.command('memory.undo', { change: line.memory!.change })

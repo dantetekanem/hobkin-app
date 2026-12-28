@@ -14,8 +14,8 @@ test('Autoresearch can run where Pi loads pi-autoresearch, from npm or from git,
 
   const asked: string[] = []
   await autoresearchMissing('/project', async (cwd) => (asked.push(cwd), []))
-  assert.deepEqual(asked, ['/project'], 'it asks about the folder the hobkin works in')
+  assert.deepEqual(asked, ['/project'], 'it asks about the folder the Hobkin works in')
 
   const failed = await autoresearchMissing('/project', async () => { throw new Error('settings.json is not JSON') })
-  assert.equal(failed, 'hobkin could not read which extensions Pi loads here: settings.json is not JSON')
+  assert.equal(failed, 'Hobkin could not read which extensions Pi loads here: settings.json is not JSON')
 })

@@ -30,7 +30,7 @@ export function useSchedules(place: SchedulePlace): readonly AgentSchedule[] {
 const slot = globalThis as { __hobkinScheduleSample?: number }
 const sampleStart = () => (slot.__hobkinScheduleSample ??= Date.now())
 
-/** The sample, moved on each time one of its repeating schedules comes due, and the sample hobkin's given to this page's hobkin. */
+/** The sample, moved on each time one of its repeating schedules comes due, and the sample Hobkin's given to this page's Hobkin. */
 function useSampleSchedules(on: boolean, place: SchedulePlace): readonly AgentSchedule[] {
   const [list, setList] = useState(() => rollSample(sampleSchedules(sampleStart()), Date.now()))
   const due = on ? nextSampleDue(list) : null
@@ -52,7 +52,7 @@ function useSampleSchedules(on: boolean, place: SchedulePlace): readonly AgentSc
 
 /** Sends the window's schedule commands, as `agent.stop` goes. Sample schedules have no host to send to, and say so. */
 export const sendSchedule: ScheduleSend = (name, args) => {
-  if (!hasHost(hostStore.getState())) return Promise.reject(new Error('These are sample schedules. With no hobkin running, nothing is sent.'))
+  if (!hasHost(hostStore.getState())) return Promise.reject(new Error('These are sample schedules. With no Hobkin running, nothing is sent.'))
   return runCommand(name, args as never)
 }
 

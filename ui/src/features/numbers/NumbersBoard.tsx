@@ -28,7 +28,7 @@ const NO_DAYS: string[] = []
 /** What the line beside the period switch says about a read that failed or that an older host answered. */
 function readTrouble(state: MetricsReadState, hasNumbers: boolean): string | null {
   if (state === 'failed') return hasNumbers ? 'The last read failed. These are the numbers read before it.' : READ_WORDS.failed
-  if (state === 'older-host') return 'This host sends no numbers yet: it is older than this window. They show once hobkin restarts.'
+  if (state === 'older-host') return 'This host sends no numbers yet: it is older than this window. They show once Hobkin restarts.'
   return null
 }
 

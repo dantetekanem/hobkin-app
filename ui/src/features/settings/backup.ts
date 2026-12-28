@@ -33,11 +33,11 @@ export function scheduleLine(state: Pick<BackupState, 'config' | 'busy' | 'nextA
 }
 
 /**
- * Why a restore must wait, or null: a restore swaps hobkin's records under it, so it waits while hobkin answers and
+ * Why a restore must wait, or null: a restore swaps Hobkin's records under it, so it waits while Hobkin answers and
  * while any run is going or waiting, the way the host waits before it restarts.
  */
 export function restoreWaitsFor(snapshot: { busy?: boolean; runs?: readonly { title: string; state: string }[] }): string | null {
-  if (snapshot.busy) return 'hobkin is answering. Restore once it is done.'
+  if (snapshot.busy) return 'Hobkin is answering. Restore once it is done.'
   const going = (snapshot.runs ?? []).filter(({ state }) => ['running', 'queued', 'cancelling'].includes(state))
   if (going.length === 0) return null
   return `${going[0]!.title}${going.length > 1 ? ` and ${going.length - 1} more` : ''} ${going.length > 1 ? 'are' : 'is'} running. Restore once nothing runs.`

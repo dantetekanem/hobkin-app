@@ -8,8 +8,8 @@ import { githubRepoOf, MergedPulls, pullOf, type ReviewedPull } from '../src/mer
 import type { GhCall } from '../src/review/gh.ts'
 import { temporaryDirectory } from './support.ts'
 
-// A pull request that merged on GitHub itself leaves the finished changes and the reviews within a read, by hobkin's own
-// close. The home is the test's own, in a temporary folder, with hobkin's real store; gh is a fake that never reaches GitHub.
+// A pull request that merged on GitHub itself leaves the finished changes and the reviews within a read, by Hobkin's own
+// close. The home is the test's own, in a temporary folder, with Hobkin's real store; gh is a fake that never reaches GitHub.
 
 type Pull = { number: number; url: string; state: 'OPEN' | 'MERGED' | 'CLOSED'; headRefName: string; mergedAt?: string | null; mergeCommit?: { oid: string } | null }
 
@@ -69,7 +69,7 @@ function seat(t: TestContext, home: ReturnType<typeof world>, pulls: () => Pull[
   return { merged, asked, said }
 }
 
-test('a finished change whose pull request GitHub says merged is closed as merged on the next read, by hobkin', async (t) => {
+test('a finished change whose pull request GitHub says merged is closed as merged on the next read, by Hobkin', async (t) => {
   const home = world(t)
   const id = home.finish('named', { state: 'pr', branch: 'hobkin/aaa-named', pr: 'https://github.com/acme/web/pull/7' })
   const { merged, said } = seat(t, home, () => [pull(7, 'MERGED', 'hobkin/aaa-named')])
@@ -167,7 +167,7 @@ test('a reviewed pull request that GitHub says merged or closed is retired, and 
   await merged.read()
 
   assert.deepEqual(said.retired.map((target) => target.number), [1, 2])
-  assert.equal(said.changed, 0, 'no item changed, so hobkin is not read again for it')
+  assert.equal(said.changed, 0, 'no item changed, so Hobkin is not read again for it')
 })
 
 test('Home evidence requires a fresh open pull at the exact URL and head, and expires or clears on failure and disconnect', async (t) => {

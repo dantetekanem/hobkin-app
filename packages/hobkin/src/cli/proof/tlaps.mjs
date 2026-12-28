@@ -5,7 +5,7 @@ import { toUnicode } from './spec.mjs';
  * stderr, each between `@!!BEGIN` and `@!!END`, one `@!!field:value` a line, from tlapm's src/toolbox_msg.ml
  * (https://github.com/tlaplus/tlapm). An obligation message carries its id, `loc` (line:col:line:col), status, prover,
  * `meth` with the time it used, and for a failed one `obl`, the sequent it had to prove. Without `--strict` tlapm can
- * report every obligation proved while steps have no proof at all, so hobkin always passes it, and only an exit of 0
+ * report every obligation proved while steps have no proof at all, so Hobkin always passes it, and only an exit of 0
  * under it means the proof holds. `--strict` lists those steps as "Missing proof at" and "Omitted proof at" lines.
  */
 

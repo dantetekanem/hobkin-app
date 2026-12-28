@@ -384,7 +384,7 @@ export function createActionItemTool(root, handler) {
       'Only on explicit user request: use done (id or ids) to mark to-do items or reminders done (and settle handed-off items with optional evidence);',
       'For Work questions only, use done with project (the exact listed slug) and explicit id or ids when the user asks to mark them handled. This closes the questions without selecting a choice, approving anything, or completing the linked work.',
       'drop (id or ids) to mark to-do items "Not doing it" so routines will not re-file them;',
-      'answer (id plus value or typed, optional always: true to keep as a standing rule) to answer any decision, to-do, project proposal (take/skip), learning proposal (yes/later/no), or reminder, or hand a to-do to hobkin ("hobkin");',
+      'answer (id plus value or typed, optional always: true to keep as a standing rule) to answer any decision, to-do, project proposal (take/skip), learning proposal (yes/later/no), or reminder, or hand a to-do to Hobkin ("hobkin");',
       'dismiss (id or ids) or dismiss_all (optional includeReminders: true) to hide cards unanswered without approving or starting work;',
       'restore (id, ids, or all: true) to bring back previously dismissed (unanswered) items.',
     ].join(' '),

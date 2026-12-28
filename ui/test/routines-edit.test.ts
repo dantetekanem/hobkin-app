@@ -7,7 +7,7 @@ const refused = (result: { ok: boolean; message?: string }): string => {
   return result.message ?? ''
 }
 
-test('one time is accepted and written the way hobkin stores it', () => {
+test('one time is accepted and written the way Hobkin stores it', () => {
   assert.deepEqual(checkTimes('09:30'), { ok: true, value: { at: '09:30' } })
   assert.deepEqual(checkTimes('  23:59 '), { ok: true, value: { at: '23:59' } })
   assert.deepEqual(checkTimes('00:00'), { ok: true, value: { at: '00:00' } })

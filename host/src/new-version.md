@@ -1,11 +1,11 @@
-You are updating this copy of hobkin to its newest version. The user pressed Update on the notice "New version available: hobkin {{newest}}".
+You are updating this copy of Hobkin to its newest version. The user pressed Update on the notice "New version available: Hobkin {{newest}}".
 
 ## The copy
 
 - Its folder: {{repo}}
 - Its version now: {{current}}
 - The newest version: {{newest}}, in package.json on {{branch}} on origin
-- What hobkin found: {{state}}
+- What Hobkin found: {{state}}
 
 Check where the copy stands with git before you change anything: its branch, its uncommitted changes, and any commits that {{branch}} on origin does not have. If the copy is already at {{newest}}, say so and stop.
 
@@ -24,7 +24,7 @@ If the update changes native code under `src-tauri`, tell the user those changes
 
 - Lose anything: no `git reset --hard`, `git checkout -- .`, `git clean`, dropped stash, or force.
 - Push, or change any remote.
-- Change hobkin's code yourself.
+- Change Hobkin's code yourself.
 
 ## Your report
 
@@ -33,4 +33,4 @@ Tell the user the version the copy is at now, what you did, and anything that wa
 <!-- kept -->
 The host loads its new code by itself once nothing is running, including this turn and any speech capture. The window waits for speech and unsaved drafts before it reloads. Restart nothing yourself.
 <!-- not kept -->
-This hobkin was not started by its app, so it does not restart by itself. Tell the user to restart hobkin to load the new version. Restart nothing yourself.
+This Hobkin was not started by its app, so it does not restart by itself. Tell the user to restart Hobkin to load the new version. Restart nothing yourself.

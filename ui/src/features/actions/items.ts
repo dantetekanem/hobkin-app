@@ -1,9 +1,9 @@
 import type { WorkContext } from './context.ts'
 import { cardFacts } from '../../../../shared/protocol/question.ts'
-import { pickFirst, type Answer, type Choice, type Question, type QuestionQueue } from '../questions/queue.ts'
+import { askerName, pickFirst, type Answer, type Choice, type Question, type QuestionQueue } from '../questions/queue.ts'
 
 /**
- * Action items: everything waiting on the user. hobkin calls them decisions (`src/cli/decisions.mjs`), and
+ * Action items: everything waiting on the user. Hobkin calls them decisions (`src/cli/decisions.mjs`), and
  * `ActionItem` is the shape it files them in, so the host's list reads as it is. Pure, so the rules can be
  * tested without a window. Spec: 012-reports-actions.
  */
@@ -18,14 +18,14 @@ export interface ActionItem {
   id: string
   /** Keeps one open question from becoming several. */
   key: string | null
-  /** Who asks: hobkin, a routine ("Routine inbox-sweep"), work mode, or another session. */
+  /** Who asks: Hobkin, a routine ("Routine inbox-sweep"), work mode, or another session. */
   from: string
   question: string
-  /** hobkin's short form of the question. */
+  /** Hobkin's short form of the question. */
   tldr: string
   choices: Choice[]
   answerTo: AnswerTo | null
-  /** The value of the choice hobkin recommends, and why. */
+  /** The value of the choice Hobkin recommends, and why. */
   recommended: string | null
   why: string | null
   /** What changed since it was last asked. */
@@ -47,14 +47,14 @@ export interface ActionItem {
   reversible?: boolean | null
   deadline?: string | null
   learn?: boolean | null
-  /** hobkin's own word on when the card takes its pick, should it send one. */
+  /** Hobkin's own word on when the card takes its pick, should it send one. */
   defaultsAt?: string | null
 }
 
-/** What is waiting, in the user's terms. `question` is hobkin's own, or one the screen has no other name for. */
+/** What is waiting, in the user's terms. `question` is Hobkin's own, or one the screen has no other name for. */
 export type ItemKind = 'routine' | 'work' | 'yours' | 'approval' | 'merge' | 'pickup' | 'question'
 
-// `action` is a to-do a routine found, `routines` is hobkin asking about a routine itself, and `deploy` is its
+// `action` is a to-do a routine found, `routines` is Hobkin asking about a routine itself, and `deploy` is its
 // "Deploy now?" for what merged on a project since its last deploy.
 const KINDS = new Map<string, ItemKind>([
   ['routine', 'routine'],
@@ -102,11 +102,11 @@ export function headingOf(question: string, tldr = ''): { question: string; summ
   return { question: heading, summary: long ? whole : short && !repeats(heading, short) ? short : '' }
 }
 
-/** The choice hobkin recommends, when it is one of the item's own. */
+/** The choice Hobkin recommends, when it is one of the item's own. */
 const pickOf = (item: ActionItem) => item.choices.find((choice) => choice.value === item.recommended) ?? null
 
 /**
- * An item, asked the way a question is: who asks, the question, a line of summary, and the choices, hobkin's pick first,
+ * An item, asked the way a question is: who asks, the question, a line of summary, and the choices, Hobkin's pick first,
  * with what its card says of itself. A question of several lines, or one long line, is headed by its short form, and its
  * words become the summary.
  */
@@ -118,7 +118,7 @@ export function toQuestion(item: ActionItem): Question {
 
   const summary = [
     said,
-    // The sheet shows a reason under hobkin's pick. With no pick, it goes with the summary.
+    // The sheet shows a reason under Hobkin's pick. With no pick, it goes with the summary.
     pick ? '' : (why ?? ''),
     changed ? `Changed: ${changed}` : '',
   ].filter(Boolean)
@@ -135,7 +135,7 @@ export function toQuestion(item: ActionItem): Question {
   }
 }
 
-/** One row of the list. A question put off from the sheet has a row too, though hobkin has not filed it yet. */
+/** One row of the list. A question put off from the sheet has a row too, though Hobkin has not filed it yet. */
 export interface WaitingRow {
   id: string
   kind: ItemKind
@@ -150,18 +150,18 @@ export interface WaitingRow {
   putOff: boolean
   /** A finished branch, which can be opened in Change Review. */
   branch: boolean
-  /** hobkin's pick, in the choice's own words. */
+  /** Hobkin's pick, in the choice's own words. */
   pick: string | null
   changed: string | null
   links: { label: string; url: string }[]
-  /** The item as hobkin filed it. Null for a question from the sheet. */
+  /** The item as Hobkin filed it. Null for a question from the sheet. */
   item: ActionItem | null
   /**
-   * How hobkin takes the answer: its decision action, its learning action for a learning proposal, its work action for
+   * How Hobkin takes the answer: its decision action, its learning action for a learning proposal, its work action for
    * a cleared step, or its work-mode answer for a project proposal (take or skip). Absent on sample rows.
    */
   answers?: { by: 'decision'; id: string } | { by: 'learning'; id: string; cardId: string } | { by: 'work'; id: string; slug: string; item: string } | { by: 'proposal'; slug: string; cardId: string }
-  /** Something hobkin keeps elsewhere, which opens where it is handled instead of being answered here. */
+  /** Something Hobkin keeps elsewhere, which opens where it is handled instead of being answered here. */
   opens?: { screen: 'reports'; report: string } | { screen: 'work' }
 }
 
@@ -169,7 +169,7 @@ function itemRow(item: ActionItem, putOff: boolean): WaitingRow {
   return {
     id: item.id,
     kind: kindOf(item),
-    from: item.from.trim() || 'hobkin',
+    from: askerName(item.from.trim() || 'hobkin'),
     summary: item.tldr.trim() || item.question.trim().split('\n')[0]!,
     at: item.at,
     question: toQuestion(item),
@@ -187,7 +187,7 @@ function questionRow(question: Question): WaitingRow {
   return {
     id: question.id,
     kind: 'question',
-    from: question.from,
+    from: askerName(question.from),
     summary: question.question,
     at: null,
     question,
@@ -201,7 +201,7 @@ function questionRow(question: Question): WaitingRow {
 }
 
 /**
- * What waits on the user: hobkin's open items, the one that has waited longest first, then the questions put
+ * What waits on the user: Hobkin's open items, the one that has waited longest first, then the questions put
  * off from the sheet, in the order they were put off. An answer given on the sheet takes its row away at once.
  */
 export function waiting(items: readonly ActionItem[], queue: QuestionQueue): WaitingRow[] {
@@ -243,9 +243,9 @@ export function tally(rows: readonly WaitingRow[]): Tally {
 }
 
 /**
- * How an open item is answered, as hobkin takes it: a decision by one of its choices or in the user's own words
+ * How an open item is answered, as Hobkin takes it: a decision by one of its choices or in the user's own words
  * (never both), a learning proposal by its three choices only, and what is handled elsewhere not here at all.
- * A sample, which has no way to hobkin, is answered only while the screen shows samples.
+ * A sample, which has no way to Hobkin, is answered only while the screen shows samples.
  */
 export function answersOf(row: WaitingRow, sample: boolean): { choices: Choice[]; words: boolean } {
   if (row.opens || (!row.answers && !sample)) return { choices: [], words: false }
@@ -256,7 +256,7 @@ export function answersOf(row: WaitingRow, sample: boolean): { choices: Choice[]
 /**
  * Whether a waiting row is an action item at all: something the user decides here, among more than one option. Work is
  * work, not an action item. A row that only opens where it is handled — a finished branch in Work, a report in Reports —
- * is not a decision, and neither is a lone "Mark it done". hobkin's own filed decisions always qualify: they take one of
+ * is not a decision, and neither is a lone "Mark it done". Hobkin's own filed decisions always qualify: they take one of
  * their choices or the user's own words. Everything else must offer at least two choices (a learning proposal, a
  * take-or-skip, a sample). The list and the count rest on this, so only true decisions ever wait on the user.
  */
@@ -266,7 +266,7 @@ export function isActionItem(row: WaitingRow): boolean {
   return row.question.choices.length >= 2
 }
 
-/** The host command an answer becomes, as hobkin takes it, or why it is refused. The choice's own value is its answer. */
+/** The host command an answer becomes, as Hobkin takes it, or why it is refused. The choice's own value is its answer. */
 export type AnswerCommand =
   | { name: 'work.change'; args: { slug: string; item: string; action: 'done' } }
   | { name: 'action.answer'; args: { id: string; value: 'yes' | 'later' | 'no' | 'take' | 'skip' } }
@@ -274,7 +274,7 @@ export type AnswerCommand =
   | { refused: string }
 
 /**
- * How an open item's answer goes to hobkin. Only a decision takes the user's own words; a learning proposal, a project
+ * How an open item's answer goes to Hobkin. Only a decision takes the user's own words; a learning proposal, a project
  * proposal and a cleared step take one of their choices, so typed words there are refused with a word about why. Pure,
  * so the mapping is tested without a window; the screen runs the command it returns.
  */

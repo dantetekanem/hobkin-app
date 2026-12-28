@@ -12,7 +12,7 @@ import type { RemoteAgentRow } from './principal.ts'
 /** Changes each time the host starts, so the phone knows when this Mac forgot which messages it already took. */
 export const HOST_BOOT = randomBytes(8).toString('hex')
 
-/** What the host gives the phone's app to follow, and the marks it may set. All of it only looks up what hobkin lists. */
+/** What the host gives the phone's app to follow, and the marks it may set. All of it only looks up what Hobkin lists. */
 export interface PhoneSeat {
   read: (list: string) => ListContent | undefined
   /** Looked up on every read, not retained past the active integration's lifetime. */

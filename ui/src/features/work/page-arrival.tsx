@@ -5,7 +5,7 @@ import { spring, stagger, tween } from '@/lib/motion.ts'
 
 /**
  * Work's pieces (Hero and Rise) wait for an arrival from above them, which the screen gives once as it travels in. A
- * page that mounts after that, or pieces that wait for hobkin's work, would stay hidden. So each page, and the box
+ * page that mounts after that, or pieces that wait for Hobkin's work, would stay hidden. So each page, and the box
  * holding what waits for the work, brings its pieces in itself: `enter` as it mounts, `center` at once.
  */
 
@@ -29,7 +29,7 @@ export function WorkPage({ way, resumed, className, children, ...aria }: { way: 
   )
 }
 
-/** What waits for hobkin's work: it lands when the work comes, with the same spacing as the page around it. */
+/** What waits for Hobkin's work: it lands when the work comes, with the same spacing as the page around it. */
 export function WhenWorkComes({ children, resumed }: { children: ReactNode; resumed: boolean }) {
   return (
     <motion.div variants={together} initial={resumed ? false : 'enter'} animate="center" className="flex flex-col gap-10">

@@ -19,7 +19,7 @@ const MOST_ERROR_BYTES = 64 * 1024;
 const WAIT_MS = { accept: 180000, 'accept-profile': 180000, cancel: 60000, 'cancel-profile': 60000 };
 const DEFAULT_WAIT_MS = 30000;
 export const DEFAULT_REMOTE_COMMAND = 'hobkin worker op';
-/** Where a worker set up for a hobkin home is installed on its machine, and the line that runs its op. */
+/** Where a worker set up for a Hobkin home is installed on its machine, and the line that runs its op. */
 export const WORKER_BIN = '~/.local/bin/hobkin-worker';
 export const WORKER_OP = `${WORKER_BIN} op`;
 const SSH_OPTIONS = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=15', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3', '-T'];

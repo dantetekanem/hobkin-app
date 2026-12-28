@@ -183,7 +183,7 @@ test('starting a row now says it starts as one extra worker, or what still holds
   await h.settled();
 });
 
-test('the client\'s Start now is hobkin\'s own work action, and it starts the row at once as one extra worker', async t => {
+test('the client\'s Start now is Hobkin\'s own work action, and it starts the row at once as one extra worker', async t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-start-now-app-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const config = initialize(root, { cwd: root, now: '2026-01-01T00:00:00Z' });

@@ -87,7 +87,7 @@ function reviewed(t: TestContext, { callers = [] }: { callers?: { path: string; 
 
 /**
  * The carry, with a stand-in scan and test run that count what they are asked, and the repository as its checkout.
- * `checks` is how much of the project's checks hobkin runs itself, and `hosted` what its code host says of a commit.
+ * `checks` is how much of the project's checks Hobkin runs itself, and `hosted` what its code host says of a commit.
  */
 function carrier(
   { repo, root, store }: ReturnType<typeof reviewed>,
@@ -360,7 +360,7 @@ test('Review again with nothing changed says so, and that it costs a whole revie
   assert.deepEqual(reads, [project.built], 'the second press builds it')
 })
 
-test("Run again on a review that gave no deployment verdict, or whose tests did not run, builds on the first press: that is hobkin's to fix", async (t) => {
+test("Run again on a review that gave no deployment verdict, or whose tests did not run, builds on the first press: that is Hobkin's to fix", async (t) => {
   const unrun = { nodes: [], runs: [{ kind: 'baseline', tests: ['test/total.test.js'], failed: [], outcome: 'setup-failed', exit_code: 1, not_run: 'Could not find rack-3.2.9 (Bundler::GemNotFound).' }] }
   const noVerdict = { level: 'safe', critical: false, needsYou: 0, worthALook: 0, safe: 1, storyBy: 'model', at: '2026-11-22T10:00:00.000Z', deploy: null, why: 'Baseline: setup failed; tests did not run.' } satisfies AssessmentSummary
   for (const [file, saved] of [['graph.json', unrun], ['summary.json', noVerdict]] as const) {

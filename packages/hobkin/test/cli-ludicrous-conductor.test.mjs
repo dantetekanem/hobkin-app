@@ -91,7 +91,7 @@ test('a restart kills the old process groups and builds again from the trails', 
   const directory = runDirectory(h.root, run.id);
   const sessions = join(directory, 'sessions');
   mkdirSync(sessions, { recursive: true });
-  // What a hobkin that stopped left running: a worker in its own process group. Pi names its own process `pi`, so nothing in the process
+  // What a Hobkin that stopped left running: a worker in its own process group. Pi names its own process `pi`, so nothing in the process
   // list says which run or session it is. Its environment carries the run's mark, as the conductor starts every agent.
   const startedAt = new Date().toISOString();
   const env = { ...process.env, [MARK]: run.id, LUDICROUS_RUN: directory };

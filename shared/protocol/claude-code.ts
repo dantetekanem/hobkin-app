@@ -1,6 +1,6 @@
 /**
- * Claude Code on this Mac, and how hobkin's other agents use it (`033-claude-code-agents`). The main chat always runs
- * on Pi. Work runs, the jobs hobkin delegates and routines may run on the `claude` CLI in headless mode instead.
+ * Claude Code on this Mac, and how Hobkin's other agents use it (`033-claude-code-agents`). The main chat always runs
+ * on Pi. Work runs, the jobs Hobkin delegates and routines may run on the `claude` CLI in headless mode instead.
  */
 
 /** Where to get Claude Code when this Mac has none. */
@@ -47,9 +47,9 @@ export const PERMISSION_MODE: Record<ClaudePermission, string> = {
 }
 
 export interface ClaudeCodeSettings {
-  /** hobkin's other agents run on Claude Code instead of Pi. */
+  /** Hobkin's other agents run on Claude Code instead of Pi. */
   enabled: boolean
-  /** Which of them: Work runs, the jobs hobkin delegates with `hobkin session`, and routines. */
+  /** Which of them: Work runs, the jobs Hobkin delegates with `hobkin session`, and routines. */
   kinds: Record<ClaudeAgentKind, boolean>
   model: ClaudeModel
   effort: ClaudeEffort

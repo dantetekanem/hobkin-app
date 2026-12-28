@@ -126,7 +126,7 @@ export function ModeSwitch() {
 
 /**
  * The bottom of the screen: the rail in the middle, the whole-graph button at its side, and under them the review's
- * input, where a comment is written and hobkin asked (`NoteInput`). "Free Roam | Story" leads the row; in Free Roam no
+ * input, where a comment is written and Hobkin asked (`NoteInput`). "Free Roam | Story" leads the row; in Free Roam no
  * step leads, so the rail is not shown. It rides up on the code panel, and keeps to the middle of what the steps panel
  * leaves uncovered.
  *

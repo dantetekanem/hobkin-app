@@ -10,7 +10,7 @@ import { workFrom } from '../src/work.ts'
 import { temporaryDirectory } from './support.ts'
 
 /**
- * New project against hobkin's own functions, in a home of the test's own (059-new-project): the seam the fakes in
+ * New project against Hobkin's own functions, in a home of the test's own (059-new-project): the seam the fakes in
  * `work-new-project.test.ts` stand in for. Nothing runs here but the add and the reads.
  */
 
@@ -18,7 +18,7 @@ const git = (folder: string, ...args: string[]) => execFileSync('git', ['-C', fo
 
 type Record = { slug: string; kind?: string; state?: string; path?: string }
 
-/** A temporary hobkin home, and a folder of the user's with a plain folder and a repository in it. */
+/** A temporary Hobkin home, and a folder of the user's with a plain folder and a repository in it. */
 function world(t: Parameters<typeof temporaryDirectory>[0]) {
   const base = temporaryDirectory(t)
   const root = join(base, 'hobkin-home')
@@ -40,7 +40,7 @@ function world(t: Parameters<typeof temporaryDirectory>[0]) {
   return { root, plain, repository, look, add, directions, record }
 }
 
-test('a folder that is no repository is added as a goal: hobkin takes it with its kind, and the words are its directions', async (t) => {
+test('a folder that is no repository is added as a goal: Hobkin takes it with its kind, and the words are its directions', async (t) => {
   const { root, plain, look, add, directions, record } = world(t)
   const wants = 'Get the thesis submitted. Tell me what only I can sign.'
 
@@ -55,14 +55,14 @@ test('a folder that is no repository is added as a goal: hobkin takes it with it
   assert.equal(readFileSync(directions('thesis'), 'utf8').trim(), wants)
   assert.deepEqual(after.known, { slug: 'thesis', name: 'thesis', state: 'chosen' })
 
-  // Every project has a repository of its own: hobkin started one here, with what the folder held and no remote.
+  // Every project has a repository of its own: Hobkin started one here, with what the folder held and no remote.
   assert.match(added.message, /started a git repository/)
   assert.equal(git(plain, 'ls-files'), 'plan.md')
   assert.equal(git(plain, 'rev-list', '--count', 'HEAD'), '1')
   assert.equal(git(plain, 'status', '--porcelain'), '')
   assert.equal(git(plain, 'remote'), '')
 
-  // What the window is sent: hobkin's status in a snapshot, folded as the Work screen reads it.
+  // What the window is sent: Hobkin's status in a snapshot, folded as the Work screen reads it.
   const snapshot = { work: await runWorkCommand(root, []) } as Parameters<typeof workFrom>[0]
   const shown = workFrom(snapshot)?.projects.find((project) => project.slug === 'thesis')
   assert.deepEqual({ kind: shown?.kind, done: shown?.done, state: shown?.state }, { kind: 'goal', done: 0, state: 'chosen' })

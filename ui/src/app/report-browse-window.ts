@@ -127,7 +127,7 @@ export function openMountedReportBrowse(action: BrowseReportsAction, before: UiD
           break
         }
         case 'discuss': {
-          const discuss = reader && one(reader,'button[title="Discuss with hobkin (r)"]')
+          const discuss = reader && one(reader,'button[title="Discuss with Hobkin (r)"]')
           if (!discuss || !present(discuss) || !current()) return 'unavailable'
           discuss.click()
           discussedDraft = useReportReply.getState().report

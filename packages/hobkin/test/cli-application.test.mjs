@@ -1228,7 +1228,7 @@ test('a session runs on the model of the tier it was given: its own when set, th
   assert.deepEqual(await ranOn('Rework billing', 'high'), ['fixture/local', 'medium']);
   assert.deepEqual(await ranOn('No tier named'), ['fixture/local', 'medium'], 'work that names no tier is ordinary work, never the checks model');
 
-  // A tier the user sets while hobkin runs is used by the next job, with no restart.
+  // A tier the user sets while Hobkin runs is used by the next job, with no restart.
   atomicJson(join(h.root, 'config.json'), { ...h.config, tiers: { high: { model: 'fixture/strong', effort: 'xhigh' } } });
   assert.deepEqual(await ranOn('Rework billing again', 'high'), ['fixture/strong', 'xhigh']);
   assert.deepEqual(await ranOn('Fix totals again', 'mid'), ['fixture/local', 'medium']);
@@ -1491,7 +1491,7 @@ for (const status of ['completed', 'failed', 'interrupted']) {
       app.observeActivity('ending', { type: 'message_end', message: { role: 'assistant', content: [{ type: 'text', text: 'Final assistant text\n' }] } });
       await app.runtime.finish('ending', { status, text: 'Useful: Fixture report.' });
       const terminal = await app.refresh();
-      // Each entry says when hobkin first saw it (`cli-job-activity.test.mjs`).
+      // Each entry says when Hobkin first saw it (`cli-job-activity.test.mjs`).
       assert.ok(terminal.jobActivity.ending.every(entry => Number.isFinite(entry.at)));
       assert.deepEqual(terminal.jobActivity.ending.map(({ at, ...entry }) => entry), [
         // The words ended, so their block says so, as one streamed in parts does once it is whole.
@@ -1754,7 +1754,7 @@ test('a routine question remains available without opening a question sheet, and
   }
 });
 
-test('their own words to one of hobkin\'s own questions go to the main agent with the question, in Chat', async t => {
+test('their own words to one of Hobkin\'s own questions go to the main agent with the question, in Chat', async t => {
   const h = fixture(t);
   const shown = [];
   const app = await h.openApp({ showRow: target => shown.push(target), askQuestion: async () => ({ typed: 'start only the finboard one' }) });
@@ -1928,7 +1928,7 @@ test('no offer for a user who stayed, while they are still away, or for too litt
   }
 });
 
-test('when the user was last here survives a restart, so opening hobkin hours later offers the brief', async t => {
+test('when the user was last here survives a restart, so opening Hobkin hours later offers the brief', async t => {
   const h = fixture(t);
   const clock = { at: Date.parse('2026-11-05T08:00:00Z') };
   const first = await briefApp(h, clock);
@@ -2056,7 +2056,7 @@ test('a learning proposal answered in Action Items is recorded at once, and a ye
   const shown = [];
   const app = await h.openApp({ intervalMs: HOUR_MS, showRow: target => shown.push(target) });
   try {
-    // Learning works its proposals out from runs as hobkin opens, and only again once something moves, so these go in after that pass.
+    // Learning works its proposals out from runs as Hobkin opens, and only again once something moves, so these go in after that pass.
     await app.learn();
     saveState(h.root, { lessons: [], proposals: [proposal, { ...proposal, id: 'def456', scope: 'news', title: 'News' }], pullRequests: {} });
     const { waiting } = await app.refresh();
@@ -2081,7 +2081,7 @@ test('a learning proposal answered in Action Items is recorded at once, and a ye
   }
 });
 
-test('an action item done or turned down closes, and its routine hears, while doing it with hobkin hands it to the main agent and takes it off what waits on the user', async t => {
+test('an action item done or turned down closes, and its routine hears, while doing it with Hobkin hands it to the main agent and takes it off what waits on the user', async t => {
   const h = fixture(t);
   const filed = title => fileActionItem(h.root, { key: title, from: 'Routine quality', title, detail: `${title}, on the payments dashboard.`, answerTo: { kind: 'action', id: 'quality' }, links: [{ label: 'Dashboard', url: 'https://example.com/d' }] }).id;
   const [done, dropped, helped] = ['Count failed retries', 'Alert on refunds', 'Graph the queue'].map(filed);
@@ -2101,7 +2101,7 @@ test('an action item done or turned down closes, and its routine hears, while do
     const [open, ...rest] = openDecisions(h.root);
     assert.deepEqual([open.id, rest], [helped, []]);
     assert.ok(open.handedAt);
-    assert.deepEqual((await app.refresh()).decisions, [], 'it waits on hobkin now, not on the user');
+    assert.deepEqual((await app.refresh()).decisions, [], 'it waits on Hobkin now, not on the user');
     const sent = app.runtime.messages().find(message => message.role === 'user').content;
     assert.match(sent, /Routine quality: Graph the queue\nGraph the queue, on the payments dashboard\.\nDashboard: https:\/\/example\.com\/d/);
     assert.match(sent, new RegExp(`Action item ID: ${helped}`));
@@ -2296,7 +2296,7 @@ test('a full chat compacts itself when nothing needs it, and leaves it alone whe
   }
 });
 
-/** hobkin compacts the chat at `percent` full and holds it there. Pi's abort ends a compaction with nothing changed. */
+/** Hobkin compacts the chat at `percent` full and holds it there. Pi's abort ends a compaction with nothing changed. */
 function compactingAt(app, percent) {
   const main = app.runtime.main;
   const compaction = Promise.withResolvers();
@@ -2311,7 +2311,7 @@ function compactingAt(app, percent) {
   return held;
 }
 
-/** 'went' once hobkin took the message within `ms`, or 'still waiting'. */
+/** 'went' once Hobkin took the message within `ms`, or 'still waiting'. */
 function goesWithin(sent, ms) {
   const went = sent.then(() => 'went');
   const waited = new Promise(resolve => setTimeout(resolve, ms, 'still waiting'));
@@ -2321,7 +2321,7 @@ function goesWithin(sent, ms) {
 const userSaid = (app, words) => app.runtime.messages()
   .some(message => message.role === 'user' && JSON.stringify(message.content).includes(words));
 
-test('a message from the user stops a compaction hobkin began early, and goes at once', async t => {
+test('a message from the user stops a compaction Hobkin began early, and goes at once', async t => {
   const h = fixture(t);
   const app = await h.openApp();
   const held = compactingAt(app, 85);
@@ -2530,7 +2530,7 @@ const usefulReport = () => backgroundRun('useful', {
   result: { status: 'completed', text: 'Useful: Resting heart rate fell 3 bpm over two weeks.\n\nDetails.' },
 });
 
-test('a useful scheduled report makes hobkin happy through a real refresh', async t => {
+test('a useful scheduled report makes Hobkin happy through a real refresh', async t => {
   const h = fixture(t);
   const runHarness = async () => { throw Error('Unexpected provider call in synthetic mood test.'); };
   const app = await h.openApp({ runHarness });
@@ -2821,7 +2821,7 @@ test('a chat close to its size limit refuses images and says how to go on, and s
   assert.ok((await app.pasteImage()).image, '/reset does what the message says');
 });
 
-test('images nothing is waiting for go when hobkin opens and when it closes', async t => {
+test('images nothing is waiting for go when Hobkin opens and when it closes', async t => {
   const h = fixture(t);
   mkdirSync(join(h.root, 'runtime/pasted'), { recursive: true });
   writeFileSync(join(h.root, 'runtime/pasted/left-behind.png'), 'x');
@@ -2844,7 +2844,7 @@ test('a message counts its turn from when the user sent it, when told when that 
   const timed = (await app.runtime.state()).runs[id].performance;
   assert.deepEqual([timed.origin, timed.kind, timed.engine, timed.model], ['window', 'main', 'pi', 'fixture/local']);
   assert.ok(timed.stages.host >= 250 && timed.stages.handed >= timed.stages.host && timed.stages.admitted >= timed.stages.handed);
-  // Words nobody timed count from when they reached hobkin.
+  // Words nobody timed count from when they reached Hobkin.
   const plain = await app.send('Again');
   await app.runtime.idle();
   const untimed = (await app.runtime.state()).runs[plain.id].performance;
@@ -2899,7 +2899,7 @@ test("a Claude Code run's subagents travel in teamsAgents beside a Pi run's team
   assert.equal(app.snapshot.teamsAgents, published, 'nothing changed, so the same rows go out and are not sent again');
 });
 
-test("the main chat's teams agents travel in teamsAgents under #main, and stay running while hobkin runs", async t => {
+test("the main chat's teams agents travel in teamsAgents under #main, and stay running while Hobkin runs", async t => {
   const h = fixture(t);
   let emit = null;
   // The main session as the fake makes it, with its listener kept, so the test can be the main agent's Pi.

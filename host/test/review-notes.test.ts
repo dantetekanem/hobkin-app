@@ -21,7 +21,7 @@ function reviewsIn(home: string, actions: unknown[][] = []) {
     work: () => ({
       workAction: async (...args: unknown[]) => {
         actions.push(args)
-        return { message: 'hobkin sent the change back with your notes.' }
+        return { message: 'Hobkin sent the change back with your notes.' }
       },
     }),
     card: () => ({ landing: 'merge', yes: 'Merge it.', branch: 'hobkin/7d02c9', pr: null }),
@@ -56,11 +56,11 @@ test('appends notes and folds them by id', (t) => {
 test('records the author', (t) => {
   const home = temporaryDirectory(t)
   reviewStore(home).write({ kind: 'change', slug: 'hobkin', item: '7d02c9' }, sample, files)
-  reviewsIn(home).saveNotes(ID, { entries: [{ op: 'put', note: note('n1', { author: 'hobkin', text: 'hobkin left this.' }) }], draft: null })
+  reviewsIn(home).saveNotes(ID, { entries: [{ op: 'put', note: note('n1', { author: 'hobkin', text: 'Hobkin left this.' }) }], draft: null })
 
   assert.deepEqual(
     foldNotes(reviewsIn(home).get(ID).notes.entries).map((entry) => [entry.author, entry.text]),
-    [['hobkin', 'hobkin left this.']],
+    [['hobkin', 'Hobkin left this.']],
   )
 })
 

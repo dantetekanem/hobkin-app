@@ -11,7 +11,7 @@ const ran = (id: string, state: ActivityEntry['state'] = 'completed', output = '
   input: JSON.stringify({ command: `pnpm test ${id}` }, null, 2),
   output,
 })
-/** hobkin hands over a fresh copy of every entry on each refresh (`JobActivity.snapshot`). */
+/** Hobkin hands over a fresh copy of every entry on each refresh (`JobActivity.snapshot`). */
 const copied = (activity: JobActivity): JobActivity => Object.fromEntries(Object.entries(activity).map(([job, entries]) => [job, entries.map((entry) => ({ ...entry }))]))
 
 test('the steps between two activities rebuild the second from the first', () => {
@@ -57,7 +57,7 @@ test('a new step is appended alone, a job that ended sends nothing more, and a j
   assert.deepEqual(diffActivity(before, { old: ended, r1: [said('3'), ran('4', 'running')] }), [{ op: 'append', job: 'r1', entries: [ran('4', 'running')] }])
   assert.deepEqual(diffActivity(before, { r1: [said('3')] }), [{ op: 'remove', job: 'old' }])
   assert.deepEqual(diffActivity(before, { ...before, r2: [said('5')] }), [{ op: 'reset', job: 'r2', entries: [said('5')] }], 'a new job comes whole')
-  assert.deepEqual(diffActivity({ r1: [said('1'), said('2')] }, { r1: [said('2')] }), [{ op: 'remove', job: 'r1', ids: ['message:1'] }], 'a text hobkin dropped at the end of its message')
+  assert.deepEqual(diffActivity({ r1: [said('1'), said('2')] }, { r1: [said('2')] }), [{ op: 'remove', job: 'r1', ids: ['message:1'] }], 'a text Hobkin dropped at the end of its message')
   assert.deepEqual(diffActivity({ r1: [said('1')] }, { r1: [said('2'), said('1')] }), [{ op: 'reset', job: 'r1', entries: [said('2'), said('1')] }], 'anything but adding at the end resends the job')
 })
 
@@ -76,7 +76,7 @@ const counted = (entry: ActivityEntry, count: { reads: number }): ActivityEntry 
 test('one grown entry among 1,000 kept gives one update and compares no kept entry', () => {
   const count = { reads: 0 }
   const kept = Array.from({ length: 1000 }, (_, index) => counted(ran(`${index}`, 'completed', 'a line of output\n'), count))
-  // hobkin keeps each entry it did not change as the same copy, in a new list on each refresh. The host saw this
+  // Hobkin keeps each entry it did not change as the same copy, in a new list on each refresh. The host saw this
   // list once already, when the entry that grows was appended to it.
   const writing = { r1: [...kept, said('9:0', 'I will')] }
   assert.deepEqual(diffActivity({ r1: kept }, writing), [{ op: 'append', job: 'r1', entries: [said('9:0', 'I will')] }])
@@ -144,7 +144,7 @@ test('on any mix of kept, grown, copied, added, dropped, moved and repeated entr
   const random = numbers(23)
   let made = 0
   const fresh = (): ActivityEntry => (random(2) ? said(`${made++}`, 'Reading') : ran(`${made++}`, 'running'))
-  // What hobkin hands over next: most entries kept as the same copy, and now and then any other change.
+  // What Hobkin hands over next: most entries kept as the same copy, and now and then any other change.
   const grown = (entry: ActivityEntry): ActivityEntry =>
     entry.kind === 'assistant' ? { ...entry, text: `${entry.text} more` } : { ...entry, state: 'completed', output: `${entry.output}ok` }
   const change = (entries: readonly ActivityEntry[]): ActivityEntry[] => {

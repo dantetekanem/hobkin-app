@@ -58,7 +58,7 @@ test('what ended any other way is no failure, and neither is a provider saying s
   assert.deepEqual(namesOf(failedRuns(5, { routine: 'digest', limited: true })), []);
 });
 
-test('a class that repeats files one fix on the project that is hobkin, with what to look at and how to prove it', t => {
+test('a class that repeats files one fix on the project that is Hobkin, with what to look at and how to prove it', t => {
   const { root, checkout, pass } = workspace(t);
   const slug = choose(root, checkout);
   choose(root, join(root, 'elsewhere'));
@@ -144,7 +144,7 @@ test('what was filed goes on the record, so the scoreboard can count it', t => {
   assert.equal(recorded.item, fixesOn(root, slug)[0].id);
 });
 
-test('with hobkin not chosen, Chat gets one quiet line for each class, once, and nothing is filed', t => {
+test('with Hobkin not chosen, Chat gets one quiet line for each class, once, and nothing is filed', t => {
   const { root, checkout, pass } = workspace(t);
   const other = choose(root, join(root, 'elsewhere'));
   const dropped = choose(root, checkout);
@@ -155,7 +155,7 @@ test('with hobkin not chosen, Chat gets one quiet line for each class, once, and
   assert.deepEqual(first.told.map(({ key }) => key), ['harness:error:send', 'harness:error:main']);
   const { harnessLines } = readMode(root);
   assert.equal(harnessLines.length, 2);
-  assert.match(harnessLines[0].line, /^hobkin's own harness/);
+  assert.match(harnessLines[0].line, /^Hobkin's own harness/);
   assert.match(harnessLines[0].line, /3 times/);
   assert.match(harnessLines[0].line, /not a chosen project/);
   assert.equal(harnessLines[0].at, iso(NOW));
@@ -168,7 +168,7 @@ test('with hobkin not chosen, Chat gets one quiet line for each class, once, and
   assert.deepEqual(readItems(root, dropped), []);
 });
 
-test('a class Chat heard about is still filed once hobkin is chosen', t => {
+test('a class Chat heard about is still filed once Hobkin is chosen', t => {
   const { root, checkout, pass } = workspace(t);
   const events = shown('Send', 3);
   pass({ events });
@@ -188,7 +188,7 @@ test('a quiet day says nothing and files nothing', t => {
   assert.deepEqual(readItems(root, slug), []);
 });
 
-test('hobkin is found through a link to its folder, and a project with no path or a lost one is no match', t => {
+test('Hobkin is found through a link to its folder, and a project with no path or a lost one is no match', t => {
   const { base, root, checkout, pass } = workspace(t);
   const link = join(base, 'link');
   symlinkSync(checkout, link);
@@ -200,7 +200,7 @@ test('hobkin is found through a link to its folder, and a project with no path o
   assert.equal(fixesOn(root, slug).length, 1);
 });
 
-test('with no checkout named, the folder hobkin runs from is the one compared', t => {
+test('with no checkout named, the folder Hobkin runs from is the one compared', t => {
   const { root, pass } = workspace(t);
   const slug = choose(root, realpathSync(fileURLToPath(new URL('..', import.meta.url))));
 

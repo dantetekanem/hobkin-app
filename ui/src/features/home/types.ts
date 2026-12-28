@@ -22,13 +22,13 @@ export interface HomeInput {
   /** Reports, newest first, and the ids the user has read. */
   reports: readonly Report[]
   read: ReadonlySet<string>
-  /** hobkin's read rollup (`snapshot.reportAttention`), for what came since the user last looked. Untrusted shape. */
+  /** Hobkin's read rollup (`snapshot.reportAttention`), for what came since the user last looked. Untrusted shape. */
   attention: unknown
   /** Explicit existing-reminder occurrences, published by the host; never inferred from reports. */
   reminders?: unknown
   /** What waits on the user, as Action Items lists it. */
   waiting: readonly WaitingRow[]
-  /** The question hobkin is asking in the conversation now. */
+  /** The question Hobkin is asking in the conversation now. */
   question: PendingQuestion | null
   work: WorkState | null
   /** A live host: finished changes can open in Review. */
@@ -38,7 +38,7 @@ export interface HomeInput {
   routines: readonly RoutineFacts[]
   agents: readonly RunningAgent[]
   /**
-   * `snapshot.wins` from hobkin: `{ today: { merged, decided, asked, good, soFar }, streak, days }`, each of `days`
+   * `snapshot.wins` from Hobkin: `{ today: { merged, decided, asked, good, soFar }, streak, days }`, each of `days`
    * `{ day: 'YYYY-MM-DD', merged, decided, asked, good, soFar }`. An older host sends `{ today: { merged, decided }, streak }`.
    * Untrusted shape.
    */
@@ -47,7 +47,7 @@ export interface HomeInput {
   integrations: IntegrationsState | null
   /** Card and row ids the user has dismissed ("seen it / not now"). They are dropped everywhere they would show. */
   dismissed: ReadonlySet<string>
-  /** Proactive thoughts hobkin surfaces in the tip strip (`snapshot.homeThoughts`). Untrusted shape: `thoughtsOf` validates it. */
+  /** Proactive thoughts Hobkin surfaces in the tip strip (`snapshot.homeThoughts`). Untrusted shape: `thoughtsOf` validates it. */
   thoughts: unknown
 }
 
@@ -55,7 +55,7 @@ export interface HomeInput {
 export type HomeTarget =
   | { to: 'screen'; screen: ScreenId }
   | { to: 'report'; id: string }
-  /** An Action Items row. One that hobkin handles elsewhere (`row.opens`) is resolved by the model, not here. */
+  /** An Action Items row. One that Hobkin handles elsewhere (`row.opens`) is resolved by the model, not here. */
   | { to: 'action'; id: string }
   | { to: 'review'; change: FinishedChange }
   | { to: 'agent'; id: string }
@@ -64,7 +64,7 @@ export type HomeTarget =
   | { to: 'pull'; url: string }
   /** A page of an integration's service, opened in the browser. */
   | { to: 'url'; url: string }
-  /** The question hobkin is asking in the conversation. */
+  /** The question Hobkin is asking in the conversation. */
   | { to: 'question' }
   /** A project's own page. */
   | { to: 'project'; slug: string }
@@ -98,7 +98,7 @@ export interface StackCard {
   /** Why it is on top, in a few words: "waiting 2 hours", "new 12 minutes ago". */
   reason: string
   tone: HomeTone
-  /** hobkin's face on the card. */
+  /** Hobkin's face on the card. */
   mood: Mood
   title: string
   detail: string | null
@@ -107,7 +107,7 @@ export interface StackCard {
   facts: CardFact[]
   /** The answers the place it opens will offer, in their own words. Home shows them; it never picks one. */
   choices: string[]
-  /** The answer hobkin or the asker recommends, and why the user is the one to decide. */
+  /** The answer Hobkin or the asker recommends, and why the user is the one to decide. */
   pick: string | null
   why: string | null
   primary: HomeAction
@@ -175,18 +175,18 @@ export interface Tip {
 }
 
 /**
- * A short proactive idea hobkin has, surfaced among the tips so the strip reads as hobkin thinking, not a canned hint.
- * hobkin authors these; the client only renders them. Arrives in the host snapshot (`homeThoughts`), so the shape is
+ * A short proactive idea Hobkin has, surfaced among the tips so the strip reads as Hobkin thinking, not a canned hint.
+ * Hobkin authors these; the client only renders them. Arrives in the host snapshot (`homeThoughts`), so the shape is
  * untrusted and `thoughtsOf` validates it at the boundary.
  */
 export interface Thought {
   id: string
   text: string
-  /** When hobkin had the thought, ISO 8601. Optional; carried for a future "just now" treatment. */
+  /** When Hobkin had the thought, ISO 8601. Optional; carried for a future "just now" treatment. */
   at?: string
 }
 
-/** One thing in the top strip: a built-in tip or a hobkin thought. `id` is its dismissal key (`tip:…` / `thought:…`). */
+/** One thing in the top strip: a built-in tip or a Hobkin thought. `id` is its dismissal key (`tip:…` / `thought:…`). */
 export type StripItem =
   | { kind: 'tip'; id: string; text: string; kbd?: string }
   | { kind: 'thought'; id: string; text: string }
@@ -199,7 +199,7 @@ export interface YoloRow {
   note: string
 }
 
-/** YOLO mode as hobkin reports it (049-yolo-mode), in the words Home shows. */
+/** YOLO mode as Hobkin reports it (049-yolo-mode), in the words Home shows. */
 export interface HomeYolo {
   on: boolean
   /** The lowest general rate a change may have to merge by itself. */
@@ -237,7 +237,7 @@ export type HomeContributed = Omit<HomeContribution, 'tile'> & { tile?: Connecti
 export type HomeCardFields = Omit<StackCard, 'kind' | 'mood' | 'next' | 'facts' | 'choices' | 'pick' | 'why' | 'secondary'> & Partial<Pick<StackCard, 'next' | 'facts' | 'choices' | 'pick' | 'why' | 'secondary'>>
 
 export interface HomeModel {
-  /** The live strip items (tips and hobkin thoughts), dismissed ones removed. The top strip rotates through them. */
+  /** The live strip items (tips and Hobkin thoughts), dismissed ones removed. The top strip rotates through them. */
   strip: StripItem[]
   header: {
     /** "5 things need you", or "Nothing needs you". */
@@ -245,7 +245,7 @@ export interface HomeModel {
     /** What came since the user last looked, in one sentence. Null when there is nothing to say. */
     line: string | null
     chips: { tone: HomeTone; label: string; target: HomeTarget }[]
-    /** hobkin's face in the header. */
+    /** Hobkin's face in the header. */
     mood: Mood
   }
   /** Most relevant first. */
@@ -294,6 +294,6 @@ export interface HomeModel {
       goodDays: number | null
     } | null
   }
-  /** Null before hobkin has said how YOLO mode stands: an older host, or none. */
+  /** Null before Hobkin has said how YOLO mode stands: an older host, or none. */
   yolo: HomeYolo | null
 }

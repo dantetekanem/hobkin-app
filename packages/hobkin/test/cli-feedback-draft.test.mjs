@@ -76,7 +76,7 @@ test('a draft is the contract shape in its order, timed to the second, and hashe
   assert.deepEqual({ id: draft.id, kind: draft.kind, sha256: draft.sha256 }, { id: ID, kind: 'bug', sha256: sha256(draft.body) });
 });
 
-test('the client facts name this hobkin and machine in the form the server takes', () => {
+test('the client facts name this Hobkin and machine in the form the server takes', () => {
   const facts = clientFacts();
   const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 

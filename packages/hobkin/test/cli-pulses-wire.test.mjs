@@ -12,7 +12,7 @@ import { MAIN_PULSE_KEY, createPulses } from '../src/cli/pulse.mjs';
 import { HobkinRuntime } from '../src/cli/runtime.mjs';
 
 /**
- * Pi as hobkin's runtime meets it, with no model: a turn starts, says its prompt and waits until the test ends it or fails
+ * Pi as Hobkin's runtime meets it, with no model: a turn starts, says its prompt and waits until the test ends it or fails
  * it, and the test sends Pi's events in between, in their wire form.
  */
 function scriptedPi(root) {

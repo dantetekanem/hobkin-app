@@ -62,7 +62,7 @@ test('with no worker free a row waits for one, as in the status, unless the user
   assert.equal(rows[1]?.waiting, null)
 })
 
-test('an item row carries its issue and pull request from hobkin items', () => {
+test('an item row carries its issue and pull request from Hobkin items', () => {
   const itemOf = (slug: string, id: string) => (slug === 'storefront' && id === 'a' ? { id, pr: 'https://github.com/o/r/pull/9', issue: { repo: 'o/r', number: 4 } } : undefined)
   const [row] = wholeQueue({ entries: [entry('item:storefront:a')], free: 1 }, itemOf as never).rows
   assert.equal(row?.pr, 'https://github.com/o/r/pull/9')

@@ -7,7 +7,7 @@ import { readLines } from '../claude-code/harness.ts'
 
 /**
  * JSON-RPC 2.0 ACP v1 stdio transport for `agy acp`, plus `KeptAcpSessions` — a bounded idle pool for durable
- * Antigravity hobkins so consecutive turns reuse the warm `agy acp` process with zero spawn overhead and full
+ * Antigravity Hobkins so consecutive turns reuse the warm `agy acp` process with zero spawn overhead and full
  * prompt-cache continuity (`092-antigravity-cli`).
  */
 
@@ -319,7 +319,7 @@ export interface KeptAcpEntry {
 }
 
 /**
- * Bounded idle pool of warm `agy acp` processes for durable hobkins, keyed by `sessionFile`.
+ * Bounded idle pool of warm `agy acp` processes for durable Hobkins, keyed by `sessionFile`.
  * Reusing a warm process preserves the live conversation and prompt cache with zero startup delay.
  */
 export class KeptAcpSessions {

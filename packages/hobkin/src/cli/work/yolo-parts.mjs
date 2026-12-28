@@ -11,7 +11,7 @@ import { yoloOnProject } from './yolo.mjs';
 
 /**
  * The parts of a project's readiness for YOLO mode, and what becomes of each one a readiness run found not in place. Its change goes on a branch
- * of its own, which hobkin offers as a PR, and a step only the user can take, such as a secret or an account, becomes one action item. A part is
+ * of its own, which Hobkin offers as a PR, and a step only the user can take, such as a secret or an account, becomes one action item. A part is
  * never kept as a verdict alone. Each part is done, in a PR, waiting on the user, in progress, or still to do. Tests, the way back and the models
  * are what YOLO mode needs (`yolo.mjs`). The others are improvements, worked on and shown, and they hold nothing back.
  */
@@ -21,7 +21,7 @@ const PULL_KEY = 'yolo:pr:';
 // What a regression has to show up in: exceptions that reach an alert, slow queries and N+1s, request and job timings against a baseline,
 // logs that can be searched, and alerts that reach the user. A project with no use for one says why.
 export const MONITORING = ['errors', 'slowQueries', 'performance', 'logs', 'alerts'];
-// What a readiness run records. `models` is hobkin's to work out, from the machines the state machines look recorded and its own runs of the specs.
+// What a readiness run records. `models` is Hobkin's to work out, from the machines the state machines look recorded and its own runs of the specs.
 export const RECORDED = ['tests', ...MONITORING, 'rollback', 'deploy'];
 export const PARTS = [...RECORDED, 'models'];
 // The bar: tests that pass on the default branch, a known way back, and no model there that breaks.
@@ -121,7 +121,7 @@ const stepKey = (slug, title) => `yolo:${slug}:${createHash('sha256').update(tit
 /** One action item for each step only the user can take, however many parts wait on it. The same step asked again is the one still open. */
 function fileStep(root, project, { user, names, parts, items, now }) {
   const key = stepKey(project.slug, user.title);
-  const why = `For YOLO mode on ${nameOf(project)}: ${wordsOf(names)}. hobkin carries on with the rest.`;
+  const why = `For YOLO mode on ${nameOf(project)}: ${wordsOf(names)}. Hobkin carries on with the rest.`;
   const from = `YOLO readiness, ${nameOf(project)}`;
   // A shared step has a linked change only when every part names that same branch.
   const branches = new Set(names.map(name => parts[name].branch));
@@ -132,7 +132,7 @@ function fileStep(root, project, { user, names, parts, items, now }) {
   return { key, action: id };
 }
 
-/** Files what a readiness run found: finished work for each branch and an action item for each step. It answers the parts as hobkin keeps them. */
+/** Files what a readiness run found: finished work for each branch and an action item for each step. It answers the parts as Hobkin keeps them. */
 export function fileParts(root, project, parts, own, now = Date.now()) {
   const byBranch = Map.groupBy(RECORDED.filter(name => parts[name].branch), name => parts[name].branch);
   const byStep = Map.groupBy(RECORDED.filter(name => parts[name].user), name => parts[name].user.title);
@@ -185,7 +185,7 @@ function recordedPart(root, part, { itemsById, own, open, answersByKey }) {
 }
 
 /**
- * Every part of a project's readiness, from its last record, its readiness work, and the models part hobkin works out, each with whether it is
+ * Every part of a project's readiness, from its last record, its readiness work, and the models part Hobkin works out, each with whether it is
  * part of the bar and whether it holds YOLO mode back now. Before any record, a part is in progress while the readiness work is under way.
  */
 export function partsOf(root, { record, items, own, models }) {
@@ -240,7 +240,7 @@ export function needOf({ state, line, pr }) {
 const toOffer = ({ key, state, branch, prTried }) => (key === READY_KEY || key.startsWith(PULL_KEY)) && state === 'branch' && Boolean(branch) && prTried !== branch;
 
 /**
- * The user asked that readiness open every PR it needs, so hobkin offers each branch readiness made as a PR by itself: the readiness work's own,
+ * The user asked that readiness open every PR it needs, so Hobkin offers each branch readiness made as a PR by itself: the readiness work's own,
  * and each one it set parts up on. It pushes the branch and opens its PR the way the user's own Open PR does (`publishItem`), once for each
  * branch, and a PR that will not open keeps its branch for the user's yes, saying why. Nothing merges. A branch whose run is still going waits.
  * The readiness run's own try, from wherever that run is, is not the last: the owner's survey tries once more, so a push that run's

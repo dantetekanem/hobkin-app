@@ -335,7 +335,7 @@ test('sample deletion cannot carry over to the host', () => {
   assert.equal(useReports.getState().inbox.removed, null)
 })
 
-test('a real report is deleted in hobkin once its undo time passes, and stays gone through snapshots that still list it', async t => {
+test('a real report is deleted in Hobkin once its undo time passes, and stays gone through snapshots that still list it', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
   const calls: unknown[] = []
   t.mock.method(HostConnection.prototype, 'command', async (name: Parameters<HostConnection['command']>[0], args: Parameters<HostConnection['command']>[1]) => { calls.push([name, args]); return { ok: true } })
@@ -344,7 +344,7 @@ test('a real report is deleted in hobkin once its undo time passes, and stays go
   snapshot([report, other])
   useReports.getState().remove(report.id)
   assert.deepEqual(ids(), [other.id])
-  assert.deepEqual(calls, [], 'hobkin cannot undo a delete, so it is not told while the undo line shows')
+  assert.deepEqual(calls, [], 'Hobkin cannot undo a delete, so it is not told while the undo line shows')
   snapshot([report, other], false)
   assert.deepEqual(ids(), [other.id], 'a snapshot during the undo time does not bring it back')
   assert.ok(useReports.getState().inbox.removed)
@@ -353,13 +353,13 @@ test('a real report is deleted in hobkin once its undo time passes, and stays go
   assert.deepEqual(calls, [['report.delete', { id: report.id }]])
   assert.equal(useReports.getState().inbox.removed, null)
   snapshot([report, other], false)
-  assert.deepEqual(ids(), [other.id], 'hobkin has not refreshed yet, the report still stays gone')
+  assert.deepEqual(ids(), [other.id], 'Hobkin has not refreshed yet, the report still stays gone')
   snapshot([other], false)
   snapshot([report, other], false)
-  assert.deepEqual(ids(), [report.id, other.id], 'once hobkin dropped it, a report with that id is a new one')
+  assert.deepEqual(ids(), [report.id, other.id], 'once Hobkin dropped it, a report with that id is a new one')
 })
 
-test('undoing a real delete tells hobkin nothing, and a second delete settles the first', async t => {
+test('undoing a real delete tells Hobkin nothing, and a second delete settles the first', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
   const calls: unknown[] = []
   t.mock.method(HostConnection.prototype, 'command', async (name: Parameters<HostConnection['command']>[0], args: Parameters<HostConnection['command']>[1]) => { calls.push([name, args]); return { ok: true } })
@@ -381,7 +381,7 @@ test('undoing a real delete tells hobkin nothing, and a second delete settles th
   assert.deepEqual(calls.at(-1), ['report.delete', { id: other.id }])
 })
 
-test('a delete hobkin refuses brings the report back', async t => {
+test('a delete Hobkin refuses brings the report back', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
   t.mock.method(HostConnection.prototype, 'command', async () => { throw new Error('refused') })
   hello()
@@ -402,7 +402,7 @@ test('only valid report rows reach the reader and imported read state is preserv
   assert.deepEqual(ids(), [])
 })
 
-test('a report a catch-up covered arrives read, and one hobkin sends with no read state arrives unread', () => {
+test('a report a catch-up covered arrives read, and one Hobkin sends with no read state arrives unread', () => {
   hello()
   snapshot([{ ...report, readState: 'caught-up' }, { ...report, id: 'local:recap:2' }])
   assert.equal(useReports.getState().inbox.read.has(report.id), true)

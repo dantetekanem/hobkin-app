@@ -76,7 +76,7 @@ export interface Bar {
 }
 
 /**
- * What the bar shows. `url` and `title` are hobkin's (`canvas.show`); `shown` is what the browser last said, null
+ * What the bar shows. `url` and `title` are Hobkin's (`canvas.show`); `shown` is what the browser last said, null
  * before it said anything; `editing` is what the user is typing, null while they are not.
  */
 export function barOf({ url, title, shown, editing }: { url: string; title: string | null; shown: BrowserShown | null; editing: string | null }): Bar {
@@ -119,7 +119,7 @@ export function covered(area: BrowserArea, ours: (point: { x: number; y: number 
   return samplePoints(area).some((point) => !ours(point))
 }
 
-/** What the canvas wants of the native view now: hobkin's page and how many times hobkin showed it, and where it shows. */
+/** What the canvas wants of the native view now: Hobkin's page and how many times Hobkin showed it, and where it shows. */
 export interface Wanted {
   url: string
   visit: number

@@ -23,7 +23,7 @@ test('a report read in the reader or counted by a catch-up reads as read; one wi
   assert.equal(countsAsRead({ ...report('a'), readState: 'skimmed' } as unknown as Report), false, 'a state this window has no name for is not read')
 })
 
-test("a catch-up is a kind of its own, from hobkin's catch-up", () => {
+test("a catch-up is a kind of its own, from Hobkin's catch-up", () => {
   assert.equal(kindOf(report('a', { scheduleId: 'catch-up' })), 'catch-up')
   assert.equal(sourceOf(report('a', { scheduleId: 'catch-up' })), 'Catch-up')
   assert.equal(kindOf(report('a', { scheduleId: 'catch-up-notes' })), 'scheduled', 'only the exact source is a catch-up')
@@ -59,7 +59,7 @@ test('a caught-up report counts as read for what is new, but is not a time the u
   assert.equal(fresh?.openId, 'fresh')
 })
 
-test("Catch me up says hobkin's answer, or hobkin's refusal, and asks nothing of a sample", async (t) => {
+test("Catch me up says Hobkin's answer, or Hobkin's refusal, and asks nothing of a sample", async (t) => {
   const calls: unknown[] = []
   let refuse = false
   t.mock.method(HostConnection.prototype, 'command', async (name: string, args: Record<string, unknown>) => {

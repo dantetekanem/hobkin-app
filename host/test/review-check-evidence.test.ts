@@ -10,7 +10,7 @@ import type { HostedChecks, TestRun } from '../../packages/change-review/src/typ
 import { keepEvidence, learnedChecks, projectOfReview, reviewChecks } from '../src/review/check-evidence.ts'
 import { temporaryDirectory } from './support.ts'
 
-/** hobkin's home with one project, `api`, chosen from a checkout whose origin is acme/api on GitHub, and that checkout's commit. */
+/** Hobkin's home with one project, `api`, chosen from a checkout whose origin is acme/api on GitHub, and that checkout's commit. */
 function home(t: TestContext) {
   const root = realpathSync(temporaryDirectory(t))
   const repo = join(root, 'api')
@@ -32,14 +32,14 @@ test("a review checks as its project says: the project's own choice, else all of
   setChecks(root, 'once')
   assert.deepEqual([reviewChecks(root, slug), reviewChecks(root, null)], ['once', 'once'])
   setChecks(root, 'hosted', { slug })
-  assert.deepEqual([reviewChecks(root, slug), reviewChecks(root, null)], ['hosted', 'once'], "a review of no project hobkin knows checks as all of Work does")
+  assert.deepEqual([reviewChecks(root, slug), reviewChecks(root, null)], ['hosted', 'once'], "a review of no project Hobkin knows checks as all of Work does")
 })
 
 test('a review is of its change\'s project, or of the project whose GitHub repository its pull request is in, and otherwise of none', async (t) => {
   const { root, slug } = home(t)
   assert.equal(await projectOfReview(root, { kind: 'change', slug, item: '4c9e21' }), slug)
   assert.equal(await projectOfReview(root, { kind: 'pull', owner: 'acme', repo: 'api', number: 3 }), slug)
-  assert.equal(await projectOfReview(root, { kind: 'pull', owner: 'acme', repo: 'web', number: 3 }), null, 'a repository hobkin has no project for')
+  assert.equal(await projectOfReview(root, { kind: 'pull', owner: 'acme', repo: 'web', number: 3 }), null, 'a repository Hobkin has no project for')
   assert.equal(await projectOfReview(root, { kind: 'pull', owner: 'acme', repo: 'api', number: 3, host: 'forge' }), null, "a repository of the same name on another code host is not GitHub's")
 })
 

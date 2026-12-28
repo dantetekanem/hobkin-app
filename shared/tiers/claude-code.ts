@@ -12,7 +12,7 @@ import { ANTIGRAVITY_LEVELS, antigravityModelOf, type AntigravityLevel, type Ant
 
 /**
  * Tiers on Claude Code (033-claude-code-agents, 2026-11-21). A tier may run on Claude Code with a Claude model and level
- * of its own. It keeps its Pi model in hobkin's config, which runs whatever cannot run on Claude Code, and the host keeps
+ * of its own. It keeps its Pi model in Hobkin's config, which runs whatever cannot run on Claude Code, and the host keeps
  * which tiers run on Claude Code in `claude-code.json`, beside its other Claude Code settings. Pure rules, shared by the
  * host and the window.
  */
@@ -127,7 +127,7 @@ export function claudeChange(asked: { model?: string; effort?: string }): { chan
   return { change }
 }
 
-/** A durable hobkin's Claude Code choice in a few words: "Claude Code's opus at high". */
+/** A durable Hobkin's Claude Code choice in a few words: "Claude Code's opus at high". */
 export function claudeEngineWords({ model, effort }: { model?: string; effort?: string }): string {
   const named = !model || model === 'default' ? "Claude Code's default model" : `Claude Code's ${model}`
   const level = !effort || effort === 'default' ? 'its usual level' : effort
@@ -148,7 +148,7 @@ export function claudeTierName(tier: ClaudeTier): string {
 /** The Claude Code group of one card's model list: its models, or the one line that says why it has none. */
 export type ClaudeGroup = { offered: true } | { offered: false; note: string }
 
-const LEAD_ON_PI = "hobkin's chat runs on Pi, so only the four tiers can run on Claude Code."
+const LEAD_ON_PI = "Hobkin's chat runs on Pi, so only the four tiers can run on Claude Code."
 const NOT_FOUND = 'Claude Code is not installed on this Mac. Get it in Subscriptions, then choose it here.'
 
 /**
@@ -161,7 +161,7 @@ export function claudeGroup(target: TierId | 'lead', state: { status: ClaudeCode
   return state.status.installed ? { offered: true } : { offered: false, note: NOT_FOUND }
 }
 
-/** The lightbox's draft: hobkin's own tiers, the tiers on Claude Code, and optionally the tiers on Antigravity CLI. */
+/** The lightbox's draft: Hobkin's own tiers, the tiers on Claude Code, and optionally the tiers on Antigravity CLI. */
 export interface TiersDraft {
   config: TiersConfig
   claude: ClaudeTiers

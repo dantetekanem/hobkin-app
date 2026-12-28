@@ -13,7 +13,7 @@ test('the chat is covered once the canvas has grown over all of it, and not whil
   const review = canvasGrowth({ screen: 'review', canvasEngaged: true, conversationWidth })
   const settled = { conversationWidth, settled: true, chatFocused: false }
 
-  assert.equal(covered({ ...settled, growth: split }), true, "a durable hobkin's split covers the whole chat")
+  assert.equal(covered({ ...settled, growth: split }), true, "a durable Hobkin's split covers the whole chat")
   assert.equal(covered({ ...settled, growth: split, settled: false }), false, 'not while the canvas is still growing')
   assert.equal(covered({ ...settled, growth: split, chatFocused: true }), false, 'not while the keyboard is in the chat')
   assert.equal(covered({ ...settled, growth: review }), false, 'a review leaves a strip of the chat in view')

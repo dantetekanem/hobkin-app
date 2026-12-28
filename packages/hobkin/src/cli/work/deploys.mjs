@@ -13,7 +13,7 @@ import { readinessOf } from './yolo.mjs';
 
 /**
  * A merge is not the end of work on a project that deploys: the work is done once the deploy that carries it is live and watched. Each merge
- * there waits for that deploy on its item, as `deploy`. hobkin asks "Deploy now?" once a project, listing what merged since its last deploy, and
+ * there waits for that deploy on its item, as `deploy`. Hobkin asks "Deploy now?" once a project, listing what merged since its last deploy, and
  * keeps that one question up to date as more merges land. The user's yes hands the main agent the deploy, with the live check and the watch
  * after it, and the reading it pipes back says whether the deploy held. A merge YOLO mode handed on is that mode's own (`yolo-pass.mjs`). The
  * issues close in the pass after a merge (`after-merge.mjs`), once the deploy that carried them held. Code never deploys.
@@ -255,7 +255,7 @@ export async function answerDeploy(root, value, { id, answerTo }, now = Date.now
   const project = findProject(root, slug);
   const name = nameOf(project);
   if (value !== 'deploy' && !choseCheck(value)) {
-    return { ok: true, message: `The changes on ${name} stay merged and waiting for a deploy, and their issues stay open. hobkin asks again once more merges land.` };
+    return { ok: true, message: `The changes on ${name} stay merged and waiting for a deploy, and their issues stay open. Hobkin asks again once more merges land.` };
   }
   const { value: all, versions } = snapshot(root, slug);
   const going = waiting(all);

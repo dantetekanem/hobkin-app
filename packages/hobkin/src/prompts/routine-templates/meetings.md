@@ -15,7 +15,7 @@ version: 2
 
 Read <their calendar> for today's meetings. Report what each one needs, such as a document to read or a decision to bring, and any clashes. For each meeting with other people, write a one-time routine in `once/` for 15 minutes after it ends, which gathers the notes and action items from <where their meeting notes land>. On a refresh later in the day, add routines for new meetings and turn off those of meetings that moved or were cancelled. Keep in this routine's memory which follow-up belongs to which meeting.
 
-Each time you read the calendar, on the first run and on each refresh, write the day to `runtime/day.json` in hobkin's data folder, the part of `checkMemory.path` before `/checks/`. Replace the whole file with this shape:
+Each time you read the calendar, on the first run and on each refresh, write the day to `runtime/day.json` in Hobkin's data folder, the part of `checkMemory.path` before `/checks/`. Replace the whole file with this shape:
 
 ```json
 {

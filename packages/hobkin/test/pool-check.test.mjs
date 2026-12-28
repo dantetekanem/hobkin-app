@@ -98,7 +98,7 @@ const engineRuns = s => engineCalls(s).filter(args => args.includes('run'));
 const optionOf = (run, name) => run.find(option => option.startsWith(`${name}=`));
 
 /**
- * A hobkin home with the project `api`, and a worker home named `box` paired with it over the local link. With `enabled`
+ * A Hobkin home with the project `api`, and a worker home named `box` paired with it over the local link. With `enabled`
  * the worker's isolated runner passed its self-test against the stand-in engine. With `fixture` the link runs the fixture
  * worker, whose engine is that stand-in; without, the real `hobkin worker`, which finds no engine on this Mac.
  */
@@ -156,7 +156,7 @@ async function ask(s, { machine = 'box', project = 'api', check = 'test', revisi
 const ledger = s => (existsSync(evidencePath(s.root, 'api')) ? readFileSync(evidencePath(s.root, 'api'), 'utf8') : '');
 const jobFolders = s => (existsSync(join(s.home, 'jobs')) ? readdirSync(join(s.home, 'jobs')) : []);
 
-/** One request to the worker with this hobkin's token, as the pool sends it. */
+/** One request to the worker with this Hobkin's token, as the pool sends it. */
 async function send(s, body, source = null) {
   const coordinator = { id: coordinatorIdentity(s.root).id, token: readMachines(s.root).box.token };
   const answer = await s.link.call(readMachines(s.root).box, { v: 1, coordinator, ...body }, source);
@@ -451,7 +451,7 @@ test('a check that was lost, stopped or never sent keeps nothing', LONG, async t
   const request = { machine: 'box', project: 'api', check: 'test', revision: s.sha };
   const options = { link: s.link, now: () => NOW, pollMs: 20 };
 
-  // A machine nobody paired, a project hobkin does not know, and a machine that answers as another worker.
+  // A machine nobody paired, a project Hobkin does not know, and a machine that answers as another worker.
   const nobody = await ask(s, { machine: 'elsewhere' });
   assert.deepEqual([nobody.code, nobody.answer.state, nobody.answer.code, nobody.answer.kept], [1, 'refused', 'unknown-machine', null]);
   const unknown = await ask(s, { project: 'web' });

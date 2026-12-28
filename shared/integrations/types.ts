@@ -1,5 +1,5 @@
 /**
- * Integrations: the services hobkin can reach, of two kinds. A full integration connects its own way and has a
+ * Integrations: the services Hobkin can reach, of two kinds. A full integration connects its own way and has a
  * page of its own in the app (064-integration-drops). Every other one is an MCP server in Pi's
  * configuration (`mcpServers` in `~/.pi/agent/mcp.json`). These types describe the MCP kind: the servers that are
  * configured. They hold no React and no DOM, so the host and the UI share them. See _specs/023-integrations.

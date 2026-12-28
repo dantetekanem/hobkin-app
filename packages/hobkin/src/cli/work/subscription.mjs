@@ -26,7 +26,7 @@ function keptWorking(root, now) {
 }
 
 /**
- * Once a day for each window, Chat says work is ahead of the subscription's pace and hobkin asks whether to pause until it catches up. Keep working
+ * Once a day for each window, Chat says work is ahead of the subscription's pace and Hobkin asks whether to pause until it catches up. Keep working
  * comes first, because a question left alone changes nothing.
  */
 export function offerSubscriptionPause(root, ahead, now = Date.now()) {

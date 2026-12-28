@@ -120,7 +120,7 @@ Dismiss ==
     /\ UNCHANGED <<selected, offered, pending, last, unsel, front, leaving, letGo>>
 
 \* code: ui/src/features/selection/SelectionMenu.tsx:118
-\* words: Comment takes the words for the hobkin's box, hides the menu and tells their frame to let them go.
+\* words: Comment takes the words for the Hobkin's box, hides the menu and tells their frame to let them go.
 Comment ==
     /\ menu # None
     /\ unsel' = [unsel EXCEPT ![menu] = TRUE]

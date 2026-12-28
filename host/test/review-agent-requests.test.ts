@@ -67,7 +67,7 @@ test("a token that names no running turn, or the turn of another review's agent,
   const unreadable = await answerAgentRequest(seat, null)
   const anotherAgent = await answerAgentRequest(seat, { token: OTHER_TOKEN, ...ask })
 
-  for (const answer of [unknown, tokenless, unreadable]) assert.deepEqual(answer, { ok: false, error: "Nothing was done: that is not a turn hobkin is running now. hobkin review works only from a review agent's own turn, while it runs." })
+  for (const answer of [unknown, tokenless, unreadable]) assert.deepEqual(answer, { ok: false, error: "Nothing was done: that is not a turn Hobkin is running now. hobkin review works only from a review agent's own turn, while it runs." })
   assert.deepEqual(anotherAgent, { ok: false, error: `Nothing was done: you are not the agent of ${REVIEW}. Name the review you were started for, by the id in your brief.` })
   assert.deepEqual(ran, [])
 })
@@ -105,7 +105,7 @@ test("the command's own refusal comes back in its words", async () => {
   assert.deepEqual(answer, { ok: false, error: 'need "step" or "node", and only one' })
 })
 
-test('a home where no command asked is left as it is, and so is a host where hobkin is not open', async (t) => {
+test('a home where no command asked is left as it is, and so is a host where Hobkin is not open', async (t) => {
   const home = temporaryDirectory(t)
 
   await takeAgentRequests(seated(home).seat)

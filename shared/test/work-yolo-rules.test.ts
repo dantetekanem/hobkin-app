@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { checkArguments, COMMANDS } from '#shared/commands/registry.ts'
 import { readYoloNames, readYoloRules } from '#shared/protocol/work.ts'
 
-test('work.yolo.rules is the window\'s alone: outside, and not one of hobkin\'s own commands', () => {
+test('work.yolo.rules is the window\'s alone: outside, and not one of Hobkin\'s own commands', () => {
   const command = COMMANDS['work.yolo.rules']
   assert.equal(command.outside, true)
   assert.equal('hobkin' in command, false)

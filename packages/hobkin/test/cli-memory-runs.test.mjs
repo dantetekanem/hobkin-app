@@ -63,7 +63,7 @@ async function routineRequest(t, setUp = () => {}) {
   return asked[0];
 }
 
-test("a routine's request carries the index of shared memories beside the right-now list, and loads hobkin's memory tools", async t => {
+test("a routine's request carries the index of shared memories beside the right-now list, and loads Hobkin's memory tools", async t => {
   const request = await routineRequest(t, remembering);
   const envelope = JSON.parse(request.prompt);
   assert.match(envelope.memories, /- lives-in-lisbon: Lives in Lisbon/);
@@ -82,7 +82,7 @@ test('a Work run or a routine with no room for the index still runs, without it'
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-memory-room-')));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const schedule = { ...routine, cwd };
-  const check = { memory: null, log: [], directions: '', memories: '## What hobkin remembers\n\n- a-b: c' };
+  const check = { memory: null, log: [], directions: '', memories: '## What Hobkin remembers\n\n- a-b: c' };
   assert.equal(JSON.parse(await buildContext(schedule, null, [], check)).memories, check.memories);
   const previous = process.env.HOBKIN_MAX_PROMPT_BYTES;
   t.after(() => { if (previous === undefined) delete process.env.HOBKIN_MAX_PROMPT_BYTES; else process.env.HOBKIN_MAX_PROMPT_BYTES = previous; });
@@ -129,7 +129,7 @@ function job(t, extra = {}) {
   return { id: '0c3f6d3e-8f43-4a7e-9f7e-2b1c0f6a9d11', harness: 'pi', cwd, model: null, effort: 'medium', prompt: 'Look.', sessionFile: join(cwd, 'job.jsonl'), ...extra };
 }
 
-test("a run's recall and suggestion are served over its own pipe as hobkin knows the run, never with a private memory", { timeout: 10000 }, async t => {
+test("a run's recall and suggestion are served over its own pipe as Hobkin knows the run, never with a private memory", { timeout: 10000 }, async t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-memory-pipe-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   remembering(root);
@@ -148,7 +148,7 @@ test("a run's recall and suggestion are served over its own pipe as hobkin knows
   assert.match(elsewhere.text, /not available here|did not answer/i);
 });
 
-test("a run given hobkin's memory loads its extension, a durable hobkin's turn the keeper's, and any other neither", async t => {
+test("a run given Hobkin's memory loads its extension, a durable Hobkin's turn the keeper's, and any other neither", async t => {
   const agentDir = mkdtempSync(join(tmpdir(), 'hobkin-agent-'));
   const previous = process.env.PI_CODING_AGENT_DIR;
   process.env.PI_CODING_AGENT_DIR = agentDir;
@@ -228,7 +228,7 @@ test('a hobkin session run gets the right-now list and the shared index, recalls
   h.calls[0].end.resolve({ status: 'completed', text: 'Useful: done.', cost: null });
 });
 
-test("a run that gets hobkin's memory leaves out the Pi memory extension, so it has one memory, and any other run keeps it", async t => {
+test("a run that gets Hobkin's memory leaves out the Pi memory extension, so it has one memory, and any other run keeps it", async t => {
   const agentDir = mkdtempSync(join(tmpdir(), 'hobkin-agent-'));
   const previous = process.env.PI_CODING_AGENT_DIR;
   process.env.PI_CODING_AGENT_DIR = agentDir;
@@ -267,7 +267,7 @@ test("a run that gets hobkin's memory leaves out the Pi memory extension, so it 
 });
 
 test('a routine, a Work run or a session run that gets no memories is told nothing about them, and one that does is told in its request', async t => {
-  const told = /hobkin_recall|hobkin_suggest_memory|hobkin memory|What hobkin remembers|memories/;
+  const told = /hobkin_recall|hobkin_suggest_memory|hobkin memory|What Hobkin remembers|memories/;
   for (const purpose of [undefined, 'work-discover', 'work-look', 'work-do']) {
     const { args } = buildInvocation(job(t, { ...(purpose ? { purpose } : {}) }));
     assert.doesNotMatch(args.join('\n'), told, `a ${purpose ?? 'routine'} run's system prompt`);

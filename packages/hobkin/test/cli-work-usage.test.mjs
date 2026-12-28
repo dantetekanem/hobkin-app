@@ -213,12 +213,12 @@ test("the extension says what each run's first request is made of, as hashes and
   assert.doesNotThrow(() => { handlers.agent_start({}); handlers.before_provider_request({ payload: null }, {}); }, 'and it never fails a run');
 });
 
-test('usage capture records Codex windows from durable hobkins and main chat sessions, supports limit_window_seconds and mixed-case headers, and stays monotonic', t => {
+test('usage capture records Codex windows from durable Hobkins and main chat sessions, supports limit_window_seconds and mixed-case headers, and stays monotonic', t => {
   const root = dataRoot(t);
   mkdirSync(join(root, 'hobkins'));
   mkdirSync(join(root, 'sessions'));
 
-  // Durable hobkin session captures WebSocket codex.rate_limits using primary_window + limit_window_seconds.
+  // Durable Hobkin session captures WebSocket codex.rate_limits using primary_window + limit_window_seconds.
   const durableHandlers = piWith(join(root, 'hobkins', 'abc12345.jsonl'));
   durableHandlers.provider_stream_event({
     data: {

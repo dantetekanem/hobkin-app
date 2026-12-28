@@ -1,9 +1,9 @@
 /**
- * hobkin's first model and tiers, picked from the account Pi reaches when the first-run setup finds or signs in to one,
+ * Hobkin's first model and tiers, picked from the account Pi reaches when the first-run setup finds or signs in to one,
  * so a new person's chat, routines and agents run without opening Settings. See _specs/017-model-tiers, "The first
  * models". Pure rules only, shared by the host and the window.
  *
- * One provider gives them all. hobkin supports OpenAI and Claude Code, and its agents need Pi, so a new person needs an
+ * One provider gives them all. Hobkin supports OpenAI and Claude Code, and its agents need Pi, so a new person needs an
  * API key or the OpenAI subscription; Claude's subscription is used through Claude Code agents, not through Pi. With
  * several connected, the one picked is the first of: the OpenAI subscription, then a provider reached any other way
  * than a subscription's sign-in (a key, the environment, the cloud, a launcher), then the other subscriptions. Within
@@ -11,7 +11,7 @@
  *
  * Within it, everything starts on Pi's own default model for the provider, the one Pi switches to after a sign-in
  * (`defaultModelPerProvider` in pi-coding-agent's model resolver), or, with no default Pi can use, the first model Pi
- * lists that thinks. hobkin and mid think at medium, Pi's own starting level; high at high; max at the most that model
+ * lists that thinks. Hobkin and mid think at medium, Pi's own starting level; high at high; max at the most that model
  * allows. Fast takes the cheapest model of the same kind (the id's first word, such as `gpt` or `claude`) that reaches
  * the default's strongest level and costs less by Pi's prices, at low; with none, the default at low. Every level moves
  * to the nearest one its model has.
@@ -23,7 +23,7 @@ import { EFFORTS, clampEffort, type Effort, type HostTiers, type TierId } from '
 /** Which providers come first among those connected the same way, in this order. The user can change it. */
 export const PROVIDER_ORDER = ['openai-codex', 'openai'] as const
 
-/** A model and thinking level, with the name Pi gives the model, for hobkin to say what it picked. */
+/** A model and thinking level, with the name Pi gives the model, for Hobkin to say what it picked. */
 export interface Picked {
   /** Pi's `provider/id`. */
   model: string
@@ -33,7 +33,7 @@ export interface Picked {
 
 export interface FirstPick {
   provider: { id: string; name: string }
-  /** hobkin's own model, for the main chat. */
+  /** Hobkin's own model, for the main chat. */
   lead: Picked
   /** What the checks and the routines that name no model run on: the mid pick. */
   checks: Picked
@@ -147,7 +147,7 @@ function pickedAt(model: PiModel, effort: Effort): Picked {
 /** Pi's default for the provider, or, with none Pi can use, the first model Pi lists that thinks, or its first. */
 const defaultOf = ({ provider, own }: Usable): PiModel => own.find((model) => model.id === provider.defaultModel) ?? own.find(thinks) ?? own[0]
 
-/** hobkin's model and each tier, from the models Pi can use now. Null when Pi reaches no provider it lists a model for. */
+/** Hobkin's model and each tier, from the models Pi can use now. Null when Pi reaches no provider it lists a model for. */
 export function pickFirstModels(state: ModelsState): FirstPick | null {
   const found = preferred(state)
   if (!found) return null
@@ -172,7 +172,7 @@ export function pickFirstModels(state: ModelsState): FirstPick | null {
 }
 
 /**
- * hobkin's model, the checks' and each tier on Pi's default for one provider, each keeping the thinking level it has
+ * Hobkin's model, the checks' and each tier on Pi's default for one provider, each keeping the thinking level it has
  * now, moved to the nearest the model has: what a provider connected later, outside the setup, gives a home where
  * nothing was chosen (the user, 2026-11-26: "it can but will use pi default"). On such a home the fast tier follows
  * the checks, so its level is theirs. Null when the provider is not connected or Pi lists no model for it.

@@ -15,7 +15,7 @@ import { reviewStore } from '../src/review/store.ts'
 import { changeOf } from '../src/work.ts'
 import { temporaryDirectory } from './support.ts'
 
-/** A project with a main branch and a finished hobkin branch on it. Only this test's folders are touched. */
+/** A project with a main branch and a finished Hobkin branch on it. Only this test's folders are touched. */
 function project(t: TestContext) {
   const repo = join(temporaryDirectory(t), 'repo')
   mkdirSync(repo)
@@ -35,7 +35,7 @@ function project(t: TestContext) {
   write('src/total.js', 'export const total = (a, b) => Math.round(a + b)\n')
   git('commit', '--quiet', '-am', 'Round the total')
   const head = git('rev-parse', 'HEAD')
-  // The user's own folder goes back to main, as hobkin leaves it after a run.
+  // The user's own folder goes back to main, as Hobkin leaves it after a run.
   git('checkout', '--quiet', 'main')
   return { repo, git, write, base, head }
 }
@@ -672,12 +672,12 @@ test('review.list has every review the host knows, newest first, with when each 
   assert.deepEqual([done!.preparedAt, done!.readyAt], ['2026-11-12T15:00:00.000Z', '2026-11-12T15:00:05.000Z'])
   assert.equal(done!.updatedAt, '2026-11-12T15:00:05.000Z')
 
-  // The window and hobkin ask for it by name.
+  // The window and Hobkin ask for it by name.
   assert.deepEqual(checkArguments('review.list', {}), { ok: true })
   assert.deepEqual(await reviewHandlers(reviews)['review.list']!({}), reviews.list())
 })
 
-test('hobkin is told when a change review is ready, once a run, and when a pull request review the user asked for is', async (t) => {
+test('Hobkin is told when a change review is ready, once a run, and when a pull request review the user asked for is', async (t) => {
   const told: { head: string; summary: AssessmentSummary }[] = []
   let fail = false
   const engine: AssessRun = async (request) => {

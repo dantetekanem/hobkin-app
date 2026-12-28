@@ -1,12 +1,12 @@
 /**
  * Work numbers as the window draws them (_specs/053-work-control-room): what work mode did on each day, folded from
- * records hobkin and the host already keep (items, events, the YOLO ledger, reviews, proof runs), so the charts have
+ * records Hobkin and the host already keep (items, events, the YOLO ledger, reviews, proof runs), so the charts have
  * history from the first day. Read with `work.metrics`. Every field a newer host adds is optional, so an older window
  * still works.
  */
 
-/** What `work.metrics` says when the hobkin on this Mac is older than its numbers. The window reads it as a host that sends none yet. */
-export const METRICS_OLDER_RUNTIME = 'The hobkin on this Mac is older than work numbers, so this host sends no numbers yet.'
+/** What `work.metrics` says when the Hobkin on this Mac is older than its numbers. The window reads it as a host that sends none yet. */
+export const METRICS_OLDER_RUNTIME = 'The Hobkin on this Mac is older than work numbers, so this host sends no numbers yet.'
 
 /** The most days one read covers. */
 export const METRICS_DAYS_MAX = 180
@@ -21,7 +21,7 @@ export interface MetricsDay {
   started: number
   /** Changes that reached Finished changes. */
   finished: number
-  /** Changes hobkin merged with no yes, in YOLO mode. */
+  /** Changes Hobkin merged with no yes, in YOLO mode. */
   mergedByItself: number
   /** Changes merged on the user's yes, wherever it was given. */
   mergedByYou: number
@@ -41,7 +41,7 @@ export interface MetricsDay {
   proofsHold: number
   /** Model checks and proofs that ended broken. */
   proofsBroken: number
-  /** Questions hobkin asked the user about work. */
+  /** Questions Hobkin asked the user about work. */
   questions: number
   /** Runs the user stopped. */
   stops: number
@@ -139,7 +139,7 @@ export const emptyMetricsDay = (day: string): MetricsDay => ({
  */
 export interface MetricsRates {
   merged: number
-  /** Of everything merged, the share hobkin merged by itself. */
+  /** Of everything merged, the share Hobkin merged by itself. */
   byItselfShare: number | null
   /** Of the changes merged or declined, the share never sent back first. */
   firstPassRate: number | null

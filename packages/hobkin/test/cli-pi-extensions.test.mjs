@@ -53,7 +53,7 @@ test('an extension the user switched off in Pi stays off', async t => {
   assert.ok(!paths.includes('builtin:mcp'));
 });
 
-test("a user's own Pi may name hobkin's loaders in its settings, and hobkin's runs, which bring their own, leave those out", async t => {
+test("a user's own Pi may name Hobkin's loaders in its settings, and Hobkin's runs, which bring their own, leave those out", async t => {
   const { cwd, agentDir } = agentHome(t, { extensions: [loadSkillExtension, toolLoadingExtension, '-builtin:tool-search'] });
 
   const theirs = await extensionPaths(cwd, { agentDir });

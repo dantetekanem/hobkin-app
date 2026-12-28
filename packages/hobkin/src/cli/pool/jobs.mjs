@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { JOB_ENDED, JOB_ID } from './protocol.mjs';
 
 /**
- * The Mac's record of its compute pool (085-compute-pool), under `runtime/pool` in the hobkin home: one file a job,
+ * The Mac's record of its compute pool (085-compute-pool), under `runtime/pool` in the Hobkin home: one file a job,
  * `jobs/<id>.json`, written whole by rename so a reader never sees half of one, with the patch a job brought back beside
  * it. A job that ended and was told to whoever asked moves to `jobs/done/`, so the tick, which runs every second, reads
  * only the jobs still under way. A cancel asked for from another process waits in `cancel/<id>.json` until the tick

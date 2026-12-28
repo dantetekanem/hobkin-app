@@ -12,7 +12,7 @@
 
 ## Outcome
 
-An integration can change how agents' finished replies read in the window: in hobkin's main conversation, on a durable hobkin's page and in History. It names words of a reply and what draws in their place, a gloss, and can speak a gloss when the user asks (the user, 2026-12-06: "when an agent reply back to me, sidebar, durable, etc, i want to be able to get this as a hook that an integration can change", and "the frances integration will contains all these changes, we will just adapt hobkin to support more powerful integrations"). The French integration uses it to show a share of each reply in Canadian French, with the words as written a hover away and Play to hear the French. The user's own messages reach the parts too, so a part can mark words the user wrote that could be better, a fix (the user, 2026-12-06: "if I try to talk french and is just dumb stupid, you correct my french"). The French integration uses it to correct the French the user writes.
+An integration can change how agents' finished replies read in the window: in Hobkin's main conversation, on a durable Hobkin's page and in History. It names words of a reply and what draws in their place, a gloss, and can speak a gloss when the user asks (the user, 2026-12-06: "when an agent reply back to me, sidebar, durable, etc, i want to be able to get this as a hook that an integration can change", and "the frances integration will contains all these changes, we will just adapt hobkin to support more powerful integrations"). The French integration uses it to show a share of each reply in Canadian French, with the words as written a hover away and Play to hear the French. The user's own messages reach the parts too, so a part can mark words the user wrote that could be better, a fix (the user, 2026-12-06: "if I try to talk french and is just dumb stupid, you correct my french"). The French integration uses it to correct the French the user writes.
 
 ## Decisions
 
@@ -52,7 +52,7 @@ An integration can change how agents' finished replies read in the window: in ho
 - A15. The user's own message reaches the parts as `user`, and a part's fixes keep their kind.
 - A16. A fix keeps the user's own words in their message, marked, and names the better words.
 - A17. In the main conversation only the newest finished reply and the user's newest message ask, so older ones cost nothing.
-- A18. On a durable hobkin's page the newest finished agent words ask, a mid-turn message or the answer, with the user's newest message.
+- A18. On a durable Hobkin's page the newest finished agent words ask, a mid-turn message or the answer, with the user's newest message.
 - A19. The card opens just above the line under the pointer, at the pointer, and over the middle of the first line from the keyboard.
 
 ## Proof
@@ -74,5 +74,5 @@ An integration can change how agents' finished replies read in the window: in ho
 - A15. `host/test/integration-replies.test.ts` › "the user's own message reaches the parts as theirs, and a part may answer fixes, which keep their kind"
 - A16. `ui/test/reply-glosses.test.ts` › "a fix keeps the user's own words in their message, marked, and names the better words"
 - A17. `ui/test/reply-glosses.test.ts` › "in Chat only the newest finished reply and the user's newest message ask, so older ones cost nothing"
-- A18. `ui/test/reply-glosses.test.ts` › "on a durable hobkin's page the newest finished words ask, a mid-turn message or the answer, and the user's newest message"
+- A18. `ui/test/reply-glosses.test.ts` › "on a durable Hobkin's page the newest finished words ask, a mid-turn message or the answer, and the user's newest message"
 - A19. `ui/test/reply-glosses.test.ts` › "the card opens just above the line under the pointer, at the pointer, and over the middle of the first line from the keyboard"

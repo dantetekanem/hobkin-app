@@ -38,7 +38,7 @@ interface ChatState {
   problem: string | null
   /** What the last command said, in one line. */
   said: string | null
-  /** Text shown in the conversation for the user only, such as the help. hobkin's agent never sees it, and it goes with the window. */
+  /** Text shown in the conversation for the user only, such as the help. Hobkin's agent never sees it, and it goes with the window. */
   local: readonly ChatMessage[]
   /** The slash commands the input can run, with how often each was run. */
   commands: readonly SlashCommand[]
@@ -47,7 +47,7 @@ interface ChatState {
   slash: SlashState
 
   change: (action: DraftAction) => void
-  /** Sends the draft with its images, or runs it when it is a command. Nothing happens while it is empty or an image is still on its way to hobkin. */
+  /** Sends the draft with its images, or runs it when it is a command. Nothing happens while it is empty or an image is still on its way to Hobkin. */
   send: {
     (): Promise<boolean>
     /** Sends plain text without borrowing the current draft or report reply. True only after host acceptance. */
@@ -63,9 +63,9 @@ interface ChatState {
   stop: (mode?: 'stop' | 'force', target?: ExecutionControl) => void
   /** Pi's Alt+Up: what waits for the running turn comes back into the input, ahead of what is being typed, and the turn goes on. */
   dequeue: () => void
-  /** Goes on with the turn the user stopped. Pi cannot resume a stopped run, so hobkin sends Continue as the user's message. */
+  /** Goes on with the turn the user stopped. Pi cannot resume a stopped run, so Hobkin sends Continue as the user's message. */
   continueTurn: () => void
-  /** Attaches images to the draft: pasted, dropped or picked. Each one hobkin would refuse is turned away with the reason. */
+  /** Attaches images to the draft: pasted, dropped or picked. Each one Hobkin would refuse is turned away with the reason. */
   attach: (files: readonly File[]) => void
   detach: (id: string) => void
   /** Asks the host which commands there are. The counts in the answer order the list. */
@@ -124,7 +124,7 @@ function runChatLogin(action: { args: string; clearText?: string } | LoginTarget
   )
 }
 // The outbox settles against the conversation the screen shows, so a sent row and its stored copy swap in one draw.
-// Whether a turn ended without a message is read only from a state the screen takes after hobkin took it.
+// Whether a turn ended without a message is read only from a state the screen takes after Hobkin took it.
 const settled = (outbox: Outbox) => {
   const shown = screenStore.getState()
   return settleOutbox(outbox, shown.messages, shown.snapshot.busy === true)
@@ -133,7 +133,7 @@ const retainsAttachment = (draft: DraftState, id: string) =>
   draft.attachments.some((attachment) => attachment.id === id) ||
   draft.kept.some((entry) => entry.attachments.some((attachment) => attachment.id === id))
 
-/** Whether the draft can go: it has words, a recording, an image, or a screen capture, and hobkin holds every image. */
+/** Whether the draft can go: it has words, a recording, an image, or a screen capture, and Hobkin holds every image. */
 export const canSendDraft = ({ text, attachments, hasScreenCapture = false, hasAudio = false }: Pick<DraftState, 'text' | 'attachments'> & { hasScreenCapture?: boolean; hasAudio?: boolean }): boolean =>
   (text.trim().length > 0 || attachments.length > 0 || hasScreenCapture || hasAudio) && attachments.every(({ handle }) => handle !== undefined)
 
@@ -181,10 +181,10 @@ async function sendWith(message: string | undefined, during: SendDuring | undefi
   const captureIds = captures.map((capture) => capture.id)
   const captureFrames = captures.reduce((total, capture) => total + capture.frameCount, 0)
   const quoted = withQuotes(quotes, words)
-  // A routine goes as a line before the words, since hobkin's `about` only knows reports. The chat shows it as "About ...".
+  // A routine goes as a line before the words, since Hobkin's `about` only knows reports. The chat shows it as "About ...".
   const routine = report?.kind === 'routine' && report.file
   const sentText = routine && quoted ? withRoutineReference(report, quoted) : quoted
-  // An action item goes whole, as the host has no item to look up: hobkin gets it the way it gets a report.
+  // An action item goes whole, as the host has no item to look up: Hobkin gets it the way it gets a report.
   const item = report?.kind === 'item' ? { id: report.id, title: report.title, body: report.body ?? '' } : null
   const about = item ? `Action item: ${item.title}` : report && !routine ? report.title : null
   // Sent during a turn, it waits for that turn from the moment it is sent, unless it interrupts the turn to start its own.
@@ -226,9 +226,9 @@ async function sendWith(message: string | undefined, during: SendDuring | undefi
       firstWord.accepted(measure, said)
       forget(attachments)
       confirmSentScreenCaptures(captures)
-      // hobkin took it. It stays on screen, without the queued mark, until the stored conversation shows it. The
-      // screen may still show hobkin idle from before it took it, so only a stored copy takes the row away here.
-      // Whether it waits for a turn is now hobkin's word: one that started its own turn joins the conversation.
+      // Hobkin took it. It stays on screen, without the queued mark, until the stored conversation shows it. The
+      // screen may still show Hobkin idle from before it took it, so only a stored copy takes the row away here.
+      // Whether it waits for a turn is now Hobkin's word: one that started its own turn joins the conversation.
       const accepted: OutboxEntry = { ...entry, text: deliveredText, accepted: true, queue: queueFor(said.queued) }
       const taken = (outbox: Outbox) => ({ ...outbox, entries: outbox.entries.map((sent) => (sent.id === entry.id ? accepted : sent)) })
       useChat.setState(({ outbox }) => ({ outbox: settleStored(taken(outbox), screenStore.getState().messages) }))
@@ -254,7 +254,7 @@ async function sendWith(message: string | undefined, during: SendDuring | undefi
   )
 }
 
-/** What hobkin gives back that the model never read goes into the input ahead of what is being typed, and its rows among `waited` go. */
+/** What Hobkin gives back that the model never read goes into the input ahead of what is being typed, and its rows among `waited` go. */
 function returnUnsent(unsent: readonly string[], waited: readonly number[]) {
   useChat.setState(({ draft, outbox }) => ({
     draft: draftReducer(draft, { type: 'stopped', unsent }),
@@ -372,7 +372,7 @@ export const useChat = create<ChatState>()(
             const current = hostStore.getState()
             if (isLive(current) && current.home === seat.home && current.epoch === seat.epoch) set({ commands, commandSeat:{home:current.home,epoch:current.epoch} })
           },
-          // Without the list a slash is just the start of a message, which is what happens before hobkin is open.
+          // Without the list a slash is just the start of a message, which is what happens before Hobkin is open.
           () => {},
         )
       },
@@ -434,7 +434,7 @@ export const useChat = create<ChatState>()(
     {
       name: 'hobkin-client-chat',
       version: 1,
-      // Only the words survive a reload, kept drafts' included. Attachments are files hobkin holds for this session.
+      // Only the words survive a reload, kept drafts' included. Attachments are files Hobkin holds for this session.
       partialize: ({ draft }) => ({ draft: storedDraft(draft) }),
       merge: (saved, current) => ({ ...current, draft: { ...emptyDraft, ...(saved as { draft?: Partial<DraftState> } | undefined)?.draft } }),
     },
@@ -456,7 +456,7 @@ const stopSettling = screenStore.subscribe(() => {
 })
 import.meta.hot?.dispose(stopSettling)
 
-// What hobkin kept of the words its model never read before it closed or crashed goes into the input once hobkin is open, each once.
+// What Hobkin kept of the words its model never read before it closed or crashed goes into the input once Hobkin is open, each once.
 const stopReturning = hostStore.subscribe((state, before) => {
   const words = state.snapshot.unread
   if (!isLive(state) || !Array.isArray(words) || (words === before.snapshot.unread && isLive(before))) return
@@ -466,7 +466,7 @@ const stopReturning = hostStore.subscribe((state, before) => {
 })
 import.meta.hot?.dispose(stopReturning)
 
-// The commands are asked for each time hobkin opens.
+// The commands are asked for each time Hobkin opens.
 let wasLive = false
 const stopCommands = hostStore.subscribe((state, before) => {
   const live = isLive(state)

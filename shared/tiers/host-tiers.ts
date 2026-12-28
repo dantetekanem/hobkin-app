@@ -16,7 +16,7 @@ import {
 } from './tiers.ts'
 
 /**
- * How the Models window holds hobkin's tiers, and what it sends back. Pure rules, so they are tested without a
+ * How the Models window holds Hobkin's tiers, and what it sends back. Pure rules, so they are tested without a
  * window or a host. The host's side is `tiers.read` and `tiers.apply` (017-model-tiers).
  */
 
@@ -29,13 +29,13 @@ export interface Followed {
   effort: Effort
 }
 
-/** hobkin's tiers as the window holds them. */
+/** Hobkin's tiers as the window holds them. */
 export interface TiersView {
   config: TiersConfig
   review: ReviewTiers
   /** Whose model each tier follows while it has none of its own. */
   follows: Record<TierId, Follows>
-  /** What the checks run with, once hobkin has said. It says so only through a tier that follows them. */
+  /** What the checks run with, once Hobkin has said. It says so only through a tier that follows them. */
   checks: Followed | null
   /** The models each tier offers beside its own, on a host that keeps them (101-model-routing). */
   offers?: HostTiers['models']
@@ -46,13 +46,13 @@ export interface TiersView {
 export const LEAD_FOLLOWS: Record<TierId, Follows> = { fast: 'main', mid: 'main', high: 'main', max: 'main' }
 
 /**
- * hobkin's own rule (`src/cli/tiers.mjs` in hobkin): fast follows the checks' model and the others the chat's. hobkin
+ * Hobkin's own rule (`src/cli/tiers.mjs` in Hobkin): fast follows the checks' model and the others the chat's. Hobkin
  * says whom a tier follows only while it follows, so this names whom a tier with a model of its own would follow again.
  */
 export const HOBKIN_FOLLOWS: Record<TierId, Follows> = { fast: 'background', mid: 'main', high: 'main', max: 'main' }
 
 /**
- * What the window shows once hobkin has answered. `shown` is what it showed before: its lead stays when hobkin has no
+ * What the window shows once Hobkin has answered. `shown` is what it showed before: its lead stays when Hobkin has no
  * model for the chat, and its checks stay when no tier follows them now.
  */
 export function fromHost(host: HostTiers, shown: Pick<TiersView, 'config' | 'checks'>): TiersView {
@@ -73,7 +73,7 @@ const sameSetting = (a: TierSetting | null, b: TierSetting | null) => a === b ||
 
 /**
  * What `tiers.apply` needs to turn `saved` into `draft`: each tier and review role that changed, a tier that follows
- * again as null. Null when nothing did, since hobkin refuses an empty change. The lead is not in it: it goes through
+ * again as null. Null when nothing did, since Hobkin refuses an empty change. The lead is not in it: it goes through
  * `models.select`.
  */
 export function tiersChange(saved: Pick<TiersView, 'config' | 'review'>, draft: Pick<TiersView, 'config' | 'review'>): TiersChange | null {
@@ -93,7 +93,7 @@ export function tiersChange(saved: Pick<TiersView, 'config' | 'review'>, draft: 
 
 /** One tier as the window shows it. */
 export interface ShownTier {
-  /** Pi's `provider/id`. Null when what it follows runs on Pi's own default, or, with no effort either, when hobkin has not said what the checks run with. */
+  /** Pi's `provider/id`. Null when what it follows runs on Pi's own default, or, with no effort either, when Hobkin has not said what the checks run with. */
   model: string | null
   effort: Effort | null
   /** Whose model it follows; null once it has its own. */
@@ -136,7 +136,7 @@ export function effectiveTier(
   return { model: modelName(shown, models), effort: shown.effort, follows: shown.follows, claude: null, antigravity: null as AntigravityTier | null }
 }
 
-const FOLLOWED: Record<Follows, string> = { main: 'hobkin', background: 'checks' }
+const FOLLOWED: Record<Follows, string> = { main: 'Hobkin', background: 'checks' }
 
 /** Whose model a tier follows, in the card's few words, and the button that makes it follow again. */
 export function followsWords(follows: Follows): { follows: string; follow: string } {

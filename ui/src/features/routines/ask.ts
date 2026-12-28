@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import type { RoutineTemplate } from './types.ts'
 
 /**
- * Writing a routine stays a conversation with hobkin (010-routines). The screen never writes a prompt
+ * Writing a routine stays a conversation with Hobkin (010-routines). The screen never writes a prompt
  * itself: it suggests a message, and the message input picks it up (`watchRoutineSuggestion`). Until an
  * input is there, the suggestion waits here.
  */
@@ -65,7 +65,7 @@ export const newRoutineSuggestion = 'Help me set up a new routine. Ask me what i
 export const templateSuggestion = (template: RoutineTemplate) => `Set up the ${template.title} routine from your templates (template ${template.id}@${template.version}). Ask me what it needs.`
 export const repairSuggestion = (file: string, problem: string) => `The routine file ${file} does not load: ${problem}. Can you fix it?`
 
-/** The one action of the empty screen: ask hobkin for a first routine. */
+/** The one action of the empty screen: ask Hobkin for a first routine. */
 export function askForFirstRoutine(): void {
   suggestMessage(firstRoutineSuggestion)
 }

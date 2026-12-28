@@ -21,9 +21,9 @@ The app opens in a Mac window and in a browser tab and shows its full frame on s
 - Tokens live in one stylesheet, `ui/src/styles/tokens.css`. The theme is a class on the root element (`light` or `dark`). It follows the system until the user picks one, and the choice persists.
 - Fonts are bundled: Space Grotesk for all interface text and JetBrains Mono for code.
 - Motion values live in `ui/src/lib/motion.ts`.
-- The avatar is one React component with all 18 moods, ported from hobkin's SVG art.
+- The avatar is one React component with all 18 moods, ported from Hobkin's SVG art.
 - The frame takes its content from a sample store in this step. `002-host` replaces the store's source without changing the frame.
-- Screen menu items, in the order of hobkin's terminal tabs: Reports, Routines, Action Items, Work, then Pages. Review, Agent and Settings appear while one of them is open.
+- Screen menu items, in the order of Hobkin's terminal tabs: Reports, Routines, Action Items, Work, then Pages. Review, Agent and Settings appear while one of them is open.
 - Projects and History open from two buttons in the chat's header as a veil over the chat. They are not a pane.
 - The frame owns the keyboard map of `019-keyboard`.
 - The Tauri shell only opens the window in this step. Starting the host comes in `002-host`.

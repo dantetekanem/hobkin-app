@@ -45,11 +45,11 @@ test('restore wait observations match the model and reject ignoring queued runs'
   assert.throws(() => verify(({ busy, runs }) => restoreWaitsFor({ busy, runs: runs?.filter(({ state }) => state !== 'queued') })), assert.AssertionError)
 })
 
-test('a restore waits while hobkin answers or anything runs, and says what', () => {
+test('a restore waits while Hobkin answers or anything runs, and says what', () => {
   assert.equal(restoreWaitsFor({ busy: false, runs: [] }), null)
   assert.equal(restoreWaitsFor({}), null)
   assert.equal(restoreWaitsFor({ runs: [{ title: 'Old check', state: 'completed' }] }), null)
-  assert.match(restoreWaitsFor({ busy: true }) ?? '', /hobkin is answering/)
+  assert.match(restoreWaitsFor({ busy: true }) ?? '', /Hobkin is answering/)
   assert.match(restoreWaitsFor({ runs: [{ title: 'Fix the login', state: 'running' }] }) ?? '', /Fix the login/)
   for (const state of ['queued', 'cancelling']) assert.ok(restoreWaitsFor({ runs: [{ title: 'A routine', state }] }), state)
 })

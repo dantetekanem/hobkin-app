@@ -34,7 +34,7 @@ test('a memory an agent changes gets one quiet line in Chat with the change to u
   await durable.remember({ action: 'change', name: 'car-insurance', text: 'Bring it up two weeks before.' });
   let lines = memoryLines(await app.refresh());
   assert.deepEqual(lines.map(({ role, tone, content, memory }) => [role, tone, content, memory.name, memory.did]), [
-    ['notice', 'quiet', 'hobkin remembered: Car insurance renews every March 3', 'car-insurance', 'added'],
+    ['notice', 'quiet', 'Hobkin remembered: Car insurance renews every March 3', 'car-insurance', 'added'],
     ['notice', 'quiet', 'Trip planner changed: Car insurance renews every March 3', 'car-insurance', 'changed'],
   ]);
   assert.equal(lines[0].memory.change, added.change);
@@ -70,8 +70,8 @@ test('the main chat keeping a memory another session handed over says it was kep
 
   const lines = memoryLines(await app.refresh());
   assert.deepEqual(lines.map(({ content, memory }) => [content, memory.did]), [
-    ['hobkin kept: Prefers trains under 600 km. Every agent hobkin runs reads it now.', 'changed'],
-    ['hobkin changed: Prefers trains under 600 km', 'changed'],
+    ['Hobkin kept: Prefers trains under 600 km. Every agent Hobkin runs reads it now.', 'changed'],
+    ['Hobkin changed: Prefers trains under 600 km', 'changed'],
   ]);
 });
 

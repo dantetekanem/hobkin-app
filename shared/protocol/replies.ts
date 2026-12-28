@@ -5,7 +5,7 @@
  * `replies.dress` and plays a gloss with `replies.say`.
  */
 
-/** Where the user reads a reply: hobkin's main conversation, a durable hobkin, or the main conversation's History. */
+/** Where the user reads a reply: Hobkin's main conversation, a durable Hobkin, or the main conversation's History. */
 export type ReplySurface = 'main' | 'durable' | 'history'
 
 export const REPLY_SURFACES: readonly ReplySurface[] = ['main', 'durable', 'history']

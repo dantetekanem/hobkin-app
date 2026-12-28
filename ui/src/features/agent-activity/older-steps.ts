@@ -16,7 +16,7 @@ import.meta.hot?.dispose(stopKeeping)
 const NOTHING: OlderPages = { steps: [], more: null, loading: false }
 
 /**
- * Whether a feed may have let older steps go: it holds as many as hobkin keeps. A run's page offers to load earlier
+ * Whether a feed may have let older steps go: it holds as many as Hobkin keeps. A run's page offers to load earlier
  * steps while `more` is true, or still null with a feed this long.
  */
 export const mayHaveOlder = (feed: readonly ActivityEntry[] | undefined): boolean => (feed?.length ?? 0) >= FEED_STEPS

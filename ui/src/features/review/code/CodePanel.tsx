@@ -68,7 +68,7 @@ export function tabBeside<T>(tabs: readonly T[], active: T | undefined, by: 1 | 
 /**
  * The code panel. It belongs to the canvas: it rises from the canvas's bottom edge and never covers the
  * conversation. The graph moves up and re-frames in the same movement, so the node stays in view above its code.
- * On its left the change review explains the unit of that code, with quick links to ask hobkin about it, and on its
+ * On its left the change review explains the unit of that code, with quick links to ask Hobkin about it, and on its
  * right is the code. When the panel is narrow the two are tabs: Explanation and Code.
  *
  * Purpose of the motion: spatial consistency. The panel comes from the bottom and leaves through the bottom,
@@ -79,7 +79,7 @@ export function CodePanel({ height, windowHeight, units, ask }: {
   windowHeight: number
   /** The change review's units, when it has rated this change. */
   units?: readonly Unit[]
-  /** Sends to hobkin, for a live review. */
+  /** Sends to Hobkin, for a live review. */
   ask: AskCommand | null
 }) {
   const store = useSessionStore()

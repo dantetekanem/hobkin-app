@@ -25,7 +25,7 @@ Systematic refactoring of `hobkin-app` to eliminate redundant execution, N+1 I/O
 | **Step 4** | `s10` + `s18-07/08/15/16` | `integrations/{browser,github}` + `scripts/*` (43 files) | 31 | **3** | **Todo** | — |
 | **Step 5** | `s12` + `s18-01` | `ui/src/{app,lib,components}` core shell & host store (115 files) | 76 | **3** | **Todo** | — |
 | **Step 6** | `s17` | `ui/src/features/work/*` (49 files) | 20 | **1** | **Todo** | — |
-| **Step 7** | `s13` + `s14` | `ui/src/features/{discovery,autoresearch,chat,agent-activity,canvas-panel,actions,hobkins,home,proofs,memory,numbers,project,questions,notifications,onboarding}` | ~60 | **1** | **Todo** | — |
+| **Step 7** | `s13` + `s14` | `ui/src/features/{discovery,autoresearch,chat,agent-activity,canvas-panel,actions,Hobkins,home,proofs,memory,numbers,project,questions,notifications,onboarding}` | ~60 | **1** | **Todo** | — |
 | **Step 8** | `s16` | `ui/src/features/{settings,voice,reports,routines,routine-alerts,tiers,schedules,teams,viewer,selection,skills,signin,tour}` | 36 | 0 | **Todo** | — |
 | **Step 9** | `s11` + `s18-22` | `src-tauri/src/*` Rust backend (clean files) | ~15 | **3** | **Todo** | — |
 | **Step 10** | `s18` tail + `s15` | Remaining cross-module wiring + `ui/src/features/review/*` once concurrent work settles | ~50 | **1** | **Todo** | — |

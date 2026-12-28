@@ -7,19 +7,19 @@ import { Unavailable } from './commands.ts'
 import type { HobkinApplication } from 'hobkin/src/cli/application.mjs'
 
 /**
- * An integration's workflows (_specs/065-integration-drops): routines in its `workflows/` folder that hobkin's runtime
+ * An integration's workflows (_specs/065-integration-drops): routines in its `workflows/` folder that Hobkin's runtime
  * reads. These start one on the user's press and turn one on or off, through the application's own calls. A runtime
  * from before workflows has none of those calls, and the commands say so.
  */
 
 export interface WorkflowSeat {
-  /** hobkin's application. Throws, with the reason, while hobkin is not open in this host. */
+  /** Hobkin's application. Throws, with the reason, while Hobkin is not open in this host. */
   app: () => Pick<HobkinApplication, 'startWorkflow' | 'setWorkflowEnabled' | 'workflowObservationVersion'>
   verify?: (candidate?: unknown) => boolean
   accepts?: (id: string, operation: WorkflowTargetAction['operation']) => boolean
 }
 
-const NO_WORKFLOWS = "hobkin's runtime in this host has no workflows yet."
+const NO_WORKFLOWS = "Hobkin's runtime in this host has no workflows yet."
 
 /** The runtime's refusal, passed on as the command's, in its own words. */
 const refused = (error: unknown): never => {

@@ -36,7 +36,7 @@ function queryOf(text: string): string | null {
   return /^\/\S*$/.test(text) ? text.slice(1).toLowerCase() : null
 }
 
-/** Most used first. Commands used equally often keep the order they came in: hobkin's own, then Pi's. */
+/** Most used first. Commands used equally often keep the order they came in: Hobkin's own, then Pi's. */
 const byUse = (left: SlashCommand, right: SlashCommand) => right.count - left.count
 
 /** The commands for what is typed: all of them for a bare slash, else names that start with it, then names that contain it. */

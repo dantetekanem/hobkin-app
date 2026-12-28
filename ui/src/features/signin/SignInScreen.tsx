@@ -13,10 +13,10 @@ const rise: Variants = {
   shown: { opacity: 1, transform: 'translateY(0px) scale(1)', transition: { transform: spring.rise, opacity: tween.enter } },
 }
 
-/** What hobkin's first models were set to, in plain words: everything runs on Pi's default for the provider. */
+/** What Hobkin's first models were set to, in plain words: everything runs on Pi's default for the provider. */
 function setSaid({ provider, lead, applied }: Extract<FirstModelsNote, { state: 'said' }>['set']): string {
-  if (applied === false) return `Saved ${lead.name} for hobkin, checks and agents. I couldn't confirm this chat switched. Check Models in Settings.`
-  return `hobkin, its checks and its agents now run on ${lead.name}, Pi's default for ${provider.name}. You can change that in Settings.`
+  if (applied === false) return `Saved ${lead.name} for Hobkin, checks and agents. I couldn't confirm this chat switched. Check Models in Settings.`
+  return `Hobkin, its checks and its agents now run on ${lead.name}, Pi's default for ${provider.name}. You can change that in Settings.`
 }
 
 /**
@@ -26,7 +26,7 @@ function setSaid({ provider, lead, applied }: Extract<FirstModelsNote, { state: 
  * Keys: Up and Down move between its controls, Enter presses the one that has the keyboard, and Escape leads back
  * to the message input, as on every canvas screen.
  *
- * `face={false}` leaves out hobkin's face, for a page that shows its own, such as the first-run setup.
+ * `face={false}` leaves out Hobkin's face, for a page that shows its own, such as the first-run setup.
  */
 export function SignInScreen({ face = true }: { face?: boolean } = {}) {
   const root = useRef<HTMLDivElement | null>(null)
@@ -34,7 +34,7 @@ export function SignInScreen({ face = true }: { face?: boolean } = {}) {
   const signIn = useHost((state) => state.signIn)
   const models = useModels()
   const signingIn = signIn.status === 'signing-in' ? (models.providers.find(({ id }) => id === signIn.provider)?.name ?? signIn.provider) : null
-  // A provider connected here set hobkin's first models: said in place of the list, until the person goes on.
+  // A provider connected here set Hobkin's first models: said in place of the list, until the person goes on.
   const note = useFirstModelsNote((state) => state)
   const said = note.state === 'said' ? note : null
 
@@ -46,7 +46,7 @@ export function SignInScreen({ face = true }: { face?: boolean } = {}) {
           <div className="min-w-0">
             <h1 className="font-heading text-[22px] leading-tight font-semibold">{said ? "You're connected" : signingIn ? `Signing in to ${signingIn}` : 'Connect a model'}</h1>
             <p className="mt-1 text-[14px] leading-relaxed text-muted-foreground">
-              {said ? setSaid(said.set) : 'hobkin answers with a model Pi can reach. Pi keeps every account and key. This app never sees them.'}
+              {said ? setSaid(said.set) : 'Hobkin answers with a model Pi can reach. Pi keeps every account and key. This app never sees them.'}
             </p>
           </div>
         </motion.header>

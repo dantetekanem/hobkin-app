@@ -4,9 +4,9 @@ import type { WaitingRow } from './items.ts'
 import { startAnswering, stopAnswering, useActionItems } from './store.ts'
 
 /**
- * Dismisses an item with hobkin's own dismissal (`action.dismiss`). Its row leaves the list and every count at once, as an
- * answered one does, and comes back if hobkin refuses, with hobkin's reason. `say` puts what came of it on the screen's
- * line. False when there is nothing for hobkin to dismiss, so the screen leaves the row where it is.
+ * Dismisses an item with Hobkin's own dismissal (`action.dismiss`). Its row leaves the list and every count at once, as an
+ * answered one does, and comes back if Hobkin refuses, with Hobkin's reason. `say` puts what came of it on the screen's
+ * line. False when there is nothing for Hobkin to dismiss, so the screen leaves the row where it is.
  */
 export function dismissItem(row: WaitingRow, say: (text: string, refused: boolean) => void): boolean {
   const id = dismissIdOf(row, hostStore.getState().snapshot)

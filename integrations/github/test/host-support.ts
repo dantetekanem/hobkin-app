@@ -7,13 +7,13 @@ import manifest from '../integration.ts'
 import githubPart from '../host.ts'
 import type { GitHubSource } from '../host/github.ts'
 
-/** What a test gives a part: its own gh, hobkin's application, home and snapshot, and what it hears. */
+/** What a test gives a part: its own gh, Hobkin's application, home and snapshot, and what it hears. */
 export interface Fakes {
   source?: GitHubSource
   gh?: GhCall
   app?: WorkApp
   root?: string
-  /** The `work` key of hobkin's snapshot. */
+  /** The `work` key of Hobkin's snapshot. */
   work?: unknown
   live?: boolean
   connected?: () => boolean
@@ -29,10 +29,10 @@ export function fakeContext(fakes: Fakes = {}) {
     log: (line) => void heard.logs.push(line),
     changed: () => void heard.changed++,
     connected: fakes.connected ?? (() => true),
-    hobkin: () => fakes.app ?? (() => { throw new Unavailable('hobkin is not open.') })(),
-    dataRoot: () => fakes.root ?? (() => { throw new Unavailable('hobkin is not open.') })(),
+    hobkin: () => fakes.app ?? (() => { throw new Unavailable('Hobkin is not open.') })(),
+    dataRoot: () => fakes.root ?? (() => { throw new Unavailable('Hobkin is not open.') })(),
     snapshotWork: () => fakes.work,
-    startWorkflow: async () => { throw new Unavailable('hobkin is not open.') },
+    startWorkflow: async () => { throw new Unavailable('Hobkin is not open.') },
   }
   return { context, heard }
 }

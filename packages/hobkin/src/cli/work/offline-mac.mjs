@@ -77,7 +77,7 @@ export async function guestChecks({ projectPath, tree, head, version, configs })
       const tail = /\n (\d+) pass\n(?: (\d+) skip\n)? 0 fail\nRan (\d+) tests across \d+ files?\./.exec(stdout);
       if (!tail || !Number(tail[1]) || Number(tail[1]) + Number(tail[2] ?? 0) !== Number(tail[3])) throw Error(`Incomplete ${label} suite`);
       const skipped = Number(tail[2] ?? 0);
-      const optional = label === 'app' ? ['agent follow distinguishes reading from layout changes and opens at newest', 'custom requests go to main hobkin through the chat and preserve drafts; host palettes apply live, once'] : [];
+      const optional = label === 'app' ? ['agent follow distinguishes reading from layout changes and opens at newest', 'custom requests go to main Hobkin through the chat and preserve drafts; host palettes apply live, once'] : [];
       const expected = optional.filter(title => stdout.split('\n').includes(`(skip) ${title}`));
       if (skipped !== expected.length || stdout.includes('(todo)')) throw Error(`${label}: required checks were skipped.`);
       results.push(`${label}: ${tail[1]} passed` + (skipped ? ` (${skipped} opt-in browser tests not run)` : ''));

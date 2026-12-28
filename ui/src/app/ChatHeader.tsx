@@ -36,7 +36,7 @@ export function ChatHeader() {
   useEffect(() => {
     if (hasHost) void loadVoiceConfig()
   }, [hasHost, loadVoiceConfig])
-  // The dot says how the window is linked to hobkin: live, looking, or not at all. Away from live it says so in a word.
+  // The dot says how the window is linked to Hobkin: live, looking, or not at all. Away from live it says so in a word.
   const connection = useConnection()
   const said = connection.detail ? `${connection.label}. ${connection.detail}` : connection.label
   const word = connection.status === 'live' || connection.status === 'sample' ? null : connection.label
@@ -45,7 +45,7 @@ export function ChatHeader() {
     <header data-tauri-drag-region className="select-none-chrome relative z-20 flex h-12 shrink-0 items-center gap-1 pr-2 pl-[var(--titlebar-inset,16px)]">
       <div data-tauri-drag-region className="flex items-center gap-2">
         <Mark size={20} />
-        <span className="wordmark text-[19px]">hobkin</span>
+        <span className="wordmark text-[19px]">Hobkin</span>
         <span
           title={said}
           aria-label={said}

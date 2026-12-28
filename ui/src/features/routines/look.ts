@@ -9,7 +9,7 @@ import type { Tone } from './words.ts'
 
 const HUES = [262, 200, 86, 20, 320, 150, 40, 290]
 
-/** Each routine keeps one hue for its small hobkin, taken from its id. */
+/** Each routine keeps one hue for its small Hobkin, taken from its id. */
 export function hueOf(id: string): number {
   let hash = 0
   for (const character of id) hash = (hash * 31 + character.charCodeAt(0)) >>> 0

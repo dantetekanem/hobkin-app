@@ -4,14 +4,14 @@ import type { RunChild } from '#shared/protocol/snapshot.ts'
 import type { TeamsAgent } from '#shared/protocol/teams.ts'
 import type { RemoteAgentState } from './principal.ts'
 
-/** What of hobkin's snapshot says who started whom. */
+/** What of Hobkin's snapshot says who started whom. */
 export interface SubagentSource {
   readonly teamsAgents?: Readonly<Record<string, readonly Partial<TeamsAgent>[]>>
   readonly mainChildren?: readonly RunChild[]
   readonly jobChildren?: Readonly<Record<string, readonly RunChild[]>>
 }
 
-/** A sub-agent as the phone may know it: a pi-extended-teams, Claude Code or Antigravity one, or one of hobkin's own helpers. */
+/** A sub-agent as the phone may know it: a pi-extended-teams, Claude Code or Antigravity one, or one of Hobkin's own helpers. */
 export interface Subagent {
   readonly id: string
   readonly name?: string
@@ -37,7 +37,7 @@ const HELPER_STATE: Record<RunChild['state'], RemoteAgentState> = {
 }
 
 const TURN = /^hobkin:([0-9a-f]{8}):\d+$/
-/** Whose turn a run is, when it is one of a durable hobkin's. */
+/** Whose turn a run is, when it is one of a durable Hobkin's. */
 export const hobkinOfTurn = (run: string): string | undefined => TURN.exec(run)?.[1]
 
 const OWNER_MOST = 47
@@ -51,7 +51,7 @@ const idOf = (owner: string, run: string, key: string) =>
 /** Who works for whom in one snapshot. */
 export class Subagents {
   readonly #from: SubagentSource
-  /** The runs that started any, by the durable hobkin whose turns they are. */
+  /** The runs that started any, by the durable Hobkin whose turns they are. */
   readonly #turns = new Map<string, string[]>()
 
   constructor(from: SubagentSource) {

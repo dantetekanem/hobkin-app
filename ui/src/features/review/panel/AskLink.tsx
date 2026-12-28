@@ -89,7 +89,7 @@ const SAID: Record<Exclude<AskState, 'idle'>, string> = { sending: 'Sending…',
  */
 export function AskLink({ words, ask, compact = false, iconOnly = false, className }: {
   words: string
-  /** Sends words to the review's agent. Null where hobkin is not connected, as in a sample review. */
+  /** Sends words to the review's agent. Null where Hobkin is not connected, as in a sample review. */
   ask: ((text: string) => Promise<boolean>) | null
   compact?: boolean
   iconOnly?: boolean

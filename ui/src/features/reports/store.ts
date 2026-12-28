@@ -88,9 +88,9 @@ export function unreadReportCount({ ready, inbox }: ReportsState): number {
 }
 
 let settling: ReturnType<typeof setTimeout> | undefined
-/** The real report in its undo time, which hobkin has not been told about. */
+/** The real report in its undo time, which Hobkin has not been told about. */
 let pending: { id: string; home: string; epoch: number; owner: HostState['owner']; removed: NonNullable<Inbox['removed']> } | null = null
-/** Reports hobkin was told to delete, until its snapshot stops listing them. */
+/** Reports Hobkin was told to delete, until its snapshot stops listing them. */
 const deleting = new Set<string>()
 /** Monotonic generation incremented on home change so late responses from an old home are ignored. */
 let homeGeneration = 0
@@ -170,8 +170,8 @@ let completedOpen: Report | null = null
  * The Reports screen's state. It outlives the screen, so leaving Reports and coming back finds the same
  * filters and the same open report. Explicit clicks and Mark all as read persist reads immediately with
  * rollback on host refusal; an automatically opened report records its read after three seconds. Actions
- * stay open. A delete of a real report waits out its undo time, then hobkin deletes it (`report.delete`,
- * which cannot be undone). Until hobkin's snapshot stops listing it, snapshots do not bring it back.
+ * stay open. A delete of a real report waits out its undo time, then Hobkin deletes it (`report.delete`,
+ * which cannot be undone). Until Hobkin's snapshot stops listing it, snapshots do not bring it back.
  */
 export const useReports = create<ReportsState>()((set, get) => ({
   sample: true,
@@ -251,7 +251,7 @@ export const useReports = create<ReportsState>()((set, get) => ({
     }
     const host = hostStore.getState()
     if (host.home === null || host.link !== 'open') {
-      toast.error('hobkin is not connected, so reports were not marked read.')
+      toast.error('Hobkin is not connected, so reports were not marked read.')
       return
     }
     const listed = new Set(publishedRows(host).map((report) => report.id))
@@ -325,7 +325,7 @@ export const useReports = create<ReportsState>()((set, get) => ({
     if (next === inbox || !removed) return
     if (!sample) {
       const { home, link, epoch, owner } = hostStore.getState()
-      if (home === null || link !== 'open') return toast.error('hobkin is not connected, so the report was not deleted.')
+      if (home === null || link !== 'open') return toast.error('Hobkin is not connected, so the report was not deleted.')
       deleteInHobkin()
       pending = { id, home, epoch, owner, removed }
     }
@@ -359,7 +359,7 @@ export const useReports = create<ReportsState>()((set, get) => ({
   },
 }))
 
-/** Tells hobkin to delete the report whose undo time has passed. If hobkin refuses, the report is listed again. */
+/** Tells Hobkin to delete the report whose undo time has passed. If Hobkin refuses, the report is listed again. */
 function deleteInHobkin(): void {
   const settled = pending
   pending = null
@@ -463,7 +463,7 @@ function syncReports(state: HostState, previous?: HostState): void {
     if (index < 0) reports.unshift(completedOpen)
     else reports[index] = completedOpen
   }
-  // What the user deleted stays off the list while hobkin's snapshot still lists it.
+  // What the user deleted stays off the list while Hobkin's snapshot still lists it.
   if (ready) for (const id of deleting) if (!reports.some((report) => report.id === id)) deleting.delete(id)
   const hidden = sample ? [] : reports.filter((report) => deleting.has(report.id) || report.id === pending?.id)
   if (hidden.length) reports.splice(0, reports.length, ...reports.filter((report) => !hidden.includes(report)))

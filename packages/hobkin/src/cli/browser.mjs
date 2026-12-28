@@ -15,7 +15,7 @@ Isolated routine browsers cannot download files.
 Stop at human verification or an automation block; leave the Canvas open for the user.
 
 Global options:
-  --hobkin <id>   Target a durable hobkin's canvas (auto-detected from HOBKIN_TURN)
+  --hobkin <id>   Target a durable Hobkin's canvas (auto-detected from HOBKIN_TURN)
   --main          Target the main chat canvas
   --json          Return structured JSON instead of compact text
 
@@ -465,7 +465,7 @@ async function readStream(input) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-/** Parses `hobkin browser ...` argv into `{ help }` or `{ target, json, hobkin, main, input }`. */
+/** Parses `hobkin browser ...` argv into `{ help }` or `{ target, json, Hobkin, main, input }`. */
 export async function parseBrowserArgs(args, inputStream = process.stdin) {
   const rest = [];
   let target = 'canvas';

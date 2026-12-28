@@ -1,6 +1,6 @@
 /**
- * hobkin's way through a review: the review as a map it can read, the lines of one node, and the words a message
- * carries when the user writes during a review. With these and `review.show` and `review.note`, hobkin can walk a
+ * Hobkin's way through a review: the review as a map it can read, the lines of one node, and the words a message
+ * carries when the user writes during a review. With these and `review.show` and `review.note`, Hobkin can walk a
  * review node by node, move the user's view as it goes, and leave notes for the fix that follows.
  * Specs: 007-review-story (A10), 009-review-notes, 013-hobkin-access (A3).
  */
@@ -45,7 +45,7 @@ export function reviewMap(reviews: Reviews, id: string): ReviewMap {
   }
 }
 
-/** The most lines of one node hobkin reads at once. */
+/** The most lines of one node Hobkin reads at once. */
 const MOST_LINES = 200
 
 /** A node's own lines, numbered, side by side with which side of the change they are on. */
@@ -68,7 +68,7 @@ export function reviewCode(reviews: Reviews, id: string, nodeId: string): Review
 }
 
 /**
- * What a message sent during a review carries to hobkin: where the user is, and how to work in the review. It goes
+ * What a message sent during a review carries to Hobkin: where the user is, and how to work in the review. It goes
  * ahead of their words the way a report does, and the conversation shows it as what the message is about.
  */
 export function reviewBrief(reviews: Reviews, { id, step, node }: { id: string; step?: string; node?: string }): { id: string; title: string; body: string } {
@@ -76,7 +76,7 @@ export function reviewBrief(reviews: Reviews, { id, step, node }: { id: string; 
   try {
     opened = reviews.get(id)
   } catch {
-    return { id: `review:${id}`, title: 'A review being prepared', body: `The user has the review ${id} open in hobkin, and it is still being prepared. Its map is not ready yet.` }
+    return { id: `review:${id}`, title: 'A review being prepared', body: `The user has the review ${id} open in Hobkin, and it is still being prepared. Its map is not ready yet.` }
   }
   const { review, status } = opened
   const built = review.change.head.slice(0, 7)
@@ -104,7 +104,7 @@ export function reviewBrief(reviews: Reviews, { id, step, node }: { id: string; 
   }
 
   const lines = [
-    `The user is reviewing "${review.change.title}" in hobkin's Review screen (review id ${id}).`,
+    `The user is reviewing "${review.change.title}" in Hobkin's Review screen (review id ${id}).`,
     where,
     ...(onStep ? [onStep] : []),
     ...(onNode ? [onNode] : []),

@@ -27,7 +27,7 @@ import './ludicrous.css'
 /**
  * Ludicrous mode's page in Work (_specs/076-ludicrous-mode), beside YOLO: before a run, what it does, the project, how hard to push the
  * computer and the box; then the run's path, its numbers, the map of its areas and their history. Two controls only, the main button and
- * Stop, always under the box or the phase line. With no host it shows a sample run, and nothing reaches hobkin.
+ * Stop, always under the box or the phase line. With no host it shows a sample run, and nothing reaches Hobkin.
  */
 export function LudicrousScreen() {
   const { work, live } = useWorkView()
@@ -57,7 +57,7 @@ function NoLudicrousYet() {
       <div className={`${SCREEN_COLUMN} flex flex-col gap-6 pb-20`}>
         <h1 className="eyebrow">Ludicrous mode</h1>
         <Opening />
-        <p className="text-[13.5px] text-muted-foreground">This hobkin's host does not run Ludicrous mode yet. It does once the host starts again.</p>
+        <p className="text-[13.5px] text-muted-foreground">This Hobkin's host does not run Ludicrous mode yet. It does once the host starts again.</p>
       </div>
     </div>
   )
@@ -218,7 +218,7 @@ function LudicrousRunPage({ state, projects, live, start = {} }: LudicrousPagePr
         {run?.plan && (run.phase === 'plan-ready' || run.phase === 'stopped') ? <Plan plan={run.plan} answers={answers} onAnswer={setAnswers} /> : null}
         {run && run.areas.length && !controls.box ? <LudicrousMap areas={run.areas} name={run.name} /> : null}
         {run && run.history.length > 1 && !controls.box ? <History history={run.history} tier={run.tier} /> : null}
-        {live ? null : <p className="text-[12px] text-muted-foreground">Sample run. No host is running, so nothing here reaches hobkin.</p>}
+        {live ? null : <p className="text-[12px] text-muted-foreground">Sample run. No host is running, so nothing here reaches Hobkin.</p>}
       </div>
       <NewProjectSheet open={adding} from="work" live={live} onClose={() => setAdding(false)} returnTo={newProject} />
     </div>
@@ -309,7 +309,7 @@ function TierField({ state, tier, onPick }: { state: LudicrousState | null; tier
         label={TIER_LABEL}
         name="ludicrous-tier"
         value={String(tier)}
-        options={(machine?.tiers ?? []).map((each) => ({ value: String(each.agents), label: each.agents === machine?.picked ? `${each.agents} · hobkin's pick` : String(each.agents) }))}
+        options={(machine?.tiers ?? []).map((each) => ({ value: String(each.agents), label: each.agents === machine?.picked ? `${each.agents} · Hobkin's pick` : String(each.agents) }))}
         onChoose={(value) => onPick(Number(value) as LudicrousTierAgents)}
       />
       {words ? <p className="text-[12.5px] text-muted-foreground">{words.line}</p> : null}
@@ -469,7 +469,7 @@ function Plan({ plan, answers, onAnswer }: { plan: LudicrousPlan; answers: Recor
   )
 }
 
-/** The plan's areas as islands on hobkin's globe, each with its agents now, its leader and its steps. */
+/** The plan's areas as islands on Hobkin's globe, each with its agents now, its leader and its steps. */
 export function LudicrousMap({ areas, name }: { areas: readonly LudicrousArea[]; name: string }) {
   const still = useStill()
   const charted = mapOf(areas)

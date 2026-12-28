@@ -42,7 +42,7 @@ test('a change request names the skill and its file, and keeps the draft', async
   assert.deepEqual(calls.map(({ name, args }) => [name, args]), [['conversation.send', { text: message }]])
   assert.equal(useChat.getState().outbox.entries.at(-1)?.text, message, 'it shows in the conversation as the message sent')
   calls[0]!.resolve({ id: 'sent', queued: false })
-  assert.deepEqual(await asked, { sent: true, note: 'Sent to hobkin. Its answer comes in the chat.' })
+  assert.deepEqual(await asked, { sent: true, note: 'Sent to Hobkin. Its answer comes in the chat.' })
   assert.equal(useChat.getState().draft, draft)
 })
 
@@ -54,7 +54,7 @@ test("a package's skill names the package it comes from", () => {
 test('nothing is sent without a connected host or without words', async (t) => {
   const { calls, draft } = prepare(t, 'lost')
 
-  assert.deepEqual(await askForChange(alpha, 'shorter', useChat, hostStore), { sent: false, note: 'Not sent. Connect to hobkin first.' })
+  assert.deepEqual(await askForChange(alpha, 'shorter', useChat, hostStore), { sent: false, note: 'Not sent. Connect to Hobkin first.' })
   hostStore.setState({ link: 'open' })
   assert.equal((await askForChange(alpha, '   ', useChat, hostStore)).sent, false)
 
@@ -62,14 +62,14 @@ test('nothing is sent without a connected host or without words', async (t) => {
   assert.equal(useChat.getState().draft, draft)
 })
 
-test('a request hobkin refuses says why and keeps the draft', async (t) => {
+test('a request Hobkin refuses says why and keeps the draft', async (t) => {
   const { calls, draft } = prepare(t)
 
   const asked = askForChange(alpha, 'shorter', useChat, hostStore)
-  calls[0]!.reject(new Error('hobkin is starting.'))
+  calls[0]!.reject(new Error('Hobkin is starting.'))
 
   const { sent, note } = await asked
   assert.equal(sent, false)
-  assert.match(note, /hobkin is starting/)
+  assert.match(note, /Hobkin is starting/)
   assert.equal(useChat.getState().draft, draft)
 })

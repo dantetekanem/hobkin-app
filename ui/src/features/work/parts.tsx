@@ -19,7 +19,7 @@ const GRADE_TONE: Record<Grade, string> = {
   P3: '[--grade-color:var(--hb-ok)] text-ok-fg',
 }
 
-/** How much a piece of work matters, as hobkin grades it: P0 is the most urgent. */
+/** How much a piece of work matters, as Hobkin grades it: P0 is the most urgent. */
 export function GradeChip({ grade }: { grade: Grade | null }) {
   if (!grade) return null
   return <span className={cn('inline-flex h-5 shrink-0 items-center rounded-full bg-[color-mix(in_srgb,var(--grade-color)_12%,var(--hb-surface))] px-1.5 font-heading text-[11px] font-semibold tabular-nums', GRADE_TONE[grade])}>{grade}</span>
@@ -218,7 +218,7 @@ export function Segmented<Value extends string>({
   )
 }
 
-/** A line hobkin said about a place on the screen: what was done, or why it could not be. */
+/** A line Hobkin said about a place on the screen: what was done, or why it could not be. */
 export function SaidLine({ tone, children, className, ...props }: { tone: 'done' | 'refused'; children: ReactNode; className?: string } & Omit<ComponentPropsWithoutRef<'p'>, 'children' | 'className' | 'role'>) {
   return (
     <p {...props} role={tone === 'refused' ? 'alert' : 'status'} className={cn('text-[13px] leading-snug', tone === 'refused' ? 'text-bad-fg' : 'text-muted-foreground', className)}>

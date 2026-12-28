@@ -27,7 +27,7 @@ test("the user's own choice of a built-in theme reaches the host, so a restart d
   // A host that refuses, or went away, never breaks the choice the window already shows.
   const refused: string[] = []
   process.once('unhandledRejection', () => refused.push('unhandled'))
-  tellHostTheme('system', { connected: true, run: async () => Promise.reject(Error('hobkin is not open')) })
+  tellHostTheme('system', { connected: true, run: async () => Promise.reject(Error('Hobkin is not open')) })
   await new Promise((resolve) => setImmediate(resolve))
   assert.deepEqual(refused, [])
 })

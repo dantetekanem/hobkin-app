@@ -1,16 +1,16 @@
 # Notes for spec 057: what the audit of 2026-11-23 found, and the design
 
-A read-only audit of hobkin's runtime (`~/Poetry/hobkin`), of this app and of the two memories the user already uses, made on 2026-11-23. Line numbers are of that day. `[code]` was read in the code, `[test]` seen in a test run, `[inferred]` worked out. No home was read and nothing of the user's own notes is here: the examples are invented.
+A read-only audit of Hobkin's runtime (`~/Poetry/hobkin`), of this app and of the two memories the user already uses, made on 2026-11-23. Line numbers are of that day. `[code]` was read in the code, `[test]` seen in a test run, `[inferred]` worked out. No home was read and nothing of the user's own notes is here: the examples are invented.
 
 
 Read-only. Nothing in either repository was changed. No home, host, browser or model was used.
 Tags: [code] read in the code, [test] seen in a test run here, [inferred] worked out, not seen.
-Tests run: hobkin `test/cli-memory.test.mjs` 13/13 pass; `test/cli-inbox.test.mjs` + `test/cli-kept-prompt.test.mjs` 17/17 pass.
+Tests run: Hobkin `test/cli-memory.test.mjs` 13/13 pass; `test/cli-inbox.test.mjs` + `test/cli-kept-prompt.test.mjs` 17/17 pass.
 No content of the user's private notes is copied here, only shapes.
 
 ---
 
-## 1. What hobkin keeps today
+## 1. What Hobkin keeps today
 
 | Store | Where in the home | Format | Written by, when | Read by, when | Caps | Correct / forget |
 |---|---|---|---|---|---|---|
@@ -18,14 +18,14 @@ No content of the user's private notes is copied here, only shapes.
 | Directions | `AGENTS.md` | Markdown rules, 64 KB whole-or-nothing | main chat (file tools), user (Settings > Directions tile, `host/src/directions.ts`) | main chat, routines, Work, session runs, helpers, teams agents | 64 KB | edit the file |
 | Profile | `profile.json` | name, callMe, email, computer | setup, `hobkin profile` (`src/cli/profile.mjs:13`) | as a line in front of the directions (`directions.mjs:22-23`) | 120 chars a field | `hobkin profile clear` |
 | Setup facts | `setup.json` | up to 12 `{about, said}` | the app's setup | in front of the directions (`directions.mjs:22`, `setup-facts.mjs:5-6`) | 12 x 300 chars | setup again |
-| Decided lately | from `decisions.jsonl`, `answers.jsonl`, card actions | lines | hobkin | main chat only, last 14 days (`decided.mjs:8-12`) | 20 lines, 4 KB | n/a |
+| Decided lately | from `decisions.jsonl`, `answers.jsonl`, card actions | lines | Hobkin | main chat only, last 14 days (`decided.mjs:8-12`) | 20 lines, 4 KB | n/a |
 | Check memory | `checks/<id>/memory.md` | free Markdown | that routine's own run | that routine's next run (`checks.mjs:79-86`) | 8 KB (background.md "Continuity") | the run, or the user by hand |
 | Notes, taste | `notes/**/*.md` | free | main chat by file tools (`taste.md`) | main chat when it chooses; qmd | none | by hand |
-| Lessons | `runtime/learning.json` -> `runtime/lessons.md` | lines | hobkin's learner | check requests (`learning`) | n/a | `hobkin learning clear` |
+| Lessons | `runtime/learning.json` -> `runtime/lessons.md` | lines | Hobkin's learner | check requests (`learning`) | n/a | `hobkin learning clear` |
 | Inbox (`hobkin remember`, `remind`) | `runtime/inbox.jsonl` | JSONL events | other sessions, by command (`inbox.mjs:118-137`) | main chat, with the user's next message, 10 at a time (`inbox.mjs:206-210`) | 1000 chars | none: the main agent files it into `memory.md` or `AGENTS.md` (`v2-runtime.md:167`) |
-| Search | `runtime/.qmd` | qmd index over memory.md, checks, AGENTS.md, work directions, notes, lessons, answers (`memory-index.mjs:24-36`) | hobkin, when files go quiet 20 s | agents taught `qmd` (main `v2-runtime.md:117-123`, background `background.md:74-80`) | needs qmd installed; a missing qmd is one quiet line (`memory-index.mjs:261, 283`) | n/a |
+| Search | `runtime/.qmd` | qmd index over memory.md, checks, AGENTS.md, work directions, notes, lessons, answers (`memory-index.mjs:24-36`) | Hobkin, when files go quiet 20 s | agents taught `qmd` (main `v2-runtime.md:117-123`, background `background.md:74-80`) | needs qmd installed; a missing qmd is one quiet line (`memory-index.mjs:261, 283`) | n/a |
 
-The memory prompt itself sets the scope: "Keep a short list of what matters to the user right now ... Only hobkin uses this list" (`src/prompts/memory.md:3`), "commitments, deadlines, open decisions, things being waited on, and ongoing concerns" (`:7`), "Remove an item once it is resolved or stale. When the list is full, merge or remove the least important item" (`:11`). [code]
+The memory prompt itself sets the scope: "Keep a short list of what matters to the user right now ... Only Hobkin uses this list" (`src/prompts/memory.md:3`), "commitments, deadlines, open decisions, things being waited on, and ongoing concerns" (`:7`), "Remove an item once it is resolved or stale. When the list is full, merge or remove the least important item" (`:11`). [code]
 
 `v2-runtime.md:85` keeps AGENTS.md to behavior rules: "No dates, no quotes, no story", and "a one-off decision or the state of a task in memory". [code]
 
@@ -39,14 +39,14 @@ So a lasting personal fact (where the user lives, a date that comes back every y
 | Routine (Pi or CC) | yes, request `directions` | yes, request `memory` (`runner.mjs:361`, `context.mjs:52-53`) | no, "this job cannot change it" (`background.md:16`) | background.md system prompt |
 | Work run (Pi or CC) | yes | yes (`work/director.mjs:994`) | no | background.md + work-*.md |
 | `hobkin session` run (Pi or CC) | yes (`session-jobs.mjs:130`) | **no**: prompt is `{task, directions}` only, yet its system prompt is background.md, which talks of a `memory` field it never gets (`background.md:16`) and finds qmd's folder through `checkMemory.path` it never gets (`:74`) | no | background.md |
-| Durable hobkin (Pi or CC) | **no**: its system prompt is durable.md + canvas + its id (`hobkins.mjs:71-73`); catalog lists only `durable`, `canvas` (`resource-catalog.mjs:37`) | **no**: "you keep no memory of the user" (`durable.md:3`) | **no**: `hobkin remember` refused inside a turn (`main.mjs:21, 178-180`, `durable.md:13`) | own conversation |
+| Durable Hobkin (Pi or CC) | **no**: its system prompt is durable.md + canvas + its id (`hobkins.mjs:71-73`); catalog lists only `durable`, `canvas` (`resource-catalog.mjs:37`) | **no**: "you keep no memory of the user" (`durable.md:3`) | **no**: `hobkin remember` refused inside a turn (`main.mjs:21, 178-180`, `durable.md:13`) | own conversation |
 | Helper of the main chat | yes (`runtime.mjs:1142-1143`) | no | no | read/write role tools only (`owned-agent-extension.mjs:6-13`, `pi-extensions.mjs:87-91`) |
 | Agents a run spawns with teams | yes (`agent-directions-extension.mjs:21-28`) | no | no | |
 | Any run on Claude Code | what its request prompt holds; directions are `directions.md` + background/work prompt (`host/src/claude-code/route.ts:173, 213`, `directions.ts:9-12`) | only routines and Work, inside the request JSON | no | `--append-system-prompt` (`harness.ts:157`) |
 
-Two more memories already run beside hobkin's, and they do not meet:
-- `pi-memory` is left out of the main chat only and "stays installed and in every other run" (`src/cli/pi-extensions.mjs:13-17`; asserted by `test/cli-harnesses.test.mjs:806-819`). The user's Pi settings name it (counted, not read). So routines, Work, session runs and durable hobkins on Pi likely get pi-memory's own `## Memory` section (up to 16K chars) and its write tools, writing to `~/.pi/agent/memory`, while durable.md tells them they keep no memory. [code + inferred; no run seen]
-- Claude Code runs are started without `--setting-sources` (`harness.ts:149-159`), so they likely load the user's own Claude Code memory for their folder and not hobkin's. [inferred]
+Two more memories already run beside Hobkin's, and they do not meet:
+- `pi-memory` is left out of the main chat only and "stays installed and in every other run" (`src/cli/pi-extensions.mjs:13-17`; asserted by `test/cli-harnesses.test.mjs:806-819`). The user's Pi settings name it (counted, not read). So routines, Work, session runs and durable Hobkins on Pi likely get pi-memory's own `## Memory` section (up to 16K chars) and its write tools, writing to `~/.pi/agent/memory`, while durable.md tells them they keep no memory. [code + inferred; no run seen]
+- Claude Code runs are started without `--setting-sources` (`harness.ts:149-159`), so they likely load the user's own Claude Code memory for their folder and not Hobkin's. [inferred]
 
 ## 3. What the window shows
 
@@ -57,7 +57,7 @@ Two more memories already run beside hobkin's, and they do not meet:
 - The tour says "I keep our conversation, what you told me in setup, and notes from every run" (`ui/src/features/tour/steps.ts:30-32`). [code]
 - Specs 013 and 014 say nothing of a user memory; 014 keeps "a run gets its routine's working memory" as is (`_specs/014-continuity/spec.md:35-37`). [code]
 
-So the user cannot see, correct or remove what hobkin remembers from the window, and cannot tell who added a line or when. [code]
+So the user cannot see, correct or remove what Hobkin remembers from the window, and cannot tell who added a line or when. [code]
 
 ## 4. The two references (shapes only)
 
@@ -73,7 +73,7 @@ Claude Code file memory:
 - `MEMORY.md`: one line a memory, `- [Title](file.md) — hook`; about 5 KB for about 30 files; loaded into every session. All files had an index line when checked.
 - Project and personal facts sit in one index; it is per project folder, so a personal fact saved while working in one repository is not known in another.
 
-What to take: one fact a file with a one-line description that builds the index (Claude Code); recoverable forget (pi-memory); a prompt that stays as written between checkpoints (pi-memory, and hobkin's own `prompt-parts.mjs`). What to leave: one long file cut in the middle, append-only daily logs, model-written exit summaries (cost and noise), a hand-kept index.
+What to take: one fact a file with a one-line description that builds the index (Claude Code); recoverable forget (pi-memory); a prompt that stays as written between checkpoints (pi-memory, and Hobkin's own `prompt-parts.mjs`). What to leave: one long file cut in the middle, append-only daily logs, model-written exit summaries (cost and noise), a hand-kept index.
 
 ---
 
@@ -81,7 +81,7 @@ What to take: one fact a file with a one-line description that builds the index 
 
 ### 5.1 A memory
 
-One fact, one file. The file name is the memory's name, so it can never disagree with the file. JSON front matter between `---` lines, as hobkin's routines use, so no YAML parser is needed.
+One fact, one file. The file name is the memory's name, so it can never disagree with the file. JSON front matter between `---` lines, as Hobkin's routines use, so no YAML parser is needed.
 
 ```
 <home>/memories/                      0700
@@ -117,7 +117,7 @@ Fields:
 - text: 0 to 2000 characters, plain sentences. `[[name]]` links to another memory.
 - until: optional `YYYY-MM-DD`; past it, the memory leaves the index and shows as past in the window.
 - private: optional boolean; stored under `private/`.
-- added / changed: `{ at, by }`, `by` = `{ kind: user | main | hobkin | outside | suggested, id?, title? }`, always set by hobkin from who asked, never typed by an agent.
+- added / changed: `{ at, by }`, `by` = `{ kind: user | main | hobkin | outside | suggested, id?, title? }`, always set by Hobkin from who asked, never typed by an agent.
 - source: `{ kind: chat | window | remember | suggested | moved, said?, from? }`; `said` keeps up to 300 characters of the user's own words when the memory came from them.
 - Caps: 300 memories; a file over 4 KB is skipped and named as unreadable in the window; `changes.jsonl` keeps the newest 1 MB.
 - Refused at save, with the reason: anything that looks like a secret. Reuse `SECRET_PATTERNS` from `src/cli/feedback/draft.mjs:28-38` without the email and home-path ones (refuse, do not redact).
@@ -166,7 +166,7 @@ Search: plain word search is enough to start: tens to a few hundred short files;
 
 Three verbs:
 - recall: every agent.
-- remember (save at once): the agents the user talks to. The main chat (`hobkin_remember`), durable hobkins (`hobkin_remember` on Pi, `hobkin memory add|change|forget` on CC, known by HOBKIN_TURN through `askRunning` like `hobkin tell`), the user in the window, and the user's own sessions elsewhere through `hobkin remember`, which now saves at once instead of waiting for the next message in Chat.
+- remember (save at once): the agents the user talks to. The main chat (`hobkin_remember`), durable Hobkins (`hobkin_remember` on Pi, `hobkin memory add|change|forget` on CC, known by HOBKIN_TURN through `askRunning` like `hobkin tell`), the user in the window, and the user's own sessions elsewhere through `hobkin remember`, which now saves at once instead of waiting for the next message in Chat.
 - suggest: agents the user does not talk to (routines, Work runs, session runs). Pi: `hobkin_suggest_memory`; CC: `hobkin memory suggest` (JSON on stdin). It goes into the inbox as today's `remember` entry with `from` = the run's title, and the main chat files it with the user's next message. Helpers and teams agents only read.
 
 `hobkin_remember` parameters: `{ action: add | change | forget, name, description?, text?, kind?, until?, private?, said? }`.
@@ -176,7 +176,7 @@ Three verbs:
 - Every change by an agent posts a quiet line in Chat with Undo (5.6). The main chat no longer needs to say each change in its reply; it says it when it matters.
 - Undo of add = forget; of change = the before text; of forget = restore. Refused when the memory changed since ("changed since; edit it instead").
 
-What hobkin holds today:
+What Hobkin holds today:
 - `memory.md`: read as it is, as "Right now"; `hobkin_memory` unchanged; the main chat's memory prompt now sends lasting facts to memories and keeps the list for what matters now.
 - `AGENTS.md`, profile, setup facts: unchanged; the window's Memory page points at them.
 - `hobkin remember` entries already in the inbox: heard as today.
@@ -185,8 +185,8 @@ What hobkin holds today:
 ### 5.5 Privacy
 
 - Everything stays in the home on this machine, 0600 files in a 0700 folder.
-- A memory an agent reads goes to that agent's model provider. Private means: only the main chat and durable hobkins get it, in the index and from `hobkin_recall` / `hobkin memory`; never a routine, Work run, session run, helper or teams agent, and never qmd's index. Local backups do include it, as they include the rest of the home.
-- That boundary holds in what hobkin hands out, not against an agent that reads `memories/private/` with its own shell. The prompts say to use the tool, and the folder name says private. Say so to the user; real separation needs encryption, which is out of scope.
+- A memory an agent reads goes to that agent's model provider. Private means: only the main chat and durable Hobkins get it, in the index and from `hobkin_recall` / `hobkin memory`; never a routine, Work run, session run, helper or teams agent, and never qmd's index. Local backups do include it, as they include the rest of the home.
+- That boundary holds in what Hobkin hands out, not against an agent that reads `memories/private/` with its own shell. The prompts say to use the tool, and the folder name says private. Say so to the user; real separation needs encryption, which is out of scope.
 - Secrets are refused at every door (tool, command, window) by pattern, and the rules tell agents never to try.
 
 ### 5.6 The window
@@ -195,20 +195,20 @@ A contextual screen "Memory" in the Settings group (like Integrations, Skills), 
 
 ```
 +-- Memory -------------------------------------------------- [ Add ] --+
-| What hobkin remembers for every agent it runs.        [ Search..... ] |
+| What Hobkin remembers for every agent it runs.        [ Search..... ] |
 | All 42 . About you 9 . Preferences 7 . Dates 6 . Decisions 8 .        |
 | Projects 5 . Pointers 7 . Right now 12 of 20 . Past 3                 |
 +-----------------------------------------------------------------------+
 | ABOUT YOU                                                             |
 |  Lives in Lisbon since 2025; use Portuguese sites first   [Edit] [..] |
 |  The user lives in Lisbon. For anything that depends on place ...     |
-|  From Claude Code, Nov 15 . changed by hobkin, Nov 20                 |
+|  From Claude Code, Nov 15 . changed by Hobkin, Nov 20                 |
 |                                                                       |
 |  Partner is called Ana                          private   [Edit] [..] |
 |  From you, in Chat, Nov 2                                             |
 | DATES                                                                 |
 |  Car insurance renews every March 3; bring it up two weeks before     |
-|  From hobkin, Oct 30 . links: car-insurance-quotes                    |
+|  From Hobkin, Oct 30 . links: car-insurance-quotes                    |
 | ...                                                                   |
 | RIGHT NOW (memory.md, 12 of 20)                                       |
 |  - Reply to the landlord about the deposit by Nov 28        [Edit][x] |
@@ -230,7 +230,7 @@ After Forget, the row turns into one line in place:
 
 Chat, when an agent changes one:
    Remembered from Claude Code: Lives in Lisbon; use Portuguese sites first . Undo . See
-   hobkin changed: Car insurance renews every March 3 . Undo . See
+   Hobkin changed: Car insurance renews every March 3 . Undo . See
 ```
 
 Sample data with no host: `ui/src/features/memory/sample.ts`, about 12 invented memories across every kind, one private, one past, one from each author kind, and a right-now list of 5.
@@ -263,7 +263,7 @@ export function readMemoryList(value: unknown): MemoryList // without trust, wor
 `ChatMessage.memory?: { change: string; name: string; did?: 'added' | 'changed' | 'forgot' | 'restored' }` on the quiet line; a host from before sends none and the line shows as today.
 Snapshot: `memoriesStamp?: string` (changes when any memory file or memory.md changes), so an open page reads the list again. A host from before sends none: the page reads on open only.
 
-Commands (`shared/commands/registry.ts`, runs: host, writes `outside: true` so hobkin cannot change memories through the client tool around its own):
+Commands (`shared/commands/registry.ts`, runs: host, writes `outside: true` so Hobkin cannot change memories through the client tool around its own):
 - `memory.list` -> `MemoryList`
 - `memory.save { name?, description, text?, kind, until?, private?, version? }` -> `{ saved: true, memory } | { saved: false, message }` (add when no version)
 - `memory.forget { name, version }` -> `{ change }`
@@ -274,7 +274,7 @@ Commands (`shared/commands/registry.ts`, runs: host, writes `outside: true` so h
 
 ## 6. Lanes
 
-### Lane R: runtime (hobkin)
+### Lane R: runtime (Hobkin)
 
 Files (new): `src/cli/memories.mjs` (store, rules, index, search, changes, undo), `src/cli/memory-tools.mjs` (`hobkin_recall`, `hobkin_remember`, `hobkin_suggest_memory`, handler by owner), `src/cli/memory-extension.mjs` (runs' bridge, like `schedule-extension.mjs`), `src/cli/memory-command.mjs` (`hobkin memory ...`), `src/prompts/recall-tool.md`, `remember-tool.md`, `memories.md` (the rules of 5.2).
 Files (changed): `hobkin-extension.mjs`, `bridge.mjs` (op `memories`), `rpc-session.mjs`, `pi-session.mjs`, `memory.mjs` (in-process extension sections), `prompt-parts.mjs` (kept index + since-lines), `harnesses.mjs` (load the extension for tool runs; serve bridged memory calls), `application.mjs` (`ownedHarness` passes a memory handler by owner, like `schedules`; posts change notices; `memoriesStamp`), `context.mjs`, `runner.mjs:361`, `work/director.mjs:994`, `session-jobs.mjs:130`, `runtime.mjs:1143`, `hobkins.mjs:71` and its turn message, `agent-directions-extension.mjs`, `inbox.mjs` (`remember` saves at once; suggestion entries), `main.mjs` (`memory` command, help, not in NOT_IN_A_TURN), `memory-index.mjs` (later: `memories` collection), `resource-catalog.mjs` (a `memories` part for each kind), prompts `memory.md`, `v2-runtime.md:83,85,117,167`, `durable.md:3,13`, `background.md:16,74`, `hobkin-skill.md:46,133`, `docs/guide.md:67,448`.
@@ -299,7 +299,7 @@ Order of commits: store; tools and command (nothing imports them); main chat (on
 
 ### Lane H: host and protocol (hobkin-client)
 
-Files: `host/src/backup.ts` (add `'memories'` to `OWN_AT_HOME`, line 59 on; first, before lane R's first commit, or `host/test/backup-guard.test.ts` fails as soon as hobkin's source joins `memories`), new `shared/protocol/memory.ts`, `shared/protocol/snapshot.ts` (`ChatMessage.memory`, `memoriesStamp`), `shared/commands/registry.ts` (five commands and results), new `host/src/memories.ts` (handlers importing `hobkin/src/cli/memories.mjs` the way `host/src/profile.ts` imports `profile.mjs`), `host/src/host.ts` (register). Claude Code: none needed if the runtime's prompts carry the `hobkin memory` paragraph (background.md and durable.md already serve CC runs); check `route.ts:173,213`.
+Files: `host/src/backup.ts` (add `'memories'` to `OWN_AT_HOME`, line 59 on; first, before lane R's first commit, or `host/test/backup-guard.test.ts` fails as soon as Hobkin's source joins `memories`), new `shared/protocol/memory.ts`, `shared/protocol/snapshot.ts` (`ChatMessage.memory`, `memoriesStamp`), `shared/commands/registry.ts` (five commands and results), new `host/src/memories.ts` (handlers importing `hobkin/src/cli/memories.mjs` the way `host/src/profile.ts` imports `profile.mjs`), `host/src/host.ts` (register). Claude Code: none needed if the runtime's prompts carry the `hobkin memory` paragraph (background.md and durable.md already serve CC runs); check `route.ts:173,213`.
 Tests first: `shared/test/memory-protocol.test.ts` (reader without trust: bad kinds dropped, words cut, missing fields), `host/test/memories.test.ts` (list, save, conflict by version, forget, undo, refusal words, private on a temporary home), `host/test/backup-guard.test.ts` passes, `shared/test/commands.test.ts` passes.
 Risk: whether the host passes the runtime's chat messages through with unknown fields (inferred yes; check where the snapshot's `messages` are built).
 
@@ -318,9 +318,9 @@ Only in a still render or the live window: the page's look in both themes, the e
 - A wrong memory, now everywhere: only agents the user talks to save at once; runs suggest; every change is a quiet line with Undo; the source and author are on each memory; memories are "context, not instructions" in every prompt; the user's words now win; `until` ages things out; forget is restorable for 30 days.
 - Privacy is a soft boundary against an agent's own shell (5.5).
 - A run on Claude Code can still type `hobkin remember`, which now saves at once; only its prompt stops it. A marker in every run's environment (say `HOBKIN_RUN`, set by the runtime for Pi runs and by the route for Claude Code runs) would let the command turn it into a suggestion. Worth doing in the same batch.
-- Two memories in one run: pi-memory keeps loading in hobkin's other Pi runs unless left out (choice 4).
+- Two memories in one run: pi-memory keeps loading in Hobkin's other Pi runs unless left out (choice 4).
 - The backup guard test (lane H first).
-- The installed hobkin skill in other agents' skill folders keeps the old words until reinstalled. [inferred]
+- The installed Hobkin skill in other agents' skill folders keeps the old words until reinstalled. [inferred]
 
 ## 8. Not determined
 
@@ -332,9 +332,9 @@ Only in a still render or the live window: the page's look in both themes, the e
 
 ## 9. The user's choices (default first)
 
-1. Who saves at once: the main chat, durable hobkins, the window and `hobkin remember` from their other sessions; routines, Work and session runs only suggest. (Other: every agent saves, with Undo.)
-2. Private means: only the main chat and durable hobkins. (Other: the main chat only; or only agents on the main chat's provider.)
+1. Who saves at once: the main chat, durable Hobkins, the window and `hobkin remember` from their other sessions; routines, Work and session runs only suggest. (Other: every agent saves, with Undo.)
+2. Private means: only the main chat and durable Hobkins. (Other: the main chat only; or only agents on the main chat's provider.)
 3. The 20-line right-now list: kept beside memories and shown on the page. (Other: folded in as a kind with a one-time move.)
-4. pi-memory in hobkin's runs: left out of every hobkin run once memories reach them, so each run has one memory. (Other: leave it.)
-5. Durable hobkins also get AGENTS.md with the user's name line, which they lack today. Default yes, as its own commit.
+4. pi-memory in Hobkin's runs: left out of every Hobkin run once memories reach them, so each run has one memory. (Other: leave it.)
+5. Durable Hobkins also get AGENTS.md with the user's name line, which they lack today. Default yes, as its own commit.
 6. Caps: 8 KB index for the main chat and durables, 4 KB for other runs, 300 memories.

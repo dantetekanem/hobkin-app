@@ -9,7 +9,7 @@ import { useRunChildren } from './children.ts'
 
 /**
  * An agent's helpers, drawn small beside it: their faces. On an agent's page they are rows under its input
- * (`SubagentActivity.tsx`). hobkin keeps none of their steps.
+ * (`SubagentActivity.tsx`). Hobkin keeps none of their steps.
  */
 
 /** A mark at the face's foot for how a child ended. A report is the wire's pulse come home, not a tick. */
@@ -51,7 +51,7 @@ export function ChildCluster({ runId, hue, summaryId }: { runId: string; hue: nu
   return <ChildFaces spawned={useRunChildren(runId)} hue={hue} summaryId={summaryId} />
 }
 
-/** The faces of any agents' children, run's or hobkin's own, with their sum in words under `summaryId`. */
+/** The faces of any agents' children, run's or Hobkin's own, with their sum in words under `summaryId`. */
 export function ChildFaces({ spawned: children, hue, summaryId }: { spawned: readonly RunChild[]; hue: number; summaryId?: string }) {
   const still = useStill()
   if (children.length === 0) return null

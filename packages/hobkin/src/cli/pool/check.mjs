@@ -63,10 +63,10 @@ export async function runPoolCheck(root, { machine: name, project: slug, check, 
   }
   const machines = readMachines(root);
   const machine = Object.hasOwn(machines, name) ? machines[name] : null;
-  if (!machine) return refused('unknown-machine', `No machine named ${name} is paired with this hobkin. hobkin pool lists them. Nothing was sent.`);
+  if (!machine) return refused('unknown-machine', `No machine named ${name} is paired with this Hobkin. hobkin pool lists them. Nothing was sent.`);
   if (machine.revokedAt) return refused('revoked', `${name} was revoked, so it gets nothing new. Nothing was sent.`);
   const project = typeof slug === 'string' && CHECK_PROJECT.test(slug) ? readProject(root, slug) : null;
-  if (!project) return refused('unknown-project', `hobkin knows no project named ${slug}. Nothing was sent.`);
+  if (!project) return refused('unknown-project', `Hobkin knows no project named ${slug}. Nothing was sent.`);
   const top = project.path ?? paths(root, project.slug).clone;
   const commit = commitOf(top, revision);
   const tree = commit === revision ? treeOf(top, revision) : null;
@@ -93,7 +93,7 @@ export async function runPoolCheck(root, { machine: name, project: slug, check, 
   if (!hello.ok) return answer('unreachable', { reason: `${name} could not be reached: ${hello.message} Nothing was sent.` });
   if (stranger(hello.reply)) return strangerAnswer(hello.reply);
   if (!hello.reply.ok) return workerRefused(hello.reply);
-  if (!hello.reply.paired) return refused('unpaired', `${name}'s worker no longer knows this hobkin, since it was reset or unpaired. Remove it and pair it again. Nothing was sent.`);
+  if (!hello.reply.paired) return refused('unpaired', `${name}'s worker no longer knows this Hobkin, since it was reset or unpaired. Remove it and pair it again. Nothing was sent.`);
   if (signal?.aborted) return notSent();
 
   let bundle;

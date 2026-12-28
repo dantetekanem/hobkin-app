@@ -57,7 +57,7 @@ CoalesceJoin ==
   /\ UNCHANGED <<now, inFlight, refreshStart, activeCalls, subAt, planAt, planState, cacheAt>>
 
 \* code: packages/hobkin/src/cli/work/usage-extension.mjs:110
-\* words: A live Pi session (job, durable hobkin, or main chat) records a newer OpenAI Codex reading monotonically.
+\* words: A live Pi session (job, durable Hobkin, or main chat) records a newer OpenAI Codex reading monotonically.
 PiCapture ==
   /\ now > 0
   /\ subAt < now

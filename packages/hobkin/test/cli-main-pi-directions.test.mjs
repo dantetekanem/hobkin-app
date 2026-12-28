@@ -7,7 +7,7 @@ import { initialize } from '../src/cli/config.mjs';
 import { fakePi } from './helpers/pi-session.mjs';
 
 // The main chat reads no context files of its own, so it is the one agent that would miss the user's Pi AGENTS.md. It
-// gets that file as Pi reads it, live and once, and never hobkin's AGENTS.md, which reaches it in its directions.
+// gets that file as Pi reads it, live and once, and never Hobkin's AGENTS.md, which reaches it in its directions.
 test("the main chat reads Pi's own AGENTS.md once, and no other context file", async t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-main-pi-directions-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));

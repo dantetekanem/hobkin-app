@@ -32,7 +32,7 @@ export function useFile(path: string | null): FileState {
   }, [path, hasHost, currentOwner])
 
   if (!currentOwner) return { status: 'refused', reason: 'The connected home changed. Open this file again from its source.' }
-  if (path !== null && !hasHost) return { status: 'refused', reason: 'Files open once hobkin is connected. This window is showing sample data.' }
+  if (path !== null && !hasHost) return { status: 'refused', reason: 'Files open once Hobkin is connected. This window is showing sample data.' }
   // The answer for another file is never shown for this one.
   return state.path === path ? state.value : { status: 'loading' }
 }

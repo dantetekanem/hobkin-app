@@ -16,7 +16,7 @@ const RUNS: RunSummary[] = [
   { id: 'run-2', kind: 'background', state: 'completed', title: 'Old', scheduleId: 'job.old' },
 ]
 
-/** hobkin's application as far as agents' commands go: it records what reaches each session. */
+/** Hobkin's application as far as agents' commands go: it records what reaches each session. */
 function fixture(t: TestContext, { hobkinState = 'waiting' } = {}) {
   const calls: unknown[][] = []
   const app = {
@@ -33,7 +33,7 @@ function fixture(t: TestContext, { hobkinState = 'waiting' } = {}) {
       },
     },
     hobkins: {
-      commands: async (id: string) => (id === HOBKIN ? structuredClone(COMMANDS) : Promise.reject(Error('There is no hobkin with that id.'))),
+      commands: async (id: string) => (id === HOBKIN ? structuredClone(COMMANDS) : Promise.reject(Error('There is no Hobkin with that id.'))),
       read: async () => ({ hobkin: { state: hobkinState } }),
       say: async (id: string, args: { text: string }) => {
         calls.push(['say', id, args])
@@ -56,7 +56,7 @@ test("an agent's page lists what Pi offers its own session, by name, and none wh
     { name: '/review', description: 'Review the branch', source: 'pi', count: 0 },
     { name: '/skill:humanizer', description: 'Rewrite AI-sounding text', source: 'pi', count: 0 },
   ])
-  assert.deepEqual(names(await slash.list(app, { hobkin: HOBKIN })), ['/fix-tests', '/review', '/skill:humanizer'], "hobkin's own commands are the main chat's only")
+  assert.deepEqual(names(await slash.list(app, { hobkin: HOBKIN })), ['/fix-tests', '/review', '/skill:humanizer'], "Hobkin's own commands are the main chat's only")
 
   assert.deepEqual(await slash.list(app, { run: 'run-2' }), [], 'a finished run has no session to ask')
   assert.deepEqual(await slash.list(app, { hobkin: 'ffffffff' }), [])
@@ -82,7 +82,7 @@ test("an agent's command goes to its own session as typed, and is counted with t
   assert.equal(calls.length, 2)
 })
 
-test('a durable hobkin takes a template or skill while it waits, and runs an extension command only while it works', async (t) => {
+test('a durable Hobkin takes a template or skill while it waits, and runs an extension command only while it works', async (t) => {
   const waiting = fixture(t)
   assert.deepEqual(await waiting.slash.run(waiting.app, '/skill:humanizer', 'the notes', { hobkin: HOBKIN }), { sent: { run: `hobkin:${HOBKIN}:2`, started: true } })
   await assert.rejects(waiting.slash.run(waiting.app, '/review', '', { hobkin: HOBKIN }), /runs \/review only while it works/)
@@ -104,7 +104,7 @@ const CLAUDE_LISTED = [
   { name: 'context', description: 'Show current context usage', argumentHint: '', way: 'shown' },
 ] as const
 
-/** hobkin with a durable hobkin on Claude Code, one on Pi and a run the host sent to Claude Code, and Claude Code's commands. */
+/** Hobkin with a durable Hobkin on Claude Code, one on Pi and a run the host sent to Claude Code, and Claude Code's commands. */
 function claudeFixture(t: TestContext, { hobkinState = 'waiting', engineSession = SESSION as string | null, offers = true } = {}) {
   const calls: unknown[][] = []
   const turn = hobkinState === 'working' ? `hobkin:${CLAUDE_HOBKIN}:3` : null
@@ -164,7 +164,7 @@ test("a Claude Code agent's page lists Claude Code's commands for its folder", a
   assert.deepEqual(await slash.list(app, { run: 'run-c' }), rows)
   assert.deepEqual(calls, [['list', '/work'], ['list', '/repo']])
 
-  // A hobkin on Pi and a run on Pi list what Pi offers them, and a host that offers none of Claude Code's lists none.
+  // A Hobkin on Pi and a run on Pi list what Pi offers them, and a host that offers none of Claude Code's lists none.
   assert.deepEqual(await slash.list(app, { hobkin: HOBKIN }), [])
   assert.deepEqual(await slash.list(app, { run: 'run-1' }), [])
   const none = claudeFixture(t, { offers: false })

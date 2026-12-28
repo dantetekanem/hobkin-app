@@ -49,8 +49,8 @@ const has = (row: WaitingRow, ...expected: string[]) => {
   for (const line of expected) assert.ok(said.includes(line), `"${line}" is in:\n${said.join('\n')}`)
 }
 
-test("every kind of action item is discussed by its own identity, and where it came from, as hobkin files it", () => {
-  // hobkin's decisions, by what they answer to (`answerTo.kind` in its src/cli/decisions.mjs).
+test("every kind of action item is discussed by its own identity, and where it came from, as Hobkin files it", () => {
+  // Hobkin's decisions, by what they answer to (`answerTo.kind` in its src/cli/decisions.mjs).
   has(decided({ kind: 'routine', id: 'inbox-sweep' }), 'Kind: Routine', 'Decision: d1 (routine)', 'Routine: inbox-sweep')
   has(decided({ kind: 'action', id: 'renewals' }), 'Decision: d1 (action)', 'Routine: renewals')
   has(decided({ kind: 'routines', subject: 'routine', id: 'reading-list', file: 'reading-list.md' }), 'Decision: d1 (routines)', 'Routine: reading-list', 'File: reading-list.md')
@@ -67,12 +67,12 @@ test("every kind of action item is discussed by its own identity, and where it c
     'Review: change:orchard:5e77a1',
   )
   has(decided({ kind: 'pickup', keys: ['billing-api:retry-webhooks', 'storefront:lazy-images'] }), 'Kind: What to start', 'Queue: billing-api:retry-webhooks, storefront:lazy-images')
-  // Kinds the screen calls a question keep hobkin's own record of where the answer goes.
+  // Kinds the screen calls a question keep Hobkin's own record of where the answer goes.
   has(decided({ kind: 'reminder', id: 'dentist' }), 'Kind: Question', 'Decision: d1 (reminder)', 'Filed for: {"kind":"reminder","id":"dentist"}')
   has(decided({ kind: 'chat' }), 'Decision: d1 (chat)')
   has(decided(null), 'Decision: d1')
 
-  // What hobkin keeps in its waiting list, answered here.
+  // What Hobkin keeps in its waiting list, answered here.
   const [learning] = hostRows({ waiting: { proposals: [{ id: 'a1b2c3', title: 'Keep reports short', question: 'Keep reports short?', scope: 'morning-recap' }] } })
   has(learning!, 'Learning proposal: a1b2c3', 'Question: Keep reports short?')
   const [project] = hostRows({ waiting: { asks: [{ id: 'p1', kind: 'proposal', slug: 'orchard', title: 'Take on orchard?' }] } })
@@ -86,9 +86,9 @@ test("every kind of action item is discussed by its own identity, and where it c
   const [branch] = hostRows({ waiting: { branches: [{ slug: 'storefront', item: '3fa9c1', title: 'Fix the login loop' }] } })
   has(branch!, 'Waiting entry: waiting:branches:storefront:3fa9c1, handled in Work')
 
-  // A sample has no record in hobkin, and a question put off from the sheet is known by the sheet's id.
+  // A sample has no record in Hobkin, and a question put off from the sheet is known by the sheet's id.
   const sample = waiting(sampleItems, emptyQueue).find(({ id }) => id === 'decision-orchard-offer')!
-  has(sample, 'Decision: decision-orchard-offer (merge)', 'Sample: this item is in this window only, and hobkin has no record of it.', 'Review: change:orchard:5e77a1')
+  has(sample, 'Decision: decision-orchard-offer (merge)', 'Sample: this item is in this window only, and Hobkin has no record of it.', 'Review: change:orchard:5e77a1')
   const putOff = { id: 'q7', from: 'Routine inbox-sweep', question: 'Which label?', choices: [{ value: 'a', label: 'Bills' }, { value: 'b', label: 'Receipts' }] }
   const [sheet] = waiting([], { ...emptyQueue, deferred: [putOff] })
   has(sheet!, 'Question put off from the question sheet: q7', 'From: Routine inbox-sweep', 'Choices: Bills; Receipts')
@@ -116,9 +116,9 @@ test('an item is discussed with everything its card says, and is told to stay op
     row,
     'From: Routine inbox-sweep',
     'Question: Keep the newsletter?',
-    "Choices: Unsubscribe (hobkin's pick, sure: medium); Keep it",
+    "Choices: Unsubscribe (Hobkin's pick, sure: medium); Keep it",
     'Can be undone: yes',
-    "Takes hobkin's pick by itself at: 2026-11-26T22:00:00.000Z",
+    "Takes Hobkin's pick by itself at: 2026-11-26T22:00:00.000Z",
     'Why: Nobody opened it in 9 weeks.',
     'Changed: It now comes twice a week.',
     'Filed: 2026-11-09T08:00:00.000Z',
@@ -127,7 +127,7 @@ test('an item is discussed with everything its card says, and is told to stay op
   assert.equal(checkArguments('conversation.send', { text: 'Why?', item: { id: context.id, title: context.title, body: context.body } }).ok, true)
 })
 
-test("a context longer than hobkin's command takes is cut to fit", () => {
+test("a context longer than Hobkin's command takes is cut to fit", () => {
   const long = 'A very long question. '.repeat(3000)
   const row = hostRows({ decisions: [decision('d1', null, { question: long, tldr: long })], waiting: null })[0]!
   const context = discussionOf(row)
@@ -173,7 +173,7 @@ test('r, or m as on Reports, discusses the item that has the keyboard, never whi
   assert.equal(discussesKey({ key: 'd' }, false), false)
 })
 
-test('a report of every kind is discussed by its own id, which hobkin looks up in its own list', () => {
+test('a report of every kind is discussed by its own id, which Hobkin looks up in its own list', () => {
   const sources = ['inbox-sweep', 'work.storefront.do', 'work.discover', 'work.session', 'session.claude', undefined]
   for (const scheduleId of sources) {
     replyToReport({ id: `r-${scheduleId}`, title: 'A report', body: 'Useful: one thing.', outcome: 'completed', ...(scheduleId ? { scheduleId } : {}) })

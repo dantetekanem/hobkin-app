@@ -168,7 +168,7 @@ const setSection = (sections, name, text) => {
 };
 
 /**
- * hobkin's part of the main agent's system prompt: `sections` (its directions, memory and the rest) and the persona. Where
+ * Hobkin's part of the main agent's system prompt: `sections` (its directions, memory and the rest) and the persona. Where
  * Pi gives its prompt's sections (`systemPromptOptions.sections`, Pi 1.6), they go in two of their own, `hobkin_context`
  * and `hobkin_persona`, and nothing is returned: Pi sends a section that changed as a short system message after what the
  * model already has, so the cached start of the conversation stays. A prompt returned whole replaces Pi's own, and any
@@ -192,7 +192,7 @@ export const createMemoryExtension = root => pi => {
     const sections = [
       directionsSection(readDirections(root)),
       memorySection(readMemory(root)),
-      // hobkin's memories, private ones too, when there are any (057-shared-memory).
+      // Hobkin's memories, private ones too, when there are any (057-shared-memory).
       memoryIndex(root, { private: true, maxBytes: MAIN_INDEX_BYTES, recall: 'hobkin_recall' }),
       decidedSection(readDecided(root)),
     ].filter(Boolean);

@@ -137,7 +137,7 @@ test('a send during a turn steers it', async (t) => {
   assert.equal(first.queued, false)
   await client.until((view) => view.snapshot.busy === true && model.calls.length === 1, 'the turn to start')
 
-  // The turn is running, so this one is taken into it. hobkin accepts it before the model has read it.
+  // The turn is running, so this one is taken into it. Hobkin accepts it before the model has read it.
   const steer = await client.run<{ id: string; queued: boolean }>('conversation.send', { text: 'Only weekdays' })
   assert.equal(steer.queued, true)
   assert.deepEqual(said(client.view), ['user: Plan the week'], 'the model has not read it yet')
@@ -166,11 +166,11 @@ test('interrupt returns unsent text', async (t) => {
   await client.run('conversation.send', { text: 'Only weekdays' })
   await client.run('conversation.send', { text: 'And skip Friday' })
 
-  // What hobkin had not read comes back as the user typed it, for the input to take again.
+  // What Hobkin had not read comes back as the user typed it, for the input to take again.
   assert.deepEqual(await client.run('conversation.stop'), { stopped: true, unsent: ['Only weekdays', 'And skip Friday'] })
 
   const view = await client.until((now) => now.snapshot.busy === false && now.messages.some((message) => message.role === 'system'), 'the stop to show')
-  assert.deepEqual(said(view), ['user: Plan the week', 'system: You stopped hobkin.'])
+  assert.deepEqual(said(view), ['user: Plan the week', 'system: You stopped Hobkin.'])
   assert.equal(view.snapshot.doing, null)
   assert.equal(model.calls.length, 1, 'the model never saw what was unsent')
   assert.deepEqual([...new Set(mainRuns(view).map(({ state }) => state))], ['interrupted'])
@@ -235,7 +235,7 @@ test('a send that interrupts stops the turn and starts its own at once', async (
   const sent = await client.run<{ queued: boolean; unsent?: string[] }>('conversation.send', { text: 'Plan the month instead', during: 'interrupt' })
   assert.deepEqual([sent.queued, sent.unsent], [false, ['Only weekdays']])
   const view = await client.until((now) => now.snapshot.busy === false && now.messages.at(-1)?.role === 'assistant', 'the new turn to answer')
-  assert.deepEqual(said(view), ['user: Plan the week', 'system: You stopped hobkin.', 'user: Plan the month instead', 'assistant: Reply 2'])
+  assert.deepEqual(said(view), ['user: Plan the week', 'system: You stopped Hobkin.', 'user: Plan the month instead', 'assistant: Reply 2'])
   assert.deepEqual(mainRuns(view).map(({ title, state }) => `${title}: ${state}`).sort(), ['Conversation: completed', 'Conversation: interrupted', 'Steering: interrupted'])
 })
 
@@ -257,13 +257,13 @@ test('a turn the user stopped can be continued, and only that one', async (t) =>
   // Pi cannot resume a stopped run, so Continue is the user's word, which the model reads after its cut reply.
   await client.run('conversation.continue')
   const view = await client.until((now) => now.snapshot.busy === false && now.messages.at(-1)?.role === 'assistant', 'the continued answer')
-  assert.deepEqual(said(view), ['user: Plan the week', 'system: You stopped hobkin.', 'user: Continue', 'assistant: Reply 2'])
+  assert.deepEqual(said(view), ['user: Plan the week', 'system: You stopped Hobkin.', 'user: Continue', 'assistant: Reply 2'])
   assert.equal(view.snapshot.mainStopped, null)
   assert.equal((await client.command('conversation.continue')).ok, false, 'a turn has started since')
 })
 
-test('a message about a report carries the report to hobkin', async (t) => {
-  // A report on record, as an imported one is: hobkin lists it with the rest.
+test('a message about a report carries the report to Hobkin', async (t) => {
+  // A report on record, as an imported one is: Hobkin lists it with the rest.
   const root = join(temporaryDirectory(t), 'home')
   initialize(root, { cwd: root })
   const report = { id: 'local:recap:1', title: 'Morning recap', body: 'Two builds failed overnight: checkout and billing.', at: '2026-11-09T07:00:00Z', outcome: 'imported', origin: 'legacy-state', path: '/recap.md', readState: 'read', readAt: '2026-11-09T08:00:00Z' }
@@ -276,7 +276,7 @@ test('a message about a report carries the report to hobkin', async (t) => {
   const view = await client.live()
   assert.ok((view.snapshot.reports as { id: string }[]).some(({ id }) => id === report.id))
 
-  // The same path as `r` on a report in the terminal app: hobkin puts the report ahead of the words.
+  // The same path as `r` on a report in the terminal app: Hobkin puts the report ahead of the words.
   await client.run('conversation.send', { text: 'Which one should I look at first?', report: report.id })
   const replied = await client.until((now) => now.snapshot.busy === false && now.messages.length === 2, 'the reply')
   assert.equal(prompts.length, 1)
@@ -293,6 +293,6 @@ test('a message about a report carries the report to hobkin', async (t) => {
   // A report that is not on record is refused, and nothing is sent.
   const gone = await client.command('conversation.send', { text: 'And this one?', report: 'nowhere' })
   assert.equal(!gone.ok && gone.error.code, 'unavailable')
-  assert.match(!gone.ok ? gone.error.message : '', /report is not in hobkin's list/)
+  assert.match(!gone.ok ? gone.error.message : '', /report is not in Hobkin's list/)
   assert.equal(prompts.length, 1)
 })

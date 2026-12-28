@@ -63,7 +63,7 @@ Repo: ~/Poetry/hobkin-client at 991828c. Paths relative to it unless absolute.
   "... nothing the scan could find calls X." (route for .rb/.erb..., "entry point" otherwise).
 - host-tree.ts:69-73: a code host's own review tree is sparse-checked-out to the changed folders only, so callers
   and tests in other folders are not on disk for the scans or the proof (`existsSync` filters, pipeline.ts:594).
-- vicinity-scan.ts header: for a hobkin change, unchanged files are read in the project's own folder (working copy),
+- vicinity-scan.ts header: for a Hobkin change, unchanged files are read in the project's own folder (working copy),
   not at head.
 
 #### Real run: this repository, agentic-search 1 call deep (packs in this folder: pack-prepare, pack-seat)

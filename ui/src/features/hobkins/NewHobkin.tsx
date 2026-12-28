@@ -51,14 +51,14 @@ import {
 import { choiceOnTab, openingFocus, startTakesKeyboard } from './sheet-keyboard.ts'
 import { useNewHobkin, type SheetPrompt } from './store.ts'
 
-/** A hue for the durable hobkin the explanation shows. Any other than hobkin's own yellow. */
+/** A hue for the durable Hobkin the explanation shows. Any other than Hobkin's own yellow. */
 const WORKER_HUE = 200
 
 /**
- * The New hobkin sheet, opened by Command+N from any screen (`034-durable-hobkins`). The first time it explains how a
- * durable hobkin differs from the main one, and one button goes on to the form. Afterwards it opens on the form with the
+ * The New Hobkin sheet, opened by Command+N from any screen (`034-durable-hobkins`). The first time it explains how a
+ * durable Hobkin differs from the main one, and one button goes on to the form. Afterwards it opens on the form with the
  * last folder and model selected and the keyboard on Start, so Command+N and Enter start one. Start
- * runs `hobkin.start` and opens the new hobkin's page with the keyboard in its talk box, where its first message goes. From
+ * runs `hobkin.start` and opens the new Hobkin's page with the keyboard in its talk box, where its first message goes. From
  * the full prompt editor (Shift+Control+Enter) the sheet carries the prompt, and Start sends it as that first message. It
  * takes Tab and Shift+Tab on Start to cycle models and modes without launching one.
  */
@@ -68,7 +68,7 @@ export function NewHobkin() {
   const first = useRef<HTMLButtonElement | null>(null)
   const popup = useRef<HTMLDivElement | null>(null)
   /**
-   * The hobkin this sheet started, kept until the sheet opens again. Once the sheet has gone the keyboard goes to its talk
+   * The Hobkin this sheet started, kept until the sheet opens again. Once the sheet has gone the keyboard goes to its talk
    * box instead of back where it was. Base UI asks where focus returns only after the close has completed, so this is never
    * cleared on the way out: the main input would take the keyboard back, and that closes any agent's page.
    */
@@ -90,7 +90,7 @@ export function NewHobkin() {
           if (document.activeElement === document.body) focusInput()
           return
         }
-        // The sheet leaves the page after this, with the keyboard inside it. On the next frame it has gone: the hobkin's
+        // The sheet leaves the page after this, with the keyboard inside it. On the next frame it has gone: the Hobkin's
         // page is there again, if anything closed it, and its talk box takes the keyboard.
         requestAnimationFrame(() => {
           if (started.current !== id) return
@@ -159,24 +159,24 @@ function Sheet({ first, onStarted }: { first: RefObject<HTMLButtonElement | null
   )
 }
 
-/** How a durable hobkin differs from the main one, in plain words. */
+/** How a durable Hobkin differs from the main one, in plain words. */
 function Intro({ first, onOn }: { first: RefObject<HTMLButtonElement | null>; onOn: () => void }) {
   return (
     <div className="flex flex-col gap-6 p-8">
       <div>
-        <Dialog.Title className="font-heading text-[24px] leading-tight font-semibold tracking-[-0.022em]">A hobkin of your own</Dialog.Title>
-        <Dialog.Description className="mt-1.5 text-[14px] text-muted-foreground">Command+N starts one. Here is how it differs from the main hobkin.</Dialog.Description>
+        <Dialog.Title className="font-heading text-[24px] leading-tight font-semibold tracking-[-0.022em]">A Hobkin of your own</Dialog.Title>
+        <Dialog.Description className="mt-1.5 text-[14px] text-muted-foreground">Command+N starts one. Here is how it differs from the main Hobkin.</Dialog.Description>
       </div>
       <ul className="flex flex-col gap-4">
-        <Point face={<Hob mood="idle" size={40} stage="var(--background)" />} title="The main hobkin">
+        <Point face={<Hob mood="idle" size={40} stage="var(--background)" />} title="The main Hobkin">
           Your companion. It remembers, plans and hands work to agents.
         </Point>
-        <Point face={<AgentHood hue={WORKER_HUE} size={34} mood="working" />} title="A durable hobkin">
+        <Point face={<AgentHood hue={WORKER_HUE} size={34} mood="working" />} title="A durable Hobkin">
           A worker you talk to directly, in one folder. It keeps its conversation until you end it, and it is still there after a
           restart.
         </Point>
         <Point face={<AgentHood hue={WORKER_HUE} size={34} mood="idle" working={false} />} title="When it waits">
-          The agents list marks one that has stopped and is waiting for you. Its conversation stays with it: the main hobkin
+          The agents list marks one that has stopped and is waiting for you. Its conversation stays with it: the main Hobkin
           does not see it.
         </Point>
       </ul>
@@ -372,7 +372,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
 
   const status = problem ?? (
     !exact ? 'The prepared Autoresearch target is no longer available. Close and prepare again.' :
-    !connected ? 'hobkin is not connected, so nothing can start.' :
+    !connected ? 'Hobkin is not connected, so nothing can start.' :
     awaitingFolder ? 'Reading the saved folder…' :
     claudeMissing ? 'Claude Code is not installed.' :
     antigravityMissing ? 'Antigravity CLI is not installed.' :
@@ -430,7 +430,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
     >
       <header className="flex items-start gap-4 px-7 pt-7">
         <div className="min-w-0 flex-1">
-          <Dialog.Title className="font-heading text-[24px] leading-tight font-semibold tracking-[-0.022em]">New hobkin{!needsWorker && ` on ${destination}`}</Dialog.Title>
+          <Dialog.Title className="font-heading text-[24px] leading-tight font-semibold tracking-[-0.022em]">New Hobkin{!needsWorker && ` on ${destination}`}</Dialog.Title>
           <Dialog.Description className="mt-1 text-[14px] text-muted-foreground">A worker you talk to directly. It keeps its conversation until you end it.</Dialog.Description>
         </div>
         <button

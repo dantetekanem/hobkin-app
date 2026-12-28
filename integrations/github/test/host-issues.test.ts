@@ -14,16 +14,16 @@ import { temporaryDirectory } from '../../../host/test/support.ts'
 import { issueWorkReader } from '../host/issues.ts'
 import { partFor, run, takes } from './host-support.ts'
 
-// Add to queue, through the GitHub part with a fake context: gh is always the test's and hobkin's application a stand-in.
+// Add to queue, through the GitHub part with a fake context: gh is always the test's and Hobkin's application a stand-in.
 
-/** Stands in for hobkin's application: it writes down every work action it is asked for, and answers as told. */
+/** Stands in for Hobkin's application: it writes down every work action it is asked for, and answers as told. */
 function fakeHobkin(answers: Record<string, (...args: unknown[]) => unknown> = {}) {
   const calls: unknown[][] = []
   const app: WorkApp = {
     workAction: async (...args: unknown[]) => {
       calls.push(args)
       const answer = answers[String(args[0])]
-      return answer ? answer(...args.slice(1)) : { ok: true, message: `hobkin did ${String(args[0])}.` }
+      return answer ? answer(...args.slice(1)) : { ok: true, message: `Hobkin did ${String(args[0])}.` }
     },
     refresh: async () => {
       calls.push(['refresh'])
@@ -61,7 +61,7 @@ const ISSUE = { number: 12, title: 'Login fails after a password reset', body: '
 
 const messageOf = (outcome: CommandOutcome): string => (outcome.ok ? (outcome.value as { message: string }).message : assert.fail(outcome.error.message))
 
-test("Add to queue finds the project whose repository the issue is in, reads the issue through gh and hands it to hobkin's own issue action", async (t) => {
+test("Add to queue finds the project whose repository the issue is in, reads the issue through gh and hands it to Hobkin's own issue action", async (t) => {
   const { root, slug } = homeWithProject(t)
   const said = 'Added "Login fails after a password reset" from Acme/Web#12 to web as 3fa9c1. It goes first in the queue, after anything picked before it.'
   const { app, calls } = fakeHobkin({ issue: () => ({ ok: true, message: said }) })
@@ -76,7 +76,7 @@ test("Add to queue finds the project whose repository the issue is in, reads the
   ])
 })
 
-test('what the host hands hobkin is what hobkin files: once, as a fix for a bug label, first in the queue', async (t) => {
+test('what the host hands Hobkin is what Hobkin files: once, as a fix for a bug label, first in the queue', async (t) => {
   const { root, slug } = homeWithProject(t)
   const { app } = fakeHobkin({ issue: (project, value) => addIssue(root, String(project), value as Parameters<typeof addIssue>[2]) })
   const handlers = (await partFor({ app, root, gh: fakeGh(answered(ISSUE)).gh }))
@@ -90,7 +90,7 @@ test('what the host hands hobkin is what hobkin files: once, as a fix for a bug 
   assert.deepEqual(items.map(({ kind, title }) => [kind, title]), [['fix', 'Login fails after a password reset']])
 })
 
-test('Work on it again hands hobkin the issue with again, and hobkin files a follow-up once the work before it is finished, never while it is open', async (t) => {
+test('Work on it again hands Hobkin the issue with again, and Hobkin files a follow-up once the work before it is finished, never while it is open', async (t) => {
   const { root, slug } = homeWithProject(t)
   const { app, calls } = fakeHobkin({ issue: (project, value) => addIssue(root, String(project), value as Parameters<typeof addIssue>[2]) })
   const handlers = await partFor({ app, root, gh: fakeGh(answered(ISSUE)).gh })
@@ -102,25 +102,25 @@ test('Work on it again hands hobkin the issue with again, and hobkin files a fol
   const followUp = messageOf(await run(handlers, 'github.issue.add', { repo: 'acme/web', number: 12, again: true }))
 
   const againHandedOn = calls.map(([, , value]) => (value as { again?: unknown }).again)
-  assert.deepEqual(againHandedOn, [undefined, true, true], 'the host passes again on to hobkin, only when the user asked for it')
+  assert.deepEqual(againHandedOn, [undefined, true, true], 'the host passes again on to Hobkin, only when the user asked for it')
   assert.match(whileOpen, /^acme\/web#12 is still in work on web as [0-9a-f]{6}, open\. Nothing changed\.$/)
   assert.match(followUp, /^Added a follow-up on acme\/web#12 to web as [0-9a-f]{6}\. It goes first in the queue/)
   const items = (await runWorkCommand(root, ['items', slug])) as { title: string }[]
   assert.deepEqual(items.map(({ title }) => title).toSorted(), ['Follow-up: Login fails after a password reset', 'Login fails after a password reset'])
 })
 
-test('with no hobkin project for the repository, Add to queue is refused with the reason, and neither gh nor hobkin is asked', async (t) => {
+test('with no Hobkin project for the repository, Add to queue is refused with the reason, and neither gh nor Hobkin is asked', async (t) => {
   const { root } = homeWithProject(t)
   const { app, calls } = fakeHobkin()
   const { gh, asked } = fakeGh(answered(ISSUE))
 
   const result = await run(await partFor({ app, root, gh }), 'github.issue.add', { repo: 'acme/elsewhere', number: 3 })
 
-  assert.deepEqual(result, { ok: false, error: { code: 'unavailable', message: 'No hobkin project is github.com/acme/elsewhere. Add it on the Work screen first.' } })
+  assert.deepEqual(result, { ok: false, error: { code: 'unavailable', message: 'No Hobkin project is github.com/acme/elsewhere. Add it on the Work screen first.' } })
   assert.deepEqual([asked, calls], [[], []])
 })
 
-test('a host that never runs gh refuses, a gh that cannot read the issue says why, and hobkin is asked nothing', async (t) => {
+test('a host that never runs gh refuses, a gh that cannot read the issue says why, and Hobkin is asked nothing', async (t) => {
   const { root } = homeWithProject(t)
   const { app, calls } = fakeHobkin()
   const add = async (gh?: GhCall) => run(await partFor({ app, root, gh }), 'github.issue.add', { repo: 'acme/web', number: 12 })
@@ -147,12 +147,12 @@ const listed = (number: number): GitHubIssue => ({
   repo: 'acme/web', number, title: `Issue ${number}`, labels: [], updatedAt: '2026-11-12T10:00:00Z', url: `https://github.com/acme/web/issues/${number}`, assigned: true, authored: false,
 })
 
-test("each issue on the GitHub page carries the hobkin work filed for it, read from hobkin's items once each time GitHub's lists or hobkin's work change", async (t) => {
+test("each issue on the GitHub page carries the Hobkin work filed for it, read from Hobkin's items once each time GitHub's lists or Hobkin's work change", async (t) => {
   const { root, slug } = homeWithProject(t)
   const { id } = addIssue(root, slug, { repo: 'acme/web', number: 12, title: 'Issue 12' })
   const github: GitHubState = { ...GITHUB_UNKNOWN, connection: 'connected', issues: [listed(12), listed(13)] }
   const withWork = issueWorkReader(() => root)
-  const work = { from: 'the snapshot hobkin refreshed last' }
+  const work = { from: 'the snapshot Hobkin refreshed last' }
 
   const read = withWork(github, work)
 
@@ -163,16 +163,16 @@ test("each issue on the GitHub page carries the hobkin work filed for it, read f
   assert.equal(withWork(github, work), read, 'nothing changed, so nothing is read again')
 
   await runWorkCommand(root, ['done', slug, id])
-  assert.equal(withWork(github, work).issues[0]!.work?.state, 'open', "hobkin's work is the same, so its items are not read again")
+  assert.equal(withWork(github, work).issues[0]!.work?.state, 'open', "Hobkin's work is the same, so its items are not read again")
   assert.equal(withWork(github, { from: 'a newer refresh' }).issues[0]!.work?.state, 'done')
-  assert.equal(withWork(github, null), github, "without hobkin's work, as before hobkin opens, the issues go as they are")
-  assert.equal(issueWorkReader(() => { throw new Error('hobkin is still starting.') })(github, work), github, 'and a home that cannot be read changes nothing')
+  assert.equal(withWork(github, null), github, "without Hobkin's work, as before Hobkin opens, the issues go as they are")
+  assert.equal(issueWorkReader(() => { throw new Error('Hobkin is still starting.') })(github, work), github, 'and a home that cannot be read changes nothing')
 })
 
 test("an issue whose work merged on a project that deploys carries where that deploy stands, which is why GitHub still lists it open", (t) => {
   const { root, slug } = homeWithProject(t)
   const { id } = addIssue(root, slug, { repo: 'acme/web', number: 12, title: 'Issue 12' })
-  // As hobkin's deploys.mjs marks a merge on a project that deploys.
+  // As Hobkin's deploys.mjs marks a merge on a project that deploys.
   updateItem(root, slug, id, { state: 'merged', pr: 'https://github.com/acme/web/pull/40', deploy: { state: 'waiting', at: '2026-11-24T02:04:14Z' } })
   const github: GitHubState = { ...GITHUB_UNKNOWN, connection: 'connected', issues: [listed(12)] }
 

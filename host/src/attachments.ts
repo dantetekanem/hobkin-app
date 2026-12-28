@@ -7,11 +7,11 @@ export interface AttachedImage {
   id: string
   name: string
   mimeType: string
-  /** Something hobkin did to the image that the user should know, such as shrinking it. */
+  /** Something Hobkin did to the image that the user should know, such as shrinking it. */
   notice?: string
 }
 
-/** An image hobkin holds, and the agent whose message it is for. None for hobkin's own conversation. */
+/** An image Hobkin holds, and the agent whose message it is for. None for Hobkin's own conversation. */
 interface Pending {
   handle: ImageHandle
   agent: string | undefined
@@ -20,9 +20,9 @@ interface Pending {
 const megabytes = (bytes: number) => Math.round(bytes / (1024 * 1024))
 
 /**
- * Images attached to the messages being written: hobkin's own, and each agent's. hobkin takes an image from the
+ * Images attached to the messages being written: Hobkin's own, and each agent's. Hobkin takes an image from the
  * clipboard, checks it, shrinks it and keeps it as a private file until the message goes. Here the UI sends the bytes,
- * and this stands where hobkin expects the clipboard, so every one of hobkin's own checks still applies and hobkin
+ * and this stands where Hobkin expects the clipboard, so every one of Hobkin's own checks still applies and Hobkin
  * needs no change.
  */
 export class Attachments {
@@ -30,16 +30,16 @@ export class Attachments {
   private upload: Buffer | null = null
   private turn: Promise<unknown> = Promise.resolve()
 
-  /** What hobkin reads in place of the system clipboard: the image the UI sent, and no file or text. */
+  /** What Hobkin reads in place of the system clipboard: the image the UI sent, and no file or text. */
   readonly clipboard = {
     getImage: async () => this.upload,
     getText: async () => '',
   }
 
   /**
-   * Hands one image to hobkin. One at a time, because hobkin reads its clipboard once per paste. `agent` names the
+   * Hands one image to Hobkin. One at a time, because Hobkin reads its clipboard once per paste. `agent` names the
    * agent the message is for: its images count against that message alone, and the agent's model takes them, so
-   * what hobkin's own model can see does not matter.
+   * what Hobkin's own model can see does not matter.
    */
   attach(app: HobkinApplication, limits: ImageLimits, { name, bytes, agent }: { name: string; bytes: Buffer; agent?: string }): Promise<AttachedImage> {
     const attached = this.turn.then(async () => {
@@ -49,7 +49,7 @@ export class Attachments {
       this.upload = bytes
       try {
         const { image, notice } = await (agent === undefined ? app.pasteImage() : app.pastedImages.paste())
-        // With no image back, the notice is hobkin's reason for refusing it.
+        // With no image back, the notice is Hobkin's reason for refusing it.
         if (!image) throw Error(notice ?? 'That image cannot be attached.')
         const id = randomUUID()
         this.pending.set(id, { handle: { file: image.file, mimeType: image.mimeType }, agent })
@@ -62,7 +62,7 @@ export class Attachments {
     return attached
   }
 
-  /** Takes an image back out of the draft. hobkin deletes its file. */
+  /** Takes an image back out of the draft. Hobkin deletes its file. */
   detach(app: HobkinApplication, id: string): void {
     const pending = this.pending.get(id)
     if (!pending) throw Error('That image is not attached any more.')
@@ -70,7 +70,7 @@ export class Attachments {
     app.dropImages([pending.handle])
   }
 
-  /** The images to send, in the order asked. They stay attached until hobkin has taken the message. */
+  /** The images to send, in the order asked. They stay attached until Hobkin has taken the message. */
   handles(ids: readonly string[]): ImageHandle[] {
     return ids.map((id) => {
       const pending = this.pending.get(id)
@@ -79,7 +79,7 @@ export class Attachments {
     })
   }
 
-  /** hobkin took the message and the images with it. */
+  /** Hobkin took the message and the images with it. */
   sent(ids: readonly string[]): void {
     for (const id of ids) this.pending.delete(id)
   }
@@ -93,9 +93,9 @@ export class Attachments {
 export interface AgentImages {
   /** The images as Pi takes them, in the order asked. Throws when one is not attached any more. */
   contents(ids: readonly string[]): ImageContent[]
-  /** The agent has them: they leave the draft, and hobkin deletes their files. */
+  /** The agent has them: they leave the draft, and Hobkin deletes their files. */
   given(ids: readonly string[]): void
-  /** hobkin's words for a message of pictures alone, since a turn needs words. */
+  /** Hobkin's words for a message of pictures alone, since a turn needs words. */
   wordsAlone(): string
 }
 

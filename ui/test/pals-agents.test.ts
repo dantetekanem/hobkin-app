@@ -22,7 +22,7 @@ test('an agent on Claude Code gets the crab pal, and one on Pi or from an older 
   assert.equal(agentsFrom(snapshot, { includeEnded: true })[0]!.onClaudeCode, true, 'a finished run keeps it on its page')
 })
 
-test('a durable hobkin on Claude Code gets the crab pal, and one on a tier or a Pi model gets none', () => {
+test('a durable Hobkin on Claude Code gets the crab pal, and one on a tier or a Pi model gets none', () => {
   const hobkin = (id: string, engine: HobkinSummary['engine']): HobkinSummary => ({
     id,
     title: 'Tidy the docs',

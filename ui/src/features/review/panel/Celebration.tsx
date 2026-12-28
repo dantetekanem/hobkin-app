@@ -36,7 +36,7 @@ export function celebrate({ kind, message }: { kind: 'tada' | 'done'; title?: st
 /**
  * "Merged!" in gold, large, on a dark flat band across the whole width of the window, a little taller than the word
  * (the user, 2026-11-12: "a flat line covering all the width with a small gap in height, opening from the center and
- * moving! animation is critical in hobkin"). The band opens from the middle outwards, the word comes at the screen and
+ * moving! animation is critical in Hobkin"). The band opens from the middle outwards, the word comes at the screen and
  * lands on it with a splat, springs back and settles as a tada does, with a flash where it hit (the user, 2026-11-13:
  * "it should also splat and get back to the screen, like a tada animated and with shine"), a light runs across the
  * gold, and then all of it fades away together. It is fixed over the window, so nothing on the page moves, and it

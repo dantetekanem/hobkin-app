@@ -51,7 +51,7 @@ function machineOf({ name, files, model } = {}) {
 }
 
 /**
- * What one state-machines look found, replacing the last list. `tlc` is hobkin's own word on whether the tools were found, never the look's.
+ * What one state-machines look found, replacing the last list. `tlc` is Hobkin's own word on whether the tools were found, never the look's.
  * An empty list says the look found no machine.
  */
 export function recordMachines(root, slug, report, { tlc, now = Date.now() } = {}) {

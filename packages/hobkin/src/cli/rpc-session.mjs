@@ -131,7 +131,7 @@ export class PiRpcSession {
       this.#childClosed = true;
       this.#browserGuidance = null;
       this.open = null;
-      // An exit hobkin asked for, by closing or quitting, does not stop the chat.
+      // An exit Hobkin asked for, by closing or quitting, does not stop the chat.
       this.exit.resolve(this.disposed || this.ending ? null : error);
     });
   }
@@ -446,7 +446,7 @@ export async function openRpcSession(
   }
   // Memory, decisions and the user's directions stay in the prompt as last written (`prompt-parts.mjs`), so a change in
   // them, such as an edit to AGENTS.md, does not send the whole conversation uncached: what changed goes as a note with
-  // the next message. hobkin's memories go the same way: an index as first written, and what changed as a note
+  // the next message. Hobkin's memories go the same way: an index as first written, and what changed as a note
   // (057-shared-memory). The persona is read each turn: the user changes it on purpose, and rarely.
   const kept = keptPrompt({
     memory: () => readMemory(root),
@@ -485,7 +485,7 @@ export async function openRpcSession(
       modelRuntime: () => session.modelCatalog(),
       apply: change => session.apply(change),
     })),
-    // The schedules the main agent keeps for itself, which hobkin runs and wakes it for (056-agent-schedules).
+    // The schedules the main agent keeps for itself, which Hobkin runs and wakes it for (056-agent-schedules).
     ...agentScheduleTools(agentSchedules),
     // The memories it reads and saves, as the main chat (057-shared-memory).
     ...mainMemoryTools(memoryKeeper ?? memoryHandler(root, { kind: 'main' })),

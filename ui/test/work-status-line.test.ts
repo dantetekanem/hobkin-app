@@ -32,7 +32,7 @@ test('while nothing holds work mode, the line says when the next change starts a
   assert.equal(statusLine({ ...base, outlook: { startedToday: 0, moreToday: 1, nextAt: at(9, 5, 22) } }, NOW).text, sentence(`Next change starts tomorrow at ${clockTime(Date.parse(at(9, 5, 22)))}`))
 })
 
-test("the line names the one thing that holds work mode in hobkin's words, with the control that changes it", () => {
+test("the line names the one thing that holds work mode in Hobkin's words, with the control that changes it", () => {
   const off = statusLine({ ...held('off', 'Work mode is off, so nothing starts by itself.'), enabled: false }, NOW)
   assert.deepEqual([off.tone, off.text, off.control], ['off', 'Work mode is off, so nothing starts by itself.', { label: 'Turn on', act: { do: 'mode-on' } }])
 
@@ -41,7 +41,7 @@ test("the line names the one thing that holds work mode in hobkin's words, with 
   assert.equal(tokens.text, "100M of today's 100M tokens are used, so nothing new starts until midnight.")
   assert.deepEqual(tokens.control, { label: 'Raise tokens a day', act: { do: 'sheet', at: 'dailyTokens' } })
 
-  // hobkin asked to add today's amount again: the line answers that request.
+  // Hobkin asked to add today's amount again: the line answers that request.
   const asked = statusLine({ ...held('tokens', "100M of today's 100M tokens are used, so nothing new starts until midnight.", at(24)), allowance: { at: '2026-11-21T18:10:00.000Z', limit: 100_000_000, proposed: 200_000_000, used: 100_000_000 } }, NOW)
   assert.deepEqual(asked.control, { label: "Add today's amount again", act: { do: 'allowance', at: '2026-11-21T18:10:00.000Z' } })
 
@@ -53,7 +53,7 @@ test("the line names the one thing that holds work mode in hobkin's words, with 
     ['auto-pick-off', 'Auto-pick is off, so only what you start runs.', { label: 'Turn on', act: { do: 'workload', change: { autoPick: true } } }],
     ['agents-busy', 'All 2 agents are busy, so the next start waits for one to finish.', { label: 'More agents', act: { do: 'sheet', at: 'agents' } }],
     ['usage-limit', 'A usage limit holds new work until 15:30.', null],
-    // Turning work mode on ends a pause by hand (hobkin's startWork), so the line offers it; nothing the window sends ends the rest.
+    // Turning work mode on ends a pause by hand (Hobkin's startWork), so the line offers it; nothing the window sends ends the rest.
     ['paused', 'Paused by hand, so nothing new starts until work mode resumes.', { label: 'Resume', act: { do: 'mode-on' } }],
     ['paused', 'Every project with work queued is paused.', null],
     ['nothing-queued', 'Nothing is queued, so nothing starts.', null],

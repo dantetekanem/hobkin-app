@@ -60,7 +60,7 @@ export const THEME_PARTS: Readonly<Record<string, Part>> = {
   composer: {
     selector: '[data-part="composer"]',
     states: { focus: ':focus-within' },
-    description: 'The box the user writes to hobkin in.',
+    description: 'The box the user writes to Hobkin in.',
   },
   message: {
     selector: '[data-part="message"]',
@@ -68,7 +68,7 @@ export const THEME_PARTS: Readonly<Record<string, Part>> = {
       user: '[data-part="message"][data-role="user"]',
       hobkin: '[data-part="message"][data-role="hobkin"]',
     },
-    description: "A message's text in the chat: the user's own in a bubble, hobkin's beside it.",
+    description: "A message's text in the chat: the user's own in a bubble, Hobkin's beside it.",
   },
   card: {
     selector: '[data-part="card"]',

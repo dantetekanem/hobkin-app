@@ -19,7 +19,7 @@ export const ROW = 44.75
 /** The most rows the list mounts at once at its usual height. */
 export const MOST_ROWS = 6
 
-/** The list's two groups and the height of a row: the durable hobkins first, then the agents that come and go under their header. */
+/** The list's two groups and the height of a row: the durable Hobkins first, then the agents that come and go under their header. */
 export interface DockShape {
   durable: number
   others: number
@@ -28,7 +28,7 @@ export interface DockShape {
   tall: number
 }
 
-/** Where the agents that come and go start: past the durable hobkins, the line and their header, when those show. */
+/** Where the agents that come and go start: past the durable Hobkins, the line and their header, when those show. */
 const othersFrom = ({ durable, others, row }: DockShape) => durable * row + (others ? GROUP_HEAD + (durable ? GROUP_LINE : 0) : 0)
 
 /** The tops of the line between the groups and of the others' header. Null for what does not show. */
@@ -38,7 +38,7 @@ export function headsOf(shape: DockShape): { line: number | null; head: number |
   return { line, head: shape.durable * shape.row + (line === null ? 0 : GROUP_LINE) }
 }
 
-/** The top of row `index`, counting the durable hobkins and then the others as one walk. */
+/** The top of row `index`, counting the durable Hobkins and then the others as one walk. */
 export function rowTop(shape: DockShape, index: number): number {
   return index < shape.durable ? index * shape.row : othersFrom(shape) + (index - shape.durable) * shape.row
 }
@@ -122,7 +122,7 @@ export function stepped(current: number, key: 'ArrowUp' | 'ArrowDown', count: nu
 
 /**
  * The agent the list brings to the middle: the one on the canvas, once the list has it. An agent opened at once, as a
- * new hobkin is, reaches the list a moment later, and is followed then. Its place changing is no reason to follow it again.
+ * new Hobkin is, reaches the list a moment later, and is followed then. Its place changing is no reason to follow it again.
  */
 export function followedAgent(onAgent: boolean, openAgent: string | null, agents: readonly { id: string }[]): string | null {
   return onAgent && openAgent !== null && agents.some((agent) => agent.id === openAgent) ? openAgent : null

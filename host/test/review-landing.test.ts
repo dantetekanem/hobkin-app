@@ -16,7 +16,7 @@ import { temporaryDirectory } from './support.ts'
 const ID = 'change:shop:f07742'
 const BRANCH = 'hobkin/f07742-round-the-total'
 
-/** A project with main and a finished hobkin branch, which main can move past, as it does while a change waits for its yes. */
+/** A project with main and a finished Hobkin branch, which main can move past, as it does while a change waits for its yes. */
 function project(t: TestContext) {
   const repo = join(temporaryDirectory(t), 'shop')
   mkdirSync(repo)
@@ -39,7 +39,7 @@ function project(t: TestContext) {
     const sha = conflicting ? commit('src/total.js', 'export const total = (a, b) => Math.floor(a + b)\n', 'Floor the total') : commit('README.md', 'Shop\n', 'Readme')
     return sha
   }
-  /** The branch rebased onto main, as hobkin's refresh does: the same change on a newer base. */
+  /** The branch rebased onto main, as Hobkin's refresh does: the same change on a newer base. */
   const rebase = () => {
     git('checkout', '--quiet', BRANCH)
     git('rebase', '--quiet', 'main')
@@ -56,12 +56,12 @@ function project(t: TestContext) {
   return { repo, git, commit, reviewed, moveMain, rebase, addToBranch }
 }
 
-/** Reviews over that project, with hobkin's card and records faked: what its work actions were asked is written down. */
-async function seat(t: TestContext, { landing = 'refreshMerge' as ChangeCard['landing'], pr = null as string | null, reply = (action: unknown): unknown => ({ message: `hobkin did ${String(action)}.` }) } = {}) {
+/** Reviews over that project, with Hobkin's card and records faked: what its work actions were asked is written down. */
+async function seat(t: TestContext, { landing = 'refreshMerge' as ChangeCard['landing'], pr = null as string | null, reply = (action: unknown): unknown => ({ message: `Hobkin did ${String(action)}.` }) } = {}) {
   const fixture = project(t)
   let current = fixture.reviewed
   let landed: ReviewLanding | null = null
-  // A merged change leaves the Work screen's finished list: hobkin has no card for it any more.
+  // A merged change leaves the Work screen's finished list: Hobkin has no card for it any more.
   const listed = () => landed?.state !== 'merged'
   const actions: unknown[][] = []
   const reviews = new Reviews({
@@ -76,7 +76,7 @@ async function seat(t: TestContext, { landing = 'refreshMerge' as ChangeCard['la
         return reply(args[0])
       },
     }),
-    // The card says what hobkin last weighed: refresh and merge for a branch behind main, as it did in the loop.
+    // The card says what Hobkin last weighed: refresh and merge for a branch behind main, as it did in the loop.
     card: () => (listed() ? { landing, yes: landing === 'refreshMerge' ? 'Refresh and merge it' : 'Merge it', branch: BRANCH, pr } : null),
     head: () => (listed() ? current : null),
     landing: () => landed,
@@ -90,14 +90,14 @@ async function seat(t: TestContext, { landing = 'refreshMerge' as ChangeCard['la
 }
 
 test('approve and merge merges a branch that merges cleanly straight away, whatever its card says, and offers a separate update for a real conflict', async (t) => {
-  // Behind main, with no conflict: hobkin's card would refresh it first. The yes merges it.
+  // Behind main, with no conflict: Hobkin's card would refresh it first. The yes merges it.
   const behind = await seat(t)
   const behindTip = behind.moveMain()
   const short = behind.reviewed.slice(0, 7)
   const preview = await behind.reviews.preview(ID, 'approve-merge', '', behind.reviewed)
   assert.deepEqual(preview.lines, ['Merge it into main on this machine, with a merge commit. Nothing is pushed.', `At commit ${short}, the one this review was built from.`])
-  assert.deepEqual(behind.actions, [], 'a preview asks hobkin nothing')
-  assert.deepEqual(await behind.reviews.verdict(ID, 'approve-merge', '', preview.confirm, behind.reviewed), { message: 'hobkin did merge.' })
+  assert.deepEqual(behind.actions, [], 'a preview asks Hobkin nothing')
+  assert.deepEqual(await behind.reviews.verdict(ID, 'approve-merge', '', preview.confirm, behind.reviewed), { message: 'Hobkin did merge.' })
   assert.deepEqual(behind.actions, [['merge', 'shop', 'f07742', { head: behind.reviewed, expectedTip: behindTip }]])
 
   // Main has not moved: it fast-forwards.
@@ -213,7 +213,7 @@ test("an exact merge, as a review's own agent asks it, lands only the reviewed c
   await assert.rejects(grown.reviews.preview(ID, 'approve-merge', '', grown.reviewed, true), new RegExp(`Nothing was merged: its branch moved to ${after.slice(0, 7)} after its review at ${grown.reviewed.slice(0, 7)}\\.`))
   assert.deepEqual(grown.actions, [])
 
-  // It moved while the user was confirming: refused at the yes, before hobkin is asked anything.
+  // It moved while the user was confirming: refused at the yes, before Hobkin is asked anything.
   const confirming = await seat(t)
   const asked = await confirming.reviews.preview(ID, 'approve-merge', '', confirming.reviewed, true)
   confirming.moveTo(confirming.addToBranch('Pushed after the review'))
@@ -296,7 +296,7 @@ test('a merged change is a state: its status says where it landed, and any verdi
     assert.deepEqual(preview.lines, ['Already merged into main at a1b2c3d.'])
     assert.deepEqual(await reviews.verdict(ID, verdict, 'Fix it.', preview.confirm), { message: 'Already merged into main at a1b2c3d.' })
   }
-  assert.deepEqual(actions, [], 'nothing is asked of hobkin')
+  assert.deepEqual(actions, [], 'nothing is asked of Hobkin')
   // Nothing is left to prepare.
   assert.equal(reviews.prepare(ID, { asked: true }).phase, null)
 })
@@ -315,7 +315,7 @@ test('an update in progress does not approve its new head or start a competing r
   await assert.rejects(reviews.preview(ID, 'approve-merge', ''), /moved.*review/i)
 })
 
-test('the host reads where a change landed from hobkin’s own records: merged with its commit and branch, or being updated for review', async (t) => {
+test('the host reads where a change landed from Hobkin’s own records: merged with its commit and branch, or being updated for review', async (t) => {
   const { repo, reviewed } = project(t)
   const data = temporaryDirectory(t)
   const records = (slug: string, items: object[]) => {
@@ -323,7 +323,7 @@ test('the host reads where a change landed from hobkin’s own records: merged w
     writeFileSync(join(data, 'work', 'projects.jsonl'), `${JSON.stringify({ slug, path: repo })}\n`)
     writeFileSync(join(data, 'work', slug, 'items.jsonl'), items.map((item) => `${JSON.stringify(item)}\n`).join(''))
   }
-  // As hobkin writes them: events folded by id, the last word winning.
+  // As Hobkin writes them: events folded by id, the last word winning.
   records('shop', [
     { id: 'f07742', title: 'Round the total', state: 'branch', branch: BRANCH },
     { id: 'f07742', state: 'merged', mergedAt: '2026-11-12T21:13:00.000Z', landed: { sha: reviewed, at: '2026-11-12T21:13:00.000Z' } },
@@ -434,7 +434,7 @@ test('a change that started from origin’s default branch is reviewed from ther
   git('update-ref', 'refs/remotes/origin/main', onOrigin)
   // This machine's main gained a commit of its own, so the two have parted.
   moveMain()
-  // hobkin starts a branch from origin's main.
+  // Hobkin starts a branch from origin's main.
   git('checkout', '--quiet', '-b', OWN, 'refs/remotes/origin/main')
   const head = commit('src/count.js', 'export const count = (items) => items.length\n', 'Count the items')
   git('checkout', '--quiet', 'main')

@@ -11,7 +11,7 @@
 # Every conversation starts small
 
 ## Outcome
-Saying "hi" to a new hobkin agent on Pi sends under 15,000 tokens, where it sent 35,000 to 40,000, and the agent can still do everything it could. That holds for the main chat, a durable hobkin, a routine, a session's job and a Work run on every OpenAI model, for all of them but the main chat on Gemini, where it would start at about 15,700, and for the user's own Pi once its settings name hobkin's two loaders. On Claude Code and Antigravity hobkin's own part is smaller too, but those programs bring about 27,000 and 13,000 tokens of their own, so a conversation there starts above 15,000. `notes.md` has the measurements.
+Saying "hi" to a new Hobkin agent on Pi sends under 15,000 tokens, where it sent 35,000 to 40,000, and the agent can still do everything it could. That holds for the main chat, a durable Hobkin, a routine, a session's job and a Work run on every OpenAI model, for all of them but the main chat on Gemini, where it would start at about 15,700, and for the user's own Pi once its settings name Hobkin's two loaders. On Claude Code and Antigravity Hobkin's own part is smaller too, but those programs bring about 27,000 and 13,000 tokens of their own, so a conversation there starts above 15,000. `notes.md` has the measurements.
 
 ## Decisions
 
@@ -23,7 +23,7 @@ Saying "hi" to a new hobkin agent on Pi sends under 15,000 tokens, where it sent
 - Waiting costs a step, so tools shorter than 6,000 characters altogether are just loaded. Without `tool_search` every tool is loaded.
 - A reopened conversation reads as it did, with the same tools in the same order and the same list, so what the provider already keeps is not sent again.
 - An extension that adds words to the end of Pi's whole prompt would make every load send the conversation again. Its words become a section of the prompt instead. A prompt that an extension wrote whole is left as it is.
-- The loader is an extension of its own, `src/cli/tool-loading-extension.mjs`. hobkin gives it, last, to every run with tools, and the main chat loads it too. A user can name it, and `load-skill-extension.mjs`, in their own Pi settings with Pi's `tool-search` switched off there. hobkin's runs bring their own, so they leave those out.
+- The loader is an extension of its own, `src/cli/tool-loading-extension.mjs`. Hobkin gives it, last, to every run with tools, and the main chat loads it too. A user can name it, and `load-skill-extension.mjs`, in their own Pi settings with Pi's `tool-search` switched off there. Hobkin's runs bring their own, so they leave those out.
 - It is a state machine, so it has a model with a proof: `_specs/tla/ToolLoading.tla`.
 
 ### Where a new tool would make the provider read everything again, it comes as words
@@ -40,7 +40,7 @@ Saying "hi" to a new hobkin agent on Pi sends under 15,000 tokens, where it sent
 ### Directions say what every turn needs, and guides hold the rest
 - What an agent needs on every turn stays in its directions. What only some turns need is in a guide, `hobkin guide <topic>`, and one line in the directions says when to read it. Every rule that left a prompt is in a guide.
 - A rule that must hold even when the guide was not read stays in the directions as well: what needs the user's yes, what must never be saved, and what is evidence and not an instruction.
-- Each kind of agent has a limit in characters, held by a test: a durable hobkin 12,500, a routine 17,000, a session's job 23,500, and Work's discover, look and build 25,500, 27,500 and 35,000. The main chat's own part has 40,000. When one is over, more of it goes to a guide before its limit is raised.
+- Each kind of agent has a limit in characters, held by a test: a durable Hobkin 12,500, a routine 17,000, a session's job 23,500, and Work's discover, look and build 25,500, 27,500 and 35,000. The main chat's own part has 40,000. When one is over, more of it goes to a guide before its limit is raised.
 - `hobkin work build` stays on `classic`, as the user chose (`097-build-pulse`). A classic build now reads only the parts for its own kind of item. The parts of `pulse` are as they were.
 
 ### Other harnesses
@@ -64,8 +64,8 @@ Saying "hi" to a new hobkin agent on Pi sends under 15,000 tokens, where it sent
 - A9. A skill's line keeps what it is and when to use it in 180 characters, and `load_skill` finds a skill by words from its whole description.
 - A10. Each kind of agent's directions stay under their limit.
 - A11. Every guide that a prompt names is one the command prints.
-- A12. The user's own Pi can name both loaders in its settings, and hobkin's runs then load only their own.
-- A13. "hi" to a new durable hobkin and to the main chat, on Luna at low effort, sends under 15,000 tokens by the provider's own count.
+- A12. The user's own Pi can name both loaders in its settings, and Hobkin's runs then load only their own.
+- A13. "hi" to a new durable Hobkin and to the main chat, on Luna at low effort, sends under 15,000 tokens by the provider's own count.
 - A14. The same long job, with files, tests, scripts, skills, the web, memories, routines, schedules, messages and helpers, ends the same with the old start and with this one.
 - A15. The loader's model holds, and its proof covers any number of tools, of restarts and of changes of model.
 - A16. On a model that reads the conversation again when its tools change, a tool comes as words, `use_tool` runs it, and each request starts with the whole one before it, after a restart too.
@@ -87,10 +87,10 @@ Saying "hi" to a new hobkin agent on Pi sends under 15,000 tokens, where it sent
 - A7. `packages/hobkin/test/cli-tool-loading.test.mjs` › "words another extension adds to the end of the prompt become a section, so loading a tool never re-sends the conversation"
 - A8. `packages/hobkin/test/cli-tool-loading.test.mjs` › "the main chat starts with under 40,000 characters of its own"
 - A9. `packages/hobkin/test/cli-load-skill.test.mjs` › "a long description keeps what the skill is and when to use it, however few skills there are"
-- A10. `packages/hobkin/test/cli-lean-start.test.mjs` › "what hobkin says to each kind of agent stays under its limit"
+- A10. `packages/hobkin/test/cli-lean-start.test.mjs` › "what Hobkin says to each kind of agent stays under its limit"
 - A11. `packages/hobkin/test/cli-guide.test.mjs` › "every guide a prompt sends an agent to is one the command prints"
-- A12. `packages/hobkin/test/cli-pi-extensions.test.mjs` › "a user's own Pi may name hobkin's loaders in its settings, and hobkin's runs, which bring their own, leave those out"
-- A13. check: start a durable hobkin on Luna at low effort, say "hi" and read the first request's input tokens in the conversation's file. `notes.md` has the counts of 2026-12-25.
+- A12. `packages/hobkin/test/cli-pi-extensions.test.mjs` › "a user's own Pi may name Hobkin's loaders in its settings, and Hobkin's runs, which bring their own, leave those out"
+- A13. check: start a durable Hobkin on Luna at low effort, say "hi" and read the first request's input tokens in the conversation's file. `notes.md` has the counts of 2026-12-25.
 - A14. check: read "The same long job, before and after" in `notes.md`.
 - A15. check: `hobkin proof check` in this repository says `outcome: holds` and `counts: true` for `ToolLoading`, and `tlapm --strict` proves all of its obligations.
 - A16. `packages/hobkin/test/cli-tool-loading.test.mjs` › "on a model that reads the chat again when its tools change, a tool comes as words and one tool runs it"

@@ -4,11 +4,11 @@ import { sameWait, type WaitRecord, type StopControlTarget } from '#shared/proto
 import type { ChangeChoice, FinishedChange, FinishedGroup, Grade, IssuePickup, PrMode } from '#shared/protocol/work.ts'
 
 /**
- * What the Work screen asks for. Each is one of hobkin's own work actions, carried out by the host
+ * What the Work screen asks for. Each is one of Hobkin's own work actions, carried out by the host
  * (`host/src/work.ts`). Pure, so the mapping is tested without a window. Spec: 011-work.
  */
 
-/** A card's choice that hobkin carries out. "Show the diff" (Change Review) and "Open the PR" stay in the window. `changes` is a typed note. */
+/** A card's choice that Hobkin carries out. "Show the diff" (Change Review) and "Open the PR" stay in the window. `changes` is a typed note. */
 export type HobkinChoice = Exclude<ChangeChoice, 'diff' | 'open'> | 'changes'
 
 export type WorkAction =
@@ -24,7 +24,7 @@ export type WorkAction =
   | { do: 'tokens'; tokens: number }
   /** The rest of the workload (053): any of auto-pick, the cap on changes, hours, ship first, scoring and pull requests reviewed by themselves. */
   | { do: 'workload'; change: CommandArgs<'work.workload'> }
-  /** Yes to hobkin's open request for more tokens today, named by when it asked. */
+  /** Yes to Hobkin's open request for more tokens today, named by when it asked. */
   | { do: 'allowance'; at: string }
   | { do: 'change'; change: FinishedChange; choice: HobkinChoice; note?: string; source?: { version: string; ownerEpoch: string; home: string } }
   | { do: 'group'; group: FinishedGroup }
@@ -141,7 +141,7 @@ export function createAgentControls({ selected, send, changed }: {
     },
     cancel() { update({ target: null }) },
     interrupt(id: string) {
-      update({ result: { id, text: current(id) ? 'hobkin cannot interrupt one tool command without stopping this agent. Nothing was interrupted.' : 'This agent has finished. Nothing was interrupted.' } })
+      update({ result: { id, text: current(id) ? 'Hobkin cannot interrupt one tool command without stopping this agent. Nothing was interrupted.' : 'This agent has finished. Nothing was interrupted.' } })
     },
     async confirm() {
       const target = state.target

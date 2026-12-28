@@ -67,7 +67,7 @@ function settledLine({ settled: { recalled, nothingNew, watchesClosed, harnessFi
 }
 
 /**
- * What hobkin brought, what came of it and what it settled alone. The fight is working when calls fall and the share read stays up.
+ * What Hobkin brought, what came of it and what it settled alone. The fight is working when calls fall and the share read stays up.
  * Only sums over what was recorded, so anything it has no record of gets no line. A decision answered on screen counts its seconds there, and one in the tab how long it was open.
  */
 export function scoreboard(events, landed) {

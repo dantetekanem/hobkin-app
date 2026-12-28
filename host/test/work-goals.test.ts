@@ -8,11 +8,11 @@ import { runCommand } from '../src/commands.ts'
 import { goalHandlers } from '../src/work-goals.ts'
 import { temporaryDirectory } from './support.ts'
 
-// 080-project-goals: Plan it starts the hobkin that plans a goal with the user, and the goal's buttons change it.
+// 080-project-goals: Plan it starts the Hobkin that plans a goal with the user, and the goal's buttons change it.
 const WORDS = "Let's plan a paid option to monetize the application."
 const HOBKIN = 'a1b2c3d4'
 
-/** A home with one project taken at a folder on this Mac, and the hobkins Plan it starts, recorded. */
+/** A home with one project taken at a folder on this Mac, and the Hobkins Plan it starts, recorded. */
 function fixture(t: TestContext, { starts = true } = {}) {
   const root = temporaryDirectory(t)
   const folder = join(root, 'hobkin-api')
@@ -39,7 +39,7 @@ const valueOf = (outcome: Awaited<ReturnType<typeof runCommand>>) => {
   return outcome.value as Record<string, string>
 }
 
-test("a goal starts its planning hobkin in the project's folder, told its words and id, and is linked to it", async (t) => {
+test("a goal starts its planning Hobkin in the project's folder, told its words and id, and is linked to it", async (t) => {
   const { root, folder, handlers, started, refreshed } = fixture(t)
 
   const added = valueOf(await runCommand(handlers, 'work.goal.add', { slug: 'hobkin-api', words: `  ${WORDS}  ` }))
@@ -56,7 +56,7 @@ test("a goal starts its planning hobkin in the project's folder, told its words 
   assert.equal(refreshed(), 1, 'the window hears of it at once')
 })
 
-test('a project work mode has not taken takes no goal, and a goal whose hobkin could not start is not kept', async (t) => {
+test('a project work mode has not taken takes no goal, and a goal whose Hobkin could not start is not kept', async (t) => {
   const { root, handlers, started } = fixture(t)
   const unknown = await runCommand(handlers, 'work.goal.add', { slug: 'nowhere', words: WORDS })
   assert.deepEqual(unknown, { ok: false, error: { code: 'unavailable', message: 'Work mode has not taken nowhere, so it takes no goal.' } })
@@ -82,7 +82,7 @@ test("a goal's buttons pause, resume and remove it, and say what came of it", as
   assert.deepEqual(await change('active'), { ok: false, error: { code: 'unavailable', message: 'The goal ' + goal + ' of hobkin-api was removed, so it takes nothing more.' } })
 })
 
-test("the window's Work state carries each project's goals as hobkin's status lists them, and leaves out what is not one", async () => {
+test("the window's Work state carries each project's goals as Hobkin's status lists them, and leaves out what is not one", async () => {
   const { workFrom } = await import('../src/work.ts')
   const goal = { id: 'a1b2c3', words: WORDS, state: 'active', phase: 'building', hobkin: HOBKIN, tasks: { total: 3, finished: 1, working: 1 }, at: '2026-11-28T12:00:00.000Z' }
   const broken = [{ id: 'nope' }, { ...goal, id: 'b2c3d4', phase: 'exploding' }, 'not even a goal']
@@ -91,5 +91,5 @@ test("the window's Work state carries each project's goals as hobkin's status li
 
   const [withGoals, without] = work.projects
   assert.deepEqual(withGoals!.goals, [goal])
-  assert.equal(without!.goals, undefined, 'a project with none, or a hobkin from before goals, sends none')
+  assert.equal(without!.goals, undefined, 'a project with none, or a Hobkin from before goals, sends none')
 })

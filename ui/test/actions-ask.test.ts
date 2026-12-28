@@ -22,7 +22,7 @@ const asked = (id: string): PendingQuestion => ({
   expiresAt: 30000,
 })
 
-/** hobkin's side of it: the question the host holds, and what went back. */
+/** Hobkin's side of it: the question the host holds, and what went back. */
 function connected(answer: (id: string, reply: unknown) => Promise<void> = async () => {}) {
   useQuestions.setState({ queue: emptyQueue })
   const host = createStore<{ question: PendingQuestion | null }>(() => ({ question: null }))
@@ -43,7 +43,7 @@ function connected(answer: (id: string, reply: unknown) => Promise<void> = async
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
 
-test("hobkin's question rises on the sheet, with who asks and hobkin's pick and its reason", () => {
+test("Hobkin's question rises on the sheet, with who asks and Hobkin's pick and its reason", () => {
   const { host, stop } = connected()
   host.setState({ question: asked('q1') })
 
@@ -61,7 +61,7 @@ test("hobkin's question rises on the sheet, with who asks and hobkin's pick and 
   stop()
 })
 
-test("a card rises with hobkin's pick first and what it says of itself", () => {
+test("a card rises with Hobkin's pick first and what it says of itself", () => {
   const { host, stop } = connected()
   const always = { value: 'always', label: 'Always: From now on, keep newsletters I open.' }
   host.setState({
@@ -102,7 +102,7 @@ test('a question of several lines is headed by its short form, as Action Items h
   stop()
 })
 
-test('an answer on the sheet goes back to hobkin, by its choice or in the words the user typed', async () => {
+test('an answer on the sheet goes back to Hobkin, by its choice or in the words the user typed', async () => {
   const { host, sent, stop } = connected()
   host.setState({ question: asked('q1') })
   useQuestions.getState().answer('q1', { value: 'yes' })
@@ -154,7 +154,7 @@ test('a question that takes only its choices says so, so the sheet offers no fie
   stop()
 })
 
-test("later, or the sheet's own wait running out, puts it off with hobkin, which keeps it in Action Items", async () => {
+test("later, or the sheet's own wait running out, puts it off with Hobkin, which keeps it in Action Items", async () => {
   const { host, sent, stop } = connected()
   host.setState({ question: asked('q1') })
   useQuestions.getState().defer('q1')
@@ -164,7 +164,7 @@ test("later, or the sheet's own wait running out, puts it off with hobkin, which
   stop()
 })
 
-test('a question hobkin takes back leaves the sheet, and nothing goes back for it', async () => {
+test('a question Hobkin takes back leaves the sheet, and nothing goes back for it', async () => {
   const { host, sent, stop } = connected()
   host.setState({ question: asked('q1') })
   host.setState({ question: null })
@@ -175,7 +175,7 @@ test('a question hobkin takes back leaves the sheet, and nothing goes back for i
   stop()
 })
 
-test('an answer hobkin refuses puts the question off instead, so it waits in Action Items', async () => {
+test('an answer Hobkin refuses puts the question off instead, so it waits in Action Items', async () => {
   const { host, sent, stop } = connected(async () => {
     throw Error('This question takes one of its choices.')
   })
@@ -191,7 +191,7 @@ test('an answer hobkin refuses puts the question off instead, so it waits in Act
   stop()
 })
 
-test('questions that are not hobkin\'s, such as an Action Items row or a sample, are left to the screen that raised them', async () => {
+test('questions that are not Hobkin\'s, such as an Action Items row or a sample, are left to the screen that raised them', async () => {
   const { sent, stop } = connected()
   useQuestions.getState().raiseSample()
   const sample = useQuestions.getState().queue.waiting[0]!

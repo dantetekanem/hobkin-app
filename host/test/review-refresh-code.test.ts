@@ -92,7 +92,7 @@ test('a merged change, a repository with no folder and a change that is up to da
   }
 })
 
-test("only the window sends it: hobkin's own client tool neither lists nor runs it", async () => {
+test("only the window sends it: Hobkin's own client tool neither lists nor runs it", async () => {
   const { seat, started } = fakeSeat()
   assert.equal('hobkin' in COMMANDS['review.refresh-code'], false)
   const tool = createClientTool({ run: (name, args) => runCommand(refreshHandlers(seat), name, args) })
@@ -109,7 +109,7 @@ test("a pull request's code is its conflict from GitHub, its count from the chec
   assert.deepEqual(codeOf({ behind: undefined }), { behind: null, conflict: null, base: null })
 })
 
-/** Reviews whose change card (hobkin's own change) or pull source says where the branch stands. */
+/** Reviews whose change card (Hobkin's own change) or pull source says where the branch stands. */
 async function statusOf(t: test.TestContext, id: string, { card, code }: { card?: Partial<RefreshFacts['code']>; code?: RefreshFacts['code'] }) {
   const sample = sampleReviewSource()
   const pull = { ...sample, read: async (...args: Parameters<typeof sample.read>) => ({ ...(await sample.read(...args)), ...(code ? { code } : {}) }) }
@@ -127,7 +127,7 @@ async function statusOf(t: test.TestContext, id: string, { card, code }: { card?
   return reviews.status(id)
 }
 
-test("hobkin's own change carries the Work row's behind and conflict, behind or in conflict or up to date", async (t) => {
+test("Hobkin's own change carries the Work row's behind and conflict, behind or in conflict or up to date", async (t) => {
   assert.deepEqual((await statusOf(t, 'change:shop:word', { card: BEHIND })).code, BEHIND)
   assert.deepEqual((await statusOf(t, 'change:shop:word', { card: { behind: 0, conflict: true, base: 'main' } })).code, { behind: 0, conflict: true, base: 'main' })
   assert.deepEqual((await statusOf(t, 'change:shop:word', { card: { behind: 0, conflict: false, base: 'main' } })).code, { behind: 0, conflict: false, base: 'main' })

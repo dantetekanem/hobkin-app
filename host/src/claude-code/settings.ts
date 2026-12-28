@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { changeClaudeCodeSettings, claudeCodeWithTiers, type ClaudeCodeWithTiers, type ClaudeCodeWithTiersChange } from '#shared/tiers/claude-code.ts'
 
 /**
- * How hobkin's other agents use Claude Code, and which tiers run there, kept in `<data root>/client/claude-code.json`.
+ * How Hobkin's other agents use Claude Code, and which tiers run there, kept in `<data root>/client/claude-code.json`.
  * Only the window changes it.
  */
 export class ClaudeCodeSettingsFile {

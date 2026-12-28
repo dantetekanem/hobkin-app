@@ -27,4 +27,4 @@ However the review ends, the branch still holds that work, so record `branch`, o
 | `two-phase` | serialized formats and job payloads |
 | `permanent` | published packages and app store builds |
 
-Send no scores: hobkin's own review scores the change.
+Send no scores: Hobkin's own review scores the change.

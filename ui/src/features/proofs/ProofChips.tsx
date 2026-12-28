@@ -23,13 +23,13 @@ interface ProofChipsProps {
   project: string
   item: string
   head: string | null
-  /** What hobkin's runs at the change's head say of each model covering it. A hobkin from before them sends none. */
+  /** What Hobkin's runs at the change's head say of each model covering it. A Hobkin from before them sends none. */
   models?: readonly ModelFact[]
 }
 
 /**
  * A finished change's proof (050-tla-proofs, screen 4): whether each model covering it holds or broke at its head, and
- * whether its proof is proved or fails, from the checks hobkin ran itself. A chip with a run opens it. Without hobkin's
+ * whether its proof is proved or fails, from the checks Hobkin ran itself. A chip with a run opens it. Without Hobkin's
  * facts, the newest checks of its item in the proofs slice stand in. A change with no check shows nothing here.
  */
 export function ProofChips({ project, item, head, models }: ProofChipsProps) {
@@ -59,7 +59,7 @@ export function ProofChipList({ chips, inRow = true, stacked = false }: { chips:
                 type="button"
                 {...(inRow ? { tabIndex: -1, 'data-row-control': '' } : { 'data-stop': '' })}
                 data-work-proof-run={chips.findIndex((chip) => chip.id === id) === index ? id : undefined}
-                title="hobkin ran this check itself. Opens the run."
+                title="Hobkin ran this check itself. Opens the run."
                 // "Proof fails" opens at the proof tree's first failed step, a broken model at the trace's break.
                 onClick={() => openRunAmong(id, siblings, lands)}
                 className={cn(CHIP, 'pressable pr-2', look.chip)}
@@ -83,8 +83,8 @@ export function ProofChipList({ chips, inRow = true, stacked = false }: { chips:
 }
 
 /**
- * The proof score's evidence when hobkin's own model checks at the change's head wrote it, not the review: its line,
- * marked as hobkin's, and the run it names.
+ * The proof score's evidence when Hobkin's own model checks at the change's head wrote it, not the review: its line,
+ * marked as Hobkin's, and the run it names.
  */
 export function ProofCheckLine({ check }: { check: { line: string; run: string } }) {
   return (
@@ -101,7 +101,7 @@ export function ProofCheckLine({ check }: { check: { line: string; run: string }
         onClick={() => openRunAmong(check.run)}
         className="rounded font-semibold text-ok-fg underline-offset-2 hover:underline"
       >
-        hobkin ran this itself
+        Hobkin ran this itself
       </button>
     </p>
   )

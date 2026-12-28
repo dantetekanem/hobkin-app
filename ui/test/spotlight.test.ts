@@ -12,7 +12,7 @@ const ENTRIES: SpotlightEntry[] = [
   screen('github', 'GitHub', ['pull requests', 'issues']),
   { id: 'setting:movement', kind: 'setting', title: 'Movement', keywords: ['motion', 'animation'] },
   { id: 'agent:a1', kind: 'agent', title: 'Fix the login redirect loop', detail: 'storefront · running the auth tests' },
-  { id: 'report:r2', kind: 'report', title: 'Morning recap', detail: 'hobkin · 2 hours ago' },
+  { id: 'report:r2', kind: 'report', title: 'Morning recap', detail: 'Hobkin · 2 hours ago' },
   { id: 'report:r1', kind: 'report', title: 'Repository audit', detail: 'Dependency sweep' },
   { id: 'routine:morning', kind: 'routine', title: 'Morning recap', detail: 'Every day at 08:00' },
   { id: 'pull:128', kind: 'pull', title: 'Fix rounding in invoice export', detail: 'acme/billing-api#128' },

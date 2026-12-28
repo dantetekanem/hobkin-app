@@ -1,7 +1,7 @@
 import type { ChatMessage } from './snapshot.ts'
 
 /**
- * How the conversation changes on the wire. hobkin keeps the last 100 messages and rebuilds the list on every refresh,
+ * How the conversation changes on the wire. Hobkin keeps the last 100 messages and rebuilds the list on every refresh,
  * so the host sends only what differs: a reply appended, a notice slotted in by its time, the oldest message dropped.
  */
 export type MessageOp =

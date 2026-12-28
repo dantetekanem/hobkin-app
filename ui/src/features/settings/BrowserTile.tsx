@@ -20,7 +20,7 @@ export function BrowserTile() {
   }, [hasHost, browserRunning])
 
   const line = !hasHost
-    ? 'hobkin keeps this switch, and the host is not connected.'
+    ? 'Hobkin keeps this switch, and the host is not connected.'
     : problem ??
       (on === true
         ? 'New agent turns use Hobkin’s Canvas browser. Reopen or restart to update the current main chat.'

@@ -1,5 +1,5 @@
 /**
- * TLA+ proof runs as the window draws them (_specs/050-tla-proofs). hobkin's `hobkin proof check` writes each run under
+ * TLA+ proof runs as the window draws them (_specs/050-tla-proofs). Hobkin's `hobkin proof check` writes each run under
  * `<home>/proofs/<id>/`: `events.jsonl` while it runs and `result.json` when it ends. The host reads those files and
  * sends a summary of each run in the `proofs` slice, and the whole run through `proof.get`. Every field a newer runtime
  * adds is optional, so an older host or window still works.
@@ -97,7 +97,7 @@ export interface ProofObligation {
 /** One top-level definition of the spec, for the math view. */
 export interface ProofDefinition {
   name: string
-  /** The definition's lines in Unicode TLA+, as written (hobkin converts ASCII with tlauc's symbol table). */
+  /** The definition's lines in Unicode TLA+, as written (Hobkin converts ASCII with tlauc's symbol table). */
   lines: string[]
   /** 1-based line in the spec file where it starts. */
   line: number
@@ -105,7 +105,7 @@ export interface ProofDefinition {
   code?: string
 }
 
-/** One line of what the run did, for "What hobkin is doing". */
+/** One line of what the run did, for "What Hobkin is doing". */
 export interface ProofLogLine {
   at: string
   text: string
@@ -144,7 +144,7 @@ export interface ProofRunSummary {
   traceLength?: number
   /** Why it ended in `error`, in a line. */
   message?: string
-  /** Whether hobkin counts it as evidence for its item: it ended `holds`, every action fired, and its head and spec hash match. */
+  /** Whether Hobkin counts it as evidence for its item: it ended `holds`, every action fired, and its head and spec hash match. */
   counts?: boolean
 }
 
@@ -162,7 +162,7 @@ export interface ProofRun extends ProofRunSummary {
   log: ProofLogLine[]
 }
 
-/** Which tools hobkin found, for the setup button. Null when missing. */
+/** Which tools Hobkin found, for the setup button. Null when missing. */
 export interface ProofTools {
   java: string | null
   tlc: string | null

@@ -8,7 +8,7 @@ import { COMMANDS, checkArguments } from '../../shared/commands/registry.ts'
 import { reportHandlers } from '../src/reports.ts'
 import { toWire } from '../src/state-sync.ts'
 
-test('the switch is read and saved through hobkin\'s own functions', async (t) => {
+test('the switch is read and saved through Hobkin\'s own functions', async (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-client-short-reports-')))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   initialize(root, { cwd: root, now: '2026-01-01T00:00:00Z' })
@@ -27,10 +27,10 @@ test('the switch is read and saved through hobkin\'s own functions', async (t) =
   assert.equal(checkArguments('short-reports.set', { on: 'yes' }).ok, false)
   assert.equal(checkArguments('short-reports.set', { on: true }).ok, true)
 
-  // A report carries its short version only when it has one, and the host sends each row as hobkin gave it.
+  // A report carries its short version only when it has one, and the host sends each row as Hobkin gave it.
   const reports = [
     { id: 'run:1', title: 'Import', body: 'Useful: The long report.', outcome: 'completed', short: 'The point.' },
-    { id: 'run:2', title: 'Import', body: 'Useful: A report from an older hobkin.', outcome: 'completed' },
+    { id: 'run:2', title: 'Import', body: 'Useful: A report from an older Hobkin.', outcome: 'completed' },
   ]
   assert.deepEqual(toWire({ reports }).values.reports, reports)
 })

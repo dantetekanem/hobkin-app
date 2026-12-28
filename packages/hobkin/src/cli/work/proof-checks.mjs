@@ -11,14 +11,14 @@ import { chosenProjects, paths, readItems, readKeptJson, readMode, readProject }
 import { gitOrNothing, gitWithin } from './tree.mjs';
 
 /**
- * TLA+ checks hobkin starts itself (_specs/050-tla-proofs): each model of a finished change that no run speaks for at the change's head, and
- * every model on the default branch once a week. Each is `hobkin proof check`, run as hobkin's own job, never an agent's, in a tree of hobkin's
+ * TLA+ checks Hobkin starts itself (_specs/050-tla-proofs): each model of a finished change that no run speaks for at the change's head, and
+ * every model on the default branch once a week. Each is `hobkin proof check`, run as Hobkin's own job, never an agent's, in a tree of Hobkin's
  * own at that commit. That process writes the run, and `proofs.mjs` reads it.
  */
 
 // A check stops itself after 20 minutes, so one older than this is over whatever its process id now names.
 const CHECK_LASTS_MS = 25 * 60000;
-// As often as the state machines look (`plan.mjs`): a check hobkin tried is not tried again for a week.
+// As often as the state machines look (`plan.mjs`): a check Hobkin tried is not tried again for a week.
 const CHECK_EVERY_MS = 7 * 24 * 3600000;
 const GIT_TIMEOUT_MS = 120000;
 
@@ -55,7 +55,7 @@ const sameCheck = (first, second) => ['slug', 'item', 'spec', 'head'].every(key 
 const isGoing = ({ at, pid }, now) => now - Date.parse(at) < CHECK_LASTS_MS && alive(pid);
 const triedLately = (earlier, check, now) => sameCheck(earlier, check) && now - Date.parse(earlier.at) < CHECK_EVERY_MS;
 
-/** hobkin's own tree for checks, detached at `head`. Nothing else works in it, so what a check left there goes. */
+/** Hobkin's own tree for checks, detached at `head`. Nothing else works in it, so what a check left there goes. */
 async function treeAt(root, slug, head) {
   const project = readProject(root, slug);
   const repo = project?.path ?? paths(root, slug).clone;
@@ -73,7 +73,7 @@ async function treeAt(root, slug, head) {
 }
 
 /**
- * Starts `hobkin proof check` on one spec at one commit, as hobkin's own job, in a tree at that commit. One goes at a time, and a check tried in
+ * Starts `hobkin proof check` on one spec at one commit, as Hobkin's own job, in a tree at that commit. One goes at a time, and a check tried in
  * the last week is not tried again, so a check that cannot run costs one try. It answers what it started, or null.
  */
 export async function startCheck(root, check, { now = Date.now(), spawn = spawnProcess } = {}) {
@@ -117,7 +117,7 @@ function uncheckedModels(root, slug, units, runs) {
 }
 
 /**
- * After each survey hobkin checks, itself, each model of a finished change that no run speaks for at the change's head, with YOLO mode on or
+ * After each survey Hobkin checks, itself, each model of a finished change that no run speaks for at the change's head, with YOLO mode on or
  * off and whether or not the change edited the spec. It goes one at a time and only while work mode is on, like the weekly recheck. `survey`
  * is the survey's projects, which hold each change's head and the models covering it. It answers what it started, or null.
  */
@@ -157,7 +157,7 @@ export function askRecheck(root, slug, specs, from) {
 const forgetRecheck = (root, slug, spec) => atomicJson(rechecksPath(root), readRechecks(root).filter(asked => asked.slug !== slug || asked.spec !== spec));
 
 /**
- * Once a week, and as soon as a spec reaches the default branch with no run of it, hobkin checks each spec there itself, one at a time and only
+ * Once a week, and as soon as a spec reaches the default branch with no run of it, Hobkin checks each spec there itself, one at a time and only
  * while work mode is on. `survey` is the survey's projects, which hold each one's specs on the default branch.
  */
 export async function recheckModels(root, { now = Date.now(), survey = {}, spawn } = {}) {

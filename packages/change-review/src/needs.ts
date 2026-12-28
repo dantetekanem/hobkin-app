@@ -91,12 +91,12 @@ export interface NeedsFacts {
   }[]
 }
 
-/** The longest evidence hobkin keeps for a score. */
+/** The longest evidence Hobkin keeps for a score. */
 export const LONGEST_EVIDENCE = 400
-/** Proof by a test hobkin ran. `ci-passed` is not: tests ran in CI, and what they reach is not shown. */
+/** Proof by a test Hobkin ran. `ci-passed` is not: tests ran in CI, and what they reach is not shown. */
 const PROVEN = new Set(['lifecycle-observed', 'lifecycle', 'isolated'])
 /**
- * The most coverage and proof may be when no test hobkin ran proves a part and CI passed at this commit.
+ * The most coverage and proof may be when no test Hobkin ran proves a part and CI passed at this commit.
  * Strictly below the default floor of 5 so a file-level CI pass can rank reviews above 3 (nothing run) without ever
  * clearing floors or eligibility without local revert-tested proof.
  */
@@ -224,12 +224,12 @@ export function needsFacts({ nodes, files, checks, monitoring, onlyUnread = fals
 /** The most each score may be, by the facts, with why: the lowest cap that applies. */
 function capsOf(facts: NeedsFacts): Partial<Record<NeedCriterion, { most: number; why: string }>> {
   const caps: Partial<Record<NeedCriterion, { most: number; why: string }>> = {}
-  // Tests that passed in CI at this commit ran, so coverage moves from 3 to 4 (still strictly below the default floor of 5): hobkin ran none of them.
+  // Tests that passed in CI at this commit ran, so coverage moves from 3 to 4 (still strictly below the default floor of 5): Hobkin ran none of them.
   const ci = (facts.ciPassed ?? 0) > 0
   // A change of only TLA+ models is proven by its model check, not by tests: the test caps do not apply to it.
   if (!facts.conformance && !facts.onlyModels && facts.proven === 0 && facts.unproven.length) {
     caps.coverage = ci
-      ? { most: CI_CAP, why: `tests passed in CI at this commit, but no test hobkin ran proves a changed definition (${named(facts.unproven)})` }
+      ? { most: CI_CAP, why: `tests passed in CI at this commit, but no test Hobkin ran proves a changed definition (${named(facts.unproven)})` }
       : { most: 3, why: `no test that ran proves a changed definition (${named(facts.unproven)})` }
   }
   if (facts.brokenModels.length) caps.proof = { most: 3, why: `the model check of ${named(facts.brokenModels)} breaks a rule at this commit` }
@@ -237,7 +237,7 @@ function capsOf(facts: NeedsFacts): Partial<Record<NeedCriterion, { most: number
   else if (!facts.conformance && !facts.onlyModels && !facts.onlyUnread && facts.testsChanged === 0) caps.proof = { most: ci ? CI_CAP : 4, why: 'no test was added or changed with the change' }
   else if (!facts.conformance && !facts.onlyModels && !facts.onlyTests && !facts.onlyUnread && facts.changedProof === 0) {
     caps.proof = ci
-      ? { most: CI_CAP, why: 'tests passed in CI at this commit, but no added or changed test hobkin ran was measured proving a changed definition' }
+      ? { most: CI_CAP, why: 'tests passed in CI at this commit, but no added or changed test Hobkin ran was measured proving a changed definition' }
       : { most: 4, why: 'no added or changed test was measured proving a changed definition' }
   }
   if (facts.high.length) caps.safety = { most: 5, why: `${named(facts.high)} ${several(facts.high) ? 'are' : 'is'} rated high` }
@@ -257,10 +257,10 @@ function unsupportedScore(criterion: NeedCriterion, score: NeedScore, facts: Nee
   return null
 }
 
-/** A score held to its cap, the cap said at the end of its evidence, within the length hobkin keeps. */
+/** A score held to its cap, the cap said at the end of its evidence, within the length Hobkin keeps. */
 function heldTo(kept: NeedScore, cap: { most: number; why: string } | undefined): NeedScore {
   if (!cap || kept.score <= cap.most) return kept
-  // The cap's words join the evidence as prose: one line, single spaces, within the length hobkin keeps.
+  // The cap's words join the evidence as prose: one line, single spaces, within the length Hobkin keeps.
   const why = oneLine(cap.why)
   const said = ` Capped at ${cap.most}: ${why}.`
   const room = LONGEST_EVIDENCE - said.length
@@ -289,7 +289,7 @@ interface Gap {
 const PROJECT: GapPlace = { id: 'project', symbol: 'the project', path: '', lines: [0, 0] }
 
 /**
- * The gaps hobkin's rule writes items for, whatever the Reviewer said (spec 088): each changed definition no test
+ * The gaps Hobkin's rule writes items for, whatever the Reviewer said (spec 088): each changed definition no test
  * proves (coverage), no test added or changed with the change (proof), each part nothing undoes (rollback), and no
  * monitoring known (visibility, a project item). Coverage with unproven definitions is held below 9 even with no cap
  * (`unsupportedScore`), so that is the cap its items lift then.
@@ -329,7 +329,7 @@ function gapsOf(facts: NeedsFacts, caps: ReturnType<typeof capsOf>): Partial<Rec
       cap: { most: VISIBILITY_BY_RULE.score, why: VISIBILITY_BY_RULE.evidence },
       places: [PROJECT],
       effort: 'medium',
-      words: () => ({ do: "Hand hobkin the project's monitoring: where its errors, metrics and alerts are kept.", why: 'No monitoring is known, so a regression here would not show.' }),
+      words: () => ({ do: "Hand Hobkin the project's monitoring: where its errors, metrics and alerts are kept.", why: 'No monitoring is known, so a regression here would not show.' }),
     }
   }
   return gaps

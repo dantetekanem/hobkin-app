@@ -5,7 +5,7 @@ import { initialHostState, type HostState } from '../src/lib/host/state.ts'
 import { createSourceUpdaterAccess } from '../src/features/update/source-updater-agent.ts'
 
 const id = '01234567'
-const row = { id, title: 'Update hobkin', cwd: '/copy', createdAt: '2026-12-03T00:00:00Z', state: 'working', run: 'first' } as HobkinSummary
+const row = { id, title: 'Update Hobkin', cwd: '/copy', createdAt: '2026-12-03T00:00:00Z', state: 'working', run: 'first' } as HobkinSummary
 const proof = { id, createdAt: row.createdAt, home: '/home', epoch: 'native1' }
 function live(epoch: number): HostState {
   return { ...initialHostState, link: 'open', home: '/home', snapshotReady: true, epoch,

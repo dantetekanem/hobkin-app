@@ -73,7 +73,7 @@ export function discoveryMessage({ folder, proposals, status, reason, left, next
 const heardAction = ({ at, did, project, item, title, pr }) => ({ at, did, project, item, title, pr });
 
 /**
- * The main agent never sees what hobkin posts in Chat, so what a post asks, what the user did from a card, and what other sessions handed over travel with the
+ * The main agent never sees what Hobkin posts in Chat, so what a post asks, what the user did from a card, and what other sessions handed over travel with the
  * user's next message. JSON keeps the block on one line, and escaping `</` means project text can never end it early.
  */
 export function workNote({ projects = [], allowanceRequest, pause, review, enabled, shipFirst, sessions = [], userDid = [], mainStopped = [], handed = {} }, commands) {

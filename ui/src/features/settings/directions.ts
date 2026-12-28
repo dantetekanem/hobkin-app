@@ -1,5 +1,5 @@
 /**
- * How many bytes `text` takes in UTF-8, as the host counts it against hobkin's cap. Counted in place on every
+ * How many bytes `text` takes in UTF-8, as the host counts it against Hobkin's cap. Counted in place on every
  * keystroke, so a 35 KB file is never encoded just to be measured. A lone surrogate counts as the three bytes of
  * the replacement character it is saved as.
  */

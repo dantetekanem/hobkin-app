@@ -15,7 +15,7 @@ const answerOf = (value: unknown): Answer => (typeof value === 'object' && value
 function refusalIn(answer: Answer): string | null {
   const refused = answer.saved === false || answer.forgot === false || answer.ok === false
   if (!refused) return null
-  return String(answer.message ?? answer.reason ?? 'hobkin did not do it.')
+  return String(answer.message ?? answer.reason ?? 'Hobkin did not do it.')
 }
 
 /** The change id an answer carries, which `memory.undo` takes back. */
@@ -107,7 +107,7 @@ export function createMemoryActions(store: MemoryStore, send: MemorySend) {
       }
       const memory = memoryIn(answer.memory)
       if (!memory) {
-        setRefusal(key, 'hobkin answered without the memory it kept.')
+        setRefusal(key, 'Hobkin answered without the memory it kept.')
         return
       }
 
@@ -140,7 +140,7 @@ export function createMemoryActions(store: MemoryStore, send: MemorySend) {
       if (!current()) return null
       const refused = refusalIn(answer)
       if (answer.ok !== true) {
-        set({ nowRefused: refused ?? 'hobkin did not say the list changed.' })
+        set({ nowRefused: refused ?? 'Hobkin did not say the list changed.' })
         return null
       }
       await store.read()
@@ -201,7 +201,7 @@ export function createMemoryActions(store: MemoryStore, send: MemorySend) {
         const refused = refusalIn(answer)
         const change = changeIn(answer)
         if (refused !== null || change === null) {
-          setRefusal(name, refused ?? 'hobkin answered without a way to bring it back, so nothing is shown as forgotten.')
+          setRefusal(name, refused ?? 'Hobkin answered without a way to bring it back, so nothing is shown as forgotten.')
           return
         }
         set(({ list, forgotten, saved }) => ({

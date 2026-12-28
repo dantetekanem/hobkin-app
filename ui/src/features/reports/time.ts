@@ -3,7 +3,7 @@
  * for any moment. Days are the user's own calendar days.
  */
 
-/** A time from hobkin, which writes ISO dates and sometimes milliseconds. Null when it is missing or unreadable. */
+/** A time from Hobkin, which writes ISO dates and sometimes milliseconds. Null when it is missing or unreadable. */
 export function timeOf(value: string | number | null | undefined): number | null {
   const at = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Date.parse(value) : Number.NaN
   return Number.isFinite(at) ? at : null

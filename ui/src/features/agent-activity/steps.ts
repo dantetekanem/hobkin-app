@@ -5,7 +5,7 @@ import { isSkillLoad } from './skills.ts'
 import { isTaskTool } from './tasks.ts'
 
 /**
- * A job's activity as the agent's canvas draws it (_specs/021-agent-rendering). hobkin keeps the agent's words and
+ * A job's activity as the agent's canvas draws it (_specs/021-agent-rendering). Hobkin keeps the agent's words and
  * each tool call with its arguments and output, never its thinking. This turns them into steps a person can follow
  * at a glance: what the agent said, the commands it ran folded into one group, each file it changed as one change,
  * and what it read or looked for in one row.
@@ -29,7 +29,7 @@ export interface Command {
   exitCode?: number
   /** Neutral display for a search miss; the actual shell status is kept. */
   lookup?: 'No matches' | 'Lookup stopped'
-  /** When hobkin saw the call made (`ActivityEntry.at`). */
+  /** When Hobkin saw the call made (`ActivityEntry.at`). */
   at?: number
 }
 
@@ -75,7 +75,7 @@ export interface Look {
   from?: number
   /** Pi's note that the read stopped short: "Showing lines 1-2000 of 5120. Use offset=2001 to continue." */
   notice?: string
-  /** When hobkin saw the call made (`ActivityEntry.at`). */
+  /** When Hobkin saw the call made (`ActivityEntry.at`). */
   at?: number
 }
 
@@ -100,7 +100,7 @@ export type Step =
   | (Base & { kind: 'tool'; name: string; summary: string; state: CallState; output: string; failure?: string })
   /**
    * One of pi-autoresearch's calls, drawn as pi-autoresearch draws it (_specs/080-autoresearch): its arguments, how it
-   * stands, the facts hobkin keeps about its result (`ActivityEntry.experiment`) and the words it gave back.
+   * stands, the facts Hobkin keeps about its result (`ActivityEntry.experiment`) and the words it gave back.
    */
   | (Base & { kind: 'experiment'; name: ExperimentTool; args: Record<string, unknown>; state: CallState; facts: ExperimentFacts | undefined; output: string })
   /**
@@ -127,7 +127,7 @@ export interface Note {
 
 export type ExchangeItem = Step | { kind: 'note'; key: string; note: Note }
 
-/** When a step began: when hobkin saw its first entry. Undefined from a runtime that kept no times. */
+/** When a step began: when Hobkin saw its first entry. Undefined from a runtime that kept no times. */
 export const atOf = (step: Step): number | undefined => step.entries[0]?.at
 
 const timed = (entry: ActivityEntry) => (entry.at === undefined ? {} : { at: entry.at })
@@ -173,7 +173,7 @@ export function familyOf(name: string | undefined): Family {
 type Args = Record<string, unknown>
 const parsed = new WeakMap<ActivityEntry, Args>()
 
-/** A tool's arguments. hobkin sends them as JSON text, and anything that is not an object is kept as `value`. */
+/** A tool's arguments. Hobkin sends them as JSON text, and anything that is not an object is kept as `value`. */
 function argsOf(entry: ActivityEntry): Args {
   const known = parsed.get(entry)
   if (known) return known
@@ -668,7 +668,7 @@ const notePlace = (note: Note): number => (note.queue !== undefined && note.rece
 
 /**
  * The agent's steps with the user's messages where they were sent (or where a queued note was read in). Each entry is
- * placed by when hobkin first saw it, the time its row shows, and one from a runtime that kept no times by when this
+ * placed by when Hobkin first saw it, the time its row shows, and one from a runtime that kept no times by when this
  * window first saw it. Both clocks are this Mac's. A message splits a run of steps around it, but not a codemode
  * script's block: the calls the script made after the message stay in it, and the message goes after it.
  */

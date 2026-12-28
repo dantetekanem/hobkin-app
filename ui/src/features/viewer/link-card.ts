@@ -9,7 +9,7 @@ import { whenNearView } from './shown-file.ts'
 /**
  * A web page an agent shows the user, drawn as a card: its picture, its title, its price and a line about it
  * (`_specs/089-link-cards`). The agent kept the card with `hobkin link`, which read the page in its own turn. The window
- * reads only that kept card from hobkin's home, through the host's `file.read`, and never the page: an address a
+ * reads only that kept card from Hobkin's home, through the host's `file.read`, and never the page: an address a
  * message chose could tell someone the message was read. With no card kept, the picture is its words, linked, as before.
  *
  * This file has no JSX so the tests can render it with Node alone.

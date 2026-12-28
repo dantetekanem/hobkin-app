@@ -320,7 +320,7 @@ function TopBar({
                 <span className={cn(pdf.status !== 'exporting' && 'invisible')}>Exporting…</span>
               </span>
             </Button>
-            <Button size="sm" tabIndex={-1} onClick={onReply} data-chat-context-kind="report" data-chat-context-id={report.id} title="Discuss with hobkin (r)" className="rounded-full">
+            <Button size="sm" tabIndex={-1} onClick={onReply} data-chat-context-kind="report" data-chat-context-id={report.id} title="Discuss with Hobkin (r)" className="rounded-full">
               <MessagesSquare className="size-[15px]" aria-hidden="true" />
               Discuss
               <Kbd className="bg-primary-foreground/12 text-primary-foreground">r</Kbd>
@@ -400,7 +400,7 @@ function Page({
 }
 
 /**
- * The short version hobkin wrote for a long report, read first as full-width plain text, with the full report
+ * The short version Hobkin wrote for a long report, read first as full-width plain text, with the full report
  * underneath behind a plain gold "See more" / "See less" disclosure (no box).
  */
 function ShortFirst({ short, children }: { short: string; children: ReactNode }) {

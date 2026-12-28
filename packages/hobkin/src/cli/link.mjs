@@ -9,7 +9,7 @@ import { LINKS_FOLDER, linkAddress } from './link-key.mjs';
 /*
  * `hobkin link <address>`: an agent shows the user a web page as a card, with its picture, title and price (the
  * client's `_specs/089-link-cards`). The agent asks for it, so the page is read here, in the agent's own turn, and
- * never by the window because a message named it. The card is kept in hobkin's home; the window draws it wherever a
+ * never by the window because a message named it. The card is kept in Hobkin's home; the window draws it wherever a
  * message pictures the address, `![words](https://...)`, and reads only the kept card.
  */
 
@@ -22,7 +22,7 @@ const MOST = { title: 160, site: 60, price: 40, note: 280 };
 const AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Safari/605.1.15';
 const USAGE = 'Usage: hobkin link <address> [--title words] [--price words] [--note words] [--image address or file]';
 const OWN_WORDS = ['--title', '--price', '--note', '--image'];
-const NEAR = 'is on this Mac or its network, so hobkin does not read it';
+const NEAR = 'is on this Mac or its network, so Hobkin does not read it';
 
 /** The name a card is kept under: the SHA-256 of its address, in hex. The window names it the same way. */
 export const linkKeyOf = address => createHash('sha256').update(address, 'utf8').digest('hex');

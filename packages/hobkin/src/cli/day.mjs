@@ -22,7 +22,7 @@ export const dayPath = root => join(root, 'runtime', 'day.json');
 
 /** What a work day holds. */
 export const WORK_DAY_MINUTES = 8 * 60;
-/** What a normal day off work holds, until hobkin knows the user's own: half a work day, a modest guess on purpose. */
+/** What a normal day off work holds, until Hobkin knows the user's own: half a work day, a modest guess on purpose. */
 export const DAY_OFF_MINUTES = 4 * 60;
 /** From this share of what the day holds, the day is too full. */
 export const TOO_FULL = 0.8;

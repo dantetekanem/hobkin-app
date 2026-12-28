@@ -36,18 +36,18 @@ export interface SystemMetrics {
   swap: Pool | null
   /** Null on a machine with no battery. */
   battery: Battery | null
-  /** The volume hobkin's home is on. */
+  /** The volume Hobkin's home is on. */
   disk: Pool | null
   host: { node: string; pid: number; rssBytes: number; uptimeSeconds: number }
 }
 
-/** What hobkin's own data says about how long and how much the user has used it. */
+/** What Hobkin's own data says about how long and how much the user has used it. */
 export interface UsageFacts {
   /** When the home was first set up (ISO time), or null when its config does not say. */
   firstLoginAt: string | null
   /** Main conversation files in the home, counting each one a reset left behind. */
   conversations: number
-  /** Everything in hobkin's home, in bytes. Null when it could not be measured. */
+  /** Everything in Hobkin's home, in bytes. Null when it could not be measured. */
   homeBytes: number | null
   /** The folder the backups are kept in, in bytes. Null when it could not be measured (or does not exist yet). */
   backupsBytes: number | null

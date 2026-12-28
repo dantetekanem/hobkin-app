@@ -64,7 +64,7 @@ export interface ReviewRow {
   at: number | null
   /** A ready change review's summary: its answer for the change, and why. Null when it has none. */
   summary: AssessmentSummary | null
-  /** The general rate hobkin's scored review gave a finished change. Null when it was not scored. */
+  /** The general rate Hobkin's scored review gave a finished change. Null when it was not scored. */
   rate: number | null
   /** The review's own answers to the user's five questions, and its rate (spec 058). Null when it is not rated. */
   needs: NeedNumbers | null

@@ -10,7 +10,7 @@ test('the map draws free workers until it has eight places, then one row of how 
   assert.deepEqual(mapPlaces(100, 12), { free: 0, more: 88, places: 13 }, 'every running agent is drawn, and the rest is one row')
 })
 
-test('the map draws no free place past what hobkin may run, and every running agent however many', () => {
+test('the map draws no free place past what Hobkin may run, and every running agent however many', () => {
   assert.deepEqual(mapPlaces(0, 0), { free: 0, more: 0, places: 0 })
   assert.deepEqual(mapPlaces(2, 3), { free: 0, more: 0, places: 3 }, 'a start-now worker past the number')
   assert.deepEqual(mapPlaces(8, 8), { free: 0, more: 0, places: 8 })

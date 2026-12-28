@@ -35,9 +35,9 @@ interface OpenItemProps {
   reads?: boolean
   /** Opens it where it is handled. */
   onOpenElsewhere?: (row: WaitingRow) => void
-  /** Puts the item on the next message to hobkin, to talk it over. It answers nothing. */
+  /** Puts the item on the next message to Hobkin, to talk it over. It answers nothing. */
   onDiscuss: (row: WaitingRow) => void
-  /** Dismisses the item with hobkin's own dismissal. It answers nothing. */
+  /** Dismisses the item with Hobkin's own dismissal. It answers nothing. */
   onDismiss: (row: WaitingRow) => void
 }
 
@@ -58,7 +58,7 @@ export function OpenItem({ rows, row, sample, now, slides, aside, step, onSwitch
     const typing = event.target instanceof HTMLInputElement
 
     if (event.key === 'Escape') onClose()
-    // Pressed here rather than left to the browser, so a key that comes from hobkin's commands presses it the same way.
+    // Pressed here rather than left to the browser, so a key that comes from Hobkin's commands presses it the same way.
     else if (event.key === 'Enter' && event.target instanceof HTMLButtonElement) event.target.click()
     // As r replies to a report: the item goes with the next message.
     else if (discussesKey({ key: event.key, shift: event.shiftKey }, typing)) onDiscuss(focused)
@@ -112,7 +112,7 @@ export function OpenItem({ rows, row, sample, now, slides, aside, step, onSwitch
                 <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                 <span className="min-w-0 flex-1">
                   <span className="block line-clamp-2 font-heading text-[14px] leading-snug font-medium tracking-[-0.01em]">{decisionBrief(each).call}</span>
-                  {each.pick ? <span title={each.pick} className="block truncate text-[12px] text-sun-fg">hobkin's pick: {each.pick}</span> : null}
+                  {each.pick ? <span title={each.pick} className="block truncate text-[12px] text-sun-fg">Hobkin's pick: {each.pick}</span> : null}
                   <span className="block truncate text-[12px] text-muted-foreground">{context?.project ?? each.from}</span>
                   {context?.change ? <span className="block truncate text-[12px] text-muted-foreground" title={context.change.label}>{context.change.label}</span> : null}
                 </span>
@@ -129,8 +129,8 @@ const flat = (text: string) => text.replace(/\s+/g, ' ').trim()
 
 /**
  * One item as a whole decision: the call, what changed and what happens if nobody answers, then its answers in words,
- * hobkin's pick marked with its reason, and the user's own words where hobkin takes them. The original context follows.
- * A number answers at once. Discuss, first among its buttons, talks it over with hobkin, and Dismiss after it takes the item
+ * Hobkin's pick marked with its reason, and the user's own words where Hobkin takes them. The original context follows.
+ * A number answers at once. Discuss, first among its buttons, talks it over with Hobkin, and Dismiss after it takes the item
  * away unanswered. Neither answers anything.
  */
 function Card({ row, sample, now, onClose, onAnswer, onReview, reads, onOpenElsewhere, onDiscuss, onDismiss }: Pick<OpenItemProps, 'row' | 'sample' | 'now' | 'onClose' | 'onAnswer' | 'onReview' | 'reads' | 'onOpenElsewhere' | 'onDiscuss' | 'onDismiss'>) {
@@ -238,7 +238,7 @@ function Card({ row, sample, now, onClose, onAnswer, onReview, reads, onOpenElse
               className="h-11 rounded-full border-[1.5px] border-input bg-card px-4 text-[15px] outline-none transition-colors duration-[160ms] ease-[ease] placeholder:text-muted-foreground focus:border-ring"
             />
           ) : null}
-          {/* Every item can be talked over with hobkin, whether or not it has anything to answer here. */}
+          {/* Every item can be talked over with Hobkin, whether or not it has anything to answer here. */}
           <p className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <Button variant="outline" size="sm" data-stop="" data-chat-context-kind="item" data-chat-context-id={row.id} onClick={() => onDiscuss(row)}>
               <MessagesSquare aria-hidden="true" />

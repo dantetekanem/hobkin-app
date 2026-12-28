@@ -5,7 +5,7 @@ import { BOARD, type Board, type KeptWidgetRun, type WidgetRun } from 'hobkin/sr
 import type { WidgetsState, WidgetValue } from '#shared/protocol/widgets.ts'
 import type { HostHandlers } from './commands.ts'
 
-/** The parts of hobkin's widgets module the host calls. The runtime's module fits; a test may wrap its runs. */
+/** The parts of Hobkin's widgets module the host calls. The runtime's module fits; a test may wrap its runs. */
 export interface WidgetsStore {
   readBoard(root: string): Board
   readValues(root: string): Record<string, KeptWidgetRun>
@@ -16,7 +16,7 @@ export interface WidgetsStore {
 
 export interface HomeWidgetsOptions {
   store: WidgetsStore
-  /** hobkin's home folder. Throws with the reason while hobkin is not open. */
+  /** Hobkin's home folder. Throws with the reason while Hobkin is not open. */
   root: () => string
   /** What the window would be told changed. */
   onChange: () => void
@@ -44,7 +44,7 @@ function sameStamps(held: Record<string, string>, now: Record<string, string>): 
 }
 
 /**
- * Home's board as the window draws it (078-home-widgets). hobkin's files are the truth, and `hobkin widgets` writes
+ * Home's board as the window draws it (078-home-widgets). Hobkin's files are the truth, and `hobkin widgets` writes
  * them from other processes, so this reads them again on its tick and tells the window when what Home shows changed.
  * On the same tick it starts each command widget that is due: one that never ran for its command, and one whose
  * `every` has passed since its last run, or five minutes after one that failed.
@@ -94,7 +94,7 @@ export class HomeWidgets {
     await Promise.allSettled([...this.running.values()])
   }
 
-  /** Reads the home again and starts what is due. Never throws: while hobkin is not open there is nothing to read. */
+  /** Reads the home again and starts what is due. Never throws: while Hobkin is not open there is nothing to read. */
   tick(): void {
     let root: string
     try {

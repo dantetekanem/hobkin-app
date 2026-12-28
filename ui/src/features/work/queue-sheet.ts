@@ -23,7 +23,7 @@ export function sheetRows(queue: readonly QueueRow[], pausedSlugs: ReadonlySet<s
 }
 
 /**
- * How many rows the queue holds: every one that waits, paused projects' rows included, as hobkin counts them, which can
+ * How many rows the queue holds: every one that waits, paused projects' rows included, as Hobkin counts them, which can
  * be more than the status lists, and the skipped rows it lists. Never fewer than the rows given.
  */
 export function queueCount({ queue, queued }: Pick<WorkState, 'queue' | 'queued'>): number {

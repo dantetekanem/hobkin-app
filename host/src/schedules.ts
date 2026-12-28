@@ -2,8 +2,8 @@ import { ENDED_SCHEDULE_STATES, readAgentSchedules, readScheduleRuns, type Agent
 import { Unavailable, type HostHandlers } from './commands.ts'
 
 /**
- * The schedules agents keep for themselves (056-agent-schedules), on their way from hobkin's runtime to the window and
- * the window's three commands back. hobkin's runtime keeps and fires them; the host reads its list without trust,
+ * The schedules agents keep for themselves (056-agent-schedules), on their way from Hobkin's runtime to the window and
+ * the window's three commands back. Hobkin's runtime keeps and fires them; the host reads its list without trust,
  * names each owner as the window shows it, and passes on the user's Cancel, Pause and Run now.
  */
 
@@ -14,7 +14,7 @@ export interface ScheduleOperations {
   run(id: string): Promise<unknown> | unknown
 }
 
-/** The three methods as hobkin's running application has them. A runtime from before has none. */
+/** The three methods as Hobkin's running application has them. A runtime from before has none. */
 interface ScheduleMethods {
   cancelAgentSchedule?: unknown
   pauseAgentSchedule?: unknown
@@ -58,19 +58,19 @@ export async function scheduleEnvironmentOf(app: object | null | undefined, harn
 }
 
 export interface ScheduleSeat {
-  /** The runtime's operations, or nothing from a runtime that has none. Throws `Unavailable` while hobkin is not open. */
+  /** The runtime's operations, or nothing from a runtime that has none. Throws `Unavailable` while Hobkin is not open. */
   operations: () => ScheduleOperations | null | undefined
   /** The schedules as the window has them now, or nothing from a runtime that sends none. */
   schedules: () => readonly AgentSchedule[] | undefined
-  /** The runtime's reader of an agent's schedule runs, or nothing from one that keeps none. Throws `Unavailable` while hobkin is not open. */
+  /** The runtime's reader of an agent's schedule runs, or nothing from one that keeps none. Throws `Unavailable` while Hobkin is not open. */
   runs?: () => ScheduleRunsReader | null | undefined
   /** Epoch milliseconds of the latest `/clear` in the main chat: older main-chat schedule runs are hidden. */
   mainClearedAt?: () => number | null
 }
 
-const NOT_AVAILABLE = 'Schedules are not available in this hobkin yet. Restart the app to load them.'
-const UNKNOWN = 'hobkin has no such schedule, so nothing changed.'
-const NO_ANSWER = 'hobkin did not say it was done, so the schedule may be as it was.'
+const NOT_AVAILABLE = 'Schedules are not available in this Hobkin yet. Restart the app to load them.'
+const UNKNOWN = 'Hobkin has no such schedule, so nothing changed.'
+const NO_ANSWER = 'Hobkin did not say it was done, so the schedule may be as it was.'
 /** As long as a refusal the window shows may be. */
 const REASON_MAX = 300
 /** As long as the contract's reader lets an owner's name be. */
@@ -97,7 +97,7 @@ function answered(answer: unknown): { ok: true } {
 type ScheduleCommand = 'schedule.cancel' | 'schedule.pause' | 'schedule.run' | 'schedule.runs'
 
 export function scheduleHandlers({ operations, schedules, runs, mainClearedAt }: ScheduleSeat): Pick<HostHandlers, ScheduleCommand> {
-  /** The runtime's operations. hobkin not open says so; a runtime without them, or one that breaks reaching them, has none. */
+  /** The runtime's operations. Hobkin not open says so; a runtime without them, or one that breaks reaching them, has none. */
   const available = (): ScheduleOperations => {
     let found: ScheduleOperations | null | undefined
     try {
@@ -162,7 +162,7 @@ function titleIndex(rows: unknown): Map<string, string | undefined> | null {
   return map
 }
 
-/** An owner's name as the window shows it: "hobkin" for the main chat, a durable hobkin's name, a run's title. */
+/** An owner's name as the window shows it: "Hobkin" for the main chat, a durable Hobkin's name, a run's title. */
 function ownerTitleOf(
   schedule: AgentSchedule,
   runsIndex: Map<string, string | undefined> | null,
@@ -170,7 +170,7 @@ function ownerTitleOf(
 ): string | undefined {
   const owner = schedule.owner
   if (!owner) return undefined
-  if (owner.kind === 'main') return 'hobkin'
+  if (owner.kind === 'main') return 'Hobkin'
   if (!owner.id) return undefined
   return (owner.kind === 'hobkin' ? hobkinsIndex : runsIndex)?.get(owner.id)
 }
@@ -219,7 +219,7 @@ function withoutSchedules<Snapshot extends object>(snapshot: Snapshot): Snapshot
 }
 
 /**
- * The snapshot's `agentSchedules` as the window gets them. The same schedules, runs and hobkins give the same list, so
+ * The snapshot's `agentSchedules` as the window gets them. The same schedules, runs and Hobkins give the same list, so
  * the window is not sent it again.
  */
 export class AgentScheduleReader {

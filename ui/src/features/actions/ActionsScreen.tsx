@@ -34,8 +34,8 @@ import { showRows } from '@/features/voice/screen-rows.ts'
 /**
  * Action Items: everything waiting on the user, the one that has waited longest first. A row opens as Reports opens
  * a report: the screen slides aside, and the item's whole decision card comes in, with everything waiting listed
- * beside it. The answer goes to hobkin through its own action: one of the choices, or the user's own words where
- * hobkin takes them. A sample is answered in this window only. What hobkin keeps elsewhere (a report to read, work to
+ * beside it. The answer goes to Hobkin through its own action: one of the choices, or the user's own words where
+ * Hobkin takes them. A sample is answered in this window only. What Hobkin keeps elsewhere (a report to read, work to
  * finish) opens where it is handled. This file is the entry the frame mounts. Spec: 012-reports-actions.
  */
 export function ActionsScreen() {
@@ -76,7 +76,7 @@ export function ActionsScreen() {
       row?.focus({ preventScroll: true })
     })
 
-  /** One line at the foot of the screen with what hobkin said, or what goes with the next message, for a few seconds. */
+  /** One line at the foot of the screen with what Hobkin said, or what goes with the next message, for a few seconds. */
   const say = (text: string, refused = false) => setLine({ key: lineKey.current++, kind: 'said', text, refused })
   useEffect(() => {
     if (line?.kind !== 'said' && line?.kind !== 'replying') return
@@ -85,8 +85,8 @@ export function ActionsScreen() {
   }, [line])
 
   /**
-   * The answer goes to hobkin through its own action. The row leaves at once, and comes back if hobkin refuses,
-   * with hobkin's reason on the line below.
+   * The answer goes to Hobkin through its own action. The row leaves at once, and comes back if Hobkin refuses,
+   * with Hobkin's reason on the line below.
    */
   const giveToHobkin = (row: WaitingRow, given: Answer) => {
     const answers = row.answers
@@ -132,7 +132,7 @@ export function ActionsScreen() {
     if (screen && document.activeElement === screen) root.current?.querySelector<HTMLElement>('[data-stop]')?.focus()
   }, [])
 
-  /** Something hobkin keeps elsewhere opens there, and the keyboard goes along. */
+  /** Something Hobkin keeps elsewhere opens there, and the keyboard goes along. */
   const openWhereHandled = (opens: NonNullable<WaitingRow['opens']>) => {
     if (opens.screen === 'reports') {
       useReports.getState().open(opens.report)
@@ -173,7 +173,7 @@ export function ActionsScreen() {
   }
 
   /**
-   * The item goes with the next message to hobkin, as a report does, beside whatever is written there, and the keyboard
+   * The item goes with the next message to Hobkin, as a report does, beside whatever is written there, and the keyboard
    * goes to the message. Nothing is sent or answered, and the item stays open here.
    */
   const discuss = (row: WaitingRow) => {
@@ -184,7 +184,7 @@ export function ActionsScreen() {
   const openElsewhere = (row: WaitingRow) => {
     if (row.opens) openWhereHandled(row.opens)
   }
-  /** Dismissed with hobkin's own dismissal, unanswered: it leaves as it is deleted, and the keyboard goes to the row that takes its place. */
+  /** Dismissed with Hobkin's own dismissal, unanswered: it leaves as it is deleted, and the keyboard goes to the row that takes its place. */
   const dismiss = (row: WaitingRow) => {
     const list = shown.current
     const at = list.findIndex((each) => each.id === row.id)
@@ -214,7 +214,7 @@ export function ActionsScreen() {
   const onKeyDownCapture = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || !(event.target instanceof HTMLElement)) return
     // Enter presses whatever has the keyboard. Taken here rather than left to the browser, so a key that comes
-    // from hobkin's commands presses it the same way.
+    // from Hobkin's commands presses it the same way.
     if (event.key === 'Enter' && event.target.matches('button, a[href]')) {
       event.preventDefault()
       event.target.click()
@@ -318,7 +318,7 @@ export function ActionsScreen() {
           />
         ) : null}
       </AnimatePresence>
-      {/* What hobkin said of an answer, at the foot of the screen. */}
+      {/* What Hobkin said of an answer, at the foot of the screen. */}
       <NoticeLine line={line} onUndo={() => {}} />
     </div>
   )

@@ -234,7 +234,7 @@ test('stopped, failed, send-error, and cancelled main chat watches clear the pil
   // 3. Delegation error before main chat starts
   h.call('send-error', 'ask_companion', { question: 'send-error' }); await tick()
 
-  // 4. The user cancels while waiting. Talking over hobkin, which makes the provider drop its calls, does not.
+  // 4. The user cancels while waiting. Talking over Hobkin, which makes the provider drop its calls, does not.
   h.call('cancelled', 'ask_companion', { question: 'cancelled watch' }); await tick()
   h.callbacks.onToolCallCancelled(['cancelled']); h.control({ type: 'interrupt' }); await tick()
   assert.ok(!h.events.some(e => e.type === 'tool' && e.id === 'cancelled' && e.status !== 'running'))

@@ -55,7 +55,7 @@ function effortOptions(models: readonly AntigravityModelOption[], currentModel: 
 }
 
 /**
- * Which of hobkin's other agents run on Antigravity CLI instead of Pi, and how (092-antigravity-cli).
+ * Which of Hobkin's other agents run on Antigravity CLI instead of Pi, and how (092-antigravity-cli).
  * A change is saved at once through the host and the tile shows what the host answers. The main chat stays on Pi.
  */
 export function AntigravityTile() {
@@ -164,7 +164,7 @@ function Setting({ label, children }: { label: string; children: React.ReactNode
 
 /** What the tile says while it has no choices to offer. */
 function whyNoChoices(hasHost: boolean, missing: boolean, readProblem: string | null): string {
-  if (!hasHost) return 'Connect to hobkin to run its agents on Antigravity.'
+  if (!hasHost) return 'Connect to Hobkin to run its agents on Antigravity.'
   if (missing) return 'Antigravity CLI is not installed on this Mac. Get it in Subscriptions.'
   if (readProblem) return `Could not look for Antigravity. ${readProblem}`
   return 'Looking for Antigravity…'

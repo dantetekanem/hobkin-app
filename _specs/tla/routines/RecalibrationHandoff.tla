@@ -1,6 +1,6 @@
 ---- MODULE RecalibrationHandoff ----
 \* models: packages/hobkin/src/cli/dream/recalibration.mjs, ui/src/features/notifications/rules.ts
-\* words: Small proposal batches route to Action Items; larger batches stage a Morning Recalibration that never wakes overnight during quiet hours, always notifies softly, and reuses any already-open recalibration hobkin.
+\* words: Small proposal batches route to Action Items; larger batches stage a Morning Recalibration that never wakes overnight during quiet hours, always notifies softly, and reuses any already-open recalibration Hobkin.
 EXTENDS Naturals
 CONSTANT MaxActions
 VARIABLES quietHours, pendingRecal, actionItems, openHobkins, lastReach, wokeInQuiet, reusedOpen

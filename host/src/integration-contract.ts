@@ -12,7 +12,7 @@ import type { WorkApp } from './work.ts'
  * imports anything else of the folder. Everything an integration does in the host goes through these two shapes.
  */
 
-/** Who ran a command: a click or a key in the window, or hobkin through its `client` tool. */
+/** Who ran a command: a click or a key in the window, or Hobkin through its `client` tool. */
 export type CommandSource = 'window' | 'hobkin'
 
 export interface CommandCall {
@@ -27,7 +27,7 @@ export interface CommandDone extends CommandCall {
 }
 
 /**
- * One tool call of an agent, as the host sees it: in hobkin's main conversation (`agent` is `#main`) or in a run, by
+ * One tool call of an agent, as the host sees it: in Hobkin's main conversation (`agent` is `#main`) or in a run, by
  * the run's id. Each call is given when it starts and once more when it ends.
  */
 export interface ToolCall {
@@ -36,7 +36,7 @@ export interface ToolCall {
   id: string
   /** The tool's name, such as `bash` or `client`. */
   name: string
-  /** Its arguments: the main conversation's as Pi gave them, a run's as the JSON text hobkin keeps for it. */
+  /** Its arguments: the main conversation's as Pi gave them, a run's as the JSON text Hobkin keeps for it. */
   args: unknown
   state: 'running' | 'completed' | 'failed'
   /** What it gave back, as text, once it has ended. A run's may be cut in the middle, as its feed keeps it. */
@@ -50,7 +50,7 @@ export interface Merged {
   number?: number
 }
 
-/** Which of hobkin's agents a tool goes to: the main conversation, its runs (routines, Work, sessions), or a durable hobkin's turns. */
+/** Which of Hobkin's agents a tool goes to: the main conversation, its runs (routines, Work, sessions), or a durable Hobkin's turns. */
 export type ToolAgents = 'main' | 'runs' | 'durable'
 
 /** What a tool's `execute` is told of the call. */
@@ -109,7 +109,7 @@ export interface ToolHooks {
 export interface Reply {
   /** Its Markdown, as the agent or the user wrote it. */
   text: string
-  /** Where the user reads it: hobkin's main conversation (`main`), a durable hobkin (`durable`), or the main conversation's History (`history`). */
+  /** Where the user reads it: Hobkin's main conversation (`main`), a durable Hobkin (`durable`), or the main conversation's History (`history`). */
   surface: ReplySurface
   /** Whose words: an agent's (`assistant`) or the user's own (`user`), which a part may correct with fixes. */
   role: ReplyRole
@@ -290,7 +290,7 @@ export interface HostContext {
   readonly reviews?: HostReviews
   /** The integration's id, its folder's name. */
   readonly id: string
-  /** A live host: the user's own hobkin and the real services. A scripted host, for development and tests, is not. */
+  /** A live host: the user's own Hobkin and the real services. A scripted host, for development and tests, is not. */
   readonly live: boolean
   /** gh, when this host may run it: a live host, or a scripted one started with `--github`. Absent otherwise. */
   readonly gh?: GhCall
@@ -303,23 +303,23 @@ export interface HostContext {
   phoneChanged?(): void
   /** A window is connected now. */
   connected(): boolean
-  /** hobkin's application. Throws `Unavailable`, with the reason, while hobkin is not open in this host. */
+  /** Hobkin's application. Throws `Unavailable`, with the reason, while Hobkin is not open in this host. */
   hobkin(): WorkApp
   /** Local waiting agents only. A reservation forbids ordinary turns until released. */
   restrictedAgents?(): RestrictedAgents
   /** Only the bundled, opted-in Conference Room: ordinary turns of the user's local durable agents, which stay free. */
   conferenceAgents?(): ConferenceAgents
-  /** The folder hobkin's home data is in. Throws `Unavailable` while hobkin is not open. */
+  /** The folder Hobkin's home data is in. Throws `Unavailable` while Hobkin is not open. */
   dataRoot(): string
   /** Serves a local file or folder over a keyed loopback Canvas URL for `owner`, keeping `file://` off remote pages. */
   openLocalFile?(owner: string, filePath: string): { url: string; title: string | null }
-  /** The `work` key of hobkin's snapshot as it is now, or undefined before hobkin has one. A new object each time it changes. */
+  /** The `work` key of Hobkin's snapshot as it is now, or undefined before Hobkin has one. A new object each time it changes. */
   snapshotWork(): unknown
   /** The host’s existing Work screen projection, including resolved repository and queue identity. */
   snapshotWorkView?(): import('#shared/protocol/work.ts').WorkState | null
   /**
    * Starts one run of this integration's workflow (`workflows/<name>.md`) now, with `input` in the run's context as
-   * `input`. Answers the run's id. Throws `Unavailable`, with the reason, when hobkin is not open, its runtime has no
+   * `input`. Answers the run's id. Throws `Unavailable`, with the reason, when Hobkin is not open, its runtime has no
    * workflows, or the workflow is unknown or turned off.
    */
   startWorkflow(name: string, input?: unknown): Promise<{ run: string }>
@@ -358,7 +358,7 @@ export interface HostPart {
   pauseBlocker?(): string | undefined
   /** Called once as the host stops. */
   close?(): void
-  /** Tools it gives hobkin's agents, run in the host. With none, and no hooks, no agent loads anything new. */
+  /** Tools it gives Hobkin's agents, run in the host. With none, and no hooks, no agent loads anything new. */
   tools?: readonly AgentTool<any>[]
   /** Hooks on the tool calls of any agent. */
   toolHooks?: ToolHooks
@@ -370,7 +370,7 @@ export interface HostPart {
   onToolCall?(call: ToolCall): void
   /**
    * A pull request that left the open ones: merged through the app (Change Review's verdict), or merged or closed
-   * elsewhere, as the host's watch of the pull requests hobkin opened saw it.
+   * elsewhere, as the host's watch of the pull requests Hobkin opened saw it.
    */
   onMerged?(pull: Merged): void
   /** The open pull requests it knows, for Change Review's background (spec 053). Made-up ones say `sample` and are never reviewed. */

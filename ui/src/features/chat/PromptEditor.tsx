@@ -71,8 +71,8 @@ const STOPS = 'textarea, button:not([disabled]), [role="listbox"], a[href]'
 
 const newId = () => crypto.randomUUID()
 
-/** The main chat's editor says it posts to hobkin, with its mark. */
-const HOBKIN: PromptTo = { name: 'hobkin', face: <Mark size={20} /> }
+/** The main chat's editor says it posts to Hobkin, with its mark. */
+const HOBKIN: PromptTo = { name: 'Hobkin', face: <Mark size={20} /> }
 
 const NO_IMAGES: readonly Attachment[] = []
 
@@ -90,8 +90,8 @@ const NO_IMAGES: readonly Attachment[] = []
  * waits for the turn and Control+Enter sends without interrupting; Escape goes back to the box. On the way out the
  * keyboard goes back to whatever had it before.
  *
- * Shift+Control+Enter, or Send to a durable agent, opens the New hobkin sheet with the prompt as its first message. The
- * words leave the editor only once that hobkin has started; a sheet closed or refused leaves the draft as it was.
+ * Shift+Control+Enter, or Send to a durable agent, opens the New Hobkin sheet with the prompt as its first message. The
+ * words leave the editor only once that Hobkin has started; a sheet closed or refused leaves the draft as it was.
  */
 export function PromptEditor() {
   const open = useChat((chat) => chat.draft.place === 'editor')
@@ -173,7 +173,7 @@ function Editor({ target, recipient }: { target: PromptTarget; recipient:string 
   const box = useRef<HTMLDivElement | null>(null)
   const picker = useRef<HTMLInputElement | null>(null)
   const opener = useRef<Element | null>(null)
-  /** The prompt started a durable hobkin, whose sheet puts the keyboard in its talk box. */
+  /** The prompt started a durable Hobkin, whose sheet puts the keyboard in its talk box. */
   const handedOff = useRef(false)
   const [choice, setChoice] = useState(0)
 
@@ -191,7 +191,7 @@ function Editor({ target, recipient }: { target: PromptTarget; recipient:string 
   }, [])
   // As the editor starts to leave, the keyboard goes back there, or home when that is gone.
   useEffect(() => {
-    // After a hand-off the keyboard is the sheet's to place: the main input would take it and close the new hobkin's page.
+    // After a hand-off the keyboard is the sheet's to place: the main input would take it and close the new Hobkin's page.
     if (present || handedOff.current) return
     const to = opener.current
     if (to instanceof HTMLElement && to.isConnected && to !== document.body && !box.current?.contains(to)) to.focus({ preventScroll: true })

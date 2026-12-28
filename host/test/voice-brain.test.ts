@@ -287,7 +287,7 @@ test('a question that replaces another is answered by a real Pi session, however
   assert.match((await second).answer, /you started both/)
 })
 
-test('the voice channel forwards every word the user said to hobkin, acknowledges at once, shows its tools and reads its reply word for word', async (t) => {
+test('the voice channel forwards every word the user said to Hobkin, acknowledges at once, shows its tools and reads its reply word for word', async (t) => {
   const ui = new MockSocket()
   const upstream: MockSocket[] = []
   const liveConfigs: GeminiLiveOptions[] = []
@@ -338,7 +338,7 @@ test('the voice channel forwards every word the user said to hobkin, acknowledge
   const provider = upstream[0]!
   provider.setup()
 
-  // Gemini Live gets only the channel tools, whatever hobkin itself can do.
+  // Gemini Live gets only the channel tools, whatever Hobkin itself can do.
   const setup = JSON.parse(provider.sent[0]!).setup
   const toolNames = setup.tools[0].functionDeclarations.map((d: { name: string }) => d.name)
   assert.deepEqual(toolNames, ['think', 'go_to', 'review_step', 'review_rebuild', 'mark_all_reports_read', 'end_voice'])
@@ -576,7 +576,7 @@ test('superseded brain turn that resolves after abort emits terminal tool event 
   assert.doesNotMatch(deliveries, /Stale reply from think-1/)
 })
 
-/** A call with a voice channel, whose hobkin answers only when the test says so. */
+/** A call with a voice channel, whose Hobkin answers only when the test says so. */
 async function channel(t: TestContext, { context, brain = true, seat = {} }: {
   context: VoiceActiveContext; brain?: boolean; seat?: Partial<VoiceHostSeat>
 }) {
@@ -622,7 +622,7 @@ const reviewsOnScreen: VoiceActiveContext = {
   ],
 }
 
-test('a move happens at once and tells the voice model nothing to talk about; what the screen cannot settle goes to hobkin', async (t) => {
+test('a move happens at once and tells the voice model nothing to talk about; what the screen cannot settle goes to Hobkin', async (t) => {
   const h = await channel(t, { context: reviewsOnScreen })
   h.say('Review the second one.')
   const id = await h.call('go_to', { what: 'the second one', number: '2', list: 'reviews' })
@@ -688,7 +688,7 @@ test('the voice channel marks all reports directly and relays counts, no-ops and
   assert.ok(!h.events().some((event) => event.type === 'navigate'))
 })
 
-test('talking over hobkin never stops the work it was asked for; Cancel does', async (t) => {
+test('talking over Hobkin never stops the work it was asked for; Cancel does', async (t) => {
   const h = await channel(t, { context: reviewsOnScreen })
   h.say('Check the build.')
   const id = await h.call('think', { request: 'Check the build' })
@@ -712,7 +712,7 @@ test('talking over hobkin never stops the work it was asked for; Cancel does', a
   assert.equal(h.asked[1]!.signal.aborted, true)
 })
 
-test('when hobkin cannot start its voice session, requests go to the main chat and the voice model still gets no other tool', async (t) => {
+test('when Hobkin cannot start its voice session, requests go to the main chat and the voice model still gets no other tool', async (t) => {
   const posted: string[] = []
   const h = await channel(t, { context: reviewsOnScreen, brain: false, seat: { sendMainChat: async ({ text }) => { posted.push(text); return { id: 'main-1', queued: false } } } })
   assert.deepEqual(h.tools(), ['think', 'go_to', 'review_step', 'review_rebuild', 'mark_all_reports_read', 'end_voice'])
@@ -727,7 +727,7 @@ test('when hobkin cannot start its voice session, requests go to the main chat a
   assert.match(h.told().join('\n'), /Two tests are left/)
 })
 
-test('hobkin knows how it should sound, what the main chat said since, and what is on screen by number', async (t) => {
+test('Hobkin knows how it should sound, what the main chat said since, and what is on screen by number', async (t) => {
   const messages = [{ id: 'm1', role: 'user', content: 'Before the call.' }]
   const h = await channel(t, { context: reviewsOnScreen, seat: { mainMessages: () => messages } })
   assert.match(h.personalities[0]!, /Dry humour\./)

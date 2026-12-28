@@ -27,7 +27,7 @@ const LONGEST_HELD = 160;
 const BRIEF_WORDS = /^\W*(?:please\s+)?brief me(?:\s+please)?\W*$/i;
 export const asksForBrief = text => BRIEF_WORDS.test(String(text ?? ''));
 
-/** The guide hobkin's report editor writes by, which the main agent follows for a brief. */
+/** The guide Hobkin's report editor writes by, which the main agent follows for a brief. */
 export const WRITING_GUIDE = join(dirname(fileURLToPath(import.meta.url)), '..', 'prompts', 'humanizer.md');
 
 const statePath = root => join(root, 'runtime', 'brief.json');

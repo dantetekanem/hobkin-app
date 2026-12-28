@@ -5,7 +5,7 @@ import { dateOf } from '../numbers/format.ts'
 /**
  * What a project's page adds to the samples for a window with no host: the list of each change merged or declined,
  * made from the numbers' own sample days so the list and the charts agree, and the models of the two sample projects
- * whose numbers count proofs. Nothing here came from hobkin.
+ * whose numbers count proofs. Nothing here came from Hobkin.
  */
 
 const TITLES: Record<string, readonly string[]> = {
@@ -164,7 +164,7 @@ Control-C in the \`bin/dev\` terminal, then \`docker compose stop\`.
 
 /**
  * The sample projects' run guides (_specs/068-run-guide): storefront's worked three days ago, billing-api's stopped at
- * its database nine days ago, docs-site has none yet, and the goal has none by hobkin's refusal.
+ * its database nine days ago, docs-site has none yet, and the goal has none by Hobkin's refusal.
  */
 export function sampleRunGuide(slug: string, now: number): RunGuide {
   const none: RunGuide = { slug, text: null, writtenAt: null, commit: null, sources: [], lastRun: null, pending: null, refused: null }
@@ -193,7 +193,7 @@ export function sampleRunGuide(slug: string, now: number): RunGuide {
   return none
 }
 
-/** What hobkin says to a press on the sample. Nothing is filed. */
+/** What Hobkin says to a press on the sample. Nothing is filed. */
 export function sampleGuideAsked(slug: string): string {
   return `A guide look waits at the front of ${slug}'s queue. It runs when work mode lets it.`
 }

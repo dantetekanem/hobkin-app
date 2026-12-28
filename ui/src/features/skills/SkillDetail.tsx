@@ -48,7 +48,7 @@ interface SkillDetailProps {
 
 /**
  * View more: a skill's description, its state, where Pi found it, its file, and the rest of the file as Markdown, with
- * a way to turn it off or on and to ask hobkin for a change.
+ * a way to turn it off or on and to ask Hobkin for a change.
  */
 export function SkillDetail({ skill, ask, confirm, expectedVersion, still, actions, busy, onTurn, onClose }: SkillDetailProps) {
   const panel = useRef<HTMLElement | null>(null)
@@ -166,7 +166,7 @@ export function SkillDetail({ skill, ask, confirm, expectedVersion, still, actio
   )
 }
 
-/** The request goes to main hobkin as a chat message sent, as a theme request does. The composer's draft stays as it is. */
+/** The request goes to main Hobkin as a chat message sent, as a theme request does. The composer's draft stays as it is. */
 function AskForChange({ skill, field }: { skill: SkillEntry; field: RefObject<HTMLInputElement | null> }) {
   const [words, setWords] = useState('')
   const [sending, setSending] = useState(false)
@@ -179,7 +179,7 @@ function AskForChange({ skill, field }: { skill: SkillEntry; field: RefObject<HT
     const { sent, note: said } = await askForChange(skill, asked, useChat, hostStore)
     setSending(false)
     setNote(said)
-    // Once hobkin has it the field empties, unless something new was typed meanwhile.
+    // Once Hobkin has it the field empties, unless something new was typed meanwhile.
     if (sent) setWords((now) => (now === asked ? '' : now))
   }
 
@@ -210,7 +210,7 @@ function AskForChange({ skill, field }: { skill: SkillEntry; field: RefObject<HT
           </Button>
         </div>
         <p id="skill-ask-status" role="status" className="text-[12px] text-muted-foreground">
-          {note ?? 'hobkin gets it as your message, with the skill and its file, and answers in the chat.'}
+          {note ?? 'Hobkin gets it as your message, with the skill and its file, and answers in the chat.'}
         </p>
       </form>
     </Block>

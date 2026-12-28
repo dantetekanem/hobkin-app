@@ -11,7 +11,7 @@ import { endTarget, type EndTarget } from './talk.ts'
 
 /**
  * Ending an agent from its page, after asking once (`034-durable-hobkins`, `019-keyboard`): End on the page and
- * Control+X go through this one state, so a key after a click, or a click after a key, confirms. A durable hobkin ends
+ * Control+X go through this one state, so a key after a click, or a click after a key, confirms. A durable Hobkin ends
  * and leaves the list; a run leaves the page once the host confirms it stopped. Leaving the page takes the ask back.
  */
 interface EndState {

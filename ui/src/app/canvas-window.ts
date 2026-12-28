@@ -77,7 +77,7 @@ export function openMountedCanvas(id: string, before: UiDriveObservation, page: 
     // Geometry and native reachability checks are synchronous; check the wire deadline at the effect boundary.
     const conversation = pane === 'conversation'
     const inputs = conversation && agent ? [...section.querySelectorAll<HTMLElement>('[data-agent-input]')].filter(node => node.dataset.agentInput === agent && section.contains(node) && usable(node)) : []
-    const destination = !conversation ? board : agent ? inputs.length === 1 ? inputs[0] : undefined : page.querySelector<HTMLElement>('[data-chat-side] [data-part="composer"] textarea[aria-label="Message hobkin"]')
+    const destination = !conversation ? board : agent ? inputs.length === 1 ? inputs[0] : undefined : page.querySelector<HTMLElement>('[data-chat-side] [data-part="composer"] textarea[aria-label="Message Hobkin"]')
     if (!destination || !usable(destination) || destination.matches(':disabled, [aria-disabled="true"]') || (focused && focused !== destination) || !matches() || !page.hasFocus() || !mayAct()) return 'unavailable'
     if (!focused) { destination.focus({ preventScroll: true }); focused = destination }
     return matches() && page.activeElement === destination && usable(destination) && usable(board) && board.dataset.canvasContent === key && mayAct() ? 'selected' : 'unavailable'

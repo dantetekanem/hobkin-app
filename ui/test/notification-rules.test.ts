@@ -37,7 +37,7 @@ test('questions asked in a row are one need, which says how many more come after
   assert.equal(needsOf(sources({ question: question({ steps: [step] }) }))[0]!.body, 'Ship the fix today?', 'one question says only itself')
 })
 
-test('a question, a new action item, a durable hobkin waiting unseen and a fresh review ready each need the user once', () => {
+test('a question, a new action item, a durable Hobkin waiting unseen and a fresh review ready each need the user once', () => {
   const needs = needsOf(sources({
     question: question(),
     items: [row('item-1')],
@@ -73,7 +73,7 @@ test('what merely happened, or was already seen, needs nobody', () => {
 })
 
 test('a filed question keeps its own identity: on the sheet and under Action Items it is one need', () => {
-  // hobkin presents a filed decision on the sheet with the decision's own id.
+  // Hobkin presents a filed decision on the sheet with the decision's own id.
   const both = needsOf(sources({ question: question({ id: 'decision-7', from: 'Work mode' }), items: [row('decision-7')] }))
   assert.deepEqual(both.map(({ id, kind }) => [id, kind]), [['decision-7', 'question']])
   // Put off, it waits under Action Items with the same id, so it is still the same need.
@@ -86,13 +86,13 @@ test("the main agent's question put off into Action Items is the question it was
   assert.deepEqual(needsOf(sources({ items: [putOff, row('routine-item')] })).map(({ id }) => id), ['routine-item'])
 })
 
-test('each new turn a durable hobkin waits after is a need of its own', () => {
+test('each new turn a durable Hobkin waits after is a need of its own', () => {
   const first = needsOf(sources({ hobkins: [hobkin('0123abcd', { since: '2026-11-13T11:00:00Z', seen: false })] }))
   const second = needsOf(sources({ hobkins: [hobkin('0123abcd', { since: '2026-11-13T11:30:00Z', seen: false })] }))
   assert.notEqual(first[0]!.id, second[0]!.id)
 })
 
-/** A line hobkin's desk let through, with the level it found (075-chief-of-staff S3). */
+/** A line Hobkin's desk let through, with the level it found (075-chief-of-staff S3). */
 const leveled = (id: string, level: string, patch: Record<string, unknown> = {}): ChatMessage =>
   ({ id, role: 'notice', content: 'Deploy check: the build is red.\nThe log says more.', tone: 'critical', level, at: NOW - 1000, ...patch }) as ChatMessage
 
@@ -115,7 +115,7 @@ test('levels set how a line reaches the user: P0 with the chime, a lone P1 as a 
       leveled('notice:work:p0', 'P0'),
       leveled('notice:work:p1', 'P1'),
       digestOf('notice:digest:1'),
-      // P2 and P3 wait for a digest or are only logged; a line from a hobkin before levels is as before.
+      // P2 and P3 wait for a digest or are only logged; a line from a Hobkin before levels is as before.
       leveled('notice:work:p2', 'P2'),
       leveled('notice:work:p3', 'P3'),
       { id: 'notice:work:plain', role: 'notice', content: 'Deploy check: the build is red.', tone: 'critical', at: NOW - 1000 } as ChatMessage,

@@ -1,8 +1,8 @@
 /**
- * A review's part in what hobkin knows of a project's checks (spec 098). How much of them a review runs itself is the
+ * A review's part in what Hobkin knows of a project's checks (spec 098). How much of them a review runs itself is the
  * project's own choice, else Work's. And what a review learned is kept in the project's ledger by content, in every
  * mode, so no other reader runs it again: each test file the review ran at the commit, and each one a job of the code
- * host's CI ran there. hobkin owns the ledger and its rules; this writes to it and reads the choice.
+ * host's CI ran there. Hobkin owns the ledger and its rules; this writes to it and reads the choice.
  */
 import { checksMode } from 'hobkin/src/cli/work/build-settings.mjs'
 import { evidenceAt, recordEvidence, treeOf } from 'hobkin/src/cli/work/evidence.mjs'
@@ -14,7 +14,7 @@ import type { ChecksMode, Graph, HostedChecks } from '../../../packages/change-r
 
 /**
  * The Work project a review is of, by its slug: a finished change's own project, and a GitHub pull request's when its
- * repository is one hobkin has a project for. Null for a pull request on another code host, or in a repository hobkin
+ * repository is one Hobkin has a project for. Null for a pull request on another code host, or in a repository Hobkin
  * has no project for: nothing is guessed.
  */
 export async function projectOfReview(root: string, target: ReviewTarget): Promise<string | null> {
@@ -24,7 +24,7 @@ export async function projectOfReview(root: string, target: ReviewTarget): Promi
 }
 
 /**
- * How much of its checks hobkin runs itself in a project's reviews: the project's own choice, else Work's, else every
+ * How much of its checks Hobkin runs itself in a project's reviews: the project's own choice, else Work's, else every
  * one again. With no project, Work's. Every one again too when the choice cannot be read, as before there was one.
  */
 export function reviewChecks(root: string, project: string | null): ChecksMode {
@@ -104,7 +104,7 @@ export async function keepEvidence({
   log,
   now = Date.now(),
 }: {
-  /** hobkin's data folder. */
+  /** Hobkin's data folder. */
   root: string
   /** The project's slug, as `projectOfReview` names it. */
   project: string

@@ -30,7 +30,7 @@ test('a machine with a line takes jobs beyond its slots up to the limit, then th
 test('a line counts for nothing until the worker says it holds one, and the job says the worker needs an update', () => {
   const old = machinesOf([machine('vm1', { line: 2, holds: false })]);
   assert.deepEqual(place(job('job-a', { pin: 'vm1' }), old, on('vm1', 1)), { kind: 'wait',
-    reason: 'Waiting for vm1: every slot is busy (1/1); its worker cannot hold waiting jobs yet, so update hobkin on vm1 to use its line of 2.' });
+    reason: 'Waiting for vm1: every slot is busy (1/1); its worker cannot hold waiting jobs yet, so update Hobkin on vm1 to use its line of 2.' });
 
   const unheard = machinesOf([{ ...machine('vm1', { line: 2 }), contact: undefined }]);
   assert.deepEqual(place(job('job-a', { pin: 'vm1' }), unheard, on('vm1', 1)), { kind: 'wait', reason: 'Waiting for vm1: every slot is busy (1/1).' });

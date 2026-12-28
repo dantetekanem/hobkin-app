@@ -162,7 +162,7 @@ export function startHostConnection(): () => void {
 
 /**
  * Runs a command from the registry in the host. Every click and key that changes something goes through here,
- * so hobkin can do the same thing by the same name. Rejects with the host's reason, or with what fixes it when the
+ * so Hobkin can do the same thing by the same name. Rejects with the host's reason, or with what fixes it when the
  * running host is older than this window and does not know the command yet.
  */
 export function runCommand<Name extends CommandName>(name: Name, ...args: {} extends CommandArgs<Name> ? [args?: CommandArgs<Name>] : [args: CommandArgs<Name>]): Promise<CommandResults[Name]> {
@@ -186,14 +186,14 @@ export async function launchBlogIllustration(request: string): Promise<BlogIllus
   const state = hostStore.getState()
   const owner = state.snapshot.stopControls
   if (!isLive(state) || !state.snapshotReady || !owner?.epoch || owner.home !== state.home || !getLiveHostAddress() || !connection.waitForBlogIllustration) {
-    throw new Error('Not submitted: connect to the local hobkin owner first.')
+    throw new Error('Not submitted: connect to the local Hobkin owner first.')
   }
   const id = crypto.randomUUID()
   const submittedAt = Date.now()
   return connection.waitForBlogIllustration(id, () => invoke<void>('launch_blog_illustration', { id, epoch: owner.epoch, submittedAt, request }))
 }
 
-/** Tells hobkin whether the user is here, for its rules about when to ask something. */
+/** Tells Hobkin whether the user is here, for its rules about when to ask something. */
 export function reportPresence(presence: Omit<PresenceMessage, 'type'>): void {
   connection.send({ type: 'presence', ...presence })
 }
@@ -203,7 +203,7 @@ export function reportShown(facts: ShownFacts): void {
   if (kept.store.getState().timings === true) connection.send({ type: 'shown', ...facts })
 }
 
-/** Answers the question hobkin is asking: one of its choices by value, or the user's own words, or for one asked in steps, an answer for each. */
+/** Answers the question Hobkin is asking: one of its choices by value, or the user's own words, or for one asked in steps, an answer for each. */
 export async function answerQuestion(id: string, answer: QuestionReply | StepsReply, revision?: string): Promise<void> {
   await runCommand('question.answer', { id, ...answer, ...(revision ? { revision } : {}) })
 }
@@ -213,26 +213,26 @@ export async function deferQuestion(id: string, revision?: string): Promise<void
   await runCommand('question.defer', { id, ...(revision ? { revision } : {}) })
 }
 
-/** A thinking level hobkin's main conversation takes. */
+/** A thinking level Hobkin's main conversation takes. */
 export type MainEffort = NonNullable<CommandArgs<'models.select'>['effort']>
 
 /**
- * Chooses hobkin's main model, as `provider/id` from `useModels().models`, and optionally its thinking level, one of
- * that model's `thinking`. hobkin saves both in its config.json and the open conversation goes on with them at once.
- * Without a level, hobkin keeps the one it has. Rejects with the host's reason, such as a provider that is not
+ * Chooses Hobkin's main model, as `provider/id` from `useModels().models`, and optionally its thinking level, one of
+ * that model's `thinking`. Hobkin saves both in its config.json and the open conversation goes on with them at once.
+ * Without a level, Hobkin keeps the one it has. Rejects with the host's reason, such as a provider that is not
  * connected. The conversation's model shows in `useMainModel()` once applied.
  */
 export function selectMainModel(model: string, effort?: MainEffort): Promise<CommandResults['models.select']> {
   return runCommand('models.select', { model, ...(effort ? { effort } : {}) })
 }
 
-/** Reads hobkin's tiers from its config.json: the chat's model, each tier as it runs now, and the tier of each review role. */
+/** Reads Hobkin's tiers from its config.json: the chat's model, each tier as it runs now, and the tier of each review role. */
 export function readTiers(): Promise<HostTiers> {
   return runCommand('tiers.read')
 }
 
 /**
- * Saves tiers and review roles in hobkin's config.json, all in one write or none, and answers the tiers as saved. A tier
+ * Saves tiers and review roles in Hobkin's config.json, all in one write or none, and answers the tiers as saved. A tier
  * given null follows again. Rejects with the host's reason, such as a model Pi cannot use now.
  */
 export function applyTiers(change: TiersChange): Promise<HostTiers> {

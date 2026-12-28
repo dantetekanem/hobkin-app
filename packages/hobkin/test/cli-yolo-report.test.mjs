@@ -69,7 +69,7 @@ test('a low-rated draft PR is ineligible for more than the PR switch', async t =
   assert.match(body, /Cleanup worker.*rated 5/);
   assert.match(body, /automatic PR merges are off/);
   for (const reason of [
-    'its pull request is not on a branch of hobkin\'s own',
+    'its pull request is not on a branch of Hobkin\'s own',
     'its pull request is a draft',
     'its general rate is 5, under 8',
     'coverage scored 2, under 5',
@@ -148,7 +148,7 @@ test('a shared optional setup action appears once and independent gaps are still
   handDecision(h.root, action.id, NOW + 2);
   write(h, NOW + 3);
   const handed = report(h).body;
-  assert.match(handed, /Error tracking, Alerts: Set up error mail — handed to hobkin; no resolution recorded/);
+  assert.match(handed, /Error tracking, Alerts: Set up error mail — handed to Hobkin; no resolution recorded/);
   assert.doesNotMatch(handed, /waits on you: Set up error mail/);
   assert.match(handed, /Performance metrics: waits on you: Set up metrics/);
   assert.deepEqual(write(h, NOW + 4), []);

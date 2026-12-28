@@ -3,12 +3,12 @@ import { todayOf } from './groups.ts'
 import type { MemoryCommand } from './store.ts'
 
 /**
- * The sample's own host, with no hobkin running (`057-shared-memory`): it answers the five memory commands on a copy of
+ * The sample's own host, with no Hobkin running (`057-shared-memory`): it answers the five memory commands on a copy of
  * the sample kept in memory, by the rules the user would meet (a version that moved on, a secret, a full Right now list),
  * so the page can be tried for real. Nothing leaves the window, and a reload starts the sample again.
  */
 
-/** What looks like a secret, as hobkin refuses it: a password, a key or a token, or a long run of digits. */
+/** What looks like a secret, as Hobkin refuses it: a password, a key or a token, or a long run of digits. */
 const SECRET = /\b(password|passcode|api key|secret key|token)\b|\b\d{12,19}\b/i
 
 /** One change the sample made, so `memory.undo` can take it back. A null side is a memory that was not there. */
@@ -75,7 +75,7 @@ export function createSampleHost(start: MemoryList, now: () => number = Date.now
     const description = args.description.trim()
     if (!description) return { saved: false, message: 'A memory needs a description.' }
     if (SECRET.test(`${description} ${args.text ?? ''}`)) {
-      return { saved: false, message: 'That looks like a secret: a password, a key, a token or a card number. hobkin does not keep those.' }
+      return { saved: false, message: 'That looks like a secret: a password, a key, a token or a card number. Hobkin does not keep those.' }
     }
 
     const fields: Partial<MemoryEntry> = {

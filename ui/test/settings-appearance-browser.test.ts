@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { test } from 'node:test'
 import type { Writable } from 'node:stream'
 
-test('custom requests go to main hobkin through the chat and preserve drafts; host palettes apply live, once', { skip: !process.env.HOBKIN_APPEARANCE_BROWSER }, async () => {
+test('custom requests go to main Hobkin through the chat and preserve drafts; host palettes apply live, once', { skip: !process.env.HOBKIN_APPEARANCE_BROWSER }, async () => {
   const out = '/tmp/hobkin-pi-appearance-wiring'
   mkdirSync(out, { recursive: true })
   const chrome = spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', [

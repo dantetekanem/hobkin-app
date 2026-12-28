@@ -158,7 +158,7 @@ function needsOf(input: HomeInput): Need[] {
     needs.push(need('connection', {
       id: `connection:${server.name}`,
       title: `Sign in to ${server.name}`,
-      detail: 'hobkin cannot use it until you sign in.',
+      detail: 'Hobkin cannot use it until you sign in.',
       tone: 'warn',
       target: screen('integrations'),
       label: 'Sign in',
@@ -238,10 +238,10 @@ const forecasts = (input: HomeInput) =>
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 0
 const HOST_DAY = /^\d{4}-\d{2}-\d{2}$/
-/** hobkin's `YYYY-MM-DD` as this window's `dayKey`, which does not pad: `2026-11-06` is `2026-11-6`. */
+/** Hobkin's `YYYY-MM-DD` as this window's `dayKey`, which does not pad: `2026-11-06` is `2026-11-6`. */
 const hostDayKey = (day: string) => day.split('-').map(Number).join('-')
 
-/** The days in `snapshot.wins.days` that hobkin calls good, by `dayKey`. Null from an older host, which sends no days. */
+/** The days in `snapshot.wins.days` that Hobkin calls good, by `dayKey`. Null from an older host, which sends no days. */
 function goodDaysOf(value: unknown): ReadonlySet<string> | null {
   if (!isRecord(value) || !Array.isArray(value.days)) return null
 
@@ -342,7 +342,7 @@ function problemsOf(input: HomeInput, problems: ProblemReport[]): HomeRow[] {
       target: screen('integrations'),
       label: 'See',
     }))
-  // A TLA+ model hobkin's latest run found broken on a project's default branch (050-tla-proofs).
+  // A TLA+ model Hobkin's latest run found broken on a project's default branch (050-tla-proofs).
   const models = brokenModels(input.work).map(({ project, fact }) => row({
     id: `model:${fact.run}`,
     title: 'A model broke on main',
@@ -787,7 +787,7 @@ function runningOf(agents: HomeInput['agents'], work: HomeInput['work']): HomeMo
   }
 }
 
-/** YOLO mode in Home's words, or null when hobkin has not said how it stands. */
+/** YOLO mode in Home's words, or null when Hobkin has not said how it stands. */
 function yoloOf(yolo: YoloState | null | undefined): HomeYolo | null {
   if (!yolo) return null
   return {
@@ -903,7 +903,7 @@ export function homeParts(input: HomeInput): HomeParts {
     work: input.work,
     dismissed: input.dismissed,
     rest: {
-      // Tips and hobkin's thoughts for the top strip: dismissed ones drop out here; the strip rotates a window over the rest.
+      // Tips and Hobkin's thoughts for the top strip: dismissed ones drop out here; the strip rotates a window over the rest.
       strip: stripItems(TIPS, thoughtsOf(input.thoughts), input.dismissed),
       needs: { rows: needs.slice(0, 5).map(need => need.row), more: Math.max(0, needs.length - 5) },
       upcoming: upcomingOf(input, start, end),

@@ -49,7 +49,7 @@ import { buildDirectionsOf } from './work/build-directions.mjs';
 import { applyBrowserPrompt } from './browser-prompt.mjs';
 
 const workPurposes = ['work-discover', 'work-look', 'work-do'];
-// A durable hobkin's turn works like a delegated job, with its own directions in place of a check's.
+// A durable Hobkin's turn works like a delegated job, with its own directions in place of a check's.
 // A goal's runs keep the purpose of the code runs, so tools, skills and limits are the same, and read their own prompt in its place.
 const goalPrompts = { 'work-look': 'work-goal-look', 'work-do': 'work-goal-do' };
 
@@ -130,7 +130,7 @@ function parseBridgePayload(placeholder) {
     return null;
   }
 }
-/** A launcher's Pi finds its own extensions, so hobkin names none for a run started through it (`namingExtensions`). */
+/** A launcher's Pi finds its own extensions, so Hobkin names none for a run started through it (`namingExtensions`). */
 const launcherFindsExtensions = request => request.launcher !== undefined && request.extensions === undefined;
 /**
  * A job that lives until its agent says it is done (072-jobs-live-until-done): one asked to, that was given `hobkin_done`,
@@ -139,11 +139,11 @@ const launcherFindsExtensions = request => request.launcher !== undefined && req
 const livesUntilDone = request => request.untilDone === true
   && (request.extensions?.includes(doneExtension) === true || launcherFindsExtensions(request));
 /**
- * A run started through a launcher still gets hobkin's own tools it needs, beside the launcher's extensions and never in
+ * A run started through a launcher still gets Hobkin's own tools it needs, beside the launcher's extensions and never in
  * place of them: `load_skill`, first, so the skills it offers are loaded by name as in a run without a launcher
  * (070-load-skill), the guard against Pi's code tool crash (`code-tool-crash.mjs`), `hobkin_done` for a job that lives
  * until it is done, so it does not end when a turn that asks ends (072-jobs-live-until-done), the schedule tools for
- * one that keeps schedules, so a durable hobkin or a `hobkin session` run schedules the same way with a launcher as
+ * one that keeps schedules, so a durable Hobkin or a `hobkin session` run schedules the same way with a launcher as
  * without one (056-agent-schedules), and the loading of rarely used tools on demand (103-lean-start).
  */
 function launcherExtensions(request) {
@@ -168,8 +168,8 @@ function launcherTools(request) {
   if (!request.launcher || !usesTools(request.purpose) || request.purpose === 'compatibility-check') return [];
   return launcherFilterArgs(outwardRunKind(request), request.launcherExcludeTools);
 }
-// The extension a run loads for hobkin's memories, by what its request asks: a run reads and suggests, a durable
-// hobkin's turn reads and remembers (057-shared-memory).
+// The extension a run loads for Hobkin's memories, by what its request asks: a run reads and suggests, a durable
+// Hobkin's turn reads and remembers (057-shared-memory).
 const MEMORY_EXTENSIONS = { run: memoryExtension, keeper: memoryKeeperExtension };
 // A run that waits on its schedules is started again once more this long after the last of them ends, should nothing
 // have woken it by then (056-agent-schedules).
@@ -277,14 +277,14 @@ export function buildInvocation(request, root) {
 /**
  * A job that loads tools gets its extensions named up front, so Pi leaves out what Hobkin does not use. Its Pi also
  * loads `load_skill` (`load-skill-extension.mjs`, 070-load-skill) ahead of the rest, so an extension that sets the
- * whole prompt keeps the list of skills it words, and hobkin's guard against the code tool crash (`code-tool-crash.mjs`).
+ * whole prompt keeps the list of skills it words, and Hobkin's guard against the code tool crash (`code-tool-crash.mjs`).
  * `tool-loading-extension.mjs` comes last, so it sees every tool the others add: the ones a conversation does not need
  * from its first word wait until they are asked for (103-lean-start).
  * It loads the outward guard, which watches and blocks nothing (`outward-guard-extension.mjs`, 075-chief-of-staff S17).
  * A job that lives until its agent says it is done (`untilDone` on its request) gets `hobkin_done` (`done-extension.mjs`,
  * 072-jobs-live-until-done), and one that keeps schedules (`schedules` on its request) gets `hobkin_schedule` and
  * `hobkin_schedules` (`schedule-extension.mjs`) in place of the Pi scheduler, whose timers would live only in this
- * process (056-agent-schedules). One that reads hobkin's memories (`memories` on its request: `run`
+ * process (056-agent-schedules). One that reads Hobkin's memories (`memories` on its request: `run`
  * or `keeper`) gets their tools (057-shared-memory). One that integrations offer tools to (`options.integrations.offer`)
  * gets them, with its offer in its environment (`integration-extension.mjs`, 065-integration-drops). A build (`buildPulse` on its
  * request) gets the pulse, which watches its tool calls and blocks none (`build-pulse-extension.mjs`, 097-build-pulse).
@@ -319,7 +319,7 @@ function outwardRunKind({ purpose, untilDone }) {
   return 'routine';
 }
 
-// A durable hobkin's Pi process stays up after a turn that ended well, so the next turn of that conversation only prompts
+// A durable Hobkin's Pi process stays up after a turn that ended well, so the next turn of that conversation only prompts
 // it. Each is kept by its conversation file, and goes after this long without a turn or when more are kept than this.
 const KEPT_IDLE_MS = 600000;
 const MOST_KEPT = 4;
@@ -636,7 +636,7 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
     freshSession: !existsSync(request.sessionFile),
   };
   const durable = request.purpose === 'durable';
-  // What hobkin gives this run's own process, such as a durable hobkin's turn token (`hobkin-tell.mjs`), and what has
+  // What Hobkin gives this run's own process, such as a durable Hobkin's turn token (`hobkin-tell.mjs`), and what has
   // every agent the run spawns follow the user's directions (`agent-directions-extension.mjs`).
   const providerEnv = request.launcher ? {} : providerExtensionBinding(request.providerExtensions, request.model, usesTools(request.purpose) ? request.extensions : []).env;
   const env = { ...piEnvironment(request.launcher), ...AGENTS_ENVIRONMENT, ...request.env, ...providerEnv, ...(launcherOffer ? integrationEnvironment(launcherOffer) : {}), ...(durable ? { PI_TEAMS_PARENT_CONTROLS: '1' } : {}) };
@@ -737,7 +737,7 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
   const notices = [];
   let widget = null, stoppedItself = false;
   // pi-autoresearch stops its own run at its limit and when it pauses (`ctx.abort()`, 080-autoresearch). Nobody asked
-  // hobkin to stop it, so the turn is not cut off: it ends with what the extension said, or follows the run the
+  // Hobkin to stop it, so the turn is not cut off: it ends with what the extension said, or follows the run the
   // extension starts next, as `/autoresearch finalize` starts its skill once the loop has stopped.
   const stoppedOnItsOwn = () => {
     const at = turns;
@@ -768,7 +768,7 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
       return { ok: false, error: "Your agents are still working, and they live in this job's process, so ending it now would stop them. Their reports come to you here: call hobkin_done once they have reported." };
     }
     done = clean(report).trim();
-    return { ok: true, result: { text: 'hobkin ends this job with your report as soon as this turn ends. End your turn now.' } };
+    return { ok: true, result: { text: 'Hobkin ends this job with your report as soon as this turn ends. End your turn now.' } };
   };
   const canQuiet = request.quietCheck === true && request.extensions?.includes(quietExtension) === true;
   let quietReceipt;
@@ -791,7 +791,7 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
   const calledPiWait = () => assistant?.stopReason === 'toolUse' && [...calledLast].some(name => PI_WAIT_TOOLS.includes(name));
   const livesOn = () => untilDone && done === undefined && (assistant?.stopReason === 'stop' || calledPiWait());
   const tools = { owned_agent: createOwnedAgentSessionTool((params, signal, _ctx, callId) => ownedScope.request(params, signal, callId)) };
-  // The run's own schedules (056-agent-schedules), which hobkin hands it as `{ make, manage, liveUntil }` when it keeps
+  // The run's own schedules (056-agent-schedules), which Hobkin hands it as `{ make, manage, liveUntil }` when it keeps
   // them for this run's agent. Without them a call is refused in plain words.
   const scheduleTools = agentScheduleTools(schedules);
   let builtMemoryTools;
@@ -898,10 +898,10 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
       else if (op === 'tool' && SCHEDULE_TOOL_SET.has(asked.name)) {
         void serveBridgeParsed(asked, { tools: scheduleTools }, request.signal).then(reply => child.send({ type: 'extension_ui_response', id: record.id, value: JSON.stringify(reply) })).catch(error => settled.reject(error));
       } else if (op === 'tool' && MEMORY_TOOL_SET.has(asked.name)) {
-        // As the agent hobkin handed this run's memories for, `{ recall, remember | suggest }`; without them a call is refused in plain words.
+        // As the agent Hobkin handed this run's memories for, `{ recall, remember | suggest }`; without them a call is refused in plain words.
         void serveBridgeParsed(asked, { tools: getMemoryTools() }, request.signal).then(reply => child.send({ type: 'extension_ui_response', id: record.id, value: JSON.stringify(reply) })).catch(error => settled.reject(error));
       } else if (integrations?.offer && INTEGRATION_OPS.has(op)) {
-        // A tool an integration offered this run runs in the host, as the run hobkin knows (065-integration-drops).
+        // A tool an integration offered this run runs in the host, as the run Hobkin knows (065-integration-drops).
         void serveIntegrationParsed(asked, integrations, request.signal).then(reply => child.send({ type: 'extension_ui_response', id: record.id, value: JSON.stringify(reply) })).catch(error => settled.reject(error));
       } else if (bridged && ownedScope) {
         const served = asked !== null ? serveBridgeParsed(asked, { tools }, request.signal) : serveBridge(record.placeholder, { tools }, request.signal);

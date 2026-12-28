@@ -35,7 +35,7 @@ export function ownRoots(repo: string = REPO): string[] {
 
 let cachedRoots: string[] | null = null
 
-/** Where the code a host runs lives: the repository's own, and hobkin itself. */
+/** Where the code a host runs lives: the repository's own, and Hobkin itself. */
 function roots(): string[] {
   if (cachedRoots) return cachedRoots
   const own = ownRoots()

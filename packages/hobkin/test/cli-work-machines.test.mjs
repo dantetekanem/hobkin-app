@@ -39,7 +39,7 @@ function workspace(t, projects = ['api']) {
   return { base, root, checkouts };
 }
 
-/** Every part a readiness run records in place, and the readiness work merged: only the models part is left to hobkin. */
+/** Every part a readiness run records in place, and the readiness work merged: only the models part is left to Hobkin. */
 function readyButModels(h, slug = 'api') {
   setYolo(h.root, { on: true }, NOW);
   const { id } = readItems(h.root, slug).find(({ key }) => key === 'yolo:ready');
@@ -56,7 +56,7 @@ test('the models part is not ready until a look with TLC recorded the machines, 
   const models = () => readinessOf(h.root, 'api').parts.models;
   const notLooked = 'Its state machines have not been looked for with TLC yet.';
 
-  // A look still to come is hobkin's own work, and holds the project back from nothing.
+  // A look still to come is Hobkin's own work, and holds the project back from nothing.
   const lookFirst = { state: 'doing', line: notLooked, needed: true, blocks: false };
   assert.deepEqual(models(), lookFirst);
   assert.deepEqual([readinessOf(h.root, 'api').ready, readinessOf(h.root, 'api').needs], [true, []]);
@@ -184,7 +184,7 @@ const writeRun = (h, id, change) => writeJson(join(h.root, 'proofs', id, 'result
   ...change,
 });
 
-/** A spawn that starts nothing and keeps what hobkin asked for. Its pid names no live process, so one check never holds up the next. */
+/** A spawn that starts nothing and keeps what Hobkin asked for. Its pid names no live process, so one check never holds up the next. */
 function fakeSpawn() {
   const calls = [];
   const spawn = (command, args) => {
@@ -263,7 +263,7 @@ test('a model written after the review needs a new grade, and the change merges 
     updateItem(h.root, change.slug, change.id, { review: { kind: 'bug-fix', scores: scored(), head, base, by: 'change-review' } }, NOW);
   }
 
-  // hobkin checks the model it asked for itself, at each new head, one check a pass.
+  // Hobkin checks the model it asked for itself, at each new head, one check a pass.
   assert.deepEqual(await yoloPass(h.root, { now: NOW }), []);
   const { spawn, calls } = fakeSpawn();
   for (const now of [NOW, NOW + 1000]) await checkChangeModels(h.root, { now, survey: readUnmerged(h.root).projects, spawn });

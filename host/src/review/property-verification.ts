@@ -1,6 +1,6 @@
 /**
  * Read-only exact-head property verification evidence for Change Review.
- * Reads approved verification rows synchronously via hobkin's `readVerification` (never spawns checks, waits, calls an
+ * Reads approved verification rows synchronously via Hobkin's `readVerification` (never spawns checks, waits, calls an
  * LLM, or modifies state) and overlays status/violations onto visible review assessment outputs without mixing them into
  * test results or TLA+ model proofs.
  */

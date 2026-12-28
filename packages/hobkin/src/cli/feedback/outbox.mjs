@@ -74,11 +74,11 @@ function stateOf(record) {
 
 const SAID = {
   sent: ({ id, receipt }) => `Sent. The server keeps it as ${receipt.id}, and hobkin feedback delete ${id} takes it back.`,
-  waiting: () => 'Saved. The server did not take it yet, so hobkin tries again later. hobkin feedback list shows it.',
+  waiting: () => 'Saved. The server did not take it yet, so Hobkin tries again later. hobkin feedback list shows it.',
   refused: ({ id, reason }) => `The server refused it: ${reason}. hobkin feedback delete ${id} removes the copy here.`,
   void: () => 'The draft changed after you saw it, so nothing was sent.',
   off: () => 'Feedback is off, so nothing was sent. hobkin feedback on turns it back on.',
-  not_enrolled: () => "This machine is not enrolled with hobkin's server, so nothing was sent.",
+  not_enrolled: () => "This machine is not enrolled with Hobkin's server, so nothing was sent.",
 };
 const outcome = (state, facts) => ({
   ok: state === 'sent',
@@ -138,7 +138,7 @@ async function deliver(root, record, transport, now) {
 /** A Chat draft, made only where it could go: with feedback on and this machine enrolled. Nothing is written yet. */
 export function draftFromChat(root, words, { now = Date.now } = {}) {
   if (!feedbackEnabled(root)) throw Error('Feedback is off, so nothing can be sent. hobkin feedback on turns it back on.');
-  if (!readCredentials(root)) throw Error("This machine is not enrolled with hobkin's server, so feedback cannot be sent.");
+  if (!readCredentials(root)) throw Error("This machine is not enrolled with Hobkin's server, so feedback cannot be sent.");
   return chatDraft(words, { now: now() });
 }
 

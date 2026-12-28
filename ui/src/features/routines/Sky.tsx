@@ -224,7 +224,7 @@ function NowClock({ x, text }: { x: number; text: string }) {
   )
 }
 
-/** Routines running right now: their small hobkins are out at work, standing at now. A new one pops up like a bubble. */
+/** Routines running right now: their small Hobkins are out at work, standing at now. A new one pops up like a bubble. */
 function RunningHoods({ ids, x, naming }: { ids: string[]; x: number; naming: Naming }) {
   const at = (index: number, lift: number, scale: number) => `translateX(${x + 8 + index * 22}px) translateY(${GROUND - lift}px) scale(${scale})`
 

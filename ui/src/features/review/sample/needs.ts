@@ -1,6 +1,6 @@
 /**
  * The user's five questions answered for the samples (spec 058), so "Your questions" shows with no host: the sample
- * finished change is rated with its monitoring known and has hobkin's own scored run beside it, within a point of the
+ * finished change is rated with its monitoring known and has Hobkin's own scored run beside it, within a point of the
  * review's; the sample pull request is rated with no monitoring known, so it has four numbers and no general rate. The
  * large and the stress samples have none, and read as not rated. Made up, in the shape a host sends.
  */
@@ -9,7 +9,7 @@ import type { ReviewNeeds } from '#shared/review/needs.ts'
 
 const RATED_AT = '2026-11-23T20:10:00.000Z'
 
-/** The sample finished change, which says what hobkin's main agent is doing above the input. */
+/** The sample finished change, which says what Hobkin's main agent is doing above the input. */
 export function sampleChangeNeeds(head: string): ReviewNeeds {
   return {
     kind: 'feature',
@@ -29,7 +29,7 @@ export function sampleChangeNeeds(head: string): ReviewNeeds {
   }
 }
 
-/** hobkin's own scored run of the same change, as the card sends its scores: within a point of the review's. */
+/** Hobkin's own scored run of the same change, as the card sends its scores: within a point of the review's. */
 export const SAMPLE_HOBKIN_SCORES: ChangeScores = {
   kind: 'Feature',
   rate: 8.1,

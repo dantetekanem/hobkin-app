@@ -119,7 +119,7 @@ test("Claude's stream becomes the activity a Pi run gives", () => {
   })
   assert.deepEqual({ path: edit.change.path, hunks: edit.change.hunks, state: edit.change.state }, { path: 'src/a.ts', hunks: [{ oldText: 'foo', newText: 'bar' }], state: 'done' })
 
-  // hobkin's receipt for a message matches the exact text sent, with nothing else in the message.
+  // Hobkin's receipt for a message matches the exact text sent, with nothing else in the message.
   const receipts = events.flatMap((event, index) => {
     const message = event.message as { role?: string; content?: { type: string; text: string }[] } | undefined
     return event.type === 'message_end' && message?.role === 'user' ? [{ index, text: message.content!.map((part) => part.text).join('') }] : []
@@ -129,7 +129,7 @@ test("Claude's stream becomes the activity a Pi run gives", () => {
   assert.ok(receipts[1]!.index > lastWords, 'the receipt follows the words it arrived in')
 })
 
-test("Claude's stream tells hobkin's pulse when the run works, each request, its thinking, its tool input and each reply's output", () => {
+test("Claude's stream tells Hobkin's pulse when the run works, each request, its thinking, its tool input and each reply's output", () => {
   const stream = new ClaudeStream({ cwd: '/work' })
   // The context's readings are the meter's (083-context-meter), and the pulse does not read them.
   const events = (...records: Record<string, unknown>[]) => records.flatMap((record) => stream.accept(record).events).filter((event) => event.type !== 'hobkin_context')
@@ -255,7 +255,7 @@ test("each reply's usage goes in the session record once it is final, with what 
   assert.equal(new ClaudeStream({ cwd: '/work' }).failed('No session to say it in.'), null)
 })
 
-test("a tool result's line names its tool and keeps a failure's words, as hobkin's hold brief reads them", () => {
+test("a tool result's line names its tool and keeps a failure's words, as Hobkin's hold brief reads them", () => {
   const stream = new ClaudeStream({ cwd: '/work' })
   const results = (...records: Record<string, unknown>[]) =>
     records.flatMap((record) => stream.accept(record).lines).map((line) => line.message as Record<string, unknown>).filter((message) => message?.role === 'toolResult')

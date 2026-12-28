@@ -55,7 +55,7 @@ export function openTarget(target: HomeTarget): void {
       if (isWebAddress(target.url)) openAddress(target.url)
       return
     case 'question':
-      // hobkin's question rises on the question sheet by itself (questions/bridge.ts). Once put off, it waits under Action Items.
+      // Hobkin's question rises on the question sheet by itself (questions/bridge.ts). Once put off, it waits under Action Items.
       if (!current(useQuestions.getState().queue)) openScreen('actions')
       return
     case 'project':

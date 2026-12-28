@@ -72,20 +72,20 @@ test('ratings made at an older commit than the review shows say so, in the host\
   assert.match(carried.tip, /before it was carried to abc1234\.$/)
 })
 
-test("hobkin's own run is no second block: it marks the numbers it scores more than a point apart, and is the line only when the review has none", () => {
+test("Hobkin's own run is no second block: it marks the numbers it scores more than a point apart, and is the line only when the review has none", () => {
   const near = rated({ by: 'hobkin', scores: { ...rated().scores, proof: { score: 5, evidence: 'Three tests prove it.' } } })
   assert.deepEqual(scoresLine({ yours: rated(), hobkins: near, head: HEAD, underWay: false }).items.map((item) => item.hobkin), [null, null, null, null, null])
 
   const far = rated({ by: 'hobkin', scores: { ...rated().scores, proof: { score: 8, evidence: 'The suite passes.' } } })
   const marked = scoresLine({ yours: rated(), hobkins: far, head: HEAD, underWay: false })
   assert.deepEqual(marked.items.map((item) => item.hobkin), [null, '8', null, null, null])
-  assert.match(marked.items[1]!.tip, /hobkin's own run scored it 8\.$/)
+  assert.match(marked.items[1]!.tip, /Hobkin's own run scored it 8\.$/)
   assert.equal(marked.by, 'review')
 
   const alone = scoresLine({ yours: null, hobkins: far, head: HEAD, underWay: false })
   assert.equal(alone.by, 'hobkin')
   assert.equal(alone.quiet, null)
-  assert.match(alone.tip, /Rated by hobkin at abc1234$/)
+  assert.match(alone.tip, /Rated by Hobkin at abc1234$/)
 })
 
 test('visibility with no monitoring known reads as not known on a row', () => {
@@ -98,7 +98,7 @@ test('visibility with no monitoring known reads as not known on a row', () => {
   assert.equal(needNumbers([dropped])!.numbers[3]!.value, '–')
 })
 
-test("a status's ratings are read without trust: the review's own at its commit, and hobkin's own, from its scores when it sends no ratings", () => {
+test("a status's ratings are read without trust: the review's own at its commit, and Hobkin's own, from its scores when it sends no ratings", () => {
   const hobkin: ChangeScores = {
     kind: 'Bug fix',
     rate: 8.1,
@@ -144,7 +144,7 @@ test('a row and the YOLO mode page read the ratings in a few words', () => {
   assert.equal(needNumbers([rated({ atOtherCommit: 'Rated at abc1234; the change is at b1d0b1d now.' })], HEAD)!.other, 'Rated at abc1234; the change is at b1d0b1d now.')
   assert.equal(needNumbers([withoutMonitoring()])!.numbers[3]!.value, 'not known')
   assert.equal(needNumbers([withoutMonitoring()])!.rate, null)
-  assert.equal(needNumbers([rated({ by: 'hobkin' })]), null, "hobkin's own scores are not the review's")
+  assert.equal(needNumbers([rated({ by: 'hobkin' })]), null, "Hobkin's own scores are not the review's")
   assert.equal(needNumbers(undefined), null)
 
   assert.equal(rateWords([rated()]), 'Rate 7.4, rated by the review at abc1234')

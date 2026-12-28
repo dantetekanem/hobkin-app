@@ -291,8 +291,8 @@ test('B05d exact destinations, breadcrumb jumps, focus, editor guards, and Model
   assert.equal((await run('ui', 'leave')).code, 1)
   assert.equal((await run('ui', 'trail', '0')).code, 1)
   // Retained main chat composer permits navigation
-  const composer = page.document.querySelector('[data-chat-side] [data-part="composer"] textarea[aria-label="Message hobkin"]') as unknown as { matches: (s: string) => boolean; focus: () => void }
-  composer.matches = (s: string) => s.includes('Message hobkin')
+  const composer = page.document.querySelector('[data-chat-side] [data-part="composer"] textarea[aria-label="Message Hobkin"]') as unknown as { matches: (s: string) => boolean; focus: () => void }
+  composer.matches = (s: string) => s.includes('Message Hobkin')
   composer.focus()
 
   const proofFromModels = await ok('open', 'proof', proofRunId)

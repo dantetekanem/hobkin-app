@@ -21,7 +21,7 @@ test('only http and https pages with a host and no sign-in open', () => {
   assert.equal(isLocalPage('http://localhost.evil.com'), false)
 })
 
-test('hobkin opens and closes the canvas through the client tool', async (t) => {
+test('Hobkin opens and closes the canvas through the client tool', async (t) => {
   let changes = 0
   const root = temporaryDirectory(t)
   const canvases = new Canvases({ store, root: () => root, port: () => 4000, onChange: () => (changes += 1) })
@@ -35,7 +35,7 @@ test('hobkin opens and closes the canvas through the client tool', async (t) => 
   await tool.execute('2', { action: 'run', name: 'canvas.show', args: { url: 'http://localhost:3000/app', title: 'My app' } })
   assert.deepEqual(canvases.main, { open: true, url: 'http://localhost:3000/app', title: 'My app', kind: 'page', revision: 1 })
 
-  // Showing the same page again loads it again, which is how hobkin shows a page it has just changed.
+  // Showing the same page again loads it again, which is how Hobkin shows a page it has just changed.
   await tool.execute('3', { action: 'run', name: 'canvas.show', args: { url: 'http://localhost:3000/app', title: 'My app' } })
   assert.equal(canvases.main.revision, 2)
   assert.equal(changes, 2)

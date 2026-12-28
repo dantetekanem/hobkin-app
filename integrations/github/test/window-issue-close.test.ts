@@ -118,17 +118,17 @@ test('with no host it answers that it is sample data and asks nothing; with one 
   assert.deepEqual(sent, [{ repo: 'acme/web', number: 12, reason: 'not-planned' }])
 })
 
-test("the confirm says what becomes of hobkin's work for the issue: declined while it is not finished, and nothing once it is over", () => {
+test("the confirm says what becomes of Hobkin's work for the issue: declined while it is not finished, and nothing once it is over", () => {
   const work = (state: string): IssueWork => ({ slug: 'web', project: 'web', item: 'caa304', state, pr: null })
   const said = Object.fromEntries(['open', 'stuck', 'doing', 'waiting', 'branch', 'pr', 'merged', 'done', 'declined', 'dropped'].map((state) => [state, closeWarning(work(state))]))
 
   assert.deepEqual(said, {
-    open: "hobkin's item for it is in the queue; it will be declined.",
-    stuck: "hobkin's item for it is in the queue; it will be declined.",
-    doing: 'hobkin is working on it now; the run stops and its item will be declined.',
-    waiting: "hobkin's item for it waits for you; it will be declined.",
-    branch: "hobkin's finished work for it waits for your yes; it will be declined, and its branch stays.",
-    pr: "hobkin's finished work for it waits for your yes; it will be declined, and its branch and PR stay.",
+    open: "Hobkin's item for it is in the queue; it will be declined.",
+    stuck: "Hobkin's item for it is in the queue; it will be declined.",
+    doing: 'Hobkin is working on it now; the run stops and its item will be declined.',
+    waiting: "Hobkin's item for it waits for you; it will be declined.",
+    branch: "Hobkin's finished work for it waits for your yes; it will be declined, and its branch stays.",
+    pr: "Hobkin's finished work for it waits for your yes; it will be declined, and its branch and PR stay.",
     merged: null,
     done: null,
     declined: null,

@@ -13,5 +13,5 @@ test("only the real home is given the user's teams home and Pi's folder, and no 
   assert.deepEqual(await usersFolders(false, loadPi), {})
   assert.equal(loaded, 0, 'a home started for development or a test never asks Pi where its folder is')
   assert.deepEqual(await usersFolders(true, loadPi), { teamsHome: homedir(), piAgentDir: '/pi-folder.invalid' })
-  assert.deepEqual(await usersFolders(true, async () => { throw Error('no Pi') }), { teamsHome: homedir() }, 'without Pi hobkin still starts, learning nothing')
+  assert.deepEqual(await usersFolders(true, async () => { throw Error('no Pi') }), { teamsHome: homedir() }, 'without Pi Hobkin still starts, learning nothing')
 })

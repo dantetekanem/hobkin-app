@@ -92,7 +92,7 @@ export function withAntigravityDirections(own: string, shared = '', skills = '',
 }
 
 /**
- * What a run on Antigravity CLI is told: how running there differs, then the directions hobkin gives a Pi run
+ * What a run on Antigravity CLI is told: how running there differs, then the directions Hobkin gives a Pi run
  * of the same purpose, plus Pi's shared AGENTS.md and Hobkin & Pi skills when available.
  */
 export const antigravityDirections =

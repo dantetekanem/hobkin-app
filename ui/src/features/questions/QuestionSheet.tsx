@@ -16,11 +16,11 @@ import { spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import { stepReplyProblem, type QuestionStep, type StepReply } from '../../../../shared/protocol/question.ts'
 import { CardFactsLine, ChoiceText, PickMark } from './CardParts.tsx'
-import { WAIT_MS, onSheet, shouldPeek, timeLeft, type Choice, type Question } from './queue.ts'
+import { WAIT_MS, askerName, onSheet, shouldPeek, timeLeft, type Choice, type Question } from './queue.ts'
 import { answersOf, draftOf, finalAnswer, give, goTo, keyIntent, replyWords, reviewing, severalReply, startProgress, stepsOf, toggle, type Draft, type KeyIntent, type Progress } from './steps.ts'
 import { useQuestions } from './store.ts'
 import { watchAskTyping } from './typing.ts'
-// hobkin's own questions rise on this sheet, and the answers go back to it (022 S4).
+// Hobkin's own questions rise on this sheet, and the answers go back to it (022 S4).
 import './host-bridge.ts'
 import { hostStore } from '@/lib/host/client.ts'
 import { markNativeQuestionTerminal, mountQuestionDrive, orderedReply } from './drive.ts'
@@ -41,7 +41,7 @@ function currentHostQuestion() {
 }
 
 /**
- * A question from hobkin, on a surface of its own: a sheet that rises from the bottom of the window while
+ * A question from Hobkin, on a surface of its own: a sheet that rises from the bottom of the window while
  * everything behind it blurs, so the question reads the same over any screen. Questions asked together come up in a
  * row on the same sheet, one step at a time, and go back together after a review. Spec: 022-questions.
  */
@@ -119,7 +119,7 @@ export function QuestionSheet() {
 /** What the folded sheet says while a question waits for the user to finish typing. */
 function waitingWords({ from, steps }: Question): string {
   const many = steps?.length ?? 1
-  return `${many > 1 ? `${many} questions` : 'A question'} from ${from}`
+  return `${many > 1 ? `${many} questions` : 'A question'} from ${askerName(from)}`
 }
 
 function Sheet({ question, at, of, left }: { question: Question; at: number; of: number; left: number }) {
@@ -130,7 +130,7 @@ function Sheet({ question, at, of, left }: { question: Question; at: number; of:
   const freshWait = useQuestions((state) => state.freshWait)
   const steps = useMemo(() => stepsOf(question), [question])
   const inSet = steps.length > 1
-  // hobkin's pick is a plain question's. Questions asked in steps come without one.
+  // Hobkin's pick is a plain question's. Questions asked in steps come without one.
   const pick = question.steps ? undefined : question.recommended
   const [progress, setProgress] = useState<Progress>(() => startProgress(steps))
   const [drafts, setDrafts] = useState<Draft[]>(() => steps.map((step) => draftOf(step, null, pick)))
@@ -174,7 +174,7 @@ function Sheet({ question, at, of, left }: { question: Question; at: number; of:
     arrive(progress.at)
   }, [progress.at])
 
-  // hobkin's 30 seconds. They run only while the user leaves the sheet alone, measuring elapsed wall time so throttled
+  // Hobkin's 30 seconds. They run only while the user leaves the sheet alone, measuring elapsed wall time so throttled
   // timers in an occluded WebKit window still expire on schedule instead of stretching past the host's abort deadline.
   useEffect(() => {
     let last = Date.now()
@@ -413,7 +413,7 @@ function Sheet({ question, at, of, left }: { question: Question; at: number; of:
           <header className="flex items-center gap-3 px-8 pt-7">
             <Hob mood="listening" size={40} />
             <div className="min-w-0 flex-1">
-              <p className="eyebrow">{question.from === 'hobkin' ? 'hobkin asks' : 'hobkin asks, for'}</p>
+              <p className="eyebrow">{question.from === 'hobkin' ? 'Hobkin asks' : 'Hobkin asks, for'}</p>
               {question.from === 'hobkin' ? null : <p className="truncate font-label text-[14px] font-medium">{question.from}</p>}
             </div>
             {of > 1 ? (
@@ -452,7 +452,7 @@ function Sheet({ question, at, of, left }: { question: Question; at: number; of:
             ))}
             {inSet ? (
               <Pane index={steps.length} at={progress.at} still={still}>
-                <ReviewList listRef={review} steps={steps} progress={progress} from={question.from} onGo={go} />
+                <ReviewList listRef={review} steps={steps} progress={progress} from={askerName(question.from)} onGo={go} />
               </Pane>
             ) : null}
           </div>
@@ -493,7 +493,7 @@ function canAnswer(step: QuestionStep, draft: Draft): boolean {
 
 /**
  * One question on the sheet: its words, what its card says, and its choices, with the field for the user's own words.
- * hobkin's pick, its reason and the card's facts belong to a plain question, so questions in a row show none.
+ * Hobkin's pick, its reason and the card's facts belong to a plain question, so questions in a row show none.
  */
 function StepBody({
   question,

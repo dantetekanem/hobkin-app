@@ -480,7 +480,7 @@ const capReached = ({ changesADay }, { changes }) => changesADay !== null && cha
 /**
  * What the user's hours and cap hold: new work, as ship first counts it, that would start without the user's own word. A watch look, work on a
  * finished change (its review, a fix, a refresh before a merge, the user's note), an item already started, and urgent and attention work are not
- * new work, and a pick hobkin made itself is no word of the user's.
+ * new work, and a pick Hobkin made itself is no word of the user's.
  */
 export const newWorkByItself = row => !row.userPick && startsNewWork({ ...row, picked: false });
 
@@ -590,7 +590,7 @@ function budgetWait(entry, budget) {
 
 /**
  * A limit the plan cannot work around stops everything, and nothing but its own end or the user clears it. Work ahead of the subscription's pace
- * is asked about, never a stop by itself, because a pause hobkin forced was a block. A pause the user chose for it is theirs, and so is a stop.
+ * is asked about, never a stop by itself, because a pause Hobkin forced was a block. A pause the user chose for it is theirs, and so is a stop.
  */
 function hardStop({ mode, now }) {
   if (mode.pausedAt) return { kind: 'hand', line: 'Paused by hand. What is running finishes, and nothing new starts until hobkin work resume.' };
@@ -675,7 +675,7 @@ function planOf(root, { mode = readMode(root), now = Date.now(), running = [], c
         ...entry,
         skipped: queueSkippedSet.has(entry.key),
         picked,
-        // A pick the user made, as against one hobkin made itself (`queueByHobkin`). Only the user's passes their hours and their cap.
+        // A pick the user made, as against one Hobkin made itself (`queueByHobkin`). Only the user's passes their hours and their cap.
         userPick: picked && !queueByHobkinSet.has(entry.key),
         // A mark to start now goes with its pick, so it never starts anything by itself.
         pickedNow: picked && queueNowSet.has(entry.key),

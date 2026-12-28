@@ -18,16 +18,16 @@ test('runs a valid command and rejects invalid arguments', async (t) => {
   afterTest(t, () => client.close())
   await client.live()
 
-  const sent = await client.command('conversation.send', { text: 'Hello hobkin' })
+  const sent = await client.command('conversation.send', { text: 'Hello Hobkin' })
   assert.equal(sent.ok, true)
   assert.equal(sent.ok && typeof (sent.value as { id: string }).id, 'string')
 
-  // The change reaches the UI by itself: the message hobkin stored, then the reply.
+  // The change reaches the UI by itself: the message Hobkin stored, then the reply.
   const said = (view: { messages: { role: string; content: string }[] }) => view.messages.map(({ role, content }) => `${role}: ${content}`)
   const view = await client.until((now) => now.messages.some((message) => message.content === 'Reply 1') && now.snapshot.busy === false, 'the reply')
-  assert.deepEqual(said(view), ['user: Hello hobkin', 'assistant: Reply 1'])
+  assert.deepEqual(said(view), ['user: Hello Hobkin', 'assistant: Reply 1'])
   assert.equal(prompts.length, 1)
-  assert.ok(prompts[0]!.endsWith('Hello hobkin'))
+  assert.ok(prompts[0]!.endsWith('Hello Hobkin'))
 
   const refusals: [unknown, RegExp][] = [
     [{ text: '' }, /text/],
@@ -46,10 +46,10 @@ test('runs a valid command and rejects invalid arguments', async (t) => {
   const unknown = await client.command('conversation.shout', { text: 'Hi' })
   assert.equal(!unknown.ok && unknown.error.code, 'unknown-command')
 
-  // hobkin was never called for any of them: the next message is the second the model sees.
+  // Hobkin was never called for any of them: the next message is the second the model sees.
   await client.run('conversation.send', { text: 'Second' })
   const after = await client.until((now) => now.messages.some((message) => message.content === 'Reply 2') && now.snapshot.busy === false, 'the second reply')
-  assert.deepEqual(said(after), ['user: Hello hobkin', 'assistant: Reply 1', 'user: Second', 'assistant: Reply 2'])
+  assert.deepEqual(said(after), ['user: Hello Hobkin', 'assistant: Reply 1', 'user: Second', 'assistant: Reply 2'])
   assert.equal(prompts.length, 2)
 })
 
@@ -73,7 +73,7 @@ test('running a command counts it, across restarts', async (t) => {
 
   const first = await open()
   const fresh = await first.list()
-  // hobkin's own commands, in the terminal app's order, each with one line on what it does and nothing counted yet.
+  // Hobkin's own commands, in the terminal app's order, each with one line on what it does and nothing counted yet.
   assert.deepEqual(fresh.filter(({ source }) => source === 'hobkin').map(({ name }) => name), ['/help', '/setup', '/clear', '/reset', '/navigate', '/work', '/learning', '/feedback'])
   assert.ok(fresh.every(({ description, count }) => description.length > 0 && count === 0))
 
@@ -82,7 +82,7 @@ test('running a command counts it, across restarts', async (t) => {
   assert.match(learning.said ?? '', /^Learning on\./)
   assert.match((await first.client.run<{ said?: string }>('slash.run', { name: '/learning' })).said ?? '', /^Learning off\./)
   const help = await first.client.run<{ shown?: string }>('slash.run', { name: '/help' })
-  assert.match(help.shown ?? '', /`\/setup`/, "hobkin's own help text")
+  assert.match(help.shown ?? '', /`\/setup`/, "Hobkin's own help text")
   const counts = async (list: () => Promise<Listed[]>) => Object.fromEntries((await list()).filter(({ count }) => count > 0).map(({ name, count }) => [name, count]))
   assert.deepEqual(await counts(first.list), { '/learning': 2, '/help': 1 })
 
@@ -98,12 +98,12 @@ test('running a command counts it, across restarts', async (t) => {
   assert.match(JSON.stringify(feedback), /not built yet/)
   assert.doesNotMatch(JSON.stringify(feedback), /terminal/)
 
-  // /setup asks hobkin in the conversation, as the terminal app does.
+  // /setup asks Hobkin in the conversation, as the terminal app does.
   await first.client.run('slash.run', { name: '/setup' })
   const asked = await first.client.until((view) => view.snapshot.busy === false && view.messages.length === 2, 'the setup turn')
-  assert.deepEqual(asked.messages.map(({ content }) => content), ['Help me set up hobkin.', 'Heard: Help me set up hobkin.'])
+  assert.deepEqual(asked.messages.map(({ content }) => content), ['Help me set up Hobkin.', 'Heard: Help me set up Hobkin.'])
 
-  // /clear hides what is on screen and keeps it in hobkin's conversation.
+  // /clear hides what is on screen and keeps it in Hobkin's conversation.
   assert.match((await first.client.run<{ said?: string }>('slash.run', { name: '/clear' })).said ?? '', /cleared/)
   await first.client.until((view) => view.messages.length === 0, 'the conversation to clear')
 

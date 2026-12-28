@@ -2,14 +2,14 @@ import type { ThemeStyle } from './theme-style.ts'
 
 /**
  * The custom theme's five colors and the rule that keeps their text readable. Shared so the host refuses an unreadable
- * theme from hobkin with the same words the window would (#50), and so hobkin can retry.
+ * theme from Hobkin with the same words the window would (#50), and so Hobkin can retry.
  */
 /** The five colors a custom theme is made of (#50). tokens.css mixes the rest of the palette from them. */
 export const PALETTE_KEYS = ['background', 'surface', 'text', 'muted', 'accent'] as const
 export type Palette = Record<(typeof PALETTE_KEYS)[number], string>
 
 
-/** A theme hobkin asked for. A new `id` is a new request, so the window applies each one once. */
+/** A theme Hobkin asked for. A new `id` is a new request, so the window applies each one once. */
 export interface BorderColors {
   border?: string
   borderStrong?: string
@@ -41,9 +41,9 @@ export const isBuiltInTheme = (value: unknown): value is BuiltInTheme => (BUILT_
 
 export interface AppearanceRequest extends BorderColors {
   id: number
-  /** Set when hobkin put the app back on a built-in theme. The window then ignores the palette and the backdrop. */
+  /** Set when Hobkin put the app back on a built-in theme. The window then ignores the palette and the backdrop. */
   use?: BuiltInTheme
-  /** What hobkin calls the theme, or null. */
+  /** What Hobkin calls the theme, or null. */
   name: string | null
   palette: Palette
   /** A backdrop behind the window, or absent for the flat palette background. */

@@ -45,7 +45,7 @@ const TURN_BOUNDS = new Set(['agent_start', 'agent_end']);
 export const MAIN_BUSY = 'Main conversation is busy.';
 const MAIN_STOPPING = 'Main conversation is stopping.';
 // A turn whose Pi has stopped is held only for what it had not read, and the next stop gives that back.
-export const STOP_AGAIN = 'Stop hobkin again to get back what it had not read.';
+export const STOP_AGAIN = 'Stop Hobkin again to get back what it had not read.';
 // How a message sent during a turn waits in Pi's queue, as Pi's own keys queue it: Enter steers the turn, Alt+Enter
 // follows it up once the turn would end. Each with the session's method that queues it and its run's title.
 const QUEUES = {
@@ -109,7 +109,7 @@ function findCardAction(root, actions, id) {
 }
 
 function recordUserStop(root, run, actions) {
-  // A durable hobkin's turn is stopped on its own page, so neither Chat nor the main agent hears of it.
+  // A durable Hobkin's turn is stopped on its own page, so neither Chat nor the main agent hears of it.
   if (run.hobkin || run.userStop?.source !== 'user' || run.status !== 'interrupted' || run.result?.status !== 'interrupted') return;
   const id = `user-stop:${run.id}`;
   const existing = findCardAction(root, actions, id);
@@ -260,7 +260,7 @@ export class HobkinRuntime {
 
   check() {
     if (this.fault) throw this.fault;
-    if (this.closing) throw Error('hobkin is closing.');
+    if (this.closing) throw Error('Hobkin is closing.');
   }
 
   notify(activityOnly = false) {
@@ -304,9 +304,9 @@ export class HobkinRuntime {
 
   /**
    * Each run's bookkeeping, for what only counts and matches runs, as the scheduler's tick does every second: its id,
-   * kind, status, routine, occurrence and harness, and whether it is Work's or a durable hobkin's, never its prompt or result.
+   * kind, status, routine, occurrence and harness, and whether it is Work's or a durable Hobkin's, never its prompt or result.
    * `evidenceDue` says whether a finished run still waits for its evidence (`collectEvidence` in compatibility.mjs), `finished` how
-   * many runs have finished, as the learner counts them, and `toTitle` whether an open hobkin is still named by its first message.
+   * many runs have finished, as the learner counts them, and `toTitle` whether an open Hobkin is still named by its first message.
    * Worked out once per commit, as `state()` encodes, and frozen, since every caller gets this same object.
    */
   async runIndex() {
@@ -776,7 +776,7 @@ export class HobkinRuntime {
     if (turn.stopNoticed) return;
     turn.stopNoticed = true;
     this.stopped = { turn: turn.id, session: turn.session };
-    recordCardAction(this.directory, { id: `main-stop:${turn.id}`, did: 'stopped your turn', line: 'You stopped hobkin.' }, now);
+    recordCardAction(this.directory, { id: `main-stop:${turn.id}`, did: 'stopped your turn', line: 'You stopped Hobkin.' }, now);
   }
 
   /** Only the ids of unacknowledged calls, never their arguments. A missing receipt makes retry unsafe. */
@@ -849,7 +849,7 @@ export class HobkinRuntime {
         return copy(run);
       }
       if (result.status === 'interrupted' && this.active.get(id)?.userStop) run.userStop = this.active.get(id).userStop;
-      // A durable hobkin's turn answers on its own page and keeps no report.
+      // A durable Hobkin's turn answers on its own page and keeps no report.
       if (run.kind !== 'main' && !run.hobkin && !isQuietRun({ status: result.status, result })) {
         saveReport(this.directory, id, runReport(result, run));
       }
@@ -924,7 +924,7 @@ export class HobkinRuntime {
     return finished;
   }
 
-  // Every check and work run passes here, whichever agent wrote its report, before anything saves or shows it. A durable hobkin's answer is not a report.
+  // Every check and work run passes here, whichever agent wrote its report, before anything saves or shows it. A durable Hobkin's answer is not a report.
   edited(request, result, signal) {
     // Catch-up and dream reports already format their own synthesis; quiet runs produce no report to rewrite.
     if (request.kind !== 'background' || request.hobkin || request.scheduleId === 'catch-up' || request.scheduleId === 'dream' || isQuietRun({ status: result.status, result })) return result;
@@ -1035,7 +1035,7 @@ export class HobkinRuntime {
   async changeRun(runId, change) {
     const active = this.active.get(runId);
     if (!active || active.finished) throw Error('That agent is not working.');
-    if (active.request.kind === 'main') throw Error("hobkin's own conversation changes its model in Settings.");
+    if (active.request.kind === 'main') throw Error("Hobkin's own conversation changes its model in Settings.");
     if (!active.admitted) throw Error('That agent has not started yet.');
     if (!active.transport || typeof active.transport.changeBinding !== 'function') throw Error('Its process has not started yet.');
     if (active.transportClosed) throw Error('Its process has closed.');
@@ -1083,7 +1083,7 @@ export class HobkinRuntime {
   async runCommands(runId) {
     const active = this.active.get(runId);
     if (!active || active.finished) throw Error('That agent is not working.');
-    if (active.request.kind === 'main') throw Error("That is hobkin's own conversation.");
+    if (active.request.kind === 'main') throw Error("That is Hobkin's own conversation.");
     if (!active.admitted) throw Error('That agent has not started yet.');
     if (!active.transport || typeof active.transport.commands !== 'function') throw Error('Its process has not started yet.');
     if (active.transportClosed) throw Error('Its process has closed.');
@@ -1411,7 +1411,7 @@ export class HobkinRuntime {
       try {
         signal.throwIfAborted();
         // Helpers follow the same directions main does, whole, so a rule far down the file still reaches them. They also
-        // read the index of hobkin's shared memories, never a private one, and have no tool for more (057-shared-memory).
+        // read the index of Hobkin's shared memories, never a private one, and have no tool for more (057-shared-memory).
         // It is built for every turn, helpers or not, so it counts as no one's use.
         const memories = runIndex(this.directory, undefined, { by: null });
         const macs = origin.chat === true && !origin.quotaAttempt ? this.macDelegation?.forMain(this, turn, signal) : undefined;

@@ -383,7 +383,7 @@ test('only a branch of Hobkin\'s own takes a commit: anything else in a tree is 
   assert.equal(git(tree, 'rev-parse', 'HEAD'), start);
 
   git(tree, 'switch', '-qc', 'someone-else');
-  writeFileSync(join(tree, 'other.txt'), 'not on a hobkin branch\n');
+  writeFileSync(join(tree, 'other.txt'), 'not on a Hobkin branch\n');
   await prepareTree({ repo: checkout, tree, branch: 'hobkin/two' });
   assert.equal(existsSync(join(tree, 'other.txt')), false);
   assert.equal(git(checkout, 'rev-parse', 'someone-else'), start);

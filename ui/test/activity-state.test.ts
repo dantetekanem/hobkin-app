@@ -86,7 +86,7 @@ test('a run that left takes its step times with it', async () => {
   assert.equal(entryTimeOf('r2', 'message:1:0'), undefined, 'a reset without a run lets go of its times too')
 })
 
-test('a job seen as its tail and then whole keeps hobkin\'s times for its steps, and a call whose end the window missed gets none made up', async () => {
+test('a job seen as its tail and then whole keeps Hobkin\'s times for its steps, and a call whose end the window missed gets none made up', async () => {
   const { send, entryTimeOf } = await stepTimes()
   const words = { ...said('1:0', 'Reading'), at: 1000 }
   const call = { ...ran('a', 'running'), at: 2000 }
@@ -109,7 +109,7 @@ test('a start-over that lists no runs yet keeps the step times of runs that go o
   const seen = entryTimeOf('r5', 'tool:a')
   assert.ok(seen)
 
-  // hobkin opens again: the owner starts over before its snapshot is read, so the reset lists no runs and no activity.
+  // Hobkin opens again: the owner starts over before its snapshot is read, so the reset lists no runs and no activity.
   send(startOver(1))
   assert.equal(entryTimeOf('r5', 'tool:a'), seen)
   send(startOver(2, { set: { runs: runs('running') }, activity: [{ op: 'reset', job: 'r5', entries: [call] }] }))

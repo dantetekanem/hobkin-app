@@ -52,7 +52,7 @@ export const TIER_LABEL = 'How hard to push your computer'
 
 /** The warning on a project Work already has, said before any planning (A2). */
 export const NOBODY_ELSE =
-  "While Ludicrous runs here, nobody else should work on this project: not you, not another agent, and not hobkin's own Work, because anything else that changes these files will conflict with the run's agents. hobkin pauses its own Work here until the run's pull request is merged or closed. Ludicrous works in this folder, on its own branch, so the folder must have no uncommitted changes."
+  "While Ludicrous runs here, nobody else should work on this project: not you, not another agent, and not Hobkin's own Work, because anything else that changes these files will conflict with the run's agents. Hobkin pauses its own Work here until the run's pull request is merged or closed. Ludicrous works in this folder, on its own branch, so the folder must have no uncommitted changes."
 
 // The run's path: the steps along one line, and the two detours off Building, one above and one below.
 export type PathStep = 'idea' | 'planning' | 'plan' | 'building' | 'done'

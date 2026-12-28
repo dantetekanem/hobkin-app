@@ -18,7 +18,7 @@ export interface Chip {
   count: number
 }
 
-/** The project an agent belongs to: hobkin names an agent's project by its name or its folder, which is its slug. */
+/** The project an agent belongs to: Hobkin names an agent's project by its name or its folder, which is its slug. */
 function slugOfAgent(project: string, projects: readonly Pick<WorkProject, 'slug' | 'name'>[]): string | null {
   const wanted = project.toLowerCase()
   return projects.find(({ slug, name }) => slug.toLowerCase() === wanted || name.toLowerCase() === wanted)?.slug ?? null

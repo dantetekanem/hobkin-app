@@ -27,7 +27,7 @@ const hours = ms => {
   return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 };
 
-/** What hobkin counted, for the compile agent and the report. */
+/** What Hobkin counted, for the compile agent and the report. */
 export function factsOf(run, now = Date.now()) {
   return [
     `- Agents spawned: ${run.spawned}, at most ${run.tier} at once.`,
@@ -36,7 +36,7 @@ export function factsOf(run, now = Date.now()) {
   ].join('\n');
 }
 
-/** The report hobkin writes itself when the compile agent leaves none: each area's steps, and the counts. */
+/** The report Hobkin writes itself when the compile agent leaves none: each area's steps, and the counts. */
 export function plainReport(run, { saved = [], now = Date.now() } = {}) {
   const areas = readableAreas(run.folder);
   const rows = areas.map(area => {
@@ -47,9 +47,9 @@ export function plainReport(run, { saved = [], now = Date.now() } = {}) {
   const table = rows.length ? ['| Area | Steps checked | Left |', '| --- | --- | --- |', ...rows, '', ''].join('\n') : '';
   const patches = saved.length ? saved.map(({ packet, patch }) => `- ${packet ?? 'the rest'}: ${patch}`).join('\n') : '- None.';
   return [
-    `Ludicrous built ${run.name} on ${run.branch}. The compile agent wrote no report, so hobkin wrote this one from the specs' boxes.`,
+    `Ludicrous built ${run.name} on ${run.branch}. The compile agent wrote no report, so Hobkin wrote this one from the specs' boxes.`,
     '',
-    `${table}<details><summary>What hobkin counted</summary>`,
+    `${table}<details><summary>What Hobkin counted</summary>`,
     '',
     factsOf(run, now),
     '',

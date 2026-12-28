@@ -6,7 +6,7 @@ import { JobActivity, MOST_OUTPUT, MOST_STEPS, outputText } from './job-activity
  * A run's steps read back from its saved Pi session (`jobs/<harnessId>.jsonl`), for what its live feed let go. Pi saves each message
  * when it ends, so the saved messages, in the order of the session's active branch, are the messages the feed saw. They go through the
  * feed's own reducer, so a saved step has the id, the words and the bounded output its live step had. Nothing here resumes a session.
- * A durable hobkin's turns share one conversation (`hobkins/<id>.jsonl`), so a turn is read between its start and its end.
+ * A durable Hobkin's turns share one conversation (`hobkins/<id>.jsonl`), so a turn is read between its start and its end.
  *
  * A session is parsed once per version of its file, and every turn's bounds are read from that one parse. Pi only adds lines to a
  * session, so a file that grew is parsed only for the lines it added, and each bounds' feed takes only what the branch added.
@@ -217,7 +217,7 @@ function readSession(file, kept) {
   }
 }
 
-// A run's page asks for several pages in a row, a durable hobkin's page reads each of its turns with that turn's bounds, and the
+// A run's page asks for several pages in a row, a durable Hobkin's page reads each of its turns with that turn's bounds, and the
 // session grows while the run lasts. So the sessions read lately are kept, as many as fit in these bytes of their files.
 const sessions = new Map();
 const MOST_SESSIONS = 4;

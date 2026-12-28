@@ -1,6 +1,6 @@
 /**
- * What hobkin remembers for every agent it runs (`057-shared-memory`): one fact a memory, kept as a file in the home's
- * `memories` folder by hobkin's runtime. The window reads them with `memory.list`, and changes one with `memory.save`,
+ * What Hobkin remembers for every agent it runs (`057-shared-memory`): one fact a memory, kept as a file in the home's
+ * `memories` folder by Hobkin's runtime. The window reads them with `memory.list`, and changes one with `memory.save`,
  * `memory.forget` and `memory.undo`, which only the window may send. A host from before has none of this, and every
  * field but a memory's `name` may be missing.
  */
@@ -15,8 +15,8 @@ export const MEMORY_KINDS = ['user', 'preference', 'date', 'decision', 'project'
 export type MemoryKind = (typeof MEMORY_KINDS)[number]
 
 /**
- * Who added or changed a memory, set by hobkin from who asked and never typed by an agent: the user in the window
- * (`user`), the main chat (`main`), a durable hobkin by its id (`hobkin`), another of the user's sessions through
+ * Who added or changed a memory, set by Hobkin from who asked and never typed by an agent: the user in the window
+ * (`user`), the main chat (`main`), a durable Hobkin by its id (`hobkin`), another of the user's sessions through
  * `hobkin remember` (`outside`, with its name as `title`), or a run's suggestion the main chat filed (`suggested`).
  */
 export interface MemoryAuthor {
@@ -46,7 +46,7 @@ export interface MemoryEntry {
   kind?: MemoryKind
   /** The fact in plain sentences, 2000 characters at most. `[[name]]` links to another memory. */
   text?: string
-  /** A private memory reaches only the main chat and durable hobkins, never a run. */
+  /** A private memory reaches only the main chat and durable Hobkins, never a run. */
   private?: boolean
   /** A day, `YYYY-MM-DD`, after which it leaves every agent's index and shows as past. */
   until?: string
@@ -58,7 +58,7 @@ export interface MemoryEntry {
   /** Its `until` has passed. */
   past?: boolean
   /**
-   * It came from another session through `hobkin remember` and nobody has kept it yet. The main chat and durable hobkins
+   * It came from another session through `hobkin remember` and nobody has kept it yet. The main chat and durable Hobkins
    * read it, and the page shows it with Keep. No run gets it until the user keeps or edits it, or the main chat does.
    */
   unconfirmed?: boolean
@@ -72,10 +72,10 @@ export interface MemoryList {
   /** The "right now" list the main chat keeps (`memory.md`), one item a line, and its fingerprint. */
   now?: readonly string[]
   nowVersion?: string
-  /** Files in the folder hobkin could not read as a memory, by name. */
+  /** Files in the folder Hobkin could not read as a memory, by name. */
   unreadable?: readonly string[]
   /**
-   * Why there is nothing to list, in plain words for the page, when this hobkin cannot keep memories (a runtime from
+   * Why there is nothing to list, in plain words for the page, when this Hobkin cannot keep memories (a runtime from
    * before, or one that broke reaching them). Missing when the list is real, however empty.
    */
   unavailable?: string
@@ -126,7 +126,7 @@ export interface MemoryNowChange {
 export type MemoryNowChanged = { ok: true; now?: readonly string[]; nowVersion?: string; receipt?: string } | { ok: false; reason: string }
 
 /**
- * On a chat line hobkin posts when an agent adds, changes or forgets a memory: which one and the change's id, so the
+ * On a chat line Hobkin posts when an agent adds, changes or forgets a memory: which one and the change's id, so the
  * line offers Undo and See. A host from before sends none, and the line shows as any other.
  */
 export interface MemoryNote {

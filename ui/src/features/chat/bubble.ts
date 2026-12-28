@@ -1,13 +1,13 @@
 /**
- * What hobkin says in the bubble by its face: what it is doing while it works, and a greeting and tips while it
- * waits. The words for what it is doing are hobkin's own (`src/cli/doing.mjs`). Pure, so the rules are tested without
+ * What Hobkin says in the bubble by its face: what it is doing while it works, and a greeting and tips while it
+ * waits. The words for what it is doing are Hobkin's own (`src/cli/doing.mjs`). Pure, so the rules are tested without
  * a window.
  */
 
 /** The greeting shows for the first 30 seconds after the window opens. */
 export const GREETING_MS = 30000
 
-/** hobkin's greetings for someone it knows by name, shown as the window opens. */
+/** Hobkin's greetings for someone it knows by name, shown as the window opens. */
 export const GREETINGS: readonly ((name: string) => string)[] = [
   (name) => `Welcome ${name}! Nice to see you again.`,
   (name) => `Welcome back, ${name}. Good to see you.`,
@@ -18,12 +18,12 @@ export const GREETINGS: readonly ((name: string) => string)[] = [
   (name) => `${name}! You're back. Let's get going.`,
 ]
 
-/** hobkin's pick: the same choice for the same turn, spread over the choices. */
+/** Hobkin's pick: the same choice for the same turn, spread over the choices. */
 export function pickFrom<Choice>(choices: readonly Choice[], turn: number): Choice {
   return choices[(Math.imul(turn + 1, 2654435761) >>> 16) % choices.length]!
 }
 
-/** hobkin's one word for what its turn is doing, said by hobkin. */
+/** Hobkin's one word for what its turn is doing, said by Hobkin. */
 const DOING: Record<string, string> = {
   delegating: 'handing this to a session',
   retrying: 'trying again',
@@ -37,7 +37,7 @@ export function doingWords(doing: string): string {
 export type Bubble = { kind: 'doing' | 'greeting'; text: string }
 
 export interface BubbleFacts {
-  /** hobkin's word for what its turn is doing, or null when no turn runs. */
+  /** Hobkin's word for what its turn is doing, or null when no turn runs. */
   doing: string | null
   /** The message input holds text. */
   typing: boolean

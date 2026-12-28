@@ -53,7 +53,7 @@ RejectAtCli(m, k) ==
   /\ UNCHANGED <<tierRoute, hostEnginePins, claudeInstalled, agyInstalled>>
 
 \* code: packages/hobkin/src/cli/session.mjs:171
-\* words: Queue a tier-routed session (.json), a pinned job (.pin), or a kept pinned durable hobkin (.keep-pin).
+\* words: Queue a tier-routed session (.json), a pinned job (.pin), or a kept pinned durable Hobkin (.keep-pin).
 Queue(m, k) ==
   /\ phase = "idle"
   /\ m \in Modes
@@ -88,7 +88,7 @@ DispatchFail ==
   /\ UNCHANGED <<mode, kind, tierRoute, hostEnginePins, claudeInstalled, agyInstalled>>
 
 \* code: packages/hobkin/src/cli/session-jobs.mjs:96, host/src/claude-code/route.ts:375
-\* words: Dispatch starts the job or durable hobkin on its exact resolved engine once capability and CLI checks pass.
+\* words: Dispatch starts the job or durable Hobkin on its exact resolved engine once capability and CLI checks pass.
 DispatchStart ==
   /\ phase = "queued"
   /\ (NeedsEnginePins(mode, kind) => hostEnginePins)

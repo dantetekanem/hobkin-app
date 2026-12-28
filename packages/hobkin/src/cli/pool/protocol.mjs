@@ -28,7 +28,7 @@ export const MOST_PATCH_BYTES = 32 * 1024 * 1024;
 export const MOST_LINE = 64;
 // What a named check has unless its worker gives it more (098-check-evidence): the 120 seconds and 64 KiB a project
 // command has always had. A whole suite needs longer, so a worker may give one of its checks up to the ceiling and never
-// past it. Thirty minutes is longer than hobkin gives its own slowest check, and it bounds how long one check holds a
+// past it. Thirty minutes is longer than Hobkin gives its own slowest check, and it bounds how long one check holds a
 // slot on a small machine, or runs on there after its Mac stopped listening. 256 KiB is the failing end of a suite's
 // output and still one small reply.
 export const CHECK_WALL_MS = 120_000;
@@ -44,7 +44,7 @@ export const SHA256 = /^[0-9a-f]{64}$/;
 export const REVISION = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 export const TOOL = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
 export const MACHINE_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
-// A named check is asked for by its project, as hobkin's own short name for it, and by the name its worker keeps it under.
+// A named check is asked for by its project, as Hobkin's own short name for it, and by the name its worker keeps it under.
 // Neither is ever a path, an option or a command.
 export const CHECK_PROJECT = /^[a-z0-9][a-z0-9-]{0,59}$/;
 export const CHECK_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -63,7 +63,7 @@ export const HOLDS_SLOT = Object.freeze(['sending', 'accepted', 'running']);
 /** Why a worker refused, each with the words a person reads when nothing more specific was said. */
 export const REFUSALS = Object.freeze({
   'bad-request': 'The request was not one this worker understands.',
-  version: 'The worker speaks another version of the pool protocol. Update hobkin on both machines.',
+  version: 'The worker speaks another version of the pool protocol. Update Hobkin on both machines.',
   root: 'The worker refuses to run as root. Run it as an unprivileged user.',
   'not-initialized': 'This machine has no worker yet. Run hobkin worker init on it first.',
   'bad-code': 'The pairing code is wrong or was already used. Run hobkin worker init --new-code on the worker for a fresh one.',

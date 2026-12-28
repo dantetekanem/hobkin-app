@@ -1,9 +1,9 @@
 import type { ActivityEntry } from './activity.ts'
 
 /**
- * The agents a run's own Pi started with pi-extended-teams, as hobkin's runtime shows them (`src/cli/teams-agents.mjs`,
+ * The agents a run's own Pi started with pi-extended-teams, as Hobkin's runtime shows them (`src/cli/teams-agents.mjs`,
  * `_specs/046-teams-layer`), and the subagents a Claude Code run started with its Agent tool, in the same shape
- * (`src/cli/claude-agents.mjs`). The owning Pi or Claude Code handles live controls; these agents are never hobkin’s
+ * (`src/cli/claude-agents.mjs`). The owning Pi or Claude Code handles live controls; these agents are never Hobkin’s
  * helpers. They are not `RunChild` rows and never travel in `jobChildren`.
  */
 
@@ -42,7 +42,7 @@ export interface TeamsAgent {
   progress?: string
   /** The tokens its context held at its last whole response, read from its own session, as Pi's footer counts them. */
   tokens?: number
-  /** Milliseconds since the epoch: when hobkin saw it spawn, and when it reported or failed. */
+  /** Milliseconds since the epoch: when Hobkin saw it spawn, and when it reported or failed. */
   startedAt?: number
   endedAt?: number
   /** The summary of its report. */

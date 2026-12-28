@@ -1,11 +1,11 @@
 # Notes: what a first message carried, what it carries now, and how it was checked
 
-Measured on 2026-12-24 and 2026-12-25, with hobkin 0.7.6 as "before". The user asked that "hi" to a new agent send under 15,000 tokens, on every model and for every kind of agent, "without breaking any functionality".
+Measured on 2026-12-24 and 2026-12-25, with Hobkin 0.7.6 as "before". The user asked that "hi" to a new agent send under 15,000 tokens, on every model and for every kind of agent, "without breaking any functionality".
 
 ## Where the 40,000 tokens were
 
-- **Tools, more than half.** A durable hobkin declared 56 on every request, with everything they take: 97,000 of its 172,000 characters. The long job below used 18 of them. Now it declares 9, in 9,000 characters.
-- **Directions.** What only some turns need was in every turn: how to message another hobkin, write a card, answer a learning proposal, start an experiment, set up a routine.
+- **Tools, more than half.** A durable Hobkin declared 56 on every request, with everything they take: 97,000 of its 172,000 characters. The long job below used 18 of them. Now it declares 9, in 9,000 characters.
+- **Directions.** What only some turns need was in every turn: how to message another Hobkin, write a card, answer a learning proposal, start an experiment, set up a routine.
 - **Skills.** Each skill's whole description, some over 1,000 characters.
 
 ## The first message, before and after
@@ -14,16 +14,16 @@ Tokens by the provider's own count, for "hi" to a new conversation:
 
 | Agent and model | Before | After |
 | --- | --- | --- |
-| Durable hobkin, Luna | 35,030 | 12,111 |
-| Durable hobkin, Sol | not run | 12,129 |
-| Durable hobkin, Gemini 4 neon on Pi | 41,146 | 13,730 |
+| Durable Hobkin, Luna | 35,030 | 12,111 |
+| Durable Hobkin, Sol | not run | 12,129 |
+| Durable Hobkin, Gemini 4 neon on Pi | 41,146 | 13,730 |
 | Main chat, Luna, with a home in daily use | 39,438 | 14,640 |
 | The user's own Pi, Luna | 25,359 | 7,860 |
 | A helper of pi-extended-teams, Luna | 8,897 | 8,897 |
-| Durable hobkin on Antigravity, Gemini 4 neon | 31,040 | 25,538 |
-| Durable hobkin on Claude Code, Haiku 5.5 | 40,412 | 34,218 |
+| Durable Hobkin on Antigravity, Gemini 4 neon | 31,040 | 25,538 |
+| Durable Hobkin on Claude Code, Haiku 5.5 | 40,412 | 34,218 |
 
-With nothing of hobkin's, Antigravity sends 13,266 and Claude Code 27,002.
+With nothing of Hobkin's, Antigravity sends 13,266 and Claude Code 27,002.
 
 Runs that start by themselves, in characters of the first request without its task. About 4,900 characters are 1,000 tokens on an OpenAI model:
 
@@ -41,7 +41,7 @@ Gemini counts about 7% more tokens than Luna for the same text: 13,730 against 1
 
 ## The same long job, before and after
 
-A durable hobkin, in a small project with a failing test, was asked for "hi" and then: keep a task list, fix the bug, add up three files in a script, look up a memory, read a web page, use a skill, make and cancel a schedule, run a helper, end with the block that lists changed files, save a memory and draw on the canvas. 16 checks looked at the files, the calls and the home afterwards.
+A durable Hobkin, in a small project with a failing test, was asked for "hi" and then: keep a task list, fix the bug, add up three files in a script, look up a memory, read a web page, use a skill, make and cancel a schedule, run a helper, end with the block that lists changed files, save a memory and draw on the canvas. 16 checks looked at the files, the calls and the home afterwards.
 
 | Run | Checks | Input not kept by the provider | Input it had kept |
 | --- | --- | --- | --- |
@@ -79,7 +79,7 @@ Loading a tool the usual way puts it at the top of a Gemini request, and Google 
 
 So from the third load on, a lean start with tools on the list cost more than no lean start at all.
 
-**Then on Gemini 4 neon itself,** at low effort, through the Gemini API, on 2026-12-25. A durable hobkin in a new home with an invented memory was asked for "hi", then to keep a task list, fix a bug, add up three files, look up the memory, make and cancel a schedule, save a memory and follow a skill. It loaded tools twice. This is what Google counted in the request right after each load, and in the whole job:
+**Then on Gemini 4 neon itself,** at low effort, through the Gemini API, on 2026-12-25. A durable Hobkin in a new home with an invented memory was asked for "hi", then to keep a task list, fix a bug, add up three files, look up the memory, make and cancel a schedule, save a memory and follow a skill. It loaded tools twice. This is what Google counted in the request right after each load, and in the whole job:
 
 | | Tools on the list, full price | cached | Tools in words, full price | cached |
 | --- | --- | --- | --- | --- |

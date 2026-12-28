@@ -11,7 +11,7 @@ export interface PhoneHistoryOptions {
   list: () => Promise<{ conversations: readonly HistoryEntry[]; titling?: number }>
   /** One of Companion's, by the name of its file. */
   open: (file: string) => Promise<HistoryConversation>
-  /** The agents as hobkin keeps them, also those that ended. */
+  /** The agents as Hobkin keeps them, also those that ended. */
   agents: () => Promise<Readonly<Record<string, object>>>
   /** Something that was still being read is there now. */
   changed: () => void

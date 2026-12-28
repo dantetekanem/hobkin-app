@@ -136,7 +136,7 @@ export function GitHubScreen() {
   const reviewListUnavailable = reviews.error !== null
   const sections = pullSections(github, rowsOf(reviews.list), { most: Number.POSITIVE_INFINITY, reviewError: reviews.error })
   const all = { sections, issues: github.issues }
-  // The quick filter: All, then each project hobkin works on. A project that is no longer one falls back to All.
+  // The quick filter: All, then each project Hobkin works on. A project that is no longer one falls back to All.
   const projects = projectTabs(work?.projects ?? [], all)
   const inProject = chosenTab(projects, project)
   const shown = pageIn(all, inProject)
@@ -484,14 +484,14 @@ function Command({ children }: { children: string }) {
   return <pre className="w-fit rounded-xl bg-code-bg px-3 py-2 font-mono text-[12px] text-code-text">{children}</pre>
 }
 
-/** How to connect: install gh, or sign it in. hobkin never asks for a token. */
+/** How to connect: install gh, or sign it in. Hobkin never asks for a token. */
 function Connect({ missing }: { missing: boolean }) {
   return (
     <section aria-label="Connect GitHub" className="flex flex-col gap-3 rounded-3xl bg-background p-5">
       <p className="max-w-[62ch] text-[14px] leading-relaxed">
         {missing
-          ? "hobkin reads GitHub through gh, GitHub's command line tool, with the sign-in gh keeps. It only reads, and it never asks for a token."
-          : 'gh is installed and not signed in to github.com. hobkin uses the sign-in gh keeps, and never asks for a token.'}
+          ? "Hobkin reads GitHub through gh, GitHub's command line tool, with the sign-in gh keeps. It only reads, and it never asks for a token."
+          : 'gh is installed and not signed in to github.com. Hobkin uses the sign-in gh keeps, and never asks for a token.'}
       </p>
       <div className="flex flex-col gap-1.5">
         {missing ? <Command>brew install gh</Command> : null}

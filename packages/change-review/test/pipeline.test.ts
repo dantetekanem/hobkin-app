@@ -1364,10 +1364,10 @@ test('tests that passed in CI at this commit stand in for a proof no local test 
   const result = await review(out, strictPassed)
   const total = result.graph.nodes.find((node) => node.id === 'n1')!
   assert.equal(total.facts.proof.value, 'ci-passed')
-  assert.match(total.facts.proof.evidence, /^Its tests passed in CI at this commit: test\/total\.test\.js \(Required CI\); hobkin did not run them\./)
+  assert.match(total.facts.proof.evidence, /^Its tests passed in CI at this commit: test\/total\.test\.js \(Required CI\); Hobkin did not run them\./)
   assert.deepEqual([total.level?.current, total.level?.rule, total.findings], ['mid', 5, []])
   assert.equal(result.graph.nodes.find((node) => node.id === 'n2')!.facts.proof.value, 'not-applicable', 'a constant is decided by what it does, not by tests')
-  assert.match(result.story, /Tests passed in CI at this commit for unit \d; hobkin did not run them\./)
+  assert.match(result.story, /Tests passed in CI at this commit for unit \d; Hobkin did not run them\./)
   const pending = await review(`${out}-pending`, { ...strictPassed, checks: [{ ...strictPassed.checks[0]!, status: 'in_progress', conclusion: null }] })
   assert.equal(pending.graph.nodes.find((node) => node.id === 'n1')!.facts.proof.value, 'unknown', 'CI still running is no pass')
 })
@@ -1500,7 +1500,7 @@ const saleScan = (): Scan => ({
   files: [{ path: 'src/sale.js', kind: 'code', status: 'modified', language: 'javascript' }, { path: SALE_SPEC, kind: 'code', status: 'added' }, { path: SALE_CFG, kind: 'code', status: 'added' }],
 })
 
-/** What hobkin's TLC run of the sale model at the head said. */
+/** What Hobkin's TLC run of the sale model at the head said. */
 const saleCheck = (more: Partial<ModelCheck> = {}): ModelCheck => ({
   spec: SALE_SPEC,
   run: '20261121-060242-sale-3w0w',

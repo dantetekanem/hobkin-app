@@ -19,14 +19,14 @@ test('the Mac window has a host from the start, so it never draws sample data', 
     [connectionFrom(initialHostState, true), connectionFrom({ ...initialHostState, link: 'none' }, true)].map(({ status, label }) => ({ status, label })),
     [{ status: 'connecting', label: 'Connecting…' }, { status: 'connecting', label: 'Connecting…' }],
   )
-  assert.deepEqual(availabilityOf(initialHostState, true), { ready: false, reason: 'Connecting to hobkin…' })
+  assert.deepEqual(availabilityOf(initialHostState, true), { ready: false, reason: 'Connecting to Hobkin…' })
 })
 
 test('a browser tab keeps its sample data until a host answers', () => {
   assert.equal(hasHost(initialHostState, false), false)
   assert.equal(connectionFrom(initialHostState, false).status, 'sample')
-  assert.deepEqual(availabilityOf(initialHostState, false), { ready: false, reason: 'Looking for hobkin.' })
-  assert.deepEqual(availabilityOf({ ...initialHostState, link: 'none' }, false), { ready: false, reason: 'This is sample data. Start the host to talk to hobkin.' })
+  assert.deepEqual(availabilityOf(initialHostState, false), { ready: false, reason: 'Looking for Hobkin.' })
+  assert.deepEqual(availabilityOf({ ...initialHostState, link: 'none' }, false), { ready: false, reason: 'This is sample data. Start the host to talk to Hobkin.' })
 })
 
 test('a dropped connection keeps what the host last sent, says it is reconnecting, and refuses to send', () => {
@@ -38,7 +38,7 @@ test('a dropped connection keeps what the host last sent, says it is reconnectin
       assert.equal(dropped.snapshot, connected.snapshot)
       assert.equal(hasHost(dropped, macWindow), true)
       assert.equal(connectionFrom(dropped, macWindow).label, 'Reconnecting…')
-      assert.deepEqual(availabilityOf(dropped, macWindow), { ready: false, reason: 'Reconnecting to hobkin. You can send again once it is back.' })
+      assert.deepEqual(availabilityOf(dropped, macWindow), { ready: false, reason: 'Reconnecting to Hobkin. You can send again once it is back.' })
     }
   }
 })

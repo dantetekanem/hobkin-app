@@ -1,12 +1,12 @@
 ---- MODULE AntigravityHandoff ----
 \* models: packages/hobkin/src/cli/hobkins.mjs
-\* words: Pi to Antigravity handoff lifecycle for one local durable hobkin after a Google AI Ultra allowance failure.
+\* words: Pi to Antigravity handoff lifecycle for one local durable Hobkin after a Google AI Ultra allowance failure.
 EXTENDS Naturals, TLAPS
 CONSTANT MaxTurns
 VARIABLES state, engine, turns, lastRunHarness, lastOutcome, closing, handoffSource, handoffs
 vars == <<state, engine, turns, lastRunHarness, lastOutcome, closing, handoffSource, handoffs>>
 
-\* words: A local durable hobkin starts waiting on Pi with no turns and no prior handoff.
+\* words: A local durable Hobkin starts waiting on Pi with no turns and no prior handoff.
 Init ==
   /\ state = "waiting"
   /\ engine = "pi"
@@ -39,7 +39,7 @@ SendTurn ==
   /\ UNCHANGED <<engine, closing, handoffSource, handoffs>>
 
 \* code: packages/hobkin/src/cli/hobkins.mjs:1152
-\* words: Completing a turn returns the hobkin to waiting with no handoff offer.
+\* words: Completing a turn returns the Hobkin to waiting with no handoff offer.
 FinishOk ==
   /\ state = "working"
   /\ state' = "waiting"
@@ -47,7 +47,7 @@ FinishOk ==
   /\ UNCHANGED <<engine, turns, lastRunHarness, closing, handoffSource, handoffs>>
 
 \* code: packages/hobkin/src/cli/hobkins.mjs:1152
-\* words: Any non-allowance failure returns the hobkin to waiting without offering an Antigravity handoff.
+\* words: Any non-allowance failure returns the Hobkin to waiting without offering an Antigravity handoff.
 FinishOtherFail ==
   /\ state = "working"
   /\ state' = "waiting"
@@ -64,7 +64,7 @@ FinishUltraLimit ==
   /\ UNCHANGED <<engine, turns, lastRunHarness, closing, handoffSource, handoffs>>
 
 \* code: packages/hobkin/src/cli/hobkins.mjs:716
-\* words: Accepting the handoff atomically switches the hobkin from Pi to Antigravity and starts the continuation turn.
+\* words: Accepting the handoff atomically switches the Hobkin from Pi to Antigravity and starts the continuation turn.
 HandoffToAntigravity(fromTurn) ==
   /\ OfferActive
   /\ ~closing

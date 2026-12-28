@@ -18,19 +18,19 @@ const reason = (error: unknown) => (error instanceof Error ? error.message : Str
 const beforeRestore = (name: string) => name.endsWith('-before-restore.zip')
 type RestoreSelection = BackupEntry & Pick<ReturnType<typeof hostStore.getState>, 'home' | 'epoch'>
 
-/** The quiet line of what the newest backup left out as not hobkin's own, largest first, or null when it left out nothing. */
+/** The quiet line of what the newest backup left out as not Hobkin's own, largest first, or null when it left out nothing. */
 function strayLine(strays: BackupState['strays'] | undefined): string | null {
   const entries = strays?.entries ?? []
   if (entries.length === 0) return null
   const named = entries.slice(0, 3).map(({ path, bytes }) => (bytes === null ? path : `${path} (${formatBytes(bytes)})`))
-  return `Left out, not hobkin's own: ${named.join(', ')}${entries.length > 3 ? ` and ${entries.length - 3} more` : ''}`
+  return `Left out, not Hobkin's own: ${named.join(', ')}${entries.length > 3 ? ` and ${entries.length - 3} more` : ''}`
 }
 
 /**
- * Local backup of hobkin's own records into zips kept beside its folder. The host does the work, on a schedule while it
- * runs. A backup taken while hobkin writes is best-effort. Restore puts the records back as they were and leaves working
+ * Local backup of Hobkin's own records into zips kept beside its folder. The host does the work, on a schedule while it
+ * runs. A backup taken while Hobkin writes is best-effort. Restore puts the records back as they were and leaves working
  * copies as they are, so it asks for a typed word. It waits until nothing runs, and the host restarts right after it,
- * so hobkin opens the restored records instead of writing on into them.
+ * so Hobkin opens the restored records instead of writing on into them.
  */
 export function BackupTile() {
   const hasHost = useHasHost()
@@ -166,12 +166,12 @@ export function BackupTile() {
       <section ref={tileRef} aria-label="Backup" tabIndex={-1} data-part="card" className="flex h-full flex-col gap-3 rounded-3xl bg-background p-5">
         <header>
           <h2 className="eyebrow">Backup</h2>
-          <p className="mt-1 font-heading text-[20px] leading-tight font-semibold tracking-[-0.022em]">A zip of hobkin's own records</p>
+          <p className="mt-1 font-heading text-[20px] leading-tight font-semibold tracking-[-0.022em]">A zip of Hobkin's own records</p>
           <p className="mt-1 max-w-[70ch] text-[13px] text-muted-foreground">
-            Holds settings, memory, notes, routines, reports, decisions, conversations and the work queue. Leaves out working copies and clones of projects, installed tools, proof runs, review caches, what runs leave beside their reports, agent transcripts, the search index, and anything hobkin did not write.
+            Holds settings, memory, notes, routines, reports, decisions, conversations and the work queue. Leaves out working copies and clones of projects, installed tools, proof runs, review caches, what runs leave beside their reports, agent transcripts, the search index, and anything Hobkin did not write.
           </p>
           <p className="mt-1 max-w-[70ch] text-[13px] text-muted-foreground">
-            Saved on this Mac beside the hobkin folder while the host runs. A copy taken while hobkin writes is best effort, and the oldest are deleted past the limit.
+            Saved on this Mac beside the Hobkin folder while the host runs. A copy taken while Hobkin writes is best effort, and the oldest are deleted past the limit.
           </p>
         </header>
         {!hasHost || !state ? (
@@ -288,8 +288,8 @@ export function BackupTile() {
           <DialogHeader>
             <DialogTitle>Go back to this backup?</DialogTitle>
             <DialogDescription>
-              {restoring ? `Selected ${restoring.name} (${when(restoring.at)}). hobkin's records go back to that point. ` : ''}
-              Conversations, reports, routines, notes, settings and the work queue since then are replaced. Working copies of projects stay as they are now. A copy of the records there now is saved first, marked Before a restore, so you can undo it: the last {BACKUP_SAFETY_KEPT} of those are kept whatever the limit. The host restarts right after, so hobkin opens the restored records.
+              {restoring ? `Selected ${restoring.name} (${when(restoring.at)}). Hobkin's records go back to that point. ` : ''}
+              Conversations, reports, routines, notes, settings and the work queue since then are replaced. Working copies of projects stay as they are now. A copy of the records there now is saved first, marked Before a restore, so you can undo it: the last {BACKUP_SAFETY_KEPT} of those are kept whatever the limit. The host restarts right after, so Hobkin opens the restored records.
             </DialogDescription>
           </DialogHeader>
           <label className="flex flex-col gap-1 text-[13px]">

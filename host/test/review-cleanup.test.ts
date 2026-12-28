@@ -67,7 +67,7 @@ test('a look names what cleaning up would remove and removes nothing', async (t)
   assert.equal((await cleanUp({ root, now: NOW, closed: () => false })).length, named.length, 'a real run after it removes them')
 })
 
-test('a change hobkin closed leaves the list and its heavy files go after thirty days, its notes kept', async (t) => {
+test('a change Hobkin closed leaves the list and its heavy files go after thirty days, its notes kept', async (t) => {
   const recent = home(t, 1, { ageDays: 10 })
   assert.deepEqual(await cleanUp({ root: recent.root, now: NOW, closed: () => true }), [], 'closed ten days ago: nothing goes yet')
 
@@ -102,7 +102,7 @@ test('a broken review tree goes after seven days', async (t) => {
   assert.ok(existsSync(join(trees, 'shop')) && existsSync(join(trees, 'shop-broken-2026-11-20T10-00-00-000Z')))
 })
 
-test('a change hobkin closed without a merge is no row of the list', (t) => {
+test('a change Hobkin closed without a merge is no row of the list', (t) => {
   const { root } = home(t, 1)
   const reviews = new Reviews({
     store: reviewStore(root),

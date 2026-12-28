@@ -112,7 +112,7 @@ export function mergeOfPull(
   return { at, head: pull.head?.sha ?? null, base: pull.base?.ref ?? null, state, ci }
 }
 
-/** A merge hobkin could not read: why, and nothing else about it. */
+/** A merge Hobkin could not read: why, and nothing else about it. */
 export const unreadMerge = (why: string, at: string): PullMerge => ({ at, head: null, base: null, state: null, ci: null, unread: why })
 
 /** Whether two reads say the same, whenever each was made. */

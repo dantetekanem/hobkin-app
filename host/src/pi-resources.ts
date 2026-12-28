@@ -108,7 +108,7 @@ async function piAt({ agentDir, cwd, isolatePackages = false }: { agentDir: stri
     import(piCodingAgentFile('./modes/interactive/components/config-selector.js')),
     import(piCodingAgentFile('./extensions/index.js')),
   ])) as unknown as [PiResourcesSdk, PiConfigSelectorModule, PiBuiltInsModule]
-  if (typeof selector.ConfigSelectorComponent !== 'function') throw Error('this Pi has no pi config selector where hobkin looks for it')
+  if (typeof selector.ConfigSelectorComponent !== 'function') throw Error('this Pi has no pi config selector where Hobkin looks for it')
   const builtinExtensions = builtIns.builtInExtensions.map(({ name }) => name)
 
   /** Pi's settings as they are now. Only the user's own: a project's settings are never read. */
@@ -116,7 +116,7 @@ async function piAt({ agentDir, cwd, isolatePackages = false }: { agentDir: stri
     const settings = sdk.SettingsManager.create(cwd, agentDir, { projectTrusted: false })
     const problems = settings.drainErrors().map(({ error }) => `Pi could not read its settings: ${error.message}`)
     const manager = new sdk.DefaultPackageManager({ cwd, agentDir, settingsManager: settings, builtinExtensions })
-    if (typeof manager.parseSource !== 'function') throw Error('this Pi reads package sources in a way hobkin does not know')
+    if (typeof manager.parseSource !== 'function') throw Error('this Pi reads package sources in a way Hobkin does not know')
     if (isolatePackages) {
       if (typeof manager.getLegacyGlobalNpmInstallPath !== 'function') throw Error('This Pi cannot isolate the selected agent package root.')
       // A scripted agent cannot discover or mutate a same-name package in the desktop user's global npm tree.
@@ -167,7 +167,7 @@ async function piAt({ agentDir, cwd, isolatePackages = false }: { agentDir: stri
     const terminalRows = 24
     const configScreen = new selector.ConfigSelectorComponent({ global: resolved, project: resolved }, settings, cwd, agentDir, nothing, nothing, nothing, terminalRows, 'global', false)
     const list = configScreen.getResourceList()
-    if (!Array.isArray(list.flatItems) || typeof list.toggleResource !== 'function') throw Error('this Pi has no pi config toggle where hobkin looks for it. pi config in a terminal still does it')
+    if (!Array.isArray(list.flatItems) || typeof list.toggleResource !== 'function') throw Error('this Pi has no pi config toggle where Hobkin looks for it. pi config in a terminal still does it')
 
     const listed = list.flatItems.find((entry) => entry.type === 'item' && entry.item?.resourceType === type && entry.item.path === path)
     if (!listed?.item) throw Error('pi config does not list it')

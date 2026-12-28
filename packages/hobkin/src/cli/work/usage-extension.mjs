@@ -5,7 +5,7 @@ import { basename, dirname, join } from 'node:path';
 const SECOND_MS = 1000;
 const EPOCH_MS_THRESHOLD = 1e12;
 const SESSION_DIRS = new Set(['jobs', 'hobkins', 'sessions']);
-/** The status key of what a run's first model request is made of. hobkin keeps it in its event log as `turn_prompt`. */
+/** The status key of what a run's first model request is made of. Hobkin keeps it in its event log as `turn_prompt`. */
 export const PROMPT_FACTS = 'hobkin/prompt';
 
 const shortHash = text => createHash('sha256').update(text).digest('hex').slice(0, 12);
@@ -102,7 +102,7 @@ const subscriptionFileFor = session => (session && SESSION_DIRS.has(basename(dir
   : null);
 
 /**
- * Watches Codex rate-limit headers and WebSocket stream events in any hobkin-owned Pi session (`jobs`, `hobkins`,
+ * Watches Codex rate-limit headers and WebSocket stream events in any Hobkin-owned Pi session (`jobs`, `hobkins`,
  * or main `sessions`), writing `work/subscription.json` monotonically without reading credentials or making requests.
  */
 export function watchSubscriptionUsage(pi) {
@@ -147,7 +147,7 @@ export function watchSubscriptionUsage(pi) {
  */
 export default function watchUsage(pi) {
   watchSubscriptionUsage(pi);
-  // A run's first request says what its prompt is made of, as a status record that reaches hobkin over Pi's RPC. The
+  // A run's first request says what its prompt is made of, as a status record that reaches Hobkin over Pi's RPC. The
   // handler returns nothing, so every request goes as Pi built it.
   let told = false;
   pi.on('agent_start', () => { told = false; });

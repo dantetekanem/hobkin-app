@@ -105,7 +105,7 @@ test('invalid bounds and synchronous spawn failure are explicit and never retry'
   assert.match(result.error, /missing executable/);
 });
 
-test('a command starts with the environment it is given, and with hobkin\'s own when it is given none', async () => {
+test('a command starts with the environment it is given, and with Hobkin\'s own when it is given none', async () => {
   const seen = [];
   const spawnProcess = childProgram('process.stdout.write(String(process.env.ONLY_THIS ?? "none"))', (_exe, _args, options) => seen.push(options.env));
   const given = await executeShell({ command: 'synthetic', cwd, env: { ...process.env, ONLY_THIS: 'given' } }, { spawnProcess });

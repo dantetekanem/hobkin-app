@@ -1,11 +1,14 @@
 /**
- * The questions hobkin is waiting on, and the rules for answering them or putting them off.
+ * The questions Hobkin is waiting on, and the rules for answering them or putting them off.
  * Pure, so the rules can be tested without a window. See _specs/022-questions.
  */
 import { stepReplyProblem, type CardFacts, type QuestionStep, type StepReply } from '../../../../shared/protocol/question.ts'
 
-/** How long a question stays on screen with the user idle before it moves to Action Items. hobkin's own wait. */
+/** How long a question stays on screen with the user idle before it moves to Action Items. Hobkin's own wait. */
 export const WAIT_MS = 30_000
+
+/** Keep the main sender's wire value on the question, not in its label. */
+export const askerName = (from: string) => from === 'hobkin' ? 'Hobkin' : from
 
 export interface Choice {
   value: string
@@ -14,24 +17,24 @@ export interface Choice {
   description?: string
 }
 
-/** hobkin's pick comes first (075's card), so 1 answers with it. The others keep their order. */
+/** Hobkin's pick comes first (075's card), so 1 answers with it. The others keep their order. */
 export function pickFirst(choices: Choice[], recommended: string | undefined): Choice[] {
   const pick = choices.find(({ value }) => value === recommended)
   return pick ? [pick, ...choices.filter((choice) => choice !== pick)] : choices
 }
 
-/** A question, with what its card says of itself when hobkin filed it with `hobkin decide`. */
+/** A question, with what its card says of itself when Hobkin filed it with `hobkin decide`. */
 export interface Question extends CardFacts {
   workStart?: true
   id: string
   revision?: string
-  /** Who asks: hobkin, or the routine or agent it asks for. */
+  /** Who asks: Hobkin, or the routine or agent it asks for. */
   from: string
   question: string
-  /** One line of summary, when hobkin gave one. */
+  /** One line of summary, when Hobkin gave one. */
   tldr?: string
   choices: Choice[]
-  /** The value of the choice hobkin recommends, and why. */
+  /** The value of the choice Hobkin recommends, and why. */
   recommended?: string
   why?: string
   /** False when it takes only its choices, so the sheet offers no field for the user's own words. */

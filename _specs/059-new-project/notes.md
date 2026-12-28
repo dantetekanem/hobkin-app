@@ -1,6 +1,6 @@
 # Notes: what Work assumes about a project
 
-A read of hobkin's runtime on 2026-11-24, before any change. Paths are under `hobkin/src/cli/work/` unless they say otherwise. Everything here was read in the code. Nothing was run.
+A read of Hobkin's runtime on 2026-11-24, before any change. Paths are under `hobkin/src/cli/work/` unless they say otherwise. Everything here was read in the code. Nothing was run.
 
 ## The project record
 

@@ -17,7 +17,7 @@ interface AntigravityStore {
   saveProblem: string | null
 }
 
-/** What the host last said about Antigravity CLI. Both Settings tiles and New hobkin read it. */
+/** What the host last said about Antigravity CLI. Both Settings tiles and New Hobkin read it. */
 export const useAntigravity = create<AntigravityStore>(() => ({ state: null, readProblem: null, saveProblem: null }))
 
 let reading: Promise<void> | null = null

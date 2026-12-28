@@ -38,7 +38,7 @@ export function useChangeReview(id: string | null, head: string | null): { asses
 
   const again = useCallback(() => follow.current?.again() ?? Promise.reject(new Error('This change has no review to run again.')), [])
   // Render against the card's current commit, even before the next effect starts or if its request fails. The host
-  // answers at the commit its branch is at in git, which is newer than the card's while hobkin has not looked at the
+  // answers at the commit its branch is at in git, which is newer than the card's while Hobkin has not looked at the
   // branch again, so the answer stands for the card it was asked for, whatever commit it is of.
   const matchesCard = last && last.id === id && last.home === home && last.card === head
   const assessment = matchesCard ? last.status : undefined

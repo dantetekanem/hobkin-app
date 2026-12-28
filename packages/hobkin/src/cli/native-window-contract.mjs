@@ -2,8 +2,8 @@ const operations = ['status','show','hide','focus','fullscreen','minimize','maxi
 export const menus = Object.freeze({
   'file-close':'File > Close: hides the window; the child host keeps working.',
   'window-close':'Window > Close: hides the window; the child host keeps working.',
-  'quit':'hobkin > Quit: exits the app and stops its child host; work may be interrupted.',
-  'about':'hobkin > About hobkin', 'services':'hobkin > Services', 'hide-app':'hobkin > Hide hobkin', 'hide-others':'hobkin > Hide Others',
+  'quit':'Hobkin > Quit: exits the app and stops its child host; work may be interrupted.',
+  'about':'Hobkin > About Hobkin', 'services':'Hobkin > Services', 'hide-app':'Hobkin > Hide Hobkin', 'hide-others':'Hobkin > Hide Others',
   'undo':'Edit > Undo','redo':'Edit > Redo','cut':'Edit > Cut','copy':'Edit > Copy','paste':'Edit > Paste','select-all':'Edit > Select All',
   'move':'Drag the Hobkin title bar to move the window.', 'resize':'Drag the Hobkin window edge to resize it.',
   'permissions':'Use macOS System Settings > Privacy & Security to review privacy permissions; nothing was changed.',

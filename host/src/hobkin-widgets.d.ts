@@ -1,5 +1,5 @@
 /**
- * hobkin's Home widgets (`src/cli/widgets.mjs`), typed here because hobkin ships plain JavaScript. The `hobkin widgets`
+ * Hobkin's Home widgets (`src/cli/widgets.mjs`), typed here because Hobkin ships plain JavaScript. The `hobkin widgets`
  * command writes the same files from other processes, so what these read can change at any time. See
  * _specs/078-home-widgets.
  */

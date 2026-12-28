@@ -1,5 +1,5 @@
 /**
- * Notes hobkin left on the host reach the window's own log. A note the window already knows, or removed, stays as
+ * Notes Hobkin left on the host reach the window's own log. A note the window already knows, or removed, stays as
  * the window has it: the window's log is what the reviewer did.
  */
 import type { NoteEntry } from './notes.ts'

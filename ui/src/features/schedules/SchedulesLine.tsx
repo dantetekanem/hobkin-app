@@ -16,7 +16,7 @@ import { sendSchedule, useSchedules } from './use-schedules.ts'
  * An agent's schedules (`056-agent-schedules`) as one of the lines under its header, beside its tasks and helpers: a
  * dot and how many, "2 schedules", its border breathing while one runs or is due. A press, Enter on it, or
  * Control+Option+W opens every one under it, with what each does, when it runs next and its controls, and the same
- * again or Escape closes it. hobkin keeps these schedules and the agent made them with hobkin's own tool. Nothing shows
+ * again or Escape closes it. Hobkin keeps these schedules and the agent made them with Hobkin's own tool. Nothing shows
  * while none is live. `agentId` names the agent as the window does (`placeOfAgent`).
  *
  * Mount it in the lines' positioned row (`AgentLines.tsx`): the open list hangs from that row, under the line.

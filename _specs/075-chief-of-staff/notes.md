@@ -1,10 +1,10 @@
-# Notes: hobkin as a chief of staff
+# Notes: Hobkin as a chief of staff
 
-Research for `spec.md`, 2026-11-26. Five read-only lanes read the sources and the lead checked hobkin's code. Grades: R replicated, S single study or one lab, C contested, F failed replication, P practitioner opinion, Doc vendor documentation (what a product does, not whether it works), Math proven math.
+Research for `spec.md`, 2026-11-26. Five read-only lanes read the sources and the lead checked Hobkin's code. Grades: R replicated, S single study or one lab, C contested, F failed replication, P practitioner opinion, Doc vendor documentation (what a product does, not whether it works), Math proven math.
 
-## 1. What hobkin is today
+## 1. What Hobkin is today
 
-hobkin is a dispatcher for checks and coding agents. Its main prompt (`~/Poetry/hobkin/src/prompts/v2-runtime.md`) is 61 KB in 26 sections. Work mode takes 15.6 KB of it and landing and deploying another 8.3 KB. Most sections script one case and end by telling or asking the user.
+Hobkin is a dispatcher for checks and coding agents. Its main prompt (`~/Poetry/hobkin/src/prompts/v2-runtime.md`) is 61 KB in 26 sections. Work mode takes 15.6 KB of it and landing and deploying another 8.3 KB. Most sections script one case and end by telling or asking the user.
 
 What it knows about the user's day:
 
@@ -16,13 +16,13 @@ What it knows about the user's day:
 
 Presence and interruptions:
 
-- The user counts as present when the window is focused and saw a key or click in the last 2 minutes (`cli/pending.mjs:8,119`). hobkin has no quiet hours, no Do Not Disturb, no macOS Focus and no awareness of meetings.
+- The user counts as present when the window is focused and saw a key or click in the last 2 minutes (`cli/pending.mjs:8,119`). Hobkin has no quiet hours, no Do Not Disturb, no macOS Focus and no awareness of meetings.
 - Every report that is not `Nothing new.` posts a Chat line at once. The face reacts with a mood and sounds play. A routine's question opens on the sheet for 30 seconds while the user is present, and a Mac notification and chime fire when the window is in the background.
 - Batching exists only in pieces: `brief me` on request, the daily catch-up at 08:00 or at 8 unread reports, "ship first" pairs, at most one land offer every 2 hours. A "pending card" was designed (`docs/calls-plan.md:173-194`), but its helper has no callers.
 
 Decisions:
 
-- About 14 sources can ask the user something: `ask_question`, routine `decide` and `action`, other sessions, reminders, routine care, learning proposals, work mode (pick-up, offers, pairs, merge, Deploy now?, allowance, proposals), Claude Code agents, durable hobkins, the crash-report offer, setup, Home cards and `Next:` calls.
+- About 14 sources can ask the user something: `ask_question`, routine `decide` and `action`, other sessions, reminders, routine care, learning proposals, work mode (pick-up, offers, pairs, merge, Deploy now?, allowance, proposals), Claude Code agents, durable Hobkins, the crash-report offer, setup, Home cards and `Next:` calls.
 - They share no budget and no time slot, and nothing happens by default when a question goes unanswered ("Silence never closes anything", `RULES.md:8`). `recommended` is only shown, never applied.
 - The same question key answered in the last 30 days is not asked again (`cli/decisions.mjs:18`). That is the only precedent memory.
 - "Wins" count each answered decision, so streaks reward answering more (`cli/work/wins.mjs:28-46`).

@@ -1,6 +1,6 @@
 ---
 name: ludicrous-planner
-description: The formats a Ludicrous mode planner writes in, the plan for people and for hobkin, the questions for the user, and the area specs. Load it before writing any planning file.
+description: The formats a Ludicrous mode planner writes in, the plan for people and for Hobkin, the questions for the user, and the area specs. Load it before writing any planning file.
 ---
 
 # Ludicrous planning formats
@@ -17,7 +17,7 @@ The plan for people: the idea in the user's words, then each area with what it b
 
 ## plan.json
 
-The same plan for hobkin. hobkin refuses to build from a plan that breaks these rules, and tells the delivery planner why.
+The same plan for Hobkin. Hobkin refuses to build from a plan that breaks these rules, and tells the delivery planner why.
 
 ```json
 {

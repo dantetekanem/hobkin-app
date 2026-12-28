@@ -21,7 +21,7 @@ import { shellFields, type ChatMessage, type WireSnapshot } from '#shared/protoc
 import type { WorkState } from '#shared/protocol/work.ts'
 
 /**
- * Keys of hobkin's snapshot that stay in the host. `config` holds settings such as the launcher, `history` is the
+ * Keys of Hobkin's snapshot that stay in the host. `config` holds settings such as the launcher, `history` is the
  * imported archive, `presentation` is applied here, `messages` and `jobActivity` travel as steps, and `savedAt`
  * changes on every refresh without anything else changing.
  */
@@ -32,7 +32,7 @@ const FULL_ENCODING_MS = 1000
 
 const EMPTY_ACTIVITY: JobActivity = Object.freeze({})
 
-/** Every job's activity in a snapshot. hobkin rebuilds it on each refresh, so it travels as steps (`shared/protocol/activity.ts`). */
+/** Every job's activity in a snapshot. Hobkin rebuilds it on each refresh, so it travels as steps (`shared/protocol/activity.ts`). */
 const activityOf = (snapshot: HobkinSnapshot | null): JobActivity => {
   const activity = snapshot?.jobActivity
   const jobs = activity && typeof activity === 'object' ? (activity as JobActivity) : EMPTY_ACTIVITY
@@ -72,11 +72,11 @@ export function wireSchedules(schedules: unknown[]): unknown[] {
   })
 }
 
-/** What the window reads of each project in hobkin's work status: the project lists and the new hobkin sheet's folders. */
+/** What the window reads of each project in Hobkin's work status: the project lists and the new Hobkin sheet's folders. */
 const WINDOW_PROJECT_FIELDS = ['slug', 'name', 'path', 'state', 'priority', 'open', 'prs', 'branches', 'left']
 
 /**
- * hobkin's work status as the window gets it in the snapshot: its projects, each with only what the window reads. The
+ * Hobkin's work status as the window gets it in the snapshot: its projects, each with only what the window reads. The
  * Work screen gets the whole of work mode as its own slice (`work` in the host facts), so the plan, the running agents'
  * tokens and the rest stay here, and a token count that moves every second sends nothing.
  */
@@ -121,7 +121,7 @@ function mergedClearedAt(snapshot: HobkinSnapshot | null, clearedAt: number | nu
 }
 
 /**
- * hobkin's snapshot as the UI gets it: its top-level keys, and the conversation without what the user cleared and
+ * Hobkin's snapshot as the UI gets it: its top-level keys, and the conversation without what the user cleared and
  * without messages that have nothing to read, such as a reply stopped before its first word. `schedules` gives the
  * routines' rows, and
  * `work` the work status's projects. A quiet line's note about a memory and the memories' stamp are read without trust.
@@ -212,9 +212,9 @@ export interface HostFacts {
   integrations?: IntegrationsState
   /** Work mode as the Work screen draws it, read from the snapshot. Null or left out while the snapshot has none, as in a view the terminal saved. */
   work?: WorkState | null
-  /** TLA+ proof runs, from hobkin's home. Left out by a host that reads none. */
+  /** TLA+ proof runs, from Hobkin's home. Left out by a host that reads none. */
   proofs?: ProofsState
-  /** Ludicrous mode's run and tiers (076), from hobkin's conductor. Left out by a host that reads none, or before hobkin runs. */
+  /** Ludicrous mode's run and tiers (076), from Hobkin's conductor. Left out by a host that reads none, or before Hobkin runs. */
   ludicrous?: LudicrousState
   /** Home's board and its command widgets' last runs (078). Left out by a host that keeps none. */
   widgets?: WidgetsState
@@ -222,14 +222,14 @@ export interface HostFacts {
   replies?: RepliesFacts
   /** The canvas panel. Left out by a host that has none. */
   canvas?: CanvasState
-  /** Each durable hobkin's canvas by its id. Left out by a host that has none. */
+  /** Each durable Hobkin's canvas by its id. Left out by a host that has none. */
   canvases?: Record<string, CanvasState>
   /** The latest one-shot window instruction (a move or a draft), or null while there has been none. */
   nudge?: Nudge | null
   appearance?: AppearanceRequest | null
   /** The kept custom themes. Left out by a host that keeps none. */
   themes?: KeptThemes
-  /** hobkin's snapshot, or null while there is none to show. */
+  /** Hobkin's snapshot, or null while there is none to show. */
   snapshot: HobkinSnapshot | null
 }
 
@@ -274,7 +274,7 @@ export class StateSync {
   private readonly seen = new Map<keyof HostFacts, string>()
   /** The routines last given rows, with those rows. */
   private schedules: { list: unknown[]; rows: unknown[] } | null = null
-  /** hobkin's work status last made the window's, with what the window got. */
+  /** Hobkin's work status last made the window's, with what the window got. */
   private wiredWork: { status: unknown; wired: unknown } | null = null
   /** When every key was last encoded. */
   private encodedAt = -Infinity
@@ -415,7 +415,7 @@ export class StateSync {
     if (themes) this.themes = themes
     this.work = work
 
-    // hobkin changes a value by replacing it, so a value that is still the same object keeps its encoding. In case one
+    // Hobkin changes a value by replacing it, so a value that is still the same object keeps its encoding. In case one
     // was edited in place after it was sent, every mutable key is encoded again, and the routines' rows worked out again, at
     // least once a second.
     const now = this.now()
@@ -633,7 +633,7 @@ export class StateSync {
     return wired
   }
 
-  /** The routines' rows. Each row hashes its definition, so a list hobkin kept keeps its rows, unless `rebuild` asks for them anew. */
+  /** The routines' rows. Each row hashes its definition, so a list Hobkin kept keeps its rows, unless `rebuild` asks for them anew. */
   private rowsOf(list: unknown[], rebuild: boolean): unknown[] {
     if (!rebuild && this.schedules?.list === list) return this.schedules.rows
     const rows = wireSchedules(list)

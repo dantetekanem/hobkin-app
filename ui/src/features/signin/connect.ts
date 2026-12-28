@@ -61,7 +61,7 @@ type Seen = { models: ModelsState | null; signIn?: SignInState }
 const fromChat = (signIn?: SignInState) => signIn?.status === 'signing-in' && signIn.chat === true
 
 /**
- * The provider that just gave hobkin its first model Pi can use, so Connect a model was up for want of one: the first
+ * The provider that just gave Hobkin its first model Pi can use, so Connect a model was up for want of one: the first
  * newly connected provider, in Pi's order, that Pi lists a model for. Null for any other change, and for the first
  * slice the host sends, which is where things stand.
  */

@@ -4,8 +4,8 @@ import { dirname, join } from 'node:path';
 import { readVersioned } from './file-version.mjs';
 
 /**
- * Which of hobkin's memories agents read (075-chief-of-staff): each recall that gave a memory whole, and each index
- * built for a prompt that listed it, by who read it: the main chat, a durable hobkin, a run or a helper. An index is
+ * Which of Hobkin's memories agents read (075-chief-of-staff): each recall that gave a memory whole, and each index
+ * built for a prompt that listed it, by who read it: the main chat, a durable Hobkin, a run or a helper. An index is
  * built on every prompt, so a use adds to one line a day and a memory instead of adding a line. Memory names are the
  * user's own words: the record stays in the home's `runtime/` on this Mac, is never an event and is never uploaded.
  * Two writers at once can lose one's count, never a line.
@@ -70,7 +70,7 @@ const lineOf = ({ day, name, recall, index, last, lastRecall }) => JSON.stringif
   ...(lastRecall ? { lastRecall } : {}),
 });
 
-/** The file's lines, or none when it is not there or is not a file of a size hobkin wrote. */
+/** The file's lines, or none when it is not there or is not a file of a size Hobkin wrote. */
 function readLines(file) {
   const stat = lstatSync(file, { throwIfNoEntry: false });
   if (!stat?.isFile() || stat.size > 2 * MOST_USE_BYTES) return [];

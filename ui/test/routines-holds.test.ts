@@ -51,7 +51,7 @@ test('an outcome this app does not know is kept as written', () => {
   assert.equal(parseLogLine('- 2026-11-09T14:00:05.000Z | scheduled | exploded | 3s | fine')?.status, 'exploded')
 })
 
-test('a run writes the same line hobkin does', () => {
+test('a run writes the same line Hobkin does', () => {
   const line = '- 2026-11-09T14:01:12.000Z | scheduled | completed | 72s | $0.18 | Useful: 3 things worth a look.'
   assert.equal(logLine(parseLogLine(line)!), line)
   assert.equal(logLine({ finishedAt: '2026-11-09T14:00:05.000Z', trigger: 'manual', status: 'failed', seconds: 5, usd: null, summary: 'Pi exited with code 1' }), '- 2026-11-09T14:00:05.000Z | manual | failed | 5s | Pi exited with code 1')

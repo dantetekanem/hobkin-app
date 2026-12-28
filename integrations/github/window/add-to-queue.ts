@@ -3,9 +3,9 @@ import { addedWords } from './issue-add.ts'
 import { run } from './commands.ts'
 
 /**
- * Add to queue on an issue's row: hobkin files the issue on the project whose repository it is in, first in the queue
+ * Add to queue on an issue's row: Hobkin files the issue on the project whose repository it is in, first in the queue
  * (`github.issue.add`). With `again`, Work on it again: the same command files a follow-up once the work before it is finished. The
- * row's `place` shows it under way and keeps what hobkin said, as Work's own actions do.
+ * row's `place` shows it under way and keeps what Hobkin said, as Work's own actions do.
  */
 export async function addIssueToQueue(issue: { repo: string; number: number }, { live, place, again = false }: { live: boolean; place: string; again?: boolean }): Promise<Said> {
   const { busy, forget, note } = useWorkUi.getState()

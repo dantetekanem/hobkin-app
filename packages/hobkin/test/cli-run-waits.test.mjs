@@ -99,11 +99,11 @@ test('hobkin_wait asks the host over the run\'s own bridge and answers in the ho
   const asked = [];
   const ctx = { mode: 'rpc', ui: { input: async (title, placeholder) => {
     asked.push([title, JSON.parse(placeholder)]);
-    return JSON.stringify({ ok: true, result: { text: 'hobkin will start you again.', until: '2026-11-22T00:00:00.000Z', note: 'Look again.' } });
+    return JSON.stringify({ ok: true, result: { text: 'Hobkin will start you again.', until: '2026-11-22T00:00:00.000Z', note: 'Look again.' } });
   } } };
   const answer = await createWaitTool().execute('call', { minutes: 30, note: 'Look again.' }, undefined, undefined, ctx);
   assert.deepEqual(asked, [[BRIDGE, { op: 'wait', minutes: 30, note: 'Look again.' }]]);
-  assert.deepEqual(answer, { content: [{ type: 'text', text: 'hobkin will start you again.' }], details: { until: '2026-11-22T00:00:00.000Z', note: 'Look again.' } });
+  assert.deepEqual(answer, { content: [{ type: 'text', text: 'Hobkin will start you again.' }], details: { until: '2026-11-22T00:00:00.000Z', note: 'Look again.' } });
   const refused = { mode: 'rpc', ui: { input: async () => JSON.stringify({ ok: false, error: 'A wait is at most 24 hours.' }) } };
   await assert.rejects(createWaitTool().execute('call', { minutes: 2000, note: 'Look again.' }, undefined, undefined, refused), /at most 24 hours/);
 });
@@ -333,7 +333,7 @@ test('a waiting session whose time has come starts only when a place is free', a
   assert.equal((await runOf(app, deploy)).status, 'completed');
 });
 
-test('a wait outlives a restart and starts at once when its time passed while hobkin was closed', async t => {
+test('a wait outlives a restart and starts at once when its time passed while Hobkin was closed', async t => {
   const h = home(t);
   let clock = NOW;
   const calls = [];

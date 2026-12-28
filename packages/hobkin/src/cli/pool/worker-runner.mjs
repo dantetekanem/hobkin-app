@@ -31,7 +31,7 @@ function preamble(workspace, revision) {
     ? `It holds the project at commit ${revision}, checked out detached. Leave your changes there uncommitted: they go back to the user as a patch against that commit.`
     : 'It starts empty.';
   return [
-    'You are running one job on this machine, a hobkin pool worker. The user sent it from hobkin on their Mac, and nobody watches this machine while you work.',
+    'You are running one job on this machine, a Hobkin pool worker. The user sent it from Hobkin on their Mac, and nobody watches this machine while you work.',
     `Work only in ${workspace}. ${where}`,
     'Never push, publish or deploy anything, and change nothing outside that folder.',
     'Your last reply is your report. It goes back to the conversation that asked for this job, so start it with the point.',

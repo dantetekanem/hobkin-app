@@ -47,7 +47,7 @@ export function AvatarGallery() {
         </header>
 
         <section className="flex items-center gap-6 rounded-3xl border border-border bg-card p-6">
-          <button type="button" aria-label="hobkin" className="cursor-default rounded-full" {...reactions.handlers}>
+          <button type="button" aria-label="Hobkin" className="cursor-default rounded-full" {...reactions.handlers}>
             <Hob mood={reactions.mood} size={160} stage="var(--card)" still={still} followWithin={area} />
           </button>
           <div className="text-[14px] text-muted-foreground">

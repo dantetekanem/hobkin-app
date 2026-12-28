@@ -1,8 +1,8 @@
 import { fileActionItem, openDecisions, readAllDecisions } from './decisions.mjs';
 
 const TEMPLATE_KEY = 'care:template:';
-const NEW_TEMPLATE = [{ value: 'try', label: 'Set one up with hobkin' }, { value: 'no', label: 'Not for me' }];
-const NEW_TEMPLATES = [{ value: 'some', label: 'Set some up with hobkin' }, { value: 'no', label: 'Not for me' }];
+const NEW_TEMPLATE = [{ value: 'try', label: 'Set one up with Hobkin' }, { value: 'no', label: 'Not for me' }];
+const NEW_TEMPLATES = [{ value: 'some', label: 'Set some up with Hobkin' }, { value: 'no', label: 'Not for me' }];
 // An action item's text is cut at 1000 characters, so a long list names the templates by title alone rather than lose its end.
 const LONGEST_LIST = 1000;
 const NEWER_TEMPLATE = [{ value: 'update', label: 'Bring it into my routine' }, { value: 'no', label: 'I do not use it' }];

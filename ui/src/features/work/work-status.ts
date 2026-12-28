@@ -3,7 +3,7 @@ import { nextStart, sentence, type WorkloadChange, type WorkloadSetting } from '
 
 /**
  * The line under Work's tiles (_specs/053-work-control-room, "Work"): what work mode does next, or the one thing that
- * holds it and until when, in hobkin's own sentence (`holding.line`), with the one control that changes it. The window
+ * holds it and until when, in Hobkin's own sentence (`holding.line`), with the one control that changes it. The window
  * adds no rule: a host older than the holding and the outlook keeps today's held and forecast words. Pure, so each
  * hold is tested alone.
  */
@@ -13,7 +13,7 @@ export type StatusInput = Pick<WorkState, 'enabled' | 'autoPick' | 'held' | 'for
 /** What the line's control does. */
 export type StatusAct =
   | { do: 'mode-on' }
-  /** Yes to hobkin's open request to add today's amount of tokens again. */
+  /** Yes to Hobkin's open request to add today's amount of tokens again. */
   | { do: 'allowance'; at: string }
   | { do: 'workload'; change: WorkloadChange }
   /** Opens the workload sheet at one of its settings. */
@@ -28,7 +28,7 @@ export interface StatusLine {
 
 /**
  * The control each hold offers. A usage limit ends by itself, and nothing the window sends ends it. Of the pauses, only
- * one by hand has a control: `work.mode` on ends it (`startWork` in hobkin clears it). One to protect the subscription
+ * one by hand has a control: `work.mode` on ends it (`startWork` in Hobkin clears it). One to protect the subscription
  * ends at its time, and a pause of every project is each project's own switch. Nothing queued is not something to change.
  */
 const CONTROL: Partial<Record<HoldingKind, StatusLine['control']>> = {
@@ -42,17 +42,17 @@ const CONTROL: Partial<Record<HoldingKind, StatusLine['control']>> = {
   'agents-busy': { label: 'More agents', act: { do: 'sheet', at: 'agents' } },
 }
 
-/** A pause by hand, told apart from the other pauses by hobkin's words: it has no end time, and says so. */
+/** A pause by hand, told apart from the other pauses by Hobkin's words: it has no end time, and says so. */
 const byHand = (holding: WorkHolding) => holding.kind === 'paused' && holding.until === null && /^Paused by hand\b/.test(holding.line)
 
-/** The control for what holds work mode. Out of today's tokens with hobkin asking for more, the yes to that request is the control. */
+/** The control for what holds work mode. Out of today's tokens with Hobkin asking for more, the yes to that request is the control. */
 function holdControl(holding: WorkHolding, allowance: StatusInput['allowance']): StatusLine['control'] {
   if (holding.kind === 'tokens' && allowance) return { label: "Add today's amount again", act: { do: 'allowance', at: allowance.at } }
   if (byHand(holding)) return { label: 'Resume', act: { do: 'mode-on' } }
   return CONTROL[holding.kind] ?? null
 }
 
-/** When the next change starts, and about how many more start today, as hobkin's outlook sees it. */
+/** When the next change starts, and about how many more start today, as Hobkin's outlook sees it. */
 function outlookWords({ startedToday, moreToday, nextAt }: WorkOutlook, now: number): string {
   const next = nextStart(nextAt, now)
   if (!next) return `Nothing more starts today.${startedToday ? ` ${startedToday} started so far.` : ''}`
@@ -74,7 +74,7 @@ export function statusLine(work: StatusInput, now: number): StatusLine {
   }
   if (!work.enabled) return { tone: 'off', text: OFF_WORDS, control: CONTROL.off! }
   if (work.outlook) return { tone: 'go', text: outlookWords(work.outlook, now), control: null }
-  // A host older than the holding: hobkin's own words for what holds it, or its forecast.
+  // A host older than the holding: Hobkin's own words for what holds it, or its forecast.
   if (work.held) return { tone: 'held', text: work.held, control: null }
   const text = work.forecast ?? (work.autoPick ? 'The top of the queue starts by itself.' : 'Auto-pick is off, so only what you start runs.')
   return { tone: 'go', text, control: null }

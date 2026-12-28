@@ -12,7 +12,7 @@
 
 ## Outcome
 
-Two pages under Settings, beside Integrations, show what Pi brings to hobkin's agents. Skills lists every skill Pi has. Each one can be read in full, turned off and on again, and handed to main hobkin with a change asked for in the user's own words. Pi extensions lists every Pi package and extension. Each extension has an on and off switch, and each package says whether an update is available. Both open from the Integrations tile in Settings, and both change Pi's configuration only on a click, through Pi's own code, as Integrations does.
+Two pages under Settings, beside Integrations, show what Pi brings to Hobkin's agents. Skills lists every skill Pi has. Each one can be read in full, turned off and on again, and handed to main Hobkin with a change asked for in the user's own words. Pi extensions lists every Pi package and extension. Each extension has an on and off switch, and each package says whether an update is available. Both open from the Integrations tile in Settings, and both change Pi's configuration only on a click, through Pi's own code, as Integrations does.
 
 ## Decisions
 
@@ -23,7 +23,7 @@ Two pages under Settings, beside Integrations, show what Pi brings to hobkin's a
 - After a change the host reads Pi's list again, and says so when Pi does not report the change.
 - A change takes hold when Pi next loads its resources: a new session, or `/reload`. The pages say so.
 - View more shows the skill's description, where Pi found it, its file (the file a link leads to, when Pi reaches it through one) and the rest of the file as Markdown. The host reads only a file on Pi's list, and at most 256 KB of it.
-- Ask for a change: the user writes what should change, and it goes to main hobkin as a chat message the user sent, beginning "Change the skill “name” (file):", the way Settings sends a theme request. A skill from a package names the package too. The composer's draft stays as it is. The skill changes only if hobkin changes it in the conversation.
+- Ask for a change: the user writes what should change, and it goes to main Hobkin as a chat message the user sent, beginning "Change the skill “name” (file):", the way Settings sends a theme request. A skill from a package names the package too. The composer's draft stays as it is. The skill changes only if Hobkin changes it in the conversation.
 - Pi extensions shows Pi's packages in the order of Pi's settings. Each says where it comes from (npm, git or a folder on this Mac), its version from its own package.json, how many skills it brings, and its extensions, each with a switch. Then come the extensions in Pi's own extensions folder and in its settings, and last the four extensions built into Pi, by Pi's own list of them.
 - Updates come from Pi's own check, the one behind its startup notice (`checkForAvailableUpdates`): `npm view <name> version --json` for an npm package and `git ls-remote` for a git one. It only reads. Nothing is installed or fetched. Pi never checks a folder on this Mac, a version pinned exactly or a pinned git ref, and the page says so for each. Pi gives no reason when a check fails, so the page says "No update found", never "up to date".
 - Opening Pi extensions checks for updates once, and not again for ten minutes. Check for updates checks again.
@@ -77,5 +77,5 @@ A3 formal gate: [SkillReadGate.tla](../tla/SkillReadGate.tla), [TLC configuratio
 
 ## Open questions
 
-- A skill from an npm or git package is a copy Pi replaces when the package updates, so a change hobkin makes there does not last. The request names the package so hobkin can say so. Should the page warn first, or offer no change for a package's skills?
+- A skill from an npm or git package is a copy Pi replaces when the package updates, so a change Hobkin makes there does not last. The request names the package so Hobkin can say so. Should the page warn first, or offer no change for a package's skills?
 - A shortcut for each page, as Cmd+I opens Integrations?

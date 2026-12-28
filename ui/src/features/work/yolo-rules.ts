@@ -61,12 +61,12 @@ const floor = (name: string, question: string, label: string, held: string): Rul
 /** Every rule, in the order the popup shows them. */
 export const RULES: readonly RuleDef[] = [
   { name: 'testsPass', group: 'project', label: 'Tests pass on the default branch', line: 'Nothing merges while the tests fail there.', held: 'Tests failing', kind: 'switch' },
-  { name: 'wayBackKnown', group: 'project', label: 'A way back is known', line: 'Nothing merges until hobkin knows how to roll the project back.', held: 'No way back', kind: 'switch' },
+  { name: 'wayBackKnown', group: 'project', label: 'A way back is known', line: 'Nothing merges until Hobkin knows how to roll the project back.', held: 'No way back', kind: 'switch' },
   { name: 'noModelBreaks', group: 'project', label: 'No model breaks on the default branch', line: 'Nothing merges while one of the project’s models breaks there.', held: 'A model breaks', kind: 'switch' },
   { name: 'brokenModelFixMayMerge', group: 'project', label: 'A change that makes a broken model hold may merge', line: 'Lets that change merge while the model still breaks on the default branch.', held: 'Model still breaks', kind: 'switch' },
   { name: 'holdAfterRegression', group: 'project', label: 'Hold a project after a regression', line: 'Stops merging where a deploy showed a regression, until it is checked again.', held: 'Regression', kind: 'switch' },
-  { name: 'mergePulls', group: 'project', label: 'Merge hobkin’s own pull requests', line: 'Lets YOLO mode merge a pull request hobkin opened, when GitHub allows it.', held: 'Pull requests off', kind: 'switch' },
-  { name: 'mergeWhenChecksUnlisted', group: 'project', label: 'Merge when GitHub’s required checks cannot be listed', line: 'Merges a pull request even when hobkin cannot read which checks are required.', held: 'Checks not listed', kind: 'switch' },
+  { name: 'mergePulls', group: 'project', label: 'Merge Hobkin’s own pull requests', line: 'Lets YOLO mode merge a pull request Hobkin opened, when GitHub allows it.', held: 'Pull requests off', kind: 'switch' },
+  { name: 'mergeWhenChecksUnlisted', group: 'project', label: 'Merge when GitHub’s required checks cannot be listed', line: 'Merges a pull request even when Hobkin cannot read which checks are required.', held: 'Checks not listed', kind: 'switch' },
 
   { name: 'lowestRate', group: 'change', label: 'Lowest general rate', line: 'A change rated lower waits for your yes. One decimal is fine.', held: 'Rate too low', kind: 'number', min: 1, max: 10, step: 0.1, none: false },
   floor('floorCoverage', 'whether tests cover it', 'coverage', 'Coverage too low'),

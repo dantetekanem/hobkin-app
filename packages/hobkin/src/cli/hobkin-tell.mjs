@@ -5,16 +5,16 @@ import { setTimeout as wait } from 'node:timers/promises';
 import lockfile from 'proper-lockfile';
 
 /**
- * `hobkin tell`: how a durable hobkin messages the main hobkin or another durable hobkin (the client's
+ * `hobkin tell`: how a durable Hobkin messages the main Hobkin or another durable Hobkin (the client's
  * `_specs/034-durable-hobkins`), or the user's iPhone (`_specs/104-phone-notifications`). It runs in the turn's own shell, another process, so it hands the words to the running
- * hobkin as a file in its home and waits for the answer. Who sends is never typed: hobkin gives each turn's process a
+ * Hobkin as a file in its home and waits for the answer. Who sends is never typed: Hobkin gives each turn's process a
  * token it holds for that turn alone, and names the sender from it (`Hobkins.takeTells`).
  */
 
-/** The environment a turn's process carries: its token, and the home of the hobkin that runs it. */
+/** The environment a turn's process carries: its token, and the home of the Hobkin that runs it. */
 export const TURN_TOKEN = 'HOBKIN_TURN';
 export const TURN_HOME = 'HOBKIN_HOME';
-/** The longest message one hobkin sends another, in characters. */
+/** The longest message one Hobkin sends another, in characters. */
 export const TELL_MAX = 4096;
 
 const TOKEN = /^[0-9a-f]{32}$/;
@@ -27,14 +27,14 @@ const ANSWER_WAIT_MS = 15000;
 const LOOK_MS = 25;
 // An answer nobody came for, or a moment's file left by a stop, is this old at least.
 const STALE_MS = 60000;
-// The same stale age hobkin locks its runtime with, so "running" means what it means there.
+// The same stale age Hobkin locks its runtime with, so "running" means what it means there.
 const LOCK_STALE_MS = 300000;
 const MOST_REQUEST_BYTES = 65536;
 
-const OUTSIDE = "Nothing was sent: hobkin tell works only inside a durable hobkin's turn, which tells hobkin who is sending.";
-const NOT_RUNNING = 'Nothing was sent: hobkin is not running.';
-const NO_ANSWER = 'Nothing was sent: hobkin did not take the message in time. Try once more.';
-const UNKNOWN = 'hobkin took the message but did not answer, so whether it was sent is not known.';
+const OUTSIDE = "Nothing was sent: hobkin tell works only inside a durable Hobkin's turn, which tells Hobkin who is sending.";
+const NOT_RUNNING = 'Nothing was sent: Hobkin is not running.';
+const NO_ANSWER = 'Nothing was sent: Hobkin did not take the message in time. Try once more.';
+const UNKNOWN = 'Hobkin took the message but did not answer, so whether it was sent is not known.';
 export const USAGE = 'Usage: hobkin tell [main | <id> | phone] [<words> | -]';
 export const TOO_LONG = `Write a message of at most ${TELL_MAX} characters.`;
 
@@ -43,14 +43,14 @@ export const turnToken = () => randomBytes(16).toString('hex');
 
 const TELLS = 'tell-requests';
 
-/** A folder under the home's `runtime/` that a command in another process hands requests to the running hobkin through, made when missing. */
+/** A folder under the home's `runtime/` that a command in another process hands requests to the running Hobkin through, made when missing. */
 export function requestFolder(root, name) {
   const folder = join(root, 'runtime', name);
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   return folder;
 }
 
-/** The folder `hobkin tell` writes to, made when missing so the running hobkin can watch it. */
+/** The folder `hobkin tell` writes to, made when missing so the running Hobkin can watch it. */
 export const tellRequests = root => requestFolder(root, TELLS);
 
 const writeWhole = (file, value) => {
@@ -103,7 +103,7 @@ function readAnswer(file) {
   }
 }
 
-/** True when the request was still there to take back, so hobkin never saw it. */
+/** True when the request was still there to take back, so Hobkin never saw it. */
 function takeBack(file) {
   try {
     rmSync(file);
@@ -116,7 +116,7 @@ function takeBack(file) {
 
 /**
  * `hobkin tell [main | <id> | phone] [<words> | -]`. With a recipient it sends the words, or standard input for `-`. With none
- * it lists who the turn can reach. It answers with what the running hobkin said, and throws its refusal.
+ * it lists who the turn can reach. It answers with what the running Hobkin said, and throws its refusal.
  */
 export async function runTellCommand(root, args, { env = process.env, input = process.stdin, waitMs = ANSWER_WAIT_MS } = {}) {
   const token = env[TURN_TOKEN];
@@ -133,8 +133,8 @@ export async function runTellCommand(root, args, { env = process.env, input = pr
 }
 
 /**
- * Hands `request` to the running hobkin through the request folder `name` and waits for its answer: the value it
- * answered with, or its refusal thrown. One hobkin never took is taken back, so it is never done after the command
+ * Hands `request` to the running Hobkin through the request folder `name` and waits for its answer: the value it
+ * answered with, or its refusal thrown. One Hobkin never took is taken back, so it is never done after the command
  * said it was not.
  */
 export async function askRunning(root, name, request, { waitMs = ANSWER_WAIT_MS } = {}) {
@@ -154,9 +154,9 @@ export async function askRunning(root, name, request, { waitMs = ANSWER_WAIT_MS 
       return answered.value;
     }
     if (Date.now() >= deadline) {
-      if (taken) throw Error(name === TELLS ? UNKNOWN : 'hobkin took the request but did not answer, so whether it was done is not known.');
-      if (takeBack(file)) throw Error(name === TELLS ? NO_ANSWER : 'Nothing was done: hobkin did not take the request in time. Try once more.');
-      // hobkin took it, so its answer is on the way.
+      if (taken) throw Error(name === TELLS ? UNKNOWN : 'Hobkin took the request but did not answer, so whether it was done is not known.');
+      if (takeBack(file)) throw Error(name === TELLS ? NO_ANSWER : 'Nothing was done: Hobkin did not take the request in time. Try once more.');
+      // Hobkin took it, so its answer is on the way.
       taken = true;
       deadline = Date.now() + waitMs;
     }

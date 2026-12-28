@@ -95,7 +95,7 @@ test('the bundled v1 collections use only the current cached slice, not gh or th
   assert.equal(source.reads, 1, 'explicit native refresh was the only read')
 })
 
-test('the state is GitHub with each issue carrying its hobkin work, and unknown before the first read', async () => {
+test('the state is GitHub with each issue carrying its Hobkin work, and unknown before the first read', async () => {
   const part = await partFor({ source: counting({ issues: [12] }), work: { from: 'a snapshot' } })
   assert.deepEqual(part.state?.(), { ...GITHUB_UNKNOWN, sample: false })
   await run(part, 'github.refresh', {})

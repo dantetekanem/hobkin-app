@@ -12,33 +12,33 @@
 
 ## Outcome
 
-A check that already ran for a commit's content is not run again. hobkin keeps one ledger for each project of what is known: which check, how it ended, who saw it, and the exact content it ran on. Everything that needs an answer reads the ledger first: the agent before it runs the suite, the proof lane before it type-checks a candidate, the review before it runs a test file that CI already ran.
+A check that already ran for a commit's content is not run again. Hobkin keeps one ledger for each project of what is known: which check, how it ended, who saw it, and the exact content it ran on. Everything that needs an answer reads the ledger first: the agent before it runs the suite, the proof lane before it type-checks a candidate, the review before it runs a test file that CI already ran.
 
-A result comes from wherever the check ran: the code host's CI, a paired machine, hobkin's own lane, or a run the agent made while hobkin watched. It counts only for the content it ran on. A check that was skipped, cancelled or is still running is never a pass.
+A result comes from wherever the check ran: the code host's CI, a paired machine, Hobkin's own lane, or a run the agent made while Hobkin watched. It counts only for the content it ran on. A check that was skipped, cancelled or is still running is never a pass.
 
 Today's behaviour stays until the user switches: `hobkin work checks once` makes readers read first, for all of Work or one project.
 
-The user, 2026-12-11: "the review part also need understanding, there is a duplication of CI (not in here but on my work for example), where hobkin re runs tests and all CI, and this is not needed, we can easily pull this information done by external servies. this actually can be done with my setup of external machines. think deeply about this."
+The user, 2026-12-11: "the review part also need understanding, there is a duplication of CI (not in here but on my work for example), where Hobkin re runs tests and all CI, and this is not needed, we can easily pull this information done by external servies. this actually can be done with my setup of external machines. think deeply about this."
 
-`notes.md` holds the map of every place hobkin runs a check itself and every place it reads one.
+`notes.md` holds the map of every place Hobkin runs a check itself and every place it reads one.
 
 ## Decisions
 
 ### What is there today
 
-- hobkin runs a project's tests itself in four places. The work agent is told to run "the project's tests and linters" before it finishes (`prompts/work-do.md:47`), and again on a `pr-fix` (`:176`). Change Review runs the change's tests at the reviewed commit before its probes (`packages/change-review/src/proof.ts:1381`). The review's carry runs them once more at a new commit (`host/src/review/carry.ts:281`). The proof lane runs each changed test file and its package's type check on the commit that would land (`work/proof-lane.mjs:368-391`).
-- A pass in CI lets hobkin skip its own run in one place only: the proof lane leaves a pull request's tests to its host (`work/proof-lane.mjs:491-494`). Change Review runs first and reads CI after (`pipeline.ts:818`, then `:890`).
+- Hobkin runs a project's tests itself in four places. The work agent is told to run "the project's tests and linters" before it finishes (`prompts/work-do.md:47`), and again on a `pr-fix` (`:176`). Change Review runs the change's tests at the reviewed commit before its probes (`packages/change-review/src/proof.ts:1381`). The review's carry runs them once more at a new commit (`host/src/review/carry.ts:281`). The proof lane runs each changed test file and its package's type check on the commit that would land (`work/proof-lane.mjs:368-391`).
+- A pass in CI lets Hobkin skip its own run in one place only: the proof lane leaves a pull request's tests to its host (`work/proof-lane.mjs:491-494`). Change Review runs first and reads CI after (`pipeline.ts:818`, then `:890`).
 - CI is read in seven places, each for itself: the survey, the YOLO pull gate, the explicit merge, the review's check runs and its job logs, the review's merge line, the GitHub window and the launch record. Each asks the host again. None leaves a record another can read.
 - The proof lane remembers a package's type check in memory only, so a restart runs it again (`work/proof-lane.mjs:333`).
 - The cost shows in the queue. Items wait with "run the Rails suite on that exact head", "obtain a trusted result at that head", "run the full non-browser checks": an agent that knows a trusted result would do, and has no way to ask for one.
-- Model checks already work the right way and are left alone: hobkin runs them itself, records the head and the hashes, and two readers reuse a run (`work/proofs.mjs:196-221`, `host/src/review/model-checks.ts:60-62`).
+- Model checks already work the right way and are left alone: Hobkin runs them itself, records the head and the hashes, and two readers reuse a run (`work/proofs.mjs:196-221`, `host/src/review/model-checks.ts:60-62`).
 
 ### What a result is
 
 - One line in `work/<project>/evidence.jsonl`: the check's name, `passed` or `failed`, the tree it ran on, the commit when there was one, the source, who ran it, when, and how long it took.
 - The key is the git tree, the content, not the commit. An amended message, a rebase that changes nothing, a fast-forward merge and a revert back to an earlier state all have a tree that was already checked. A merge that joins two lines of work has a new tree and needs its own run, once.
 - Only `passed` and `failed` are results. A CI check that ended `skipped`, `neutral`, `cancelled`, `stale` or `action_required`, or that has not ended, writes nothing, so it reads as unknown.
-- A source is one of five. Four ran in a clean checkout: `ci` (the code host's checks), `pool` (a paired machine), `lane` (hobkin's proof lane) and `review` (the review's checkout). One did not: `run`, a check the agent ran in its own tree while hobkin watched.
+- A source is one of five. Four ran in a clean checkout: `ci` (the code host's checks), `pool` (a paired machine), `lane` (Hobkin's proof lane) and `review` (the review's checkout). One did not: `run`, a check the agent ran in its own tree while Hobkin watched.
 - A reader says which sources it takes. The agent takes all five for its own work. The lane and the review take only the clean four: a workspace can pass for reasons a clean checkout would not.
 - Reading: the newest result of each source for that tree and check. If any source the reader takes says `failed`, the answer is failed. Otherwise if one says `passed`, passed. Otherwise unknown.
 
@@ -87,7 +87,7 @@ The user, 2026-12-11: "the review part also need understanding, there is a dupli
 
 - Changing which checks a code host requires, or how a merge waits for them.
 - Model checks, which already keep and reuse their runs.
-- Signing results. The ledger is a local file in hobkin's home, written only by hobkin's own code.
+- Signing results. The ledger is a local file in Hobkin's home, written only by Hobkin's own code.
 - Installing the isolated runner on a paired machine. That is a step on that machine, for the user to approve.
 
 ## Acceptance
@@ -96,7 +96,7 @@ The user, 2026-12-11: "the review part also need understanding, there is a dupli
 - A2. A check that was skipped, cancelled, neutral or has not ended reads as unknown.
 - A3. When one source a reader takes says failed and another says passed for the same tree and check, the answer is failed. The newest result of a source replaces its older one.
 - A4. A reader that takes only clean sources gets unknown where only the agent's own run passed.
-- A5. `hobkin work evidence <project> <commit>` prints each check known at that commit with its outcome, source and time, from the ledger and from the code host's check runs there, and writes the host's finished ones under the commit's tree. Runs of one name are one check, where a failure wins. A run a pull request started is listed as unknown, never written, because the host does not name the base it merged. A run hobkin cannot place, or a list longer than was read, keeps a pass of that name from being written, never a failure.
+- A5. `hobkin work evidence <project> <commit>` prints each check known at that commit with its outcome, source and time, from the ledger and from the code host's check runs there, and writes the host's finished ones under the commit's tree. Runs of one name are one check, where a failure wins. A run a pull request started is listed as unknown, never written, because the host does not name the base it merged. A run Hobkin cannot place, or a list longer than was read, keeps a pass of that name from being written, never a failure.
 - A6. In the `pulse` arm, a do run's request carries `work.commands.evidence`, and its directions say to read it before the suite and to let a pull request's checks be the suite's run. A `classic` request carries neither.
 - A7. The pulse writes each test, type check and lint run whose exit code is its own, under the commit it ran on when nothing beside it was changed, and nothing for a line that could hide a failure.
 - A8. With `once`, the proof lane's second pass over a candidate tree it already answered runs no type check and no test file, also after a restart. With `again` it runs them as today. Only a file's own result spares its run, never a whole suite's.
@@ -111,7 +111,7 @@ The user, 2026-12-11: "the review part also need understanding, there is a dupli
 - A2. `packages/hobkin/test/cli-work-evidence.test.mjs` › "a skipped, cancelled, neutral or unfinished check is unknown"
 - A3. `packages/hobkin/test/cli-work-evidence.test.mjs` › "failed wins across sources, and the newest wins within one"
 - A4. `packages/hobkin/test/cli-work-evidence.test.mjs` › "a clean reader does not take the agent's own run"
-- A5. `packages/hobkin/test/cli-work-evidence.test.mjs` › "work evidence prints what is known at a commit and keeps the host's results", › "check runs of one name are one check: a failure in any is its result, and one unfinished leaves a pass unknown", › "a pull request's workflow run tested a merge with a base GitHub does not name, so its result is never the commit's", › "a run hobkin cannot place keeps a pass of its name from being kept, and so does a list of runs longer than was read", › "a workflow on push and on pull_request names one check twice: the push's run answers for the commit, whatever the merge said"
+- A5. `packages/hobkin/test/cli-work-evidence.test.mjs` › "work evidence prints what is known at a commit and keeps the host's results", › "check runs of one name are one check: a failure in any is its result, and one unfinished leaves a pass unknown", › "a pull request's workflow run tested a merge with a base GitHub does not name, so its result is never the commit's", › "a run Hobkin cannot place keeps a pass of its name from being kept, and so does a list of runs longer than was read", › "a workflow on push and on pull_request names one check twice: the push's run answers for the commit, whatever the merge said"
 - A6. `packages/hobkin/test/cli-build-directions.test.mjs` › "the pulse arm's directions read evidence before the suite"; `packages/hobkin/test/cli-work-build.test.mjs` › "a build starts with its pulse, and in the pulse arm with its parts, its evidence and its guides", › "with classic, a do run's request is as it was: no pulse, no evidence command and no guides"
 - A7. `packages/hobkin/test/cli-build-pulse-extension.test.mjs` › "a check the run made is written with its tree", › "a check is told by the exit code only as the last command of a line joined by && alone", › "a check is kept only for a checkout with nothing changed since its commit, and nothing is written into the repository", › "a check piped into tail or tee alone tells the pulse what it printed, and is never kept"
 - A8. `packages/hobkin/test/cli-work-proof-lane.test.mjs` › "a candidate tree already answered is not checked again", › "a whole suite that passed for the candidate, such as a paired machine's, does not spare a changed test file its own run"

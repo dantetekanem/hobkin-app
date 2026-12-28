@@ -3,8 +3,8 @@ import type { AgentSendResult } from './agent-threads.ts'
 import type { TalkQueue } from './talk.ts'
 
 /**
- * Passes what the user typed to an agent while it works, as steering through hobkin's own `message_check`
- * (`agent.say` in the host, 011-work A14), with the images attached for it by hobkin's names for them. The sample
+ * Passes what the user typed to an agent while it works, as steering through Hobkin's own `message_check`
+ * (`agent.say` in the host, 011-work A14), with the images attached for it by Hobkin's names for them. The sample
  * agents of a window with no host keep the words in the window, as before. Nothing is sent once the agent has
  * finished, and the answer says why.
  */

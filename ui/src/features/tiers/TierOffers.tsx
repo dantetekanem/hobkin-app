@@ -15,13 +15,13 @@ interface TierOffersProps {
   onChange: (models: TierModel[]) => void
 }
 
-/** The other models hobkin may pick for a job on this tier. A row opens to its thinking levels and to take it off the tier. */
+/** The other models Hobkin may pick for a job on this tier. A row opens to its thinking levels and to take it off the tier. */
 export function TierOffers({ label, models, choices, onAdd, onChange }: TierOffersProps) {
   const [open, setOpen] = useState<string | null>(null)
 
   return (
     <section aria-label={`Other models for ${label}`} className="flex flex-col gap-1 border-t border-border pt-3">
-      <h4 className="eyebrow">hobkin can also pick</h4>
+      <h4 className="eyebrow">Hobkin can also pick</h4>
       {models.length ? (
         <ul className="-mx-2">
           {models.map((model, index) => {

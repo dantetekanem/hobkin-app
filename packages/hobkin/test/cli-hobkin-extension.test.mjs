@@ -257,7 +257,7 @@ test('the current memory is added to every turn’s system prompt through the ho
   assert.match(requests.at(-1), /## Current memory\\n\\nMemory is empty\./);
 });
 
-test("hobkin's part of the prompt goes to Pi as a section of its own, so a change reaches the model as a patch after the prompt it already has", async t => {
+test("Hobkin's part of the prompt goes to Pi as a section of its own, so a change reaches the model as a patch after the prompt it already has", async t => {
   const { session, root } = await fixture(t);
   const requests = [];
   scriptedModel(session, [], requests);

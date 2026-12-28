@@ -411,14 +411,14 @@ test('digits jump to a step, G shows the whole graph, and history goes back and 
   assert.equal(session.getState().story.step, stepOf('The row'))
 })
 
-test('a review opens where hobkin pointed, at a step or a node, once', () => {
+test('a review opens where Hobkin pointed, at a step or a node, once', () => {
   const memory = createReviewMemory(memoryStorage())
   const saved = new Map<string, string>()
   const storage = { getItem: (name: string) => saved.get(name) ?? null, setItem: (name: string, value: string) => void saved.set(name, value) }
   const places = shownPlaces(storage)
   const helpers = stepOf('Two helpers, one for each kind of event')
 
-  // hobkin pointed at a step while the review was closed. Opening it goes there, and the camera moves to frame it.
+  // Hobkin pointed at a step while the review was closed. Opening it goes there, and the camera moves to frame it.
   let session = createSession(sample, memory)
   const opened = session.getState().move.key
   assert.equal(followCursor(session, places, sample.id, { step: helpers + 1, at: 10 }), true)
@@ -432,7 +432,7 @@ test('a review opens where hobkin pointed, at a step or a node, once', () => {
   assert.equal(followCursor(session, places, sample.id, { step: helpers + 1, at: 10 }), false)
   assert.equal(session.getState().story.step, 0)
 
-  // A node hobkin pointed at afterwards is focused off the path, with the way back to the step.
+  // A node Hobkin pointed at afterwards is focused off the path, with the way back to the step.
   const send = idOf('send')
   assert.equal(followCursor(session, places, sample.id, { node: send, at: 20 }), true)
   assert.deepEqual(session.getState().focus, [send])

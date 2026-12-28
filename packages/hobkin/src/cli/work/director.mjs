@@ -80,7 +80,7 @@ const clone = promisify(execFile);
 // A clone that hangs or asks for a password has no session to watch, so it gets a limit of its own.
 const CLONE_TIMEOUT_MS = 10 * 60000;
 const MOST_FOLDER_LINES = 10;
-// hobkin runs from its own folder, so a run switching that folder's branch would change the code hobkin runs, mid-session.
+// Hobkin runs from its own folder, so a run switching that folder's branch would change the code Hobkin runs, mid-session.
 const HOBKIN_FOLDER = fileURLToPath(new URL('../../..', import.meta.url));
 
 const readBounded = file => {
@@ -96,8 +96,8 @@ const claimedPaths = files => (Array.isArray(files) ? files : [])
   .filter(file => typeof file === 'string' && file && !isAbsolute(file) && !file.split('/').includes('..'))
   .map(file => file.replace(/^\.\//, ''));
 const laneKey = (slug, lane, item) => (lane === 'do' ? `${slug}:${lane}:${item ?? ''}` : `${slug}:${lane}`);
-// An older hobkin ran work in terminal panes and could leave an agent at work there as it closed. Without its report there is no telling whether it still works.
-const LEFT_WITHOUT_REPORT = 'An older hobkin left this agent at work in a terminal pane as it closed, and it wrote no report. hobkin now runs work only as its own jobs, so the item waits at the end of the queue with its branch as it is.';
+// An older Hobkin ran work in terminal panes and could leave an agent at work there as it closed. Without its report there is no telling whether it still works.
+const LEFT_WITHOUT_REPORT = 'An older Hobkin left this agent at work in a terminal pane as it closed, and it wrote no report. Hobkin now runs work only as its own jobs, so the item waits at the end of the queue with its branch as it is.';
 // A usage limit says nothing about the project, so it counts against nothing.
 const notTheWork = run => Boolean(run?.result?.usageLimit);
 // A stale Stop must not roll back a newer not-approved decision.
@@ -124,7 +124,7 @@ export class WorkDirector {
   outlook() {
     return {
       running: this.running(),
-      // A durable hobkin's turn is the user's own and takes no place from work mode.
+      // A durable Hobkin's turn is the user's own and takes no place from work mode.
       checks: [...this.runner.jobs.keys()].filter(id => !id.startsWith('work:') && !isTurnRunId(id)).length,
       lastStartAt: this.lastStartAt,
     };
@@ -238,7 +238,7 @@ export class WorkDirector {
     // New issues come in only while nothing holds work: no pause, no stop and budget left.
     if (!pause) this.pickUpIssues();
     this.tellPause(pause, current);
-    // Ahead of the subscription's pace, hobkin tells and asks, and work carries on unless the user pauses it.
+    // Ahead of the subscription's pace, Hobkin tells and asks, and work carries on unless the user pauses it.
     retireSubscriptionPause(this.root, subscription.ahead, this.now());
     if (offerSubscriptionPause(this.root, subscription.ahead, this.now())) this.onChange();
     if (pause?.kind === 'day') this.askForAllowance(current, budget);
@@ -489,7 +489,7 @@ export class WorkDirector {
   // After the survey, so what it found merged lets go of its tree on the same pass. A tree that cannot go yet is asked about again next time.
   surveyWork() {
     if (this.surveying) return;
-    // A run that just left proof work on its branch has its project surveyed at once, so that work lands on hobkin's own checks without
+    // A run that just left proof work on its branch has its project surveyed at once, so that work lands on Hobkin's own checks without
     // waiting out the half hour. Such a survey reads that project alone and leaves the time of the ordinary one where it was.
     const regular = elapsedSince(readUnmergedAt(this.root), this.now()) >= SURVEY_EVERY_MS;
     const [only = null, ...later] = regular ? [] : [...this.proofsDue];
@@ -502,7 +502,7 @@ export class WorkDirector {
     const one = only ? { only } : {};
     this.surveying = surveyAndClose(this.root, { now: this.now(), ...one, ...(this.gh ? { gh: this.gh } : {}), ...(this.fetch ? { fetch: this.fetch } : {}) })
       .finally(() => { this.checkingSources = false; })
-      // Proof work lands on hobkin's own checks of the commit that lands, YOLO mode on or off and whatever a project's readiness (`proof-lane.mjs`).
+      // Proof work lands on Hobkin's own checks of the commit that lands, YOLO mode on or off and whatever a project's readiness (`proof-lane.mjs`).
       .then(() => proofPass(this.root, { now: this.now(), running: this.running(), ...one, ...(this.proofTools ?? {}), ...(this.gh ? { gh: this.gh } : {}) }))
       .then(({ merged }) => {
         if (merged.length) this.onChange();
@@ -528,12 +528,12 @@ export class WorkDirector {
         if (filed.length) this.onChange();
       })
       .catch(() => {})
-      // hobkin's own check of each model of a finished change that no run speaks for at its head, YOLO mode on or off. Only one check runs at
+      // Hobkin's own check of each model of a finished change that no run speaks for at its head, YOLO mode on or off. Only one check runs at
       // a time, so a waiting change's model goes ahead of the weekly ones (`proof-checks.mjs`).
       .then(async () => {
         const survey = readUnmerged(this.root).projects;
         await checkChangeModels(this.root, { now: this.now(), survey }).catch(() => {});
-        // hobkin's own weekly check of each TLA+ model on a default branch, one at a time (`proof-checks.mjs`).
+        // Hobkin's own weekly check of each TLA+ model on a default branch, one at a time (`proof-checks.mjs`).
         if (regular) await recheckModels(this.root, { now: this.now(), survey }).catch(() => {});
       })
       .catch(() => {})
@@ -660,7 +660,7 @@ export class WorkDirector {
       commands: {
         item: this.command(`item ${slug}`),
         tree: this.command(`tree ${slug}`),
-        // A TLA+ model is checked by hobkin itself, never with java, so the run it records is evidence the agent cannot write.
+        // A TLA+ model is checked by Hobkin itself, never with java, so the run it records is evidence the agent cannot write.
         proof: hobkinCommand(this.root, `proof check --project ${slug}`),
       },
     };
@@ -710,7 +710,7 @@ export class WorkDirector {
     const sharing = this.running().some(run => run !== entry && run.slug === project.slug);
     const writing = branch ? 'this item rebases' : 'this look runs tests';
     let reason = writes ? writing : sharing ? 'another agent is in this repository' : null;
-    if (!reason && realPlace(repo) === realPlace(this.ownFolder)) reason = 'hobkin runs from this folder';
+    if (!reason && realPlace(repo) === realPlace(this.ownFolder)) reason = 'Hobkin runs from this folder';
     if (!reason && resume && await currentBranch(workTree) === branch) reason = 'its work is there';
     if (!reason) {
       const { refused, base } = await enterFolder({ repo, branch });
@@ -741,7 +741,7 @@ export class WorkDirector {
     }
 
     const { moved, stays } = await leaveFolder(folder) ?? {};
-    const note = moved ? `It is on ${moved} now, so hobkin left it there.` : stays ? `It stays on the run's branch, because ${stays}.` : null;
+    const note = moved ? `It is on ${moved} now, so Hobkin left it there.` : stays ? `It stays on the run's branch, because ${stays}.` : null;
     writeState(this.root, slug, { folderNote: note });
     if (stays) this.sayAboutFolder(slug, `${this.folderOf(slug)} stays on the branch for "${this.titleOf(slug, id)}", because ${stays}. Nothing in it was changed.`);
   }
@@ -1077,7 +1077,7 @@ export class WorkDirector {
   // Stopping one as not approved is the user's no, and it stands however the run ended and over whatever the run recorded on its way out.
   // Any other end means the run did not record an outcome, and one that went quiet is the same however it was stopped.
   // The item goes straight back in the queue, and the next run carries on from the branch with what this one said.
-  // No review starts here: Change Review rates a finished change itself, and hobkin's own scored run starts only from a card's Review button.
+  // No review starts here: Change Review rates a finished change itself, and Hobkin's own scored run starts only from a card's Review button.
   async itemFinished(slug, item) {
     const { id, title, kind, state, reviewAsked, workNote, modelAsked } = item;
     if (reviewAsked || workNote || modelAsked || item.workCheckpoint) updateItem(this.root, slug, id, { reviewAsked: false, workNote: null, modelAsked: null, workCheckpoint: null }, this.now());
@@ -1087,7 +1087,7 @@ export class WorkDirector {
   }
 
   /**
-   * A run that ended, however it ended, may have left proof work on its branch, which hobkin checks and lands itself (`proof-lane.mjs`). One
+   * A run that ended, however it ended, may have left proof work on its branch, which Hobkin checks and lands itself (`proof-lane.mjs`). One
    * git read says whether it did, and then its project is surveyed on the next tick.
    */
   async noteProofWork(slug, branch, item) {
@@ -1156,7 +1156,7 @@ export class WorkDirector {
   }
 
   /**
-   * An older hobkin ran work in terminal panes and could leave agents at work there as it closed, written down for the next one. Nothing
+   * An older Hobkin ran work in terminal panes and could leave agents at work there as it closed, written down for the next one. Nothing
    * writes that list now, but a home may still hold one, so each comes back once as it would have ended here, and its report and tokens are
    * settled the usual way. A look has nothing to restore.
    */
@@ -1222,7 +1222,7 @@ export class WorkDirector {
         .filter(run => run.scheduleId === scheduleId && run.status !== 'running')
         .sort((a, b) => (b.finishedAt ?? '').localeCompare(a.finishedAt ?? ''))[0];
       const previous = latest && copyJson(latest);
-      // hobkin's shared memories, as an index in the request and with tools to read one whole and suggest one (057-shared-memory).
+      // Hobkin's shared memories, as an index in the request and with tools to read one whole and suggest one (057-shared-memory).
       const memories = keepsMemories(this.root);
       const check = { ...openCheck(this.root, scheduleId), ...(memories ? { memories: runIndex(this.root, 'hobkin_recall') } : {}) };
       const prompt = await buildContext(schedule, previous, readMemory(this.root), check, work(place.folder ? 'folder' : 'tree'));

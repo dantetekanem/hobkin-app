@@ -31,7 +31,7 @@ function home(t) {
   return { base, root, checkout };
 }
 
-/** Finished work waiting on a pull request the user opened, as hobkin records it. */
+/** Finished work waiting on a pull request the user opened, as Hobkin records it. */
 function waitingOnPull(h, title, number, change = {}) {
   const branch = `hobkin/${title}`;
   branched(h.checkout, branch);

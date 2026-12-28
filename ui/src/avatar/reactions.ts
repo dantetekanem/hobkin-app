@@ -2,7 +2,7 @@ import type { Mood } from './moods.tsx'
 
 /**
  * What the face does when the user wakes it, pokes it or keeps passing the pointer over it.
- * Ported from hobkin's `src/cli/face-reactions.mjs`, same rules and timings, so the avatar and the
+ * Ported from Hobkin's `src/cli/face-reactions.mjs`, same rules and timings, so the avatar and the
  * terminal face behave alike. Each reaction is a few of the face's own moods and ends by the clock.
  */
 

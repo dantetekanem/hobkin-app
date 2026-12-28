@@ -1,5 +1,5 @@
 //! Keeps the canvas browser's child `WKWebView` from stealing AppKit `firstResponder` away from the main window's
-//! webview (chat composer / durable hobkin talk box / toolbar) during agent-driven browser actions or unsolicited page
+//! webview (chat composer / durable Hobkin talk box / toolbar) during agent-driven browser actions or unsolicited page
 //! focus (`autofocus`, `element.focus()`, synthetic clicks/typing).
 //!
 //! Real human clicks inside the visible canvas browser still focus it normally, and once the user is already focused

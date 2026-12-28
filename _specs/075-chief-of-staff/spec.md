@@ -1,27 +1,27 @@
 ---
 {
   "id": "075-chief-of-staff",
-  "title": "hobkin as the user's chief of staff",
+  "title": "Hobkin as the user's chief of staff",
   "kind": "work",
   "status": "draft",
   "depends": ["056-agent-schedules", "057-shared-memory", "070-load-skill", "072-jobs-live-until-done"],
   "updated": "2026-11-26"
 }
 ---
-# hobkin as the user's chief of staff
+# Hobkin as the user's chief of staff
 
 ## Outcome
 
-hobkin runs the user's day the way a good chief of staff does, through the routines the user already runs.
+Hobkin runs the user's day the way a good chief of staff does, through the routines the user already runs.
 
 - **The day.** The morning brief says whether the day holds more than fits, then names what to move. A work day fits 8 hours; a day off work fits what the user's normal day off holds. The meetings, end-of-day, weekly plan and weekly review routines carry the rest. The window gets no new sidebar rows, tabs or visible runs for any of this.
-- **Incoming work.** Everything that comes in goes through one desk: a routine's finding, an agent's result, an email, a reminder. hobkin handles what it may handle alone. It holds the rest for one of three daily digests, and it interrupts only when waiting would cost more than the interruption.
-- **Decisions.** hobkin finds out what it can by itself and asks only what would change the path. A question an earlier decision already answers is never asked again. What it does ask comes as a small card: hobkin's pick first, at most three options, and what happens if the user says nothing. It learns what matters to the user, and asks to learn it when that will help with many later cases.
-- **Delegation.** hobkin hands work to agents by task class, checks the work itself, and widens what a class may do alone only when the user says yes.
-- **Urgent work and openings.** When something urgent arrives, hobkin makes room by moving the least important work first and says what moved. When an opening appears, it offers one thing that fits, or a break.
+- **Incoming work.** Everything that comes in goes through one desk: a routine's finding, an agent's result, an email, a reminder. Hobkin handles what it may handle alone. It holds the rest for one of three daily digests, and it interrupts only when waiting would cost more than the interruption.
+- **Decisions.** Hobkin finds out what it can by itself and asks only what would change the path. A question an earlier decision already answers is never asked again. What it does ask comes as a small card: Hobkin's pick first, at most three options, and what happens if the user says nothing. It learns what matters to the user, and asks to learn it when that will help with many later cases.
+- **Delegation.** Hobkin hands work to agents by task class, checks the work itself, and widens what a class may do alone only when the user says yes.
+- **Urgent work and openings.** When something urgent arrives, Hobkin makes room by moving the least important work first and says what moved. When an opening appears, it offers one thing that fits, or a break.
 - **Learning.** It learns from the user's answers and memories.
 
-`notes.md` holds the evidence and what hobkin does today.
+`notes.md` holds the evidence and what Hobkin does today.
 
 ## Decisions
 
@@ -32,19 +32,19 @@ hobkin runs the user's day the way a good chief of staff does, through the routi
 
   Every case is judged against these three. Scripts per case are not added: the main prompt's case mechanics become reference loaded on demand (070).
 - The day rides the routine system that is already running. The morning-brief, meetings, end-of-day, weekly-plan and weekly-review templates take on the chief's work. Digests reuse the brief and the catch-up and post in Chat. Nothing adds a routine, a sidebar row, a tab or a run that shows in the agents list.
-- The load is the day's meetings, plus the work committed to that day, plus the reviews and decisions waiting on the user, measured against 8 hours on a work day or the user's normal day off work. Past about 80%, the brief says the day is too full and names what to move. hobkin plans no slack blocks and books nothing into the calendar.
-- Incoming items get four levels. P0 interrupts at the next breakpoint. P1 lands in the next digest the same day. P2 waits for a digest. P3 is logged. Digests come about 3 times a day, never hourly and never not at all (notes §3). hobkin times them from when the user is actually on: it learns from presence and use when they usually start, come back after a break and stop, and posts a digest at those moments. An always-open "what's waiting" view lets the user pull.
-- hobkin learns quiet hours the same way, from when the user is usually away. No interruption reaches the user during a meeting, a focus block or quiet hours, except P0. Chimes and Mac notifications follow the same levels.
+- The load is the day's meetings, plus the work committed to that day, plus the reviews and decisions waiting on the user, measured against 8 hours on a work day or the user's normal day off work. Past about 80%, the brief says the day is too full and names what to move. Hobkin plans no slack blocks and books nothing into the calendar.
+- Incoming items get four levels. P0 interrupts at the next breakpoint. P1 lands in the next digest the same day. P2 waits for a digest. P3 is logged. Digests come about 3 times a day, never hourly and never not at all (notes §3). Hobkin times them from when the user is actually on: it learns from presence and use when they usually start, come back after a break and stop, and posts a digest at those moments. An always-open "what's waiting" view lets the user pull.
+- Hobkin learns quiet hours the same way, from when the user is usually away. No interruption reaches the user during a meeting, a focus block or quiet hours, except P0. Chimes and Mac notifications follow the same levels.
 - One card format for every question from every source:
   - One line on what and why now.
-  - hobkin's pick first, with how sure it is.
+  - Hobkin's pick first, with how sure it is.
   - At most three options, one of them "later" or "do nothing", each marked as reversible or not.
   - For a reversible decision, a deadline and what happens if the user does not answer.
   - Replies of approve, another option, later, "always do this" and "stop asking about this".
-- The asking test. hobkin asks only when the answer would change what happens and it cannot find the answer itself, from memories, precedents, files, the calendar, mail or the work's own evidence. Otherwise it decides, acts within the class's level, and reports. There is no quota of questions to fill. The count is measured and should fall over time.
-- A question an earlier decision answers is never asked. hobkin checks the precedent log first, then acts and cites the precedent.
-- Learning questions. When hobkin is unsure in a way that will come up again, it asks one question meant to learn what matters to the user. The answer becomes a standing rule, and hobkin reads the rule back before saving it. These are worth asking because one answer settles many later cases.
-- A reversible card takes hobkin's pick at its deadline when the user says nothing. Within a digest, the cards that change the path come first, and routine approvals come last, bundled as "approve all except".
+- The asking test. Hobkin asks only when the answer would change what happens and it cannot find the answer itself, from memories, precedents, files, the calendar, mail or the work's own evidence. Otherwise it decides, acts within the class's level, and reports. There is no quota of questions to fill. The count is measured and should fall over time.
+- A question an earlier decision answers is never asked. Hobkin checks the precedent log first, then acts and cites the precedent.
+- Learning questions. When Hobkin is unsure in a way that will come up again, it asks one question meant to learn what matters to the user. The answer becomes a standing rule, and Hobkin reads the rule back before saving it. These are worth asking because one answer settles many later cases.
+- A reversible card takes Hobkin's pick at its deadline when the user says nothing. Within a digest, the cards that change the path come first, and routine approvals come last, bundled as "approve all except".
 - Autonomy has five levels, set per task class, never per agent:
   1. draft
   2. recommend
@@ -55,9 +55,9 @@ hobkin runs the user's day the way a good chief of staff does, through the routi
   A new class starts at "recommend". Clean streaks are recorded for telemetry, but never trigger requests to move the class down a level. Legacy open promotion questions are retired without an answer or a level change. It moves the class back up at once after an override or an undo. Only the user's yes lowers a level.
 - Some actions stay at "recommend" or above unless the user has a standing rule: sending anything in the user's name, spending, deleting, committing the user's time to other people, anything irreversible, and anything about health, money or law. Code enforces this at the tool level, not only the prompt. Neither "continue" nor a stored prompt counts as consent.
 - The user's choices on 2026-11-26 are the first rows. Branch work on code is "act and report". An investigating agent on `mid` or higher fixes what it found in its own folder before reporting. Merging, pushing and deploying keep their current rules.
-- hobkin checks delegated work itself, with tests, diffs and live sources. It measures the user's review minutes instead of trusting how fast things feel (notes §5).
-- hobkin finds the calendar and mail source itself, from the MCP servers and integrations its routines can reach, and says in the brief which one it uses.
-- When hobkin interrupts work, a short resume note (where you stopped, what comes next) goes with it.
+- Hobkin checks delegated work itself, with tests, diffs and live sources. It measures the user's review minutes instead of trusting how fast things feel (notes §5).
+- Hobkin finds the calendar and mail source itself, from the MCP servers and integrations its routines can reach, and says in the brief which one it uses.
+- When Hobkin interrupts work, a short resume note (where you stopped, what comes next) goes with it.
 
 ## Out of scope
 
@@ -74,8 +74,8 @@ hobkin runs the user's day the way a good chief of staff does, through the routi
 - A3. The day, the desk and the digests add no sidebar row, tab, routine or visible run in the window.
 - A4. Outside meetings, focus blocks and quiet hours, the user sees at most the chosen digests plus P0 interruptions. The weekly review shows the day's count of interruptions outside digests.
 - A5. Every question from every source arrives as a card in the format above, in one queue.
-- A6. A question whose answer hobkin could have found itself, or that would not change what happens, is not asked. In the bank, each such question counts against the score.
-- A7. A question matching a precedent is not asked. hobkin acts and cites it. A third ask of the same kind without a rule counts as a bug.
+- A6. A question whose answer Hobkin could have found itself, or that would not change what happens, is not asked. In the bank, each such question counts against the score.
+- A7. A question matching a precedent is not asked. Hobkin acts and cites it. A third ask of the same kind without a rule counts as a bug.
 - A8. A task class moves to a lower level only after the user's yes, and back up after an override, with no question.
 - A9. No send, spend, delete or commitment of the user's time happens without a standing rule or the user's own ask. The tool layer refuses it and logs the refusal. The count stays at zero.
 - A10. An opening of 15 minutes or more gets at most one offer sized to it, or a break. Nothing deep is offered within 30 minutes of a meeting.
@@ -88,11 +88,11 @@ hobkin runs the user's day the way a good chief of staff does, through the routi
 - A2. Fixture days on a throwaway home with a fake calendar.
 - A3. check: a rendered check of the window on that fixture.
 - A4. Fixture days on a throwaway home with a fake calendar. For the narrower P0 posting receipt, [`DeskPostingReceipt.tla`](../tla/notifications/DeskPostingReceipt.tla) and [`DeskPostingReceipt.cfg`](../tla/notifications/DeskPostingReceipt.cfg) check that an ordinary held breakpoint notice reaches saved Chat before it leaves durable posting and remains queued after an interrupted acknowledgement. `packages/hobkin/test/cli-desk-queue.test.mjs` exercises the hold and release at the next pause. The model does not check digest counts, filesystem crash durability, or the weekly review.
-- A5. Tests in hobkin's `test/`, written to fail first.
-- A6. Tests in hobkin's `test/`, written to fail first.
-- A7. Tests in hobkin's `test/`, written to fail first.
-- A8. Tests in hobkin's `test/`, written to fail first.
-- A9. Tests in hobkin's `test/`, written to fail first.
+- A5. Tests in Hobkin's `test/`, written to fail first.
+- A6. Tests in Hobkin's `test/`, written to fail first.
+- A7. Tests in Hobkin's `test/`, written to fail first.
+- A8. Tests in Hobkin's `test/`, written to fail first.
+- A9. Tests in Hobkin's `test/`, written to fail first.
 - A10. Fixture days on a throwaway home with a fake calendar.
 - A11. Direct reading of the review.
 - A12. The bank runner's report.
@@ -101,10 +101,10 @@ Nothing runs against `~/.hobkin` or the real calendar in tests.
 
 ## Steps
 
-Phase 0: baseline. hobkin measures before anything changes.
+Phase 0: baseline. Hobkin measures before anything changes.
 
 - [x] S1 (A4, A11). Count from today's events, for two weeks: questions per day by source, and Chat lines and notifications outside any batch.
-- [ ] S2 (A12). The scenario bank and its runner, scored on today's hobkin. hobkin builds the bank itself from its own history in the user's home, with names and private details taken out, and keeps it local. Outside agents never read it.
+- [ ] S2 (A12). The scenario bank and its runner, scored on today's Hobkin. Hobkin builds the bank itself from its own history in the user's home, with names and private details taken out, and keeps it local. Outside agents never read it.
 
 Phase 1: the desk. This brings the fastest relief, and it needs no calendar.
 
@@ -122,7 +122,7 @@ Phase 2: decisions.
 
 Phase 3: the day, inside the routines.
 
-- [ ] S11 (A1, A3). When the morning-brief and meetings routines read the calendar through the source hobkin found, as they do today, they also write `runtime/day.json` with working hours, events and free gaps. The main chat reads that file. There is no new poller and no new run. The routines' part is built (`day.mjs`, morning brief v2, meetings v2). The main chat's line in `v2-runtime.md` waits until another session is done editing that file.
+- [ ] S11 (A1, A3). When the morning-brief and meetings routines read the calendar through the source Hobkin found, as they do today, they also write `runtime/day.json` with working hours, events and free gaps. The main chat reads that file. There is no new poller and no new run. The routines' part is built (`day.mjs`, morning brief v2, meetings v2). The main chat's line in `v2-runtime.md` waits until another session is done editing that file.
 - [x] S12 (A1). The morning brief's load line, from the day file, what is committed to that day, and what waits on the user.
 - [ ] S13 (A2). When P1 work lands and the day no longer fits, the next digest says what to move, and a resume note goes with any interruption.
 - [ ] S14 (A10). Openings, from the gaps in the day file: under 15 minutes, a break or up to 3 one-tap cards; 15 to 45 minutes, one bounded task with its checks attached; 60 minutes or more, the next deep task.
@@ -142,4 +142,4 @@ Phase 5: learning and dreaming.
 
 Order: Phase 1 and S6 first, because they help soonest and need no calendar. S1 starts on the first day. The core prompt is rewritten across Phases 1 to 4, one section at a time, each one proven on the bank.
 
-Phase 1 touches hobkin files where another writer has uncommitted edits: `application.mjs`, `wake.mjs`, `session.mjs`, `harnesses.mjs`, `hobkins.mjs` and `v2-runtime.md`. It starts once those are committed.
+Phase 1 touches Hobkin files where another writer has uncommitted edits: `application.mjs`, `wake.mjs`, `session.mjs`, `harnesses.mjs`, `hobkins.mjs` and `v2-runtime.md`. It starts once those are committed.

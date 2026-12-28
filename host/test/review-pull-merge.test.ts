@@ -42,6 +42,6 @@ test("a pull request on a named code host, from its API's pull and its check run
   assert.equal(mergeOfPull(pull, { status: 'unknown', headSha: HEAD, checks: [], truncated: false, reason: 'trunk checks could not be read.' }, AT).ci, null)
 })
 
-test('a merge hobkin could not read says why, and nothing else about it', () => {
+test('a merge Hobkin could not read says why, and nothing else about it', () => {
   assert.deepEqual(unreadMerge('gh did not answer within 10 seconds.', AT), { at: AT, head: null, base: null, state: null, ci: null, unread: 'gh did not answer within 10 seconds.' })
 })

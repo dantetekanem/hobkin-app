@@ -2,7 +2,7 @@ import type { ProofAction, ProofLogLine, ProofRule, ProofRun, ProofRunSummary, P
 
 /**
  * What the Run tab of a proof run draws (_specs/050-tla-proofs, screen 1), worked out from the run alone: its steps,
- * TLC's four counters, the new-states chart, what must stay true, which actions ran, what hobkin is doing and where
+ * TLC's four counters, the new-states chart, what must stay true, which actions ran, what Hobkin is doing and where
  * each action lives. Pure, so its rules are tested without a window. The page keeps every area one height whatever
  * these say, so a run moving from checking to broken or holds moves no button.
  */
@@ -68,8 +68,8 @@ export function phaseOf(run: ProofRunSummary): { label: string; tone: Tone } {
 }
 
 /**
- * Why a run does not count as evidence for its change, in plain words, when hobkin says it does not (`counts`). Null
- * when it counts, or when an older hobkin does not say.
+ * Why a run does not count as evidence for its change, in plain words, when Hobkin says it does not (`counts`). Null
+ * when it counts, or when an older Hobkin does not say.
  */
 export function evidenceLine(run: Pick<ProofRunSummary, 'counts' | 'outcome' | 'actions'>): string | null {
   if (run.counts !== false) return null
@@ -316,7 +316,7 @@ export function resultOf(run: ProofRunSummary): Result {
         tone: 'quiet',
         icon: 'clock',
         title: 'Nothing broken yet',
-        line: `${count(generated)} states looked at, ${count(queue)} still waiting. You can leave: hobkin keeps checking and tells you what it finds.`,
+        line: `${count(generated)} states looked at, ${count(queue)} still waiting. You can leave: Hobkin keeps checking and tells you what it finds.`,
         primary: WATCH,
       }
     case 'broken':
@@ -332,7 +332,7 @@ export function resultOf(run: ProofRunSummary): Result {
         primary: EXPLORE,
       }
     case 'error':
-      return { tone: 'bad', icon: 'alert', title: 'The check could not run', line: run.message ?? 'What hobkin is doing says where it stopped.', primary: EXPLORE }
+      return { tone: 'bad', icon: 'alert', title: 'The check could not run', line: run.message ?? 'What Hobkin is doing says where it stopped.', primary: EXPLORE }
   }
 }
 
@@ -455,7 +455,7 @@ export function coverageNote(run: Pick<ProofRunSummary, 'actions' | 'outcome'>):
   return { text: `${names} never ran. The model cannot reach ${one ? 'it' : 'them'}, so nothing ${one ? 'it guards' : 'they guard'} was checked, and this run is not evidence.`, tone: 'warn' }
 }
 
-// What hobkin is doing.
+// What Hobkin is doing.
 
 /** The log shows the newest this many lines, in a box of their height. */
 export const LOG_LINES = 6

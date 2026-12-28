@@ -13,14 +13,14 @@ import { createLink, linkWords } from './link.mjs';
 
 /**
  * The compute pool's coordinator on the Mac (085-compute-pool). `submitJob` records a job with its id before anything is
- * sent. `tickPool`, which the running hobkin calls on its tick and `hobkin pool tick` calls by hand, does the rest under the
+ * sent. `tickPool`, which the running Hobkin calls on its tick and `hobkin pool tick` calls by hand, does the rest under the
  * pool's lock, in this order: it takes the cancels asked for, asks each machine that holds a job how that job is, places
  * the queued jobs, sends them, and tells whoever asked about each job that ended. A machine is asked who it is before any
  * job goes to it in the same tick, so a brief only ever leaves for the worker that was paired, and only for a project that
  * machine is allowed.
  */
 
-/** How often a machine is asked about its jobs while the running hobkin ticks every second. */
+/** How often a machine is asked about its jobs while the running Hobkin ticks every second. */
 export const POLL_MS = 15000;
 // Refusals that are about the machine, not the job: the machine waits until it answers as it should.
 const MACHINE_REFUSALS = new Set(['unpaired', 'not-initialized', 'root', 'version']);
@@ -119,7 +119,7 @@ export async function tickPool({ root, link = createLink(), now = Date.now(), on
 export async function refreshMachines(root, { link = createLink(), now = Date.now(), names } = {}) {
   const paired = readMachines(root);
   const chosen = names ?? Object.keys(paired);
-  for (const name of chosen) if (!Object.hasOwn(paired, name)) throw Error(`No machine named ${name} is paired with this hobkin.`);
+  for (const name of chosen) if (!Object.hasOwn(paired, name)) throw Error(`No machine named ${name} is paired with this Hobkin.`);
   if (!chosen.length) return [];
   const tick = startTick({ root, link, now, pollMs: 0 });
   await Promise.all(chosen.map(name => check(tick, tick.settings[name])));
@@ -227,7 +227,7 @@ async function ask(tick, machine, header, source = null) {
 }
 
 const otherWorker = (machine, id) => `a different worker answers at ${linkWords(machine.link)} (${id ?? 'with no id'}), not the one paired as ${machine.name}; if it was reinstalled, remove it and pair it again`;
-const forgotUs = 'its worker no longer knows this hobkin, since it was reset or unpaired; remove it and pair it again';
+const forgotUs = 'its worker no longer knows this Hobkin, since it was reset or unpaired; remove it and pair it again';
 
 /** The machine could not be reached, or did not answer as the worker that was paired: its jobs' outcomes are unknown. */
 function noContact(tick, machine, message) {
@@ -252,7 +252,7 @@ function heard(tick, machine, facts) {
   tick.verified.add(machine.name);
 }
 
-/** Asks a machine who it is: true when it answers as the worker that was paired, and still knows this hobkin. */
+/** Asks a machine who it is: true when it answers as the worker that was paired, and still knows this Hobkin. */
 async function check(tick, machine) {
   const answer = await ask(tick, machine, { op: 'hello', coordinator: { id: tick.coordinator.id } });
   if (!answer.ok) return noContact(tick, machine, answer.message);
@@ -265,7 +265,7 @@ async function check(tick, machine) {
 }
 
 /**
- * One request about a job, with this hobkin's token: the worker's reply, or null when the machine was not reached or did
+ * One request about a job, with this Hobkin's token: the worker's reply, or null when the machine was not reached or did
  * not answer as the paired worker, which is recorded on the machine and its jobs.
  */
 async function workerCall(tick, machine, body, source = null, job = null, prechecked = null) {

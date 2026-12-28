@@ -65,7 +65,7 @@ function ownedPaths(area, id) {
 async function authorEnv() {
   const named = await git(['config', 'user.name']).catch(() => '');
   if (named) return {};
-  const who = { name: 'hobkin Ludicrous', email: 'ludicrous@hobkin.invalid' };
+  const who = { name: 'Hobkin Ludicrous', email: 'ludicrous@hobkin.invalid' };
   return { GIT_AUTHOR_NAME: who.name, GIT_AUTHOR_EMAIL: who.email, GIT_COMMITTER_NAME: who.name, GIT_COMMITTER_EMAIL: who.email };
 }
 

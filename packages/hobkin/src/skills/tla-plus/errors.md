@@ -1,6 +1,6 @@
 # Errors: SANY, TLC and TLAPS
 
-The quoted messages are what SANY and TLC from tla2tools.jar v1.7.4 print. hobkin passes them through in the run's `message`, so search for the words you see. Messages from TLAPS are in the last section.
+The quoted messages are what SANY and TLC from tla2tools.jar v1.7.4 print. Hobkin passes them through in the run's `message`, so search for the words you see. Messages from TLAPS are in the last section.
 
 ## SANY: the spec does not parse
 
@@ -28,7 +28,7 @@ hobkin reports a parse error as "The spec does not parse: <file>, line L, column
 : A bulleted list is out of line. Every `/\` or `\/` of one list starts in the same column, and a list nested inside an item starts to the right of that item's bullet. A misaligned bullet does not always cause an error: a bullet further right than its list can parse as part of the item above it, with another meaning and no message. Line the bullets up by eye even when SANY accepts the spec.
 
 `Cannot find source file for module TLAPS imported in module X`
-: hobkin finds `TLAPS.tla` only through the TLAPS install on the machine. Without TLAPS installed, a spec that says `EXTENDS TLAPS` does not parse. Say in `proof` that TLAPS is missing. TLAPS's lemma modules, such as `FiniteSetTheorems`, come from the same install. For a module of your own, the file must be named like the module and sit beside the spec.
+: Hobkin finds `TLAPS.tla` only through the TLAPS install on the machine. Without TLAPS installed, a spec that says `EXTENDS TLAPS` does not parse. Say in `proof` that TLAPS is missing. TLAPS's lemma modules, such as `FiniteSetTheorems`, come from the same install. For a module of your own, the file must be named like the module and sit beside the spec.
 
 ## TLC: the run ended with an error
 
@@ -74,7 +74,7 @@ These end with outcome `broken` and a trace in `result.json`.
 `Temporal properties were violated.`
 : A liveness property broke. TLC does not say which one. The trace ends in `Stuttering` or `Back to state n`. See "Reading a run that did not hold" in SKILL.md and the liveness section of `models.md`.
 
-## hobkin's own notes on a run
+## Hobkin's own notes on a run
 
 `X never fired, so nothing it guards was checked`
 : TLC's coverage shows that action found no new state. The run does not count. See "Every action must fire" in SKILL.md.
@@ -90,7 +90,7 @@ These end with outcome `broken` and a trace in `result.json`.
 
 ## TLAPS: the proof did not hold
 
-hobkin runs TLAPS only when the model, if there is one, held, and lists every proof step in `proof.obligations` with a status:
+Hobkin runs TLAPS only when the model, if there is one, held, and lists every proof step in `proof.obligations` with a status:
 
 - `proved`: a backend proved it, or tlapm found it trivial.
 - `failed`: every backend tried gave up. The entry has the `goal` it had to show and the `known` facts it had. `proofs.md` explains how to read them.
@@ -103,7 +103,7 @@ Run-level notes:
 : Some steps failed, are missing or are omitted. Fix the first failed one first, since later steps often cite it.
 
 `TLAPS proved nothing: it found no steps to prove.`
-: This ends a run with a proof and no cfg when tlapm reported no steps at all. tlapm can stop on an error of its own and still exit cleanly, and then hobkin sees only that nothing was proved. Check that the theorems come after the definitions they use, and that the spec extends `TLAPS` when it uses `PTL` or a backend name.
+: This ends a run with a proof and no cfg when tlapm reported no steps at all. tlapm can stop on an error of its own and still exit cleanly, and then Hobkin sees only that nothing was proved. Check that the theorems come after the definitions they use, and that the spec extends `TLAPS` when it uses `PTL` or a backend name.
 
 `Waits until the model holds`
 : The model broke or failed, so the proof did not run. Fix the model first.

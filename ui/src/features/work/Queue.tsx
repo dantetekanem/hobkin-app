@@ -20,14 +20,14 @@ import { clickPressesRow } from './row-press.ts'
 import { runWork, useWorkUi, type Said } from './store.ts'
 
 /**
- * hobkin's queue, in hobkin's order, and the projects work mode works on. A queue row starts now, runs next, is
+ * Hobkin's queue, in Hobkin's order, and the projects work mode works on. A queue row starts now, runs next, is
  * skipped or is put back, as the terminal's keys do. The preview shows runnable rows first and keeps every runnable
  * P0 in sight. A project's priority and where its finished work goes can be changed.
  */
 
 const tokens = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 })
 
-/** What Start now does, in hobkin's terms (`pickNow` in its `src/cli/work/store.mjs`). */
+/** What Start now does, in Hobkin's terms (`pickNow` in its `src/cli/work/store.mjs`). */
 const START_NOW_TITLE = 'Starts it at once, as one extra worker when none is free, without waiting out the gap between starts. A pause, the budget and any stop still hold it.'
 
 interface Shared {
@@ -37,7 +37,7 @@ interface Shared {
   turn: () => number
 }
 
-/** What hobkin said of the last Start now, kept by the queue: the row may have left it as it started. */
+/** What Hobkin said of the last Start now, kept by the queue: the row may have left it as it started. */
 function StartNowTold({ said }: { said: Said }) {
   const still = useStill()
   const forget = useWorkUi((state) => state.forget)
@@ -88,7 +88,7 @@ export function QueueSection({ work, totalQueued, live, variants, turn, only, on
   const { rows } = queueInSight(queue, false)
   const urgent = queue.filter(({ grade, skipped }) => grade === 'P0' && !skipped).length
   const waiting = queue.filter(({ skipped }) => !skipped).length
-  // hobkin counts the paused projects' waiting rows in its queue too, and can count more than the rows it lists.
+  // Hobkin counts the paused projects' waiting rows in its queue too, and can count more than the rows it lists.
   const pausedWaiting = work.queue.filter(({ skipped }) => !skipped).length - waiting
   const queued = Math.max(waiting, work.queued - pausedWaiting)
   const all = queueCount(work)
@@ -145,7 +145,7 @@ function QueueItem({ row, live, variants, order }: { row: QueueRow; live: boolea
 }
 
 /**
- * One queue row with what hobkin said of its last action. On the page it is one of the screen's stops, which Left and
+ * One queue row with what Hobkin said of its last action. On the page it is one of the screen's stops, which Left and
  * Right walk along. In the queue sheet it is not, since the sheet has the keyboard: its buttons are reached with Tab.
  */
 export function QueueRowCard({ row, live, sheet = false }: { row: QueueRow; live: boolean; sheet?: boolean }) {
@@ -163,7 +163,7 @@ export function QueueRowCard({ row, live, sheet = false }: { row: QueueRow; live
     setStarting(true)
     const answer = await runWork({ do: 'queue', key: row.key, action: 'now' }, { live, place: row.key })
     setStarting(false)
-    // The row may leave the queue as it starts, so what hobkin said is the queue's to keep.
+    // The row may leave the queue as it starts, so what Hobkin said is the queue's to keep.
     const { forget, note } = useWorkUi.getState()
     forget(row.key)
     note('queue', startNowLine(row.title, answer))
@@ -239,7 +239,7 @@ export function QueueRowCard({ row, live, sheet = false }: { row: QueueRow; live
           )}
         </span>
       </div>
-      {/* What hobkin said of Run next, Skip or Put back, or why it could not. Start now's line is the queue's. */}
+      {/* What Hobkin said of Run next, Skip or Put back, or why it could not. Start now's line is the queue's. */}
       {said ? (
         <SaidLine tone={said.tone} data-work-queue-row-response={row.key} data-work-queue-response-tone={said.tone} className="pb-2 pl-[2.75rem]">
           {said.text}
@@ -256,17 +256,17 @@ const PRIORITIES: readonly { value: Grade; label: string }[] = [
   { value: 'P3', label: 'P3' },
 ]
 
-/** Where a project's finished work goes, in hobkin's terms (`prModes`). */
+/** Where a project's finished work goes, in Hobkin's terms (`prModes`). */
 const LANDINGS: readonly { value: PrMode; label: string }[] = [
   { value: 'off', label: 'Local branch' },
   { value: 'draft', label: 'Draft PR' },
   { value: 'published', label: 'PR' },
 ]
 
-/** Which of a project's open GitHub issues hobkin files as work by itself, every 15 minutes (`issueModes` in hobkin). */
+/** Which of a project's open GitHub issues Hobkin files as work by itself, every 15 minutes (`issueModes` in Hobkin). */
 const PICKUPS: readonly { value: IssuePickup; label: string }[] = [
   { value: 'off', label: 'Off' },
-  { value: 'labeled', label: 'Labeled hobkin' },
+  { value: 'labeled', label: 'Labeled Hobkin' },
   { value: 'all', label: 'All' },
 ]
 
@@ -301,7 +301,7 @@ export function ProjectsSection({ work, live, variants, turn, onDiscover, discov
         </ul>
       ) : (
         <p className="text-[13.5px] leading-relaxed text-muted-foreground">
-          {work.folder ? `No project is taken yet. Discover projects lists what hobkin found in ${work.folder}, to take or skip.` : 'hobkin proposes the projects it finds once work mode is on. Discover projects lists them.'}
+          {work.folder ? `No project is taken yet. Discover projects lists what Hobkin found in ${work.folder}, to take or skip.` : 'Hobkin proposes the projects it finds once work mode is on. Discover projects lists them.'}
         </p>
       )}
     </section>
@@ -315,7 +315,7 @@ const STATE_WORDS: Record<Exclude<WorkProject['state'], 'chosen'>, string> = {
 }
 
 /**
- * A project hobkin knows and does not work on: a proposal waits for the user's yes or no, as y and n answer it in
+ * A project Hobkin knows and does not work on: a proposal waits for the user's yes or no, as y and n answer it in
  * the terminal, and a project left alone can be taken again. Enter on the row takes it.
  */
 export function ProposalItem({ project, live, variants, order }: { project: WorkProject; live: boolean; variants: Variants; order: number }) {

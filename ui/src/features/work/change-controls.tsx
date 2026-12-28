@@ -10,10 +10,10 @@ import type { HobkinChoice } from './actions.ts'
 
 /** The controls a finished change's row and its open row share: the clamped line, Close without merging asked twice, and the reply box. */
 
-/** What a choice says while hobkin carries it out. */
+/** What a choice says while Hobkin carries it out. */
 export const UNDER_WAY: Partial<Record<HobkinChoice, string>> = { merge: 'Merging…', mergePr: 'Merging…', refreshMerge: 'Requesting an update for review…' }
 
-/** The row's own "Review again", in place of hobkin's "Get it reviewed": the change review once more, never an agent run. */
+/** The row's own "Review again", in place of Hobkin's "Get it reviewed": the change review once more, never an agent run. */
 export const REVIEW_AGAIN_TITLE = 'Runs a new review and checks this commit.'
 export const SAMPLE_REVIEW_AGAIN = 'This is sample data, so no change review runs here.'
 
@@ -69,7 +69,7 @@ export function ClampedLine({ text, label, lines = 2, className }: { text: strin
 }
 
 /**
- * Close without merging, hobkin's own done, confirmed in place with the same two clicks as an integration's close
+ * Close without merging, Hobkin's own done, confirmed in place with the same two clicks as an integration's close
  * buttons (`lib/two-clicks.ts`): the first turns it into "Click again to close" for ten seconds, a line along its foot running
  * out over them, and the second closes it. Escape, moving away from it or the ten seconds take the first click back.
  */

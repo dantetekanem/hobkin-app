@@ -37,7 +37,7 @@ function home() {
 test('a widget is added where it is asked and a wrong one is refused with the board unchanged', () => {
   const { folder, run } = home();
   const listed = JSON.parse(run([]).stdout);
-  assert.deepEqual(listed.widgets.map(widget => widget.id), own, 'without a board, Home is hobkin\'s own sections');
+  assert.deepEqual(listed.widgets.map(widget => widget.id), own, 'without a board, Home is Hobkin\'s own sections');
   assert.deepEqual(listed.widgets[2], {
     id: 'plans', kind: 'command', size: 'half', title: 'Subscriptions', run: 'hobkin usage --widget', every: '5m', last: null,
   }, 'a fresh setup has the Subscriptions gauges beside Today');
@@ -65,7 +65,7 @@ test('a widget is added where it is asked and a wrong one is refused with the bo
     [['add'], '{"id": "x", "kind": "clock", "colour": "red"}', /not colour/],
     [['add'], '{"id": "x", "kind": "clock", "size": "huge"}', /size is one of/],
     [['add'], '{"kind": "needs", "title": "Mine"}', /only id, kind and size/],
-    [['add'], '{"id": "needs", "kind": "clock"}', /hobkin's own needs/],
+    [['add'], '{"id": "needs", "kind": "clock"}', /Hobkin's own needs/],
     [['add'], '{"id": "lisbon", "kind": "clock"}', /already has a widget "lisbon"/],
     [['add', '--after', 'nope'], '{"id": "y", "kind": "clock"}', /no widget "nope"/],
     [['add'], 'not json', /not JSON/],
@@ -117,7 +117,7 @@ test('change, move, remove and reset change the board', async () => {
   assert.equal(readValue(root, 'weather'), null, 'its last result goes with it');
 
   await widgets(root, ['remove', 'yolo']);
-  assert.ok(!ids(root).includes('yolo'), 'one of hobkin\'s own sections can be hidden');
+  assert.ok(!ids(root).includes('yolo'), 'one of Hobkin\'s own sections can be hidden');
   await widgets(root, ['add', '--after', 'needs'], { kind: 'yolo' });
   assert.equal(ids(root)[ids(root).indexOf('needs') + 1], 'yolo', 'and shown again');
 
@@ -171,7 +171,7 @@ test("a command's output becomes its widget's view", () => {
   for (const [output, why] of wrong) assert.throws(() => bodyOf(output), why, output);
 });
 
-test('a command runs in hobkin\'s home on the Bun hobkin runs on, without hobkin\'s tokens', async () => {
+test('a command runs in Hobkin\'s home on the Bun Hobkin runs on, without Hobkin\'s tokens', async () => {
   const root = temp();
   // A version manager's older Bun first on the PATH, as agents' shells on the user's Mac have it.
   const older = join(root, 'older');
@@ -183,8 +183,8 @@ test('a command runs in hobkin\'s home on the Bun hobkin runs on, without hobkin
   const bun = await runWidget(root, command({ run: 'bun --version' }), { env });
   const tokens = await runWidget(root, command({ run: 'echo "${HOBKIN_TURN:-none}"' }), { env });
 
-  assert.deepEqual(where.body, { view: 'text', text: `${root}\n${realpathSync(root)}` }, 'in hobkin\'s home, with HOBKIN_HOME set');
-  assert.deepEqual(bun.body, { view: 'text', text: process.versions.bun }, 'bun is the one hobkin runs on, never the older one first on the PATH');
+  assert.deepEqual(where.body, { view: 'text', text: `${root}\n${realpathSync(root)}` }, 'in Hobkin\'s home, with HOBKIN_HOME set');
+  assert.deepEqual(bun.body, { view: 'text', text: process.versions.bun }, 'bun is the one Hobkin runs on, never the older one first on the PATH');
   assert.deepEqual(tokens.body, { view: 'text', text: 'none' });
 });
 
@@ -238,14 +238,14 @@ test('try prints what Home would show and changes nothing', () => {
   assert.equal(listed.last.error, 'nope', 'the board says how it last ran');
 });
 
-test('every main and durable hobkin is told about widgets, and the guide prints', () => {
+test('every main and durable Hobkin is told about widgets, and the guide prints', () => {
   const words = widgetsPrompt();
   for (const word of ['hobkin widgets guide', 'hobkin widgets try', 'only when the user asks', 'Never put a key']) {
     assert.ok(words.includes(word), word);
   }
   const source = readFileSync(new URL('../src/cli/pi-session.mjs', import.meta.url), 'utf8');
   assert.match(source, /function mainPrompts[\s\S]*?'widgets'/);
-  assert.ok(durableDirections('abcdef01').includes(words.trim()), 'a durable hobkin gets it too');
+  assert.ok(durableDirections('abcdef01').includes(words.trim()), 'a durable Hobkin gets it too');
 
   const { run } = home();
   const guide = run(['guide']);
@@ -257,7 +257,7 @@ test('every main and durable hobkin is told about widgets, and the guide prints'
   for (const text of [words, guide.stdout]) assert.ok(!text.includes('—'));
 });
 
-test("a board that can't be read is hobkin's own sections, with its problem", async () => {
+test("a board that can't be read is Hobkin's own sections, with its problem", async () => {
   const root = temp();
   mkdirSync(join(root, 'widgets'));
   writeFileSync(join(root, BOARD), '{"widgets": [');

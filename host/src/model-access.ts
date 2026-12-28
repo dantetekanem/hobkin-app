@@ -189,7 +189,7 @@ export function updatingAccess(runtime: PiModelRuntime, list: () => Promise<Mode
 }
 
 export interface LiveModelAccess extends ModelAccess {
-  /** Pi's model runtime itself, for hobkin's main session to share, so a sign-in here reaches it at once. */
+  /** Pi's model runtime itself, for Hobkin's main session to share, so a sign-in here reaches it at once. */
   runtime: PiModelRuntime
 }
 

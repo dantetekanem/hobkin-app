@@ -19,14 +19,14 @@ Where "how a row looks" says "title first", the title is the first line of text 
 | Home | What needs me, what runs, what is next (`031`) | Menu, Cmd+1 | Button, `rounded-xl`, 14px sans title, 12px meta, tone icon (`home/parts.tsx:106-128`). Widgets are bordered cards with a 16px plain heading (`home/Sections.tsx:29,36`) | Tone dot, "Waiting for you", "Held", "Paused", "Failed" (`home/model.ts:300,336,405,521,593,704`) | The row is a link with a verb ("Review", "Decide"). Home never acts, except the reminder card |
 | Reports | Read what routines and work found | Menu, Cmd+2 | Three lines: tone dot, title and time, one-line summary, source with icon. `rounded-2xl px-3 py-2.5` (`reports/ReportRow.tsx:57-96`) | Tone word in the summary: "Critical.", "Blocked." (`reports/Tone.tsx:6-31`) | Open in a reader pane on the right; reply box |
 | Routines | See and switch scheduled work | Menu, Cmd+3 | Hood avatar, 15px title, schedule line, next run as a big time on the right, Run button, switch. `min-h-[64px]` (`routines/Lists.tsx:153-190`) | "Held" chip plus orange reason line (`routines/words.ts:95`) | Switch and Run act at once with no confirmation. Delete is an inline paragraph and "Confirm delete" (`routines/Detail.tsx:172-173`) |
-| Action Items | Things only the user can answer | Menu, Cmd+4 | Icon tile, source eyebrow above a 16px title, time at the right, choices as muted inline text, one or two buttons. `rounded-3xl p-5` (`actions/ItemCard.tsx:65-147`) | "Put off", "hobkin's pick", kind labels (`actions/kinds.ts:5-11`) | Review and Discuss buttons. Choices read as text in the picture |
+| Action Items | Things only the user can answer | Menu, Cmd+4 | Icon tile, source eyebrow above a 16px title, time at the right, choices as muted inline text, one or two buttons. `rounded-3xl p-5` (`actions/ItemCard.tsx:65-147`) | "Put off", "Hobkin's pick", kind labels (`actions/kinds.ts:5-11`) | Review and Discuss buttons. Choices read as text in the picture |
 | Work (upper half) | Control room for coding agents | Menu, Cmd+5 | Tiles, a 26px sentence, a status line, tabs, "At work" map, queue rows with priority badge (`work/Queue.tsx:141-198`), project rows (`work/Queue.tsx:346-420`) | Dot colors, "waiting: a free worker" in amber, "Paused" eyebrow, "Picked" eyebrow | Start now, Run next, Skip on each queue row; three selectors on each project row |
 | YOLO mode | Switch and readiness for merging by itself | Button on Work | Switchboard, tiles, two titled blocks, a chart, project cards (`work/YoloScreen.tsx:158-176`) | "Ready", "Held" (`work/yolo-page.ts:489-501`) | Switch and a rate selector; Open review |
 | World | Map of projects | Button on Work (3 or more projects) | Islands on a map (`work/WorldScreen.tsx`) | Island marks | Click opens the project |
 | Project | One project's page | Work project row, World, YOLO | Many blocks stacked at `gap-10` (`project/ProjectPage.tsx:42-60`) | "Paused", "Waiting for you" (`project/sections.tsx:58,101`) | Pause and Priority controls |
 | GitHub | Pull requests and issues through gh | Menu (can be hidden), Cmd+6 | Meta line (repo, number, author, time) above the title, chips, a 260px AI-review column at the right (`github/rows.tsx:179-300`) | Green or amber chips: "Checks pass", "Safe to deploy", "3 to review" | "Open on GitHub", "Start AI review", "Open review"; close issue arms for 10 seconds (`github/rows.tsx:472`) |
 | Agent page | One running agent | Dock, menu second row, Work | Step stream | "Waiting", "Failed", "Stopped" (`agent-activity/steps.ts:551-597`) | Force Stop dialog, "Confirm Force Stop" (`work/AgentScreen.tsx:305-320`) |
-| Durable hobkin page | A hobkin the user talks to | Dock, Cmd+N | Conversation | `stateLabel` in the subtitle (`hobkins/HobkinScreen.tsx:316`) | End asks inline: "End X?" (`HobkinScreen.tsx:346`) |
+| Durable Hobkin page | A Hobkin the user talks to | Dock, Cmd+N | Conversation | `stateLabel` in the subtitle (`hobkins/HobkinScreen.tsx:316`) | End asks inline: "End X?" (`HobkinScreen.tsx:346`) |
 | Settings | Preferences | Gear, Cmd+comma | About 17 tiles in a 6-column grid, each an eyebrow plus a 20px sentence (`settings/SettingsScreen.tsx:99-101,180-702`) | Segmented values, switches | Live changes; Backup restore in a dialog (`settings/BackupTile.tsx:225`) |
 | Memory, Skills, Pi extensions, Integrations | Four more pages under Settings | Buttons in Settings, Cmd+I | Each its own list and header (`memory/MemoryScreen.tsx:104`, `skills/SkillsScreen.tsx:121`) | On/off switches, "connected", "sign in", "failed" | Remove arms with "Press again to remove" (`integrations/Detail.tsx:251`); Forget has Undo (`memory/MemoryRow.tsx:92`) |
 | Spotlight | Search everything | Cmd+K | One row per hit, grouped under nine headings (`app/Spotlight.tsx:22-32`) | None | Enter goes there |
@@ -46,7 +46,7 @@ A page says its name and its state in six different ways (code, and picture for 
 - Only the eyebrow, no sentence: YOLO mode (`work/YoloScreen.tsx:162`), World (`work/WorldScreen.tsx:29`).
 - A 28px title with no eyebrow: Home (`home/Stage.tsx:236`).
 - A 26px name with no eyebrow: Project (`project/sections.tsx:35,49`), Integrations (`IntegrationsScreen.tsx:315`).
-- A 22px or 20px title: agent page (`work/AgentScreen.tsx:110`), durable hobkin (`HobkinScreen.tsx:301`), Hobkin's mind (`main-agent/MainAgentScreen.tsx:74`), sign-in (`signin/SignInScreen.tsx:36`).
+- A 22px or 20px title: agent page (`work/AgentScreen.tsx:110`), durable Hobkin (`HobkinScreen.tsx:301`), Hobkin's mind (`main-agent/MainAgentScreen.tsx:74`), sign-in (`signin/SignInScreen.tsx:36`).
 
 Routines has no heading at all: its first element is the sky tile (`routines/Routines.tsx:178`). Title sizes in use: 28, 26, 24, 22, 20 and eyebrow-only.
 
@@ -74,7 +74,7 @@ Two rows hold the same kind of fact (a thing waiting for the user, with its sour
 
 ### 2.3 One state, many words
 
-"Waiting for the user" is said at least eight ways: "Waiting for you" (`home/model.ts:521,704`, `numbers/format.ts:207`, `project/sections.tsx:101`), "Waiting for your review" (`home/model.ts:593`), "Waiting for review" (`github/rows.tsx:74`, `work/change-row.ts:33`), "Waiting on you" (`work/yolo-page.ts:210`), "Waiting for hobkin" (`home/Stage.tsx:83`), "Waiting its turn" (`work/ai-reviews.ts:78,152`), "Waiting for your next message" (`main-agent/MainAgentScreen.tsx:67`), and "N waiting for you" in the At work header (`work/WorkScreen.tsx:350`).
+"Waiting for the user" is said at least eight ways: "Waiting for you" (`home/model.ts:521,704`, `numbers/format.ts:207`, `project/sections.tsx:101`), "Waiting for your review" (`home/model.ts:593`), "Waiting for review" (`github/rows.tsx:74`, `work/change-row.ts:33`), "Waiting on you" (`work/yolo-page.ts:210`), "Waiting for Hobkin" (`home/Stage.tsx:83`), "Waiting its turn" (`work/ai-reviews.ts:78,152`), "Waiting for your next message" (`main-agent/MainAgentScreen.tsx:67`), and "N waiting for you" in the At work header (`work/WorkScreen.tsx:350`).
 
 The first and last do not count the same thing. In the picture of Work, the first tile says "Waiting for you 19" and, two screens down, the At work header says "1 waiting for you". By the names alone, they are different sets (finished changes versus agents asking a question). The words do not tell the user that. This is inference from the names and the sample picture.
 
@@ -125,7 +125,7 @@ I fetched these pages. I could not read everything I tried; what I did not get i
 
 GitHub's Primer design system
 
-- Page header. One component holds the title, an optional description, actions, navigation tabs and breadcrumbs, and the title has three sizes: medium by default, large only for user-written content (issues, pull requests), and a subtitle when the title is elsewhere. https://primer.style/product/components/page-header/ . Here: one `PageHeading` for every screen, 26px for the page, one smaller size for a page inside a page (agent, hobkin, project), and nothing at 28, 24, 22 or 20.
+- Page header. One component holds the title, an optional description, actions, navigation tabs and breadcrumbs, and the title has three sizes: medium by default, large only for user-written content (issues, pull requests), and a subtitle when the title is elsewhere. https://primer.style/product/components/page-header/ . Here: one `PageHeading` for every screen, 26px for the page, one smaller size for a page inside a page (agent, Hobkin, project), and nothing at 28, 24, 22 or 20.
 - State labels. A StateLabel is for the status of an issue or pull request, in a fixed set (draft, open, merged, closed) with an icon per status, in two sizes. https://primer.style/product/components/state-label/ . Here: one fixed state set with one icon, one word and one color each, used by Reports, Routines, Work, GitHub and Home.
 - Empty states. There are three kinds (not yet used, temporarily empty, error), each built from a graphic, a title, optional brief secondary text, and at most one primary action. Tone is human and non-technical. https://primer.style/product/ui-patterns/empty-states/ and the component at https://primer.style/components/blankslate/react/alpha . Here: one `Empty` for all lists, with those kinds.
 - Progressive disclosure. Use it sparingly, only when information must be truncated; keep the user's first point of focus intact; chevron toggles content, an ellipsis toggles truncated text, a kebab is for menus. https://primer.style/product/ui-patterns/progressive-disclosure/ . Here: the folded sections on Work, Finished and Project should follow one chevron rule. The "Owned execution controls 0" fold fails it.
@@ -152,11 +152,11 @@ Seven rules. Each says what it asks, which component owns it, and where it break
 
 ### Rule 1. One header, and the trail is the only "where am I"
 
-Every page opens with a `PageHeading`: the page's name as the eyebrow only when the trail does not already name it, one sentence at one size that says the state of the page ("3 pull requests wait for your review"), and one status line. A page opened from another (agent, hobkin, project) uses the one smaller size. Between blocks the column uses one gap, set once in `app/screen-layout.ts`. Group headings use the existing `SectionHeading` (`work/parts.tsx:144`), moved to `components/`.
+Every page opens with a `PageHeading`: the page's name as the eyebrow only when the trail does not already name it, one sentence at one size that says the state of the page ("3 pull requests wait for your review"), and one status line. A page opened from another (agent, Hobkin, project) uses the one smaller size. Between blocks the column uses one gap, set once in `app/screen-layout.ts`. Group headings use the existing `SectionHeading` (`work/parts.tsx:144`), moved to `components/`.
 
 Owner: `components/PageHeading.tsx` (promote `skills/page-parts.tsx:68`) and `SectionHeading`, plus a `SCREEN_GAP` in `screen-layout.ts`.
 
-Breaks it, worst first: Home (28px, bordered cards with plain headings, `home/Stage.tsx:236`, `Sections.tsx:29`); YOLO (eyebrow only, plain bold block titles, `YoloScreen.tsx:162`); Settings (20px, `SettingsScreen.tsx:101`); Routines (no heading, `Routines.tsx:178`); agent and hobkin pages (22px and 20px); Integrations and Extensions (`gap-12`).
+Breaks it, worst first: Home (28px, bordered cards with plain headings, `home/Stage.tsx:236`, `Sections.tsx:29`); YOLO (eyebrow only, plain bold block titles, `YoloScreen.tsx:162`); Settings (20px, `SettingsScreen.tsx:101`); Routines (no heading, `Routines.tsx:178`); agent and Hobkin pages (22px and 20px); Integrations and Extensions (`gap-12`).
 
 ### Rule 2. One row, with the title first
 
@@ -192,7 +192,7 @@ Enter does the primary verb. The row's menu (Cmd+K on the row, as in Raycast) li
 
 Owner: `components/ConfirmButton.tsx` (grown from `work/change-controls.tsx`) and one `useUndo`.
 
-Breaks it, worst first: Routines delete (`Detail.tsx:172-173`); agent Force Stop (`AgentScreen.tsx:305-320`); hobkin End (`HobkinScreen.tsx:346`); schedules cancel (`ScheduleLine.tsx:442`); integrations remove (`Detail.tsx:251`); the two "drop unsaved changes" wordings.
+Breaks it, worst first: Routines delete (`Detail.tsx:172-173`); agent Force Stop (`AgentScreen.tsx:305-320`); Hobkin End (`HobkinScreen.tsx:346`); schedules cancel (`ScheduleLine.tsx:442`); integrations remove (`Detail.tsx:251`); the two "drop unsaved changes" wordings.
 
 ### Rule 6. One control for choosing a view or a value
 
@@ -222,7 +222,7 @@ Proposed top level, in this order (inference; it needs the user's call before an
 4. Work. Tabs: Now, Reviews, Numbers, World. YOLO mode becomes part of the Workload sheet and a block on Numbers, not a page. Projects are a list in Work and a page under it. GitHub's pull requests that ask for the user's review are a tab or a section of Work; the user already can hide GitHub from the menu (`screens.ts:45`), so it is optional.
 5. Settings, pinned at the end of the first row and always visible, with Memory, Skills, Pi extensions and Integrations as its sections, not as screens with their own trail entries.
 
-What is missing: one page for agents and durable hobkins. They have a dock and a menu row, but no list the user can scan with state, age and owner. The dock is the only place a durable hobkin is listed.
+What is missing: one page for agents and durable Hobkins. They have a dock and a menu row, but no list the user can scan with state, age and owner. The dock is the only place a durable Hobkin is listed.
 
 What is one too many: Reports and Action Items as two top-level entries; World and YOLO as pages (World is a second view of what Work lists); Skills, Pi extensions and Integrations as screens; the contextual Settings.
 
@@ -245,7 +245,7 @@ Keys: Cmd+1 to Cmd+5 would then be stable. Today numbering follows what the menu
 
 - Home could not be rendered (its model needs live data; the server-rendered attempt failed). I reviewed it from `031`, `home/Sections.tsx` and `home/parts.tsx`.
 - The Routines sky is blank in the picture because the canvas draws only in a browser. The list below it is real.
-- Not rendered at all: the chat and its status row, the agent page, the durable hobkin page, World, Project, Numbers, Spotlight, the dock and the first-run setup. These are from code.
+- Not rendered at all: the chat and its status row, the agent page, the durable Hobkin page, World, Project, Numbers, Spotlight, the dock and the first-run setup. These are from code.
 - All pictures use sample data and the dark theme only. Wording seen in pictures ("1 waiting for you" against "Waiting for you 19") may differ with real data.
 - No host was started, no test was run, nothing under `~/.hobkin` was read, and I did not check keyboard behavior live.
 - Web: Vercel, Superhuman and Primer's confirmation guidance were not read. Primer's StateLabel page gave no colors.

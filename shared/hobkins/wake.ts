@@ -1,6 +1,6 @@
 /**
- * The message hobkin gives an agent when its schedules wake it (`056-agent-schedules`): a `<hobkin-schedule>` block
- * holding JSON with the `schedules` that woke it, each with its `name` (`scheduleWakeBlock` in hobkin's
+ * The message Hobkin gives an agent when its schedules wake it (`056-agent-schedules`): a `<hobkin-schedule>` block
+ * holding JSON with the `schedules` that woke it, each with its `name` (`scheduleWakeBlock` in Hobkin's
  * `agent-schedules.mjs`). On an agent's page it is one quiet row named by its schedules, which opens to the whole
  * message as a tool call's row opens to its output. Pure, so it is tested without a window.
  */
@@ -19,7 +19,7 @@ export interface ScheduleWake {
 /** What a wake is named when none of its schedules has a name to read. */
 const NO_NAME = 'Schedule'
 
-/** The block alone, as hobkin writes it, with nothing before or after it. */
+/** The block alone, as Hobkin writes it, with nothing before or after it. */
 const BLOCK = /^\s*<hobkin-schedule>\s*([\s\S]*?)\s*<\/hobkin-schedule>\s*$/
 
 /** The block's JSON, or undefined when it does not read as JSON. */

@@ -1,5 +1,5 @@
 /**
- * The change review of a finished hobkin change or of a GitHub pull request (spec 032): the host checks the change out
+ * The change review of a finished Hobkin change or of a GitHub pull request (spec 032): the host checks the change out
  * in a review worktree of its own and runs the change-review package on it in the background. Triage, the node map
  * with proof from the project's own tests, a level per unit and the story the user reads. One review runs at a time,
  * because a project's tests are heavy, and each commit is reviewed once. What it writes stays in the home beside the
@@ -418,7 +418,7 @@ function scoutsNotice(scouts: unknown): string | null {
   })
   if (!unread.length) return null
   const one = unread.length === 1
-  return `${count(unread.length, 'area')} of this large change ${one ? 'was' : 'were'} not read by hobkin: ${listed(unread)}. Treat ${one ? 'it' : 'them'} as unchecked.`
+  return `${count(unread.length, 'area')} of this large change ${one ? 'was' : 'were'} not read by Hobkin: ${listed(unread)}. Treat ${one ? 'it' : 'them'} as unchecked.`
 }
 
 /**
@@ -524,7 +524,7 @@ function lostReviewLink(tree: string, common: string): boolean {
  * The review's own checkout of a project, at `head`, clean. It is a linked worktree kept between reviews (no clone,
  * no copy of the history), detached so it holds no branch. What a review changed in it, or left behind, is thrown
  * away before the next one: it is the review's, never the user's folder. A tree that cannot be readied, such as one
- * whose link to the repository broke, would fail every review after it, so it moves aside for a new one, as hobkin's
+ * whose link to the repository broke, would fail every review after it, so it moves aside for a new one, as Hobkin's
  * own trees do. Then it gets the packages the change needs (`tree-installs.ts`): the folder's own installs where its
  * lockfiles are the change's, and an install of its own where they are not, with what was installed said.
  */
@@ -710,11 +710,11 @@ export interface AssessmentsOptions {
   root: string
   run: AssessRun
   observations?: (target: ReviewTarget) => { project: string; history: () => readonly ReviewSnapshot[] } | undefined
-  /** A finished change's project folder, or null when hobkin knows none. */
+  /** A finished change's project folder, or null when Hobkin knows none. */
   repoOf: (slug: string) => string | null
   /** A pull request's repository on this Mac, with its head in it, found, cloned or fetched as needed. Without it no pull request is reviewed. */
   pullRepo?: (target: PullTarget, head: string, say: (text: string) => void) => Promise<string>
-  /** The review tree a code host names for a target's repository, used in place of hobkin's own worktree, or null for none. */
+  /** The review tree a code host names for a target's repository, used in place of Hobkin's own worktree, or null for none. */
   hostTree?: (target: ReviewTarget) => HostTree | null
   git?: GitRun
   onChange?: () => void
@@ -1077,7 +1077,7 @@ export class Assessments {
   private async repoFor(target: ReviewTarget, head: string, say: (text: string) => void): Promise<string> {
     if (target.kind === 'change') {
       const repo = this.options.repoOf(target.slug)
-      if (!repo) throw new Error(`hobkin knows no folder for the project ${target.slug}.`)
+      if (!repo) throw new Error(`Hobkin knows no folder for the project ${target.slug}.`)
       return repo
     }
     if (!this.options.pullRepo) throw new Error('This host checks out no pull requests, so it cannot review one.')
@@ -1089,7 +1089,7 @@ export class Assessments {
    * tests and a preparation's scan never share a checkout. The tree is the review's own, never the user's folder.
    */
   async inTree<Value>(target: ReviewTarget, repo: string | (() => Promise<string>), head: string, use: (tree: string) => Promise<Value>, say?: (text: string) => void, base?: string): Promise<Value> {
-    // A code host's own tree, when it names one: hobkin then makes no worktree of its own for the repository.
+    // A code host's own tree, when it names one: Hobkin then makes no worktree of its own for the repository.
     const hosted = this.options.hostTree?.(target) ?? null
     const tree = hosted?.path ?? treeOf(this.options.root, target)
     const before = this.turns.get(tree) ?? Promise.resolve()
@@ -1403,7 +1403,7 @@ export class Assessments {
   }
 
   /**
-   * The user's five questions as a finished change review at this commit answered them (spec 058), with hobkin's rate
+   * The user's five questions as a finished change review at this commit answered them (spec 058), with Hobkin's rate
    * and floors and when it finished, or null when it is not finished or not rated. Read again only when its graph is.
    */
   needsOf(target: ReviewTarget, head: string, base?: string): ReviewNeeds | null {

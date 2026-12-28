@@ -52,7 +52,7 @@ export function changeDescription(review: Pick<Review, 'summary' | 'change'>, as
 /**
  * The review's one answer for the whole change, as the badge under the title. `rated`: risky or safe to deploy, why,
  * what happened since the review before this one when there was one, and whether anything is critical; `again` while
- * it is reviewed once more; `fix`, for hobkin's own change found risky, what hobkin does about it. `rating`: none yet, and how far along the first one is. `failed`: it stopped, and why.
+ * it is reviewed once more; `fix`, for Hobkin's own change found risky, what Hobkin does about it. `rating`: none yet, and how far along the first one is. `failed`: it stopped, and why.
  * Null when no change review is coming, as for a pull request nobody asked to review. Risk is said here, once, for the
  * change: a node or a step has none of its own.
  */

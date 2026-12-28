@@ -14,13 +14,13 @@
 
 An agent that builds in Work reads one short page: what it may do, what a finished change is, and how to hand it back. A finished change is seen, tested, proved, felt and understood. How the agent gets there is its own choice.
 
-The rest reaches it when it applies. The section for its kind of item comes with the item. A guide opens when the work needs one. And hobkin watches the run and speaks at the moment something matters: one line at the end of a tool result when a TypeScript file is edited before its skill was read, when code comes before its spec, when a file is changed before the model that governs it, when a change comes before a failing test, or when another agent's unfinished change touches the same file. It also says what it saw: the red run, the green run, the model that holds. When the agent records its outcome, the line is the card: each of the five with what hobkin saw, or blank.
+The rest reaches it when it applies. The section for its kind of item comes with the item. A guide opens when the work needs one. And Hobkin watches the run and speaks at the moment something matters: one line at the end of a tool result when a TypeScript file is edited before its skill was read, when code comes before its spec, when a file is changed before the model that governs it, when a change comes before a failing test, or when another agent's unfinished change touches the same file. It also says what it saw: the red run, the green run, the model that holds. When the agent records its outcome, the line is the card: each of the five with what Hobkin saw, or blank.
 
-Nothing blocks. hobkin keeps the card with the item, so the review and the user read what was witnessed and not what was claimed. Today's directions stay as they are until the user moves a project, or half of its items, to the new ones, and `hobkin work pulse` compares the two.
+Nothing blocks. Hobkin keeps the card with the item, so the review and the user read what was witnessed and not what was claimed. Today's directions stay as they are until the user moves a project, or half of its items, to the new ones, and `hobkin work pulse` compares the two.
 
-The user, 2026-12-11: "i want simple directions (where agents are very free) but with nudges and pulsing signals to get the right thing. being sure of the language they are changing, design principles, using spec driven development (like how hobkin itself was built), using TLA+ to prove, using TDD after TLA (red, green, loop), etc. also thinking about the whole agency. code must be seeing, tested, proved, feel, understood" and "i want all this done in a worktree, not just the design, so we can do A/B test of both and merge with success".
+The user, 2026-12-11: "i want simple directions (where agents are very free) but with nudges and pulsing signals to get the right thing. being sure of the language they are changing, design principles, using spec driven development (like how Hobkin itself was built), using TLA+ to prove, using TDD after TLA (red, green, loop), etc. also thinking about the whole agency. code must be seeing, tested, proved, feel, understood" and "i want all this done in a worktree, not just the design, so we can do A/B test of both and merge with success".
 
-`notes.md` holds the review this spec came from: how hobkin builds today, its scores, what the field says, and where each old rule went.
+`notes.md` holds the review this spec came from: how Hobkin builds today, its scores, what the field says, and where each old rule went.
 
 ## Decisions
 
@@ -29,17 +29,17 @@ The user, 2026-12-11: "i want simple directions (where agents are very free) but
 - A do run's system prompt is Pi's own, the skills list, `background.md` (20,986 bytes) and `work-do.md` (31,108 bytes) (`packages/hobkin/src/cli/harnesses.mjs:214-241`). About 18 KB of `work-do.md` is for kinds of item most runs are not: YOLO readiness (5,253 bytes), the review step (5,306), `pr-fix` (1,692), proof work (1,786), `modelAsked` (940). About 11 KB of `background.md` is for routines: alerts, action items, the routine report.
 - 3,061 bytes of `work-do.md` ask for a `review` with five scores that `hobkin work item` throws away (`work/commands.mjs:499-500`), and its review step names two skills, `security-expert` and `test-expert`, that exist on no machine.
 - Nothing tells a work agent to write a spec first: `work-do.md` never names `_specs/<id>/spec.md`, and `015-specs-in-projects` is still a draft.
-- "Know the language and load its skill" is only in the user's own `AGENTS.md`. No prompt hobkin ships says it and nothing notices when it does not happen.
+- "Know the language and load its skill" is only in the user's own `AGENTS.md`. No prompt Hobkin ships says it and nothing notices when it does not happen.
 - Test first is one sentence (`work-do.md:41`). Nothing sees whether the test failed before the change.
-- Only TLA+ has gates: hobkin runs the check itself, an unmodeled machine holds an automatic merge, and proof work lands by itself. Which files a model governs is known (`\* models:` lines), but a run learns it only if it goes looking.
-- A run is watched while it works only to stop it: no session growth for an hour, or a folder that left its branch (`work/director.mjs:361-369`, `:434-445`). What hobkin says to a run comes when a turn ends (`harnesses.mjs:712-762`). No extension of hobkin's speaks inside a turn.
+- Only TLA+ has gates: Hobkin runs the check itself, an unmodeled machine holds an automatic merge, and proof work lands by itself. Which files a model governs is known (`\* models:` lines), but a run learns it only if it goes looking.
+- A run is watched while it works only to stop it: no session growth for an hour, or a folder that left its branch (`work/director.mjs:361-369`, `:434-445`). What Hobkin says to a run comes when a turn ends (`harnesses.mjs:712-762`). No extension of Hobkin's speaks inside a turn.
 - The data agrees. Of the changes Change Review scored, coverage averages 3.4 to 5.8 and proof 3.8 to 6.8 out of 10 across five projects, against floors of 5.
 
 ### A finished change
 
 - Five words say what finished means, each with what counts as evidence:
 
-  | | Means | What hobkin can see |
+  | | Means | What Hobkin can see |
   | --- | --- | --- |
   | Seen | Someone looked at the real thing running. | The app started by the run guide, a screenshot, the real command and what it printed. |
   | Tested | A test failed before the change and passes after it. | A failing check run, then a passing one, in this run. |
@@ -73,12 +73,12 @@ The user, 2026-12-11: "i want simple directions (where agents are very free) but
 - What a run may need but most do not is a guide it opens: `model` (how to model a state machine), `proofs` (how proof work lands by itself), `stack` (a change over 200 lines), `flags`, and `ask` (the fields of a question for the user and of something for them to do). In the `pulse` arm, the request carries the command that prints each as `work.guides`.
 - Every contract a command checks stays word for word in the section or guide of the kind that sends it: the `launch` and `quality` shapes, `acceptance`, `blockedOn`, the readiness record, the stack registration.
 - The dead text goes: the `review` scores an agent's outcome never keeps, and the two skill names that do not exist.
-- The page says, in hobkin's own directions for the first time: name the language and version from the project's files and read its skill before the first edit; write the item's spec before the code; model before code when a state machine is touched; red, then green, then again; look at it running; the change is one part of a system others are changing too.
+- The page says, in Hobkin's own directions for the first time: name the language and version from the project's files and read its skill before the first edit; write the item's spec before the code; model before code when a state machine is touched; red, then green, then again; look at it running; the change is one part of a system others are changing too.
 
 ### The pulse
 
 - The pulse is one pure module, `work/build-pulse.mjs`. It takes what a run did, one tool call at a time, and gives back what to say. A Pi extension feeds it and adds what it says to the end of that tool's result. It never starts a turn and never sends a message of its own.
-- A line starts with `[hobkin pulse]` and says it is from hobkin, not from the user, and grants nothing. It states what was seen and names the next step once.
+- A line starts with `[hobkin pulse]` and says it is from Hobkin, not from the user, and grants nothing. It states what was seen and names the next step once.
 - Each signal is said at most once in a run. None is said about something already seen. The pulse never blocks, changes or delays a tool call, and a failure inside it loses the line and never the call.
 
   | Signal | Said when | Not said when |
@@ -105,7 +105,7 @@ The user, 2026-12-11: "i want simple directions (where agents are very free) but
 ### The card is kept
 
 - The card is `work/<project>/pulse/<run>.json`: the arm, the item, each fact with when it was seen, each line said, and whether what a line named was then done. Paths and commands stay in that file and never go to telemetry.
-- A slot is filled only by what hobkin saw a tool do. The agent's `proof` text fills none.
+- A slot is filled only by what Hobkin saw a tool do. The agent's `proof` text fills none.
 
 ### Two arms
 
@@ -113,7 +113,7 @@ The user, 2026-12-11: "i want simple directions (where agents are very free) but
 - Under `split` the pulse watches in both arms and speaks in one, so the same facts are measured for both. Under `classic` nothing is watched: no extension is loaded and no card is kept, so the default costs a run nothing.
 - `hobkin work pulse [--project slug] [--days n]` prints the comparison: for each arm the runs, how many ended finished, how often each fact was seen (the skill before the first edit, the spec before the code, red before green, a governed model checked, the look before the outcome), and for each signal how often what it named was then done.
 - A run the pulse never watched, such as one on another engine, is counted apart and not as a run that did not finish.
-- A run finished when hobkin settled it as the run that made its item's work, and it stays finished whatever it records after, or if its item is opened again later.
+- A run finished when Hobkin settled it as the run that made its item's work, and it stays finished whatever it records after, or if its item is opened again later.
 - The pulse costs a tool call a few read-only git calls at most, within a fixed time, and a result it cannot read in that time stays unknown.
 - The default is `classic`, so merging this changes nothing until the user switches.
 
@@ -131,7 +131,7 @@ The user, 2026-12-11: "i want simple directions (where agents are very free) but
 
 - Blocking a tool call for any reason.
 - Changing what Change Review scores or how a change lands.
-- Session jobs, durable hobkins, looks and Ludicrous mode. They keep their directions. A pulse for session jobs comes later: they build most of what the user asks for in Chat.
+- Session jobs, durable Hobkins, looks and Ludicrous mode. They keep their directions. A pulse for session jobs comes later: they build most of what the user asks for in Chat.
 - A pulse on Claude Code. A do run there reads the same directions as on Pi, but nothing watches its tool calls yet. A `PostToolUse` hook could, later.
 - A plan the agent must file before editing.
 
@@ -147,9 +147,9 @@ The user, 2026-12-11: "i want simple directions (where agents are very free) but
 - A8. An edit of code before any failing check adds the red line once. A failing check, then a passing one, each add one line that says it was seen.
 - A9. Twelve code edits with no check add one loop line, and another only after a check ran.
 - A10. The first edit of a file another unfinished item's branch changes adds one line naming that item.
-- A11. Recording `branch` or `pr` adds the card: seen, tested, proved, felt and understood, each with what hobkin saw or named as blank.
+- A11. Recording `branch` or `pr` adds the card: seen, tested, proved, felt and understood, each with what Hobkin saw or named as blank.
 - A12. The pulse never blocks or changes a tool call, and an error inside it leaves the tool's result as it was.
-- A13. The card file holds the arm and only what hobkin observed. Nothing in the agent's own report fills a slot.
+- A13. The card file holds the arm and only what Hobkin observed. Nothing in the agent's own report fills a slot.
 - A14. With `split`, an item is in the same arm on every run, and the pulse records in both arms and speaks in one.
 - A15. `hobkin work pulse` prints for each arm the runs, the finished ones, how often each fact was seen, and how often each signal was followed. A run that made its item's work counts as finished, whatever it records after.
 - A16. On Claude Code a do run reads the same directions as on Pi for the same item and arm.

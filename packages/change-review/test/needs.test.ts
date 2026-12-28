@@ -65,7 +65,7 @@ test('the ratings are capped by the facts', () => {
   assert.equal(kept.decision?.proof, 'missing')
   assert.equal(kept.decision?.eligibility, 'held')
 
-  // A TLA+ model of the change that breaks leaves proof at 3, as hobkin's own scores do.
+  // A TLA+ model of the change that breaks leaves proof at 3, as Hobkin's own scores do.
   const broken = capNeeds(answered(), facts({ brokenModels: ['Review.tla'] }), 'abc123')!
   assert.equal(broken.scores.proof!.score, 3)
   assert.equal(broken.decision?.proof, 'contradicted')
@@ -120,8 +120,8 @@ test('tests that passed in CI at this commit cap coverage and proof at 4 (below 
   const eights = answered({ ...five, coverage: score(8), proof: score(8) })
   const lifted = capNeeds(eights, ci, HEAD, [], { base: BASE })
   assert.deepEqual([lifted.scores.coverage!.score, lifted.scores.proof!.score], [4, 4])
-  assert.equal(lifted.scores.coverage!.capped!.why, 'tests passed in CI at this commit, but no test hobkin ran proves a changed definition (total)')
-  assert.equal(lifted.scores.proof!.capped!.why, 'tests passed in CI at this commit, but no added or changed test hobkin ran was measured proving a changed definition')
+  assert.equal(lifted.scores.coverage!.capped!.why, 'tests passed in CI at this commit, but no test Hobkin ran proves a changed definition (total)')
+  assert.equal(lifted.scores.proof!.capped!.why, 'tests passed in CI at this commit, but no added or changed test Hobkin ran was measured proving a changed definition')
   assert.equal(lifted.decision?.proof, 'missing')
   assert.equal(lifted.decision?.risk, 'unknown')
   assert.equal(lifted.decision?.eligibility, 'held')
@@ -138,7 +138,7 @@ test('tests that passed in CI at this commit cap coverage and proof at 4 (below 
   assert.equal(revoked.decision?.risk, 'risky')
   assert.equal(revoked.decision?.eligibility, 'held')
 
-  // Measured from the parts: a part CI ran tests for is counted, and stays among those no test hobkin ran proves.
+  // Measured from the parts: a part CI ran tests for is counted, and stays among those no test Hobkin ran proves.
   const part = { ...node, facts: { ...node.facts, effect: { value: 'behaviour', evidence: '' }, proof: { value: 'ci-passed', evidence: 'Tests passed in CI at this commit.' } } } as ReviewNode
   const measured = needsFacts({ nodes: [part], files: [{ path: 'src/total.js', status: 'modified', added: 1, deleted: 1, binary: false }, { path: 'test/total.test.js', status: 'added', added: 4, deleted: 0, binary: false }], checks: [], monitoring: true })
   assert.deepEqual([measured.ciPassed, measured.proven, measured.unproven], [1, 0, ['total']])

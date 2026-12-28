@@ -115,11 +115,11 @@ test('the window runs models.update, and the slice carries the new list', async 
   await client.until((view) => (view.models?.models.length ?? 0) === result.models.length, 'the slice to carry the list')
 })
 
-test("hobkin's own client tool neither lists nor runs models.update", async () => {
+test("Hobkin's own client tool neither lists nor runs models.update", async () => {
   const ran: string[] = []
   const tool = createClientTool({ run: async (name) => (ran.push(name), { ok: true, value: {} }) })
   const listed = JSON.parse((await tool.execute('call-1', { action: 'list' })).content[0]!.text) as { name: string }[]
   assert.ok(!listed.some(({ name }) => name === 'models.update'))
-  await assert.rejects(tool.execute('call-2', { action: 'run', name: 'models.update', args: {} }), /hobkin cannot run|needs the user/)
+  await assert.rejects(tool.execute('call-2', { action: 'run', name: 'models.update', args: {} }), /Hobkin cannot run|needs the user/)
   assert.deepEqual(ran, [])
 })

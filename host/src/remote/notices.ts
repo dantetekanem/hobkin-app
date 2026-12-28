@@ -24,8 +24,8 @@ const TOO_LONG = `Nothing was sent: write 1 to ${PHONE_WORDS_MAX} characters for
 const UNREAD = `Nothing was sent: the user has not looked at your last message to the iPhone, and it is less than an hour old. ${SAY_IT}`
 const TOO_MANY = `Nothing was sent: the iPhone got six messages from this Mac in the last hour, the most there may be. ${SAY_IT}`
 const SENT = "Apple has it for the user's iPhone. Say the same in your answer."
-const HELD = 'The user is at the Mac, so nothing went to the iPhone. hobkin sends it there if they leave before they have seen this conversation. Say the same in your answer.'
-const LATER = 'Apple cannot be reached now. hobkin keeps the message and tries again. Say the same in your answer.'
+const HELD = 'The user is at the Mac, so nothing went to the iPhone. Hobkin sends it there if they leave before they have seen this conversation. Say the same in your answer.'
+const LATER = 'Apple cannot be reached now. Hobkin keeps the message and tries again. Say the same in your answer.'
 
 /** A message that went out within the last hour. */
 interface Sent { agent: string; at: number; isRead: boolean }
@@ -35,7 +35,7 @@ export interface PhoneNoticesOptions {
   file: () => string
   /** Whether this Mac's screen is unlocked, and how long nobody touched it: null when it does not say. */
   use: () => Promise<MacUse>
-  /** The phone that takes messages, null for none, and undefined while hobkin does not know yet. */
+  /** The phone that takes messages, null for none, and undefined while Hobkin does not know yet. */
   phone: () => NoticePhone | null | undefined
   /** When the agent's last turn ended, once its conversation has been on this Mac's screen since. Null until then. */
   seenSince: (agent: string) => number | null

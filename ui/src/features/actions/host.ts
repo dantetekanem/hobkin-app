@@ -35,7 +35,7 @@ const GROUPS: [string, ItemKind][] = [
 ]
 
 /**
- * What a learning proposal offers, in hobkin's words. A proposal about a repo is never asked again for that repo.
+ * What a learning proposal offers, in Hobkin's words. A proposal about a repo is never asked again for that repo.
  */
 const learningChoices = (scope: string) => [
   { value: 'yes', label: 'Yes, plan it' },
@@ -51,10 +51,10 @@ function learningCall(kind: unknown, title: string): string {
   return title
 }
 
-/** hobkin's `work done`: what the step left for the user is cleared, and any branch or PR stays as it is. */
+/** Hobkin's `work done`: what the step left for the user is cleared, and any branch or PR stays as it is. */
 const DONE = { value: 'done', label: 'Mark it done' }
 
-/** A work-mode project proposal (an `asks` entry of kind `proposal`): taken at hobkin's level or skipped, by its slug. */
+/** A work-mode project proposal (an `asks` entry of kind `proposal`): taken at Hobkin's level or skipped, by its slug. */
 const TAKE_SKIP = [
   { value: 'take', label: 'Add to Work mode' },
   { value: 'skip', label: 'Skip project' },
@@ -73,7 +73,7 @@ export function hostRows(snapshot: WireSnapshot): WaitingRow[] {
   const decisions = Array.isArray(snapshot.decisions) ? snapshot.decisions.filter(isDecision) : []
   const rows: WaitingRow[] = waiting(decisions, emptyQueue).map((row) => ({
     ...row,
-    // Answered through hobkin's own decision action, by the id it filed it under.
+    // Answered through Hobkin's own decision action, by the id it filed it under.
     answers: { by: 'decision' as const, id: row.id },
     links: Array.isArray(row.links)
       ? row.links.filter((link) => {
@@ -97,9 +97,9 @@ export function hostRows(snapshot: WireSnapshot): WaitingRow[] {
       const id = `waiting:${group}:${identity === ':' ? index : identity}`
       const from = text(entry.from) || text(entry.project) || text(entry.slug) || 'hobkin'
       const description = text(entry.summary) || text(entry.reason) || text(entry.next)
-      // A learning proposal is a question hobkin answers with its learning action. The rest open where they are handled.
+      // A learning proposal is a question Hobkin answers with its learning action. The rest open where they are handled.
       const proposal = group === 'proposals' && /^[0-9a-f]{6}$/.test(text(entry.id))
-      // A step Work shows no card for would open onto nothing there, so it is cleared here with hobkin's own done.
+      // A step Work shows no card for would open onto nothing there, so it is cleared here with Hobkin's own done.
       const [slug, item] = [text(entry.slug), text(entry.item)]
       const clears = group === 'yours' && Boolean(slug && item) && !inWork.has(`${slug}:${item}`)
       // A work-mode project proposal is answered here, taken or skipped, so it never opens onto Work's hidden panel.
@@ -108,14 +108,14 @@ export function hostRows(snapshot: WireSnapshot): WaitingRow[] {
       const parent = text(entry.path).split('/').filter(Boolean).at(-2)
       const normalized = (value: string) => value.toLowerCase().replace(/[\s_-]+/g, '')
       const detail = projectProposal ? [
-        parent ? `hobkin found this repository in ${parent}.` : 'hobkin found this repository.',
+        parent ? `Hobkin found this repository in ${parent}.` : 'Hobkin found this repository.',
         description && ![slug, from].some((name) => normalized(name) === normalized(description)) ? description : '',
-        'Adding it lets hobkin look for and work on tasks in this repository. Skipping leaves it out of Work mode and leaves its files untouched.',
+        'Adding it lets Hobkin look for and work on tasks in this repository. Skipping leaves it out of Work mode and leaves its files untouched.',
       ].filter(Boolean).join('\n\n') : description
       rows.push({
         id,
         kind: group === 'yours' ? ATTENTION_KINDS.get(text(entry.attentionKind)) ?? 'work' : kind,
-        from,
+        from: from === 'hobkin' && !entry.project && !entry.slug ? 'Hobkin' : from,
         summary,
         at: text(entry.at) || null,
         question: {

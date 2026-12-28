@@ -29,7 +29,7 @@ test('a typed address becomes a page, and words are not searched', () => {
 const shown = (patch: Partial<BrowserShown> = {}): BrowserShown => ({ url: 'https://example.com/', title: 'Example', loading: false, back: false, forward: false, ...patch })
 
 test('the bar shows the page as it is: its address, its title, loading, and whether it can go back or forward', () => {
-  // Before the browser has said anything: hobkin's page, by hobkin's name for it, loading.
+  // Before the browser has said anything: Hobkin's page, by Hobkin's name for it, loading.
   assert.deepEqual(barOf({ url: 'https://hobkin.dev/', title: 'Docs', shown: null, editing: null }), {
     field: 'https://hobkin.dev/', label: 'Docs', loading: true, back: false, forward: false, opens: 'https://hobkin.dev/',
   })
@@ -37,7 +37,7 @@ test('the bar shows the page as it is: its address, its title, loading, and whet
   assert.deepEqual(barOf({ url: 'https://hobkin.dev/', title: 'Docs', shown: shown({ back: true }), editing: null }), {
     field: 'https://example.com/', label: 'Example', loading: false, back: true, forward: false, opens: 'https://example.com/',
   })
-  // A page with no title yet goes by its host; hobkin's name is for hobkin's page only.
+  // A page with no title yet goes by its host; Hobkin's name is for Hobkin's page only.
   assert.equal(barOf({ url: 'https://hobkin.dev/', title: 'Docs', shown: shown({ title: '', loading: true }), editing: null }).label, 'example.com')
   assert.equal(barOf({ url: 'https://hobkin.dev/', title: 'Docs', shown: shown({ url: 'https://hobkin.dev/', title: ' ' }), editing: null }).label, 'Docs')
   // While the user types, the field holds what they typed.
@@ -102,7 +102,7 @@ test('the window tells the native view only what changed, opens it when it first
   await view.sync({ url: 'https://hobkin.dev/', visit: 0, area: { ...area, x: 650, width: 650 } })
   await view.sync({ url: 'https://hobkin.dev/', visit: 0, area: null })
   await view.sync({ url: 'https://hobkin.dev/', visit: 0, area: null })
-  // hobkin shows its page again: the browser goes back to it.
+  // Hobkin shows its page again: the browser goes back to it.
   await view.sync({ url: 'https://hobkin.dev/', visit: 1, area })
   await view.close()
   await view.close()

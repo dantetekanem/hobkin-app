@@ -65,7 +65,7 @@ test('a worker\'s check command is refused and logged', async t => {
   assert.ok(!launcherNode.startsWith(bin), launcherNode);
   assert.equal((await exec('bash', ['-c', 'command -v node'], { env })).stdout.trim(), join(bin, 'node'));
 
-  // `land` runs on hobkin's own Node, so the stand-in for `node` does not stop it either.
+  // `land` runs on Hobkin's own Node, so the stand-in for `node` does not stop it either.
   const landed = await exec('bash', ['-c', 'land api-1 "the users route"'], { env }).catch(error => error);
   assert.equal(landed.code, 2);
   assert.match(landed.stderr, /land runs only in a Ludicrous run/);

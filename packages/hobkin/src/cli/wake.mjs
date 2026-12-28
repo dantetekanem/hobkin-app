@@ -1,6 +1,6 @@
 import { fittedWakes } from './agent-schedules.mjs';
 
-// Turns hobkin starts for the main agent by itself. The user did not write them and Chat does not show them: the agent's answer is what they see.
+// Turns Hobkin starts for the main agent by itself. The user did not write them and Chat does not show them: the agent's answer is what they see.
 const OPENING = '<hobkin-wake>';
 const MOST_TOLD = 5;
 const LONGEST_OUTPUT = 600;
@@ -32,7 +32,7 @@ export const jobsBrief = jobs => brief({ jobs: jobs.map(({ title, cwd, routineId
   title, ...(cwd ? { cwd } : {}), routineId, ...(latestUserNote ? { latestUserNote } : {}), said,
 })) });
 
-/** Messages durable hobkins sent the agent with `hobkin tell`: who sent each, by the id to answer with, the folder it works in, and its words. */
+/** Messages durable Hobkins sent the agent with `hobkin tell`: who sent each, by the id to answer with, the folder it works in, and its words. */
 export const messagesBrief = messages => brief({ messages: messages.map(({ from, title, cwd, text, at }) => ({ from, title, ...(cwd ? { cwd } : {}), text, at })) });
 
 const isScheduledRun = message => message?.role === 'custom' && message.customType === 'scheduled-task' && Boolean(message.details?.result);

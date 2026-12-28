@@ -30,7 +30,7 @@ const projects: Pick<WorkProject, 'slug' | 'kind'>[] = [{ slug: 'storefront', ki
 
 test('a code project\'s change offers Try it and a goal\'s does not', () => {
   assert.equal(offersTryIt({ slug: 'storefront' }, projects), true)
-  // A hobkin older than goals sends no kind: the project is code.
+  // A Hobkin older than goals sends no kind: the project is code.
   assert.equal(offersTryIt({ slug: 'billing-api' }, projects), true)
   assert.equal(offersTryIt({ slug: 'marathon-plan' }, projects), false)
 })

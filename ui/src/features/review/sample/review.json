@@ -1126,6 +1126,6 @@
   ],
   "summary": "While its main agent works, hobkin now says what it is doing in one word, on the row above the input, with how long the turn has run.",
   "notices": [
-    "Sample data. This review was built from hobkin commit 7d02c99. Its spec was written after the fact and its story by hand."
+    "Sample data. This review was built from Hobkin commit 7d02c99. Its spec was written after the fact and its story by hand."
   ]
 }

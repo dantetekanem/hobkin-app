@@ -80,7 +80,7 @@ const COSTS_AGAIN = 'Nothing changed since this review: building it again costs 
 const AGAIN_WITHIN_MS = 10 * 60_000
 /** Why a pull request the background does not watch is not reviewed again by itself: it waits for the user's ask. */
 const PULL_ASKED = 'A pull request is reviewed again when you start its review.'
-/** A hold before an explicit merge that is only hobkin's own read failing, as `explicitPullHolds` says it, with what it could not read. */
+/** A hold before an explicit merge that is only Hobkin's own read failing, as `explicitPullHolds` says it, with what it could not read. */
 const UNREAD = /^(.+) could not be read$/
 /** How long to wait to read a pull request's merge once more, when its code host was still working it out, as right after a push. */
 const MERGE_AGAIN_MS = 5_000
@@ -89,19 +89,19 @@ const MERGE_READ_MS = 15_000
 
 /** What a finished change's card says a yes does, from the Work screen (`011-work`). */
 export interface ChangeCard {
-  /** How its yes lands it: hobkin's `merge`, `mergePr` or `refreshMerge`. */
+  /** How its yes lands it: Hobkin's `merge`, `mergePr` or `refreshMerge`. */
   landing: 'merge' | 'mergePr' | 'refreshMerge'
-  /** What a yes does, in hobkin's words. */
+  /** What a yes does, in Hobkin's words. */
   yes: string
   /** Its branch, when it has one. */
   branch: string | null
   /** Its pull request's address, once one is open. */
   pr: string | null
-  /** What hobkin's own scored review gave it. Missing or null when it has none, or the host is older. */
+  /** What Hobkin's own scored review gave it. Missing or null when it has none, or the host is older. */
   scores?: ChangeScores | null
-  /** The same scores as a review's ratings, by hobkin, with what is missing and the commit they were made at (spec 058). */
+  /** The same scores as a review's ratings, by Hobkin, with what is missing and the commit they were made at (spec 058). */
   hobkinNeeds?: ReviewNeeds | null
-  /** Where its branch stands against the branch it merges into, as hobkin's survey has it. */
+  /** Where its branch stands against the branch it merges into, as Hobkin's survey has it. */
   code?: ReviewStatus['code']
   stack?: StackPlace | null
 }
@@ -127,11 +127,11 @@ export interface ReviewsOptions {
   learning?: Pick<ReviewLearning, 'record' | 'forget'>
   store: ReviewStore
   sources: { change: ReviewSource; pull: ReviewSource }
-  /** hobkin's work actions, for a verdict on a finished change. Throws with the reason while hobkin is not open. */
+  /** Hobkin's work actions, for a verdict on a finished change. Throws with the reason while Hobkin is not open. */
   work: () => { workAction(action: string, slug?: unknown, value?: unknown, extra?: unknown): Promise<unknown> }
   /** Registered Work repository (null for a project without one; undefined for an unknown project). */
   projectRepository?: (slug: string) => string | null | undefined
-  /** The card of a finished change, or null when hobkin no longer lists it. */
+  /** The card of a finished change, or null when Hobkin no longer lists it. */
   card: (slug: string, item: string) => ChangeCard | null
   /** gh, for a verdict on a pull request. A host given none posts nothing. */
   gh?: GhCall
@@ -148,7 +148,7 @@ export interface ReviewsOptions {
   checksOut?: (target: ReviewTarget) => boolean
   /** The code hosts the home names besides GitHub, by name and web address, as the window learns them. */
   namedHosts?: () => NamedCodeHost[]
-  /** How a named code host merges, and deletes a branch, as the code host file says. Null where hobkin has no way there. */
+  /** How a named code host merges, and deletes a branch, as the code host file says. Null where Hobkin has no way there. */
   hostWays?: (target: PullTarget) => HostWays | null
   /** Who a pull request is from, by its author and description, with links to their profiles. */
   peopleOf?: (target: PullTarget, facts: { author: string | null; description: string }) => Promise<ReviewPeople>
@@ -158,7 +158,7 @@ export interface ReviewsOptions {
   head?: (target: ReviewTarget) => string | null
   explicitMerge?: (target: ReviewTarget, head: string) => boolean
   /**
-   * Whether a pull request is one a change of hobkin's opened, wherever that change stands: its review is that change's,
+   * Whether a pull request is one a change of Hobkin's opened, wherever that change stands: its review is that change's,
    * so the background never prepares it by itself. Null when it cannot tell now. A host given none prepares any.
    */
   ownPull?: (target: PullTarget) => boolean | null
@@ -192,8 +192,8 @@ export interface ReviewsOptions {
   /** What a review is about before its file can say: a finished change's title and project, as the Work screen has them. */
   describe?: (target: ReviewTarget) => { title: string; project: string } | null
   /**
-   * Where a finished change stands in hobkin's own records after a yes: merged, being brought up to date to merge, or
-   * neither (null). A change hobkin no longer lists as finished may simply be merged, which is no error.
+   * Where a finished change stands in Hobkin's own records after a yes: merged, being brought up to date to merge, or
+   * neither (null). A change Hobkin no longer lists as finished may simply be merged, which is no error.
    */
   landing?: (target: ChangeTarget) => ReviewLanding | null
   /**
@@ -204,7 +204,7 @@ export interface ReviewsOptions {
   /** The current candidate checkout, not a potentially dirty destination. */
   candidateGap?: (target: ChangeTarget, head: string) => Promise<string | null>
   /**
-   * Where hobkin's own work on a finished change stands, for what hobkin does when its AI review says risky to deploy
+   * Where Hobkin's own work on a finished change stands, for what Hobkin does when its AI review says risky to deploy
    * (A37 to A39): back at work, finished at a commit with what its run left for the user, or over, and why work mode
    * starts nothing on its project now. A host given none sends no agent back by itself.
    */
@@ -213,11 +213,11 @@ export interface ReviewsOptions {
   keepCurrent?: () => number | null | undefined
   /** The tries to get all five ratings, as the YOLO rules say (spec 063): what a row says it is "of" when a review rates again. Three when it says nothing. */
   ratingTries?: () => number | undefined
-  /** Hears a finished change's ratings made at the commit the change is at, once each time they are read: the bridge to hobkin decides what goes (spec 063). */
+  /** Hears a finished change's ratings made at the commit the change is at, once each time they are read: the bridge to Hobkin decides what goes (spec 063). */
   graded?: (target: ChangeTarget, head: string, needs: ReviewNeeds) => void
   /** Withdraws previously recorded grades when a review becomes unrated or loses eligibility (for example after CI revocation). */
   withdrawGrade?: (target: ChangeTarget, head: string, base: string) => void
-  /** Whether an agent works on a change again, as hobkin's items say: its waiting review is dropped, and its row says why. */
+  /** Whether an agent works on a change again, as Hobkin's items say: its waiting review is dropped, and its row says why. */
   backAtWork?: (target: ChangeTarget) => boolean
   /** When a change at a commit finished, as an ISO time, or null while that is not known: the line's clock for it. */
   finishedAt?: (target: ChangeTarget, head: string | null) => string | null
@@ -226,12 +226,12 @@ export interface ReviewsOptions {
    * instead of building it again. A host given none builds it again, as before.
    */
   carry?: (target: ChangeTarget, head: string) => Promise<Carried>
-  /** Whether hobkin closed a change without a merge, or no longer has it (spec 058): its review leaves the list. */
+  /** Whether Hobkin closed a change without a merge, or no longer has it (spec 058): its review leaves the list. */
   closed?: (target: ChangeTarget) => boolean
 }
 
 /**
- * The reviews' own agents (086-review-rework), as the discuss commands keep them: which hobkin is a review's agent and
+ * The reviews' own agents (086-review-rework), as the discuss commands keep them: which Hobkin is a review's agent and
  * whether it has ended, and the way to end it.
  */
 export interface ReviewAgents {
@@ -244,7 +244,7 @@ export interface ReviewAgents {
 /** A pull request, as a review target. */
 type PullTarget = Extract<ReviewTarget, { kind: 'pull' }>
 
-/** A finished hobkin change, as a review target. */
+/** A finished Hobkin change, as a review target. */
 type ChangeTarget = Extract<ReviewTarget, { kind: 'change' }>
 
 interface Job {
@@ -271,7 +271,7 @@ type MergeMethod = 'squash' | 'merge' | 'rebase'
 /** What approve and merge does to a pull request: the review it posts first, if any, and how it merges. */
 /** How a named code host lands and closes the user's pull requests, its own way (spec 048, entry 26). */
 export interface HostWays {
-  /** Whether hobkin may merge there. */
+  /** Whether Hobkin may merge there. */
   merge: boolean
   /** The comment that asks the host to merge, and what it does once that is posted. Null when the file names none. */
   mergeBy: { comment: string; after?: string } | null
@@ -335,9 +335,9 @@ interface Discard {
   comment: string | null
   /** For `discard-branch` on a pull request: its head branch, deleted on GitHub once it is closed, only while it is still at `sha`. */
   branch?: PullBranch
-  /** For `discard-branch` on a finished change: what hobkin said deleting its branch takes, which it deletes once it took the no. */
+  /** For `discard-branch` on a finished change: what Hobkin said deleting its branch takes, which it deletes once it took the no. */
   deletes?: BranchPlan
-  /** For a finished change: whether hobkin takes the no. False once hobkin is done with it, when it only leaves the list. */
+  /** For a finished change: whether Hobkin takes the no. False once Hobkin is done with it, when it only leaves the list. */
   declines?: boolean
 }
 
@@ -358,19 +358,19 @@ const DELETE_REF =
   'mutation($repo: ID!, $name: GitRefname!, $before: GitObjectID!) { updateRefs(input: { repositoryId: $repo, refUpdates: [{ name: $name, beforeOid: $before, afterOid: "0000000000000000000000000000000000000000", force: true }] }) { clientMutationId } }'
 
 /**
- * What deleting a finished change's own branch takes, as hobkin reads it (`deleteBranch` with `look`): the branch, where it
+ * What deleting a finished change's own branch takes, as Hobkin reads it (`deleteBranch` with `look`): the branch, where it
  * is on this Mac and on origin, the worktree that goes with it and what git ignores in that worktree, and how many commits
- * no other branch or tag on this Mac holds, or null when git cannot say. hobkin deletes it only when told exactly this again.
+ * no other branch or tag on this Mac holds, or null when git cannot say. Hobkin deletes it only when told exactly this again.
  */
 interface BranchPlan {
   branch: string
   here: string | null
   remote: { name: string; url: string; sha: string } | null
   worktree: string | null
-  /** The files and folders git ignores in the worktree, such as `.env` or `build/`. An older hobkin says nothing of them. */
+  /** The files and folders git ignores in the worktree, such as `.env` or `build/`. An older Hobkin says nothing of them. */
   ignored?: string[]
   lost: number | null
-  /** The other unfinished items that work on the branch too, which hobkin drops with it. None when it names none. */
+  /** The other unfinished items that work on the branch too, which Hobkin drops with it. None when it names none. */
   sharing?: { id: string; title: string }[]
 }
 
@@ -448,7 +448,7 @@ async function pullAuthorship(target: PullTarget, api: HostApi): Promise<PullAut
   }
 }
 
-/** What a review is about when neither a run nor hobkin nor the home can say: the target's own names. */
+/** What a review is about when neither a run nor Hobkin nor the home can say: the target's own names. */
 const aboutFromTarget = (target: ReviewTarget) =>
   target.kind === 'change' ? { title: target.item, project: target.slug } : { title: `#${target.number}`, project: `${target.owner}/${target.repo}` }
 
@@ -537,7 +537,7 @@ export const GRAPH_RULES = 4
 /** Every review the host has prepared or is preparing, and what to do with them. */
 /**
  * What a preview says of where the comments went: how many moved onto the lines they are about, and how many of those
- * hobkin placed and worded; and how many are about code the host does not show, which go in the review's words.
+ * Hobkin placed and worded; and how many are about code the host does not show, which go in the review's words.
  */
 function placementWords(where: string, comments: number, placed: readonly PlacedComment[]): string[] {
   const moved = placed.filter((each) => each.by != null).length
@@ -547,7 +547,7 @@ function placementWords(where: string, comments: number, placed: readonly Placed
   if (moved) {
     const which = moved === 1 ? 'One comment' : `${moved} comments`
     const goes = moved === 1 ? 'goes on the line it is about' : 'go on the lines they are about'
-    const byHobkin = !worded ? '' : worded === moved ? ', placed and worded by hobkin' : `, ${worded} of them placed and worded by hobkin`
+    const byHobkin = !worded ? '' : worded === moved ? ', placed and worded by Hobkin' : `, ${worded} of them placed and worded by Hobkin`
     said.push(`${which} not on a line ${where} shows ${goes}${byHobkin}.`)
   }
   if (left) {
@@ -603,7 +603,7 @@ export class Reviews {
   private latestWatch: readonly Watched[] = []
   private watchLimit = 3
   private retryWhenFree = false
-  /** The finished changes the background was last handed: those hobkin lists on Work. */
+  /** The finished changes the background was last handed: those Hobkin lists on Work. */
   private finished = new Set<string>()
   /** Each repository's line, worked out again each time the background is handed the finished changes (spec 058). */
   private line: Line = { current: new Set(), waits: new Map() }
@@ -637,9 +637,9 @@ export class Reviews {
   private readonly lookedStart = new Map<string, { head: string; start: string; stale: boolean; empty?: boolean; historical?: ReviewStatus['historical'] }>()
   /** Who wrote each pull request a finished change opened, by the pull request's review name, once its host has been asked. */
   private readonly openedPullAuthorship = new Map<string, Promise<PullAuthorship>>()
-  /** How many notes hobkin has written, so two in the same millisecond still have their own ids. */
+  /** How many notes Hobkin has written, so two in the same millisecond still have their own ids. */
   private written = 0
-  /** The reviews someone asked for, by the window or by hobkin, as against what the background prepares by itself. */
+  /** The reviews someone asked for, by the window or by Hobkin, as against what the background prepares by itself. */
   private sweeping = false
   private sweptAt = Number.NEGATIVE_INFINITY
   private readonly asked = new Set<string>()
@@ -670,7 +670,7 @@ export class Reviews {
   private readonly shownDiffs = new Map<string, Promise<Commentable | null>>()
   /** Where the placing agent put each set of comments at a commit, so a confirmation and its yes post the same. */
   private readonly placings = new Map<string, Promise<Map<string, { place: PlacedComment['place']; body: string }>>>()
-  /** What hobkin is doing about a risky answer on each change, while it asks hobkin: one at a time for a change. */
+  /** What Hobkin is doing about a risky answer on each change, while it asks Hobkin: one at a time for a change. */
   private readonly settling = new Map<string, Promise<'done' | 'later'>>()
   /** The commit each finished change was last looked at for a risky answer, and when: done looks are not repeated, others after a minute. */
   private readonly riskLooked = new Map<string, { head: string; at: number }>()
@@ -748,18 +748,18 @@ export class Reviews {
     return { state: 'queued', ...shared, percent: 0, eta: null, now: run.lines.at(-1)?.text ?? 'Waiting for its turn.', steps: pendingSteps() }
   }
 
-  /** Where hobkin's own work on a finished change stands, or null for a pull request, a host that cannot say, or a read that failed. */
+  /** Where Hobkin's own work on a finished change stands, or null for a pull request, a host that cannot say, or a read that failed. */
   private ownWorkOf(target: ReviewTarget): RiskWork | null {
     if (target.kind !== 'change' || !this.options.ownWork) return null
     try {
       return this.options.ownWork(target)
     } catch (error) {
-      this.options.log?.(`Review ${reviewIdOf(target)} could not read hobkin's work on it: ${messageOf(error)}`)
+      this.options.log?.(`Review ${reviewIdOf(target)} could not read Hobkin's work on it: ${messageOf(error)}`)
       return null
     }
   }
 
-  /** A ready answer of risky to deploy on hobkin's own change, with what hobkin does about it (A39). Anything else as it is. */
+  /** A ready answer of risky to deploy on Hobkin's own change, with what Hobkin does about it (A39). Anything else as it is. */
   private withFix(target: ReviewTarget, known: AssessmentStatus): AssessmentStatus {
     if (known.state !== 'ready' || !known.summary || !known.head || deployOf(known.summary) !== 'risky') return known
     const work = this.ownWorkOf(target)
@@ -768,11 +768,11 @@ export class Reviews {
   }
 
   /**
-   * Sends hobkin's agent back to its own finished change whose AI review at the commit its card is at says risky to
-   * deploy, with what the review found, or leaves the change to the user once hobkin has done what it may (A37, A38).
+   * Sends Hobkin's agent back to its own finished change whose AI review at the commit its card is at says risky to
+   * deploy, with what the review found, or leaves the change to the user once Hobkin has done what it may (A37, A38).
    * A pull request is never sent back. Called when a review finishes, and by the background as the host publishes its
-   * state, so a restart, a hobkin that was not open and work mode running again each send what waited. One at a time
-   * for a change. Never throws: what hobkin refuses is logged, and tried again later.
+   * state, so a restart, a Hobkin that was not open and work mode running again each send what waited. One at a time
+   * for a change. Never throws: what Hobkin refuses is logged, and tried again later.
    */
   async settleRisk(id: string): Promise<void> {
     await this.riskTurn(id)
@@ -825,7 +825,7 @@ export class Reviews {
         store.saveRiskFix(target, { ...store.riskFix(target), waiting: { head, at, why: step.why, action } })
       }
     } catch (error) {
-      this.options.log?.(`Review ${id}: hobkin did not ${step.do === 'send' ? 'send an agent back to make it safe' : 'leave it to you'}: ${messageOf(error)}`)
+      this.options.log?.(`Review ${id}: Hobkin did not ${step.do === 'send' ? 'send an agent back to make it safe' : 'leave it to you'}: ${messageOf(error)}`)
       return 'later'
     }
     this.notify()
@@ -834,7 +834,7 @@ export class Reviews {
 
   /**
    * The background's look at the risky answers of the finished changes on Work: each change once for each commit its
-   * card is at, and again a minute later while something stopped it, as hobkin not being open or work mode starting
+   * card is at, and again a minute later while something stopped it, as Hobkin not being open or work mode starting
    * nothing. A change that leaves Work, as when an agent goes back to it, is looked at afresh when it comes back.
    */
   private watchRisk(wanted: readonly Watched[]) {
@@ -871,7 +871,7 @@ export class Reviews {
     }
   }
 
-  /** The user gave a verdict on this commit of hobkin's own change: hobkin sends no agent back to it by itself (A37). */
+  /** The user gave a verdict on this commit of Hobkin's own change: Hobkin sends no agent back to it by itself (A37). */
   private answered(target: ReviewTarget, head: string) {
     if (target.kind !== 'change') return
     const record = this.options.store.riskFix(target)
@@ -977,7 +977,7 @@ export class Reviews {
   }
 
   /**
-   * Whether the background will start this finished change's review when its turn comes: hobkin lists it as finished,
+   * Whether the background will start this finished change's review when its turn comes: Hobkin lists it as finished,
    * nothing is under way for it, the background has not looked at it at this commit yet, and nothing ran there, or what
    * ran was cut short. A review the user stopped or removed at this commit is looked at already, so it does not wait.
    */
@@ -993,7 +993,7 @@ export class Reviews {
   }
 
   /**
-   * Whether there is nothing left to review: a finished change hobkin's records say merged, or a pull request the home
+   * Whether there is nothing left to review: a finished change Hobkin's records say merged, or a pull request the home
    * marks closed, because it merged or closed on its host or on the user's yes. No AI review is queued for one.
    */
   private closedOn(target: ReviewTarget): boolean {
@@ -1046,7 +1046,7 @@ export class Reviews {
     if (retired) this.notify()
   }
 
-  /** Where a finished change stands after a yes, as hobkin's records say. Null for a pull request, or when nothing was said yet. */
+  /** Where a finished change stands after a yes, as Hobkin's records say. Null for a pull request, or when nothing was said yet. */
   private landingOf(target: ReviewTarget): ReviewLanding | null {
     if (target.kind !== 'change' || !this.options.landing) return null
     try {
@@ -1072,7 +1072,7 @@ export class Reviews {
       const status = this.status(id)
       // What merged or was discarded on the user's yes is done: it is kept in the home, notes and all, and is no longer listed.
       if (status.landing?.state === 'merged' || this.options.store.landedAt(target)) return []
-      // So is a change hobkin closed or no longer has, once it is no finished change any more.
+      // So is a change Hobkin closed or no longer has, once it is no finished change any more.
       if (target.kind === 'change' && !this.finished.has(id) && this.isClosed(target)) return []
       const kept = stored.get(id)
       const head = status.head ?? kept?.change?.head ?? null
@@ -1223,7 +1223,7 @@ export class Reviews {
       // A pull request's merge is read with it, so its review says whether it conflicts or is behind, and how its CI
       // stands, before any press; and a review made while its CI was still to come reads its checks again.
       const merging = target.kind === 'pull' ? Promise.all([this.lookMerge(id, target), this.lookChecks(target, head, target)]) : null
-      // hobkin's own change whose branch has a pull request reads its CI there too, for which tests ran (spec 087).
+      // Hobkin's own change whose branch has a pull request reads its CI there too, for which tests ran (spec 087).
       const linked = target.kind === 'change' ? targetOfReviewId(this.options.card(target.slug, target.item)?.pr ?? '') : null
       if (target.kind === 'change' && linked?.kind === 'pull') void this.lookChecks(target, head, linked)
       this.lookCi(id, target, head, target.kind === 'pull' ? target : linked?.kind === 'pull' ? linked : null)
@@ -1295,7 +1295,7 @@ export class Reviews {
 
   /**
    * A review whose finished change review at this commit was made while its CI was still to come: its hosted checks are
-   * read again on a look, through `ci`, the pull request (a pull request's own, or the one hobkin's change opened),
+   * read again on a look, through `ci`, the pull request (a pull request's own, or the one Hobkin's change opened),
    * unless its review runs now, and the review takes them once they settled or new ones came in, with no model asked.
    * The window hears of it then.
    */
@@ -1415,7 +1415,7 @@ export class Reviews {
    * Prepares a review in the background, and answers at once with how it stands. A review already prepared for the
    * change's commit is used without a run, and one already under way is joined. A ready review stays ready, and opens,
    * while a newer one is prepared. `refresh` prepares it again even for the same commit. `asked` says someone asked
-   * for it, the window or hobkin, so hobkin says in its chat when a pull request's review they asked for is ready.
+   * for it, the window or Hobkin, so Hobkin says in its chat when a pull request's review they asked for is ready.
    * `changeReview: false` asks for the graph and its files alone, which ask no model, as the window's code look does
    * (spec 071): the change review starts only on an ask for it, later or while that graph waits or is drawn.
    */
@@ -1425,7 +1425,7 @@ export class Reviews {
     if (this.removing.has(id)) return now
     // Merged, or closed on its host: there is nothing left to review, and its status says so.
     if (this.closedOn(target) || this.mergeOrdered(target, head ?? now.head)) return now
-    // hobkin's agent asks as the background does (spec 058): in the line, or it hears why.
+    // Hobkin's agent asks as the background does (spec 058): in the line, or it hears why.
     if (byAgent) {
       const seen = this.observationFor(target)
       if (seen && seen.quietUntil > this.now()) return { ...now, turn: { ahead: 0, why: 'Waiting ten minutes after the latest push.' } }
@@ -1924,7 +1924,7 @@ export class Reviews {
 
   /**
    * Keeps the reviewer's notes in the home, sent or not, so they come back after a restart. The window's log is laid
-   * over what the home has, so a note hobkin left that the window has not seen yet stays, and one the window removed goes.
+   * over what the home has, so a note Hobkin left that the window has not seen yet stays, and one the window removed goes.
    */
   saveNotes(id: string, notes: ReviewNotes, head?: string, snapshot?: string, layer?: string): void {
     const target = this.target(id)
@@ -2130,7 +2130,7 @@ export class Reviews {
   }
 
   /**
-   * A note hobkin leaves on a review, signed as hobkin: on a node, on a wire, or on a step. It is taken on the step
+   * A note Hobkin leaves on a review, signed as Hobkin: on a node, on a wire, or on a step. It is taken on the step
    * that shows what it is about, so it reads in the story where the reviewer meets it.
    */
   note(id: string, { intent, text, step, node, wire }: { intent: NoteIntent; text: string; step?: number; node?: string; wire?: string }): Note {
@@ -2452,7 +2452,7 @@ export class Reviews {
           const discard: Discard = { pull, comment }
           return { review, card: null, discard, preview: { verdict, lines: [...closing, 'Its branch stays.'], confirm: token('discard', comment) } }
         }
-        if (target.host && !this.options.hostWays?.(target)) throw new Unavailable(`${target.host} gives hobkin no way to delete a branch there, so Remove closes the pull request and keeps the branch.`)
+        if (target.host && !this.options.hostWays?.(target)) throw new Unavailable(`${target.host} gives Hobkin no way to delete a branch there, so Remove closes the pull request and keeps the branch.`)
         // The branch as its host has it now, commit and all: one that gains a commit after this is not the one shown.
         const branch = await this.pullHead(target)
         const lines = target.host
@@ -2514,10 +2514,10 @@ export class Reviews {
       // With no finished card, a decline applies only to work still under way. Otherwise only remove the review.
       const refreshing = landing?.state === 'refreshing'
       const declines = card != null || refreshing || this.ownWorkOf(target)?.at === 'working'
-      // hobkin says what deleting the branch takes, and refuses there, before anything is done, when it is not one to delete.
+      // Hobkin says what deleting the branch takes, and refuses there, before anything is done, when it is not one to delete.
       const deletes = verdict === 'discard-branch' ? await this.branchPlan(target) : null
       const lines = [
-        declines ? 'Say no to this change. hobkin does not work on it again, and learns from the no.' : 'hobkin is done with this change already, so it only leaves this list.',
+        declines ? 'Say no to this change. Hobkin does not work on it again, and learns from the no.' : 'Hobkin is done with this change already, so it only leaves this list.',
         ...(declines && refreshing ? ['The update is not approval to merge.'] : []),
         ...(pr ? [`Close its pull request on GitHub without merging it, as you: ${pr}`] : []),
         ...(deletes ? deletionLines(deletes) : ['Its branch stays.']),
@@ -2525,7 +2525,7 @@ export class Reviews {
       const discard: Discard = { pull: pr && place ? { ...place, named: pr } : null, comment: null, declines, ...(deletes ? { deletes } : {}) }
       return { review, card, discard, preview: { verdict, lines, confirm: deletes ? token('discard-branch', pr, declines, deletes) : token('discard', pr, declines) } }
     }
-    if (!card) throw new Unavailable('hobkin no longer lists this change as finished.')
+    if (!card) throw new Unavailable('Hobkin no longer lists this change as finished.')
     if (verdict === 'comment') throw new Unavailable('A finished change has nobody to comment to. Approve it, approve and merge it, or ask for changes.')
     if (verdict === 'approve') {
       const publication = await this.publication(target.slug, card, prepared, meta?.producerVersion)
@@ -2554,7 +2554,7 @@ export class Reviews {
     }
     const note = askForChanges(review, notes, summary, suggestions)
     if (!note) throw new Unavailable('There is nothing to talk over yet. Write a comment, or a question to discuss with D.')
-    return { review, card, feedback, preview: { verdict, lines: ["hobkin's agent goes back to this change with your notes:"], note, confirm: token(note) } }
+    return { review, card, feedback, preview: { verdict, lines: ["Hobkin's agent goes back to this change with your notes:"], note, confirm: token(note) } }
   }
 
   private rememberMerge(id: string, merge: PullMerge) {
@@ -2578,7 +2578,7 @@ export class Reviews {
     const line = 'Skip the queued or running native AI review; verify required checks before merging.'
     if (target.kind === 'change') {
       const card = this.options.card(target.slug, target.item)
-      if (!card) throw new Unavailable('hobkin no longer lists this change as finished.')
+      if (!card) throw new Unavailable('Hobkin no longer lists this change as finished.')
       const current = await this.options.sources.change.head(target)
       if (!current || (head && head !== current) || !this.options.merging) throw new Unavailable('The exact head of this change is not available.')
       const gap = await this.options.candidateGap?.(target, current)
@@ -2598,7 +2598,7 @@ export class Reviews {
 
   /**
    * What holds an explicit merge of a pull request on GitHub back, read now with one `gh pr view` and the same checks the
-   * yes makes: the code host's own reason, as conflicts or required checks that have not passed, in `held`. What hobkin
+   * yes makes: the code host's own reason, as conflicts or required checks that have not passed, in `held`. What Hobkin
    * could not read of it holds nothing back: `unread` says what, and GitHub, which enforces its own rules, decides then.
    * A draft is made ready at the yes and checked then, so before that `draft` says so and nothing is checked.
    */
@@ -2625,12 +2625,12 @@ export class Reviews {
     return { held: said && !unread ? said : null, unread, draft: false }
   }
 
-  /** At the first press of approve and merge on GitHub: refused with the code host's reason, or what hobkin could not read of it as advice. */
+  /** At the first press of approve and merge on GitHub: refused with the code host's reason, or what Hobkin could not read of it as advice. */
   private async mergeAdvice(target: PullTarget, merge: Pick<Merge, 'head' | 'base'>): Promise<string[]> {
     if (!this.options.gh) return []
     const { held, unread } = await this.mergeHold(this.options.gh, target, merge)
     if (held) throw new Unavailable(held)
-    return unread ? [`hobkin could not read ${unread}, so GitHub's own rules decide the merge.`] : []
+    return unread ? [`Hobkin could not read ${unread}, so GitHub's own rules decide the merge.`] : []
   }
 
   /**
@@ -2654,8 +2654,8 @@ export class Reviews {
     const host = target.host!
     const ways = this.options.hostWays?.(target)
     const api = this.apiFor(target)
-    if (!ways?.merge || !api) throw new Unavailable(`hobkin may not merge on ${host}, as its code host file says.`)
-    if (!ways.mergeBy) throw new Unavailable(`${host} has no merge entry in the code host file, so hobkin does not know how to ask it to merge. Name its merge comment there.`)
+    if (!ways?.merge || !api) throw new Unavailable(`Hobkin may not merge on ${host}, as its code host file says.`)
+    if (!ways.mergeBy) throw new Unavailable(`${host} has no merge entry in the code host file, so Hobkin does not know how to ask it to merge. Name its merge comment there.`)
     const read = async <Value>(path: string) => JSON.parse(await api({ path })) as Value
     const repo = `repos/${target.owner}/${target.repo}`
     type Pull = {
@@ -2754,7 +2754,7 @@ export class Reviews {
     return { ref, sha, ...(target.host ? {} : { repo: settings.node_id }) }
   }
 
-  /** What hobkin says deleting a finished change's own branch takes, read and never changed. Its refusal comes back as it is. */
+  /** What Hobkin says deleting a finished change's own branch takes, read and never changed. Its refusal comes back as it is. */
   private async branchPlan(target: ChangeTarget): Promise<BranchPlan> {
     let answer: unknown
     try {
@@ -2763,7 +2763,7 @@ export class Reviews {
       throw new Unavailable(messageOf(error))
     }
     const plan = (answer as { plan?: BranchPlan } | null)?.plan
-    if (!plan || typeof plan.branch !== 'string') throw new Unavailable('hobkin did not say what deleting its branch takes, so nothing is deleted.')
+    if (!plan || typeof plan.branch !== 'string') throw new Unavailable('Hobkin did not say what deleting its branch takes, so nothing is deleted.')
     return plan
   }
 
@@ -2818,7 +2818,7 @@ export class Reviews {
   /**
    * Does a verdict the user confirmed: only when `confirm` is the token of exactly what they were shown, and `head`,
    * when given, the commit of the review they were shown. A pull request gets one GitHub review through gh, and
-   * approve and merge merges it too; a finished change gets one of hobkin's own work actions.
+   * approve and merge merges it too; a finished change gets one of Hobkin's own work actions.
    */
   async verdict(id: string, verdict: Verdict, summary: string, confirm: string, head?: string, exact = false, selection: VerdictSelection = {}): Promise<{ message: string }> {
     // One verdict at a time on a review, from however many windows: the same yes again joins the one under way.
@@ -2963,11 +2963,11 @@ export class Reviews {
           await ghText(this.options.gh, ['pr', 'ready', url])
         }
         if (!this.options.gh) throw new Unavailable('GitHub required checks cannot be verified.')
-        // What GitHub reports holds the merge back, checked once more now; what hobkin could not read of it does not.
+        // What GitHub reports holds the merge back, checked once more now; what Hobkin could not read of it does not.
         // GitHub, which enforces its own rules, decides the merge then, and the user is told.
         const { held, unread } = await this.mergeHold(this.options.gh, target, merge)
         if (held) throw new Unavailable(held)
-        const advice = unread ? ` hobkin could not read ${unread}, so GitHub's own rules decided the merge.` : ''
+        const advice = unread ? ` Hobkin could not read ${unread}, so GitHub's own rules decided the merge.` : ''
         if ((await readHead()).draft) throw new Unavailable('GitHub still reports this pull request as a draft.')
         // A merge that failed after its review went is tried again with that same yes: the review does not go twice.
         const posted = merge.post && !this.posted.has(confirm) ? await post(merge.post) : null
@@ -3046,10 +3046,10 @@ export class Reviews {
 
   /**
    * The no the user confirmed. A pull request is closed on GitHub without merging, first, so a no never leaves one open
-   * behind it. A finished change then gets hobkin's own no, the one its card gives. With `discard-branch` the branch goes
-   * last: a pull request's head branch on GitHub, or the change's own branch, which hobkin deletes exactly as it was shown.
+   * behind it. A finished change then gets Hobkin's own no, the one its card gives. With `discard-branch` the branch goes
+   * last: a pull request's head branch on GitHub, or the change's own branch, which Hobkin deletes exactly as it was shown.
    * A step that fails says what was already done and stops there. Once the no went, the review leaves the list and is
-   * kept in the home, as a merged one is, with the notes written on it. A change hobkin is done with gets no no: it only
+   * kept in the home, as a merged one is, with the notes written on it. A change Hobkin is done with gets no no: it only
    * leaves the list. `remove` is what deletes a review.
    */
   private async discarded(id: string, target: ReviewTarget, { pull, comment, branch, deletes, declines = true }: Discard): Promise<{ message: string }> {
@@ -3079,14 +3079,14 @@ export class Reviews {
         try {
           answer = await this.options.work().workAction('decline', target.slug, target.item)
         } catch (error) {
-          if (closed) throw new Error(`Its pull request was closed on GitHub, but hobkin did not take the no: ${messageOf(error)}`)
+          if (closed) throw new Error(`Its pull request was closed on GitHub, but Hobkin did not take the no: ${messageOf(error)}`)
           throw error
         }
         const no = String((answer as { message?: unknown } | null)?.message ?? 'Said no to it.')
         said = closed ? `${no} ${closed}` : no
-      } else said = 'hobkin was done with this change already, so it only left the list.'
+      } else said = 'Hobkin was done with this change already, so it only left the list.'
       if (deletes) {
-        const done = !declines ? 'It left the list' : closed ? `${closed} hobkin took the no` : 'hobkin took the no'
+        const done = !declines ? 'It left the list' : closed ? `${closed} Hobkin took the no` : 'Hobkin took the no'
         try {
           const gone = await this.options.work().workAction('deleteBranch', target.slug, target.item, { expect: deletes })
           said = `${done}. ${String((gone as { message?: unknown } | null)?.message ?? `Deleted ${deletes.branch}.`)}`
@@ -3107,7 +3107,7 @@ export class Reviews {
   private async deleteHeadBranch(target: ReviewTarget, { ref, sha, repo }: PullBranch): Promise<void> {
     if (target.kind === 'pull' && target.host) {
       const ways = this.options.hostWays?.(target)
-      if (!ways) throw new Unavailable(`${target.host} gives hobkin no way to delete a branch there.`)
+      if (!ways) throw new Unavailable(`${target.host} gives Hobkin no way to delete a branch there.`)
       return ways.deleteBranch(ref, sha)
     }
     const { gh } = this.options
@@ -3336,7 +3336,7 @@ export class Reviews {
         if (!target) return []
         // A pull request the workload names waits in its repository's line, as a change does.
         if (target.kind === 'pull') {
-          // One of hobkin's own, or one hobkin cannot tell yet, is never built by itself, so it takes no place.
+          // One of Hobkin's own, or one Hobkin cannot tell yet, is never built by itself, so it takes no place.
           if (this.options.ownPull && this.options.ownPull(target) !== false) return []
           const name = `${target.owner}/${target.repo}`
           // GitHub's list names its commit; an older list does not, and then it is the one this host last read of it.
@@ -3349,7 +3349,7 @@ export class Reviews {
           return [{ id: entry.id, repo: `pull:${target.host ?? ''}:${name}`, name, reviewed, ...(at ? { at } : {}), ...(failedAt ? { failedAt } : {}) }]
         }
         const refreshing = this.landingOf(target)?.state === 'refreshing'
-        // Its clock is when it finished; hobkin's own time, which any write resets, only while that cannot be read.
+        // Its clock is when it finished; Hobkin's own time, which any write resets, only while that cannot be read.
         const at = this.options.finishedAt?.(target, entry.head ?? null) ?? entry.at
         const reviewed = this.reviewFinished(target, entry.head ?? null)
         const failedAt = this.failedBuild(target, entry.head ?? null)?.at
@@ -3363,7 +3363,7 @@ export class Reviews {
     }
   }
 
-  /** Whether hobkin closed a change or no longer has it, as its items say. One that cannot be read is not. */
+  /** Whether Hobkin closed a change or no longer has it, as its items say. One that cannot be read is not. */
   private isClosed(target: ChangeTarget): boolean {
     try {
       return this.options.closed?.(target) ?? false
@@ -3372,7 +3372,7 @@ export class Reviews {
     }
   }
 
-  /** Whether an agent works on a change again, as hobkin's items say. One that cannot be read is not. */
+  /** Whether an agent works on a change again, as Hobkin's items say. One that cannot be read is not. */
   private isBackAtWork(target: ChangeTarget): boolean {
     try {
       return this.options.backAtWork?.(target) ?? false
@@ -3403,7 +3403,7 @@ export class Reviews {
   }
 
   /**
-   * The user's five questions answered for a review (spec 058): the change review's own at the commit, and hobkin's
+   * The user's five questions answered for a review (spec 058): the change review's own at the commit, and Hobkin's
    * scored run's from the change's card, each saying who made it. Empty when neither rated it.
    */
   private needsOf(target: ReviewTarget, head: string | null, shownAt: string | null, carried?: { from: string }): ReviewNeeds[] {
@@ -3422,7 +3422,7 @@ export class Reviews {
 
   /**
    * Where a review's five ratings stand at the commit the change is at (spec 063): always one of rated, rating now, waiting its
-   * turn, rating again, not rated after the tries, or nothing to rate. The change review's own ratings only; hobkin's scored
+   * turn, rating again, not rated after the tries, or nothing to rate. The change review's own ratings only; Hobkin's scored
    * run's are no rating of this review and are left out.
    */
   private ratingFor(target: ReviewTarget, head: string | null, assessment: AssessmentStatus | undefined, turn: ReviewTurn | undefined, needs: readonly ReviewNeeds[]) {
@@ -3483,7 +3483,7 @@ export class Reviews {
   /**
    * Whether a review is as it would be built again now: ready at the commit its change is at, from the same start, and
    * its change review finished there with a deployment verdict and its tests run. One that gave no verdict, or whose
-   * tests did not run, is hobkin's to fix, so running it again is no second cost to confirm. A host with no change
+   * tests did not run, is Hobkin's to fix, so running it again is no second cost to confirm. A host with no change
    * reviews draws only graphs, which cost nothing to draw again.
    */
   private nothingChangedSince(target: ReviewTarget, status: ReviewStatus): boolean {
@@ -3496,7 +3496,7 @@ export class Reviews {
   }
 
   /**
-   * Why an ask from hobkin's agent is not built now, or undefined when it is: a change or a watched pull request out of
+   * Why an ask from Hobkin's agent is not built now, or undefined when it is: a change or a watched pull request out of
    * its line waits its turn there. One in no line is built.
    */
   private agentWaits(id: string, target: ReviewTarget, now: ReviewStatus): ReviewTurn | undefined {
@@ -3563,8 +3563,8 @@ export class Reviews {
     const unnamed = !this.pullsWithoutHead.has(id)
       ? ''
       : read
-        ? ` ${list} did not say its commit, so the line goes by ${read.slice(0, 7)}, the one hobkin last read.`
-        : ` ${list} did not say its commit, and hobkin has read none of it yet.`
+        ? ` ${list} did not say its commit, so the line goes by ${read.slice(0, 7)}, the one Hobkin last read.`
+        : ` ${list} did not say its commit, and Hobkin has read none of it yet.`
     const untimed = !this.pullsWithoutTimes.has(id)
       ? ''
       : `${unnamed ? ' Nor did it say' : ` ${list} did not say`} when it was opened or pushed, so its wait counts from its last update there.`
@@ -3600,7 +3600,7 @@ export class Reviews {
       if (this.watched.get(id) === version && !failed) return
       // Wait until an update has returned. Closed pulls and commits already ordered for merge do not need preparation.
       if (this.landingOf(target) || this.closedOn(target) || this.mergeOrdered(target, head)) return
-      // A pull request of hobkin's own change is reviewed as that change, never again by itself; one that cannot be told yet waits.
+      // A pull request of Hobkin's own change is reviewed as that change, never again by itself; one that cannot be told yet waits.
       const own = target.kind === 'pull' && this.options.ownPull ? this.options.ownPull(target) : false
       if (own === null) return
       const retargeted = this.startFor(id, head)?.stale === true

@@ -1,5 +1,5 @@
 //! The PATH a release build's host runs with. An app opened from Finder gets the Mac's bare PATH, without Homebrew,
-//! version managers or the user's own folders, and the host hands its PATH to everything it starts: hobkin's agents
+//! version managers or the user's own folders, and the host hands its PATH to everything it starts: Hobkin's agents
 //! run shell commands through it, and work mode starts the `pi` on it. So the host gets the PATH the user's own
 //! terminal has, asked of the user's login shell once per run. A development build is started from a terminal and
 //! keeps the PATH it inherits.

@@ -1,14 +1,14 @@
 /**
- * The canvas panel as the host tells the window: whether it is open and the page it shows. hobkin opens it
+ * The canvas panel as the host tells the window: whether it is open and the page it shows. Hobkin opens it
  * (`canvas.show`) when it has something to show, and closes it (`canvas.close`). See _specs/030-canvas-panel.
  */
 export interface CanvasState {
   open: boolean
   /** The page, or null while closed. Always an http or https address. */
   url: string | null
-  /** What hobkin calls the page, or null. The panel falls back to the page's host. */
+  /** What Hobkin calls the page, or null. The panel falls back to the page's host. */
   title: string | null
-  /** A web page, or a drawing a hobkin wrote, which the host serves at `url`. A host from before drawings sends none: a page. */
+  /** A web page, or a drawing a Hobkin wrote, which the host serves at `url`. A host from before drawings sends none: a page. */
   kind?: CanvasKind
   /** Goes up each time the drawing is replaced, so the frame loads it again. */
   revision?: number
@@ -19,7 +19,7 @@ export type CanvasKind = 'page' | 'drawing'
 
 export const CANVAS_CLOSED: CanvasState = { open: false, url: null, title: null }
 
-/** Whose canvas it is: the main hobkin's, or a durable hobkin's by its id. */
+/** Whose canvas it is: the main Hobkin's, or a durable Hobkin's by its id. */
 export const MAIN_CANVAS = 'main'
 /** The largest drawing, as UTF-8 bytes. */
 export const DRAWING_MAX_BYTES = 2 * 1024 * 1024

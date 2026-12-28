@@ -38,15 +38,15 @@ function liveTurnOf(state: HostState, liveRun: string | null): LiveTurn {
   return entries ? { running: runningExperiment(entries), done: experimentsDone(entries) } : NO_TURN
 }
 
-/** The widget for this hobkin: none on Claude Code or Antigravity, which run no Pi extension, and a running experiment only while it works. */
+/** The widget for this Hobkin: none on Claude Code or Antigravity, which run no Pi extension, and a running experiment only while it works. */
 function faceOf(view: AutoresearchView | null, turn: LiveTurn, hobkin: HobkinSummary | undefined): WidgetFace {
   if (!hobkin || hobkin.engine.kind === 'claude' || hobkin.engine.kind === 'antigravity') return { kind: 'none' }
   return widgetFace(view, hobkin.state === 'working' ? turn.running : null, hobkin)
 }
 
 /**
- * pi-autoresearch's dashboard on a durable hobkin's page, just above its talk box, as pi-autoresearch keeps its widget above
- * Pi's editor (_specs/080-autoresearch). It reads the session in the hobkin's folder (`use-autoresearch.ts`): paused, it
+ * pi-autoresearch's dashboard on a durable Hobkin's page, just above its talk box, as pi-autoresearch keeps its widget above
+ * Pi's editor (_specs/080-autoresearch). It reads the session in the Hobkin's folder (`use-autoresearch.ts`): paused, it
  * says so with Resume, which sends `/autoresearch resume`; on, it shows the runs, baseline, progress and the last runs, or
  * that it waits for its first run; off, it shows nothing. All runs opens every run in place, as `/autoresearch dashboard`
  * opens the fullscreen view in Pi's terminal, and Escape or Fewer runs closes it.

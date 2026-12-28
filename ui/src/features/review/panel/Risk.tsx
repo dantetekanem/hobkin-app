@@ -5,7 +5,7 @@ import { NO_VERDICT, type HeaderBadge, type HeaderFix } from './sidebar.ts'
 
 /**
  * The assessment, when there is no more specific decision. Rated: Risky to
- * deploy or Safe to deploy, Critical beside it when something is, what hobkin does about a risky answer on its own
+ * deploy or Safe to deploy, Critical beside it when something is, what Hobkin does about a risky answer on its own
  * change, and why in a sentence under it. Under way: how far along it is, the badge filling as it goes, and what it is
  * doing. Failed: why, in plain words, and a way to try again. None: "Not reviewed", or "No deployment verdict" with why
  * under it and a way to run the review again. A change that merged says "Merged" beside it, whatever it says.
@@ -88,7 +88,7 @@ export function Risk({ badge, merged, rerun, onOpenAction, hasDecision }: {
             {badge.label}
           </span>
           {landed}
-          {/* hobkin's own review gave no answer, as when its tests could not run: the user may run it again. */}
+          {/* Hobkin's own review gave no answer, as when its tests could not run: the user may run it again. */}
           {badge.label === NO_VERDICT && rerun ? <RunAgain label="Run again" onClick={rerun} /> : null}
         </>
       }
@@ -111,7 +111,7 @@ function RunAgain({ label, onClick }: { label: string; onClick: () => void }) {
 
 const FIX_ICON = { fixing: Wrench, fixed: GitCommitHorizontal, waiting: Hand } as const
 
-/** What hobkin does about a risky answer on its own change, right under the answer: fixing it with the round, fixed in a newer commit, or waiting on the user. */
+/** What Hobkin does about a risky answer on its own change, right under the answer: fixing it with the round, fixed in a newer commit, or waiting on the user. */
 function FixLine({ fix }: { fix: HeaderFix }) {
   const Icon = FIX_ICON[fix.state]
   return (

@@ -106,7 +106,7 @@ export function outwardVerdict({ kind, rules, askCovered }) {
   return askCovered === true ? 'allowed-by-ask' : 'would-block';
 }
 
-// What hobkin adds to a message comes in `<hobkin-…>` blocks, and a turn hobkin starts by itself is one block.
+// What Hobkin adds to a message comes in `<hobkin-…>` blocks, and a turn Hobkin starts by itself is one block.
 const HOBKIN_BLOCK = /<(hobkin-[a-z-]+)>[\s\S]*?<\/\1>/g;
 const ASKS = {
   send: /\b(?:send|email|e-mail|mail|reply|forward)\b/i,

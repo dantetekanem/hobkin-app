@@ -24,10 +24,10 @@ const NO_LINES: readonly string[] = []
 
 /** What the page says it is, and where a memory goes once an agent reads it. */
 const PAGE_LINE =
-  'What hobkin remembers about you and your life, for every agent it runs. An agent that reads a memory sends it to its model provider. A private one reaches only the main chat and your durable hobkins.'
+  'What Hobkin remembers about you and your life, for every agent it runs. An agent that reads a memory sends it to its model provider. A private one reaches only the main chat and your durable Hobkins.'
 
 /**
- * Memory (`057-shared-memory`): everything hobkin remembers for its agents, by kind, with where each memory came from
+ * Memory (`057-shared-memory`): everything Hobkin remembers for its agents, by kind, with where each memory came from
  * and when, a search by words, and Add. A memory is edited in its row, forgotten with Undo, and made private or shared
  * from its menu. The Right now list sits on the page with its own edits. With no host, the sample shows, and its
  * changes stay in this window. This file is the entry the frame mounts, under Settings.
@@ -110,7 +110,7 @@ export function MemoryScreen() {
         <motion.div variants={pieces} initial="enter" animate="center" className={`flex flex-col gap-8 ${SCREEN_COLUMN}`}>
           <Hero>
             <PageHeading title="Memory" line={PAGE_LINE} />
-            {!live ? <p className="mt-2 text-[12.5px] text-muted-foreground">Sample memories, made up. With no hobkin running, a change stays in this window until it reloads.</p> : null}
+            {!live ? <p className="mt-2 text-[12.5px] text-muted-foreground">Sample memories, made up. With no Hobkin running, a change stays in this window until it reloads.</p> : null}
           </Hero>
 
           <Rise>
@@ -143,8 +143,8 @@ export function MemoryScreen() {
 
           <Rise>
             <div className="flex flex-col gap-9">
-              {list === null && !problem ? <Empty>Reading what hobkin remembers.</Empty> : null}
-              {empty ? <Empty>hobkin remembers nothing yet. Tell it in Chat, such as “remember that I live in Lisbon”, or add a memory here.</Empty> : null}
+              {list === null && !problem ? <Empty>Reading what Hobkin remembers.</Empty> : null}
+              {empty ? <Empty>Hobkin remembers nothing yet. Tell it in Chat, such as “remember that I live in Lisbon”, or add a memory here.</Empty> : null}
               {list !== null
                 ? parts.map((part) =>
                     part.key === 'now' ? (
@@ -167,15 +167,15 @@ export function MemoryScreen() {
   )
 }
 
-/** The files hobkin could not read as a memory, named, so a broken one is never silently missing. */
+/** The files Hobkin could not read as a memory, named, so a broken one is never silently missing. */
 function unreadableNotice(unreadable: readonly string[]): string {
   const names = unreadable.slice(0, 5).join(', ')
   const more = unreadable.length > 5 ? ` and ${unreadable.length - 5} more` : ''
   const files = unreadable.length === 1 ? 'one file' : `${unreadable.length} files`
-  return `hobkin could not read ${files} in its memories folder: ${names}${more}.`
+  return `Hobkin could not read ${files} in its memories folder: ${names}${more}.`
 }
 
-/** What the page says above the list, in order: what just went wrong here, why it could not read, and what hobkin could not keep or read. */
+/** What the page says above the list, in order: what just went wrong here, why it could not read, and what Hobkin could not keep or read. */
 function noticesOf(notice: string | null, problem: string | null, list: MemoryList | null): string[] {
   const notices: string[] = []
   if (notice) notices.push(notice)
@@ -264,7 +264,7 @@ function FilterChips({ counts, filter, onFilter }: { counts: MemoryCounts; filte
 
 const BLANK: MemoryDraft = { description: '', kind: 'user', until: '', private: false, text: '' }
 
-/** A memory being added, above the list. It joins its kind once hobkin keeps it. */
+/** A memory being added, above the list. It joins its kind once Hobkin keeps it. */
 function NewMemory() {
   const draft = useMemory((state) => state.drafts[NEW_DRAFT])
   const busy = useMemory((state) => state.busy[NEW_DRAFT] === true)

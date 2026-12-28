@@ -220,7 +220,7 @@ export function ShellTranscript({ message, at }: { message: unknown; at?: number
   )
 }
 
-const AUTHOR: Record<MessageEntry['role'], string> = { user: 'You', assistant: 'hobkin', note: 'Note' }
+const AUTHOR: Record<MessageEntry['role'], string> = { user: 'You', assistant: 'Hobkin', note: 'Note' }
 
 /** A row's time at its end, as a notice has it. */
 function Clock({ at }: { at: number }) {
@@ -232,8 +232,8 @@ function Clock({ at }: { at: number }) {
 }
 
 const HELD: Record<Holder, string> = {
-  compacting: 'hobkin is compacting the conversation. Your message goes as soon as that ends.',
-  turn: 'hobkin is finishing its turn. Your message goes as soon as that ends.',
+  compacting: 'Hobkin is compacting the conversation. Your message goes as soon as that ends.',
+  turn: 'Hobkin is finishing its turn. Your message goes as soon as that ends.',
 }
 
 /** Only messages still in the queue listen for what holds them. */
@@ -291,9 +291,9 @@ const Message = memo(function Message({ entry, mine, mode, ask }: { entry: Messa
           className={cn(
             // Numbers in a sentence are set as text. The page's own line up for its lists and counters.
             'min-w-0 text-[15px] leading-relaxed break-words proportional-nums',
-            // hobkin's words run to the conversation's right edge, where its other rows end. The user's own keep to a bubble.
+            // Hobkin's words run to the conversation's right edge, where its other rows end. The user's own keep to a bubble.
             mine && 'max-w-[92%] rounded-2xl rounded-br-md bg-secondary px-3.5 py-2',
-            // A queued message waits in a lighter tone until hobkin takes it. Opacity only, so it costs no layout.
+            // A queued message waits in a lighter tone until Hobkin takes it. Opacity only, so it costs no layout.
             'transition-opacity duration-[220ms] ease-[ease]',
             queued && 'opacity-60',
           )}
@@ -403,7 +403,7 @@ function DigestNotice({ entry, digest }: { entry: NoticeEntry; digest: Digest })
 
 /**
  * Continue, on Chat's line for the turn the user stopped, while nothing has started since. Pi cannot resume a stopped run,
- * so hobkin sends the word Continue as the user's message. Enter in an empty message does the same.
+ * so Hobkin sends the word Continue as the user's message. Enter in an empty message does the same.
  */
 function ContinueStopped({ line }: { line: string }) {
   const offered = useHost((state) => {

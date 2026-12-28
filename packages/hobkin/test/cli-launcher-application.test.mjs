@@ -81,7 +81,7 @@ test('with a launcher the main chat is an RPC child and a schedule it starts run
   assert.match(app.runtime.messages().at(-1).content[0].text, /^Reply: .*are you there\?$/);
 });
 
-test('with a launcher each run is handed the tools the user leaves out there, for hobkin to leave out by its kind', async t => {
+test('with a launcher each run is handed the tools the user leaves out there, for Hobkin to leave out by its kind', async t => {
   const excluded = { main: ['delegate_task'], routine: ['delegate_task', 'queue_*'] };
   const h = fixture(t, true, { launcherExcludeTools: excluded });
   const pi = fakePiRpc();

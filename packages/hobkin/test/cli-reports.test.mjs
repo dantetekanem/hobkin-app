@@ -166,11 +166,11 @@ test("a failed run's partial report follows its line, and an error that is only 
     'The run failed: Tool failed.\n\n# Partial evidence\n\nCollected before failure.');
 });
 
-test('a restarted run says Pi crashed in its code tool and hobkin restarted it, whether the restart worked or failed', () => {
+test('a restarted run says Pi crashed in its code tool and Hobkin restarted it, whether the restart worked or failed', () => {
   assert.equal(runReport({ status: 'completed', text: 'Useful: registered.', restarted: { error: crashed } }),
-    `Useful: registered.\n\n---\n\nPi crashed in its code tool, and hobkin restarted it.\n\n${details(crashed)}`);
+    `Useful: registered.\n\n---\n\nPi crashed in its code tool, and Hobkin restarted it.\n\n${details(crashed)}`);
   assert.equal(runReport({ status: 'failed', error: 'Pi did not finish a response (length).', restarted: { error: crashed } }),
-    `Pi crashed in its code tool, and hobkin restarted it. The restarted run failed: Pi did not finish a response (length).\n\n${details(`${crashed}\n\nPi did not finish a response (length).`)}`);
+    `Pi crashed in its code tool, and Hobkin restarted it. The restarted run failed: Pi did not finish a response (length).\n\n${details(`${crashed}\n\nPi did not finish a response (length).`)}`);
 });
 
 test('collapsed error details keep an error with backticks whole', () => {

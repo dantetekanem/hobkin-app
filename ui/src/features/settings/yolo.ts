@@ -2,7 +2,7 @@ import type { YoloPart, YoloProject, YoloState } from '#shared/protocol/work.ts'
 import type { ReviewNeeds } from '#shared/review/needs.ts'
 
 /**
- * What the YOLO mode tile says (049-yolo-mode). The switch, the rate and each project's readiness are hobkin's, read
+ * What the YOLO mode tile says (049-yolo-mode). The switch, the rate and each project's readiness are Hobkin's, read
  * from its work status. These are only the words.
  */
 
@@ -54,7 +54,7 @@ export const SAMPLE_YOLO: YoloState = {
         alerts: { state: 'doing', line: STEP_TAKEN, action: 'sample-action' },
         deploy: { state: 'user', line: 'Make space for the release build', action: 'sample-action' },
       }),
-      // hobkin's own rate and its AI review's (s2), hobkin's alone (s3), the review's alone on a pull request (s4), and neither (s5).
+      // Hobkin's own rate and its AI review's (s2), Hobkin's alone (s3), the review's alone on a pull request (s4), and neither (s5).
       changes: [
         { item: 's2', title: 'Selling more than owned returns an error', kind: 'a bug fix', rate: 7.6, why: WORK_LEFT },
         { item: 's3', title: 'Difficulty multipliers apply to rewards', kind: 'a state machine fix', rate: 7.4, why: WORK_LEFT },
@@ -175,8 +175,8 @@ export const yoloValue = (yolo: YoloState): string => (yolo.on ? `On · ${readyC
 
 /** What the switch means as it stands. */
 export function yoloSays(yolo: YoloState): string {
-  if (!yolo.on) return 'Every merge and deploy asks you. Turning this on merges nothing: hobkin first files one feature on each project it is on for to get it ready.'
-  return `On a ready project it is on for, a small change its review rates ${yolo.rate} or more merges and deploys by itself, and hobkin reports it. Features and everything else still ask you.`
+  if (!yolo.on) return 'Every merge and deploy asks you. Turning this on merges nothing: Hobkin first files one feature on each project it is on for to get it ready.'
+  return `On a ready project it is on for, a small change its review rates ${yolo.rate} or more merges and deploys by itself, and Hobkin reports it. Features and everything else still ask you.`
 }
 
 /** The rates the user may pick, lowest first. */
@@ -185,5 +185,5 @@ export const rateChoices = ({ lowest, highest }: YoloState): number[] => Array.f
 /** The projects where every change still asks, each with what it needs first. */
 export const stillNeeded = ({ projects }: YoloState): YoloProject[] => projects.filter(({ ready }) => !ready)
 
-/** The sample state after a click, so the tile answers with no host as hobkin would. */
+/** The sample state after a click, so the tile answers with no host as Hobkin would. */
 export const sampleAfter = (yolo: YoloState, change: { on?: boolean; rate?: number }): YoloState => ({ ...yolo, ...change })

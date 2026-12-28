@@ -2,7 +2,7 @@
 
 Read on 2026-11-24 by the design lane. Nothing was run, built or written outside this folder. "Read" means the line was opened and checked. "Reported" means a read-only helper agent of this lane found it and the lane checked the line it names. "Inferred" means it follows from what was read but no code shows it.
 
-The hobkin checkout is on another session's branch, `local/action-item-dismissal`, with uncommitted changes. Its work files match `main` except two: `src/cli/work/yolo-pulls.mjs`, which is only on `main`, and `reads.mjs`, which differs only below line 579 (`git diff main -- src/cli/work` read). Every hobkin line below is the same on `main`, except `yolo-pulls.mjs`, which was not opened.
+The Hobkin checkout is on another session's branch, `local/action-item-dismissal`, with uncommitted changes. Its work files match `main` except two: `src/cli/work/yolo-pulls.mjs`, which is only on `main`, and `reads.mjs`, which differs only below line 579 (`git diff main -- src/cli/work` read). Every Hobkin line below is the same on `main`, except `yolo-pulls.mjs`, which was not opened.
 
 ## The request
 
@@ -10,7 +10,7 @@ The user, 2026-11-24, with a picture of Change Review on `rpsleague #183`: "this
 
 The picture: another author's pull request, 32 files, +1273 −313, "Risky to deploy" and "Critical", "Step 15 of 22", a group "More worth a look: 19 files, 52 parts". 1,586 changed lines, five times the 300-line line below.
 
-## What hobkin knows about stacks today (read)
+## What Hobkin knows about stacks today (read)
 
 - No item has a parent, a base or a stack. `store.mjs` has no `parent`, `base` or `baseAt` (searched). No plan has `layers` and there is no `assertPlan`: `045-dev-system` S3 and S13 are unchecked, and that spec is a draft.
 - A stack is guessed after the fact. `placesOf` marks a branch `stackedUnder` the first finished branch that holds it and lists every holder in `heldBy` (`src/cli/work/unmerged.mjs:288-301`).
@@ -20,10 +20,10 @@ The picture: another author's pull request, 32 files, +1273 −313, "Risky to de
 - One yes on a list carries no row that brings another branch (`!entry.holds`, `src/cli/work/groups.mjs:16-22`). YOLO mode says "it brings earlier branches with it" for any row that holds one (`src/cli/work/yolo-pass.mjs:81`), which is spec 049's "brings no earlier branch with it" (`_specs/049-yolo-mode/spec.md:67`). `merge-group.mjs` lands rows in turn and skips a row "already gone from the list, often brought along by a merge before it" (`merge-group.mjs:7-8`, `:27-31`).
 - A PR merges with `--merge` and keeps its branch (`controls.mjs:567`). `publishItem` opens every PR into the default branch (`controls.mjs:643-644`).
 - Every tree starts from the latest default branch: `prepareTree` reads `baseRef(repo)` (`src/cli/work/tree.mjs:87-90`), `readyTree` switches with `-C branch base` (`tree.mjs:75`). `prepareTree` refuses the project's own folder (`tree.mjs:88`). `enterFolder` works in the project's folder (`tree.mjs:244-261`).
-- A run can register a branch it made: `hobkin work item` with a `branch` and no `id` goes to `adoptBranch` (`src/cli/work/commands.mjs:425`, `src/cli/work/adopt.mjs:51-74`). It needs a title, summary and proof, keeps the branch's name and moves nothing on it. `hobkin work item` drops every field that is hobkin's or the user's word (`commands.mjs:422-423`).
+- A run can register a branch it made: `hobkin work item` with a `branch` and no `id` goes to `adoptBranch` (`src/cli/work/commands.mjs:425`, `src/cli/work/adopt.mjs:51-74`). It needs a title, summary and proof, keeps the branch's name and moves nothing on it. `hobkin work item` drops every field that is Hobkin's or the user's word (`commands.mjs:422-423`).
 - Work from a card goes to the main agent while work mode is off or paused (`requestReview`, `controls.mjs:451-454`; `askAgent`, `controls.mjs:808-811`). `fixRisk` sends nothing while work mode starts nothing on the project (`controls.mjs:841-842`).
 - Large work is split by filing its first step (`src/prompts/work-look.md:150`, `:161`), and a do run that finds its item larger finishes the first step (`src/prompts/work-do.md:42`). A run asks the user with `decide`, the harmless choice first (`work-do.md:13`).
-- hobkin runs some checks itself, with no agent: TLA+ checks as its own job in a tree of its own (`src/cli/work/proof-checks.mjs:9-13`). There is no runner for a project's own tests in code (searched `proof-checks.mjs`, `proofs.mjs`): a project's tests run inside an agent's run.
+- Hobkin runs some checks itself, with no agent: TLA+ checks as its own job in a tree of its own (`src/cli/work/proof-checks.mjs:9-13`). There is no runner for a project's own tests in code (searched `proof-checks.mjs`, `proofs.mjs`): a project's tests run inside an agent's run.
 
 ## 042's line references, checked
 
@@ -87,7 +87,7 @@ So the facts for a first cut are all in the window's `Review` already: files, bu
 
 - A review's target is a finished change or a pull request (`shared/review/ids.ts:7`). There is no kind for "the user's own pull request".
 - Whose a pull request is: `PullOwner { author, mine }` (`shared/review/status.ts:95-98`), from `whosePull` (`host/src/review/owner.ts:26-31`): the viewer, one of the user's emails, or an agent whose "requested by" names the user. Anything else is someone else's.
-- The code of a pull request is fetched into refs of hobkin's own, `refs/hobkin/review/pull/<n>/head` and `…/base` (`host/src/review/pull-checkout.ts:8`, `:54`), from `refs/pull/<n>/head` (`:237`), with the start as `merge-base` (`:249`). The user's branches, remote refs and working tree do not move.
+- The code of a pull request is fetched into refs of Hobkin's own, `refs/hobkin/review/pull/<n>/head` and `…/base` (`host/src/review/pull-checkout.ts:8`, `:54`), from `refs/pull/<n>/head` (`:237`), with the start as `merge-base` (`:249`). The user's branches, remote refs and working tree do not move.
 - What goes to GitHub today, all through gh as the user, and only after a preview and its confirm token (`host/src/review/reviews.ts:532-536`; `review.verdict` carries `confirm` and `outside: true`, `shared/commands/registry.ts:992-997`): a review, a merge or a merge ask, a close, a branch deleted, and for a finished change a push and a new PR. The host's publisher opens every PR into the default branch (`host/src/review/publish.ts:57`, `:63`).
 - `work.change` (`registry.ts:1138-1152`) carries merge, merge-pr, refresh-merge, review, ask, decline and done. Nothing splits or stacks.
 - The host already knows a stacked pull request's base is the one below it (comment at `reviews.ts:1688`).
@@ -109,7 +109,7 @@ Where the two meet: both start a run from a review, both are handed the review's
 3. S1 files a layer with a parent; add the same `parent` to `adoptBranch`, since a stack run registers branches it already made.
 4. The header's "Layer 2 of 3, on <parent's title>" gains "of <the original>" when the stack was made from one.
 5. Refresh every line reference with the table above, and say that 045 S13's veto words are not built.
-6. Its Out of scope "Stacks the user built by hand, on branches that are not hobkin's" still holds: a stack made from a pull request is on hobkin's own branches.
+6. Its Out of scope "Stacks the user built by hand, on branches that are not Hobkin's" still holds: a stack made from a pull request is on Hobkin's own branches.
 
 ## Not verified
 

@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { Type } from 'typebox';
 import { callBridge } from './bridge.mjs';
 
-/** The path hobkin loads with `--extension` into a run that can wait (`namingExtensions` in `harnesses.mjs`). */
+/** The path Hobkin loads with `--extension` into a run that can wait (`namingExtensions` in `harnesses.mjs`). */
 export const waitExtension = fileURLToPath(import.meta.url);
 
 const description = readFileSync(new URL('../prompts/wait-tool.md', import.meta.url), 'utf8').trim();

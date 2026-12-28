@@ -2,8 +2,8 @@ import type { ActivityEntry } from '#shared/protocol/activity.ts'
 import type { SampleActivity } from '@/features/agent-activity/sample.ts'
 
 /**
- * Made-up work of hobkin's main agent, for a window with no host, in the shape the host sends: answering the user
- * about last night's runs, it reads a report, checks a branch and spawns a helper. Nothing here came from hobkin.
+ * Made-up work of Hobkin's main agent, for a window with no host, in the shape the host sends: answering the user
+ * about last night's runs, it reads a report, checks a branch and spawns a helper. Nothing here came from Hobkin.
  * Its helpers are the frame's sample ones (`sampleMainChildren`).
  */
 const said = (id: string, text: string): ActivityEntry => ({ id: `message:${id}`, kind: 'assistant', text })

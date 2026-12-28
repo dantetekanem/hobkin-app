@@ -3,7 +3,7 @@ import type { ActivityEntry } from '#shared/protocol/activity.ts'
 /**
  * The agent's task list, as its own task tools left it. Pi's tasks extension (pi-solid-tasks) gives an agent
  * `task_create`, `task_append`, `task_prepend`, `tasks_create_in_batch`, `task_list`, `task_get`, `task_update`,
- * `task_done`, `tasks_done`, `task_wait`, `task_stop` and `task_output`. hobkin keeps each call's arguments and the
+ * `task_done`, `tasks_done`, `task_wait`, `task_stop` and `task_output`. Hobkin keeps each call's arguments and the
  * text it gave back, never its details, so the list is read from those words, in the shapes the extension prints them
  * (`src/index.ts` and `prompts/task-done-handoff.md` in pi-solid-tasks).
  *
@@ -55,7 +55,7 @@ interface Held {
 type Args = Record<string, unknown>
 const parsed = new WeakMap<ActivityEntry, Args>()
 
-/** A call's arguments, which hobkin sends as JSON text. Read once per entry: the list is read again on every step. */
+/** A call's arguments, which Hobkin sends as JSON text. Read once per entry: the list is read again on every step. */
 function argsOf(entry: ActivityEntry): Args {
   const known = parsed.get(entry)
   if (known) return known

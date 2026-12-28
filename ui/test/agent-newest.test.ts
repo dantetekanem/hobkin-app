@@ -148,7 +148,7 @@ test('the page holds the step the view reads from while earlier steps come in ab
   assert.equal(readFrom(steps, 500), null)
 })
 
-test("on a hobkin's page the row that reads older steps stands where they go: before the live turn's first step", () => {
+test("on a Hobkin's page the row that reads older steps stands where they go: before the live turn's first step", () => {
   const rows = ['asked 1', 'answer 1', 'asked 2', 'run-2:step a', 'run-2:step b', 'thinking']
   const older = (row: string) => row.startsWith('run-2:')
   assert.deepEqual(withEarlier(rows, older, 'earlier'), ['asked 1', 'answer 1', 'asked 2', 'earlier', 'run-2:step a', 'run-2:step b', 'thinking'])

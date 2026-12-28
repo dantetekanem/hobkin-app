@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { HOBKIN_WINDOW_PLACES, isRefusedPlace } from '../host/places.ts'
 
-test("hobkin's own window and local browser control ports are refused, however this computer is spelled", () => {
+test("Hobkin's own window and local browser control ports are refused, however this computer is spelled", () => {
   const refused = [
     'http://127.0.0.1:5187',
     'http://127.0.0.1:5187/work?x=1#top',

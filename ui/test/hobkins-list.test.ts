@@ -32,7 +32,7 @@ const waiting: HobkinSummary = {
 const turn = { id: 'hobkin:0a1b2c3d:2', title: 'Tidy the docs', state: 'running', kind: 'background', effort: 'high', scheduleId: 'hobkin.0a1b2c3d', cwd: '/Users/someone/code/site' } as const
 const agent = { id: 'w1', title: 'Fix the login redirect', state: 'running', kind: 'background', effort: 'high', work: { slug: 'storefront', item: '3fa9c1' }, scheduleId: 'work' } as const
 
-test('a durable hobkin stays listed and its turns are not agents', () => {
+test('a durable Hobkin stays listed and its turns are not agents', () => {
   const snapshot: WireSnapshot = {
     runs: [agent, turn, { ...turn, id: 'hobkin:0a1b2c3d:1', state: 'completed' }],
     hobkins: [working, waiting],
@@ -44,7 +44,7 @@ test('a durable hobkin stays listed and its turns are not agents', () => {
     },
   }
 
-  // Each durable hobkin is an agent of the list, working or waiting, addressed by its own agent id. Its turns are not.
+  // Each durable Hobkin is an agent of the list, working or waiting, addressed by its own agent id. Its turns are not.
   const listed = listedAgents(snapshot)
   assert.deepEqual(listed.map(({ id }) => id), ['hobkin:0a1b2c3d', 'hobkin:ffff0000', 'w1'])
   assert.deepEqual(listed.map(({ id }) => hobkinOfAgent(id)), ['0a1b2c3d', 'ffff0000', null])
@@ -78,7 +78,7 @@ test('a durable hobkin stays listed and its turns are not agents', () => {
   )
   assert.equal(busy!.hue, listedAgents(snapshot)[0]!.hue, 'it keeps its color')
 
-  // The turn ends: the hobkin waits, and is still listed.
+  // The turn ends: the Hobkin waits, and is still listed.
   const after: WireSnapshot = {
     ...snapshot,
     runs: [agent, { ...turn, state: 'completed' }],
@@ -91,13 +91,13 @@ test('a durable hobkin stays listed and its turns are not agents', () => {
   ])
   assert.equal(listedAgents(after)[0]!.hue, busy!.hue, 'the same color across its turns')
 
-  // Ended, it leaves the list. A host older than durable hobkins has none.
+  // Ended, it leaves the list. A host older than durable Hobkins has none.
   assert.deepEqual(listedAgents({ ...after, hobkins: [waiting] }).map(({ id }) => id), ['hobkin:ffff0000', 'w1'])
   assert.deepEqual(durableAgents({}), [])
   assert.equal(durableAgents({ hobkins: [{ ...waiting, engine: { kind: 'claude' } }] })[0]!.tier, 'mid')
 })
 
-test('only working autoresearch hobkins carry the research badge', () => {
+test('only working autoresearch Hobkins carry the research badge', () => {
   const nightly = { ...agent, id: 'nightly', scheduleId: 'nightly', work: undefined }
   const snapshot: WireSnapshot = {
     runs: [agent, nightly],
@@ -110,11 +110,11 @@ test('only working autoresearch hobkins carry the research badge', () => {
   assert.deepEqual(listedAgents(snapshot).map(row => Boolean(row.activeResearch)), [true, false, false, false, false])
 })
 
-test('the durable hobkins are a group of their own, above the agents that come and go', () => {
+test('the durable Hobkins are a group of their own, above the agents that come and go', () => {
   const snapshot: WireSnapshot = { runs: [agent, { ...agent, id: 'w2' }], hobkins: [working, waiting] }
   const ids = (agents: readonly { id: string }[]) => agents.map(({ id }) => id)
 
-  // Each group has its own rows, and Up and Down walk them all: the durable hobkins first, whatever order they came in.
+  // Each group has its own rows, and Up and Down walk them all: the durable Hobkins first, whatever order they came in.
   const groups = agentGroups([...listedAgents(snapshot)].reverse())
   assert.deepEqual(ids(groups.durable), ['hobkin:ffff0000', 'hobkin:0a1b2c3d'])
   assert.deepEqual(ids(groups.others), ['w2', 'w1'], 'the count over the others is theirs alone')
@@ -176,7 +176,7 @@ test('combined screens sit adjacent in their group, in on-screen order at the fi
     'hobkin:e',
   ])
 
-  // Combined agents in `others` group together too, while cross-group grids keep durable hobkins above others.
+  // Combined agents in `others` group together too, while cross-group grids keep durable Hobkins above others.
   const mixed = listedAgents({
     hobkins: [durableOf('d1'), durableOf('d2')],
     runs: [runOf('r1'), runOf('r2'), runOf('r3')],

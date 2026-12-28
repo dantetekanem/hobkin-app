@@ -48,7 +48,7 @@ interface Coming {
 }
 
 /**
- * The files the phone brought, in `phone-files` of hobkin's folder, each in a folder of its own. One that is still
+ * The files the phone brought, in `phone-files` of Hobkin's folder, each in a folder of its own. One that is still
  * coming, or that no message has named yet, waits in `.coming`. The message that names it moves it out, so an agent only
  * ever sees whole files. What nobody sent within a day goes with the first file that comes after a restart.
  * `_specs/tla/remote/RemoteUpload.tla` is the model of it.

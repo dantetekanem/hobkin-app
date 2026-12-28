@@ -155,7 +155,7 @@ test('work pulse compares the arms', async t => {
     version: 1, arm, speaks: arm === 'pulse', home: root, slug: 'api', run, item: { id: items[run], kind: 'fix', title: 'A fix' }, parts: ['order', 'item'],
     startedAt: new Date(NOW).toISOString(), measures, signals, ...more,
   });
-  // A run finished when hobkin settled it as the run that made its item's work, whatever its own record says.
+  // A run finished when Hobkin settled it as the run that made its item's work, whatever its own record says.
   const settled = run => updateItem(root, 'api', items[run], { state: 'branch', producingRunId: `work:api:do:${run}` }, NOW);
   record(RUNS[0], 'classic', { finished: false, skillBeforeEdit: false, redBeforeCode: false, redThenGreen: true, specBeforeCode: null, coldStretches: 2 });
   settled(RUNS[0]);
@@ -198,7 +198,7 @@ test('a run that finished its item stays finished, whatever it records after', a
   studied(h, 'api');
   await runWorkCommand(h.root, ['build', 'pulse'], null);
   fileItem(h.root, 'api', { key: 'total', kind: 'fix', title: 'Fix the total', brief: 'It adds the tax twice.' }, h.clock);
-  // The agent, through the commands its request gives it. Each call to hobkin is watched by the pulse, as Pi hands it over.
+  // The agent, through the commands its request gives it. Each call to Hobkin is watched by the pulse, as Pi hands it over.
   h.agent = async request => {
     if (request.purpose !== 'work-do') return;
     const pulse = openPulse(request.buildPulse);

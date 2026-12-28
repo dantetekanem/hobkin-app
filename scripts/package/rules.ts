@@ -175,11 +175,11 @@ export interface StageArguments {
   time: string | null
   /** Where the client's files come from, or null for this repository's working tree. */
   client: StagedFrom | null
-  /** Where hobkin's files come from, or null for the checkout `node_modules/hobkin` links to. */
+  /** Where Hobkin's files come from, or null for the checkout `node_modules/hobkin` links to. */
   runtime: StagedFrom | null
   /** The Mac chip the stage is for. Native modules for any other platform or chip are left out. */
   chip: Chip
-  /** The official Bun binary to carry, or null for the one the hobkin checkout downloaded. */
+  /** The official Bun binary to carry, or null for the one the Hobkin checkout downloaded. */
   bun: string | null
 }
 

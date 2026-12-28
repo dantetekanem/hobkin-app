@@ -11,4 +11,4 @@ closes: The space coming free, or their word.
 asks: Which disks or folders should it look at, and what may it remove on its own?
 ---
 
-Find what takes space on <the disks or folders to check>, such as caches, build output and old worktrees, and say what could go and how much each would free. Remove only <what they named for this routine to remove>, and never anything in hobkin's data folder. Report the rest.
+Find what takes space on <the disks or folders to check>, such as caches, build output and old worktrees, and say what could go and how much each would free. Remove only <what they named for this routine to remove>, and never anything in Hobkin's data folder. Report the rest.

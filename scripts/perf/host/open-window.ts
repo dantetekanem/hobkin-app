@@ -4,7 +4,7 @@
  * `hobkins` and the jobs' steps (`applyActivity`), as the window does, so it can react the way the page does.
  *
  * What each page asks, as the window's code asks it:
- * - A durable hobkin's page (`ui/src/features/hobkins/HobkinScreen.tsx`): `hobkin.seen` while its wait is unseen
+ * - A durable Hobkin's page (`ui/src/features/hobkins/HobkinScreen.tsx`): `hobkin.seen` while its wait is unseen
  *   (`useMarkSeen`, `seenToSend`), `hobkin.shown` while it waits on Pi (`usePageShown`, `pageShownId`), `hobkin.read`
  *   (`useConversation`), `schedule.runs` (`useScheduleRuns`); once the read answers, each turn drawn among the newest
  *   NEWEST_STEPS rows is held watched, one `watch` message per job held (`Watched.hold` in `ui/src/lib/host/watch.ts`),
@@ -150,7 +150,7 @@ async function until(check: () => boolean, ms = 30_000) {
   }
 }
 
-// ---------- a durable hobkin's page ----------
+// ---------- a durable Hobkin's page ----------
 
 /**
  * The runs of the turns among the page's newest rows before any steps are read: each finished turn draws the message
@@ -184,13 +184,13 @@ function readTurn(run: string): Promise<Asked & { value: any }> {
 interface Page { id: string; letGo: (() => void)[]; drawn: string[]; read: Set<string>; key: string | null }
 let page: Page | null = null
 
-/** Opens a hobkin's page and waits for everything it asks. */
+/** Opens a Hobkin's page and waits for everything it asks. */
 async function openHobkin(id: string) {
   const before = { ...counted, ops: { ...counted.ops } }
   const watchBefore = { messages: watchMessages, bytes: watchBytes }
   const t0 = performance.now()
   const hobkin = hobkinOf(id)
-  if (!hobkin) throw Error(`No hobkin ${id} in the snapshot.`)
+  if (!hobkin) throw Error(`No Hobkin ${id} in the snapshot.`)
   const first: Promise<Asked & { value: any }>[] = []
   if (hobkin.state === 'waiting' && hobkin.waiting && !hobkin.waiting.seen) first.push(ask('hobkin.seen', { id }))
   if (hobkin.state === 'waiting' && hobkin.engine.kind !== 'claude') first.push(ask('hobkin.shown', { id }))

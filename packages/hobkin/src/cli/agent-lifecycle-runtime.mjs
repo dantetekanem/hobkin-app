@@ -131,7 +131,7 @@ export function mainLifecycleAgent(app) {
   if (!session) return null;
   const running = turn && turn.session === session && runtime.stopControls().targets.some(row => row.kind === 'main' && row.runId === turn.id && row.canStop);
   const model = session.model?.provider && session.model?.id ? `${session.model.provider}/${session.model.id}` : null;
-  return { id: 'main:main', kind: 'main', name: 'the main hobkin', state: running ? 'working' : 'waiting', ...(running ? { run: turn.id } : {}),
+  return { id: 'main:main', kind: 'main', name: 'the main Hobkin', state: running ? 'working' : 'waiting', ...(running ? { run: turn.id } : {}),
     engine: 'pi', ...(printable(model) ? { model } : {}), ...(printable(session.thinkingLevel) ? { effort: session.thinkingLevel } : {}),
     generation: digest([dispatchGeneration(session), dispatchGeneration(turn), dispatchGeneration(runtime.active.get(turn?.id)?.controller)]) };
 }

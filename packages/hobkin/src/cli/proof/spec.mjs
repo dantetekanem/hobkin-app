@@ -1,12 +1,12 @@
 /**
- * What hobkin reads from a TLA+ spec and its cfg for the run and the math view: the files it models, its top-level
+ * What Hobkin reads from a TLA+ spec and its cfg for the run and the math view: the files it models, its top-level
  * definitions in Unicode with each one's `\* words:` and `\* code:` comments, what the cfg says must stay true, and the
  * model's size.
  */
 
 /*
  * ASCII to Unicode, from tlauc's symbol table (resources/tla-unicode.csv, https://github.com/tlaplus-community/tlauc,
- * MIT License, Copyright (c) Andrew Helwer). The prime and the module's rule lines are hobkin's own additions: the table
+ * MIT License, Copyright (c) Andrew Helwer). The prime and the module's rule lines are Hobkin's own additions: the table
  * leaves them as typed.
  */
 const SYMBOLS = [

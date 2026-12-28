@@ -6,12 +6,12 @@ export { PALETTE_KEYS, adjustedPalette, asBackground, backgroundImageCss, contra
 /** The rules behind the Settings tiles, apart from the page so they can be tested alone. See _specs/020-settings. */
 
 /**
- * How many agents work mode may run together, for the window with no host: hobkin's own default and most
+ * How many agents work mode may run together, for the window with no host: Hobkin's own default and most
  * (`DEFAULT_AGENTS` and `MAX_AGENTS` in `src/cli/work/store.mjs`). With a host the most is the one it sends.
  */
 export const AGENTS = { min: 1, max: 100, initial: 2 } as const
 
-/** Tokens work mode may spend in a day. hobkin's default is 100M. */
+/** Tokens work mode may spend in a day. Hobkin's default is 100M. */
 export const BUDGET = { min: 10_000_000, max: 200_000_000, step: 10_000_000, initial: 100_000_000 } as const
 
 /** Moves the budget by whole steps. A value between steps snaps to the nearest one first. */
@@ -28,7 +28,7 @@ export function formatTokens(tokens: number): string {
 }
 
 /**
- * How much of hobkin's day is used, from the work status (`tokensToday` of `dailyTokens`). Null while hobkin has not
+ * How much of Hobkin's day is used, from the work status (`tokensToday` of `dailyTokens`). Null while Hobkin has not
  * reported both, which is unknown and never zero. The bar stops at full; `reached` is when the day is used up.
  */
 export function budgetUse(used: number | null, limit: number | null): { share: number; reached: boolean; line: string } | null {
@@ -71,7 +71,7 @@ export function onAccent(accent: string): string {
   return contrast(accent, '#000000') >= contrast(accent, '#ffffff') ? '#000000' : '#ffffff'
 }
 
-/** What main hobkin gets in its chat when Custom asks for a theme: the user's words, prefixed so it knows what they are for. */
+/** What main Hobkin gets in its chat when Custom asks for a theme: the user's words, prefixed so it knows what they are for. */
 export const themeRequestText = (text: string) => `Build a theme: ${text.trim()}`
 
 /** The theme the app shows, for the choices Settings offers. `custom` carries the active custom theme's name. */
@@ -103,7 +103,7 @@ export function activeThemeLabel(active: ActiveTheme, systemTheme: 'light' | 'da
 export const BASE_THEME_SETTINGS = { palette: null, background: null, themeName: null, border: undefined, borderStrong: undefined, themeStyle: null, customTheme: false } as const
 
 /**
- * What changes when hobkin's theme arrives: the palette to show (its text nudged until it reads, its vibe kept), the
+ * What changes when Hobkin's theme arrives: the palette to show (its text nudged until it reads, its vibe kept), the
  * backdrop, its style checked again here (084-theme-styles), and the id so the same theme is not applied twice. Null
  * when it was applied already or it is not a palette.
  */

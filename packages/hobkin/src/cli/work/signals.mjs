@@ -27,7 +27,7 @@ const answered = ({ url, status }) => isWebAddress(url) && Number.isInteger(stat
 const realPage = ({ url, page }) => page === true && isWebAddress(url) && !BARE_PING.test(new URL(url).pathname);
 const proveItIsUp = health => Boolean(health) && (ran(health.smoke) || realPage(health));
 
-// In order, because each signal says hobkin can do everything the ones below it can.
+// In order, because each signal says Hobkin can do everything the ones below it can.
 const steps = [
   ['deploy', ({ deploy }) => ran(deploy)],
   ['logs', ({ logs }) => ran(logs)],
@@ -64,7 +64,7 @@ function assertHealth(health) {
   throw Error('health needs an http or https url with the status it answered, or a smoke command and what it printed.');
 }
 
-/** A run says what it ran. The number, what is wanted and the date are hobkin's, so nothing a run sends can set them. */
+/** A run says what it ran. The number, what is wanted and the date are Hobkin's, so nothing a run sends can set them. */
 function checked({ type, deploy = null, logs = null, errors = null, health = null, flags = null, rollback = null }) {
   if (!projectTypes.includes(type)) throw Error(`type must be one of: ${projectTypes.join(', ')}`);
   assertRan('deploy', deploy);

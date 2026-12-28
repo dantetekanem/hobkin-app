@@ -9,7 +9,7 @@ import { PROMPT_FACTS } from './usage-extension.mjs';
 const MINUTE_MS = 60000;
 const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MINUTES = 1440;
-// Chat and checks share these windows. Past this much of one, hobkin asks whether to pause work, however late it is.
+// Chat and checks share these windows. Past this much of one, Hobkin asks whether to pause work, however late it is.
 const CEILING_PERCENT = 70;
 // A week could otherwise go on its first day, so work this many points ahead of a window's clock is asked about too.
 const HEAD_START_PERCENT = 30;
@@ -138,7 +138,7 @@ function catchesUpAt(entry) {
 }
 
 /**
- * A window used faster than its clock runs, or past the share kept for chat and checks. hobkin only asks whether to pause for it, because a
+ * A window used faster than its clock runs, or past the share kept for chat and checks. Hobkin only asks whether to pause for it, because a
  * pause it forced was a block. `until` is when a pause the user chooses would end by itself.
  */
 export function aheadOfPace(reading, now) {

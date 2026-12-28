@@ -63,7 +63,7 @@ test('classic is the two prompts, whole for a run that does not say what it is a
 
 test("a classic run that says what it is about reads its own kind's sections and no other's", t => {
   const own = {
-    review: 'go through the branch with it', 'model-asked': '## A model hobkin sent back for', 'yolo-ready': '## A YOLO readiness item',
+    review: 'go through the branch with it', 'model-asked': '## A model Hobkin sent back for', 'yolo-ready': '## A YOLO readiness item',
     'pr-fix': '## A `pr-fix` item', proofs: '### Proof work lands by itself',
   };
   for (const [item] of KINDS) {
@@ -147,7 +147,7 @@ test('every field a command checks is named where its kind of item can read it',
   }
 });
 
-test('every guide a build names is one hobkin prints and the request carries', () => {
+test('every guide a build names is one Hobkin prints and the request carries', () => {
   const texts = ['ground', 'core', ...BUILD_PARTS].map(partText);
   const named = new Set(texts.flatMap(text => [...text.matchAll(/work\.guides\.([a-z-]+)/g)].map(([, topic]) => topic)));
 

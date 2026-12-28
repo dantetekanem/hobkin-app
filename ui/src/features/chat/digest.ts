@@ -4,8 +4,8 @@ import { sha256 } from '#shared/review/sha256.ts'
 import type { Report } from '../reports/report.ts'
 
 /**
- * What hobkin's desk (075-chief-of-staff S3, S4) puts on a Chat line, read without trust: a line's level, and a digest,
- * the one message that holds what waited. A hobkin from before sends neither, and its lines are as they always were.
+ * What Hobkin's desk (075-chief-of-staff S3, S4) puts on a Chat line, read without trust: a line's level, and a digest,
+ * the one message that holds what waited. A Hobkin from before sends neither, and its lines are as they always were.
  */
 
 const LEVELS: readonly NoticeLevel[] = ['P0', 'P1', 'P2', 'P3']
@@ -36,7 +36,7 @@ export interface Digest {
   preview?: string
   /** Optional counts by category (`communication`, `finances`, `work`, etc.). */
   categories?: Record<string, number>
-  /** What hobkin says between the point and the lines, such as what to move so today fits. */
+  /** What Hobkin says between the point and the lines, such as what to move so today fits. */
   notes: string[]
   lines: DigestLine[]
 }

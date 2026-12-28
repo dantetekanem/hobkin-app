@@ -72,7 +72,7 @@ export interface Session {
   pointed: string | null
   /**
    * The note being written: what it is about, and the note it replaces when it is an edit. `ask`: a question asked of
-   * hobkin at once (H), where one without it is kept to discuss with the agent (D), as a comment is kept (C).
+   * Hobkin at once (H), where one without it is kept to discuss with the agent (D), as a comment is kept (C).
    */
   editor: { step: string; target: NoteTarget; editing?: string; ask?: true } | null
   /** The steps panel is open, not tucked away. The panel says so, and the camera and the step's text follow. */
@@ -85,7 +85,7 @@ export interface Session {
   pendingDigits: string
   /** The places the reviewer jumped to, to go back and forward through. */
   history: FocusHistory
-  /** What the reviewer sent hobkin from this review, the newest last, and where each stands. */
+  /** What the reviewer sent Hobkin from this review, the newest last, and where each stands. */
   asks: readonly PendingAsk[]
   investigations: StoreApi<InvestigationLedger>
   /** The notes panel on the canvas: the notes about a node, or taken on a step, read beside the node. Null when closed. */
@@ -177,10 +177,10 @@ export interface Session {
   showNote(noteId: string): void
   /**
    * Starts a note about what the reviewer is on: selected lines, an open wire, a node off the path, or the step. With
-   * `ask`, a question goes to hobkin at once when it is kept.
+   * `ask`, a question goes to Hobkin at once when it is kept.
    */
   startNote(intent: NoteIntent, options?: { ask?: boolean }): void
-  /** Whether the question being written goes to hobkin at once (H) or waits to be discussed with the agent (D). */
+  /** Whether the question being written goes to Hobkin at once (H) or waits to be discussed with the agent (D). */
   setAsk(ask: boolean): void
   /** Opens a note to change its words. */
   editNote(noteId: string): void
@@ -193,9 +193,9 @@ export interface Session {
   moveNode(nodeId: string, position: Point): void
   decideWire(edgeId: string, decision: WireDecision | null): void
   resetLayout(): void
-  /** A message to hobkin is on its way. Returns its key. */
+  /** A message to Hobkin is on its way. Returns its key. */
   startAsk(text: string): string
-  /** hobkin took the message, now or after what it is doing, or it did not go and why. */
+  /** Hobkin took the message, now or after what it is doing, or it did not go and why. */
   settleAsk(key: string, outcome: 'queued' | 'taken' | { error: string }): void
   /**
    * Opens the notes panel beside a node, for a quick read of its comments and questions. `node` lists the notes about
@@ -825,7 +825,7 @@ export function createSession(opened: Review, memory: StoreApi<MemoryState>, kep
           set({ editor: { ...place, ...asks } })
           return
         }
-        // A note on a card of folded tests is about its first test: a node of the review, which hobkin can read.
+        // A note on a card of folded tests is about its first test: a node of the review, which Hobkin can read.
         const on = story.detour ?? pointed
         const target = noteTarget({ step: step.id, detour: on ? (get().view.groups[on]?.tests[0] ?? on) : null, wire, selection })
         const draft = memory.getState().of(review).draft

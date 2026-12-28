@@ -23,7 +23,7 @@ const decision = (id: string, rest: Record<string, unknown> = {}) => ({
   ...rest,
 })
 
-test("hobkin's decisions are answered with its own decision action, with every choice and hobkin's pick", () => {
+test("Hobkin's decisions are answered with its own decision action, with every choice and Hobkin's pick", () => {
   const [row] = hostRows({ decisions: [decision('d1')], waiting: null })
 
   assert.deepEqual(row!.answers, { by: 'decision', id: 'd1' })
@@ -33,12 +33,12 @@ test("hobkin's decisions are answered with its own decision action, with every c
   assert.equal(row!.opens, undefined)
 })
 
-test('a learning proposal is answered with the three choices hobkin offers for it', () => {
+test('a learning proposal is answered with the three choices Hobkin offers for it', () => {
   const rows = hostRows({
     decisions: [],
     waiting: {
       proposals: [
-        { id: 'a1b2c3', title: 'Keep reports short', question: 'Keep reports short: 4 of 5 were skimmed. Shall hobkin plan it?', scope: 'morning-recap', at: '2026-11-09T09:00:00.000Z' },
+        { id: 'a1b2c3', title: 'Keep reports short', question: 'Keep reports short: 4 of 5 were skimmed. Shall Hobkin plan it?', scope: 'morning-recap', at: '2026-11-09T09:00:00.000Z' },
         { id: 'd4e5f6', title: 'Skip lockfile churn', question: 'Skip lockfile churn?', scope: 'work.storefront.do', at: '2026-11-09T09:30:00.000Z' },
       ],
     },
@@ -51,7 +51,7 @@ test('a learning proposal is answered with the three choices hobkin offers for i
     { value: 'no', label: 'Let it continue, don’t ask me again' },
   ])
   assert.equal(rows[1]!.question.choices[2]!.label, 'No, never again for this repo', 'a proposal about a repo is never asked again for that repo')
-  assert.equal(rows[0]!.question.question, 'Keep reports short: 4 of 5 were skimmed. Shall hobkin plan it?', 'the sheet asks the whole question')
+  assert.equal(rows[0]!.question.question, 'Keep reports short: 4 of 5 were skimmed. Shall Hobkin plan it?', 'the sheet asks the whole question')
 })
 
 test('the headline of a known learning proposal says yes makes a plan, not the change', () => {
@@ -87,11 +87,11 @@ test('what waits elsewhere opens where it is handled: a report in Reports, work 
   assert.ok(rows.every((row) => row.answers === undefined || row.summary === 'Rotate the webhook secret'), 'only the step Work has no card for is answered here')
 })
 
-test('an open item is answered as hobkin takes it: a decision by a choice or own words, a proposal by its choices only, the rest where it is handled', () => {
+test('an open item is answered as Hobkin takes it: a decision by a choice or own words, a proposal by its choices only, the rest where it is handled', () => {
   const [decided, proposal, report] = hostRows({
     decisions: [decision('d1')],
     waiting: {
-      proposals: [{ id: 'a1b2c3', title: 'Keep reports short', question: 'Shall hobkin plan it?', scope: 'morning-recap', at: '2026-11-09T09:00:00.000Z' }],
+      proposals: [{ id: 'a1b2c3', title: 'Keep reports short', question: 'Shall Hobkin plan it?', scope: 'morning-recap', at: '2026-11-09T09:00:00.000Z' }],
       reports: [{ id: 'r1', title: 'Morning recap', at: '2026-11-09T10:00:00.000Z' }],
     },
   })
@@ -105,7 +105,7 @@ test('a sample item is answered on this screen only, and only while the screen s
   const [row] = waiting(sampleItems, emptyQueue)
 
   assert.deepEqual(answersOf(row!, true), { choices: row!.question.choices, words: true })
-  assert.deepEqual(answersOf(row!, false), { choices: [], words: false }, 'without a way to hobkin, nothing is answered')
+  assert.deepEqual(answersOf(row!, false), { choices: [], words: false }, 'without a way to Hobkin, nothing is answered')
 })
 
 test('a work-mode project proposal is answered in place, taken or skipped, by its slug; an allowance has no command so it still opens in Work', () => {
@@ -130,7 +130,7 @@ test('a work-mode project proposal is answered in place, taken or skipped, by it
   assert.equal(allowance.answers, undefined)
 })
 
-test('each answer becomes hobkin\'s own command, and take/skip, learning and a cleared step refuse free text', () => {
+test('each answer becomes Hobkin\'s own command, and take/skip, learning and a cleared step refuse free text', () => {
   const project = { by: 'proposal' as const, slug: 'app', cardId: 'project:app:2026-11-10T09:00:00.000Z' }
   const learning = { by: 'learning' as const, id: 'a1b2c3', cardId: 'learning:a1b2c3:2026-11-09T09:00:00.000Z' }
   assert.deepEqual(answerCommand(project, { value: 'take' }), { name: 'action.answer', args: { id: project.cardId, value: 'take' } })

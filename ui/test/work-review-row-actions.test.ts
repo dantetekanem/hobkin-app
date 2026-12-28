@@ -34,7 +34,7 @@ test('a row offers Remove, which only takes the review out of the list, and Remo
     ],
   })
   assert.deepEqual(rowActions(running!), ['discard-branch'], 'the host removes no review it is still building')
-  assert.deepEqual(rowActions(ready!), ['remove', 'discard-branch'], 'Remove never closes a pull request or says no to hobkin')
+  assert.deepEqual(rowActions(ready!), ['remove', 'discard-branch'], 'Remove never closes a pull request or says no to Hobkin')
   assert.deepEqual(rowActions(unbuilt!), ['remove'], 'with no review to say no from, there is only Remove')
   assert.deepEqual(rowActions(failed!), ['remove'], 'a pull request nobody recorded as the user’s offers no no')
 })

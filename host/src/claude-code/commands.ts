@@ -48,7 +48,7 @@ const SHOWN: ReadonlyMap<string, { session: boolean }> = new Map([
 ])
 
 /**
- * Left out of the list: the window's own /model and /effort, what works only in Claude Code's terminal, what hobkin does
+ * Left out of the list: the window's own /model and /effort, what works only in Claude Code's terminal, what Hobkin does
  * its own way, what spends money with no confirmation when headless, fast mode, which needs an SDK that opts in, and
  * Claude Code's internal ones.
  */
@@ -78,10 +78,10 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 // Claude Code's words as they are to be read, with its line breaks and tabs.
 const clean = (value: unknown) => stripVTControlCharacters(String(value ?? '')).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '')
 
-/** A command hobkin offers: a plain name, none of Claude Code's internal ones, and none it leaves out. */
+/** A command Hobkin offers: a plain name, none of Claude Code's internal ones, and none it leaves out. */
 const isOffered = (name: string): boolean => /^[^\s/]{1,120}$/.test(name) && !name.startsWith('__') && !LEFT_OUT.has(name)
 
-/** Claude Code's listing as hobkin offers it: each command with its words, without the ones left out. */
+/** Claude Code's listing as Hobkin offers it: each command with its words, without the ones left out. */
 export function claudeCommandsOf(listed: unknown): ClaudeCommand[] {
   if (!Array.isArray(listed)) return []
 

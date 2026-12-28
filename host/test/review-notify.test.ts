@@ -31,7 +31,7 @@ test('the chat line says which review is ready, its one answer for the change an
   )
 })
 
-test('hobkin is told in its chat once, as its own notice naming the review, and asked to show it', async (t) => {
+test('Hobkin is told in its chat once, as its own notice naming the review, and asked to show it', async (t) => {
   const home = temporaryDirectory(t)
   let shown = 0
   const tell = chatTeller({ data: () => home, refresh: () => (shown += 1) })
@@ -42,20 +42,20 @@ test('hobkin is told in its chat once, as its own notice naming the review, and 
   assert.equal(saved[0]!.line, readyLine(change))
   assert.equal(shown, 1, 'the same news a second time adds nothing')
 
-  // While hobkin is not open nothing is told, and nothing is held up.
+  // While Hobkin is not open nothing is told, and nothing is held up.
   const logged: string[] = []
   const quiet = chatTeller({
     data: () => {
-      throw new Error('hobkin is still starting.')
+      throw new Error('Hobkin is still starting.')
     },
     refresh: () => (shown += 1),
     log: (line) => logged.push(line),
   })
   await quiet(pull)
   assert.equal(shown, 1)
-  assert.match(logged[0] ?? '', /pr:acme\/web\/12.*hobkin is still starting/)
+  assert.match(logged[0] ?? '', /pr:acme\/web\/12.*Hobkin is still starting/)
 
-  // A hobkin checkout from before its client notices runs the host all the same: the review is only not told.
+  // A Hobkin checkout from before its client notices runs the host all the same: the review is only not told.
   const older = chatTeller({
     data: () => home,
     refresh: () => (shown += 1),

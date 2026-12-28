@@ -1,5 +1,5 @@
 /*
- * hobkin's canvas kit (_specs/040-canvas-board). The host puts this stylesheet into every drawing it serves, right
+ * Hobkin's canvas kit (_specs/040-canvas-board). The host puts this stylesheet into every drawing it serves, right
  * after the doctype and before the runtime. Every rule sits under one of the kit's classes or attributes, or the
  * kit's own hb-arrow element, so a drawing that does not use the kit looks as it always has.
  *

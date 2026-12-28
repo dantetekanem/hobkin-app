@@ -77,7 +77,7 @@ export const ProjectHeading = memo(function ProjectHeading({ heading, live }: { 
       <p className="max-w-[72ch] text-[13.5px] leading-relaxed text-muted-foreground">
         {heading.paused
           ? 'Paused: its agents finish what they started, and nothing new starts here until you resume it.'
-          : `Its work runs at the ${heading.level} level, and what it finishes waits for you ${LANDS[heading.prMode] ?? 'as hobkin sets'}.`}
+          : `Its work runs at the ${heading.level} level, and what it finishes waits for you ${LANDS[heading.prMode] ?? 'as Hobkin sets'}.`}
       </p>
       {heading.lookError ? <p className="max-w-[72ch] text-[13px] leading-snug text-bad-fg">Last look failed: {heading.lookError}</p> : null}
       {said?.tone === 'refused' ? <SaidLine tone="refused">{said.text}</SaidLine> : null}
@@ -232,7 +232,7 @@ const AgentLine = memo(function AgentLine({ row }: { row: AgentRow }) {
   )
 })
 
-/** This project's rows of hobkin's queue, in hobkin's order, each in one line. Each opens its row on Work. */
+/** This project's rows of Hobkin's queue, in Hobkin's order, each in one line. Each opens its row on Work. */
 export const QueueBlock = memo(function QueueBlock({ section }: { section: QueueSection }) {
   const queued = section.rows.filter(({ skipped }) => !skipped).length
   return (

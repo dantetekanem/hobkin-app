@@ -66,7 +66,7 @@ export interface LudicrousRun {
   /** When a used-up subscription lets the run start again, while it waits. */
   waitingUntil: string | null
   pr: { url: string; draft: boolean } | null
-  /** What hobkin says about the run: no remote, a planner that could not write, how the pull request went. */
+  /** What Hobkin says about the run: no remote, a planner that could not write, how the pull request went. */
   lines: string[]
   running: number
   spawned: number

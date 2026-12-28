@@ -5,18 +5,18 @@ import type { AntigravityTiers } from '#shared/tiers/antigravity.ts'
 import type { ClaudeTiers } from '#shared/tiers/claude-code.ts'
 import type { AntigravityChoice, ClaudeChoice, CustomChoice, EngineChoice } from './rules.ts'
 
-/** A hobkin this window started. It starts with no message, so its first turn begins on its page. */
+/** A Hobkin this window started. It starts with no message, so its first turn begins on its page. */
 interface StartedHobkin {
   id: string
   warning?: string
 }
 
-/** A prompt the sheet carries from the full prompt editor: its words become the new hobkin's first message. */
+/** A prompt the sheet carries from the full prompt editor: its words become the new Hobkin's first message. */
 export interface SheetPrompt {
   text: string
   /** How many images the draft holds. `hobkin.start` takes none, so they stay in the draft. */
   images: number
-  /** The hobkin started with these words, so they leave the editor. Never called when the sheet closes or the start is refused. */
+  /** The Hobkin started with these words, so they leave the editor. Never called when the sheet closes or the start is refused. */
   onStarted: () => void
 }
 
@@ -45,7 +45,7 @@ export type PreparedAutoresearch = AutoresearchLaunch & { cwd: string; pin: stri
 interface NewHobkinState {
   prepared: PreparedAutoresearch | null
   prepare: (draft: PreparedAutoresearch) => void
-  /** The New hobkin sheet is open. */
+  /** The New Hobkin sheet is open. */
   open: boolean
   /** The prompt this opening of the sheet carries, or null for Command+N. Kept while the sheet leaves, so it keeps its size. */
   prompt: SheetPrompt | null
@@ -55,18 +55,18 @@ interface NewHobkinState {
   routes: (LaunchRoutes & { home: string }) | null
   cacheRoutes: (home: string, routes: LaunchRoutes) => void
   selectEngine: (engine: EngineChoice) => void
-  /** The hobkin this window started last. Its page waits for it rather than saying it ended. */
+  /** The Hobkin this window started last. Its page waits for it rather than saying it ended. */
   started: (StartedHobkin & { onClaude: boolean; onAntigravity?: true }) | null
 
   /** Opens the sheet, carrying a prompt from the editor, or none. */
   openSheet: (prompt?: SheetPrompt) => void
   closeSheet: () => void
-  /** A hobkin was started with these choices, and the prompt the sheet carried went with it. */
+  /** A Hobkin was started with these choices, and the prompt the sheet carried went with it. */
   remember: (started: StartedHobkin, cwd: string, engine: EngineChoice) => void
 }
 
 /**
- * The New hobkin sheet (Command+N) and its last folder and engine in the window's storage, as the tiers are
+ * The New Hobkin sheet (Command+N) and its last folder and engine in the window's storage, as the tiers are
  * (`tiers/store.ts`). See _specs/034-durable-hobkins.
  */
 export const useNewHobkin = create<NewHobkinState>()(

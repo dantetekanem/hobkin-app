@@ -1,8 +1,8 @@
 import type { ReportReadState } from '../protocol/reports.ts'
 
 /**
- * A report as hobkin lists it (`src/cli/application.mjs`, `project`): what one finished run brought back.
- * Everything here reads a report the way hobkin does (`src/cli/reports.mjs`), so hobkin, the window and the iPhone say
+ * A report as Hobkin lists it (`src/cli/application.mjs`, `project`): what one finished run brought back.
+ * Everything here reads a report the way Hobkin does (`src/cli/reports.mjs`), so Hobkin, the window and the iPhone say
  * the same thing about it. Pure, so the rules can be tested without a window.
  * Spec: 012-reports-actions.
  */
@@ -21,7 +21,7 @@ export interface Report {
   /** How the run ended: `completed`, `failed`, `incomplete` and so on. */
   outcome: string
   /**
-   * The short version hobkin wrote on its fast tier, read first, with the full report under it (051-short-reports).
+   * The short version Hobkin wrote on its fast tier, read first, with the full report under it (051-short-reports).
    * Only a report that has one carries it: none while Short reports is off, still being written, or not written.
    */
   short?: string
@@ -29,7 +29,7 @@ export interface Report {
   readState?: ReportReadState
 }
 
-/** Whether a row of the snapshot can be read as a report. An older hobkin, or a file edited by hand, may leave fields out. */
+/** Whether a row of the snapshot can be read as a report. An older Hobkin, or a file edited by hand, may leave fields out. */
 export function isReport(value: unknown): value is Report {
   if (!value || typeof value !== 'object') return false
   const row = value as Record<string, unknown>
@@ -44,7 +44,7 @@ export function isReport(value: unknown): value is Report {
   )
 }
 
-/** Whether hobkin counts the report as read: opened in the reader, or covered by a catch-up. Either empties its mark. */
+/** Whether Hobkin counts the report as read: opened in the reader, or covered by a catch-up. Either empties its mark. */
 export function countsAsRead({ readState }: Report): boolean {
   return readState === 'read' || readState === 'caught-up'
 }
@@ -55,10 +55,10 @@ export function shortOf(report: Report): string | null {
   return typeof short === 'string' && short.trim() ? short.trim() : null
 }
 
-/** Scheduled: a routine ran. Done: work mode or another session finished something. Catch-up: hobkin's catch-up over unread reports. */
+/** Scheduled: a routine ran. Done: work mode or another session finished something. Catch-up: Hobkin's catch-up over unread reports. */
 export type ReportKind = 'scheduled' | 'done' | 'catch-up'
 
-/** The source of hobkin's own catch-up reports (069-report-catch-up). */
+/** The source of Hobkin's own catch-up reports (069-report-catch-up). */
 export const CATCH_UP_SOURCE = 'catch-up'
 
 export type TriageLevel = 'critical' | 'blocked' | 'useful' | 'nothing'
@@ -91,12 +91,12 @@ export function kindOf({ scheduleId }: Report): ReportKind {
 }
 
 /**
- * Where a report came from: the routine's name, the project work mode, another session or hobkin's catch-up. Work mode's schedules are
+ * Where a report came from: the routine's name, the project work mode, another session or Hobkin's catch-up. Work mode's schedules are
  * `work.<project>.<lane>`, `work.discover` when it looks for projects, and `work.session` for another session; native
  * session reports use `session.<name>`.
  */
 export function sourceOf({ scheduleId }: Report): string {
-  if (!scheduleId) return 'hobkin'
+  if (!scheduleId) return 'Hobkin'
   if (scheduleId === CATCH_UP_SOURCE) return 'Catch-up'
   if (scheduleId === 'work.discover') return 'Work mode'
   if (scheduleId === 'work.session' || scheduleId.startsWith('session.')) return 'Another session'
@@ -104,7 +104,7 @@ export function sourceOf({ scheduleId }: Report): string {
   return work ? work[1]! : scheduleId
 }
 
-// The triage line, as hobkin's background prompt asks for it. The words may be bold.
+// The triage line, as Hobkin's background prompt asks for it. The words may be bold.
 const NOTHING_NEW = /^(?:\*\*)?nothing new\.?(?:\*\*)?$/i
 const TALK_BACK = /^(?:\*\*)?(critical|useful|blocked)(?:\*\*)?:(?:\*\*)?\s+(.+)$/i
 const NEXT = /^(?:\*\*)?next(?:\*\*)?:(?:\*\*)?\s+(.+)$/i
@@ -180,7 +180,7 @@ export function summaryOf(report: Report): string {
 
 /**
  * A report as the reader draws it: the triage as pieces of their own, and the Markdown that follows it.
- * `Useful:` and its kin are words for hobkin, so the reader shows what they mean instead of the words.
+ * `Useful:` and its kin are words for Hobkin, so the reader shows what they mean instead of the words.
  */
 export function readerParts(report: Report): { triage: Triage | null; markdown: string } {
   const triage = triageOf(report)

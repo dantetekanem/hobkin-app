@@ -67,7 +67,7 @@ const afterFirstLine = text => text.slice(text.indexOf('\n') + 1);
 const PROGRESS = /^Progress\((\d+)\) at [^:]+:\d+:\d+: ([\d,.\s  ']+) states generated.*?, ([\d,.\s  ']+) distinct states found.*?, ([\d,.\s  ']+) states left on queue/;
 const STATS = /^([\d,.\s  ']+) states generated, ([\d,.\s  ']+) distinct states found, ([\d,.\s  ']+) states left on queue/;
 
-/** What one message means, as a plain object. Messages hobkin does not use come back as `other`. */
+/** What one message means, as a plain object. Messages Hobkin does not use come back as `other`. */
 export function readMessage({ code, cls, text }) {
   switch (code) {
     case 2200: {
@@ -120,7 +120,7 @@ export function readMessage({ code, cls, text }) {
     case 2777: return { kind: 'coverage-end' };
     case 2262: return { kind: 'version', text };
   }
-  // An error or a TLC bug that hobkin has no word for still ends the run as an error, in TLC's own words.
+  // An error or a TLC bug that Hobkin has no word for still ends the run as an error, in TLC's own words.
   if (cls === 1 || cls === 2) return { kind: 'error', rule: null, text: text.trim() };
   if (cls === 3) return { kind: 'warning', text: text.trim() };
   return { kind: 'other', code, text };

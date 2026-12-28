@@ -41,9 +41,9 @@ export interface ReviewStatus {
   error: string | null
   /** Who wrote the storyline: the agent with the change-review skill, or the host alone when no model was asked. */
   storyBy: 'agent' | 'host' | null
-  /** Where hobkin last moved the reviewer's view: a step, by its number from 1, or a node. The window follows a newer one. */
+  /** Where Hobkin last moved the reviewer's view: a step, by its number from 1, or a node. The window follows a newer one. */
   cursor?: ReviewCursor
-  /** When hobkin last left a note, so the window fetches the notes again. */
+  /** When Hobkin last left a note, so the window fetches the notes again. */
   notesAt?: number
   /**
    * For a finished change, or a pull request the user asked to review: how its change review (spec 032) stands at the
@@ -61,11 +61,11 @@ export interface ReviewStatus {
   owner?: PullOwner
   /** For a finished change that opened a pull request: that pull request's page, as its card gives the address. */
   pr?: string
-  /** For a finished change hobkin's own scored review scored: its kind, general rate and five scores. A pull request has none. */
+  /** For a finished change Hobkin's own scored review scored: its kind, general rate and five scores. A pull request has none. */
   scores?: ChangeScores
   /**
    * The user's five questions answered (spec 058): the change review's own ratings at the commit they were made at, and
-   * hobkin's scored run's when it has some, each saying who made it. Missing from an older host.
+   * Hobkin's scored run's when it has some, each saying who made it. Missing from an older host.
    */
   needs?: ReviewNeeds[]
   /** Where the change stands in its repository's line of reviews, when the background is not building it now (spec 058). */
@@ -95,7 +95,7 @@ export interface ReviewStatus {
    */
   code?: { behind: number | null; conflict: boolean | null; base: string | null }
   /**
-   * The review's own agent (086-review-rework): the durable hobkin the user discusses this review with, and whether it
+   * The review's own agent (086-review-rework): the durable Hobkin the user discusses this review with, and whether it
    * has ended. Null while it has none. An ended one keeps its conversation, and discussing the review again reopens it.
    * A host older than this does not send it.
    */
@@ -186,7 +186,7 @@ export interface VerdictPreview {
   lines: string[]
   /** For a pull request: the review GitHub will get. */
   post?: PullReviewPost
-  /** For a finished hobkin change: the note hobkin's agent will get when changes are asked for. */
+  /** For a finished Hobkin change: the note Hobkin's agent will get when changes are asked for. */
   note?: string
   /**
    * For a pull request: the corrections the grammar check did not make, since they could change what the user meant.
@@ -196,14 +196,14 @@ export interface VerdictPreview {
   confirm: string
 }
 
-/** A review as hobkin reads it: every node, wire, path and step, and its notes, without code ranges or hashes. */
+/** A review as Hobkin reads it: every node, wire, path and step, and its notes, without code ranges or hashes. */
 export interface ReviewMap {
   id: string
   title: string
   summary: string
   /**
    * A pull request's description as its author wrote it, from the review as it was prepared (spec 086): what they say
-   * the change does, to check against its code. Absent for a change with none, such as hobkin's own.
+   * the change does, to check against its code. Absent for a change with none, such as Hobkin's own.
    */
   description?: string
   /** The commit the review was built for. */
@@ -252,7 +252,7 @@ export interface ReviewListItem {
   owner?: PullOwner
   /** For a finished change that opened a pull request: that pull request's page, as its card gives the address. */
   pr?: string
-  /** For a finished change hobkin's own scored review scored: its general rate. */
+  /** For a finished change Hobkin's own scored review scored: its general rate. */
   rate?: number
   /** The user's five questions answered, as on the review's status (spec 058). Missing from an older host. */
   needs?: ReviewNeeds[]

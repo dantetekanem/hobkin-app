@@ -101,7 +101,7 @@ test('a host that closes takes its question away as no answer, and does not put 
   const questions = new Questions({ onChange: () => {}, canShow: () => true, typing: () => false })
   const asked = questions.ask({ question: QUESTION, choices: CHOICES })
   questions.close()
-  // Put off would leave it in Action Items while the next start asks it again. Undefined lets hobkin ask it again instead.
+  // Put off would leave it in Action Items while the next start asks it again. Undefined lets Hobkin ask it again instead.
   assert.equal(await asked, undefined)
   assert.equal(questions.current(), null)
 })
@@ -116,7 +116,7 @@ test('a filed card goes on the sheet with who filed it, its pick and what it say
     from: 'Routine release-train', tldr: 'Promote staging?', recommended: 'promote', why: 'The checks passed.',
     sure: 'high', reversible: true, defaultsAt: '2026-11-26T22:00:00.000Z', learn: true,
   })
-  // A card filed before hobkin kept these, or one that gives none of them, asks as it always has.
+  // A card filed before Hobkin kept these, or one that gives none of them, asks as it always has.
   assert.deepEqual(filedDetails({ id: 'd2', question: QUESTION, choices: CHOICES, recommended: null, why: null, sure: null, reversible: null, deadline: null, learn: null }), {})
 })
 
@@ -133,7 +133,7 @@ test("an agent's question keeps its sender and summary and gets no recommendatio
 })
 
 test('a question times out to action items and an answer resolves it', async (t) => {
-  // hobkin keeps a question up for 30 seconds. The test does not wait that long.
+  // Hobkin keeps a question up for 30 seconds. The test does not wait that long.
   const { client, asked, gone, file, waiting } = await questionHost(t, 400)
 
   const first = file()
@@ -154,7 +154,7 @@ test('a question times out to action items and an answer resolves it', async (t)
   assert.equal(!late.ok && late.error.code, 'unavailable', 'an answer to a question that left the screen goes nowhere')
   assert.equal(waiting().length, 1)
 
-  // The next one is answered with one of its choices, and hobkin carries the answer out.
+  // The next one is answered with one of its choices, and Hobkin carries the answer out.
   const second = file('The staging deploy is ready again. Promote it now?')
   const next = await asked()
   assert.notEqual(next.id, question.id)
@@ -173,7 +173,7 @@ test('a question takes the user\'s own words, or waits for later', async (t) => 
 
   const first = file()
   const question = await asked()
-  assert.equal(question.expiresAt! - question.askedAt, 30000, 'hobkin\'s own thirty seconds')
+  assert.equal(question.expiresAt! - question.askedAt, 30000, 'Hobkin\'s own thirty seconds')
   await client.run('question.answer', { id: question.id, typed: 'Promote it after the backup finishes.' })
   await gone()
   await client.until(() => !waiting().some((decision) => decision.id === first), 'the answered question to leave Action items')

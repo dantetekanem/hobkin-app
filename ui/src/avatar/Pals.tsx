@@ -9,13 +9,13 @@ import { palsState, restedLong, SLEEP_AFTER_MS } from './pals.ts'
 import { ART_BOX, MARK_BOX } from './pets.ts'
 
 export interface PalsProps {
-  /** Which companion pal stands beside hobkin's face: Claude Code's crab (default) or Antigravity's Gemini sparkle. */
+  /** Which companion pal stands beside Hobkin's face: Claude Code's crab (default) or Antigravity's Gemini sparkle. */
   pal?: 'claude' | 'antigravity'
-  /** The run or durable hobkin the pair stands for. They greet once in a window for each, not each time it comes back into view. */
+  /** The run or durable Hobkin the pair stands for. They greet once in a window for each, not each time it comes back into view. */
   id?: string
-  /** Hue of hobkin's face, as AgentHood takes it. */
+  /** Hue of Hobkin's face, as AgentHood takes it. */
   hue: number
-  /** Size of hobkin's face box, in CSS pixels. The crab stands beside it at the same scale, on the same ground. */
+  /** Size of Hobkin's face box, in CSS pixels. The crab stands beside it at the same scale, on the same ground. */
   size: number
   /** The face's mood, as the page would give the face alone. */
   mood: Mood
@@ -41,9 +41,9 @@ function palsWidth(size: number): number {
 }
 
 /**
- * hobkin's face and Claude Code's crab side by side, two pals, for a run on Claude Code. The pair's box is fixed by the
+ * Hobkin's face and Claude Code's crab side by side, two pals, for a run on Claude Code. The pair's box is fixed by the
  * face's size, so nothing around it moves as their moods change. The crab takes the face's mood (pals.ts): it taps its
- * claws while the run works, leans in toward hobkin while the run waits, cheers with it when a run ends well and sleeps
+ * claws while the run works, leans in toward Hobkin while the run waits, cheers with it when a run ends well and sleeps
  * with it once they have rested long. When the pair first shows for a run, and when the run finishes, they lean together
  * for a claw bump.
  */
@@ -67,7 +67,7 @@ function AnimatedPals({ pal = 'claude', id, hue, size, mood, asking = false, wor
       data-still={held || undefined}
       style={{ width: palsWidth(size), height: size }}
     >
-      {/* Keyed by the greeting, so hobkin's lean plays from its start with the pal's. */}
+      {/* Keyed by the greeting, so Hobkin's lean plays from its start with the pal's. */}
       <span key={greet ?? 'stand'} className={greet === null ? 'pals-face' : 'pals-face pals-face-greet'} style={{ width: size, height: size }}>
         <AgentHood hue={hue} size={size} mood={state.face} asking={asking} working={working && !endedWell} />
       </span>

@@ -10,14 +10,14 @@ import type { ClaudeCommand, ShowRequest } from './claude-code/commands.ts'
 import { Unavailable } from './commands.ts'
 
 /**
- * The slash commands of the message input: hobkin's own, and the ones Pi offers for the main session, or on an
+ * The slash commands of the message input: Hobkin's own, and the ones Pi offers for the main session, or on an
  * agent's page for that agent's own session. Each run is counted in the home, so the list can put the most used first.
  */
 
-/** hobkin's own commands and their one line each. */
+/** Hobkin's own commands and their one line each. */
 const HOBKIN_COMMANDS: readonly [name: string, description: string][] = [
-  ['/help', 'what hobkin can do'],
-  ['/setup', 'get hobkin ready'],
+  ['/help', 'what Hobkin can do'],
+  ['/setup', 'get Hobkin ready'],
   ['/clear', 'hide visible chat'],
   ['/reset', 'start a fresh main context'],
   ['/navigate', 'teach me how to navigate'],
@@ -28,14 +28,14 @@ const HOBKIN_COMMANDS: readonly [name: string, description: string][] = [
 
 const HOBKIN_COMMAND_NAMES = new Set(HOBKIN_COMMANDS.map(([name]) => name))
 
-// What /setup sends to hobkin, and what /learning says as it turns learning on or off.
-const SETUP_REQUEST = 'Help me set up hobkin.'
+// What /setup sends to Hobkin, and what /learning says as it turns learning on or off.
+const SETUP_REQUEST = 'Help me set up Hobkin.'
 const LEARNING_ON = 'Learning on. Every agent now gets what past outcomes taught. Run hobkin learning to see it.'
 const LEARNING_OFF = 'Learning off. Nothing is judged, and agents get nothing.'
 
 let cachedHelpGuide: string | undefined
 
-/** hobkin's help (`src/prompts/help.md`), without the command the app answers Unavailable for, and with the one it adds. */
+/** Hobkin's help (`src/prompts/help.md`), without the command the app answers Unavailable for, and with the one it adds. */
 export const helpGuide = () => {
   if (cachedHelpGuide !== undefined) return cachedHelpGuide
   const guide = readFileSync(fileURLToPath(import.meta.resolve('hobkin/src/prompts/help.md')), 'utf8')
@@ -71,7 +71,7 @@ interface CommandSource {
   resourceLoader?: { getSkills?(): { skills?: PiCommand[] } }
 }
 
-/** A durable hobkin as hobkin's state keeps it, as far as its commands go. */
+/** A durable Hobkin as Hobkin's state keeps it, as far as its commands go. */
 interface HobkinRecord {
   cwd?: string
   engine?: { kind?: string; model?: string; effort?: string }
@@ -82,10 +82,10 @@ interface HobkinRecord {
 }
 
 /**
- * What hobkin offers for an agent's own session, by run or by durable hobkin. Each is absent in a runtime from before
+ * What Hobkin offers for an agent's own session, by run or by durable Hobkin. Each is absent in a runtime from before
  * agents' commands, and the runner's `message_check` is how words reach a working run.
  */
-/** hobkin's state as far as an agent's commands go: its durable hobkins, and the harness id of each run. */
+/** Hobkin's state as far as an agent's commands go: its durable Hobkins, and the harness id of each run. */
 interface RuntimeState {
   hobkins?: Record<string, HobkinRecord>
   runs?: Record<string, { harnessId?: unknown }>
@@ -146,7 +146,7 @@ async function agentCommands(app: AgentSessions | null, agent: SlashAgent): Prom
     const listed = 'run' in agent ? await app?.runtime?.runCommands?.(agent.run) : await app?.hobkins?.commands?.(agent.hobkin)
     return offered(listed ?? [])
   } catch {
-    // A run that is not working, or a hobkin between processes, offers nothing now. Its page still takes messages.
+    // A run that is not working, or a Hobkin between processes, offers nothing now. Its page still takes messages.
     return []
   }
 }
@@ -189,9 +189,9 @@ const claudeLevel = (effort: unknown): string | null => (CLAUDE_LEVELS.includes(
 export interface SlashOptions {
   /** The home the counts are kept in. */
   root: string
-  /** Hides the messages on screen for good, as `/clear` does. hobkin's own conversation keeps them. */
+  /** Hides the messages on screen for good, as `/clear` does. Hobkin's own conversation keeps them. */
   clear: () => Promise<void>
-  /** hobkin's runs as its snapshot lists them now, for the schedule a working run takes messages by. */
+  /** Hobkin's runs as its snapshot lists them now, for the schedule a working run takes messages by. */
   runs?: () => readonly RunSummary[]
   /** Claude Code's commands, for an agent on Claude Code (079-claude-code-commands). Without it such an agent lists none. */
   claude?: ClaudeCommandSource
@@ -233,7 +233,7 @@ export class SlashCommands {
     renameSync(draft, this.file)
   }
 
-  /** Pi's commands by name, each with how often it was run, leaving out the names hobkin's own take. */
+  /** Pi's commands by name, each with how often it was run, leaving out the names Hobkin's own take. */
   private piRows(offers: readonly Offered[], taken: ReadonlySet<string> = new Set()): SlashCommand[] {
     return offers
       .filter(({ name }) => !taken.has(name))
@@ -242,8 +242,8 @@ export class SlashCommands {
   }
 
   /**
-   * Every command the input can run now, with how often each was run. hobkin's come first, then Pi's by name. An agent's
-   * page lists what Pi offers that agent's own session; hobkin's own are the main chat's.
+   * Every command the input can run now, with how often each was run. Hobkin's come first, then Pi's by name. An agent's
+   * page lists what Pi offers that agent's own session; Hobkin's own are the main chat's.
    */
   async list(app: HobkinApplication | null, agent?: SlashAgent): Promise<SlashCommand[]> {
     if (agent) {
@@ -287,7 +287,7 @@ export class SlashCommands {
     return outcome
   }
 
-  /** What the agent a command is for runs on (079-claude-code-commands): a run the host sent to Claude Code, or a durable hobkin's engine. */
+  /** What the agent a command is for runs on (079-claude-code-commands): a run the host sent to Claude Code, or a durable Hobkin's engine. */
   private async agentOn(app: AgentSessions | null, agent: SlashAgent): Promise<AgentOn> {
     return 'run' in agent ? this.runOn(agent.run) : this.hobkinOn(app, agent.hobkin)
   }
@@ -314,7 +314,7 @@ export class SlashCommands {
   }
 
   /**
-   * A durable hobkin on Claude Code or Antigravity, with its folder, the session its turns continue and what it chose.
+   * A durable Hobkin on Claude Code or Antigravity, with its folder, the session its turns continue and what it chose.
    */
   private async hobkinOn(app: AgentSessions | null, id: string): Promise<AgentOn> {
     let state: RuntimeState | undefined
@@ -442,12 +442,12 @@ export class SlashCommands {
   }
 
   /**
-   * A durable hobkin takes the command as its own words, which start its next turn while it waits. Its process is gone
+   * A durable Hobkin takes the command as its own words, which start its next turn while it waits. Its process is gone
    * between turns, so an extension command waits for a turn to run in.
    */
   private async sayToHobkin(app: AgentSessions, id: string, command: Offered, text: string): Promise<{ run: string; started: boolean }> {
     const hobkins = app.hobkins
-    if (!hobkins) throw new Unavailable('This hobkin cannot run an agent\'s commands yet. Restart the app to load it.')
+    if (!hobkins) throw new Unavailable('This Hobkin cannot run an agent\'s commands yet. Restart the app to load it.')
     try {
       if (command.extension) {
         const { state } = (await hobkins.read(id)).hobkin
@@ -456,7 +456,7 @@ export class SlashCommands {
       const said = await hobkins.say(id, { text })
       return { run: said.run, started: said.started }
     } catch (error) {
-      // hobkin's refusals are plain sentences, told as the command's reason.
+      // Hobkin's refusals are plain sentences, told as the command's reason.
       throw error instanceof Unavailable || !(error instanceof Error) ? error : new Unavailable(error.message)
     }
   }
@@ -474,7 +474,7 @@ export class SlashCommands {
     return { run: runId, started: false }
   }
 
-  /** Pi runs its own commands when it is given their text. It goes in without hobkin's notes ahead of it, which would hide the slash. */
+  /** Pi runs its own commands when it is given their text. It goes in without Hobkin's notes ahead of it, which would hide the slash. */
   private async runPi(app: HobkinApplication, name: string, args: string): Promise<SlashOutcome> {
     await app.runtime.send(args ? `${name} ${args}` : name)
     return {}

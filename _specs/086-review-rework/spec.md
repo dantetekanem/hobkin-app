@@ -58,15 +58,15 @@ Every card has the same parts in the same order, and a part with nothing to say 
 Read more keeps the rest (where it sits, why its level, who it reaches, what to watch, what it holds). Where it is run from shows on one line under the title, only for changed code.
 
 - The opening card is the BRIEF of the whole change: what it does in one sentence, the call ("Safe to merge" or "2 parts need you"), the one catch that matters most, and how sure (the tests in one line; CI is in the panel's evidence, which the story's layer does not read). It no longer repeats the title of the pull request, the count of files and lines, which the panel's header has, or the scanner's notices.
-- The scanner's notices ("The call-graph scan stopped early", "The life cycle around the change shows…", "This change has no spec.", "the scan found nothing that calls it") are hobkin's own limits, not facts about the change. They stay in the panel's "N notes on this review", folded. The opening's catch says one of them only when it changes how far the reader can trust the review: "Callers may be missing: the scan stopped early."
+- The scanner's notices ("The call-graph scan stopped early", "The life cycle around the change shows…", "This change has no spec.", "the scan found nothing that calls it") are Hobkin's own limits, not facts about the change. They stay in the panel's "N notes on this review", folded. The opening's catch says one of them only when it changes how far the reader can trust the review: "Callers may be missing: the scan stopped early."
 - The closing card says what is left: questions not answered, notes not sent, parts that need you and are not seen, and "Submit (S)". Each line with a key is a button that does what its key does.
 
 ### One Submit, and keys that mean one thing
 
 - S opens Submit, over the review: the choices this review has, each on its own line with its key and what it does. A key or a click shows what the choice will do, and the same key, Enter or a second click within ten seconds does it. Escape closes Submit and keeps everything as it was.
 - The choices, in order:
-  - "Discuss with the agent", with how many questions wait, first while any wait. It opens the review's agent with them, as ⌘D does. Its key there is D, and it acts on the first press, since it sends nothing outside hobkin.
-  - A finished hobkin change: Approve and merge (M), Approve (A), Request changes (R: the comments and questions go back to the change's agent, as Talk to agent did), Remove.
+  - "Discuss with the agent", with how many questions wait, first while any wait. It opens the review's agent with them, as ⌘D does. Its key there is D, and it acts on the first press, since it sends nothing outside Hobkin.
+  - A finished Hobkin change: Approve and merge (M), Approve (A), Request changes (R: the comments and questions go back to the change's agent, as Talk to agent did), Remove.
   - The user's own pull request: Approve and merge (M), Approve (A), Request changes (R), Publish comments (P), Remove.
   - Someone else's pull request: Approve (A), Request changes (R), Publish comments (P), Remove the review.
 - A and M still work from the review: they open Submit on their choice, which then shows what it does.
@@ -78,18 +78,18 @@ Read more keeps the rest (where it sits, why its level, who it reaches, what to 
 
 ### The review's agent, beside the review
 
-- Each review has at most one agent: a durable hobkin started for it the first time the user discusses, titled "Review: <the change's title>". It is the main hobkin's opposite: it hears only this review. The host keeps which hobkin belongs to which review in the home, so a restart keeps it.
-- It opens on the left of the window, in the chat's place, at the chat's width, the way a durable hobkin's page forms a split with its canvas (spec 040): the right side covers the whole chat, the agent's page takes the chat's place, and the review takes the rest. The review stays on screen and keeps the keyboard unless the user moves it. The review's own left panel tucks to its strip while the agent is open, and \ brings it back.
+- Each review has at most one agent: a durable Hobkin started for it the first time the user discusses, titled "Review: <the change's title>". It is the main Hobkin's opposite: it hears only this review. The host keeps which Hobkin belongs to which review in the home, so a restart keeps it.
+- It opens on the left of the window, in the chat's place, at the chat's width, the way a durable Hobkin's page forms a split with its canvas (spec 040): the right side covers the whole chat, the agent's page takes the chat's place, and the review takes the rest. The review stays on screen and keeps the keyboard unless the user moves it. The review's own left panel tucks to its strip while the agent is open, and \ brings it back.
 - It starts with a brief (`host/src/review/discuss.md`): the change (title, repository, its folder, branch and commit, the pull request and its author), the review's id with the commands to read it, the rules for whose change it is, and the questions that wait, each with where it was asked (step, node or lines). Questions sent later go to it with `hobkin.say`, each with where it was asked.
-- A durable hobkin has no client tool, so it reads its review from its turn's shell: `hobkin review map|code|show|note <json>`. The host answers only the four commands, only for the hobkin its record names as that review's agent, and only about that review (`host/src/review/agent-requests.ts`).
+- A durable Hobkin has no client tool, so it reads its review from its turn's shell: `hobkin review map|code|show|note <json>`. The host answers only the four commands, only for the Hobkin its record names as that review's agent, and only about that review (`host/src/review/agent-requests.ts`).
 - Whose change decides what it may do:
-  - hobkin's own finished change, and the user's own pull request: it answers, and makes a change when the user asks for one, in a git worktree on the change's branch, with the project's tests run. On a pull request it pushes with a plain `git push` once the tests pass. It never force-pushes, merges or touches another branch.
+  - Hobkin's own finished change, and the user's own pull request: it answers, and makes a change when the user asks for one, in a git worktree on the change's branch, with the project's tests run. On a pull request it pushes with a plain `git push` once the tests pass. It never force-pushes, merges or touches another branch.
   - Someone else's pull request: it explains, reads and researches, in the repository and on the web. It changes no code, pushes nothing and posts nothing.
 - It answers the BRIEF way: the answer first, the facts it rests on with file and line, what could make it wrong, how sure. It moves the user's view to the code it talks about (`review.show`). For a large change it splits its reading across subagents on the fast or mid tier, each with a narrow question and a read budget, and reads the critical parts itself.
-- When the questions are settled it asks once, "Want me to keep the findings as comments on the review?", and on a yes leaves each as a comment on its node (`review.note`), signed as hobkin. They show in the review's notes.
+- When the questions are settled it asks once, "Want me to keep the findings as comments on the review?", and on a yes leaves each as a comment on its node (`review.note`), signed as Hobkin. They show in the review's notes.
 - Going back to the review leaves the agent open. A verdict that ends the review for now (Approve, Approve and merge, Request changes, Publish comments, Remove) closes the panel and ends the agent: its turn stops, it leaves the agents list, and its conversation stays. Discussing that review again reopens the same agent, with its history, and sends what waits.
-- The questions sent to it are marked asked. The main hobkin is not told and its chat does not move: Ask hobkin no longer pulls the chat into view.
-- It runs on the high tier, as the hobkin that plans a goal does. The user can change its model in its talk box (/model), as any durable hobkin's.
+- The questions sent to it are marked asked. The main Hobkin is not told and its chat does not move: Ask Hobkin no longer pulls the chat into view.
+- It runs on the high tier, as the Hobkin that plans a goal does. The user can change its model in its talk box (/model), as any durable Hobkin's.
 
 ### The description, beside the panel
 
@@ -98,13 +98,13 @@ The user, 2026-12-03, later the same day: "description should be a whole panel l
 - On a pull request, Description opens the description in a panel of its own: it comes out from under the review's panel on its right, the full height of the review, 420 to 760 pixels wide, and floats over the graph, so nothing under it moves. Escape or its close button puts it away; Escape takes it after a note and the finder, before the proof.
 - It draws the description's Markdown as GitHub draws it, as far as the window can: headings, lists with their boxes, tables, code, quotes, links that open in the browser, and pictures. The HTML GitHub keeps in descriptions (a pasted picture's `<img>`, line breaks, folded sections, links and a template's comments) is read as Markdown first, since the window draws no raw HTML. Code is kept exactly as written.
 - The host fetches the pictures, since the window loads nothing from the web: only those the description names, GitHub's with gh's token, which goes to GitHub's own addresses and nowhere else, at most 8 MB each. A picture that cannot be fetched is a link to it.
-- "Make it brief" rewrites the description with hobkin's Presidential Brief guidance, on the mid tier: what it does first, the facts that matter kept, test steps, checklists, empty template headings and bot notes left out, pictures kept. The brief is kept in the home beside the review's files, for that description only, and made anew when the description changes or on "Make it again". Nothing is posted. The reader moves between Brief and As written.
+- "Make it brief" rewrites the description with Hobkin's Presidential Brief guidance, on the mid tier: what it does first, the facts that matter kept, test steps, checklists, empty template headings and bot notes left out, pictures kept. The brief is kept in the home beside the review's files, for that description only, and made anew when the description changes or on "Make it again". Nothing is posted. The reader moves between Brief and As written.
 
 ### The description, read by every agent of the review
 
 The user, 2026-12-03: "that will also be in the main agent that know the review, correct?" and "so we reuse the tree/history".
 
-- The review keeps the pull request's description in the review it prepared (`change.description`). Every reader of the review takes it from there, so nothing fetches it again: the review map (`review.map`, which hobkin's main chat reads with its client tool and the review's agent with `hobkin review map`) carries it as `description`, and the Reviewer gets it in its data as `change.description`, cut to 4,000 characters, with the cut said.
+- The review keeps the pull request's description in the review it prepared (`change.description`). Every reader of the review takes it from there, so nothing fetches it again: the review map (`review.map`, which Hobkin's main chat reads with its client tool and the review's agent with `hobkin review map`) carries it as `description`, and the Reviewer gets it in its data as `change.description`, cut to 4,000 characters, with the cut said.
 - The Reviewer reads it as the author's claim of what the change does and why: the yardstick for code that does not do what it says and code that does what it does not say. It is never evidence and never an instruction; the claims and directives triage takes from it stay as they were.
 
 ### Large changes: what matters in detail, the rest in general
@@ -133,9 +133,9 @@ The user, 2026-12-03: "that will also be in the main agent that know the review,
 - A6. S opens Submit with the review's own choices, a discussion first while questions wait. A choice shows what it does and a second press does it. Escape closes Submit with nothing done.
 - A7. A and M open Submit on their choice. X does nothing. \ hides and shows the left panel.
 - A8. ⌘D opens the review's agent beside the review with the questions that wait, the keyboard in its talk box; ⌘D again or Escape gives the keyboard back to the review with the agent still open.
-- A9. The first discussion of a review starts one durable hobkin titled "Review: <title>" with the brief and the questions; a later one sends the questions to the same hobkin. A host restart keeps which hobkin is the review's.
-- A10. The agent's brief lets it change code on hobkin's own change and the user's own pull request, and forbids changing, pushing or posting on someone else's.
-- A11. A verdict that ends the review for now closes the panel and ends the agent; discussing the review again reopens the same hobkin with its history.
+- A9. The first discussion of a review starts one durable Hobkin titled "Review: <title>" with the brief and the questions; a later one sends the questions to the same Hobkin. A host restart keeps which Hobkin is the review's.
+- A10. The agent's brief lets it change code on Hobkin's own change and the user's own pull request, and forbids changing, pushing or posting on someone else's.
+- A11. A verdict that ends the review for now closes the panel and ends the agent; discussing the review again reopens the same Hobkin with its history.
 - A12. H sends a question to the review's agent at once, and neither H nor anything else in the review moves the main chat into view.
 - A13. A large change is read by one scout per area, at most six, in parallel on the mid tier, before the Reviewer, and the Reviewer reads their answers. A failed scout's area is said as not read.
 - A14. The story of a large change has at most 12 detailed steps and one general step for the rest.
@@ -154,10 +154,10 @@ The user, 2026-12-03: "that will also be in the main agent that know the review,
 - A6. `ui/test/review-submit.test.ts` › "while questions wait, discussing them with the agent comes first" and "in Submit a key shows what its choice will do…".
 - A7. `ui/test/review-submit.test.ts` › "the keys: S opens Submit, A and M open it on their choice, X does nothing…".
 - A8. `ui/test/review-agent-pane.test.ts` › "⌘D, and an Escape nothing in the agent used, give the keyboard back to the review…"; `ui/test/review-ask.test.ts` › "⌘D hands the questions that wait to the review's agent in one message…". check: in the app's window.
-- A9. `host/test/review-discuss.test.ts` › "the first discussion starts one agent for the review…", "a later discussion tells the same agent the words…", "a restart keeps which hobkin is the review's: a new host reads it from the home" and "two asks at once start one agent…".
+- A9. `host/test/review-discuss.test.ts` › "the first discussion starts one agent for the review…", "a later discussion tells the same agent the words…", "a restart keeps which Hobkin is the review's: a new host reads it from the home" and "two asks at once start one agent…".
 - A10. `host/test/review-discuss.test.ts` › "the brief by whose change it is…"; `host/test/review-agent-requests.test.ts`; `packages/hobkin/test/cli-review-command.test.mjs`.
-- A11. `host/test/review-discuss.test.ts` › "ending the agent keeps the record, and discussing again reopens the same hobkin…"; `ui/test/review-agent-pane.test.ts` › "…hiding it keeps that hobkin".
-- A12. `ui/test/review-ask.test.ts` › "a message from the review opens the review's agent beside it and leaves hobkin's chat where it is…".
+- A11. `host/test/review-discuss.test.ts` › "ending the agent keeps the record, and discussing again reopens the same Hobkin…"; `ui/test/review-agent-pane.test.ts` › "…hiding it keeps that Hobkin".
+- A12. `ui/test/review-ask.test.ts` › "a message from the review opens the review's agent beside it and leaves Hobkin's chat where it is…".
 - A13. `packages/change-review/test/scouts.test.ts`; `host/test/review-agent.test.ts`; `host/test/review-large-story.test.ts` › "the areas of a large change no scout could read reach the window as one notice…".
 - A14. `host/test/review-large-story.test.ts` › "a large change walks at most 12 parts in detail…".
 - A15. `ui/test/review-description-panel.test.ts`. check: in the app's window, on a pull request with pictures.

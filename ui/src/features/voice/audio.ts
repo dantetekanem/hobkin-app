@@ -55,7 +55,7 @@ export function pcm16BytesToFloat32(bytes: ArrayBuffer): Float32Array {
   return samples
 }
 
-/** Root-mean-square amplitude (0..1) of a signed PCM16 mono capture frame, used to hear the user over hobkin. */
+/** Root-mean-square amplitude (0..1) of a signed PCM16 mono capture frame, used to hear the user over Hobkin. */
 export function pcm16Rms(bytes: ArrayBuffer): number {
   const count = Math.floor(bytes.byteLength / 2)
   if (count === 0) return 0
@@ -68,11 +68,11 @@ export function pcm16Rms(bytes: ArrayBuffer): number {
   return Math.sqrt(sumSq / count)
 }
 
-/** Acoustic reverb + OS output buffer tail after playback stops, where hobkin's last words can still be heard. */
+/** Acoustic reverb + OS output buffer tail after playback stops, where Hobkin's last words can still be heard. */
 const ECHO_TAIL_SEC = 0.26
 /** How long an echo can take to come back through the microphone. */
 const ECHO_DELAY_SEC = 0.2
-/** hobkin's loudness is kept for each stretch this long, so the echo is compared with what played at that moment. */
+/** Hobkin's loudness is kept for each stretch this long, so the echo is compared with what played at that moment. */
 const LOUDNESS_STEP_SEC = 0.04
 const DUCK_SEC = 0.02
 const UNDUCK_SEC = 0.15
@@ -117,7 +117,7 @@ function formatMicError(error: unknown, fallback: string): { message: string; re
   const name = error instanceof Error ? error.name : ''
   if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
     return {
-      message: 'Microphone permission was denied. Enable Microphone access for hobkin in macOS System Settings → Privacy & Security.',
+      message: 'Microphone permission was denied. Enable Microphone access for Hobkin in macOS System Settings → Privacy & Security.',
       retryable: false,
     }
   }
@@ -734,7 +734,7 @@ export class VoiceAudioEngine {
     }
   }
 
-  /** The loudest hobkin was, at full volume, over the time its echo takes to come back. */
+  /** The loudest Hobkin was, at full volume, over the time its echo takes to come back. */
   private recentOutput(nowTime: number): number {
     const since = nowTime - ECHO_DELAY_SEC
     while (this.outputLoudness.length > 0 && this.outputLoudness[0]!.endAt < since) this.outputLoudness.shift()
@@ -746,7 +746,7 @@ export class VoiceAudioEngine {
     return peak
   }
 
-  /** Turns hobkin down while it listens for who is talking, and back up when it was only an echo. */
+  /** Turns Hobkin down while it listens for who is talking, and back up when it was only an echo. */
   private setDucked(ducked: boolean): void {
     if (this.ducked === ducked) return
     this.ducked = ducked
@@ -773,7 +773,7 @@ export class VoiceAudioEngine {
     const inEchoTail = !playing && running && nowTime < this.echoGateUntil
     const mic = pcm16Rms(chunk)
 
-    // The microphone hears the speakers. Sent on, hobkin's own voice would interrupt it, so these frames wait
+    // The microphone hears the speakers. Sent on, Hobkin's own voice would interrupt it, so these frames wait
     // until talk-over knows they are the user.
     if (playing || inEchoTail) {
       const step = this.talkOver.hear(chunk, mic, this.recentOutput(nowTime), playing)
@@ -994,7 +994,7 @@ export class VoiceAudioEngine {
     }
   }
 
-  /** Stops hobkin's voice now. A sentence the user had begun over it still goes out. */
+  /** Stops Hobkin's voice now. A sentence the user had begun over it still goes out. */
   flushOutput(): void {
     const begun = this.closed ? [] : this.talkOver.end()
     this.talkOver.reset()

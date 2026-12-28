@@ -136,7 +136,7 @@ function claimSessionFile(file, { fresh, expected }) {
   }
 }
 
-// The memory prompt carries what hobkin remembers for every agent after the right-now list (057-shared-memory).
+// The memory prompt carries what Hobkin remembers for every agent after the right-now list (057-shared-memory).
 const promptTextCache = new Map();
 const promptText = name => {
   const file = fileURLToPath(new URL(`../prompts/${name}.md`, import.meta.url));
@@ -327,7 +327,7 @@ export async function openConversation(
   const { prompts: appendSystemPrompt, browserGuidance } = mainPrompts(root, config);
   // The tools integrations offer the main conversation, as its parent handed them to this child (065-integration-drops).
   const offered = !scriptedMain && rpcBridge?.integrations ? rpcBridge.integrations : null;
-  // hobkin's own search stands in for Pi's: it also loads the tools that wait, which a conversation starts without (103-lean-start).
+  // Hobkin's own search stands in for Pi's: it also loads the tools that wait, which a conversation starts without (103-lean-start).
   const toolLoading = createToolLoading();
   const builtIns = [
     { name: 'codemode', factory: createCodemodeExtension(), builtin: true, replaceable: true },
@@ -340,7 +340,7 @@ export async function openConversation(
     settingsManager: scriptedMain ? settingsManager : SettingsManager.inMemory({}),
     ...resources.loader,
     // The main chat reads no context files of its own, so the user's Pi AGENTS.md comes as Pi reads it, live and once.
-    // hobkin's own AGENTS.md is not among them: it reaches the main chat in its directions.
+    // Hobkin's own AGENTS.md is not among them: it reaches the main chat in its directions.
     agentsFilesOverride: base => withPiAgents(resources.loader.agentsFilesOverride(base), effectiveAgentDir, loadProjectContextFiles),
     additionalExtensionPaths: [...resources.loader.additionalExtensionPaths, ...(rpcBridge?.clientExtensionPath ? [rpcBridge.clientExtensionPath] : [])],
     extensionFactories: [...builtIns, rpcBridge && !scriptedMain ? hobkinBridge : createMemoryExtension(root), ...(offered ? [createIntegrationExtension(offered)] : [])],

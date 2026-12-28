@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { workFrom } from '../src/work.ts'
 
-/** hobkin's work status as its snapshot carries it, with nothing in it. */
+/** Hobkin's work status as its snapshot carries it, with nothing in it. */
 const status = { enabled: true, folder: null, autoPick: false, agents: 2, agentsAllowed: 2, paused: false, pause: null, waitingOn: null, queued: 0, plan: [], projects: [], forecast: null }
 
 /** The one card a finished change makes, with what a test gives it. */
@@ -18,7 +18,7 @@ function cutAtAWord(shown: string, written: string, most: number) {
   assert.match(written.slice(shown.length - 1), /^\W/, 'it ends at a whole word')
 }
 
-test('a card gets the whole proof hobkin sends, up to 2000 characters, and a longer one ends at its last whole word', () => {
+test('a card gets the whole proof Hobkin sends, up to 2000 characters, and a longer one ends at its last whole word', () => {
   const sentence = 'The retry spec failed before the change and passes after it, with 14 cases in 3 files. '
   const whole = sentence.repeat(20).trim()
   const long = sentence.repeat(40).trim()

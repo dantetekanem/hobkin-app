@@ -31,7 +31,7 @@ test('a report\'s short version reaches the reader, and one without reads as bef
   const listed = new Map(useReports.getState().inbox.reports.map((report) => [report.id, report]))
   assert.equal(listed.size, 3, 'a report with an odd short field is still listed')
   assert.equal(shortOf(listed.get('run:import')!), 'The import missed 12 rows. Re-run it.')
-  assert.equal(shortOf(listed.get('run:older')!), null, 'an older hobkin sends none, and the report reads as it does today')
+  assert.equal(shortOf(listed.get('run:older')!), null, 'an older Hobkin sends none, and the report reads as it does today')
   assert.equal(shortOf(listed.get('run:odd')!), null)
   assert.equal(shortOf({ ...full, short: '   ' }), null)
   assert.equal(listed.get('run:import')!.body, full.body, 'the full report stays whole under it')

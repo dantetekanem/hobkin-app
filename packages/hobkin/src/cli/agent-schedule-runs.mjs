@@ -13,7 +13,7 @@ import { wakeOutput } from './agent-schedules.mjs';
 
 export const RUNS = join('runtime', 'agent-schedule-runs');
 /**
- * The most runs kept of one schedule. hobkin runs a schedule once a minute at most, so two hundred keep over three
+ * The most runs kept of one schedule. Hobkin runs a schedule once a minute at most, so two hundred keep over three
  * hours of the most frequent one and over six of a watch every two minutes, longer than the two hours a schedule lives
  * when its agent says nothing, while a schedule's file stays under about 300 KB.
  */
@@ -22,7 +22,7 @@ export const MOST_RUNS = 200;
 export const TAIL_LINES = 12;
 export const TAIL_CHARS = 1200;
 
-// A schedule's id names its file, so only an id hobkin made does.
+// A schedule's id names its file, so only an id Hobkin made does.
 const ID = /^[\w-]{1,64}$/;
 const CUT_OFF = 'It was cut off before it finished.';
 

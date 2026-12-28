@@ -5,7 +5,7 @@ import { agentShownFor, useReviewAgent, type DiscussCommand } from '../src/featu
 
 const press = (key: string, more: Partial<PaneKey> = {}): PaneKey => ({ key, meta: false, ctrl: false, alt: false, shift: false, used: false, composing: false, ...more })
 
-test("the review's agent opens beside the review with the hobkin the host names, and hiding it keeps that hobkin", async () => {
+test("the review's agent opens beside the review with the Hobkin the host names, and hiding it keeps that Hobkin", async () => {
   useReviewAgent.setState({ agents: {} })
   const calls: unknown[] = []
   const command: DiscussCommand = async (name, args) => {
@@ -21,7 +21,7 @@ test("the review's agent opens beside the review with the hobkin the host names,
   // Another review has its own agent, or none yet.
   assert.equal(agentShownFor('change:hobkin:2', useReviewAgent.getState().agents), false)
 
-  // Hidden locally, as verdict handling does: it is the same hobkin when it opens again.
+  // Hidden locally, as verdict handling does: it is the same Hobkin when it opens again.
   useReviewAgent.getState().setOpen('change:hobkin:1', false)
   assert.deepEqual(useReviewAgent.getState().of('change:hobkin:1'), { hobkin: 'h7', open: false, busy: false, error: null })
   await useReviewAgent.getState().discuss('change:hobkin:1', command)
@@ -46,10 +46,10 @@ test('a confirmed conflict sends a structured request to the review agent, witho
 test("an agent the host cannot start shows beside the review with why, and the next ask clears it", async () => {
   useReviewAgent.setState({ agents: {} })
   const refusing: DiscussCommand = async () => {
-    throw new Error('hobkin has no folder for this repository.')
+    throw new Error('Hobkin has no folder for this repository.')
   }
   assert.equal(await useReviewAgent.getState().discuss('pull:o/r#4', refusing), null)
-  assert.deepEqual(useReviewAgent.getState().of('pull:o/r#4'), { hobkin: null, open: true, busy: false, error: 'hobkin has no folder for this repository.' })
+  assert.deepEqual(useReviewAgent.getState().of('pull:o/r#4'), { hobkin: null, open: true, busy: false, error: 'Hobkin has no folder for this repository.' })
   const taking: DiscussCommand = async () => ({ hobkin: 'h9', started: true, reopened: false, sent: false })
   await useReviewAgent.getState().discuss('pull:o/r#4', taking)
   assert.deepEqual(useReviewAgent.getState().of('pull:o/r#4'), { hobkin: 'h9', open: true, busy: false, error: null })

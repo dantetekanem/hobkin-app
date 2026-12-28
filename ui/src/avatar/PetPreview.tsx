@@ -27,7 +27,7 @@ export function PetPreview({ text }: { text: string }) {
     petOffers.set(node,binding)
     return () => { if (petOffers.get(node)===binding) petOffers.delete(node) }
   }, [text,savedVersion,revision,wearing])
-  if (!pet) return <p className="rounded-xl border border-border p-3 text-sm text-muted-foreground">No pet preview yet. If the reply is finished, ask hobkin to correct the drawing.</p>
+  if (!pet) return <p className="rounded-xl border border-border p-3 text-sm text-muted-foreground">No pet preview yet. If the reply is finished, ask Hobkin to correct the drawing.</p>
   return (
     <section aria-label={`${pet.name} preview`} className="mb-3 flex flex-wrap items-center gap-3 rounded-2xl border border-border bg-surface p-3">
       <Hob design={pet} mood={mood} size={84} title={pet.name} />

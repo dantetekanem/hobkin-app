@@ -1,7 +1,7 @@
 /**
- * hobkin's request folders (`src/cli/hobkin-tell.mjs`) and the `hobkin review` command's (`src/cli/review-command.mjs`),
- * typed here because hobkin ships plain JavaScript. A command in a turn's shell writes a request in the home, and the
- * host takes and answers it. hobkin stays the owner of all of it.
+ * Hobkin's request folders (`src/cli/hobkin-tell.mjs`) and the `hobkin review` command's (`src/cli/review-command.mjs`),
+ * typed here because Hobkin ships plain JavaScript. A command in a turn's shell writes a request in the home, and the
+ * host takes and answers it. Hobkin stays the owner of all of it.
  */
 
 declare module 'hobkin/src/cli/hobkin-tell.mjs' {

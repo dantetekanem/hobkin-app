@@ -71,6 +71,6 @@ test('a tier above the measure says what it risks', () => {
   const page = (tier: 30 | 50 | 100) => renderToStaticMarkup(createElement(LudicrousPage, { state: opening, projects: [harbor], live: false, start: { slug: 'harbor', tier } }))
   assert.ok(shown(page(100), hundred!.risk!))
   assert.ok(!shown(page(50), 'More than this computer measures'))
-  // The machine tier is named once, as hobkin's pick, and not again as a number of agents anywhere else on the opening.
-  assert.equal(page(50).match(/hobkin(&#x27;|')s pick/g)?.length, 1)
+  // The machine tier is named once, as Hobkin's pick, and not again as a number of agents anywhere else on the opening.
+  assert.equal(page(50).match(/Hobkin(&#x27;|')s pick/g)?.length, 1)
 })

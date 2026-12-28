@@ -18,7 +18,7 @@ export async function serveBridgeParsed(request, { tools, memory, memories = () 
   try {
     if (request?.op === 'persona') return { ok: true, result: persona() };
     if (request?.op === 'memory') return { ok: true, result: memory() };
-    // hobkin's memories as an index for the prompt (057-shared-memory), empty when there are none.
+    // Hobkin's memories as an index for the prompt (057-shared-memory), empty when there are none.
     if (request?.op === 'memories') return { ok: true, result: memories() };
     if (request?.op === 'directions') return { ok: true, result: directions() };
     if (request?.op === 'decided') return { ok: true, result: decided() };

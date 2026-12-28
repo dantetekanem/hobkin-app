@@ -2,7 +2,7 @@
  * The user's five questions of every AI review (spec 058 A13), a finished change and a pull request alike, as numbers
  * out of 10 in the user's order. The panel shows only the numbers, each with its question and its line of evidence as
  * its tooltip (`scoresLine`), and a row of the list shows them in a few words (`needNumbers`). The numbers are the
- * review's own, read without trust from what the host sends (`needs`); hobkin's own scored run, where a finished change
+ * review's own, read without trust from what the host sends (`needs`); Hobkin's own scored run, where a finished change
  * has one, is told apart on the same line. Pure.
  */
 import type { ChangeScores } from '#shared/protocol/work.ts'
@@ -20,7 +20,7 @@ export const QUESTIONS: Readonly<Record<NeedName, string>> = {
 /** A short word for each, for a row of the list where there is room for little more than the number. */
 export const NEED_WORDS: Readonly<Record<NeedName, string>> = { coverage: 'Cover', proof: 'Proof', safety: 'Deploy', visibility: 'Watch', rollback: 'Undo' }
 
-/** Each question's name in a sentence, as hobkin's floors name it. */
+/** Each question's name in a sentence, as Hobkin's floors name it. */
 const NAME_WORDS: Readonly<Record<NeedName, string>> = { coverage: 'coverage', proof: 'proof', safety: 'deploy and data', visibility: 'visibility', rollback: 'rollback' }
 
 const KIND_WORDS: Readonly<Record<NeedKind, string>> = {
@@ -40,16 +40,16 @@ const NONE = '–'
 
 const short = (commit: string) => commit.slice(0, 7)
 
-/** The ratings of a review: its own, and hobkin's own scored run's. Either can be missing. */
+/** The ratings of a review: its own, and Hobkin's own scored run's. Either can be missing. */
 export interface Ratings {
   yours: ReviewNeeds | null
   hobkins: ReviewNeeds | null
 }
 
-/** The names hobkin's older scores give the five questions, as the Work card says them. */
+/** The names Hobkin's older scores give the five questions, as the Work card says them. */
 const SCORE_NAMES: Readonly<Record<string, NeedName>> = { coverage: 'coverage', proof: 'proof', 'deploy and data': 'safety', visibility: 'visibility', rollback: 'rollback' }
 
-/** hobkin's older scores in the ratings' shape: its kind and its names read back, and no commit when they are for an older one. */
+/** Hobkin's older scores in the ratings' shape: its kind and its names read back, and no commit when they are for an older one. */
 function fromScores(scores: ChangeScores, head: string): ReviewNeeds {
   const kind = scores.kind.toLowerCase().replaceAll(' ', '-')
   const answers: ReviewNeeds['scores'] = {}
@@ -81,7 +81,7 @@ function pick(list: readonly ReviewNeeds[], head: string): ReviewNeeds | null {
 }
 
 /**
- * A status's ratings, read without trust: the review's own, the one made at the commit shown first; and hobkin's own,
+ * A status's ratings, read without trust: the review's own, the one made at the commit shown first; and Hobkin's own,
  * from its ratings, else from the older scores it sends. None from a host that sends none.
  */
 export function ratingsOf(status: { needs?: unknown; scores?: ChangeScores | null } | null | undefined, head: string): Ratings {
@@ -104,7 +104,7 @@ export interface ScoreItem {
   /** The number, or a dash with none. */
   value: string
   tip: string
-  /** hobkin's own number when it is more than a point from this one, so the line can mark it. */
+  /** Hobkin's own number when it is more than a point from this one, so the line can mark it. */
   hobkin: string | null
 }
 
@@ -112,7 +112,7 @@ export interface ScoreItem {
  * The five scores as the panel's one line. `rate`: the general rate, first on the line when there is one. `holds`: what
  * holds the change whatever the rate, one line. `tip`: the rest in a tooltip, the kind, why there is no rate, what is
  * still missing and who rated it at which commit. `quiet`: the one short line a review with no ratings shows instead of
- * the numbers. `by`: "hobkin" when the numbers are hobkin's own scored run, shown because the review has none of its own.
+ * the numbers. `by`: "hobkin" when the numbers are Hobkin's own scored run, shown because the review has none of its own.
  */
 export interface ScoresLine {
   state: ScoresState
@@ -150,7 +150,7 @@ function itemsOf(needs: ReviewNeeds, unwatched: boolean, other: ReviewNeeds | nu
       name,
       word: PANEL_WORDS[name],
       value: answer ? String(answer.score) : NONE,
-      tip: [QUESTIONS[name], evidence, hobkin ? `hobkin's own run scored it ${hobkin}.` : ''].filter(Boolean).join(' '),
+      tip: [QUESTIONS[name], evidence, hobkin ? `Hobkin's own run scored it ${hobkin}.` : ''].filter(Boolean).join(' '),
       hobkin,
     }
   })
@@ -159,9 +159,9 @@ function itemsOf(needs: ReviewNeeds, unwatched: boolean, other: ReviewNeeds | nu
 /**
  * The scores line (spec 058): the review's own five numbers, each a short word and its number, with the general rate
  * first. Each number's question and evidence are its tooltip. A review with no ratings has one short line instead.
- * hobkin's own scored run is never a second block: where it is more than a point from the review's on a question, that
- * number carries hobkin's in its tooltip and a mark. Where the review has no ratings of its own, hobkin's numbers are
- * the line, marked as hobkin's. Pure.
+ * Hobkin's own scored run is never a second block: where it is more than a point from the review's on a question, that
+ * number carries Hobkin's in its tooltip and a mark. Where the review has no ratings of its own, Hobkin's numbers are
+ * the line, marked as Hobkin's. Pure.
  */
 export function scoresLine({ yours, hobkins, head, underWay }: { yours: ReviewNeeds | null; hobkins?: ReviewNeeds | null; head: string; underWay: boolean }): ScoresLine {
   const own = yours ?? null
@@ -176,7 +176,7 @@ export function scoresLine({ yours, hobkins, head, underWay }: { yours: ReviewNe
   const older = shown.atOtherCommit != null || shown.head !== head
   const kind = shown.kind ? KIND_WORDS[shown.kind] : null
   const rate = shown.rate != null ? `general rate ${shown.rate}` : unwatched ? 'no general rate without monitoring' : null
-  const by = older ? (shown.atOtherCommit ?? `Rated at ${short(shown.head)}, an older commit than this review shows`) : `Rated by ${own ? 'this review' : 'hobkin'} at ${short(shown.head)}`
+  const by = older ? (shown.atOtherCommit ?? `Rated at ${short(shown.head)}, an older commit than this review shows`) : `Rated by ${own ? 'this review' : 'Hobkin'} at ${short(shown.head)}`
   const tip = [lineOf([kind, rate]), shown.missing ? `Still missing: ${shown.missing}` : null, by].filter(Boolean).join('\n')
   return {
     state: older ? 'older' : unwatched ? 'unwatched' : 'rated',

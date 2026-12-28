@@ -2,14 +2,14 @@ import { Unavailable, type HostHandlers } from '../commands.ts'
 import { codeHostWords, fill, oneAgentAtATime, readPromptFile, titled } from './agent-prompt.ts'
 
 /**
- * Make it a stack (060-make-it-a-stack). hobkin's code plans nothing: it gathers what it knows of the change, fills the
+ * Make it a stack (060-make-it-a-stack). Hobkin's code plans nothing: it gathers what it knows of the change, fills the
  * prompt in `stack.md`, and starts one agent on the max tier to do the split.
  */
 
 /** What this host knows of a review's change. A fact it does not have is null. */
 export interface StackFacts {
   title: string
-  /** The repository by name: `owner/repo` for a pull request, the project's name for hobkin's own change. */
+  /** The repository by name: `owner/repo` for a pull request, the project's name for Hobkin's own change. */
   repository: string
   /** The repository's folder on this Mac, or null when there is none. */
   folder: string | null
@@ -18,11 +18,11 @@ export interface StackFacts {
   start: string | null
   head: string | null
   branch: string | null
-  /** hobkin's own finished change, the user's own pull request, or another author's pull request. */
+  /** Hobkin's own finished change, the user's own pull request, or another author's pull request. */
   kind: 'own' | 'mine' | 'other'
-  /** For hobkin's own change: its Work project. */
+  /** For Hobkin's own change: its Work project. */
   project?: string
-  /** The pull request it is, or the one hobkin's own change opened. */
+  /** The pull request it is, or the one Hobkin's own change opened. */
   pull?: StackPull
 }
 
@@ -35,7 +35,7 @@ export interface StackPull {
   host?: string
   /**
    * For a named code host: where its head is fetched from by hand, and by which ref (`pullHeadFetch`), or null when
-   * hobkin cannot say. A GitHub pull request's head is GitHub's own ref from `origin`.
+   * Hobkin cannot say. A GitHub pull request's head is GitHub's own ref from `origin`.
    */
   fetch?: { remote: string; ref: string } | null
 }
@@ -47,18 +47,18 @@ function fetchWords(pull: StackPull): string {
 }
 
 export interface StackSeat {
-  /** What the review's change is. Throws, with the reason, for a review hobkin does not know. */
+  /** What the review's change is. Throws, with the reason, for a review Hobkin does not know. */
   facts: (id: string) => Promise<StackFacts>
-  /** Starts a durable hobkin on the max tier in `cwd` with `text` as its first message. */
+  /** Starts a durable Hobkin on the max tier in `cwd` with `text` as its first message. */
   start: (hobkin: { cwd: string; title: string; text: string }) => Promise<{ id: string; run: string | null }>
-  /** Whether that hobkin is still there: not ended. */
+  /** Whether that Hobkin is still there: not ended. */
   exists: (hobkin: string) => Promise<boolean>
 }
 
 const template = readPromptFile(new URL('./stack.md', import.meta.url))
 const part = template.part
 
-const NOT_KNOWN = 'not known to hobkin: work it out with git'
+const NOT_KNOWN = 'not known to Hobkin: work it out with git'
 
 /** The prompt for a change, with every place filled. */
 export function stackPrompt(facts: StackFacts): string {
@@ -92,7 +92,7 @@ export function stackService(seat: StackSeat) {
   const begin = async (id: string, exact?: { head: string; base: string; guard: () => Promise<void>; assertCurrent: () => void }) => {
     const facts = await seat.facts(id)
     if (facts.merged) throw new Unavailable(MERGED)
-    if (!facts.folder) throw new Unavailable(`hobkin needs the repository ${facts.repository} on this Mac to make a stack, and has no folder for it.`)
+    if (!facts.folder) throw new Unavailable(`Hobkin needs the repository ${facts.repository} on this Mac to make a stack, and has no folder for it.`)
     if (exact) {
       if (facts.head !== exact.head) throw new Unavailable('The stack change moved since approval.')
       await exact.guard()

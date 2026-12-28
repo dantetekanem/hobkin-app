@@ -132,7 +132,7 @@ test('a reply offers its own words to copy, and no other row does', () => {
   const otherRows = entries.filter((entry) => !isReply(entry))
   assert.ok(reply, 'the conversation holds a reply')
 
-  // The Markdown as hobkin wrote it, so it pastes with its emphasis.
+  // The Markdown as Hobkin wrote it, so it pastes with its emphasis.
   assert.equal(copyOf(reply), 'Message 1 with **some** words')
 
   // The user's own messages, the folded notice and the message waiting to be stored.

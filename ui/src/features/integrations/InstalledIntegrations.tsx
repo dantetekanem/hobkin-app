@@ -88,7 +88,7 @@ export function InstalledIntegrations({ still }: { still: boolean }) {
       <section aria-label="Full integrations" className="flex flex-col gap-4">
         <header>
           <h2 className="font-heading text-[26px] leading-tight font-semibold tracking-[-0.025em]">Full integrations</h2>
-          <p className="mt-1 max-w-[72ch] text-[13px] text-muted-foreground">{catalog ? 'Pausing stops an integration and hides its screens. Your menu choices are kept.' : 'Open an integration’s own page in hobkin.'}</p>
+          <p className="mt-1 max-w-[72ch] text-[13px] text-muted-foreground">{catalog ? 'Pausing stops an integration and hides its screens. Your menu choices are kept.' : 'Open an integration’s own page in Hobkin.'}</p>
         </header>
         {entries.map(entry => {
           const runtime = catalog?.find(row => row.id === entry.id)

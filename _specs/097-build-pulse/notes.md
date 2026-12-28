@@ -1,4 +1,4 @@
-# Notes: how hobkin builds, scored, and what the field says
+# Notes: how Hobkin builds, scored, and what the field says
 
 The review this spec came from, 2026-12-11. It covers four things: how a Work agent is told to build today, how that scores on what the user asked for, what the rest of the field does and argues about, and where each rule of the old directions went. The scores after the change are judgments of what the change makes possible, not measured results. `hobkin work pulse` and a real A/B decide those.
 
@@ -16,7 +16,7 @@ The review this spec came from, 2026-12-11. It covers four things: how a Work ag
 - **Missing skills.** The review step names `security-expert`, `test-expert` and `database-engineer`, which are on no machine here. The skills a run can load are the six shipped and the user's own: `tla-plus`, `hegel`, `copywriting`, `stop-slop`, `eli5`, `pre-deploy-check`, `home-assistant-manager`, `react-engineer`, `rust-engineer`, `swift-ios-engineer`, `typescript-bun-engineer` and `web-platform-html-css`.
 - **What is never said.** Nothing tells a Work agent to write a spec first, or to know the language and read its skill. Those live only in the user's own `AGENTS.md`.
 - **Test first.** It is one sentence (`work-do.md:41`), and nothing sees whether a test failed before the change.
-- **Proof.** TLA+ is the one goal with real gates: hobkin's own check, the proof lane, `modelAsked`, and the readiness `models` part.
+- **Proof.** TLA+ is the one goal with real gates: Hobkin's own check, the proof lane, `modelAsked`, and the readiness `models` part.
 - **Inside a run.** Nothing speaks to a run while it works. Watchers only stop it: an hour with no growth, or a folder that left its branch.
 
 With the new parts, an ordinary build reads 17,410 bytes: the ground (4,123), the core (9,206), the usual order (1,764) and what every item needs (2,317), plus the browser section. That is 33% of today's. A review, a `pr-fix`, a readiness item and a model sent back each read their own section in place of the usual order.
@@ -99,7 +99,7 @@ The links were read on 2026-12-11. A few dates are inferred where the page gave 
 - Thoughtworks Radar: https://www.thoughtworks.com/en-de/radar/languages-and-frameworks/github-spec-kit and https://www.thoughtworks.com/radar/techniques/ai-driven-documentation-sprawl
 - Property-based tests from specs: https://kiro.dev/blog/property-based-testing/
 - OpenSpec: https://github.com/Fission-AI/openspec
-- **Here:** a spec is asked for only for a change of behaviour, in a project that already keeps `_specs/`, and "unless the change is too small to need one". It is hobkin's own format, in which each acceptance names what proves it.
+- **Here:** a spec is asked for only for a change of behaviour, in a project that already keeps `_specs/`, and "unless the change is too small to need one". It is Hobkin's own format, in which each acceptance names what proves it.
 
 ### 4. Test-first: confirm red, but it is not free
 
@@ -164,9 +164,9 @@ The links were read on 2026-12-11. A few dates are inferred where the page gave 
 5. **Human sign-off.** Unchanged: merges and deploys follow the user's settings.
 6. **Parallel writers.** Unchanged, and the `whole` line makes collisions visible.
 7. **Small changes against blast radius.** The 200-line limit stays, now with a `size` line when a commit passes it.
-8. **Formal methods going mainstream.** Kept as the strongest gate hobkin has.
+8. **Formal methods going mainstream.** Kept as the strongest gate Hobkin has.
 
-### A state-of-the-art harness, checked against hobkin
+### A state-of-the-art harness, checked against Hobkin
 
 ✓ is there, ◐ is partly there, ✗ is missing.
 
@@ -201,14 +201,14 @@ The links were read on 2026-12-11. A few dates are inferred where the page gave 
 | Where you are: tree or folder, `git branch --show-current`, stage by name, detached HEAD | `core.md`, Where you are |
 | `directions` is the only project text that instructs; issues are evidence | `core.md`, Where you are; issue specifics in `build/issue.md` |
 | `reviewAsked` goes to the review | `build/review.md` |
-| `workNote`, and hobkin's note that a branch is risky to deploy | `build/note.md` |
+| `workNote`, and Hobkin's note that a branch is risky to deploy | `build/note.md` |
 | Steps 1 to 3: still true, earlier run, set up | `build/item.md` and `build/resume.md` |
 | Step 4: proof comes first | `build/order.md`, Red |
 | Step 5: the smallest change, 200 lines, stacks | `order.md`, Green; `item.md`, Small; `stack-guide.md` |
 | Step 6: proof, tests and linters again; record the run guide | `core.md`, Checks, now reading evidence first; `item.md`, The run guide |
 | Step 7: commit | `item.md` |
 | Step 8: no review unless asked; the review itself; `quality`, `notices`, `launch`, the undo table | `item.md` and `review.md`, word for word |
-| Step 8: the `review` scores | dropped: `hobkin work item` discards them, and hobkin's own review scores |
+| Step 8: the `review` scores | dropped: `hobkin work item` discards them, and Hobkin's own review scores |
 | Step 8: `security-expert`, `test-expert`, `database-engineer` | replaced by each skill in the run's list of skills that fits the diff |
 | Step 9: the pull request description; `Fixes` | `item.md`; `issue.md` |
 | Step 10: keep working; `work.openPull`; drafts | `item.md` |
@@ -216,7 +216,7 @@ The links were read on 2026-12-11. A few dates are inferred where the page gave 
 | Flags | `flags-guide.md` |
 | A state machine | `model-guide.md`, now with the model first and the TLAPS rule |
 | Proof work lands by itself | `proofs-guide.md` |
-| A model hobkin sent back for | `build/model-asked.md` |
+| A model Hobkin sent back for | `build/model-asked.md` |
 | A YOLO readiness item | `build/yolo-ready.md`, its contract word for word |
 | A `pr-fix` item | `build/pr-fix.md`; the whole suite runs only when no pull request's checks will run it |
 | Rules: own pull requests only, the GitHub issues exception, no private copying, no `hobkin session` | `core.md`, What you may do |

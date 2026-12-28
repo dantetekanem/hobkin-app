@@ -61,7 +61,7 @@ test('the Claude Code group is offered only when the host keeps tiers on it and 
 
 test("choosing a Claude model keeps the tier's Pi model, and a Pi model takes Claude Code off", () => {
   const onClaude = chooseModel(DRAFT, 'high', opus, { model: 'anthropic/claude-opus-5-5', effort: 'high' })
-  assert.deepEqual(onClaude.draft.config, DRAFT.config, "hobkin's tiers are untouched")
+  assert.deepEqual(onClaude.draft.config, DRAFT.config, "Hobkin's tiers are untouched")
   assert.deepEqual(onClaude.draft.claude, { high: { model: 'opus', effort: 'high' } })
   assert.equal(onClaude.effortMovedFrom, null)
 

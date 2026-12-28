@@ -63,7 +63,7 @@ test('what each control shows for a setting, and the setting it gives back', () 
   assert.ok('refused' in hoursFrom('9:00', '18:00'))
 })
 
-test("a host older than the workload: the sheet shows the work state's own settings and hobkin's defaults for the rest", () => {
+test("a host older than the workload: the sheet shows the work state's own settings and Hobkin's defaults for the rest", () => {
   const { workload: _gone, ...older } = sampleWork(NOW)
   const { settings, known } = workloadOf({ ...older, agentsAllowed: 3, autoPick: true, dailyTokens: 50_000_000 })
   assert.equal(known, false)

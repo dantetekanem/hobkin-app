@@ -7,8 +7,8 @@ import './hob.css'
 import './gemini.css'
 
 /**
- * The Gemini sparkle pal, drawn in hobkin's own 256-unit art square from -28, hovering right above the pets' ground
- * line (197.5) at about half hobkin's height. A smooth four-point Gemini star with a tiny companion twinkle beside it,
+ * The Gemini sparkle pal, drawn in Hobkin's own 256-unit art square from -28, hovering right above the pets' ground
+ * line (197.5) at about half Hobkin's height. A smooth four-point Gemini star with a tiny companion twinkle beside it,
  * in Gemini's blue-violet gradient (`--hb-gemini` → `--hb-gemini-hi`).
  *
  * Like the crab (Crab.tsx) and face (Hob.tsx), it is a stack of HTML boxes so every motion runs on the compositor,
@@ -37,7 +37,7 @@ export interface GeminiProps {
   still?: boolean
   /** Hold the mood's pose, while a greeting still plays. */
   resting?: boolean
-  /** A new number plays the greeting again: the sparkle leans toward hobkin with a friendly shimmer. */
+  /** A new number plays the greeting again: the sparkle leans toward Hobkin with a friendly shimmer. */
   greet?: number | null
   title?: string
 }

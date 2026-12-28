@@ -2,7 +2,7 @@ import type { HostHandlers } from './commands.ts'
 import type { WorkApp } from './work.ts'
 
 /**
- * Action Items answered from the window, each through hobkin's own action (012-reports-actions): `decide` for one
+ * Action Items answered from the window, each through Hobkin's own action (012-reports-actions): `decide` for one
  * of a decision's choices, `words` for the user's own words, and `actionItem` for a particular generated card.
  * The runtime owns dispatch and its durable fallback; the command reports whether the choice was received,
  * not whether the underlying operation succeeded.
@@ -20,7 +20,7 @@ export function decisionHandlers({ app }: { app: () => Pick<WorkApp, 'workAction
     'decision.answer': async ({ id, value, typed }) => {
       const action = typed === undefined ? 'decide' : 'words'
       const result = await app().workAction(action, id, typed ?? value, { actionItem: true }) as Said | null
-      // Doing it with hobkin hands the item to the main agent in Chat, and it leaves Action Items.
+      // Doing it with Hobkin hands the item to the main agent in Chat, and it leaves Action Items.
       return { message: messageOf(result), handedOff: Boolean(result?.handOff) }
     },
     'action.answer': async ({ id, value }) => ({ message: messageOf(await app().workAction('actionItem', id, value)) }),

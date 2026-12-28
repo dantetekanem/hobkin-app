@@ -49,7 +49,7 @@ test('a new theme goes first and is the one worn; the same colors again keep the
   assert.equal(second.history.worn, id(2))
   assert.deepEqual(first.theme, { id: id(1), name: 'Dracula', asked: 'dracula!', palette: DRACULA, at: at(13) })
 
-  // Asking for Dracula's colors again wears the kept one, renamed if hobkin named it, and adds nothing.
+  // Asking for Dracula's colors again wears the kept one, renamed if Hobkin named it, and adds nothing.
   const again = keepTheme(second.history, { palette: DRACULA }, { id: id(3), at: at(15), name: 'Count' })
   assert.deepEqual(again.history.themes.map(({ id }) => id), [id(2), id(1)])
   assert.deepEqual([again.theme.id, again.theme.name, again.theme.asked, again.history.worn], [id(1), 'Count', 'dracula!', id(1)])
@@ -115,7 +115,7 @@ test('the history survives a round trip through its file, and a damaged entry is
   assert.throws(() => decodeThemeHistory('not json'))
 })
 
-test('the window and hobkin see the list, which one is worn and whether it is on now', () => {
+test('the window and Hobkin see the list, which one is worn and whether it is on now', () => {
   const history = keepTheme(NO_THEMES, { palette: DRACULA }, { id: id(1), at: at(13), name: 'Dracula' }).history
   assert.deepEqual(keptThemes(history, true), { themes: history.themes, worn: id(1), showing: true })
   assert.deepEqual(keptThemes(history, false).showing, false)

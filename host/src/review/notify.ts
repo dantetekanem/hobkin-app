@@ -1,6 +1,6 @@
 /**
- * hobkin says in its chat when a review is ready (spec 032): the change review of a finished change, or of a pull
- * request the user started. The line is one of hobkin's own notices, posted with no model turn, and it names the review
+ * Hobkin says in its chat when a review is ready (spec 032): the change review of a finished change, or of a pull
+ * request the user started. The line is one of Hobkin's own notices, posted with no model turn, and it names the review
  * so the window can open it from the chat.
  */
 import { DEPLOY_WORDS, deployOf, deployWhy, type AssessmentSummary } from '#shared/review/assessment.ts'
@@ -41,9 +41,9 @@ type NoticeOptions = {
 }
 
 /**
- * Tells hobkin a review is ready, once for each time it became ready, and asks hobkin to show its chat again. While
- * hobkin is not open nothing is told: the line is only news, and the review opens from Work all the same. hobkin's
- * notices are loaded when first needed, so a hobkin checkout from before them still runs the host, only untold.
+ * Tells Hobkin a review is ready, once for each time it became ready, and asks Hobkin to show its chat again. While
+ * Hobkin is not open nothing is told: the line is only news, and the review opens from Work all the same. Hobkin's
+ * notices are loaded when first needed, so a Hobkin checkout from before them still runs the host, only untold.
  */
 export function chatTeller({
   data,
@@ -58,7 +58,7 @@ export function chatTeller({
       const key = `review-ready:${ready.id}@${ready.head.slice(0, 12)}:${ready.at}`
       if (postClientNotice(data(), { key, line: readyLine(ready), tone: 'useful', review: ready.id })) refresh()
     } catch (error) {
-      log?.(`hobkin was not told that the review ${ready.id} is ready: ${error instanceof Error ? error.message : String(error)}`)
+      log?.(`Hobkin was not told that the review ${ready.id} is ready: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
 }
@@ -71,7 +71,7 @@ export function readyReviewIds({ data, log, notices = () => import('hobkin/src/c
       const { readyReviewNoticeIds } = await (loaded ??= notices())
       return readyReviewNoticeIds(data())
     } catch (error) {
-      log?.(`hobkin's ready review notices could not be read: ${error instanceof Error ? error.message : String(error)}`)
+      log?.(`Hobkin's ready review notices could not be read: ${error instanceof Error ? error.message : String(error)}`)
       return []
     }
   }
@@ -85,7 +85,7 @@ export function mergedReviewTeller({ data, refresh, log, notices = () => import(
       const { markReviewNoticesMerged } = await (loaded ??= notices())
       if (markReviewNoticesMerged(data(), id)) refresh()
     } catch (error) {
-      log?.(`hobkin was not told that the review ${id} merged: ${error instanceof Error ? error.message : String(error)}`)
+      log?.(`Hobkin was not told that the review ${id} merged: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
 }

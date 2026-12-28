@@ -25,7 +25,7 @@ export function checkCallControl(m: Record<string, unknown>): void {
 
 /**
  * The last of the other's voice that arrived in this call, so that the rest can be said again. In `call_open` that is
- * hobkin's, in `call_state` the user's. Null when it does not say.
+ * Hobkin's, in `call_state` the user's. Null when it does not say.
  */
 export function heardFrame(m: Record<string, unknown>): FrameId | null {
   if (m.heard === undefined) return null

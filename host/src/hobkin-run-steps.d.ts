@@ -1,6 +1,6 @@
 /**
- * hobkin's reader of a run's steps from its saved Pi session (`src/cli/run-steps.mjs`), for what the run's live feed let
- * go. Typed here because hobkin ships plain JavaScript. Paths and signatures are those of `packages/hobkin` at commit
+ * Hobkin's reader of a run's steps from its saved Pi session (`src/cli/run-steps.mjs`), for what the run's live feed let
+ * go. Typed here because Hobkin ships plain JavaScript. Paths and signatures are those of `packages/hobkin` at commit
  * acda3b0.
  */
 
@@ -8,7 +8,7 @@ declare module 'hobkin/src/cli/run-steps.mjs' {
   import type { ActivityEntry } from '#shared/protocol/activity.ts'
 
   /**
-   * A run that shares its session with other turns, as a durable hobkin's turns share its conversation: only what was saved
+   * A run that shares its session with other turns, as a durable Hobkin's turns share its conversation: only what was saved
    * from `since` to `until`, in milliseconds, either open, is the run's, numbered from `since` as the run's own feed was.
    */
   interface Bounds {

@@ -10,7 +10,7 @@ import { GradesBridge, gradesOf } from '../src/review/grades.ts'
 import { temporaryDirectory } from './support.ts'
 
 /**
- * The grades' door against hobkin's own `recordGrades`, in a home of the test's own (063-yolo-settings-and-grades):
+ * The grades' door against Hobkin's own `recordGrades`, in a home of the test's own (063-yolo-settings-and-grades):
  * the seam the fakes in `review-grades-bridge.test.ts` stand in for. No review is built and no model is called: the
  * ratings are handed in as a finished review holds them.
  */
@@ -29,7 +29,7 @@ const controls = hobkinControls as unknown as Controls
 
 const git = (folder: string, ...args: string[]) => execFileSync('git', ['-C', folder, ...args], { encoding: 'utf8' }).trim()
 
-/** A temporary hobkin home with one code project and one finished change on a branch of its own. */
+/** A temporary Hobkin home with one code project and one finished change on a branch of its own. */
 async function world(t: Parameters<typeof temporaryDirectory>[0]) {
   const base = temporaryDirectory(t)
   const root = join(base, 'hobkin-home')
@@ -62,7 +62,7 @@ function ratingsAt(head: string, base: string, evidence = 'The cart spec fails w
   return { by: 'change-review', kind: 'bug-fix', head, base, scores } as ReviewNeeds
 }
 
-test('a finished review’s five ratings are kept by hobkin as the change’s review, marked as Change Review’s', async (t) => {
+test('a finished review’s five ratings are kept by Hobkin as the change’s review, marked as Change Review’s', async (t) => {
   const { root, slug, id, head, start, itemNow } = await world(t)
   const bridge = new GradesBridge({ root: () => root })
 
@@ -86,7 +86,7 @@ test('starting a replacement review withdraws the old grade until that exact ran
   assert.equal(itemNow()?.review?.head, head)
 })
 
-test('ratings with a score that has no line of evidence are not sent, since hobkin would refuse them', async (t) => {
+test('ratings with a score that has no line of evidence are not sent, since Hobkin would refuse them', async (t) => {
   const { root, slug, id, head, start, itemNow } = await world(t)
   const bridge = new GradesBridge({ root: () => root })
 

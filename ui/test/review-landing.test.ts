@@ -41,7 +41,7 @@ function hostOf({ conflicts = false } = {}) {
       case 'review.notes':
         return { ok: true }
       case 'review.preview':
-        return { verdict: 'approve-merge', lines: [conflicts ? 'It conflicts with main: an agent brings it up to date, then hobkin merges it.' : 'Merge it into main.'], confirm: TOKEN }
+        return { verdict: 'approve-merge', lines: [conflicts ? 'It conflicts with main: an agent brings it up to date, then Hobkin merges it.' : 'Merge it into main.'], confirm: TOKEN }
       case 'review.verdict':
         status = { ...status, landing: conflicts ? refreshing : merged }
         return { message: conflicts ? 'An agent is bringing it up to date.' : 'Merged it into main.' }
@@ -208,7 +208,7 @@ test('approve and merge closes the review at once: with Merged! when it is known
   await afterVerdict('approve-merge', 'Merged acme/shop#9 into main.', unread.screen)
   assert.deepEqual(unread.seen, ['tada: Merged acme/shop#9 into main.', 'close'])
 
-  // A host that says nothing of how the change lands, as when hobkin hands the merge to a session while work mode
+  // A host that says nothing of how the change lands, as when Hobkin hands the merge to a session while work mode
   // waits, or an older host: never Merged! on its word alone. The review closes with what the host said it did.
   const unsaid = screenOf(null)
   await afterVerdict('approve-merge', 'A session brings it up to date and merges it.', unsaid.screen)
@@ -227,7 +227,7 @@ test('approve and merge closes the review at once: with Merged! when it is known
   }
 })
 
-test('a refused approval closes its review only after hobkin accepts the handoff', async () => {
+test('a refused approval closes its review only after Hobkin accepts the handoff', async () => {
   for (const [kind, id, accepted] of [['change', ID, true], ['pull', 'pr:acme/shop/9', true], ['pull', 'pr:acme/shop/9', false]] as const) {
     const { screen, seen } = screenOf(null, kind)
     const commands: string[] = []
@@ -323,7 +323,7 @@ test('a host that no longer lists a finished change says so plainly: it was merg
     id: ID,
     head: REVIEWED,
     command: (async () => {
-      throw new Error('hobkin no longer lists this change as finished.')
+      throw new Error('Hobkin no longer lists this change as finished.')
     }) as VerdictCommands,
     saveNotes: async () => {},
     current: () => true,

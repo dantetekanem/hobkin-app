@@ -3,9 +3,9 @@ import { callBridge } from './bridge.mjs';
 import { createAgentScheduleTool, createAgentSchedulesTool } from './schedule-tools.mjs';
 
 /**
- * The path hobkin loads with `--extension` into a run that keeps schedules (`namingExtensions` in `harnesses.mjs`): a
- * durable hobkin's turn and a `hobkin session` run. Each tool asks hobkin over the run's own bridge (`bridge.mjs`), which
- * knows the run by its pipe, and answers with hobkin's words (056-agent-schedules).
+ * The path Hobkin loads with `--extension` into a run that keeps schedules (`namingExtensions` in `harnesses.mjs`): a
+ * durable Hobkin's turn and a `hobkin session` run. Each tool asks Hobkin over the run's own bridge (`bridge.mjs`), which
+ * knows the run by its pipe, and answers with Hobkin's words (056-agent-schedules).
  */
 export const scheduleExtension = fileURLToPath(import.meta.url);
 

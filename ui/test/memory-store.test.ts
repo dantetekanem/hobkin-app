@@ -202,10 +202,10 @@ test('the page reads again when the stamp changes, and waits while a row is bein
   assert.equal(host.named('memory.list').length, 3, 'it reads once the row is closed')
 })
 
-test('a command the running hobkin does not have reads as not available yet', async () => {
+test('a command the running Hobkin does not have reads as not available yet', async () => {
   assert.equal(refusalWords(new Error('There is no command named "memory.list".')), NOT_AVAILABLE_YET)
   assert.equal(refusalWords(new Error(RESTART_NEEDED)), NOT_AVAILABLE_YET)
-  assert.equal(refusalWords(new Error('Disconnected from hobkin.')), 'Disconnected from hobkin.')
+  assert.equal(refusalWords(new Error('Disconnected from Hobkin.')), 'Disconnected from Hobkin.')
 
   const missing: MemorySend = async () => {
     throw new Error(NOT_AVAILABLE_YET)

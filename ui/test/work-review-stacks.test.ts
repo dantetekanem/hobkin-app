@@ -122,7 +122,7 @@ const chain = [open(195, 'menu-1', 'main'), open(196, 'menu-2', 'menu-1'), open(
 const reviewOf = (number: number, over: Partial<ReviewListItem> = {}) => item(`pr:dantetekanem/rpsleague/${number}`, { kind: 'pull', project: 'dantetekanem/rpsleague', head: head(number), ...over })
 const stacksOf = (list: ReviewRow[], placeOf: ReturnType<typeof placeLookup>) => entriesOf(oneRowPerLayer(list, placeOf), placeOf).filter((entry) => entry.kind === 'stack')
 
-test('a stack of pull requests with no change of hobkin is one frame, its layers bottom first, and a pull request on no stack is a row', () => {
+test('a stack of pull requests with no change of Hobkin is one frame, its layers bottom first, and a pull request on no stack is a row', () => {
   const place = placeLookup([], [...chain, open(300, 'lone', 'main')])
   const entries = entriesOf(oneRowPerLayer(rows([reviewOf(197), reviewOf(300), reviewOf(195), reviewOf(196)]), place), place)
   assert.equal(entries.length, 2)
@@ -135,7 +135,7 @@ test('a stack of pull requests with no change of hobkin is one frame, its layers
 })
 
 test('changes and pull requests that a branch joins are one frame, numbered by the pull requests, and a change under them is the layer below', () => {
-  // hobkin's two changes are on menu-1 and menu-2, with no pull request address and other commits; a third change sits on the base of #195.
+  // Hobkin's two changes are on menu-1 and menu-2, with no pull request address and other commits; a third change sits on the base of #195.
   const below = change(1, { key: 'rpsleague:base', item: 'base', branch: 'menu-0', head: head(50), pr: null, stack: { id: 'base', layer: 1, of: 2, name: 'the menu', below: null, base: null } })
   const one = change(1, { branch: 'menu-1', head: head(61), pr: null, stack: { id: 'base', layer: 2, of: 2, name: 'the menu', below: 'base', base: null } })
   const two = change(2, { branch: 'menu-2', head: head(62), pr: null, stack: { id: 'base', layer: 3, of: 3, name: 'the menu', below: 'i1', base: null } })
@@ -167,7 +167,7 @@ test('a layer the user said merge to is a quiet line in its place, and no row st
   assert.deepEqual([failed.layers.length, failed.merging.length], [2, 0])
 })
 
-test('a stack that hobkin and the pull requests both know is never two frames, and a layer is never listed twice', () => {
+test('a stack that Hobkin and the pull requests both know is never two frames, and a layer is never listed twice', () => {
   const place = placeLookup(changes, [open(196, 'x', 'main', { head: head(1) }), open(197, 'y', 'x', { head: head(2) })])
   const stacks = stacksOf(rows([changeReview(1), changeReview(2), changeReview(3), changeReview(4), pullReview(1), pullReview(2)]), place)
   assert.equal(stacks.length, 1)

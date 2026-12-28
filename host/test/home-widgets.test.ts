@@ -75,7 +75,7 @@ test('a new Home runs Subscriptions immediately, then every five minutes until t
 
 test('the host runs a command widget on its schedule and tells the window', async (t) => {
   const { root, runs, widgets, settle, changes, later } = keeper(t)
-  assert.deepEqual(widgets.state.widgets.map(({ id }) => id), ['stage', 'today', 'needs', 'yolo', 'problems', 'week', 'projects'], 'before a board, hobkin\'s own sections')
+  assert.deepEqual(widgets.state.widgets.map(({ id }) => id), ['stage', 'today', 'needs', 'yolo', 'problems', 'week', 'projects'], 'before a board, Hobkin\'s own sections')
   writeBoard(root, [{ id: 'stage', kind: 'stage' }, counter('count'), { id: 'clock', kind: 'clock' }])
 
   await settle()

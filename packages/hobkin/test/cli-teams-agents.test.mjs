@@ -585,7 +585,7 @@ test('a child on another harness kind is named by its profile and not called cla
     reports: [{ ...stored('scout', 10_100, time.now, 'run-1'), tokensUsed: 31 }],
   });
   await teams.read();
-  // The arguments of a harness kind whose model flag hobkin does not know are not read: the profile is the honest label,
+  // The arguments of a harness kind whose model flag Hobkin does not know are not read: the profile is the honest label,
   // and an engine is left out rather than calling this child claude.
   assert.deepEqual(performance, [{ runId: 'teams:run-1', sessionId: 'child-session', model: 'profile:my-opencode', tokens: 31,
     teamsAgent: { id: 'scout@team', name: 'scout', runId: 'run-1', status: 'completed', harnessKind: 'opencode', parentRunId: 'parent' } }]);

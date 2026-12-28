@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { bubbleNow, doingWords, GREETING_MS, GREETINGS, pickFrom } from '../src/features/chat/bubble.ts'
 
-test("hobkin says what it is doing in its own words, as the terminal's working row does", () => {
+test("Hobkin says what it is doing in its own words, as the terminal's working row does", () => {
   const said = Object.fromEntries(['thinking', 'writing', 'working', 'researching', 'delegating', 'retrying', 'compacting'].map((word) => [word, doingWords(word)]))
   assert.deepEqual(said, {
     thinking: "I'm thinking…",
@@ -13,7 +13,7 @@ test("hobkin says what it is doing in its own words, as the terminal's working r
     retrying: "I'm trying again…",
     compacting: "I'm compacting our conversation…",
   })
-  // A word hobkin adds later still reads as hobkin speaking.
+  // A word Hobkin adds later still reads as Hobkin speaking.
   assert.equal(doingWords('pondering'), "I'm pondering…")
 })
 

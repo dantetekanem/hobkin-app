@@ -7,7 +7,7 @@ interface Job {
 type Jobs = Record<string, unknown>
 
 /**
- * A helper's row without its steps. hobkin keeps each helper's latest words and calls with its row, and resends every
+ * A helper's row without its steps. Hobkin keeps each helper's latest words and calls with its row, and resends every
  * run's helpers whole whenever one of them moves, but the window draws only who they are and how they stand. So the
  * steps stay here: a helper's words and calls send nothing, and its rows travel small.
  */
@@ -52,7 +52,7 @@ function sameFields(left: unknown, right: unknown): boolean {
 }
 
 /**
- * hobkin copies every helper row on each publish. Rows that read the same as the ones given last time are given as
+ * Hobkin copies every helper row on each publish. Rows that read the same as the ones given last time are given as
  * that same list, so the host does not encode them again and a publish with nothing new sends nothing.
  */
 function sameRowsAs(held: unknown, rows: unknown): unknown {
@@ -62,7 +62,7 @@ function sameRowsAs(held: unknown, rows: unknown): unknown {
 
 export class ActivityKeeper {
   private readonly most: number
-  /** Jobs that ended, the one that ended last at the end, with the last of each that hobkin sent. */
+  /** Jobs that ended, the one that ended last at the end, with the last of each that Hobkin sent. */
   private readonly ended = new Map<string, Job>()
   private running: Record<string, Job> = {}
   /** The main chat's helper rows and every job's, as last given, so the same rows are given as the same objects. */
@@ -134,7 +134,7 @@ export class ActivityKeeper {
     }
   }
 
-  /** A job hobkin sent last time and not now has ended: what it last sent moves to the ended ones. */
+  /** A job Hobkin sent last time and not now has ended: what it last sent moves to the ended ones. */
   private follow(activity: Jobs, children: Jobs): void {
     const current: Record<string, Job> = {}
     for (const id in activity) {

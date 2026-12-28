@@ -213,12 +213,12 @@ export function unseenWords(unseen: number): string | null {
 }
 
 /**
- * What the first press of a yes says while hobkin's own review gives it nothing to go on: it stopped, or finished with
+ * What the first press of a yes says while Hobkin's own review gives it nothing to go on: it stopped, or finished with
  * no deployment verdict, as when its tests could not run. It advises and never holds the yes back. Null when the review
  * answered, is under way, or was never asked for.
  */
 export function unansweredWords(badge: HeaderBadge): string | null {
-  if (badge.kind === 'failed') return "hobkin's review stopped before its answer, so this goes ahead on your word alone."
-  if (badge.kind === 'none' && badge.label === NO_VERDICT) return "hobkin's review gave no deployment verdict, so this goes ahead on your word alone."
+  if (badge.kind === 'failed') return "Hobkin's review stopped before its answer, so this goes ahead on your word alone."
+  if (badge.kind === 'none' && badge.label === NO_VERDICT) return "Hobkin's review gave no deployment verdict, so this goes ahead on your word alone."
   return null
 }

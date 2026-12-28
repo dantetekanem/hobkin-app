@@ -9,8 +9,8 @@ import { claudeDirections } from '../src/claude-code/directions.ts'
 import { routeHarness, type ClaudeLaunch, type RunFacts } from '../src/claude-code/route.ts'
 import { temporaryDirectory } from './support.ts'
 
-// A routine, a session run and a Work run on Claude Code read hobkin's memories as the same runs on Pi do
-// (057-shared-memory): the index in the request hobkin built, whose header says how to read one whole and suggest one.
+// A routine, a session run and a Work run on Claude Code read Hobkin's memories as the same runs on Pi do
+// (057-shared-memory): the index in the request Hobkin built, whose header says how to read one whole and suggest one.
 
 const BACKGROUND = readFileSync(new URL('../prompts/background.md', import.meta.resolve('hobkin/src/cli/harnesses.mjs')), 'utf8')
 const RUNS: Record<string, RunFacts> = {
@@ -38,12 +38,12 @@ function router(settings: ClaudeCodeSettings) {
   return { run, sent }
 }
 
-/** A home with a shared memory and a private one, and the requests hobkin builds for its runs there. */
+/** A home with a shared memory and a private one, and the requests Hobkin builds for its runs there. */
 function homeWithMemories(t: import('node:test').TestContext) {
   const root = temporaryDirectory(t)
   memorySave(root, { name: 'prefers-trains', description: 'Prefers the train under 600 km', kind: 'preference' })
   memorySave(root, { name: 'partner-name', description: 'Partner is called Ana', kind: 'user', private: true })
-  // As hobkin's runner, session jobs and Work director put it in the request (057-shared-memory).
+  // As Hobkin's runner, session jobs and Work director put it in the request (057-shared-memory).
   const memories = runIndex(root, 'hobkin_recall')
   const request = (id: string, title: string, extra: Record<string, unknown> = {}) => ({
     id,

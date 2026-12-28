@@ -21,8 +21,8 @@ import { ClaudeStream, type ClaudeRecord, type PiEvent, type SessionLine } from 
 import { turnTiming, type TurnContext, type TurnFacts, type TurnTiming } from './timing.ts'
 
 /**
- * One of hobkin's agent runs on the installed `claude` CLI, headless (`033-claude-code-agents`). It takes the request,
- * callbacks and result of hobkin's Pi harness (`runHarness` in its `src/cli/harnesses.mjs`), so hobkin cannot tell the
+ * One of Hobkin's agent runs on the installed `claude` CLI, headless (`033-claude-code-agents`). It takes the request,
+ * callbacks and result of Hobkin's Pi harness (`runHarness` in its `src/cli/harnesses.mjs`), so Hobkin cannot tell the
  * two apart. Claude reads user messages on stdin and prints its stream on stdout, one JSON record per line, and it asks
  * for its questions and permission prompts over the same pipes.
  */
@@ -34,7 +34,7 @@ export interface ClaudeHarnessRequest {
   /** Images the user attached to the prompt, as Pi takes them. */
   images?: ImageContent[]
   sessionFile: string
-  /** The Claude session an earlier turn of a durable hobkin started. Claude continues it instead of starting one. */
+  /** The Claude session an earlier turn of a durable Hobkin started. Claude continues it instead of starting one. */
   resume?: string
   quotaSession?: string
   quotaModel?: string
@@ -44,25 +44,25 @@ export interface ClaudeHarnessRequest {
   purpose?: string
   /** Tool-free Conference Room turn resuming this durable's real Claude session with live streaming. */
   conferenceTurn?: boolean
-  /** The routine a scheduled run belongs to, when hobkin names it. */
+  /** The routine a scheduled run belongs to, when Hobkin names it. */
   scheduleId?: string
   signal?: AbortSignal
 }
 
-/** What hobkin holds to force a run: the process ends, and how. */
+/** What Hobkin holds to force a run: the process ends, and how. */
 export interface ClaudeChild {
   closed: Promise<{ code: number | null; signal: string | null }>
   force(): void
   terminate(): void
   /**
    * The turn in flight moves to another model, level or both from its next request (079-claude-code-commands), as
-   * hobkin's runtime asks any working run (`changeRun`). Answers with what Claude Code runs on now.
+   * Hobkin's runtime asks any working run (`changeRun`). Answers with what Claude Code runs on now.
    */
   changeBinding(change: { model?: string; effort?: string }): Promise<{ model: string; effort: string | null }>
 }
 
 /**
- * How a message reaches a run that works, as hobkin's runner says it (`runner.mjs`), after the keys of the message box:
+ * How a message reaches a run that works, as Hobkin's runner says it (`runner.mjs`), after the keys of the message box:
  * Enter steers, Alt+Enter follows up, Control+Enter interrupts, and Alt+Up takes back what waits.
  */
 export type SendHow = 'steer' | 'follow-up' | 'interrupt' | 'take-back'
@@ -74,7 +74,7 @@ export interface ClaudeHarnessOptions {
   onEvent?: (event: Record<string, unknown>) => void
   onReady?: (send: (message: string | undefined, images?: ImageContent[], how?: SendHow) => Promise<Sent>) => void
   onControl?: (child: ClaudeChild) => void
-  /** hobkin's data root: the turn's timings go in its event log. */
+  /** Hobkin's data root: the turn's timings go in its event log. */
   metricsRoot?: string
   canWriteBookkeepingFile?: AskingSetup['canWriteBookkeepingFile']
   /** What the runtime knows of the turn before it reached the harness. */
@@ -92,7 +92,7 @@ export interface ClaudeRunSetup {
   settings: ClaudeCodeSettings
   /** Who asks on the question sheet: the run's title. */
   title: string
-  /** hobkin's directions for this run, added to Claude's own system prompt. */
+  /** Hobkin's directions for this run, added to Claude's own system prompt. */
   directions: string
   /**
    * Claude in Chrome for an agent the user talks to. In print mode Claude Code leaves it off, whatever its "Enabled by
@@ -101,7 +101,7 @@ export interface ClaudeRunSetup {
   chrome?: boolean
   /** Optional MCP bridge exposing Hobkin's drop-in integration tools (including `browser_run` on Canvas). */
   mcp?: AntigravityMcpBridge
-  /** Whether this run is a durable hobkin turn (determines MCP tool visibility and canvas ownership). */
+  /** Whether this run is a durable Hobkin turn (determines MCP tool visibility and canvas ownership). */
   durable?: boolean
   /** The host's run id (`hobkin:<id>:<turn>` or `session:<name>`), used to bind canvas ownership. */
   runId?: string
@@ -143,7 +143,7 @@ export interface ClaudeHarnessResult {
   context?: AgentContext
   error?: string
   quota?: QuotaSignal
-  /** When each moment of the turn came, and what it spent: hobkin's `run_performance` facts. The event also lists each response. */
+  /** When each moment of the turn came, and what it spent: Hobkin's `run_performance` facts. The event also lists each response. */
   performance?: Omit<TurnFacts, 'steps'>
 }
 
@@ -303,7 +303,7 @@ export function readLines(stream: Readable, onLine: (line: string) => void): voi
 
 /**
  * Appends to the run's session file, private to the user. A file that already holds lines is an earlier turn's of the
- * same durable hobkin: it keeps its one header, so this turn adds everything but another.
+ * same durable Hobkin: it keeps its one header, so this turn adds everything but another.
  */
 function sessionWriter(file: string): (lines: SessionLine[]) => void {
   let made = false
@@ -341,7 +341,7 @@ function runnable(program: string, cwd: string, path: string | undefined): boole
 }
 
 /**
- * Claude, and what it starts, run at utility priority on macOS (hobkin's `priority.mjs`), so the window and the host keep
+ * Claude, and what it starts, run at utility priority on macOS (Hobkin's `priority.mjs`), so the window and the host keep
  * the fast cores. A claude that cannot run starts as it is, so it fails to start as before (`startFailure`).
  */
 export function claudeCommand(claude: string, args: string[], { cwd = process.cwd(), path = process.env.PATH }: { cwd?: string; path?: string } = {}): { command: string; args: string[] } {
@@ -375,7 +375,7 @@ function outcome(last: ClaudeRecord): { text: string } | { error: string } {
   return { error: said || errors || `Claude Code stopped without finishing (${clean(last.subtype) || 'no reason given'}).` }
 }
 
-/** The turn's timings go on its result and, given hobkin's data root, into its event log. Neither can fail the turn. */
+/** The turn's timings go on its result and, given Hobkin's data root, into its event log. Neither can fail the turn. */
 function timed(result: ClaudeHarnessResult, timing: TurnTiming, root: string | undefined): ClaudeHarnessResult {
   try {
     const facts = timing.facts()
@@ -474,7 +474,7 @@ async function runClaudeProcess(
   const signalAll = setup.signalGroup ?? signalGroup
   const timers: NodeJS.Timeout[] = []
   const asking = new Map<string, AbortController>()
-  // hobkin's own control requests that wait for Claude's answer, by the id each went with.
+  // Hobkin's own control requests that wait for Claude's answer, by the id each went with.
   const answers = new Map<string, { resolve: (response: Record<string, unknown>) => void; reject: (error: Error) => void }>()
   // The messages sent to interrupt a turn that Claude has not taken yet, by the id each went with, and the wait for them.
   const interrupting = new Set<string>()
@@ -589,7 +589,7 @@ async function runClaudeProcess(
       .finally(() => asking.delete(id))
   }
 
-  /** One of hobkin's own control requests, answered by Claude's response to it. Nothing reaches Claude once its input closed. */
+  /** One of Hobkin's own control requests, answered by Claude's response to it. Nothing reaches Claude once its input closed. */
   const askClaude = (request: Record<string, unknown>) =>
     new Promise<Record<string, unknown>>((resolve, reject) => {
       if (!inputOpen) return reject(Error(TURN_ENDED))
@@ -597,7 +597,7 @@ async function runClaudeProcess(
       answers.set(id, { resolve, reject })
       write({ type: 'control_request', request_id: id, request })
     })
-  /** Claude's answer to one of hobkin's own requests: what it holds now, or its refusal in its words. Others' are not hobkin's. */
+  /** Claude's answer to one of Hobkin's own requests: what it holds now, or its refusal in its words. Others' are not Hobkin's. */
   const answered = (line: ClaudeRecord) => {
     const response = isRecord(line.response) ? line.response : {}
     const id = String(response.request_id)

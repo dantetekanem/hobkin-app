@@ -1,5 +1,5 @@
 /**
- * What a review is about, and its name. A finished hobkin change is named by its project and item, a pull request by
+ * What a review is about, and its name. A finished Hobkin change is named by its project and item, a pull request by
  * its repository and number, and, on a code host the home names other than GitHub, by that host too. A GitHub pull
  * request keeps the names it always had. The name is what the UI opens and what the host caches under.
  */

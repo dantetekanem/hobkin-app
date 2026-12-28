@@ -8,13 +8,13 @@ import { HOLDS_SLOT } from './protocol.mjs';
 import { checkLinkSpec } from './link.mjs';
 
 /**
- * Updating a paired machine's worker (085-compute-pool) to the hobkin this Mac runs, over the same SSH it is reached by. The
+ * Updating a paired machine's worker (085-compute-pool) to the Hobkin this Mac runs, over the same SSH it is reached by. The
  * package is copied beside the copy the worker runs, installs its own packages there with its own Bun, and only then does
  * the launcher at ~/.local/bin/hobkin-worker switch to it, so a failed update leaves the worker as it was. The worker's home,
  * with its pairing and jobs, is not touched. Then this Mac asks the machine again what it can do.
  */
 
-/** This Mac's hobkin package: what a worker runs. */
+/** This Mac's Hobkin package: what a worker runs. */
 const PACKAGE = fileURLToPath(new URL('../../..', import.meta.url));
 const SSH_OPTIONS = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=15', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3', '-T'];
 // Copying and installing takes a while on a slow link.
@@ -77,10 +77,10 @@ function send(spawn, destination, id) {
   });
 }
 
-/** Updates the worker of the paired machine `name` to this Mac's hobkin, and asks it again what it can do. */
+/** Updates the worker of the paired machine `name` to this Mac's Hobkin, and asks it again what it can do. */
 export async function updateWorker(root, name, { spawn = spawnProcess, refresh = names => refreshMachines(root, { names }) } = {}) {
   const machine = readMachines(root)[name];
-  if (!machine) throw Error(`No machine named ${name} is paired with this hobkin.`);
+  if (!machine) throw Error(`No machine named ${name} is paired with this Hobkin.`);
   if (machine.link?.kind !== 'ssh') throw Error(`${name} is not reached over SSH, so its worker is updated where it runs.`);
   const { destination, remoteCommand } = checkLinkSpec(machine.link);
   if (!STANDARD_OP.test(remoteCommand ?? '')) throw Error(`${name}'s worker is not the one at ~/.local/bin/hobkin-worker, so it is updated where it runs.`);

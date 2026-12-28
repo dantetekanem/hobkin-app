@@ -14,7 +14,7 @@ test('a home another process holds is a fault until it lets go, then the host op
   const root = join(temporaryDirectory(t), 'home')
   initialize(root, { cwd: root })
 
-  // Another owner of the home: it holds hobkin's lock and has said something.
+  // Another owner of the home: it holds Hobkin's lock and has said something.
   const model = await createScriptedModel(root, { reply: () => ({ text: 'Said elsewhere' }) })
   const other = await HobkinApplication.open(root, {
     createMain: model.createMain,
@@ -64,7 +64,7 @@ test('a home whose holder was killed outright opens in the host within seconds, 
   const runtime = join(root, 'runtime')
   mkdirSync(runtime, { recursive: true })
 
-  // Another process holds hobkin's lock, as a host does until it is killed for taking too long to close.
+  // Another process holds Hobkin's lock, as a host does until it is killed for taking too long to close.
   const holder = spawn(process.execPath, ['--input-type=module', '-e', `
     const { lockHome } = await import(${JSON.stringify(import.meta.resolve('hobkin/src/cli/home-lock.mjs'))});
     await lockHome(${JSON.stringify(runtime)}, { onCompromised: () => {} });

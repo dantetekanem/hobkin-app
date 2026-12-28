@@ -5,10 +5,10 @@ import type { RoutineDetailWire } from '#shared/protocol/routines.ts'
 import type { HostHandlers } from './commands.ts'
 
 /**
- * A routine's switch, its times and Run now, each through hobkin's own runner: `change` writes the routine's file the
- * way hobkin checks every routine file (`changeSchedule` in its `src/cli/schedules.mjs`), and `trigger` runs it once,
- * as the main agent's run_routine does. Each answers once hobkin's snapshot has the change, and a refusal comes back
- * in hobkin's words. Spec: 010-routines.
+ * A routine's switch, its times and Run now, each through Hobkin's own runner: `change` writes the routine's file the
+ * way Hobkin checks every routine file (`changeSchedule` in its `src/cli/schedules.mjs`), and `trigger` runs it once,
+ * as the main agent's run_routine does. Each answers once Hobkin's snapshot has the change, and a refusal comes back
+ * in Hobkin's words. Spec: 010-routines.
  */
 
 type RoutineChange =
@@ -18,7 +18,7 @@ type RoutineChange =
   | { category: string | null }
   | Pick<CommandArgs<'routine.times'>, 'at' | 'window' | 'expectedDefinition'>
 
-/** What the host needs of hobkin's application for its routines. */
+/** What the host needs of Hobkin's application for its routines. */
 export interface RoutinesApp {
   runner: object
   runtime?: { directory: string; document?: () => Promise<unknown> }
@@ -26,7 +26,7 @@ export interface RoutinesApp {
   refresh(): Promise<unknown>
 }
 
-/** hobkin's runner, as far as routines call it. `hobkin-work.d.ts` types it only as far as Work calls it. */
+/** Hobkin's runner, as far as routines call it. `hobkin-work.d.ts` types it only as far as Work calls it. */
 interface RoutineRunner {
   trigger(scheduleId: string, requestId: string): Promise<{ id: string; status?: string; replay?: boolean }>
   answerRoutineAlert(answer: Omit<CommandArgs<'routine.alertAnswer'>, 'home'>): Promise<void>
@@ -45,7 +45,7 @@ export function routineHandlers({ app, home }: { app: () => RoutinesApp; home: (
   return {
     'routine.run': async ({ id }) => {
       const hobkin = app()
-      // Each press is a request of its own. hobkin refuses another while the routine runs.
+      // Each press is a request of its own. Hobkin refuses another while the routine runs.
       const started = await runnerOf(hobkin).trigger(id, `client:${randomUUID()}`)
       await hobkin.refresh()
       // Evidence for the same native response only. The exact admitted ID, not latest/by-routine,
@@ -71,7 +71,7 @@ export function routineHandlers({ app, home }: { app: () => RoutinesApp; home: (
     'routine.delete': async ({ id, expectedDefinition }) => {
       const hobkin = app()
       const receipt = await runnerOf(hobkin).change(id, { delete: expectedDefinition }) as { id?: string; deleted?: boolean } | null
-      if (receipt?.id !== id || receipt.deleted !== true) throw Error('hobkin did not confirm deletion of this routine.')
+      if (receipt?.id !== id || receipt.deleted !== true) throw Error('Hobkin did not confirm deletion of this routine.')
       await hobkin.refresh()
       return { id, deleted: true }
     },

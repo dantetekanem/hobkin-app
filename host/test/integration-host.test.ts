@@ -113,7 +113,7 @@ async function loaded(t: TestContext, extra: Record<string, unknown> = {}, integ
     changed: () => changes.push(1),
     connected: () => true,
     hobkin: () => {
-      throw new Unavailable('hobkin is not open')
+      throw new Unavailable('Hobkin is not open')
     },
     dataRoot: () => '/nowhere',
     snapshotWork: () => undefined,
@@ -145,7 +145,7 @@ test('closing takes the commands out again, and a folder the app already has com
   assert.ok(logs.some((line) => line.includes('The integration app is left out') && line.includes('app.state')), logs.join('\n'))
 })
 
-test("an integration's commands are checked, run, refused on a bad argument, and listed to hobkin when marked", async (t) => {
+test("an integration's commands are checked, run, refused on a bad argument, and listed to Hobkin when marked", async (t) => {
   const { host, changes } = await loaded(t)
   const window = host.hooks('window')
   assert.deepEqual(await runCommand(host.handlers(), 'echo.say', { text: 'hi' }, window), { ok: true, value: { said: 'hi' } })
@@ -158,7 +158,7 @@ test("an integration's commands are checked, run, refused on a bad argument, and
   const client = createClientTool({ run: (name, args) => runCommand(host.handlers(), name, args, host.hooks('hobkin')) })
   const listed = (await client.execute('1', { action: 'list' })).details as { name: string }[]
   assert.ok(listed.some(({ name }) => name === 'echo.say'))
-  assert.ok(!listed.some(({ name }) => name === 'echo.quiet'), 'a command not marked for hobkin is not listed')
+  assert.ok(!listed.some(({ name }) => name === 'echo.quiet'), 'a command not marked for Hobkin is not listed')
   assert.deepEqual((await client.execute('2', { action: 'run', name: 'echo.say', args: { text: 'again' } })).details, { said: 'again' })
   await assert.rejects(client.execute('3', { action: 'run', name: 'echo.quiet' }), /cannot run echo\.quiet/)
 })
@@ -171,7 +171,7 @@ test("an integration's state is its slice, read each time", async (t) => {
 })
 
 test("beforeCommand refuses a window command and a hobkin command, and afterCommand hears both with who ran them", async (t) => {
-  const refuse = (call: CommandCall) => (call.name === 'app.state' && call.from === 'window' ? 'No state from the window.' : call.name === 'echo.say' && call.from === 'hobkin' ? 'hobkin may not say.' : null)
+  const refuse = (call: CommandCall) => (call.name === 'app.state' && call.from === 'window' ? 'No state from the window.' : call.name === 'echo.say' && call.from === 'hobkin' ? 'Hobkin may not say.' : null)
   const { host, only } = await loaded(t, { refuse })
   let ran = 0
   const handlers = { ...host.handlers(), 'app.state': () => (ran += 1) }
@@ -179,7 +179,7 @@ test("beforeCommand refuses a window command and a hobkin command, and afterComm
   const window = await runCommand(handlers, 'app.state', {}, host.hooks('window'))
   assert.deepEqual(window, { ok: false, error: { code: 'unavailable', message: 'No state from the window.' } })
   const hobkin = await runCommand(handlers, 'echo.say', { text: 'hi' }, host.hooks('hobkin'))
-  assert.deepEqual(hobkin, { ok: false, error: { code: 'unavailable', message: 'hobkin may not say.' } })
+  assert.deepEqual(hobkin, { ok: false, error: { code: 'unavailable', message: 'Hobkin may not say.' } })
   assert.equal(ran, 0, 'a refused command never ran')
   assert.equal(host.slices().echo && (host.slices().echo as { said: number }).said, 0)
 
@@ -506,7 +506,7 @@ test("an integration's tools are offered to agents by their prefixed names with 
   assert.ok(logs.some((line) => line.includes('echo: The tool echo_shout failed: it exploded')))
 })
 
-test('with no tools, hooks or workflows the host offers hobkin nothing, and a bad tool leaves its folder out', async (t) => {
+test('with no tools, hooks or workflows the host offers Hobkin nothing, and a bad tool leaves its folder out', async (t) => {
   assert.equal(await runtimeOf(t, [inline('plain', {})]), null)
   const { host, logs } = await loaded(t, {}, [inline('odd', { tools: [{ name: 'Bad Name', description: 'x', parameters: Type.Object({}), execute: () => 'x' }] }), inline('twice', { tools: [{ name: 'a', description: 'x', parameters: Type.Object({}), execute: () => 'x' }, { name: 'a', description: 'x', parameters: Type.Object({}), execute: () => 'x' }] })])
   assert.deepEqual(host.ids(), [])
@@ -596,7 +596,7 @@ test('a command that ended well starts the workflows that list after:<command>, 
   assert.deepEqual(started, [], 'a command that failed starts nothing')
 })
 
-test("a part starts its own workflow by its file name, and is refused with the reason when hobkin cannot", async (t) => {
+test("a part starts its own workflow by its file name, and is refused with the reason when Hobkin cannot", async (t) => {
   const started: unknown[] = []
   let context!: HostContext
   await loaded(t, {}, [inline('flow', (given) => ((context = given), {}))], { workflows: { rows: () => [], start: async (id, input) => (started.push([id, input]), { run: 'r2' }) } })
@@ -623,7 +623,7 @@ test("workflow.run and workflow.enable go to the application's own calls, and sa
 
   const old = workflowHandlers({ app: () => ({}) })
   const none = await runCommand(old, 'workflow.run', { id: 'echo/digest' })
-  assert.deepEqual(none, { ok: false, error: { code: 'unavailable', message: "hobkin's runtime in this host has no workflows yet." } })
+  assert.deepEqual(none, { ok: false, error: { code: 'unavailable', message: "Hobkin's runtime in this host has no workflows yet." } })
   const refused = workflowHandlers({ app: () => ({ startWorkflow: async () => { throw Error('Workflow is turned off.') } }) })
   assert.deepEqual(await runCommand(refused, 'workflow.run', { id: 'echo/digest' }), { ok: false, error: { code: 'unavailable', message: 'Workflow is turned off.' } })
 })

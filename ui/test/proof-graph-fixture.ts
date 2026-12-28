@@ -125,7 +125,7 @@ export function traceOnlyRun(): ProofRun {
   return run
 }
 
-/** The run as TLC 1.7.4 writes it: actions without their arguments, and no dump, with hobkin's note saying why. */
+/** The run as TLC 1.7.4 writes it: actions without their arguments, and no dump, with Hobkin's note saying why. */
 export function bareRun(): ProofRun {
   const run = traceOnlyRun()
   return { ...run, trace: run.trace!.map((state) => ({ ...state, action: state.action.replace(/\(.*\)$/, '') })), graphNote: 'TLC dumps a graph only up to 50,000 states.' }

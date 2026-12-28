@@ -51,10 +51,10 @@ test('disconnect, home change, and reset discard old work feedback', async t => 
     assert.deepEqual(useAgentControl.getState(), { target: null, busy: false, result: null })
     assert.deepEqual(useWorkUi.getState().busy, {}, 'a new host context releases the old pending indicator')
     assert.deepEqual(useWorkUi.getState().said, {}, 'old feedback is removed at the boundary')
-    if (index === 0) replies[index]!.reject(new Error('Disconnected from hobkin.'))
+    if (index === 0) replies[index]!.reject(new Error('Disconnected from Hobkin.'))
     else replies[index]!.resolve({ message: `old reply ${index}` })
     const said = await oldAction
-    if (index === 0) assert.deepEqual(said, { tone: 'refused', text: 'Disconnected from hobkin.' })
+    if (index === 0) assert.deepEqual(said, { tone: 'refused', text: 'Disconnected from Hobkin.' })
     assert.deepEqual(useWorkUi.getState().busy, {})
     assert.deepEqual(useWorkUi.getState().said, {}, 'a late reply cannot be attributed to the new context')
   }

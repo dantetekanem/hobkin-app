@@ -13,7 +13,7 @@ interface Options {
   storage: Pick<Storage, 'getItem' | 'setItem'>
   adapter: {
     available(): boolean
-    /** Whether hobkin may notify. It may show the Mac's own prompt, the first time there is something to tell. */
+    /** Whether Hobkin may notify. It may show the Mac's own prompt, the first time there is something to tell. */
     permission(): Promise<boolean>
     listen(click: (id: string) => Promise<void>): Promise<() => void>
     /**
@@ -22,7 +22,7 @@ interface Options {
      */
     send(notice: { id: string; title: string; body: string; reach: Reach }): Promise<boolean>
   }
-  /** Whether the window is in front: shown, not minimized, and hobkin the active app. */
+  /** Whether the window is in front: shown, not minimized, and Hobkin the active app. */
   front(): Promise<boolean>
   /** Opens where a need is answered, through the app's own navigation. The shell has brought the window up already. */
   reveal(opens: Destination): void
@@ -49,7 +49,7 @@ function parseKey(key: string): { home: string; id: string; kind: NeedKind } | n
 /**
  * The Mac's notifications for what needs the user (_specs/037-notifications). Each need is told once in its home: what
  * was told, and what the user already saw with the window in front, is kept per home and survives reconnects and
- * reloads. A home this window never saw is taken as it is, so opening hobkin does not tell what was already waiting.
+ * reloads. A home this window never saw is taken as it is, so opening Hobkin does not tell what was already waiting.
  * A refusal is respected: no notification is shown, then or later, and a cue, which shows nothing, still plays. A click
  * opens the need's place while it still waits.
  */

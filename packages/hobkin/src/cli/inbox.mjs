@@ -23,7 +23,7 @@ const SAID_IN_CHAT = ['reminder', 'memory'];
 // The list each kind takes in the main agent's note, and what it hears of one.
 const NOTE_LISTS = {
   reminder: { name: 'reminders', heard: ({ text, on, from }) => ({ text, on, from }) },
-  // `saved` names the memory hobkin already made of it (057-shared-memory); one without was not saved and waits to be filed.
+  // `saved` names the memory Hobkin already made of it (057-shared-memory); one without was not saved and waits to be filed.
   memory: { name: 'remember', heard: ({ text, from, at, memory }) => ({ text, from, at, ...(memory ? { saved: memory } : {}) }) },
   answer: { name: 'answered', heard: ({ question, answer, from, at }) => ({ question, answer, from, at }) },
   // A memory a run suggested (057-shared-memory), which the main agent files with hobkin_remember, passing its id, or not.
@@ -97,13 +97,13 @@ function realDay(on) {
   return on;
 }
 
-/** The same words handed over again before hobkin takes them up are the same thing, so a retry or a second session adds nothing. */
+/** The same words handed over again before Hobkin takes them up are the same thing, so a retry or a second session adds nothing. */
 function stillWaiting(root, kind, text, waits) {
   const words = wordsOf(text);
   return readLog(root).find(entry => entry.kind === kind && waits(entry) && wordsOf(entry.text) === words);
 }
 
-/** `hobkin remind`, from another session. hobkin brings it up on that day, or at once for a day gone by. */
+/** `hobkin remind`, from another session. Hobkin brings it up on that day, or at once for a day gone by. */
 export function remind(root, { words, on, from }, now = Date.now()) {
   const text = plainText(words, REMIND_USAGE);
   const day = realDay(on);
@@ -126,7 +126,7 @@ export function remind(root, { words, on, from }, now = Date.now()) {
     ok: true,
     id,
     on: day,
-    message: `Saved. hobkin brings it up ${when}: a line in Chat, a question in Decisions, and its main agent hears it.`,
+    message: `Saved. Hobkin brings it up ${when}: a line in Chat, a question in Decisions, and its main agent hears it.`,
   };
 }
 
@@ -138,11 +138,11 @@ function describedBy(text) {
   return cut.slice(0, cut.lastIndexOf(' ') > 40 ? cut.lastIndexOf(' ') : MOST_DESCRIPTION).replace(/[\s,;:.-]+$/, '');
 }
 
-// A session's name that would read as the user's own words or as hobkin's, which no other session may take.
+// A session's name that would read as the user's own words or as Hobkin's, which no other session may take.
 const READS_AS_SOMEONE = new Set(['you', 'your', 'yourself', 'user', 'theuser', 'me', 'myself', 'i', 'mine', 'owner', 'hobkin', 'mainhobkin',
   'themainhobkin', 'hobkinmain', 'main', 'mainchat', 'themainchat', 'assistant', 'theassistant', 'system']);
 
-/** A name that is, or starts with, you, me, the user or hobkin, in any case and with or without a comma after. */
+/** A name that is, or starts with, you, me, the user or Hobkin, in any case and with or without a comma after. */
 function readsAsSomeone(name) {
   const lower = name.toLowerCase().replace(/[’]/g, "'").trim();
   if (READS_AS_SOMEONE.has(lower.replace(/[^a-z]/g, ''))) return true;
@@ -151,10 +151,10 @@ function readsAsSomeone(name) {
 }
 
 /**
- * `hobkin remember`, from another of the user's sessions: hobkin saves it at once as a memory every agent reads, from
+ * `hobkin remember`, from another of the user's sessions: Hobkin saves it at once as a memory every agent reads, from
  * that session, and its main agent hears of it once with the user's next message (057-shared-memory). One another
  * memory already says nearly the same, or that cannot be saved, waits for the main agent to file, as before. Typed
- * inside a run hobkin started (`HOBKIN_RUN` in `env`), it is only a suggestion from that run.
+ * inside a run Hobkin started (`HOBKIN_RUN` in `env`), it is only a suggestion from that run.
  */
 export function remember(root, { words, from }, now = Date.now(), { env = process.env } = {}) {
   const text = plainText(words, REMEMBER_USAGE);
@@ -166,11 +166,11 @@ export function remember(root, { words, from }, now = Date.now(), { env = proces
     return { ok: true, id: suggested.id, message: suggested.message };
   }
   const known = stillWaiting(root, 'memory', text, entry => !entry.heard);
-  if (known) return { ok: true, id: known.id, message: 'Already saved, and hobkin\'s main agent has not heard it yet.' };
+  if (known) return { ok: true, id: known.id, message: 'Already saved, and Hobkin\'s main agent has not heard it yet.' };
 
   const sender = nameOf(from);
   if (readsAsSomeone(sender)) {
-    throw Error(`Nothing was saved: --from names the session that hands this over, such as Claude Code, and "${sender}" reads as the user or as hobkin.`);
+    throw Error(`Nothing was saved: --from names the session that hands this over, such as Claude Code, and "${sender}" reads as the user or as Hobkin.`);
   }
   let saved = null;
   try {
@@ -195,17 +195,17 @@ export function remember(root, { words, from }, now = Date.now(), { env = proces
       ok: true,
       id,
       memory: saved.memory,
-      message: `Saved as the memory "${saved.memory}", not yet kept. The main chat and durable hobkins read it now, and every other agent once the user or the main chat keeps it. hobkin's main agent hears of it with the user's next message there.`,
+      message: `Saved as the memory "${saved.memory}", not yet kept. The main chat and durable Hobkins read it now, and every other agent once the user or the main chat keeps it. Hobkin's main agent hears of it with the user's next message there.`,
     };
   }
   return {
     ok: true,
     id,
-    message: 'Saved. hobkin\'s main agent hears it with the user\'s next message there, and files it in its memories, its list or its directions.',
+    message: 'Saved. Hobkin\'s main agent hears it with the user\'s next message there, and files it in its memories, its list or its directions.',
   };
 }
 
-/** The session that asked may be long gone, so the user's answer goes to hobkin's main agent, which acts on it there. */
+/** The session that asked may be long gone, so the user's answer goes to Hobkin's main agent, which acts on it there. */
 export function handAnswer(root, { from, question, answer }, now = Date.now()) {
   append(root, {
     id: randomUUID(),
@@ -316,10 +316,10 @@ export function suggestMemory(root, { memory, from, runId }, now = Date.now()) {
   const targetWords = wordsOf(memory.description);
   const known = readLog(root).find(entry => entry.kind === 'suggestion' && !entry.heard && entry.runId === runId
     && wordsOf(entry.memory?.description ?? '') === targetWords);
-  if (known) return { ok: true, id: known.id, message: 'Already suggested, and the main hobkin has not heard it yet.' };
+  if (known) return { ok: true, id: known.id, message: 'Already suggested, and the main Hobkin has not heard it yet.' };
   const id = randomUUID();
   append(root, { id, kind: 'suggestion', memory, from: nameOf(from), ...(runId ? { runId } : {}), at: iso(now) });
-  return { ok: true, id, message: 'Suggested. The main hobkin hears it with the user\'s next message there, and files it or not.' };
+  return { ok: true, id, message: 'Suggested. The main Hobkin hears it with the user\'s next message there, and files it or not.' };
 }
 
 /** Whether the main agent has heard of the memory `hobkin remember` saved by this name, so it may keep it. */

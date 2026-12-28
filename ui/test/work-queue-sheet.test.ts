@@ -34,7 +34,7 @@ test('a project choice keeps its rows only, and all projects shows the rest', ()
   assert.deepEqual(keys(sheetRows(queue, new Set(), null).rows), ['a', 'x', 'b', 'y'])
 })
 
-test('the count is every waiting row hobkin has, paused projects included, and what the status cut short', () => {
+test('the count is every waiting row Hobkin has, paused projects included, and what the status cut short', () => {
   const shown = [row('a'), row('b'), row('s', 'storefront', true)]
   assert.equal(queueCount({ queue: shown, queued: 64 }), 65, '64 waiting and one skipped')
   assert.equal(queueCount({ queue: shown, queued: 1 }), 3, 'never fewer than the rows listed')

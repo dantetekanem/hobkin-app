@@ -140,7 +140,7 @@ export function reportReadStates(root) {
   return new Map(reportReadStateEntries(root));
 }
 
-/** When hobkin began to watch which reports get read, in milliseconds, or null before it ever did. */
+/** When Hobkin began to watch which reports get read, in milliseconds, or null before it ever did. */
 export function trackingSince(root) {
   const start = parseEvents(logPath(root)).find(isStart);
   return start ? Date.parse(start.at) : null;

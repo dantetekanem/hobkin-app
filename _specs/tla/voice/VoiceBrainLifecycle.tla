@@ -1,6 +1,6 @@
 ---- MODULE VoiceBrainLifecycle ----
 \* models: host/src/voice/brain.ts, host/src/voice/bridge.ts, ui/src/features/voice/store.ts
-\* words: Voice Mode serializes persistent voice brain turns, supersedes older in-flight turns without stale delivery or dangling UI pills, and preserves unsettled verbatim speech across superseding turns. The user can talk over hobkin at any moment, and only Cancel, a newer request or the end of the session stops the work.
+\* words: Voice Mode serializes persistent voice brain turns, supersedes older in-flight turns without stale delivery or dangling UI pills, and preserves unsettled verbatim speech across superseding turns. The user can talk over Hobkin at any moment, and only Cancel, a newer request or the end of the session stops the work.
 EXTENDS Naturals, TLAPS
 CONSTANTS Requests, None, MaxGeneration
 ASSUME ConstantsOK == None \notin Requests /\ MaxGeneration \in Nat
@@ -120,7 +120,7 @@ CancelActive(r) ==
   /\ UNCHANGED <<phase, owner, active, pill, delivered, verbatim, gen, closed, talked>>
 
 \* code: host/src/voice/bridge.ts:1068
-\* words: Talking over hobkin stops its voice, and the provider may drop its open calls. The request goes on.
+\* words: Talking over Hobkin stops its voice, and the provider may drop its open calls. The request goes on.
 TalkOver(r) ==
   /\ ~closed /\ active = r /\ phase[r] \in InFlight /\ ~talked[r]
   /\ talked' = [talked EXCEPT ![r] = TRUE]
@@ -198,7 +198,7 @@ VerbatimPreserved ==
   /\ \A r \in Requests : phase[r] = "replied" => verbatim[r] = "consumed"
   /\ \A r \in Requests : phase[r] = "unused" => verbatim[r] = "none"
 
-\* words: The latest request is stopped only when the user pressed Cancel, however often they talked over hobkin.
+\* words: The latest request is stopped only when the user pressed Cancel, however often they talked over Hobkin.
 OnlyCancelStops ==
   \A r \in Requests : (active = r /\ aborted[r]) => cancelled[r]
 

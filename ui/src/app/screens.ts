@@ -31,9 +31,9 @@ const AFTER_INTEGRATIONS = [
   // Pi's skills and extensions, under Settings beside Integrations (039-skills-and-extensions).
   { id: 'skills', label: 'Skills', icon: BookOpen, contextual: true },
   { id: 'extensions', label: 'Pi extensions', icon: Puzzle, contextual: true },
-  // What hobkin remembers for every agent it runs, under Settings beside them (057-shared-memory).
+  // What Hobkin remembers for every agent it runs, under Settings beside them (057-shared-memory).
   { id: 'memory', label: 'Memory', icon: NotebookPen, contextual: true },
-  // The main hobkin's canvas, a place on the right side while it is open (040-canvas-board). Last, so it comes in from
+  // The main Hobkin's canvas, a place on the right side while it is open (040-canvas-board). Last, so it comes in from
   // the right and every other screen comes back from the left.
   { id: 'canvas', label: 'Canvas', icon: Presentation, contextual: true },
 ] as const satisfies readonly ScreenDefinition[]
@@ -82,7 +82,7 @@ export interface WalkView {
   reviewOpen: boolean
   /** The screens the user took out of the menu. */
   outOfMenu?: readonly string[]
-  /** The main hobkin's canvas is open, and the menu shows it: its group on the canvas, its pill anywhere else. */
+  /** The main Hobkin's canvas is open, and the menu shows it: its group on the canvas, its pill anywhere else. */
   canvasOpen?: boolean
 }
 

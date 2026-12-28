@@ -128,7 +128,7 @@ test("a live host on a Mac with no gh still checks out a named host's pull reque
   const { review } = reviews.get(id)
   assert.deepEqual([review.change.title, review.change.base, review.change.head], ['Round the total', base, head], 'read through the named host, not the sample change')
   const clone = ownCloneOf(root, target)
-  assert.equal(gitAt(clone)('rev-parse', pullRefs(target).head), head, "checked out in hobkin's own clone, with git from the host's git address")
+  assert.equal(gitAt(clone)('rev-parse', pullRefs(target).head), head, "checked out in Hobkin's own clone, with git from the host's git address")
 
   const preview = await reviews.preview(id, 'comment', 'Reads well.', head)
   await reviews.verdict(id, 'comment', 'Reads well.', preview.confirm, head)

@@ -6,25 +6,25 @@ import { DatabaseSync } from 'node:sqlite'
 import { BACKUP_CADENCES, BACKUP_LIMIT_MAX, BACKUP_NAME, BACKUP_SAFETY_KEPT, DEFAULT_BACKUP_CONFIG, type BackupCadence, type BackupConfig, type BackupEntry, type BackupState, type BackupStray } from '#shared/backup/types.ts'
 
 /**
- * Local backup of hobkin's own records in the home: its conversations, routines, reports, notes, decisions, the work
+ * Local backup of Hobkin's own records in the home: its conversations, routines, reports, notes, decisions, the work
  * queue and its settings, in one timestamped .zip, kept outside the home so a backup never contains the backups
  * before it.
  *
- * A backup taken while hobkin writes is best-effort: the files are read one after another, so it can mix a moment's
+ * A backup taken while Hobkin writes is best-effort: the files are read one after another, so it can mix a moment's
  * old and new state, and a file that goes away or cannot be read is skipped and told. Nothing freezes the home. Each
  * SQLite store is the exception: SQLite copies it whole first, so a checkpoint while zip reads cannot tear it.
  *
  * Left out of an archive, because they describe the process running now and would break the next start if restored:
- * `runtime.lock` (hobkin's lock) and `client/host.json` (this host's pid, port and token).
+ * `runtime.lock` (Hobkin's lock) and `client/host.json` (this host's pid, port and token).
  *
- * Left out too, because they are not hobkin's records (the user, 2026-11-13: "i said only hobkin data"; a first backup
+ * Left out too, because they are not Hobkin's records (the user, 2026-11-13: "i said only hobkin data"; a first backup
  * of the whole home was 5.4 GB, most of it installed dependencies): the working copies of projects and what agents
- * built in them, the clones hobkin makes and every other git checkout, the checkouts a change review is made from, the artifacts and evidence a run leaves (its brief and its
+ * built in them, the clones Hobkin makes and every other git checkout, the checkouts a change review is made from, the artifacts and evidence a run leaves (its brief and its
  * report are records), the transcripts of agent runs, and the index that is built again from the notes.
  *
- * Left out as well is whatever hobkin did not write (the user, 2026-11-21, of a 2.3 GB backup that held an agent's Linux
+ * Left out as well is whatever Hobkin did not write (the user, 2026-11-21, of a 2.3 GB backup that held an agent's Linux
  * VM: "this should never be in the backup path"): at the home's root, in `runtime/`, in each project's folder in
- * `work/` and in each routine's folder in `checks/`, a backup takes only the names hobkin and this client write there
+ * `work/` and in each routine's folder in `checks/`, a backup takes only the names Hobkin and this client write there
  * by design, and anything else at those levels is left out with everything under it, whatever it is called, and told
  * with its size (see `OWN_AT_HOME`).
  *
@@ -34,7 +34,7 @@ import { BACKUP_CADENCES, BACKUP_LIMIT_MAX, BACKUP_NAME, BACKUP_SAFETY_KEPT, DEF
 // `worker.lock` is a compute pool worker's hold on its home (085-compute-pool).
 const PROCESS_FILES = ['runtime.lock', 'runtime/lock-holder.json', 'client/host.json', 'worker.lock', 'config-write'] // config.mjs: SQLite edit lock, no configuration data
 const NOT_RECORDS: readonly RegExp[] = [
-  // Each project's working trees, the clone hobkin makes of it when it has no folder on this Mac (their git data is in
+  // Each project's working trees, the clone Hobkin makes of it when it has no folder on this Mac (their git data is in
   // it), its review checkouts and its release builds.
   /^work\/[^/]+\/(?:trees|repo|reviews|releases)$/,
   // What a project's runs left in `runs/`: the run's brief and its report, named by its id, are records; the rest is not.
@@ -53,8 +53,8 @@ const NOT_RECORDS: readonly RegExp[] = [
   /^(?:voice-sessions|client\/voice-transcripts)$/,
   // Files and videos the iPhone brought (remote/uploads.ts): up to 100 MB each, and the phone has them.
   /^phone-files$/,
-  // Raw Pi agent transcripts (one-shot jobs and durable hobkin execution logs, which carry tool dumps, thinking and
-  // screenshots). Durable hobkin titles, asks, notes and replies stay records in `runtime/hobkin.sqlite`.
+  // Raw Pi agent transcripts (one-shot jobs and durable Hobkin execution logs, which carry tool dumps, thinking and
+  // screenshots). Durable Hobkin titles, asks, notes and replies stay records in `runtime/hobkin.sqlite`.
   /^(?:jobs|hobkins)$/,
   // Downloaded tool binaries (Java JDK, TLAPS/Isabelle/Z3, `tla2tools.jar`, `agent-browser`), installed again when missing.
   /^tools$/,
@@ -68,7 +68,7 @@ const NOT_RECORDS: readonly RegExp[] = [
   // A Ludicrous run's agent transcripts and logs, the unfinished project code Stop saved as patches, its tools and its check logs.
   // The run's record, its counts and its report stay records.
   /^ludicrous\/[^/]+\/(?:sessions|logs|unfinished|bin|tools|shells|locks|checks|leaders)$/,
-  // What a run leaves beside its report, in the places hobkin's runs leave it (handoffs, a project's folder and its pull
+  // What a run leaves beside its report, in the places Hobkin's runs leave it (handoffs, a project's folder and its pull
   // requests): `<name>-evidence`, `<name>.evidence`, `<name>-artifacts`, `<name>.artifacts`, `<name>-review-pack`,
   // `<name>.review-pack`. A folder of the user's named like that elsewhere, such as `memory/tax-evidence`, is a record.
   /^(?:runtime\/handoffs|work\/[^/]+|work\/[^/]+\/prs)\/[^/]+[-.](?:evidence|artifacts|review-pack)$/,
@@ -78,9 +78,9 @@ const NOT_RECORDS: readonly RegExp[] = [
 ]
 
 /**
- * What hobkin and this client write by design at the home's root, in `runtime/`, in each project's folder and in each
+ * What Hobkin and this client write by design at the home's root, in `runtime/`, in each project's folder and in each
  * routine's folder in `checks/`: there a backup takes these and nothing else, and `PROCESS_FILES` and `NOT_RECORDS`
- * still leave out what they name. Each name comes with the code that writes it, in hobkin's `src/cli/` or this client's
+ * still leave out what they name. Each name comes with the code that writes it, in Hobkin's `src/cli/` or this client's
  * `host/src/`. A name the code joins at those levels that is not here fails `host/test/backup-guard.test.ts`, so it is
  * decided before a backup drops it.
  */
@@ -124,14 +124,14 @@ const OWN_IN_RUNTIME: Names = [
   'autonomy.json', // autonomy.mjs: each task class's autonomy level and its clean runs
   'brief.json', // brief.mjs
   'catch-up.json', // catch-up.mjs: when the last catch-up was written and the day the daily one last came
-  'catch-up-asked.json', // catch-up.mjs: a catch-up `hobkin reports catch-up` asked for, until the running hobkin takes it
+  'catch-up-asked.json', // catch-up.mjs: a catch-up `hobkin reports catch-up` asked for, until the running Hobkin takes it
   'catch-up-request.json', // catch-up-request.mjs: retained one-shot request outcome and report receipt
   'client-notices.jsonl', // client-notices.mjs
   'day.json', // day.mjs: the day the morning brief planned and the evening close
   'deleted-reports.json', // reports.mjs
   'desk.json', // desk-queue.mjs: what the desk holds for a digest and what it has let go
   'dream.json', // dream.mjs: dreaming runtime state, progress, cursor, and pending morning recalibration
-  'dream-asked.json', // dream.mjs: a dream `hobkin dream now` asked for, until the running hobkin takes it
+  'dream-asked.json', // dream.mjs: a dream `hobkin dream now` asked for, until the running Hobkin takes it
   'events', // events.mjs
   'handoffs', // session.mjs, session-jobs.mjs, session-log.mjs
   'hobkin.sqlite', // runtime.mjs, and beside it SQLite's own files, which `backupNow` leaves out
@@ -144,7 +144,7 @@ const OWN_IN_RUNTIME: Names = [
   'memory-index.json', // memory-index.mjs
   'memory-use.jsonl', // memory-use.mjs: recalls and index builds
   'pasted', // paste-image.mjs
-  'pi-directions.json', // retired with hobkin's copy of Pi's AGENTS.md rules; kept so an older backup still restores
+  'pi-directions.json', // retired with Hobkin's copy of Pi's AGENTS.md rules; kept so an older backup still restores
   'presentation.json', // view.mjs
   'remote.json', // remote/credentials.mjs: a known name (and its temp names); NOT_RECORDS excludes the credential.
   'report-attention.json', // telemetry.mjs
@@ -180,7 +180,7 @@ const OWN_IN_PROJECT: Names = [
   'yolo.json', // work/yolo.mjs
   'machines.json', // work/machines.mjs
   'pulse', // work/build-pulse-run.mjs: what each build's pulse saw, the only record the two ways of building are compared by
-  'runs', // work/director.mjs, until hobkin's cd6f3cc of 2026-11-10: the briefs and reports of runs
+  'runs', // work/director.mjs, until Hobkin's cd6f3cc of 2026-11-10: the briefs and reports of runs
 ]
 const OWN_IN_CHECK: Names = [
   'log.md', // checks.mjs
@@ -192,7 +192,7 @@ const OWN_IN_CHECK: Names = [
   /^once-\d{4}-\d\d-\d\d\.md$/, // checks.mjs: keepOnceFile
 ]
 
-/** hobkin's names in a folder inside the home, when the folder is one of the four guarded levels, and null for any other folder. */
+/** Hobkin's names in a folder inside the home, when the folder is one of the four guarded levels, and null for any other folder. */
 function ownNamesIn(folder: string): Names | null {
   if (folder === '') return OWN_AT_HOME
   if (folder === 'runtime') return OWN_IN_RUNTIME
@@ -201,7 +201,7 @@ function ownNamesIn(folder: string): Names | null {
   return null
 }
 
-/** For a path at one of the four guarded levels: hobkin's names there, the path's own name, and whether it is at the root. */
+/** For a path at one of the four guarded levels: Hobkin's names there, the path's own name, and whether it is at the root. */
 function level(path: string): { own: Names; name: string; home: boolean } | null {
   const slash = path.lastIndexOf('/')
   const folder = slash < 0 ? '' : path.slice(0, slash)
@@ -213,8 +213,8 @@ function level(path: string): { own: Names; name: string; home: boolean } | null
 const named = (own: Names, name: string) => own.some((each) => (typeof each === 'string' ? each === name : each.test(name)))
 
 /**
- * Whether a path at one of the three levels is a file of hobkin's that is being written at that moment, under a passing
- * name, before it takes its own name's place: `<name>.<random>.tmp` or `<name>.tmp` beside one of hobkin's names
+ * Whether a path at one of the three levels is a file of Hobkin's that is being written at that moment, under a passing
+ * name, before it takes its own name's place: `<name>.<random>.tmp` or `<name>.tmp` beside one of Hobkin's names
  * (config.mjs, settings.mjs, reports.mjs and others), or `.AGENTS.md-<random>` (host/src/directions.ts). It is half of
  * a record, and the whole one is taken, so it is left out without a word.
  */
@@ -232,7 +232,7 @@ function onPurpose(path: string): boolean {
 
 /**
  * Whether a path inside the home, written with `/`, is at the home's root, in `runtime/` or in a project's folder and is
- * not hobkin's own: no code of hobkin's or this client's writes that name there, and no rule leaves it out on purpose.
+ * not Hobkin's own: no code of Hobkin's or this client's writes that name there, and no rule leaves it out on purpose.
  */
 export function notHobkins(path: string): boolean {
   const at = level(path)
@@ -249,7 +249,7 @@ export const leftOut = (path: string): boolean => onPurpose(path) || notHobkins(
 /**
  * What a home holds, by `leftOut`: `records` are the paths a backup takes, files and links as they are and folders
  * with a `/` after them, and `kept` the paths it leaves out, each the topmost of what it leaves. `strays` are those of
- * `kept` that are not hobkin's own (`notHobkins`). A folder that holds `.git` is kept too, wherever it is: a checkout is
+ * `kept` that are not Hobkin's own (`notHobkins`). A folder that holds `.git` is kept too, wherever it is: a checkout is
  * code, and rolled back it would lose the commits made since. So is a socket, a named pipe or a device: it holds nothing
  * to copy, so leaving it is no failure. `skipped` are records whose names zip cannot be given (a line break or another
  * control character in them): no backup holds them, so a restore leaves them where they are. Nothing under a kept
@@ -465,7 +465,7 @@ export function pruneBackups(directory: string, limit: number): string[] {
 
 /**
  * A backup just made, the paths in the home it could not take (files it could not read, and names zip cannot be given),
- * and what it left out as not hobkin's own, with sizes, largest first.
+ * and what it left out as not Hobkin's own, with sizes, largest first.
  */
 export type BackupMade = BackupEntry & { skipped: string[]; strays: BackupStray[] }
 
@@ -488,7 +488,7 @@ function isStore(file: string): boolean {
 }
 
 /**
- * A whole copy of a SQLite store that hobkin may have open and be writing, made by SQLite itself from a read-only
+ * A whole copy of a SQLite store that Hobkin may have open and be writing, made by SQLite itself from a read-only
  * connection in one read: one file, with its write-ahead log folded in, so no checkpoint can tear it.
  */
 function copyStore(from: string, to: string): void {
@@ -502,7 +502,7 @@ function copyStore(from: string, to: string): void {
 }
 
 /**
- * Zips hobkin's records in `source` into `directory` under the time's name. It is written under another name first, so
+ * Zips Hobkin's records in `source` into `directory` under the time's name. It is written under another name first, so
  * a failure leaves no archive that looks whole. Each SQLite store goes in as SQLite's own copy of it, under its name,
  * and its `-wal`, `-shm` and `-journal` files stay out, so a restored store never meets a log that is not its own.
  */
@@ -568,7 +568,7 @@ export interface RestoreOptions {
 }
 
 /**
- * Puts hobkin's records in `dest` back as the archive has them. Destructive, so it is reached only through the confirmed
+ * Puts Hobkin's records in `dest` back as the archive has them. Destructive, so it is reached only through the confirmed
  * command. The archive is unpacked and checked beside `dest` first (`<home>.restoring`); a bad archive changes nothing.
  *
  * What a backup leaves out never moves: the working copies stay at their paths the whole time, so an agent working in
@@ -579,15 +579,15 @@ export interface RestoreOptions {
  * unpacked copy. A `<home>.replaced` left by a restore cut short is never cleared: the next restore stops and names it.
  * A record no backup could take (see `homeContents`, and what `beforeReplace` says its copy missed) stays where it is.
  *
- * Needs a restart of hobkin to be seen: a running hobkin still holds the old files open.
+ * Needs a restart of Hobkin to be seen: a running Hobkin still holds the old files open.
  */
 export async function restoreBackup(archive: string, dest: string, { archiver = zipArchiver, beforeReplace, withClosedStore, beforeSwap }: RestoreOptions = {}): Promise<void> {
   if (!statSync(archive, { throwIfNoEntry: false })?.isFile()) throw Error('That backup is not there.')
-  if (inside(dest, archive)) throw Error(`That backup is inside ${dest}, so restoring it would take the backups away with the records it replaces. Keep the backups outside the hobkin folder.`)
+  if (inside(dest, archive)) throw Error(`That backup is inside ${dest}, so restoring it would take the backups away with the records it replaces. Keep the backups outside the Hobkin folder.`)
   const staging = `${dest}.restoring`
   const aside = `${dest}.replaced`
   if (lstatSync(aside, { throwIfNoEntry: false })) {
-    throw Error(`A restore that did not finish left ${aside}, which may hold the only copy of some of hobkin's records from before it. Move what you need from it back into ${dest}, remove it, then restore again.`)
+    throw Error(`A restore that did not finish left ${aside}, which may hold the only copy of some of Hobkin's records from before it. Move what you need from it back into ${dest}, remove it, then restore again.`)
   }
   // Only ever an unpacked copy of an archive, so one left behind is cleared.
   rmSync(staging, { recursive: true, force: true })
@@ -595,7 +595,7 @@ export async function restoreBackup(archive: string, dest: string, { archiver = 
   try {
     await archiver.extract(archive, staging)
     const folders = readdirSync(staging, { withFileTypes: true })
-    if (folders.length !== 1 || !folders[0]!.isDirectory()) throw Error('That file is not a hobkin backup.')
+    if (folders.length !== 1 || !folders[0]!.isDirectory()) throw Error('That file is not a Hobkin backup.')
     const content = join(staging, folders[0]!.name)
     // Nothing a backup leaves out is taken from an archive, wherever it sits in it: an older backup of the whole home held working copies.
     for (const path of homeContents(content).kept) rmSync(join(content, path), { recursive: true, force: true })
@@ -737,7 +737,7 @@ export function writeBackupConfig(directory: string, config: BackupConfig): void
 
 export interface BackupsOptions {
   withClosedStore?: RestoreGuard
-  /** The folder to back up: the hobkin home. */
+  /** The folder to back up: the Hobkin home. */
   source: string
   /** Where backups and their settings are kept. Outside `source`. */
   directory: string
@@ -747,8 +747,8 @@ export interface BackupsOptions {
   timer?: (run: () => void, ms: number) => () => void
   log?: (line: string) => void
   /**
-   * Why a restore must wait now (an agent or a routine running, hobkin answering), or null when nothing runs. A restore
-   * swaps the records under a running hobkin, so it is refused while this says something.
+   * Why a restore must wait now (an agent or a routine running, Hobkin answering), or null when nothing runs. A restore
+   * swaps the records under a running Hobkin, so it is refused while this says something.
    */
   busy?: () => string | null
 }
@@ -756,7 +756,7 @@ export interface BackupsOptions {
 const RETRY_MS = 15 * 60_000
 
 /**
- * What the newest backup could not take, and what it left out as not hobkin's own, kept beside the backups so it is still
+ * What the newest backup could not take, and what it left out as not Hobkin's own, kept beside the backups so it is still
  * told after the host restarts.
  */
 const skippedFile = (directory: string) => join(directory, 'skipped.json')
@@ -854,7 +854,7 @@ export class Backups {
     this.arm()
   }
 
-  /** Says what a backup just made could not take, and what it left out as not hobkin's own: in the state, beside the backups, and in the log. */
+  /** Says what a backup just made could not take, and what it left out as not Hobkin's own: in the state, beside the backups, and in the log. */
   private noteSkipped({ name, skipped, strays }: BackupMade): void {
     try {
       if (skipped.length || strays.length) writeFileSync(skippedFile(this.directory), JSON.stringify({ name, paths: skipped, strays }))
@@ -863,7 +863,7 @@ export class Backups {
       // The backup is made; only the note of what it missed is lost, and the log still has it.
     }
     if (skipped.length) this.log(`The backup ${name} could not take ${skipped.length} file${skipped.length === 1 ? '' : 's'}: ${skipped.slice(0, 5).join(', ')}`)
-    if (strays.length) this.log(`The backup ${name} left out what hobkin did not write: ${strays.slice(0, 5).map(({ path }) => path).join(', ')}`)
+    if (strays.length) this.log(`The backup ${name} left out what Hobkin did not write: ${strays.slice(0, 5).map(({ path }) => path).join(', ')}`)
   }
 
   close(): void {

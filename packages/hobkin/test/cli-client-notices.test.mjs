@@ -49,7 +49,7 @@ const ready = {
 };
 const clientLines = view => view.messages.filter(({ id }) => id?.startsWith('notice:client:'));
 
-test('a line the client app posts comes up once in Chat as hobkin\'s own notice, and no model hears it', async t => {
+test('a line the client app posts comes up once in Chat as Hobkin\'s own notice, and no model hears it', async t => {
   const h = fixture(t);
   assert.equal(postClientNotice(h.root, ready, Date.parse('2026-11-12T14:59:00Z')), true);
   assert.equal(postClientNotice(h.root, ready), false, 'the same news posted again adds nothing');

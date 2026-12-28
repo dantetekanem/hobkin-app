@@ -78,7 +78,7 @@ test('a style the schema does not take is refused in words', () => {
   assert.match(themeStyleProblems({ shape: { corners: 2 } }, GREEN).join(' '), /style\.shape has no setting "corners"/)
 })
 
-test('a style is refused with every problem at once, so hobkin can fix them all', () => {
+test('a style is refused with every problem at once, so Hobkin can fix them all', () => {
   const style = {
     colors: { link: '#0a1a0d', focus: '#0b120b', codeBackground: '#000000' },
     type: { font: 'url(https://example.com/a.woff)' },

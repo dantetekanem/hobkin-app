@@ -18,7 +18,7 @@ const daysAgo = (days: number, hour = 12) => new Date(2026, 10, 21 - days, hour)
 const dayName = (days: number) => new Date(2026, 10, 21 - days, 12).toLocaleDateString('en-CA')
 const noSpan = { median: null, p90: null, count: 0 }
 
-/** hobkin's fold as the runtime answers it: a week of empty days, for all projects and for API and Web, with a gap of its own. */
+/** Hobkin's fold as the runtime answers it: a week of empty days, for all projects and for API and Web, with a gap of its own. */
 function fakeFold(calls: { home: string; days: number; now: number }[] = []) {
   return (home: string, { days = 30, now = NOW }: { days?: number; now?: number } = {}): WorkMetrics => {
     const options = { days, now }
@@ -44,7 +44,7 @@ function fakeFold(calls: { home: string; days: number; now: number }[] = []) {
 
 const DECIDED_ROW = { slug: 'api', item: 'a1', title: 'Fix a1', at: daysAgo(1), outcome: 'merged-by-itself', sentBack: 0, head: 'abc1234' } as const
 
-/** A runtime with hobkin's own day and span rules around a fake fold. */
+/** A runtime with Hobkin's own day and span rules around a fake fold. */
 const runtimeWith = (fold: ReturnType<typeof fakeFold>) => async (): Promise<MetricsRuntime> => ({ workMetrics: fold, dayOf, spanOf })
 
 /** A review the window keeps, and the AI reviews of its commits, each as the change review writes them. */
@@ -66,7 +66,7 @@ const started = (at: string) => ({ schema: 'review-progress/1', started_at: at, 
 const lastDays = (series: MetricsSeries, field: 'reviewsSafe' | 'reviewsRisky' | 'reviewsFailed' | 'started', count = 3) => series.days.slice(-count).map((day) => day[field])
 const projectOf = (metrics: WorkMetrics, slug: string) => metrics.projects.find((project) => project.slug === slug)!
 
-test('work.metrics adds the AI reviews the host keeps to hobkin fold: each answer on its day, one that stopped before it, and how long they took', async (t) => {
+test('work.metrics adds the AI reviews the host keeps to Hobkin fold: each answer on its day, one that stopped before it, and how long they took', async (t) => {
   const root = temporaryDirectory(t)
   writeReview(root, 'change+api+a1', {
     aaaaaaaaaaaa: { summary: { level: 'safe', deploy: 'safe', at: daysAgo(1, 13) }, progress: started(daysAgo(1, 12)) },
@@ -103,14 +103,14 @@ test('work.metrics adds the AI reviews the host keeps to hobkin fold: each answe
   assert.deepEqual(metrics.all.spans.aiReview, { median: 2 * HOUR, p90: Math.round(2.8 * HOUR), count: 3 })
   assert.deepEqual(api.spans.aiReview, { median: 2 * HOUR, p90: Math.round(2.8 * HOUR), count: 2 })
   assert.deepEqual(web.spans.aiReview, noSpan)
-  // What hobkin folded stays as it was.
+  // What Hobkin folded stays as it was.
   assert.deepEqual(metrics.all.spans.waitForYou, { median: HOUR, p90: HOUR, count: 1 })
   assert.deepEqual(lastDays(metrics.all, 'started'), [0, 0, 0])
   assert.deepEqual(metrics.gaps, ['A line of the record of tokens (work/tokens.jsonl) could not be read, so it is not counted.'])
   assert.deepEqual(metrics.decided, [DECIDED_ROW])
 })
 
-test("with hobkin's own fold, a home with nothing yet answers every day of the period with zeros, for all projects and for each", async (t) => {
+test("with Hobkin's own fold, a home with nothing yet answers every day of the period with zeros, for all projects and for each", async (t) => {
   const root = temporaryDirectory(t)
   mkdirSync(join(root, 'work'), { recursive: true })
   writeFileSync(join(root, 'work', 'projects.jsonl'), `${JSON.stringify({ slug: 'api', name: 'API', state: 'chosen', level: 'important' })}\n`)
@@ -177,7 +177,7 @@ test('each period asked for keeps its own answer for a minute, so switching betw
   assert.deepEqual([month.all.days.length, quarter.all.days.length], [30, 90])
 })
 
-test('a hobkin older than work numbers leaves the host working, and work.metrics says this host sends no numbers yet', async (t) => {
+test('a Hobkin older than work numbers leaves the host working, and work.metrics says this host sends no numbers yet', async (t) => {
   const root = temporaryDirectory(t)
   assert.deepEqual(await loadMetricsRuntime('hobkin/src/cli/work/no-such-module.mjs'), {})
   assert.equal(typeof (await loadMetricsRuntime()).workMetrics, 'function')

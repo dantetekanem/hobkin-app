@@ -6,14 +6,14 @@ import type { Tier } from '../../app/sample.ts'
 import { TIER_BY_EFFORT, agentFromRun, agentsFrom, doingOf, folderName, hueOf, isAgentRun, madeOnce, updateOf, waitNoteOf, type HostedAgent, type MadeLists } from '../../lib/host/frame.ts'
 
 /**
- * Durable hobkins as agents of the list under the input (`034-durable-hobkins`). A durable hobkin stays listed for as long
+ * Durable Hobkins as agents of the list under the input (`034-durable-hobkins`). A durable Hobkin stays listed for as long
  * as it lives, working or waiting. Each of its turns is a run of its own, but never an agent of its own: `agentsFrom`
- * leaves the runs of turns out, and the hobkin stands for them. Pure, so it is tested without a window.
+ * leaves the runs of turns out, and the Hobkin stands for them. Pure, so it is tested without a window.
  */
 
-/** What marks an agent of the list as a durable hobkin. */
+/** What marks an agent of the list as a durable Hobkin. */
 export interface DurableMark {
-  /** The hobkin's own id. Its agent id is `hobkin:<id>`. */
+  /** The Hobkin's own id. Its agent id is `hobkin:<id>`. */
   id: string
   state: 'working' | 'waiting'
   /** The run of the turn in flight. Null while it waits. */
@@ -25,15 +25,15 @@ export interface DurableMark {
 }
 
 export interface ListedAgent extends HostedAgent {
-  /** Set on a durable hobkin, which reads apart from the agents that come and go. */
+  /** Set on a durable Hobkin, which reads apart from the agents that come and go. */
   durable?: DurableMark
-  /** The durable hobkin is working in autoresearch mode. */
+  /** The durable Hobkin is working in autoresearch mode. */
   activeResearch?: true
 }
 
 type Activity = Record<string, Parameters<typeof doingOf>[0]>
 
-/** The tier a durable hobkin reads as: its own, or the nearest one to its thinking. Claude Code says no level, so mid. */
+/** The tier a durable Hobkin reads as: its own, or the nearest one to its thinking. Claude Code says no level, so mid. */
 function tierOf(engine: HobkinEngine): Tier {
   if ('tier' in engine && engine.tier) return engine.tier
   if (engine.kind === 'pi' && engine.effort !== 'persistent') return TIER_BY_EFFORT[engine.effort] ?? 'mid'
@@ -72,7 +72,7 @@ function durableAgent(hobkin: HobkinSummary, activity: Activity): ListedAgent {
   }
 }
 
-/** The durable hobkins in the snapshot, newest first as the host sends them. None from a host older than them. */
+/** The durable Hobkins in the snapshot, newest first as the host sends them. None from a host older than them. */
 export function durableAgents(snapshot: WireSnapshot): ListedAgent[] {
   const activity = (snapshot.jobActivity ?? {}) as Activity
   return (snapshot.hobkins ?? []).map((hobkin) => durableAgent(hobkin, activity))
@@ -81,8 +81,8 @@ export function durableAgents(snapshot: WireSnapshot): ListedAgent[] {
 const listsMade: MadeLists<ListedAgent[]> = new WeakMap()
 
 /**
- * The agents list: the user's durable hobkins first, then the agents at work now. Made once for each host message that
- * changes the runs, the hobkins or the activity, however many readers ask.
+ * The agents list: the user's durable Hobkins first, then the agents at work now. Made once for each host message that
+ * changes the runs, the Hobkins or the activity, however many readers ask.
  */
 export function listedAgents(snapshot: WireSnapshot): ListedAgent[] {
   return madeOnce(listsMade, snapshot, () => [...durableAgents(snapshot), ...agentsFrom(snapshot)])
@@ -119,7 +119,7 @@ export function listedAgent(snapshot: WireSnapshot, id: string | null): ListedAg
 
 /**
  * One agent's latest words, the `update` the agents list gives it, read from that agent alone: the activity of its own
- * run, or for a durable hobkin that waits the one line of what it said last. A row reads this, so a message costs it
+ * run, or for a durable Hobkin that waits the one line of what it said last. A row reads this, so a message costs it
  * one lookup instead of the whole list.
  */
 export function wordsOf(snapshot: WireSnapshot, agentId: string): string | undefined {
@@ -159,10 +159,10 @@ function clusterByGrids<Agent extends ListedAgent>(list: Agent[], grids: readonl
 }
 
 /**
- * The agents list in its two groups: the durable hobkins, then the agents that come and go under their count.
+ * The agents list in its two groups: the durable Hobkins, then the agents that come and go under their count.
  * When a user order is given, each section follows it (with newly arrived agents first). When grids are given,
  * screens combined on the canvas sit together inside their group in on-screen order.
- * `walk` is the order Up and Down go through them all, the durable hobkins first.
+ * `walk` is the order Up and Down go through them all, the durable Hobkins first.
  */
 export function agentGroups<Agent extends ListedAgent>(
   agents: readonly Agent[],

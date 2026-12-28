@@ -31,7 +31,7 @@ interface Kept {
 /**
  * The one way a memory command leaves the window. With no host it goes to the sample, which answers in memory. With
  * one it goes as every other command does, through `runCommand`; the registry types each name once the host has it,
- * so until then the name goes untyped. A running hobkin that does not know the command refuses it by name, and the
+ * so until then the name goes untyped. A running Hobkin that does not know the command refuses it by name, and the
  * page says "Not available yet".
  */
 function sender(sample: ReturnType<typeof createSampleHost>): MemorySend {

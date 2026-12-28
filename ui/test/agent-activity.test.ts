@@ -300,7 +300,7 @@ test('where the page shows the tasks in their own line, task calls are not steps
 })
 
 test('thinking is hidden except when long or important', () => {
-  // hobkin keeps no thinking, so none can be drawn. Between steps the canvas says the agent is thinking, and since when.
+  // Hobkin keeps no thinking, so none can be drawn. Between steps the canvas says the agent is thinking, and since when.
   const steps = stepsOf([said('1:0', 'Looking.'), bash('1', 'ls')])
   assert.ok(steps.every((step) => !('thinking' in step)))
   assert.equal(pauseOf([said('1:0', 'Looking.'), bash('1', 'ls')]), 'thinking', 'after a tool, the agent is thinking')
@@ -333,7 +333,7 @@ test('the user\'s messages sit where they were sent, and split a run of steps ar
   )
   // Steps the window saw before it could time them come before any message.
   assert.deepEqual(exchangeOf(entries, [{ id: 'n1', text: 'Hi', at: 1 }], { seenAt: () => undefined }).map((item) => item.kind), ['shell', 'note'])
-  // A step hobkin timed is placed by that time, the one its row shows, whenever the window first saw it.
+  // A step Hobkin timed is placed by that time, the one its row shows, whenever the window first saw it.
   const timed = entries.map((entry, index) => ({ ...entry, at: 1000 + index * 100 }))
   const late = exchangeOf(timed, [{ id: 'n1', text: 'Skip the lint.', at: 1150 }], { seenAt: () => 5000 })
   assert.deepEqual(late.map((item) => (item.kind === 'note' ? 'note' : item.kind === 'shell' ? item.commands.length : item.kind)), [2, 'note', 1])

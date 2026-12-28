@@ -17,7 +17,7 @@ export type ExplainedUnit = StepUnit & { what?: string; where?: string }
 /**
  * The left of the code panel: what the change review says about the unit of the code on the right. Its level or mark,
  * its claim, what changed and where, why it has this level, the questions it leaves, what would change its level, and
- * the four facts. Each question and each change can be asked of hobkin at once. A node the review has not rated is
+ * the four facts. Each question and each change can be asked of Hobkin at once. A node the review has not rated is
  * told by what the graph knows of it.
  */
 export function Explanation({ unit, node, evidence, previous, ask }: {
@@ -25,7 +25,7 @@ export function Explanation({ unit, node, evidence, previous, ask }: {
   node: ReviewNode | undefined
   evidence?: TestEvidence | null
   previous?: ReturnType<typeof ruleEvidence>
-  /** Sends words to hobkin about this node. Null where hobkin is not connected, as in a sample review. */
+  /** Sends words to Hobkin about this node. Null where Hobkin is not connected, as in a sample review. */
   ask: ((text: string) => Promise<boolean>) | null
 }) {
   if (node && evidence) return <TestFacts node={node} evidence={evidence} />
@@ -101,7 +101,7 @@ function TestFacts({ node, evidence }: { node: ReviewNode; evidence: TestEvidenc
       ) : null}
       {node.status === 'proves-change' ? <p className="mt-2">This test passed on the reviewed code and failed when {node.testContrast
         ? <><code>{node.testContrast.symbol}</code> {node.testContrast.kind === 'revert' ? 'was reverted.' : 'was forced to throw. That shows reachability, not what the old code did.'}</>
-        : 'hobkin altered the code under test.'}</p> : null}
+        : 'Hobkin altered the code under test.'}</p> : null}
       {interrupted ? (
         <p>{[
           suite ? `The suite reported ${suite.errors} ${suite.errors === 1 ? 'error' : 'errors'} in ${suite.tests} ${suite.tests === 1 ? 'test' : 'tests'}, with no failed assertions.` : 'The suite reported errors without a result for this test.',
@@ -118,7 +118,7 @@ interface Item {
   text: string
   /** A quieter line under it. */
   after?: string
-  /** What its quick link sends to hobkin. */
+  /** What its quick link sends to Hobkin. */
   asks?: string
 }
 

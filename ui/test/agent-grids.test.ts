@@ -424,7 +424,7 @@ test('watchGrids keeps grouped Claude and other durable agents across restart un
   }), true)
   assert.deepEqual(useGrids.getState().grids, [grouped, stale], 'failed startup snapshot must not wipe saved grids')
 
-  // Live connected snapshot arrives with the grouped Custom and Claude Code durable hobkins; genuinely ended grids prune.
+  // Live connected snapshot arrives with the grouped Custom and Claude Code durable Hobkins; genuinely ended grids prune.
   const hobkins: HobkinSummary[] = [
     hobkinSummary('1111aaaa', { kind: 'pi', model: 'google-ai-ultra/gemini-4-neon', effort: 'high', tier: null }),
     hobkinSummary('2222bbbb', { kind: 'claude', model: 'opus', effort: 'high' }),

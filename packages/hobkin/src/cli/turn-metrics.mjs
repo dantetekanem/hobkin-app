@@ -18,14 +18,14 @@ const responseKey = (message, request = false) => {
 const BEFORE_PROMPT = ['host', 'handed', 'admitted', 'resolved', 'spawned', 'ready'];
 const STAGES = [...BEFORE_PROMPT, 'prompted', 'started', 'requested', 'thinking', 'tool', 'text', 'ended'];
 const FIRST_OF = { thinking_delta: 'thinking', toolcall_delta: 'tool', text_delta: 'text' };
-// Where a turn's clock starts: the user's Enter in the window, the message reaching hobkin, a parent agent's tool
-// call, hobkin starting the run itself, or, with nothing known, the prompt.
+// Where a turn's clock starts: the user's Enter in the window, the message reaching Hobkin, a parent agent's tool
+// call, Hobkin starting the run itself, or, with nothing known, the prompt.
 const ORIGINS = ['window', 'host', 'tool', 'run', 'prompt'];
 const KINDS = ['main', 'durable', 'helper', 'work', 'routine', 'session', 'other'];
 const ENGINES = ['pi', 'claude', 'antigravity'];
 const STEP_FIELDS = ['at', 'first', 'text', 'end', 'input', 'cacheRead', 'output'];
 const MOST_STEPS = 24;
-// The window, hobkin and its agents read one machine's clock, so a moment is only a little "ahead" by rounding.
+// The window, Hobkin and its agents read one machine's clock, so a moment is only a little "ahead" by rounding.
 const CLOCK_SLACK_MS = 1000;
 const LONGEST_WAIT_MS = 7200000;
 const SEND_SLACK_MS = 5000;

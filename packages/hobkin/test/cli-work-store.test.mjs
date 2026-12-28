@@ -362,7 +362,7 @@ test('a home that never set the workload keeps none of it, and reads as work mod
   });
 });
 
-test('each workload setting is kept in the mode file, so it is still there when hobkin starts again', t => {
+test('each workload setting is kept in the mode file, so it is still there when Hobkin starts again', t => {
   const root = dataRoot(t);
 
   setChangesADay(root, 3);

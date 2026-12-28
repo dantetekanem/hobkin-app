@@ -12,14 +12,14 @@
 
 ## Outcome
 
-Integrations is a canvas screen where the user sees every service hobkin can reach, of two kinds. A full integration connects its own way and has a whole page in the app: for now GitHub, through gh. MCP servers are the rest: the ones in Pi's configuration, which the user adds with `pi mcp add`. Each says whether it is connected, which tools it brings and which of them read and which change something, and why it failed when it did. There is no catalog of services to add (the user, 2026-11-24).
+Integrations is a canvas screen where the user sees every service Hobkin can reach, of two kinds. A full integration connects its own way and has a whole page in the app: for now GitHub, through gh. MCP servers are the rest: the ones in Pi's configuration, which the user adds with `pi mcp add`. Each says whether it is connected, which tools it brings and which of them read and which change something, and why it failed when it did. There is no catalog of services to add (the user, 2026-11-24).
 
 ## Decisions
 
 - Integrations are of two kinds. A full integration connects its own way and provides a whole page in the app. An MCP integration is an MCP server in Pi's configuration (`~/.pi/agent/mcp.json`, under `mcpServers`): Pi connects them, and routines and agents get their tools. The client adds no second mechanism for MCP servers, so the terminal app and `pi mcp list` see the same connections.
 - Each full integration is a folder under `integrations/` and draws its own card above the MCP servers (`065-integration-drops`). GitHub is the first. It connects through gh, GitHub's command line tool, with the login gh already has (`024-github`), and its page is Pages › GitHub. Its card says how gh stands and as which account, what the page holds, opens the page, and holds the setting that shows GitHub in the menu. A GitHub MCP server the user configured themselves shows with the other servers, like any other.
 - The screen shows the full integrations' cards first, then the MCP servers Pi's configuration has, in the order of its file.
-- The catalog is gone. On 2026-11-24 the user, looking at the section "10 more hobkin can reach" (Linear, Notion, Jira and Confluence, Sentry, Stripe, Cloudflare, Supabase, GitLab, Intercom, Todoist, each "Signs in"), said: "remove this too, they dont exist". No service is offered for adding, `integrations.add` is gone, and a server that matched a catalog entry shows like any other configured server, by its own name.
+- The catalog is gone. On 2026-11-24 the user, looking at the section "10 more Hobkin can reach" (Linear, Notion, Jira and Confluence, Sentry, Stripe, Cloudflare, Supabase, GitLab, Intercom, Todoist, each "Signs in"), said: "remove this too, they dont exist". No service is offered for adding, `integrations.add` is gone, and a server that matched a catalog entry shows like any other configured server, by its own name.
 - A server is listed with its name, whether it is a remote address or a local command, its state, its tools, and its last error.
 - States: connecting, needs sign-in, connected with its number of tools, off (kept but not used), and failed with Pi's own message.
 - A server that needs a sign-in shows the command to run in a terminal, `pi mcp login <name>`, and "Check again" looks once the user has approved. No key is typed into the app; an entry reads one from the environment, as Pi does.
@@ -80,6 +80,6 @@ The [Integration Host Lifecycle model](../tla/host/IntegrationHostLifecycle.tla)
 ## Open questions
 
 - Service marks: the vendors' own logos, or simple marks drawn in the app's palette? The app draws its own, from the server's name.
-- Signing in from the app: call Pi's own `signInMcpServer` from the host, or keep the terminal step (`pi mcp login`) that hobkin's setup already teaches? The second works today and keeps every sign-in in Pi's hands.
-- Which routines use a server, and which tool is in use now: hobkin does not record either yet. Routine files that name `mcp__<server>__` tools, and the tool calls in the turns the host relays, could say. Until then a live screen shows neither.
+- Signing in from the app: call Pi's own `signInMcpServer` from the host, or keep the terminal step (`pi mcp login`) that Hobkin's setup already teaches? The second works today and keeps every sign-in in Pi's hands.
+- Which routines use a server, and which tool is in use now: Hobkin does not record either yet. Routine files that name `mcp__<server>__` tools, and the tool calls in the turns the host relays, could say. Until then a live screen shows neither.
 - The user's running host loads this code only after a restart. Until then a host connected to the window says it does not read Pi's configuration yet.

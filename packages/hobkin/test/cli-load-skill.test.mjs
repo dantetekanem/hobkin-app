@@ -227,7 +227,7 @@ test('load_skill finds skills by words from their whole descriptions, and a sear
   await assert.rejects(search('submarine'), /No installed skill named "submarine"/);
 });
 
-test('every Pi run hobkin starts with tools loads load_skill, and the main chat registers it with its own tools', async t => {
+test('every Pi run Hobkin starts with tools loads load_skill, and the main chat registers it with its own tools', async t => {
   const agentDir = mkdtempSync(join(tmpdir(), 'hobkin-agent-'));
   isolatePiHome(t, agentDir);
   t.after(() => rmSync(agentDir, { recursive: true, force: true }));

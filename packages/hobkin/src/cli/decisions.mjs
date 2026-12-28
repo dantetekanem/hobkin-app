@@ -28,7 +28,7 @@ const LONGEST_RULE = 300;
 // What a card says about itself besides its question (075): how sure the asker is, whether it can be undone, when it takes its pick, which
 // class it belongs to so precedents can match it, and whether its answer should become a standing rule, said back in `rule`.
 const CARD_FIELDS = ['sure', 'reversible', 'deadline', 'kind', 'learn', 'rule'];
-// hobkin adds one choice to a learn card, the one that keeps its rule, so the asker gives one fewer than any other card may.
+// Hobkin adds one choice to a learn card, the one that keeps its rule, so the asker gives one fewer than any other card may.
 const ALWAYS = 'always';
 const MOST_LEARN_CHOICES = MOST_CHOICES - 1;
 
@@ -84,12 +84,12 @@ function assertDecision({ question, choices, recommended, ...card }, now = Date.
   if (recommended && !values.has(recommended)) throw Error('`recommended` has to be the value of one of its choices.');
   assertCard({ ...card, recommended }, now);
   if (card.learn && (choices.length > MOST_LEARN_CHOICES || values.has(ALWAYS))) {
-    throw Error(`A learn card gives up to ${MOST_LEARN_CHOICES} choices, none of them \`${ALWAYS}\`, because hobkin adds the one that keeps the rule.`);
+    throw Error(`A learn card gives up to ${MOST_LEARN_CHOICES} choices, none of them \`${ALWAYS}\`, because Hobkin adds the one that keeps the rule.`);
   }
 }
 
 /**
- * The choice hobkin adds to a learn card, last, so the user sees the rule before keeping it: the card's pick, and that rule from now on. The
+ * The choice Hobkin adds to a learn card, last, so the user sees the rule before keeping it: the card's pick, and that rule from now on. The
  * label is the whole rule, never cut.
  */
 const alwaysChoice = rule => ({ value: ALWAYS, label: `Always: ${rule.trim()}` });
@@ -276,14 +276,14 @@ export function chooseEvidenceReview(root, ref, value, now) {
   return { ok: true, message: 'Kept the original action open as handed off.' };
 }
 
-/** When hobkin last filed a decision of this kind, answered or not. A quiet between them that lives here survives a restart. */
+/** When Hobkin last filed a decision of this kind, answered or not. A quiet between them that lives here survives a restart. */
 export function lastFiledAt(root, kind) {
   const times = readAll(root).filter(({ answerTo }) => answerTo?.kind === kind).map(({ at }) => Date.parse(at)).filter(Number.isFinite);
   return times.length ? Math.max(...times) : -Infinity;
 }
 
 /**
- * What the user answered since `since`. hobkin closes a question itself once it no longer holds, and that is no answer of theirs. Only the
+ * What the user answered since `since`. Hobkin closes a question itself once it no longer holds, and that is no answer of theirs. Only the
  * user's own answer goes on record as `decision_answered`, which is also how the day's wins count them, and events go back six months.
  */
 export function answeredByUser(root, since = 0, preloadedEvents = null) {
@@ -441,10 +441,10 @@ function linkReports(root, id, reports, evidence, now) {
   return { ok: true, id, message: 'Linked report calls; the action and its answer are unchanged.' };
 }
 
-/** What the user can do with something a routine found for them to do. With hobkin, it leaves Action Items and stays open until the main agent closes it. */
+/** What the user can do with something a routine found for them to do. With Hobkin, it leaves Action Items and stays open until the main agent closes it. */
 export const ACTION_CHOICES = [
   { value: 'done', label: 'Done' },
-  { value: 'hobkin', label: 'Do it with hobkin' },
+  { value: 'hobkin', label: 'Do it with Hobkin' },
   { value: 'drop', label: 'Not doing it' },
 ];
 const ACTION_KINDS = ['action', 'routines'];
@@ -586,7 +586,7 @@ function earlierAnswer({ answer, typed, answeredAt, choices }) {
 /**
  * `hobkin decide`, for a run in another process. The question comes as JSON on stdin, and the run carries on as soon as this returns. A routine gets back what was
  * already answered. Work runs never do, because their one use of this is deleting what git cannot restore. Another session names itself with `--from`, and its
- * answer goes to hobkin's main agent, because that session may be gone by then. Nor do other sessions get an earlier answer: two of them, in different projects,
+ * answer goes to Hobkin's main agent, because that session may be gone by then. Nor do other sessions get an earlier answer: two of them, in different projects,
  * can ask the same words about different things.
  */
 export async function runDecideCommand(root, args, input, now = Date.now(), from = null) {
@@ -597,7 +597,7 @@ export async function runDecideCommand(root, args, input, now = Date.now(), from
   assertDecision(asked, now);
   if (isGenericRebasePrompt({ ...asked, key })) return suppressedRebase();
   const outside = asker.answerTo.kind === 'outside';
-  // Another session's key stays apart from hobkin's own, so it can never reach one of hobkin's questions.
+  // Another session's key stays apart from Hobkin's own, so it can never reach one of Hobkin's questions.
   const scope = outside ? ['outside'] : args;
   const scopedKey = [...scope, key || keyOf(asked.question)].join(':');
   const recalls = asker.answerTo.kind === 'routine' && !changed?.trim();
@@ -617,13 +617,13 @@ export async function runDecideCommand(root, args, input, now = Date.now(), from
   if (filed.suppressed) return filed;
   const { id } = filed;
   const message = outside
-    ? 'Filed in hobkin\'s Action Items. The user answers it there, and hobkin\'s main agent hears the answer, not this session, so carry on without it.'
+    ? 'Filed in Hobkin\'s Action Items. The user answers it there, and Hobkin\'s main agent hears the answer, not this session, so carry on without it.'
     : 'Filed in Action Items. Carry on: the answer reaches you later.';
   return { ok: true, id, message };
 }
 
-// The askers of `hobkin decide` whose cards can take their pick at a deadline. hobkin's own questions carry their choices out in answer.mjs.
-// Another session's card waits for the user, because only that session says it can be undone, and hobkin cannot check what it would do.
+// The askers of `hobkin decide` whose cards can take their pick at a deadline. Hobkin's own questions carry their choices out in answer.mjs.
+// Another session's card waits for the user, because only that session says it can be undone, and Hobkin cannot check what it would do.
 const DEFAULT_ASKERS = ['routine', 'work'];
 
 // A card of a guarded kind (`outward.mjs`) waits for the user too, whatever its asker says of undoing it.

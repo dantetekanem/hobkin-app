@@ -80,11 +80,11 @@ Gone ==
   /\ going # 0 /\ going' = 0 /\ phone' = FALSE
   /\ UNCHANGED <<atMac, said, held, read, taken, fair>>
 
-\* words: hobkin starts again. What waited is in the file, and what was on its way is not.
+\* words: Hobkin starts again. What waited is in the file, and what was on its way is not.
 Restart == going' = 0 /\ UNCHANGED <<atMac, phone, said, held, read, taken, fair>>
 
 Next == Move \/ Switch \/ Tell \/ Read \/ Send \/ Drop \/ Taken \/ Failed \/ Gone \/ Restart
-\* words: hobkin looks again while something waits, and Apple answers in the end.
+\* words: Hobkin looks again while something waits, and Apple answers in the end.
 Fair == WF_vars(Send) /\ WF_vars(Drop) /\ SF_vars(Taken)
 Spec == Init /\ [][Next]_vars /\ Fair
 

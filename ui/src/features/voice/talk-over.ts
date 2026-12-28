@@ -1,14 +1,14 @@
 /**
- * Lets the user talk over hobkin while hobkin talks through the same Mac's speakers.
+ * Lets the user talk over Hobkin while Hobkin talks through the same Mac's speakers.
  *
- * The microphone also hears the speakers, so a loud frame can be the user or hobkin's own echo. Level alone cannot
- * tell them apart. This asks the room: at the first sign of a voice it turns hobkin down. An echo gets quieter with
- * the speakers. A person does not, and then hobkin stops.
+ * The microphone also hears the speakers, so a loud frame can be the user or Hobkin's own echo. Level alone cannot
+ * tell them apart. This asks the room: at the first sign of a voice it turns Hobkin down. An echo gets quieter with
+ * the speakers. A person does not, and then Hobkin stops.
  *
- * Nothing the user said while hobkin talked is dropped: frames wait here, and go out from just before the first word.
+ * Nothing the user said while Hobkin talked is dropped: frames wait here, and go out from just before the first word.
  */
 
-/** hobkin's volume while this listens for who is talking: 12 dB down. */
+/** Hobkin's volume while this listens for who is talking: 12 dB down. */
 export const DUCKED_VOLUME = 0.25
 
 /** Quieter than this is a room, not a voice. Loudness is the root mean square of a frame, from 0 to 1. */
@@ -16,10 +16,10 @@ const VOICE_FLOOR = 0.018
 const NOISE_MARGIN = 3
 /** How far above the expected echo a frame must be to count as a sign of a voice. */
 const ECHO_MARGIN = 1.6
-/** The same, once hobkin is down: an echo followed it down by a factor of four, and a voice did not. */
+/** The same, once Hobkin is down: an echo followed it down by a factor of four, and a voice did not. */
 const PROBE_MARGIN = 1.6
 
-/** So loud next to the speakers that turning hobkin down to ask is not needed. */
+/** So loud next to the speakers that turning Hobkin down to ask is not needed. */
 const CLEAR_FLOOR = 0.03
 const CLEAR_NOISE_MARGIN = 4
 const CLEAR_ECHO_MARGIN = 3.5
@@ -41,7 +41,7 @@ const PAUSE_FRAMES = 10
 /** Sent from before the first loud frame, since words start quietly. */
 const LEAD_FRAMES = 4
 const HELD_FRAMES = 25
-/** Hearing hobkin alone for this long is enough to know how much of it the microphone picks up. */
+/** Hearing Hobkin alone for this long is enough to know how much of it the microphone picks up. */
 const KNOWN_FRAMES = 25
 
 const FIRST_ECHO = 0.25
@@ -50,8 +50,8 @@ const ECHO_DECAY = 0.95
 const AUDIBLE_OUTPUT = 0.01
 
 /**
- * hold: keep waiting. duck: turn hobkin down and keep listening. restore: it was an echo, so turn hobkin back up.
- * open: the user is talking, so stop hobkin and send what they said.
+ * hold: keep waiting. duck: turn Hobkin down and keep listening. restore: it was an echo, so turn Hobkin back up.
+ * open: the user is talking, so stop Hobkin and send what they said.
  */
 export type TalkOverAct = 'hold' | 'duck' | 'restore' | 'open'
 
@@ -63,25 +63,25 @@ export interface TalkOverStep<Frame> {
 
 interface Held<Frame> { frame: Frame; loud: boolean; clear: boolean }
 
-/** hobkin is turned down, to hear whether the loud sound goes down with it. */
+/** Hobkin is turned down, to hear whether the loud sound goes down with it. */
 interface Probe { age: number; mic: number; output: number; signs: number; after: number; voice: number; quiet: number }
 
 export class TalkOver<Frame> {
   #held: Held<Frame>[] = []
   #probe: Probe | null = null
   #noise = VOICE_FLOOR / NOISE_MARGIN
-  /** The share of hobkin's own sound that comes back through the microphone, learned as hobkin talks. */
+  /** The share of Hobkin's own sound that comes back through the microphone, learned as Hobkin talks. */
   #echo = FIRST_ECHO
   #known = 0
 
-  /** A frame heard while hobkin is silent. It only teaches how loud the room is. */
+  /** A frame heard while Hobkin is silent. It only teaches how loud the room is. */
   listen(mic: number): void {
     this.#noise = mic < this.#noise ? this.#noise * 0.8 + mic * 0.2 : Math.min(this.#noise * 1.005 + 1e-6, 0.03)
   }
 
   /**
-   * A frame heard while hobkin talks, or while its last words still ring in the room.
-   * `output` is the loudest hobkin was, at full volume, over the time an echo takes to arrive.
+   * A frame heard while Hobkin talks, or while its last words still ring in the room.
+   * `output` is the loudest Hobkin was, at full volume, over the time an echo takes to arrive.
    */
   hear(frame: Frame, mic: number, output: number, playing = true): TalkOverStep<Frame> {
     const probe = this.#probe
@@ -98,7 +98,7 @@ export class TalkOver<Frame> {
     this.#held.push({ frame, loud, clear })
     if (this.#held.length > HELD_FRAMES) this.#held.shift()
 
-    // hobkin's last words are over, so there is nothing to turn down and little left to echo.
+    // Hobkin's last words are over, so there is nothing to turn down and little left to echo.
     if (!playing) return this.#recent(SIGN_WINDOW, 'loud') >= SIGN_FRAMES ? this.#open() : { act: 'hold', send: [] }
     if (this.#recent(CLEAR_WINDOW, 'clear') >= CLEAR_FRAMES) return this.#open()
     if (probe) return this.#ask(probe, { mic, output, loud, settled })
@@ -110,7 +110,7 @@ export class TalkOver<Frame> {
     return { act: 'hold', send: [] }
   }
 
-  /** hobkin's sound is over and nobody was found talking. A word that had just begun still goes out. */
+  /** Hobkin's sound is over and nobody was found talking. A word that had just begun still goes out. */
   end(): Frame[] {
     const begun = this.#held.at(-1)?.loud || this.#recent(CLEAR_WINDOW, 'clear') >= CLEAR_FRAMES - 1
     const send = begun ? this.#sentence() : []

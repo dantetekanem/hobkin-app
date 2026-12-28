@@ -9,7 +9,7 @@ Home is the first screen of the user's window. It draws the widgets on its board
 - `hobkin widgets add` adds the widget on standard input, at the end. `--first`, `--before <id>` or `--after <id>` puts it elsewhere.
 - `hobkin widgets change <id>` changes the fields on standard input, such as `{"size": "half"}`. A field set to `null` goes back to its default.
 - `hobkin widgets move <id> --first | --last | --before <id> | --after <id>` moves one.
-- `hobkin widgets remove <id>` takes one off Home. Removing one of hobkin's own sections hides it; adding it back shows it again.
+- `hobkin widgets remove <id>` takes one off Home. Removing one of Hobkin's own sections hides it; adding it back shows it again.
 - `hobkin widgets refresh <id>` runs a command widget now and keeps what it printed, so Home shows it at once.
 - `hobkin widgets reset` restores the default board, including Subscriptions (`plans`), which runs `hobkin usage --widget` every five minutes.
 
@@ -23,7 +23,7 @@ JSON
 
 A widget that is not right is refused with what is wrong, and the board stays as it was. Home follows the board as it changes, within a few seconds.
 
-When a widget fails, Home offers the user "Ask hobkin", which brings its error to you. Read it with `hobkin widgets`, fix the widget, and check it with `hobkin widgets try <id>`.
+When a widget fails, Home offers the user "Ask Hobkin", which brings its error to you. Read it with `hobkin widgets`, fix the widget, and check it with `hobkin widgets try <id>`.
 
 ## A widget
 
@@ -31,14 +31,14 @@ Every widget has an `id` (lowercase letters, digits and dashes, at most 40), a `
 
 Widgets fill rows left to right. On a wide board a sixth, a third and a half fill one row. A widget that does not fit starts the next row. On a medium board, thirds and sixths each take half a row. Place and size widgets so their rows fill, and when one can't, say so to the user. Presets that fill half the width stack in two columns, and Home may put one in the other column so both end near each other. Each column keeps the board's order from the top. A narrow window draws preset sizes full width. An explicit percentage keeps its share at every window width.
 
-- hobkin's own sections: `stage` (hobkin, the card that matters most and the agents at work), `today`, `needs`, `yolo`, `problems`, `week` and `projects`. Each takes only `size`, and its id is its kind, such as `{"id": "week", "kind": "week", "size": "third"}`.
+- Hobkin's own sections: `stage` (Hobkin, the card that matters most and the agents at work), `today`, `needs`, `yolo`, `problems`, `week` and `projects`. Each takes only `size`, and its id is its kind, such as `{"id": "week", "kind": "week", "size": "third"}`.
 - `clock`: the time and date. `zone` is a time zone such as `"America/Edmonton"`; without it, this Mac's. `title` names it, such as the city; without it, the zone's city. It ticks in the window, so it needs no command. Third by default.
 - `computer`: this Mac's CPU, memory, disk and battery, read every few seconds while Home is on screen. `title` is "This Mac" by default. Third by default.
-- `command`: what a shell command prints. `title` (needed), `run` (the command), `every` (how often it runs: `"30s"`, `"15m"`, `"2h"`, `"1d"`; from 30 seconds to a day, 15 minutes by default) and `cwd` (the folder it runs in; hobkin's home by default). Half by default.
+- `command`: what a shell command prints. `title` (needed), `run` (the command), `every` (how often it runs: `"30s"`, `"15m"`, `"2h"`, `"1d"`; from 30 seconds to a day, 15 minutes by default) and `cwd` (the folder it runs in; Hobkin's home by default). Half by default.
 
 ## What a command prints
 
-A command runs with `bash -lc`, in hobkin's home, with `HOBKIN_HOME` set, while hobkin is open: when it is added or changed, then every `every`, and when the user presses Refresh. `node` and `hobkin` in it run on the Node hobkin itself runs on. It has 30 seconds and 256 KiB of output. When it fails, Home shows its last line of errors, and what it showed last stays under it.
+A command runs with `bash -lc`, in Hobkin's home, with `HOBKIN_HOME` set, while Hobkin is open: when it is added or changed, then every `every`, and when the user presses Refresh. `node` and `hobkin` in it run on the Node Hobkin itself runs on. It has 30 seconds and 256 KiB of output. When it fails, Home shows its last line of errors, and what it showed last stays under it.
 
 Print one of these, as one JSON object:
 
@@ -52,9 +52,9 @@ Print one of these, as one JSON object:
 
 Any view may have a `note`, a line under it, such as where the numbers come from. A stat, and each row of facts, a list or meters, may have a `tone`: `ok`, `warn`, `bad`, `info`, `accent` or `quiet`. A list, facts, meters or bars may say `more`, the rows it left out, and Home says "+N more". Longer lists are cut and long words clipped.
 
-Turn JSON into one of these with `jq`, which macOS has in `/usr/bin`, or with `python3`. Keep a command longer than a line in a script, `widgets/scripts/<id>.sh` in hobkin's home, and run it with `"run": "bash widgets/scripts/<id>.sh"`. Remove the script when you remove its widget.
+Turn JSON into one of these with `jq`, which macOS has in `/usr/bin`, or with `python3`. Keep a command longer than a line in a script, `widgets/scripts/<id>.sh` in Hobkin's home, and run it with `"run": "bash widgets/scripts/<id>.sh"`. Remove the script when you remove its widget.
 
-## hobkin's own records
+## Hobkin's own records
 
 Every `hobkin` command reads the home the widget runs in. These print JSON:
 
@@ -66,7 +66,7 @@ Every `hobkin` command reads the home the widget runs in. These print JSON:
 | `hobkin usage --json` | What is left of each subscription, Claude, OpenAI (through Pi) and Antigravity, in its five-hour and seven-day windows. `hobkin usage --widget` prints it as gauges. It spends no tokens. |
 | `hobkin work status` | Work mode: `on`, `paused`, `running`, `queued`, `tokens` (`today`, `thisHour`) and `next` |
 | `hobkin work running`, `hobkin work queue`, `hobkin work attention` | The agents at work, the queue, and what is left for the user |
-| `hobkin telemetry --days 7` | What happened in hobkin, counted |
+| `hobkin telemetry --days 7` | What happened in Hobkin, counted |
 | `hobkin routines` | The routines and when each runs next, as text |
 
 The home's files are there too: `routines/`, `reports/`, `work/`, `decisions.jsonl` and the rest. Read them; never write them from a widget.
