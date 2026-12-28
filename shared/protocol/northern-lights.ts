@@ -4,7 +4,7 @@ import type { ThemeStyle } from './theme-style.ts'
 /**
  * Northern lights, a theme of the app's own (084-theme-styles): the light waves along the top of the window, and what
  * glows in the app goes with it, from green over teal, blue and violet to pink and back. It is made of what any custom
- * theme can use, so it is also the worked example of a shift and a scene.
+ * theme can use, apart from the composer's fading rim in globals.css.
  */
 
 /** The id of its scene: `host/src/theme-scene/northern-lights.js`, by what it says, as `appearance.scene` would give it. */
@@ -24,7 +24,7 @@ const PINK = moment('#e093d8', '#e6a9e0', '#4b3750')
 const CSS = `
 button.primary { background-color: #ffc940; color: #16181f }
 button.primary:hover { background-color: #ffd56a; color: #16181f }
-composer { border-top-color: color-mix(in srgb, var(--hb-glow) 70%, transparent); box-shadow: 0 -10px 24px -16px color-mix(in srgb, var(--hb-glow) 60%, transparent) }
+composer { box-shadow: 0 -10px 24px -16px color-mix(in srgb, var(--hb-glow) 60%, transparent) }
 composer:focus { border-color: color-mix(in srgb, var(--hb-glow) 70%, transparent); box-shadow: 0 -10px 28px -14px color-mix(in srgb, var(--hb-glow) 70%, transparent) }
 card { border-top-color: color-mix(in srgb, var(--hb-glow) 55%, transparent); box-shadow: 0 -12px 26px -20px color-mix(in srgb, var(--hb-glow) 50%, transparent) }
 step { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--hb-glow) 50%, transparent) }

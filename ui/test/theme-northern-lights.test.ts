@@ -67,6 +67,7 @@ test("Northern lights is the app's own theme: it comes back after a restart, is 
     assert.equal(properties.get('--hb-custom-bg'), palette.background, 'the first paint of a restart has its colors')
     assert.equal(properties.get('--hb-glow'), style.colors!.glow, 'still, it shows the colors it starts from')
     assert.equal(root.dataset.palette, 'custom')
+    assert.equal(root.dataset.northernLights, '')
     assert.match(sheets[0]!.textContent, /var\(--hb-glow\)/)
     assert.equal(frames.length, 1)
     assert.equal(frames[0]!.attributes.get('src'), 'http://127.0.0.1:5188/theme-scene')
@@ -75,6 +76,7 @@ test("Northern lights is the app's own theme: it comes back after a restart, is 
     setThemeChoice('dark')
     assert.deepEqual([...properties.keys()], ['--hb-opacity'], 'none of its colors stay')
     assert.equal(root.dataset.palette, undefined)
+    assert.equal(root.dataset.northernLights, undefined)
     assert.equal(sheets[0]!.textContent, '')
     assert.equal(frames[0]!.gone, true)
     assert.deepEqual(ran.at(-1), ['appearance.use', { theme: 'dark' }])
@@ -93,6 +95,11 @@ test("Northern lights is the app's own theme: it comes back after a restart, is 
     hostStore.setState({ appearance: { id: 5, name: null, palette, use: 'northern-lights' } })
     assert.equal(properties.get('--hb-custom-bg'), palette.background)
     assert.deepEqual([classes.has('dark'), classes.has('light')], [true, false])
+    assert.equal(root.dataset.northernLights, '')
+
+    hostStore.setState({ appearance: { id: 6, name: 'Northern lights', palette, style } })
+    assert.equal(useSettings.getState().customTheme, true)
+    assert.equal(root.dataset.northernLights, undefined, 'a kept copy is not the built-in theme')
   } finally {
     mock.restore()
   }

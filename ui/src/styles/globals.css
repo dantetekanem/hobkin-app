@@ -361,6 +361,28 @@
     margin-inline: auto;
   }
 
+  /* Fade one continuous stroke over the neutral outline. A separate top border cuts across
+     each curve at 45 degrees. Keep the fade within the 24px corners as the field grows. */
+  :root[data-northern-lights] [data-part="composer"] {
+    position: relative;
+  }
+
+  :root[data-northern-lights] [data-part="composer"]::before {
+    content: '';
+    position: absolute;
+    inset: calc(-1 * var(--hb-line, 1px));
+    pointer-events: none;
+    border-radius: inherit;
+    border: 1px solid color-mix(in srgb, var(--hb-glow) 70%, transparent);
+    mask-image: linear-gradient(black var(--hb-line, 1px), transparent 24px);
+    transition: opacity 160ms ease;
+  }
+
+  /* The theme lights the entire border on focus. */
+  :root[data-northern-lights] [data-part="composer"]:focus-within::before {
+    opacity: 0;
+  }
+
   /* Text that reads as a label: Space Grotesk, a touch tighter. */
   .font-label {
     font-family: var(--font-heading);

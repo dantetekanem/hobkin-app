@@ -107,6 +107,9 @@ function apply(theme: Theme, look: Look | null) {
   } else {
     delete root.dataset.palette
   }
+  // Both built-in and kept themes use the custom palette; only the built-in gets the composer's curved light.
+  if (look?.of === 'northern-lights') root.dataset.northernLights = ''
+  else delete root.dataset.northernLights
   // Fonts, corners, lines, buttons, what moves and the rest of the look (084-theme-styles).
   showThemeStyle(look?.palette ?? null, look?.style ?? null, look?.background ?? null)
   worn = look
