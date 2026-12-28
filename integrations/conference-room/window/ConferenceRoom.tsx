@@ -138,7 +138,7 @@ export function ConferencePage({ watch, erase, swarm = hostSwarm }: { watch: Wat
           by={proposer(proposal.parentId)} connected={online} approve={() => approve(proposal.id)} dismiss={() => swarm.dismiss(proposal.id)}/>)}</section>}
       </Library>
       : <div className="cr-loading" role="status">{error ? 'Room history is unavailable.' : 'Opening Conference Room…'}</div>
-      : page.kind === 'create' ? <CreateConference agents={screen?.agents ?? []} back={back} connected={ready} submit={async input => open(await create(input))}/>
+      : page.kind === 'create' ? <CreateConference agents={screen?.agents ?? []} defaults={screen?.settings} back={back} connected={ready} submit={async input => open(await create(input))}/>
       : room ? <RoomView key={room.id} room={room} liveSummary={liveSummary} proposals={proposals.length} back={back} connected={ready} requestDelete={online ? () => setTarget(room) : undefined}/>
       : <div className="cr-column cr-shell-empty"><button className="cr-button cr-button--plain" type="button" onClick={back}><Icon name="back"/> Room history</button><div className="cr-loading" role="status">{error || current ? 'This conference is unavailable.' : 'Opening conference…'}</div></div>}
     {target && online && <ConfirmDelete key={'delete:' + target.id} target={target} erase={erase} dismiss={() => setTarget(old => old === target ? undefined : old)}/>}

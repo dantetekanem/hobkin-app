@@ -4,11 +4,13 @@ import { GONE } from '#host/remote/lists.ts'
 import { Type } from 'typebox'
 import type { AgentTool, HostPartFactory } from '#host/integration-contract.ts'
 import type { Candidate, CreateRoom, DeleteRoom, OwnerAction } from './contract.ts'
+import type { UpdateSettingsArgs } from './debate-config.ts'
 import { invitationFields, minutes } from './integration.ts'
 import { object } from './protocol.ts'
 import { Coordinator, type Access } from './coordinator.ts'
 import { Journal } from './journal.ts'
 import { LiveSummarizer } from './live-summary.ts'
+import { ConferenceSettingsStore } from './settings.ts'
 import { readSources } from './sources.ts'
 import { SwarmProposals } from './swarm-proposals.ts'
 import { participantTools, swarmTools } from './tools.ts'
@@ -56,6 +58,7 @@ const host: HostPartFactory = context => {
       coordinator = new Coordinator(new Journal(join(folder, 'rooms.sqlite')), agents, context.changed, {
         readSources:(project,ids,signal)=>readSources(root,project,ids,signal),
         proposals: new SwarmProposals(join(folder, 'swarm-proposals.json')),
+        settings: new ConferenceSettingsStore(join(folder, 'settings.json')),
         summaries: new LiveSummarizer({ path: join(folder, 'live-summaries.json'), ask: context.ask, log: context.log }),
         log: context.log,
         phoneChanged: context.phoneChanged,
@@ -81,6 +84,8 @@ const host: HostPartFactory = context => {
       'conference-room.agent-activity': ({id}: {id:string}) => current().activity.read(id),
       'conference-room.watch': (args: {room?:string;version?:string}) => current().watch(args),
       'conference-room.create': (args: CreateRoom) => current().create(args),
+      'conference-room.settings': () => current().getSettings(),
+      'conference-room.update-settings': (args: UpdateSettingsArgs) => current().updateSettings(args),
       'conference-room.delete': (request: DeleteRoom) => current().remove(request),
       'conference-room.approve-swarm': ({proposal,confirm}: {proposal:string;confirm:true}) => current().approveSwarm(proposal,confirm),
       'conference-room.dismiss-swarm': ({proposal}: {proposal:string}) => current().dismissSwarm(proposal),

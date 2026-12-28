@@ -3,6 +3,7 @@ import { counted, proposalLabels } from './contract.ts'
 import type {
   CreateRoom, Entry, Member, Motion, Note, OwnerAction, Room, Seat, SeatAction, SystemAction,
 } from './contract.ts'
+import { DEBATE_STANCES, DEFAULT_DEBATE_CONFIG, mergeDebateConfig, normalizeDebateConfig, passesVote } from './debate-config.ts'
 
 function requireState(valid: unknown, message: string): asserts valid {
   if (!valid) throw new Error(message)
@@ -19,12 +20,15 @@ function duration(minutes: number, from: number) {
   return deadline
 }
 
-function entry(room: Room, at: number, by: string, kind: string, message: string, links?: Pick<Entry, 'motion' | 'replyTo' | 'agent' | 'working' | 'next' | 'topic' | 'objection'>) {
+function entry(room: Room, at: number, by: string, kind: string, message: string, links?: Pick<Entry, 'motion' | 'replyTo' | 'agent' | 'working' | 'next' | 'topic' | 'objection' | 'stance' | 'speakers' | 'floorKind'>) {
   const item: Entry = { id: crypto.randomUUID(), at, by, kind, text: message }
   if (links?.motion !== undefined) item.motion = links.motion
   const topic = links?.topic ?? (links?.motion && room.motions.find(m=>m.id===links.motion)?.topic)
   if (topic) item.topic = topic
   if (links?.objection !== undefined) item.objection = links.objection
+  if (links?.stance !== undefined) item.stance = links.stance
+  if (links?.speakers !== undefined) item.speakers = links.speakers
+  if (links?.floorKind !== undefined) item.floorKind = links.floorKind
   if (links?.replyTo !== undefined) item.replyTo = links.replyTo
   if (links?.agent !== undefined) item.agent = links.agent
   if (links?.working !== undefined) item.working = links.working
@@ -47,6 +51,7 @@ export function invite(input: CreateRoom, seats: Seat[], now: number, notebook: 
     return { id, project, name: seat.name, engine: seat.engine, model: seat.model, effort: seat.effort,
       percent: seat.percent, ...(seat.turns !== undefined && { turns: seat.turns }), ...(seat.pet && { pet: seat.pet }), role: text(role), agenda: text(agenda), status: 'invited' }
   })
+  const debate = input.tools || input.debate ? mergeDebateConfig(DEFAULT_DEBATE_CONFIG, input.debate) : undefined
   const room: Room = {
     id: crypto.randomUUID(), revision: 0, title: text(input.title), project, goal: text(input.goal),
     web, minutes, createdAt: now, status: 'inviting', members, entries: [], motions: [], notebook, done: [],
@@ -54,6 +59,7 @@ export function invite(input: CreateRoom, seats: Seat[], now: number, notebook: 
     ...(input.prepared ? { prepared:true } : {}),
     ...(input.noResearch ? { noResearch:true } : {}),
     ...(input.tools ? { tools:true } : {}),
+    ...(debate ? { debate } : {}),
     outputs:input.outputs?.map(text) ?? [], topics:[], reviews:[],
   }
   entry(room, now, 'user', 'create', room.goal)
@@ -165,8 +171,9 @@ function propose(room: Room, by: string, action: Extract<SeatAction, { type: 'pr
   const challenger = next.id === by ? room.members[(index + 2) % room.members.length].id : next.id
   // Agents quote a proposal back to a tool, so give it a short name. In these rooms every peer is a challenger.
   const name = room.tools ? { id: 'P' + (room.motions.length + 1), challenger: '' } : { id: crypto.randomUUID(), challenger }
+  const kind = room.tools && topic.counterUsed ? 'counter' as const : undefined
   const motion: Motion = { ...name, version: 1 + Math.max(0, ...previous.map(m => m.version)),
-    topic:topic.id, parents, author: by, text: proposal, rationale, evidence, status: 'open', votes: [] }
+    topic:topic.id, ...(kind ? { kind } : {}), parents, author: by, text: proposal, rationale, evidence, status: 'open', votes: [] }
   // One journal revision closes the old proposal and appends its replacement.
   if (current) current.status = 'superseded'
   room.motions.push(motion)
@@ -179,8 +186,23 @@ function note(room: Room, by: string, label: Note['label'], message: string, sou
 }
 
 function count(room: Room, m: Motion) {
-  m.status = m.votes.filter(v => v.yes).length * 3 >= room.members.length * 2 ? 'approved' : 'rejected'
+  const threshold = room.debate?.votingThreshold ?? 'supermajority'
+  m.status = passesVote(m.votes.filter(v => v.yes).length, room.members.length, threshold) ? 'approved' : 'rejected'
   recordResult(room, m)
+}
+
+/** Count Facilitator floor rounds already run in the current debate track for `topicId`. */
+export function topicFloorRounds(room: Room, topicId: string): number {
+  const trackKind = room.topics?.find(t => t.id === topicId)?.counterUsed ? 'counter' : 'proposal'
+  const trackMotionIds = new Set(room.motions.filter(m => m.topic === topicId && (m.kind === 'counter') === (trackKind === 'counter')).map(m => m.id))
+  return room.entries.filter(e => e.kind === 'floor' && e.topic === topicId && (!e.motion || trackMotionIds.has(e.motion))).length
+}
+
+/** Count wording revisions already made in the current debate track for `topicId`. */
+export function topicRevisions(room: Room, topicId: string): number {
+  const counterTrack = Boolean(room.topics?.find(t => t.id === topicId)?.counterUsed)
+  const motions = room.motions.filter(m => m.topic === topicId && Boolean(m.kind === 'counter') === counterTrack)
+  return Math.max(0, motions.length - 1)
 }
 
 /** The one topic under discussion. The others wait, so a debate never runs on two at once. */
@@ -220,12 +242,21 @@ function toolAction(room: Room, seat: Member, action: SeatAction, now: number) {
       room.notebook.push({ id: crypto.randomUUID(), room: room.id, by, label: action.label, text: text(action.text), source: action.source.trim() })
       return record(text(action.text))
     case 'say': {
-      const { motion, replyTo, topic, objection } = action
+      const { motion, replyTo, topic, objection, stance } = action
       if (motion !== undefined) requireState(room.motions.some(m => m.id === motion), 'Unknown proposal')
       if (topic !== undefined) requireState(room.topics?.some(t => t.id === topic), 'Unknown topic')
       if (replyTo !== undefined) requireState(room.entries.some(e => e.id === replyTo && visible(room, e)), 'Unknown reply target')
-      if (objection) requireState(motion && target(room, motion).status === 'open', 'An objection must name the open proposal, before its vote.')
-      return record(text(action.text), { motion, replyTo, topic, objection })
+      if (stance !== undefined) requireState(DEBATE_STANCES.includes(stance), 'Unknown debate stance')
+      if ((stance === 'support' || stance === 'concede') && objection === true) {
+        throw new Error('Cannot object while supporting or conceding.')
+      }
+      const effectiveObjection = stance === 'object' ? true : objection
+      const effectiveStance = effectiveObjection === true ? 'object' : stance
+      if (effectiveObjection) requireState(motion && target(room, motion).status === 'open', 'An objection must name the open proposal, before its vote.')
+      if (effectiveStance === 'challenge' && motion !== undefined) {
+        requireState(target(room, motion).status === 'open', 'A challenge must name the open proposal, before its vote.')
+      }
+      return record(text(action.text), { motion, replyTo, topic, objection: effectiveObjection, stance: effectiveStance })
     }
   }
   requireState(room.status === 'live', 'Wait until everyone has joined.')
@@ -233,8 +264,15 @@ function toolAction(room: Room, seat: Member, action: SeatAction, now: number) {
     case 'propose': {
       const current = currentTopic(room), standing = active(room), [revises] = action.parents ?? []
       requireState(current && action.topic === current.id, current ? `The open topic is ${current.id}: ${current.title}` : 'No topic is open.')
+      if (action.counter && standing) {
+        throw new Error('Put your competing case in conference_room_say first; a formal counter-proposal moves if the open proposal is rejected.')
+      }
       // Only the wording on the table can change. Reviving a settled one would reopen its topic.
       requireState(standing?.id === revises, standing ? `${standing.id} is on the table. Its author can revise it. Others can object to it.` : 'That proposal is settled.')
+      if (standing) {
+        const debate = normalizeDebateConfig(room.debate)
+        requireState(topicRevisions(room, current.id) < debate.maxRevisions, 'Revision limit reached for this topic.')
+      }
       const m = propose(room, by, action)
       return record(m.text, { motion: m.id })
     }
@@ -497,6 +535,29 @@ function facilitatorAction(room: Room, action: SystemAction, now: number) {
       return record('agenda', room.topics.map((t, i) => `${i + 1}. ${t.title} · ${member(room, t.owner).name}`).join('\n'))
     }
     case 'facilitator_note': return record('say', action.text, { topic: action.topic, motion: action.motion })
+    case 'facilitator_floor': {
+      const m = target(room, action.motion)
+      requireState(m.status === 'open' && m.topic === action.topic, 'Can only open the floor on the active open proposal.')
+      const debate = normalizeDebateConfig(room.debate)
+      requireState(topicFloorRounds(room, action.topic) < debate.discussionRounds, 'Discussion round limit reached for this topic.')
+      const speakers = [...new Set(action.speakers.map(id => member(room, id).id))]
+      requireState(speakers.length > 0, 'Select at least one participant for the floor round.')
+      return record('floor', action.text, { topic: action.topic, motion: m.id, speakers, floorKind: action.floorKind })
+    }
+    case 'facilitator_reopen_counter': {
+      requireState(!active(room), 'Settle the open proposal first.')
+      const debate = normalizeDebateConfig(room.debate)
+      requireState(debate.counterProposals !== 'off', 'Counter-proposals are turned off for this conference.')
+      const topic = room.topics?.find(t => t.id === action.topic)
+      requireState(topic && topic.status === 'rejected' && !topic.counterUsed, 'Only a rejected topic without a prior counter-proposal can reopen.')
+      const owner = member(room, action.owner).id
+      topic.status = 'open'
+      topic.owner = owner
+      topic.counterUsed = true
+      delete topic.outcome
+      delete topic.evidence
+      return record('say', action.text, { topic: topic.id })
+    }
     case 'facilitator_call_vote': {
       const m = target(room, action.motion)
       requireState(m.status === 'open', 'Voting already opened')
@@ -514,9 +575,18 @@ function facilitatorAction(room: Room, action: SystemAction, now: number) {
     case 'facilitator_block': {
       requireState(!active(room), 'Settle the open proposal first')
       const topic = subject(room, action.topic)
-      topic.status = 'blocked'
-      topic.outcome = text(action.text)
-      return record('observation', topic.outcome, { topic: topic.id })
+      const priorRejected = topic.counterUsed
+        ? room.motions.findLast(m => m.topic === topic.id && m.status === 'rejected')
+        : undefined
+      if (priorRejected) {
+        topic.status = 'rejected'
+        topic.outcome = priorRejected.text
+        topic.evidence = priorRejected.evidence.slice()
+      } else {
+        topic.status = 'blocked'
+        topic.outcome = text(action.text)
+      }
+      return record('observation', text(action.text), { topic: topic.id })
     }
     case 'facilitator_report':
       requireState(room.topics?.length && !currentTopic(room), 'Settle every topic before the brief.')

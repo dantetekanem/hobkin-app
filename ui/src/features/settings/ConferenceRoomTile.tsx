@@ -1,10 +1,15 @@
+import { useSyncExternalStore } from 'react'
 import { Rise } from '@/app/Reveal.tsx'
 import { RunningSwitch } from '@/features/integrations/InstalledIntegrations.tsx'
+import { subscribeWindowParts, windowPart } from '@/integration/registry.ts'
 import { useHost } from '@/lib/host/hooks.ts'
+
+const conferenceSettings = () => windowPart('conference-room')?.settings
 
 export function ConferenceRoomTile() {
   const entry = useHost(state => state.integrationCatalog?.find(row => row.id === 'conference-room' && row.experimental === true))
   const home = useHost(state => state.home)
+  const SettingsPanel = useSyncExternalStore(subscribeWindowParts, conferenceSettings, conferenceSettings)
 
   return (
     <Rise>
@@ -20,6 +25,7 @@ export function ConferenceRoomTile() {
         {entry
           ? <RunningSwitch key={`${home}:${entry.id}`} entry={entry} home={home} />
           : <p className="text-[13px] text-muted-foreground">Conference Room is not available on this host.</p>}
+        {entry?.running && SettingsPanel ? <SettingsPanel /> : null}
       </section>
     </Rise>
   )

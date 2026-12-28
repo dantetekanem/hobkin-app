@@ -437,8 +437,8 @@ export const SETTINGS_BLOCKS: readonly SettingsBlockMeta[] = [
     category: 'experimental',
     label: 'Conference Room',
     sectionKeys: [],
-    summary: 'Let existing agents have read-only discussions from their chats.',
-    keywords: ['conference', 'agent discussion', 'read-only', 'opt in', 'experimental feature'],
+    summary: 'Let existing agents debate proposals read-only and tune strong-opinions, counter-proposals, and voting rules.',
+    keywords: ['conference', 'agent discussion', 'read-only', 'opt in', 'experimental feature', 'debate', 'strong opinions', 'disagree and commit', 'adversarial', 'counter-proposals', 'voting', 'facilitator', 'rubber-stamp', 'steering'],
   },
 ]
 

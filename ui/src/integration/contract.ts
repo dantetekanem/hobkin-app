@@ -33,6 +33,8 @@ export interface WindowPart<State = unknown> {
   background?: ComponentType
   /** Its card on the Integrations screen, above the MCP servers. */
   card?: ComponentType<{ still: boolean }>
+  /** Optional settings panel rendered inside its Settings tile while the integration is running. */
+  settings?: ComponentType
   /** Its mark in the app's palette: up to two letters and a hue. */
   mark?: { symbol: string; hue: number }
   /** The pull requests this state holds, for Work's rows and the trail's titles. */

@@ -1,10 +1,54 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Candidate, CreateRoom, Invite } from '../contract.ts'
+import {
+  ACTIVISM_OPTIONS,
+  COUNTER_PROPOSAL_OPTIONS,
+  DEBATE_PRESET_OPTIONS,
+  DEFAULT_DEBATE_CONFIG,
+  MAX_DISCUSSION_ROUNDS,
+  MAX_REVISIONS,
+  MAX_STEERING_NOTE_CHARS,
+  MIN_DISCUSSION_ROUNDS,
+  MIN_REVISIONS,
+  POSTURE_OPTIONS,
+  RUBBER_STAMP_OPTIONS,
+  VOTING_THRESHOLD_OPTIONS,
+  detectPreset,
+  presetConfig,
+  votingRuleBadge,
+  type DebateConfig,
+  type DebatePosture,
+} from '../debate-config.ts'
 import { Avatar, Badge, Empty, Icon } from './Elements.tsx'
 import { buildInvites, displayError, engineName, maxDurationMinutes, validMinutes } from './model.ts'
 
-export function CreateConference({ agents, back, connected, submit }: {
-  agents: readonly Candidate[]; back: () => void; connected: boolean; submit: (input: CreateRoom) => Promise<void>
+const ROUND_OPTIONS = Array.from({ length: MAX_DISCUSSION_ROUNDS - MIN_DISCUSSION_ROUNDS + 1 }, (_, i) => MIN_DISCUSSION_ROUNDS + i)
+const REVISION_OPTIONS = Array.from({ length: MAX_REVISIONS - MIN_REVISIONS + 1 }, (_, i) => MIN_REVISIONS + i)
+
+function ChoicePills<Value extends string>({
+  label,
+  value,
+  options,
+  onSelect,
+}: {
+  label: string
+  value: Value
+  options: readonly { value: Value; label: string }[]
+  onSelect: (value: Value) => void
+}) {
+  return <div className="cr-segmented" role="radiogroup" aria-label={label}>
+    {options.map(option => <button
+      key={option.value}
+      type="button"
+      role="radio"
+      aria-checked={option.value === value}
+      onClick={() => onSelect(option.value)}
+    >{option.label}</button>)}
+  </div>
+}
+
+export function CreateConference({ agents, defaults, back, connected, submit }: {
+  agents: readonly Candidate[]; defaults?: DebateConfig; back: () => void; connected: boolean; submit: (input: CreateRoom) => Promise<void>
 }) {
   const [title, setTitle] = useState('')
   const [goal, setGoal] = useState('')
@@ -15,6 +59,12 @@ export function CreateConference({ agents, back, connected, submit }: {
   const [project, setProject] = useState('')
   const [minutes, setMinutes] = useState('180')
   const [reportOnly, setReportOnly] = useState(false)
+  const [debate, setDebate] = useState<DebateConfig>(() => ({ ...(defaults ?? DEFAULT_DEBATE_CONFIG) }))
+  const touchedDebate = useRef(false)
+  useEffect(() => {
+    if (!touchedDebate.current && defaults) setDebate({ ...defaults })
+  }, [defaults])
+
   const [selected, setSelected] = useState<Invite[]>([])
   const [pending, setPending] = useState(false)
   const running = useRef(false)
@@ -22,6 +72,16 @@ export function CreateConference({ agents, back, connected, submit }: {
   const invites = buildInvites(agents, selected)
   const valid = Boolean(validOutputs && title.trim() && goal.trim() && invites && validMinutes(Number(minutes)) && (!project.trim() || project.trim().startsWith('/')))
   const draft = (id: string, field: 'role' | 'agenda', value: string) => setSelected(existing => existing.map(invite => invite.id === id ? { ...invite, [field]: value } : invite))
+  const patchDebate = (patch: Partial<DebateConfig>) => {
+    touchedDebate.current = true
+    setDebate(existing => ({ ...existing, ...patch }))
+  }
+  const applyPreset = (preset: DebatePosture) => {
+    touchedDebate.current = true
+    setDebate(existing => presetConfig(preset, existing.steeringNote))
+  }
+  const preset = detectPreset(debate)
+  const presetInfo = DEBATE_PRESET_OPTIONS.find(item => item.value === (preset === 'custom' ? debate.posture : preset))
 
   async function start() {
     if (!connected || !valid || !invites || running.current) return
@@ -29,6 +89,7 @@ export function CreateConference({ agents, back, connected, submit }: {
     setPending(true)
     setError(undefined)
     try { await submit({ title: title.trim(), goal: goal.trim(), project: project.trim(), minutes: Number(minutes), invites, web: false,
+      ...(touchedDebate.current && { debate: { ...debate, steeringNote: debate.steeringNote.trim() } }),
       ...(reportOnly && { reportOnly }), ...(outputs.length > 0 && { outputs }) }) }
     catch (cause) { setError(displayError(cause)) }
     finally { running.current = false; setPending(false) }
@@ -53,6 +114,59 @@ export function CreateConference({ agents, back, connected, submit }: {
           <span className="cr-field-note">Where the files under discussion are. Agents from any folder can join.</span>
         </label>
         <label className="cr-field">Duration<span className="cr-input-unit"><input type="number" min={1} max={maxDurationMinutes} step={1} value={minutes} onChange={event => setMinutes(event.currentTarget.value)} required/><span>minutes</span></span></label>
+
+        <div className="cr-debate-section">
+          <div className="cr-debate-head">
+            <span className="cr-field-label">Debate style</span>
+            {preset === 'custom' && <Badge tone="accent">Custom</Badge>}
+          </div>
+          <ChoicePills
+            label="Debate preset"
+            value={preset === 'custom' ? debate.posture : preset}
+            options={DEBATE_PRESET_OPTIONS.map(({ value, label }) => ({ value, label }))}
+            onSelect={applyPreset}
+          />
+          {presetInfo && <p className="cr-field-note">{presetInfo.summary}</p>}
+
+          <details className="cr-debate-tune">
+            <summary>Tune debate parameters · {debate.discussionRounds} floor {debate.discussionRounds === 1 ? 'round' : 'rounds'} · {votingRuleBadge(debate.votingThreshold)}</summary>
+            <div className="cr-debate-grid">
+              <div className="cr-field">
+                <span>Agent posture</span>
+                <ChoicePills label="Agent posture" value={debate.posture} options={POSTURE_OPTIONS} onSelect={posture => patchDebate({ posture })}/>
+              </div>
+              <div className="cr-field">
+                <span>Floor rounds per topic</span>
+                <ChoicePills label="Floor rounds per topic" value={String(debate.discussionRounds)} options={ROUND_OPTIONS.map(n => ({ value: String(n), label: String(n) }))} onSelect={v => patchDebate({ discussionRounds: Number(v) })}/>
+              </div>
+              <div className="cr-field">
+                <span>Author revisions</span>
+                <ChoicePills label="Author revisions" value={String(debate.maxRevisions)} options={REVISION_OPTIONS.map(n => ({ value: String(n), label: String(n) }))} onSelect={v => patchDebate({ maxRevisions: Number(v) })}/>
+              </div>
+              <div className="cr-field">
+                <span>Counter-proposals</span>
+                <ChoicePills label="Counter-proposals" value={debate.counterProposals} options={COUNTER_PROPOSAL_OPTIONS.map(({ value, label }) => ({ value, label }))} onSelect={counterProposals => patchDebate({ counterProposals })}/>
+              </div>
+              <div className="cr-field">
+                <span>Anti-rubber-stamp</span>
+                <ChoicePills label="Anti-rubber-stamp" value={debate.rubberStampCheck} options={RUBBER_STAMP_OPTIONS.map(({ value, label }) => ({ value, label }))} onSelect={rubberStampCheck => patchDebate({ rubberStampCheck })}/>
+              </div>
+              <div className="cr-field">
+                <span>Facilitator activism</span>
+                <ChoicePills label="Facilitator activism" value={debate.facilitatorActivism} options={ACTIVISM_OPTIONS.map(({ value, label }) => ({ value, label }))} onSelect={facilitatorActivism => patchDebate({ facilitatorActivism })}/>
+              </div>
+              <div className="cr-field">
+                <span>Voting rule</span>
+                <ChoicePills label="Voting rule" value={debate.votingThreshold} options={VOTING_THRESHOLD_OPTIONS.map(({ value, label }) => ({ value, label }))} onSelect={votingThreshold => patchDebate({ votingThreshold })}/>
+              </div>
+              <label className="cr-field">Steering note (optional)
+                <textarea rows={2} maxLength={MAX_STEERING_NOTE_CHARS} value={debate.steeringNote} onChange={event => patchDebate({ steeringNote: event.currentTarget.value })} placeholder="Extra guidance for how this room should weigh tradeoffs"/>
+              </label>
+              <button type="button" className="cr-link" onClick={() => { touchedDebate.current = false; setDebate({ ...(defaults ?? DEFAULT_DEBATE_CONFIG) }) }}>Reset to Settings defaults</button>
+            </div>
+          </details>
+        </div>
+
         <label className="cr-web-option"><input type="checkbox" checked={reportOnly} onChange={event => setReportOnly(event.currentTarget.checked)}/><Icon name="proposal"/><span><strong>Report only</strong><small>The conference ends with a report and suggests no follow-up work.</small></span></label>
       </section>
       <section className="cr-panel cr-workshop-panel" aria-labelledby="cr-seats-heading">

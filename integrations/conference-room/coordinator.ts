@@ -1,6 +1,7 @@
 import type { ConferenceAgents, RestoredSwarmAgent, RestrictedAgents, RestrictedGroup, SwarmCandidate } from '#host/integration-contract.ts'
 import { notInvited } from './contract.ts'
 import type { CreateRoom, DeleteRoom, OwnerAction, Room, RoomHeader, Screen, Seat, SeatAction, SwarmApproval, SwarmProposal, SwarmProposalInput, SwarmProposalParticipant, SystemAction } from './contract.ts'
+import { mergeDebateConfig, type DebateConfig, type UpdateSettingsArgs } from './debate-config.ts'
 import { facilitate } from './facilitator.ts'
 import { afterReportBrief, moderate } from './moderator.ts'
 import type { Sources } from './evidence-review.ts'
@@ -10,6 +11,7 @@ import { Library } from './research.ts'
 import { PhoneConferences } from './phone.ts'
 import { AgentActivity } from './agent-activity.ts'
 import { LiveSummarizer } from './live-summary.ts'
+import { ConferenceSettingsStore } from './settings.ts'
 import { SwarmProposals } from './swarm-proposals.ts'
 
 interface Store {
@@ -29,6 +31,8 @@ interface Services {
   readSources?(project:string, ids:string[], signal:AbortSignal):Promise<Sources|undefined>
   /** Where proposals are kept. Without it they end with this coordinator. */
   proposals?: SwarmProposals
+  /** Saved default debate steering settings. Without it defaults stay in memory. */
+  settings?: ConferenceSettingsStore
   /** Derived Fast-tier live sidebar summaries. Without it the window still renders instant deterministic digests. */
   summaries?: LiveSummarizer
   phoneChanged?(): void
@@ -84,6 +88,7 @@ export class Coordinator {
   private readonly lifetime=new AbortController()
   private reserving=0
   private readonly proposals: SwarmProposals
+  private readonly settingsStore: ConferenceSettingsStore
   private readonly summaries: LiveSummarizer
   /** Proposals whose approval is running now. */
   private readonly approving = new Set<string>()
@@ -91,6 +96,7 @@ export class Coordinator {
   constructor(store: Store, access: Access, changed: () => void = () => {}, services: Services = {}) {
     this.services=services
     this.proposals = services.proposals ?? new SwarmProposals()
+    this.settingsStore = services.settings ?? new ConferenceSettingsStore()
     this.summaries = services.summaries ?? new LiveSummarizer({ log: services.log })
     this.changed = changed
     this.store = store
@@ -121,6 +127,17 @@ export class Coordinator {
 
   /** The durable agents that can be invited now. */
   candidates() { return this.access.list() }
+
+  /** Current saved defaults for new conferences. */
+  getSettings(): DebateConfig { return this.settingsStore.get() }
+
+  /** Update saved defaults for new conferences and wake open windows. */
+  updateSettings(args: UpdateSettingsArgs): DebateConfig {
+    if (this.closed) throw Error('Conference Room is closed.')
+    const next = this.settingsStore.update(args)
+    this.updated()
+    return next
+  }
 
   /** Resume missing after-reports once the host is serving (idempotent per conference:<room> run ID). */
   start() {
@@ -161,6 +178,7 @@ export class Coordinator {
     const liveSummary = selected ? this.summaries.get(selected.id) : undefined
     return { version:this.version, agents:this.candidates(), rooms,
       proposals: this.proposals.list().filter(p => p.status === 'pending'),
+      settings: this.settingsStore.get(),
       ...(selected ? { room: selected, ...(liveSummary ? { liveSummary } : {}) } : {}),
       ...(this.problem ? {problem:this.problem.text} : {}) }
   }
@@ -209,7 +227,7 @@ export class Coordinator {
     }
     const proposal: SwarmProposal = {
       id: crypto.randomUUID(), parentId, title: input.title, goal: input.goal, outputs: input.outputs ?? [], reportOnly: input.reportOnly === true,
-      minutes: input.minutes ?? 180, project: await projectFolder(input.project ?? ''), createdAt: Date.now(), status: 'pending', participants,
+      minutes: input.minutes ?? 180, project: await projectFolder(input.project ?? ''), ...(input.debate ? { debate: input.debate } : {}), createdAt: Date.now(), status: 'pending', participants,
       excluded: agents.filter(agent => !chosen.has(agent.key)).map(agent => ({ key: agent.key, name: agent.name, engine: agent.engine, summary: excerpt(agent.summary),
         reason: agent.restorable ? notInvited : agent.unrestorableReason ?? 'Its session cannot be restored.' })),
     }
@@ -235,12 +253,12 @@ export class Coordinator {
     this.approving.add(id)
     this.reserving++
     try {
-      const { title, goal, outputs, reportOnly, minutes, participants } = proposal
+      const { title, goal, outputs, reportOnly, minutes, participants, debate } = proposal
       // Anything that could stop the room must fail before an agent comes back.
       const project = await projectFolder(proposal.project)
       const agents = await this.restoreParticipants(proposal)
       const invites = participants.map(({ key, role, agenda }) => ({ id: agents.find(agent => agent.key === key)!.id, role, agenda }))
-      const roomId = await this.create({ title, goal, project, minutes, outputs, reportOnly, web: true, invites })
+      const roomId = await this.create({ title, goal, project, minutes, outputs, reportOnly, ...(debate ? { debate } : {}), web: true, invites })
       this.record(() => this.proposals.markApproved(id, roomId))
       this.updated()
       return { proposalId: id, roomId, agents }
@@ -275,7 +293,7 @@ export class Coordinator {
   }
 
   /** Nobody is reserved. An agent that is busy or being talked to answers its conference turn when it is free. */
-  private async invite(agents: ConferenceAgents, { title, goal, minutes, invites, outputs, reportOnly, project: folder }: CreateRoom) {
+  private async invite(agents: ConferenceAgents, { title, goal, minutes, invites, outputs, reportOnly, project: folder, debate: overrides }: CreateRoom) {
     if (this.closed) throw Error('Conference Room is closed.')
     const project = await projectFolder(folder)
     if (this.closed) throw Error('Conference Room is closed.')
@@ -285,8 +303,9 @@ export class Coordinator {
       if (!agent) throw Error('An invited agent is unavailable.')
       return { ...agent, role, agenda }
     })
+    const debate = mergeDebateConfig(this.settingsStore.get(), overrides)
     // Each agent keeps its own web access. The room neither grants nor removes it.
-    const room = this.store.create({ title, goal, project, minutes, invites, outputs, reportOnly, web: true, tools: true }, seats)
+    const room = this.store.create({ title, goal, project, minutes, invites, outputs, reportOnly, debate, web: true, tools: true }, seats)
     this.sessions.set(room.id, {})
     this.publish(room)
     this.drive(room.id)

@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs'
 import type { ConferenceAgents } from '#host/integration-contract.ts'
 import { counted, type Entry, type Member, type Motion, type Room, type SystemAction, type Topic } from './contract.ts'
+import { normalizeDebateConfig, postureLabel, votingRuleBadge, votingRuleText, type DebateConfig } from './debate-config.ts'
 import { submissions } from './deliberation.ts'
-import { currentTopic } from './journal-domain.ts'
+import { currentTopic, topicFloorRounds, topicRevisions } from './journal-domain.ts'
 
 /** What the moderator may touch: ordinary turns of the invited agents, one neutral helper, and the room's own record. */
 export interface Meeting {
@@ -35,10 +36,19 @@ const thread = (room: Room, motion: Motion) => room.entries.filter(e => e.kind =
 const guidance = (room: Room) => room.entries.filter(e => e.kind === 'guide').slice(-5).map(e => e.text)
 const notes = (room: Room) => room.notebook.slice(-40).map(n => ({ by: nameOf(room, n.by), text: n.text, label: n.label, source: n.source || 'none given' }))
 const questions = (room: Room, topic: Topic) => submissions(room).filter(q => topic.concerns.includes(q.id)).map(q => `${nameOf(room, q.by)}: ${q.question}`)
-const quoted = (room: Room, said: Entry[]) => said.map(e => ({ by: nameOf(room, e.by), ...(e.motion && { on: e.motion }), ...(e.objection && { objection: true }), text: e.text }))
+const quoted = (room: Room, said: Entry[]) => said.map(e => ({
+  id: e.id,
+  by: nameOf(room, e.by),
+  ...(e.kind === 'floor' && { kind: 'floor' }),
+  ...(e.motion && { on: e.motion }),
+  ...(e.replyTo && { replyTo: e.replyTo }),
+  ...(e.stance && { stance: e.stance }),
+  ...(e.objection && { objection: true }),
+  text: e.text,
+}))
 // A revision answers what was said about the wording before it, so a topic is always shown whole.
-const discussed = (room: Room, topic: string) => quoted(room, room.entries.filter(e => e.kind === 'say' && e.topic === topic && e.by !== 'facilitator'))
-const wording = ({ id, text, rationale, evidence }: Motion, by: string) => ({ id, by, text, rationale, evidence })
+const discussed = (room: Room, topic: string) => quoted(room, room.entries.filter(e => (e.kind === 'say' || e.kind === 'floor') && e.topic === topic))
+const wording = ({ id, text, rationale, evidence, kind }: Motion, by: string) => ({ id, ...(kind === 'counter' && { kind }), by, text, rationale, evidence })
 const settled = (room: Room) => (room.topics ?? []).filter(t => t.status !== 'open').map(t => ({ topic: t.title, status: t.status, text: t.outcome }))
 
 /** Waits for every turn, so nothing is still speaking when the room moves on, then reports the first real failure. */
@@ -47,26 +57,47 @@ async function together<T>(turns: Promise<T>[]) {
   return done.map(turn => { if (turn.status === 'rejected') throw turn.reason; return turn.value })
 }
 
-type Stage = 'join' | 'propose' | 'challenge' | 'respond' | 'vote'
+type Stage = 'join' | 'propose' | 'counter' | 'challenge' | 'discuss' | 'counter_pitch' | 'respond' | 'vote'
+type ModerationAction = 'open_floor' | 'author_respond' | 'invite_counter' | 'call_vote'
+
 const calls: Record<Stage, string> = {
-  join: 'conference_room_join', propose: 'conference_room_propose', challenge: 'conference_room_say',
-  respond: 'conference_room_propose or conference_room_say', vote: 'conference_room_vote',
+  join: 'conference_room_join',
+  propose: 'conference_room_propose',
+  counter: 'conference_room_propose',
+  challenge: 'conference_room_say',
+  discuss: 'conference_room_say',
+  counter_pitch: 'conference_room_say',
+  respond: 'conference_room_propose or conference_room_say',
+  vote: 'conference_room_vote',
 }
 
-function brief(room: Room, seat: Member, stage: Stage) {
+function brief(room: Room, seat: Member, stage: Stage, floorNote?: string) {
   const topic = currentTopic(room), motion = standing(room)
+  const debate = normalizeDebateConfig(room.debate)
   return JSON.stringify({
     room: room.id, title: room.title, goal: room.goal, requiredOutputs: room.outputs, ...(room.project && { folder: room.project }),
+    debatePolicy: {
+      posture: debate.posture,
+      votingRule: votingRuleText(debate.votingThreshold),
+      revisionsRemaining: topic ? Math.max(0, debate.maxRevisions - topicRevisions(room, topic.id)) : debate.maxRevisions,
+      floorRoundsRemaining: topic ? Math.max(0, debate.discussionRounds - topicFloorRounds(room, topic.id)) : debate.discussionRounds,
+      counterProposals: debate.counterProposals,
+      ...(debate.steeringNote ? { steeringNote: debate.steeringNote } : {}),
+    },
     you: { id: seat.id, name: seat.name, role: seat.role, agenda: seat.agenda },
-    colleagues: room.members.filter(m => m.id !== seat.id).map(m => ({ name: m.name, role: m.role })),
+    colleagues: room.members.filter(m => m.id !== seat.id).map(m => ({ id: m.id, name: m.name, role: m.role })),
     guidance: guidance(room),
+    ...(floorNote ? { floorPrompt: floorNote } : {}),
     ...(stage !== 'join' && topic && {
       topic: { id: topic.id, title: topic.title, decide: topic.summary, questions: questions(room, topic) },
       alreadySettled: settled(room), notebook: notes(room),
     }),
     // Each agent keeps its own chat, so the openings it read on the first topic need no repeat.
-    ...((stage === 'propose' || stage === 'challenge') && topic?.id === 'T1' && { openings: room.members.filter(m => m.id !== seat.id).map(m => ({ by: m.name, text: m.opening })) }),
+    ...((stage === 'propose' || stage === 'challenge') && topic?.id === 'T1' && !topic.counterUsed && {
+      openings: room.members.filter(m => m.id !== seat.id).map(m => ({ by: m.name, text: m.opening })),
+    }),
     ...(motion && topic && { proposal: wording(motion, nameOf(room, motion.author)), discussion: discussed(room, topic.id) }),
+    ...(!motion && topic?.counterUsed && { discussion: discussed(room, topic.id) }),
   }, null, 1)
 }
 
@@ -75,15 +106,25 @@ function brief(room: Room, seat: Member, stage: Stage) {
  * The journal decides whether the call happened, never the words of the reply. Answers why it is still missing:
  * a turn that failed, or one that ended without the call.
  */
-async function ask(meeting: Meeting, seat: Member, stage: Stage, label: string, done: (room: Room) => boolean): Promise<{ why: string; failed: boolean } | undefined> {
+async function ask(
+  meeting: Meeting,
+  seat: Member,
+  stage: Stage,
+  label: string,
+  done: (room: Room) => boolean,
+  floorNote?: string,
+): Promise<{ why: string; failed: boolean } | undefined> {
   const { agents, signal, get, system } = meeting
   let missing = ''
   for (let attempt = 0; attempt < 2; attempt++) {
     signal.throwIfAborted()
     const room = get()
     if (done(room)) return
+    const debate = normalizeDebateConfig(room.debate)
     const reminder = attempt > 0 && !missing
-    const prompt = reminder ? `${say('remind')}\n\nTool: ${calls[stage]}\nRoom ID: ${room.id}\n\n${say(stage)}` : `${say(stage)}\n\n${say('rules')}\n\n${brief(room, seat, stage)}`
+    const prompt = reminder
+      ? `${say('remind')}\n\nTool: ${calls[stage]}\nRoom ID: ${room.id}\n\n${say(stage)}`
+      : `${say(stage)}\n\n${say(`posture-${debate.posture}`)}\n\n${say('rules')}\n\n${brief(room, seat, stage, floorNote)}`
     system({ type: 'log', agent: seat.id, working: true, text: `${label}…` })
     const result = await agents.send(seat.id, { room: room.id, title: room.title, label: attempt ? `${label} (again)` : label, prompt, signal })
       .catch(error => ({ status: 'failed' as const, error: reason(error) }))
@@ -103,9 +144,16 @@ const clip = (text = '', max = 400) => text.length > max ? text.slice(0, max - 1
 async function consult<T>({ agents, signal, get, system }: Meeting, task: 'agenda' | 'moderate', doing: string, material: object, read: (text: string, last: boolean) => T): Promise<T> {
   system({ type: 'log', working: true, text: doing })
   const header = chair(task)
-  let payload = JSON.stringify({ guidance: guidance(get()), ...material }, null, 1)
+  const room = get()
+  const debate = normalizeDebateConfig(room.debate)
+  const baseMaterial = {
+    guidance: guidance(room),
+    ...(debate.steeringNote ? { steeringNote: debate.steeringNote } : {}),
+    ...material,
+  }
+  let payload = JSON.stringify(baseMaterial, null, 1)
   if (utf8Bytes(header) + utf8Bytes(payload) > MAX_FACILITATOR_BYTES) {
-    const compact = { guidance: guidance(get()), ...material } as Record<string, unknown>
+    const compact = { ...baseMaterial } as Record<string, unknown>
     if (Array.isArray(compact.notebook)) compact.notebook = compact.notebook.slice(-20)
     if (Array.isArray(compact.replies)) compact.replies = compact.replies.slice(-16)
     payload = JSON.stringify(compact)
@@ -181,39 +229,252 @@ async function organize(meeting: Meeting) {
   meeting.system({ type: 'facilitator_organize', topics })
 }
 
+function resolveMemberId(room: Room, ref: unknown): string | undefined {
+  if (typeof ref !== 'string') return undefined
+  const trimmed = ref.trim()
+  if (!trimmed) return undefined
+  const byId = room.members.find(m => m.id === trimmed)
+  if (byId) return byId.id
+  const lower = trimmed.toLowerCase()
+  return room.members.find(m => m.name.toLowerCase() === lower)?.id
+}
+
+function pickRotatingChallenger(room: Room, authorId: string): Member {
+  const index = room.members.findIndex(m => m.id === authorId)
+  const next = room.members[(index + 1) % room.members.length]
+  return next && next.id !== authorId ? next : room.members.find(m => m.id !== authorId)!
+}
+
+function resolveFloorSpeakers(room: Room, authorId: string, requested: unknown, rubberStamp: boolean): string[] {
+  const list = Array.isArray(requested)
+    ? [...new Set(requested.map(ref => resolveMemberId(room, ref)).filter((id): id is string => Boolean(id)))]
+    : []
+  if (list.length > 0) return list.slice(0, room.members.length)
+  if (rubberStamp) return [pickRotatingChallenger(room, authorId).id]
+  return room.members.map(m => m.id)
+}
+
+function resolveCounterSpeaker(room: Room, authorId: string, requested: unknown, replies: Entry[]): string {
+  const resolved = resolveMemberId(room, requested)
+  if (resolved && resolved !== authorId) return resolved
+  const strongest = replies.find(e => e.by !== authorId && (e.objection || e.stance === 'object' || e.stance === 'challenge'))
+  if (strongest) return strongest.by
+  return pickRotatingChallenger(room, authorId).id
+}
+
+function pickCounterAuthorAfterRejection(room: Room, topicId: string, motion: Motion): Member | undefined {
+  const pitched = room.entries.findLast(e => e.kind === 'floor' && e.topic === topicId && e.floorKind === 'counter-pitch')?.speakers?.[0]
+  if (pitched && pitched !== motion.author) {
+    const found = room.members.find(m => m.id === pitched)
+    if (found) return found
+  }
+  const noVoter = motion.votes.find(v => !v.yes && v.by !== motion.author)?.by
+  if (noVoter) {
+    const found = room.members.find(m => m.id === noVoter)
+    if (found) return found
+  }
+  const challenger = room.entries.find(e => e.kind === 'say' && e.topic === topicId && e.by !== motion.author && (e.objection || e.stance === 'object' || e.stance === 'challenge'))?.by
+  if (challenger) return room.members.find(m => m.id === challenger)
+  return undefined
+}
+
+function unfinishedFloor(room: Room, topicId: string, motionId: string): Entry | undefined {
+  const floorIndex = room.entries.findLastIndex(e => e.kind === 'floor' && e.topic === topicId && e.motion === motionId)
+  if (floorIndex < 0) return undefined
+  const floorEntry = room.entries[floorIndex]!
+  const speakers = floorEntry.speakers ?? []
+  const after = room.entries.slice(floorIndex + 1)
+  const spoken = new Set(after.filter(e => e.kind === 'say' && e.motion === motionId).map(e => e.by))
+  return speakers.some(id => !spoken.has(id)) ? floorEntry : undefined
+}
+
+async function runFloor(meeting: Meeting, topic: Topic, motion: Motion, floorEntry: Entry) {
+  const { get } = meeting
+  const open = (room: Room) => room.motions.find(m => m.id === motion.id)?.status === 'open'
+  const floorIndex = get().entries.findIndex(e => e.id === floorEntry.id)
+  const spokeSince = (room: Room, id: string) =>
+    room.entries.slice(floorIndex + 1).some(e => e.kind === 'say' && e.motion === motion.id && e.by === id)
+  const stage: Stage = floorEntry.floorKind === 'counter-pitch' ? 'counter_pitch' : 'discuss'
+  const label = floorEntry.floorKind === 'counter-pitch' ? `Counter-proposal: ${topic.title}` : `Discuss: ${topic.title}`
+
+  // Sequential floor turns so each speaker reads the colleague right before them and can answer directly.
+  for (const speakerId of floorEntry.speakers ?? []) {
+    const now = get()
+    if (!open(now)) return
+    const seat = now.members.find(m => m.id === speakerId)
+    if (!seat) continue
+    const missing = await ask(meeting, seat, stage, label, latest => !open(latest) || spokeSince(latest, seat.id), floorEntry.text)
+    if (missing?.failed) throw Error(`${seat.name} could not join the discussion: ${missing.why}`)
+  }
+}
+
+interface ModerationDecision {
+  action: ModerationAction
+  note: string
+  speakers?: unknown
+  speaker?: unknown
+}
+
+async function consultModeration(
+  meeting: Meeting,
+  topic: Topic,
+  motion: Motion,
+  cfg: DebateConfig,
+  availableActions: readonly ModerationAction[],
+  rubberStampTrigger: boolean,
+): Promise<ModerationDecision> {
+  const now = meeting.get()
+  const author = now.members.find(m => m.id === motion.author)!
+  return consult(meeting, 'moderate', 'Weighing the debate', {
+    topic: topic.title,
+    availableActions,
+    rubberStampTrigger,
+    debatePolicy: {
+      posture: cfg.posture,
+      facilitatorActivism: cfg.facilitatorActivism,
+      floorRoundsRemaining: Math.max(0, cfg.discussionRounds - topicFloorRounds(now, topic.id)),
+      revisionsRemaining: Math.max(0, cfg.maxRevisions - topicRevisions(now, topic.id)),
+      counterProposals: cfg.counterProposals,
+    },
+    members: now.members.map(m => ({ id: m.id, name: m.name, role: m.role })),
+    proposal: wording(motion, author.name),
+    replies: discussed(now, topic.id),
+    notebook: notes(now),
+  }, (text, last) => {
+    let answer: Record<string, unknown> = {}
+    try { answer = json(text) } catch (error) { if (!last) throw error }
+    const rawAction = answer.action
+    const valid = typeof rawAction === 'string' && availableActions.includes(rawAction as ModerationAction)
+    if (!valid && !last) throw Error(`Choose one of: ${availableActions.join(', ')}.`)
+    const action: ModerationAction = valid ? (rawAction as ModerationAction) : 'call_vote'
+    const fallbackNote = action === 'call_vote' ? 'Both sides are on the record. Voting is open.' : 'There are open tensions to resolve before voting.'
+    const note = typeof answer.note === 'string' && answer.note.trim() ? answer.note.trim() : fallbackNote
+    return { action, note, speakers: answer.speakers, speaker: answer.speaker }
+  })
+}
+
 async function debate(meeting: Meeting, topic: Topic, motion: Motion) {
   const { get, system } = meeting
   const open = (room: Room) => room.motions.find(m => m.id === motion.id)?.status === 'open'
   const spoke = (room: Room, id: string) => thread(room, motion).some(e => e.by === id)
-  const room = get(), author = room.members.find(m => m.id === motion.author)!
-  await together(room.members.filter(m => m.id !== author.id).map(seat =>
+  const initial = get()
+  const author = initial.members.find(m => m.id === motion.author)!
+  const cfg = normalizeDebateConfig(initial.debate)
+
+  // Pass 1: every non-author who has not yet spoken on this motion gives their independent challenge.
+  await together(initial.members.filter(m => m.id !== author.id).map(seat =>
     ask(meeting, seat, 'challenge', `Challenge: ${topic.title}`, now => !open(now) || spoke(now, seat.id))))
 
-  const now = get()
-  if (!open(now)) return
-  const replies = thread(now, motion)
-  const first = replies.findIndex(e => e.objection)
-  const answered = first >= 0 && replies.slice(first).some(e => e.by === author.id)
-  // One answer per topic: a revised wording gets a check by the others, then the vote. A debate cannot circle.
-  const round = now.motions.filter(m => m.topic === topic.id).length
-  if (first < 0) return system({ type: 'facilitator_call_vote', motion: motion.id, text: 'No objections. Voting is open.' })
-  if (round >= 2 || answered) return system({ type: 'facilitator_call_vote', motion: motion.id, text: 'Both sides are on the record. Voting is open.' })
+  // If the room paused mid-floor-round, finish the remaining speakers from that floor entry once.
+  const resumed = open(get()) ? unfinishedFloor(get(), topic.id, motion.id) : undefined
+  if (resumed) await runFloor(meeting, topic, motion, resumed)
 
-  const { action, note } = await consult(meeting, 'moderate', 'Weighing the objections', {
-    topic: topic.title, round, proposal: wording(motion, author.name), replies: discussed(now, topic.id), notebook: notes(now),
-  }, (text, last) => {
-    let answer: Record<string, unknown> = {}
-    try { answer = json(text) } catch (error) { if (!last) throw error }
-    const { action, note } = answer
-    if (action !== 'author_respond' && action !== 'call_vote' && !last) throw Error('Choose author_respond or call_vote.')
-    return { action, note: typeof note === 'string' && note.trim() || 'There are open objections to this wording.' }
-  })
-  if (!open(get())) return
-  if (action === 'call_vote') return system({ type: 'facilitator_call_vote', motion: motion.id, text: note })
-  system({ type: 'facilitator_note', text: note, topic: topic.id, motion: motion.id })
-  const before = thread(get(), motion).filter(e => e.by === author.id).length
-  await ask(meeting, author, 'respond', `Answer objections: ${topic.title}`, now => !open(now) || thread(now, motion).filter(e => e.by === author.id).length > before)
-  if (open(get())) system({ type: 'facilitator_call_vote', motion: motion.id, text: 'The wording stands. Voting is open.' })
+  for (;;) {
+    const now = get()
+    if (!open(now)) return
+    const replies = thread(now, motion)
+    const floorUsed = topicFloorRounds(now, topic.id)
+    const revUsed = topicRevisions(now, topic.id)
+    const canFloor = floorUsed < cfg.discussionRounds
+    const hasObjection = replies.some(e => e.objection === true || e.stance === 'object')
+    const hasChallenge = replies.some(e => e.stance === 'challenge')
+    const hasPushback = hasObjection || hasChallenge
+    const lastPeerIdx = replies.findLastIndex(e => e.by !== author.id)
+    const lastAuthorIdx = replies.findLastIndex(e => e.by === author.id)
+    const authorNeedsReply = lastPeerIdx >= 0 && lastAuthorIdx < lastPeerIdx
+    const alreadyRubberChecked = now.entries.some(e => e.kind === 'floor' && e.topic === topic.id && e.floorKind === 'rubber-stamp')
+    const alreadyCounterPitched = now.entries.some(e => e.kind === 'floor' && e.topic === topic.id && e.floorKind === 'counter-pitch')
+
+    // Guaranteed anti-rubber-stamp pressure test when configured to 'always' and pass 1 drew zero objections.
+    if (cfg.rubberStampCheck === 'always' && !alreadyRubberChecked && floorUsed === 0 && !hasObjection && canFloor) {
+      const challenger = pickRotatingChallenger(now, author.id)
+      const note = `Pass 1 drew no objection. ${challenger.name}, pressure-test the strongest risk or hidden flaw in ${motion.id} before the room votes.`
+      const afterFloor = system({
+        type: 'facilitator_floor',
+        topic: topic.id,
+        motion: motion.id,
+        speakers: [challenger.id],
+        floorKind: 'rubber-stamp',
+        text: note,
+      })
+      await runFloor(meeting, topic, motion, afterFloor.entries.at(-1)!)
+      continue
+    }
+
+    const rubberStampTrigger = cfg.rubberStampCheck === 'when-unanimous' && !alreadyRubberChecked && floorUsed === 0 && !hasPushback && canFloor
+    const canCounterPitch = cfg.counterProposals === 'open' && !topic.counterUsed && !alreadyCounterPitched && canFloor && hasPushback
+
+    // Preserve fast-exit when light activism has no pushback and no anti-rubber-stamp check.
+    if (!hasPushback && cfg.facilitatorActivism === 'light' && !rubberStampTrigger) {
+      return system({ type: 'facilitator_call_vote', motion: motion.id, text: 'No objections. Voting is open.' })
+    }
+
+    // Build exact legal action list for the Facilitator so budgets are enforced in code.
+    const availableActions: ModerationAction[] = ['call_vote']
+    const allowAuthorRespond = authorNeedsReply
+      && (hasPushback || cfg.facilitatorActivism !== 'light')
+      && (revUsed < cfg.maxRevisions || canFloor || cfg.facilitatorActivism !== 'light')
+    if (allowAuthorRespond) availableActions.unshift('author_respond')
+    if (canFloor) availableActions.unshift('open_floor')
+    if (canCounterPitch) availableActions.push('invite_counter')
+
+    if (availableActions.length === 1) {
+      const note = hasPushback ? 'Both sides are on the record. Voting is open.' : 'No objections. Voting is open.'
+      return system({ type: 'facilitator_call_vote', motion: motion.id, text: note })
+    }
+
+    const decision = await consultModeration(meeting, topic, motion, cfg, availableActions, rubberStampTrigger)
+    if (!open(get())) return
+
+    if (decision.action === 'call_vote') {
+      return system({ type: 'facilitator_call_vote', motion: motion.id, text: decision.note })
+    }
+
+    if (decision.action === 'open_floor') {
+      const speakers = resolveFloorSpeakers(get(), author.id, decision.speakers, rubberStampTrigger)
+      const afterFloor = system({
+        type: 'facilitator_floor',
+        topic: topic.id,
+        motion: motion.id,
+        speakers,
+        floorKind: rubberStampTrigger ? 'rubber-stamp' : 'clash',
+        text: decision.note,
+      })
+      await runFloor(meeting, topic, motion, afterFloor.entries.at(-1)!)
+      continue
+    }
+
+    if (decision.action === 'invite_counter') {
+      const speaker = resolveCounterSpeaker(get(), author.id, decision.speaker, replies)
+      const afterFloor = system({
+        type: 'facilitator_floor',
+        topic: topic.id,
+        motion: motion.id,
+        speakers: [speaker],
+        floorKind: 'counter-pitch',
+        text: decision.note,
+      })
+      await runFloor(meeting, topic, motion, afterFloor.entries.at(-1)!)
+      continue
+    }
+
+    // decision.action === 'author_respond'
+    system({ type: 'facilitator_note', text: decision.note, topic: topic.id, motion: motion.id })
+    const before = thread(get(), motion).filter(e => e.by === author.id).length
+    const missing = await ask(
+      meeting,
+      author,
+      'respond',
+      `Answer objections: ${topic.title}`,
+      latest => !open(latest) || thread(latest, motion).filter(e => e.by === author.id).length > before,
+      decision.note,
+    )
+    if (!open(get())) return // Revised into a new motion -> outer loop starts a fresh challenge pass.
+    if (missing || topicFloorRounds(get(), topic.id) >= cfg.discussionRounds) {
+      return system({ type: 'facilitator_call_vote', motion: motion.id, text: 'The wording stands. Voting is open.' })
+    }
+    // Author stood firm with floor rounds still available -> let Facilitator decide between peer rebuttal and vote.
+  }
 }
 
 async function ballot(meeting: Meeting, topic: Topic, { id }: Motion) {
@@ -222,14 +483,36 @@ async function ballot(meeting: Meeting, topic: Topic, { id }: Motion) {
   await together(get().members.map(seat =>
     ask(meeting, seat, 'vote', `Vote: ${topic.title}`, now => vote(now).status !== 'voting' || vote(now).votes.some(v => v.by === seat.id))))
   if (vote(get()).status === 'voting') system({ type: 'facilitator_close_vote', motion: id })
-  const { status, votes } = vote(get())
-  const yes = votes.filter(v => v.yes).length
-  if (status === 'approved' || status === 'rejected') system({ type: 'facilitator_note', topic: topic.id, motion: id, text: `${status === 'approved' ? 'Approved' : 'Rejected'}, ${yes} yes to ${votes.length - yes} no.` })
+  const latest = get()
+  const finished = vote(latest)
+  const yes = finished.votes.filter(v => v.yes).length
+  const no = finished.votes.length - yes
+  if (finished.status === 'approved' || finished.status === 'rejected') {
+    system({ type: 'facilitator_note', topic: topic.id, motion: id, text: `${finished.status === 'approved' ? 'Approved' : 'Rejected'}, ${yes} yes to ${no} no.` })
+  }
+  if (finished.status === 'rejected') {
+    const afterNote = get()
+    const cfg = normalizeDebateConfig(afterNote.debate)
+    const current = afterNote.topics?.find(t => t.id === topic.id)
+    if (cfg.counterProposals !== 'off' && current && current.status === 'rejected' && !current.counterUsed) {
+      const counterAuthor = pickCounterAuthorAfterRejection(afterNote, topic.id, finished)
+      if (counterAuthor) {
+        system({
+          type: 'facilitator_reopen_counter',
+          topic: topic.id,
+          owner: counterAuthor.id,
+          text: `${finished.id} was rejected (${yes} yes to ${no} no). ${counterAuthor.name} has the floor to propose a competing decision.`,
+        })
+      }
+    }
+  }
 }
 
 async function lead(meeting: Meeting, topic: Topic) {
   const owner = meeting.get().members.find(m => m.id === topic.owner)!
-  const missing = await ask(meeting, owner, 'propose', `Propose: ${topic.title}`, room => Boolean(standing(room)) || currentTopic(room)?.id !== topic.id)
+  const stage: Stage = topic.counterUsed ? 'counter' : 'propose'
+  const label = topic.counterUsed ? `Counter-propose: ${topic.title}` : `Propose: ${topic.title}`
+  const missing = await ask(meeting, owner, stage, label, room => Boolean(standing(room)) || currentTopic(room)?.id !== topic.id)
   if (!missing) return
   // An agent that cannot run is worth waiting for. One that ran twice without proposing is not.
   if (missing.failed) throw Error(`${owner.name} could not propose: ${missing.why}`)
@@ -245,8 +528,10 @@ export function buildClosingSummary(room: Room) {
   const decided = topics.filter(t => t.status === 'decided').length
   const rejected = topics.filter(t => t.status === 'rejected').length
   const blocked = topics.filter(t => t.status === 'blocked' || t.status === 'deferred').length
+  const debate = room.debate ? `${postureLabel(room.debate.posture)} · ${votingRuleBadge(room.debate.votingThreshold)}` : ''
   const parts = [
     `All ${topics.length} topics are settled (${decided} approved${rejected ? `, ${rejected} rejected` : ''}${blocked ? `, ${blocked} blocked/deferred` : ''}). The full after-report is being written in Hobkin Reports.`,
+    debate ? `**Debate rules:** ${debate}` : '',
     room.outputs?.length ? `**Requested outcomes:** ${room.outputs.join(' · ')}` : '',
   ]
   const ballotNotes = topics.flatMap(t => {
@@ -267,9 +552,11 @@ export function buildClosingSummary(room: Room) {
  */
 export function afterReportBrief(room: Room, maxBytes = MAX_REPORT_BRIEF_BYTES) {
   const topics = room.topics ?? []
+  const debate = room.debate ? `${postureLabel(room.debate.posture)} (${votingRuleBadge(room.debate.votingThreshold)})` : ''
   const sections: string[] = [
     `# ${room.title}`,
     `Goal: ${room.goal}`,
+    debate ? `Debate rules: ${debate}` : '',
     room.outputs?.length ? `Required outcomes:\n${room.outputs.map((o, i) => `${i + 1}. ${o}`).join('\n')}` : '',
     room.reportOnly ? 'Scope: Report only. Recommend clearly, but assign no follow-up work.' : 'Scope: Suggest clear next steps for the user to approve. Nothing has started.',
   ].filter(Boolean)
@@ -280,6 +567,7 @@ export function afterReportBrief(room: Room, maxBytes = MAX_REPORT_BRIEF_BYTES) 
     if (t.summary) lines.push(`Question: ${t.summary}`)
     lines.push(`Decision:\n${t.outcome ?? final?.text ?? 'No decision recorded.'}`)
     if (final) {
+      if (final.kind === 'counter') lines.push('Type: Counter-proposal after initial rejection')
       if (final.rationale) lines.push(`Rationale: ${clip(final.rationale, 1200)}`)
       if (final.evidence.length) lines.push(`Evidence:\n${final.evidence.slice(0, 12).map(e => `- ${clip(e, 300)}`).join('\n')}`)
       if (counted(room, final)) {

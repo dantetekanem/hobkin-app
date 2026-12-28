@@ -104,6 +104,7 @@ function itemTag(entry: Entry, count: number, labels: ReadonlyMap<string, string
     case 'opening': return { tag: 'Opening', tagTone: 'quiet' }
     case 'agenda': return { tag: 'Agenda', tagTone: 'accent' }
     case 'propose': return { tag: labels.get(entry.motion ?? '') ?? 'Proposal', tagTone: 'accent' }
+    case 'floor': return { tag: 'Floor', tagTone: 'accent' }
     case 'call': return { tag: 'Vote open', tagTone: 'accent' }
     case 'vote': return voteYes === true ? { tag: 'Yes', tagTone: 'ok' } : voteYes === false ? { tag: 'No', tagTone: 'bad' } : { tag: 'Vote', tagTone: 'quiet' }
     case 'close': return { tag: 'Vote closed', tagTone: 'quiet' }
@@ -116,7 +117,9 @@ function itemTag(entry: Entry, count: number, labels: ReadonlyMap<string, string
     case 'done': return { tag: 'Confirmed', tagTone: 'ok' }
     case 'report': return { tag: 'Report', tagTone: 'ok' }
     case 'say':
-      if (entry.objection) return { tag: 'Objection', tagTone: 'warn' }
+      if (entry.objection || entry.stance === 'object') return { tag: 'Objection', tagTone: 'warn' }
+      if (entry.stance === 'challenge') return { tag: 'Challenge', tagTone: 'warn' }
+      if (entry.stance === 'concede') return { tag: 'Conceded', tagTone: 'ok' }
       return {}
     default:
       return { tag: entry.kind.replaceAll('-', ' '), tagTone: 'quiet' }
@@ -346,13 +349,17 @@ export function deterministicRightNow(room: Room, labels: ReadonlyMap<string, st
   }
 
   const replies = room.entries.filter(e => e.kind === 'say' && e.motion === motion.id && e.by !== 'facilitator')
-  const objections = replies.filter(e => e.objection).length
+  const objections = replies.filter(e => e.objection || e.stance === 'object').length
+  const challenges = replies.filter(e => e.stance === 'challenge').length
   const author = personName(room, motion.author)
+  const tension = objections + challenges
   const debateLine = objections > 0
-    ? `${author} proposed ${motionInfo!.label} on ${open.title}. ${replies.length} ${replies.length === 1 ? 'reply' : 'replies'}, ${objections} ${objections === 1 ? 'objection' : 'objections'}.`
-    : replies.length > 0
-      ? `${author} proposed ${motionInfo!.label} on ${open.title}. ${replies.length} ${replies.length === 1 ? 'reply' : 'replies'}, no objections yet.`
-      : `${author} proposed ${motionInfo!.label} on ${open.title}. Waiting for colleagues to respond.`
+    ? `${author} proposed ${motionInfo!.label} on ${open.title}. ${replies.length} ${replies.length === 1 ? 'reply' : 'replies'}, ${objections} ${objections === 1 ? 'objection' : 'objections'}${challenges ? `, ${challenges} ${challenges === 1 ? 'challenge' : 'challenges'}` : ''}.`
+    : tension > 0
+      ? `${author} proposed ${motionInfo!.label} on ${open.title}. ${replies.length} ${replies.length === 1 ? 'reply' : 'replies'}, ${challenges} ${challenges === 1 ? 'challenge' : 'challenges'}.`
+      : replies.length > 0
+        ? `${author} proposed ${motionInfo!.label} on ${open.title}. ${replies.length} ${replies.length === 1 ? 'reply' : 'replies'}, no objections yet.`
+        : `${author} proposed ${motionInfo!.label} on ${open.title}. Waiting for colleagues to respond.`
   return {
     stage: `Topic ${openIndex}/${totalTopics} · Debating`, stageTone: 'accent', topic: topicInfo, motion: motionInfo,
     text: debateLine, settled, totalTopics,

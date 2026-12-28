@@ -123,3 +123,31 @@ test('Conference Room is opt-in through Experimental only, and the host owns the
     setWindowParts([])
   }
 })
+
+test('ConferenceRoomTile renders the integration settings panel only while Conference Room is running', async () => {
+  const hadWindow = Object.hasOwn(globalThis, 'window')
+  const before = hostStore.getState()
+  const room = { id: 'conference-room', name: 'Conference Room', line: 'A place to discuss', experimental: true } as const
+  setWindowParts([{
+    ...fixturePart,
+    manifest: { ...fixturePart.manifest, ...room, screens: [{ id: room.id, label: room.name, line: room.line, keywords: [] }] },
+    screens: fixturePart.screens?.map(screen => ({ ...screen, id: room.id })),
+    settings: () => <div data-test-cr-settings="">Debate settings mounted</div>,
+  }])
+  hostStore.setState({ home: '/fixture', link: 'open', owner: { state: 'live', limits: { images: 0, imageBytes: 0 } }, snapshotReady: true, integrationCatalog: [{ ...room, running: false }], reviewedScreens: [] })
+  readViews(standIns)
+  const mounted = await mountView(() => <ConferenceRoomTile />)
+  try {
+    assert.equal(mounted.container.querySelector('[data-test-cr-settings]'), null)
+    await mounted.change(() => hostStore.setState({ integrationCatalog: [{ ...room, running: true }] }))
+    assert.equal(mounted.container.querySelector('[data-test-cr-settings]')?.textContent, 'Debate settings mounted')
+    await mounted.change(() => hostStore.setState({ integrationCatalog: [{ ...room, running: false }] }))
+    assert.equal(mounted.container.querySelector('[data-test-cr-settings]'), null)
+  } finally {
+    await mounted.unmount()
+    if (!hadWindow) Reflect.deleteProperty(globalThis, 'window')
+    hostStore.setState(before, true)
+    readViews({ 'app/Reveal.tsx': reveal, 'components/ui/switch.tsx': switchModule })
+    setWindowParts([])
+  }
+})

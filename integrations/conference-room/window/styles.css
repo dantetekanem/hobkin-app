@@ -126,6 +126,20 @@
 .cr-app .cr-input-unit > span { color: var(--hb-muted); }
 .cr-app .cr-web-option, .cr-app .cr-candidate-label { display: flex; gap: 9px; align-items: center; cursor: pointer; }
 .cr-app .cr-web-option { padding-top: 12px; border-top: 1px solid var(--hb-border); }
+.cr-app .cr-debate-section { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--hb-border); }
+.cr-app .cr-debate-head { display: flex; align-items: center; gap: 8px; }
+.cr-app .cr-field-label { font-size: 13px; font-weight: 620; }
+.cr-app .cr-segmented { display: flex; flex-wrap: wrap; gap: 3px; padding: 3px; border-radius: 10px; background: var(--hb-tone-2); border: 1px solid var(--hb-border); width: fit-content; max-width: 100%; }
+.cr-app .cr-segmented button { border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--hb-muted); padding: 4px 10px; font-size: 12px; font-weight: 620; }
+.cr-app .cr-segmented button:hover:not(:disabled) { color: var(--hb-text); }
+.cr-app .cr-segmented button[aria-checked='true'] { background: var(--hb-surface-2); border-color: var(--hb-border); color: var(--hb-text); }
+.cr-app .cr-debate-tune { border: 1px solid var(--hb-border); border-radius: 11px; background: var(--hb-tone-2); padding: 8px 10px; }
+.cr-app .cr-debate-tune > summary { cursor: pointer; font-size: 12px; font-weight: 640; color: var(--hb-muted); }
+.cr-app .cr-debate-tune[open] > summary { color: var(--hb-text); margin-bottom: 10px; }
+.cr-app .cr-debate-grid { display: grid; gap: 10px; }
+.cr-app .cr-debate-grid .cr-segmented { background: var(--hb-surface); }
+.cr-app .cr-message-kind[data-stance='challenge'], .cr-app .cr-message-kind[data-stance='object'] { color: var(--hb-warn-fg); font-weight: 640; }
+.cr-app .cr-message-kind[data-stance='concede'] { color: var(--hb-ok-fg); font-weight: 640; }
 .cr-app .cr-web-option svg { color: var(--hb-muted); }
 .cr-app .cr-web-option small, .cr-app .cr-candidate-name small { display: block; color: var(--hb-muted); font-size: 12px; overflow-wrap: anywhere; }
 .cr-app .cr-candidates { display: grid; gap: 7px; }

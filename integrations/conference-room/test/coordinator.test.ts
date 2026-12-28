@@ -18,7 +18,7 @@ function setup(members: RestrictedMember[] = agents) {
     ask:async (_, _s, _p, signal) => { waiting.resolve(); await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), {once:true})); return {text:'{"type":"ack","files":[],"focus":"a"}',model:'provider/model',effort:'medium'} } }
   const access: RestrictedAgents = {list:() => members, subscribe:() => () => {},reserve:async () => group}
   const store = {
-    create: (args: CreateRoom, seats: Seat[]): Room => room = { ...args, members:seats.map(m => ({...m,status:'invited'})), status:'inviting', id:'abc', createdAt:0, revision:0, entries:[], motions:[], notebook:[], done:[] },
+    create: ({ debate: _debate, ...args }: CreateRoom, seats: Seat[]): Room => room = { ...args, members:seats.map(m => ({...m,status:'invited'})), status:'inviting', id:'abc', createdAt:0, revision:0, entries:[], motions:[], notebook:[], done:[] },
     list:() => room ? [room] : [], get:() => room, view:() => room,
     remove:() => { throw Error('Unexpected deletion') },
     owner: (_:string, action:OwnerAction) => { if (action.type === 'cancel') room = {...room,status:'cancelled'}; return room },

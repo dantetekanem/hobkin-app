@@ -176,7 +176,7 @@ test('end-to-end ConferenceBridge + Conference Room tools + high-tier Facilitato
     expect(screen.room?.topics?.every(t => t.status === 'decided')).toBe(true)
     expect(screen.room?.notebook.length).toBe(3)
     expect(screen.room?.report).toContain('Best positions')
-    expect(facilitatorCalls).toBe(2) // agenda + moderate (T1 objection); completion concludes immediately for the mid-tier after-report agent
+    expect(facilitatorCalls).toBe(4) // agenda + moderate on each of the 3 topics under default Strong opinions / active facilitation
     expect(toolCalls.filter(c => c.startsWith('join:'))).toHaveLength(3)
     expect(toolCalls.filter(c => c.startsWith('propose:'))).toHaveLength(3)
     expect(toolCalls.filter(c => c.startsWith('vote:'))).toHaveLength(9)

@@ -4,10 +4,22 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ConferenceAgents, ConferenceMember, ConferenceReportBrief, ConferenceTurnResult, HostPart } from '#host/integration-contract.ts'
 import type { CreateRoom, OwnerAction, Room, Screen } from '../contract.ts'
+import type { DebateConfigPatch } from '../debate-config.ts'
 import host from '../host.ts'
 import manifest from '../integration.ts'
 import { Journal } from '../journal.ts'
 import { afterReportBrief, readAgenda } from '../moderator.ts'
+
+/** Minimal single-pass debate policy matching pre-steering conferences, used by compact baseline tests. */
+const compactDebate: DebateConfigPatch = {
+  posture: 'collaborative',
+  discussionRounds: 0,
+  maxRevisions: 1,
+  counterProposals: 'off',
+  rubberStampCheck: 'off',
+  facilitatorActivism: 'light',
+  votingThreshold: 'supermajority',
+}
 
 const ids = ['a1111111', 'b2222222', 'c3333333', 'd4444444'] as const
 const [cost, law, maps, plan] = ids
@@ -124,7 +136,7 @@ test('four agents settle three topics with their own tools: notes, an objection,
       if (stage === 'Vote' && id === maps) return void await world.call(id, 'vote', { motion: 'P3', yes: false, reason: 'Still too far.' })
       return 'default'
     },
-  })
+  }, { debate: compactDebate })
   const room = await world.until(r => r.status === 'completed')
   expect(room.topics?.map(t => [t.id, t.title, t.status])).toEqual([['T1', 'Eligibility', 'decided'], ['T2', 'Shortlist', 'decided'], ['T3', 'Timeline', 'decided']])
   expect(room.motions.map(m => [m.id, m.status, m.author])).toEqual([['P1', 'approved', law], ['P2', 'superseded', cost], ['P3', 'approved', cost], ['P4', 'approved', plan]])
@@ -190,7 +202,7 @@ test('objections that never end get one answer and a vote, not a loop', async ()
       if (stage === 'Challenge') return void await world.call(id, 'say', { motion: proposal!.id, text: 'Never.', objection: true })
       return void await world.call(id, 'propose', { topic, text: `Better ${proposal!.id}`, rationale: `After ${proposal!.id}`, revises: proposal!.id })
     },
-  })
+  }, { debate: compactDebate })
   const room = await world.until(r => r.status === 'completed')
   expect(room.motions).toHaveLength(6)
   for (const topic of ['T1', 'T2', 'T3']) expect(room.motions.filter(m => m.topic === topic).map(m => m.status)).toEqual(['superseded', 'approved'])
@@ -207,7 +219,7 @@ test('an author may stand firm, the Facilitator may go straight to the vote, and
       return 'default'
     },
     facilitate: (task, _prompt, count) => task === 'moderate' && count ? '{"action":"call_vote","note":"The points repeat."}' : undefined,
-  })
+  }, { debate: compactDebate })
   const room = await world.until(r => r.status === 'completed')
   expect(room.motions.map(m => m.status)).toEqual(['rejected', 'approved', 'approved'])
   expect(room.entries.filter(e => e.text === `${law} stands by P1`)).toHaveLength(1)

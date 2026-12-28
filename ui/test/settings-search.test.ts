@@ -13,8 +13,8 @@ test('empty query shows all blocks across all categories without auto-expanding 
   assert.equal(result.expandSubscriptions, false)
 })
 
-test('Finder locates Conference Room by name or Experimental category', () => {
-  for (const query of ['conference room', 'experimental', 'experimental feature']) {
+test('Finder locates Conference Room by name, debate posture, or Experimental category', () => {
+  for (const query of ['conference room', 'experimental', 'experimental feature', 'strong opinions', 'adversarial', 'counter-proposals']) {
     const result = searchSettings(query)
     assert.equal(result.orderedBlockIds[0], 'conference-room')
     assert.equal(result.categoryMatchCounts.experimental, 1)

@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { control, currentScreen, openAgent } from '../client.ts'
 import { proposalLabels, type Entry, type LiveSummary, type Motion, type OwnerAction, type Room } from '../contract.ts'
+import { postureLabel, STANCE_LABELS, votingRuleBadge } from '../debate-config.ts'
 import { discussion } from '../discussion.ts'
 import { hasAgenda, hasOwnerReport, topicProgress } from './agenda.ts'
 import { LiveSummaryPanel } from './LiveSummary.tsx'
@@ -71,10 +72,13 @@ function Conversation({ room, messages, labels, person, proposal, topic, jumpRef
     // Name the topic where the discussion moves to it, not on every message.
     const about = entry.topic !== messages[index - 1]?.topic ? room.topics?.find(item => item.id === entry.topic) : undefined
     const author = person(entry.by)
+    const stanceLabel = entry.kind === 'say'
+      ? (entry.stance && entry.stance !== 'support' ? STANCE_LABELS[entry.stance] : entry.objection ? 'Objection' : undefined)
+      : entry.kind === 'floor' ? 'Floor' : named(entry.kind)
     return <li key={entry.id} id={`cr-entry-${entry.id}`} className="cr-message" tabIndex={-1}>
       <Avatar name={author} id={members.get(entry.by)?.id}/>
       <div className="cr-message-main">
-        <div className="cr-message-meta"><strong>{author}</strong>{entry.kind !== 'say' ? <span className="cr-message-kind">{named(entry.kind)}</span> : entry.objection && <span className="cr-message-kind">Objection</span>}<time title={shortDate.format(entry.at)} dateTime={dateTime(entry.at)}>{clockTime.format(entry.at)}</time></div>
+        <div className="cr-message-meta"><strong>{author}</strong>{stanceLabel && <span className="cr-message-kind" data-stance={entry.stance}>{stanceLabel}</span>}<time title={shortDate.format(entry.at)} dateTime={dateTime(entry.at)}>{clockTime.format(entry.at)}</time></div>
         {about && <button type="button" className="cr-ref cr-message-topic" onClick={() => topic(about.id)}><Icon name="topics"/>{about.title}</button>}
         {parent && <div className="cr-thread"><Icon name="thread"/><button type="button" className="cr-link" onClick={() => jumpTo(parent.id)}><strong>Reply to {person(parent.by)}</strong><span>{parent.text}</span></button></div>}
         <p className="cr-prose">{entry.text}</p>
@@ -293,6 +297,7 @@ export function RoomView({ room, liveSummary, connected, back, requestDelete, pr
       </div>
       <div className="cr-room-facts">
         <span><Icon name="clock"/> {room.minutes} min {room.deadline && !isArchived(room.status) && !expired ? <>· ends <time dateTime={dateTime(room.deadline)}>{clockTime.format(room.deadline)}</time></> : null}</span>
+        {room.debate && <span><Icon name="chat"/> {postureLabel(room.debate.posture)} · {votingRuleBadge(room.debate.votingThreshold)}</span>}
         {agenda && room.isolated && <span><Icon name="notebook"/> {room.prepared ? 'Completed research' : 'Fresh research'}</span>}
         {agenda && room.reportOnly && <span><Icon name="proposal"/> Report only</span>}
         {isArchived(room.status) && <span><Icon name="archive"/> {shortDate.format(room.createdAt)} · Read only</span>}

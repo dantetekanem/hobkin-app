@@ -1,5 +1,6 @@
 import { Type } from 'typebox'
 import type { IntegrationManifest } from '#shared/integration/manifest.ts'
+import { debateConfigPatchSchema, updateSettingsArgsSchema } from './debate-config.ts'
 import { line, object } from './protocol.ts'
 
 export const minutes = Type.Integer({ minimum: 1, maximum: 525600 })
@@ -7,6 +8,7 @@ const id = line(128)
 export const invitationFields = {
   reportOnly:Type.Optional(Type.Boolean()),
   outputs:Type.Optional(Type.Array(line(400),{minItems:1,maxItems:20,uniqueItems:true})),
+  debate: Type.Optional(debateConfigPatchSchema),
   title: line(160), goal: line(2000),
   invites: Type.Array(object({ id, role: line(120), agenda: line(1600) }), { minItems: 3, maxItems: 10 }),
 }
@@ -31,6 +33,14 @@ export default {
     'conference-room.create': {
       description: 'Invite the selected local agents to a live discussion.', runs: 'host', privateWindow: true,
       args: object({ ...invitationFields, project: Type.String({ maxLength: 4096 }), minutes, web: Type.Boolean() }),
+    },
+    'conference-room.settings': {
+      description: 'Read saved default debate settings for Conference Room.', runs: 'host', privateWindow: true,
+      args: object({}),
+    },
+    'conference-room.update-settings': {
+      description: 'Update saved default debate settings for Conference Room.', runs: 'host', privateWindow: true,
+      args: updateSettingsArgsSchema,
     },
     'conference-room.delete': {
       description: 'Permanently delete one confirmed, finished conference.', runs: 'host', privateWindow: true,

@@ -1,6 +1,7 @@
 import { Type, type TSchema } from 'typebox'
 import { defineTool, type AgentTool, type SwarmCandidate, type ToolRun } from '#host/integration-contract.ts'
 import type { Room, SeatAction, SwarmProposal, SwarmProposalInput } from './contract.ts'
+import { debateConfigPatchSchema, debateStanceSchema } from './debate-config.ts'
 import { discussion } from './discussion.ts'
 import { currentTopic } from './journal-domain.ts'
 import { invitationFields, minutes } from './integration.ts'
@@ -43,12 +44,13 @@ export function summary(view: Room, id: string) {
   const open = view.motions.find(m => m.status === 'open' || m.status === 'voting')
   return {
     room: view.id, title: view.title, goal: view.goal, status: view.status, ...(view.deadline && { ends: new Date(view.deadline).toISOString() }),
+    ...(view.debate && { debate: view.debate }),
     requiredOutputs: view.outputs, you: name(id), currentTopic: currentTopic(view)?.id,
     members: view.members.map(m => ({ name: m.name, role: m.role, status: m.status, opening: cut(m.opening, 600) || undefined })),
     topics: (view.topics ?? []).map(t => ({ id: t.id, title: t.title, lead: name(t.owner), status: t.status, decide: t.summary, outcome: t.outcome })),
-    ...(open && { proposal: { id: open.id, topic: open.topic, by: name(open.author), status: open.status, text: open.text, rationale: open.rationale, evidence: open.evidence } }),
+    ...(open && { proposal: { id: open.id, topic: open.topic, by: name(open.author), kind: open.kind ?? 'proposal', status: open.status, text: open.text, rationale: open.rationale, evidence: open.evidence } }),
     votes: view.motions.filter(m => m.votes.length).map(m => ({ proposal: m.id, result: m.status, yes: m.votes.filter(v => v.yes).length, no: m.votes.filter(v => !v.yes).length })),
-    messages: discussion(view).slice(-20).map(e => ({ id: e.id, by: name(e.by), kind: e.kind, topic: e.topic, proposal: e.motion, objection: e.objection || undefined, text: cut(e.text) })),
+    messages: discussion(view).slice(-20).map(e => ({ id: e.id, by: name(e.by), kind: e.kind, topic: e.topic, proposal: e.motion, ...(e.replyTo && { replyTo: e.replyTo }), ...(e.stance && { stance: e.stance }), objection: e.objection || undefined, text: cut(e.text) })),
     notebook: view.notebook.slice(-30).map(n => ({ by: name(n.by), label: n.label, text: n.text, source: n.source || undefined })),
   }
 }
@@ -77,32 +79,36 @@ export function participantTools(floor: () => Floor): AgentTool<any>[] {
     }),
     tool({
       name: 'say',
-      description: 'Post an argument, challenge, defense or answer in the Conference Room you joined. Name the open proposal as motion when you talk about it. Set objection to true when you would vote against its wording.',
+      description: 'Post an argument, challenge, defense, concession or answer in the Conference Room you joined. Name the open proposal as motion when you talk about it. Set stance to "challenge" to dispute an assumption, framing, tradeoff or colleague even when your own role conditions are met; "object" when you would vote against the wording (also sets objection: true); "concede" when a colleague’s evidence or reasoning changed your mind; or "support" when you back the thesis. Use replyTo with a message ID to address a colleague directly.',
       parameters: object({
         room, text: line(6000), topic: Type.Optional(topic), motion: Type.Optional(motion),
-        replyTo: Type.Optional(Type.String({ minLength: 1, maxLength: 128, description: 'The ID of the message you answer, from conference_room_read.' })), objection: Type.Optional(Type.Boolean()),
+        replyTo: Type.Optional(Type.String({ minLength: 1, maxLength: 128, description: 'The ID of the message you answer, from conference_room_read or your brief.' })),
+        stance: Type.Optional(debateStanceSchema),
+        objection: Type.Optional(Type.Boolean()),
       }),
-      execute({ room, text, topic, motion, replyTo, objection }, run) {
+      execute({ room, text, topic, motion, replyTo, stance, objection }, run) {
         const by = speaker(run)
         const view = floor().read(room, by)
         const about = topic === undefined ? undefined : topicId(view, topic)
         // A message on the topic being debated is about its open proposal, named or not.
         const open = view.motions.find(m => (m.status === 'open' || m.status === 'voting') && (!about || m.topic === about))
         const on = motion === undefined ? open?.id : motionId(view, motion)
-        floor().act(room, by, { type: 'say', text, topic: on ? undefined : about, motion: on, replyTo, objection })
-        return `Posted${on ? ` on ${on}${objection ? ' as an objection' : ''}` : ''}.`
+        floor().act(room, by, { type: 'say', text, topic: on ? undefined : about, motion: on, replyTo, stance, objection })
+        const label = stance === 'object' || objection ? ' as an objection' : stance === 'challenge' ? ' as a challenge' : stance === 'concede' ? ' (conceded)' : ''
+        return `Posted${on ? ` on ${on}${label}` : label}.`
       },
     }),
     tool({
       name: 'propose',
-      description: 'Put one concrete decision to the Conference Room on its open topic. To improve your own open proposal, pass its ID as revises with the full new wording and what changed.',
+      description: 'Put one concrete decision to the Conference Room on its open topic. To improve your own open proposal, pass its ID as revises with the full new wording and what changed. Pass counter: true when moving an alternative after the previous proposal was rejected.',
       parameters: object({
         room, topic, text: line(10000), rationale: line(4000), evidence: Type.Optional(Type.Array(line(600), { maxItems: 20 })), revises: Type.Optional(motion),
+        counter: Type.Optional(Type.Boolean()),
       }),
-      execute({ room, topic, text, rationale, evidence = [], revises }, run) {
+      execute({ room, topic, text, rationale, evidence = [], revises, counter }, run) {
         const by = speaker(run)
         const view = floor().read(room, by)
-        const { motions } = floor().act(room, by, { type: 'propose', topic: topicId(view, topic), text, rationale, evidence, parents: revises === undefined ? [] : [motionId(view, revises)] })
+        const { motions } = floor().act(room, by, { type: 'propose', topic: topicId(view, topic), text, rationale, evidence, parents: revises === undefined ? [] : [motionId(view, revises)], ...(counter ? { counter: true } : {}) })
         return `Your proposal is ${motions.at(-1)!.id}. It is in the room.`
       },
     }),
@@ -183,6 +189,7 @@ export function swarmTools(desk: () => SwarmDesk): AgentTool<any>[] {
       description: 'Propose a conference between 3–10 finished subagents of one swarm, with an individual role and agenda for each. Call conference_room_list_swarm first and use its keys. Every participant must be restorable, or nothing is proposed. The user sees the proposal in Conference Room with the work each agent did. No agent comes back and no room opens until the user approves it there. List each separate deliverable in outputs. Pass project, an absolute folder, only when the discussion is about its files. Default 180 minutes.',
       parameters: object({
         title: invitationFields.title, goal: invitationFields.goal, outputs: invitationFields.outputs, reportOnly: invitationFields.reportOnly,
+        debate: Type.Optional(debateConfigPatchSchema),
         minutes: Type.Optional(minutes), project: Type.Optional(Type.String({ maxLength: 4096 })), agent: lead,
         participants: Type.Array(object({ key: line(400), role: line(120), agenda: line(1600) }), { minItems: 3, maxItems: 10 }),
       }),

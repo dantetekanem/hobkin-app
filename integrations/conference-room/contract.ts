@@ -1,3 +1,5 @@
+import type { DebateConfig, DebateConfigPatch, DebateStance } from './debate-config.ts'
+
 /** Plain JSON shared by the native window, journal and coordinator. Times are Unix milliseconds. */
 export interface Candidate {
   id: string
@@ -24,8 +26,18 @@ export interface ResearchPolicy {
   /** Host-derived: agents keep their own chats and tools, and every contribution is one of their tool calls. */
   tools?: boolean
   outputs?: string[]
+  /** Resolved debate steering rules stored on the room, or a partial patch supplied at creation. */
+  debate?: DebateConfig
 }
-export interface CreateRoom extends ResearchPolicy { title: string; goal: string; project: string; minutes: number; invites: Invite[]; web: boolean }
+export interface CreateRoom extends Omit<ResearchPolicy, 'debate'> {
+  title: string
+  goal: string
+  project: string
+  minutes: number
+  invites: Invite[]
+  web: boolean
+  debate?: DebateConfigPatch
+}
 export interface Concern { question: string; position: string; evidence: string[]; challenge: string; change: string }
 export interface Dossier { findings: string; concerns: Concern[]; inspected?: number }
 export interface Grouping { title: string; owner: string; concerns: string[] }
@@ -36,6 +48,8 @@ export interface Topic extends Grouping {
   status: 'open' | 'decided' | 'rejected' | 'resolved' | 'blocked' | 'deferred'
   outcome?: string
   evidence?: string[]
+  /** True once a rejected topic has already been reopened for its single counter-proposal pass. */
+  counterUsed?: boolean
 }
 export interface Review { by: string; approved: boolean; text: string }
 export type Seat = Candidate & Invite
@@ -58,6 +72,12 @@ export interface Entry {
   motion?: string
   topic?: string
   objection?: boolean
+  /** Explicit debate stance on a live `say` message. */
+  stance?: DebateStance
+  /** Speakers targeted by a Facilitator `floor` round, or metadata for pause/resume replay. */
+  speakers?: string[]
+  /** Distinguishes floor rounds: normal peer clash, anti-rubber-stamp pressure test, or counter-proposal pitch. */
+  floorKind?: 'clash' | 'rubber-stamp' | 'counter-pitch'
   /** A volunteered step, not a command or proof of execution. Only on a final confirmation. */
   next?: string
 }
@@ -72,6 +92,8 @@ export interface Motion {
   evidence: string[]
   challenger: string
   topic?: string
+  /** Distinguishes an owner proposal from a challenger's counter-proposal after rejection. */
+  kind?: 'proposal' | 'counter'
   status: 'open' | 'voting' | 'approved' | 'rejected' | 'superseded' | 'withdrawn' | 'deferred'
   votes: Ballot[]
 }
@@ -117,8 +139,8 @@ export type SeatAction =
   | { type: 'observation'; topic: string; status: 'resolved' | 'blocked'; text: string; evidence: string[] }
   | { type: 'draft'; summary: string; body: string }
   | { type: 'review'; approved: boolean; text: string }
-  | { type: 'say'; text: string; replyTo?: string; motion?: string; topic?: string; objection?: boolean }
-  | { type: 'propose'; topic?: string; text: string; rationale: string; evidence: string[]; parents?: string[] }
+  | { type: 'say'; text: string; replyTo?: string; motion?: string; topic?: string; objection?: boolean; stance?: DebateStance }
+  | { type: 'propose'; topic?: string; text: string; rationale: string; evidence: string[]; parents?: string[]; counter?: boolean }
   | { type: 'withdraw' | 'call'; motion: string }
   | { type: 'vote'; motion: string; yes: boolean; reason: string }
   | { type: 'note'; text: string; label: Exclude<Classification, 'verified'>; source: string }
@@ -136,6 +158,8 @@ export type SystemAction =
   /** The Facilitator keeps order in a room that uses tools. It never proposes, objects or votes. */
   | { type: 'facilitator_organize'; topics: (Grouping & { summary: string })[] }
   | { type: 'facilitator_note'; text: string; topic?: string; motion?: string }
+  | { type: 'facilitator_floor'; topic: string; motion: string; speakers: string[]; floorKind: 'clash' | 'rubber-stamp' | 'counter-pitch'; text: string }
+  | { type: 'facilitator_reopen_counter'; topic: string; owner: string; text: string }
   | { type: 'facilitator_call_vote'; motion: string; text: string }
   /** Counts the ballots in hand when an agent never cast one. A missing ballot is not a yes. */
   | { type: 'facilitator_close_vote'; motion: string }
@@ -167,6 +191,7 @@ export interface SwarmProposal {
   reportOnly: boolean
   minutes: number
   project: string
+  debate?: DebateConfigPatch
   createdAt: number
   status: 'pending' | 'approved' | 'dismissed'
   roomId?: string
@@ -180,6 +205,7 @@ export interface SwarmProposalInput {
   reportOnly?: boolean
   minutes?: number
   project?: string
+  debate?: DebateConfigPatch
   participants: { key: string; role: string; agenda: string }[]
 }
 export interface SwarmApproval { proposalId: string; roomId: string; agents: { key: string; id: string; name: string }[] }
@@ -204,6 +230,8 @@ export interface Screen {
   rooms: RoomHeader[]
   /** Only the ones waiting for the user. */
   proposals?: SwarmProposal[]
+  /** Saved default debate settings for new conferences. */
+  settings?: DebateConfig
   room?: Room
   /** Compact live sidebar summary for the selected room, when available. */
   liveSummary?: LiveSummary
@@ -223,7 +251,8 @@ export function proposalLabels(motions: readonly Motion[]) {
     const parents = m.parents.flatMap(id => revisions.get(id) ?? [])
     const number = parents[0]?.number ?? ++count
     const version = 1 + Math.max(0, ...parents.map(p => p.version))
-    labels.set(m.id, `Proposal ${number}${version > 1 ? ` · revision ${version}` : ''}`)
+    const kind = m.kind === 'counter' ? 'Counter-proposal' : 'Proposal'
+    labels.set(m.id, `${kind} ${number}${version > 1 ? ` · revision ${version}` : ''}`)
     if (m.status !== 'approved') revisions.set(m.id, { number, version })
   }
   return labels
