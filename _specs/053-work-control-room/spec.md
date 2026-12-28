@@ -5,7 +5,7 @@
   "kind": "work",
   "status": "doing",
   "depends": ["032-change-review", "049-yolo-mode", "050-tla-proofs", "052-ten-times-lighter"],
-  "updated": "2026-12-15"
+  "updated": "2026-12-28"
 }
 ---
 # Work as a control room: numbers, a project page, a trail, a workload, and approval at a glance
@@ -66,7 +66,7 @@ Workload
   - changes a day: a cap on work runs started in a local day, or no cap;
   - tokens a day: any whole number of millions from 1 up, not only 10 to 200;
   - hours: always, or a window of local time outside which nothing new starts;
-  - ship first: the number of finished changes waiting on one project at which new work on that project is held, and whether the rule is on;
+  - ship first: the number of finished changes waiting on one project at which new work on that project is held, and whether the rule is on. Since 2026-12-28 it does not hold what gets a project YOLO mode works on to land its changes by itself, since behind a pile nothing can land from neither would ever move (`106-self-improvement`);
   - whether Hobkin scores finished changes by itself (`reviewOnFinish`);
   - which pull requests get an AI review by themselves: mine, those waiting for my review, or none.
 - Each is kept in `<home>/work/mode.json` beside the settings there now, set through one host command, `work.workload` (agents and tokens a day keep `work.agents` and `work.tokens`), and enforced in `planOf` with the forecast agreeing.

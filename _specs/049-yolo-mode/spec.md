@@ -5,7 +5,7 @@
   "kind": "work",
   "status": "doing",
   "depends": ["011-work", "020-settings", "032-change-review"],
-  "updated": "2026-11-29"
+  "updated": "2026-12-28"
 }
 ---
 # Classified reviews and YOLO mode
@@ -103,13 +103,24 @@ Every review Hobkin runs on a finished change, on any project, scores it from 1 
 - Models are the other part of readiness, and they land by the verified proof lane (`050-tla-proofs`), which asks nothing of YOLO mode.
 - Still the user's: a readiness branch its review rates under their rate or a floor, one that touches a path that always asks (a deploy file, CI, a secret), and each step only they can take.
 
+### Hobkin checks the bar itself, and its own improvements land by their rating (2026-12-28)
+
+- The user, 2026-12-28: "yolo mode on hobkin is not getting it self ready for yolo itself by merging safe improvements that increase the ratings, which should be done by design as there are many checks available."
+- `106-self-improvement` holds the design, and the rest of this section is what it changes here.
+- `tests`, and `rollback` on a project that deploys nothing, are Hobkin's own check of the default branch wherever it can run the project's suite (`work/bar.mjs`). There a project can be ready with no readiness run at all, and a suite that fails holds it whatever a run said. Everywhere else the run's record stands, as before.
+- A readiness run records the parts it finished, one or several at a time, and a part it does not send stays as it was. A part that only says what is missing is still refused.
+- While YOLO mode is on for a project, a branch its readiness set a part up on stays a local branch and lands by its rating. It is pushed and opened as a pull request only once it is rated and what still holds it is the user's to decide. With YOLO mode off it is offered at once, as before.
+- What the section above says of readiness work holds for all the work Hobkin files to improve a project, the areas of its safety net and what raises its ratings included (`isImprovementWork`, which was `isReadinessWork`).
+- A change held only by what its own agent can put right goes back to that agent, twice at most, and what lands is the very commit the project's suite passed on.
+- The readiness work starts once more by itself where nobody looked at the project's monitoring and that keeps every change under its floor. Held for no progress, it starts afresh once when its directions changed.
+
 ## Out of scope
 
 - ~~Merging a PR by itself. PRs keep the user's yes, and `043-merges-and-deploys` holds the rules for when GitHub is ready.~~ Replaced by the user on 2026-11-23: a change of Hobkin's own that waits on its pull request merges by the rating rules, once the switch in the code is on. A pull request someone else opened always keeps the user's yes.
 - Changing the land-offer bar, Change Review's levels, or how a card's "Review again" works.
 - A deploy run by Hobkin's code, and a rollback by itself.
-- Expiring a project's readiness. The user asks for a new check by retrying the readiness item.
-- Starting a readiness check by itself to confirm a step the user marked done, or to redo a part a record from before this change found missing. The user presses Check again.
+- Expiring a project's readiness. The user asks for a new check by retrying the readiness item. Since 2026-12-28 Hobkin runs its own check of the tests and the way back again as the default branch moves (`106-self-improvement`).
+- Starting a readiness check by itself to confirm a step the user marked done, or to redo a part a record from before this change found missing. The user presses Check again. Since 2026-12-28 it starts once more by itself where nobody looked at the project's monitoring (`106-self-improvement`).
 - ~~Scores computed by Change Review from its own facts.~~ Since 2026-11-23 every change review answers the user's five questions itself (`058-review-turns-and-ratings`). YOLO mode still reads Hobkin's own scored run.
 
 ## Acceptance
@@ -127,10 +138,10 @@ Every review Hobkin runs on a finished change, on any project, scores it from 1 
 - A11. Only the window turns YOLO mode on or off or sets its rate. Hobkin's `client` tool refuses `work.yolo`, no `hobkin work` command changes it, and a rate outside 6 to 10 is refused.
 - A12. The YOLO page shows YOLO mode's switch and rate, how many projects are ready, and on each project, in this order: whether changes merge there by themselves and whether it deploys, each with a state and the exact reason, and one button that moves it; the changes waiting with their rate against the user's; what merged by itself by day with how each deploy held; and the readiness parts still to set up in two groups, each with its state in words and its PR link, Action Item or card, with the parts in place named in one line. Its status lines and buttons keep their place as Hobkin reports. It never says "not ready". With no host it shows sample data.
 - A13. With YOLO mode on, a finished branch on a ready project gets its review by itself, and one on a project that is not ready does not.
-- A14. A readiness record says every part: in place, not applicable with a reason (monitoring only), on a branch with how and proof, or with one step for the user. A record that leaves a part out, or says it is only missing, is refused and files nothing. A ready project with no deploy path merges a change by itself and deploys nothing.
+- A14. A readiness record says every part: in place, not applicable with a reason (monitoring only), on a branch with how and proof, or with one step for the user. A record that says a part is only missing is refused and files nothing, and since 2026-12-28 one may hold only the parts the run finished (`106-self-improvement` A11). A ready project with no deploy path merges a change by itself and deploys nothing.
 - A15. A change whose `visibility` is under 7 never merges by itself, whatever its average.
 - A16. After a deploy of a change YOLO mode merged, what the monitoring showed for errors, slow queries and latency over 30 minutes is written to the ledger and said in Chat. A regression is said as critical at once, its fix is filed, and the project stops merging by itself until its readiness is checked again.
-- A17. Each branch a readiness run records becomes one feature item with a description, pushed and opened as a PR by Hobkin, and parts on the same branch share that PR. Each step only the user can take becomes one Action Item, shared by the parts that wait on it. Each part then reads as done, in a PR (with its link), waiting on the user (with the Action Item), in progress, or to do.
+- A17. Each branch a readiness run records becomes one feature item with a description, pushed and opened as a PR by Hobkin, and parts on the same branch share that PR. Since 2026-12-28 that is at once only with YOLO mode off: with it on, the branch lands by its rating and becomes a PR once it is left to the user (`106-self-improvement` A7). Each step only the user can take becomes one Action Item, shared by the parts that wait on it. Each part then reads as done, in a PR (with its link), waiting on the user (with the Action Item), in progress, or to do.
 - A18. A branch whose PR does not open from the readiness run waits on its card and says why, and the owner's next survey tries once more. The readiness work's own branch, waiting for the user's yes, is opened as a PR by the owner's survey.
 - A19. rpsleague's record (tests, slow queries, performance, logs and rollback in place on its readiness branch; error tracking, alerts and deploy missing; its state machines look never finished) keeps that branch's parts in its PR until the user merges it, and then the project is ready, with error tracking, alerts, deploy and models shown as improvements.
 - A20. With YOLO mode on, Reports holds one report on each project, listed as `work.<project>.yolo`. It says the project is ready, or what holds it and what Hobkin is doing about it, and never "not ready". It gives the plan, each change waiting with its kind and rate against the user's rate and why the others ask, and what merged by itself grouped by day with its deploy and what the monitoring showed. It is written after the owner's pass and after a deploy's reading, never twice with the same words, and a new version replaces the last. With YOLO mode off none is written. The YOLO page opens a project's report.
@@ -147,6 +158,8 @@ Every review Hobkin runs on a finished change, on any project, scores it from 1 
 ## Proof
 
 Bounded default score-floor model: `_specs/tla/review/YoloScores.tla` and `_specs/tla/review/YoloScores.cfg` (A2 and A15, `Review`, `FloorSafety`, `EvidenceSafety`). The model assumes the default floors and valid scores, explores the adjacent values on either side of each floor, and does not model configurable floors, the general rate or merge eligibility. The shared boundaries with 032-change-review, 043-merges-and-deploys and 063-yolo-settings-and-grades still need joint proof; visual and live deployment evidence remains separate.
+
+Model of a switch turned off in the middle of a pass: `_specs/tla/work/YoloBatchSwitch.tla` and its `.cfg` (`NoStartAfterOff`). Two changes wait on two projects, and YOLO mode's main switch or Work mode goes off at any moment from the first merge until the second would start. That second merge, local or on the code host, never starts with either one off. What lands, what goes back to its agent and what is filed next is `_specs/tla/work/SelfImprovement.tla` (`106-self-improvement`).
 
 - A1. `hobkin/test/cli-work-classified.test.mjs` › "a review's scores are kept only when they are whole, evidenced and pinned to a commit" and › "only the item's review run records scores"
 - A2. `hobkin/test/cli-work-classified.test.mjs` › "the general rate is the average cut to one decimal, and a floor holds a change whatever its average"
@@ -174,7 +187,7 @@ Bounded default score-floor model: `_specs/tla/review/YoloScores.tla` and `_spec
 - A24. `hobkin/test/cli-work-yolo-projects.test.mjs` › "a home that never set a project's switch keeps every project as before, and a project chosen once the switches are set starts off" and › "a project turned off is never made ready, reviewed or merged by YOLO mode, and its changes wait for the user"; `host/test/work-yolo-project.test.ts` › "only the window turns YOLO mode on or off on one project, and every other project keeps its switch"; `ui/test/work-yolo-switches.test.ts`, every test in it; check: still renders of the page with one project off, all off and the main switch off (2026-11-23), then the live window.
 - A25. `hobkin/test/cli-work-yolo-pr.test.mjs` › "a pull request of Hobkin's own that meets every rule merges by itself on the code host, pinned to its scored commit, and its deploy is handed on", › "a pull request whose checks have not all passed at its commit keeps asking and says which, and one that cannot be read keeps asking too", › "a pull request that moved, is a draft, needs an approval, conflicts or will not merge keeps asking with that reason" and › "a pull request someone else opened, or from another repository, is never merged by YOLO mode"; `hobkin/test/cli-work-yolo-pr-off.test.mjs`, the test in it; check: an independent agent's scenarios against a stand-in for `gh`, three passes (2026-11-23), the last 34 of 37 with the three that differ being expectations of its own that the fixes made out of date. Never tried against a real code host.
 - A26. `hobkin/test/cli-work-yolo-pr.test.mjs`, the tests of a merge call that queued, of a merge read back in the same pass and of the user's own merge from the card; `hobkin/test/cli-work-done.test.mjs` › the test of Merge PR asking to merge only the pull request open on the item's branch.
-- A27. `packages/hobkin/test/cli-yolo-readiness-work.test.mjs` › "the branch a readiness run set tests up on merges by its rating while its project is still getting ready, and then the project is ready" and › "readiness work under the user's rate or a floor still asks, like any change"; `packages/hobkin/test/cli-yolo-change-rules.test.mjs` › "readiness work is weighed by its rating: its project not being ready yet and its filing as a feature do not hold it, and every other rule does".
+- A27. `packages/hobkin/test/cli-yolo-readiness-work.test.mjs` › "the branch a readiness run set tests up on merges by its rating while its project is still getting ready, and then the project is ready" and › "readiness work under the user's rate or a floor does not merge, like any change"; `packages/hobkin/test/cli-yolo-change-rules.test.mjs` › "readiness work is weighed by its rating: its project not being ready yet and its filing as a feature do not hold it, and every other rule does".
 - A28. `packages/hobkin/test/cli-yolo-readiness-work.test.mjs` › "any other change waits for the project to be ready, and no key a run gives an item makes it readiness work" and › "a run cannot give its item another key, so it cannot name itself the readiness work".
 - A29. `packages/hobkin/test/cli-yolo-readiness-work.test.mjs`, the first test's unrated change; `host/test/review-starts-by-itself.test.ts` › "a project still getting ready has only its own readiness work rated by itself". No real review was run.
 

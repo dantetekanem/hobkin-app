@@ -5,7 +5,7 @@
   "kind": "work",
   "status": "doing",
   "depends": ["049-yolo-mode", "050-tla-proofs", "063-yolo-settings-and-grades", "097-build-pulse", "098-check-evidence"],
-  "updated": "2026-12-12"
+  "updated": "2026-12-28"
 }
 ---
 # Safety work: a project that is not ready builds its own net
@@ -16,7 +16,7 @@ A project that is not ready for changes to merge by themselves does not have to 
 
 The user, 2026-12-11: "i also just thought that work mode in the case of not being ready, can still start working, producing TLA+ and tests to cover everything, so work mode can start working right away in building itself safe to build more" and "that would be automerge, btw, no deploy".
 
-Nothing is filed until the user says `hobkin work safety on`, for all of Work or for one project, and until then a branch of tests alone waits for the user's yes, as before.
+Nothing is filed until the user says `hobkin work safety on`, for all of Work or for one project, and until then a branch of tests alone waits for the user's yes, as before. Since 2026-12-28 YOLO mode on for a project is that yes too, unless the user said `on` or `off` themselves (`106-self-improvement`).
 
 ## Decisions
 
@@ -57,6 +57,7 @@ Nothing is filed until the user says `hobkin work safety on`, for all of Work or
 ### The switch
 
 - `hobkin work safety [off | on] [--project slug]`, kept like `build` and `checks` (`work/build-settings.mjs`): a project's own choice, else Work's, else `off`.
+- Since 2026-12-28 (`106-self-improvement`) a project where the user chose neither follows YOLO mode: safety work is on there while YOLO mode is on for it, and an area is then filed only while Work mode runs. The user's own `on` or `off` still wins, for the project or for all of Work, and the command says which of the two it goes by.
 - Turning it on files the work at once, and says on which projects.
 - Turning it off files nothing more. An item already in the queue stays there for the user to say no to, like any item.
 - It is no YOLO setting. YOLO mode's switches, its rate and rules and every readiness record stay exactly as they are (`049-yolo-mode`: the user starts a readiness check; `063-yolo-settings-and-grades` A4: only the window writes a YOLO setting).
@@ -100,7 +101,7 @@ Nothing is filed until the user says `hobkin work safety on`, for all of Work or
 - A4. Hobkin runs the tests of a pull request of tests alone at its head before its host is asked to merge it, and a test that fails there keeps it unmerged.
 - A5. A changed test in a package whose scripts run `bun test` and not Node's runner is run with Bun at the commit that would land, with the timeout its script names. It counts only when Bun's summary counts a test that passed and none that failed. A package that runs neither runner keeps the change waiting, and so does a machine with no Bun, each saying so.
 - A6. Where the user's checks setting is `once`, a test file or a type check that a clean checkout already passed for the tree of the commit that would land is not run again, and each run the lane makes is kept with source `lane`. With `again`, everything runs.
-- A7. Safety work is off until the user says on, for all of Work or one project, and a project's own choice wins.
+- A7. Safety work is off until the user says on, for all of Work or one project, and a project's own choice wins. Since 2026-12-28, where they chose neither, it follows YOLO mode (`106-self-improvement`).
 - A8. With safety work on, a survey files one area for a code project that is not ready, as a chore of low impact and large effort two grades under its project, and no second one while that one is at work.
 - A9. A ready project, a paused one and a goal project get none.
 - A10. The next area comes only once the last one landed and a day after it was filed. None comes after `done`, `declined` or `dropped`.

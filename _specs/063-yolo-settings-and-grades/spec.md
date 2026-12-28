@@ -5,7 +5,7 @@
   "kind": "work",
   "status": "draft",
   "depends": ["049-yolo-mode", "053-work-control-room", "058-review-turns-and-ratings"],
-  "updated": "2026-11-28"
+  "updated": "2026-12-28"
 }
 ---
 # YOLO mode's rules are settings, and ratings gate automatic merges
@@ -75,6 +75,7 @@ Group 3, "Ratings":
 | Reviews kept current for a repository | number | 3 | 1 or more, or none | all projects |
 | Tries to get all five ratings | number | 3 | 1 to 10, because each is a model call | all projects |
 
+- Since 2026-12-28 the switch "A change that deletes tests may merge" decides every change that weakens its project's checks: one that deletes a test file, as before, one that changes what those checks run by, and one that leaves fewer tests running than run on the default branch (`106-self-improvement` A17). The kinds, sizes, paths and floors hold the work Hobkin files to improve a project like any change, and the first three switches of group 1, with the hold after a regression, do not hold that work.
 - Rules that are not settings, each with its reason: the project is paused, work mode is off or paused (both are Work's, one click away on its page, and the YOLO page links to them); a conflict or a change git cannot merge (it would fail); a change whose files the survey could not list (the survey cannot read what it did not list); the scores are for this exact commit or one whose code the change still has (a rating for code that is gone is not a rating); a layer of a stack lands after the layer under it (order, not a choice); ~~the readiness work's own branches never merge by themselves (YOLO mode must not change its own protections)~~ (replaced by the user on 2026-11-29: readiness work merges by its rating, `049-yolo-mode`, and proof work lands on Hobkin's own checks, `050-tla-proofs`); a pull request must be the one Hobkin opened, from the signed-in user, on its own branch, into the default branch, at the commit that was rated, open, not a draft, mergeable, with nothing GitHub blocks it for (it is what a merge there needs, and the page lists each one met or not).
 - The pull request switch. With "Merge Hobkin's own pull requests" on, the page lists what GitHub must have for it to be safe and says, for each project, which is met and which is not: the default branch requires status checks to pass, no merge queue is on, no approval is required, and checks exist at the commit. Hobkin reads them with the user's own gh as it does now (`yolo-pulls.mjs:121-183`), writes nothing to GitHub, and an unmet one keeps the change asking and names itself. The constant `PULL_REQUESTS_MERGE` is removed, and the switch is the one thing it was.
 - A broken model. With the switch off a model that breaks on the default branch holds the project, as today. With it on, that model holds a change only if the change does not make it hold: every spec that breaks on the default branch must be among the models covering the change and hold at its head (`changeModels`). A change that touches nothing the broken model names still asks, saying which model. After such a merge Hobkin checks the broken specs again at once and does not wait the week (`proof-checks.mjs:133`). With the switch off, "Merge only while no model breaks" can still be turned off by itself, which lifts the hold for every change.

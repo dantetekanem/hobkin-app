@@ -5,7 +5,7 @@
   "kind": "work",
   "status": "draft",
   "depends": ["032-change-review", "058-review-turns-and-ratings", "063-yolo-settings-and-grades", "086-review-rework", "087-review-test-coverage"],
-  "updated": "2026-12-05"
+  "updated": "2026-12-28"
 }
 ---
 # Review: lanes that dig, and a path to 10 for every score
@@ -42,6 +42,7 @@ The user, 2026-12-04:
 - Hobkin's rule writes an item for every gap the review measured, so a measured gap always has one, whatever the model said: each changed definition no test proves (coverage), no test added or changed with the change (proof), each part nothing undoes (rollback), and no monitoring known (visibility, a project item). A rule item names the cap it lifts, and its gain is its even share of the points that cap holds back: from the Reviewer's own number down to the cap when the cap bit, and from 10 down to the cap when the Reviewer's number was already at or under it. Coverage with an unproven definition is held under 9 even with no cap, so its items lift that. Past five, the rest are one item that names them. A Reviewer's or a lane's item on the same part and question takes the rule item's place.
 - Items are read without trust, as the rest of the answer is: one whose place is not in the review is dropped and said in the review's problems, lengths are capped and hidden characters go. Text in the change stays data.
 - A cap still holds a score down, and a capped score's path says what lifts the cap.
+- Since 2026-12-28 (`106-self-improvement`), where nothing that runs changed, visibility is 10 by rule and has no item. The Reviewer is told which parts of the monitoring the change itself puts in place. A visibility a rule set because nobody had looked at the project's monitoring is asked for again, alone, once a readiness run recorded it. The items of each score go to Work with the rating, five at most, so a change that rates too low goes back to its agent with them.
 - The instructions for the path go in a new prompt file that only the new code reads (`prompts/to-ten.md`), as `review-large.md` did, so a host still on older code keeps reading `review.md` as it is.
 
 ### Choosing, and following through

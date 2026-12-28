@@ -5,7 +5,7 @@
   "kind": "work",
   "status": "doing",
   "depends": ["032-change-review", "049-yolo-mode", "053-work-control-room", "055-review-origins-tests-zones"],
-  "updated": "2026-11-24"
+  "updated": "2026-12-28"
 }
 ---
 # Change review: a line for each repository, what a review costs, and the user's ratings in every review
@@ -27,6 +27,7 @@ The user, 2026-11-23: "outdate reviews are becoming a problem. we should not acc
 - Each repository keeps at most three reviews current. The line is the order Work lands changes in, with P0 work always taken. What the user asks for (Review now, Review again, opening a change that has no review) is always built and pushes nothing out of the line.
 - A change is not in the line while it conflicts, is being brought up to date, or is back at work: each says why, and a review waiting to be built for a change sent back to work is dropped. A change that has waited 48 hours is taken next, so none waits for ever.
 - Every other change says how many are ahead of it, "Waits its turn: 3 ahead", with Review now.
+- Since 2026-12-28 (`106-self-improvement`) a reviewed change whose visibility alone is asked for again, and whose question gave no answer that day, stands behind the others until the next day. Where nobody waits it keeps its place, so its review stays current.
 
 ### Outdated reviews
 

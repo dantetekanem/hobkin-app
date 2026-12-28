@@ -5,7 +5,7 @@
   "kind": "work",
   "status": "doing",
   "depends": ["011-work", "015-specs-in-projects", "050-tla-proofs", "068-run-guide", "070-load-skill"],
-  "updated": "2026-12-12"
+  "updated": "2026-12-28"
 }
 ---
 # Build pulse: short directions, and signals at the moment they matter
@@ -62,11 +62,12 @@ The user, 2026-12-11: "i want simple directions (where agents are very free) but
   | `pr-fix` | `kind: pr-fix` |
   | `yolo-ready` | `key: yolo:ready` |
   | `model-asked` | `modelAsked` |
+  | `raise-asked` | `raiseAsked`: a finished change that came back to be raised (`106-self-improvement`) |
   | `note` | `workNote` |
   | `resume` | `attempts` above 0, or a checkpoint |
   | `issue` | an item that came from an issue |
   | `acceptance` | a brief with an acceptance checklist |
-  | `model` and `proofs` | a `machine:` item; `proofs` alone for a `safety:` item (`099-safety-work`) |
+  | `model` and `proofs` | a `machine:` item, or a raise for a broken model; `proofs` alone for a `safety:` item (`099-safety-work`) and for a raise of coverage or proof (`106-self-improvement`) |
 
 - A review builds nothing new, so it reads `item` and `review` and no order of work. A `pr-fix`, a readiness item and a model sent back each read their own section in place of `order` and `item`.
 
@@ -139,7 +140,7 @@ The user, 2026-12-11: "i want simple directions (where agents are very free) but
 
 - A1. With `classic`, a do run's appended directions are byte for byte today's `background.md` and `work-do.md`, its request carries no guides and no evidence command, no tool result is changed, and no pulse is loaded or card kept.
 - A2. With `pulse`, an ordinary item's directions are under half of today's bytes and hold no text for a kind of item it is not.
-- A3. Each kind of item gets its own section and no other kind's: `pr-fix`, `yolo:ready`, `modelAsked`, `reviewAsked`, a `workNote`, an issue, an acceptance checklist, an item with earlier attempts.
+- A3. Each kind of item gets its own section and no other kind's: `pr-fix`, `yolo:ready`, `modelAsked`, `raiseAsked`, `reviewAsked`, a `workNote`, an issue, an acceptance checklist, an item with earlier attempts.
 - A4. Every field `hobkin work item`, `work yolo` and `work guide` check is named in the directions of the kind of item that sends it, or in a guide those directions name.
 - A5. The first edit of a file whose language has a skill the run has not read adds one line with the language, its version and the skill. A second edit adds none, and an edit after the skill was read adds none.
 - A6. The first edit of code in a project that keeps `_specs/` adds one line when the item's spec is not on the branch, and none when it is.

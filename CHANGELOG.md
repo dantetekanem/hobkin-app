@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- YOLO mode gets a project ready by itself. While Work mode runs, Hobkin runs the project's own tests on the default branch and goes by what they say, so nothing hangs on an agent's word any more. It tries out the way back too. A project where both work and that deploys nothing is ready at once.
+- YOLO mode raises its own ratings. Hobkin files the next improvement of each project from what holds it down: tests that fail, then a model that breaks, then the score its reviews keep marking low. It files one at a time and three a day at most, and your no ends that kind for good. This work merges by its rating while the project is still getting ready, and becomes a pull request only when what is left is yours to decide.
+- A change that rates too low, or whose tests fail, goes back to its own agent with what the review said would raise it, twice at most. Before, it waited for you.
+- What YOLO mode merges is the very commit the project's tests passed on. A switch you turn off, a pause or a no while those tests run stops the merge. A change that alters what the tests run by, or leaves fewer of them running, waits for you, unless your rules let a change delete tests.
+- A change of tests, models or notes alone no longer loses points for monitoring it could not affect.
+- The YOLO page and each project's report say what pulls its ratings down, what is being built to raise them, and whose turn it is on each change.
+- While a project with YOLO mode on is still getting ready, Work also pins what it does today with tests, one area at a time, unless you said `hobkin work safety off`.
+- A project's tests run apart from your Mac. They get a copy of the project, a home and a temp folder of their own, and none of your keys or passwords, and they can end no program but their own.
 - Send files and videos to your agents from your iPhone, not only photos: up to 100 MB each and thirty in a message. When the connection drops or Hobkin restarts here, a file goes on from where it was. It lands in Hobkin's folder on this Mac, and the agent gets your words with a link to it. A video that would use up what the relay carries in a day is refused, since the phone could not reach this Mac any more until the next one. This needs the new iPhone app.
 - Your iPhone shows every sub-agent at work again, under the agent it works for, and what each one was asked and does. It knew how many there were, but most of them were missing from the list: nearly all that Pi starts on OpenAI's models, and all but one of a swarm. Opening one needs the new iPhone app.
 - Pictures in a message reach your iPhone by themselves, most of them in about a second. The Mac sends a copy as wide as the phone's screen first, and the picture itself when you stay with it. They stay on the phone when Hobkin restarts here. Two files that could not be sent no longer keep every later one from coming. This needs the new iPhone app.
