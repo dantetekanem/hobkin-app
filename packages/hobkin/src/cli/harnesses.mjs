@@ -27,6 +27,7 @@ import { promptFactsIn } from './work/usage.mjs';
 import { agentsOut, defaultTeamsDir } from './teams-agents.mjs';
 import { AGENTS_ENVIRONMENT } from './agent-directions-extension.mjs';
 import { codeToolGuardExtension, crashedInCodeTool } from './code-tool-crash.mjs';
+import { handshakeRetryExtension, isHandshakeFailure } from './handshake-retry-extension.mjs';
 import { askedWait, MOST_WAITS, PI_WAIT_TOOLS, piWaitNote, stoppedMidStep, WAITING } from './run-waits.mjs';
 import { waitExtension } from './wait-extension.mjs';
 import { doneExtension } from './done-extension.mjs';
@@ -153,6 +154,7 @@ function launcherExtensions(request) {
   const hobkinsOwn = [
     loadSkillExtension,
     codeToolGuardExtension,
+    handshakeRetryExtension,
     cacheNoticeExtension,
     ...(request.hasIntegrations === true ? [integrationExtension] : []),
     ...(request.untilDone === true ? [doneExtension] : []),
@@ -302,7 +304,7 @@ export const namingExtensions = run => async (request, options) => {
   ];
   // A build's run is watched by the pulse, which reads its record's path from the environment (097-build-pulse).
   const pulse = typeof request.buildPulse === 'string' && request.buildPulse ? request.buildPulse : null;
-  const extensions = [loadSkillExtension, ...await extensionPaths(request.cwd, { leaveOut }), codeToolGuardExtension, outwardGuardExtension, cacheNoticeExtension,
+  const extensions = [loadSkillExtension, ...await extensionPaths(request.cwd, { leaveOut }), codeToolGuardExtension, handshakeRetryExtension, outwardGuardExtension, cacheNoticeExtension,
     ...(pulse ? [buildPulseExtension] : []),
     ...(request.untilDone === true ? [doneExtension] : []), ...(request.quietCheck === true ? [quietExtension] : []), ...(schedules ? [scheduleExtension] : []), ...(memories ? [memories] : []),
     ...(offer ? [integrationExtension] : []), toolLoadingExtension];
@@ -1162,6 +1164,7 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
         if (failure) throw Error(failure);
       }
       const quota = assistant?.stopReason === 'error' ? quotaWait(assistant.errorMessage) : undefined;
+      const handshake = assistant?.stopReason === 'error' && isHandshakeFailure(assistant.errorMessage);
       const ultraAllowance = assistant?.stopReason === 'error'
         && (!assistant.provider || assistant.provider === 'google-ai-ultra')
         ? googleAiUltraAllowance(assistant.errorMessage)
@@ -1175,6 +1178,7 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
             : `${reason}: Google AI Ultra monthly allowance in third-party apps reached.`,
         );
       }
+      if (handshake) throw Error(`${reason}: TLS handshake to the model provider failed.`);
       throw Error(quota ? `${reason}: Quota reached; provider reported a wait of ${quota}.` : `${reason}.`);
     }
     if (extensionErrors.size) {

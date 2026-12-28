@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { handshakeRetryExtension, HANDSHAKE_FAILURE } from '../src/cli/handshake-retry-extension.mjs';
 import { buildInvocation } from '../src/cli/harnesses.mjs';
-import { activityEvent } from '../src/cli/pi-activity.mjs';
+import { activityEvent, resolvePiUndici, rewriteUndiciImport } from '../src/cli/pi-activity.mjs';
 import { startRpcProcess } from '../src/cli/rpc-process.mjs';
 import { png } from './helpers/png.mjs';
 
@@ -83,6 +84,109 @@ test('Pi keeps the tool image for the model and session, not the seven copies in
     assert.equal(JSON.stringify(records).split(data).length - 1, 0);
     const { messages } = await child.request('get_messages');
     assert.equal(messages.find(m => m.role === 'toolResult').content.find(p => p.type === 'image').data, data);
+  } finally {
+    await child.shutdown();
+  }
+});
+
+test('resolvePiUndici resolves the nearest installed undici package and rejects manifest path traversal', t => {
+  const root = mkdtempSync(join(tmpdir(), 'hobkin-pi-undici-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const piIndex = join(root, 'packages/hobkin/node_modules/@earendil-works/pi-coding-agent/dist/index.js');
+  const outerUndici = join(root, 'node_modules/undici');
+  const innerUndici = join(root, 'packages/hobkin/node_modules/undici');
+  mkdirSync(join(root, 'packages/hobkin/node_modules/@earendil-works/pi-coding-agent/dist'), { recursive: true });
+  mkdirSync(outerUndici, { recursive: true });
+  mkdirSync(innerUndici, { recursive: true });
+  writeFileSync(piIndex, '');
+  writeFileSync(join(outerUndici, 'package.json'), JSON.stringify({ main: 'index.js' }));
+  writeFileSync(join(outerUndici, 'index.js'), 'export const v = "outer";');
+  // A traversal main inside the closer package is rejected and falls back cleanly to the valid ancestor.
+  writeFileSync(join(innerUndici, 'package.json'), JSON.stringify({ main: '../escape.js' }));
+  writeFileSync(join(root, 'packages/hobkin/node_modules/escape.js'), '');
+  assert.equal(resolvePiUndici(piIndex), join(outerUndici, 'index.js'));
+
+  writeFileSync(join(innerUndici, 'package.json'), JSON.stringify({ main: 'index.js' }));
+  writeFileSync(join(innerUndici, 'index.js'), 'export const v = "inner";');
+  assert.equal(resolvePiUndici(piIndex), join(innerUndici, 'index.js'));
+
+  const rewritten = rewriteUndiciImport('import * as undici from "undici";\nexport const x = 1;', join(innerUndici, 'index.js'));
+  assert.match(rewritten, /import \* as undici from "file:\/\/.*packages\/hobkin\/node_modules\/undici\/index\.js";/);
+  assert.equal(resolvePiUndici(join(tmpdir(), 'nonexistent-pi/dist/index.js')), null);
+});
+
+test('pi-activity installs real npm undici for fetch and WebSocket and retries Codex EPROTO once without replaying tools', { timeout: 15000 }, async t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'hobkin-pi-undici-live-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const sessionFile = join(cwd, 'session.jsonl');
+  const extension = join(cwd, 'probe.mjs');
+  writeFileSync(join(cwd, 'settings.json'), JSON.stringify({ retry: { enabled: true, maxRetries: 3, baseDelayMs: 1 } }));
+  writeFileSync(extension, `
+import { createAssistantMessageEventStream } from '@earendil-works/pi-ai';
+export default function(pi) {
+  let calls = 0;
+  let toolRuns = 0;
+  pi.registerTool({
+    name: 'probe_once',
+    label: 'Probe once',
+    description: 'Counts executions and checks undici installation',
+    parameters: { type: 'object', properties: {} },
+    async execute() {
+      toolRuns++;
+      const fetchNative = Function.prototype.toString.call(globalThis.fetch).includes('[native code]');
+      const wsNative = Function.prototype.toString.call(globalThis.WebSocket).includes('[native code]');
+      return { content: [{ type: 'text', text: JSON.stringify({ toolRuns, fetchNative, wsNative }) }], details: {} };
+    },
+  });
+  pi.registerProvider('openai-codex', {
+    api: 'openai-codex-responses', apiKey: 'fixture', baseUrl: 'http://127.0.0.1:1',
+    models: [{ id: 'local-codex', name: 'Local Codex', reasoning: false, input: ['text'],
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 4096 }],
+    streamSimple(model) {
+      const stream = createAssistantMessageEventStream();
+      calls++;
+      const base = { role: 'assistant', api: model.api, provider: model.provider, model: model.id,
+        timestamp: Date.now(), usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
+      queueMicrotask(() => {
+        if (calls === 1) {
+          stream.push({ type: 'done', reason: 'toolUse', message: { ...base, stopReason: 'toolUse',
+            content: [{ type: 'toolCall', id: 'c1', name: 'probe_once', arguments: {} }] } });
+        } else if (calls === 2) {
+          stream.push({ type: 'error', reason: 'error', message: undefined,
+            error: { ...base, stopReason: 'error', content: [], errorMessage: ${JSON.stringify(HANDSHAKE_FAILURE)} } });
+        } else {
+          stream.push({ type: 'done', reason: 'stop', message: { ...base, stopReason: 'stop',
+            content: [{ type: 'text', text: JSON.stringify({ calls, toolRuns }) }] } });
+        }
+        stream.end();
+      });
+      return stream;
+    },
+  });
+}
+`);
+  const invocation = buildInvocation({
+    harness: 'pi', purpose: 'durable', id: '2b56171a-d124-4ef0-991a-45e00cb90001',
+    cwd, sessionFile, extensions: [extension, handshakeRetryExtension],
+    model: 'openai-codex/local-codex', effort: 'off', prompt: 'Probe',
+  });
+  const records = [];
+  const settled = Promise.withResolvers();
+  const child = startRpcProcess({
+    ...invocation, cwd, utility: false,
+    env: { HOME: cwd, TMPDIR: cwd, PATH: process.env.PATH, PI_CODING_AGENT_DIR: cwd, PI_OFFLINE: '1', PI_TELEMETRY: '0' },
+    onRecord: record => { records.push(record); if (record.type === 'agent_settled') settled.resolve(); },
+  });
+  try {
+    await child.request('prompt', { message: 'Probe' });
+    await Promise.race([settled.promise, child.closed.then(({ error }) => { throw error; })]);
+    const toolOut = JSON.parse(records.find(r => r.type === 'tool_execution_end' && r.toolName === 'probe_once').result.content[0].text);
+    assert.deepEqual(toolOut, { toolRuns: 1, fetchNative: false, wsNative: false });
+    const finalMsg = records.findLast(r => r.type === 'message_end' && r.message?.role === 'assistant').message;
+    assert.equal(finalMsg.stopReason, 'stop');
+    assert.deepEqual(JSON.parse(finalMsg.content[0].text), { calls: 3, toolRuns: 1 });
+    assert.deepEqual(records.filter(r => r.type === 'auto_retry_start').map(r => r.attempt), [1]);
   } finally {
     await child.shutdown();
   }

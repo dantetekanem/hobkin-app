@@ -1,3 +1,5 @@
+import { isHandshakeFailure } from './handshake-retry-extension.mjs';
+
 // Only facts from this attempt belong in a receipt. Never copy provider payloads, tool arguments or results.
 export const isRoutineAttempt = request => request.quietCheck === true || request.purpose === 'work-look';
 
@@ -29,6 +31,7 @@ function providerCause(message) {
   const ultra = googleAiUltraAllowance(message);
   if (ultra) return ultra.wait ? { cause: 'usage_limit', wait: ultra.wait } : { cause: 'usage_limit' };
   if (/^(?:Codex error: )?The usage limit has been reached\.?$/i.test(message)) return { cause: 'usage_limit' };
+  if (isHandshakeFailure(message)) return { cause: 'connectivity' };
   if (/^(?:fetch failed: )?(?:getaddrinfo (?:ENOTFOUND|EAI_AGAIN) \S+|Connect Timeout Error[^\n]*\(UND_ERR_CONNECT_TIMEOUT\)|connect ETIMEDOUT \S+)$/.test(message)) return { cause: 'connectivity' };
   return { cause: 'unknown' };
 }

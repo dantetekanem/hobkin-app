@@ -9,6 +9,7 @@ import { LAUNCHER_KINDS, launcherFilterArgs } from '../src/cli/launcher-profile.
 import { loadSkillExtension } from '../src/cli/load-skill-extension.mjs';
 import { toolLoadingExtension } from '../src/cli/tool-loading-extension.mjs';
 import { codeToolGuardExtension } from '../src/cli/code-tool-crash.mjs';
+import { handshakeRetryExtension } from '../src/cli/handshake-retry-extension.mjs';
 import { cacheNoticeExtension } from '../src/cli/cache-notice-extension.mjs';
 
 const launcher = { command: ['my-pi-launcher', 'pi'], managedExtensions: true };
@@ -70,6 +71,6 @@ test("a run through a launcher leaves out its kind's tools, and a run with no la
 
 test("a run through a launcher loads load_skill, the code tool guard and the tool loading beside the launcher's own extensions", t => {
   const { args } = buildInvocation(request(t));
-  assert.deepEqual(args.filter((_, at) => args[at - 1] === '--extension'), [loadSkillExtension, codeToolGuardExtension, cacheNoticeExtension, toolLoadingExtension]);
+  assert.deepEqual(args.filter((_, at) => args[at - 1] === '--extension'), [loadSkillExtension, codeToolGuardExtension, handshakeRetryExtension, cacheNoticeExtension, toolLoadingExtension]);
   assert.equal(args.includes('--no-extensions'), false);
 });

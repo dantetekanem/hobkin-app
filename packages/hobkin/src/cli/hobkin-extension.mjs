@@ -10,6 +10,7 @@ import { createCheckMessageTool, createScheduleTool, createSettingsTool, createS
 import { createAgentScheduleTool, createAgentSchedulesTool } from './schedule-tools.mjs';
 import { createRecallTool, createRememberTool } from './memory-tools.mjs';
 import cacheNotices from './cache-notice-extension.mjs';
+import handshakeRetry from './handshake-retry-extension.mjs';
 import loadSkill from './load-skill-extension.mjs';
 import { watchSubscriptionUsage } from './work/usage-extension.mjs';
 
@@ -20,20 +21,6 @@ import { watchSubscriptionUsage } from './work/usage-extension.mjs';
  */
 export const HOBKIN_BRIDGE_TOOLS = Object.freeze(['ask_question', 'run_routine', 'message_check', 'hobkin_memory', 'model_settings', 'stop_workload',
   'hobkin_schedule', 'hobkin_schedules', 'hobkin_recall', 'hobkin_remember', 'hobkin_action_items', 'owned_agent', 'load_skill']);
-
-// Pi 1.8 retries “Network error” from the last tool result, but does not recognize Bun's bare handshake diagnostic.
-// Classify one empty failure per run. Pi still owns backoff, cancellation and the user's retry settings.
-function recognizeHandshakeFailure(pi) {
-  const handshake = 'EPROTO: The TLS handshake failed. Does the server speak TLS on this port?';
-  let classified = false;
-  pi.on('agent_settled', () => { classified = false; });
-  pi.on('message_end', ({ message }) => {
-    if (classified || message.role !== 'assistant' || message.provider !== 'openai-codex' || message.api !== 'openai-codex-responses'
-      || message.stopReason !== 'error' || message.content.length !== 0 || message.errorMessage !== handshake) return;
-    classified = true;
-    return { message: { ...message, errorMessage: `Network error: ${handshake}` } };
-  });
-}
 
 /** Hobkin's memories for the prompt. A host from before has none to give, and that costs the index, never the turn. */
 async function memoriesSection(ctx) {
@@ -55,7 +42,7 @@ async function memoriesSection(ctx) {
 export default function hobkin(pi) {
   guardCodeToolAbort();
   cacheNotices(pi);
-  recognizeHandshakeFailure(pi);
+  handshakeRetry(pi);
   watchSubscriptionUsage(pi);
   const tools = [createQuestionTool(), createScheduleTool(), createCheckMessageTool(), createMemoryTool(), createSettingsTool(), createStopWorkloadTool(),
     createAgentScheduleTool(), createAgentSchedulesTool(), createRecallTool(), createRememberTool(), createActionItemTool()];

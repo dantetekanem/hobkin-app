@@ -222,6 +222,38 @@ for (const [reason, error, retry, attempts] of [
   assert.ok(session.messages.at(-1).errorMessage.includes(error));
 });
 
+test('handshake retry resets after a successful assistant step and ignores errors with a responseId', async t => {
+  const client = { name: 'noop', label: 'Noop', description: 'Noop', parameters: Type.Object({}),
+    execute: async () => ({ content: [{ type: 'text', text: 'ok' }], details: {} }) };
+  const { session } = await fixture(t, { selectedModel: responsesModel, retry: quickRetry, customTools: [client] });
+  const requests = [], retries = [];
+  session.subscribe(event => { if (event.type === 'auto_retry_start') retries.push(event.attempt); });
+  scriptedModel(session, [Error(handshake), { name: 'noop', arguments: {} }, Error(handshake)], requests);
+  await session.prompt('Recover twice across separate steps.');
+  assert.equal(session.messages.at(-1).content[0]?.text, 'Done.');
+  assert.deepEqual(retries, [1, 1]);
+  assert.equal(requests.length, 4);
+
+  // An error that already received a responseId from the server must never be retried.
+  let seen = 0;
+  session.agent.streamFunction = selected => {
+    seen++;
+    const stream = createAssistantMessageEventStream();
+    queueMicrotask(() => {
+      stream.push({ type: 'error', reason: 'error', error: {
+        role: 'assistant', api: selected.api, provider: selected.provider, model: selected.id,
+        content: [], stopReason: 'error', errorMessage: handshake, responseId: 'resp_123', timestamp: Date.now(),
+        usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+      } });
+      stream.end();
+    });
+    return stream;
+  };
+  await session.prompt('Do not retry after responseId.');
+  assert.equal(seen, 1);
+  assert.equal(session.messages.at(-1).errorMessage, handshake);
+});
+
 test('main workload Stop uses the same definition through the extension bridge', async t => {
   const { session } = await fixture(t);
   scriptedModel(session, [{ name: 'stop_workload', arguments: { action: 'list' } }]);

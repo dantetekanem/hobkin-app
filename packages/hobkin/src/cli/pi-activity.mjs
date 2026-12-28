@@ -1,8 +1,42 @@
 import { plugin } from 'bun';
-import { fileURLToPath } from 'node:url';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { durableCompaction } from './pi-compaction.mjs';
 
 const image = part => part?.type === 'image' && typeof part.data === 'string';
+
+/**
+ * Resolve the installed npm `undici` package entry nearest to Pi's resolved module path.
+ * Bun resolves bare `"undici"` imports to its built-in stub (which has no `install()`), so
+ * unbundled Pi's `http-dispatcher.js` would silently leave `fetch` and `WebSocket` on Bun's
+ * native client instead of Pi's pinned undici dispatcher. Never searches `cwd` or escapes `pkgDir`.
+ */
+export function resolvePiUndici(fromUrl) {
+  let dir = dirname(fromUrl.startsWith('file:') ? fileURLToPath(fromUrl) : fromUrl);
+  while (true) {
+    const pkgDir = join(dir, 'node_modules', 'undici');
+    const pkgJson = join(pkgDir, 'package.json');
+    if (existsSync(pkgJson)) {
+      try {
+        const manifest = JSON.parse(readFileSync(pkgJson, 'utf8'));
+        const main = typeof manifest?.main === 'string' && manifest.main.trim() ? manifest.main.trim() : 'index.js';
+        const entry = resolve(pkgDir, main);
+        if ((entry === pkgDir || entry.startsWith(pkgDir + sep)) && existsSync(entry)) return entry;
+      } catch {
+        // Ignore unreadable/malformed manifests and continue walking up.
+      }
+    }
+    const parent = dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
+}
+
+export function rewriteUndiciImport(source, undiciEntry) {
+  if (!undiciEntry) return source;
+  return source.replace(/(^\s*import\b[^\n]*?\bfrom\s*)(["'])undici\2/gm, `$1${JSON.stringify(pathToFileURL(undiciEntry).href)}`);
+}
 
 // Job activity reads text, call metadata and errors. Images belong to Pi's tool caller,
 // model and saved transcript. Never edit their shared objects or inspect arbitrary tool data.
@@ -32,9 +66,23 @@ export function activityEvent(event) {
 }
 
 if (import.meta.main) {
-  // Pi's unbundled CLI lets this child scope its adapters to the RPC writer and
-  // AgentSession without modifying Pi's installation or the host's SDK.
+  // Pi's unbundled CLI lets this child scope its adapters to the RPC writer, HTTP dispatcher
+  // and AgentSession without modifying Pi's installation or the host's SDK.
   const sdk = import.meta.resolve('@earendil-works/pi-coding-agent');
+  const httpDispatcher = fileURLToPath(new URL('./core/http-dispatcher.js', sdk));
+  const undiciEntry = resolvePiUndici(sdk);
+  // Register before importing any Pi module so transitive loads of http-dispatcher.js never cache Bun's stub undici.
+  if (undiciEntry) {
+    plugin({
+      name: 'hobkin-pi-undici',
+      setup(build) {
+        build.onLoad({ filter: /http-dispatcher\.js$/ }, ({ path }) => {
+          if (path !== httpDispatcher) return;
+          return { contents: rewriteUndiciImport(readFileSync(path, 'utf8'), undiciEntry), loader: 'js' };
+        });
+      },
+    });
+  }
   const rpc = fileURLToPath(new URL('./modes/rpc/rpc-mode.js', sdk));
   const { toJsonEvent } = await import(new URL('./modes/json-event.js', sdk).href);
   const session = fileURLToPath(new URL('./core/agent-session.js', sdk));

@@ -10,6 +10,7 @@ import { extensionPaths, LEFT_OUT_OF_THE_MAIN_CHAT } from '../src/cli/pi-extensi
 import { readEvents } from '../src/cli/events.mjs';
 import { startRpcProcess } from '../src/cli/rpc-process.mjs';
 import { codeToolGuardExtension } from '../src/cli/code-tool-crash.mjs';
+import { HANDSHAKE_FAILURE, handshakeRetryExtension, RETRYABLE_HANDSHAKE_FAILURE } from '../src/cli/handshake-retry-extension.mjs';
 import { quietExtension } from '../src/cli/quiet-extension.mjs';
 
 const id = 'f094b0ba-036c-4abc-9198-745fd1226765';
@@ -1071,6 +1072,9 @@ test('settled Pi failures retain only a recognized safe quota wait', async t => 
     [{ role: 'assistant', stopReason: 'error', errorMessage: 'Unknown provider failure', content: [] }, 'Pi did not finish a response (error).'],
     [{ role: 'assistant', stopReason: 'error', errorMessage: '{"secret":"token","message":"Quota reached. Please wait 37m13s."}', content: [] }, 'Pi did not finish a response (error).'],
     [{ role: 'assistant', stopReason: 'error', errorMessage: 'Quota reached. Please wait secret-token.', content: [] }, 'Pi did not finish a response (error).'],
+    [{ role: 'assistant', stopReason: 'error', errorMessage: HANDSHAKE_FAILURE, content: [] }, 'Pi did not finish a response (error): TLS handshake to the model provider failed.'],
+    [{ role: 'assistant', stopReason: 'error', errorMessage: RETRYABLE_HANDSHAKE_FAILURE, content: [] }, 'Pi did not finish a response (error): TLS handshake to the model provider failed.'],
+    [{ role: 'assistant', stopReason: 'error', errorMessage: `${HANDSHAKE_FAILURE} secret=abc`, content: [] }, 'Pi did not finish a response (error).'],
     [null, 'Pi did not finish a response (missing).'],
   ]) {
     const result = await runHarness(request(t), { spawnProcess: fake(rpc(`
@@ -1261,6 +1265,7 @@ test('every job that loads tools leaves pi-emote behind, and the user\'s Pi sett
     assert.ok(job.extensions.includes(join(agentDir, 'extensions/own.ts')));
     assert.deepEqual(job.extensions.filter(path => path.includes('pi-emote')), []);
     assert.ok(job.extensions.includes(codeToolGuardExtension), "it loads Hobkin's guard against Pi's code tool crash");
+    assert.ok(job.extensions.includes(handshakeRetryExtension), "it loads Hobkin's TLS handshake retry guard");
   }
   assert.equal(toolFree.extensions, undefined, 'a tool-free job already loads no extensions');
 });
