@@ -21,6 +21,7 @@
     "bootstrap": "bun install --cwd packages/hobkin --frozen-lockfile && bun install --frozen-lockfile && ln -sfn ../hobkin/src/cli/main.mjs node_modules/.bin/hobkin",
     "dev": "bun --bun vite",
     "build": "bun --bun vite build",
+    "qa": "bun --no-env-file scripts/package/qa.ts",
     "preview": "bun --bun vite preview",
     "typecheck": "bun --bun tsc -p tsconfig.json --noEmit && (cd packages/change-review && bun run typecheck)",
     "test": "bun test --timeout 30000 --parallel=4 ./shared/test ./host/test ./ui/test ./integrations/*/test",

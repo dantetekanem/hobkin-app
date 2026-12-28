@@ -101,13 +101,13 @@ function preflight(signing: ReleaseSigning, triple: string): void {
 }
 
 /** The commit's files, exported with git archive into a fresh folder. */
-function exportCommit(commit: string, work: string): string {
+function exportCommit(commit: string, work: string, env: NodeJS.ProcessEnv): string {
   const source = join(work, commit, 'src')
   rmSync(join(work, commit), { recursive: true, force: true })
   mkdirSync(source, { recursive: true })
   const tar = join(work, commit, 'src.tar')
-  run('git archive', 'git', ['-C', REPO, 'archive', '--format=tar', '-o', tar, commit])
-  run('tar', '/usr/bin/tar', ['-xf', tar, '-C', source])
+  run('git archive', 'git', ['-C', REPO, 'archive', '--format=tar', '-o', tar, commit], { env })
+  run('tar', '/usr/bin/tar', ['-xf', tar, '-C', source], { env })
   rmSync(tar)
   return source
 }
@@ -168,7 +168,7 @@ interface Bundle {
   signature: string
 }
 
-function bundleOf(work: string, triple: string, chip: Chip): Bundle {
+function bundleOf(work: string, triple: string, chip: Chip, kind: BuildMode['kind']): Bundle {
   const folder = join(work, 'target', triple, 'release', 'bundle')
   const app = join(folder, 'macos', 'hobkin.app')
   const version = run('plutil', 'plutil', ['-extract', 'CFBundleShortVersionString', 'raw', join(app, 'Contents', 'Info.plist')]).trim()
@@ -179,7 +179,8 @@ function bundleOf(work: string, triple: string, chip: Chip): Bundle {
     archive: join(folder, 'macos', 'hobkin.app.tar.gz'),
     signature: join(folder, 'macos', 'hobkin.app.tar.gz.sig'),
   }
-  for (const file of [bundle.dmg, bundle.archive, bundle.signature]) if (!existsSync(file)) throw new Stop(`The build made no ${file}.`)
+  const expected = kind === 'qa' ? [bundle.dmg] : [bundle.dmg, bundle.archive, bundle.signature]
+  for (const file of expected) if (!existsSync(file)) throw new Stop(`The build made no ${file}.`)
   return bundle
 }
 
@@ -347,6 +348,69 @@ function checkGatekeeper(bundle: Bundle): void {
   if (failed.length) throw new Stop(`Gatekeeper would not open the release:\n- ${failed.join('\n- ')}`)
 }
 
+/** Only the paths needed for the local toolchains and their caches cross into a QA build. */
+export function qaEnvironment(work: string, parent: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {}
+  for (const key of ['HOME', 'PATH', 'USER', 'TMPDIR', 'LANG', 'BUN_INSTALL', 'CARGO_HOME', 'RUSTUP_HOME']) {
+    if (parent[key]) env[key] = parent[key]
+  }
+  return {
+    ...env, APPLE_SIGNING_IDENTITY: '-', CI: 'true', PI_OFFLINE: '1',
+    CARGO_TARGET_DIR: join(work, 'target'), CARGO_BUILD_JOBS: '5', CARGO_NET_OFFLINE: 'true',
+  }
+}
+
+type BuildMode = { kind: 'qa' } | { kind: 'release'; signing: ReleaseSigning }
+
+export function tauriArguments(source: string, triple: string, kind: BuildMode['kind']): string[] {
+  const args = ['--bun', join(source, 'node_modules/@tauri-apps/cli/tauri.js'), 'build', '--config', 'scripts/package/tauri.release.conf.json']
+  if (kind === 'qa') args.push('--ci', '--config', JSON.stringify({ bundle: { createUpdaterArtifacts: false } }))
+  args.push('--target', triple)
+  if (kind === 'qa') args.push('--', '--offline', '--locked')
+  return args
+}
+
+/** Shared packaging ends at the signed app. The release caller alone can open, notarize or publish it. */
+async function assembleMac(commit: string, chip: Chip, work: string, mode: BuildMode) {
+  const triple = `${chip}-apple-darwin`
+  const env = mode.kind === 'qa' ? qaEnvironment(work) : withoutSecrets()
+  const source = exportCommit(commit, work, env)
+  const plain = { cwd: source, env }
+  for (const cwd of [join(source, 'packages/hobkin'), source]) {
+    step('install frozen Bun packages', process.execPath, ['install', '--offline', '--frozen-lockfile', '--ignore-scripts'], { ...plain, cwd })
+  }
+  const bun = mode.kind === 'qa' ? process.execPath : await officialBun(source, chip, work)
+  const scripts = join(source, 'scripts', 'package')
+  step('stage', process.execPath, [join(scripts, 'stage.ts'), '--client', source, '--client-commit', commit, '--runtime', join(source, 'packages', 'hobkin'), '--runtime-commit', commit, '--chip', chip, '--bun', bun], plain)
+  step('sign the staged Mach-O files', process.execPath, [join(scripts, 'sign.ts')], plain)
+  step('check the stage runs alone', process.execPath, [join(scripts, 'check.ts')], plain)
+  // An earlier build's bundle or half-written compressed UI assets are never taken for this one's.
+  rmSync(join(work, 'target', triple, 'release', 'bundle'), { recursive: true, force: true })
+  const cargoBuildDir = join(work, 'target', triple, 'release', 'build')
+  clearCodegenAssets(cargoBuildDir)
+  const tauriEnv = mode.kind === 'qa' ? env : tauriEnvironment(mode.signing, work)
+  step('tauri build', process.execPath, tauriArguments(source, triple, mode.kind), { cwd: source, env: tauriEnv })
+  const codegenAssets = verifyCodegenAssets(cargoBuildDir)
+  if (codegenAssets.problems.length) throw new Stop(`Embedded UI assets failed integrity verification:\n- ${codegenAssets.problems.join('\n- ')}`)
+  console.log(`\n== embedded UI assets\n  verified ${codegenAssets.files} compressed assets`)
+
+  const bundle = bundleOf(work, triple, chip, mode.kind)
+  checkSignatures(bundle.app, mode.kind === 'qa' ? '-' : mode.signing.identity!)
+  return { bundle, source }
+}
+
+export async function buildLocalMac(work: string, chip: Chip) {
+  if (!isBuildChip(chip)) throw new Stop('Unsupported QA chip.')
+  const commit = run('pin QA revision', 'git', ['-C', REPO, 'rev-parse', '--verify', 'HEAD^{commit}'], {
+    env: qaEnvironment(work), stdio: ['ignore', 'pipe', 'inherit'],
+  }).trim()
+  if (!/^[a-f0-9]{40}$/.test(commit)) throw new Stop('Expected one full commit ID.')
+  console.log(`Building a local QA installer from ${commit}. Uncommitted edits are not included.`)
+  const { bundle, source } = await assembleMac(commit, chip, work, { kind: 'qa' })
+  const manifest: unknown = JSON.parse(readFileSync(join(source, 'dist/package/manifest.json'), 'utf8'))
+  return { app: bundle.app, dmg: bundle.dmg, version: bundle.version, commit, manifest }
+}
+
 async function build(args: readonly string[]): Promise<void> {
   const { chip, commit: named, work } = buildArguments(args)
   const triple = `${chip}-apple-darwin`
@@ -356,27 +420,7 @@ async function build(args: readonly string[]): Promise<void> {
   if (signing.adHoc) console.log('A proof run: everything is signed ad hoc, and the run stops before notarization. Nothing is sent to Apple.')
   console.log(`Building hobkin for ${chip} from ${commit}, in ${work}.`)
 
-  const source = exportCommit(commit, work)
-  const plain = { cwd: source, env: withoutSecrets() }
-  for (const cwd of [join(source, 'packages/hobkin'), source]) {
-    step('install frozen Bun packages', process.execPath, ['install', '--offline', '--frozen-lockfile', '--ignore-scripts'], { ...plain, cwd })
-  }
-  const bun = await officialBun(source, chip, work)
-  const scripts = join(source, 'scripts', 'package')
-  step('stage', process.execPath, [join(scripts, 'stage.ts'), '--client', source, '--client-commit', commit, '--runtime', join(source, 'packages', 'hobkin'), '--runtime-commit', commit, '--chip', chip, '--bun', bun], plain)
-  step('sign the staged Mach-O files', process.execPath, [join(scripts, 'sign.ts')], plain)
-  step('check the stage runs alone', process.execPath, [join(scripts, 'check.ts')], plain)
-  // An earlier build's bundle or half-written compressed UI assets are never taken for this one's.
-  rmSync(join(work, 'target', triple, 'release', 'bundle'), { recursive: true, force: true })
-  const cargoBuildDir = join(work, 'target', triple, 'release', 'build')
-  clearCodegenAssets(cargoBuildDir)
-  step('tauri build', process.execPath, ['--bun', join(source, 'node_modules/@tauri-apps/cli/tauri.js'), 'build', '--config', 'scripts/package/tauri.release.conf.json', '--target', triple], { cwd: source, env: tauriEnvironment(signing, work) })
-  const codegenAssets = verifyCodegenAssets(cargoBuildDir)
-  if (codegenAssets.problems.length) throw new Stop(`Embedded UI assets failed integrity verification:\n- ${codegenAssets.problems.join('\n- ')}`)
-  console.log(`\n== embedded UI assets\n  verified ${codegenAssets.files} compressed assets`)
-
-  const bundle = bundleOf(work, triple, chip)
-  checkSignatures(bundle.app, signing.identity!)
+  const { bundle, source } = await assembleMac(commit, chip, work, { kind: 'release', signing })
   checkUpdaterArchive(bundle, source, false)
   if (process.env.HOBKIN_BUILD_SKIP_OPEN !== '1') await openApp(bundle.app)
 
