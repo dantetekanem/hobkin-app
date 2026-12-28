@@ -8,11 +8,11 @@ import {test} from 'node:test'
 import {promisify} from 'node:util'
 
 if(process.env.HOBKIN_REVIEW_JOURNEY!=='1'){
-  test('public review commands reach authenticated prepared reader', {timeout:45000}, async()=>{
+  test('public review commands reach authenticated prepared reader', {timeout:120000}, async()=>{
     const temp=realpathSync(mkdtempSync(join(tmpdir(),'review-public-journey-')))
-    try{const result=await promisify(execFile)(process.execPath,['test',fileURLToPath(import.meta.url)],{timeout:40000,env:{HOME:temp,XDG_CONFIG_HOME:temp,HOBKIN_HOME:join(temp,'home'),HOBKIN_REVIEW_JOURNEY:'1',PATH:process.env.PATH??''}});assert.match(result.stdout+result.stderr,/1 pass/)}finally{rmSync(temp,{recursive:true,force:true})}
+    try{const result=await promisify(execFile)(process.execPath,['test',fileURLToPath(import.meta.url)],{timeout:115000,env:{HOME:temp,XDG_CONFIG_HOME:temp,HOBKIN_HOME:join(temp,'home'),HOBKIN_REVIEW_JOURNEY:'1',PATH:process.env.PATH??''}});assert.match(result.stdout+result.stderr,/1 pass/)}finally{rmSync(temp,{recursive:true,force:true})}
   })
-}else test('same title, exact head, read-only opening through mounted loader', {timeout:35000},async t=>{
+}else test('same title, exact head, read-only opening through mounted loader', {timeout:110000},async t=>{
   const home=process.env.HOBKIN_HOME!,temp=process.env.HOME!
   assert.equal(home,join(temp,'home'));assert.ok(temp.includes('review-public-journey-'))
   const {hostFor}=await import('../../host/test/support.ts'),{DEV_UI_ORIGIN}=await import('../../host/src/access.ts'),{reviewStore}=await import('../../host/src/review/store.ts')

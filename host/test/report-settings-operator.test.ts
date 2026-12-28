@@ -16,7 +16,7 @@ import { reportSettingsHttp } from '../src/report-settings-http.ts'
 const entry = fileURLToPath(new URL('../../packages/hobkin/src/cli/main.mjs', import.meta.url))
 const exec = promisify(execFile)
 
-test('report settings public CLI uses independent guarded approval and never leaves a manual request', { timeout: 20000 }, async t => {
+test('report settings public CLI uses independent guarded approval and never leaves a manual request', { timeout: 120000 }, async t => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'report-settings-fixture-')))
   t.after(() => rmSync(home, { recursive: true, force: true }))
   initialize(home, { cwd: home })

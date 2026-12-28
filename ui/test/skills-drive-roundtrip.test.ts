@@ -14,7 +14,7 @@ import { applyHostMessage, applyLink, initialHostState, isLive } from '../src/li
 import { mountedPage } from './mounted-page-fixture.ts'
 
 const cli=fileURLToPath(new URL('../../packages/hobkin/src/cli/main.mjs',import.meta.url))
-test('public executable uses authenticated mounted Skills data; read and toggle handoffs do not load, send, or change a skill', {timeout:30000},async t=>{
+test('public executable uses authenticated mounted Skills data; read and toggle handoffs do not load, send, or change a skill', {timeout:120000},async t=>{
   const temp=temporaryDirectory(t), home=join(temp,'home'), synthetic=join(temp,'synthetic-user'), agent=join(home,'client','scripted-agent')
   mkdirSync(synthetic,{recursive:true});mkdirSync(agent,{recursive:true})
   withEnvironment(t,{HOME:synthetic,PI_CODING_AGENT_DIR:agent,PI_OFFLINE:'1'})

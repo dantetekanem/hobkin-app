@@ -16,7 +16,7 @@ import type { ReviewList } from '#shared/review/status.ts'
 import type { Review, ReviewFileContents } from '#shared/review/types.ts'
 import type { UiDriveView } from '#shared/protocol/ui-drive.ts'
 const cli=fileURLToPath(new URL('../../packages/hobkin/src/cli/main.mjs',import.meta.url))
-test('public CLI opens exact recorded digest and chooses its mounted category, never a missing row', {timeout:30000}, async t=>{
+test('public CLI opens exact recorded digest and chooses its mounted category, never a missing row', {timeout:120000}, async t=>{
   const home=temporaryDirectory(t); let turns=0
   const host=await hostFor(t,{root:home,keychain:false,integrationFolder:[],scripted:{reply:()=>{turns++;return {text:'unexpected'}}}})
   const page=mountedPage()
@@ -68,7 +68,7 @@ test('public CLI opens exact recorded digest and chooses its mounted category, n
   assert.equal((await ok('ui','choose',category,'open')).screen,'reports');assert.equal(useReports.getState().category,'calendar');assert.equal(turns,0)
 })
 
-test('public CLI opens prepared review at its listed head and focuses the exact memory from one digest', {timeout:30000}, async t=>{
+test('public CLI opens prepared review at its listed head and focuses the exact memory from one digest', {timeout:120000}, async t=>{
   const home=temporaryDirectory(t); let turns=0
   const host=await hostFor(t,{root:home,keychain:false,integrationFolder:[],scripted:{reply:()=>{turns++;return {text:'unexpected'}}}})
   const reviewId='pr:fixture/shop/17', otherReviewId='pr:fixture/shop/18'

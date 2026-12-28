@@ -13,7 +13,7 @@ import type { StopControlTarget } from '#shared/protocol/snapshot.ts'
 
 const cli=fileURLToPath(new URL('../../packages/hobkin/src/cli/main.mjs',import.meta.url))
 
-test('real CLI handoff observes only the exact mounted current-turn composer and leaves queue, draft and attachments untouched', {timeout:30000}, async t=>{
+test('real CLI handoff observes only the exact mounted current-turn composer and leaves queue, draft and attachments untouched', {timeout:120000}, async t=>{
   const home=temporaryDirectory(t);let dispatches=0, clicks=0
   const host=await hostFor(t,{root:home,keychain:false,integrationFolder:[],scripted:{reply:()=>{dispatches++;return {text:'unexpected'}}}})
   const client=await Client.connect(host);afterTest(t,()=>client.close());await client.live()

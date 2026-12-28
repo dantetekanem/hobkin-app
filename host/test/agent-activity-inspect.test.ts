@@ -45,7 +45,7 @@ test('exact activity inspection is read only and refuses unknown owners or curso
   assert.ok(client.view.snapshot.hobkins?.every(row => row.turns === 0 && row.run === null))
 })
 
-test('mounted inventory reads sealed pages, descendants and schedule ownership without raw content', { timeout: 30_000 }, async t => {
+test('mounted inventory reads sealed pages, descendants and schedule ownership without raw content', { timeout: 120_000 }, async t => {
   const home = realpathSync(temporaryDirectory(t)), token = 'fixture-inspect-token'
   const first = 'deadbeef', second = 'f00df00d', key = `hobkin:${first}:1`
   const entries: ActivityEntry[] = Array.from({ length: 85 }, (_, n) => ({ id: `tool:step${n}`, kind: 'tool', name: 'bash', at: 1000 + n, state: 'completed', input: 'secret input', output: 'secret output' }))

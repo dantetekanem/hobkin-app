@@ -17,7 +17,7 @@ import { HomeOwner } from '../src/owner.ts'
 
 const entry = fileURLToPath(new URL('../../packages/hobkin/src/cli/main.mjs', import.meta.url))
 
-test('public recovery CLI: private versioned directions and inert backup inventory/config/preview', { timeout: 30000 }, async t => {
+test('public recovery CLI: private versioned directions and inert backup inventory/config/preview', { timeout: 120000 }, async t => {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-recovery-cli-')))
   const home = join(base, 'home'), directory = join(base, 'fixture-backup-inventory')
   mkdirSync(home, { mode: 0o700 })

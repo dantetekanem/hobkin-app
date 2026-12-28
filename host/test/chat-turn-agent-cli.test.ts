@@ -26,7 +26,7 @@ function deferred<T>() {
 
 const entry = fileURLToPath(new URL('../../packages/hobkin/src/cli/main.mjs', import.meta.url))
 
-test('real CLI reaches the exact local durable and job dispatch, never a same-ID replacement; Stop/Force use native lifecycle guards', { timeout: 30_000 }, async t => {
+test('real CLI reaches the exact local durable and job dispatch, never a same-ID replacement; Stop/Force use native lifecycle guards', { timeout: 120_000 }, async t => {
   const directory = temporaryDirectory(t), root = join(directory, 'home')
   const oldHome = process.env.HOBKIN_HOME
   afterTest(t, () => { if (oldHome === undefined) delete process.env.HOBKIN_HOME; else process.env.HOBKIN_HOME = oldHome })

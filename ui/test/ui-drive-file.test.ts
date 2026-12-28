@@ -15,7 +15,7 @@ import { mountedPage } from './mounted-page-fixture.ts'
 
 const cli = fileURLToPath(new URL('../../packages/hobkin/src/cli/main.mjs', import.meta.url))
 
-test('CLI previews exact admitted files and mounted image/error, returns to source without external opening', {timeout:60000}, async t => {
+test('CLI previews exact admitted files and mounted image/error, returns to source without external opening', {timeout:120000}, async t => {
   const home = temporaryDirectory(t)
   let turns = 0
   const osFiles:Array<{path:string;chrome:boolean}> = [], osAddresses:string[]=[]

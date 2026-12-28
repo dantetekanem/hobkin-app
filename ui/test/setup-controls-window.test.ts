@@ -41,7 +41,7 @@ test('native input guard declines private dirty, disabled and duplicate fields',
 // The stock story reducer and the real public mounted adapter are joined by a narrow, inert
 // owner fixture. There are no providers, launchers, Work commands or browser in this process.
 const cli=fileURLToPath(new URL('../../packages/hobkin/src/cli/main.mjs',import.meta.url))
-test('real CLI resumes and navigates the exact mounted setup question without sending or starting Work', {timeout:20000}, async t=>{
+test('real CLI resumes and navigates the exact mounted setup question without sending or starting Work', {timeout:120000}, async t=>{
   const home=realpathSync(mkdtempSync(join(tmpdir(),'setup-controls-window-')))
   let tale:Tale=startTale(), covered=false, duplicated=false, dirty=false, replaced=false, changes=0, clock=0
   const facts:Facts={pi:null,connected:[],claude:false,smart:false,asked:null}

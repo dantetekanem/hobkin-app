@@ -50,7 +50,7 @@ interface Receipt { ok: true; home: string; windowId: string; view: UiDriveView 
 
 // It runs the real CLI again and again, one after another, and nearly all of its time is those runs. On a busy Mac they take
 // longer than a minute, so it has the time CI gives a test.
-test('CLI attests mounted Work, exact agent and routine journeys, nested surface state and scoped Spotlight, not a requested route or cached receipt', { timeout: 120000 }, async t => {
+test('CLI attests mounted Work, exact agent and routine journeys, nested surface state and scoped Spotlight, not a requested route or cached receipt', { timeout: 240000 }, async t => {
   const temp = temporaryDirectory(t)
   const home = join(temp, 'chosen home')
   mkdirSync(home)

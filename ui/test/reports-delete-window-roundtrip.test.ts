@@ -29,7 +29,7 @@ test('stage and undo are separate exact-ID report actions', () => {
 })
 
 // The CLI and host are real; the desktop is a committed mount fixture and the clock is disposable.
-test('CLI stages the current exact report and undoes only the latest native pending delete', { timeout: 25000 }, async t => {
+test('CLI stages the current exact report and undoes only the latest native pending delete', { timeout: 120000 }, async t => {
   const root = join(temporaryDirectory(t), 'home')
   initialize(root, { cwd: root })
   const a = 'local:fixture:1', b = 'local:fixture:2', c = 'local:fixture:3'

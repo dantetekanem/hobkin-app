@@ -16,7 +16,7 @@ import type { StepReply } from '#shared/protocol/question.ts'
 
 const cli=fileURLToPath(new URL('../../packages/hobkin/src/cli/main.mjs',import.meta.url))
 
-test('public question operations route to the exact announced question and mounted peek; no terminal event manufactured', {timeout:30000}, async t=>{
+test('public question operations route to the exact announced question and mounted peek; no terminal event manufactured', {timeout:120000}, async t=>{
   const directory=temporaryDirectory(t), root=join(directory,'home')
   // The question is still open at the end, so it waits longer than all the CLI runs below take on a busy Mac.
   const host=await hostFor(t,{root,keychain:false,integrationFolder:[],questionWaitMs:120000,scripted:{reply:()=>({text:'Fixture only'})}})

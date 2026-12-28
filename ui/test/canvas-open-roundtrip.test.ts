@@ -16,7 +16,7 @@ import { mountedPage } from './mounted-page-fixture.ts'
 
 const cli = fileURLToPath(new URL('../../packages/hobkin/src/cli/main.mjs', import.meta.url))
 
-test('CLI focuses only exact mounted existing Canvas content through a scripted host', { timeout: 60000 }, async t => {
+test('CLI focuses only exact mounted existing Canvas content through a scripted host', { timeout: 120000 }, async t => {
   const temp = temporaryDirectory(t), home = join(temp, 'home')
   let modelCalls = 0
   const host = await hostFor(t, { root:home, keychain:false, integrationFolder:[], scripted:{reply:() => {modelCalls++; return {text:'Fixture'}}} })

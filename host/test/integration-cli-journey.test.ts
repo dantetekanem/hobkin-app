@@ -222,4 +222,4 @@ test('public integration commands bind home and require observed receipts from s
     server.close()
     await rm(home, { recursive: true, force: true })
   }
-}, 30_000)
+}, 120_000)

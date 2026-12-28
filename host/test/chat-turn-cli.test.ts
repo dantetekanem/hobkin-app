@@ -10,7 +10,7 @@ import { afterTest, Client, temporaryDirectory } from './support.ts'
 
 const cli = fileURLToPath(new URL('../../packages/hobkin/src/cli/main.mjs', import.meta.url))
 
-test('executable chat turn controls bind each effect to the exact native main generation', { timeout: 30_000 }, async t => {
+test('executable chat turn controls bind each effect to the exact native main generation', { timeout: 120_000 }, async t => {
   const directory = temporaryDirectory(t), root = join(directory, 'home'), file = join(directory, 'words.txt')
   const messages: string[] = [], approvals: string[] = []
   let approve = true

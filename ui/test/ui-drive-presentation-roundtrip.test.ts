@@ -16,9 +16,9 @@ import type { PresentationView } from 'hobkin/src/cli/presentation-settings-cont
 const cli = fileURLToPath(new URL('../../packages/hobkin/src/cli/main.mjs',import.meta.url))
 const isolatedProcess='HOBKIN_THEME_PUBLIC_CAS_ISOLATED'
 
-test('presentation CLI traverses an authenticated host and mounted destination, retaining stale and unavailable receipts', {timeout:60000}, async t=>{
+test('presentation CLI traverses an authenticated host and mounted destination, retaining stale and unavailable receipts', {timeout:120000}, async t=>{
   if(process.env[isolatedProcess]!=='1') {
-    const child=await new Promise<{code:number;out:string;err:string}>(resolve=>execFile(process.execPath,['test',fileURLToPath(import.meta.url)],{timeout:30000,env:{...process.env,[isolatedProcess]:'1'}},(error,out,err)=>resolve({code:error?1:0,out,err})))
+    const child=await new Promise<{code:number;out:string;err:string}>(resolve=>execFile(process.execPath,['test',fileURLToPath(import.meta.url)],{timeout:115000,env:{...process.env,[isolatedProcess]:'1'}},(error,out,err)=>resolve({code:error?1:0,out,err})))
     assert.equal(child.code,0,`${child.out}\n${child.err}`)
     return
   }

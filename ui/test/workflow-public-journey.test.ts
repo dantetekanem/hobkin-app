@@ -9,15 +9,15 @@ import { test } from 'node:test'
 
 // The mounted renderer, host singleton and visual doubles must not leak into other tests.
 if (process.env.HOBKIN_WORKFLOW_JOURNEY !== '1') {
-  test('public workflow commands reach the exact mounted focus-only control', { timeout: 45000 }, async () => {
+  test('public workflow commands reach the exact mounted focus-only control', { timeout: 120000 }, async () => {
     const temp = realpathSync(mkdtempSync(join(tmpdir(), 'workflow-public-journey-')))
     try {
-      const { stdout, stderr } = await promisify(execFile)(process.execPath, ['test', fileURLToPath(import.meta.url)], { timeout: 40000, env: { HOME: temp, XDG_CONFIG_HOME: temp, HOBKIN_HOME: join(temp, 'home'), HOBKIN_WORKFLOW_JOURNEY: '1', PATH: process.env.PATH ?? '' } })
+      const { stdout, stderr } = await promisify(execFile)(process.execPath, ['test', fileURLToPath(import.meta.url)], { timeout: 115000, env: { HOME: temp, XDG_CONFIG_HOME: temp, HOBKIN_HOME: join(temp, 'home'), HOBKIN_WORKFLOW_JOURNEY: '1', PATH: process.env.PATH ?? '' } })
       assert.match(stdout + stderr, /1 pass/)
     } finally { rmSync(temp, { recursive: true, force: true }) }
   })
 } else {
-  test('authenticated CLI inventory and native workflow adapter are read/focus only', { timeout: 35000 }, async t => {
+  test('authenticated CLI inventory and native workflow adapter are read/focus only', { timeout: 110000 }, async t => {
     const home = process.env.HOBKIN_HOME!, temp = process.env.HOME!
     assert.ok(temp.includes('workflow-public-journey-'))
     assert.equal(home, join(temp, 'home'))

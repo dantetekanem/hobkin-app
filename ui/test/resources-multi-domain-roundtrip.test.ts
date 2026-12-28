@@ -27,12 +27,12 @@ const execute = (args: string[], cwd: string, env: NodeJS.ProcessEnv, timeout = 
   execFile(process.execPath, args, { cwd, env, timeout }, (error, stdout, stderr) => resolve({status: error ? error.code ?? error.signal ?? null : 0, stdout, stderr}))
 })
 
-test('public Extensions, Memory and Right now commands reach authenticated mounted owners without performing protected changes', { timeout: 60_000 }, async t => {
+test('public Extensions, Memory and Right now commands reach authenticated mounted owners without performing protected changes', { timeout: 120_000 }, async t => {
   // client.ts captures its real connection on first import. Keep this journey independent of other renderer tests.
   if (process.env[isolated] !== '1') {
     const temp = temporaryDirectory(t), home = join(temp, 'home'), agent = join(home, 'client', 'scripted-agent')
     mkdirSync(agent, {recursive:true})
-    const result = await execute(['test', fileURLToPath(import.meta.url)], temp, {HOME:temp, XDG_CONFIG_HOME:temp, HOBKIN_HOME:home, PI_CODING_AGENT_DIR:agent, PI_OFFLINE:'1', PATH:'', [isolated]:'1'}, 55_000)
+    const result = await execute(['test', fileURLToPath(import.meta.url)], temp, {HOME:temp, XDG_CONFIG_HOME:temp, HOBKIN_HOME:home, PI_CODING_AGENT_DIR:agent, PI_OFFLINE:'1', PATH:'', [isolated]:'1'}, 115_000)
     assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
     return
   }

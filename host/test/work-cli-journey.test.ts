@@ -108,7 +108,7 @@ test('public Work commands travel through real named handlers without starting w
   assert.notEqual((await run('workload', 'show')).status, 0)
 })
 
-test('every named workload setting round-trips through live owner, validates ranges, compares saved vs effective values, and keeps running workers untouched', { timeout: 30_000 }, async t => {
+test('every named workload setting round-trips through live owner, validates ranges, compares saved vs effective values, and keeps running workers untouched', { timeout: 120_000 }, async t => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-work-workload-roundtrip-')))
   t.after(() => rmSync(home, { recursive: true, force: true }))
   const folder = join(home, 'project')

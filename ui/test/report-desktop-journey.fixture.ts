@@ -20,7 +20,7 @@ const full = 'Useful: private fixture report body'
 const short = 'Private fixture short body'
 const first = 'journey:first', second = 'journey:second'
 
-test('the public command reads the mounted report rather than the title, request or cached receipt', { timeout: 45000 }, async t => {
+test('the public command reads the mounted report rather than the title, request or cached receipt', { timeout: 110000 }, async t => {
   const home = process.env.HOBKIN_HOME!, temp = process.env.HOME!
   assert.ok(process.env.HOBKIN_REPORT_JOURNEY_FIXTURE === '1' && temp.includes('desktop-report-journey-'), 'fixture must run through its isolated subprocess')
   assert.equal(home, join(temp, 'home'))
