@@ -47,7 +47,7 @@ const startingTale = (): Tale => (earlierEnd ? { ...startTale(), at: 'subscripti
 /** The first-run setup: whether it is open, where its story is and what was answered. See _specs/025-onboarding and 044. */
 export const useSetup = create<SetupState>()((set, get) => ({
   open: setupWantedNow(),
-  origin: 'first-run',
+  origin: new URLSearchParams(location.search).get('setup') === '1' ? 'again' : 'first-run',
   tale: startingTale(),
   answers: startingAnswers,
   pi: null,

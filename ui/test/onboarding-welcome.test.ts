@@ -7,7 +7,9 @@ const first = { home: '/a', epoch: 1, messages: [{ role: 'user' as const, conten
 test('the welcome belongs to the first setup, not a manual tour, later question, reconnect or another home', () => {
   assert.equal(firstVisit('again', first), null)
   assert.equal(firstVisit('first-run', { ...first, home: null }), null)
-  const visit = firstVisit('first-run', first)
+  assert.equal(firstVisit('first-run', first), null, 'history wins even if the local setup mark was lost')
+  assert.equal(firstVisit('first-run', first, 'another request'), null)
+  const visit = firstVisit('first-run', first, 'Set up a routine')
   assert.equal(welcomeStillFits(visit, first), true)
   assert.equal(welcomeStillFits(visit, { ...first, messages: [...first.messages, { id: 'notice', role: 'notice', content: '' }] }), true)
   assert.equal(welcomeStillFits(visit, { ...first, messages: [...first.messages, { id: 'next', role: 'user', content: 'Hi' }] }), false)
@@ -17,7 +19,7 @@ test('the welcome belongs to the first setup, not a manual tour, later question,
 })
 
 test('the setup suggestion is an editable draft and cannot replace writing, attachments or a different conversation', () => {
-  const visit = firstVisit('first-run', first)
+  const visit = firstVisit('first-run', first, 'Set up a routine')
   const empty = { text: '', attachments: [] }
   const draft = setupSuggestion(visit, first, empty)
   assert.equal(draft?.type, 'typed')

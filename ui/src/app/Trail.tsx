@@ -1,6 +1,7 @@
 import { ChevronRight, GraduationCap, Presentation } from 'lucide-react'
 import { screens } from './screens.ts'
 import { teachFeature } from './teach-feature.ts'
+import { useWelcome } from '@/features/onboarding/welcome.ts'
 import { memo, useMemo } from 'react'
 import type { CanvasState } from '#shared/protocol/canvas.ts'
 import type { ProofRunSummary } from '#shared/protocol/proofs.ts'
@@ -51,7 +52,9 @@ export const Trail = memo(function Trail({ pill = null, dot = false }: {
     () => shownTrail({ screen, trail, digestId, openAgent, openReview, openProof, project, settingsReturn, screenReturn, mindReturn, canvasReturn }),
     [screen, trail, digestId, openAgent, openReview, openProof, project, settingsReturn, screenReturn, mindReturn, canvasReturn],
   )
-  const page = screens().find(tab => tab.id === screen)
+  const welcome = useWelcome()
+  if (screen === 'canvas' && !pill && !welcome) return null
+  const page = welcome ? screens().find(tab => tab.id === screen) : undefined
   const teach = () => {
     const view = useView.getState()
     if (!page || view.screen !== screen) return
@@ -76,7 +79,7 @@ export const Trail = memo(function Trail({ pill = null, dot = false }: {
       {/* Only the line itself takes the pointer: the gutters beside it leave the page under them alone. With the pill,
           the places keep clear of it on both sides, so they stay centered. */}
       {places.length ? (
-        <ol className={cn('pointer-events-auto flex h-5 min-w-0 items-center overflow-x-clip rounded-full bg-surface px-0.5 text-[12px] leading-5 font-medium whitespace-nowrap', pill ? 'max-w-[calc(100%-21rem)]' : 'max-w-[calc(100%-2rem)]', '@min-[640px]:max-w-[calc(100%-21rem)] @min-[900px]:max-w-[calc(100%-30rem)]')}>
+        <ol className={cn('pointer-events-auto flex h-5 min-w-0 items-center overflow-x-clip rounded-full bg-surface px-0.5 text-[12px] leading-5 font-medium whitespace-nowrap', pill ? 'max-w-[calc(100%-21rem)]' : page && 'max-w-[calc(100%-2rem)]', page && '@min-[640px]:max-w-[calc(100%-21rem)] @min-[900px]:max-w-[calc(100%-30rem)]')}>
           {places.map((stop, at) => {
             const last = at === places.length - 1
             return (

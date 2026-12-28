@@ -406,6 +406,7 @@ interface RefusedRequest {
 
 /** What the story needs of the writing. */
 interface Writing {
+  sent: RefObject<string | null>
   /** Only a definite refusal of the original request can authorize a hand-off retry. */
   retry: RefObject<Promise<RefusedRequest | null> | null>
   /** Gives main hobkin the answer to its question. It answers with what went wrong, or null once hobkin has it. */
@@ -438,6 +439,7 @@ function useWriting({ here, request, kept, open, onOver, onTrouble }: WritingAt)
   const busy = useHost((state) => state.snapshot.busy === true)
   const schedules = useHost((state) => state.snapshot.schedules)
   const retry = useRef<Promise<RefusedRequest | null> | null>(null)
+  const sent = useRef<string | null>(null)
   // The routines when the message went, so one that already named its template is not counted as written now.
   const before = useRef<NamedRoutine[]>([])
   const stirredAt = useRef(0)
@@ -452,6 +454,7 @@ function useWriting({ here, request, kept, open, onOver, onTrouble }: WritingAt)
     const { home, snapshot } = hostStore.getState()
     const run = useSetup.getState().run
     before.current = namedRoutines(snapshot.schedules)
+    sent.current = request
     retry.current = useChat.getState().sendPlain(request)
       .catch(() => 'unknown' as const)
       .then((taken) => {
@@ -496,7 +499,7 @@ function useWriting({ here, request, kept, open, onOver, onTrouble }: WritingAt)
     }
   }
 
-  return { retry, answer, enough: () => setEnough(true) }
+  return { sent, retry, answer, enough: () => setEnough(true) }
 }
 
 /**
@@ -1004,7 +1007,7 @@ export function Storyteller() {
     const ended = tale.ended === 'done' ? 'done' : 'skipped'
     const as = endedAs(ended, facts.connected.length > 0, (!hasHost || facts.pi !== null) && !piBlocks(facts.pi))
     const handOver = () => {
-      if (as === 'finished') useFirstVisit.setState(firstVisit(origin, hostStore.getState()), true)
+      if (as === 'finished') useFirstVisit.setState(firstVisit(origin, hostStore.getState(), writing.sent.current), true)
       close(as)
       if (!tourFollows(ended, as)) return
 

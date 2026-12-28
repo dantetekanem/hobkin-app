@@ -7,9 +7,15 @@ type Visit = { home: string; epoch: number; lastUser?: string }
 const lastUser = (host: Conversation) => host.messages.findLast(message => message.role === 'user')?.id
 
 /** The setup itself may already have asked for routines. Only the next user message ends the welcome. */
-export function firstVisit(origin: 'first-run' | 'again', host: Conversation): Visit | null {
+export function firstVisit(origin: 'first-run' | 'again', host: Conversation, setupRequest: string | null = null): Visit | null {
   if (origin !== 'first-run' || !host.home) return null
-  return { home: host.home, epoch: host.epoch, lastUser: lastUser(host) }
+  let user: string | undefined
+  for (const message of host.messages) {
+    if (message.role !== 'user') continue
+    if (user !== undefined || message.content !== setupRequest) return null
+    user = message.id
+  }
+  return { home: host.home, epoch: host.epoch, lastUser: user }
 }
 
 export function welcomeStillFits(visit: Visit | null, host: Conversation) {
