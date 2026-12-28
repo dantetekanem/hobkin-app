@@ -69,16 +69,16 @@ async function verified(path: string, pin: Pin) {
   }
 }
 
-export const hexCommand = (root: string) => join(root, 'Hex.app/Contents/MacOS/hex')
-export async function checkCommand(root: string, catalog: HexCatalog) {
-  const path = hexCommand(root)
+export const hexCommand = (folder: string) => join(folder, 'Hex.app/Contents/MacOS/hex')
+export async function checkCommand(folder: string, catalog: HexCatalog) {
+  const path = hexCommand(folder)
   await access(path, constants.X_OK)
   return (await verified(path, catalog.binary))?.path ?? null
 }
 
 export async function findCommand(locations: HexLocations, catalog: HexCatalog) {
-  for (const root of [...locations.applications, locations.managed]) {
-    const command = await checkCommand(root, catalog).catch(() => null)
+  for (const folder of [...locations.applications, locations.managed]) {
+    const command = await checkCommand(folder, catalog).catch(() => null)
     if (command) return command
   }
   return null

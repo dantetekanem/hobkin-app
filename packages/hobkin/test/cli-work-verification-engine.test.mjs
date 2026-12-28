@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { catalogAt } from '../src/cli/work/verification/catalog.mjs';
 import { runProperty } from '../src/cli/work/verification/engine.mjs';
+import { ownSandbox } from './helpers/own-sandbox.mjs';
 
 function git(cwd, args) {
   return execFileSync('git', ['-C', cwd, ...args], {
@@ -145,7 +146,7 @@ test('refuses to launch anything when macOS sandbox-exec isolation is unavailabl
   assert.match(missingSandboxExec.reason, /sandbox-exec|isolat/i);
 });
 
-test('Hegel runs committed JS and TS adapters in isolation, passes valid properties, and uses default actions', async t => {
+test('Hegel runs committed JS and TS adapters in isolation, passes valid properties, and uses default actions', ownSandbox, async t => {
   const tmpBase = makeTmpBase(t);
   const { dir, head } = makeRepo(t, {
     'src/state.ts': `
@@ -197,7 +198,7 @@ export default async function check(actions: string[]): Promise<boolean> {
   assert.deepEqual(readdirSync(tmpBase), [], 'no temporary sandbox directories left behind');
 });
 
-test('Hegel finds, shrinks, and replay-confirms a counterexample, then passes replay after fix', async t => {
+test('Hegel finds, shrinks, and replay-confirms a counterexample, then passes replay after fix', ownSandbox, async t => {
   const { dir, head: buggyHead } = makeRepo(t, {
     'src/queue.mjs': `
 export function runSequence(actions) {
@@ -258,7 +259,7 @@ export function runSequence() {
   assert.equal(fixedDiscovery.state, 'passed');
 });
 
-test('Hegel supports empty-sequence counterexample [] and replay []', async t => {
+test('Hegel supports empty-sequence counterexample [] and replay []', ownSandbox, async t => {
   const { dir, head } = makeRepo(t, {
     'src/broken.mjs': 'export const broken = true;\n',
     'test/prop.mjs': 'export default () => false;\n',
@@ -317,7 +318,7 @@ export default function check() {
   assert.equal(res.trace, undefined);
 });
 
-test('real sandbox-exec enforces network, home, repo-path, spawn, and env isolation and uses committed head only', async t => {
+test('real sandbox-exec enforces network, home, repo-path, spawn, and env isolation and uses committed head only', ownSandbox, async t => {
   const secretSentinel = 'TOP_SECRET_CREDENTIAL_XYZ_987';
   const prevSecret = process.env.HOBKIN_TEST_SECRET_SENTINEL;
   process.env.HOBKIN_TEST_SECRET_SENTINEL = secretSentinel;
@@ -551,7 +552,7 @@ test('injected backend hook works for tests and still enforces violation counter
   assert.equal(thrownBackend.trace, undefined);
 });
 
-test('non-existent commit OID, blob OID, and .gitattributes export-ignore are handled safely', async t => {
+test('non-existent commit OID, blob OID, and .gitattributes export-ignore are handled safely', ownSandbox, async t => {
   const { dir, head } = makeRepo(t, {
     '.gitattributes': 'test/prop.mjs export-ignore\n',
     'src/m.mjs': 'export const ok = true;\n',
@@ -616,7 +617,7 @@ export default function check() {
   assert.equal(secretRes.reason.includes('api.private.test'), false);
 });
 
-test('CommonJS .cjs adapter and custom bounded actions shrink and integrate with catalogAt', async t => {
+test('CommonJS .cjs adapter and custom bounded actions shrink and integrate with catalogAt', ownSandbox, async t => {
   const { dir, head } = makeRepo(t, {
     'src/ledger.mjs': 'export const ledger = true;\n',
     'test/ledger-prop.cjs': `

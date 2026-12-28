@@ -326,21 +326,21 @@ test('what a failure kept from running runs before the suite passes', async t =>
   });
 });
 
-test('ten failing files each get their second try, and more than that, or a failure of no known file, is a failure with none', async t => {
-  const names = 'abcdefghijk'.split('');
+test('twenty failing files each get their second try, and more than that, or a failure of no known file, is a failure with none', async t => {
+  const names = 'abcdefghijklmnopqrstu'.split('');
   const failingOnce = each => project(t, {
     'package.json': manifest({ test: 'bun test' }),
     ...Object.fromEntries(each.map(name => [`test/${name}.test.js`, testFile(name, onceMore(name))])),
   });
   const busy = await failingOnce(names.slice(1)).check();
-  assert.deepEqual([busy.outcome, busy.unsteady.length], ['passed', 10]);
+  assert.deepEqual([busy.outcome, busy.unsteady.length], ['passed', 20]);
 
   const many = failingOnce(names);
   const failed = await many.check();
   assert.equal(failed.outcome, 'failed');
   assert.equal(failed.failing.length, 5);
-  assert.equal(failed.failingCount, 11);
-  assert.match(failed.line, /^11 tests fail at [0-9a-f]{7}: \w works, \w works, \w works, \w works, \w works and 6 more\.$/);
+  assert.equal(failed.failingCount, 21);
+  assert.match(failed.line, /^21 tests fail at [0-9a-f]{7}: \w works, \w works, \w works, \w works, \w works and 16 more\.$/);
   assert.deepEqual(many.ran().toSorted(), names);
 
   const said = 'bun test v1.4.5 (a7733435c)\n\n 3 pass\n 1 fail\nRan 4 tests across 2 files. [3.00ms]';
@@ -543,6 +543,18 @@ test('a suite gets a home and a temp folder of its own, gone afterwards, and onl
   assert.deepEqual([env.HOME, env.TMPDIR], [home, temp]);
   assert.equal(existsSync(home), false);
   assert.equal(existsSync(temp), false);
+});
+
+test('a test can ask ps about its own processes, which a sandbox would not start', async t => {
+  const asks = [
+    "import { execFileSync } from 'node:child_process';",
+    "import { expect, test } from 'bun:test';",
+    "const own = String(process.pid);",
+    "test('asks', () => expect(execFileSync('ps', ['-o', 'pid=', '-p', own], { encoding: 'utf8' }).trim()).toBe(own));",
+    '',
+  ].join('\n');
+  const app = project(t, { 'package.json': manifest({ test: 'bun test' }), 'test/asks.test.js': asks });
+  assert.equal((await app.check()).outcome, 'passed');
 });
 
 test('the project\'s own packages and commands run as the commit has them, and nothing is written into the user\'s installs', async t => {

@@ -8,6 +8,7 @@ import { runWorkCommand } from '../src/cli/work/commands.mjs';
 import { parseArguments } from '../src/cli/main.mjs';
 import { atomicJson } from '../src/cli/config.mjs';
 import { clientNoticesToPost } from '../src/cli/client-notices.mjs';
+import { ownSandbox } from './helpers/own-sandbox.mjs';
 import { git, repository } from './helpers/work-fixture.mjs';
 import { verificationCommand } from '../src/cli/work/verification/commands.mjs';
 import { verifyIdle, offerVerification } from '../src/cli/work/verification/background.mjs';
@@ -118,7 +119,7 @@ test('the default branch uses its actual changes and never checks the same head 
   assert.deepEqual(seen, ['keep']);
 });
 
-test('the shipped Reports rule runs against real code, then saves and replays a regression without touching the checkout', async t => {
+test('the shipped Reports rule runs against real code, then saves and replays a regression without touching the checkout', ownSandbox, async t => {
   const { root, repo, run } = fixture(t);
   const source = 'ui/src/features/reports/paging.ts';
   const adapter = '_specs/properties/reports-paging.mjs';

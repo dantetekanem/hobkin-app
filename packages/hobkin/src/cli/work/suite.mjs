@@ -37,21 +37,22 @@ const LOCKFILES = {
   'bun.lock': 'bun', 'bun.lockb': 'bun', 'pnpm-lock.yaml': 'pnpm', 'yarn.lock': 'yarn', 'package-lock.json': 'npm', 'npm-shrinkwrap.json': 'npm',
 };
 // The suite of hobkin-app takes a quarter of an hour on a quiet machine, and took 44 minutes on one with other agents at work.
-const LIMIT_MS = 60 * 60000;
+const LIMIT_MS = 90 * 60000;
 // What a program's last words get to arrive once it ended, or was ended.
 const GRACE_MS = 2000;
 const RETRY_FAILED_MS = 24 * 3600000;
 const GIT_TIMEOUT_MS = 120000;
-// Eight of its files ran out of time at once on that machine, and each passed alone.
-const MOST_TRIED_ALONE = 10;
+// Eight of its files ran out of time at once on that machine, and each passed alone. A wrong failure stands for a day.
+const MOST_TRIED_ALONE = 20;
 const MOST_NAMED = 5;
 const MOST_KEPT = 40;
 const LONGEST_NAME = 200;
 const LONGEST_LINE = 2000;
 const SHORT_SHA = 7;
 // Each step and retry gets a fresh signal boundary. Even a broken copy of the suite cannot signal outside it.
+// A sandbox starts no setuid program, and tests ask `ps` about their own processes. It only reads, so it runs outside.
 const RUNNER = join(import.meta.dirname, 'suite-runner.mjs');
-const SIGNAL_BOUNDARY = '(version 1)(allow default)(deny signal (require-not (target same-sandbox)))';
+const SIGNAL_BOUNDARY = '(version 1)(allow default)(deny signal (require-not (target same-sandbox)))(allow process-exec (with no-sandbox) (literal "/bin/ps"))';
 // How a shell ends when a command is not there, or is no program.
 const NOT_RUNNABLE = [126, 127];
 
