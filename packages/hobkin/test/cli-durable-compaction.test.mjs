@@ -212,13 +212,24 @@ test('real Pi reopens cache-heavy history, appends a checkpoint and recovers a r
 for (const recover of [true, false]) test(`a stalled summary takes one retry, delivers steering and logs only facts; recovery=${recover}`, { timeout: 15000 }, async t => {
   const input = fixture(t);
   const { cwd } = input;
+  // A completed earlier exchange plus the new tool turn makes Pi prepare two spans.
+  const history = SessionManager.create(cwd, cwd);
+  history.setSessionFile(input.sessionFile);
+  history.appendMessage({ role: 'user', content: 'Previous request.', timestamp: Date.now() });
+  history.appendMessage({ ...done, api: 'openai-codex-responses', provider: 'openai-codex', model: 'local', timestamp: Date.now(),
+    usage: { input: 10, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 11, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } });
   const extension = join(cwd, 'provider.mjs');
-  writeFileSync(join(cwd, 'settings.json'), JSON.stringify({ compaction: { keepRecentTokens: 1 }, retry: { baseDelayMs: 1 } }));
+  const agentDir = join(cwd, 'agent');
+  mkdirSync(agentDir);
+  writeFileSync(join(agentDir, 'settings.json'), JSON.stringify({ compaction: { keepRecentTokens: 1 }, retry: { baseDelayMs: 1 } }));
   writeFileSync(join(cwd, 'sample.txt'), 'Fixture data.');
   writeFileSync(extension, `
     import { createAssistantMessageEventStream } from '@earendil-works/pi-ai';
     export default function(pi) {
-      let replies = 0, summaries = 0;
+      let replies = 0, summaries = 0, split;
+      pi.on('session_before_compact', ({ preparation }) => {
+        split = preparation.isSplitTurn && preparation.messagesToSummarize.length && preparation.turnPrefixMessages.length;
+      });
       const steering = Promise.withResolvers();
       pi.on('input', event => { if (event.text === 'Correction') steering.resolve(); });
       pi.registerProvider('openai-codex', {
@@ -229,6 +240,9 @@ for (const recover of [true, false]) test(`a stalled summary takes one retry, de
           const stream = createAssistantMessageEventStream();
           const summary = options.cacheRetention === 'none';
           if (summary) {
+            const request = JSON.stringify(context.messages);
+            if (!split || !request.includes('Previous request.')) throw Error('Missing split history');
+            if (!request.includes('Only the new message.')) throw Error('Missing current request');
             summaries++;
             options.onProviderStreamEvent({ type: 'response.output_text.delta' }, model);
           } else replies++;
@@ -255,7 +269,7 @@ for (const recover of [true, false]) test(`a stalled summary takes one retry, de
   const indicator = [];
   let queued;
   const result = await runHarness({ ...input, model: 'openai-codex/local', effort: 'off', extensions: [extension],
-    signal: AbortSignal.timeout(12000), env: { HOME: cwd, PI_CODING_AGENT_DIR: cwd, TMPDIR: cwd } }, {
+    signal: AbortSignal.timeout(12000), env: { HOME: cwd, PI_CODING_AGENT_DIR: agentDir, TMPDIR: cwd } }, {
     metricsRoot: cwd, onReady: ready.resolve,
     onEvent(event) {
       if (event.type === 'compaction_start') queued ??= ready.promise.then(send => send('Correction'));

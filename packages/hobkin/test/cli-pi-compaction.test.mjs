@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { compact, shouldCompact } from '@earendil-works/pi-coding-agent';
+import { compact, shouldCompact, estimateTokens } from '@earendil-works/pi-coding-agent';
 import { compactionLog, durableCompaction } from '../src/cli/pi-compaction.mjs';
 
 const model = { provider: 'openai-codex', api: 'openai-codex-responses', contextWindow: 272000 };
@@ -12,11 +12,14 @@ const ok = { stopReason: 'stop', content: [{ type: 'text', text: 'Saved.' }] };
 const error = errorMessage => ({ stopReason: 'error', content: [], errorMessage });
 const policy = Object.freeze({ enabled: true, baseDelayMs: 1, maxRetries: 3 });
 
-function fixture({ reason = 'threshold', selected = model, retry = policy, split = false } = {}) {
+const split = { ...preparation, isSplitTurn: true, turnPrefixMessages: [{ ...message, content: 'Latest correction.' }] };
+const largeSplit = { ...split, messagesToSummarize: [{ ...message, content: 'x'.repeat(800000) }] };
+
+function fixture({ reason = 'threshold', selected = model, retry = policy, input = preparation } = {}) {
   const controller = new AbortController();
   let now = 0, timer;
-  const calls = [], retries = [];
-  const guard = durableCompaction({ compact, shouldCompact }, {
+  const calls = [], retries = [], prompts = [];
+  const guard = durableCompaction({ compact, shouldCompact, estimateTokens }, {
     now: () => now,
     setTimer(fn, ms) {
       assert.equal(timer, undefined);
@@ -31,17 +34,72 @@ function fixture({ reason = 'threshold', selected = model, retry = policy, split
     guard.observe({ type: 'compaction_start', reason });
     const stream = (_, context, options) => {
       calls.push(options);
+      prompts.push(JSON.stringify(context.messages));
       return { result: () => respond(options, calls.length) };
     };
-    const input = split ? { ...preparation, isSplitTurn: true, turnPrefixMessages: [message] } : preparation;
     return guard.compact(input, selected, undefined, undefined, undefined, controller.signal, 'high', stream,
       undefined, retry, { onRetryScheduled: (...args) => retries.push(args) });
   };
-  return { guard, advance, due, run, calls, retries, controller, pending: () => Boolean(timer) };
+  return { guard, advance, due, run, calls, retries, prompts, controller, pending: () => Boolean(timer) };
 }
 
+test('one request covers both sides of a split, in order, without changing the cut or duplicating file lists', async () => {
+  const prior = 'Original ask and progress.';
+  const input = Object.freeze({ ...split, previousSummary: `${prior}\n\n<read-files>\na.ts\n</read-files>`,
+    fileOps: { read: new Set(['a.ts']), written: new Set(['a.ts']), edited: new Set(['b.ts']) } });
+  const f = fixture({ input });
+  const usage = { totalTokens: 123 };
+  const saved = await f.run(() => ({ ...ok, usage }));
+  assert.equal(f.calls.length, 1);
+  const [prompt] = f.prompts;
+  for (const text of [prior, message.content, split.turnPrefixMessages[0].content]) assert.equal(prompt.split(text).length, 2);
+  assert.ok(prompt.indexOf(message.content) < prompt.indexOf('Latest correction.'));
+  assert.ok(saved.summary.startsWith(prior));
+  assert.ok(saved.summary.includes('Saved.'));
+  assert.equal(saved.summary.split('a.ts').length, 2);
+  assert.deepEqual(saved.details, { readFiles: [], modifiedFiles: ['a.ts', 'b.ts'] });
+  assert.equal(saved.firstKeptEntryId, input.firstKeptEntryId);
+  assert.equal(saved.tokensBefore, input.tokensBefore);
+  assert.deepEqual(saved.usage, usage);
+});
+
+test('the first split and an oversized previous checkpoint each consolidate with one call', async () => {
+  for (const previousSummary of [undefined, 'Earlier work. '.repeat(5000)]) {
+    const f = fixture({ input: { ...split, previousSummary } });
+    const saved = await f.run(() => ok);
+    assert.equal(f.calls.length, 1);
+    assert.equal(saved.summary, 'Saved.');
+    if (previousSummary) assert.ok(f.prompts[0].includes(previousSummary));
+  }
+});
+
+test('incremental checkpoints reuse history only once, even on retry, and never silently cut older text', async () => {
+  const prior = 'Older details.\n\n<read-files>\nnot-in-inventory\n</read-files>';
+  const f = fixture({ input: { ...preparation, previousSummary: prior } });
+  const result = await f.run((options, n) => n === 1 ? error('timeout') : ok);
+  assert.equal(f.calls.length, 2);
+  assert.ok(result.summary.startsWith(prior));
+  assert.equal(result.summary.split('Older details.').length, 2);
+  assert.equal(f.calls[1].transport, 'sse');
+});
+
+test('an empty or truncated update cannot pass off prior history and the file list as a new checkpoint', async () => {
+  for (const stopReason of ['stop', 'length']) {
+    const f = fixture({ input: { ...split, previousSummary: 'Earlier work.' } });
+    await assert.rejects(f.run(() => ({ stopReason, content: [{ type: 'text', text: stopReason === 'stop' ? ' ' : 'Partial' }] })));
+    assert.equal(f.calls.length, 1);
+  }
+});
+
+test('a turn with no earlier messages keeps Pi’s single prefix request and untouched prior history', async () => {
+  const f = fixture({ input: { ...split, messagesToSummarize: [], previousSummary: 'Earlier work.' } });
+  const saved = await f.run(() => ok);
+  assert.equal(f.calls.length, 1);
+  assert.equal(saved.summary, 'Earlier work.\n\n---\n\n**Turn Context (split turn):**\n\nSaved.');
+});
+
 test('an idle Codex summary retries inside the same compaction, on SSE, without restarting the finished half', async () => {
-  const f = fixture({ split: true });
+  const f = fixture({ input: largeSplit });
   const saved = await f.run((options, n) => {
     if (n === 1) return ok;
     if (n === 2) {
@@ -60,7 +118,7 @@ test('an idle Codex summary retries inside the same compaction, on SSE, without 
 });
 
 test('heartbeats cannot keep a stalled request alive and a late result cannot replace the retry', async () => {
-  const f = fixture({ split: true });
+  const f = fixture({ input: largeSplit });
   const late = Promise.withResolvers();
   const saved = await f.run(async (options, n) => {
     if (n === 1) {

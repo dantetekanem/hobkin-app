@@ -1,4 +1,6 @@
+import { readFileSync } from 'node:fs';
 import { FORCE_AT_PERCENT } from './compaction.mjs';
+import { readVersioned } from './file-version.mjs';
 
 const IDLE_MS = 90_000;
 const COOLDOWN_MS = 60_000;
@@ -28,6 +30,9 @@ async function summaryResult(stream, model, context, options, { setTimer, clearT
     const response = await Promise.race([stopped.promise, Promise.resolve(request).then(s => s.result())]);
     signal.throwIfAborted();
     if (response?.stopReason === 'aborted') throw Error('Compaction stream aborted.');
+    if (response?.stopReason === 'stop' && !response.content?.some(block => block.type === 'text' && block.text?.trim())) {
+      throw Error('Compaction returned no summary text.');
+    }
     return response;
   } finally {
     clearTimer(timer);
@@ -62,7 +67,7 @@ export function durableCompaction(pi, { now = () => performance.now(), setTimer 
       if (reason !== 'threshold' || model.provider !== 'openai-codex' || model.api !== 'openai-codex-responses' || !stream) {
         return pi.compact(...arguments);
       }
-      // A split turn has two independent calls. Retry only the failed call, once, using
+      // Oversized splits still take two calls. Retry only the failed call, once, using
       // Codex's HTTP transport rather than reopening the same stalled WebSocket.
       const policy = retry?.enabled ? { ...retry, maxRetries: Math.min(retry.maxRetries, 1) } : retry;
       let retrying = false;
@@ -76,7 +81,10 @@ export function durableCompaction(pi, { now = () => performance.now(), setTimer 
         return { result: () => summaryResult(stream, selected, context, request, { setTimer, clearTimer }) };
       };
       try {
-        return await pi.compact(input, model, key, headers, instructions, signal, effort, guarded, env, policy, hooks, sessionId);
+        const plan = summaryPlan(input, model.contextWindow, pi.estimateTokens);
+        const focus = plan.input === input ? instructions : [instructions, fastInstructions(plan.prior)].filter(Boolean).join('\n\n');
+        const result = await pi.compact(plan.input, model, key, headers, focus, signal, effort, guarded, env, policy, hooks, sessionId);
+        return plan.prior ? { ...result, summary: `${plan.prior}\n\n---\n\n## Later changes\n\n${result.summary}` } : result;
       } catch (error) {
         if (!signal.aborted) {
           failedWindow = model.contextWindow;
@@ -85,6 +93,54 @@ export function durableCompaction(pi, { now = () => performance.now(), setTimer 
         throw error;
       }
     },
+  };
+}
+
+const promptFile = new URL('../prompts/compaction-fast.md', import.meta.url);
+const promptCache = new Map();
+const fastInstructions = prior => readVersioned(promptCache, promptFile, () => readFileSync(promptFile, 'utf8').trim())
+  .replace('{{mode}}', prior ? 'update' : 'consolidate');
+
+// Pi appends its cumulative file inventory again. Remove only trailing lists whose
+// paths are all accounted for by this checkpoint, including reads since modified.
+function withoutInventory(text, { read, written, edited }) {
+  for (const tag of ['modified-files', 'read-files']) {
+    const start = `\n\n<${tag}>\n`, end = `\n</${tag}>`;
+    const index = text.lastIndexOf(start);
+    if (index < 0 || !text.endsWith(end)) continue;
+    const files = text.slice(index + start.length, -end.length).split('\n');
+    if (files.every(file => written.has(file) || edited.has(file) || (tag === 'read-files' && read.has(file)))) {
+      text = text.slice(0, index);
+    }
+  }
+  return text;
+}
+
+// Pi normally rewrites the entire previous checkpoint, then makes a separate request
+// for a split turn. Keep its exact cut, file operations and provider usage. Combine
+// only when both spans have room, leaving headroom for serialization and the reply.
+function summaryPlan(input, window, estimateTokens) {
+  if (!input.messagesToSummarize.length) return { input }; // Already just one prefix update.
+  const messages = input.isSplitTurn ? input.messagesToSummarize.concat(input.turnPrefixMessages) : input.messagesToSummarize.slice();
+  if (input.isSplitTurn) {
+    if (!Number.isFinite(window) || typeof estimateTokens !== 'function') return { input };
+    let budget = Math.floor(window * 0.7) - Math.ceil((input.previousSummary?.length ?? 0) / 4);
+    for (const message of messages) {
+      const tokens = estimateTokens(message);
+      // Pi serializes at most 2,000 characters of each tool result into a summary request.
+      budget -= 16 + (message.role === 'toolResult' ? Math.min(tokens, 600) : tokens);
+      if (!(budget >= 0)) return { input };
+    }
+  }
+  // Bound carried history to about 5% of the window (at most 12k estimated tokens).
+  // Beyond that, let Pi consolidate instead of accumulating an unbounded list of updates.
+  const prior = withoutInventory(input.previousSummary ?? '', input.fileOps);
+  const carry = prior && prior.length <= Math.min(48000, window / 5);
+  if (carry) messages.unshift({ role: 'compactionSummary', summary: prior, timestamp: 0, tokensBefore: input.tokensBefore });
+  return {
+    input: { ...input, isSplitTurn: false, messagesToSummarize: messages, turnPrefixMessages: [],
+      previousSummary: carry ? undefined : input.previousSummary },
+    prior: carry ? prior : undefined,
   };
 }
 
