@@ -25,7 +25,7 @@ const CSS = `
 button.primary { background-color: #ffc940; color: #16181f }
 button.primary:hover { background-color: #ffd56a; color: #16181f }
 composer { box-shadow: 0 -10px 24px -16px color-mix(in srgb, var(--hb-glow) 60%, transparent) }
-composer:focus { border-color: color-mix(in srgb, var(--hb-glow) 70%, transparent); box-shadow: 0 -10px 28px -14px color-mix(in srgb, var(--hb-glow) 70%, transparent) }
+composer:focus { border-color: color-mix(in srgb, var(--hb-border-strong) 50%, transparent); box-shadow: 0 -10px 28px -14px color-mix(in srgb, var(--hb-glow) 70%, transparent) }
 card { border-top-color: color-mix(in srgb, var(--hb-glow) 55%, transparent); box-shadow: 0 -12px 26px -20px color-mix(in srgb, var(--hb-glow) 50%, transparent) }
 step { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--hb-glow) 50%, transparent) }
 `.trim()

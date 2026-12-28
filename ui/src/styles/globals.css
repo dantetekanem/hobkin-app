@@ -374,13 +374,31 @@
     pointer-events: none;
     border-radius: inherit;
     border: 1px solid color-mix(in srgb, var(--hb-glow) 70%, transparent);
-    mask-image: linear-gradient(black var(--hb-line, 1px), transparent 24px);
-    transition: opacity 160ms ease;
+    /* Keep the top lit. The two diagonal fades start just outside the top corners.
+       At twice the box size, their midpoints travel with the corners as the field resizes. */
+    mask-image:
+      linear-gradient(black var(--hb-line, 1px), transparent 24px),
+      linear-gradient(135deg, black calc(50% - 16px), transparent 50%),
+      linear-gradient(225deg, black calc(50% - 16px), transparent 50%);
+    mask-size: 100% 100%, 200% 200%, 200% 200%;
+    mask-repeat: no-repeat;
+    mask-position: center, right bottom, left bottom;
+    transition: mask-position 350ms ease-in-out;
   }
 
-  /* The theme lights the entire border on focus. */
+  /* Draw down both sides, then past bottom center by the width of the fade to avoid a dim join. */
   :root[data-northern-lights] [data-part="composer"]:focus-within::before {
-    opacity: 0;
+    mask-position: center, calc(50% + 24px) top, calc(50% - 24px) top;
+  }
+
+  :root[data-northern-lights][data-motion='still'] [data-part="composer"]::before {
+    transition: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :root[data-northern-lights]:not([data-motion='lively']) [data-part="composer"]::before {
+      transition: none;
+    }
   }
 
   /* Text that reads as a label: Space Grotesk, a touch tighter. */
