@@ -383,12 +383,14 @@
     mask-size: 100% 100%, 200% 200%, 200% 200%;
     mask-repeat: no-repeat;
     mask-position: center, right bottom, left bottom;
-    transition: mask-position 350ms ease-in-out;
+    opacity: 0.6;
+    transition: mask-position 350ms ease-in-out, opacity 350ms ease-in-out;
   }
 
   /* Draw down both sides, then past bottom center by the width of the fade to avoid a dim join. */
   :root[data-northern-lights] [data-part="composer"]:focus-within::before {
     mask-position: center, calc(50% + 24px) top, calc(50% - 24px) top;
+    opacity: 1;
   }
 
   :root[data-northern-lights][data-motion='still'] [data-part="composer"]::before {
