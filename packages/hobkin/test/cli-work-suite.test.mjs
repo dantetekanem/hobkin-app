@@ -326,17 +326,21 @@ test('what a failure kept from running runs before the suite passes', async t =>
   });
 });
 
-test('more failing files than a few, or a failure of no known file, is a failure with no second try', async t => {
-  const names = ['a', 'b', 'c', 'd', 'e', 'f'];
-  const many = project(t, {
+test('ten failing files each get their second try, and more than that, or a failure of no known file, is a failure with none', async t => {
+  const names = 'abcdefghijk'.split('');
+  const failingOnce = each => project(t, {
     'package.json': manifest({ test: 'bun test' }),
-    ...Object.fromEntries(names.map(name => [`test/${name}.test.js`, testFile(name, onceMore(name))])),
+    ...Object.fromEntries(each.map(name => [`test/${name}.test.js`, testFile(name, onceMore(name))])),
   });
+  const busy = await failingOnce(names.slice(1)).check();
+  assert.deepEqual([busy.outcome, busy.unsteady.length], ['passed', 10]);
+
+  const many = failingOnce(names);
   const failed = await many.check();
   assert.equal(failed.outcome, 'failed');
   assert.equal(failed.failing.length, 5);
-  assert.equal(failed.failingCount, 6);
-  assert.match(failed.line, /^6 tests fail at [0-9a-f]{7}: \w works, \w works, \w works, \w works, \w works and 1 more\.$/);
+  assert.equal(failed.failingCount, 11);
+  assert.match(failed.line, /^11 tests fail at [0-9a-f]{7}: \w works, \w works, \w works, \w works, \w works and 6 more\.$/);
   assert.deepEqual(many.ran().toSorted(), names);
 
   const said = 'bun test v1.4.5 (a7733435c)\n\n 3 pass\n 1 fail\nRan 4 tests across 2 files. [3.00ms]';

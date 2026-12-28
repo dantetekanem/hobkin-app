@@ -16,7 +16,7 @@ TypeOK == /\ phase \in {"new", "live", "pending", "found", "ready", "done"}
           /\ token \in Owned \cup {"none"} /\ delivered \in Owned \cup {"none"}
 Init == /\ phase = "new" /\ cause = "none" /\ token = "none" /\ delivered = "none"
         /\ pinned = FALSE /\ private \in BOOLEAN /\ candidate \in Choices /\ current = candidate
-\* code: packages/hobkin/src/cli/work/suite.mjs:387
+\* code: packages/hobkin/src/cli/work/suite.mjs:389
 Refuse == /\ phase = "new" /\ ~private /\ phase' = "done"
           /\ UNCHANGED <<cause,pinned,private,candidate,current,token,delivered>>
 \* code: packages/hobkin/src/cli/work/end-program.mjs:49
@@ -26,7 +26,7 @@ Launch == /\ phase = "new" /\ private /\ phase' = "live"
 \* code: packages/hobkin/src/cli/work/suite-runner.mjs:46
 Exit == /\ phase \in {"live","pending"} /\ phase' = "done" /\ cause' = "normal"
         /\ UNCHANGED <<pinned,private,candidate,current,token,delivered>>
-\* code: packages/hobkin/src/cli/work/suite.mjs:425
+\* code: packages/hobkin/src/cli/work/suite.mjs:427
 ClosePipe == /\ phase = "live" /\ phase' = "pending" /\ cause' \in Cuts
              /\ UNCHANGED <<pinned,private,candidate,current,token,delivered>>
 \* code: packages/hobkin/src/cli/work/end-program.mjs:54

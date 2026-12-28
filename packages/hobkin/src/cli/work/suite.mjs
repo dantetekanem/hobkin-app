@@ -36,12 +36,14 @@ const MANAGERS = ['bun', 'pnpm', 'yarn', 'npm'];
 const LOCKFILES = {
   'bun.lock': 'bun', 'bun.lockb': 'bun', 'pnpm-lock.yaml': 'pnpm', 'yarn.lock': 'yarn', 'package-lock.json': 'npm', 'npm-shrinkwrap.json': 'npm',
 };
-const LIMIT_MS = 30 * 60000;
+// The suite of hobkin-app takes a quarter of an hour on a quiet machine, and took 44 minutes on one with other agents at work.
+const LIMIT_MS = 60 * 60000;
 // What a program's last words get to arrive once it ended, or was ended.
 const GRACE_MS = 2000;
 const RETRY_FAILED_MS = 24 * 3600000;
 const GIT_TIMEOUT_MS = 120000;
-const MOST_TRIED_ALONE = 5;
+// Eight of its files ran out of time at once on that machine, and each passed alone.
+const MOST_TRIED_ALONE = 10;
 const MOST_NAMED = 5;
 const MOST_KEPT = 40;
 const LONGEST_NAME = 200;
