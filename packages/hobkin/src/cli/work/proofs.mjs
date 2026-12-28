@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import fs, { existsSync, readFileSync, statSync } from 'node:fs';
+import fs, { existsSync, statSync } from 'node:fs';
+import { proofResults, resultStamp } from '../proof/result-index.mjs';
 import { basename, join } from 'node:path';
 import { promisify } from 'node:util';
 import { readOnce } from './one-read.mjs';
@@ -66,23 +67,19 @@ function getBlob(cache, oid) {
   return value;
 }
 
-const statStamp = stat => `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
-
 /** A run's result, or null for a run still going, or one that never ended. */
-function readResult(folder, id, stat = undefined) {
-  const file = join(folder, id, 'result.json');
-  const resolved = stat === undefined ? statSync(file, { throwIfNoEntry: false, bigint: true }) : stat;
-  if (!resolved) {
+function readResult(root, id, stat) {
+  const file = join(root, 'proofs', id, 'result.json');
+  if (!stat) {
     results.delete(file);
     return null;
   }
-  const stamp = statStamp(resolved);
+  const stamp = resultStamp(stat);
   const held = results.get(file);
   if (held?.stamp === stamp) return held.result;
   try {
-    const parsed = JSON.parse(readFileSync(file, 'utf8'));
-    const { graph, ...result } = parsed && typeof parsed === 'object' ? parsed : {};
-    const kept = parsed && typeof parsed === 'object' ? { ...result, id: result.id ?? id } : null;
+    const result = proofResults(root).read(id, stat);
+    const kept = result && typeof result === 'object' ? { ...result, id: result.id ?? id } : null;
     results.set(file, { stamp, result: kept });
     return kept;
   } catch {
@@ -111,7 +108,7 @@ export const readRuns = root => readOnce(`runs:${root}`, () => {
   for (let i = 0; i < ids.length; i += 1) {
     const id = ids[i];
     const stat = statSync(join(folder, id, 'result.json'), { throwIfNoEntry: false, bigint: true });
-    const stamp = stat ? statStamp(stat) : null;
+    const stamp = stat ? resultStamp(stat) : null;
     stats[i] = stat;
     stamps[i] = stamp;
     if (unchanged && (prev.ids[i] !== id || prev.stamps[i] !== stamp)) unchanged = false;
@@ -120,7 +117,7 @@ export const readRuns = root => readOnce(`runs:${root}`, () => {
 
   const runs = [];
   for (let i = 0; i < ids.length; i += 1) {
-    const result = readResult(folder, ids[i], stats[i]);
+    const result = readResult(root, ids[i], stats[i]);
     if (result) runs.push(result);
   }
   const sorted = Object.freeze(runs.toSorted((first, second) => endOf(second).localeCompare(endOf(first))));

@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { handshakeFor } from '../src/lib/host/discover.ts'
+import { handshakeFor, handshakeTimeout } from '../src/lib/host/discover.ts'
 
 const USUAL = 'http://127.0.0.1:5188/dev/handshake'
+
+test('a busy desktop host can finish the cold read without the window discarding its reply', () => {
+  assert.equal(handshakeTimeout(false), 1500)
+  assert.ok(handshakeTimeout(true) > 11_000)
+  assert.ok(handshakeTimeout(true) <= 15_000)
+})
 
 test('a development page asks the host its address names, and only that one', () => {
   assert.equal(handshakeFor('?host=5189', true), 'http://127.0.0.1:5189/dev/handshake')

@@ -18,6 +18,10 @@ export function handshakeFor(search: string, dev: boolean): string | null {
   return port >= 1024 && port <= 65535 ? `http://127.0.0.1:${port}/dev/handshake` : DEV_HANDSHAKE
 }
 
+// Keep an accepted request alive while a cold desktop host reads its local data. A refused connection
+// still fails immediately, and a browser with no host still falls back to its sample data quickly.
+export const handshakeTimeout = (macWindow: boolean) => macWindow ? 15_000 : 1500
+
 export type HostSource = 'handed' | 'handshake' | 'shell' | 'none'
 
 /**
@@ -37,7 +41,7 @@ export function hostSource({ handed, macWindow, dev }: { handed: boolean; macWin
  * `host_address` command. In a plain browser during development there is no shell, so the UI asks the host itself.
  * The connection asks again before every attempt, so a host restarted on a new port is found.
  */
-export async function discoverHost({ timeoutMs = 1500 }: { timeoutMs?: number } = {}): Promise<HostAddress | null> {
+export async function discoverHost({ timeoutMs = handshakeTimeout(inMacWindow()) }: { timeoutMs?: number } = {}): Promise<HostAddress | null> {
   const handed = (globalThis as { __HOBKIN_HOST__?: Handed }).__HOBKIN_HOST__
   // Vite sets import.meta.env. Code run without it, such as the tests in Node, is not a development page.
   const dev = import.meta.env?.DEV === true

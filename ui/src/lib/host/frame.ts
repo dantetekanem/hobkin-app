@@ -325,6 +325,15 @@ export const IN_MAC_WINDOW = typeof window !== 'undefined' && '__TAURI_INTERNALS
  */
 export const hasHost = (state: Pick<HostState, 'home'>, macWindow = IN_MAC_WINDOW): boolean => macWindow || state.home !== null
 
+/** A cold desktop window only. A sign-in, recovery or question needs its real controls. */
+export function openingPhase(state: HostState, macWindow = IN_MAC_WINDOW) {
+  if (!macWindow || state.question || state.owner?.state === 'failed' || state.owner?.startup?.receipt) return null
+  if (state.home === null) return state.link === 'none' ? 'retrying' : 'connecting'
+  if (state.link !== 'open' || state.signIn.status === 'signed-out' || state.signIn.status === 'signing-in') return null
+  if (state.owner?.state === 'live') return state.snapshotReady ? null : 'workspace'
+  return state.signIn.status === 'unknown' ? 'accounts' : 'workspace'
+}
+
 export function connectionFrom(state: HostState, macWindow = IN_MAC_WINDOW): Connection {
   if (!hasHost(state, macWindow)) return { status: 'sample', label: 'Sample data', detail: 'No host is running, so this is sample data.' }
   if (state.home === null) return { status: 'connecting', label: 'Connecting…', detail: state.link === 'none' ? 'Hobkin is not answering yet. The window keeps trying.' : null }

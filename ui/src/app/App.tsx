@@ -12,6 +12,7 @@ import { useChat } from '@/features/chat/chat-store.ts'
 import { hasUnsettledAgentNotes, observeAgentNotes } from '@/features/hobkins/sent-notes.ts'
 import { hasAgentDrafts, observeAgentDrafts } from '@/features/work/use-agent-draft.ts'
 import { Frame } from './Frame.tsx'
+import { OpeningWindow } from './OpeningWindow.tsx'
 import { PhotoCredit } from './PhotoCredit.tsx'
 // Carries out the window moves and composer drafts Hobkin drives for the user (013-hobkin-access).
 import './nudge.ts'
@@ -77,7 +78,7 @@ export function App() {
           </Suspense>
         ) : (
           <>
-            <Frame />
+            <OpeningWindow><Frame /></OpeningWindow>
             <IntegrationBackgrounds />
             <RoutineAlertBanner />
           </>

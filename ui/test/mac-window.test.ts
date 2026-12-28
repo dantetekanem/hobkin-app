@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { HostMessage } from '#shared/protocol/messages.ts'
 import { availabilityOf } from '../src/features/chat/availability.ts'
-import { connectionFrom, hasHost } from '../src/lib/host/frame.ts'
+import { connectionFrom, hasHost, openingPhase } from '../src/lib/host/frame.ts'
 import { applyHostMessage, applyLink, initialHostState } from '../src/lib/host/state.ts'
 
 const owner = { state: 'live', limits: { images: 4, imageBytes: 67108864 } } as const
@@ -20,6 +20,22 @@ test('the Mac window has a host from the start, so it never draws sample data', 
     [{ status: 'connecting', label: 'Connecting…' }, { status: 'connecting', label: 'Connecting…' }],
   )
   assert.deepEqual(availabilityOf(initialHostState, true), { ready: false, reason: 'Connecting to Hobkin…' })
+})
+
+test('only a cold Mac window waits for the first usable workspace, never for a sign-in or a recovery action', () => {
+  const opening = applyHostMessage(initialHostState, { ...hello, owner: { state: 'opening' } })
+  assert.equal(openingPhase(initialHostState, false), null)
+  assert.equal(openingPhase(initialHostState, true), 'connecting')
+  assert.equal(openingPhase(applyLink(initialHostState, 'none'), true), 'retrying')
+  assert.equal(openingPhase({ ...opening, signIn: { status: 'unknown' } }, true), 'accounts')
+  assert.equal(openingPhase(opening, true), 'workspace')
+  assert.equal(openingPhase(applyHostMessage(initialHostState, hello), true), 'workspace')
+  assert.equal(openingPhase(connected, true), null)
+  assert.equal(openingPhase(applyLink(connected, 'lost'), true), null)
+  assert.equal(openingPhase({ ...opening, signIn: { status: 'signed-out' } }, true), null)
+  assert.equal(openingPhase({ ...opening, owner: { state: 'failed', message: 'home locked' } }, true), null)
+  const target = { home: '/home', epoch: 'one', token: 'startup', sessionId: null }
+  assert.equal(openingPhase({ ...opening, owner: { state: 'opening', startup: { target, receipt: null } } }, true), 'workspace')
 })
 
 test('a browser tab keeps its sample data until a host answers', () => {

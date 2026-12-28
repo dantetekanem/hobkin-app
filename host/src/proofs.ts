@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync, watch, type FSWatcher } from 'node:fs'
 import { delimiter, join } from 'node:path'
+import { proofResults, resultStamp } from 'hobkin/src/cli/proof/result-index.mjs'
 import type { ProofOutcome, ProofRun, ProofRunSummary, ProofsState, ProofStep, ProofStepId, ProofTools } from '#shared/protocol/proofs.ts'
 import { Unavailable, type HostHandlers } from './commands.ts'
 
@@ -214,8 +215,11 @@ function resultComplete(result: Json): boolean {
 }
 
 /** One run from its folder: `result.json` over what the events say, or the events alone while it runs. Null when the folder holds neither. */
-export function readRun(folder: string, id: string, { alive = pidAlive, now = Date.now, stopped }: ReadOptions = {}): ProofRun | null {
-  const result = readJson(join(folder, 'result.json'))
+export function readRun(folder: string, id: string, options: ReadOptions = {}): ProofRun | null {
+  return fromResult(folder, id, readJson(join(folder, 'result.json')), options)
+}
+
+function fromResult(folder: string, id: string, result: Json | null, { alive = pidAlive, now = Date.now, stopped }: ReadOptions): ProofRun | null {
   if (result && resultComplete(result)) {
     const run = { ...result, id } as ProofRun
     if (!FINAL.includes(run.outcome)) run.outcome = 'error'
@@ -398,9 +402,13 @@ export class ProofsKeeper {
 
     const idSet = new Set(ids)
     const entries: { run: ProofRunSummary; startedMs: number }[] = []
-    for (const id of ids) {
-      const entry = this.summary(join(folder!, id), id)
-      if (entry) entries.push(entry)
+    if (home && folder && exists) {
+      const index = proofResults(home)
+      for (const id of ids) {
+        const entry = this.summary(join(folder, id), id, index)
+        if (entry) entries.push(entry)
+      }
+      index.save(idSet)
     }
     for (const id of this.cache.keys()) if (!idSet.has(id)) this.cache.delete(id)
     entries.sort((a, b) => (b.startedMs - a.startedMs) || b.run.id.localeCompare(a.run.id))
@@ -454,17 +462,21 @@ export class ProofsKeeper {
   }
 
   /** A run's summary, kept while its files are unchanged and, while it runs, for at least the gap. */
-  private summary(folder: string, id: string): { run: ProofRunSummary; startedMs: number } | null {
+  private summary(folder: string, id: string, index: ReturnType<typeof proofResults>): { run: ProofRunSummary; startedMs: number } | null {
     const held = this.cache.get(id)
-    let signature = ''
-    for (let i = 0; i < 3; i++) {
-      const name = i === 0 ? 'result.json' : i === 1 ? 'events.jsonl' : 'pid'
+    const resultFile = statSync(join(folder, 'result.json'), { throwIfNoEntry: false, bigint: true })
+    let signature = resultFile ? resultStamp(resultFile) : '-'
+    for (const name of ['events.jsonl', 'pid']) {
       const stat = statSync(join(folder, name), { throwIfNoEntry: false })
-      signature += (i ? '|' : '') + (stat ? `${stat.mtimeMs}:${stat.size}` : '-')
+      signature += '|' + (stat ? `${stat.mtimeMs}:${stat.size}` : '-')
     }
     const finished = held?.run.outcome !== undefined && held.run.outcome !== 'checking'
     if (held && held.signature === signature && (finished || this.now() - held.at < MIN_GAP_MS)) return held
-    const run = readRun(folder, id, this.readOptions())
+    let result: Json | null = null
+    if (resultFile) {
+      try { result = asObject(index.read(id, resultFile)) } catch { /* Incomplete result: use the events. */ }
+    }
+    const run = fromResult(folder, id, result, this.readOptions())
     if (!run) return null
     const summary = summaryOf(run)
     const entry = { at: this.now(), signature, run: summary, startedMs: Date.parse(summary.started || '') }

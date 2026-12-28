@@ -314,7 +314,7 @@ function useKeptJobs(agent: string): readonly string[] {
  */
 function useHobkin(id: string): { hobkin: HobkinSummary | undefined; state: PageState; connected: boolean; fresh: boolean } {
   const hobkin = useHost((state) => state.snapshot.hobkins?.find((summary) => summary.id === id))
-  const ready = useHost((state) => state.snapshotReady)
+  const ready = useHost((state) => state.snapshotReady && state.owner?.state === 'live')
   const connected = useHost((state) => hasHost(state) && state.link === 'open')
   const started = useNewHobkin((state) => state.started?.id === id)
   const known = useRef(false)
@@ -482,7 +482,8 @@ function Header({ id, hobkin, state, mood, split, active }: { id: string; hobkin
   const pal = usePalKind(id, hobkin)
   const warning = useNewHobkin((store) => store.started?.id === id ? store.started.warning : null)
   const status = useStopResult(hobkin?.run ?? null) ?? warning
-  const title = hobkin?.title ?? (state === 'starting' ? 'Starting the new Hobkin' : 'This Hobkin has ended')
+  const starting = useNewHobkin(store => store.started?.id === id)
+  const title = hobkin?.title ?? (state === 'starting' ? (starting ? 'Starting the new Hobkin' : 'Opening conversation…') : 'This Hobkin has ended')
   const rename = useMemo(() => {
     const send = async (title: string) => {
       await runCommand('hobkin.rename', { id, title })

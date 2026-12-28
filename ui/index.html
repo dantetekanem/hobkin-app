@@ -6,6 +6,16 @@
     <meta name="color-scheme" content="light dark" />
     <link rel="icon" type="image/svg+xml" href="/hob.svg" />
     <title>Hobkin</title>
+    <style>
+      /* Before the window modules arrive. Leave the root empty for React and the reload guard. */
+      #root:empty::before {
+        content: 'Hobkin';
+        position: fixed; inset: 0; display: grid; place-items: center;
+        background: #f0ead6; color: #16181f;
+        font: 700 30px/1 system-ui; letter-spacing: -.045em;
+      }
+      .dark #root:empty::before { background: #0e0f13; color: #f0ead6; }
+    </style>
     <script>
       // Set the theme before first paint so the window never flashes the wrong one.
       (function () {
