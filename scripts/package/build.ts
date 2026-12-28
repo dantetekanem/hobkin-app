@@ -32,6 +32,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 import { clearCodegenAssets, verifyCodegenAssets } from './codegen-assets.ts'
 import { BUILD_CHIPS, isBuildChip, type Chip } from './feed.ts'
+import { verifyPiForBuild } from './pi.ts'
 import { describeSignature, signatureSummary } from './sign.ts'
 import { notarizationVerdict, notarytoolCredentials, releaseSigning, signatureProblems, type NotaryAuth, type ReleaseSigning } from './signing.ts'
 import { isInside, machOFilesUnder } from './tree.ts'
@@ -377,6 +378,7 @@ async function assembleMac(commit: string, chip: Chip, work: string, mode: Build
   const triple = `${chip}-apple-darwin`
   const env = mode.kind === 'qa' ? qaEnvironment(work) : withoutSecrets()
   const source = exportCommit(commit, work, env)
+  await verifyPiForBuild(source)
   const plain = { cwd: source, env }
   for (const cwd of [join(source, 'packages/hobkin'), source]) {
     step('install frozen Bun packages', process.execPath, ['install', '--offline', '--frozen-lockfile', '--ignore-scripts'], { ...plain, cwd })
