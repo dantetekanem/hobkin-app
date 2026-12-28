@@ -38,6 +38,12 @@ export interface PiModel {
 export interface PiModelRuntime {
   getProviders(): readonly PiProvider[]
   getModels(provider?: string): readonly PiModel[]
+  /** A physical model only: a catalog comparison may not route data to a different account. */
+  getPhysicalModel?(provider: string, id: string): PiModel | undefined
+  completeSimple?(model: PiModel, context: { systemPrompt: string; tools: never[]; messages: { role: 'user'; content: string; timestamp: number }[] },
+    options: { signal: AbortSignal; reasoning: string; maxRetries: number; maxTokens: number; toolChoice: 'none' }): Promise<{
+      role: string; provider: string; model: string; stopReason: string; content: { type: string; text?: string }[]
+    }>
   /** The chat models whose providers Pi can reach now: what `/model` lists. */
   getAvailable(): Promise<readonly PiModel[]>
   /** Whether a provider is configured, and from where. Never the credential. */

@@ -139,6 +139,8 @@ import { PiExtensions } from './pi-extensions.ts'
 import { piExtensionSourceFor, piSkillSourceFor } from './pi-resources.ts'
 import { Skills } from './skills.ts'
 import { setFirstModels } from './first-models.ts'
+import { profileOptions } from '#shared/tiers/profiles.ts'
+import { checkCatalog, compareProfiles } from './model-profiles.ts'
 import { whyNotUsable } from './main-model.ts'
 import { folderPickHandlers } from './folder-pick.ts'
 import { openableUrl } from './open.ts'
@@ -528,7 +530,10 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
   // What Hobkin's own agent asks of the reviews takes its turn in a repository's line and counts toward the day's
   // number, as the background does: only the window's ask is the user's (`058-review-turns-and-ratings`).
   const client = createClientTool({
-    run: (name, args) => runCommand({ ...handlers, ...reviewHandlers(reviews, 'hobkin', knownPulls), ...integrationHost?.handlers() }, name, args, integrationHost?.hooks('hobkin'), log),
+    run: (name, args, signal) => runCommand({
+      ...handlers, ...reviewHandlers(reviews, 'hobkin', knownPulls), ...integrationHost?.handlers(),
+      ...(name === 'models.profiles' ? { 'models.profiles': profilesFor(signal) } : {}),
+    }, name, args, integrationHost?.hooks('hobkin'), log),
   })
 
   // Load optional styling before any owner startup; canonical data comes from root admission.
@@ -1443,6 +1448,25 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     stack: stacks.exact,
   })
   const serveReviewVerdict = reviewVerdictHttp(token,{capture:()=>{const seat=operatorExecution();return seat?{...seat.directories,epoch:seat.execution.epoch}:null},read:r=>reviews.operatorVerdictPreview(r),remove:(r,guard,fingerprint)=>reviews.operatorRemove(r,guard,fingerprint),confirm:confirmSheet?.promptFor('Change Review', { approveLabel: 'Confirm' })})
+  // The window can read the same proposals, but only a live chat turn can ask for one paid second opinion.
+  const profilesFor = (signal?: AbortSignal): NonNullable<HostHandlers['models.profiles']> => async ({ provider }) => {
+    const execution = owner.captureExecution()
+    const main = (owner.snapshot as Pick<WireSnapshot, 'main'> | null)?.main?.model
+    const [{ lead, tiers }] = await Promise.all([owner.tiers(), signIn.refresh()])
+    const catalog = signIn.models
+    const options = catalog && profileOptions(catalog, provider)
+    if (!options) throw new Unavailable('No usable models on that account. Check the connection before comparing.')
+    const current = () => owner.captureExecution() === execution && signIn.models === catalog && !signal?.aborted
+    const confirm = signal && execution && options.reviewer && main !== options.reviewer.model && confirmSheet
+      ? confirmSheet.promptFor('Models', { approveLabel: 'Check once', cancelLabel: 'Use chat only' }) : undefined
+    const runtime = confirm && !await configLauncher(root) ? ((await access()) as Partial<LiveModelAccess>).runtime : undefined
+    if (!current()) throw new Unavailable('The connection changed. Compare again.')
+    const comparison = await compareProfiles(options, runtime && confirm ? {
+      signal, current, confirm,
+      check: (reviewer, rows, deadline) => checkCatalog(runtime, options, reviewer, rows, deadline, current),
+    } : undefined, main)
+    return { ...comparison, current: { lead, tiers } }
+  }
   const handlers: HostHandlers = {
     ...appStateHandlers({ root, owner, revision: () => sync.revision() }),
     'conversation.send': async ({ text, images = [], screenCaptures = [], report, review, item, during, sentAt }) => {
@@ -1534,6 +1558,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       questions.defer(id, revision)
       return done
     },
+    'models.profiles': profilesFor(),
     'models.list': async () => {
       await signIn.refresh()
       return signIn.models!

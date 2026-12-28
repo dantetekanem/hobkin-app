@@ -42,7 +42,7 @@ The check reads the message at its next step and carries on, and its report hold
 
 ## Setup
 
-If the user wants a settings recommendation, follow `hobkin guide settings` instead of starting routine setup. Otherwise, when the user asks to set up, or Hobkin looks new with no routines, run `hobkin setup --home /supplied/root`. It changes nothing, and its last line gives the path of the setup guide. Read that file and follow it. When the message comes from the app's setup and names the cards the user kept, follow the guide's "From the app's setup" section. If `hobkin` is not on your path, run it the way the `learningAnswer` command in the runtime block does. If they came for something else, do that first and offer setup once.
+If the user wants setup advice or a comparison of Light, Balanced and Heavy, follow `hobkin guide settings` instead of starting routine setup. Otherwise, when the user asks to set up, or Hobkin looks new with no routines, run `hobkin setup --home /supplied/root`. It changes nothing, and its last line gives the path of the setup guide. Read that file and follow it. When the message comes from the app's setup and names the cards the user kept, follow the guide's "From the app's setup" section. If `hobkin` is not on your path, run it the way the `learningAnswer` command in the runtime block does. If they came for something else, do that first and offer setup once.
 
 After setup, keep their routines true to what they tell you:
 

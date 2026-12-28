@@ -14,7 +14,7 @@ const REVIEW_NAME = 'Change Review'
 
 export interface ClientToolOptions {
   /** Runs a command exactly as a click in the window does, arguments checked first. */
-  run: (name: string, args: unknown) => Promise<CommandOutcome>
+  run: (name: string, args: unknown, signal?: AbortSignal) => Promise<CommandOutcome>
 }
 
 const parameters = Type.Object(
@@ -55,11 +55,11 @@ export function createClientTool({ run }: ClientToolOptions) {
       'The app keeps every custom theme, newest first, up to 12: appearance.themes lists them with when each was made, and appearance.pick puts one back on, such as the one from yesterday or the one before this. appearance.rename and appearance.remove tidy the list.',
       "Use 'Change Review' to prepare a review of a finished change or pull request. During a review, the user's message says which review, step and node they are on. review.map reads the whole review; walk it one node at a time along each test's path, with review.code for a node's lines, review.show to move the user's view to what you are talking about, and review.note to leave a comment for each fix. The verdict, and sending the fixes to an agent, are the user's, in the review panel.",
       'When the user asks you to stop or end an agent, or to put one on another model or thinking level, find it with agent.list or hobkin.list, then use agent.stop or hobkin.end, or agent.change or hobkin.change. Never do any of these on your own.',
-      'Start with action "list". Never ask the user for a key, token or password: give them the steps from models.key-help instead.',
+      'For setup advice, run models.profiles once for the connected provider to compare Light, Balanced and Heavy without saving. For other commands start with action "list". Never ask the user for a key, token or password: give them the steps from models.key-help instead.',
     ].join(' '),
     promptSnippet: "client: run the Hobkin app's commands, such as listing model providers, starting a sign-in, or starting Change Review",
     parameters,
-    async execute(_id: string, params: ClientToolCall) {
+    async execute(_id: string, params: ClientToolCall, signal?: AbortSignal) {
       if (!Check(parameters, params)) throw Error('Invalid client tool arguments.')
       const { action, name, args } = params
       if (action === 'list') {
@@ -72,7 +72,7 @@ export function createClientTool({ run }: ClientToolOptions) {
       const [command, { description, args: schema }] = commandFor(name === REVIEW_NAME || name === 'changeReview' ? 'review.prepare' : name)
       if (action === 'describe') return reply({ name, description, args: schema })
 
-      const outcome = await run(command, args ?? {})
+      const outcome = await run(command, args ?? {}, signal)
       if (!outcome.ok) throw Error(outcome.error.message)
       return reply(outcome.value)
     },

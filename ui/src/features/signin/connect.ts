@@ -60,19 +60,43 @@ type Seen = { models: ModelsState | null; signIn?: SignInState }
 
 const fromChat = (signIn?: SignInState) => signIn?.status === 'signing-in' && signIn.chat === true
 
+/** Only a usable route is news. A credential may arrive a snapshot before its models. */
+export function newAccount(before: Seen, now: Seen): ProviderAccess | null {
+  if (!before.models || !now.models || now.signIn?.status === 'signing-in') return null
+  const settled = now.signIn?.status === 'signed-in' || now.signIn?.status === 'signed-out' ? now.signIn : null
+  const attempt = before.signIn?.status === 'signing-in' ? before.signIn : null
+  const login = settled?.chatLogin
+  // A repair owns the input. A fresh /login or a successful re-authorization can offer advice again.
+  if (attempt?.chat && (login?.provider !== attempt.provider || login.outcome !== 'completed' || login.failure)) return null
+  // A failed catalog read after login keeps the old models on screen until Check again succeeds.
+  const retry = before.signIn?.status === 'signed-out' && before.signIn.problem?.code === 'catalog' ? before.signIn.problem.provider : undefined
+  const committed = attempt?.finishing ? attempt.provider : retry
+  if (committed && settled?.status === 'signed-in' && !settled.problem) {
+    if (!now.models.models.some(m => (m.accountId ?? m.provider) === committed)) return null
+    return now.models.providers.find(p => p.connected && p.id === committed) ?? null
+  }
+  if (before.models === now.models) return null
+  const oldModels = new Set(before.models.models.map(m => m.accountId ?? m.provider))
+  const listed = new Set(now.models.models.map(m => m.accountId ?? m.provider))
+  const previous = new Map(before.models.providers.filter(p => p.connected && oldModels.has(p.id)).map(p => [p.id, p]))
+  return now.models.providers.find(p => {
+    if (!p.connected || !listed.has(p.id) || settled?.problem?.provider === p.id) return false
+    if (attempt && attempt.provider !== p.id) return false
+    const old = previous.get(p.id)
+    return !old || Boolean(old.connectedBy && p.connectedBy && old.connectedBy !== p.connectedBy)
+  }) ?? null
+}
+
 /**
  * The provider that just gave Hobkin its first model Pi can use, so Connect a model was up for want of one: the first
  * newly connected provider, in Pi's order, that Pi lists a model for. Null for any other change, and for the first
  * slice the host sends, which is where things stand.
  */
-export function connectedLater(before: Seen, now: Seen): string | null {
+export function connectedLater(before: Seen, now: Seen, account = newAccount(before, now)): string | null {
   // Chat sign-in restores access, even when it happens to make the first usable model reappear.
   if (fromChat(before.signIn) || fromChat(now.signIn)) return null
   if (!before.models || !now.models) return null
   if (before.models.models.length > 0 || now.models.models.length === 0) return null
 
-  const wasConnected = new Set(before.models.providers.filter((provider) => provider.connected).map(({ id }) => id))
-  const listed = new Set(now.models.models.map((model) => model.provider))
-  const news = now.models.providers.find((provider) => provider.connected && !wasConnected.has(provider.id) && listed.has(provider.id))
-  return news?.id ?? null
+  return account?.id ?? null
 }

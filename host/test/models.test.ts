@@ -34,6 +34,24 @@ function waitingFlow() {
   return { flow, approve: () => approve() }
 }
 
+test('profile advice reaches chat with current bindings, not a save or a paid probe', async t => {
+  const pi = await modelsHost(t, { stored: ['openai'] })
+  await pi.client.live()
+  const before = await pi.client.run<HostTiers>('tiers.read', {})
+  const result = await pi.client.run<{ profiles: object; current: Pick<HostTiers, 'lead' | 'tiers'>; review: string }>('models.profiles', { provider: 'openai' })
+  assert.deepEqual(Object.keys(result.profiles), ['Light', 'Balanced', 'Heavy'])
+  assert.equal(result.review, 'chat')
+  assert.deepEqual(result.current, { lead: before.lead, tiers: before.tiers })
+  assert.deepEqual(await pi.client.run('tiers.read', {}), before)
+  assert.equal((await pi.client.command('models.profiles', { provider: 'google' })).ok, false)
+  assert.equal((await pi.client.command('models.profiles', { provider: 'openai', model: 'made-up' })).ok, false)
+  await pi.client.run('conversation.send', { text: 'Compare Light, Balanced and Heavy for my OpenAI API models. Which setup fits me best, and why? I connect with a key.' })
+  const reply = await pi.client.until(view => view.snapshot.busy === false && view.messages.at(-1)?.role === 'assistant')
+  assert.ok(reply.turns.some(({ event }) => event.kind === 'tool-start' && event.name === 'client'))
+  assert.match(reply.messages.at(-1)?.content ?? '', /Light[\s\S]*Balanced[\s\S]*Heavy/)
+  assert.deepEqual(await pi.client.run('tiers.read', {}), before)
+})
+
 test('lists every provider and the models Pi can use, and follows auth changes', async (t) => {
   const pi = await modelsHost(t)
   const first = await pi.models()
@@ -189,7 +207,7 @@ test('Hobkin starts a sign-in from the conversation through the client tool', as
   const tool = createClientTool({ run: async (name, args) => (ran.push([name, args]), { ok: true, value: { ok: true } }) })
   const listed = JSON.parse((await tool.execute('call-1', { action: 'list' })).content[0]!.text) as { name: string }[]
   assert.deepEqual(listed.map(({ name }) => name).filter((name) => /^(models|signin|tiers)\./.test(name)).sort(), [
-    'models.key-help', 'models.list', 'signin.cancel', 'signin.start', 'tiers.read',
+    'models.key-help', 'models.list', 'models.profiles', 'signin.cancel', 'signin.start', 'tiers.read',
   ])
   const described = JSON.parse((await tool.execute('call-2', { action: 'describe', name: 'signin.start' })).content[0]!.text)
   assert.equal(described.name, 'signin.start')

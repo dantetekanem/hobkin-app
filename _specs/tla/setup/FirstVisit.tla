@@ -1,6 +1,6 @@
 ---- MODULE FirstVisit ----
 \* models: ui/src/features/onboarding/welcome.ts ui/src/features/onboarding/Storyteller.tsx ui/src/features/chat/Composer.tsx ui/src/features/tiers/use-host-tiers.ts ui/src/features/tiers/store.ts ui/src/features/onboarding/store.ts
-\* words: Only a new chat may take one editable suggestion. The editor reads its own settings independently.
+\* words: Only a new chat receives the first-visit comparison. Later usable accounts are modeled separately in ProfileOffer.
 EXTENDS TLAPS
 VARIABLES fresh, history, handed, sameChat, draft, choice, read
 vars == <<fresh, history, handed, sameChat, draft, choice, read>>
@@ -29,19 +29,19 @@ Read == /\ handed /\ read = "none" /\ read' = "pending"
 Receive == /\ read = "pending" /\ read' \in {"saved", "unset"}
            /\ UNCHANGED <<fresh, history, handed, sameChat, draft, choice>>
 \* words: A new user message ends the welcome, but does not invalidate the editor's read.
-\* code: ui/src/features/onboarding/welcome.ts:22
+\* code: ui/src/features/onboarding/welcome.ts:33
 Message == /\ handed /\ sameChat /\ sameChat' = FALSE
            /\ UNCHANGED <<fresh, history, handed, draft, choice, read>>
 \* words: Changing the connection ends the welcome and abandons the old settings read.
-\* code: ui/src/features/onboarding/welcome.ts:22
+\* code: ui/src/features/onboarding/welcome.ts:33
 Move == /\ read # "stale" /\ sameChat' = FALSE /\ read' = "stale"
         /\ UNCHANGED <<fresh, history, handed, draft, choice>>
 \* words: Text, attachments, pending context or a busy chat can occupy the input. Clearing it never renews a consumed offer.
 \* code: ui/src/features/chat/Composer.tsx:135
 Edit == /\ draft' \in {"empty", "busy"}
         /\ UNCHANGED <<fresh, history, handed, sameChat, choice, read>>
-\* words: Only the user's click copies a question. The ordinary send action still belongs to the user.
-\* code: ui/src/features/chat/Composer.tsx:142
+\* words: Only the user's click copies a Light, Balanced and Heavy comparison question. Sending stays separate.
+\* code: ui/src/features/chat/Composer.tsx:143
 Choose == /\ Visible /\ choice' = "taken" /\ draft' = "suggestion"
           /\ UNCHANGED <<fresh, history, handed, sameChat, read>>
 \* words: Dismissing leaves chat alone.

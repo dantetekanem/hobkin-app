@@ -9,7 +9,7 @@ bun host/src/main.ts --dev --home <a new folder> --port 5199 --origin http://loc
 ```
 
 For a first visit, use a fresh window profile and open http://localhost:5187/?host=5199. The first chat offers
-an editable question about settings. Adding `&setup=1` forces a replay instead: it shows the tour, not the
+one editable question comparing Light, Balanced and Heavy. Nothing is sent until you send it. Adding `&setup=1` forces a replay instead: it shows the tour, not the
 first-chat suggestion.
 
 What the setup finds:

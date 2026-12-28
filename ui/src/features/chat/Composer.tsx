@@ -14,7 +14,7 @@ import { ScreenCaptureChips } from '@/features/voice/ScreenCaptureChips.tsx'
 import { screenCapturesOf, useScreenCaptures } from '@/features/voice/screen-capture.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { hostStore, useHost } from '@/lib/host/index.ts'
-import { SETUP_PROMPT, useFirstVisit, useWelcome, welcomeStillFits } from '@/features/onboarding/welcome.ts'
+import { setupQuestion, useFirstVisit, useSetupOffer, welcomeStillFits } from '@/features/onboarding/welcome.ts'
 import { quotesOf, useQuotes } from '@/features/selection/quotes.ts'
 import { launchBlogIllustration } from '@/lib/host/client.ts'
 import { isBlogIllustrationCommand } from '#shared/protocol/blog-illustration.ts'
@@ -130,12 +130,13 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
   // The report the next message is about, chosen with r on a report.
   const report = useReportReply((reply) => reply.report)
   const dropReport = useReportReply((reply) => reply.clear)
-  const welcome = useWelcome()
+  const welcome = useSetupOffer()
   const quoted = useQuotes(state => quotesOf(state, 'main').length > 0)
-  const offer = welcome && ready && !turnRunning && !sent.length && !text && !attachments.length && !report && !quoted
+  const freeToSuggest = ready && !turnRunning && !sent.length && !text && !attachments.length && !report && !quoted
     && !dictating && !audioBusy && !audio.ready && !screenCaptures.length
   const input = useRef<HTMLTextAreaElement | null>(null)
   const dismissSuggestion = () => {
+    if (useFirstVisit.getState() !== welcome) return
     useFirstVisit.setState(null, true)
     input.current?.focus({ preventScroll: true })
   }
@@ -143,13 +144,14 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
     // A reply, a reconnect or an edit may have arrived since the button was drawn.
     const host = hostStore.getState()
     const { draft, outbox } = useChat.getState()
-    if (!welcomeStillFits(useFirstVisit.getState(), host) || !availabilityOf(host).ready || shownTurn(host) !== null) return
+    if (!welcome || welcome !== useFirstVisit.getState() || !welcomeStillFits(welcome, host)) return
+    if (!availabilityOf(host).ready || shownTurn(host) !== null) return
     if (draft.text || draft.attachments.length || draft.place !== 'input' || outbox.entries.length) return
     if (useReportReply.getState().report || quotesOf(useQuotes.getState(), 'main').length || screenCapturesOf(useScreenCaptures.getState(), 'main').length) return
     const note = audioNoteState('main')
     const mic = useDictation.getState()
     if (note.ready || note.recording || note.sending || (mic.target === 'main' && mic.phase !== 'idle')) return
-    change({ type: 'typed', text: SETUP_PROMPT })
+    change({ type: 'typed', text: setupQuestion(welcome) })
     dismissSuggestion()
   }
 
@@ -304,12 +306,12 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
 
   return (
     <div className="shrink-0 pb-2">
-      {offer && (
+      {welcome && freeToSuggest && (
         <div className="mx-3 mb-2 flex items-start gap-1">
           <button type="button" data-setup-suggestion="" onClick={takeSuggestion}
             className="min-w-0 flex-1 rounded-xl border border-border bg-surface px-3 py-2 text-left text-[13px] leading-snug hover:bg-accent">
             <span className="mb-1 block text-xs text-muted-foreground">Try asking · Edit before sending</span>
-            {SETUP_PROMPT}
+            {setupQuestion(welcome)}
           </button>
           <button type="button" aria-label="Dismiss suggestion" onClick={dismissSuggestion}
             className="rounded-full p-2 text-muted-foreground hover:bg-accent">

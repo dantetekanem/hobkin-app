@@ -82,6 +82,7 @@ import type { OpenedReview, ReviewCode, ReviewCursor, ReviewList, ReviewMap, Rev
 import type { ReviewFileContents } from '../review/types.ts'
 import type { NoteTarget } from '../review/notes.ts'
 import type { FirstModels } from '../tiers/first-models.ts'
+import type { ProfileAdvice } from '../tiers/profiles.ts'
 import { AGY_SLOT_MODEL_PATTERN, EFFORTS, MOST_TIER_MODELS, TIER_IDS, type HostTiers } from '../tiers/tiers.ts'
 
 /**
@@ -500,6 +501,12 @@ export const COMMANDS = {
     description: 'List the model providers Pi knows: how each connects (a sign-in, an API key, cloud credentials) and whether it is connected now. Then the models Pi can use now, with their thinking levels and context size.',
     runs: 'host',
     args: nothing,
+    hobkin: true,
+  },
+  'models.profiles': {
+    description: 'Compare Light, Balanced and Heavy setups for a connected account without saving. Include the new provider ID if known. In chat, a large API catalog can get one separate reasoning-model check only with native approval.',
+    runs: 'host',
+    args: Type.Object({ provider: Type.Optional(provider.properties.provider) }, { additionalProperties: false }),
     hobkin: true,
   },
   'models.update': {
@@ -2430,6 +2437,7 @@ export interface CommandResults {
   'question.answer': { ok: true }
   'question.defer': { ok: true }
   'models.list': ModelsState
+  'models.profiles': ProfileAdvice
   'models.update': ModelsUpdate
   'models.key-help': KeyHelp
   'models.keychain': { ok: true; connected: boolean }

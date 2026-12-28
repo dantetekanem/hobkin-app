@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { FirstModels } from '#shared/tiers/first-models.ts'
+import { profileOptions } from '#shared/tiers/profiles.ts'
+import { compareProfiles, checkCatalog } from '../src/model-profiles.ts'
 import { Client, fakeModelServer, hostFor, piFolderFor, temporaryDirectory } from './support.ts'
 
 // Pi reads keys from the environment. This file runs in a process of its own, so taking them out here touches nothing else.
@@ -81,6 +83,28 @@ test("a provider connected later, outside the setup, puts a new home on Pi's def
   assert.deepEqual(config.background, { harness: 'pi', ...onDefault })
   assert.deepEqual(config.tiers, { fast: onDefault, mid: onDefault, high: onDefault, max: onDefault })
   assert.deepEqual(await client.run<FirstModels>('tiers.first', { provider: 'deepseek' }), { set: false, why: 'chosen' })
+})
+
+test('real Pi sends one approved metadata-only comparison to the selected local API, without opening a session', async t => {
+  const server = await fakeModelServer(t, () => ({ text: '[0,1,2]' }))
+  const agent = piFolderFor(t, server.baseUrl)
+  process.env.PI_CODING_AGENT_DIR = agent
+  const { piModelAccess } = await import('../src/model-access.ts')
+  const pi = await piModelAccess({ authPath: join(agent, 'auth.json'), modelsPath: join(agent, 'models.json'), modelsStorePath: join(agent, 'models-store.json') })
+  const listed = await pi.list()
+  const pro = listed.models.find(row => row.id === 'deepseek-v4-pro')!
+  // The reviewer is real Pi's physical model. Add catalog rows so the large-account branch is deterministic.
+  const options = profileOptions({ ...listed, models: [...listed.models, ...['a', 'b', 'c'].map(id => ({ ...pro, id }))] }, 'deepseek')!
+  assert.equal(options.reviewer?.model, 'deepseek/deepseek-v4-pro')
+  assert.equal(server.requests.length, 0)
+  const result = await compareProfiles(options, {
+    current: () => true, confirm: async () => true,
+    check: (reviewer, rows, signal) => checkCatalog(pi.runtime, options, reviewer, rows, signal),
+  })
+  assert.equal(server.requests.length, 1)
+  assert.equal(server.requests[0]?.model, 'deepseek-v4-pro')
+  assert.doesNotMatch(JSON.stringify(server.requests[0]), /not-a-real-key|auth\.json|config\.json/)
+  assert.equal(result.review, 'checked')
 })
 
 test('the scripted host sets nothing', async (t) => {

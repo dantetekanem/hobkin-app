@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as pause } from 'node:timers/promises'
 import type { HarnessRequest, MainSession, MainSessionOptions } from 'hobkin/src/cli/application.mjs'
+import type { ProfileAdvice } from '#shared/tiers/profiles.ts'
 import { loadPiAi, loadPiCodingAgent, type PiEventStream } from './pi.ts'
 
 /**
@@ -91,11 +92,19 @@ const PROVIDER_WORDS: [words: RegExp, id: string, name: string][] = [
 ]
 
 const connectCue = (typed: string) => (/\b(connect|sign in|log in|login)\b/.test(typed) ? PROVIDER_WORDS.find(([words]) => words.test(typed)) : undefined)
+const profileCue = (typed: string) => /\blight, balanced (?:and|or) heavy\b/.test(typed)
 const listCue = (typed: string) => /\b(which|what|list|show)\b.*\b(models?|providers?)\b/.test(typed)
 
 /** What the model says once the app's `client` tool answered, the way a model that called it would put it. */
 function afterTool({ name, text, failed }: NonNullable<ScriptedCall['toolResult']>, typed: string): ScriptedReply {
   if (failed) return { text: `That did not work: ${text}`, chunkMs: 20 }
+  if (name === 'client' && profileCue(typed)) {
+    const { profiles } = JSON.parse(text) as ProfileAdvice
+    const rows = Object.entries(profiles).map(([name, { lead }]) => `**${name}**: ${lead.model} at ${lead.effort} effort.`)
+    const same = new Set(Object.values(profiles).map(({ lead }) => lead.model + ':' + lead.effort)).size === 1
+    const why = same ? 'These use the same chat settings on this account.' : 'Balanced keeps deeper thinking for harder tasks.'
+    return { text: `In this simulation, I’d start with Balanced. ${why}\n\n${rows.join('\n\n')}`, chunkMs: 5 }
+  }
   const connect = connectCue(typed)
   if (connect) return { text: `I started the ${connect[2]} sign-in. Approve it in the browser, and ${connect[2]} shows as connected here.`, chunkMs: 20 }
   if (name === 'client' && listCue(typed)) {
@@ -119,7 +128,12 @@ export function builtInReply({ prompt, images, toolResult }: ScriptedCall): Scri
   if (toolResult) return afterTool(toolResult, lower)
   if (images.length) return { text: `The scripted model got ${images.length === 1 ? '1 image' : `${images.length} images`} with: "${typed.slice(0, 200)}".`, chunkMs: 30 }
 
-  // The script uses the app's `client` tool the way a real model would, for the two things Hobkin helps set up.
+  // Exercise the same read-only comparison in a simulated installation.
+  if (profileCue(lower)) {
+    const provider = lower.includes('my chatgpt subscription') ? 'openai-codex' : /for my ([a-z0-9._-]+)(?: api models| account)\./.exec(lower)?.[1]
+    return { text: '', toolCall: { name: 'client', arguments: { action: 'run', name: 'models.profiles', args: provider ? { provider } : {} } } }
+  }
+  // The script uses the app's `client` tool for model access.
   const connect = connectCue(lower)
   if (connect) return { text: '', toolCall: { name: 'client', arguments: { action: 'run', name: 'signin.start', args: { provider: connect[1] } } } }
   if (listCue(lower)) return { text: '', toolCall: { name: 'client', arguments: { action: 'run', name: 'models.list' } } }

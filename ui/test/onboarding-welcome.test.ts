@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { mock, test } from 'node:test'
 import { createElement } from 'react'
-import { firstVisit, welcomeStillFits, showWelcome, useFirstVisit, SETUP_PROMPT } from '../src/features/onboarding/welcome.ts'
+import { firstVisit, welcomeStillFits, showWelcome, useFirstVisit, SETUP_PROMPT, connectionVisit, setupQuestion } from '../src/features/onboarding/welcome.ts'
 import { mountView, passing, readViews, stillMotion } from './view-draws.ts'
 
 const first = { home: '/a', epoch: 1, messages: [{ role: 'user' as const, content: 'Set up a routine', id: 'setup' }] }
@@ -18,6 +18,23 @@ test('the welcome belongs to the first setup, not a manual tour, later question,
   assert.equal(welcomeStillFits(visit, { ...first, epoch: 2 }), false)
   assert.equal(welcomeStillFits(visit, { ...first, home: '/b' }), false)
   assert.equal(welcomeStillFits(null, first), false)
+})
+
+test('a later account offers the same three setups in the current conversation without repeating first-run Home', () => {
+  const provider = { id: 'openrouter', name: 'OpenRouter', connected: true, connectedBy: 'environment' as const }
+  const host = { ...first, models: { providers: [provider], models: [{ id: 'x', name: 'x', thinking: ['low'], provider: provider.id, contextWindow: null }] } }
+  const later = connectionVisit(host, provider)!
+  assert.equal(later.first, false)
+  assert.ok(welcomeStillFits(later, host))
+  assert.match(setupQuestion(later), /OpenRouter API/)
+  assert.match(setupQuestion({ ...later, account: { id: 'openai-codex', connectedBy: 'sign-in' } }), /ChatGPT subscription/)
+  for (const question of [SETUP_PROMPT, setupQuestion(later)]) assert.match(question, /Light, Balanced (?:and|or) Heavy/)
+  assert.ok(!welcomeStillFits(later, { ...host, models: null }))
+  assert.ok(!welcomeStillFits(later, { ...host, models: { providers: [provider], models: [] } }))
+  assert.ok(!welcomeStillFits(later, { ...host, messages: [] }))
+  const visit = firstVisit('first-run', { ...host, messages: [] })!
+  assert.ok(visit.first)
+  assert.equal(setupQuestion(visit), setupQuestion(later))
 })
 
 test('the welcome never covers an unavailable home, a live card or a pending decision', () => {
@@ -69,7 +86,7 @@ test('the first question respects a busy composer, focuses an editable draft and
   try {
     const input = view.container.querySelector('textarea')!
     const offer = () => view.container.querySelector('button[data-setup-suggestion]')
-    assert.ok(offer())
+    assert.match(offer()!.textContent, /Light[\s\S]*Balanced[\s\S]*Heavy/)
     assert.equal(input.value, '')
     await view.change(() => {
       const first = offer()!
@@ -108,6 +125,12 @@ test('the first question respects a busy composer, focuses an editable draft and
     assert.equal(input.value, '')
     assert.equal(offer(), null)
     await view.change(() => useFirstVisit.setState(visit, true))
+    await view.change(() => {
+      const old = offer()!
+      useFirstVisit.setState({ ...visit! }, true)
+      old.click()
+    })
+    assert.equal(input.value, '', 'a stale button cannot consume the next connection’s question')
     await view.change(() => offer()!.click())
     assert.equal(input.value, SETUP_PROMPT)
     assert.equal(document.activeElement, input)

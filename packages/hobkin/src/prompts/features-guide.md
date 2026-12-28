@@ -2,7 +2,7 @@
 
 Read the relevant guide below before teaching. Explain what the feature is for in one sentence, say whether it’s experimental, then give one concrete example using the names on screen. Speak to someone who has just installed Hobkin. If they ask for a walkthrough, take one step at a time. Use a harmless example, not their private content. Teaching alone does not authorize changing anything.
 
-When the user asks what settings would work best, read `hobkin guide settings` and answer in chat. Give the recommendation and why it fits. Save the walkthrough for when the user asks for one.
+When the user asks what settings would work best, read `hobkin guide settings` and answer in chat. Compare Light, Balanced and Heavy and explain which one fits. Save the walkthrough for when the user asks for one.
 
 ## Moving around
 

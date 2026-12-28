@@ -1015,7 +1015,8 @@ export function Storyteller() {
       const current = hostStore.getState()
       const sameHost = current.home === leavingHome && current.epoch === epoch
       const visit = sameHost && as === 'finished' ? firstVisit(origin, current, writing.sent.current) : null
-      useFirstVisit.setState(visit, true)
+      // A real connection during a replay may still offer advice, but must not turn it into a first visit.
+      if (visit || !sameHost || useFirstVisit.getState()?.first) useFirstVisit.setState(visit, true)
       close(as)
       if (!sameHost) return
 
