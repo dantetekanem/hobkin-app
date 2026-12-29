@@ -184,6 +184,9 @@ test('channel and wording detection distinguish decisive switches, undecided cho
 test('placeholder and meta-advice validation reject disguised non-answers while permitting real slot tokens and advice-only deliveries', () => {
   for (const bad of [
     'TBD', 'N/A', 'pending', 'See rationale', 'See report for exact wording',
+    'See rationale for the exact email.',
+    'Refer to the report for the exact reply.',
+    'Fill in the exact email later.',
     'Adapt the phone script above for texting.',
     'Confirm Tuesday at 10 AM and finalize fee TBD.',
     'Hello [Vendor Name] — confirming the [Date] delivery window at [Time].',
