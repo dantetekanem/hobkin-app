@@ -1,5 +1,6 @@
-import { proposalLabels, type Review, type Room, type Topic } from '../contract.ts'
-import { submissions } from '../deliberation.ts'
+import { counted, proposalLabels, type Review, type Room, type Topic } from '../contract.ts'
+import { missingBallots, submissions } from '../deliberation.ts'
+import { auditRoomReport, proposedDraftBadge, type ArtifactGap, type ProposedDraft, type RoomReportAudit } from '../report-synthesis.ts'
 
 type Tone = 'quiet' | 'ok' | 'warn' | 'bad' | 'accent'
 
@@ -43,19 +44,78 @@ export function topicOutcome({ status, outcome }: Topic) {
 }
 
 /** A line of the record. It only ever repeats what the room stored. */
-export interface RecordItem { key: string; text: string; title?: string; by?: string; status?: string; tone?: Tone; motion?: string; topic?: string }
+export interface RecordItem { key: string; text: string; title?: string; by?: string; status?: string; tone?: Tone; motion?: string; topic?: string; meta?: string; gap?: string }
 
 /** Every adopted proposal word for word, then topics that were rejected or settled without a vote. */
-export function decisions(room: Room): RecordItem[] {
+export function decisions(room: Room, audit: RoomReportAudit = auditRoomReport(room)): RecordItem[] {
   const topics = room.topics ?? []
+  const byTopic = new Map(audit.topics.map(ts => [ts.topic.id, ts]))
   const adopted = room.motions.filter(motion => motion.status === 'approved')
   const byVote = new Set(adopted.map(motion => motion.topic))
   return [
-    ...adopted.map((motion): RecordItem => ({ key: motion.id, title: topics.find(topic => topic.id === motion.topic)?.title, text: motion.text, status: 'Adopted', tone: 'ok', motion: motion.id, topic: motion.topic })),
+    ...adopted.map((motion): RecordItem => {
+      const ts = motion.topic ? byTopic.get(motion.topic) : undefined
+      const voted = counted(room, motion)
+      const yes = voted ? motion.votes.filter(v => v.yes).length : 0
+      const no = voted ? motion.votes.length - yes : 0
+      const missing = voted ? missingBallots(room, motion) : ''
+      const meta = voted ? [`${yes} yes, ${no} no`, missing].filter(Boolean).join(' · ') : undefined
+      const gap = ts?.gaps.filter(g => g.kind !== 'no_approved_decision').map(g => g.detail).join(' ') || undefined
+      return {
+        key: motion.id,
+        title: topics.find(topic => topic.id === motion.topic)?.title,
+        text: motion.text,
+        status: 'Adopted',
+        tone: gap ? 'warn' : 'ok',
+        motion: motion.id,
+        topic: motion.topic,
+        ...(meta ? { meta } : {}),
+        ...(gap ? { gap } : {}),
+      }
+    }),
     ...topics.filter(topic => isSettled(topic) && !byVote.has(topic.id)).map((topic): RecordItem => ({
       key: topic.id, title: topic.title, text: topicOutcome(topic), status: topicStatus[topic.status], tone: topicTone(topic.status), motion: room.motions.findLast(motion => motion.topic === topic.id)?.id, topic: topic.id,
     })),
   ]
+}
+
+/** Proposed drafts and superseded wording kept strictly separate from adopted decisions. */
+export function proposedDraftItems(room: Room, audit: RoomReportAudit = auditRoomReport(room)): RecordItem[] {
+  const knownTopics = new Set(room.topics?.map(topic => topic.id))
+  const topicsById = new Map((room.topics ?? []).map(topic => [topic.id, topic]))
+  return audit.proposedDrafts
+    .filter((draft: ProposedDraft) => {
+      // Loose open/voting/deferred motions are already shown in Unresolved.
+      if ((!draft.topicId || !knownTopics.has(draft.topicId)) && ['open', 'voting', 'deferred'].includes(draft.status)) return false
+      // A rejected/deferred topic's own final motion is already shown with its explicit prefix.
+      const topic = draft.topicId ? topicsById.get(draft.topicId) : undefined
+      if (topic && (topic.status === 'rejected' || topic.status === 'deferred') && topic.outcome === draft.text) return false
+      return true
+    })
+    .map((draft): RecordItem => {
+      const tally = draft.voted && draft.yes !== undefined && draft.no !== undefined
+        ? [`${draft.yes} yes, ${draft.no} no`, draft.missing].filter(Boolean).join(' · ')
+        : undefined
+      const meta = [draft.authorName, tally, draft.supersededReason].filter(Boolean).join(' · ')
+      return {
+        key: `draft-${draft.motionId}`,
+        title: draft.topicTitle ? `${draft.topicTitle} · ${draft.label}` : draft.label,
+        text: draft.text,
+        status: proposedDraftBadge(draft.status, draft.supersededReason),
+        tone: draft.status === 'rejected' ? 'bad' : draft.supersededReason ? 'warn' : 'quiet',
+        motion: draft.motionId,
+        topic: draft.topicId,
+        ...(meta ? { meta } : {}),
+      }
+    })
+}
+
+export function reportAudit(room: Room): RoomReportAudit {
+  return auditRoomReport(room)
+}
+
+export function reportArtifactGaps(room: Room, audit: RoomReportAudit = auditRoomReport(room)): ArtifactGap[] {
+  return audit.gaps.filter(gap => gap.kind !== 'no_approved_decision')
 }
 
 /** An agent's last word on the report. */

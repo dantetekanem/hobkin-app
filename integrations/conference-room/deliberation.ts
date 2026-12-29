@@ -1,7 +1,7 @@
-import { counted } from './contract.ts'
 import type { Delivery } from './protocol.ts'
 import type { Concern, Entry, Grouping, Motion, Room, Topic } from './contract.ts'
 import { motionGuidanceIssues, renderDelivery } from './proposal-validation.ts'
+import { formatWrittenReport } from './report-synthesis.ts'
 export {
   deliverableGaps,
   detectChannelDirective,
@@ -153,8 +153,6 @@ export function allCovered(room: Room) {
   return submissions(room).every(c=>ids.has(c.id))
 }
 
-const cell = (text:string) => text.replaceAll('|','\\|').replace(/[\r\n]+/g,' ').trim()
-
 /** The rapporteur writes the brief. Adopted text, outstanding gaps and dissent are added
  * from the journal *before* peer review. Commentary cannot replace a ballot. */
 export function reviewedDraft(room:Room, summary:string, body:string) {
@@ -162,38 +160,8 @@ export function reviewedDraft(room:Room, summary:string, body:string) {
   if (/<\/?(?:script|iframe|img|object|style|details|summary)\b|!\[|<!--|\]\(\s*(?:file:|javascript:|data:|\/|~)/i.test(summary+'\n'+body)) {
     throw Error('Use plain Markdown, with public http or https links only. No images, HTML or file links.')
   }
-  return written(room, summary, body)
+  return formatWrittenReport(room, summary, body)
 }
 
 /** A brief closed by the Facilitator. The decisions, ballots and sources under it come from the journal, not from the writer. */
-export const facilitatedReport = (room:Room, body:string) => written(room, '', body)
-
-function written(room:Room, summary:string, body:string) {
-  const topics = room.topics!
-  const partial = topics.some(t=>t.status==='blocked'||t.status==='deferred'||(room.tools && t.status==='rejected'))
-  // Keep scripts, checklists and other voted artifacts in order and intact,
-  // rather than flattening their lines into a table or quoting just a synopsis.
-  const outcomes = room.tools ? topics.map(t => {
-    const m = finalMotion(room, t)
-    const voted = m && counted(room, m)
-    const yes = voted ? m.votes.filter(v => v.yes).length : 0
-    const result = voted ? `${m.status} · ${yes} yes, ${m.votes.length - yes} no` : t.status
-    return [`## ${t.id} · ${t.title}`, [result, voted && missingBallots(room, m)].filter(Boolean).join(' · '), t.outcome].join('\n\n')
-  }) : ['## Decisions and unresolved questions',
-    ['| Subject | Outcome | Exact result |','| --- | --- | --- |', ...topics.map(t => '| ' + [t.title, t.status, t.outcome!].map(cell).join(' | ') + ' |')].join('\n')]
-  const dissent = topics.flatMap(t => finalMotion(room, t) ?? []).filter(m=>counted(room,m)).flatMap(m=>m.votes
-    .filter(v=>v.yes!==(m.status==='approved')).map(v=>{
-      const author=room.members.find(s=>s.id===v.by)!
-      return '- **'+author.name+' ('+(v.yes?'yes':'no')+') · '+m.topic+'**: '+v.reason
-    }))
-  const trace = topics.map(t=>{
-    const m = finalMotion(room, t)
-    return ['**'+t.id+' · '+t.title+'**', m?.rationale, ...(t.evidence ?? []).map(src=>'- '+src)].filter(Boolean).join('\n')
-  })
-  return [
-    '# '+room.title, partial?'**Partial result.** Some questions have no approved answer.':'', summary,
-    ...(room.tools ? [...outcomes, body] : [body, ...outcomes]),
-    ...(dissent.length?['## Minority positions',dissent.join('\n')]:[]),
-    '<details><summary>Reasons and sources</summary>', ...trace, '</details>',
-  ].filter(Boolean).join('\n\n')
-}
+export const facilitatedReport = (room:Room, body:string) => formatWrittenReport(room, '', body)

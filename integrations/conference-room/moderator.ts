@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs'
 import type { ConferenceAgents } from '#host/integration-contract.ts'
-import { counted, type Entry, type Member, type Motion, type Room, type SystemAction, type Topic } from './contract.ts'
-import { normalizeDebateConfig, postureLabel, votingRuleBadge, votingRuleText, type DebateConfig } from './debate-config.ts'
-import { effectiveTopicSpec, finalMotion, findStaleSettledTopic, guidesAfterMotion, missingBallots, pendingCorrections, submissions } from './deliberation.ts'
+import type { Entry, Member, Motion, Room, SystemAction, Topic } from './contract.ts'
+import { normalizeDebateConfig, votingRuleText, type DebateConfig } from './debate-config.ts'
+import { effectiveTopicSpec, findStaleSettledTopic, guidesAfterMotion, missingBallots, pendingCorrections, submissions } from './deliberation.ts'
 import { currentTopic, topicFloorRounds, topicRevisions, topicTrackStart } from './journal-domain.ts'
+import { buildAfterReportBrief, buildClosingSummaryFromRoom, MAX_REPORT_BRIEF_BYTES } from './report-synthesis.ts'
 
 /** What the moderator may touch: ordinary turns of the invited agents, one neutral helper, and the room's own record. */
 export interface Meeting {
@@ -151,9 +152,7 @@ async function ask(
 }
 
 const MAX_FACILITATOR_BYTES = 180_000
-const MAX_REPORT_BRIEF_BYTES = 180_000
 const utf8Bytes = (value: string) => Buffer.byteLength(value, 'utf8')
-const clip = (text = '', max = 400) => text.length > max ? text.slice(0, max - 1).trimEnd() + '…' : text
 
 /** The neutral helper. An answer that fails or cannot be used is asked for once more, with what was wrong. */
 async function consult<T>({ agents, signal, get, system }: Meeting, task: 'agenda' | 'moderate', doing: string, material: object, read: (text: string, last: boolean) => T): Promise<T> {
@@ -597,101 +596,15 @@ async function lead(meeting: Meeting, topic: Topic) {
  * immediately when all topics are settled, and hands off a clean brief to the mid-tier after-report agent.
  */
 export function buildClosingSummary(room: Room) {
-  const topics = room.topics ?? []
-  const decided = topics.filter(t => t.status === 'decided').length
-  const rejected = topics.filter(t => t.status === 'rejected').length
-  const blocked = topics.filter(t => t.status === 'blocked' || t.status === 'deferred').length
-  const debate = room.debate ? `${postureLabel(room.debate.posture)} · ${votingRuleBadge(room.debate.votingThreshold)}` : ''
-  const parts = [
-    decided === topics.length ? (decided === 1 ? 'One decision approved.' : `All ${decided} topics are settled.`) :
-      [`${decided} approved`, rejected && `${rejected} rejected`, blocked && `${blocked} blocked or deferred`].filter(Boolean).join(', ') + '.',
-    debate ? `**Debate rules:** ${debate}` : '',
-  ]
-  const ballotNotes = topics.flatMap(t => {
-    const final = finalMotion(room, t)
-    if (!final || !counted(room, final)) return []
-    const yes = final.votes.filter(v => v.yes).length
-    const no = final.votes.length - yes
-    const remarks = final.votes.map(v => `- **${nameOf(room, v.by)} (${v.yes ? 'yes' : 'no'}):** ${clip(v.reason, 500)}`)
-    return [`### ${t.id} · ${t.title} (${final.status}, ${yes} yes / ${no} no)\n${remarks.join('\n')}`]
-  })
-  if (ballotNotes.length) parts.push('## Ballot reasons and reservations\n\n' + ballotNotes.join('\n\n'))
-  return parts.filter(Boolean).join('\n\n')
-}
-
-/** End on a whole code point, not halfway through a UTF-8 sequence. */
-function clipBytes(value: string, bytes: number) {
-  if (utf8Bytes(value) <= bytes) return value
-  if (bytes < 3) return ''
-  return Buffer.from(value).subarray(0, bytes - 3).toString('utf8').replace(/\uFFFD$/, '') + '…'
+  return buildClosingSummaryFromRoom(room)
 }
 
 /**
  * Byte-bounded brief handed to the mid-tier after-report agent (`conference-report`), preserving every settled
- * decision, vote tally, reservation/dissent, and key verified notebook sources within promptByteLimit().
+ * decision, chronological user guidance, artifact gaps, vote tally, reservation/dissent, and verified notebook sources.
  */
 export function afterReportBrief(room: Room, maxBytes = MAX_REPORT_BRIEF_BYTES) {
-  const topics = room.topics ?? []
-  const debate = room.debate ? `${postureLabel(room.debate.posture)} (${votingRuleBadge(room.debate.votingThreshold)})` : ''
-  const sections: string[] = [
-    `# ${room.title}`,
-    `Goal: ${room.goal}`,
-    debate ? `Debate rules: ${debate}` : '',
-    room.outputs?.length ? `Required outcomes:\n${room.outputs.map((o, i) => `${i + 1}. ${o}`).join('\n')}` : '',
-    room.reportOnly ? 'Scope: Report only. Recommend clearly, but assign no follow-up work.' : 'Scope: Suggest clear next steps for the user to approve. Nothing has started.',
-  ].filter(Boolean)
-
-  const blocks = topics.map(t => {
-    const final = finalMotion(room, t)
-    const header = [`## ${t.id} · ${t.title} (${t.status})`]
-    const details: string[] = []
-    if (t.summary && t.summary !== t.title) details.push(`Question: ${t.summary}`)
-    if (final) {
-      if (final.kind === 'counter') header.push('Type: Counter-proposal after initial rejection')
-      if (counted(room, final)) {
-        const yes = final.votes.filter(v => v.yes).length
-        header.push(`Vote: ${final.status} (${yes} yes, ${final.votes.length - yes} no)`, missingBallots(room, final))
-        for (const v of final.votes) details.push(`- ${nameOf(room, v.by)} (${v.yes ? 'yes' : 'no'}): ${clip(v.reason, 900)}`)
-      }
-      if (final.rationale) details.unshift(`Rationale: ${clip(final.rationale, 1200)}`)
-      if (final.evidence.length) details.push(`Evidence:\n${final.evidence.slice(0, 12).map(e => `- ${clip(e, 300)}`).join('\n')}`)
-    }
-    header.push(t.status === 'decided' ? 'Decision:' : 'No approved decision:')
-    return { header: header.filter(Boolean).join('\n'), answer: t.outcome ?? 'No decision recorded.', details: details.join('\n') }
-  })
-
-  // Give every outcome space before spending bytes on commentary. A long early
-  // decision must not erase a later vote, especially an outcome added mid-room.
-  const fixed = [...sections, ...blocks.map(b => b.header)].join('\n\n')
-  const roomForText = Math.max(0, maxBytes - utf8Bytes(fixed) - 2 * blocks.length)
-  const size = (key: 'answer' | 'details') => blocks.reduce((sum, b) => sum + utf8Bytes(b[key]), 0)
-  const answerBytes = size('answer'), detailBytes = size('details')
-  const count = Math.max(1, blocks.length)
-  // Always retain the start of each rationale alongside its own ballot.
-  const commentary = Math.min(detailBytes, Math.max(roomForText - answerBytes, Math.min(count * 600, Math.floor(roomForText / 5))))
-  const allowance = Math.floor((roomForText - commentary) / count)
-  const answers = blocks.map(b => {
-    const answer = answerBytes > roomForText - commentary ? clipBytes(b.answer, allowance) : b.answer
-    const details = detailBytes <= commentary ? b.details : clipBytes(b.details, Math.floor(commentary / count))
-    return [b.header, answer, details].filter(Boolean).join('\n')
-  })
-  let out = [...sections, ...answers].join('\n\n')
-
-  // Fill remaining byte budget with verified notebook entries (newest/most relevant preserved first, then older).
-  const remaining = maxBytes - utf8Bytes(out) - 200
-  if (remaining > 1000 && room.notebook.length) {
-    const picked: string[] = []
-    let used = 0
-    for (const n of room.notebook) {
-      const line = `- [${n.label}] ${nameOf(room, n.by)}: ${clip(n.text, 280)}${n.source ? ` (${clip(n.source, 160)})` : ''}`
-      const size = utf8Bytes(line) + 1
-      if (used + size > remaining) break
-      picked.push(line)
-      used += size
-    }
-    if (picked.length) out += `\n\n## Verified notebook (${picked.length} of ${room.notebook.length} notes)\n${picked.join('\n')}`
-  }
-  return clipBytes(out, maxBytes)
+  return buildAfterReportBrief(room, maxBytes)
 }
 
 async function conclude(meeting: Meeting) {

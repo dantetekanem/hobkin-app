@@ -36,12 +36,13 @@ Return only this JSON: {"action":"author_respond","note":"","speakers":[],"speak
 (Include `speakers` only for `open_floor`, and `speaker` only for `invite_counter`.)
 
 ## report
-Write the decision brief of the finished conference in Markdown, for a user who was not there.
+Write the decision brief of the finished conference in Markdown, for the user who was not there.
 
-- Start with the answer to the goal and its most important limitation.
-- Then one `##` section for each required output, with the concrete recommendation, ready to use. With no required outputs, one section for each topic.
-- State which decisions were approved and which were rejected, with the tally. Never present a rejected, deferred or blocked proposal as a decision.
-- Give dissent and minority views a fair hearing, with who held them and why.
+- Start with the answer to the goal and its most important limitation, including any missing artifact, superseded channel after user guidance, or unfilled placeholder even when votes were unanimous.
+- Then one `##` section for each required output, in order, preserving the exact adopted wording verbatim without rewriting or filling in missing wording yourself. With no required outputs, one section for each topic.
+- State which decisions were approved and which were rejected, deferred, or blocked, reporting yes, no, and named missing ballots separately (never call an incomplete vote unanimous). Keep proposed or unadopted drafts—and any superseded prior wording or discussion suggestions—strictly distinct from adopted wording.
+- For legitimate advice-only outcomes (strategy, tradeoffs, boundaries, timing), present the approved guidance cleanly without faulting it for lacking a verbatim script or inventing placeholder fields.
+- Give dissent and minority views a fair hearing, with who held them and why. Use only the winning version’s rationale for an approved decision.
 - Keep facts apart from votes. Cite the notebook's sources beside the claims they support, with links where they are web addresses. Name what nobody could verify.
 - Plain Markdown only: no HTML, no images, no title line, and no code fence around it.
 

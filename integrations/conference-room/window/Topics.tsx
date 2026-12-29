@@ -1,7 +1,8 @@
 import { useLayoutEffect } from 'react'
 import type { Entry, Room, Topic } from '../contract.ts'
+import { motionSupersededReason, topicChannelField, type ArtifactGap } from '../report-synthesis.ts'
 import { Avatar, Badge, Empty, Icon, Reference } from './Elements.tsx'
-import { agendaConcerns, agendaRevealed, coveringTopics, topicOutcome, topicProgress, topicQuestions, topicStatus, topicTone, type Submission } from './agenda.ts'
+import { agendaConcerns, agendaRevealed, coveringTopics, reportAudit, topicOutcome, topicProgress, topicQuestions, topicStatus, topicTone, type Submission } from './agenda.ts'
 import { motionTone } from './model.ts'
 
 interface Links {
@@ -12,18 +13,34 @@ interface Links {
   entry: (id: string) => void
 }
 
-function TopicCard({ room, topic, messages, links }: { room: Room; topic: Topic; messages: readonly Entry[]; links: Links }) {
+function TopicCard({ room, topic, messages, gaps, links }: { room: Room; topic: Topic; messages: readonly Entry[]; gaps: readonly ArtifactGap[]; links: Links }) {
   const motions = room.motions.filter(motion => motion.topic === topic.id)
   const said = messages.filter(message => message.topic === topic.id)
   const questions = topicQuestions(room, topic)
   const evidence = topic.evidence ?? []
+  const channel = topicChannelField(topic)
+  const artifactGaps = gaps.filter(gap => gap.kind !== 'no_approved_decision')
   return <li className="cr-topic" id={`cr-topic-${topic.id}`} tabIndex={-1}>
-    <div className="cr-topic-head"><h4>{topic.title}</h4><Badge tone={topicTone(topic.status)}>{topicStatus[topic.status]}</Badge></div>
+    <div className="cr-topic-head">
+      <h4>{topic.title}</h4>
+      <div className="cr-topic-links">
+        {channel && <Badge tone="quiet">{channel}</Badge>}
+        {artifactGaps.length > 0 && <Badge tone="warn">{artifactGaps.some(g => g.unanimous) ? 'Unanimous · artifact gap' : 'Artifact gap'}</Badge>}
+        <Badge tone={topicTone(topic.status)}>{topicStatus[topic.status]}</Badge>
+      </div>
+    </div>
     <p className="cr-field-note">Led by {links.person(topic.owner)}</p>
     {topic.summary && !topic.outcome && <p className="cr-prose">{topic.summary}</p>}
+    {artifactGaps.map((gap, index) => <p key={`${gap.kind}-${index}`} role="status" className="cr-status-callout cr-prose">{gap.detail}</p>)}
     {topic.outcome && <p className="cr-prose cr-outcome">{topicOutcome(topic)}</p>}
     {(motions.length > 0 || said.length > 0) && <div className="cr-topic-links">
-      {motions.map(motion => <button type="button" key={motion.id} className="cr-ref" onClick={() => links.proposal(motion.id)}><Icon name="proposal"/>{links.labels.get(motion.id)}<Badge tone={motionTone(motion.status)}>{motion.status}</Badge></button>)}
+      {motions.map(motion => {
+        const supersededAfterGuidance = motion.status === 'superseded' && Boolean(motionSupersededReason(motion))
+        return <button type="button" key={motion.id} className="cr-ref" onClick={() => links.proposal(motion.id)}>
+          <Icon name="proposal"/>{links.labels.get(motion.id)}
+          <Badge tone={supersededAfterGuidance ? 'warn' : motionTone(motion.status)}>{supersededAfterGuidance ? 'superseded after guidance' : motion.status}</Badge>
+        </button>
+      })}
       {said[0] && <button type="button" className="cr-ref" onClick={() => links.entry(said[0]!.id)}><Icon name="chat"/>{said.length} {said.length === 1 ? 'message' : 'messages'}</button>}
     </div>}
     {(questions.length > 0 || evidence.length > 0) && <details><summary>Questions and evidence</summary>
@@ -86,11 +103,13 @@ export function Topics({ room, messages, target, links }: { room: Room; messages
       : <Empty icon="topics" title="Agendas are sealed">Each agent writes an agenda alone. They open together once everyone joins.</Empty>}
   </div>
   const { settled, total, blocked, deferred } = topicProgress(room)
+  const audit = reportAudit(room)
+  const gapsByTopic = new Map(audit.topics.map(ts => [ts.topic.id, ts.gaps]))
   return <div className="cr-inspector-section cr-topics">
     <div className="cr-inspector-title"><h2>Topics</h2>{total > 0 && <span>{settled} of {total} settled{blocked > 0 && ` · ${blocked} blocked`}{deferred > 0 && ` · ${deferred} deferred`}</span>}</div>
     {total > 0 ? <>
       <progress className="cr-progress" aria-label="Topics settled" max={total} value={settled}/>
-      <ul className="cr-topic-list">{topics.map(topic => <TopicCard key={topic.id} room={room} topic={topic} messages={messages} links={links}/>)}</ul>
+      <ul className="cr-topic-list">{topics.map(topic => <TopicCard key={topic.id} room={room} topic={topic} messages={messages} gaps={gapsByTopic.get(topic.id) ?? []} links={links}/>)}</ul>
     </> : <Empty icon="topics" title="No topics yet">{room.tools ? 'The Facilitator sets the topics once everyone has joined.' : 'The room’s shared topics appear here once the agents combine their agendas.'}</Empty>}
     <Dossiers room={room} links={links}/>
   </div>

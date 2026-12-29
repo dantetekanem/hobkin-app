@@ -37,7 +37,7 @@ export function Report({ room, person, labels, target }: {
     {reviews.length > 0 && <details><summary>Report reviews · {reviews.length}</summary>
       <ul>{reviews.map(review => <li key={review.by}><strong>{person(review.by)}</strong> <Badge tone={review.approved ? 'ok' : 'warn'}>{review.approved ? 'Approved' : 'Not approved'}</Badge><p className="cr-prose">{review.text}</p></li>)}</ul>
     </details>}
-    {draft && <details><summary>Last draft</summary><p className="cr-prose">{draft}</p></details>}
+    {draft && <details><summary>Last draft (not final)</summary><p className="cr-prose">{draft}</p></details>}
     <details><summary>Agent details</summary>
       <ul>{room.members.map(member => <li key={member.id}>
         <strong>{member.name}</strong>
