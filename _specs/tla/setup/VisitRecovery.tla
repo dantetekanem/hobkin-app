@@ -6,22 +6,22 @@ VARIABLES pi, account, entered, advanced, seen, retried
 vars == <<pi, account, entered, advanced, seen, retried>>
 Init == /\ pi = "pending" /\ account = FALSE /\ entered = FALSE
         /\ advanced = FALSE /\ seen = FALSE /\ retried = FALSE
-\* code: ui/src/features/onboarding/Storyteller.tsx:211
+\* code: ui/src/features/onboarding/Storyteller.tsx:212
 Read == /\ pi = "pending" /\ pi' \in {"failed", "ready"}
         /\ UNCHANGED <<account, entered, advanced, seen, retried>>
-\* code: ui/src/features/onboarding/Storyteller.tsx:231
+\* code: ui/src/features/onboarding/Storyteller.tsx:233
 Retry == /\ pi = "failed" /\ pi' = "pending" /\ retried' = TRUE
          /\ UNCHANGED <<account, entered, advanced, seen>>
-\* code: ui/src/features/onboarding/ConnectPanel.tsx:47
+\* code: ui/src/features/onboarding/ConnectPanel.tsx:52
 Observe == /\ ~account /\ account' = TRUE
            /\ UNCHANGED <<pi, entered, advanced, seen, retried>>
-\* code: ui/src/features/onboarding/story.ts:876
+\* code: ui/src/features/onboarding/Storyteller.tsx:670
 Enter == /\ pi = "ready" /\ ~entered /\ entered' = TRUE
          /\ UNCHANGED <<pi, account, advanced, seen, retried>>
-\* code: ui/src/features/onboarding/ConnectPanel.tsx:51
+\* code: ui/src/features/onboarding/ConnectPanel.tsx:54
 Advance == /\ entered /\ account /\ ~advanced /\ advanced' = TRUE
            /\ UNCHANGED <<pi, account, entered, seen, retried>>
-\* code: ui/src/features/onboarding/Storyteller.tsx:1007
+\* code: ui/src/features/onboarding/Storyteller.tsx:1039
 Done == /\ advanced /\ pi = "ready" /\ account /\ ~seen /\ seen' = TRUE
         /\ UNCHANGED <<pi, account, entered, advanced, retried>>
 Next == Read \/ Retry \/ Observe \/ Enter \/ Advance \/ Done

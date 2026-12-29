@@ -140,7 +140,7 @@ export function AnswerField({ ask, label, initial, onAnswer, still }: AnswerFiel
         </p>
         {ask.optional ? (
           <Button type="button" variant="ghost" size="sm" className="shrink-0 bg-card text-card-foreground" disabled={keeping} onClick={() => void answer('')}>
-            Skip
+            {ask.field.kind === 'launcher' ? 'Back' : 'Skip'}
           </Button>
         ) : null}
       </div>

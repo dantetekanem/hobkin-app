@@ -87,6 +87,19 @@ test('an account that connected before the panel appeared advances once, includi
   } finally { await view.unmount() }
 })
 
+test('a slow provider list does not open an API key list before the user chooses it', async () => {
+  keysDrawn.length = 0
+  setProviders([])
+  const view = await mountView(() => createElement(ConnectPanel, { onDone() {}, still: true }))
+  try {
+    assert.deepEqual(keysDrawn, [])
+    await view.change(() => setProviders([codex, key]))
+    assert.deepEqual(keysDrawn, [])
+    await view.change(() => presses['Use an API key']!())
+    assert.deepEqual(keysDrawn, [['apiKey']])
+  } finally { await view.unmount() }
+})
+
 test('where Pi lists no OpenAI sign-in, the keys are the way in and show at once', async () => {
   presses = {}
   keysDrawn.length = 0

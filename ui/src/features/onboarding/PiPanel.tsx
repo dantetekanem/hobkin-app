@@ -1,6 +1,6 @@
 import { Check, Circle, Copy, LoaderCircle, X } from 'lucide-react'
 import { motion } from 'motion/react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { PiSetup } from '#shared/protocol/setup.ts'
 import { agentPrompt } from '#shared/setup/agent-prompt.ts'
 import { Button } from '@/components/ui/button.tsx'
@@ -58,6 +58,7 @@ const LANDED = 'translateX(-50%) translateY(0px) scale(1)'
 
 interface PiPanelProps {
   pi: PiSetup
+  launcherButton?: ReactNode
   /** Pi as the host says it is after a step. */
   onState: (pi: PiSetup) => void
   onDone: (outcome: 'installed' | 'later') => void
@@ -72,7 +73,7 @@ interface PiPanelProps {
  * the window says what is missing and gives the command to run. Once something has failed, or by hand, it looks again
  * on the user's press and offers a prompt for a coding agent, which can fix what stands in the way.
  */
-export function PiPanel({ pi, onState, onDone, onBusy, still }: PiPanelProps) {
+export function PiPanel({ pi, launcherButton, onState, onDone, onBusy, still }: PiPanelProps) {
   // Kept as it was when the panel opened: an installed step stays in the list, ticked.
   const [steps, setSteps] = useState(() => piSteps(pi))
   const [run, setRun] = useState<Run>({ state: 'idle' })
@@ -103,7 +104,10 @@ export function PiPanel({ pi, onState, onDone, onBusy, still }: PiPanelProps) {
     for (let at = from; at < steps.length; at += 1) {
       setRun({ state: 'running', at })
       try {
-        onState(await installStep(steps[at]!))
+        const step = steps[at]!
+        const now = await installStep(step)
+        onState(now)
+        if (step.kind !== 'node' && piBlocks(now)) throw Error("I still can't start a compatible version of Pi. Check the installation and try again.")
       } catch (error) {
         fail(at, reasonOf(error))
         onBusy(false)
@@ -198,7 +202,8 @@ export function PiPanel({ pi, onState, onDone, onBusy, still }: PiPanelProps) {
         </div>
       ) : null}
 
-      <div className="flex items-center justify-end gap-2">
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {!running && !checking && launcherButton}
         {mayPutOff ? (
           <Button variant="ghost" size="lg" className="px-3.5" disabled={running || checking} onClick={() => onDone('later')}>
             Not now

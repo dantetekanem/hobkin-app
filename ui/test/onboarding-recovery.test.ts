@@ -5,15 +5,21 @@ import { mountView, passing, readViews, stillMotion } from './view-draws.ts'
 import { sampleGoalCards } from '../src/features/onboarding/sample-cards.ts'
 import { beatOf, type Answers, type BeatId, type Facts } from '../src/features/onboarding/story.ts'
 import { cardPicksOf, cardsInOrder, keepCard, NO_PICKS } from '../src/features/onboarding/cards.ts'
-import type { Goal, SetupSaved } from '#shared/protocol/setup.ts'
+import type { ModelsState } from '#shared/protocol/models.ts'
+import type { Goal, PiSetup, SetupSaved } from '#shared/protocol/setup.ts'
 import type { CardsScreen } from '../src/features/onboarding/CardsScreen.tsx'
 
 // Real story, store, card rules and hand-off. Only the host, presentation and chat delivery are stand-ins.
-const pi = { installed: true, matches: true, packages: [] }
-const home = { home: 'first', epoch: 1, messages: [], link: 'open', model: 'live', owner: { state: 'live' }, snapshot: { busy: false, schedules: [] }, signIn: { status: 'signed-in' } }
+const pi: PiSetup = { installed: true, version: '1.5.0', matches: true, pinned: '1.5.0', canInstall: false, installCommand: '', packages: [] }
+const online: ModelsState = { providers: [{ name: 'A', id: 'a', connected: true }], models: [{ provider: 'a', id: 'test', name: 'Test', thinking: [], contextWindow: null }] }
+const offline: ModelsState = { providers: [{ id: 'openai-codex', name: 'ChatGPT', connected: false, signIn: { label: 'ChatGPT', subscription: true } }], models: [] }
+const home = { models: online, home: 'first', epoch: 1, messages: [], link: 'open', model: 'live', owner: { state: 'live' }, snapshot: { busy: false, schedules: [] }, signIn: { status: 'signed-in' } }
 let saved: SetupSaved | null
 let profile: Promise<unknown>
-let reads: number, failPi: boolean
+let reads: number, failPi: boolean, observed: PiSetup
+let launch: () => Promise<PiSetup>
+let commands: unknown[]
+let profileWrites: unknown[]
 let firstModels: Promise<unknown>, saves: number
 let follow: ((id: string, answer: { value: string }) => Promise<string | null>) | undefined
 let question: { id: string; revision: string; from: string; question: string; choices: { value: string; label: string }[] } | null
@@ -45,14 +51,15 @@ function reply(key: string, args: SetupSaved) {
     case 'setup.pi':
       reads++
       if (failPi) throw Error('Pi check unavailable')
-      return pi
+      return observed
+    case 'setup.launcher': commands.push(args); return launch()
     case 'claude-code.read': return { status: {} }
     case 'setup.saved': return saved
     case 'setup.watchers': return { goals: sampleGoalCards(args.goals) }
     case 'setup.save': saved = args; return args
     case 'setup.telemetry': return {}
     case 'tiers.first': saves++; return firstModels
-    case 'profile.set': return profile
+    case 'profile.set': profileWrites.push(args); return profile
     default: throw Error('Unexpected command ' + key)
   }
 }
@@ -65,9 +72,9 @@ readViews({
   'features/settings/store.ts': { useSettings: Object.assign(() => 'still', { getState: () => ({ setSound() {}, setUsageEvents() {} }) }) },
   'features/sound/index.ts': { play() {}, wakeStory() {} }, 'features/tour/store.ts': { useTour: { getState: () => ({ startWith: () => ++tours }) } },
   'lib/host/index.ts': {
-    answerQuestion(...args: unknown[]) { answered = args }, hostStore: { getState: () => home }, isLive: () => true, runCommand: async (key: string, args: SetupSaved) => reply(key, args),
+    answerQuestion(...args: unknown[]) { answered = args }, hostStore: { getState: () => home }, isLive: () => home.owner.state === 'live', runCommand: async (key: string, args: SetupSaved) => reply(key, args),
     useHasHost: () => true, useHost: (read: (state: typeof home) => unknown) => read(home),
-    useModels: () => ({ providers: [{ name: 'A', id: 'a', connected: true }], models: [{ provider: 'a', id: 'test' }], ready: true }), usePendingQuestion: () => question,
+    useModels: () => ({ ...home.models, ready: home.models.models.length > 0 }), usePendingQuestion: () => question,
   },
   'lib/motion.ts': { spring: {}, tween: {} }, 'lib/utils.ts': { cn: () => '' },
   'features/routines/host-data.ts': { routinesFromHost: () => ({ routines: [] }) },
@@ -76,10 +83,11 @@ readViews({
   'features/onboarding/Bubble.tsx': { Bubble: () => null, saidAfter: () => 0 },
   'features/onboarding/CardsScreen.tsx': { CardsScreen: (props: ComponentProps<typeof CardsScreen>) => { cards = props; return null } },
   'features/onboarding/Choices.tsx': { Choices: ({ onChoose }: { onChoose: typeof choose }) => { choose = onChoose; return null } },
-  'features/onboarding/ConnectPanel.tsx': { ConnectPanel: () => null }, 'features/onboarding/FollowUps.tsx': { FollowUps: ({ onAnswer }: { onAnswer: typeof follow }) => { follow = onAnswer; return null } },
+  'features/signin/ConnectModels.tsx': { ConnectModels: () => null, SigningIn: () => null },
+  'features/onboarding/FollowUps.tsx': { FollowUps: ({ onAnswer }: { onAnswer: typeof follow }) => { follow = onAnswer; return null } },
   'features/onboarding/NeedsPanel.tsx': { NeedsPanel: ({ onDone }: { onDone: typeof done }) => { done = onDone; return null } },
   'features/onboarding/PickCloud.tsx': { PickCloud: ({ onAnswer }: { onAnswer: typeof pick }) => { pick = onAnswer; return null } },
-  'features/onboarding/PiPanel.tsx': { PiPanel: () => null }, 'features/onboarding/use-proof-tools.ts': { useProofTools: () => null },
+  'features/onboarding/use-proof-tools.ts': { useProofTools: () => null },
   'features/onboarding/World.tsx': { World: passing, WORLD_TIMES: {} },
   'motion/react': { motion: stillMotion, MotionConfig: passing, AnimatePresence: passing },
 })
@@ -94,6 +102,12 @@ beforeEach(() => {
   home.home = 'first'
   profile = Promise.resolve({})
   failPi = false
+  observed = pi
+  home.models = online
+  home.owner.state = 'live'
+  commands = []
+  profileWrites = []
+  launch = async () => { throw Error('No supported Pi version found.') }
   reads = 0
   saves = 0
   firstModels = Promise.resolve({ set: false })
@@ -110,9 +124,8 @@ beforeEach(() => {
 })
 afterEach(async () => { await view?.unmount() })
 
-async function start(at: BeatId = 'goals', trail: BeatId[] = []) {
+async function start(at: BeatId = 'goals', trail: BeatId[] = [], answers: Answers = { replies: {}, computer: 'personal' }) {
   state().openSetup()
-  const answers: Answers = { replies: {}, computer: 'personal' }
   useSetup.setState({ tale: { at, line: beatOf(at, answers, facts()).lines.length - 1, trail, ended: null }, answers })
   view = await mountView(() => h(Storyteller), true)
   document.querySelector = () => null
@@ -230,13 +243,92 @@ test('another home cannot inherit the welcome during the handoff animation', asy
 test('failed Pi discovery holds a hosted setup and a retry checks Pi once before continuing', async () => {
   failPi = true
   await start('subscription')
+  assert.equal(at(), 'subscription')
   failPi = false
   await go()
-  assert.equal(at(), 'subscription')
   assert.equal(reads, 2)
   assert.ok(state().pi?.matches)
-  await go()
   assert.equal(at(), 'found')
+})
+
+const commandButton = () => view.container.querySelectorAll('button').find(button => /company command/i.test(button.textContent))
+
+test('a signed-out Mac gets all account choices before the owner starts, without a computer question', async () => {
+  home.models = offline
+  home.owner.state = 'idle'
+  await start('sound', [], { replies: {} })
+  await view.change(() => choose('sound-off'))
+  assert.equal(at(), 'connect')
+  assert.equal(reads, 1)
+  assert.match(view.container.textContent, /ChatGPT/)
+  assert.match(view.container.textContent, /Use an API key/)
+  assert.ok(commandButton())
+  assert.deepEqual(profileWrites, [])
+  await view.change(() => commandButton()!.click())
+  assert.equal(at(), 'launcher')
+  await view.change(() => typed('   '))
+  assert.equal(at(), 'connect')
+  await view.change(() => commandButton()!.click())
+  await back()
+  assert.equal(at(), 'connect')
+  assert.deepEqual(commands, [])
+  assert.equal(reads, 1)
+  assert.equal(saves, 0)
+})
+
+test('a resumed work Mac can repair a broken command, retry a refusal and proceed only with verified Pi and models', async () => {
+  observed = { ...pi, launcher: 'old-pi', installed: false, version: null, matches: false, bunVersion: '1.4.5' }
+  home.models = offline
+  await start('subscription', [], { replies: {}, computer: 'work' })
+  assert.equal(at(), 'pi')
+  assert.ok(commandButton())
+  await view.change(() => commandButton()!.click())
+  assert.equal(at(), 'launcher')
+  await view.change(async () => { assert.match(await typed('bad-pi') ?? '', /supported Pi/) })
+  assert.equal(at(), 'launcher')
+  assert.equal(state().pi?.launcher, 'old-pi')
+  assert.equal(saves, 0)
+  launch = async () => {
+    home.models = { ...online, providers: [{ name: 'team-pi', id: 'launcher', connected: true, connectedBy: 'launcher' }] }
+    return { ...pi, launcher: 'team-pi' }
+  }
+  await view.change(() => typed(' team-pi '))
+  assert.equal(at(), 'connected')
+  assert.equal(state().pi?.launcher, 'team-pi')
+  assert.deepEqual(commands, [{ command: 'bad-pi', replace: 'old-pi' }, { command: 'team-pi', replace: 'old-pi' }])
+  assert.deepEqual(profileWrites, [])
+  await back()
+  assert.equal(at(), 'connected')
+  assert.equal(saves, 1)
+})
+
+test('saving a company command does not invent a connection if the catalog is still empty', async () => {
+  home.models = offline
+  await start('subscription')
+  assert.equal(at(), 'connect')
+  launch = async () => ({ ...pi, launcher: 'team-pi' })
+  await view.change(() => commandButton()!.click())
+  await view.change(() => typed('team-pi'))
+  assert.deepEqual(commands, [{ command: 'team-pi' }])
+  assert.equal(at(), 'connect')
+  assert.equal(saves, 0)
+  assert.ok(commandButton(), 'a configured command can still be corrected')
+})
+
+test('only a later privacy-sensitive goal asks whose Mac it is and saves that answer', async () => {
+  await start('subscription', [], { replies: {} })
+  assert.equal(at(), 'found')
+  await reach('name')
+  await view.change(() => typed('Ada'))
+  await reach('email')
+  await view.change(() => typed(''))
+  await view.change(() => pick(['Keeping life in order']))
+  await reach('computer')
+  assert.deepEqual(profileWrites, [{ name: 'Ada' }])
+  await view.change(() => choose('work'))
+  assert.equal(at(), 'computer-work')
+  assert.deepEqual(profileWrites, [{ name: 'Ada' }, { computer: 'work' }])
+  assert.deepEqual(commands, [])
 })
 
 test('a new visit cannot use old Pi readiness, mark setup seen or start a tour after a failed read', async () => {

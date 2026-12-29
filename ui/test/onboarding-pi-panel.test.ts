@@ -25,6 +25,7 @@ const presses: Record<string, () => void> = {}
 // Each install the panel asked the host for, in order, and the one that fails once.
 const asked: string[] = []
 let failsOnce: string | null = null
+let installed = true
 
 readViews({
   'components/ui/button.tsx': {
@@ -41,7 +42,7 @@ readViews({
         failsOnce = null
         throw Error('npm could not install Pi.\nnpm error code ENOTFOUND')
       }
-      return bare
+      return name === 'setup.install-node' || !installed ? bare : { ...bare, installed: true, version: bare.pinned, matches: true }
     },
   },
   'motion/react': { motion: stillMotion },
@@ -79,6 +80,26 @@ test('a failed install is tried again from the step that failed, and the steps b
   assert.deepEqual(asked, ['setup.install-pi', 'pi-extended-teams', 'pi-agentic-search'], 'Try again starts at Pi, not at Node')
   assert.deepEqual(outcomes, ['installed'])
   await view.unmount()
+})
+
+test('an installer exit without a working Pi cannot unlock the account step', async () => {
+  const outcomes: string[] = []
+  const view = await mountView(() => createElement(PiPanel, {
+    pi: { ...bare, canInstall: true }, onState() {}, onDone: outcome => outcomes.push(outcome), onBusy() {}, still: true,
+  }))
+  asked.length = 0
+  installed = false
+  try {
+    await view.change(async () => { presses.Install!(); await settled() })
+    assert.deepEqual(outcomes, [])
+    assert.deepEqual(asked, ['setup.install-pi'])
+    installed = true
+    await view.change(async () => { presses['Try again']!(); await settled() })
+    assert.deepEqual(outcomes, ['installed'])
+  } finally {
+    installed = true
+    await view.unmount()
+  }
 })
 
 test('while Pi itself is missing or too old there is no Not now, and with only packages missing Not now puts them off', async () => {

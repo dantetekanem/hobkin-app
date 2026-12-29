@@ -394,7 +394,7 @@ test('skip shows only once Pi is in and a model account answers, and before that
 
   assert.equal(skipShows(none, ready), true)
   assert.equal(skipShows({ ...none, account: 'connected' }, { ...bare, pi: pi() }), true, 'signed in during the setup')
-  assert.equal(skipShows({ ...none, launcher: 'saved' }, { ...bare, pi: pi() }), true, 'a launcher that was kept')
+  assert.equal(skipShows(none, { ...ready, pi: pi({ launcher: 'work-pi' }), connected: ['work-pi'] }), true)
   assert.equal(skipShows(none, { ...ready, pi: missingPackage }), true, 'missing packages can wait')
 })
 
@@ -419,7 +419,7 @@ test('every beat has words, and only the last bubble of a beat asks', () => {
   const facts: Facts = { pi: pi({ installed: false, version: null, matches: false }), connected: ['OpenAI'], claude: true, smart: true, asked: null, cards: groups, written }
   const long = followUpOf(pending({ question: `${'Which of your projects should I watch first, and how often, '.repeat(3)}and why?` }))
   const ids: BeatId[] = [
-    'hello', 'sound', 'goals', 'goals-said', 'computer', 'computer-work', 'name', 'name-hi', 'email', 'subscription', 'computer-late', 'launcher', 'pi', 'pi-ready',
+    'hello', 'sound', 'goals', 'goals-said', 'computer', 'computer-work', 'name', 'name-hi', 'email', 'subscription', 'launcher', 'pi', 'pi-ready',
     'pi-later', 'found', 'connect', 'connected', 'more', 'q1', 'q2', 'q3', 'q4', 'projects-said', 'q5', 'q6', 'cards-job', 'cards-business',
     'cards-project', 'cards-life', 'cards-code', 'routines-need', 'writing', 'written', 'first-run', 'first-run-started', 'thanks', 'usage', 'needs', 'settings', 'tour',
   ]
@@ -767,29 +767,51 @@ test('run again, the goals and the cards start as they were left', () => {
   assert.deepEqual(picksFrom([]), NO_PICKS)
 })
 
-test('a work computer without models can add or repair its launcher', () => {
-  const work: Answers = { ...none, computer: 'work' }
-  const host: Facts = { ...bare, host: true, pi: pi() }
-
-  assert.equal(beatAfter('subscription', work, host), 'launcher')
-  assert.equal(beatOf('launcher', work, host).ask?.kind, 'input')
-  // Not on a personal computer, with an account found, or without a host to keep it.
-  assert.equal(beatAfter('subscription', { ...none, computer: 'personal' }, host), 'connect')
-  assert.equal(beatAfter('subscription', work, { ...host, connected: ['OpenAI'] }), 'found')
-  assert.equal(beatAfter('subscription', work, { ...host, pi: pi({ launcher: 'work-pi' }) }), 'launcher')
-  assert.equal(beatAfter('subscription', work, { ...bare, pi: pi() }), 'connect')
-  assert.equal(beatAfter('subscription', none, host), 'computer-late', 'a computer not asked about yet is asked about now')
-  assert.equal(beatAfter('computer-late', work, host), 'launcher')
-  assert.equal(beatAfter('computer-late', { ...none, computer: 'personal' }, host), 'connect')
-  assert.equal(beatAfter('subscription', none, { ...host, connected: ['OpenAI'] }), 'found', 'with an account it is not asked at all')
+test('fresh and resumed setups check the actual Pi and account, regardless of whose Mac it is', () => {
+  const start: Tale = { ...startTale(), at: 'subscription', trail: ['sound'] }
+  const host: Facts = { ...bare, host: true }
+  for (const computer of [undefined, 'work', 'personal'] as const) {
+    const answers: Answers = computer ? { ...none, computer } : none
+    assert.equal(tellOn(start, 'on', answers, host), start, 'wait for Pi')
+    for (const configured of [{}, { launcher: 'work-pi' }]) {
+      const ready = { ...host, pi: pi(configured) }
+      const connect = tellOn(start, 'on', answers, ready)
+      assert.equal(connect.at, 'connect')
+      assert.equal(tellOn(connect, 'back', answers, ready).at, 'sound', 'Back skips the automatic check')
+      assert.equal(beatAfter('subscription', answers, { ...ready, connected: ['A'] }), 'found')
+      for (const broken of [{ installed: false, version: null }, { version: '0.9.0' }]) {
+        const missing = { ...host, pi: pi({ ...configured, ...broken, matches: false }) }
+        for (const connected of [[], ['A']]) {
+          assert.equal(beatAfter('subscription', answers, { ...missing, connected }), 'pi')
+          assert.equal(skipShows(answers, { ...missing, connected }), false)
+        }
+      }
+    }
+  }
 })
 
-test('a launcher that was kept is an account, and one put off sends the story on as before', () => {
-  const host: Facts = { ...bare, host: true, pi: pi() }
-  assert.equal(beatAfter('launcher', { ...none, computer: 'work', launcher: 'saved' }, host), 'connected')
-  assert.equal(beatAfter('launcher', { ...none, computer: 'work', launcher: 'later' }, host), 'connect')
-  assert.equal(beatAfter('launcher', { ...none, computer: 'work', launcher: 'later' }, { ...host, pi: pi({ installed: false, version: null, matches: false }) }), 'pi')
-  assert.equal(checkAnswer('launcher', ''), null, 'empty puts it off')
+test('the company command is an explicit detour from either sign-in or Pi repair, never a new gate', () => {
+  const ready = { ...bare, host: true, pi: pi({ packages: missingTeams }) }
+  const broken = { ...ready, pi: pi({ matches: false, launcher: 'work-pi' }) }
+  for (const at of ['connect', 'pi'] as const) {
+    const before: Tale = { ...startTale(), at, trail: ['sound'], line: at === 'pi' ? 1 : 0 }
+    const facts = at === 'connect' ? ready : broken
+    const entry = tellOn(before, 'open-launcher', none, facts)
+    assert.equal(entry.at, 'launcher')
+    assert.equal(beatOf(entry.at, none, facts).ask?.kind, 'input')
+    assert.equal(tellOn(entry, 'on', none, facts), entry)
+    assert.equal(tellOn(entry, 'skip', none, facts), entry)
+    assert.deepEqual(tellOn(entry, 'back', none, facts), before, 'including after putting off optional packages')
+    assert.equal(tellOn(before, 'open-launcher', none, { ...facts, installing: true }), before)
+    assert.equal(tellOn(before, 'open-launcher', none, { ...facts, host: false }), before)
+    const saved = tellOn(entry, 'answered', none, { ...ready, connected: ['work-pi'] })
+    assert.equal(saved.at, 'connected')
+    assert.deepEqual(saved.trail, [], 'a saved command cannot be undone with Back')
+    assert.equal(tellOn(entry, 'answered', none, ready).at, 'connect', 'wait for usable models')
+    assert.equal(tellOn(entry, 'answered', none, { ...broken, connected: ['A'] }).at, 'pi')
+  }
+  assert.equal(tellOn(startTale(), 'open-launcher', none, ready).at, 'hello')
+  assert.equal(checkAnswer('launcher', ''), null, 'empty returns without submitting')
   assert.equal(checkAnswer('launcher', 'work-pi --flag'), null)
   assert.notEqual(checkAnswer('launcher', 'a\u0007b'), null)
 })
@@ -828,7 +850,7 @@ test('the computer is asked only for a job, a business or life, and a work compu
   assert.equal(beatAfter('computer', { ...none, goals: ['job'], computer: 'work' }, smart), 'computer-work', 'hobkin says once that it will say so')
   assert.equal(beatAfter('computer', { ...none, goals: ['job'], computer: 'personal' }, smart), 'more')
   assert.equal(beatAfter('computer-work', { ...none, goals: ['job'] }, smart), 'more')
-  // Asked already, at the subscription for the launcher, it is not asked again. A work computer still hears the line once.
+  // A resumed setup can already know whose Mac this is. Still explain the privacy flags once.
   assert.equal(beatAfter('goals-said', { ...none, goals: ['job'], computer: 'personal' }, smart), 'more')
   assert.equal(beatAfter('goals-said', { ...none, goals: ['job'], computer: 'work' }, smart), 'computer-work')
 })
@@ -846,7 +868,7 @@ test('each picked goal asks its own question in the goals\' order, and none or n
   // No goal, or no account: no routines, and on to the settings.
   assert.equal(beatAfter('goals-said', { ...none, account: 'connected', goals: [] }, bare), 'settings')
   assert.equal(beatAfter('goals-said', { ...none, goals: [] }, smart), 'settings')
-  assert.equal(beatAfter('goals-said', { ...none, launcher: 'saved', goals: ['code'] }, bare), 'more', 'a launcher kept is an account')
+  assert.equal(beatAfter('goals-said', { ...none, goals: ['code'] }, { ...bare, connected: ['work-pi'] }), 'more', 'a launcher with models is an account')
 })
 
 test('after the cards hobkin says it will check what they need, and with none kept the story goes to the thanks', () => {

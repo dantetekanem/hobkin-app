@@ -38,7 +38,6 @@ export type BeatId =
   | 'name-hi'
   | 'email'
   | 'subscription'
-  | 'computer-late'
   | 'launcher'
   | 'pi'
   | 'pi-ready'
@@ -129,10 +128,8 @@ export interface Answers {
   email?: string
   /** Pi was installed from the setup, or put off. */
   pi?: 'installed' | 'later'
-  /** A provider connected at the account step, by the sign-in or a key. Nothing puts the step off. */
+  /** A provider connected at the account step. Nothing puts the step off. */
   account?: 'connected'
-  /** The command that starts Pi, asked on a work computer without an account: kept as the launcher, or put off. */
-  launcher?: 'saved' | 'later'
   /** The person wants their routines set up. */
   more?: boolean
   /** The answers to the goals' questions, by question id. */
@@ -171,7 +168,7 @@ export type Ask =
   | { kind: 'go'; label: string }
   /** Install Pi and its packages, or put it off. */
   | { kind: 'pi' }
-  /** Sign in to the subscription, or put it off. */
+  /** Connect a model account. */
   | { kind: 'connect' }
   /** The review of everything hobkin needs on this Mac, with a way to fix each thing missing. */
   | { kind: 'needs' }
@@ -275,7 +272,9 @@ function piWords(pi: PiSetup | null): string[] {
   const packagesToo = "I'll add the packages my agents use too."
   const missing = piNeeds(pi)
   // Without npm hobkin says so, and offers its own Node when it can install one, or says what to do when it cannot.
-  if (pi?.bunVersion && (missing === 'pi' || missing === 'version')) return [piHandWords(pi)]
+  if (pi?.bunVersion && (missing === 'pi' || missing === 'version')) {
+    return [pi.launcher ? "I couldn't start Pi with your saved command." : "I couldn't start the copy of Pi that comes with Hobkin."]
+  }
   const noNpm = pi !== null && !pi.canInstall
   const byHand = "I can't install Node for you on this Mac, so I'll show you what to do."
 
@@ -444,8 +443,7 @@ function wordsOf(id: BeatId, answers: Answers, facts: Facts): Omit<Beat, 'id'> {
     case 'goals-said':
       return { mood: 'happy', lines: [goalsSaid(goalsOf(answers))] }
     case 'computer':
-    case 'computer-late':
-      return { mood: 'listening', lines: ['Is this your own Mac or a work Mac?'], ask: WHOSE_COMPUTER }
+      return { mood: 'listening', lines: ['Some routines read personal accounts. Is this your own Mac or a work Mac?'], ask: WHOSE_COMPUTER }
     case 'computer-work':
       return { mood: 'happy', lines: ["I'll flag routines that read personal mail or finances."] }
     case 'name':
@@ -473,22 +471,20 @@ function wordsOf(id: BeatId, answers: Answers, facts: Facts): Omit<Beat, 'id'> {
     case 'subscription':
       return {
         mood: 'thinking',
-        lines: ["I use Pi to connect to your AI account. Let's see if you're signed in."],
-        ask: { kind: 'go', label: 'Check account' },
+        lines: ["I'm checking your AI connection."],
+        ask: { kind: 'go', label: 'Continue' },
       }
     case 'launcher':
       return {
         mood: 'listening',
-        lines: [
-          facts.pi?.launcher ? "Your Pi command didn't work. Try another?" : 'Does your company have a command to start Pi?',
-        ],
+        lines: [facts.pi?.launcher ? 'Enter the new Pi command from your company.' : 'Enter the Pi command your company gave you.'],
         ask: {
           kind: 'input',
           field: { kind: 'launcher' },
           type: 'text',
           placeholder: 'The command that starts Pi',
           optional: true,
-          note: 'I test it before saving. Skip to keep your settings.',
+          note: facts.pi?.launcher ? "I'll test it before replacing your saved command." : "I'll run it to check Pi and your models before saving.",
         },
       }
     case 'pi':
@@ -509,7 +505,7 @@ function wordsOf(id: BeatId, answers: Answers, facts: Facts): Omit<Beat, 'id'> {
     case 'connect':
       return {
         mood: 'wink',
-        lines: ['Use your ChatGPT subscription or an API key. API charges may apply.'],
+        lines: ['How would you like to connect? API charges may apply.'],
         ask: { kind: 'connect' },
       }
     case 'connected':
@@ -602,18 +598,14 @@ const accounts = (facts: Facts): BeatId => (facts.connected.length > 0 ? 'found'
 /** Pi when something of it is missing, else the account. */
 const piOrAccounts = (facts: Facts): BeatId => (piNeeds(facts.pi) ? 'pi' : accounts(facts))
 
-/** Allow a repair when the saved command cannot start Pi or no longer lists a usable model. */
-const launcherMayHelp = (facts: Facts): boolean => facts.host === true && (facts.connected.length === 0 || Boolean(facts.pi?.launcher && !facts.pi.matches))
+/** A company command is an explicit alternative, including when the configured Pi cannot start. */
+export function offersLauncher(at: BeatId, facts: Facts): boolean {
+  if (!facts.host || !facts.pi || facts.installing) return false
+  return (at === 'connect' && !facts.connected.length) || (at === 'pi' && piBlocks(facts.pi))
+}
 
-/**
- * A work computer with no account is asked for the command the company provides to start Pi.
- * Never on a personal computer or without a host to keep it.
- */
-const asksForLauncher = ({ computer }: Answers, facts: Facts): boolean => computer === 'work' && launcherMayHelp(facts)
-
-/** A model answers: an account Pi already reaches, one signed in to in the setup, or a launcher that was kept. */
-const hasAccount = (answers: Answers, facts: Facts): boolean =>
-  facts.connected.length > 0 || answers.account === 'connected' || answers.launcher === 'saved'
+/** A saved command alone is not an account. Its models must appear in the refreshed catalog. */
+const hasAccount = (answers: Answers, facts: Facts): boolean => facts.connected.length > 0 || answers.account === 'connected'
 
 /**
  * Once the goals are said, and whose computer it is when that matters: set them up or go in when an account answers and
@@ -624,10 +616,7 @@ function afterGoals(answers: Answers, facts: Facts): BeatId {
   return offersRoutines ? 'more' : beforeSettings(facts)
 }
 
-/**
- * Whose computer this is matters only for the goals whose routines read the person's own accounts. Asked already, for
- * the launcher, it is not asked again, and a work computer still hears once that its private cards say so.
- */
+/** A resumed setup may already know whose Mac this is. Only private routines need the answer. */
 function whoseComputer(answers: Answers, facts: Facts): BeatId {
   if (!asksComputer(goalsOf(answers))) return afterGoals(answers, facts)
   if (answers.computer === undefined) return 'computer'
@@ -675,17 +664,13 @@ export function beatAfter(id: BeatId, answers: Answers, facts: Facts): BeatId | 
     // should not ask for what to use hobkin BEFORE pi/sub").
     case 'sound':
       return 'subscription'
-    // A computer not asked about yet is asked now when the launcher question would need it.
     case 'subscription':
-      if (asksForLauncher(answers, facts)) return 'launcher'
-      if (answers.computer === undefined && launcherMayHelp(facts)) return 'computer-late'
       return piOrAccounts(facts)
-    case 'computer-late':
-      return asksForLauncher(answers, facts) ? 'launcher' : piOrAccounts(facts)
-    // A launcher that was kept is an account: its models are the app's now. Put off, the story goes on as without it.
+    // The host has tested the chosen command and refreshed its models. Check what actually came back.
     case 'launcher':
-      if (answers.launcher === 'saved') return 'connected'
-      return piOrAccounts(facts)
+      if (!facts.pi) return 'subscription'
+      if (piBlocks(facts.pi)) return 'pi'
+      return facts.connected.length ? 'connected' : 'connect'
     case 'pi':
       return answers.pi === 'installed' ? 'pi-ready' : 'pi-later'
     case 'pi-ready':
@@ -825,7 +810,7 @@ export interface Tale {
 }
 
 /** `on`: the next bubble. `answered`: the beat's question was answered, so the next beat. */
-export type TaleEvent = 'on' | 'back' | 'skip' | 'answered'
+export type TaleEvent = 'on' | 'back' | 'skip' | 'answered' | 'open-launcher'
 
 export function startTale(): Tale {
   return { at: 'hello', line: 0, trail: [], ended: null }
@@ -838,8 +823,10 @@ function nextBeat(tale: Tale, beat: Beat, answers: Answers, facts: Facts): Tale 
   // sends the kept cards to hobkin, so a card changed after that would never reach it. What hobkin says of the
   // projects: they are in Work by then, and picking again would not take them out. And a run that started.
   const once: BeatId[] = ['projects-said', 'writing', 'written', 'first-run-started']
-  const sealed = beat.ask?.kind === 'pi' || beat.ask?.kind === 'connect' || once.includes(tale.at) || once.includes(next)
-  return { at: next, line: 0, trail: sealed ? [] : [...tale.trail, tale.at], ended: null }
+  const sealed = beat.ask?.kind === 'pi' || beat.ask?.kind === 'connect' || tale.at === 'launcher' || once.includes(tale.at) || once.includes(next)
+  // Discovery continues automatically. Back must not land on a step that sends the user forward again.
+  const trail = tale.at === 'subscription' && facts.host ? tale.trail : [...tale.trail, tale.at]
+  return { at: next, line: 0, trail: sealed ? [] : trail, ended: null }
 }
 
 /**
@@ -851,6 +838,9 @@ export function tellOn(tale: Tale, event: TaleEvent, answers: Answers, facts: Fa
   const beat = beatOf(tale.at, answers, facts)
 
   switch (event) {
+    case 'open-launcher':
+      if (!offersLauncher(tale.at, facts)) return tale
+      return { at: 'launcher', line: 0, trail: [...tale.trail, tale.at], ended: null }
     case 'skip':
       return skipShows(answers, facts) ? { ...tale, ended: 'skipped' } : tale
     case 'back': {

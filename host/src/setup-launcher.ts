@@ -3,7 +3,7 @@ import { piVersionPasses } from '#shared/protocol/setup.ts'
 import { listLauncher, runLauncher, type Launcher, type LauncherRun } from './launcher-models.ts'
 
 /**
- * The first-run setup of a work computer asks for the command the company provides to start Pi (025-onboarding). It is
+ * Setup accepts an optional company command to start Pi, regardless of whose Mac it is (025-onboarding). It is
  * kept as the `launcher` in the hobkin config only after it has listed models, the way hobkin's own setup check asks.
  */
 
@@ -44,7 +44,7 @@ export interface UseLauncherDeps {
 
 /**
  * Tests the command by asking it for its models, and keeps it as the launcher in the config only when it lists some.
- * A command that lists none is refused with what it printed, and nothing is written. Never replaces another launcher.
+ * A command that lists none is refused with what it printed. Replace only the launcher the user saw.
  */
 export async function useLauncher(text: string, { run = runLauncher, validate, read, write, restart }: UseLauncherDeps, replace?: string): Promise<Launcher> {
   const command = splitCommand(text)
@@ -85,8 +85,8 @@ export async function configLauncher(root: string): Promise<Launcher | undefined
 
 /**
  * hobkin's own checks and write for the home's config, as `useLauncher` takes them. A new home has no config until its
- * main conversation first opens (`prepareHome` in owner.ts), and on a work computer that cannot open before the launcher
- * is kept. So reading the config makes it first, the same way, for a home that has none; one that has it is only read.
+ * main conversation first opens (`prepareHome` in owner.ts), which may itself need the launcher to open. Initialize
+ * a missing config the same way. Leave an existing one alone.
  */
 export async function configDeps(root: string): Promise<Pick<UseLauncherDeps, 'validate' | 'read' | 'write'>> {
   const { updateConfig, initialize, validateConfig } = await import('hobkin/src/cli/config.mjs')

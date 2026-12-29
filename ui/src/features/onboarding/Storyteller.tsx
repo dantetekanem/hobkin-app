@@ -17,6 +17,7 @@ import { useTour } from '@/features/tour/store.ts'
 import { answerQuestion, hostStore, isLive, runCommand, useHasHost, useHost, useModels, usePendingQuestion, type QuestionReply } from '@/lib/host/index.ts'
 import { spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
+import { hasUsableModel } from '#shared/protocol/models.ts'
 import type { ComputerKind, Goal, GoalCards, ProjectFolder, SetupSaved, SetupWorkDone } from '#shared/protocol/setup.ts'
 import type { FirstModels } from '#shared/tiers/first-models.ts'
 import { routinesFromHost } from '@/features/routines/host-data.ts'
@@ -39,7 +40,7 @@ import { PiPanel } from './PiPanel.tsx'
 import { checksWanted, goalAnswersOf, goalQuestions, GOAL_WORDS, goalsOf, projectStart, setupAnswersOf } from './goals.ts'
 import { SAMPLE_PROJECTS, startingReply } from './questions.ts'
 import { sampleGoalCards } from './sample-cards.ts'
-import { MODEL_NOT_VERIFIED, beatOf, checkAnswer, followUpOf, holdsAt, piBlocks, skipShows, spokenText, troubleAt, type Answers, type Ask, type BeatId, type Facts, type Tale, type Trouble } from './story.ts'
+import { MODEL_NOT_VERIFIED, beatOf, checkAnswer, followUpOf, holdsAt, offersLauncher, piBlocks, skipShows, spokenText, troubleAt, type Answers, type Ask, type BeatId, type Facts, type Tale, type Trouble } from './story.ts'
 import { endedAs, markSetupEnded, tourFollows } from './first-run.ts'
 import { useSetup } from './store.ts'
 import { keepUsage, usageAnswer } from './usage-ask.ts'
@@ -582,6 +583,8 @@ export function Storyteller() {
   const viewport = useViewport()
   const hasHost = useHasHost()
   const signingIn = useHost((state) => state.signIn.status === 'signing-in')
+  // A real host can test a company command before the conversation has an account to start with.
+  const liveHost = useHost((state) => state.link === 'open' && state.model === 'live')
   const { providers, ready: canStart } = useModels()
   const root = useRef<HTMLDivElement | null>(null)
   const reach = useRef<((side: 'left' | 'right') => void) | null>(null)
@@ -620,7 +623,8 @@ export function Storyteller() {
   )
   const beat = beatOf(tale.at, answers, facts)
   const lastLine = tale.line >= beat.lines.length - 1
-  const line = beat.lines[Math.min(tale.line, beat.lines.length - 1)]!
+  const checkingPi = tale.at === 'subscription' && hasHost && !pi
+  const line = checkingPi && discovery.failed ? "I couldn't check Pi on this Mac." : beat.lines[Math.min(tale.line, beat.lines.length - 1)]!
   const spoken = beat.detail ? `${spokenText(line)} ${beat.detail}` : spokenText(line)
   const leaving = tale.ended !== null
 
@@ -661,7 +665,11 @@ export function Storyteller() {
     onTrouble: sayTrouble,
   })
 
-  const checkingPi = tale.at === 'subscription' && lastLine && hasHost && !pi
+  // Discovery starts on mount. Never ask the user to run the same check before they can sign in.
+  useLayoutEffect(() => {
+    if (tale.at === 'subscription' && facts.host && facts.pi && currentStep()) tell('on', facts)
+  }, [tale, facts, tell])
+
   const on = () => {
     // Nothing goes on until the character has landed and talks.
     if (leaving || !talking) return
@@ -759,20 +767,27 @@ export function Storyteller() {
     }
 
     if (ask.field.kind === 'launcher') {
-      // Left empty, the command is put off. Otherwise the host asks it for its models, and refuses one that lists none.
       if (!value) {
-        answer({ launcher: 'later' }, facts)
+        back()
         return null
       }
+      const { home } = hostStore.getState()
+      setBusy(true)
       try {
         const installed = await runCommand('setup.launcher', { command: value, ...(pi?.launcher ? { replace: pi.launcher } : {}) })
-        if (!current()) return 'The setup changed.'
+        const host = hostStore.getState()
+        if (!current() || host.home !== home || host.link !== 'open') return 'The setup changed.'
         setPi(installed)
+        // setup.launcher refreshes the catalog. If the update hasn't reached the window yet, ConnectPanel waits for it.
+        const catalog = host.models
+        const connected = catalog && hasUsableModel(catalog) ? connectedNames(catalog.providers) : []
+        tell('answered', { ...facts, pi: installed, connected })
+        return null
       } catch (error) {
         return reasonOf(error)
+      } finally {
+        setBusy(false)
       }
-      answer({ launcher: 'saved' }, facts)
-      return null
     }
 
     if (ask.field.kind === 'name') {
@@ -1074,7 +1089,12 @@ export function Storyteller() {
   const mood = faceFor(beat.mood, { leaving, signingIn, busy })
   const storyShows = talking && !leaving
   // Skip setup waits for Pi and a model account. It sits alone in the corner, so its coming moves nothing.
-  const canSkip = skipShows(answers, facts)
+  const canSkip = skipShows(answers, facts) && !(tale.at === 'launcher' && busy)
+  const launcherButton = liveHost && !signingIn && offersLauncher(tale.at, facts) ? (
+    <Button variant="ghost" size="lg" className="px-3.5" onClick={() => { if (currentStep()) tell('open-launcher', facts) }}>
+      {pi?.launcher ? 'Change company command' : 'Use a company command'}
+    </Button>
+  ) : null
 
   return (
     <MotionConfig reducedMotion={REDUCED_MOTION[movement]}>
@@ -1198,18 +1218,28 @@ export function Storyteller() {
               still={still}
             />
           ) : null}
-          {asking?.kind === 'go' ? <GoOn key={tale.at} label={checkingPi ? (discovery.failed ? 'Check Pi again' : 'Checking Pi…') : asking.label} onGo={on} still={still} /> : null}
+          {asking?.kind === 'go' && (!checkingPi || discovery.failed) ? (
+            <GoOn key={tale.at} label={checkingPi ? 'Try again' : asking.label} onGo={on} still={still} />
+          ) : null}
           {piPanelShows && pi ? (
             <PiPanel
               key="pi"
               pi={pi}
+              launcherButton={launcherButton}
               onState={(next) => { if (currentStep()) setPi(next) }}
               onDone={(outcome) => { if (currentStep()) answer({ pi: outcome }, facts) }}
               onBusy={setBusy}
               still={still}
             />
           ) : null}
-          {asking?.kind === 'connect' ? <ConnectPanel key="connect" onDone={() => { if (currentStep()) answer({ account: 'connected' }, facts) }} still={still} /> : null}
+          {asking?.kind === 'connect' ? (
+            <ConnectPanel
+              key="connect"
+              launcherButton={launcherButton}
+              onDone={() => { if (currentStep()) answer({ account: 'connected' }, facts) }}
+              still={still}
+            />
+          ) : null}
           {asking?.kind === 'needs' ? (
             <NeedsPanel
               key="needs"
