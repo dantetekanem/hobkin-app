@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { findQmd, toolCommand } from 'hobkin/src/cli/qmd-command.mjs'
 import { homedir } from 'node:os'
 import { dirname } from 'node:path'
-import { askWith, ghState, gitState, type Ask, type Asked } from 'hobkin/src/cli/setup.mjs'
+import { askWith, gitState, type Ask, type Asked } from 'hobkin/src/cli/setup.mjs'
 import { ANTIGRAVITY_INSTALL_URL, type AntigravitySettings, type AntigravityStatus } from '#shared/protocol/antigravity.ts'
 import type { ClaudeCodeSettings, ClaudeCodeStatus } from '#shared/protocol/claude-code.ts'
 import type { AntigravityTiers } from '#shared/tiers/antigravity.ts'
@@ -22,8 +22,8 @@ import { QMD_VERSION } from './setup/programs.ts'
 /**
  * The setup's review of everything hobkin needs on this Mac (025-onboarding): one row each, with what needs it,
  * whether it was found, its version, and how to fix it. Every read runs at once and only reads: programs are asked
- * about themselves, and only `gh auth status` reaches the network. git and gh are read the way `hobkin setup` reads
- * them (its `src/cli/setup.mjs`), so the Mac's /usr/bin/git stand-in is never run.
+ * about themselves, and only `gh auth status` reaches the network. Check github.com specifically, the account used
+ * by Change Review. git follows `hobkin setup` so the Mac's /usr/bin/git stand-in is never run.
  */
 
 /** The longest one program may take. `gh auth status` waits on GitHub. */
@@ -219,7 +219,7 @@ function linesOn(find: (name: string) => string | null, ownNode: string | undefi
 
 /** Without Homebrew, the official installers, which need nothing else. */
 const nodeByHand = (lines: Lines) => command(lines.homebrew ? 'brew install node' : 'https://nodejs.org/en/download')
-const ghByHand = (lines: Lines) => (lines.homebrew ? 'brew install gh' : 'https://cli.github.com')
+const ghByHand = (lines?: Lines) => (lines?.homebrew ? 'brew install gh' : 'https://cli.github.com')
 
 /** The setup's own install that brings Pi: Pi itself with npm, or first a Node of hobkin's own. Null when neither can run. */
 function piInstall(pi: PiSetup | null): SetupFix | null {
@@ -308,13 +308,16 @@ async function gitNeed(ask: Ask, which: (name: string) => string | null, platfor
   return missing(GIT, git.why === 'absent' ? 'Not installed' : 'Did not run', fix)
 }
 
-async function ghNeed(ask: Ask, lines: Lines, presses: Presses): Promise<SetupNeed> {
-  const [gh, versionSaid] = await Promise.all([ghState(ask), ask('gh', ['--version'])])
+/** Resolve once, including Hobkin's private installation. Terminal may not have the host's PATH. */
+async function ghNeed(file: string | null, ask: Ask, presses: Presses, home: string, lines?: Lines): Promise<SetupNeed> {
+  const install = () => missing(GH, 'Not installed', installOr(presses, 'gh', SAYS.gh, ghByHand(lines)))
+  if (!file) return install()
+  const [status, versionSaid] = await Promise.all([ask(file, ['auth', 'status', '--hostname', 'github.com']), ask(file, ['--version'])])
+  if (status.absent) return install()
   const version = versionOf(versionSaid)
-
-  if (!gh.installed) return missing(GH, 'Not installed', installOr(presses, 'gh', SAYS.gh, ghByHand(lines)))
-  if (!gh.signedIn) return missing(GH, 'Not signed in, or GitHub did not answer', signInOr(presses, 'gh', SAYS.ghSignIn, 'gh auth login'), version)
-  return found(GH, version)
+  if (!status.failed) return found(GH, version)
+  const login = `${pathForLine(file, home)} auth login --hostname github.com`
+  return missing(GH, 'Not signed in, or GitHub did not answer', signInOr(presses, 'gh', SAYS.ghSignIn, login), version)
 }
 
 function tlaNeed(tools: ProofTools | null, supportsTlaps: boolean): SetupNeed {
@@ -367,9 +370,12 @@ export async function readSetupNeeds({
   userHome = homedir(),
   presses = NO_PRESSES,
   ...read
-}: SetupNeedsOptions): Promise<SetupNeeds> {
+}: SetupNeedsOptions, only?: 'gh'): Promise<SetupNeeds> {
   const ask = askFor(find, exec)
   const lines = linesOn(find, ownNode, userHome)
+  const github = ghNeed(find('gh'), ask, presses, userHome, only ? undefined : lines)
+  if (only === 'gh') return { needs: [await github] }
+
   const [pi, models, tools, claude, antigravity, git, gh, search, qmd, hex] = await Promise.all([
     settled(read.pi, timeoutMs),
     settled(read.models, timeoutMs),
@@ -377,7 +383,7 @@ export async function readSetupNeeds({
     settled(read.claude, timeoutMs),
     read.antigravity ? settled(read.antigravity, timeoutMs) : Promise.resolve(null),
     gitNeed(ask, find, platform, presses),
-    ghNeed(ask, lines, presses),
+    github,
     ask(SEARCH.id, ['--version']),
     ask(QMD.id, ['--version']),
     read.hex ? settled(read.hex, timeoutMs) : null,
@@ -402,5 +408,5 @@ export async function readSetupNeeds({
 }
 
 export function setupNeedsHandlers(options: SetupNeedsOptions): Pick<HostHandlers, 'setup.needs'> {
-  return { 'setup.needs': () => readSetupNeeds(options) }
+  return { 'setup.needs': ({ only }) => readSetupNeeds(options, only) }
 }

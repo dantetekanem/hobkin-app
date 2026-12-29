@@ -1,22 +1,26 @@
 import { createElement, useSyncExternalStore, type ReactNode } from 'react'
 import type { ReviewStatus } from '#shared/review/status.ts'
+import type { GitHubProblem } from '#shared/review/github-setup.ts'
 import type { Review } from '#shared/review/types.ts'
 import { waitsForReview, type ReviewLoader } from './loader.ts'
 import { failureOf, underWay } from './preparing-model.ts'
 import type { ReviewLook } from './state/look.ts'
 
 /** The real screen and focused render tests share this boundary, not a parallel selector. */
-export function ReviewLoad({ loader, renderReview, renderWaiting, renderRun, renderBeside }: {
+export function ReviewLoad({ loader, renderReview, renderWaiting, renderGitHubFailure, renderRun, renderBeside }: {
   loader: ReviewLoader
   renderReview: (review: Review) => ReactNode
   /** What shows until the review opens, for the look it opens in. */
   renderWaiting?: (status: string, reason: string | null, look: ReviewLook) => ReactNode
+  renderGitHubFailure?: (problem: GitHubProblem, look: ReviewLook) => ReactNode
   /** A run over the open review, or why the last one stopped: shown in the corner, in place of "Refresh review". */
   renderRun?: () => ReactNode
   /** The corner's bottom row for the open review: what stands beside "Refresh review", given the button (null when it is hidden) so it keeps its place. */
   renderBeside?: (review: Review, preparation: ReviewStatus | null, action: ReactNode) => ReactNode
 }) {
   const state = useSyncExternalStore(loader.subscribe, loader.getState, loader.getState)
+  const problem = renderGitHubFailure && !state.notesError && loader.githubFailure(state)
+  if (problem) return createElement('div', { className: 'relative h-full', 'data-rv-load': '' }, renderGitHubFailure(problem, state.look))
   const message = state.notesError
     ? `Notes are saved on this device, but the host did not save them: ${state.notesError}`
     : state.error

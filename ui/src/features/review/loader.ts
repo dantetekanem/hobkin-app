@@ -1,6 +1,7 @@
 import { createStore } from 'zustand/vanilla'
 import type { CommandArgs, CommandResults } from '#shared/commands/registry.ts'
 import type { ChangeAssessment } from '#shared/review/assessment.ts'
+import { githubProblem } from '#shared/review/github-setup.ts'
 import type { ReviewLanding, ReviewNotes, ReviewStatus } from '#shared/review/status.ts'
 import type { Review, ReviewSource } from '#shared/review/types.ts'
 import { ReviewRefused } from '#shared/review/validate.ts'
@@ -245,6 +246,7 @@ export function createReviewLoader({ id, exactHead, scope, memory, command, samp
     }
   }
   const opens = (status: ReviewStatus) => status.state === 'ready' && !waits(status)
+  const githubFailure = (state: LoadState) => state.status === 'error' && !state.review ? githubProblem(id, state.error, state.preparation?.pr) : undefined
   const executeLoad = async (refresh: boolean) => {
     disposed = false
     if(refresh)pinnedHead=undefined
@@ -262,7 +264,9 @@ export function createReviewLoader({ id, exactHead, scope, memory, command, samp
       if (command) {
         // A change that lands is never built again, even when asked: there is nothing newer to review.
         const rebuild = refresh && !current.preparation?.landing
-        preparation = rebuild ? await command('review.prepare', { id, refresh: true }) : await command('review.status', selector())
+        // Trying to open a diff again after GitHub setup is not a request for an AI review.
+        const codeRetry = current.look === 'code' && githubFailure(current)
+        preparation = rebuild ? await command('review.prepare', { id, refresh: true, ...(codeRetry ? { changeReview: false } : {}) }) : await command('review.status', selector())
         // Nothing changed since the review: the host built nothing and says what another build costs. The next press builds it.
         const whyNotBuilt = rebuild ? (preparation.again?.why ?? null) : null
         if (rebuild && !whyNotBuilt) reviewStarted(id)
@@ -546,6 +550,6 @@ export function createReviewLoader({ id, exactHead, scope, memory, command, samp
     loading = null
     unsubscribe()
   }
-  return Object.assign(store, { source, load, check, start, tick, refresh: () => load(true), flushNotes, saveNotes, look, setLook, dispose })
+  return Object.assign(store, { source, load, check, start, tick, githubFailure, refresh: () => load(true), flushNotes, saveNotes, look, setLook, dispose })
 }
 export type ReviewLoader = ReturnType<typeof createReviewLoader>

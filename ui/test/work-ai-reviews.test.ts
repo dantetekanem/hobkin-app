@@ -23,6 +23,22 @@ const item = (id: string, over: Partial<ReviewListItem>): ReviewListItem => ({
 
 const kinds = (reviews: ReviewListItem[]) => Object.fromEntries(rowsOf({ reviews }).map((row) => [row.item.id, row.state.kind]))
 
+test('only GitHub login and installation errors offer setup, including failed reviews kept from older versions', () => {
+  const pull = (error: string, id = 'pr:rails/rails/61144') => rowsOf({ reviews: [
+    item(id, { kind: 'pull', state: 'failed', error }),
+  ] })[0]!
+  for (const message of ['gh is not signed in. Run `gh auth login` in Terminal.', 'Sign in to GitHub in Settings → Privacy & System → Check this Mac.']) {
+    const row = pull(message)
+    assert.equal(row.githubSetup, 'signed-out')
+    assert.match(row.line, /Review again/)
+    assert.equal(canReviewAgain(row), true)
+    assert.equal(pull(message, 'pr:corp:acme/web/7').githubSetup, undefined)
+  }
+  assert.equal(pull('GitHub CLI is missing. Install it in Settings → Privacy & System → Check this Mac.').githubSetup, 'missing')
+  assert.equal(pull('gh said: HTTP 403').githubSetup, undefined)
+  assert.equal(pull('gh did not answer within 30 seconds.').githubSetup, undefined)
+})
+
 test('a review is reviewing only while its review runs or is being prepared; waiting its turn is its own state, and one that never ran is left out', () => {
   const reviews = [
     item('change:storefront:a1', { state: 'preparing', phase: 'reading', startedAt: at(1) }),

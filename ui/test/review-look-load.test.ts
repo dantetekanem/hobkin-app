@@ -82,6 +82,31 @@ test('in the code look a review opens on its diff once its graph is built, and i
   }
 })
 
+test('a failed GitHub pull offers setup without an automatic retry, and retry preserves a code-only request', async () => {
+  for (const look of ['code', 'graph'] as const) {
+    const host = hostOf(PULL, look)
+    host.say({ ...IDLE_STATUS(PULL), state: 'failed', error: 'gh is not signed in. Run `gh auth login` in Terminal.' })
+    await host.loader.load()
+    const screen = () => renderToStaticMarkup(createElement(ReviewLoad, {
+      loader: host.loader,
+      renderReview: () => 'Opened',
+      renderGitHubFailure: problem => `Connect: ${problem}`,
+    }))
+    assert.match(screen(), /Connect: signed-out/)
+    assert.doesNotMatch(screen(), /Terminal|Refresh review/)
+    await host.loader.tick()
+    assert.deepEqual(host.prepares(), [])
+    host.answerPrepare(() => building(PULL))
+    await host.loader.refresh()
+    assert.deepEqual(host.prepares(), [look === 'code' ? { id: PULL, refresh: true, changeReview: false } : { id: PULL, refresh: true }])
+    host.say(built(PULL, ready))
+    await host.loader.tick()
+    assert.match(screen(), /Opened/)
+    assert.doesNotMatch(screen(), /Connect:/)
+    host.loader.dispose()
+  }
+})
+
 test('in the code look a change review under way does not hold the review back, and one that is ready shows', async () => {
   const under = hostOf(CHANGE, 'code')
   under.say(built(CHANGE, running))

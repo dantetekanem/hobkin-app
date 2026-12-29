@@ -21,8 +21,10 @@ import { cn } from '@/lib/utils.ts'
 import { rowsOf } from '@/features/work/ai-reviews.ts'
 import { PageTabs, TabCount } from '@/features/work/PageTabs.tsx'
 import { useReviewList } from '@/features/work/use-review-list.ts'
+import { GitHubSetup } from '@/features/onboarding/GitHubSetup.tsx'
 import { useWorkView } from '@/features/work/store.ts'
 import { run } from './commands.ts'
+import { GH_SETUP } from './gh.ts'
 import { OrderChoice } from './OrderChoice.tsx'
 import { arrangePulls, elsewhereWords, orderIssues, PULL_LIST_LABELS, type ArrangedPulls, type PageOrder, type PullUnit } from './page-order.ts'
 import { chosenTab, pageIn, projectTabs } from './project-filter.ts'
@@ -97,8 +99,8 @@ function useLanding(root: RefObject<HTMLDivElement | null>): void {
 
 /** How gh stands, or how many pull requests wait for the user's review: in all, or in the project the page is narrowed to. */
 function titleOf({ connection }: GitHubState, waiting: number, project: string | null): string {
-  if (connection === 'missing') return 'gh is not installed'
-  if (connection === 'signed-out') return 'gh is not signed in'
+  if (connection === 'missing') return 'GitHub CLI is missing'
+  if (connection === 'signed-out') return 'Sign in to GitHub'
   if (connection === 'unknown') return 'Looking at GitHub'
   const where = project ? ` in ${project}` : ''
   if (waiting === 0) return `Nothing${where} waits for your review`
@@ -208,7 +210,7 @@ export function GitHubScreen() {
   }
 
   const connected = github.connection === 'connected'
-  const needsGh = github.connection === 'missing' || github.connection === 'signed-out'
+  const setup = github.connection === 'missing' || github.connection === 'signed-out' ? GH_SETUP[github.connection] : null
 
   return (
     <div ref={root} data-bundled-collection-root onKeyDown={onKeyDown} onFocus={onFocus} onBlur={onBlur} className={`${SCREEN_SCROLLER} pb-16`}>
@@ -258,9 +260,12 @@ export function GitHubScreen() {
             </section>
           ))}
         </div>
-        {needsGh ? (
+        {setup ? (
           <Rise>
-            <Connect missing={github.connection === 'missing'} />
+            <section aria-label="Connect GitHub" className="flex flex-col items-start gap-3 rounded-3xl bg-background p-5">
+              <p className="max-w-[62ch] text-[14px] leading-relaxed">{setup}</p>
+              {hasHost && !github.sample && <GitHubSetup />}
+            </section>
           </Rise>
         ) : null}
       </div>
@@ -477,29 +482,5 @@ function Lists({
         {pieces}
       </AnimatePresence>
     </ul>
-  )
-}
-
-function Command({ children }: { children: string }) {
-  return <pre className="w-fit rounded-xl bg-code-bg px-3 py-2 font-mono text-[12px] text-code-text">{children}</pre>
-}
-
-/** How to connect: install gh, or sign it in. Hobkin never asks for a token. */
-function Connect({ missing }: { missing: boolean }) {
-  return (
-    <section aria-label="Connect GitHub" className="flex flex-col gap-3 rounded-3xl bg-background p-5">
-      <p className="max-w-[62ch] text-[14px] leading-relaxed">
-        {missing
-          ? "Hobkin reads GitHub through gh, GitHub's command line tool, with the sign-in gh keeps. It only reads, and it never asks for a token."
-          : 'gh is installed and not signed in to github.com. Hobkin uses the sign-in gh keeps, and never asks for a token.'}
-      </p>
-      <div className="flex flex-col gap-1.5">
-        {missing ? <Command>brew install gh</Command> : null}
-        <Command>gh auth login</Command>
-      </div>
-      <p className="text-[13px] text-muted-foreground">
-        Run {missing ? 'these' : 'it'} in Terminal, then press <Kbd>r</Kbd> to look again.
-      </p>
-    </section>
   )
 }

@@ -1,10 +1,11 @@
 import { ArrowUpRight, LoaderCircle } from 'lucide-react'
 import type { GitHubConnection, GitHubState } from '../protocol.ts'
 import { Button } from '@/components/ui/button.tsx'
+import { GitHubSetup } from '@/features/onboarding/GitHubSetup.tsx'
 import { Switch } from '@/components/ui/switch.tsx'
 import { useScreenInMenu } from '@/features/settings/store.ts'
 import { cn } from '@/lib/utils.ts'
-import { ghLine } from './gh.ts'
+import { ghLine, GH_SETUP } from './gh.ts'
 import { useSlice } from '@/integration/use-slice.ts'
 import { serviceMark } from '@/features/integrations/marks.ts'
 import { ServiceMark } from '@/features/integrations/ServiceMark.tsx'
@@ -14,16 +15,9 @@ import { useView } from '@/app/view-store.ts'
 /** How gh stands, as the card's pill. While gh is still being asked, the pill shows a spinner where its dot would be. */
 const STATE: Record<GitHubConnection, { label: string; tone: string; dot: string | null }> = {
   connected: { label: 'Connected', tone: 'bg-ok/15 text-ok-fg', dot: 'bg-ok' },
-  missing: { label: 'Needs gh', tone: 'bg-warn/15 text-warn-fg', dot: 'bg-warn' },
+  missing: { label: 'Not installed', tone: 'bg-warn/15 text-warn-fg', dot: 'bg-warn' },
   'signed-out': { label: 'Signed out', tone: 'bg-warn/15 text-warn-fg', dot: 'bg-warn' },
   unknown: { label: 'Looking', tone: 'bg-surface-2 text-muted-foreground', dot: null },
-}
-
-/** What it takes to connect, while gh is not signed in. */
-const SETUP: Record<Exclude<GitHubConnection, 'connected'>, string> = {
-  missing: "gh is GitHub's command line tool. Install it with brew install gh, then run gh auth login in Terminal. Hobkin never asks for a token.",
-  'signed-out': 'Run gh auth login in Terminal. Hobkin uses the sign-in gh keeps, and never asks for a token.',
-  unknown: 'Hobkin is asking gh whether it is signed in.',
 }
 
 /** A count GitHub cut short reads as at least that many. */
@@ -91,15 +85,18 @@ export function GitHubCard({ still }: { still: boolean }) {
           <p className="text-[13px] text-muted-foreground">Pull requests open in Review, where a review is one click away. Issues open on github.com.</p>
         </div>
       ) : (
-        <p className="max-w-[64ch] text-[13px] leading-relaxed text-muted-foreground">{SETUP[connection]}</p>
+        <p className="max-w-[64ch] text-[13px] leading-relaxed text-muted-foreground">{GH_SETUP[connection]}</p>
       )}
       {github.error ? <p className="rounded-2xl bg-warn/15 px-4 py-2.5 text-[13px] break-words text-warn-fg">{github.error}</p> : null}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <Button data-key-stop="" onClick={onOpen}>
-          <ArrowUpRight aria-hidden="true" />
-          Open GitHub
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {!github.sample && (connection === 'missing' || connection === 'signed-out') && <GitHubSetup />}
+          <Button data-key-stop="" onClick={onOpen}>
+            <ArrowUpRight aria-hidden="true" />
+            Open GitHub
+          </Button>
+        </div>
         <label className="flex items-center gap-3">
           <span className="font-heading text-[13px] font-medium">Show in the menu</span>
           <Switch checked={showInMenu} onCheckedChange={setShowInMenu} data-key-stop="" />

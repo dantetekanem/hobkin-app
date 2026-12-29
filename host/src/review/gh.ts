@@ -6,6 +6,7 @@
 import { spawn } from 'node:child_process'
 import { accessSync, constants, statSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
+import { GITHUB_SETUP } from '#shared/review/github-setup.ts'
 
 /** How one run of gh ended. */
 export type GhOutcome =
@@ -87,9 +88,9 @@ export function spawnGh({ file, timeoutMs = REVIEW_GH_TIMEOUT_MS }: { file?: str
 export async function ghText(gh: GhCall, args: readonly string[], input?: string, options?: { timeoutMs?: number }): Promise<string> {
   const outcome = await gh(args, input, options)
   if (outcome.kind === 'done') return outcome.stdout
-  if (outcome.kind === 'missing') throw new Error('gh is not installed, so GitHub cannot be read. Install it with `brew install gh`.')
+  if (outcome.kind === 'missing') throw new Error(GITHUB_SETUP.missing)
   if (outcome.kind === 'timeout') throw new Error(`gh did not answer within ${Math.round(outcome.ms / 1000)} seconds.`)
-  if (outcome.code === 4) throw new Error('gh is not signed in. Run `gh auth login` in Terminal.')
+  if (outcome.code === 4 || /\bHTTP 401\b|\bBad credentials\b/i.test(outcome.stderr)) throw new Error(GITHUB_SETUP['signed-out'])
   const said = (outcome.stderr || outcome.stdout).replace(/gh[opsu]_[A-Za-z0-9]{20,}/g, '[token]').trim().split('\n')[0]
   throw new Error(said ? `gh said: ${said}` : 'gh failed without saying why.')
 }

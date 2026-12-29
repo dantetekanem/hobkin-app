@@ -6,6 +6,8 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEve
 import { useStore } from 'zustand'
 import { useView } from '@/app/view-store.ts'
 import { Button } from '@/components/ui/button.tsx'
+import { githubFailureLine, githubProblem } from '#shared/review/github-setup.ts'
+import { GitHubSetup } from '@/features/onboarding/GitHubSetup.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
 import { openAddress } from '@/lib/open-link.ts'
 import { useNow } from '@/features/chat/use-now.ts'
@@ -240,7 +242,9 @@ function useReviewAgain(row: ReviewRow, live: boolean) {
   )
   useEffect(() => () => again.cancel(), [again])
   const { armed, busy, error } = useStore(again)
-  return { again, word, now, armed, busy, error, said: error ?? again.said() }
+  const setup = githubProblem(row.item.id, error, row.item.pr)
+  const said = setup ? (row.githubSetup ? null : githubFailureLine(setup, word)) : error ?? again.said()
+  return { again, word, now, armed, busy, error, said, setup }
 }
 
 type AgainControl = ReturnType<typeof useReviewAgain>
@@ -441,6 +445,7 @@ function Card({ row, live, onAgain, line, at = null }: { row: ReviewRow; live: b
   const stopsHere = state.kind !== 'requested' && !again && !item.waiting
   const buildsHere = state.kind === 'requested' || again || canReviewNow(row)
   const detail = detailOf(row)
+  const setup = live && (row.githubSetup || control.setup)
   // A rated row shows its grades, so what it is doing is a tag; an unrated one says it where its grades would be.
   const news = row.needs ? stateNews(state) : null
   const menu = (
@@ -519,7 +524,8 @@ function Card({ row, live, onAgain, line, at = null }: { row: ReviewRow; live: b
           rowControls.actions.cancel()
         }}
       >
-        <div className="flex min-h-8 items-center gap-3">
+        <div className={cn('flex min-h-8 items-center gap-3', setup && 'flex-wrap')}>
+          {setup ? <GitHubSetup /> : null}
           {row.summary ? <DeployWhy summary={row.summary} head={item.head} /> : null}
           {buildsHere ? <ReviewAgain control={control} /> : null}
           {/* A row that waits its turn has nothing running to stop. */}

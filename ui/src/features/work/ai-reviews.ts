@@ -1,5 +1,6 @@
 import type { Grade } from '#shared/protocol/work.ts'
 import type { AssessmentSummary } from '#shared/review/assessment.ts'
+import { githubFailureLine, githubProblem, type GitHubProblem } from '#shared/review/github-setup.ts'
 import { pullOfReview, pullUrl, reviewIdOf } from '#shared/review/ids.ts'
 import { readCarried, readOutdated, readRepoLines, readTurn, shownAsRow, type ReviewList, type ReviewListItem, type ReviewTurn } from '#shared/review/status.ts'
 import { needNumbers, type NeedNumbers } from '../review/panel/needs.ts'
@@ -56,6 +57,7 @@ export interface ReviewRow {
   priority: Grade | null
   /** What it is doing now, for a reviewing one; why it waits, for one that waits; why it stopped, for a failed one; empty for a ready one. */
   line: string
+  githubSetup?: GitHubProblem
   /** How far along a running one is, from 0 to 100, when it says. */
   percent: number | null
   /** When a running one started, in milliseconds. Null while it waits its turn. */
@@ -174,6 +176,11 @@ function rowOf(item: ReviewListItem, priorityOf: PriorityOf, requested = false):
     row.line = turn?.why ?? 'Waits its turn'
   } else if (state.kind === 'failed') {
     row.line = (assessment?.state === 'failed' ? assessment.error : undefined) ?? item.error ?? 'It stopped before it finished.'
+    const problem = githubProblem(item.id, row.line, item.pr)
+    if (problem) {
+      row.githubSetup = problem
+      row.line = githubFailureLine(problem, buildButton(row).word)
+    }
     row.at = timeOf(item.updatedAt)
   } else {
     row.summary = assessment?.state === 'ready' ? (assessment.summary ?? null) : null
@@ -195,8 +202,8 @@ export function withRunOf(shown: ReviewRow, others: readonly ReviewRow[]): Revie
   const furthest = others.reduce((best, row) => (runPlace(row) < runPlace(best) ? row : best), shown)
   if (furthest === shown) return shown
 
-  const { state, line, percent, startedAt } = furthest
-  return { ...shown, state, line, percent, startedAt }
+  const { state, line, percent, startedAt, githubSetup } = furthest
+  return { ...shown, state, line, percent, startedAt, githubSetup }
 }
 
 /** When a row last moved: a running one when it started, or when it was asked for while it waits; the rest when they ended. */

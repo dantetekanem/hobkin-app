@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { spawnGh } from '../src/review/gh.ts'
+import { ghText, spawnGh } from '../src/review/gh.ts'
 import { ownCloneOf, pullRefs } from '../src/review/pull-checkout.ts'
 import { hostReviews } from '../src/review/seat.ts'
 import { temporaryDirectory } from './support.ts'
@@ -136,6 +136,15 @@ test("a live host on a Mac with no gh still checks out a named host's pull reque
   assert.deepEqual(posted.map((call) => [call.method, call.path]), [['POST', 'repos/acme/shop/pulls/7/reviews']], 'the verdict went through the named host')
 })
 
+test('gh sign-in failures offer in-app recovery, not a Terminal command; ordinary permission failures stay distinct', async () => {
+  const read = (code: number, stderr: string) => ghText(async () => ({ kind: 'failed', code, stdout: '', stderr }), ['api', 'user'])
+  for (const [code, message] of [[4, 'Run gh auth login'], [1, 'gh: Bad credentials (HTTP 401)']] as const) {
+    await assert.rejects(read(code, message), { message: 'Sign in to GitHub in Settings → Privacy & System → Check this Mac.' })
+  }
+  await assert.rejects(read(1, 'HTTP 403: resource not accessible'), /HTTP 403/)
+  await assert.rejects(read(1, 'connection refused'), /connection refused/)
+})
+
 test('a live host on a Mac with no gh reads no GitHub pull request, and says gh is missing', async (t) => {
   const { host } = namedHost(t)
   const { reviews } = liveSeatWithoutGh(t, host)
@@ -144,5 +153,5 @@ test('a live host on a Mac with no gh reads no GitHub pull request, and says gh 
   reviews.prepare(github, { asked: true })
   await reviews.settled(github)
   assert.equal(reviews.status(github).state, 'failed')
-  assert.match(reviews.status(github).error ?? '', /gh is not installed/)
+  assert.equal(reviews.status(github).error, 'GitHub CLI is missing. Install it in Settings → Privacy & System → Check this Mac.')
 })

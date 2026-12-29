@@ -39,7 +39,7 @@ GitHub is the first integration that reads real data. It connects through gh, Gi
 
 - Writing to GitHub during refresh. Separate issue commands and review actions are governed by their own specifications.
 - GitHub Enterprise and hosts other than github.com.
-- Signing gh in from the app. The page names the command to run in Terminal.
+- A separate GitHub sign-in implementation, token field or password store. Sign-in belongs to Check this Mac (025).
 - Notifications, and filters on the page other than the project tabs.
 - Orders other than Newest and Oldest, and asking GitHub for a layer its lists do not hold.
 
@@ -61,7 +61,7 @@ GitHub is the first integration that reads real data. It connects through gh, Gi
 - A14. The host reads by itself every minute while a UI is connected, and not while none is. What it saw merge or close leaves the lists at once.
 - A15. A gh that hangs is stopped after 20 seconds, and the read fails with that reason.
 - A16. The window keeps the GitHub slice between messages, and drops it when a host that does not read GitHub starts over.
-- A17. While gh is signed in, the page shows the account, when it last read, and the three groups, with each of the user's own pull requests showing its review and checks state. While gh is missing or not signed in, it says which and names the command to run in Terminal.
+- A17. While gh is signed in, the page shows the account, when it last read, and the three groups, with each of the user's own pull requests showing its review and checks state. When gh is missing or signed out, the page and integration card say which and offer Set up GitHub. Opening it reads only GitHub CLI. Install and Sign in are separate choices. When Check this Mac confirms a github.com sign-in, disconnected lists refresh through the existing shared reader. The integration never sees a sign-in attempt or its code.
 - A18. Ordinary activation of a pull request row opens Review. Issue links open their GitHub page through the core link policy in the Mac window and as links in a browser tab.
 - A19. In Integrations, GitHub's card has a button that opens the GitHub page, with the keyboard on its first row.
 - A20. The page has a row of project tabs: All, then one for each project Hobkin works on whose repository is on GitHub, in the Work screen's order, each with how many open pull requests and issues it holds. A project with nothing open keeps its tab with 0. With no such project the row does not show.

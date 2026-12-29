@@ -130,7 +130,7 @@ test('a host that never runs gh refuses, a gh that cannot read the issue says wh
     error: { code: 'unavailable', message: 'This host does not run gh, so the issue cannot be read and nothing was added. Start the host with --github to add issues.' },
   })
   const signedOut = fakeGh({ kind: 'failed', code: 4, stdout: '', stderr: 'To get started with GitHub CLI, please run: gh auth login' })
-  assert.deepEqual(await add(signedOut.gh), { ok: false, error: { code: 'failed', message: 'gh is not signed in. Run `gh auth login` in Terminal.' } })
+  assert.deepEqual(await add(signedOut.gh), { ok: false, error: { code: 'failed', message: 'Sign in to GitHub in Settings → Privacy & System → Check this Mac.' } })
   assert.deepEqual(await add(fakeGh(answered({ number: 12 })).gh), { ok: false, error: { code: 'failed', message: 'gh sent no title for acme/web#12, so nothing was added.' } })
   assert.deepEqual(calls, [])
 })

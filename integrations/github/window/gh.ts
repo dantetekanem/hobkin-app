@@ -1,5 +1,12 @@
 import type { GitHubConnection } from '../protocol.ts'
 
+/** What it takes to connect, while gh is not signed in. */
+export const GH_SETUP: Record<Exclude<GitHubConnection, 'connected'>, string> = {
+  missing: 'Hobkin can install GitHub CLI for you. Then sign in to see your pull requests and issues.',
+  'signed-out': 'Sign in through GitHub CLI to see your pull requests and issues.',
+  unknown: 'Hobkin is checking your GitHub sign-in.',
+}
+
 /** How gh stands. GitHub connects through gh, with the login gh already has (024-github). */
 export interface GhLink {
   connection: GitHubConnection
@@ -12,9 +19,9 @@ export function ghLine({ connection, login }: GhLink): string {
     case 'connected':
       return `Signed in as @${login ?? 'unknown'} through gh`
     case 'signed-out':
-      return 'gh is not signed in'
+      return 'GitHub CLI is signed out'
     case 'missing':
-      return 'gh is not installed'
+      return 'GitHub CLI is missing'
     case 'unknown':
       return 'Looking at gh'
   }

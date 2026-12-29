@@ -125,9 +125,9 @@ function NeedMark({ need }: { need: SetupNeed }) {
 
 /** What the row says under its name: what needs it, then what to do in a sign-in, or what its press installs. */
 function aboutLine({ need, opened, signingIn }: Pick<NeedRowProps, 'need' | 'opened' | 'signingIn'>): string {
-  if (signingIn?.code) return 'Enter this code on the GitHub page and approve. This row turns green by itself.'
+  if (signingIn?.code) return 'Copy the code, open GitHub and enter it there. Hobkin checks your sign-in automatically.'
   if (signingIn) return 'Sign in on the page in your browser. If it shows a code, paste it here.'
-  if (need.found) return need.neededBy
+  if (need.found) return need.id === 'gh' ? 'Signed in to GitHub' : need.neededBy
   if (opened) return "Apple's installer is open. When it finishes, press Look again."
   if (isProgramFix(need.fix)) return `${need.neededBy}. ${need.fix.says}`
   return need.neededBy
@@ -173,17 +173,18 @@ function FixControl({ need, fixing, waiting, failed, signingIn, onFix, onPaste, 
   )
 }
 
-/** Only the pinned dictation row grows to keep its explanation and download size readable. */
-function NeedRow(props: NeedRowProps) {
-  const { need } = props
+/** Keep the complete explanation visible in the GitHub dialog and on the pinned dictation row. */
+function NeedRow(props: NeedRowProps & { focused?: boolean }) {
+  const { need, focused } = props
   const about = aboutLine(props)
+  const grows = focused || need.id === 'hex'
   return (
-    <li className={cn('flex items-center gap-3 px-2', need.id === 'hex' ? 'min-h-[58px] py-1' : 'h-[58px]')}>
+    <li className={cn('flex items-center gap-3 px-2', grows ? 'min-h-[58px] py-1' : 'h-[58px]', focused && 'flex-wrap')}>
       <span className="grid size-5 shrink-0 place-items-center">
         <NeedMark need={need} />
       </span>
-      <div className="min-w-0 flex-1">
-        <div className="flex items-baseline gap-1.5">
+      <div className={cn('min-w-0 flex-1', focused && 'basis-[calc(100%-2rem)]')}>
+        <div className={cn('flex items-baseline gap-1.5', focused && 'flex-wrap')}>
           {/* What is wrong gives way first, so the name always shows whole; its tooltip has it all. */}
           <span className="max-w-full shrink-0 truncate font-heading text-[13.5px] font-medium">{need.name}</span>
           {need.version ? <span className="shrink-0 font-mono text-[11.5px] text-muted-foreground">{need.version}</span> : null}
@@ -193,7 +194,7 @@ function NeedRow(props: NeedRowProps) {
             </span>
           ) : null}
         </div>
-        <p className={cn('text-[12px] leading-[16px] text-muted-foreground', need.id !== 'hex' && 'line-clamp-2')} title={about}>
+        <p role={focused ? 'status' : undefined} className={cn('text-[12px] leading-[16px] text-muted-foreground', !grows && 'line-clamp-2')} title={focused ? undefined : about}>
           {about}
         </p>
       </div>
@@ -216,8 +217,10 @@ function HexDetail({ need }: { need: SetupNeed }) {
 interface NeedsReviewProps {
   /** GitHub is available later through Check this Mac, not part of first setup. */
   onboarding?: boolean
-  /** The sign-in's fix: the setup's own sign-in in the story, the app's Connect a model elsewhere. */
-  onSignIn: () => void
+  /** A failed review needs just GitHub, not another full setup or a check of every program. */
+  only?: 'gh'
+  /** The model sign-in's fix. A GitHub-only check never offers it. */
+  onSignIn?: () => void
   /** An install is running. */
   onBusy?: (busy: boolean) => void
   /** Buttons after Look again, such as the one that goes on. */
@@ -234,10 +237,10 @@ const withId = (ids: ReadonlySet<string>, id: string) => new Set([...ids, id])
  * a command to copy. A program's press keeps its line to copy for when it fails. Nothing installs but on a press. Look
  * again reads it all again. See _specs/025-onboarding.
  */
-export function NeedsReview({ onboarding = false, onSignIn, onBusy, children, listClassName }: NeedsReviewProps) {
+export function NeedsReview({ onboarding = false, only, onSignIn, onBusy, children, listClassName }: NeedsReviewProps) {
   const review = useRef<HTMLDivElement>(null)
   const [measured, setNeeds] = useState<SetupNeed[] | null>(null)
-  const hex = useHost(state => state.hex)
+  const hex = useHost(state => only ? undefined : state.hex)
   // The host sends progress independently of the slower, whole-Mac review.
   const needs = useMemo(() => measured?.flatMap(need =>
     need.id !== 'hex' ? [need] : hex ? [hexNeed(hex)] : [],
@@ -265,16 +268,19 @@ export function NeedsReview({ onboarding = false, onSignIn, onBusy, children, li
   }, [needs, reading, fixing, signingIn, trouble, opened])
 
   const read = useCallback(async () => {
+    const checking = attempt.current
     setReading(true)
+    if (only) setNeeds(null)
     try {
-      const { needs } = await runCommand('setup.needs')
-      setNeeds(onboarding ? needs.filter(need => need.id !== 'gh') : needs)
+      const { needs } = await runCommand('setup.needs', only ? { only } : {})
+      if (checking !== attempt.current) return
+      setNeeds(only ? needs.filter(need => need.id === only) : onboarding ? needs.filter(need => need.id !== 'gh') : needs)
     } catch (error) {
-      setTrouble(`I could not look: ${reasonOf(error)}`)
+      if (checking === attempt.current) setTrouble(`I could not look: ${reasonOf(error)}`)
     } finally {
-      setReading(false)
+      if (!only || checking === attempt.current) setReading(false)
     }
-  }, [onboarding])
+  }, [onboarding, only])
 
   useEffect(() => {
     void read()
@@ -321,9 +327,10 @@ export function NeedsReview({ onboarding = false, onSignIn, onBusy, children, li
 
   const fix = async (need: SetupNeed) => {
     const how = need.fix
-    if (!how || how.kind === 'command' || fixing || active.current) return
-    if (how.kind === 'sign-in') return onSignIn()
+    if (!how || how.kind === 'command' || reading || fixing || active.current) return
+    if (how.kind === 'sign-in') return onSignIn?.()
 
+    const installing = attempt.current
     setFixing(need.id)
     setTrouble(null)
     onBusy?.(true)
@@ -342,7 +349,7 @@ export function NeedsReview({ onboarding = false, onSignIn, onBusy, children, li
       onBusy?.(false)
     }
     // Hex reports through the live connection. Rechecking every other program would also contact GitHub.
-    if (need.id !== 'hex') await read()
+    if (need.id !== 'hex' && installing === attempt.current) await read()
   }
 
   const paste = (code: string) => {
@@ -378,6 +385,7 @@ export function NeedsReview({ onboarding = false, onSignIn, onBusy, children, li
     <NeedsView
       review={review}
       onboarding={onboarding}
+      only={only}
       needs={needs}
       reading={reading}
       fixing={fixing}
@@ -396,7 +404,7 @@ export function NeedsReview({ onboarding = false, onSignIn, onBusy, children, li
   )
 }
 
-interface NeedsViewProps extends Pick<NeedsReviewProps, 'children' | 'listClassName' | 'onboarding'> {
+interface NeedsViewProps extends Pick<NeedsReviewProps, 'children' | 'listClassName' | 'onboarding' | 'only'> {
   review?: React.Ref<HTMLDivElement>
   /** Null until the first read answers. */
   needs: SetupNeed[] | null
@@ -416,16 +424,17 @@ interface NeedsViewProps extends Pick<NeedsReviewProps, 'children' | 'listClassN
 const NONE: ReadonlySet<string> = new Set()
 
 /** The review as it stands, with nothing of its own to keep. */
-export function NeedsView({ review, onboarding, needs, reading, fixing, trouble, failed = NONE, opened = NONE, signingIn = null, onFix, onPaste = () => {}, onCancel = () => {}, onLookAgain, children, listClassName }: NeedsViewProps) {
+export function NeedsView({ review, onboarding, only, needs, reading, fixing, trouble, failed = NONE, opened = NONE, signingIn = null, onFix, onPaste = () => {}, onCancel = () => {}, onLookAgain, children, listClassName }: NeedsViewProps) {
   // Keep the optional choice in sight next to Go on, even when the list of developer tools scrolls.
   const optionalHex = onboarding ? needs?.find(need => need.id === 'hex') : undefined
   const row = (need: SetupNeed) => (
     <NeedRow
       key={need.id}
       need={need}
+      focused={Boolean(only)}
       fixing={fixing === need.id}
-      waiting={signingIn !== null || (fixing !== null && fixing !== need.id)}
-      failed={failed.has(need.id)}
+      waiting={reading || signingIn !== null || (fixing !== null && fixing !== need.id)}
+      failed={!only && failed.has(need.id)}
       opened={opened.has(need.id)}
       signingIn={signingIn?.id === need.id && !need.found ? signingIn.prompt : null}
       onFix={onFix}
@@ -442,14 +451,14 @@ export function NeedsView({ review, onboarding, needs, reading, fixing, trouble,
             if (!inGroup.length) return null
             return (
               <section key={group} aria-label={GROUP_NAMES[group]}>
-                <h3 className="eyebrow px-2 pb-0.5">{GROUP_NAMES[group]}</h3>
+                {!only && <h3 className="eyebrow px-2 pb-0.5">{GROUP_NAMES[group]}</h3>}
                 <ul>{inGroup.map(row)}</ul>
               </section>
             )
           })}
         </div>
       ) : (
-        <p className="px-2 text-[13px] text-muted-foreground">{reading ? 'Looking at this Mac.' : 'Nothing to show yet.'}</p>
+        <p role="status" className="px-2 text-[13px] text-muted-foreground">{reading ? (only ? 'Checking GitHub…' : 'Looking at this Mac.') : 'Nothing to show yet.'}</p>
       )}
 
       {optionalHex && (
@@ -458,7 +467,7 @@ export function NeedsView({ review, onboarding, needs, reading, fixing, trouble,
         </ul>
       )}
       <div className="flex items-center gap-2">
-        <p role={trouble ? 'alert' : undefined} className="min-w-0 flex-1 truncate px-2 text-[12.5px] text-destructive select-text" title={trouble ?? undefined}>
+        <p role={trouble ? 'alert' : undefined} className={cn('min-w-0 flex-1 px-2 text-[12.5px] text-destructive select-text', only ? 'break-words' : 'truncate')} title={trouble ?? undefined}>
           {trouble}
         </p>
         <Button variant="outline" size="lg" className="px-3.5" data-setup-mac-control="look-again" disabled={reading || fixing !== null || signingIn !== null} onClick={onLookAgain}>

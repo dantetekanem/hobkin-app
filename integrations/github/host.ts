@@ -1,3 +1,4 @@
+import type { SetupNeeds } from '#shared/protocol/setup.ts'
 import type { GitHubState } from './protocol.ts'
 import type { HostContext, HostPart, HostPartFactory } from '#host/integration-contract.ts'
 import { GH_TIMEOUT_MS, ghSource } from './host/gh.ts'
@@ -49,7 +50,13 @@ const githubPart: HostPartFactory = (context: HostContext): HostPart => {
     start: () => github.start(),
     close: () => github.close(),
     afterCommand: ({ name, outcome }) => {
-      if (READ_AFTER.includes(name) && outcome.ok) github.readSoon()
+      if (!outcome.ok) return
+      if (READ_AFTER.includes(name)) github.readSoon()
+      // The private sign-in and its code never enter hooks. Only a successful public check can restore the lists.
+      if (name === 'setup.needs' && !source.sample && github.state.connection !== 'connected') {
+        const check = outcome.value as SetupNeeds
+        if (check.needs.some(need => need.id === 'gh' && need.found)) void github.refresh()
+      }
     },
     onMerged: (pull) => {
       if (pull.url && !onGitHub(pull.url)) return

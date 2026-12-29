@@ -87,13 +87,13 @@ test('first setup leaves GitHub for Check this Mac without losing other tools', 
   } finally { await view.unmount() }
 })
 
-async function review(needs: () => SetupNeed[], answers: typeof host, onboarding = false) {
+async function review(needs: () => SetupNeed[], answers: typeof host, onboarding = false, only?: 'gh') {
   presses = {}
   field = {}
   asked.length = 0
   opened.length = 0
   host = { 'setup.needs': () => ({ needs: needs() }), ...answers }
-  const view = await mountView(() => createElement(NeedsReview, { onboarding, onSignIn() {} }))
+  const view = await mountView(() => createElement(NeedsReview, { onboarding, only, onSignIn() {} }))
   await view.change(settled)
   return {
     view,
@@ -258,6 +258,51 @@ test("gh's sign-in shows its one-time code, opens GitHub from a button, and read
   assert.deepEqual(asked.filter((line) => line === 'setup.needs').length, 2, 'it read the Mac again')
   assert.doesNotMatch(text(), /AB12-CD34/)
   await view.unmount()
+})
+
+test('opening GitHub setup only checks, installing never signs in, and the checked account can return to the review', async () => {
+  let gh = GH
+  let finish: (value: ProgramSignInEnd) => void = () => {}
+  const { view, press, text } = await review(() => [gh], {
+    'setup.install-program': () => { gh = GH_OUT; return { finished: true } },
+    'setup.sign-in-program': () => ({ name: 'gh', attempt: 'login', code: 'AB12-CD34', pastes: false, url: 'https://github.com/login/device' }),
+    'setup.sign-in-program-wait': () => new Promise(resolve => { finish = resolve }),
+  }, false, 'gh')
+  const check = 'setup.needs {"only":"gh"}'
+  try {
+    assert.deepEqual(asked, [check])
+    await press('Install')
+    assert.deepEqual(asked, [check, 'setup.install-program {"name":"gh"}', check])
+    await press('Sign in')
+    assert.match(text(), /AB12-CD34/)
+    assert.deepEqual(opened, [])
+    gh = { ...GH_OUT, found: true, problem: null, fix: null }
+    await view.change(async () => { finish({ signedIn: true, message: null }); await settled() })
+    assert.match(text(), /Signed in to GitHub/)
+    assert.deepEqual(asked.slice(3), [
+      'setup.sign-in-program {"name":"gh"}', 'setup.sign-in-program-wait {"name":"gh","attempt":"login"}', check,
+    ])
+  } finally { await view.unmount() }
+})
+
+test('GitHub setup never keeps a stale remedy or assumes a successful sign-in when the next check fails', async () => {
+  let reads = 0
+  const { view, press, text } = await review(() => {
+    if (++reads === 2) throw Error('Lost connection')
+    return [GH_OUT]
+  }, {
+    'setup.sign-in-program': () => ({ name: 'gh', attempt: 'check', code: 'AB12-CD34', pastes: false, url: 'https://github.com/login/device' }),
+    'setup.sign-in-program-wait': () => ({ signedIn: true, message: null }),
+  }, false, 'gh')
+  try {
+    await press('Sign in')
+    assert.match(text(), /Lost connection/)
+    assert.doesNotMatch(text(), /Signed in to GitHub/)
+    assert.equal(presses['Sign in'], undefined)
+    await press('Look again')
+    assert.ok(presses['Sign in'])
+    assert.equal(asked.filter(line => line.startsWith('setup.sign-in-program ')).length, 1)
+  } finally { await view.unmount() }
 })
 
 test('Cancel targets only the displayed sign-in', async () => {

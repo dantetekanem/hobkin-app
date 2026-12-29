@@ -3,6 +3,8 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useState } from 'react'
 import { useStore } from 'zustand'
 import { Button } from '@/components/ui/button.tsx'
+import { githubFailureLine, githubProblem } from '#shared/review/github-setup.ts'
+import { GitHubSetup } from '@/features/onboarding/GitHubSetup.tsx'
 import { useNow } from '@/features/chat/use-now.ts'
 import { spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
@@ -42,16 +44,18 @@ export function RunCard({ loader }: { loader: ReviewLoader }) {
   if (!running) {
     const failure = failureOf(preparation)
     if (!failure) return null
+    const problem = preparation && githubProblem(preparation.id, failure, preparation.pr)
     return (
       <motion.section {...arrive} aria-label="The last run stopped" data-reduced={reduced} className={CARD}>
         <div className="flex items-start gap-2.5">
           <TriangleAlert className="mt-0.5 size-4 shrink-0 text-bad-fg" aria-hidden="true" />
           <div className="min-w-0 flex-1">
             <p className="font-heading text-[15px] font-semibold">{preparation?.assessment?.state === 'failed' ? 'The change review stopped' : 'The review could not be built again'}</p>
-            <p className="mt-1 text-[14px] leading-snug text-pretty text-muted-foreground [overflow-wrap:anywhere]">{failure}</p>
+            <p className="mt-1 text-[14px] leading-snug text-pretty text-muted-foreground [overflow-wrap:anywhere]">{problem ? githubFailureLine(problem, 'Try again') : failure}</p>
           </div>
         </div>
-        <div className="mt-3 flex justify-end">
+        <div className="mt-3 flex flex-wrap justify-end gap-2">
+          {problem && <GitHubSetup />}
           <Button size="sm" variant="outline" className="text-[14px]" onClick={() => void loader.refresh()}>
             <RefreshCw />
             Try again

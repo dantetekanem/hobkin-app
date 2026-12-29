@@ -97,7 +97,7 @@ function said(mac: Mac, file: string, args: readonly string[]): string | null {
       return file === APPLE_GIT ? null : 'git version 2.39.5 (Apple Git-154)\n'
     case 'gh --version':
       return `gh version ${GH_VERSION}\n`
-    case 'gh auth status':
+    case 'gh auth status --hostname github.com':
       return mac.gh === 'signed-in' ? 'github.com\n  Logged in to github.com\n' : null
     case 'agentic-search --version':
       return `${versionOf('pi-agentic-search')}\n`

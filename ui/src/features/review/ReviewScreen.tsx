@@ -25,6 +25,8 @@ import { Hero, Rise } from '@/app/Reveal.tsx'
 import { DIVIDER_WIDTH, useView } from '@/app/view-store.ts'
 import { Hob } from '@/avatar/Hob.tsx'
 import { Button } from '@/components/ui/button.tsx'
+import { GitHubSetup } from '@/features/onboarding/GitHubSetup.tsx'
+import { githubFailureLine } from '#shared/review/github-setup.ts'
 import { Dock, Notice } from './Chrome.tsx'
 import { CodePanel, panelKey } from './code/CodePanel.tsx'
 import { useStory } from '@/features/work/story-store.ts'
@@ -191,7 +193,15 @@ export function ReviewScreen() {
           <ReactFlowProvider key={`${memoryKey(review)}${CODE}`}>
             <Stage review={review} source={loader.source} loader={loader} live={live} close={closeReview} verdict={verdict} ask={ask} describe={describe} suggestions={suggestions} />
           </ReactFlowProvider>
-        )} renderWaiting={(status, reason, look) => status === 'awaiting' || (status === 'preparing' && look === 'graph')
+        )} renderGitHubFailure={live ? (problem, look) => {
+          const retry = look === 'code' ? 'Open diff again' : 'Review again'
+          return <ReviewWaiting status="error" reason={githubFailureLine(problem, retry)} closeReview={closeReview} recovery={
+            <>
+              <GitHubSetup />
+              <Button size="sm" onClick={() => void loader.refresh()}>{retry}</Button>
+            </>
+          } />
+        } : undefined} renderWaiting={(status, reason, look) => status === 'awaiting' || (status === 'preparing' && look === 'graph')
           ? <Preparing loader={loader} closeReview={closeReview} merge={live && reviewId && verdict ? { id: reviewId, command: verdict } : undefined} />
           : <ReviewWaiting status={status} reason={reason} closeReview={closeReview} />} renderRun={() => <RunCard loader={loader} />} renderBeside={(review, preparation, action) => <StackCorner review={review} preparation={preparation} live={live} action={action} />} />
       </div>
@@ -220,7 +230,7 @@ function focusAgentBox(review: string) {
   look()
 }
 
-function ReviewWaiting({ status, reason, closeReview }: { status: string; reason: string | null; closeReview: () => void }) {
+function ReviewWaiting({ status, reason, closeReview, recovery }: { status: string; reason: string | null; closeReview: () => void; recovery?: React.ReactNode }) {
   const failed = status === 'refused' || status === 'error'
   return (
     <div className="grid h-full place-items-center p-8 pt-20">
@@ -237,9 +247,10 @@ function ReviewWaiting({ status, reason, closeReview }: { status: string; reason
               <p className="text-[15px] text-pretty text-muted-foreground">{reason}</p>
             </Rise>
             <Rise>
-              <Button variant="outline" onClick={closeReview}>
-                Close
-              </Button>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {recovery}
+                <Button variant="outline" onClick={closeReview}>Close</Button>
+              </div>
             </Rise>
           </>
         ) : null}

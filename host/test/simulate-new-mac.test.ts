@@ -69,6 +69,18 @@ test('a new Mac has bundled Bun and Pi, but no packages, developer tools or mode
   assert.deepEqual(connected, [])
 })
 
+test('GitHub recovery over the window socket reads only gh and waits for separate install and sign-in presses', async (t) => {
+  const client = await newMac(t)
+  const check = () => client.run<SetupNeeds>('setup.needs', { only: 'gh' })
+  assert.deepEqual(fixes(await check()), { gh: 'install-program' })
+  await client.run('setup.install-program', { name: 'gh' })
+  assert.deepEqual(fixes(await check()), { gh: 'sign-in-program' })
+  const { attempt } = await client.run<ProgramSignIn>('setup.sign-in-program', { name: 'gh' })
+  await client.run('setup.sign-in-program-wait', { name: 'gh', attempt })
+  assert.deepEqual((await check()).needs.map(({ id, found }) => [id, found]), [['gh', true]])
+  assert.ok(missing(await client.run<SetupNeeds>('setup.needs')).includes('git'), 'no other installers ran')
+})
+
 test('an install takes a moment, and only the read after it finds what it brought', async (t) => {
   const client = await newMac(t, { ms: 300 })
 

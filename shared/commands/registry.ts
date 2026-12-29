@@ -797,9 +797,9 @@ export const COMMANDS = {
   },
   'setup.needs': {
     description:
-      "Read everything Hobkin needs on this Mac, for the setup's review: Node, Pi and a model sign-in to run; git and gh for code work; Pi's packages, the TLA+ tools, agentic-search and, while its agents are on, Claude Code; and optional Hex dictation and qmd memory search. Each says what needs it, whether it was found, its version, and how to fix it. It only reads, and only `gh auth status` reaches the network.",
+      "Read everything Hobkin needs on this Mac, for the setup's review: Node, Pi and a model sign-in to run; git and gh for code work; Pi's packages, the TLA+ tools, agentic-search and, while its agents are on, Claude Code; and optional Hex dictation and qmd memory search. Each says what needs it, whether it was found, its version, and how to fix it. It only reads, and only `gh auth status` reaches the network. With only: 'gh', check just GitHub CLI and its github.com sign-in.",
     runs: 'host',
-    args: nothing,
+    args: Type.Object({ only: Type.Optional(Type.Literal('gh')) }, { additionalProperties: false }),
   },
   'setup.projects': {
     description: 'List the folders directly inside the folder the user says their projects live in, the ones changed most recently first, and whether each is a git repository. It reads names only, never a file.',

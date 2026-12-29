@@ -126,7 +126,30 @@ test('it reads when started, and again every minute only while a window is conne
   assert.equal(source.reads, 2)
 })
 
-test('GitHub is read again after work.change and work.group end ok, and after nothing else', async (t) => {
+test('a checked GitHub sign-in refreshes disconnected lists once without observing the private sign-in', async () => {
+  const source = counting({ pulls: [7] })
+  const connected = source.read
+  source.read = async () => ({ found: 'signed-out', message: null })
+  const part = await partFor({ source, live: true })
+  await run(part, 'github.refresh', {})
+  source.read = connected
+  const checked = (id: string, found: boolean) => part.afterCommand?.({
+    name: 'setup.needs', args: {}, from: 'window', outcome: { ok: true, value: { needs: [{ id, found }] } },
+  })
+  checked('git', true)
+  checked('gh', false)
+  assert.equal(source.reads, 0)
+  checked('gh', true)
+  checked('gh', true)
+  await settle()
+  assert.deepEqual(part.pulls?.()?.mine.map(p => p.number), [7])
+  checked('gh', true)
+  await settle()
+  assert.equal(source.reads, 1, 'a second check does not refresh already connected lists')
+  part.close?.()
+})
+
+test('GitHub is read again after work.change and work.group end ok', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const source = counting()
   const part = await partFor({ source })
