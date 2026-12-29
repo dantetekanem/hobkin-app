@@ -6,7 +6,7 @@ import type { Mood } from '../../avatar/moods.tsx'
 import { cardsInOrder, cardsLines, firstRunLines, firstRunOf, keptCards, routinesSaid, type CardPicks, type GoalCards, type NamedRoutine, type Written } from './cards.ts'
 import { asksComputer, emailWhy, GOAL_BUBBLES, GOALS, goalQuestions, goalsSaid } from './goals.ts'
 import type { Question } from './questions.ts'
-import { asksUsage, USAGE_CHOICES, USAGE_LINES, USAGE_MOOD } from './usage-ask.ts'
+import { asksUsage, USAGE_CHOICES, USAGE_DETAIL, USAGE_LINES, USAGE_MOOD } from './usage-ask.ts'
 
 /**
  * The first-run setup as a story hobkin tells in speech bubbles: what it says, what it asks, and what comes next
@@ -141,13 +141,14 @@ export interface Answers {
   cards?: CardPicks
   /** The first run was asked for, or put off. */
   firstRun?: 'run' | 'later'
-  /** The answer to the question about usage counts: only yes sends them (`usage-ask.ts`). */
+  /** Only an explicit yes enables telemetry sharing (`usage-ask.ts`). */
   usage?: boolean
 }
 
 export interface Option {
   value: string
   label: string
+  icon?: 'private' | 'share'
 }
 
 /** What is typed into: the name, the email, or the answer to one of the questions, by its id. */
@@ -185,6 +186,7 @@ export interface Beat {
   id: BeatId
   mood: Mood
   lines: readonly string[]
+  detail?: string
   ask?: Ask
 }
 
@@ -212,6 +214,7 @@ function listed(names: readonly string[]): string {
   return `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
 }
 
+export const MODEL_NOT_VERIFIED = "Your model is saved, but I couldn't confirm which model is active. Check Settings → Models."
 const CONNECTED = "You're connected."
 const CLAUDE_TOO = 'Claude Code is here too. Enable it in Settings for agents.'
 const withClaude = (lines: string[], { claude }: Facts) => (claude ? [...lines, CLAUDE_TOO] : lines)
@@ -220,7 +223,7 @@ const withClaude = (lines: string[], { claude }: Facts) => (claude ? [...lines, 
 function accountLines(lines: string[], facts: Facts) {
   const told = withClaude(lines, facts)
   return facts.models?.set && facts.models.applied === false
-    ? [...told, "I saved your settings, but couldn't confirm this chat switched. Check Models in Settings."]
+    ? [...told, MODEL_NOT_VERIFIED]
     : told
 }
 
@@ -574,7 +577,7 @@ function wordsOf(id: BeatId, answers: Answers, facts: Facts): Omit<Beat, 'id'> {
         ? { mood: 'love', lines: ['Your routines will flag changes.'] }
         : { mood: 'love', lines: ['Ask me for routines anytime.'] }
     case 'usage':
-      return { mood: USAGE_MOOD, lines: USAGE_LINES, ask: { kind: 'choice', field: 'usage', options: USAGE_CHOICES } }
+      return { mood: USAGE_MOOD, lines: USAGE_LINES, detail: USAGE_DETAIL, ask: { kind: 'choice', field: 'usage', options: USAGE_CHOICES } }
     case 'needs':
       return { mood: 'searching', lines: ["Here's what this Mac needs."], ask: { kind: 'needs' } }
     case 'settings':
@@ -588,7 +591,7 @@ function wordsOf(id: BeatId, answers: Answers, facts: Facts): Omit<Beat, 'id'> {
 }
 
 /**
- * With a host, the question about usage counts, then the review of what hobkin needs, come last before the settings.
+ * With a host, the question about telemetry, then the review of what hobkin needs, come last before the settings.
  * Without one there is nowhere to keep the answer and nothing to read.
  */
 const beforeSettings = (facts: Facts): BeatId => (asksUsage(facts) ? 'usage' : 'settings')

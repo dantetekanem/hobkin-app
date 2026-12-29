@@ -132,7 +132,7 @@ export function PickCloud({ label, options, projectFolders, state, note, initial
       </div>
 
       <div className="flex w-[min(520px,100%)] flex-col gap-2">
-        <div className="tale-glassy tale-glass flex h-14 w-full items-center gap-2 rounded-full pr-2 pl-6">
+        <div className="tale-glassy tale-glass tale-surface flex h-14 w-full items-center gap-2 rounded-full pr-2 pl-6">
           <label htmlFor={id} className="sr-only">
             {allowOwn ? 'Filter the bubbles, or type your own' : 'Filter the bubbles'}
           </label>
@@ -146,7 +146,7 @@ export function PickCloud({ label, options, projectFolders, state, note, initial
             placeholder={allowOwn ? 'Filter, or type your own' : 'Filter'}
             autoComplete="off"
             spellCheck={false}
-            className="h-full min-w-0 flex-1 bg-transparent text-[16px] text-foreground outline-none placeholder:text-muted-foreground/70"
+            className="h-full min-w-0 flex-1 bg-transparent text-[16px] text-foreground outline-none placeholder:text-muted-foreground"
           />
           <span className="shrink-0 px-1 font-heading text-[12.5px] text-muted-foreground" aria-live="polite">
             {picked.length ? `${picked.length} picked` : ''}
@@ -155,8 +155,8 @@ export function PickCloud({ label, options, projectFolders, state, note, initial
             <Check className="size-4" aria-hidden="true" />
           </Button>
         </div>
-        <div className="flex min-h-7 items-start justify-between gap-3 px-2">
-          <p role={state === 'none' ? 'status' : undefined} className="max-w-[46ch] text-[12px] leading-snug text-foreground/80">
+        <div className={cn('flex min-h-7 items-center justify-between gap-3', says ? 'tale-caption' : 'py-[5px] pr-1.5')}>
+          <p role={state === 'none' ? 'status' : undefined} className="max-w-[46ch] text-[13px] leading-snug">
             {says}
           </p>
           {/* Skip and Continue share one place, as wide and tall as Continue, so nothing moves when one takes the other's place. */}
@@ -167,7 +167,7 @@ export function PickCloud({ label, options, projectFolders, state, note, initial
                 <Kbd className="bg-foreground/10 text-primary-foreground">↵</Kbd>
               </Button>
             ) : (
-              <Button type="button" variant="ghost" size="sm" onClick={() => onAnswer([])}>
+              <Button type="button" variant="ghost" size="sm" className="bg-card text-card-foreground" onClick={() => onAnswer([])}>
                 Skip
               </Button>
             )}

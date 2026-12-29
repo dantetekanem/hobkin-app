@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import type { FirstModels } from '#shared/tiers/first-models.ts'
 import { profileOptions } from '#shared/tiers/profiles.ts'
 import { compareProfiles, checkCatalog } from '../src/model-profiles.ts'
-import { Client, fakeModelServer, hostFor, piFolderFor, temporaryDirectory } from './support.ts'
+import { Client, fakeModelAccess, fakeModelServer, hostFor, piFolderFor, temporaryDirectory } from './support.ts'
 
 // Pi reads keys from the environment. This file runs in a process of its own, so taking them out here touches nothing else.
 for (const name of Object.keys(process.env)) {
@@ -60,6 +60,34 @@ test("on a new home the setup's account step sets Hobkin's model and tiers from 
   assert.deepEqual(await client.run<FirstModels>('tiers.first', {}), { set: false, why: 'chosen' })
   assert.deepEqual(JSON.parse(readFileSync(join(root, 'config.json'), 'utf8')), config)
   assert.deepEqual(opened, [], 'nothing asked for a browser')
+})
+
+for (const initialized of [true, false]) test(`a first login selects defaults while the chat opens (config already created: ${initialized})`, async t => {
+  const server = await fakeModelServer(t, request => ({ text: `Reply from ${request.model}.` }))
+  process.env.PI_CODING_AGENT_DIR = piFolderFor(t, server.baseUrl)
+  const { access, logins } = fakeModelAccess({ catalog: [{
+    id: 'deepseek', name: 'DeepSeek', signIn: { label: 'Connect', subscription: true },
+    defaultModel: 'deepseek-v4-pro',
+    models: [{ id: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro', thinking: ['off', 'high', 'max'], contextWindow: null }],
+  }] })
+  const root = join(temporaryDirectory(t), 'home')
+  if (initialized) (await import('hobkin/src/cli/config.mjs')).initialize(root, { cwd: root })
+  const host = await hostFor(t, { root, live: true, access: async () => access })
+  const client = await Client.connect(host)
+  await client.until(v => v.signIn?.status === 'signed-out', 'initial signed-out catalog')
+  await client.run('signin.start', { provider: 'deepseek' })
+  await client.until(v => v.signIn?.status === 'signed-in', 'first sign-in')
+  // Unlike a previously connected home, setup asks as soon as it sees the account, before client.live().
+  assert.equal(client.view.owner?.state, 'opening')
+  const first = await client.run<FirstModels>('tiers.first', {})
+  assert.ok(first.set && first.applied, 'opening is not a failed switch')
+  assert.deepEqual(logins, ['deepseek'])
+  assert.equal(server.requests.length, 0)
+  await client.until(v => v.snapshot.main?.model === first.lead.model, 'the verified chat binding')
+  assert.equal(client.view.snapshot.main?.effort, first.lead.effort)
+  await client.run('conversation.send', { text: 'hello' })
+  await client.until(v => v.messages.some(m => m.role === 'assistant' && m.content === 'Reply from deepseek-v4-pro.'), 'first answer')
+  assert.equal(server.requests.length, 1)
 })
 
 test("a provider connected later, outside the setup, puts a new home on Pi's default for it", async (t) => {

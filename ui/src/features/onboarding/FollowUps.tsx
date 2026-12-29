@@ -133,7 +133,7 @@ export function FollowUps({ label, ask, top, onAnswer, onEnough, still }: Follow
               initial={{ opacity: 0 }}
               animate={{ opacity: 1, transition: tween.enter }}
               exit={{ opacity: 0, transition: tween.exit }}
-              className="tale-glassy tale-glass flex h-14 w-full items-center gap-2 rounded-full pr-2 pl-6"
+              className="tale-glassy tale-glass tale-surface flex h-14 w-full items-center gap-2 rounded-full pr-2 pl-6"
             >
               <label htmlFor={id} className="sr-only">
                 Type your own answer
@@ -152,7 +152,7 @@ export function FollowUps({ label, ask, top, onAnswer, onEnough, still }: Follow
                 spellCheck={false}
                 disabled={sending !== null}
                 aria-invalid={problem ? true : undefined}
-                className="h-full min-w-0 flex-1 bg-transparent text-[16px] text-foreground outline-none placeholder:text-muted-foreground/70"
+                className="h-full min-w-0 flex-1 bg-transparent text-[16px] text-foreground outline-none placeholder:text-muted-foreground"
               />
               <Button type="submit" size="icon-lg" aria-label="Send" disabled={sending !== null || typed.trim() === ''} className="size-10">
                 <ArrowUp className="size-4" aria-hidden="true" />
@@ -167,7 +167,7 @@ export function FollowUps({ label, ask, top, onAnswer, onEnough, still }: Follow
             {problem}
           </p>
         ) : null}
-        <Button type="button" variant="ghost" size="sm" onClick={onEnough}>
+        <Button type="button" variant="outline" size="sm" className="bg-card text-card-foreground" onClick={onEnough}>
           That's enough
         </Button>
       </div>

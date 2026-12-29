@@ -5,7 +5,7 @@ import { copyFile, mkdir, mkdtemp, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { promisify } from 'node:util'
-import type { HexState } from '#shared/protocol/setup.ts'
+import type { HexProgress, HexState } from '#shared/protocol/setup.ts'
 import { checkCommand, findCommand, findModel, HEX, hexFiles, hexLocations, type Download, type HexCatalog, type HexLocations } from './hex.ts'
 
 interface InstallHost { live: boolean; real: boolean; dev: boolean; repo: string; platform: string; arch: string }
@@ -20,7 +20,7 @@ type Get = (url: string, signal: AbortSignal) => Promise<Response>
 const getRelease: Get = (url, signal) => fetch(url, { signal, credentials: 'omit' })
 
 /** The speech download is almost 900 MB. Bound it on the wire and keep only verified bytes. */
-async function download(asset: Download, path: string, get: Get, stop: AbortSignal) {
+async function download(asset: Download, path: string, get: Get, stop: AbortSignal, received: (bytes: number) => void) {
   const signal = AbortSignal.any([stop, AbortSignal.timeout(30 * 60_000)])
   const response = await get(asset.url, signal)
   if (!response.ok || !response.body) {
@@ -34,6 +34,7 @@ async function download(asset: Download, path: string, get: Get, stop: AbortSign
       size += chunk.byteLength
       if (size > asset.size) throw Error('Oversized Hex download')
       hash.update(chunk)
+      received(chunk.byteLength)
       yield chunk
     }
     if (size !== asset.size || hash.digest('hex') !== asset.sha256) throw Error('Invalid Hex download')
@@ -54,11 +55,12 @@ export interface HexInstallOptions {
   catalog?: HexCatalog
   get?: Get
   unpack?: typeof signedApp
+  progress?: (value: HexProgress) => void
 }
 
 /** Never run Hex's model installer: it switches the user's selected model. Each verified part survives a retry. */
 export async function installHex(signal: AbortSignal, {
-  locations = hexLocations(), catalog = HEX, get = getRelease, unpack = signedApp,
+  locations = hexLocations(), catalog = HEX, get = getRelease, unpack = signedApp, progress,
 }: HexInstallOptions = {}) {
   signal.throwIfAborted()
   const command = await findCommand(locations, catalog)
@@ -68,13 +70,24 @@ export async function installHex(signal: AbortSignal, {
   }
   if (command && !missing.length) return
   signal.throwIfAborted()
+  // Pins, not Content-Length, define this transfer. Retry counts only files not verified on disk.
+  const total = missing.reduce((bytes, weight) => bytes + weight.size, command ? 0 : catalog.archive.size)
+  let downloaded = 0
+  let last: HexProgress = 0
+  const received = (bytes: number) => {
+    downloaded += bytes
+    const next = downloaded === total ? 'verifying' : Math.floor(100 * downloaded / total)
+    if (last === next || signal.aborted) return
+    last = next
+    progress?.(next)
+  }
   const { managed } = locations
   await mkdir(managed, { recursive: true, mode: 0o700 })
   const staging = await mkdtemp(join(managed, '.install-'))
   try {
     if (!command) {
       const zip = join(staging, 'Hex.zip')
-      await download(catalog.archive, zip, get, signal)
+      await download(catalog.archive, zip, get, signal, received)
       await unpack(zip, staging, signal)
       if (!await checkCommand(staging, catalog)) throw Error('Unexpected Hex executable')
       signal.throwIfAborted()
@@ -83,7 +96,7 @@ export async function installHex(signal: AbortSignal, {
     for (const weight of missing) {
       signal.throwIfAborted()
       const part = join(staging, weight.name)
-      await download(weight, part, get, signal)
+      await download(weight, part, get, signal, received)
       signal.throwIfAborted()
       await rename(part, join(managed, weight.name))
     }
@@ -96,8 +109,8 @@ export async function installHex(signal: AbortSignal, {
 
 interface HexSetupOptions {
   available?: () => Promise<boolean>
-  install?: (signal: AbortSignal) => Promise<void>
-  changed?: (state: HexState) => void
+  install?: (signal: AbortSignal, progress: (value: HexProgress) => void) => Promise<void>
+  changed?: (state: HexState, progress?: HexProgress) => void
 }
 
 /** One installer per host. Looking at setup or Settings can only check local files. */
@@ -106,6 +119,7 @@ export class HexSetup {
   private checking?: Promise<HexState>
   private running?: Promise<void>
   private current: HexState = 'unchecked'
+  private transfer?: HexProgress
 
   private readonly options: HexSetupOptions
 
@@ -115,10 +129,13 @@ export class HexSetup {
 
   get state(): HexState { return this.current }
 
-  private set(state: HexState) {
-    if (this.current === state || this.stop.signal.aborted) return
+  get progress(): HexProgress | undefined { return this.transfer }
+
+  private set(state: HexState, progress?: HexProgress) {
+    if ((this.current === state && this.transfer === progress) || this.stop.signal.aborted) return
     this.current = state
-    this.options.changed?.(state)
+    this.transfer = progress
+    this.options.changed?.(state, progress)
   }
 
   check(): Promise<HexState> {
@@ -142,13 +159,21 @@ export class HexSetup {
     if (this.running) return this.running
     if (this.stop.signal.aborted || (this.state !== 'missing' && this.state !== 'failed')) return Promise.resolve()
     this.checking = undefined
-    this.set('installing')
-    const install = this.options.install ?? installHex
-    this.running = install(this.stop.signal).then(
+    const signal = this.stop.signal
+    const progress = (value: HexProgress) => {
+      if (this.running === run && this.state === 'installing') this.set('installing', value)
+    }
+    // Publish the shared promise before a notification can cause another window to join.
+    const run: Promise<void> = Promise.resolve().then(() => {
+      signal.throwIfAborted()
+      return this.options.install ? this.options.install(signal, progress) : installHex(signal, { progress })
+    }).then(
       () => this.set('ready'),
       () => this.set('failed'),
     ).finally(() => { this.running = undefined })
-    return this.running
+    this.running = run
+    this.set('installing', 0)
+    return run
   }
 
   async close() {

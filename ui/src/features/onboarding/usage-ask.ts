@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import type { Mood } from '../../avatar/moods.tsx'
 
 /**
- * The setup's question about usage counts (025-onboarding), on the user's word of 2026-11-26: "Nothing until yes". A
+ * The setup's question about telemetry (025-onboarding), on the user's word of 2026-11-26: "Nothing until yes". A
  * new home sends and enrolls nothing until the person says yes here, a skipped setup leaves it off, and Settings can
  * turn it on later. Pure rules: `story.ts` asks it, and `Storyteller.tsx` keeps the answer through the host.
  */
@@ -12,19 +12,15 @@ export const USAGE_BEAT = 'usage'
 
 export const USAGE_MOOD: Mood = 'wink'
 
-/**
- * What hobkin says: what goes, what never goes, where to change it, and then the question, with the last bubble as
- * every beat asks. Each bubble fits the story's, at most 110 characters.
- */
-export const USAGE_LINES: readonly string[] = [
-  'Usage counts cover feature use and task results, never messages, reports, names or file paths.',
-  "Share these counts with Hobkin's server to help fix issues? You can change this in Settings.",
-]
+/** The disclosure stays visible alongside the choice rather than disappearing one click before it. */
+export const USAGE_LINES: readonly string[] = ['Would you like to share telemetry with Hobkin’s developers to help improve the app?']
+export const TELEMETRY_DATA = 'If you share, Hobkin sends feature usage, errors, task duration, token counts and costs. Telemetry never includes your messages, reports, name or file paths.'
+export const USAGE_DETAIL = `${TELEMETRY_DATA} You can change this in Settings.`
 
 /** No sits where the person's eye lands first, so saying nothing is never a yes. */
 export const USAGE_CHOICES = [
-  { value: 'no', label: 'No, thanks' },
-  { value: 'yes', label: 'Yes, share counts' },
+  { value: 'no', label: 'Don’t share', icon: 'private' },
+  { value: 'yes', label: 'Share telemetry', icon: 'share' },
 ] as const
 
 /** The answer a picked bubble gives: only yes sends anything. */
@@ -50,6 +46,6 @@ export async function keepUsage(upload: boolean, run: KeepUsage): Promise<string
     return null
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error)
-    return `I could not keep your answer about usage counts: ${reason}`
+    return `I couldn't save your telemetry preference: ${reason}`
   }
 }

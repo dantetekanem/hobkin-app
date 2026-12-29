@@ -18,7 +18,7 @@ import { resolveKeptSessionEngine, type RunFacts } from './claude-code/route.ts'
 import { CLIENT_TOOL } from './client-tool.ts'
 import { Unavailable } from './commands.ts'
 import { loadPiCodingAgent, type PiCodingAgent } from './pi.ts'
-import { saveDefaults, type FirstDefaults } from './first-models.ts'
+import { saveDefaults, setFirstModels, type FirstDefaults, type FirstModelsHost } from './first-models.ts'
 import { applyHostTiers, readHostTiers, readGuardedHostTiers, type AgySlotOptions, type GuardedHostTiers, type TierGuard } from './tiers.ts'
 import { selectedTeamsSlotPackage } from './teams-slot-runtime.ts'
 import { createScriptedModel, type ScriptedOptions, type SessionTool } from './scripted.ts'
@@ -551,7 +551,7 @@ export class HomeOwner {
     const { initialize, setTelemetryUpload, telemetryUploadEnabled } = await import('hobkin/src/cli/config.mjs')
     // The main agent works in the home itself until the user points it somewhere.
     if (!existsSync(join(await this.dataRoot(), 'config.json'))) initialize(root, { cwd: root })
-    // Upload is on unless a home turns it off. A home that is not the real one has no business enrolling with
+    // A new home has not opted in. A home that is not the real one has no business enrolling with
     // Hobkin's server or sending usage to it, whoever made it.
     if (!real && telemetryUploadEnabled(root)) setTelemetryUpload(root, false)
   }
@@ -774,27 +774,49 @@ export class HomeOwner {
     return { model: saved.model, effort: saved.effort, applied: result.activeRuntime.status === 'verified' }
   }
 
-  async commitDefaults(change: FirstDefaults, observed: HostTiers): Promise<{ applied: boolean }> {
+  /** Sign-in publishes the account before the main chat finishes opening (and sometimes before config exists).
+   * Join that exact startup, without holding the settings lock or asking Pi to open a second conversation. */
+  async firstModels(models: FirstModelsHost['models'], provider?: string) {
+    const slot = this.startup
+    if (this.opening) await this.opening
+    const { app, main } = this
+    const same = () => !this.closed && !this.restoring && !this.held && !slot.fenced && this.startup === slot
+      && this.app === app && this.main === main && (!app || app.runtime.main === main)
+    if (!same()) throw Error('The conversation changed during setup.')
+    if (!app || !main) {
+      if (this.state.state === 'failed') throw Error('Chat could not start. Check Models in Settings.')
+      return { set: false, why: 'no-model' } as const
+    }
+    return setFirstModels({
+      models,
+      tiers: () => this.guardedTiers(),
+      commit: (change, observed) => this.commitDefaults(change, observed, same),
+    }, provider)
+  }
+
+  private async commitDefaults(change: FirstDefaults, observed: HostTiers, same: () => boolean): Promise<{ applied: boolean }> {
     if (this.selectingModel) throw Error('Main model selection is busy.')
+    const { app, main: session } = this
+    if (!app || !session || !same()) throw Error('The conversation changed during setup.')
     this.selectingModel = true
     try {
-      const { app, main: session } = this
-      const same = () => !this.closed && this.app === app && this.main === session && (!app || app.runtime.main === session)
       const saved = await saveDefaults(this.options.root, change, observed, this.teamsHome, () => {
         if (!same()) throw Error('The conversation changed during setup.')
       })
       // Persistence succeeded. A launcher may not expose the model to this session yet.
       try {
-        if (!app) {
-          this.start()
-          return { applied: false }
-        }
         if (!same()) return { applied: false }
         Object.assign(app.config.main, saved.main)
         if (app.config.background) Object.assign(app.config.background, saved.background)
         app.config.tiers = saved.tiers
-        const catalog = (session?.modelCatalog ? await session.modelCatalog() : await this.options.modelRuntime?.()) as { getModel?: (provider: string, id: string) => unknown } | undefined
         const { model, effort } = change.lead
+        // Startup already reads the live binding from Pi. Reapplying it needlessly resets the chat's prompt cache.
+        const matches = () => !!session.model && `${session.model.provider}/${session.model.id}` === model && session.thinkingLevel === effort
+        if (matches()) {
+          await app.refresh()
+          return { applied: same() && matches() }
+        }
+        const catalog = (session.modelCatalog ? await session.modelCatalog() : await this.options.modelRuntime?.()) as { getModel?: (provider: string, id: string) => unknown } | undefined
         const slash = model.indexOf('/')
         const choice = catalog?.getModel?.(model.slice(0, slash), model.slice(slash + 1))
         const effective = choice && same() ? await this.sessionSetter(session)?.({ model: choice, effort }) : null

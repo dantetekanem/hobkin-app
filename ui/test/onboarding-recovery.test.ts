@@ -155,6 +155,41 @@ function previousCards(goals: Goal[], count: number) {
   return { goals, cards: cardPicksOf(groups, picks), answers: [], projects: [], computer: null, savedAt: '2026-01-01T00:00:00Z' }
 }
 
+test('login does not block onboarding while first models are still being verified', async () => {
+  const pending = Promise.withResolvers<unknown>()
+  firstModels = pending.promise
+  await start('connected')
+  assert.equal(state().choosingModels, true)
+  await go()
+  assert.equal(at(), 'name')
+  await view.change(() => pending.resolve({ set: true, applied: true }))
+  assert.equal(state().choosingModels, false)
+  assert.equal(at(), 'name')
+  assert.equal(saves, 1)
+  assert.deepEqual(sends, [])
+})
+
+test('a real model verification failure follows a fast user to the next question without interrupting it', async () => {
+  const pending = Promise.withResolvers<unknown>()
+  firstModels = pending.promise
+  await start('connected')
+  await go()
+  await view.change(() => pending.resolve({ set: true, applied: false }))
+  assert.equal(at(), 'name')
+  assert.match(view.container.querySelector('[role="status"]')?.textContent ?? '', /model/i)
+  assert.equal(saves, 1)
+})
+
+test('a late model response never warns a different home', async () => {
+  const pending = Promise.withResolvers<unknown>()
+  firstModels = pending.promise
+  await start('connected')
+  home.home = 'replacement'
+  await view.change(() => pending.reject(Error('old session')))
+  assert.equal(view.container.querySelector('[role="status"]'), null)
+  assert.equal(state().choosingModels, false)
+})
+
 test('a new installation hands the user straight to chat without sending a setup request', async () => {
   await start('usage')
   await view.change(() => useSetup.setState({ origin: 'first-run' }))

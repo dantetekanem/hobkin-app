@@ -114,6 +114,44 @@ test('a late read cannot override a press, completion or shutdown, and concurren
   assert.deepEqual(events, ['missing', 'installing', 'ready'])
 })
 
+test('Hex progress counts bytes across missing files only, throttles chunks and waits for verification', async t => {
+  const { options, requested } = fixture(t)
+  const events: string[] = []
+  const setup = new HexSetup({
+    available: async () => false,
+    changed: (state, progress) => events.push(progress === undefined ? state : String(progress)),
+    install: (signal, progress) => installHex(signal, { ...options, progress }),
+  })
+  await setup.check()
+  await setup.start()
+  // 7, 6 and 3 bytes. Downloading the last byte alone does not make the files ready.
+  assert.deepEqual(events, ['missing', '0', '43', '81', 'verifying', 'ready'])
+  assert.equal(setup.progress, undefined)
+
+  // A pre-existing app and a verified model don't count toward this transfer.
+  const partial = fixture(t)
+  partial.app(join(partial.root, 'System'))
+  partial.save(join(partial.locations.models, 'speech.gguf'), 'speech')
+  const body = 'x'.repeat(500)
+  const steps: (number | string)[] = []
+  await install({
+    ...partial.options,
+    catalog: { ...catalog, weights: [catalog.weights[0]!, { ...catalog.weights[1]!, ...pin(body) }] },
+    get: async url => {
+      assert.equal(url, 'vad')
+      return new Response(new ReadableStream({
+        start(controller) {
+          for (let n = 0; n < body.length; n++) controller.enqueue(new Uint8Array([120]))
+          controller.close()
+        },
+      }))
+    },
+    progress: value => steps.push(value),
+  })
+  assert.deepEqual(steps, [...Array.from({ length: 99 }, (_, i) => i + 1), 'verifying'])
+  assert.deepEqual(requested, ['archive', 'speech', 'vad'])
+})
+
 test('a clean Mac gets Hex once, then runs from verified files without any download or profile access', async t => {
   const { root, locations, options, requested } = fixture(t)
   assert.equal(await hexFiles(locations, catalog), null)
@@ -170,9 +208,11 @@ test('a corrupt archive never unpacks, and a failed signature check never publis
 test('offline or corrupt model download keeps completed parts private and retries only what is missing', async t => {
   const { locations, options, requested } = fixture(t)
   let attempt = 0
+  const events: string[] = []
   const setup = new HexSetup({
     available: async () => Boolean(await hexFiles(locations, catalog)),
-    install: signal => installHex(signal, { ...options, get: async url => {
+    changed: (state, progress) => events.push(progress === undefined ? state : String(progress)),
+    install: (signal, progress) => installHex(signal, { ...options, progress, get: async url => {
       requested.push(url)
       if (url === 'vad' && ++attempt === 1) return new Response('offline', { status: 503 })
       if (url === 'vad' && attempt === 2) return new Response('bad')
@@ -192,6 +232,7 @@ test('offline or corrupt model download keeps completed parts private and retrie
   }
   await setup.start()
   assert.equal(setup.state, 'ready')
+  assert.deepEqual(events, ['missing', '0', '43', '81', 'failed', '0', 'verifying', 'failed', '0', 'verifying', 'ready'])
   assert.deepEqual(requested, ['archive', 'speech', 'vad', 'vad', 'vad'])
   assert.ok(await hexFiles(locations, catalog))
 })

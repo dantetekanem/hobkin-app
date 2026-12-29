@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react'
-import type { HexState } from '#shared/protocol/setup.ts'
+import { HEX_DESCRIPTION, HEX_DOWNLOAD, type HexState } from '#shared/protocol/setup.ts'
+import { HexProgress } from '@/features/voice/HexProgress.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { runCommand, useHost } from '@/lib/host/index.ts'
 
 const status: Record<HexState, string> = {
   unchecked: 'Checking this Mac…',
-  missing: 'Optional. Turn speech into text on this Mac without an API key. Up to 933 MB.',
-  installing: 'Installing Hex in the background. You can leave Settings.',
-  failed: 'Download failed. Retry to get the missing files.',
+  missing: HEX_DOWNLOAD,
+  installing: 'You can leave Settings while Hex installs.',
+  failed: `Download failed. Retry to get the missing files. ${HEX_DOWNLOAD}`,
   ready: 'Ready. Dictate into a draft without sending it.',
 }
 
@@ -45,11 +46,13 @@ export function HexDictation() {
   const offered = state === 'missing' || state === 'failed'
   return (
     <div data-settings-subblock="hex-dictation" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-surface p-4">
-      <div className="flex min-w-0 flex-col gap-1">
+      <div className="flex min-w-0 flex-1 basis-64 flex-col gap-1">
         <div className="flex items-center gap-2 text-[13px] font-medium">
           Hex dictation
           <Kbd>⌃⌘V</Kbd>
         </div>
+        {offered && <p className="text-[12px]">{HEX_DESCRIPTION}</p>}
+        {state === 'installing' && <div className="text-[12px]"><HexProgress /></div>}
         <p className="text-[12px] text-muted-foreground" role="status">
           {error ?? status[state]}
         </p>

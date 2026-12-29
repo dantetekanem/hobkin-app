@@ -39,7 +39,7 @@ import { PiPanel } from './PiPanel.tsx'
 import { checksWanted, goalAnswersOf, goalQuestions, GOAL_WORDS, goalsOf, projectStart, setupAnswersOf } from './goals.ts'
 import { SAMPLE_PROJECTS, startingReply } from './questions.ts'
 import { sampleGoalCards } from './sample-cards.ts'
-import { beatOf, checkAnswer, followUpOf, holdsAt, piBlocks, skipShows, spokenText, troubleAt, type Answers, type Ask, type BeatId, type Facts, type Tale, type Trouble } from './story.ts'
+import { MODEL_NOT_VERIFIED, beatOf, checkAnswer, followUpOf, holdsAt, piBlocks, skipShows, spokenText, troubleAt, type Answers, type Ask, type BeatId, type Facts, type Tale, type Trouble } from './story.ts'
 import { endedAs, markSetupEnded, tourFollows } from './first-run.ts'
 import { useSetup } from './store.ts'
 import { keepUsage, usageAnswer } from './usage-ask.ts'
@@ -248,9 +248,20 @@ function useFirstModels(ready: boolean, onTrouble: (words: string) => void): Fir
     if (asked.current || !open || !ready) return
     asked.current = true
     const { run } = useSetup.getState()
+    const { home, epoch } = hostStore.getState()
+    const current = () => {
+      const host = hostStore.getState()
+      return host.link === 'open' && host.home === home && host.epoch === epoch && useSetup.getState().run === run
+    }
     useSetup.setState({ choosingModels: true })
-    runCommand('tiers.first').then(setModels, (error: unknown) => {
-      if (live) onTrouble(`I could not set my models, so they stay as Pi picks them: ${reasonOf(error)}`)
+    runCommand('tiers.first').then(result => {
+      if (!current()) return
+      setModels(result)
+      // While still on the account step, the story itself includes this warning.
+      const { at } = useSetup.getState().tale
+      if (result.set && result.applied === false && at !== 'found' && at !== 'connected') onTrouble(MODEL_NOT_VERIFIED)
+    }, (error: unknown) => {
+      if (live && current()) onTrouble(`I couldn’t set your models. ${reasonOf(error)}`)
     }).finally(() => {
       if (useSetup.getState().run === run) useSetup.setState({ choosingModels: false })
     })
@@ -610,6 +621,7 @@ export function Storyteller() {
   const beat = beatOf(tale.at, answers, facts)
   const lastLine = tale.line >= beat.lines.length - 1
   const line = beat.lines[Math.min(tale.line, beat.lines.length - 1)]!
+  const spoken = beat.detail ? `${spokenText(line)} ${beat.detail}` : spokenText(line)
   const leaving = tale.ended !== null
 
   const { phase, act, arrived, leave } = useOpening(still, origin)
@@ -804,7 +816,7 @@ export function Storyteller() {
   }
 
   /**
-   * The answer about usage counts: the story goes on at once, and the host keeps it, which makes it hobkin's own
+   * The answer about telemetry: the story goes on at once, and the host keeps it, which makes it hobkin's own
    * setting on the real home. A refusal is said in the quiet line, and nothing is sent.
    */
   const usageChosen = (value: string) => {
@@ -1111,12 +1123,12 @@ export function Storyteller() {
           />
         </World>
 
-        {storyShows ? <Bubble id={bubble} line={line} said={said} waits={waitsToGoOn} above={petTop} maxWidth={onCards ? beside.bubbleWidth : undefined} still={still} /> : null}
+        {storyShows ? <Bubble id={bubble} line={line} detail={beat.detail} said={said} waits={waitsToGoOn} above={petTop} maxWidth={onCards ? beside.bubbleWidth : undefined} still={still} /> : null}
 
         {asking?.kind === 'choice' ? (
           <Choices
             key={tale.at}
-            label={spokenText(line)}
+            label={spoken}
             options={asking.options}
             around={choicesAt}
             apart={choicesApart}
@@ -1230,7 +1242,7 @@ export function Storyteller() {
           </p>
         ) : null}
         <p className="sr-only" aria-live="polite">
-          {storyShows ? spokenText(line) : ''}
+          {storyShows ? spoken : ''}
         </p>
       </div>
     </MotionConfig>

@@ -3,6 +3,7 @@ import { motion, type Transition } from 'motion/react'
 import { useTheme } from '@/app/theme.ts'
 import { ease, spring } from '@/lib/motion.ts'
 import { LAYER, PACE, SHAPES, STARS, boxOf, pathOf, type Shape } from './world-geometry.ts'
+import './story.css'
 
 // The phases' lengths are counted where the numbers they come from live, so a node test can read them too.
 export { WORLD_TIMES } from './world-geometry.ts'
@@ -34,31 +35,18 @@ const JUMP = { duration: 0 } as const
 /** A crescent: a circle with a smaller one bitten out of its upper right. */
 const CRESCENT = 'M53.73 6.16 A44 44 0 1 0 91.03 65.86 A36 36 0 1 1 53.73 6.16 Z'
 
-/**
- * The ambient loops, and the hill's color, one step past the nearest ridge. In the built-in themes each ridge is a
- * step darker than the one behind it, so the hill takes one more: black takes lightness off in proportion, so the
- * dark theme needs more of it for the same step. In a custom theme each ridge leans further on the accent, and so
- * does the hill.
- */
-const CSS = `
-@keyframes hb-world-twinkle { 0%, 100% { opacity: 1 } 50% { opacity: 0.35 } }
-@keyframes hb-world-breathe { 0%, 100% { opacity: 0.55; transform: scale(1) } 50% { opacity: 0.9; transform: scale(1.12) } }
-.hb-world-hill { fill: color-mix(in oklab, var(--hb-ridge-3) 94%, black) }
-.dark .hb-world-hill { fill: color-mix(in oklab, var(--hb-ridge-3) 78%, black) }
-:root[data-palette="custom"] .hb-world-hill { fill: color-mix(in oklab, var(--hb-ridge-3) 87.5%, var(--hb-accent)) }
-`
-
 /** The sky warms (or, at night, glows blue) from the horizon up. */
 const TINT = 'linear-gradient(to top, color-mix(in oklab, var(--hb-ridge-1) 70%, transparent) 0%, color-mix(in oklab, var(--hb-ridge-0) 45%, transparent) 45%, transparent 82%)'
 const SUN_GLOW = 'radial-gradient(circle, color-mix(in oklab, var(--hb-sun) 55%, transparent) 0%, transparent 68%)'
 const MOON_GLOW = 'radial-gradient(circle, color-mix(in oklab, var(--hb-text) 12%, transparent) 0%, transparent 66%)'
 
-const FILL: Record<Shape, string | undefined> = {
+const FILL: Record<Shape, string> = {
   0: 'var(--hb-ridge-0)',
   1: 'var(--hb-ridge-1)',
   2: 'var(--hb-ridge-2)',
   3: 'var(--hb-ridge-3)',
-  hill: undefined,
+  // An unstyled SVG path paints black. Give the hill a palette fill just like the other ridges.
+  hill: 'var(--hb-hill, var(--hb-ridge-3))',
 }
 const layerOf = (shape: Shape) => (shape === 'hill' ? LAYER.hill : LAYER.ridges[shape])
 
@@ -88,8 +76,6 @@ export function World({ phase, leaving, still, children }: WorldProps) {
   return (
     // A size container, so the sun and the moon are sized by the world's own box rather than by the window.
     <div aria-hidden="true" className="pointer-events-none absolute inset-0 isolate overflow-hidden" style={{ containerType: 'size' }}>
-      <style>{CSS}</style>
-
       <motion.div
         className="absolute inset-0"
         style={{ zIndex: 0 }}
@@ -160,7 +146,7 @@ export function World({ phase, leaving, still, children }: WorldProps) {
           >
             {/* Stretched over the box, so the drawing is exactly where crestY says. It runs on below, under any overshoot. */}
             <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" className="absolute inset-0 size-full overflow-visible">
-              <path d={pathOf(shape)} fill={FILL[shape]} className={shape === 'hill' ? 'hb-world-hill' : undefined} />
+              <path d={pathOf(shape)} fill={FILL[shape]} />
             </svg>
           </motion.div>
         )

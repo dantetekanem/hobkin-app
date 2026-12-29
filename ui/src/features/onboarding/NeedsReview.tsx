@@ -1,9 +1,10 @@
 import { Check, Circle, Copy, X } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { hexNeed, SETUP_NEED_GROUPS, type ProgramSignIn, type SetupFix, type SetupNeed, type SetupNeedGroup } from '#shared/protocol/setup.ts'
+import { HEX_DOWNLOAD, hexNeed, SETUP_NEED_GROUPS, type ProgramSignIn, type SetupFix, type SetupNeed, type SetupNeedGroup } from '#shared/protocol/setup.ts'
 import { bindSetupMacRecord } from '@/app/setup-mac-window.ts'
 import { Button } from '@/components/ui/button.tsx'
 import { Input } from '@/components/ui/input.tsx'
+import { HexProgress } from '@/features/voice/HexProgress.tsx'
 import { runCommand, useHost } from '@/lib/host/index.ts'
 import { openAddress } from '@/lib/open-link.ts'
 import { cn } from '@/lib/utils.ts'
@@ -172,12 +173,12 @@ function FixControl({ need, fixing, waiting, failed, signingIn, onFix, onPaste, 
   )
 }
 
-/** One need in a row that keeps its height in every state, so nothing below moves when it changes. */
+/** Only the pinned dictation row grows to keep its explanation and download size readable. */
 function NeedRow(props: NeedRowProps) {
   const { need } = props
   const about = aboutLine(props)
   return (
-    <li className="flex h-[58px] items-center gap-3 px-2" aria-live={need.id === 'hex' ? 'polite' : undefined}>
+    <li className={cn('flex items-center gap-3 px-2', need.id === 'hex' ? 'min-h-[58px] py-1' : 'h-[58px]')}>
       <span className="grid size-5 shrink-0 place-items-center">
         <NeedMark need={need} />
       </span>
@@ -186,19 +187,29 @@ function NeedRow(props: NeedRowProps) {
           {/* What is wrong gives way first, so the name always shows whole; its tooltip has it all. */}
           <span className="max-w-full shrink-0 truncate font-heading text-[13.5px] font-medium">{need.name}</span>
           {need.version ? <span className="shrink-0 font-mono text-[11.5px] text-muted-foreground">{need.version}</span> : null}
-          {need.problem ? (
+          {need.id === 'hex' ? <HexDetail need={need} /> : need.problem ? (
             <span className={cn('min-w-0 truncate text-[12px] text-muted-foreground', NEEDED.includes(need.group) && 'text-destructive')} title={need.problem}>
               · {need.problem}
             </span>
           ) : null}
         </div>
-        <p className="line-clamp-2 text-[12px] leading-[16px] text-muted-foreground" title={about}>
+        <p className={cn('text-[12px] leading-[16px] text-muted-foreground', need.id !== 'hex' && 'line-clamp-2')} title={about}>
           {about}
         </p>
       </div>
-      <span className="sr-only">{need.found ? 'found' : 'missing'}</span>
+      {need.id !== 'hex' && <span className="sr-only">{need.found ? 'found' : 'missing'}</span>}
       <FixControl {...props} />
     </li>
+  )
+}
+
+function HexDetail({ need }: { need: SetupNeed }) {
+  const installing = useHost(state => state.hex === 'installing')
+  if (installing) return <span className="text-[12px]"><HexProgress /></span>
+  return (
+    <span role="status" className={cn('text-[12px] text-muted-foreground', need.found && 'text-ok-fg')}>
+      {need.found ? 'Ready' : need.fix ? (need.problem ? `${need.problem} · ${HEX_DOWNLOAD}` : HEX_DOWNLOAD) : need.problem}
+    </span>
   )
 }
 

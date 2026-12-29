@@ -52,7 +52,7 @@ export function NeedsPanel({ top, onDone, onBusy, still }: NeedsPanelProps) {
       initial={{ opacity: 0, transform: still ? LANDED : 'translateX(-50%) translateY(28px) scale(0.96)' }}
       animate={{ opacity: 1, transform: LANDED, transition: { transform: spring.rise, opacity: tween.enter } }}
       exit={{ opacity: 0, transform: still ? LANDED : 'translateX(-50%) translateY(14px) scale(0.98)', transition: tween.exit }}
-      className="tale-glassy tale-glass absolute bottom-[5vh] left-1/2 z-[80] flex w-[min(560px,calc(100vw-48px))] flex-col rounded-3xl p-4"
+      className="tale-glassy tale-glass tale-surface absolute bottom-[5vh] left-1/2 z-[80] flex w-[min(560px,calc(100vw-48px))] flex-col rounded-3xl p-4"
       style={{ maxHeight: `calc(95vh - ${top}px)` }}
     >
       <NeedsReview onboarding key={round} onSignIn={() => setSigningIn(true)} onBusy={busyNow}>

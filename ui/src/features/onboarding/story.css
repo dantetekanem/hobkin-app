@@ -27,6 +27,9 @@
   50% { transform: translateY(3px); opacity: 1; }
 }
 
+@keyframes hb-world-twinkle { 0%, 100% { opacity: 1 } 50% { opacity: 0.35 } }
+@keyframes hb-world-breathe { 0%, 100% { opacity: 0.55; transform: scale(1) } 50% { opacity: 0.9; transform: scale(1.12) } }
+
 /* The two choices float, each at its own pace, so they never move as one. */
 .tale-float { animation: tale-float 5.2s ease-in-out infinite; }
 .tale-float[data-side="right"] { animation-duration: 6.1s; animation-delay: -2.3s; }
@@ -72,6 +75,10 @@
   --glass-shade: 0 26px 52px -20px rgb(0 0 0 / 0.7), 0 5px 14px -5px rgb(0 0 0 / 0.45);
   --glass-glow: color-mix(in oklab, var(--hb-sun) 22%, transparent);
 }
+/* Inputs and the Mac review carry small text over the darkest part of the landscape. */
+.tale-glassy.tale-surface {
+  --glass-fill: color-mix(in oklab, var(--card) 94%, transparent);
+}
 .tale-glass {
   background-color: var(--glass-fill);
   background-image: var(--glass-sheen);
@@ -79,6 +86,21 @@
   box-shadow: inset 0 1px 0 var(--glass-shine), var(--glass-shade), 0 0 56px -16px var(--glass-glow);
   -webkit-backdrop-filter: blur(16px) saturate(1.5);
   backdrop-filter: blur(16px) saturate(1.5);
+}
+
+/* A shared, opaque surface keeps notes, errors and Skip readable independently of the scenery. */
+.tale-caption {
+  background: var(--card);
+  color: var(--card-foreground);
+  border-radius: 18px;
+  padding: 5px 6px 5px 16px;
+}
+
+/* Keep the disclosure and both choices in view above the pet on shorter screens. */
+@media (max-height: 740px) {
+  .tale-bubble-body.tale-disclosure { padding-block: 12px; }
+  .tale-disclosure p:first-of-type { font-size: 19px; }
+  .tale-disclosure p:last-of-type { line-height: 1.25; }
 }
 
 /* The speech bubble drifts a little, so it is never quite still while hobkin waits. */

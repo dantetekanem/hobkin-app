@@ -6,6 +6,7 @@ import type { ModelsState } from '#shared/protocol/models.ts'
 import type { HostTiers, TiersChange } from '#shared/tiers/tiers.ts'
 import { neverChosen, setFirstModels, type FirstDefaults, saveDefaults } from '../src/first-models.ts'
 import { applyHostTiers, readGuardedHostTiers, readHostTiers } from '../src/tiers.ts'
+import { HomeOwner } from '../src/owner.ts'
 import { temporaryDirectory } from './support.ts'
 
 // What Hobkin's config holds on a new home: nothing named for the chat, the checks or a tier.
@@ -72,6 +73,49 @@ test("a new home gets Hobkin's model, the checks' and every tier from the accoun
   assert.deepEqual(answer.provider, { id: 'openai-codex', name: 'OpenAI Codex' })
   assert.deepEqual(answer.lead, { model: 'openai-codex/gpt-6.1-sol', name: 'GPT-6.1 Sol', effort: 'medium' })
   assert.equal(answer.tiers.fast.name, 'GPT-6 Luna')
+})
+
+test('before a first login the owner has no startup to join and must not open or read a new home', async t => {
+  const root = join(temporaryDirectory(t), 'empty')
+  const owner = new HomeOwner({ root, real: false, live: true, onChange() {}, onSessionEvent() {} })
+  assert.deepEqual(await owner.firstModels(async () => { throw Error('unexpected discovery') }), { set: false, why: 'no-model' })
+})
+
+test('first defaults reuse an exact live match, reject a different effort and never target a replacement chat', async t => {
+  const { initialize, loadConfig } = await import('hobkin/src/cli/config.mjs')
+  for (const path of ['match', 'wrong effort', 'replaced', 'replaced after save']) {
+    const root = temporaryDirectory(t)
+    const config = initialize(root, { cwd: root })
+    const model = CODEX.models[1]!
+    const calls: string[] = []
+    const session = {
+      model, thinkingLevel: path === 'wrong effort' ? 'low' : 'medium',
+      modelCatalog: async () => { calls.push('catalog'); return { getModel: () => model } },
+      apply: async () => { calls.push('apply'); return { model: 'openai-codex/gpt-6.1-sol', effort: 'low' } },
+    }
+    const runtime = { main: session }
+    const app = { config, runtime, refresh: async () => {
+      calls.push('refresh')
+      if (path === 'replaced after save') runtime.main = { ...session }
+    } }
+    const owner = new HomeOwner({ root, real: false, live: true, onChange() {}, onSessionEvent() {} })
+    Object.assign(owner, { app, main: session, state: { state: 'live' } })
+    const result = owner.firstModels(async () => {
+      if (path === 'replaced') runtime.main = { ...session }
+      return CODEX
+    })
+    if (path === 'replaced') {
+      await assert.rejects(result, /conversation changed/)
+      assert.equal(loadConfig(root).main.model, null)
+      assert.deepEqual(calls, [])
+    } else {
+      const answer = await result
+      assert.ok(answer.set)
+      assert.equal(answer.applied, path === 'match')
+      assert.equal(loadConfig(root).main.effort, 'medium')
+      assert.deepEqual(calls, path === 'wrong effort' ? ['catalog', 'apply', 'refresh'] : ['refresh'])
+    }
+  }
 })
 
 test("a provider connected later, outside the setup, gives a new home Pi's default for it everywhere, each level kept", async () => {

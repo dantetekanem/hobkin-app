@@ -35,14 +35,14 @@ function publish(next: HostState) {
   client = next
   for (const listener of listeners) listener()
 }
-function connect(hex: HostState['hex']) {
+function connect(hex: HostState['hex'], hexProgress?: HostState['hexProgress']) {
   publish(applyHostMessage(client, {
     type: 'hello', protocol: 1, home: '/fixture', model: 'live', viewState: null, models: null,
-    signIn: { status: 'signed-in' }, owner: { state: 'live', limits: { images: 4, imageBytes: 1024 } }, hex,
+    signIn: { status: 'signed-in' }, owner: { state: 'live', limits: { images: 4, imageBytes: 1024 } }, hex, hexProgress,
   }))
 }
-function notify(state: NonNullable<HostState['hex']>) {
-  publish(applyHostMessage(client, { type: 'hex', state }))
+function notify(state: NonNullable<HostState['hex']>, progress?: HostState['hexProgress']) {
+  publish(applyHostMessage(client, { type: 'hex', state, progress }))
 }
 
 readViews({
@@ -142,12 +142,26 @@ test('setup offers Hex without starting it; the button alone installs and the ro
     assert.deepEqual(asked, ['setup.needs'])
     assert.ok(presses['Install Hex'])
     await press('Install Hex')
-    assert.match(text(), /Installing/)
+    await view.change(() => notify('installing', 37))
+    assert.match(text(), /37%/)
     assert.equal(presses['Install Hex'], undefined)
+    await view.change(() => notify('installing', 'verifying'))
+    assert.match(text(), /Verifying/)
     await view.change(() => notify('ready'))
-    assert.doesNotMatch(text(), /Installing/)
-    assert.match(text(), /found/)
+    assert.equal(client.hexProgress, undefined)
+    assert.match(text(), /Ready/)
     assert.deepEqual(asked, ['setup.needs', 'setup.install-hex'])
+  } finally { await view.unmount(); client = initialHostState }
+})
+
+test('opening the Mac review mid-download uses the percentage in the handshake and forgets it on disconnect', async () => {
+  connect('installing', 62)
+  const { view, text } = await review(() => [hexNeed('missing')], {}, true)
+  try {
+    assert.match(text(), /62%/)
+    await view.change(() => publish(applyLink(client, 'lost')))
+    assert.equal(client.hexProgress, undefined)
+    assert.equal(asked.length, 1, 'the review does not poll during download')
   } finally { await view.unmount(); client = initialHostState }
 })
 
@@ -171,10 +185,14 @@ test('Settings can install after skipping setup, shows failure and retries on a 
     assert.deepEqual(asked, ['setup.hex-status'])
     assert.match(view.container.textContent, /933 MB/)
     await press('Install Hex')
-    assert.match(view.container.textContent, /Installing/)
+    await view.change(() => notify('installing', 74))
+    assert.match(view.container.textContent, /74%/)
     await view.change(() => notify('failed'))
+    assert.equal(client.hexProgress, undefined)
     assert.deepEqual(asked, ['setup.hex-status', 'setup.install-hex'])
     await press('Retry')
+    await view.change(() => notify('installing', 0))
+    assert.match(view.container.textContent, /0%/)
     await view.change(() => notify('ready'))
     assert.match(view.container.textContent, /Ready/)
     assert.equal(presses['Install Hex'], undefined)

@@ -1,4 +1,4 @@
-import { ArrowRight, BriefcaseBusiness, Check, Clock, House, MessageCircleQuestion, ShieldCheck, Volume2, VolumeX, X, type LucideIcon } from 'lucide-react'
+import { Activity, ArrowRight, BriefcaseBusiness, Check, Clock, House, LockKeyhole, MessageCircleQuestion, ShieldCheck, Volume2, VolumeX, X, type LucideIcon } from 'lucide-react'
 import { motion, useMotionValue, useSpring, useTransform, type MotionValue } from 'motion/react'
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { ease, spring, tween } from '@/lib/motion.ts'
@@ -9,6 +9,8 @@ import './story.css'
 
 /** The picture on each choice, by its value. A choice without one shows its words alone. */
 const ICONS: Partial<Record<string, LucideIcon>> = {
+  private: LockKeyhole,
+  share: Activity,
   personal: House,
   work: BriefcaseBusiness,
   yes: MessageCircleQuestion,
@@ -110,7 +112,7 @@ export function Choices({ label, options, around, apart, onChoose, onPicked, sti
     <div role="group" aria-label={label}>
       {SIDES.map((side, index) => {
         const option = options[index]!
-        const Icon = ICONS[option.value]
+        const Icon = ICONS[option.icon ?? option.value]
         // Which way hobkin is from this bubble: to the right of the left one, to the left of the right one.
         const toward = side === 'left' ? 1 : -1
         // It comes out of hobkin, and the picked one goes back in.

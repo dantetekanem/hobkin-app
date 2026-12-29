@@ -40,7 +40,7 @@ function AvailableModels({ catalog }: { catalog: ModelsState }) {
 }
 
 function setSaid({ provider, lead, tiers, applied }: Extract<FirstModelsNote, { state: 'said' }>['set']): string {
-  if (applied === false) return `I saved your models, but couldn't confirm this chat switched to ${lead.name}. Check Models in Settings.`
+  if (applied === false) return `I saved ${lead.name}, but couldn't verify the active model. Check Settings → Models.`
   if (tiers.max.model !== lead.model) {
     return `Chat, checks, Fast and Mid use ${lead.name}. High and Max use ${tiers.max.name}. You can change these in Settings.`
   }
@@ -65,16 +65,17 @@ export function SignInScreen({ face = true }: { face?: boolean } = {}) {
   // A provider connected here set Hobkin's first models: said in place of the list, until the person goes on.
   const note = useFirstModelsNote((state) => state)
   const said = note.state === 'said' ? note : null
+  const preparing = note.state === 'asking'
 
   return (
-    <div ref={root} data-setup-signin-surface={said ? 'first-model-note' : 'connect'} className="h-full overflow-y-auto overscroll-contain">
+    <div ref={root} data-setup-signin-surface={said || preparing ? 'first-model-note' : 'connect'} className="h-full overflow-y-auto overscroll-contain">
       <div className="mx-auto flex w-full max-w-xl flex-col gap-5 px-6 pt-14 pb-12">
         <motion.header variants={rise} initial="hidden" animate="shown" className="flex items-center gap-4">
           {face ? <Hob mood={said ? 'celebrating' : signingIn ? 'listening' : 'hello'} size={72} stage="var(--card)" /> : null}
           <div className="min-w-0">
-            <h1 className="font-heading text-[22px] leading-tight font-semibold">{said ? "You're connected" : signingIn ? `Signing in to ${signingIn}` : 'Connect a model'}</h1>
+            <h1 className="font-heading text-[22px] leading-tight font-semibold">{said || preparing ? "You're connected" : signingIn ? `Signing in to ${signingIn}` : 'Connect a model'}</h1>
             <p className="mt-1 text-[14px] leading-relaxed text-muted-foreground">
-              {said ? setSaid(said.set) : 'Hobkin answers with a model Pi can reach. Pi keeps every account and key. This app never sees them.'}
+              {said ? setSaid(said.set) : preparing ? 'Preparing your chat…' : 'Hobkin answers with a model Pi can reach. Pi keeps every account and key. This app never sees them.'}
             </p>
           </div>
         </motion.header>
@@ -87,9 +88,7 @@ export function SignInScreen({ face = true }: { face?: boolean } = {}) {
               Go on
             </Button>
           </div>
-        ) : (
-          <ConnectModels />
-        )}
+        ) : !preparing ? <ConnectModels /> : null}
       </div>
     </div>
   )

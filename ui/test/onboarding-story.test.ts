@@ -362,12 +362,13 @@ test('the name is said back', () => {
 
 test('back goes one bubble back, then to the beat before', () => {
   const second = tell(['on'])
-  const asking: Tale = { at: 'usage', line: 1, trail: ['goals-said'], ended: null }
+  const asking: Tale = { at: 'connected', line: 1, trail: ['goals-said'], ended: null }
+  const withClaude = { ...bare, claude: true }
 
   assert.deepEqual(tellOn(second, 'back', none, bare), startTale())
   assert.deepEqual(tellOn(startTale(), 'back', none, bare), startTale(), 'nothing is behind the first bubble')
-  assert.equal(tellOn(asking, 'back', none, bare).line, 0)
-  assert.deepEqual(tell(['back', 'back'], none, bare, asking), { at: 'goals-said', line: 0, trail: [], ended: null }, 'it lands on the last bubble of the beat before')
+  assert.equal(tellOn(asking, 'back', none, withClaude).line, 0)
+  assert.deepEqual(tell(['back', 'back'], none, withClaude, asking), { at: 'goals-said', line: 0, trail: [], ended: null }, 'it lands on the last bubble of the beat before')
 })
 
 test('back never undoes an install or a sign-in', () => {

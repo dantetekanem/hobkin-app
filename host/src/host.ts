@@ -139,7 +139,6 @@ import { piMcpSourceFor } from './integrations-pi.ts'
 import { PiExtensions } from './pi-extensions.ts'
 import { piExtensionSourceFor, piSkillSourceFor } from './pi-resources.ts'
 import { Skills } from './skills.ts'
-import { setFirstModels } from './first-models.ts'
 import { profileOptions } from '#shared/tiers/profiles.ts'
 import { checkCatalog, compareProfiles } from './model-profiles.ts'
 import { whyNotUsable } from './main-model.ts'
@@ -454,7 +453,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     for (const socket of open) socket.send(text)
   }
   const hex = packagedHex({ live, real, dev, repo: REPO, platform: process.platform, arch: process.arch })
-    ? new HexSetup({ changed: state => broadcast({ type: 'hex', state }) }) : null
+    ? new HexSetup({ changed: (state, progress) => broadcast({ type: 'hex', state, progress }) }) : null
   const onAgentRequestFailure = () => broadcast({ type: 'agent-request-failed' })
   // The integrations the host runs, loaded below once what they read is there. Until then there are none.
   let integrationHost: IntegrationHost | null = null
@@ -1617,13 +1616,9 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       if (owner.held) throw new Unavailable(whyNotLive(owner.state))
       if (!live) throw new Unavailable("The scripted model answers whatever is chosen, so nothing is saved. Start the host with --live to set Hobkin's models.")
       try {
-        return await setFirstModels({
-          models: async () => {
-            await signIn.refresh()
-            return signIn.models!
-          },
-          tiers: () => owner.guardedTiers(),
-          commit: (change, observed) => owner.commitDefaults(change, observed),
+        return await owner.firstModels(async () => {
+          await signIn.refresh()
+          return signIn.models!
         }, provider)
       } catch (error) {
         throw new Unavailable(error instanceof Error ? error.message : String(error))
@@ -3161,7 +3156,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     timings: true,
     watch: true,
     ...(remoteVoiceEligible ? { remoteVoice: true as const } : {}),
-    ...(hex ? { hex: hex.state } : {}),
+    ...(hex ? { hex: hex.state, hexProgress: hex.progress } : {}),
   })
 
   const receive = async (socket: WebSocket, data: RawData) => {

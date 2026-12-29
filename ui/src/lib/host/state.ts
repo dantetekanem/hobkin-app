@@ -12,7 +12,7 @@ import type { LudicrousState } from '#shared/protocol/ludicrous.ts'
 import type { WidgetsState } from '#shared/protocol/widgets.ts'
 import type { RepliesFacts } from '#shared/protocol/replies.ts'
 import type { PendingQuestion } from '#shared/protocol/question.ts'
-import type { HexState } from '#shared/protocol/setup.ts'
+import type { HexProgress, HexState } from '#shared/protocol/setup.ts'
 import type { SignInState } from '#shared/protocol/signin.ts'
 import type { ChatMessage, WireSnapshot } from '#shared/protocol/snapshot.ts'
 import type { WorkState } from '#shared/protocol/work.ts'
@@ -84,6 +84,7 @@ export interface HostState {
   remoteVoice?: boolean
   /** The optional dictation install belongs to this Mac, never to a saved setting. */
   hex?: HexState
+  hexProgress?: HexProgress
 }
 
 export const initialHostState: HostState = {
@@ -235,9 +236,10 @@ export function applyHostMessage(state: HostState, message: HostMessage): HostSt
         watching: message.watch === true,
         remoteVoice: message.remoteVoice === true,
         hex: message.hex,
+        hexProgress: message.hex === 'installing' ? message.hexProgress : undefined,
       }
     case 'hex':
-      return { ...state, hex: message.state }
+      return { ...state, hex: message.state, hexProgress: message.state === 'installing' ? message.progress : undefined }
     case 'state':
       return applyState(state, message)
     case 'turn':
@@ -256,7 +258,7 @@ export function applyLink(state: HostState, link: Link): HostState {
   if (state.link === link) return state
   // Without the host nothing is being written and nobody waits for an answer.
   // The next host says again what it takes, in its own hello.
-  return link === 'open' ? { ...state, link } : { ...state, link, reviewedScreens: undefined, reviewAction: undefined, live: null, question: null, timings: false, watching: false, remoteVoice: false, hex: undefined }
+  return link === 'open' ? { ...state, link } : { ...state, link, reviewedScreens: undefined, reviewAction: undefined, live: null, question: null, timings: false, watching: false, remoteVoice: false, hex: undefined, hexProgress: undefined }
 }
 
 /** `sentAt` for a send, only to a host that said it takes it: a host from before refuses an argument it does not know. */

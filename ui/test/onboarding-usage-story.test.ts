@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { beatAfter, beatOf, type Answers, type Facts } from '../src/features/onboarding/story.ts'
+import { beatAfter, beatOf, tellOn, type Answers, type Facts, type Tale } from '../src/features/onboarding/story.ts'
 
 const answers: Answers = { replies: {} }
 const withHost: Facts = { pi: null, connected: ['OpenAI Codex'], claude: false, smart: false, asked: null, host: true }
@@ -27,5 +27,9 @@ test('the usage question is a choice between two bubbles, and asks only once it 
   const beat = beatOf('usage', answers, withHost)
   assert.equal(beat.ask?.kind, 'choice')
   assert.equal(beat.ask?.kind === 'choice' && beat.ask.field, 'usage')
-  assert.deepEqual(beat.ask?.kind === 'choice' ? beat.ask.options.map(({ value }) => value).toSorted() : [], ['no', 'yes'])
+  assert.deepEqual(beat.ask?.kind === 'choice' ? beat.ask.options.map(({ value }) => value) : [], ['no', 'yes'])
+  const here: Tale = { at: 'usage', line: 0, trail: ['thanks'], ended: null }
+  assert.deepEqual(tellOn(here, 'on', answers, withHost), here, 'no separate disclosure click or implicit consent')
+  assert.equal(tellOn(here, 'back', answers, withHost).at, 'thanks')
+  for (const usage of [false, true]) assert.equal(tellOn(here, 'answered', { ...answers, usage }, withHost).at, 'needs')
 })

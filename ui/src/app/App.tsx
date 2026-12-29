@@ -1,5 +1,7 @@
 import { MotionConfig } from 'motion/react'
 import { Suspense, useEffect, useSyncExternalStore } from 'react'
+import { createPortal } from 'react-dom'
+import { SetupStatus } from '@/features/onboarding/SetupStatus.tsx'
 import { TooltipProvider } from '@/components/ui/tooltip.tsx'
 import { LinkLayer } from '@/features/viewer/LinkLayer.tsx'
 import { RoutineAlertBanner } from '@/features/routine-alerts/RoutineAlertBanner.tsx'
@@ -79,6 +81,8 @@ export function App() {
         ) : (
           <>
             <OpeningWindow><Frame /></OpeningWindow>
+            {/* Setup makes the app root inert. Keep its status accessible during and after the handoff. */}
+            {createPortal(<SetupStatus />, document.body)}
             <IntegrationBackgrounds />
             <RoutineAlertBanner />
           </>

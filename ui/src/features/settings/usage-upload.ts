@@ -1,17 +1,16 @@
 import { useEffect, useState } from 'react'
-import { useUsageRevision } from '../onboarding/usage-ask.ts'
+import { TELEMETRY_DATA, useUsageRevision } from '../onboarding/usage-ask.ts'
 import type { UsageUpload } from '#shared/protocol/setup.ts'
 import { runCommand, useHasHost } from '@/lib/host/index.ts'
 
 /**
- * Settings' Usage events switch (020-settings, 025-onboarding). On the real home, through a live host, it is Hobkin's
+ * Settings' telemetry switch (020-settings, 025-onboarding). On the real home, through a live host, it is Hobkin's
  * own upload setting: on is a yes, and the next pass enrolls; off forgets what waited. Anywhere else it stays in this
  * window, as it always did, and says so.
  */
 
-const SAYS = 'Which parts of Hobkin were used and how runs ended, as counts and fixed words. Never a message, a report, a name or a path.'
-const NOT_HERE = 'This switch changes only the saved window preference. Upload policy is not observed here.'
-const NOT_YET = 'Until Hobkin answers, the switch changes only the saved window preference. Upload policy is unknown.'
+const LOCAL_ONLY = 'This setting only applies to this window. It can’t turn telemetry sharing on or off.'
+const UNKNOWN = 'Hobkin hasn’t confirmed your sharing setting. Changes here only apply to this window.'
 
 export interface UsageSwitch {
   checked: boolean
@@ -22,8 +21,11 @@ export interface UsageSwitch {
 
 /** The switch as it shows: Hobkin's setting where the host keeps it, and otherwise the window's own, which says so. */
 export function usageSwitch(host: UsageUpload | null, local: boolean): UsageSwitch {
-  if (host?.saves) return { checked: host.upload, onHost: true, says: `${SAYS} ${host.upload ? 'Host allows upload once enrolled.' : 'Host does not allow upload.'} Enrollment and delivery are not shown here. The CLI’s settings get usageEvents shows local enrollment and policy separately.` }
-  return { checked: local, onHost: false, says: `${SAYS} ${host ? NOT_HERE : NOT_YET}` }
+  if (!host?.saves) return { checked: local, onHost: false, says: host ? LOCAL_ONLY : UNKNOWN }
+  const status = host.upload
+    ? 'Sharing is on. This Mac must register with Hobkin before it can send data. This switch doesn’t confirm delivery.'
+    : 'Sharing is off.'
+  return { checked: host.upload, onHost: true, says: `${status} ${TELEMETRY_DATA}` }
 }
 
 const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error))

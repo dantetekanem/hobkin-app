@@ -17,6 +17,8 @@ interface BubbleProps {
   /** Changes with every bubble, so each one pops in on its own. */
   id: string
   line: string
+  /** Plain disclosure kept with the question while the user decides. */
+  detail?: string
   /** All its words are up, by time or because the user went on. */
   said: boolean
   /** The story waits for the user to go on, with nothing asked. */
@@ -38,7 +40,7 @@ const AT_REST = 'translateX(-50%) translateY(0px) scale(1)'
  * little. It grows from its tail, a band of light crosses it once, and its words arrive one after another. It
  * drifts while hobkin waits. A new bubble pops in as the one before it lets go.
  */
-export function Bubble({ id, line, said, waits, above, maxWidth, still }: BubbleProps) {
+export function Bubble({ id, line, detail, said, waits, above, maxWidth, still }: BubbleProps) {
   // With sound on, each word babbles as it arrives. Words that are simply there, said at once or held still, say nothing.
   useEffect(() => {
     if (said || still) return
@@ -60,7 +62,7 @@ export function Bubble({ id, line, said, waits, above, maxWidth, still }: Bubble
             style={{ transformOrigin: '50% 100%', ...(maxWidth ? { maxWidth } : {}) }}
             className={cn('tale-glassy absolute bottom-0 left-0 w-max max-w-[min(520px,calc(100vw-48px))]', said && 'tale-said')}
           >
-            <div className="tale-glass tale-bubble-body rounded-[28px] px-8 py-5">
+            <div className={cn('tale-glass tale-bubble-body rounded-[28px] px-8 py-5', detail && 'tale-disclosure')}>
               <span className="tale-sheen" />
               <p className="relative text-center font-heading text-[clamp(19px,1.35vw,23px)] leading-[1.4] font-medium tracking-[-0.012em] text-pretty text-foreground">
                 {piecesOf(line).map((piece, index) => {
@@ -81,6 +83,7 @@ export function Bubble({ id, line, said, waits, above, maxWidth, still }: Bubble
                   )
                 })}
               </p>
+              {detail && <p className="relative mt-2 text-center text-[14px] leading-snug text-pretty text-foreground">{detail}</p>}
               <span className={cn('tale-next', said && waits ? 'tale-nudge' : 'opacity-0')} />
             </div>
             <span className="tale-bubble-tail" />

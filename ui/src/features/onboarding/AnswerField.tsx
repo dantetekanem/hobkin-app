@@ -101,7 +101,7 @@ export function AnswerField({ ask, label, initial, onAnswer, still }: AnswerFiel
         </div>
       ) : null}
 
-      <div className="tale-glassy tale-glass flex h-14 w-full items-center gap-2 rounded-full pr-2 pl-6">
+      <div className="tale-glassy tale-glass tale-surface flex h-14 w-full items-center gap-2 rounded-full pr-2 pl-6">
         <label htmlFor={id} className="sr-only">
           {label}
         </label>
@@ -123,25 +123,23 @@ export function AnswerField({ ask, label, initial, onAnswer, still }: AnswerFiel
           aria-invalid={problem ? true : undefined}
           aria-describedby={problem || ask.note ? `${id}-says` : undefined}
           disabled={keeping}
-          className="h-full min-w-0 flex-1 bg-transparent text-[16px] text-foreground outline-none placeholder:text-muted-foreground/70"
+          className="h-full min-w-0 flex-1 bg-transparent text-[16px] text-foreground outline-none placeholder:text-muted-foreground"
         />
         <Button type="submit" size="icon-lg" aria-label="Send" disabled={keeping || (empty && !ask.optional)} className="size-10">
           <ArrowUp className="size-4" aria-hidden="true" />
         </Button>
       </div>
 
-      <div className="flex min-h-7 w-full items-start justify-between gap-3 px-2">
+      <div className={cn('flex min-h-7 w-full items-center justify-between gap-3', (ask.note || problem) && 'tale-caption')}>
         <p
           id={`${id}-says`}
           role={problem ? 'alert' : undefined}
-          // The note sits on the hill, so it takes the text color, which reads on the land in every theme. What is
-          // wrong gets a card of its own, since red does not read on the land.
-          className={cn('max-w-[46ch] text-[12px] leading-snug', problem ? 'rounded-xl bg-card px-2.5 py-1 font-medium text-destructive shadow-panel' : 'text-foreground/80')}
+          className={cn('text-[13px] leading-snug', problem && 'font-medium text-destructive')}
         >
           {problem ?? ask.note ?? ''}
         </p>
         {ask.optional ? (
-          <Button type="button" variant="ghost" size="sm" className="shrink-0" disabled={keeping} onClick={() => void answer('')}>
+          <Button type="button" variant="ghost" size="sm" className="shrink-0 bg-card text-card-foreground" disabled={keeping} onClick={() => void answer('')}>
             Skip
           </Button>
         ) : null}

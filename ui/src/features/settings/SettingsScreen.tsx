@@ -1358,7 +1358,7 @@ function WhatLeaves() {
     <Tile name="What leaves this Mac" value="Separate permissions" className="col-span-6 @max-[820px]:col-span-2">
       <div className="grid flex-1 grid-cols-2 items-start gap-x-8 gap-y-3 @max-[820px]:grid-cols-1">
         <SwitchRow
-          label="Usage events"
+          label="Share telemetry with Hobkin’s developers"
           checked={usage.checked}
           onChange={(on) => (usage.onHost ? void upload.apply(on) : setUsageEvents(on))}
           says={upload.trouble ?? usage.says}

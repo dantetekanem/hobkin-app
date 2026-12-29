@@ -149,12 +149,18 @@ export interface SetupNeed {
 /** Local dictation is optional. An unchecked Mac has not even looked for an existing installation. */
 export type HexState = 'unchecked' | 'missing' | 'installing' | 'ready' | 'failed'
 
+/** Whole percentage of this attempt's missing bytes (0–99). All bytes received is not yet ready. */
+export type HexProgress = number | 'verifying'
+
+export const HEX_DESCRIPTION = 'Use your voice instead of typing. Hex turns speech into text directly on your Mac.'
+export const HEX_DOWNLOAD = 'Optional · Up to 933 MB'
+
 /** Used for both the initial review and changes while it is open. */
 export function hexNeed(state: HexState): SetupNeed {
   const offered = state === 'missing' || state === 'failed'
   return {
     id: 'hex', group: 'optional', name: 'Hex dictation', version: null, found: state === 'ready',
-    neededBy: offered ? 'Optional · Up to 933 MB. You can install it later in Settings.' : 'Turn speech into text on this Mac.',
+    neededBy: offered ? `${HEX_DESCRIPTION} You can also install it later in Settings.` : HEX_DESCRIPTION,
     problem: state === 'installing' ? 'Installing in the background' : state === 'failed' ? 'Download failed' : state === 'unchecked' ? 'Checking…' : null,
     fix: offered ? { kind: 'install', what: 'hex' } : null,
   }

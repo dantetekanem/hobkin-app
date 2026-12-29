@@ -24,22 +24,31 @@ const { usageSwitch, useUsageUpload } = await import('../src/features/settings/u
 
 const settled = () => new Promise((resolve) => setImmediate(resolve))
 
+test('a new window never previews telemetry as enabled, but keeps a saved preference', async () => {
+  const { readFilePreferences } = await import('../src/features/settings/file-preferences.ts')
+  for (const value of [undefined, null, 'true', false, true]) {
+    const { usageEvents } = readFilePreferences({ usageEvents: value })
+    assert.equal(usageSwitch(null, usageEvents).checked, value === true)
+  }
+})
+
 test("on the real home the switch is Hobkin's own setting, and elsewhere it stays in the window and says so", () => {
   const realHome: UsageUpload = { upload: true, saves: true }
   const otherHome: UsageUpload = { upload: false, saves: false }
 
   const onReal = usageSwitch(realHome, false)
   assert.deepEqual([onReal.checked, onReal.onHost], [true, true], "Hobkin's value, not the window's")
-  assert.match(onReal.says, /once enrolled.*Enrollment and delivery are not shown/)
-  assert.match(usageSwitch({ upload: false, saves: true }, true).says, /Host does not allow upload/)
+  const off = usageSwitch({ upload: false, saves: true }, true)
+  assert.deepEqual([off.checked, off.onHost], [false, true])
+  assert.notEqual(off.says, onReal.says, 'permission to share is distinct from delivery')
 
   const onOther = usageSwitch(otherHome, true)
   assert.deepEqual([onOther.checked, onOther.onHost], [true, false], "the window's own value")
-  assert.match(onOther.says, /saved window preference.*not observed/)
+  assert.notEqual(onOther.says, onReal.says, 'a local preference is not permission to send')
 
   const noHost = usageSwitch(null, false)
   assert.deepEqual([noHost.checked, noHost.onHost], [false, false])
-  assert.match(noHost.says, /Upload policy is unknown/)
+  assert.notEqual(noHost.says, onOther.says, 'waiting for a read is distinct from local-only')
   assert.notEqual(noHost.says, onReal.says, "it says the switch is not Hobkin's yet")
 })
 

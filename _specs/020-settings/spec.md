@@ -16,7 +16,7 @@ Settings is a screen on the canvas that looks like Hobkin's desk, not a form. Ea
 
 ## Decisions
 
-- Audio & Voice offers optional local Hex dictation even with Voice mode off. Search for Hex goes to its install control, not screenshot settings. Checking local files is read-only. Only Install Hex or Retry starts a download, shared with [setup](../025-onboarding/spec.md).
+- Audio & Voice offers optional local Hex dictation even with Voice mode off. Search for Hex goes to its install control, not screenshot settings. Checking local files is read-only. Only Install Hex or Retry starts a download. Its percentage, verification and completion are shared with [setup](../025-onboarding/spec.md).
 - Settings opens with Cmd+comma and from a button in the chat's header. It is a canvas screen, so the conversation stays beside it. While it is open it has an item in the screen menu. Closing it, or Escape, returns the canvas to the screen it showed before.
 - The screen is a grid of tiles. A tile has a name, the current value in words, and a scene. Tiles arrive one after another.
 - First tiles:
@@ -30,7 +30,7 @@ Settings is a screen on the canvas that looks like Hobkin's desk, not a form. Ea
   | Type | The face for reading text: Space Grotesk, Inter, Geist, DM Sans or Figtree | A message and a line of small text in the chosen face. The whole app changes with it |
   | Movement | Lively, follow the Mac, or still | The avatar hopping, breathing, or holding still |
   | Open by default | Which kinds of an agent's blocks arrive open: code changes, commands, reads and searches, and other tools, all off at first (`021-agent-rendering`) | Four switches, each with what its blocks show |
-  | What leaves this Mac | Usage events and feedback, each on or off | Two switches with the plain sentence from Hobkin's README |
+  | What leaves this Mac | Telemetry and feedback, each on or off | Name Hobkin’s developers as the telemetry recipient, explain the data shared and excluded, and distinguish permission from confirmed delivery. A new window defaults to off. |
   | Subscriptions | Nothing to set. Every provider Pi reaches and how, and Claude Code | One row each. Claude Code shows its version and plan, or a link to get it (`033-claude-code-agents`) |
   | Claude Code | Whether Work, delegated jobs and routines run on Claude Code, with its model, effort and permissions | A switch, the three kinds and three choices, with the line that it spends the Claude subscription (`033-claude-code-agents`) |
   | Directions | Hobkin's AGENTS.md, the directions every agent it runs follows | A line on what it is and Edit directions, which opens the editor |

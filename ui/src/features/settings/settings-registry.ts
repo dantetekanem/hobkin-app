@@ -418,7 +418,7 @@ export const SETTINGS_BLOCKS: readonly SettingsBlockMeta[] = [
     category: 'system',
     label: 'What leaves this Mac',
     sectionKeys: ['privacy'],
-    summary: 'Separate permissions for anonymous usage counts and approved feedback reports.',
+    summary: 'Choose whether to share telemetry with Hobkin’s developers. Feedback reports need separate approval.',
     keywords: ['privacy', 'telemetry', 'analytics', 'usage events', 'feedback', 'upload', 'data', 'opt out'],
   },
   {

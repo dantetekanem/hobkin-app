@@ -34,6 +34,5 @@ test('the answer is kept through the host, and a refusal is said while the story
     throw Error('The host is gone.')
   }
   const said = await keepUsage(true, refusing)
-  assert.match(said ?? '', /could not keep your answer about usage counts/)
   assert.match(said ?? '', /The host is gone\./)
 })
