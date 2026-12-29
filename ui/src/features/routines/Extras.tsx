@@ -1,11 +1,10 @@
-import { FileWarning, MessageCircle, Plus } from 'lucide-react'
+import { BriefcaseBusiness, Building2, CalendarDays, CodeXml, FileWarning, House, MessageCircle, Plus } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
-import { useState } from 'react'
+import { useMemo, type KeyboardEvent } from 'react'
 import { Hob } from '@/avatar/Hob.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
 import { spring, tween } from '@/lib/motion.ts'
-import { cn } from '@/lib/utils.ts'
 import { askForFirstRoutine, askForTemplate, askToFix, templateSuggestion, repairSuggestion } from './ask.ts'
 import { stopIf } from './look.ts'
 import { Choice } from './parts.tsx'
@@ -152,59 +151,81 @@ export function BrokenFiles({ errors, walkable, onAsked }: { errors: DefinitionE
   )
 }
 
-/** Hobkin's templates. Left and Right move between them, Enter asks Hobkin to set that one up. */
+const SECTIONS = [
+  { goal: 'project', label: 'Workday', icon: CalendarDays },
+  { goal: 'code', label: 'Engineering', icon: CodeXml },
+  { goal: 'business', label: 'Business', icon: Building2 },
+  { goal: 'life', label: 'Personal', icon: House },
+  { goal: 'job', label: 'Career', icon: BriefcaseBusiness },
+] as const
+
+// The first goal is who setup recommends a template to, not always what it does.
+const WORKDAY = new Set(['morning-brief', 'meeting-prep', 'end-of-day', 'slack', 'weekly-review'])
+
+function templateGroups(templates: RoutineTemplate[]) {
+  const columns = SECTIONS.map(section => ({ ...section, rows: [] as RoutineTemplate[] }))
+  const byGoal = new Map<string, RoutineTemplate[]>(columns.map(({ goal, rows }) => [goal, rows]))
+  for (const template of templates) {
+    const goal = template.source === 'hobkin' && WORKDAY.has(template.id) ? 'project' : template.goals[0]
+    const rows = byGoal.get(goal ?? 'life') ?? byGoal.get('life')!
+    rows.push(template)
+  }
+  for (const { rows } of columns) rows.sort((a, b) => a.title.localeCompare(b.title))
+  return columns.filter(({ rows }) => rows.length)
+}
+
+/** Up and Down use the screen's normal stops. Left and Right keep the row where the next group has one. */
+function acrossGroups(event: KeyboardEvent<HTMLDivElement>, column: number) {
+  const delta = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
+  if (!delta) return
+  event.preventDefault()
+  const group = event.currentTarget
+  const next = group.parentElement?.querySelectorAll('[role="group"]')[column + delta]
+  if (!next) return
+  const row = [...group.querySelectorAll('button')].findIndex(button => button === event.target)
+  const buttons = next.querySelectorAll('button')
+  buttons[Math.min(row, buttons.length - 1)]?.focus()
+}
+
 export function Templates({ templates, walkable, onAsked }: { templates: RoutineTemplate[]; walkable: boolean; onAsked: () => void }) {
-  const [current, setCurrent] = useState(0)
-  if (templates.length === 0) return null
+  const groups = useMemo(() => templateGroups(templates), [templates])
+  if (!groups.length) return null
 
   return (
-    <section aria-label="Templates" className="flex flex-col gap-3 rounded-2xl bg-background p-4">
-      <div>
-        <h3 className="eyebrow">Start from a template</h3>
-        <p className="mt-1 text-[13px] text-muted-foreground">Hobkin sets it up in a conversation, and asks what it needs.</p>
-      </div>
-      <div
-        role="group"
-        aria-label="Templates"
-        className="grid grid-cols-2 gap-2"
-        onKeyDown={(event) => {
-          const delta = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
-          if (!delta) return
-          event.preventDefault()
-          const next = Math.min(templates.length - 1, Math.max(0, current + delta))
-          setCurrent(next)
-          const group = event.currentTarget
-          requestAnimationFrame(() => group.querySelectorAll<HTMLElement>('button')[next]?.focus())
-        }}
-      >
-        {templates.map((template, index) => (
-          <Tooltip key={template.id}>
-            <TooltipTrigger
-              type="button"
-              aria-label={`${template.title}, ${template.recurrence}. ${template.summary}`}
-              data-routine-definition="template"
-              data-routine-definition-id={template.id}
-              data-routine-definition-words={templateSuggestion(template)}
-              data-stop={walkable && index === current ? '' : undefined}
-              tabIndex={walkable && index === current ? 0 : -1}
-              onFocus={() => setCurrent(index)}
-              onClick={() => {
-                askForTemplate(template)
-                onAsked()
-              }}
-              className={cn(
-                'flex h-11 min-w-0 items-center rounded-xl bg-surface px-3.5 text-left outline-none',
-                'transition-[background-color,transform,box-shadow] duration-[160ms] ease-out hover:bg-tone-1 active:scale-[0.98]',
-                'focus:bg-surface-2 focus:[box-shadow:inset_0_0_0_1.5px_var(--hb-focus)]',
-              )}
-            >
-              <span className="truncate font-heading text-[14px] font-semibold">{template.title}</span>
-            </TooltipTrigger>
-            <TooltipContent sideOffset={6} className="flex-col items-start gap-1 text-left leading-snug whitespace-normal [overflow-wrap:anywhere]">
-              <span>{template.summary}</span>
-              <span className="text-muted-foreground">{template.recurrence}</span>
-            </TooltipContent>
-          </Tooltip>
+    <section aria-label="Templates" className="@container rounded-2xl bg-background p-5">
+      <h3 className="font-heading text-[17px] font-semibold tracking-tight">Start from a template</h3>
+      <p className="mt-1 text-[13px] text-muted-foreground">Choose a template to set it up in chat.</p>
+      <div className="mt-5 grid grid-cols-2 items-start gap-x-4 gap-y-6 @min-[580px]:grid-cols-3 @min-[960px]:grid-cols-5">
+        {groups.map(({ goal, label, icon: Icon, rows }, column) => (
+          <div key={goal} role="group" aria-label={label} onKeyDown={event => acrossGroups(event, column)} className="min-w-0">
+            <h4 className="eyebrow mb-2 flex items-center gap-2 border-b border-border px-2 pb-2">
+              <Icon aria-hidden="true" className="size-4 shrink-0" />
+              {label}
+            </h4>
+            {rows.map(template => (
+              <Tooltip key={template.id}>
+                <TooltipTrigger
+                  type="button"
+                  aria-label={`${template.title}, ${template.recurrence}. ${template.summary}`}
+                  data-routine-definition="template"
+                  data-routine-definition-id={template.id}
+                  data-routine-definition-words={templateSuggestion(template)}
+                  {...stopIf(walkable)}
+                  onClick={() => {
+                    askForTemplate(template)
+                    onAsked()
+                  }}
+                  className="flex h-9 w-full items-center rounded-lg px-2 text-left text-[13.5px] outline-offset-[-2px] transition-colors hover:bg-tone-1 focus-visible:bg-tone-1"
+                >
+                  <span className="truncate">{template.title}</span>
+                </TooltipTrigger>
+                <TooltipContent sideOffset={6} className="flex-col items-start gap-1 text-left leading-snug whitespace-normal [overflow-wrap:anywhere]">
+                  <span>{template.summary}</span>
+                  <span className="text-muted-foreground">{template.recurrence}</span>
+                </TooltipContent>
+              </Tooltip>
+            ))}
+          </div>
         ))}
       </div>
     </section>

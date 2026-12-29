@@ -22,7 +22,7 @@ The Routines screen shows every routine Hobkin has, when each runs next, how its
 - A held routine says why it is held and until when, using Hobkin's hold rules (`src/cli/holds.mjs`).
 - Definition errors that Hobkin's loader reports are listed at the top, each with its file.
 - A running routine shows as running here and in the sidebar's agents list, and opens its live activity.
-- Writing a new routine's prompt stays a conversation with Hobkin. The screen offers "New routine", which starts that conversation, and Hobkin's templates.
+- Writing a new routine's prompt stays a conversation with Hobkin. The screen offers "New routine", which starts that conversation, and Hobkin's templates. The library lists each title once under Workday, Engineering, Business, Personal or Career, in up to five columns. Hover or focus shows the description and schedule. Up and Down walk the titles, Left and Right move between groups, and choosing a title drafts a message without sending it.
 
 ## Out of scope
 
