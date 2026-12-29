@@ -231,8 +231,10 @@ export interface ChatItem extends ListItem {
   readonly tone?: 'error'
   /** The `message_id` of the phone's message it came from, lower case. */
   readonly sent?: string
-  /** What the agent says in the turn still running. The final answer takes the same id. */
+  /** What the agent says in the turn still running. The final answer takes the same id, or names it in `was`. */
   readonly live?: true
+  /** The id it had while it was written, if that was another one. Its key is only for what it holds. */
+  readonly was?: string
   /** The text was over the remote byte limit and ends early. */
   readonly cut?: true
 }

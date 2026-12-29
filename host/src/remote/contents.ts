@@ -265,8 +265,12 @@ export class RemoteContents {
       return item ? [item] : []
     })
     this.#main = made
+    const answer = rows.findLast((row) => row?.role === 'assistant' && row.content)
+    const { was, lines } = this.#beingSaid(snapshot, moment(answer?.at) ?? 0)
+    const place = items.findLastIndex(({ id }) => id === answer?.id)
+    if (was && place >= 0) items[place] = { ...items[place]!, was }
     // Something else may have come since it began to say this, such as a note about a report.
-    for (const said of this.#beingSaid(snapshot, rows)) items.splice(items.findLastIndex(({ at }) => (at ?? 0) <= said.at!) + 1, 0, said)
+    for (const line of lines) items.splice(items.findLastIndex(({ at }) => (at ?? 0) <= line.at!) + 1, 0, line)
     const thread = this.#options.mainThread()
     return {
       items,
@@ -276,27 +280,32 @@ export class RemoteContents {
   }
 
   /**
-   * What Companion says and its chat does not have yet, as far as a paragraph is finished. The main chat's steps go on from turn
-   * to turn, and the chat has each message as soon as it is finished, often long before the turn is. A message there has the time
-   * when it began, so the first words since then are its own, and only those after them are new.
+   * What Companion says and its chat does not have yet, as far as a paragraph is finished, and the line that the chat's last answer
+   * was while it was written. The main chat's steps go on from turn to turn, and the chat has each message as soon as it is
+   * finished, often long before the turn is. A message there has the time when it began, so the first words since then are its own,
+   * and only those after them are new.
    */
-  #beingSaid(snapshot: PhoneSnapshot, rows: readonly ChatMessage[]): ChatItem[] {
-    const began = snapshot.busy ? snapshot.pulses?.[MAIN_PULSE]?.startedAt : undefined
-    if (began === undefined) return []
-    const answered = moment(rows.findLast((row) => row?.role === 'assistant' && row.content)?.at) ?? 0
+  #beingSaid(snapshot: PhoneSnapshot, answered: number): { was?: string; lines: ChatItem[] } {
+    const began = snapshot.pulses?.[MAIN_PULSE]?.startedAt ?? 0
     const messages = new Map<string, ActivityEntry[]>()
     for (const entry of this.#options.activity('main')) {
       // What Hobkin itself puts in the chat has no state.
-      if (entry.kind !== 'assistant' || !entry.state || !entry.text || !entry.at || entry.at < Math.max(began, answered)) continue
+      if (entry.kind !== 'assistant' || !entry.state || !entry.text || !entry.at || entry.at < answered) continue
       const message = entry.id.slice(0, entry.id.lastIndexOf(':')), parts = messages.get(message)
       if (parts) parts.push(entry)
       else messages.set(message, [entry])
     }
-    return [...messages.values()].slice(answered < began ? 0 : 1).flatMap((parts) => {
-      const text = parts.map((part) => part.text).join('\n'), at = parts[0]!.at!
-      const said = remoteText(parts.at(-1)!.state === 'running' ? text.slice(0, Math.max(0, text.lastIndexOf('\n\n'))) : text, this.files)
-      return said ? [keyed({ id: `live:${at}`, role: 'assistant' as const, ...said, at, live: true as const })] : []
-    })
+    const said = [...messages.values()].map((parts) => ({ id: `live:${parts[0]!.at}`, at: parts[0]!.at!, parts }))
+    const own = said.find(({ at }) => answered >= began || at < began)
+    const isNew = snapshot.busy && began ? said.filter((one) => one !== own && one.at >= began) : []
+    return {
+      was: own?.id,
+      lines: isNew.flatMap(({ id, at, parts }) => {
+        const text = parts.map((part) => part.text).join('\n')
+        const words = remoteText(parts.at(-1)!.state === 'running' ? text.slice(0, Math.max(0, text.lastIndexOf('\n\n'))) : text, this.files)
+        return words ? [keyed({ id, role: 'assistant' as const, ...words, at, live: true as const })] : []
+      }),
+    }
   }
 
   /** Read again when the main conversation is another or its turn ended, or when something of an agent changed. */

@@ -142,15 +142,31 @@ test("Companion's answer shows while it is written, each once, and never one fro
   isInTheChat()
   const last = both.at(-1)!
   assert.deepEqual(await chat(), [...asked, ['I look at both.\n\nThen I run them.', null], last])
+  assert.equal((await items('chat/main')).at(-2)!.was, place, 'the phone leaves it where it was')
 
   // Words in two parts are one message, and a note that Hobkin shows is none. One about a report comes after what was begun before it.
-  ends('Done.\n\nAll went well.', 'See you.')
+  const isDone = ends('Done.\n\nAll went well.', 'See you.')
   now += 100
   feed.accept({ type: 'message_end', message: { role: 'custom', display: true, content: 'A note' } })
   messages.push({ id: 'n1', role: 'notice', content: 'A report is there', at: now })
   assert.deepEqual((await chat()).slice(-2), [['Done.\n\nAll went well.\nSee you.', last[1]], ['A report is there', null]])
+  isDone()
   Object.assign(snapshot, { busy: false, pulses: undefined })
   assert.ok((await chat()).every(([, live]) => live === null))
+  const done = (await items('chat/main')).at(-1)!
+  assert.equal(done.was, last[1], 'also when the turn is over at once')
+
+  // Where it was says nothing about what it holds, so the phone does not get it again when the feed has forgotten.
+  activity.main = []
+  const later = (await items('chat/main')).at(-1)!
+  assert.deepEqual([later.key, later.was], [done.key, undefined])
+  // Without the words of the last answer, those of the next turn are not taken for it.
+  starts()
+  begins()
+  says('More.\n\n')
+  activity.main = (feed.snapshot() as ActivityEntry[]).slice(-1)
+  const [answer, line] = (await items('chat/main')).slice(-2)
+  assert.deepEqual([answer!.was, line!.text, line!.live], [undefined, 'More.', true])
 })
 
 test('no secret and no local path crosses in any list', async () => {
