@@ -1,6 +1,6 @@
 import { Check } from 'typebox/value'
 import { deliverySchema } from './protocol.ts'
-import { allCovered, deliver, facilitatedReport, invalidateReview, missingBallots, pendingCorrections, raise, reconcile, recordResult, reviseAgenda, reviewedDraft, subject, unresolved, validateConcern } from './deliberation.ts'
+import { allCovered, deliver, effectiveTopicSpec, facilitatedReport, findStaleSettledTopic, invalidateReview, MAX_GUIDANCE_REOPENS, missingBallots, pendingCorrections, raise, reconcile, recordResult, reviseAgenda, reviewedDraft, staleGuidanceForTopic, subject, unresolved, validateConcern, validateProposalArtifact } from './deliberation.ts'
 import { counted, proposalLabels } from './contract.ts'
 import type {
   CreateRoom, Entry, Member, Motion, Note, OwnerAction, Room, Seat, SeatAction, SystemAction,
@@ -145,12 +145,16 @@ function normalized(value: string) { return value.toLowerCase().replace(/\s+/g, 
 function propose(room: Room, by: string, action: Extract<SeatAction, { type: 'propose' }>) {
   const { parents = [] } = action
   const { delivery } = action
-  if (room.tools) {
-    requireState(Check(deliverySchema, delivery), 'Give a complete delivery for this vote: decision, conversation or finding.')
-    const format = room.topics?.find(t => t.id === action.topic)?.format
-    requireState(!format || delivery?.kind === format, 'This decision needs a ' + format + ' delivery.')
-  }
   const body = text(action.text), rationale = text(action.rationale)
+  if (room.tools) {
+    requireState(Check(deliverySchema, delivery), 'Give a complete delivery for this vote: decision, message, conversation, advice or finding.')
+    const targetTopic = room.topics?.find(t => t.id === action.topic)
+    if (targetTopic && delivery) {
+      const spec = effectiveTopicSpec(room, targetTopic)
+      const violations = validateProposalArtifact(spec, delivery, body)
+      if (violations.length) throw new Error(violations[0]!.message)
+    }
+  }
   const proposal = room.tools && delivery ? deliver(delivery) + '\n\n' + body : body
   requireState(Array.isArray(action.evidence) && Array.isArray(parents) && new Set(parents).size === parents.length, 'Invalid evidence or parents')
   const evidence = action.evidence.map(text)
@@ -172,7 +176,15 @@ function propose(room: Room, by: string, action: Extract<SeatAction, { type: 'pr
   }
   const changed = (m: Motion) => normalized(m.rationale) !== normalized(rationale)
     || evidence.some(source => !m.evidence.map(normalized).includes(normalized(source)))
-  const repeats = room.motions.filter(m => normalized(m.text) === normalized(proposal))
+  const reopenStart = room.tools && action.topic ? topicTrackStart(room, action.topic) : -1
+  const currentTrackIds = reopenStart < 0 ? undefined : new Set(
+    room.entries.slice(reopenStart + 1).filter(e => e.kind === 'propose' && e.motion).map(e => e.motion!),
+  )
+  const repeats = room.motions.filter(m =>
+    normalized(m.text) === normalized(proposal)
+    && !(room.tools && m.supersededReason)
+    && (!currentTrackIds || m.topic !== action.topic || currentTrackIds.has(m.id)),
+  )
   requireState(!repeats.some(m => m.status === 'approved'), 'This decision is already approved')
   requireState(repeats.every(changed) && previous.every(changed), 'Provide new rationale or evidence')
   const last = repeats.at(-1)
@@ -213,22 +225,42 @@ function count(room: Room, m: Motion) {
   recordResult(room, m)
 }
 
+/** Entry index of the latest guidance reopen for `topicId`, or -1 if never reopened. */
+export function topicTrackStart(room: Room, topicId: string): number {
+  return room.entries.findLastIndex(e => e.kind === 'reopen' && e.topic === topicId)
+}
+
+function trackMotions(room: Room, topicId: string): Motion[] {
+  const start = topicTrackStart(room, topicId)
+  const counterTrack = Boolean(room.topics?.find(t => t.id === topicId)?.counterUsed)
+  const afterReopen = start < 0 ? undefined : new Set(
+    room.entries.slice(start + 1).filter(e => e.kind === 'propose' && e.motion).map(e => e.motion!),
+  )
+  return room.motions.filter(m =>
+    m.topic === topicId
+    && Boolean(m.kind === 'counter') === counterTrack
+    && (!afterReopen || afterReopen.has(m.id)),
+  )
+}
+
 /** Count Facilitator floor rounds already run in the current debate track for `topicId`. */
 export function topicFloorRounds(room: Room, topicId: string): number {
-  const trackKind = room.topics?.find(t => t.id === topicId)?.counterUsed ? 'counter' : 'proposal'
-  const trackMotionIds = new Set(room.motions.filter(m => m.topic === topicId && (m.kind === 'counter') === (trackKind === 'counter')).map(m => m.id))
-  return room.entries.filter(e => e.kind === 'floor' && e.topic === topicId && (!e.motion || trackMotionIds.has(e.motion))).length
+  const start = topicTrackStart(room, topicId)
+  const trackMotionIds = new Set(trackMotions(room, topicId).map(m => m.id))
+  return room.entries.slice(start + 1).filter(e => e.kind === 'floor' && e.topic === topicId && (!e.motion || trackMotionIds.has(e.motion))).length
 }
 
 /** Count wording revisions already made in the current debate track for `topicId`. */
 export function topicRevisions(room: Room, topicId: string): number {
-  const counterTrack = Boolean(room.topics?.find(t => t.id === topicId)?.counterUsed)
-  const motions = room.motions.filter(m => m.topic === topicId && Boolean(m.kind === 'counter') === counterTrack)
-  return Math.max(0, motions.length - 1)
+  return Math.max(0, trackMotions(room, topicId).length - 1)
 }
 
-/** The one topic under discussion. The others wait, so a debate never runs on two at once. */
-export const currentTopic = (room: Room) => room.topics?.find(topic => topic.status === 'open')
+/** The one topic under discussion. Keeps any active motion's topic aligned so a reopen never splits topic and ballot. */
+export const currentTopic = (room: Room) => {
+  const standing = active(room)
+  return (standing?.topic ? room.topics?.find(topic => topic.id === standing.topic) : undefined)
+    ?? room.topics?.find(topic => topic.status === 'open')
+}
 
 /** The owner sees each opening live; peers see them only after the last join. */
 function toolAction(room: Room, seat: Member, action: SeatAction, now: number) {
@@ -294,7 +326,9 @@ function toolAction(room: Room, seat: Member, action: SeatAction, now: number) {
       requireState(standing?.id === revises, standing ? `${standing.id} is on the table. Its author can revise it. Others can object to it.` : 'That proposal is settled.')
       if (standing) {
         const debate = normalizeDebateConfig(room.debate)
-        requireState(topicRevisions(room, current.id) < debate.maxRevisions, 'Revision limit reached for this topic.')
+        const mustRepair = pendingCorrections(room, standing).some(e => e.by === standing.author || e.by === 'facilitator' || e.by === 'user')
+        const limit = mustRepair ? debate.maxRevisions + 1 : debate.maxRevisions
+        requireState(topicRevisions(room, current.id) < limit, 'Revision limit reached for this topic.')
       }
       const m = propose(room, by, action)
       return record(m.text, { motion: m.id })
@@ -570,12 +604,12 @@ function facilitatorAction(room: Room, action: SystemAction, now: number) {
       if (!room.outputs?.length) room.outputs = [room.goal]
       const outputs = room.outputs
       requireState(!room.topics?.length && topics.length > 0 && topics.length === outputs.length, 'Assign each requested decision exactly once.')
-      room.topics = topics.map(({ owner, concerns, format }, i) => {
+      room.topics = topics.map(({ owner, concerns, format, channel }, i) => {
         const goals = concerns.filter(id => id.startsWith('G'))
         requireState(goals.length === 1 && goals[0] === 'G' + (i + 1), 'Only requested decisions can go to a vote, in order.')
         const request = outputs[i]!
         return { id: 'T' + (i + 1), title: request, owner: member(room, owner).id, summary: request,
-          ...(format && { format }), concerns, status: 'open' }
+          ...(format && { format }), ...(channel && { channel }), concerns, status: 'open' }
       })
       room.agendaChecks = room.members.map(m => m.id)
       return record('agenda', room.topics.map((t, i) => `${i + 1}. ${t.title} · ${member(room, t.owner).name}`).join('\n'))
@@ -606,6 +640,27 @@ function facilitatorAction(room: Room, action: SystemAction, now: number) {
       delete topic.evidence
       return record('say', action.text, { topic: topic.id })
     }
+    case 'facilitator_reopen_guidance': {
+      requireState(!active(room), 'Settle the open proposal first.')
+      const topic = room.topics?.find(t => t.id === action.topic)
+      requireState(topic && topic.status === 'decided', 'Only a settled decision can reopen for a guidance change.')
+      requireState((topic.reopenCount ?? 0) < MAX_GUIDANCE_REOPENS, 'Guidance reopen limit reached for this topic.')
+      const stale = staleGuidanceForTopic(room, topic)
+      requireState(stale, 'This topic still satisfies the latest user guidance.')
+      const reason = text(action.text)
+      stale.motion.status = 'superseded'
+      stale.motion.supersededReason = reason
+      topic.status = 'open'
+      topic.counterUsed = false
+      topic.reopenCount = (topic.reopenCount ?? 0) + 1
+      if (action.format) topic.format = action.format
+      else if (stale.spec.requiredKind) topic.format = stale.spec.requiredKind
+      if (action.channel) topic.channel = action.channel
+      else if (stale.spec.channel) topic.channel = stale.spec.channel
+      delete topic.outcome
+      delete topic.evidence
+      return record('reopen', reason, { topic: topic.id, motion: stale.motion.id })
+    }
     case 'facilitator_call_vote': {
       const m = target(room, action.motion)
       requireState(m.status === 'open', 'Voting already opened')
@@ -628,7 +683,7 @@ function facilitatorAction(room: Room, action: SystemAction, now: number) {
       const topic = subject(room, motion.topic)
       motion.status = 'withdrawn'
       topic.status = 'blocked'
-      const reasons = issues.map(e => (e.by === 'facilitator' ? 'Facilitator' : member(room, e.by).name) + ': ' + e.text)
+      const reasons = issues.map(e => (e.by === 'facilitator' ? 'Facilitator' : e.by === 'user' ? 'The user' : member(room, e.by).name) + ': ' + e.text)
       topic.outcome = 'Correction unresolved. No vote taken.\n' + reasons.join('\n')
       return record('observation', topic.outcome, { topic: topic.id, motion: motion.id })
     }
@@ -650,6 +705,7 @@ function facilitatorAction(room: Room, action: SystemAction, now: number) {
     }
     case 'facilitator_report':
       requireState(room.topics?.length && !currentTopic(room), 'Settle every topic before the brief.')
+      requireState(!findStaleSettledTopic(room), 'Reopen decisions invalidated by newer user guidance before the brief.')
       room.report = facilitatedReport(room, text(action.report))
       room.status = 'completed'
       return record('report', 'The decision brief is ready.')

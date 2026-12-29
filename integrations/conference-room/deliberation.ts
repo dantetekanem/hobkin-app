@@ -1,6 +1,29 @@
 import { counted } from './contract.ts'
 import type { Delivery } from './protocol.ts'
 import type { Concern, Entry, Grouping, Motion, Room, Topic } from './contract.ts'
+import { motionGuidanceIssues, renderDelivery } from './proposal-validation.ts'
+export {
+  deliverableGaps,
+  detectChannelDirective,
+  detectWordingRequirement,
+  effectiveTopicSpec,
+  findMetaAdviceIssue,
+  findPlaceholderIssue,
+  findPlaceholderTokens,
+  findStaleSettledTopic,
+  guidesAfterMotion,
+  MAX_GUIDANCE_REOPENS,
+  motionBody,
+  motionGuidanceIssues,
+  renderDelivery,
+  staleGuidanceForTopic,
+  validateProposalArtifact,
+  type CommunicationMedium,
+  type DeliverableGap,
+  type StaleGuidanceIssue,
+  type TopicRequirementSpec,
+  type ValidationIssue,
+} from './proposal-validation.ts'
 
 /** Stable concern identifiers do not change when a group splits or a new issue arrives. */
 export function submissions(room: Room) {
@@ -81,12 +104,10 @@ export function subject(room: Room, id?: string) {
 
 /** The ballot, decision archive and report all quote this same wording. */
 export function deliver(d: Delivery): string {
-  if (d.kind === 'finding') return [d.answer, 'Limit: ' + d.limit, 'Check: ' + d.check].join('\n')
-  return [d.answer, 'Who: ' + d.who, 'When: ' + d.when,
-    d.kind === 'conversation' ? 'If pressed: ' + d.reply : 'Check: ' + d.check, 'Fallback: ' + d.fallback].join('\n')
+  return renderDelivery(d)
 }
 
-/** A peer can be rebutted directly. An author's own concession needs new wording. */
+/** A peer can be rebutted directly. An author's own concession, a Facilitator gap, or newer user guidance needs new wording. */
 export function pendingCorrections(room: Room, motion: Motion): Entry[] {
   const pending = new Map<string, Entry>()
   for (const e of room.entries) {
@@ -99,6 +120,7 @@ export function pendingCorrections(room: Room, motion: Motion): Entry[] {
       pending.delete(issue.id)
     }
   }
+  for (const issue of motionGuidanceIssues(room, motion)) pending.set(issue.id, issue)
   return [...pending.values()]
 }
 

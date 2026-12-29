@@ -2,7 +2,7 @@ import type { Entry, Room } from './contract.ts'
 
 const spoken = ['say', 'propose', 'done', 'guide', 'decline', 'observation', 'raise', 'review']
 // Where agents use tools, the room also shows its agenda, floor prompts, notes and ballots as they come.
-const live = [...spoken, 'agenda', 'require', 'note', 'floor', 'call', 'vote', 'close', 'report']
+const live = [...spoken, 'agenda', 'require', 'note', 'floor', 'reopen', 'call', 'vote', 'close', 'report']
 
 /** The audit log is lossless. The conversation contains only words addressed to the room. */
 export function discussion(room: Room): Entry[] {

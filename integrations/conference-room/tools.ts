@@ -3,6 +3,7 @@ import { defineTool, type AgentTool, type SwarmCandidate, type ToolRun } from '#
 import type { Room, SeatAction, SwarmProposal, SwarmProposalInput } from './contract.ts'
 import { debateConfigPatchSchema, debateStanceSchema } from './debate-config.ts'
 import { discussion } from './discussion.ts'
+import { effectiveTopicSpec } from './deliberation.ts'
 import { currentTopic } from './journal-domain.ts'
 import { invitationFields, minutes } from './integration.ts'
 import { deliverySchema, line, object } from './protocol.ts'
@@ -47,7 +48,17 @@ export function summary(view: Room, id: string) {
     ...(view.debate && { debate: view.debate }),
     requiredOutputs: view.outputs, you: name(id), currentTopic: currentTopic(view)?.id,
     members: view.members.map(m => ({ name: m.name, role: m.role, status: m.status, opening: cut(m.opening, 600) || undefined })),
-    topics: (view.topics ?? []).map(t => ({ id: t.id, title: t.title, lead: name(t.owner), status: t.status, decide: t.summary, format: t.format, outcome: t.outcome })),
+    topics: (view.topics ?? []).map(t => {
+      const spec = effectiveTopicSpec(view, t)
+      return {
+        id: t.id, title: t.title, lead: name(t.owner), status: t.status, decide: t.summary,
+        format: spec.requiredKind ?? t.format,
+        ...(spec.channel ? { channel: spec.channel } : {}),
+        ...(spec.needsWording ? { exactWordingRequired: true } : {}),
+        ...(spec.adviceOnly ? { adviceOnly: true } : {}),
+        outcome: t.outcome,
+      }
+    }),
     ...(open && { proposal: { id: open.id, topic: open.topic, by: name(open.author), kind: open.kind ?? 'proposal', status: open.status, text: open.text, rationale: open.rationale, evidence: open.evidence } }),
     votes: view.motions.filter(m => m.votes.length).map(m => ({ proposal: m.id, result: m.status, yes: m.votes.filter(v => v.yes).length, no: m.votes.filter(v => !v.yes).length, missing: view.members.filter(s => !m.votes.some(v => v.by === s.id)).map(s => s.name) })),
     messages: discussion(view).slice(-20).map(e => ({ id: e.id, by: name(e.by), kind: e.kind, topic: e.topic, proposal: e.motion, ...(e.replyTo && { replyTo: e.replyTo }), ...(e.stance && { stance: e.stance }), objection: e.objection || undefined, correction: e.correction || undefined, text: cut(e.text) })),
@@ -101,7 +112,7 @@ export function participantTools(floor: () => Floor): AgentTool<any>[] {
     }),
     tool({
       name: 'propose',
-      description: 'Put the complete answer in text plus a concise delivery, both voted on together. Use conversation for spoken words (answer is the opening, reply handles pushback), decision for a plan or choice, finding for a research conclusion. To improve your own open proposal, pass its ID as revises with the full new wording and what changed. Pass counter: true when moving an alternative after the previous proposal was rejected.',
+      description: 'Put the complete usable answer in delivery plus supporting details in text, both voted on together. Use message for copy-ready written wording (text/SMS/email/chat/letter; answer is the exact message to send, not advice about it), conversation for spoken words (answer is the opening, reply handles pushback), decision for a plan, choice or timing, advice for legitimate advice-only, strategy, tradeoffs or boundaries when no exact script was requested, and finding for a factual conclusion. Follow the latest channel guidance without dropping requested exact wording, and never use placeholders such as TBD, N/A, [insert text] or "see rationale". To improve your own open proposal, pass its ID as revises with the full new wording and what changed. Pass counter: true when moving an alternative after the previous proposal was rejected.',
       parameters: object({
         room, topic, text: line(10000), delivery: deliverySchema, rationale: line(4000), evidence: Type.Optional(Type.Array(line(600), { maxItems: 20 })), revises: Type.Optional(motion),
         counter: Type.Optional(Type.Boolean()),

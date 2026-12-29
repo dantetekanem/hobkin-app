@@ -2,8 +2,8 @@ import { readFileSync } from 'node:fs'
 import type { ConferenceAgents } from '#host/integration-contract.ts'
 import { counted, type Entry, type Member, type Motion, type Room, type SystemAction, type Topic } from './contract.ts'
 import { normalizeDebateConfig, postureLabel, votingRuleBadge, votingRuleText, type DebateConfig } from './debate-config.ts'
-import { finalMotion, missingBallots, pendingCorrections, submissions } from './deliberation.ts'
-import { currentTopic, topicFloorRounds, topicRevisions } from './journal-domain.ts'
+import { effectiveTopicSpec, finalMotion, findStaleSettledTopic, guidesAfterMotion, missingBallots, pendingCorrections, submissions } from './deliberation.ts'
+import { currentTopic, topicFloorRounds, topicRevisions, topicTrackStart } from './journal-domain.ts'
 
 /** What the moderator may touch: ordinary turns of the invited agents, one neutral helper, and the room's own record. */
 export interface Meeting {
@@ -33,7 +33,7 @@ const reason = (error: unknown) => error instanceof Error ? error.message : Stri
 const nameOf = (room: Room, id: string) => id === 'user' ? 'The user' : id === 'facilitator' ? 'Facilitator' : room.members.find(m => m.id === id)?.name ?? id
 const standing = (room: Room) => room.motions.find(m => m.status === 'open' || m.status === 'voting')
 const thread = (room: Room, motion: Motion) => room.entries.filter(e => e.kind === 'say' && e.motion === motion.id && e.by !== 'facilitator')
-const guidance = (room: Room) => room.entries.filter(e => e.kind === 'guide').slice(-5).map(e => e.text)
+const guidance = (room: Room) => room.entries.filter(e => e.kind === 'guide').slice(-12).map(e => e.text)
 const notes = (room: Room) => room.notebook.slice(-40).map(n => ({ by: nameOf(room, n.by), text: n.text, label: n.label, source: n.source || 'none given' }))
 const questions = (room: Room, topic: Topic) => submissions(room).filter(q => topic.concerns.includes(q.id)).map(q => `${nameOf(room, q.by)}: ${q.question}`)
 const quoted = (room: Room, said: Entry[]) => said.map(e => ({
@@ -48,7 +48,7 @@ const quoted = (room: Room, said: Entry[]) => said.map(e => ({
   text: e.text,
 }))
 // A revision answers what was said about the wording before it, so a topic is always shown whole.
-const discussed = (room: Room, topic: string) => quoted(room, room.entries.filter(e => (e.kind === 'say' || e.kind === 'floor') && e.topic === topic))
+const discussed = (room: Room, topic: string) => quoted(room, room.entries.filter(e => (e.kind === 'say' || e.kind === 'floor' || e.kind === 'reopen') && e.topic === topic))
 const wording = ({ id, text, rationale, evidence, kind }: Motion, by: string) => ({ id, ...(kind === 'counter' && { kind }), by, text, rationale, evidence })
 const settled = (room: Room) => (room.topics ?? []).filter(t => t.status !== 'open').map(t => ({ topic: t.title, status: t.status, text: t.outcome }))
 
@@ -74,13 +74,17 @@ const calls: Record<Stage, string> = {
 
 function brief(room: Room, seat: Member, stage: Stage, floorNote?: string) {
   const topic = currentTopic(room), motion = standing(room)
+  const spec = topic ? effectiveTopicSpec(room, topic) : undefined
   const debate = normalizeDebateConfig(room.debate)
+  const mustRepair = Boolean(motion && motion.status === 'open'
+    && pendingCorrections(room, motion).some(e => e.by === motion.author || e.by === 'facilitator' || e.by === 'user'))
+  const revisionLimit = mustRepair ? debate.maxRevisions + 1 : debate.maxRevisions
   return JSON.stringify({
     room: room.id, title: room.title, goal: room.goal, requiredOutputs: room.outputs, ...(room.project && { folder: room.project }),
     debatePolicy: {
       posture: debate.posture,
       votingRule: votingRuleText(debate.votingThreshold),
-      revisionsRemaining: topic ? Math.max(0, debate.maxRevisions - topicRevisions(room, topic.id)) : debate.maxRevisions,
+      revisionsRemaining: topic ? Math.max(0, revisionLimit - topicRevisions(room, topic.id)) : debate.maxRevisions,
       floorRoundsRemaining: topic ? Math.max(0, debate.discussionRounds - topicFloorRounds(room, topic.id)) : debate.discussionRounds,
       counterProposals: debate.counterProposals,
       ...(debate.steeringNote ? { steeringNote: debate.steeringNote } : {}),
@@ -89,8 +93,18 @@ function brief(room: Room, seat: Member, stage: Stage, floorNote?: string) {
     colleagues: room.members.filter(m => m.id !== seat.id).map(m => ({ id: m.id, name: m.name, role: m.role })),
     guidance: guidance(room), reportOnly: room.reportOnly,
     ...(floorNote ? { floorPrompt: floorNote } : {}),
-    ...(stage !== 'join' && topic && {
-      topic: { id: topic.id, title: topic.title, decide: topic.summary, format: topic.format, questions: questions(room, topic) },
+    ...(stage !== 'join' && topic && spec && {
+      topic: {
+        id: topic.id,
+        title: topic.title,
+        decide: topic.summary,
+        format: spec.requiredKind ?? topic.format,
+        ...(spec.channel ? { channel: spec.channel } : {}),
+        ...(spec.needsWording ? { exactWordingRequired: true } : {}),
+        ...(spec.adviceOnly ? { adviceOnly: true } : {}),
+        ...(spec.needsTiming ? { timingRequired: true } : {}),
+        questions: questions(room, topic),
+      },
       alreadySettled: settled(room), notebook: notes(room),
     }),
     // Each agent keeps its own chat, so the openings it read on the first topic need no repeat.
@@ -207,10 +221,18 @@ export function readAgenda(room: Room, text: string, last: boolean) {
     if (!assignment && !last) throw Error('Missing assignment for ' + id)
     const lead = room.members.find(m => m.id === assignment?.owner)
     if (!lead && !last) throw Error('Use an exact agent ID for ' + id)
-    const format: Topic['format'] = ['conversation', 'decision', 'finding'].includes(assignment?.format) ? assignment.format : undefined
+    const rawFormat: Topic['format'] = ['conversation', 'message', 'decision', 'advice', 'finding'].includes(assignment?.format) ? assignment.format : undefined
+    const rawChannel = typeof assignment?.channel === 'string' && assignment.channel.trim() ? assignment.channel.trim().slice(0, 80) : undefined
     const concerns = [id]
     for (const ref of assignment?.covers ?? []) if (remaining.delete(ref)) concerns.push(ref)
-    return { title: question, summary: question, owner: (lead ?? room.members[i % room.members.length]!).id, concerns, format }
+    const provisional: Topic = {
+      id: 'T' + (i + 1), title: question, summary: question, owner: (lead ?? room.members[i % room.members.length]!).id,
+      concerns, status: 'open', ...(rawFormat && { format: rawFormat }), ...(rawChannel && { channel: rawChannel }),
+    }
+    const spec = effectiveTopicSpec(room, provisional)
+    const format = spec.requiredKind ?? rawFormat
+    const channel = spec.channel ?? rawChannel
+    return { title: question, summary: question, owner: provisional.owner, concerns, ...(format ? { format } : {}), ...(channel ? { channel } : {}) }
   })
   // Keep unassigned concerns available for scrutiny without creating extra business.
   if (agenda.length) agenda[0]!.concerns.push(...remaining)
@@ -269,7 +291,9 @@ function resolveCounterSpeaker(room: Room, authorId: string, requested: unknown,
 }
 
 function pickCounterAuthorAfterRejection(room: Room, topicId: string, motion: Motion): Member | undefined {
-  const pitched = room.entries.findLast(e => e.kind === 'floor' && e.topic === topicId && e.floorKind === 'counter-pitch')?.speakers?.[0]
+  const start = topicTrackStart(room, topicId)
+  const trackEntries = room.entries.slice(start + 1)
+  const pitched = trackEntries.findLast(e => e.kind === 'floor' && e.topic === topicId && e.floorKind === 'counter-pitch')?.speakers?.[0]
   if (pitched && pitched !== motion.author) {
     const found = room.members.find(m => m.id === pitched)
     if (found) return found
@@ -279,7 +303,7 @@ function pickCounterAuthorAfterRejection(room: Room, topicId: string, motion: Mo
     const found = room.members.find(m => m.id === noVoter)
     if (found) return found
   }
-  const challenger = room.entries.find(e => e.kind === 'say' && e.topic === topicId && e.by !== motion.author && (e.objection || e.stance === 'object' || e.stance === 'challenge'))?.by
+  const challenger = trackEntries.find(e => e.kind === 'say' && e.topic === topicId && e.by !== motion.author && (e.objection || e.stance === 'object' || e.stance === 'challenge'))?.by
   if (challenger) return room.members.find(m => m.id === challenger)
   return undefined
 }
@@ -331,8 +355,15 @@ async function consultModeration(
 ): Promise<ModerationDecision> {
   const now = meeting.get()
   const author = now.members.find(m => m.id === motion.author)!
+  const spec = effectiveTopicSpec(now, topic)
   return consult(meeting, 'moderate', 'Weighing the debate', {
-    goal: now.goal, requiredOutputs: now.outputs, questions: questions(now, topic), format: topic.format,
+    goal: now.goal, requiredOutputs: now.outputs, questions: questions(now, topic),
+    format: spec.requiredKind ?? topic.format,
+    ...(spec.channel ? { channel: spec.channel } : {}),
+    exactWordingRequired: spec.needsWording,
+    adviceOnly: spec.adviceOnly,
+    ...(spec.needsTiming ? { timingRequired: true } : {}),
+    guidanceAfterProposal: guidesAfterMotion(now, motion).map(e => e.text),
     topic: topic.title,
     availableActions,
     rubberStampTrigger,
@@ -389,19 +420,21 @@ async function debate(meeting: Meeting, topic: Topic, motion: Motion) {
     const lastPeerIdx = replies.findLastIndex(e => e.by !== author.id)
     const lastAuthorIdx = replies.findLastIndex(e => e.by === author.id)
     const authorNeedsReply = lastPeerIdx >= 0 && lastAuthorIdx < lastPeerIdx
-    const alreadyRubberChecked = now.entries.some(e => e.kind === 'floor' && e.topic === topic.id && e.floorKind === 'rubber-stamp')
-    const alreadyCounterPitched = now.entries.some(e => e.kind === 'floor' && e.topic === topic.id && e.floorKind === 'counter-pitch')
+    const trackEntries = now.entries.slice(topicTrackStart(now, topic.id) + 1)
+    const alreadyRubberChecked = trackEntries.some(e => e.kind === 'floor' && e.topic === topic.id && e.floorKind === 'rubber-stamp')
+    const alreadyCounterPitched = trackEntries.some(e => e.kind === 'floor' && e.topic === topic.id && e.floorKind === 'counter-pitch')
 
-    // An accepted change is not a defense. Never ballot the old wording just
-    // because the floor or revision budget ran out. Give one direct repair turn.
+    // An accepted change, facilitator gap, or channel-changing user guidance is not a defense.
+    // Never ballot outdated wording; allow at most one bounded repair revision beyond maxRevisions.
     const issues = pendingCorrections(now, motion)
     if (issues.length) {
-      const needsRevision = issues.some(e => e.by === author.id || e.by === 'facilitator')
-      if (!needsRevision || revUsed < cfg.maxRevisions) {
+      const needsRevision = issues.some(e => e.by === author.id || e.by === 'facilitator' || e.by === 'user')
+      const revisionLimit = needsRevision ? cfg.maxRevisions + 1 : cfg.maxRevisions
+      if (!needsRevision || revUsed < revisionLimit) {
         const before = now.entries.length
         await ask(meeting, author, 'respond', `Answer corrections: ${topic.title}`,
           latest => !open(latest) || latest.entries.slice(before).some(e => e.kind === 'say' && e.by === author.id && e.motion === motion.id),
-          needsRevision ? 'Revise the actual ballot now to supply the missing answer or conceded change. A defense alone cannot fix it.' :
+          needsRevision ? 'Revise the actual ballot now to supply the missing usable artifact, latest channel wording, or conceded change. A defense alone cannot fix it.' :
             'Revise or rebut each flagged correction directly with stance support, replyTo its ID and cite evidence.')
       }
       const latest = get()
@@ -430,9 +463,14 @@ async function debate(meeting: Meeting, topic: Topic, motion: Motion) {
 
     const rubberStampTrigger = cfg.rubberStampCheck === 'when-unanimous' && !alreadyRubberChecked && floorUsed === 0 && !hasPushback && canFloor
     const canCounterPitch = cfg.counterProposals === 'open' && !topic.counterUsed && !alreadyCounterPitched && canFloor && hasPushback
+    const spec = effectiveTopicSpec(now, topic)
+    const requiresCompletenessAudit = now.entries.some(e => e.kind === 'guide')
+      || spec.needsWording
+      || spec.medium !== undefined
+      || cfg.facilitatorActivism !== 'light'
 
-    // Preserve fast-exit when light activism has no pushback and no anti-rubber-stamp check.
-    if (!hasPushback && cfg.facilitatorActivism === 'light' && !rubberStampTrigger) {
+    // Preserve fast-exit only when light activism has no pushback, no rubber-stamp check, and no wording/channel/guidance audit need.
+    if (!hasPushback && cfg.facilitatorActivism === 'light' && !rubberStampTrigger && !requiresCompletenessAudit) {
       return system({ type: 'facilitator_call_vote', motion: motion.id, text: 'No objections. Voting is open.' })
     }
 
@@ -445,7 +483,7 @@ async function debate(meeting: Meeting, topic: Topic, motion: Motion) {
     if (canFloor) availableActions.unshift('open_floor')
     if (canCounterPitch) availableActions.push('invite_counter')
 
-    if (cfg.facilitatorActivism !== 'light') availableActions.push('incomplete')
+    if (requiresCompletenessAudit || availableActions.length > 1) availableActions.push('incomplete')
     if (availableActions.length === 1) {
       const note = hasPushback ? 'Both sides are on the record. Voting is open.' : 'No objections. Voting is open.'
       return system({ type: 'facilitator_call_vote', motion: motion.id, text: note })
@@ -669,6 +707,20 @@ export async function moderate(meeting: Meeting) {
   if (meeting.get().status === 'inviting') await gather(meeting)
   if (!meeting.get().topics?.length) await organize(meeting)
   for (;;) {
+    const current = meeting.get()
+    if (!standing(current)) {
+      const stale = findStaleSettledTopic(current)
+      if (stale) {
+        meeting.system({
+          type: 'facilitator_reopen_guidance',
+          topic: stale.topic.id,
+          format: stale.spec.requiredKind,
+          channel: stale.spec.channel,
+          text: `Reopened ${stale.topic.id} after user guidance: ${stale.reason}`,
+        })
+        continue
+      }
+    }
     const room = meeting.get(), topic = currentTopic(room), motion = standing(room)
     if (!topic) return conclude(meeting)
     if (!motion) await lead(meeting, topic)

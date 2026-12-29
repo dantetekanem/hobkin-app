@@ -6,8 +6,19 @@ export const line = (maxLength = 1200) => Type.String({ minLength: 1, maxLength,
 // The delivery is part of the ballot, not a writing assignment for the reporter.
 const action = { who: line(160), when: line(320), fallback: line(500) }
 export const deliverySchema = Type.Union([
-  object({ kind: Type.Literal('conversation'), answer: line(1000), reply: line(600), ...action }),
+  object({ kind: Type.Literal('conversation'), channel: Type.Optional(line(80)), answer: line(1000), reply: line(600), ...action }),
+  object({
+    kind: Type.Literal('message'),
+    channel: line(80),
+    subject: Type.Optional(line(200)),
+    answer: line(2000),
+    who: line(160),
+    when: Type.Optional(line(320)),
+    reply: Type.Optional(line(600)),
+    fallback: Type.Optional(line(500)),
+  }),
   object({ kind: Type.Literal('decision'), answer: line(1000), check: line(500), ...action }),
+  object({ kind: Type.Literal('advice'), answer: line(1500), avoid: line(600), check: line(500) }),
   object({ kind: Type.Literal('finding'), answer: line(1000), limit: line(500), check: line(500) }),
 ])
 export type Delivery = Static<typeof deliverySchema>

@@ -50,6 +50,10 @@ export interface Topic extends Grouping {
   outcome?: string
   evidence?: string[]
   format?: Delivery['kind']
+  /** Active communication channel for this topic when constrained by request or user guidance (e.g. text, email, phone). */
+  channel?: string
+  /** Number of times this topic was reopened after a channel/guidance change (bounded). */
+  reopenCount?: number
   /** True once a rejected topic has already been reopened for its single counter-proposal pass. */
   counterUsed?: boolean
 }
@@ -94,6 +98,8 @@ export interface Motion {
   rationale: string
   /** Included verbatim in text before any peer reads or votes on the motion. */
   delivery?: Delivery
+  /** Set when a previously settled motion was superseded by a later user channel/guidance change. */
+  supersededReason?: string
   evidence: string[]
   challenger: string
   topic?: string
@@ -162,10 +168,11 @@ export type SystemAction =
   | { type: 'log'; text: string; agent?: string; working?: boolean }
   | { type: 'verify'; text: string; source: string }
   /** The Facilitator keeps order in a room that uses tools. It never proposes, objects or votes. */
-  | { type: 'facilitator_organize'; topics: (Grouping & { summary: string; format?: Delivery['kind'] })[] }
+  | { type: 'facilitator_organize'; topics: (Grouping & { summary: string; format?: Delivery['kind']; channel?: string })[] }
   | { type: 'facilitator_note'; text: string; topic?: string; motion?: string; correction?: boolean }
   | { type: 'facilitator_floor'; topic: string; motion: string; speakers: string[]; floorKind: 'clash' | 'rubber-stamp' | 'counter-pitch'; text: string }
   | { type: 'facilitator_reopen_counter'; topic: string; owner: string; text: string }
+  | { type: 'facilitator_reopen_guidance'; topic: string; format?: Delivery['kind']; channel?: string; text: string }
   | { type: 'facilitator_call_vote'; motion: string; text: string }
   /** Counts the ballots in hand when an agent never cast one. A missing ballot is not a yes. */
   | { type: 'facilitator_close_vote'; motion: string }
@@ -247,7 +254,7 @@ export interface Screen {
 
 /** Ballots stay secret until the vote settles. A room that uses tools can settle one with a ballot missing. */
 export const counted = (room: Room, motion: Motion) => motion.votes.length === room.members.length ||
-  room.tools === true && (motion.status === 'approved' || motion.status === 'rejected')
+  room.tools === true && (motion.status === 'approved' || motion.status === 'rejected' || Boolean(motion.supersededReason && motion.votes.length))
 
 /** Derive labels without rewriting the archive. Legacy links to approvals start independent proposals. */
 export function proposalLabels(motions: readonly Motion[]) {
