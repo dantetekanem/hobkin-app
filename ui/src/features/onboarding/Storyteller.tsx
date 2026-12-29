@@ -1089,7 +1089,7 @@ export function Storyteller() {
   const mood = faceFor(beat.mood, { leaving, signingIn, busy })
   const storyShows = talking && !leaving
   // Skip setup waits for Pi and a model account. It sits alone in the corner, so its coming moves nothing.
-  const canSkip = skipShows(answers, facts) && !(tale.at === 'launcher' && busy)
+  const canSkip = skipShows(answers, facts) && !(busy && (tale.at === 'launcher' || tale.at === 'needs'))
   const launcherButton = liveHost && !signingIn && offersLauncher(tale.at, facts) ? (
     <Button variant="ghost" size="lg" className="px-3.5" onClick={() => { if (currentStep()) tell('open-launcher', facts) }}>
       {pi?.launcher ? 'Change company command' : 'Use a company command'}

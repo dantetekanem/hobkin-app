@@ -208,6 +208,15 @@ test("gh: its web sign-in runs without a terminal, and the window gets GitHub's 
   assert.deepEqual(await all.wait('gh', attempt), await ended)
 })
 
+test('gh exiting successfully before showing a device code cannot confirm an account to the window', async () => {
+  const { signIns: all, started } = signIns()
+  const result = failureOf(all.start('gh'))
+  await settled()
+  started[0]!.child.end(0)
+  const error = await result
+  assert.match(error.message, /no sign-in code/i)
+})
+
 test('once gh signs in, git is set to use that sign-in, and a failure there is said without undoing the sign-in', async () => {
   const signedIn = async (afterwards?: { stderr: string }) => {
     const { started, ranAfter, signIns: all } = signIns(undefined, { afterwards })
@@ -231,7 +240,7 @@ test('once gh signs in, git is set to use that sign-in, and a failure there is s
 
   const failed = await signedIn({ stderr: 'failed to set up git credential helper: git: command not found\n' })
   assert.equal(failed.end.signedIn, true, 'the sign-in stands')
-  assert.match(failed.end.message ?? '', /^gh is signed in, but git could not be set to use it\./)
+  assert.match(failed.end.message ?? '', /^Git could not be set to use this GitHub account\./)
   assert.match(failed.end.message ?? '', /git: command not found/)
 
   // A sign-in that did not go through sets nothing up.

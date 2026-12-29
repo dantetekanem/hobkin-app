@@ -19,10 +19,10 @@ Start from the output of `hobkin setup --home /supplied/root`. It only reads, so
 Take the rows under Needed that say `missing`, from the top, and give the `Fix` line as printed. Some need more than that line:
 
 - Pi: checks and work mode start the `pi` on the PATH, and the main chat runs on Hobkin's own copy, so both must match the pinned version. Pi's installer always takes the latest, so use the npm command, which names the version. If `pi --version` still shows another version, an earlier install comes first on the PATH, and `curl -fsSL https://pi.dev/install.sh | sh` offers Uninstall Pi.
-- gh: ask first whether their projects are on GitHub. A project on another host works without it. By default finished work stays a local branch, and for PRs agents use that host's own CLI, such as `glab` for GitLab. Hobkin then sees the project's branches but not its PRs.
+- gh: ask first whether the user's projects are on GitHub. For GitHub, use the GitHub CLI row in Hobkin setup. The user chooses Install & sign in or Sign in and approves the code on GitHub. Only a verified account is ready. If the check fails, use Look again. A project on another host works without it. By default finished work stays a local branch, and for PRs agents use that host's own CLI, such as `glab` for GitLab. Hobkin then sees the project's branches but not its PRs.
 - Models: to change the model for chat or checks, use the settings tool. A lighter model for checks costs less, and each routine can have its own.
 
-Anything that asks questions or opens a browser, such as `gh auth login`, is for the user to run in a terminal of their own.
+Leave browser approvals and interactive prompts to the user. Never ask for a sign-in code in chat.
 
 Then cover the rows under Optional with a `To add` or `Next` line, in one message: what each adds, in a line, and which they want. Hobkin works without all of them.
 

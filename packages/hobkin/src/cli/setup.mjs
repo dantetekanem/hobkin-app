@@ -56,7 +56,9 @@ export const askWith = exec => async (command, args, options) => {
   try {
     return { text: String(await exec(command, args, options)) };
   } catch (error) {
-    return { failed: true, absent: error.code === 'ENOENT' };
+    // Preserve only the reason needed to offer sign-in, never the program's diagnostic or credentials.
+    const unauthorized = error?.code === 4 || /\bHTTP 401\b|\bBad credentials\b/i.test(error?.stderr || error?.message || '');
+    return { failed: true, absent: error?.code === 'ENOENT', unauthorized };
   }
 };
 
@@ -207,26 +209,31 @@ async function hobkinRow(ask) {
   );
 }
 
-/** gh in facts: installed, and signed in as `gh auth status` says. That call reaches GitHub. */
-export async function ghState(ask) {
-  const answer = await ask('gh', ['auth', 'status']);
-  return { installed: !answer.absent, signedIn: !answer.failed };
+/** Use Change Review's account read. Only a rejected login warrants sign-in; a failed check is unknown. */
+export async function ghState(ask, file = 'gh') {
+  const answer = await ask(file, ['api', '--hostname', 'github.com', 'user']);
+  if (answer.absent) return { installed: false, signedIn: false };
+  if (answer.unauthorized) return { installed: true, signedIn: false };
+  if (!answer.failed) {
+    try {
+      const login = JSON.parse(answer.text)?.login;
+      if (typeof login === 'string' && login.trim()) return { installed: true, signedIn: true };
+    } catch {
+      // A successful exit without an account is not confirmation.
+    }
+  }
+  return { installed: true, signedIn: null };
 }
 
 async function ghRow(ask) {
   const { installed, signedIn } = await ghState(ask);
 
   if (!installed) {
-    return missing('gh', `Not installed. ${GH_USE}`, 'Install it from https://cli.github.com, then run `gh auth login`.');
+    return missing('gh', `Not installed. ${GH_USE}`, 'Use Install & sign in during Hobkin setup, or install from https://cli.github.com and run `gh auth login --hostname github.com`.');
   }
 
-  if (!signedIn) {
-    return missing(
-      'gh',
-      `\`gh auth status\` says you are not signed in, or it could not reach GitHub. ${GH_USE}`,
-      'Run `gh auth login`.',
-    );
-  }
+  if (signedIn === null) return missing('gh', `Could not verify the github.com account. ${GH_USE}`, 'Check the connection and try again.');
+  if (!signedIn) return missing('gh', `Not signed in to github.com. ${GH_USE}`, 'Sign in during Hobkin setup or run `gh auth login --hostname github.com`.');
 
   return ready('gh', `Signed in. ${GH_USE}`);
 }

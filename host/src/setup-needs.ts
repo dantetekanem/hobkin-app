@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { findQmd, toolCommand } from 'hobkin/src/cli/qmd-command.mjs'
 import { homedir } from 'node:os'
 import { dirname } from 'node:path'
-import { askWith, gitState, type Ask, type Asked } from 'hobkin/src/cli/setup.mjs'
+import { askWith, ghState, gitState, type Ask, type Asked } from 'hobkin/src/cli/setup.mjs'
 import { ANTIGRAVITY_INSTALL_URL, type AntigravitySettings, type AntigravityStatus } from '#shared/protocol/antigravity.ts'
 import type { ClaudeCodeSettings, ClaudeCodeStatus } from '#shared/protocol/claude-code.ts'
 import type { AntigravityTiers } from '#shared/tiers/antigravity.ts'
@@ -22,11 +22,11 @@ import { QMD_VERSION } from './setup/programs.ts'
 /**
  * The setup's review of everything hobkin needs on this Mac (025-onboarding): one row each, with what needs it,
  * whether it was found, its version, and how to fix it. Every read runs at once and only reads: programs are asked
- * about themselves, and only `gh auth status` reaches the network. Check github.com specifically, the account used
+ * about themselves, and only the GitHub account check reaches the network. Check github.com specifically, the account used
  * by Change Review. git follows `hobkin setup` so the Mac's /usr/bin/git stand-in is never run.
  */
 
-/** The longest one program may take. `gh auth status` waits on GitHub. */
+/** The longest one program may take. `gh api` waits on GitHub. */
 const PROGRAM_MS = 10_000
 /** The longest a reader handed in may take. Pi's own read runs programs of its own and may ask the login shell too. */
 const READER_MS = 20_000
@@ -129,8 +129,8 @@ type Need = Pick<SetupNeed, 'id' | 'group' | 'name' | 'neededBy'>
 const NODE: Need = { id: 'node', group: 'run', name: 'Node', neededBy: 'Pi runs on it' }
 const PI: Need = { id: 'pi', group: 'run', name: 'Pi', neededBy: 'The chat, agents and checks' }
 const SIGN_IN: Need = { id: 'sign-in', group: 'run', name: 'Model sign-in', neededBy: 'Every model hobkin runs' }
-const GIT: Need = { id: 'git', group: 'code', name: 'git', neededBy: 'Work and Change Review' }
-const GH: Need = { id: 'gh', group: 'code', name: 'GitHub CLI', neededBy: 'Pull requests in Work and Review' }
+const GIT: Need = { id: 'git', group: 'code', name: 'git', neededBy: 'Local repositories and file changes' }
+const GH: Need = { id: 'gh', group: 'code', name: 'GitHub CLI', neededBy: 'GitHub pull requests' }
 const TLA: Need = { id: 'tla', group: 'features', name: 'TLA+ tools', neededBy: 'Checks of state machine models' }
 const SEARCH: Need = { id: 'agentic-search', group: 'features', name: 'agentic-search', neededBy: "Change Review's search facts" }
 const CLAUDE: Need = { id: 'claude', group: 'features', name: 'Claude Code', neededBy: 'Agents set to run on it' }
@@ -140,8 +140,8 @@ const QMD: Need = { id: 'qmd', group: 'optional', name: 'qmd', neededBy: 'Memory
 /** What each press installs, and from where, in the words its row shows. */
 const SAYS = {
   git: "Installs Apple's Command Line Tools, which bring git. Not the Xcode app.",
-  gh: `Installs GitHub's own gh ${GH_VERSION}, from GitHub, into hobkin's folder.`,
-  ghSignIn: 'Signs gh in to your GitHub account in the browser, with a one-time code, and sets git to use that sign-in.',
+  gh: `Installs gh ${GH_VERSION} from GitHub in Hobkin’s folder.`,
+  ghSignIn: 'Sign in with a one-time code. Hobkin sets git to use that sign-in for github.com over HTTPS.',
   claude: "Installs Claude Code with Anthropic's own installer, from claude.ai.",
   claudeSignIn: 'Signs Claude Code in to your Claude account in the browser.',
   qmd: `Installs qmd ${QMD_VERSION} from npm. It downloads its search model on first use.`,
@@ -312,12 +312,13 @@ async function gitNeed(ask: Ask, which: (name: string) => string | null, platfor
 async function ghNeed(file: string | null, ask: Ask, presses: Presses, home: string, lines?: Lines): Promise<SetupNeed> {
   const install = () => missing(GH, 'Not installed', installOr(presses, 'gh', SAYS.gh, ghByHand(lines)))
   if (!file) return install()
-  const [status, versionSaid] = await Promise.all([ask(file, ['auth', 'status', '--hostname', 'github.com']), ask(file, ['--version'])])
-  if (status.absent) return install()
+  const [account, versionSaid] = await Promise.all([ghState(ask, file), ask(file, ['--version'])])
+  if (!account.installed) return install()
   const version = versionOf(versionSaid)
-  if (!status.failed) return found(GH, version)
+  if (account.signedIn) return found(GH, version)
+  if (account.signedIn === null) return { ...GH, found: false, version, problem: 'Could not verify GitHub. Press Look again.', fix: null }
   const login = `${pathForLine(file, home)} auth login --hostname github.com`
-  return missing(GH, 'Not signed in, or GitHub did not answer', signInOr(presses, 'gh', SAYS.ghSignIn, login), version)
+  return missing(GH, 'Not signed in', signInOr(presses, 'gh', SAYS.ghSignIn, login), version)
 }
 
 function tlaNeed(tools: ProofTools | null, supportsTlaps: boolean): SetupNeed {

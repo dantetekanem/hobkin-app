@@ -25,7 +25,7 @@ const installed = {
   'pi --no-approve --list-models': modelTable,
   'git --version': 'git version 2.50.1 (Apple Git-155)\n',
   'hobkin --help': 'Hobkin\nUsage: hobkin [command] [options]\n',
-  'gh auth status': 'github.com\n  Logged in to github.com account someone\n',
+  'gh api --hostname github.com user': '{"login":"someone"}\n',
   'qmd --version': 'qmd 2.1.0\n',
 };
 
@@ -109,7 +109,7 @@ test('a ready machine reads as ok, and setup only asks tools about themselves', 
   assert.ok(optionalRows.every(row => row.group === 'optional'));
   assert.ok(rows.slice(0, -2).every(row => row.group === 'needed'));
   assert.deepEqual(calls.toSorted(), [
-    'gh auth status',
+    'gh api --hostname github.com user',
     'git --version',
     'hobkin --help',
     'pi --no-approve --list-models',
@@ -236,8 +236,11 @@ test('the git and gh probes answer in facts, for the app\'s own setup to word', 
   assert.deepEqual(await gitState(askOf({ 'xcode-select -p': broken }), { which: () => '/usr/bin/git', platform: 'darwin' }), { found: false, why: 'no-tools' });
 
   assert.deepEqual(await ghState(askOf()), { installed: true, signedIn: true });
-  assert.deepEqual(await ghState(askOf({ 'gh auth status': broken })), { installed: true, signedIn: false });
-  assert.deepEqual(await ghState(askOf({ 'gh auth status': absent })), { installed: false, signedIn: false });
+  const api = 'gh api --hostname github.com user';
+  assert.deepEqual(await ghState(askOf({ [api]: broken })), { installed: true, signedIn: null });
+  assert.deepEqual(await ghState(askOf({ [api]: absent })), { installed: false, signedIn: false });
+  assert.deepEqual(await ghState(askOf({ [api]: Object.assign(Error('Sign in'), { code: 4 }) })), { installed: true, signedIn: false });
+  assert.deepEqual(await ghState(askOf({ [api]: '{"login":null}' })), { installed: true, signedIn: null });
 });
 
 test('the hobkin command: agents need it on their path', async t => {
@@ -254,11 +257,15 @@ test('gh: signed in, signed out or not installed, and it says other hosts work w
   const ready = (await checks(root)).gh;
   assert.equal(ready.state, 'ok');
 
-  const signedOut = (await checks(root, { tools: { 'gh auth status': broken } })).gh;
+  const api = 'gh api --hostname github.com user';
+  const offline = (await checks(root, { tools: { [api]: broken } })).gh;
+  assert.equal(offline.state, 'missing');
+  assert.doesNotMatch(offline.fix, /auth login/);
+  const signedOut = (await checks(root, { tools: { [api]: Object.assign(Error('HTTP 401'), { code: 1 }) } })).gh;
   assert.equal(signedOut.state, 'missing');
   assert.match(signedOut.fix, /gh auth login/);
 
-  const notThere = (await checks(root, { tools: { 'gh auth status': absent } })).gh;
+  const notThere = (await checks(root, { tools: { [api]: absent } })).gh;
   assert.equal(notThere.state, 'missing');
   assert.match(notThere.fix, /cli\.github\.com/);
 

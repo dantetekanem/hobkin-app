@@ -97,8 +97,8 @@ function said(mac: Mac, file: string, args: readonly string[]): string | null {
       return file === APPLE_GIT ? null : 'git version 2.39.5 (Apple Git-154)\n'
     case 'gh --version':
       return `gh version ${GH_VERSION}\n`
-    case 'gh auth status --hostname github.com':
-      return mac.gh === 'signed-in' ? 'github.com\n  Logged in to github.com\n' : null
+    case 'gh api --hostname github.com user':
+      return mac.gh === 'signed-in' ? '{"login":"simulated"}\n' : null
     case 'agentic-search --version':
       return `${versionOf('pi-agentic-search')}\n`
     case 'qmd --version':
@@ -197,7 +197,7 @@ export function simulatedNewMac({ root, real = false, delay = aMoment }: Simulat
     // A program that is there and fails exits with a code, as execFile says, which is not a missing program.
     if (words === null) {
       const failed = Error(`${basename(file)} ${args.join(' ')} failed.`)
-      throw Object.assign(failed, { code: 1 })
+      throw Object.assign(failed, { code: basename(file) === 'gh' && args[0] === 'api' ? 4 : 1 })
     }
     return words
   }

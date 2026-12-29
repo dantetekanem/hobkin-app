@@ -79,12 +79,163 @@ const { NeedsReview } = await import('../src/features/onboarding/NeedsReview.tsx
 
 const settled = () => new Promise((resolve) => setImmediate(resolve))
 
-test('first setup leaves GitHub for Check this Mac without losing other tools', async () => {
+const GH_IN: SetupNeed = { ...GH_OUT, found: true, problem: null, fix: null }
+const GH_PROMPT: ProgramSignIn = { attempt: 'login', name: 'gh', code: 'AB12-CD34', pastes: false, url: 'https://github.com/login/device' }
+const GH_CHECK = 'setup.needs {"only":"gh"}'
+
+test('first setup offers GitHub separately from git and can continue without installing anything', async () => {
   const { view, text } = await review(() => [GIT, GH], {}, true)
   try {
-    assert.match(text(), /git/i)
-    assert.doesNotMatch(text(), /GitHub/)
+    assert.match(text(), /git/)
+    assert.match(text(), /GitHub CLI/)
+    assert.ok(presses.Install && presses['Install & sign in'])
+    assert.deepEqual(asked, ['setup.needs'])
   } finally { await view.unmount() }
+})
+
+test('first setup takes a fresh Mac through GitHub approval and holds Go on until the account check finishes', async () => {
+  const { NeedsPanel } = await import('../src/features/onboarding/NeedsPanel.tsx')
+  const login = Promise.withResolvers<ProgramSignInEnd>()
+  const verification = Promise.withResolvers<{ needs: SetupNeed[] }>()
+  const busy: boolean[] = []
+  asked.length = opened.length = 0
+  presses = {}
+  let continued = false
+  let installed = false
+  let verifying = false
+  host = {
+    'setup.needs': ({ only }) => {
+      if (only !== 'gh') return { needs: [GIT, GH] }
+      assert.ok(installed)
+      return verifying ? verification.promise : { needs: [GH_OUT] }
+    },
+    'setup.install-program': () => { installed = true; return { finished: true } },
+    'setup.sign-in-program': () => GH_PROMPT,
+    'setup.sign-in-program-wait': () => login.promise,
+  }
+  const view = await mountView(() => createElement(NeedsPanel, {
+    top: 50, still: true, onDone: () => { continued = true }, onBusy: value => busy.push(value),
+  }))
+  const text = () => String(view.container.textContent)
+  try {
+    assert.ok(presses['Go on'])
+    assert.deepEqual(asked, ['setup.needs'])
+    assert.ok(presses['Install & sign in'])
+    await view.change(presses['Install & sign in'])
+    assert.deepEqual(asked, ['setup.needs', 'setup.install-program {"name":"gh"}', GH_CHECK,
+      'setup.sign-in-program {"name":"gh"}', 'setup.sign-in-program-wait {"name":"gh","attempt":"login"}'])
+    assert.deepEqual(busy, [true])
+    assert.equal(presses['Go on'], undefined)
+    assert.match(text(), /AB12-CD34/)
+    assert.deepEqual(opened, [])
+    await view.change(presses['Open GitHub']!)
+    assert.deepEqual(opened, [GH_PROMPT.url])
+    verifying = true
+    await view.change(() => login.resolve({ signedIn: true, message: null }))
+    assert.equal(presses['Go on'], undefined)
+    assert.doesNotMatch(text(), /Signed in to GitHub|AB12-CD34/)
+    assert.match(text(), /Checking GitHub/)
+    await view.change(() => verification.resolve({ needs: [GH_IN] }))
+    assert.match(text(), /Signed in to GitHub/)
+    assert.ok(presses.Install, 'the git installer is still available')
+    assert.deepEqual(asked.slice(5), [GH_CHECK])
+    assert.deepEqual(busy, [true, false])
+    await view.change(presses['Go on']!)
+    assert.ok(continued)
+  } finally { await view.unmount() }
+})
+
+test('setup uses an existing GitHub account after installation and never starts sign-in on an uncertain check', async () => {
+  for (const account of [GH_IN, { ...GH_OUT, problem: 'Could not verify', fix: null }]) {
+    let installed = false
+    const { view, press, text } = await review(() => installed ? [account] : [GH], {
+      'setup.install-program': () => { installed = true; return { finished: true } },
+    }, true)
+    try {
+      await press('Install & sign in')
+      assert.deepEqual(asked, ['setup.needs', 'setup.install-program {"name":"gh"}', GH_CHECK])
+      assert.equal(text().includes('Signed in to GitHub'), account.found)
+      assert.ok(presses['Look again'], 'the early return releases the review')
+    } finally { await view.unmount() }
+  }
+})
+
+test('rechecking a connected account clears stale confirmation and recovers without another install', async () => {
+  let count = 0
+  const { view, press, text } = await review(() => {
+    if (++count === 2) throw Error('connection lost')
+    return [GH_IN, GIT]
+  }, {}, true)
+  try {
+    assert.match(text(), /Signed in to GitHub/)
+    await press('Look again')
+    assert.doesNotMatch(text(), /Signed in to GitHub/)
+    assert.match(text(), /connection lost/)
+    assert.ok(presses.Install, 'the separate git row is still usable')
+    await press('Look again')
+    assert.match(text(), /Signed in to GitHub/)
+    assert.deepEqual(asked, ['setup.needs', 'setup.needs', 'setup.needs'])
+  } finally { await view.unmount() }
+})
+
+test('disconnecting during installation never carries GitHub sign-in over to a new session', async () => {
+  const install = Promise.withResolvers<{ finished: boolean }>()
+  connect('missing')
+  const { view, press, text } = await review(() => [GH], {
+    'setup.install-program': () => install.promise,
+  }, true)
+  try {
+    await press('Install & sign in')
+    await view.change(() => publish(applyLink(client, 'lost')))
+    await view.change(() => connect('missing'))
+    await view.change(() => install.resolve({ finished: true }))
+    assert.deepEqual(asked, ['setup.needs', 'setup.install-program {"name":"gh"}', 'setup.needs'])
+    assert.match(text(), /GitHub CLI/)
+    assert.ok(presses['Install & sign in'])
+  } finally { await view.unmount(); client = initialHostState }
+})
+
+test('an installed CLI cannot pass on a successful sign-in message alone; setup offers another try without reinstalling', async () => {
+  const { view, press, text } = await review(() => [GH_OUT], {
+    'setup.sign-in-program': () => GH_PROMPT,
+    'setup.sign-in-program-wait': () => ({ signedIn: true, message: null }),
+  }, true)
+  try {
+    await press('Sign in')
+    assert.doesNotMatch(text(), /Signed in to GitHub/)
+    assert.ok(presses['Sign in'])
+    assert.deepEqual(asked, ['setup.needs', 'setup.sign-in-program {"name":"gh"}',
+      'setup.sign-in-program-wait {"name":"gh","attempt":"login"}', GH_CHECK])
+  } finally { await view.unmount() }
+})
+
+test('cancelling a GitHub sign-in in setup releases the story and ignores its late completion', async () => {
+  const login = Promise.withResolvers<ProgramSignInEnd>()
+  const { view, press, text } = await review(() => [GH_OUT], {
+    'setup.sign-in-program': () => GH_PROMPT,
+    'setup.sign-in-program-wait': () => login.promise,
+    'setup.sign-in-program-cancel': () => ({ ok: true }),
+  }, true)
+  try {
+    await press('Sign in')
+    await press('Cancel')
+    await view.change(() => login.resolve({ signedIn: true, message: null }))
+    assert.doesNotMatch(text(), /Signed in to GitHub|AB12-CD34/)
+    assert.ok(presses['Sign in'])
+    assert.deepEqual(asked.slice(3), ['setup.sign-in-program-cancel {"name":"gh","attempt":"login"}', GH_CHECK])
+  } finally { await view.unmount() }
+})
+
+test('leaving setup during the post-install check cannot start a sign-in later', async () => {
+  const checking = Promise.withResolvers<{ needs: SetupNeed[] }>()
+  const { view, press } = await review(() => [], {
+    'setup.needs': ({ only }) => only ? checking.promise : { needs: [GH] },
+    'setup.install-program': () => ({ finished: true }),
+  }, true)
+  try { await press('Install & sign in') } finally { await view.unmount() }
+  checking.resolve({ needs: [GH_OUT] })
+  await settled()
+  assert.deepEqual(asked, ['setup.needs', 'setup.install-program {"name":"gh"}', GH_CHECK])
 })
 
 async function review(needs: () => SetupNeed[], answers: typeof host, onboarding = false, only?: 'gh') {
@@ -205,25 +356,17 @@ test('Settings can install after skipping setup, shows failure and retries on a 
   } finally { await view.unmount(); client = initialHostState }
 })
 
-test('an install is a press, and only after it fails does the row offer the line to copy, until Look again', async () => {
+test('Check this Mac also keeps GitHub setup in the window after a failed install', async () => {
   const { view, text, press } = await review(() => [GH], {
-    'setup.install-program': () => {
-      throw Error('Nothing could be downloaded from GitHub, so nothing was installed.')
-    },
+    'setup.install-program': () => { throw Error('Nothing could be downloaded from GitHub, so nothing was installed.') },
   })
-  assert.doesNotMatch(text(), /cli\.github\.com/, 'no line to copy before a failure')
-  assert.match(text(), /Installs GitHub's own gh\./, 'the row says what the press installs')
-
-  await press('Install')
-  assert.deepEqual(asked, ['setup.needs', 'setup.install-program {"name":"gh"}', 'setup.needs'])
-  assert.match(text(), /nothing was installed/, 'the failure is said')
-  assert.match(text(), /cli\.github\.com/, 'the line to copy is the fallback after the failure')
-  assert.equal(presses.Install, undefined)
-
-  await press('Look again')
-  assert.doesNotMatch(text(), /cli\.github\.com/, 'Look again brings the press back')
-  assert.ok(presses.Install)
-  await view.unmount()
+  try {
+    assert.match(text(), /Installs GitHub's own gh\./, 'the row says what the press installs')
+    await press('Install & sign in')
+    assert.deepEqual(asked, ['setup.needs', 'setup.install-program {"name":"gh"}', GH_CHECK])
+    assert.match(text(), /nothing was installed/)
+    assert.ok(presses['Install & sign in'])
+  } finally { await view.unmount() }
 })
 
 test("git's press opens Apple's installer, and the row says to come back and press Look again", async () => {
@@ -255,7 +398,7 @@ test("gh's sign-in shows its one-time code, opens GitHub from a button, and read
     end({ signedIn: true, message: null })
     await settled()
   })
-  assert.deepEqual(asked.filter((line) => line === 'setup.needs').length, 2, 'it read the Mac again')
+  assert.deepEqual(asked.filter(line => line.startsWith('setup.needs')), ['setup.needs', GH_CHECK])
   assert.doesNotMatch(text(), /AB12-CD34/)
   await view.unmount()
 })
@@ -357,10 +500,10 @@ test('a gh sign-in that went through but could not set git up says so, and offer
 
   await press('Sign in')
   await view.change(async () => {
-    end({ signedIn: true, message: 'gh is signed in, but git could not be set to use it.\ngit: command not found' })
+    end({ signedIn: true, message: 'Git could not be set to use this GitHub account.\ngit: command not found' })
     await settled()
   })
-  assert.match(text(), /git could not be set to use it/)
+  assert.match(text(), /Git could not be set to use this GitHub account/)
   assert.doesNotMatch(text(), /gh auth login/, 'the sign-in stands, so there is nothing to copy for it')
   await view.unmount()
 })

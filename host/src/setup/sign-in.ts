@@ -53,7 +53,7 @@ const WAYS: Record<SignInProgram, SignInWay> = {
     onStderr: true,
     needsCode: true,
     pastes: false,
-    after: { args: ['auth', 'setup-git', '--hostname', 'github.com'], failed: 'gh is signed in, but git could not be set to use it.' },
+    after: { args: ['auth', 'setup-git', '--hostname', 'github.com'], failed: 'Git could not be set to use this GitHub account.' },
   },
   claude: { args: ['auth', 'login', '--claudeai'], sites: ['claude.ai', 'claude.com', 'anthropic.com'], onStderr: false, needsCode: false, pastes: true },
 }
@@ -165,7 +165,10 @@ export class ProgramSignIns {
       delete record.active
       clearTimeout(promptTimer)
       clearTimeout(signInTimer)
-      if (!shown) prompt.reject(signedIn ? new Unavailable(`${NAMES[name]} is signed in.`) : Error(why))
+      if (!shown) {
+        const ended = name === 'gh' ? 'GitHub returned no sign-in code.' : `${NAMES[name]} is signed in.`
+        prompt.reject(signedIn ? new Unavailable(ended) : Error(why))
+      }
       if (signedIn && way.after && this.running.get(name) === record) {
         const after = way.after
         void ran(this.options.run ?? realRun, file, after.args, AFTER_MS, env).then(

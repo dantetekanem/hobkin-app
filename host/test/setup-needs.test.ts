@@ -36,7 +36,7 @@ const PROGRAMS: Record<string, string> = {
 const PRINTS: Record<string, string> = {
   '/opt/homebrew/bin/git --version': 'git version 2.50.1\n',
   '/opt/homebrew/bin/gh --version': 'gh version 2.92.0 (2026-04-28)\n',
-  '/opt/homebrew/bin/gh auth status --hostname github.com': 'github.com\n  Logged in to github.com account someone\n',
+  '/opt/homebrew/bin/gh api --hostname github.com user': '{"login":"someone"}\n',
   '/Users/someone/Library/pnpm/bin/agentic-search --version': '0.8.0\n',
   '/opt/homebrew/bin/qmd --version': 'qmd 2.1.0\n',
 }
@@ -159,14 +159,14 @@ test('the review remedy finds Hobkin’s own gh once without reading other tools
     find: name => { found.push(name); return name === 'gh' ? file : null },
     userHome: '/fixture',
     presses: { install: () => true, signIn: () => true },
-    prints: { [file + ' auth status --hostname github.com']: failed(4), [file + ' --version']: 'gh version 2.105.0' },
+    prints: { [file + ' api --hostname github.com user']: failed(4), [file + ' --version']: 'gh version 2.105.0' },
   })
   let unrelated = 0
   const skip = () => { unrelated++; throw Error('unexpected unrelated read') }
   const { needs } = await setupNeedsHandlers({ ...options, pi: skip, models: skip, proofTools: skip, claude: skip, hex: skip })['setup.needs']!({ only: 'gh' })
   assert.deepEqual(found, ['gh'])
   assert.equal(unrelated, 0)
-  assert.deepEqual(calls.toSorted(), [file + ' --version', file + ' auth status --hostname github.com'])
+  assert.deepEqual(calls.toSorted(), [file + ' --version', file + ' api --hostname github.com user'])
   assert.deepEqual(needs.map(n => n.id), ['gh'])
   const fix = needs[0]!.fix
   assert.ok(fix?.kind === 'sign-in-program' && fix.name === 'gh')
@@ -178,11 +178,36 @@ test('gh missing, or not signed in', async () => {
   assert.equal(absent.found, false)
   assert.deepEqual(absent.fix, { kind: 'command', command: 'brew install gh' })
 
-  const signedOut = (await review({ prints: { '/opt/homebrew/bin/gh auth status --hostname github.com': failed(1) } })).needs.gh!
+  const signedOut = (await review({ prints: { '/opt/homebrew/bin/gh api --hostname github.com user': failed(4) } })).needs.gh!
   assert.equal(signedOut.found, false)
   assert.match(signedOut.problem ?? '', /signed in/)
   assert.equal(signedOut.version, '2.92.0')
   assert.deepEqual(signedOut.fix, { kind: 'command', command: '/opt/homebrew/bin/gh auth login --hostname github.com' })
+})
+
+test('setup verifies the github.com account used for reviews, not a successful CLI status or install', async () => {
+  const api = '/opt/homebrew/bin/gh api --hostname github.com user'
+  const rejected = Object.assign(failed(1), { stderr: 'gh: Bad credentials (HTTP 401)' })
+  const signedOut = failed(4)
+  const verified = '{"login":"verified-user"}'
+  const forbidden = Object.assign(failed(1), { stderr: 'gh: Forbidden (HTTP 403)' })
+  for (const answer of [rejected, signedOut, forbidden, failed(1), '{"message":"not found"}', '{"login":" "}', 'not JSON', verified]) {
+    const { options, calls } = mac({
+      presses: { install: () => true, signIn: () => true },
+      prints: { [api]: answer, '/opt/homebrew/bin/gh auth status --hostname github.com': 'Logged in' },
+    })
+    const { needs: [github] } = await readSetupNeeds(options, 'gh')
+    assert.ok(github)
+    assert.deepEqual(calls.toSorted(), ['/opt/homebrew/bin/gh --version', api])
+    assert.equal(github.found, answer === verified)
+    assert.doesNotMatch(JSON.stringify(github), /verified-user|Bad credentials/)
+    if (answer === rejected || answer === signedOut) {
+      assert.equal(github.fix?.kind, 'sign-in-program')
+    } else if (!github.found) {
+      assert.equal(github.fix, null, 'an outage is not a reason to start a sign-in')
+      assert.match(github.problem ?? '', /look again/i)
+    }
+  }
 })
 
 test("what is missing offers the setup's own install where it has one, and otherwise a command to copy", async () => {
@@ -286,7 +311,7 @@ test("on a host that installs, git, gh, Claude Code and qmd are each a press tha
   // Installed and signed out: gh and Claude Code sign in on a press.
   const signedOut = (await review({
     presses,
-    prints: { '/opt/homebrew/bin/gh auth status --hostname github.com': failed(1) },
+    prints: { '/opt/homebrew/bin/gh api --hostname github.com user': failed(4) },
     claude: async () => ({ settings: { enabled: true }, status: claudeStatus({ signedIn: false }) }),
   })).needs
   const ghIn = press(signedOut.gh!)
