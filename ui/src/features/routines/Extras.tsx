@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useState } from 'react'
 import { Hob } from '@/avatar/Hob.tsx'
 import { Button } from '@/components/ui/button.tsx'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
 import { spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import { askForFirstRoutine, askForTemplate, askToFix, templateSuggestion, repairSuggestion } from './ask.ts'
@@ -165,7 +166,7 @@ export function Templates({ templates, walkable, onAsked }: { templates: Routine
       <div
         role="group"
         aria-label="Templates"
-        className="flex flex-wrap gap-2"
+        className="grid grid-cols-2 gap-2"
         onKeyDown={(event) => {
           const delta = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
           if (!delta) return
@@ -177,28 +178,33 @@ export function Templates({ templates, walkable, onAsked }: { templates: Routine
         }}
       >
         {templates.map((template, index) => (
-          <button
-            key={template.id}
-            type="button"
-            title={template.summary}
-            aria-label={`${template.title}, ${template.recurrence}. ${template.summary}`}
-            data-routine-definition="template" data-routine-definition-id={template.id} data-routine-definition-words={templateSuggestion(template)}
-            data-stop={walkable && index === current ? '' : undefined}
-            tabIndex={walkable && index === current ? 0 : -1}
-            onFocus={() => setCurrent(index)}
-            onClick={() => {
-              askForTemplate(template)
-              onAsked()
-            }}
-            className={cn(
-              'flex max-w-[19rem] flex-col items-start gap-0.5 rounded-2xl bg-surface px-3.5 py-2.5 text-left outline-none',
-              'transition-[background-color,transform,box-shadow] duration-[160ms] ease-out hover:bg-tone-1 active:scale-[0.98]',
-              'focus:bg-surface-2 focus:[box-shadow:inset_0_0_0_1.5px_var(--hb-focus)]',
-            )}
-          >
-            <span className="font-heading text-[14px] font-semibold">{template.title}</span>
-            <span className="text-[12px] text-muted-foreground">{template.recurrence}</span>
-          </button>
+          <Tooltip key={template.id}>
+            <TooltipTrigger
+              type="button"
+              aria-label={`${template.title}, ${template.recurrence}. ${template.summary}`}
+              data-routine-definition="template"
+              data-routine-definition-id={template.id}
+              data-routine-definition-words={templateSuggestion(template)}
+              data-stop={walkable && index === current ? '' : undefined}
+              tabIndex={walkable && index === current ? 0 : -1}
+              onFocus={() => setCurrent(index)}
+              onClick={() => {
+                askForTemplate(template)
+                onAsked()
+              }}
+              className={cn(
+                'flex h-11 min-w-0 items-center rounded-xl bg-surface px-3.5 text-left outline-none',
+                'transition-[background-color,transform,box-shadow] duration-[160ms] ease-out hover:bg-tone-1 active:scale-[0.98]',
+                'focus:bg-surface-2 focus:[box-shadow:inset_0_0_0_1.5px_var(--hb-focus)]',
+              )}
+            >
+              <span className="truncate font-heading text-[14px] font-semibold">{template.title}</span>
+            </TooltipTrigger>
+            <TooltipContent sideOffset={6} className="flex-col items-start gap-1 text-left leading-snug whitespace-normal [overflow-wrap:anywhere]">
+              <span>{template.summary}</span>
+              <span className="text-muted-foreground">{template.recurrence}</span>
+            </TooltipContent>
+          </Tooltip>
         ))}
       </div>
     </section>
