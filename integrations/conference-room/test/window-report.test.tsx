@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test'
 import type { ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { mountView } from '../../../ui/test/view-draws.ts'
-import type { Candidate, CreateRoom, Room, Screen } from '../contract.ts'
+import type { Candidate, CreateRoom, OwnerAction, Room, Screen } from '../contract.ts'
 import { ConferencePage } from '../window/ConferenceRoom.tsx'
 import type { Watch } from '../window/model.ts'
 import { agendaConcerns, coveringTopics, decisions, sources, topicProgress, topicQuestions, unresolved } from '../window/agenda.ts'
@@ -211,6 +211,26 @@ test('a report that arrives while the user watches waits for their press before 
     expect(page.container.querySelector('[data-lead="report"]')).not.toBeNull()
     expect(page.container.textContent).toContain('Ship in two stages, exactly.')
     expect(buttons(page).some(item => item.textContent.startsWith('Read the report'))).toBe(false)
+  })
+})
+
+test('the owner chooses between guidance and a new outcome; closed proposals list missing votes', async () => {
+  const room = fixture({ tools: true, status: 'live', report: undefined })
+  room.motions[0]!.votes.pop()
+  const actions: OwnerAction[] = []
+  await mounted(() => <RoomView room={room} connected back={() => {}} sendControl={async (_, action) => { actions.push(action) }}/>, async page => {
+    const write = (text: string) => page.change(() => {
+      const input = page.container.querySelector('textarea#cr-guide')!
+      const props = Object.entries(input).find(([key]) => key.startsWith('__reactProps$'))![1] as { onChange(event: object): void }
+      props.onChange({ currentTarget: { value: text } })
+    })
+    await write(' Test the fallback ')
+    await page.change(() => button(page, 'Guide').click())
+    await write(' Pick the rollout day ')
+    await page.change(() => button(page, 'Add outcome').click())
+    expect(actions).toEqual([{ type: 'guide', text: 'Test the fallback' }, { type: 'require', text: 'Pick the rollout day' }])
+    await page.change(() => button(page, 'Proposals').click())
+    expect(page.container.textContent).toContain('Missing ballot: Cy')
   })
 })
 

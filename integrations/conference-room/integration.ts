@@ -55,11 +55,12 @@ export default {
       args: object({ proposal: id }),
     },
     'conference-room.control': {
-      description: 'Guide, defer, change the duration, approve an extension or confirm a stop.', runs: 'host', privateWindow: true,
+      description: 'Guide the discussion, add a required outcome, defer, change the duration, approve an extension or confirm a stop.', runs: 'host', privateWindow: true,
       args: object({ room: id, action: Type.Union([
         object({ type: Type.Literal('cancel'), confirm: Type.Literal(true) }),
         object({ type: Type.Literal('extend'), minutes }), object({ type: Type.Literal('time'), minutes }),
-        object({ type: Type.Literal('guide'), text: line(2000) }), object({ type: Type.Literal('defer'), motion: id }),
+        object({ type: Type.Literal('guide'), text: line(2000) }), object({ type: Type.Literal('require'), text: line(400) }),
+        object({ type: Type.Literal('defer'), motion: id }),
       ]) }),
     },
   },

@@ -3,7 +3,7 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ConferenceAgents, ConferenceMember, ConferenceReportBrief, ConferenceTurnResult, HostPart } from '#host/integration-contract.ts'
-import type { CreateRoom, OwnerAction, Room, Screen } from '../contract.ts'
+import type { CreateRoom, Entry, OwnerAction, Room, Screen } from '../contract.ts'
 import type { DebateConfigPatch } from '../debate-config.ts'
 import host from '../host.ts'
 import manifest from '../integration.ts'
@@ -27,20 +27,21 @@ const members: ConferenceMember[] = ids.map((id, i) => ({
   id, name: ['Cost', 'Law', 'Maps', 'Plan'][i]!, project: '', engine: (['pi', 'claude', 'antigravity', 'claude'] as const)[i]!,
   model: 'test', effort: 'high', state: i ? 'waiting' : 'working', percent: 80, turns: 3,
 }))
-const input: CreateRoom = { title: 'Next year', goal: 'Choose a plan', project: '', minutes: 60, web: false, outputs: ['A shortlist', 'A timeline'],
+const input: CreateRoom = { title: 'Next year', goal: 'Choose a plan', project: '', minutes: 60, web: false, outputs: ['Eligibility', 'Shortlist', 'Timeline'],
   invites: ids.map(id => ({ id, role: `role of ${id}`, agenda: `agenda of ${id}` })) }
 const agenda = { topics: [
-  { title: 'Eligibility', owner: law, summary: 'Decide who can apply.', covers: ['C2'] },
-  { title: 'Shortlist', owner: cost, summary: 'Decide the shortlist.', covers: ['G1', 'C1'] },
-  { title: 'Timeline', owner: plan, summary: 'Decide the dates.', covers: ['G2', 'C3'] },
+  { title: 'Eligibility', owner: law, summary: 'Decide who can apply.', covers: ['G1', 'C2'] },
+  { title: 'Shortlist', owner: cost, summary: 'Decide the shortlist.', covers: ['G2', 'C1'] },
+  { title: 'Timeline', owner: plan, summary: 'Decide the dates.', covers: ['G3', 'C3'] },
 ] }
 
+const delivery = { kind: 'decision', answer: 'Apply first to the coastal sites.', who: 'Applicant', when: 'Before March', check: 'Check vacancy', fallback: 'Use the reserve list' } as const
 type Stage = 'Join' | 'Propose' | 'Challenge' | 'Answer' | 'Vote'
 interface Turn { id: string; stage: Stage; label: string; prompt: string; signal: AbortSignal; attempt: number }
 interface Script {
   /** What an agent does in its turn. 'default' plays the ordinary part, and an object changes how the turn ends. */
   turn?(turn: Turn, world: World): unknown
-  facilitate?(task: 'agenda' | 'moderate' | 'report', prompt: string, count: number): string | undefined
+  facilitate?(task: 'agenda' | 'moderate' | 'report', prompt: string, count: number): string | undefined | Promise<void>
   delegate?(): Promise<void>
 }
 interface World {
@@ -72,10 +73,12 @@ async function meeting(script: Script = {}, change: Partial<CreateRoom> = {}): P
     },
     facilitate: async ({ system, prompt }) => {
       expect(system).toContain('not a judge')
-      const task = prompt.includes('"author_respond"') ? 'moderate' : prompt.includes('"topics":[{"title":""') ? 'agenda' : 'report'
-      const text = script.facilitate?.(task, prompt, helper.filter(h => h.task === task).length)
+      const task = prompt.startsWith('Build the agenda') ? 'agenda' : 'moderate'
+      const data = JSON.parse(prompt.slice(prompt.indexOf('\n\n{\n')).split('\n\nYour last answer')[0]!)
+      const reply = data.replies?.some((r: Entry) => r.objection) && data.availableActions.includes('author_respond')
+      const text = await script.facilitate?.(task, prompt, helper.filter(h => h.task === task).length)
       helper.push({ task, prompt })
-      return { model: 'high', effort: 'high', text: text ?? { agenda: '```json\n' + JSON.stringify(agenda) + '\n```', moderate: '{"action":"author_respond","note":"The cost is still open."}', report: 'Choose the shortlist first.\n\n## A shortlist\n\nTwo places.\n\n## A timeline\n\nStart in March.' }[task] }
+      return { model: 'high', effort: 'high', text: text ?? { agenda: '```json\n' + JSON.stringify(agenda) + '\n```', moderate: reply ? '{"action":"author_respond","note":"The cost is still open."}' : '{"action":"call_vote","note":"Ready."}' }[task] }
     },
     delegateReport: async brief => { briefs.push(brief); await script.delegate?.() },
   }
@@ -110,7 +113,7 @@ const current = async (id: string, world: World) => JSON.parse(await world.call(
 async function play({ id, stage }: Turn, world: World) {
   if (stage === 'Join') return void await world.call(id, 'join', { opening: `Opening of ${id}`, concerns: [`Concern of ${id}`] })
   const { currentTopic: topic, proposal } = await current(id, world)
-  if (stage === 'Propose') await world.call(id, 'propose', { topic, text: `Decision on ${topic}`, rationale: `Reasons on ${topic}`, evidence: [`https://example.invalid/${topic}`] })
+  if (stage === 'Propose') await world.call(id, 'propose', { topic, delivery, text: `Decision on ${topic}`, rationale: `Reasons on ${topic}`, evidence: [`https://example.invalid/${topic}`] })
   if (stage === 'Challenge') await world.call(id, 'say', { topic, motion: proposal!.id, text: `${id} accepts ${proposal!.id}`, objection: false })
   if (stage === 'Answer') await world.call(id, 'say', { topic, motion: proposal!.id, text: `${id} stands by ${proposal!.id}` })
   if (stage === 'Vote') await world.call(id, 'vote', { motion: proposal!.id, yes: true, reason: `${id} agrees` })
@@ -131,7 +134,7 @@ test('four agents settle three topics with their own tools: notes, an objection,
       if (stage === 'Challenge' && id === maps && proposal!.id === 'P2') return void await world.call(id, 'say', { text: 'Too far from the coast.', objection: true })
       if (stage === 'Answer') {
         expect(prompt).toContain('Too far from the coast.')
-        return void await world.call(id, 'propose', { topic: 'T2', text: 'Two places by the coast', rationale: 'Maps is right about the distance', revises: 'P2' })
+        return void await world.call(id, 'propose', { topic: 'T2', delivery, text: 'Two places by the coast', rationale: 'Maps is right about the distance', revises: 'P2' })
       }
       if (stage === 'Vote' && id === maps) return void await world.call(id, 'vote', { motion: 'P3', yes: false, reason: 'Still too far.' })
       return 'default'
@@ -162,7 +165,7 @@ test('four agents settle three topics with their own tools: notes, an objection,
   expect((await world.screen()).rooms).toEqual([])
 })
 
-test('each opening shows as its agent joins, while the others are still at work', async () => {
+test('the owner sees live openings but peers cannot read openings, arguments or notes before committing their own', async () => {
   const hold = Promise.withResolvers<void>()
   const world = await meeting({ async turn({ id, stage }) { if (stage === 'Join' && id !== cost) await hold.promise; return 'default' } })
   const room = await world.until(r => r.members.some(m => m.status === 'joined'))
@@ -170,13 +173,17 @@ test('each opening shows as its agent joins, while the others are still at work'
   expect(room.deadline).toBeUndefined()
   expect(room.members[0]).toMatchObject({ status: 'joined', opening: 'Opening of ' + cost, dossier: { concerns: [{ question: 'Concern of ' + cost }] } })
   expect(room.members[0]!.notes).toBeUndefined()
-  // An invited colleague sees it too, and one that joined can already talk.
-  expect(JSON.parse(await world.call(maps, 'read')).messages).toMatchObject([{ by: 'Cost', kind: 'opening', text: 'Opening of ' + cost }])
   await world.call(cost, 'say', { text: 'Waiting for the rest.' })
+  await world.call(cost, 'note', { text: 'First choice', source: 'records' })
+  const before = await world.call(maps, 'read')
+  expect(before).not.toContain('Opening of ' + cost)
+  expect(before).not.toContain('Waiting for the rest.')
+  expect(before).not.toContain('First choice')
   await expect(world.call(maps, 'say', { text: 'Not yet' })).rejects.toThrow(/Join the conference first/)
   await expect(world.call(cost, 'propose', { topic: 'T1', text: 'x', rationale: 'y' })).rejects.toThrow(/agenda is not set/)
   hold.resolve()
   expect((await world.until(r => r.status === 'live')).deadline).toBeNumber()
+  expect(await world.call(maps, 'read')).toContain('Opening of ' + cost)
 })
 
 test('only a member speaking from its own durable turn can touch a room', async () => {
@@ -200,7 +207,7 @@ test('objections that never end get one answer and a vote, not a loop', async ()
       if (stage !== 'Challenge' && stage !== 'Answer') return 'default'
       const { currentTopic: topic, proposal } = await current(id, world)
       if (stage === 'Challenge') return void await world.call(id, 'say', { motion: proposal!.id, text: 'Never.', objection: true })
-      return void await world.call(id, 'propose', { topic, text: `Better ${proposal!.id}`, rationale: `After ${proposal!.id}`, revises: proposal!.id })
+      return void await world.call(id, 'propose', { topic, delivery, text: `Better ${proposal!.id}`, rationale: `After ${proposal!.id}`, revises: proposal!.id })
     },
   }, { debate: compactDebate })
   const room = await world.until(r => r.status === 'completed')
@@ -243,6 +250,8 @@ test('a forgotten tool gets one reminder; a lead with nothing to propose blocks 
   expect(world.turns.filter(t => t.label.includes('Eligibility'))).toHaveLength(2)
   expect(room.topics?.map(t => t.status)).toEqual(['blocked', 'rejected', 'rejected'])
   expect(room.motions[0]!.votes.map(v => v.yes).sort()).toEqual([false, true, true])
+  expect(room.report).toContain('Missing ballot: Maps')
+  expect(world.briefs[0]!.reviewed).toContain('Missing ballot: Maps')
   expect(room.report).toContain('Partial result')
 })
 
@@ -305,8 +314,10 @@ test('Stop ends every turn at once, starts nothing more and leaves no agent held
   } })
   await world.until(() => world.turns.filter(t => t.stage === 'Challenge').length === 3)
   expect(world.part.pauseBlocker?.()).toBeString()
+  await world.control({ type: 'require', text: 'What happens if the site closes?' })
   await world.control({ type: 'cancel', confirm: true })
   const room = await world.read()
+  expect(room.report).toContain('Unresolved: What happens if the site closes?')
   expect(room.status).toBe('cancelled')
   expect(room.report).toContain('Decision on T1')
   expect(world.turns.filter(t => t.stage === 'Challenge').every(t => t.signal.aborted)).toBe(true)
@@ -323,7 +334,7 @@ test('an unusable or failing helper is asked twice, then the room pauses and gui
   let broken = true
   const world = await meeting({ facilitate: task => { if (task === 'agenda' && broken) return '{"topics":[]}'; if (task === 'report' && broken) throw Error('Busy'); return undefined } })
   const paused = await world.until(r => r.status === 'stalled')
-  expect(paused.entries.at(-1)?.text).toContain('Give 3 to 8 topics')
+  expect(paused.entries.at(-1)?.text).toContain('assignment')
   expect(world.helper).toHaveLength(2)
   expect(world.helper[1]!.prompt).toContain('could not be used')
   broken = false
@@ -335,7 +346,7 @@ test('an unusable or failing helper is asked twice, then the room pauses and gui
 test('a failed report handoff keeps the brief and says so', async () => {
   const world = await meeting({ delegate: async () => { throw Error('private failure') } })
   const room = await world.until(r => r.status === 'completed')
-  expect(room.report).toContain('A shortlist')
+  expect(room.report).toContain('Shortlist')
   while (!(await world.screen()).problem) await new Promise(resolve => setTimeout(resolve, 5))
   expect((await world.screen()).problem).not.toContain('private failure')
 })
@@ -343,13 +354,152 @@ test('a failed report handoff keeps the brief and says so', async () => {
 test('an agenda covers every required output, whatever the helper forgets', () => {
   const room = { outputs: ['A', 'B'], members: members.map(m => ({ ...m, dossier: { findings: 'x', concerns: [] } })) } as unknown as Room
   const topics = (n: number, covers: string[] = []) => JSON.stringify({ topics: Array.from({ length: n }, (_, i) => ({ title: `Topic ${i}`, owner: cost, summary: 's', covers: i ? [] : covers })) })
-  expect(readAgenda(room, topics(3, ['G1', 'G2', 'nope']), false)[0]!.concerns).toEqual(['G1', 'G2'])
+  expect(readAgenda(room, topics(3, ['G1', 'G2', 'nope']), true).map(t => t.concerns)).toEqual([['G1'], ['G2']])
   expect(() => readAgenda(room, topics(3, ['G1']), false)).toThrow('G2')
-  expect(readAgenda(room, topics(3, ['G1']), true)).toMatchObject([{}, {}, {}, { title: 'B', concerns: ['G2'] }])
-  expect(readAgenda(room, topics(8, ['G1']), true).at(-1)!.concerns).toEqual(['G2'])
-  for (const n of [2, 9]) expect(() => readAgenda(room, topics(n, ['G1', 'G2']), true)).toThrow('3 to 8')
+  expect(readAgenda(room, topics(3, ['G1']), true)).toMatchObject([{ title: 'A', concerns: ['G1'] }, { title: 'B', concerns: ['G2'] }])
+  expect(readAgenda(room, topics(8, ['G1']), true)).toHaveLength(2)
+  expect(readAgenda({ ...room, outputs: ['One'] }, topics(1, ['G1']), false)).toHaveLength(1)
+  const many = Array.from({ length: 20 }, (_, i) => 'Answer ' + i)
+  expect(readAgenda({ ...room, outputs: many }, topics(1, ['G1']), true).map(t => t.title)).toEqual(many)
   expect(() => readAgenda(room, topics(3, ['G1', 'G2']).replaceAll(cost, 'someone'), false)).toThrow('exact agent ID')
   expect(() => readAgenda(room, 'no json', true)).toThrow('JSON')
+})
+
+test('one requested decision stays one vote despite unrelated concerns, or with only a goal', async () => {
+  for (const outputs of [undefined, ['Choose the first site']]) {
+    const world = await meeting({}, { outputs, debate: compactDebate })
+    const room = await world.until(r => r.status === 'completed')
+    expect(room.topics?.map(t => t.title)).toEqual(outputs ?? [input.goal])
+    expect(room.motions).toHaveLength(1)
+    expect(room.motions[0]!.votes).toHaveLength(4)
+    expect(world.turns.filter(t => t.stage === 'Vote')).toHaveLength(4)
+    expect(world.turns.find(t => t.stage === 'Propose')!.prompt).toContain('Concern of ' + plan)
+  }
+})
+
+test('the journal rejects extra topics and an answer that substitutes a finding for requested dialogue', () => {
+  const db = new Journal(':memory:')
+  try {
+    const { id } = db.create({ ...input, tools: true, outputs: ['Exact words'] }, members.map((m, i) => ({ ...m, ...input.invites[i]! })))
+    for (const by of ids) db.agent(id, by, { type: 'join', opening: 'Ready' })
+    const topic = { title: 'Short title', summary: 'Decide', format: 'conversation' as const, owner: cost, concerns: ['G1'] }
+    expect(() => db.system(id, { type: 'facilitator_organize', topics: [topic, topic] })).toThrow('exactly once')
+    db.system(id, { type: 'facilitator_organize', topics: [topic] })
+    expect(() => db.agent(id, cost, { type: 'propose', topic: 'T1', delivery: { kind: 'finding', answer: 'Some risk', check: 'Ask', limit: 'Time' }, text: 'Discuss this', rationale: 'Facts', evidence: [] })).toThrow('conversation')
+    expect(db.get(id).motions).toHaveLength(0)
+    expect(() => db.system(id, { type: 'facilitator_report', report: 'Done' })).toThrow('Settle every topic')
+  } finally { db.close() }
+})
+
+test('a late required outcome gets its own voted words without replacing a fixed ballot', async () => {
+  const hold = Promise.withResolvers<void>()
+  const words = { kind: 'conversation', who: 'Both tenants', when: 'Tuesday at noon', answer: 'Can we clarify the timing?', reply: 'We cannot promise that date.', fallback: 'Continue monthly.' }
+  const world = await meeting({
+    async turn({ id, stage }, w) {
+      if (stage === 'Join') return 'default'
+      const { currentTopic: topic, proposal } = await current(id, w)
+      if (stage === 'Vote' && proposal?.id === 'P1' && id !== cost) {
+        await hold.promise
+        if (id === maps) return // quorum, but never unanimous
+      }
+      if (topic === 'T2' && stage === 'Propose') {
+        await expect(w.call(id, 'propose', { topic, text: 'Talk later', rationale: 'No rush' })).rejects.toThrow(/delivery/i)
+        return void await w.call(id, 'propose', { topic, text: 'Pause for their answer.', rationale: 'Resolve expectations first.', delivery: words })
+      }
+      return 'default'
+    },
+  }, { invites: input.invites.slice(0, 3), outputs: ['Timing'], reportOnly: true, debate: compactDebate })
+  const voting = await world.until(r => r.motions[0]?.votes.length === 1)
+  try {
+    await world.control({ type: 'require', text: 'Words to say' })
+    await expect(world.control({ type: 'require', text: ' Words to say ' })).rejects.toThrow(/already/)
+    const added = await world.read()
+    expect(added.motions).toEqual(voting.motions)
+    expect(added.topics?.map(t => t.title)).toEqual(['Timing', 'Words to say'])
+    expect(added.entries.find(e => e.kind === 'require')).toMatchObject({ by: 'user', kind: 'require', topic: 'T2' })
+  } finally { hold.resolve() }
+  const room = await world.until(r => r.status === 'completed')
+  expect(room.motions.map(m => [m.status, m.votes.length])).toEqual([['approved', 2], ['approved', 3]])
+  expect(room.report).toContain('approved · 2 yes, 0 no · Missing ballot: Maps')
+  expect(world.briefs[0]!.reviewed).toContain('Missing ballot: Maps')
+  expect(room.report!.match(/Can we clarify the timing\?/g)).toHaveLength(1)
+  expect(room.report!.indexOf('Pause for their answer.')).toBeLessThan(room.report!.indexOf('Ballot reasons'))
+  expect(world.briefs).toHaveLength(1)
+  expect(world.briefs[0]!.outputs).toEqual(['Timing', 'Words to say'])
+  const secondVote = world.turns.filter(t => t.stage === 'Vote' && t.label.includes('Words to say'))
+  expect(secondVote).toHaveLength(3)
+  for (const phrase of [words.answer, words.reply, words.when, words.fallback]) {
+    expect(room.motions[1]!.text).toContain(phrase)
+    expect(room.report).toContain(phrase)
+    expect(world.briefs[0]!.reviewed).toContain(phrase)
+    expect(secondVote.every(t => t.prompt.includes(phrase))).toBe(true)
+  }
+})
+
+test('a requirement received after the agenda request is not lost when its stale response arrives', async () => {
+  const requested = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+  const world = await meeting({ async facilitate(task) {
+    if (task === 'agenda') { requested.resolve(); await release.promise }
+  } }, { outputs: ['First'], debate: compactDebate })
+  await requested.promise
+  try { await world.control({ type: 'require', text: 'Second' }) } finally { release.resolve() }
+  const done = await world.until(r => r.status === 'completed')
+  expect(done.topics?.map(t => t.title)).toEqual(['First', 'Second'])
+  expect(done.motions.map(m => m.status)).toEqual(['approved', 'approved'])
+  expect(world.helper).toHaveLength(1)
+  await expect(world.control({ type: 'require', text: 'Third' })).rejects.toThrow(/closed|no longer active/)
+})
+
+test('only the amended words go to ballot after the author accepts a correction', async () => {
+  const world = await meeting({ async turn({ id, stage }, w) {
+    if (stage === 'Join') return 'default'
+    const { currentTopic: topic, proposal } = await current(id, w)
+    if (proposal?.id === 'P1' && stage === 'Challenge' && id === maps)
+      return void await w.call(id, 'say', { motion: 'P1', text: 'The cutoff is Tuesday.', stance: 'object' })
+    if (stage === 'Answer') {
+      if (!(await w.read()).entries.some(e => e.stance === 'concede'))
+        return void await w.call(id, 'say', { motion: 'P1', text: 'I accept Tuesday.', stance: 'concede' })
+      await expect(w.call(id, 'propose', { topic, delivery, text: 'Decision on T1', rationale: 'I accept Tuesday.', revises: 'P1' })).rejects.toThrow(/wording/)
+      return void await w.call(id, 'propose', { topic, delivery: { ...delivery, when: 'By Tuesday' }, text: 'Use the new cutoff.', rationale: 'Revised schedule', revises: 'P1' })
+    }
+    return 'default'
+  } }, { outputs: ['When to apply'], debate: compactDebate })
+  const room = await world.until(r => r.status === 'completed')
+  expect(room.motions.map(m => [m.status, m.votes.length])).toEqual([['superseded', 0], ['approved', ids.length]])
+  expect(room.topics![0]!.outcome).toContain('By Tuesday')
+})
+
+test('the facilitator can withhold a vote on an incomplete answer even if all peers support it', async () => {
+  const world = await meeting({
+    facilitate(task) {
+      if (task === 'moderate') return JSON.stringify({ action: 'incomplete', note: 'Missing the requested calendar date.' })
+    }
+  }, { outputs: ['Choose a date'], debate: { ...compactDebate, facilitatorActivism: 'active' } })
+  const room = await world.until(r => r.status === 'completed' || r.status === 'stalled')
+  expect(room.topics?.[0]?.status).toBe('blocked')
+  expect(room.report).toContain('Missing the requested calendar date.')
+  expect(room.report).not.toContain('All 1 topics are settled')
+  expect(room.motions[0]!.votes).toHaveLength(0)
+  expect(world.helper.find(h => h.task === 'moderate')!.prompt).toContain(input.goal)
+})
+
+test('the author cannot concede a material change and then pass unchanged wording', async () => {
+  const world = await meeting({ async turn({ id, stage }, w) {
+    if (stage === 'Challenge' && id === maps) {
+      const { proposal } = await current(id, w)
+      return void await w.call(id, 'say', { motion: proposal!.id, text: 'The attribution is wrong.', correction: true })
+    }
+    if (stage === 'Answer') {
+      const { proposal } = await current(id, w)
+      return void await w.call(id, 'say', { motion: proposal!.id, text: 'I accept the correction.', stance: 'concede' })
+    }
+    return 'default'
+  } }, { outputs: ['Attribution'], debate: compactDebate })
+  const room = await world.until(r => r.status === 'completed')
+  expect(room.topics![0]!.status).toBe('blocked')
+  expect(room.report).toContain('Partial result')
+  expect(room.report).toContain('I accept the correction.')
+  expect(world.turns.filter(t => t.stage === 'Vote')).toHaveLength(0)
 })
 
 test('a folder is only a place to look: any existing one will do, and a missing one sends no invitations', async () => {
@@ -396,6 +546,16 @@ test('afterReportBrief keeps every settled topic and stays within byte limit eve
   const brief = afterReportBrief(fakeRoom)
   expect(Buffer.byteLength(brief, 'utf8')).toBeLessThanOrEqual(180_000)
   for (let i = 1; i <= 8; i++) expect(brief).toContain(`## T${i} · Topic ${i}`)
+  for (const [i, t] of bigTopics.entries()) {
+    t.outcome = 'Launch ' + i + ': ' + '新'.repeat(9800)
+    bigMotions[i]!.text = t.outcome
+    bigMotions[i]!.votes.pop()
+  }
+  const bounded = afterReportBrief(fakeRoom)
+  expect(Buffer.byteLength(bounded)).toBeLessThanOrEqual(180_000)
+  for (let i = 0; i < bigTopics.length; i++) expect(bounded).toContain('Launch ' + i + ':')
+  expect(bounded.match(/Missing ballot: Plan/g)).toHaveLength(8)
+  expect(bounded.match(/Rationale:/g)).toHaveLength(8)
 })
 
 test('a stalled tool-mode room survives host close and restart without being cancelled', async () => {
@@ -408,7 +568,7 @@ test('a stalled tool-mode room survives host close and restart without being can
       if (label.startsWith('Join')) await currentPart.tools!.find(t => t.name === 'join')!.execute({ room, opening: 'Ready ' + id, concerns: ['Q ' + id] }, { agent: `hobkin:${id}:1`, id: 'c1' })
       else if (label.startsWith('Propose')) {
         const view = JSON.parse(String(await currentPart.tools!.find(t => t.name === 'read')!.execute({ room }, { agent: `hobkin:${id}:2`, id: 'c2' })))
-        await currentPart.tools!.find(t => t.name === 'propose')!.execute({ room, topic: view.currentTopic, text: 'Decide ' + view.currentTopic, rationale: 'Clear' }, { agent: `hobkin:${id}:2`, id: 'c3' })
+        await currentPart.tools!.find(t => t.name === 'propose')!.execute({ room, topic: view.currentTopic, delivery, text: 'Decide ' + view.currentTopic, rationale: 'Clear' }, { agent: `hobkin:${id}:2`, id: 'c3' })
       } else if (label.startsWith('Challenge')) {
         const view = JSON.parse(String(await currentPart.tools!.find(t => t.name === 'read')!.execute({ room }, { agent: `hobkin:${id}:3`, id: 'c4' })))
         await currentPart.tools!.find(t => t.name === 'say')!.execute({ room, topic: view.currentTopic, motion: view.proposal.id, text: 'Fine', objection: false }, { agent: `hobkin:${id}:3`, id: 'c5' })
@@ -418,7 +578,8 @@ test('a stalled tool-mode room survives host close and restart without being can
       }
       return { status: 'completed', text: 'Done.' }
     },
-    facilitate: async () => {
+    facilitate: async ({ prompt }) => {
+      if (!prompt.startsWith('Build the agenda')) return { model: 'high', effort: 'high', text: '{"action":"call_vote"}' }
       if (failAgenda) throw Error('Temporary outage')
       return { model: 'high', effort: 'high', text: JSON.stringify(agenda) }
     },
@@ -436,6 +597,7 @@ test('a stalled tool-mode room survives host close and restart without being can
     return s.room!
   }
   expect((await waitRoom(r => r.status === 'stalled')).status).toBe('stalled')
+  await currentPart.handlers!['conference-room.control']!({ room: roomId, action: { type: 'require', text: 'Contingency' } } as never)
   await currentPart.close?.()
 
   // Reboot host: the stalled tool room must remain stalled (not cancelled) and resume cleanly on guidance.
@@ -444,8 +606,9 @@ test('a stalled tool-mode room survives host close and restart without being can
   cleanup.push(() => currentPart.close?.())
   const afterBoot = (await currentPart.handlers!['conference-room.watch']!({ room: roomId } as never) as Screen).room!
   expect(afterBoot.status).toBe('stalled')
+  expect(afterBoot.outputs).toEqual([...input.outputs!, 'Contingency'])
   await currentPart.handlers!['conference-room.control']!({ room: roomId, action: { type: 'guide', text: 'Continue now.' } } as never)
-  expect((await waitRoom(r => r.status === 'completed')).status).toBe('completed')
+  expect((await waitRoom(r => r.status === 'completed')).topics?.at(-1)).toMatchObject({ title: 'Contingency', status: 'decided' })
 })
 
 test('a completed tool room missing its after-report kicks off delegateReport once when the coordinator opens', async () => {
@@ -470,7 +633,7 @@ test('a completed tool room missing its after-report kicks off delegateReport on
   j.system(seeded.id, { type: 'facilitator_organize', topics: agenda.topics.map(({ covers, ...t }) => ({ ...t, concerns: covers })) })
   for (const [idx, topic] of agenda.topics.entries()) {
     const tid = `T${idx + 1}`, pid = `P${idx + 1}`
-    j.agent(seeded.id, topic.owner, { type: 'propose', topic: tid, text: `Adopt plan ${tid}`, rationale: 'Solid', evidence: [] })
+    j.agent(seeded.id, topic.owner, { type: 'propose', topic: tid, delivery, text: `Adopt plan ${tid}`, rationale: 'Solid', evidence: [] })
     j.system(seeded.id, { type: 'facilitator_call_vote', motion: pid, text: 'Vote' })
     for (const id of ids) j.agent(seeded.id, id, { type: 'vote', motion: pid, yes: true, reason: 'Yes' })
   }

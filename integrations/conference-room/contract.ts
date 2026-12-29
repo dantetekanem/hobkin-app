@@ -1,3 +1,4 @@
+import type { Delivery } from './protocol.ts'
 import type { DebateConfig, DebateConfigPatch, DebateStance } from './debate-config.ts'
 
 /** Plain JSON shared by the native window, journal and coordinator. Times are Unix milliseconds. */
@@ -48,6 +49,7 @@ export interface Topic extends Grouping {
   status: 'open' | 'decided' | 'rejected' | 'resolved' | 'blocked' | 'deferred'
   outcome?: string
   evidence?: string[]
+  format?: Delivery['kind']
   /** True once a rejected topic has already been reopened for its single counter-proposal pass. */
   counterUsed?: boolean
 }
@@ -72,6 +74,7 @@ export interface Entry {
   motion?: string
   topic?: string
   objection?: boolean
+  correction?: boolean
   /** Explicit debate stance on a live `say` message. */
   stance?: DebateStance
   /** Speakers targeted by a Facilitator `floor` round, or metadata for pause/resume replay. */
@@ -89,6 +92,8 @@ export interface Motion {
   author: string
   text: string
   rationale: string
+  /** Included verbatim in text before any peer reads or votes on the motion. */
+  delivery?: Delivery
   evidence: string[]
   challenger: string
   topic?: string
@@ -139,8 +144,8 @@ export type SeatAction =
   | { type: 'observation'; topic: string; status: 'resolved' | 'blocked'; text: string; evidence: string[] }
   | { type: 'draft'; summary: string; body: string }
   | { type: 'review'; approved: boolean; text: string }
-  | { type: 'say'; text: string; replyTo?: string; motion?: string; topic?: string; objection?: boolean; stance?: DebateStance }
-  | { type: 'propose'; topic?: string; text: string; rationale: string; evidence: string[]; parents?: string[]; counter?: boolean }
+  | { type: 'say'; text: string; replyTo?: string; motion?: string; topic?: string; objection?: boolean; stance?: DebateStance; correction?: boolean }
+  | { type: 'propose'; topic?: string; text: string; rationale: string; evidence: string[]; parents?: string[]; counter?: boolean; delivery?: Delivery }
   | { type: 'withdraw' | 'call'; motion: string }
   | { type: 'vote'; motion: string; yes: boolean; reason: string }
   | { type: 'note'; text: string; label: Exclude<Classification, 'verified'>; source: string }
@@ -149,6 +154,7 @@ export type OwnerAction =
   | { type: 'cancel'; confirm: true; restart?: true }
   | { type: 'time' | 'extend'; minutes: number }
   | { type: 'guide'; text: string }
+  | { type: 'require'; text: string }
   | { type: 'defer'; motion: string }
 export type SystemAction =
   | { type: 'expire' }
@@ -156,14 +162,15 @@ export type SystemAction =
   | { type: 'log'; text: string; agent?: string; working?: boolean }
   | { type: 'verify'; text: string; source: string }
   /** The Facilitator keeps order in a room that uses tools. It never proposes, objects or votes. */
-  | { type: 'facilitator_organize'; topics: (Grouping & { summary: string })[] }
-  | { type: 'facilitator_note'; text: string; topic?: string; motion?: string }
+  | { type: 'facilitator_organize'; topics: (Grouping & { summary: string; format?: Delivery['kind'] })[] }
+  | { type: 'facilitator_note'; text: string; topic?: string; motion?: string; correction?: boolean }
   | { type: 'facilitator_floor'; topic: string; motion: string; speakers: string[]; floorKind: 'clash' | 'rubber-stamp' | 'counter-pitch'; text: string }
   | { type: 'facilitator_reopen_counter'; topic: string; owner: string; text: string }
   | { type: 'facilitator_call_vote'; motion: string; text: string }
   /** Counts the ballots in hand when an agent never cast one. A missing ballot is not a yes. */
   | { type: 'facilitator_close_vote'; motion: string }
   | { type: 'facilitator_block'; topic: string; text: string }
+  | { type: 'facilitator_unresolved'; motion: string }
   | { type: 'facilitator_report'; report: string }
 /** One agent of a finished swarm whose own session the host can reopen, and what it would do in the conference. */
 export interface SwarmProposalParticipant {

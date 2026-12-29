@@ -1,4 +1,6 @@
-import { allCovered, facilitatedReport, invalidateReview, raise, reconcile, recordResult, reviseAgenda, reviewedDraft, subject, unresolved, validateConcern } from './deliberation.ts'
+import { Check } from 'typebox/value'
+import { deliverySchema } from './protocol.ts'
+import { allCovered, deliver, facilitatedReport, invalidateReview, missingBallots, pendingCorrections, raise, reconcile, recordResult, reviseAgenda, reviewedDraft, subject, unresolved, validateConcern } from './deliberation.ts'
 import { counted, proposalLabels } from './contract.ts'
 import type {
   CreateRoom, Entry, Member, Motion, Note, OwnerAction, Room, Seat, SeatAction, SystemAction,
@@ -20,12 +22,13 @@ function duration(minutes: number, from: number) {
   return deadline
 }
 
-function entry(room: Room, at: number, by: string, kind: string, message: string, links?: Pick<Entry, 'motion' | 'replyTo' | 'agent' | 'working' | 'next' | 'topic' | 'objection' | 'stance' | 'speakers' | 'floorKind'>) {
+function entry(room: Room, at: number, by: string, kind: string, message: string, links?: Pick<Entry, 'motion' | 'replyTo' | 'agent' | 'working' | 'next' | 'topic' | 'objection' | 'correction' | 'stance' | 'speakers' | 'floorKind'>) {
   const item: Entry = { id: crypto.randomUUID(), at, by, kind, text: message }
   if (links?.motion !== undefined) item.motion = links.motion
   const topic = links?.topic ?? (links?.motion && room.motions.find(m=>m.id===links.motion)?.topic)
   if (topic) item.topic = topic
   if (links?.objection !== undefined) item.objection = links.objection
+  if (links?.correction) item.correction = true
   if (links?.stance !== undefined) item.stance = links.stance
   if (links?.speakers !== undefined) item.speakers = links.speakers
   if (links?.floorKind !== undefined) item.floorKind = links.floorKind
@@ -60,7 +63,7 @@ export function invite(input: CreateRoom, seats: Seat[], now: number, notebook: 
     ...(input.noResearch ? { noResearch:true } : {}),
     ...(input.tools ? { tools:true } : {}),
     ...(debate ? { debate } : {}),
-    outputs:input.outputs?.map(text) ?? [], topics:[], reviews:[],
+    outputs:input.tools && !input.outputs?.length ? [text(input.goal)] : input.outputs?.map(text) ?? [], topics:[], reviews:[],
   }
   entry(room, now, 'user', 'create', room.goal)
   return room
@@ -78,9 +81,14 @@ export function redact(room: Room, by: string) {
   for (const m of room.members) {
     if (m.id !== by) delete m.notes
   }
-  if (room.deadline === undefined && !room.tools) {
-    room.members = room.members.filter(m=>m.id===by)
-    room.notebook = []
+  if (room.deadline === undefined) {
+    if (room.tools) {
+      for (const m of room.members) if (m.id !== by) {
+        delete m.opening
+        delete m.dossier
+      }
+    } else room.members = room.members.filter(m=>m.id===by)
+    room.notebook = room.tools ? room.notebook.filter(n => n.by === by && n.room === room.id) : []
     room.entries = room.entries.filter(e=>e.by===by || e.by==='user')
   }
   for (const m of room.motions) {
@@ -100,8 +108,14 @@ function report(room: Room) {
     const votes = counted(room, m)
       ? m.votes.map(v => `${member(room, v.by).name} (${v.yes ? 'yes' : 'no'}): ${v.reason}`)
       : []
-    return [`${labels.get(m.id)} · ${m.status} — ${m.text}`, `Rationale: ${m.rationale}`, ...m.evidence, ...votes].join('\n')
+    return [`${labels.get(m.id)} · ${m.status} — ${m.text}`, `Rationale: ${m.rationale}`, ...m.evidence,
+      ...votes, counted(room, m) && missingBallots(room, m)].filter(Boolean).join('\n')
   })
+  if (room.tools) {
+    const unresolved = (room.outputs ?? []).filter((_, i) =>
+      !room.topics?.some(t => t.status === 'decided' && t.concerns.includes('G' + (i + 1))))
+    return [`${room.title} — ${room.status}`, `Goal: ${room.goal}`, ...unresolved.map(o => 'Unresolved: ' + o), ...summary].join('\n\n')
+  }
   const conclusions = room.done.map(by => {
     const confirmation = room.entries.findLast(e => e.kind === 'done' && e.by === by)
     requireState(confirmation, 'Missing goal confirmation')
@@ -130,7 +144,14 @@ function normalized(value: string) { return value.toLowerCase().replace(/\s+/g, 
 
 function propose(room: Room, by: string, action: Extract<SeatAction, { type: 'propose' }>) {
   const { parents = [] } = action
-  const proposal = text(action.text), rationale = text(action.rationale)
+  const { delivery } = action
+  if (room.tools) {
+    requireState(Check(deliverySchema, delivery), 'Give a complete delivery for this vote: decision, conversation or finding.')
+    const format = room.topics?.find(t => t.id === action.topic)?.format
+    requireState(!format || delivery?.kind === format, 'This decision needs a ' + format + ' delivery.')
+  }
+  const body = text(action.text), rationale = text(action.rationale)
+  const proposal = room.tools && delivery ? deliver(delivery) + '\n\n' + body : body
   requireState(Array.isArray(action.evidence) && Array.isArray(parents) && new Set(parents).size === parents.length, 'Invalid evidence or parents')
   const evidence = action.evidence.map(text)
   const previous = parents.map(id => {
@@ -147,6 +168,7 @@ function propose(room: Room, by: string, action: Extract<SeatAction, { type: 'pr
   const current = active(room)
   if (current) {
     requireState(current.status === 'open' && current.author === by && previous.includes(current), 'Only the author can amend an open proposal')
+    if (room.tools) requireState(normalized(current.text) !== normalized(proposal), 'Revise the actual wording, not only the rationale.')
   }
   const changed = (m: Motion) => normalized(m.rationale) !== normalized(rationale)
     || evidence.some(source => !m.evidence.map(normalized).includes(normalized(source)))
@@ -173,7 +195,7 @@ function propose(room: Room, by: string, action: Extract<SeatAction, { type: 'pr
   const name = room.tools ? { id: 'P' + (room.motions.length + 1), challenger: '' } : { id: crypto.randomUUID(), challenger }
   const kind = room.tools && topic.counterUsed ? 'counter' as const : undefined
   const motion: Motion = { ...name, version: 1 + Math.max(0, ...previous.map(m => m.version)),
-    topic:topic.id, ...(kind ? { kind } : {}), parents, author: by, text: proposal, rationale, evidence, status: 'open', votes: [] }
+    topic:topic.id, ...(kind ? { kind } : {}), parents, author: by, text: proposal, ...(room.tools && delivery && { delivery }), rationale, evidence, status: 'open', votes: [] }
   // One journal revision closes the old proposal and appends its replacement.
   if (current) current.status = 'superseded'
   room.motions.push(motion)
@@ -208,7 +230,7 @@ export function topicRevisions(room: Room, topicId: string): number {
 /** The one topic under discussion. The others wait, so a debate never runs on two at once. */
 export const currentTopic = (room: Room) => room.topics?.find(topic => topic.status === 'open')
 
-/** An agent's own tool call. It lands at once for everyone: no sealed preparation, chair or read-only seat. */
+/** The owner sees each opening live; peers see them only after the last join. */
 function toolAction(room: Room, seat: Member, action: SeatAction, now: number) {
   mutable(room)
   const by = seat.id
@@ -242,7 +264,7 @@ function toolAction(room: Room, seat: Member, action: SeatAction, now: number) {
       room.notebook.push({ id: crypto.randomUUID(), room: room.id, by, label: action.label, text: text(action.text), source: action.source.trim() })
       return record(text(action.text))
     case 'say': {
-      const { motion, replyTo, topic, objection, stance } = action
+      const { motion, replyTo, topic, objection, stance, correction } = action
       if (motion !== undefined) requireState(room.motions.some(m => m.id === motion), 'Unknown proposal')
       if (topic !== undefined) requireState(room.topics?.some(t => t.id === topic), 'Unknown topic')
       if (replyTo !== undefined) requireState(room.entries.some(e => e.id === replyTo && visible(room, e)), 'Unknown reply target')
@@ -250,13 +272,14 @@ function toolAction(room: Room, seat: Member, action: SeatAction, now: number) {
       if ((stance === 'support' || stance === 'concede') && objection === true) {
         throw new Error('Cannot object while supporting or conceding.')
       }
+      if (correction || stance === 'concede') requireState(motion && target(room, motion).status === 'open', 'Corrections and concessions must precede the vote.')
       const effectiveObjection = stance === 'object' ? true : objection
       const effectiveStance = effectiveObjection === true ? 'object' : stance
       if (effectiveObjection) requireState(motion && target(room, motion).status === 'open', 'An objection must name the open proposal, before its vote.')
       if (effectiveStance === 'challenge' && motion !== undefined) {
         requireState(target(room, motion).status === 'open', 'A challenge must name the open proposal, before its vote.')
       }
-      return record(text(action.text), { motion, replyTo, topic, objection: effectiveObjection, stance: effectiveStance })
+      return record(text(action.text), { motion, replyTo, topic, objection: effectiveObjection, stance: effectiveStance, correction })
     }
   }
   requireState(room.status === 'live', 'Wait until everyone has joined.')
@@ -473,6 +496,21 @@ export function ownerAction(room: Room, action: OwnerAction, now: number) {
       if (room.deadline !== undefined) room.deadline = deadline
       return record(`Duration set to ${room.minutes} minutes`)
     }
+    case 'require': {
+      requireState(room.tools, 'Only live tool rooms accept new outcomes.')
+      const request = text(action.text)
+      const outputs = room.outputs ??= []
+      if (!outputs.length && !room.topics?.length) outputs.push(room.goal)
+      requireState([...request].length <= 400 && outputs.length < 20, 'Use at most 20 outcomes of 400 characters each.')
+      requireState(!outputs.some(o => normalized(o) === normalized(request)), 'That outcome is already on the agenda.')
+      outputs.push(request)
+      // Appending leaves every previous ID, discussion, budget and ballot intact.
+      const index = outputs.length - 1
+      const topic = room.topics?.length ? 'T' + (room.topics.length + 1) : undefined
+      if (topic) room.topics!.push({ id: topic, title: request, summary: request, owner: room.members[index % room.members.length]!.id,
+        concerns: ['G' + outputs.length], status: 'open' })
+      return entry(room, now, 'user', 'require', request, { topic })
+    }
     case 'guide':
       if (room.status === 'stalled') {
         room.status = room.deadline === undefined ? 'inviting' : 'live'
@@ -528,13 +566,23 @@ function facilitatorAction(room: Room, action: SystemAction, now: number) {
   switch (action.type) {
     case 'facilitator_organize': {
       const { topics } = action
-      requireState(!room.topics?.length && topics.length >= 3 && topics.length <= 8, 'Set 3 to 8 topics, once.')
-      room.topics = topics.map(({ title, owner, summary, concerns }, i) =>
-        ({ id: 'T' + (i + 1), title: text(title), owner: member(room, owner).id, summary: text(summary), concerns, status: 'open' }))
+      // A pre-upgrade room may have paused before assigning a goal-only agenda.
+      if (!room.outputs?.length) room.outputs = [room.goal]
+      const outputs = room.outputs
+      requireState(!room.topics?.length && topics.length > 0 && topics.length === outputs.length, 'Assign each requested decision exactly once.')
+      room.topics = topics.map(({ owner, concerns, format }, i) => {
+        const goals = concerns.filter(id => id.startsWith('G'))
+        requireState(goals.length === 1 && goals[0] === 'G' + (i + 1), 'Only requested decisions can go to a vote, in order.')
+        const request = outputs[i]!
+        return { id: 'T' + (i + 1), title: request, owner: member(room, owner).id, summary: request,
+          ...(format && { format }), concerns, status: 'open' }
+      })
       room.agendaChecks = room.members.map(m => m.id)
       return record('agenda', room.topics.map((t, i) => `${i + 1}. ${t.title} · ${member(room, t.owner).name}`).join('\n'))
     }
-    case 'facilitator_note': return record('say', action.text, { topic: action.topic, motion: action.motion })
+    case 'facilitator_note':
+      if (action.correction) requireState(action.motion && target(room, action.motion).status === 'open', 'Voting has already opened.')
+      return record('say', action.text, { topic: action.topic, motion: action.motion, correction: action.correction })
     case 'facilitator_floor': {
       const m = target(room, action.motion)
       requireState(m.status === 'open' && m.topic === action.topic, 'Can only open the floor on the active open proposal.')
@@ -561,6 +609,7 @@ function facilitatorAction(room: Room, action: SystemAction, now: number) {
     case 'facilitator_call_vote': {
       const m = target(room, action.motion)
       requireState(m.status === 'open', 'Voting already opened')
+      requireState(!pendingCorrections(room, m).length, 'Resolve corrections before voting.')
       m.status = 'voting'
       return record('call', action.text, { motion: m.id })
     }
@@ -571,6 +620,17 @@ function facilitatorAction(room: Room, action: SystemAction, now: number) {
       count(room, m)
       const absent = room.members.filter(s => !m.votes.some(v => v.by === s.id)).map(s => s.name)
       return record('close', `Counted without a ballot from ${absent.join(', ')}.`, { motion: m.id })
+    }
+    case 'facilitator_unresolved': {
+      const motion = target(room, action.motion)
+      const issues = pendingCorrections(room, motion)
+      requireState(motion.status === 'open' && issues.length, 'No pending corrections.')
+      const topic = subject(room, motion.topic)
+      motion.status = 'withdrawn'
+      topic.status = 'blocked'
+      const reasons = issues.map(e => (e.by === 'facilitator' ? 'Facilitator' : member(room, e.by).name) + ': ' + e.text)
+      topic.outcome = 'Correction unresolved. No vote taken.\n' + reasons.join('\n')
+      return record('observation', topic.outcome, { topic: topic.id, motion: motion.id })
     }
     case 'facilitator_block': {
       requireState(!active(room), 'Settle the open proposal first')

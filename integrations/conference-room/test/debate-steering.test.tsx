@@ -84,8 +84,8 @@ async function startMeeting(opts: {
           text: JSON.stringify({
             topics: [
               { title: 'Architecture', owner: panel[0]!.id, summary: 'Pick the core design.', covers: ['G1', 'C1'] },
-              { title: 'Rollout', owner: panel[1]!.id, summary: 'Pick the rollout.', covers: ['C2'] },
-              { title: 'Metrics', owner: panel[2]!.id, summary: 'Pick success metrics.', covers: ['C3'] },
+              { title: 'Rollout', owner: panel[1]!.id, summary: 'Pick the rollout.', covers: ['G2', 'C2'] },
+              { title: 'Metrics', owner: panel[2]!.id, summary: 'Pick success metrics.', covers: ['G3', 'C3'] },
             ],
           }),
         }
@@ -124,7 +124,7 @@ async function startMeeting(opts: {
   }
   const createArgs: CreateRoom = {
     title: 'Design Debate', goal: 'Pick the sharpest plan', project: '', minutes: 60, web: false,
-    outputs: ['Core design'],
+    outputs: ['Architecture', 'Rollout', 'Metrics'],
     ...(opts.debate ? { debate: opts.debate } : {}),
     invites: panel.map(m => ({ id: m.id, role: `role-${m.name}`, agenda: `agenda-${m.name}` })),
   }
@@ -132,6 +132,7 @@ async function startMeeting(opts: {
   return world
 }
 
+const delivery = { kind: 'decision', answer: 'Use the event queue', who: 'Release lead', when: 'Before rollout', check: 'Peak load test', fallback: 'Hold rollout' } as const
 async function defaultPlay({ id, label }: Turn, world: World) {
   if (label.startsWith('Join')) {
     await world.call(id, 'join', { opening: `Opening from ${id}`, concerns: [`Concern from ${id}`] })
@@ -140,9 +141,9 @@ async function defaultPlay({ id, label }: Turn, world: World) {
   const view = JSON.parse(await world.call(id, 'read')) as { currentTopic: string; proposal?: { id: string } }
   if (label.startsWith('Propose') || label.startsWith('Counter-propose')) {
     await world.call(id, 'propose', {
-      topic: view.currentTopic,
+      topic: view.currentTopic, delivery,
       text: `${label.startsWith('Counter') ? 'Alternative' : 'Decision'} on ${view.currentTopic}`,
-      rationale: `Tradeoff for ${view.currentTopic}`,
+      rationale: `Tradeoff for ${label}`,
       ...(label.startsWith('Counter') ? { counter: true } : {}),
     })
   } else if (label.startsWith('Challenge') || label.startsWith('Discuss') || label.startsWith('Counter-proposal')) {
@@ -325,6 +326,9 @@ test('counter-proposals on rejection: rejected P1 reopens once for the dissenter
     ['P2', 'counter', 'approved', law],
   ])
   expect(proposalLabels(room.motions).get('P2')).toBe('Counter-proposal 2')
+  const trace = room.report!.split('Reasons and sources')[1]!.split('**T2')[0]!
+  expect(trace).toContain(t1Motions[1]!.rationale)
+  expect(trace).not.toContain(t1Motions[0]!.rationale)
   const t2Motions = room.motions.filter(m => m.topic === 'T2')
   expect(t2Motions.map(m => [m.kind ?? 'proposal', m.status])).toEqual([
     ['proposal', 'rejected'],
@@ -410,7 +414,7 @@ test('journal enforces maxRevisions cap, stance invariants, and votingThreshold 
         await expect(w.call(id, 'say', { motion: view.proposal.id, text: 'Bad combo', stance: 'concede', objection: true })).rejects.toThrow(/Cannot object/)
         await expect(w.call(id, 'propose', { topic: 'T1', text: 'Premature counter', rationale: 'Wait', counter: true })).rejects.toThrow(/conference_room_say/)
         // Author revises once (allowed), second revision hits maxRevisions: 1.
-        await w.call(cost, 'propose', { topic: 'T1', text: 'Revision 1', rationale: 'Refined', revises: view.proposal.id })
+        await w.call(cost, 'propose', { topic: 'T1', delivery, text: 'Revision 1', rationale: 'Refined', revises: view.proposal.id })
         const after = JSON.parse(await w.call(id, 'read')) as { proposal: { id: string } }
         await expect(w.call(cost, 'propose', { topic: 'T1', text: 'Revision 2', rationale: 'Too many', revises: after.proposal.id })).rejects.toThrow(/Revision limit reached/)
       }

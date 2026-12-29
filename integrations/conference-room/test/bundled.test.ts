@@ -117,6 +117,7 @@ test('conference_room_propose accepts 6,001 and 10,000 chars end to end, rejects
   const text10001 = 'plan '.repeat(2000) + 'X'
   expect([text6001.length, text10000.length, text10001.length]).toEqual([6001, 10000, 10001])
 
+  const delivery = { kind: 'finding', answer: 'No verified run', limit: 'Missing trace', check: 'Replay the route' }
   const settledT1 = Promise.withResolvers<void>()
   const challengePrompts: string[] = []
   let turnSeq = 0
@@ -127,13 +128,13 @@ test('conference_room_propose accepts 6,001 and 10,000 chars end to end, rejects
   const access: ConferenceAgents = {
     list: () => candidates,
     subscribe: () => () => {},
-    facilitate: async () => ({
+    facilitate: async ({ prompt }) => ({
       model: 'example',
       effort: 'high',
-      text: JSON.stringify({
+      text: !prompt.startsWith('Build the agenda') ? '{"action":"call_vote"}' : JSON.stringify({
         topics: [
-          { title: 'Topic 1', owner: candidates[0]!.id, summary: 'Settle T1', covers: ['C1'] },
-          { title: 'Topic 2', owner: candidates[1]!.id, summary: 'Settle T2', covers: ['C2'] },
+          { title: 'Topic 1', owner: candidates[0]!.id, summary: 'Settle T1', covers: ['G1', 'C1'] },
+          { title: 'Topic 2', owner: candidates[1]!.id, summary: 'Settle T2', covers: ['G2', 'C2'] },
           { title: 'Topic 3', owner: candidates[2]!.id, summary: 'Settle T3', covers: ['C3'] },
         ],
       }),
@@ -156,35 +157,35 @@ test('conference_room_propose accepts 6,001 and 10,000 chars end to end, rejects
 
         if (label === 'Propose: Topic 1') {
           const over10k = await runtime.callTool('conference_room_propose', {
-            room, topic: 'T1', text: text10001, rationale: 'Valid rationale',
+            room, topic: 'T1', delivery, text: text10001, rationale: 'Valid rationale',
           }, turnCall(id))
           expect(over10k.failed).toBe(true)
 
           const overRationale = await runtime.callTool('conference_room_propose', {
-            room, topic: 'T1', text: 'Short proposal', rationale: 'r'.repeat(4001),
+            room, topic: 'T1', delivery, text: 'Short proposal', rationale: 'r'.repeat(4001),
           }, turnCall(id))
           expect(overRationale.failed).toBe(true)
 
           const accepted6001 = await runtime.callTool('conference_room_propose', {
-            room, topic: 'T1', text: text6001, rationale: 'r'.repeat(4000),
+            room, topic: 'T1', delivery, text: text6001, rationale: 'r'.repeat(4000),
           }, turnCall(id))
           expect(accepted6001).toEqual({ text: 'Your proposal is P1. It is in the room.' })
 
           const read6001 = JSON.parse((await runtime.callTool('conference_room_read', { room }, turnCall(candidates[1]!.id))).text)
-          expect(read6001.proposal.text).toBe(text6001)
+          expect(read6001.proposal.text).toContain(text6001)
 
           const overRevise = await runtime.callTool('conference_room_propose', {
-            room, topic: 'T1', text: text10001, rationale: 'Oversized revision', revises: 'P1',
+            room, topic: 'T1', delivery, text: text10001, rationale: 'Oversized revision', revises: 'P1',
           }, turnCall(id))
           expect(overRevise.failed).toBe(true)
 
           const accepted10000 = await runtime.callTool('conference_room_propose', {
-            room, topic: 'T1', text: text10000, rationale: 'Expanded to full 10,000-character decision', revises: 'P1',
+            room, topic: 'T1', delivery, text: text10000, rationale: 'Expanded to full 10,000-character decision', revises: 'P1',
           }, turnCall(id))
           expect(accepted10000).toEqual({ text: 'Your proposal is P2. It is in the room.' })
 
           const read10000 = JSON.parse((await runtime.callTool('conference_room_read', { room }, turnCall(candidates[1]!.id))).text)
-          expect(read10000.proposal.text).toBe(text10000)
+          expect(read10000.proposal.text).toContain(text10000)
           return { status: 'completed', text: 'Proposed.' }
         }
 
@@ -256,7 +257,7 @@ test('conference_room_propose accepts 6,001 and 10,000 chars end to end, rejects
     }
     expect(joinSchema.properties.opening?.maxLength).toBe(6000)
 
-    const { room } = JSON.parse((await runtime.callTool('conference_room_invite', args, call)).text) as { room: string }
+    const { room } = JSON.parse((await runtime.callTool('conference_room_invite', { ...args, outputs: ['Topic 1', 'Topic 2'] }, call)).text) as { room: string }
     await settledT1.promise
     if (turnFailure) throw turnFailure
 
@@ -266,14 +267,16 @@ test('conference_room_propose accepts 6,001 and 10,000 chars end to end, rejects
     const screen = await (app.handlers()['conference-room.watch']({ room } as never) as Promise<Screen>)
     const saved = screen.room!
     expect(saved.motions).toHaveLength(2)
-    expect(saved.motions[0]).toMatchObject({ id: 'P1', status: 'superseded', text: text6001 })
+    expect(saved.motions[0]).toMatchObject({ id: 'P1', status: 'superseded' })
+    expect(saved.motions[0]!.text).toEndWith(text6001)
     expect(saved.motions[0]!.rationale).toHaveLength(4000)
-    expect(saved.motions[1]).toMatchObject({ id: 'P2', status: 'approved', text: text10000 })
-    expect(saved.topics?.[0]).toMatchObject({ id: 'T1', status: 'decided', outcome: text10000 })
-    expect(saved.entries.filter(e => e.kind === 'propose').map(e => e.text)).toEqual([text6001, text10000])
+    expect(saved.motions[1]).toMatchObject({ id: 'P2', status: 'approved' })
+    expect(saved.motions[1]!.text).toEndWith(text10000)
+    expect(saved.topics?.[0]).toMatchObject({ id: 'T1', status: 'decided', outcome: saved.motions[1]!.text })
+    expect(saved.entries.filter(e => e.kind === 'propose').map(e => e.text)).toEqual(saved.motions.map(m => m.text))
 
     const readAfterVote = JSON.parse((await runtime.callTool('conference_room_read', { room }, turnCall(candidates[2]!.id))).text)
-    expect(readAfterVote.topics[0].outcome).toBe(text10000)
+    expect(readAfterVote.topics[0].outcome).toBe(saved.motions[1]!.text)
 
     expect(afterReportBrief(saved)).toContain(text10000)
     const phoneTexts = (app.phoneConferences?.(room).items ?? []).map(item => String((item as { text?: unknown }).text ?? ''))

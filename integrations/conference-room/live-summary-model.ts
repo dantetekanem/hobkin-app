@@ -109,14 +109,16 @@ function itemTag(entry: Entry, count: number, labels: ReadonlyMap<string, string
     case 'vote': return voteYes === true ? { tag: 'Yes', tagTone: 'ok' } : voteYes === false ? { tag: 'No', tagTone: 'bad' } : { tag: 'Vote', tagTone: 'quiet' }
     case 'close': return { tag: 'Vote closed', tagTone: 'quiet' }
     case 'note': return { tag: count > 1 ? `${count} notes` : 'Note', tagTone: 'quiet' }
+    case 'require': return { tag: 'Requested outcome', tagTone: 'accent' }
     case 'guide': return { tag: 'Guidance', tagTone: 'accent' }
     case 'decline': return { tag: 'Declined', tagTone: 'bad' }
-    case 'observation': return { tag: 'Settled', tagTone: 'ok' }
+    case 'observation': return entry.by === 'facilitator' ? { tag: 'Unresolved', tagTone: 'warn' } : { tag: 'Settled', tagTone: 'ok' }
     case 'raise': return { tag: 'Raised', tagTone: 'warn' }
     case 'review': return { tag: 'Review', tagTone: 'quiet' }
     case 'done': return { tag: 'Confirmed', tagTone: 'ok' }
     case 'report': return { tag: 'Report', tagTone: 'ok' }
     case 'say':
+      if (entry.correction) return { tag: 'Correction', tagTone: 'warn' }
       if (entry.objection || entry.stance === 'object') return { tag: 'Objection', tagTone: 'warn' }
       if (entry.stance === 'challenge') return { tag: 'Challenge', tagTone: 'warn' }
       if (entry.stance === 'concede') return { tag: 'Conceded', tagTone: 'ok' }

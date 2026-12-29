@@ -1,9 +1,10 @@
 import { counted } from './contract.ts'
-import type { Concern, Grouping, Motion, Room, Topic } from './contract.ts'
+import type { Delivery } from './protocol.ts'
+import type { Concern, Entry, Grouping, Motion, Room, Topic } from './contract.ts'
 
 /** Stable concern identifiers do not change when a group splits or a new issue arrives. */
 export function submissions(room: Room) {
-  const requested = (room.outputs ?? []).map((question, i) => ({
+  const requested = (room.tools && !room.outputs?.length && !room.topics?.length ? [room.goal] : room.outputs ?? []).map((question, i) => ({
     id:'G'+(i+1), by:'user', question, position:'Requested deliverable', evidence:[] as string[], challenge:'', change:'',
   }))
   const original = room.members.flatMap(m => (m.dossier?.concerns ?? []).map(concern => ({by:m.id, concern})))
@@ -78,6 +79,39 @@ export function subject(room: Room, id?: string) {
   return topic
 }
 
+/** The ballot, decision archive and report all quote this same wording. */
+export function deliver(d: Delivery): string {
+  if (d.kind === 'finding') return [d.answer, 'Limit: ' + d.limit, 'Check: ' + d.check].join('\n')
+  return [d.answer, 'Who: ' + d.who, 'When: ' + d.when,
+    d.kind === 'conversation' ? 'If pressed: ' + d.reply : 'Check: ' + d.check, 'Fallback: ' + d.fallback].join('\n')
+}
+
+/** A peer can be rebutted directly. An author's own concession needs new wording. */
+export function pendingCorrections(room: Room, motion: Motion): Entry[] {
+  const pending = new Map<string, Entry>()
+  for (const e of room.entries) {
+    if (e.kind !== 'say' || e.motion !== motion.id) continue
+    if (e.correction || (e.by === motion.author && e.stance === 'concede')) pending.set(e.id, e)
+    if (!e.replyTo) continue
+    const issue = pending.get(e.replyTo)
+    if (!issue || issue.by === motion.author || issue.by === 'facilitator') continue
+    if ((e.by === motion.author && e.stance === 'support') || (e.by === issue.by && e.stance === 'concede')) {
+      pending.delete(issue.id)
+    }
+  }
+  return [...pending.values()]
+}
+
+export function finalMotion(room: Room, t: Topic) {
+  return room.motions.findLast(m => m.topic === t.id &&
+    (m.status === 'approved' || m.status === 'rejected' || m.status === 'deferred') && m.text === t.outcome)
+}
+
+export function missingBallots(room: Room, m: Motion) {
+  const missing = room.members.filter(s => !m.votes.some(v => v.by === s.id)).map(s => s.name)
+  return missing.length ? 'Missing ballot' + (missing.length === 1 ? ': ' : 's: ') + missing.join(', ') : ''
+}
+
 export function recordResult(room: Room, m: Motion) {
   const t = room.topics?.find(t=>t.id===m.topic)
   if (!t) return
@@ -114,21 +148,29 @@ export const facilitatedReport = (room:Room, body:string) => written(room, '', b
 
 function written(room:Room, summary:string, body:string) {
   const topics = room.topics!
-  const partial = topics.some(t=>t.status==='blocked'||t.status==='deferred')
-  const outcomes = topics.map(t=>'| '+[t.title,t.status,t.outcome!].map(cell).join(' | ')+' |')
-  const dissent = room.motions.filter(m=>counted(room,m)).flatMap(m=>m.votes
+  const partial = topics.some(t=>t.status==='blocked'||t.status==='deferred'||(room.tools && t.status==='rejected'))
+  // Keep scripts, checklists and other voted artifacts in order and intact,
+  // rather than flattening their lines into a table or quoting just a synopsis.
+  const outcomes = room.tools ? topics.map(t => {
+    const m = finalMotion(room, t)
+    const voted = m && counted(room, m)
+    const yes = voted ? m.votes.filter(v => v.yes).length : 0
+    const result = voted ? `${m.status} · ${yes} yes, ${m.votes.length - yes} no` : t.status
+    return [`## ${t.id} · ${t.title}`, [result, voted && missingBallots(room, m)].filter(Boolean).join(' · '), t.outcome].join('\n\n')
+  }) : ['## Decisions and unresolved questions',
+    ['| Subject | Outcome | Exact result |','| --- | --- | --- |', ...topics.map(t => '| ' + [t.title, t.status, t.outcome!].map(cell).join(' | ') + ' |')].join('\n')]
+  const dissent = topics.flatMap(t => finalMotion(room, t) ?? []).filter(m=>counted(room,m)).flatMap(m=>m.votes
     .filter(v=>v.yes!==(m.status==='approved')).map(v=>{
       const author=room.members.find(s=>s.id===v.by)!
       return '- **'+author.name+' ('+(v.yes?'yes':'no')+') · '+m.topic+'**: '+v.reason
     }))
   const trace = topics.map(t=>{
-    const m = room.motions.find(m=>m.topic===t.id && (m.status==='approved'||m.status==='rejected'))
+    const m = finalMotion(room, t)
     return ['**'+t.id+' · '+t.title+'**', m?.rationale, ...(t.evidence ?? []).map(src=>'- '+src)].filter(Boolean).join('\n')
   })
   return [
-    '# '+room.title, partial?'**Partial result.** Some questions are blocked or deferred.':'', summary,
-    body, '## Decisions and unresolved questions',
-    ['| Subject | Outcome | Exact result |','| --- | --- | --- |',...outcomes].join('\n'),
+    '# '+room.title, partial?'**Partial result.** Some questions have no approved answer.':'', summary,
+    ...(room.tools ? [...outcomes, body] : [body, ...outcomes]),
     ...(dissent.length?['## Minority positions',dissent.join('\n')]:[]),
     '<details><summary>Reasons and sources</summary>', ...trace, '</details>',
   ].filter(Boolean).join('\n\n')

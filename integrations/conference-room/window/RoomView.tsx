@@ -1,8 +1,9 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { control, currentScreen, openAgent } from '../client.ts'
-import { proposalLabels, type Entry, type LiveSummary, type Motion, type OwnerAction, type Room } from '../contract.ts'
+import { counted, proposalLabels, type Entry, type LiveSummary, type Motion, type OwnerAction, type Room } from '../contract.ts'
 import { postureLabel, STANCE_LABELS, votingRuleBadge } from '../debate-config.ts'
 import { discussion } from '../discussion.ts'
+import { missingBallots } from '../deliberation.ts'
 import { hasAgenda, hasOwnerReport, topicProgress } from './agenda.ts'
 import { LiveSummaryPanel } from './LiveSummary.tsx'
 import { OwnerReport } from './OwnerReport.tsx'
@@ -72,7 +73,7 @@ function Conversation({ room, messages, labels, person, proposal, topic, jumpRef
     // Name the topic where the discussion moves to it, not on every message.
     const about = entry.topic !== messages[index - 1]?.topic ? room.topics?.find(item => item.id === entry.topic) : undefined
     const author = person(entry.by)
-    const stanceLabel = entry.kind === 'say'
+    const stanceLabel = entry.correction ? 'Correction' : entry.kind === 'require' ? 'Requested outcome' : entry.kind === 'say'
       ? (entry.stance && entry.stance !== 'support' ? STANCE_LABELS[entry.stance] : entry.objection ? 'Objection' : undefined)
       : entry.kind === 'floor' ? 'Floor' : named(entry.kind)
     return <li key={entry.id} id={`cr-entry-${entry.id}`} className="cr-message" tabIndex={-1}>
@@ -163,6 +164,7 @@ function Proposals({ room, labels, person, target, inspect, topic, entry, canDef
         {parents(motion).map(parent => <button type="button" key={parent.id} className="cr-ref" onClick={() => inspect(parent.id)}>Revises {labels.get(parent.id)} <Icon name="arrow"/></button>)}
         {motion.evidence.length > 0 && <div className="cr-ref-list"><strong>Evidence</strong><ul>{motion.evidence.map((reference, index) => <li key={index}><Reference value={reference} entries={room.entries} open={entry}/></li>)}</ul></div>}
         <div className="cr-ballots"><h3>Votes <span>{motion.votes.filter(vote => vote.yes).length} yes · {motion.votes.filter(vote => !vote.yes).length} no</span></h3>{motion.votes.length > 0 && <ul>{motion.votes.map(vote => <li key={vote.by}><strong>{person(vote.by)}</strong><Badge tone={vote.yes ? 'ok' : 'bad'}>{vote.yes ? 'Yes' : 'No'}</Badge><p className="cr-prose">{vote.reason}</p></li>)}</ul>}</div>
+        {counted(room, motion) && motion.votes.length < room.members.length && <p className="cr-field-note">{missingBallots(room, motion)}</p>}
         {(motion.status === 'open' || motion.status === 'voting') && <button className="cr-button cr-button--small" type="button" disabled={!canDefer} onClick={() => defer(motion.id)}>Defer proposal</button>}
       </div>
     </details>)}</div> : <Empty icon="proposal" title="No proposals yet">Proposals, revisions, and votes will appear here.</Empty>}
@@ -184,7 +186,8 @@ function Notebook({ room, person, entry }: { room: Room; person: (id: string) =>
   </div>
 }
 
-export function RoomView({ room, liveSummary, connected, back, requestDelete, proposals = 0 }: {
+export function RoomView({ room, liveSummary, connected, back, requestDelete, proposals = 0, sendControl = control }: {
+  sendControl?: typeof control
   room: Room; liveSummary?: LiveSummary; connected: boolean; back: () => void; requestDelete?: () => void
   /** Proposed conferences waiting in the history. */
   proposals?: number
@@ -236,8 +239,8 @@ export function RoomView({ room, liveSummary, connected, back, requestDelete, pr
     setPending(action.type)
     setError(undefined)
     try {
-      await control(room.id, action)
-      if (action.type === 'guide') setGuide('')
+      await sendControl(room.id, action)
+      if (action.type === 'guide' || action.type === 'require') setGuide('')
       if (action.type === 'time' || action.type === 'extend') setShowTime(false)
     } catch (cause) { setError(displayError(cause)) }
     finally { busy.current = false; setPending(undefined) }
@@ -265,10 +268,13 @@ export function RoomView({ room, liveSummary, connected, back, requestDelete, pr
     <Conversation room={room} messages={messages} labels={labels} person={person} proposal={inspect} topic={topic} jumpRef={jump}/>
     <Activity room={room} active={active} connected={connected}/>
     {canGuide && <div className="cr-composer">
-      <label htmlFor="cr-guide">{room.status === 'stalled' ? 'Send guidance to resume' : 'Guide the discussion (optional)'}</label>
+      <label htmlFor="cr-guide">{room.status === 'stalled' ? 'Send guidance to resume' : room.tools ? 'Guide the discussion or add a separate vote' : 'Guide the discussion (optional)'}</label>
       <div>
-        <textarea id="cr-guide" maxLength={2000} rows={2} value={guide} placeholder="Offer a clarification or redirect the room…" onChange={event => setGuide(event.currentTarget.value)} disabled={pending === 'guide'}/>
-        <button className="cr-button cr-button--primary" type="button" disabled={!enable || !guide.trim()} onClick={() => void act({ type: 'guide', text: guide.trim() })}><Icon name="send"/> {pending === 'guide' ? 'Sending…' : 'Send'}</button>
+        <textarea id="cr-guide" maxLength={2000} rows={2} value={guide} placeholder="Offer a clarification or redirect the room…" onChange={event => setGuide(event.currentTarget.value)} disabled={pending === 'guide' || pending === 'require'}/>
+        {room.tools && <button className="cr-button" type="button" disabled={!enable || !guide.trim() || [...guide.trim()].length > 400 || (room.outputs?.length ?? 0) >= 20}
+          title="Add a separate decision to this room, including during a vote (400 characters)"
+          onClick={() => void act({ type: 'require', text: guide.trim() })}>Add outcome</button>}
+        <button className="cr-button cr-button--primary" type="button" disabled={!enable || !guide.trim()} onClick={() => void act({ type: 'guide', text: guide.trim() })}><Icon name="send"/> {pending === 'guide' ? 'Sending…' : room.tools ? 'Guide' : 'Send'}</button>
       </div>
     </div>}
   </section>

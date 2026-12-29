@@ -98,7 +98,7 @@ test('end-to-end ConferenceBridge + Conference Room tools + high-tier Facilitato
         const topic = /"topic":\s*\{\s*"id":\s*"(T\d+)"/.exec(prompt)?.[1]
         if (room && topic) {
           toolCalls.push(`propose:${agentId}:${topic}`)
-          await toolsMap.get('propose')!({ room, topic, text: `Decision for ${topic}`, rationale: `Strong evidence for ${topic}`, evidence: ['~/Pessoal/CANADA/permit.pdf:1'] }, { agent: agentRunId, id: crypto.randomUUID() })
+          await toolsMap.get('propose')!({ room, topic, delivery: { kind: 'decision', answer: 'Check the first posting', who: 'Applicant', when: 'This week', check: 'Confirm terms', fallback: 'Use the reserve list' }, text: `Decision for ${topic}`, rationale: `Strong evidence for ${topic}`, evidence: ['~/Pessoal/CANADA/permit.pdf:1'] }, { agent: agentRunId, id: crypto.randomUUID() })
           return { status: 'completed', text: `Proposed on ${topic}.`, cost: null, sessionId: `sid-${agentId}` }
         }
       }
@@ -258,7 +258,7 @@ test('end-to-end swarm list -> propose -> approve -> restore real Pi & Claude se
         await toolsMap.get('join')!({ room, opening: 'Bringing my restored swarm context', concerns: ['Key concern'] }, { agent: agentRunId, id: crypto.randomUUID() })
       } else if (agentRunId && room && prompt.startsWith('You lead this topic.')) {
         const topic = /"topic":\s*\{\s*"id":\s*"(T\d+)"/.exec(prompt)?.[1]
-        if (topic) await toolsMap.get('propose')!({ room, topic, text: `Decision ${topic}`, rationale: 'From restored session' }, { agent: agentRunId, id: crypto.randomUUID() })
+        if (topic) await toolsMap.get('propose')!({ room, topic, delivery: { kind: 'finding', answer: 'Hold rollout', limit: 'Unknown traffic', check: 'Measure the peak' }, text: `Decision ${topic}`, rationale: 'From restored session' }, { agent: agentRunId, id: crypto.randomUUID() })
       } else if (agentRunId && room && prompt.startsWith('Review the open proposal')) {
         const topic = /"topic":\s*\{\s*"id":\s*"(T\d+)"/.exec(prompt)?.[1]
         const motion = /"proposal":\s*\{\s*"id":\s*"([^"]+)"/.exec(prompt)?.[1]
@@ -338,6 +338,7 @@ test('end-to-end swarm list -> propose -> approve -> restore real Pi & Claude se
       screen = await watch({ room: approved.roomId, version: screen.version })
     }
     expect(screen.room?.status).toBe('completed')
+    expect(screen.room?.topics?.map(t => t.title)).toEqual(['Final ship plan'])
 
     // Verify the restored Pi durable agents inherited the exact prior session content AND the Claude durable resumed the exact UUID!
     const restoredAuth = approved.agents.find(a => a.name === 'auth-lane')!

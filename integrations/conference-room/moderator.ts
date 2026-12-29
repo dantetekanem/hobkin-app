@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import type { ConferenceAgents } from '#host/integration-contract.ts'
 import { counted, type Entry, type Member, type Motion, type Room, type SystemAction, type Topic } from './contract.ts'
 import { normalizeDebateConfig, postureLabel, votingRuleBadge, votingRuleText, type DebateConfig } from './debate-config.ts'
-import { submissions } from './deliberation.ts'
+import { finalMotion, missingBallots, pendingCorrections, submissions } from './deliberation.ts'
 import { currentTopic, topicFloorRounds, topicRevisions } from './journal-domain.ts'
 
 /** What the moderator may touch: ordinary turns of the invited agents, one neutral helper, and the room's own record. */
@@ -44,6 +44,7 @@ const quoted = (room: Room, said: Entry[]) => said.map(e => ({
   ...(e.replyTo && { replyTo: e.replyTo }),
   ...(e.stance && { stance: e.stance }),
   ...(e.objection && { objection: true }),
+  ...(e.correction && { correction: true }),
   text: e.text,
 }))
 // A revision answers what was said about the wording before it, so a topic is always shown whole.
@@ -58,7 +59,7 @@ async function together<T>(turns: Promise<T>[]) {
 }
 
 type Stage = 'join' | 'propose' | 'counter' | 'challenge' | 'discuss' | 'counter_pitch' | 'respond' | 'vote'
-type ModerationAction = 'open_floor' | 'author_respond' | 'invite_counter' | 'call_vote'
+type ModerationAction = 'open_floor' | 'author_respond' | 'invite_counter' | 'call_vote' | 'incomplete'
 
 const calls: Record<Stage, string> = {
   join: 'conference_room_join',
@@ -86,10 +87,10 @@ function brief(room: Room, seat: Member, stage: Stage, floorNote?: string) {
     },
     you: { id: seat.id, name: seat.name, role: seat.role, agenda: seat.agenda },
     colleagues: room.members.filter(m => m.id !== seat.id).map(m => ({ id: m.id, name: m.name, role: m.role })),
-    guidance: guidance(room),
+    guidance: guidance(room), reportOnly: room.reportOnly,
     ...(floorNote ? { floorPrompt: floorNote } : {}),
     ...(stage !== 'join' && topic && {
-      topic: { id: topic.id, title: topic.title, decide: topic.summary, questions: questions(room, topic) },
+      topic: { id: topic.id, title: topic.title, decide: topic.summary, format: topic.format, questions: questions(room, topic) },
       alreadySettled: settled(room), notebook: notes(room),
     }),
     // Each agent keeps its own chat, so the openings it read on the first topic need no repeat.
@@ -194,26 +195,25 @@ async function gather(meeting: Meeting) {
   if (problems.length) throw Error(problems.join(' '))
 }
 
+/** The chair assigns leads and evidence, never the number, text or order of decisions. */
 export function readAgenda(room: Room, text: string, last: boolean) {
   const { topics } = json(text)
-  if (!Array.isArray(topics) || topics.length < 3 || topics.length > 8) throw Error('Give 3 to 8 topics.')
-  const known = new Set(submissions(room).map(q => q.id))
-  const agenda = topics.map((topic, i) => {
-    const { title, owner, summary, covers } = topic ?? {}
-    if (typeof title !== 'string' || !title.trim()) throw Error('Every topic needs a title.')
-    const lead = room.members.find(m => m.id === owner)
-    if (!lead && !last) throw Error(`Use an exact agent ID as the owner of “${title}”.`)
-    const concerns = [...new Set<string>(Array.isArray(covers) ? covers.filter(id => known.has(id)) : [])]
-    return { title, owner: (lead ?? room.members[i % room.members.length]!).id, summary: typeof summary === 'string' && summary.trim() || title, concerns }
+  if (!Array.isArray(topics) || !topics.length) throw Error('Give an assignment for each requested decision.')
+  const items = submissions(room)
+  const requests = items.filter(item => item.by === 'user')
+  const remaining = new Set(items.filter(item => item.by !== 'user').map(item => item.id))
+  const agenda = requests.map(({ id, question }, i) => {
+    const assignment = topics.find(t => Array.isArray(t?.covers) && t.covers.includes(id))
+    if (!assignment && !last) throw Error('Missing assignment for ' + id)
+    const lead = room.members.find(m => m.id === assignment?.owner)
+    if (!lead && !last) throw Error('Use an exact agent ID for ' + id)
+    const format: Topic['format'] = ['conversation', 'decision', 'finding'].includes(assignment?.format) ? assignment.format : undefined
+    const concerns = [id]
+    for (const ref of assignment?.covers ?? []) if (remaining.delete(ref)) concerns.push(ref)
+    return { title: question, summary: question, owner: (lead ?? room.members[i % room.members.length]!).id, concerns, format }
   })
-  if (new Set(agenda.map(t => t.title.trim().toLowerCase())).size !== agenda.length) throw Error('Give each topic a different title.')
-  // A deliverable the user asked for is never dropped, whatever the helper returned.
-  const lost = submissions(room).filter(q => q.by === 'user' && !agenda.some(t => t.concerns.includes(q.id)))
-  if (lost.length && !last) throw Error(`List these required outputs under “covers”: ${lost.map(q => q.id).join(', ')}.`)
-  for (const { id, question } of lost) {
-    if (agenda.length < 8) agenda.push({ title: question, owner: room.members[agenda.length % room.members.length]!.id, summary: question, concerns: [id] })
-    else agenda.at(-1)!.concerns.push(id)
-  }
+  // Keep unassigned concerns available for scrutiny without creating extra business.
+  if (agenda.length) agenda[0]!.concerns.push(...remaining)
   return agenda
 }
 
@@ -226,6 +226,12 @@ async function organize(meeting: Meeting) {
       concerns: asked.filter(q => q.by === m.id).map(({ id, question }) => ({ id, question })) })),
     notebook: notes(room),
   }, (text, last) => readAgenda(room, text, last))
+  // An owner can add outcomes while the agenda call is in flight.
+  const current = meeting.get()
+  for (const request of current.outputs?.slice(topics.length) ?? []) {
+    const i = topics.length
+    topics.push({ title: request, summary: request, owner: current.members[i % current.members.length]!.id, concerns: ['G' + (i + 1)], format: undefined })
+  }
   meeting.system({ type: 'facilitator_organize', topics })
 }
 
@@ -326,6 +332,7 @@ async function consultModeration(
   const now = meeting.get()
   const author = now.members.find(m => m.id === motion.author)!
   return consult(meeting, 'moderate', 'Weighing the debate', {
+    goal: now.goal, requiredOutputs: now.outputs, questions: questions(now, topic), format: topic.format,
     topic: topic.title,
     availableActions,
     rubberStampTrigger,
@@ -340,13 +347,13 @@ async function consultModeration(
     proposal: wording(motion, author.name),
     replies: discussed(now, topic.id),
     notebook: notes(now),
-  }, (text, last) => {
-    let answer: Record<string, unknown> = {}
-    try { answer = json(text) } catch (error) { if (!last) throw error }
+  }, text => {
+    const answer = json(text)
     const rawAction = answer.action
     const valid = typeof rawAction === 'string' && availableActions.includes(rawAction as ModerationAction)
-    if (!valid && !last) throw Error(`Choose one of: ${availableActions.join(', ')}.`)
-    const action: ModerationAction = valid ? (rawAction as ModerationAction) : 'call_vote'
+    if (!valid) throw Error(`Choose one of: ${availableActions.join(', ')}.`)
+    const action = rawAction as ModerationAction
+    if (action === 'incomplete' && !(typeof answer.note === 'string' && answer.note.trim())) throw Error('Name the missing part of the answer.')
     const fallbackNote = action === 'call_vote' ? 'Both sides are on the record. Voting is open.' : 'There are open tensions to resolve before voting.'
     const note = typeof answer.note === 'string' && answer.note.trim() ? answer.note.trim() : fallbackNote
     return { action, note, speakers: answer.speakers, speaker: answer.speaker }
@@ -385,6 +392,26 @@ async function debate(meeting: Meeting, topic: Topic, motion: Motion) {
     const alreadyRubberChecked = now.entries.some(e => e.kind === 'floor' && e.topic === topic.id && e.floorKind === 'rubber-stamp')
     const alreadyCounterPitched = now.entries.some(e => e.kind === 'floor' && e.topic === topic.id && e.floorKind === 'counter-pitch')
 
+    // An accepted change is not a defense. Never ballot the old wording just
+    // because the floor or revision budget ran out. Give one direct repair turn.
+    const issues = pendingCorrections(now, motion)
+    if (issues.length) {
+      const needsRevision = issues.some(e => e.by === author.id || e.by === 'facilitator')
+      if (!needsRevision || revUsed < cfg.maxRevisions) {
+        const before = now.entries.length
+        await ask(meeting, author, 'respond', `Answer corrections: ${topic.title}`,
+          latest => !open(latest) || latest.entries.slice(before).some(e => e.kind === 'say' && e.by === author.id && e.motion === motion.id),
+          needsRevision ? 'Revise the actual ballot now to supply the missing answer or conceded change. A defense alone cannot fix it.' :
+            'Revise or rebut each flagged correction directly with stance support, replyTo its ID and cite evidence.')
+      }
+      const latest = get()
+      if (!open(latest)) return
+      const left = pendingCorrections(latest, motion)
+      if (!needsRevision && left.some(e => e.by === author.id)) continue
+      if (left.length) return system({ type: 'facilitator_unresolved', motion: motion.id })
+      continue
+    }
+
     // Guaranteed anti-rubber-stamp pressure test when configured to 'always' and pass 1 drew zero objections.
     if (cfg.rubberStampCheck === 'always' && !alreadyRubberChecked && floorUsed === 0 && !hasObjection && canFloor) {
       const challenger = pickRotatingChallenger(now, author.id)
@@ -418,6 +445,7 @@ async function debate(meeting: Meeting, topic: Topic, motion: Motion) {
     if (canFloor) availableActions.unshift('open_floor')
     if (canCounterPitch) availableActions.push('invite_counter')
 
+    if (cfg.facilitatorActivism !== 'light') availableActions.push('incomplete')
     if (availableActions.length === 1) {
       const note = hasPushback ? 'Both sides are on the record. Voting is open.' : 'No objections. Voting is open.'
       return system({ type: 'facilitator_call_vote', motion: motion.id, text: note })
@@ -426,6 +454,11 @@ async function debate(meeting: Meeting, topic: Topic, motion: Motion) {
     const decision = await consultModeration(meeting, topic, motion, cfg, availableActions, rubberStampTrigger)
     if (!open(get())) return
 
+    if (pendingCorrections(get(), motion).length) continue
+    if (decision.action === 'incomplete') {
+      system({ type: 'facilitator_note', text: decision.note, motion: motion.id, correction: true })
+      continue
+    }
     if (decision.action === 'call_vote') {
       return system({ type: 'facilitator_call_vote', motion: motion.id, text: decision.note })
     }
@@ -470,6 +503,7 @@ async function debate(meeting: Meeting, topic: Topic, motion: Motion) {
       decision.note,
     )
     if (!open(get())) return // Revised into a new motion -> outer loop starts a fresh challenge pass.
+    if (pendingCorrections(get(), motion).length) continue
     if (missing || topicFloorRounds(get(), topic.id) >= cfg.discussionRounds) {
       return system({ type: 'facilitator_call_vote', motion: motion.id, text: 'The wording stands. Voting is open.' })
     }
@@ -488,7 +522,8 @@ async function ballot(meeting: Meeting, topic: Topic, { id }: Motion) {
   const yes = finished.votes.filter(v => v.yes).length
   const no = finished.votes.length - yes
   if (finished.status === 'approved' || finished.status === 'rejected') {
-    system({ type: 'facilitator_note', topic: topic.id, motion: id, text: `${finished.status === 'approved' ? 'Approved' : 'Rejected'}, ${yes} yes to ${no} no.` })
+    const tally = `${finished.status === 'approved' ? 'Approved' : 'Rejected'}, ${yes} yes to ${no} no.`
+    system({ type: 'facilitator_note', topic: topic.id, motion: id, text: [tally, missingBallots(latest, finished)].filter(Boolean).join(' ') })
   }
   if (finished.status === 'rejected') {
     const afterNote = get()
@@ -530,12 +565,12 @@ export function buildClosingSummary(room: Room) {
   const blocked = topics.filter(t => t.status === 'blocked' || t.status === 'deferred').length
   const debate = room.debate ? `${postureLabel(room.debate.posture)} · ${votingRuleBadge(room.debate.votingThreshold)}` : ''
   const parts = [
-    `All ${topics.length} topics are settled (${decided} approved${rejected ? `, ${rejected} rejected` : ''}${blocked ? `, ${blocked} blocked/deferred` : ''}). The full after-report is being written in Hobkin Reports.`,
+    decided === topics.length ? (decided === 1 ? 'One decision approved.' : `All ${decided} topics are settled.`) :
+      [`${decided} approved`, rejected && `${rejected} rejected`, blocked && `${blocked} blocked or deferred`].filter(Boolean).join(', ') + '.',
     debate ? `**Debate rules:** ${debate}` : '',
-    room.outputs?.length ? `**Requested outcomes:** ${room.outputs.join(' · ')}` : '',
   ]
   const ballotNotes = topics.flatMap(t => {
-    const final = room.motions.findLast(m => m.topic === t.id && (m.status === 'approved' || m.status === 'rejected' || m.status === 'deferred'))
+    const final = finalMotion(room, t)
     if (!final || !counted(room, final)) return []
     const yes = final.votes.filter(v => v.yes).length
     const no = final.votes.length - yes
@@ -544,6 +579,13 @@ export function buildClosingSummary(room: Room) {
   })
   if (ballotNotes.length) parts.push('## Ballot reasons and reservations\n\n' + ballotNotes.join('\n\n'))
   return parts.filter(Boolean).join('\n\n')
+}
+
+/** End on a whole code point, not halfway through a UTF-8 sequence. */
+function clipBytes(value: string, bytes: number) {
+  if (utf8Bytes(value) <= bytes) return value
+  if (bytes < 3) return ''
+  return Buffer.from(value).subarray(0, bytes - 3).toString('utf8').replace(/\uFFFD$/, '') + '…'
 }
 
 /**
@@ -561,40 +603,41 @@ export function afterReportBrief(room: Room, maxBytes = MAX_REPORT_BRIEF_BYTES) 
     room.reportOnly ? 'Scope: Report only. Recommend clearly, but assign no follow-up work.' : 'Scope: Suggest clear next steps for the user to approve. Nothing has started.',
   ].filter(Boolean)
 
-  const topicBlocks = topics.map(t => {
-    const final = room.motions.findLast(m => m.topic === t.id && (m.status === 'approved' || m.status === 'rejected' || m.status === 'deferred'))
-    const lines = [`## ${t.id} · ${t.title} (${t.status})`]
-    if (t.summary) lines.push(`Question: ${t.summary}`)
-    lines.push(`Decision:\n${t.outcome ?? final?.text ?? 'No decision recorded.'}`)
+  const blocks = topics.map(t => {
+    const final = finalMotion(room, t)
+    const header = [`## ${t.id} · ${t.title} (${t.status})`]
+    const details: string[] = []
+    if (t.summary && t.summary !== t.title) details.push(`Question: ${t.summary}`)
     if (final) {
-      if (final.kind === 'counter') lines.push('Type: Counter-proposal after initial rejection')
-      if (final.rationale) lines.push(`Rationale: ${clip(final.rationale, 1200)}`)
-      if (final.evidence.length) lines.push(`Evidence:\n${final.evidence.slice(0, 12).map(e => `- ${clip(e, 300)}`).join('\n')}`)
+      if (final.kind === 'counter') header.push('Type: Counter-proposal after initial rejection')
       if (counted(room, final)) {
         const yes = final.votes.filter(v => v.yes).length
-        const no = final.votes.length - yes
-        lines.push(`Vote: ${final.status} (${yes} yes, ${no} no)`)
-        for (const v of final.votes) lines.push(`- ${nameOf(room, v.by)} (${v.yes ? 'yes' : 'no'}): ${clip(v.reason, 900)}`)
+        header.push(`Vote: ${final.status} (${yes} yes, ${final.votes.length - yes} no)`, missingBallots(room, final))
+        for (const v of final.votes) details.push(`- ${nameOf(room, v.by)} (${v.yes ? 'yes' : 'no'}): ${clip(v.reason, 900)}`)
       }
+      if (final.rationale) details.unshift(`Rationale: ${clip(final.rationale, 1200)}`)
+      if (final.evidence.length) details.push(`Evidence:\n${final.evidence.slice(0, 12).map(e => `- ${clip(e, 300)}`).join('\n')}`)
     }
-    return lines.join('\n')
+    header.push(t.status === 'decided' ? 'Decision:' : 'No approved decision:')
+    return { header: header.filter(Boolean).join('\n'), answer: t.outcome ?? 'No decision recorded.', details: details.join('\n') }
   })
 
-  let out = [...sections, ...topicBlocks].join('\n\n')
-  if (utf8Bytes(out) > maxBytes) {
-    // Tighter pass on vote/rationale commentary only; never drop a topic outcome.
-    const compactTopics = topics.map(t => {
-      const final = room.motions.findLast(m => m.topic === t.id && (m.status === 'approved' || m.status === 'rejected' || m.status === 'deferred'))
-      const lines = [`## ${t.id} · ${t.title} (${t.status})`, `Decision: ${t.outcome ?? final?.text ?? 'None'}`]
-      if (final && counted(room, final)) {
-        const yes = final.votes.filter(v => v.yes).length
-        lines.push(`Vote: ${final.status} (${yes}/${final.votes.length} yes)`)
-        for (const v of final.votes) lines.push(`- ${nameOf(room, v.by)} (${v.yes ? 'yes' : 'no'}): ${clip(v.reason, 350)}`)
-      }
-      return lines.join('\n')
-    })
-    out = [...sections, ...compactTopics].join('\n\n')
-  }
+  // Give every outcome space before spending bytes on commentary. A long early
+  // decision must not erase a later vote, especially an outcome added mid-room.
+  const fixed = [...sections, ...blocks.map(b => b.header)].join('\n\n')
+  const roomForText = Math.max(0, maxBytes - utf8Bytes(fixed) - 2 * blocks.length)
+  const size = (key: 'answer' | 'details') => blocks.reduce((sum, b) => sum + utf8Bytes(b[key]), 0)
+  const answerBytes = size('answer'), detailBytes = size('details')
+  const count = Math.max(1, blocks.length)
+  // Always retain the start of each rationale alongside its own ballot.
+  const commentary = Math.min(detailBytes, Math.max(roomForText - answerBytes, Math.min(count * 600, Math.floor(roomForText / 5))))
+  const allowance = Math.floor((roomForText - commentary) / count)
+  const answers = blocks.map(b => {
+    const answer = answerBytes > roomForText - commentary ? clipBytes(b.answer, allowance) : b.answer
+    const details = detailBytes <= commentary ? b.details : clipBytes(b.details, Math.floor(commentary / count))
+    return [b.header, answer, details].filter(Boolean).join('\n')
+  })
+  let out = [...sections, ...answers].join('\n\n')
 
   // Fill remaining byte budget with verified notebook entries (newest/most relevant preserved first, then older).
   const remaining = maxBytes - utf8Bytes(out) - 200
@@ -610,7 +653,7 @@ export function afterReportBrief(room: Room, maxBytes = MAX_REPORT_BRIEF_BYTES) 
     }
     if (picked.length) out += `\n\n## Verified notebook (${picked.length} of ${room.notebook.length} notes)\n${picked.join('\n')}`
   }
-  return utf8Bytes(out) <= maxBytes ? out : out.slice(0, Math.floor(maxBytes * 0.9))
+  return clipBytes(out, maxBytes)
 }
 
 async function conclude(meeting: Meeting) {

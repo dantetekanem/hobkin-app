@@ -105,7 +105,7 @@ export function CreateConference({ agents, defaults, back, connected, submit }: 
         <label className="cr-field">Goal <textarea maxLength={2000} value={goal} onChange={event => setGoal(event.currentTarget.value)} placeholder="What question should the room answer?" required rows={4}/></label>
         <label className="cr-field">Required outcomes (optional)
           <textarea rows={2} value={outcomes} onChange={event => setOutcomes(event.currentTarget.value)} aria-invalid={!validOutputs} placeholder="One question or deliverable per line"/>
-          <span className="cr-field-note">The report answers each line. Agents also bring their own concerns.</span>
+          <span className="cr-field-note">One decision per line. Leave blank to vote on the goal alone.</span>
         </label>
         {!validOutputs && <p role="alert" className="cr-inline-alert">Use up to 20 outcomes of 400 characters each.</p>}
         <label className="cr-field">Folder (optional)

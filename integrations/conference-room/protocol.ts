@@ -3,6 +3,15 @@ import { Check, Errors } from 'typebox/value'
 
 export const object = <P extends TProperties>(fields: P) => Type.Object(fields, { additionalProperties: false })
 export const line = (maxLength = 1200) => Type.String({ minLength: 1, maxLength, pattern: '\\S' })
+// The delivery is part of the ballot, not a writing assignment for the reporter.
+const action = { who: line(160), when: line(320), fallback: line(500) }
+export const deliverySchema = Type.Union([
+  object({ kind: Type.Literal('conversation'), answer: line(1000), reply: line(600), ...action }),
+  object({ kind: Type.Literal('decision'), answer: line(1000), check: line(500), ...action }),
+  object({ kind: Type.Literal('finding'), answer: line(1000), limit: line(500), check: line(500) }),
+])
+export type Delivery = Static<typeof deliverySchema>
+
 const list = (maxItems: number) => Type.Array(line(400), { maxItems, uniqueItems: true })
 const refs = Type.Array(line(400), {minItems:1, maxItems:12, uniqueItems:true})
 const concern = object({question:line(320),position:line(900),evidence:refs,challenge:line(600),change:line(600)})
