@@ -8,7 +8,7 @@ import type { BrowserStep } from './steps.ts'
 
 interface Outcome extends CanvasStepOutcome {
   attempts?: number
-  code?: 'routine_timeout'
+  code?: 'routine_timeout' | 'routine_page_changed'
 }
 
 type Reply = Omit<Outcome, 'do'>
@@ -25,6 +25,7 @@ interface Pending {
 interface Seat {
   grant: RoutineBrowserGrant
   lease: string
+  needsRead?: boolean
   pending?: Pending
   late: Set<string>
   revoke(): void
@@ -168,6 +169,11 @@ export function routineNavigation(context: HostContext, lookup: (agent: string) 
       }
       if (signal.aborted) stop(grant, 'Routine browser call cancelled.')
       signal.throwIfAborted()
+      // Never resume the batch or let queued input run against the old controls.
+      if (seat?.needsRead && !(actions.length === 1 && (step.do === 'close' || step.do === 'handoff' ||
+        (step.do === 'read' && step.what === 'all' && !step.within)))) {
+        throw Error('Page changed before clicking. Read --all separately and check the new controls. Do not replay the batch.')
+      }
       if (!budget && !context.connected()) throw Error('The Hobkin app is not connected. Routine browser unavailable.')
       if (step.do === 'wait') {
         try {
@@ -232,13 +238,21 @@ export function routineNavigation(context: HostContext, lookup: (agent: string) 
       }
       if (late || !pending) return null
       const verb = pending.step.do
-      if (result.failed && (result.timeout === 'load' || (verb === 'read' && result.timeout === 'read'))) {
+      if (result.staleClick) {
+        if (verb !== 'click' || !result.failed || result.timeout || stopped.has(seat.grant)) {
+          stop(seat.grant, result.text)
+        } else {
+          seat.needsRead = true
+          pending.end({ ok: false, code: 'routine_page_changed', text: result.text })
+        }
+      } else if (result.failed && (result.timeout === 'load' || (verb === 'read' && result.timeout === 'read'))) {
         pending.timeout(result.timeout)
       } else if (result.failed || result.timeout) {
         stop(seat.grant, result.text)
       } else if (verb === 'close') {
         retire(seat, { ok: true, text: result.text })
       } else {
+        if (verb === 'read') delete seat.needsRead
         pending.end({ ok: true, text: result.text })
       }
       return null

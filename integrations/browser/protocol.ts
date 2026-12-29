@@ -66,7 +66,11 @@ export type RoutineAction =
 export type RoutineDispatch = RoutineAction | { do: 'confirmopen'; id: string; url: string }
 export interface RoutineClaim { origins: readonly string[]; step: RoutineDispatch }
 export interface RoutineResult { text: string; handedOff: boolean }
-export interface RoutineReply extends RoutineRequest, RoutineResult { failed?: boolean; timeout?: 'load' | 'read' }
+export interface RoutineReply extends RoutineRequest, RoutineResult {
+  failed?: boolean
+  timeout?: 'load' | 'read'
+  staleClick?: true
+}
 
 /** What the window is told. Nothing secret. */
 export interface BrowserState {

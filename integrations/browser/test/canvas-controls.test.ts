@@ -8,6 +8,7 @@ const source = readFileSync(new URL('../../../src-tauri/src/browser/interact.js'
 
 function fixture(extraButtonCount = 0) {
   const url = 'https://example.org/form'
+  const location = new URL(url)
   let focused: ReturnType<typeof field> | null = null
   const events: string[] = []
   const overlays = new Map<string, { id: string; children: unknown[]; removed: boolean; style: Record<string, string>; setAttribute(): void; appendChild(c: unknown): void; remove(): void }>()
@@ -111,7 +112,7 @@ function fixture(extraButtonCount = 0) {
     }),
     innerWidth: 100,
     innerHeight: 100,
-    location: new URL(url),
+    location,
     URL,
     Event,
     InputEvent: Event,
@@ -122,7 +123,8 @@ function fixture(extraButtonCount = 0) {
     DataTransfer: class {},
   })
   return {
-    run: (step: Record<string, unknown>) => act(step, url),
+    location,
+    run: (step: Record<string, unknown>, expected = url) => act(step, expected),
     field,
     scopes,
     title,
@@ -135,6 +137,28 @@ function fixture(extraButtonCount = 0) {
     overlays,
   }
 }
+
+test('only the same document can decline a routine click before dispatch, on either side of the native URL snapshot', () => {
+  for (const beforeSnapshot of [true, false]) {
+    const page = fixture()
+    const on = page.run({ do: 'read' }).match(/(e\d+) button "Sign In"/)?.[1]
+    assert.ok(on)
+    const click = { do: '__bg_pointer', kind: 'click', on, routine: true }
+    page.location.search = '?house=1'
+    const current = page.location.href
+    assert.throws(() => page.run({ ...click, routine: false }), /page changed/)
+    assert.throws(() => page.run({ ...click, on: 'e9999' }), /page changed/)
+    assert.throws(() => page.run(click, 'https://other.example.org/'), /page changed/)
+    assert.equal(page.run(click, beforeSnapshot ? current : undefined), 'routine:stale-click')
+    assert.deepEqual(page.events, [])
+    const fresh = page.run({ do: 'read' }, current).match(/(e\d+) button "Sign In"/)?.[1]
+    assert.ok(fresh && fresh !== on)
+    assert.throws(() => page.run(click, current))
+    assert.equal(page.run({ ...click, on: fresh }, current), 'Clicked the canvas control.')
+    assert.equal(page.events.filter(e => e === 'Sign In:click').length, 1)
+    assert.throws(() => fixture().run(click, current), /page changed/)
+  }
+})
 
 test('both Canvas click paths accept generated downloads without allowing non-web navigation', () => {
   const link = (href: string, download: boolean) => {

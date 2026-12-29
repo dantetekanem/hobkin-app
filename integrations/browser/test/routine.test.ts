@@ -176,6 +176,86 @@ async function timed(t: TestContext) {
   return { ...f, advance, idle, take }
 }
 
+test('a declined click ends the batch without replay and permits only a fresh full read before new input', async t => {
+  const { part, take, idle } = await timed(t)
+  const full = { do: 'read', what: 'all' }
+  const begin = callTool(part, { steps: [open, full] }, run)
+  await finish(part, await take(open), 'opened')
+  await finish(part, await take(full), 'controls')
+  await begin
+  const steps = Array.from({ length: 13 }, (_, i) => ({ do: 'click', on: 'e' + (i + 1) }))
+  const batch = callTool(part, { steps, json: true }, run)
+  const queued = callTool(part, open, run)
+  for (const step of steps.slice(0, 10)) await finish(part, await take(step), 'clicked')
+  const stale = await take(steps[10]!)
+  await answered(part, 'browser.routine.finish', { ...stale, failed: true, handedOff: false, staleClick: true, text: 'No click' })
+  const result = JSON.parse((await batch).text)
+  assert.equal(result.ok, false)
+  assert.equal(result.steps.length, 11)
+  assert.equal(result.steps.filter((s: { ok: boolean }) => s.ok).length, 10)
+  assert.equal(result.steps.at(-1).code, 'routine_page_changed')
+  assert.equal((await queued).failed, true)
+  for (const refused of [read, steps[10]!, { ...full, within: '#filters' }, { steps: [full, steps[12]] }]) {
+    assert.equal((await callTool(part, refused, run)).failed, true)
+    idle()
+  }
+  const refresh = callTool(part, full, run)
+  const key = await take(full)
+  assert.equal(key.lease, stale.lease)
+  assert.notEqual(key.id, stale.id)
+  await finish(part, stale, 'stray')
+  await finish(part, key, 'fresh refs')
+  assert.equal((await refresh).failed, false)
+  const next = { do: 'click', on: 'e25' }
+  const click = callTool(part, next, run)
+  await finish(part, await take(next), 'clicked once')
+  assert.equal((await click).text, 'clicked once')
+})
+
+test('a challenge on the fresh read still blocks every action except human handoff', async t => {
+  const { part, take } = await timed(t)
+  const click = { do: 'click', on: 'e1' }
+  const first = callTool(part, { steps: [open, click] }, run)
+  await finish(part, await take(open), 'opened')
+  await answered(part, 'browser.routine.finish', { ...await take(click), failed: true, handedOff: false,
+    staleClick: true, text: 'Declined' })
+  assert.equal((await first).failed, true)
+  const full = { do: 'read', what: 'all' }
+  const refresh = callTool(part, full, run)
+  await finish(part, await take(full), 'Verify you are human')
+  assert.equal((await refresh).failed, true)
+  assert.match((await callTool(part, full, run)).text, /blocked.*do not retry/i)
+  const show = callTool(part, { do: 'handoff' }, run)
+  await finish(part, await take({ do: 'handoff' }), 'shown', true)
+  assert.equal((await show).failed, false)
+  assert.deepEqual(stateOf(part), {})
+})
+
+test('neither stale-looking text nor conflicting receipts authorize recovery; a challenge still permits handoff only', async t => {
+  for (const extra of [{}, { staleClick: true, timeout: 'read' }, { staleClick: true, text: 'Do not retry.' },
+    { staleClick: true, text: 'Verify you are human' }]) {
+    const { part } = await fixture(t)
+    const call = callTool(part, { steps: [open, { do: 'click', on: 'e1' }] }, run)
+    const first = await pending(part)
+    await claim(part, first)
+    await finish(part, first, 'opened')
+    const ref = await pending(part)
+    await claim(part, ref)
+    await answered(part, 'browser.routine.finish', { ...ref, failed: true, handedOff: false,
+      text: 'The canvas page changed. Read it again.', ...extra })
+    assert.equal((await call).failed, true)
+    assert.match((await callTool(part, { do: 'read', what: 'all' }, run)).text, /do not retry/i)
+    if (extra.text === 'Verify you are human') {
+      const show = callTool(part, { do: 'handoff' }, run)
+      const hand = await pending(part)
+      await claim(part, hand)
+      await finish(part, hand, 'shown', true)
+      assert.equal((await show).failed, false)
+    }
+    assert.deepEqual(stateOf(part), {})
+  }
+})
+
 test('one lookup has separate claim/reply clocks, one shared retry budget and never reopens a confirmed page', async t => {
   const { part, advance, idle, take } = await timed(t)
   const call = callTool(part, { steps: [open, read], json: true }, run)

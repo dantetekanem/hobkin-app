@@ -1,5 +1,19 @@
 // Evaluated in a private WKContentWorld. Arguments are serialized data, never executable source.
 (action, expectedURL) => {
+  // The private world's ref table belongs to this document. A History API change
+  // can race either the native URL snapshot or the last read. Invalidate every
+  // old number before returning a receipt; no pointer, scroll or focus ran.
+  if (action.routine && action.do === '__bg_pointer' && action.kind === 'click') {
+    const previous = globalThis.__hobkinCanvasRefs
+    if (previous?.readURL && previous.byId.has(action.on) &&
+        (location.href !== expectedURL || previous.readURL !== location.href) &&
+        new URL(expectedURL).origin === location.origin && new URL(previous.readURL).origin === location.origin) {
+      previous.byId.clear()
+      previous.byElement = new WeakMap()
+      delete previous.readURL
+      return 'routine:stale-click'
+    }
+  }
   if (location.href !== expectedURL) throw Error('The canvas page changed. Read it again.')
 
   const INTERACTIVE_QUERY = [

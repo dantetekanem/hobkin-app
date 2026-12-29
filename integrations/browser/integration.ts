@@ -27,6 +27,7 @@ export default defineIntegration({
       args: Type.Object({
         ...routine, text: Type.String({ maxLength: 32000 }), failed: Type.Optional(Type.Boolean()), handedOff: Type.Boolean(),
         timeout: Type.Optional(Type.Union([Type.Literal('load'), Type.Literal('read')])),
+        staleClick: Type.Optional(Type.Literal(true)),
       }, { additionalProperties: false }),
     },
     'browser.canvas.claim': {

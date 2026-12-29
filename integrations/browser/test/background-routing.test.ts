@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { WindowUpdates } from '@/lib/window-updates.ts'
-import type { CanvasClaim, RoutineClaim, RoutineResult } from '../protocol.ts'
+import type { CanvasClaim, RoutineClaim, RoutineReply, RoutineResult } from '../protocol.ts'
 import {
   createBackgroundBrowserDispatcher,
   type BackgroundDispatcherHostState,
@@ -42,7 +42,7 @@ function createDispatcherHarness(initial?: Partial<BackgroundDispatcherHostState
     runBatch: [] as { owner: string; url: string; revision: number; actions: unknown[] }[],
     closeCanvas: [] as string[],
     claimRoutine: [] as { lease: string; id: string }[],
-    finishRoutine: [] as { lease: string; id: string; text: string; handedOff: boolean; failed?: boolean }[],
+    finishRoutine: [] as RoutineReply[],
     runRoutine: [] as { lease: string; origins: readonly string[]; step: unknown }[],
     closeRoutine: [] as string[],
   }
@@ -567,6 +567,28 @@ test('a new id cannot overlap a native step on the same lease, and expires befor
   assert.deepEqual(h.calls.claimRoutine.map(call => call.id), ['first', 'current'])
   assert.deepEqual(h.calls.finishRoutine.map(call => [call.id, call.text]), [['first', 'late'], ['current', 'current']])
   assert.equal(h.calls.runRoutine.length, 2)
+})
+
+test('the dispatcher only forwards a typed pre-input receipt on a routine click', async t => {
+  const h = createDispatcherHarness()
+  const dispatcher = h.start()
+  t.after(() => dispatcher.stop())
+  const text = 'The canvas page changed. Read it again.'
+  const receipt = { routineClick: 'stale', text }
+  for (const [id, error, expected] of [
+    ['confirmed', receipt, true], ['exception', text, false], ['wrong-verb', receipt, false],
+  ] as const) {
+    const step = id === 'wrong-verb' ? { do: 'read' as const } : { do: 'click' as const, on: 'e1' }
+    h.setNextRoutineClaim(async () => ({ origins: ['https://example.org'], step }))
+    h.setNextRoutineResult(async () => { throw error })
+    const key = { lease: 'lease', id }
+    h.setHostState({ slices: { browser: { routine: [key] } } })
+    await new Promise(resolve => setImmediate(resolve))
+    const reply = h.calls.finishRoutine.at(-1)
+    assert.equal(reply?.failed, true)
+    assert.equal(reply?.staleClick, expected ? true : undefined)
+    assert.equal(reply?.id, id)
+  }
 })
 
 test('the dispatcher forwards native timeout tags but never derives them from arbitrary errors', async t => {

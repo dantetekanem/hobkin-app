@@ -9,6 +9,8 @@ EXTENDS Naturals, TLAPS
 \* eligibility before a new claim; subsequent duplicates stutter. Count a claim as a possible
 \* execution even if it gets lost before reaching WebKit. "mixed" abstracts a
 \* non-recoverable batch step; "write" includes close and explicit handoff.
+\* A declined click consumes the possible write, ends its batch and gates the
+\* lease. Model through the next independent read; close/handoff are Stop.
 VARIABLES verb, phase, attempt, slept, ticket, flight, accepted, opens, writes
 vars == <<verb, phase, attempt, slept, ticket, flight, accepted, opens, writes>>
 Recoverable == verb \in {"open", "confirm", "read"}
@@ -23,7 +25,7 @@ Init ==
 
 TypeOK ==
   /\ verb \in {"open", "confirm", "read", "mixed", "write"}
-  /\ phase \in {"pending", "claimed", "backoff", "done", "stopped", "exhausted"}
+  /\ phase \in {"pending", "claimed", "needsRead", "backoff", "done", "stopped", "exhausted"}
   /\ attempt \in 1..3 /\ ticket \in 1..4
   /\ flight \in 0..ticket /\ accepted \in 0..ticket
   /\ opens \in 0..1 /\ writes \in 0..1
@@ -41,9 +43,15 @@ Budget ==
 NoReplay ==
   /\ (verb = "open" /\ phase \in {"pending", "backoff"} => opens = 0)
   /\ (verb = "open" /\ phase = "claimed" => opens = 1)
-  /\ (verb = "confirm" \/ ticket > attempt => opens = 1)
+  /\ (verb = "confirm" => opens = 1)
+  /\ (ticket > attempt => opens + writes = 1)
+  /\ opens + writes <= 1
+  /\ (verb = "write" => opens = 0)
   /\ (verb = "write" /\ phase = "pending" => writes = 0)
-  /\ (writes = 1 => verb = "write" /\ phase \in {"claimed", "done", "stopped"})
+  /\ (verb = "write" /\ phase = "claimed" => writes = 1)
+  /\ (writes = 1 => (verb = "write" /\ phase \in {"claimed", "needsRead", "done", "stopped"})
+                     \/ (verb = "read" /\ ticket = attempt + 1))
+  /\ (phase = "needsRead" => verb = "write" /\ writes = 1 /\ flight = 0)
 
 Fresh ==
   /\ (phase = "claimed" => flight = ticket)
@@ -92,7 +100,21 @@ Advance ==
   /\ phase' = "pending" /\ verb' = "read" /\ ticket' = ticket + 1 /\ flight' = 0
   /\ UNCHANGED <<attempt, slept, accepted, opens, writes>>
 
-\* code: integrations/browser/host/routine.ts:242
+\* code: integrations/browser/host/routine.ts:245
+\* words: Only the current matching, pre-input click receipt can discard the batch and invalidate the old refs.
+DeclineClick ==
+  /\ phase = "claimed" /\ flight = ticket /\ verb = "write"
+  /\ phase' = "needsRead" /\ flight' = 0
+  /\ UNCHANGED <<verb, attempt, slept, ticket, accepted, opens, writes>>
+
+\* code: integrations/browser/host/routine.ts:173
+\* words: The next command must be an independent full read, never more steps from the previous batch.
+FreshRead ==
+  /\ phase = "needsRead"
+  /\ phase' = "pending" /\ verb' = "read" /\ ticket' = ticket + 1
+  /\ UNCHANGED <<attempt, slept, flight, accepted, opens, writes>>
+
+\* code: integrations/browser/host/routine.ts:256
 \* words: The current matching final reply is the only source of success.
 Finish ==
   /\ phase = "claimed" /\ flight = ticket
@@ -113,7 +135,7 @@ Stop ==
   /\ phase' = "stopped"
   /\ UNCHANGED <<verb, attempt, slept, ticket, flight, accepted, opens, writes>>
 
-Next == Claim \/ Timeout \/ Retry \/ Exhaust \/ Advance \/ Finish \/ Late \/ Stop
+Next == Claim \/ Timeout \/ Retry \/ Exhaust \/ Advance \/ DeclineClick \/ FreshRead \/ Finish \/ Late \/ Stop
 Spec == Init /\ [][Next]_vars
 NoRevival == [][Terminal => phase' = phase]_vars
 StopsOnlyWhenFinished == (~ENABLED Next) => Terminal
@@ -138,9 +160,13 @@ THEOREM Step == Inv /\ [Next]_vars => Inv' /\ (Terminal => phase' = phase)
   BY SMT DEF Late, Inv, TypeOK, Budget, NoReplay, Fresh, Recoverable
 <1>8. Inv /\ Stop => Inv' /\ ~Terminal
   BY SMT DEF Stop, Inv, TypeOK, Budget, NoReplay, Fresh, Recoverable, Terminal
-<1>9. Inv /\ UNCHANGED vars => Inv' /\ phase' = phase
+<1>9. Inv /\ DeclineClick => Inv' /\ ~Terminal
+  BY SMT DEF DeclineClick, Inv, TypeOK, Budget, NoReplay, Fresh, Recoverable, Terminal
+<1>10. Inv /\ FreshRead => Inv' /\ ~Terminal
+  BY SMT DEF FreshRead, Inv, TypeOK, Budget, NoReplay, Fresh, Recoverable, Terminal
+<1>11. Inv /\ UNCHANGED vars => Inv' /\ phase' = phase
   BY DEF vars, Inv, TypeOK, Budget, NoReplay, Fresh, Recoverable
-<1> QED BY <1>1, <1>2, <1>3, <1>4, <1>5, <1>6, <1>7, <1>8, <1>9 DEF Next
+<1> QED BY <1>1, <1>2, <1>3, <1>4, <1>5, <1>6, <1>7, <1>8, <1>9, <1>10, <1>11 DEF Next
 
 THEOREM Safety == Spec => []Inv
   BY Initial, Step, PTL DEF Spec

@@ -162,6 +162,11 @@ pub struct RoutineStepResult {
 #[serde(untagged)]
 pub enum BackgroundError {
     Message(String),
+    DeclinedClick {
+        #[serde(rename = "routineClick")]
+        outcome: &'static str,
+        text: &'static str,
+    },
     Timeout {
         #[serde(rename = "routineTimeout")]
         phase: &'static str,
@@ -201,9 +206,25 @@ impl From<BackgroundError> for String {
     fn from(error: BackgroundError) -> Self {
         match error {
             BackgroundError::Message(text) => text,
-            BackgroundError::Timeout { text, .. } => text.to_owned(),
+            BackgroundError::Timeout { text, .. } | BackgroundError::DeclinedClick { text, .. } => {
+                text.to_owned()
+            }
         }
     }
+}
+
+// Only a successful return from the fixed, private click program certifies
+// no input. A WebKit exception, even with identical wording, is ambiguous.
+#[cfg(any(target_os = "macos", test))]
+fn routine_click_result(answer: Result<String, String>) -> Result<String, BackgroundError> {
+    let value = answer?;
+    if value == "routine:stale-click" {
+        return Err(BackgroundError::DeclinedClick {
+            outcome: "stale",
+            text: "Page changed before clicking. Read --all separately and check the new controls. Do not replay the batch.",
+        });
+    }
+    Ok(value)
 }
 
 fn confirm_open(
@@ -1291,7 +1312,7 @@ pub async fn browser_routine_step<R: Runtime>(
                             }),
                             &shown.url,
                         )?;
-                        super::native_input::interact_background(win.as_ref(), script)?
+                        routine_click_result(super::native_input::interact_background(win.as_ref(), script))?
                     }
                     RoutineStep::Select { on, option } => {
                         if !is_ref_id(&on) {
@@ -1509,6 +1530,16 @@ mod tests {
         nav.begin_navigation(Some(url.to_string()));
         nav.mark_page_finished();
         assert!(verify("step", Some(&receipt), &url).is_err());
+    }
+
+    #[test]
+    fn only_the_fixed_click_program_can_issue_a_pre_input_receipt() {
+        let receipt = "routine:stale-click".to_owned();
+        let stale = routine_click_result(Ok(receipt.clone())).unwrap_err();
+        assert_eq!(serde_json::to_value(stale).unwrap()["routineClick"], "stale");
+        let failure = routine_click_result(Err(receipt.clone())).unwrap_err();
+        assert_eq!(serde_json::to_value(failure).unwrap(), receipt);
+        assert_eq!(routine_click_result(Ok("clicked".into())).unwrap(), "clicked");
     }
 
     #[test]

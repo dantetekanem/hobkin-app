@@ -240,6 +240,11 @@ export function createBackgroundBrowserDispatcher(deps: BackgroundDispatcherDeps
       return { ...request, text: outcome.text.slice(0, 32_000), handedOff: outcome.handedOff }
     } catch (error) {
       const failure = { ...request, failed: true, handedOff: false }
+      if (claim.step.do === 'click' && error && typeof error === 'object' &&
+        'routineClick' in error && error.routineClick === 'stale' && !('routineTimeout' in error) &&
+        'text' in error && typeof error.text === 'string') {
+        return { ...failure, text: error.text.slice(0, 1_000), staleClick: true }
+      }
       if (error && typeof error === 'object' && 'routineTimeout' in error && 'text' in error &&
         (error.routineTimeout === 'load' || error.routineTimeout === 'read') && typeof error.text === 'string') {
         return { ...failure, text: error.text.slice(0, 1_000), timeout: error.routineTimeout }
