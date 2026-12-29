@@ -93,6 +93,8 @@ struct BackgroundCanvasEntry {
 }
 
 struct RoutineEntry {
+    // Only a successfully issued navigation has a receipt. A confirmation never calls navigate.
+    open_receipt: Option<(String, u64)>,
     label: String,
     origins: Vec<String>,
     nav: Arc<NavTracker>,
@@ -118,6 +120,10 @@ impl BackgroundBrowsers {
 #[serde(tag = "do", rename_all = "lowercase", deny_unknown_fields)]
 pub enum RoutineStep {
     Open {
+        url: String,
+    },
+    ConfirmOpen {
+        id: String,
         url: String,
     },
     Close {},
@@ -148,6 +154,74 @@ pub struct RoutineStepResult {
     pub text: String,
     #[serde(rename = "handedOff")]
     pub handed_off: bool,
+}
+
+/// Only clock expirations, never arbitrary WebKit errors or page text, carry a retry tag.
+/// Ordinary Canvas callers still receive the original string.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum BackgroundError {
+    Message(String),
+    Timeout {
+        #[serde(rename = "routineTimeout")]
+        phase: &'static str,
+        text: &'static str,
+    },
+}
+
+impl BackgroundError {
+    fn load_timeout(text: &'static str) -> Self {
+        Self::Timeout {
+            phase: "load",
+            text,
+        }
+    }
+
+    fn read_timeout() -> Self {
+        Self::Timeout {
+            phase: "read",
+            text: "WebKit read timed out.",
+        }
+    }
+}
+
+impl From<String> for BackgroundError {
+    fn from(text: String) -> Self {
+        Self::Message(text)
+    }
+}
+
+impl From<&str> for BackgroundError {
+    fn from(text: &str) -> Self {
+        Self::Message(text.to_owned())
+    }
+}
+
+impl From<BackgroundError> for String {
+    fn from(error: BackgroundError) -> Self {
+        match error {
+            BackgroundError::Message(text) => text,
+            BackgroundError::Timeout { text, .. } => text.to_owned(),
+        }
+    }
+}
+
+fn confirm_open(
+    id: &str,
+    issued: Option<&(String, u64)>,
+    expected: &Url,
+    actual: &Url,
+    nav: &NavTracker,
+) -> Result<(), BackgroundError> {
+    let matches = issued.is_some_and(|(request, seq)| {
+        request == id
+            && nav.nav_seq.load(Ordering::Acquire) == *seq
+            && nav.page_finished_seq.load(Ordering::Acquire) == *seq
+    });
+    if !matches || expected != actual {
+        return Err("Could not confirm the original navigation. Do not retry.".into());
+    }
+    Ok(())
 }
 
 /// Validates a Canvas owner id (`main`, durable 8-hex id, or `session-...` slug) before using it in a window label.
@@ -345,7 +419,7 @@ fn create_routine_window<R: Runtime>(
     url: Url,
     origins: Vec<String>,
     nav: Arc<NavTracker>,
-) -> Result<WebviewWindow<R>, String> {
+) -> Result<(WebviewWindow<R>, u64), String> {
     let own = app.config().build.dev_url.clone();
     let own_nav = own.clone();
     let own_new = own;
@@ -404,7 +478,7 @@ fn create_routine_window<R: Runtime>(
                 ROUTINE_ALLOW_POPUPS,
                 app.config().build.dev_url.clone(),
             );
-            Ok(win)
+            Ok((win, seq))
         }
         Err(err) => {
             nav.clear_pending_navigation(Some(seq));
@@ -479,7 +553,7 @@ async fn ready_background<R: Runtime>(
     nav: &Arc<NavTracker>,
     wait_for_load: bool,
     allowed_origins: Option<Vec<String>>,
-) -> Result<(Shown, Url), String> {
+) -> Result<(Shown, Url), BackgroundError> {
     let win_owned = win.clone();
     let nav_owned = nav.clone();
     let own = app.config().build.dev_url.clone();
@@ -498,7 +572,9 @@ async fn ready_background<R: Runtime>(
                 Some(s) => s,
                 None => {
                     if now >= deadline {
-                        return Err("The background page is not ready.".into());
+                        return Err(BackgroundError::load_timeout(
+                            "The background page is not ready.",
+                        ));
                     }
                     std::thread::sleep(Duration::from_millis(35));
                     continue;
@@ -555,7 +631,7 @@ async fn ready_background<R: Runtime>(
                 ReadyDecision::Wait => {}
             }
             if now >= deadline {
-                return Err("The page is still loading.".into());
+                return Err(BackgroundError::load_timeout("The page is still loading."));
             }
             std::thread::sleep(Duration::from_millis(35));
         }
@@ -1023,11 +1099,12 @@ pub async fn browser_routine_step<R: Runtime>(
     app: AppHandle<R>,
     webview: Webview<R>,
     lease: String,
+    id: Option<String>,
     origins: Vec<String>,
     step: RoutineStep,
-) -> Result<RoutineStepResult, String> {
+) -> Result<RoutineStepResult, BackgroundError> {
     from_main(&webview)?;
-    if !valid_id(&lease) {
+    if !valid_id(&lease) || id.as_deref().is_some_and(|id| !valid_id(id)) {
         return Err("Invalid routine browser lease.".into());
     }
     let own = app.config().build.dev_url.clone();
@@ -1044,42 +1121,32 @@ pub async fn browser_routine_step<R: Runtime>(
                     .get(&lease)
                     .map(|entry| (entry.label.clone(), entry.nav.clone()))
             };
-            let (win, nav) = if let Some((stored_label, nav)) = existing {
-                if let Some(win) = app.get_webview_window(&stored_label) {
-                    super::background_window::ensure_active(&win, DEFAULT_WIDTH, DEFAULT_HEIGHT);
-                    let prev = read(win.as_ref()).map(|s| s.url);
-                    let seq = nav.begin_navigation(prev);
-                    if let Err(err) = win.navigate(parsed).map_err(text) {
-                        nav.clear_pending_navigation(Some(seq));
-                        return Err(err);
-                    }
-                    (win, nav)
-                } else {
-                    app.state::<BackgroundBrowsers>().routines().remove(&lease);
-                    let nav = Arc::new(NavTracker::default());
-                    let win =
-                        create_routine_window(&app, &label, parsed, allowed.clone(), nav.clone())?;
-                    app.state::<BackgroundBrowsers>().routines().insert(
-                        lease.clone(),
-                        RoutineEntry {
-                            label,
-                            origins: allowed.clone(),
-                            nav: nav.clone(),
-                        },
-                    );
-                    (win, nav)
+            let live = existing
+                .and_then(|(label, nav)| app.get_webview_window(&label).map(|win| (win, nav)));
+            let (win, nav) = if let Some((win, nav)) = live {
+                super::background_window::ensure_active(&win, DEFAULT_WIDTH, DEFAULT_HEIGHT);
+                let prev = read(win.as_ref()).map(|s| s.url);
+                let seq = nav.begin_navigation(prev);
+                if let Err(err) = win.navigate(parsed).map_err(text) {
+                    nav.clear_pending_navigation(Some(seq));
+                    return Err(err.into());
                 }
+                if let Some(entry) = app.state::<BackgroundBrowsers>().routines().get_mut(&lease) {
+                    entry.open_receipt = id.map(|id| (id, seq));
+                }
+                (win, nav)
             } else {
                 if let Some(stale) = app.get_webview_window(&label) {
                     ui_delegate::uninstall(stale.as_ref());
                     let _ = stale.destroy();
                 }
                 let nav = Arc::new(NavTracker::default());
-                let win =
+                let (win, seq) =
                     create_routine_window(&app, &label, parsed, allowed.clone(), nav.clone())?;
                 app.state::<BackgroundBrowsers>().routines().insert(
                     lease.clone(),
                     RoutineEntry {
+                        open_receipt: id.map(|id| (id, seq)),
                         label,
                         origins: allowed.clone(),
                         nav: nav.clone(),
@@ -1088,6 +1155,40 @@ pub async fn browser_routine_step<R: Runtime>(
                 (win, nav)
             };
             let (shown, _) = ready_background(&app, &win, &nav, true, Some(allowed)).await?;
+            Ok(RoutineStepResult {
+                text: format!("Opened {}.", shown.url),
+                handed_off: false,
+            })
+        }
+        RoutineStep::ConfirmOpen { id, url } => {
+            let expected = routine_destination(&url, &allowed, own.as_ref())?;
+            let nav = {
+                let state = app.state::<BackgroundBrowsers>();
+                let routines = state.routines();
+                routines
+                    .get(&lease)
+                    .filter(|entry| {
+                        entry.origins == allowed
+                            && entry
+                                .open_receipt
+                                .as_ref()
+                                .is_some_and(|(issued, _)| issued == &id)
+                    })
+                    .ok_or("The original navigation is unconfirmed. Do not retry.")?
+                    .nav
+                    .clone()
+            };
+            let win = app
+                .get_webview_window(&label)
+                .ok_or("The routine browser is no longer open.")?;
+            let (shown, actual) = ready_background(&app, &win, &nav, true, Some(allowed)).await?;
+            let state = app.state::<BackgroundBrowsers>();
+            let routines = state.routines();
+            let issued = routines
+                .get(&lease)
+                .filter(|entry| Arc::ptr_eq(&entry.nav, &nav))
+                .and_then(|entry| entry.open_receipt.as_ref());
+            confirm_open(&id, issued, &expected, &actual, &nav)?;
             Ok(RoutineStepResult {
                 text: format!("Opened {}.", shown.url),
                 handed_off: false,
@@ -1145,39 +1246,27 @@ pub async fn browser_routine_step<R: Runtime>(
                 .get_webview_window(&stored_label)
                 .ok_or_else(|| "The routine browser is no longer open.".to_string())?;
             super::background_window::ensure_active(&win, DEFAULT_WIDTH, DEFAULT_HEIGHT);
-            let (shown, _) =
-                ready_background(&app, &win, &nav, true, Some(stored_origins.clone())).await?;
+            let (shown, _) = ready_background(&app, &win, &nav, true, Some(stored_origins)).await?;
+            if !app
+                .state::<BackgroundBrowsers>()
+                .routines()
+                .get(&lease)
+                .is_some_and(|entry| Arc::ptr_eq(&nav, &entry.nav))
+            {
+                return Err("The routine browser is no longer open.".into());
+            }
             #[cfg(target_os = "macos")]
             {
                 let answer = match other {
                     RoutineStep::Read { what, within } => {
-                        let action = Action::Read {
-                            what,
-                            within: within.clone(),
-                        };
-                        match super::native_input::interact_background(
+                        // The host owns the entire retry budget. Never nest a second native
+                        // readiness/interaction cycle or retry a generic "navigation" error.
+                        let action = Action::Read { what, within };
+                        super::native_input::read_routine(
                             win.as_ref(),
                             interaction_script(&action, &shown.url)?,
-                        ) {
-                            Ok(out) => out,
-                            Err(err)
-                                if is_transient_read_navigation_error(&err, within.is_some()) =>
-                            {
-                                let (retry_shown, _) = ready_background(
-                                    &app,
-                                    &win,
-                                    &nav,
-                                    true,
-                                    Some(stored_origins),
-                                )
-                                .await?;
-                                super::native_input::interact_background(
-                                    win.as_ref(),
-                                    interaction_script(&action, &retry_shown.url)?,
-                                )?
-                            }
-                            Err(err) => return Err(err),
-                        }
+                        )?
+                        .ok_or_else(BackgroundError::read_timeout)?
                     }
                     RoutineStep::Scroll { by, dx, to, x, y } => {
                         let action = Action::Scroll { by, dx, to, x, y };
@@ -1227,6 +1316,7 @@ pub async fn browser_routine_step<R: Runtime>(
                         format!("Saved screenshot: {}", path.display())
                     }
                     RoutineStep::Open { .. }
+                    | RoutineStep::ConfirmOpen { .. }
                     | RoutineStep::Close {}
                     | RoutineStep::Handoff {} => {
                         unreachable!()
@@ -1395,6 +1485,48 @@ mod tests {
         ] {
             assert!(serde_json::from_str::<RoutineStep>(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn routine_open_confirmation_requires_the_issued_request_and_exact_destination() {
+        let check = r#"{"do":"confirmopen","id":"step","url":"https://example.org/list?q=2"}"#;
+        assert!(matches!(
+            serde_json::from_str::<RoutineStep>(check),
+            Ok(RoutineStep::ConfirmOpen { .. })
+        ));
+        let url = Url::parse("https://example.org/list?q=2").unwrap();
+        let old = Url::parse("https://example.org/list?q=1").unwrap();
+        let nav = NavTracker::default();
+        let seq = nav.begin_navigation(None);
+        let receipt = ("step".to_string(), seq);
+        let verify = |id, issued, actual| confirm_open(id, issued, &url, actual, &nav);
+        assert!(verify("step", Some(&receipt), &url).is_err());
+        nav.mark_page_finished();
+        assert!(verify("step", Some(&receipt), &url).is_ok());
+        assert!(verify("step", Some(&receipt), &old).is_err());
+        assert!(verify("other", Some(&receipt), &url).is_err());
+        assert!(verify("step", None, &url).is_err());
+        nav.begin_navigation(Some(url.to_string()));
+        nav.mark_page_finished();
+        assert!(verify("step", Some(&receipt), &url).is_err());
+    }
+
+    #[test]
+    fn routine_only_marks_real_deadlines_as_timeouts() {
+        let timeout = BackgroundError::load_timeout("The page is still loading.");
+        assert_eq!(
+            serde_json::to_value(timeout).unwrap(),
+            serde_json::json!({"routineTimeout": "load", "text": "The page is still loading."})
+        );
+        let text = "The page is still loading.".to_string();
+        assert_eq!(
+            serde_json::to_value(BackgroundError::from(text.clone())).unwrap(),
+            text
+        );
+        assert_eq!(
+            serde_json::to_value(BackgroundError::read_timeout()).unwrap()["routineTimeout"],
+            "read"
+        );
     }
 
     #[test]

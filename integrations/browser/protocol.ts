@@ -62,8 +62,11 @@ export type RoutineAction =
   | { do: 'click'; on: string }
   | { do: 'select'; on: string; option: string }
   | Extract<CanvasAction, { do: 'read' | 'scroll' }>
-export interface RoutineClaim { origins: readonly string[]; step: RoutineAction }
+/** Only the host can request a receipt check. This never opens, reloads or replaces a window. */
+export type RoutineDispatch = RoutineAction | { do: 'confirmopen'; id: string; url: string }
+export interface RoutineClaim { origins: readonly string[]; step: RoutineDispatch }
 export interface RoutineResult { text: string; handedOff: boolean }
+export interface RoutineReply extends RoutineRequest, RoutineResult { failed?: boolean; timeout?: 'load' | 'read' }
 
 /** What the window is told. Nothing secret. */
 export interface BrowserState {

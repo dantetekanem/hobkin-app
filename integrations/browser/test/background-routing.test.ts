@@ -411,6 +411,112 @@ test('dispatcher refuses foreground-only actions in background and closes backgr
   assert.deepEqual(h.calls.closeCanvas, ['owner-c'])
 })
 
+test('an expired claim arriving after disconnect or lease revocation never touches the native window', async t => {
+  const h = createDispatcherHarness()
+  const claim = Promise.withResolvers<RoutineClaim>()
+  h.setNextRoutineClaim(() => claim.promise)
+  const dispatcher = h.start()
+  t.after(() => dispatcher.stop())
+  h.setHostState({ slices: { browser: { routine: [{ lease: 'lease', id: 'retired' }] } } })
+  h.setHostState({ slices: { browser: { routine: [] } } })
+  claim.resolve({ origins: ['https://example.org'], step: { do: 'click', on: 'e1' } })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(h.calls.runRoutine, [])
+  assert.deepEqual(h.calls.finishRoutine, [])
+})
+
+test('a lost claim reply does not strand a fresh id or later run the retired action', async t => {
+  const h = createDispatcherHarness()
+  const old = Promise.withResolvers<RoutineClaim>()
+  h.setNextRoutineClaim(() => old.promise)
+  const dispatcher = h.start()
+  t.after(() => dispatcher.stop())
+  const issue = (id: string) => h.setHostState({ slices: { browser: { routine: [{ lease: 'lease', id }] } } })
+  issue('old')
+  const claim = { origins: ['https://example.org'], step: { do: 'read' as const } }
+  h.setNextRoutineClaim(async () => claim)
+  issue('current')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(h.calls.finishRoutine.map(r => r.id), ['current'])
+  old.resolve(claim)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(h.calls.runRoutine.length, 1)
+})
+
+test('a lost connection during native work delivers only the original receipt on reconnect before another claim', async t => {
+  const h = createDispatcherHarness()
+  const native = Promise.withResolvers<RoutineResult>()
+  h.setNextRoutineResult(() => native.promise)
+  const dispatcher = h.start()
+  t.after(() => dispatcher.stop())
+  const key = { lease: 'lease', id: 'issued' }
+  h.setHostState({ slices: { browser: { routine: [key] } } })
+  await new Promise(resolve => setImmediate(resolve))
+  h.setHostState({ link: 'lost' })
+  const result = { text: 'Verify you are human', handedOff: false }
+  native.resolve(result)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(h.calls.finishRoutine, [])
+  h.setHostState({ link: 'open', snapshotReady: false })
+  h.setHostState({ snapshotReady: true, slices: { browser: { routine: [{ lease: key.lease }] } } })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(h.calls.finishRoutine, [{ ...key, ...result }])
+  assert.equal(h.calls.runRoutine.length, 1)
+})
+
+test('unrelated snapshot changes do not claim or execute a completed write again', async t => {
+  const h = createDispatcherHarness()
+  const dispatcher = h.start()
+  t.after(() => dispatcher.stop())
+  h.setNextRoutineClaim(async () => ({ origins: ['https://example.org'], step: { do: 'click', on: 'e7' } }))
+  const key = { lease: 'lease', id: 'write' }
+  for (let i = 0; i < 4; i++) {
+    h.setHostState({ slices: { browser: { routine: [key] } } })
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  assert.deepEqual(h.calls.claimRoutine, [key])
+  assert.equal(h.calls.runRoutine.length, 1)
+  assert.equal(h.calls.finishRoutine.length, 1)
+})
+
+test('a new id cannot overlap a native step on the same lease, and expires before a newer id runs', async t => {
+  const h = createDispatcherHarness()
+  const native = Promise.withResolvers<RoutineResult>()
+  const issue = (id: string) => h.setHostState({ slices: { browser: { routine: [{ lease: 'lease', id }] } } })
+  h.setNextRoutineResult(() => native.promise)
+  const dispatcher = h.start()
+  t.after(() => dispatcher.stop())
+  issue('first')
+  await new Promise(resolve => setImmediate(resolve))
+  issue('expired')
+  issue('current')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(h.calls.runRoutine.length, 1)
+  h.setNextRoutineClaim(async () => ({ origins: ['https://example.org'], step: { do: 'read' } }))
+  h.setNextRoutineResult(async () => ({ text: 'current', handedOff: false }))
+  native.resolve({ text: 'late', handedOff: false })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(h.calls.claimRoutine.map(call => call.id), ['first', 'current'])
+  assert.deepEqual(h.calls.finishRoutine.map(call => [call.id, call.text]), [['first', 'late'], ['current', 'current']])
+  assert.equal(h.calls.runRoutine.length, 2)
+})
+
+test('the dispatcher forwards native timeout tags but never derives them from arbitrary errors', async t => {
+  const h = createDispatcherHarness()
+  h.setNextRoutineClaim(async () => ({ origins: ['https://example.org'], step: { do: 'read' } }))
+  const dispatcher = h.start()
+  t.after(() => dispatcher.stop())
+  const text = 'The page is still loading.'
+  for (const error of [{ routineTimeout: 'load', text }, text]) {
+    h.setNextRoutineResult(async () => { throw error })
+    const key = { lease: 'lease', id: typeof error }
+    h.setHostState({ slices: { browser: { routine: [key] } } })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(h.calls.finishRoutine.at(-1), { ...key, failed: true, handedOff: false, text,
+      ...(typeof error === 'object' && { timeout: 'load' }) })
+  }
+})
+
 test('dispatcher runs isolated routine browser steps directly from hostStore and respects paused catalog + handoff retirement', async t => {
   const h = createDispatcherHarness({
     integrationCatalog: [{ id: 'browser', name: 'Browser', line: 'Native Canvas and routine browser', running: false }],

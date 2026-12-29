@@ -1,5 +1,6 @@
 import { browserChromeControls, formatBrowserChrome, isBrowserChromeAction } from './browser-chrome-contract.mjs';
 import { runUiDrive } from './ui-drive.mjs';
+import { isRoutineLookup, ROUTINE_LOOKUP_IDLE_MS } from './routine-browser.mjs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -575,6 +576,8 @@ export async function runBrowserCommand(root, args, { env = process.env, input =
         'content-type': 'application/json',
         authorization: `Bearer ${host.token}`,
       },
+      // Bun's default 5-minute socket idle timeout would cancel a patient lookup during backoff.
+      ...(routineToken && isRoutineLookup(parsed.input.steps ?? [parsed.input]) ? { timeout: ROUTINE_LOOKUP_IDLE_MS } : {}),
       body: JSON.stringify(payload),
     });
   } catch (error) {

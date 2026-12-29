@@ -1,0 +1,147 @@
+---- MODULE RoutineBrowserRecovery ----
+\* models: integrations/browser/host/routine.ts, integrations/browser/window/background-dispatcher.ts, src-tauri/src/browser/background.rs, packages/hobkin/src/cli/routine-browser.mjs
+\* words: One isolated lookup shares three attempts across open and read. A claim consumes the only navigation or write; only the exact issued receipt can complete a step.
+EXTENDS Naturals, TLAPS
+
+\* One immutable grant/lease. Other grants have disjoint ids. Ticket numbers stand
+\* for fresh UUIDs. flight is the window's outstanding claim, native call or
+\* undelivered reply, including during a disconnect. An obsolete claim loses
+\* eligibility before a new claim; subsequent duplicates stutter. Count a claim as a possible
+\* execution even if it gets lost before reaching WebKit. "mixed" abstracts a
+\* non-recoverable batch step; "write" includes close and explicit handoff.
+VARIABLES verb, phase, attempt, slept, ticket, flight, accepted, opens, writes
+vars == <<verb, phase, attempt, slept, ticket, flight, accepted, opens, writes>>
+Recoverable == verb \in {"open", "confirm", "read"}
+Active == phase \in {"pending", "claimed"}
+Terminal == phase \in {"done", "stopped", "exhausted"}
+
+Init ==
+  /\ verb \in {"open", "read", "mixed", "write"}
+  /\ phase = "pending" /\ attempt = 1 /\ slept = 0
+  /\ ticket = 1 /\ flight = 0 /\ accepted = 0
+  /\ opens = 0 /\ writes = 0
+
+TypeOK ==
+  /\ verb \in {"open", "confirm", "read", "mixed", "write"}
+  /\ phase \in {"pending", "claimed", "backoff", "done", "stopped", "exhausted"}
+  /\ attempt \in 1..3 /\ ticket \in 1..4
+  /\ flight \in 0..ticket /\ accepted \in 0..ticket
+  /\ opens \in 0..1 /\ writes \in 0..1
+
+Budget ==
+  /\ (attempt = 1 => slept = 0)
+  /\ (attempt = 2 => slept = 60)
+  /\ (attempt = 3 => slept = 180)
+  /\ (phase = "backoff" => Recoverable /\ attempt < 3)
+  /\ (phase = "exhausted" => Recoverable /\ attempt = 3)
+  /\ (~Recoverable => attempt = 1)
+  /\ (verb = "read" => ticket \in {attempt, attempt + 1})
+  /\ (verb # "read" => ticket = attempt)
+
+NoReplay ==
+  /\ (verb = "open" /\ phase \in {"pending", "backoff"} => opens = 0)
+  /\ (verb = "open" /\ phase = "claimed" => opens = 1)
+  /\ (verb = "confirm" \/ ticket > attempt => opens = 1)
+  /\ (verb = "write" /\ phase = "pending" => writes = 0)
+  /\ (writes = 1 => verb = "write" /\ phase \in {"claimed", "done", "stopped"})
+
+Fresh ==
+  /\ (phase = "claimed" => flight = ticket)
+  /\ (phase = "done" => accepted = ticket)
+  /\ (phase # "done" => accepted = 0)
+  /\ (phase = "pending" => flight < ticket)
+
+Inv == TypeOK /\ Budget /\ NoReplay /\ Fresh
+
+\* code: integrations/browser/host/routine.ts:111
+\* words: A live grant and matching unclaimed id can start at most one operation on the lease.
+Claim ==
+  /\ phase = "pending" /\ flight = 0
+  /\ phase' = "claimed" /\ flight' = ticket
+  /\ opens' = IF verb = "open" THEN opens + 1 ELSE opens
+  /\ writes' = IF verb = "write" THEN writes + 1 ELSE writes
+  /\ UNCHANGED <<verb, attempt, slept, ticket, accepted>>
+
+\* code: integrations/browser/host/routine.ts:131
+\* words: A missing claim, disconnect, lost reply or typed deadline invalidates the id. A possibly issued open becomes a read-only receipt check.
+Timeout ==
+  /\ Active /\ Recoverable /\ attempt < 3
+  /\ phase' = "backoff"
+  /\ verb' = IF verb = "open" /\ phase = "claimed" THEN "confirm" ELSE verb
+  /\ UNCHANGED <<attempt, slept, ticket, flight, accepted, opens, writes>>
+
+\* code: integrations/browser/host/routine.ts:137
+\* words: Only expiry of the full backoff while authorized advances the attempt and allocates a new id.
+Retry ==
+  /\ phase = "backoff"
+  /\ phase' = "pending" /\ ticket' = ticket + 1 /\ attempt' = attempt + 1
+  /\ slept' = slept + (IF attempt = 1 THEN 60 ELSE 120)
+  /\ UNCHANGED <<verb, flight, accepted, opens, writes>>
+
+\* code: integrations/browser/host/routine.ts:122
+\* words: The third timeout has no outgoing retry.
+Exhaust ==
+  /\ Active /\ Recoverable /\ attempt = 3
+  /\ phase' = "exhausted"
+  /\ UNCHANGED <<verb, attempt, slept, ticket, flight, accepted, opens, writes>>
+
+\* code: integrations/browser/host/routine.ts:189
+\* words: Only a current successful open or exact native receipt on the same lease can start the requested read.
+Advance ==
+  /\ phase = "claimed" /\ flight = ticket /\ verb \in {"open", "confirm"}
+  /\ phase' = "pending" /\ verb' = "read" /\ ticket' = ticket + 1 /\ flight' = 0
+  /\ UNCHANGED <<attempt, slept, accepted, opens, writes>>
+
+\* code: integrations/browser/host/routine.ts:242
+\* words: The current matching final reply is the only source of success.
+Finish ==
+  /\ phase = "claimed" /\ flight = ticket
+  /\ phase' = "done" /\ accepted' = flight /\ flight' = 0
+  /\ UNCHANGED <<verb, attempt, slept, ticket, opens, writes>>
+
+\* code: integrations/browser/host/routine.ts:233
+\* words: A stale claim or ordinary reply (also after reconnect) only releases the window. A native timeout releases it this way after Timeout.
+Late ==
+  /\ flight # 0 /\ (phase # "claimed" \/ flight # ticket)
+  /\ flight' = 0
+  /\ UNCHANGED <<verb, phase, attempt, slept, ticket, accepted, opens, writes>>
+
+\* code: integrations/browser/host/routine.ts:85
+\* words: Cancellation, revocation, block, handoff, failed confirmation, ambiguous write and mixed timeouts stop automation even in backoff or on a late stop.
+Stop ==
+  /\ ~Terminal
+  /\ phase' = "stopped"
+  /\ UNCHANGED <<verb, attempt, slept, ticket, flight, accepted, opens, writes>>
+
+Next == Claim \/ Timeout \/ Retry \/ Exhaust \/ Advance \/ Finish \/ Late \/ Stop
+Spec == Init /\ [][Next]_vars
+NoRevival == [][Terminal => phase' = phase]_vars
+StopsOnlyWhenFinished == (~ENABLED Next) => Terminal
+
+THEOREM Initial == Init => Inv
+  BY SMT DEF Init, Inv, TypeOK, Budget, NoReplay, Fresh, Recoverable
+
+THEOREM Step == Inv /\ [Next]_vars => Inv' /\ (Terminal => phase' = phase)
+<1>1. Inv /\ Claim => Inv' /\ ~Terminal
+  BY SMT DEF Claim, Inv, TypeOK, Budget, NoReplay, Fresh, Recoverable, Terminal
+<1>2. Inv /\ Timeout => Inv' /\ ~Terminal
+  BY SMT DEF Timeout, Active, Inv, TypeOK, Budget, NoReplay, Fresh, Recoverable, Terminal
+<1>3. Inv /\ Retry => Inv' /\ ~Terminal
+  BY SMT DEF Retry, Inv, TypeOK, Budget, NoReplay, Fresh, Recoverable, Terminal
+<1>4. Inv /\ Exhaust => Inv' /\ ~Terminal
+  BY SMT DEF Exhaust, Active, Inv, TypeOK, Budget, NoReplay, Fresh, Recoverable, Terminal
+<1>5. Inv /\ Advance => Inv' /\ ~Terminal
+  BY SMT DEF Advance, Inv, TypeOK, Budget, NoReplay, Fresh, Recoverable, Terminal
+<1>6. Inv /\ Finish => Inv' /\ ~Terminal
+  BY SMT DEF Finish, Inv, TypeOK, Budget, NoReplay, Fresh, Recoverable, Terminal
+<1>7. Inv /\ Late => Inv' /\ phase' = phase
+  BY SMT DEF Late, Inv, TypeOK, Budget, NoReplay, Fresh, Recoverable
+<1>8. Inv /\ Stop => Inv' /\ ~Terminal
+  BY SMT DEF Stop, Inv, TypeOK, Budget, NoReplay, Fresh, Recoverable, Terminal
+<1>9. Inv /\ UNCHANGED vars => Inv' /\ phase' = phase
+  BY DEF vars, Inv, TypeOK, Budget, NoReplay, Fresh, Recoverable
+<1> QED BY <1>1, <1>2, <1>3, <1>4, <1>5, <1>6, <1>7, <1>8, <1>9 DEF Next
+
+THEOREM Safety == Spec => []Inv
+  BY Initial, Step, PTL DEF Spec
+====

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { readCanvas } from 'hobkin/src/cli/canvas.mjs'
+import { browserSteps } from '../host/steps.ts'
 import { answered, callTool, readyPart, stateOf, type Part } from './support.ts'
 import type { RoutineClaim, RoutineRequest } from '../protocol.ts'
 
@@ -12,10 +13,11 @@ const run = 'morning:2026-12-15'
 async function fixture(t: TestContext) {
   const controller = new AbortController()
   const grant = { run, origins: [site], signal: controller.signal }
-  const app = { runner: { routineBrowserForAgent: (agent: string) => agent === run && !controller.signal.aborted ? grant : undefined } }
-  const { part, root } = await readyPart(t, {}, { hobkin: () => app })
+  const link = { connected: true, grant }
+  const app = { runner: { routineBrowserForAgent: (agent: string) => agent === run && !controller.signal.aborted ? link.grant : undefined } }
+  const { part, root } = await readyPart(t, {}, { hobkin: () => app, connected: () => link.connected })
   t.after(() => part.close?.())
-  return { controller, part, root }
+  return { controller, part, root, link }
 }
 
 async function pending(part: Part) {
@@ -121,6 +123,18 @@ test('explicit handoff shows the existing lease, retires it, and never switches 
   assert.match((await callTool(part, read, run)).text, /handed off/i)
 })
 
+test('cancellation before dispatch stops queued work without publishing a lease', async t => {
+  const { part } = await fixture(t)
+  const caller = new AbortController()
+  const call = callTool(part, open, run, caller.signal)
+  const next = callTool(part, open, run)
+  caller.abort()
+  assert.equal((await call).failed, true)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(stateOf(part), {})
+  assert.match((await next).text, /do not retry/i)
+})
+
 test('an interrupted call cannot be replayed, claimed after cancellation or continued by the next command', async t => {
   const { part } = await fixture(t)
   const caller = new AbortController()
@@ -143,4 +157,234 @@ test('a cancelled routine revokes an outstanding claim and ignores late results'
   assert.equal((await call).failed, true)
   assert.equal(await claim(part, request), null)
   assert.deepEqual(stateOf(part), {})
+})
+
+async function timed(t: TestContext) {
+  const f = await fixture(t)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  t.after(() => t.mock.timers.reset())
+  const advance = async (ms: number) => {
+    t.mock.timers.tick(ms)
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  const idle = () => assert.ok(!stateOf(f.part).routine?.some(s => s.id), 'no command during backoff')
+  const take = async (step: object) => {
+    const request = await pending(f.part)
+    assert.deepEqual(await claim(f.part, request), { origins: [site], step })
+    return request
+  }
+  return { ...f, advance, idle, take }
+}
+
+test('one lookup has separate claim/reply clocks, one shared retry budget and never reopens a confirmed page', async t => {
+  const { part, advance, idle, take } = await timed(t)
+  const call = callTool(part, { steps: [open, read], json: true }, run)
+  const missed = await pending(part)
+  await advance(45_000)
+  assert.equal(await claim(part, missed), null)
+  await advance(59_999); idle()
+  await advance(1)
+  const second = await pending(part)
+  assert.notEqual(second.id, missed.id)
+  await advance(44_999)
+  assert.deepEqual(await take(open), second)
+  await advance(44_999)
+  await finish(part, second, 'opened')
+  const late = await take(read)
+  await advance(45_000)
+  await finish(part, late, 'stale during backoff')
+  await advance(119_999); idle()
+  await advance(1)
+  const third = await take(read)
+  assert.equal(third.lease, second.lease)
+  assert.notEqual(third.id, late.id)
+  await finish(part, late, 'stale during retry')
+  assert.deepEqual(await pending(part), third)
+  await finish(part, third, 'current')
+  assert.deepEqual(JSON.parse((await call).text), { ok: true, steps: [
+    { do: 'open', text: 'opened', ok: true }, { do: 'read', text: 'current', ok: true, attempts: 3 },
+  ] })
+  const next = callTool(part, read, run)
+  await finish(part, await take(read), 'still open')
+  assert.equal((await next).text, 'still open')
+  assert.ok(part.heard.logs.some(line => line.includes('unclaimed')))
+  assert.ok(part.heard.logs.some(line => line.includes('claimed') && line.includes('read')))
+  assert.ok(part.heard.logs.every(line => !line.includes(site) && !line.includes(third.lease)))
+})
+
+test('a claimed open with a missing reply can only check that exact issued navigation, never navigate twice', async t => {
+  const { part, take, advance, idle } = await timed(t)
+  const call = callTool(part, { steps: [open, read], json: true }, run)
+  const original = await take(open)
+  await advance(45_000); idle()
+  await advance(60_000)
+  const confirmation = await take({ do: 'confirmopen', id: original.id, url: open.url })
+  assert.equal(confirmation.lease, original.lease)
+  assert.notEqual(confirmation.id, original.id)
+  await finish(part, original, 'old success')
+  await finish(part, confirmation, 'confirmed')
+  await finish(part, await take(read), 'listing')
+  const result = JSON.parse((await call).text)
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.steps.map((s: { text: string }) => s.text), ['confirmed', 'listing'])
+  assert.equal(result.steps[1].attempts, 2)
+})
+
+test('the full 540s bound includes all four claim and reply windows; three attempts stop queued work', async t => {
+  const { part, advance, idle, take } = await timed(t)
+  const call = callTool(part, { steps: [open, read], json: true }, run)
+  const queued = callTool(part, open, run)
+  await pending(part)
+  await advance(44_999)
+  const first = await take(open)
+  await advance(44_999)
+  await finish(part, first, 'opened')
+  for (const pause of [60_000, 120_000, 0]) {
+    await advance(44_999)
+    await take(read)
+    await advance(45_000); idle()
+    if (pause) await advance(pause)
+  }
+  const result = JSON.parse((await call).text)
+  assert.equal(result.ok, false)
+  const last = result.steps.at(-1)
+  assert.equal(last.do, 'read')
+  assert.equal(last.attempts, 3)
+  assert.equal(last.code, 'routine_timeout')
+  assert.match(last.text, /not verified.*do not retry/i)
+  assert.match((await queued).text, /do not retry/i)
+  assert.deepEqual(stateOf(part), {})
+})
+
+test('disconnected attempts cost budget, reconnect rechecks the grant and only retries the missing read', async t => {
+  const { part, link, take, advance, idle } = await timed(t)
+  const call = callTool(part, { steps: [open, read] }, run)
+  await finish(part, await take(open), 'opened')
+  const stale = await take(read)
+  link.connected = false
+  await advance(45_000); idle()
+  await advance(60_000); idle()
+  link.connected = true
+  await advance(119_999); idle()
+  await advance(1)
+  const current = await take(read)
+  assert.equal(current.lease, stale.lease)
+  await finish(part, current, 'result')
+  assert.deepEqual(await call, { failed: false, text: 'opened\nresult' })
+})
+
+test('typed native timeouts share backoff; no WebKit or page text can authorize a retry', async t => {
+  const { part, advance, idle, take } = await timed(t)
+  const call = callTool(part, { steps: [open, read] }, run)
+  const first = await take(open)
+  await answered(part, 'browser.routine.finish', { ...first, failed: true, handedOff: false, timeout: 'load', text: 'The page is still loading.' })
+  await advance(59_999); idle()
+  await advance(1)
+  await finish(part, await take({ do: 'confirmopen', id: first.id, url: open.url }), 'confirmed')
+  await answered(part, 'browser.routine.finish', { ...await take(read), failed: true, handedOff: false, timeout: 'read', text: 'WebKit read timed out.' })
+  await advance(119_999); idle()
+  await advance(1)
+  await finish(part, await take(read), 'The page is still loading.')
+  assert.deepEqual(await call, { failed: false, text: 'confirmed\nThe page is still loading.' })
+})
+
+for (const action of [{ do: 'click', on: 'e1' }, { do: 'select', on: 'e2', option: 'A' }, { do: 'scroll', by: 1 }, { do: 'screenshot' }, { do: 'close' }, { do: 'handoff' }]) {
+  test(`ambiguous ${action.do} never replays, continues or admits a queued open`, async t => {
+    const { part, take, advance } = await timed(t)
+    const call = callTool(part, { steps: [open, action, ...(action.do === 'handoff' ? [] : [read])] }, run)
+    const queued = callTool(part, open, run)
+    await finish(part, await take(open), 'opened')
+    const uncertain = await take(action)
+    await advance(45_000)
+    await finish(part, uncertain, 'late')
+    await advance(300_000)
+    assert.equal((await call).failed, true)
+    assert.match((await queued).text, /do not retry/i)
+    assert.deepEqual(stateOf(part), {})
+  })
+}
+
+test('an explicit stop, a failed handoff and ambiguous native writes remain terminal', async t => {
+  for (const action of [{ do: 'click', on: 'e4' }, { do: 'handoff' }, read]) {
+    const { part } = await fixture(t)
+    const call = callTool(part, { steps: [open, action] }, run)
+    const initial = await pending(part)
+    await claim(part, initial)
+    await finish(part, initial, 'opened')
+    const current = await pending(part)
+    await claim(part, current)
+    await answered(part, 'browser.routine.finish', { ...current, failed: true, handedOff: false, text: 'Stopped. Do not retry.' })
+    assert.equal((await call).failed, true)
+    assert.deepEqual(stateOf(part), {})
+    assert.match((await callTool(part, open, run)).text, /do not retry/i)
+  }
+})
+
+test('no fresh permission or navigation can be inferred from a missing native receipt', async t => {
+  const { part, advance, take } = await timed(t)
+  const call = callTool(part, { steps: [open, read] }, run)
+  const first = await take(open)
+  await advance(45_000)
+  await advance(60_000)
+  const check = { do: 'confirmopen', id: first.id, url: open.url }
+  const probe = await take(check)
+  await answered(part, 'browser.routine.finish', { ...probe, failed: true, handedOff: false, text: 'The original navigation is unconfirmed. Do not retry.' })
+  assert.equal((await call).failed, true)
+  assert.deepEqual(stateOf(part), {})
+  assert.throws(() => browserSteps(check, []), /confirmopen/, 'the internal receipt check is not an agent verb')
+  assert.match((await callTool(part, open, run)).text, /do not retry/i)
+})
+
+test('a read timeout inside a mixed batch does not retry or run a later write', async t => {
+  const { part, take, advance } = await timed(t)
+  const call = callTool(part, { steps: [open, read, { do: 'click', on: 'e1' }] }, run)
+  await finish(part, await take(open), 'opened')
+  await take(read)
+  await advance(45_000)
+  assert.deepEqual(stateOf(part), {})
+  assert.equal((await call).failed, true)
+})
+
+for (const stop of ['cancel', 'revoke', 'replace', 'close', 'late handoff', 'late challenge']) {
+  test(`backoff cannot outlive ${stop}`, async t => {
+    const { part, controller, link, advance, take } = await timed(t)
+    const caller = new AbortController()
+    const call = callTool(part, { steps: [open, read] }, run, caller.signal)
+    await finish(part, await take(open), 'opened')
+    const previous = await take(read)
+    await advance(45_000)
+    if (stop === 'cancel') caller.abort()
+    if (stop === 'revoke') controller.abort()
+    if (stop === 'replace') link.grant = { ...link.grant }
+    if (stop === 'close') await part.close?.()
+    if (stop === 'late handoff') await finish(part, previous, 'Handed off', true)
+    if (stop === 'late challenge') await finish(part, previous, 'Verify you are human')
+    await advance(60_000)
+    assert.ok(!stateOf(part).routine?.[0]?.id)
+    assert.equal((await call).failed, true)
+    assert.equal(await claim(part, previous), null)
+    if (stop === 'cancel' || stop.startsWith('late')) assert.match((await callTool(part, open, run)).text, /do not retry/i)
+  })
+}
+
+test('an automation block stops even a successful read before a click, leaving only human handoff', async t => {
+  const { part, take } = await timed(t)
+  const call = callTool(part, { steps: [open, read, { do: 'click', on: 'e1' }] }, run)
+  await finish(part, await take(open), 'opened')
+  await finish(part, await take(read), 'Access denied. Automated requests are blocked.')
+  assert.equal((await call).failed, true)
+  assert.match((await callTool(part, open, run)).text, /do not retry/i)
+  const handoff = callTool(part, { do: 'handoff' }, run)
+  await finish(part, await take({ do: 'handoff' }), 'shown', true)
+  assert.equal((await handoff).failed, false)
+  assert.deepEqual(stateOf(part), {})
+})
+
+test('failure text alone, even an exact timeout message, never authorizes a retry', async t => {
+  const { part, take } = await timed(t)
+  const call = callTool(part, { steps: [open, read] }, run)
+  await finish(part, await take(open), 'opened')
+  await answered(part, 'browser.routine.finish', { ...await take(read), handedOff: false, failed: true, text: 'The page is still loading.' })
+  assert.equal((await call).failed, true)
+  assert.ok(!stateOf(part).routine?.[0]?.id)
 })

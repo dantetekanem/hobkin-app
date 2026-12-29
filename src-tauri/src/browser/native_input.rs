@@ -112,6 +112,8 @@ unsafe fn describe_webkit_error(error: &NSError, ns_string_cls: &AnyClass) -> St
     error.localizedDescription().to_string()
 }
 
+const UNCONFIRMED: &str = "WebKit did not confirm the action. Inspect the page before retrying.";
+
 fn eval_in_world_inner<R: Runtime>(
     view: &Webview<R>,
     script: String,
@@ -119,6 +121,18 @@ fn eval_in_world_inner<R: Runtime>(
     timeout: Duration,
     require_foreground: bool,
 ) -> Result<String, String> {
+    eval_with_deadline(view, script, page_world, timeout, require_foreground)?
+        .ok_or_else(|| UNCONFIRMED.to_owned())
+}
+
+/// None means the native clock expired, not an exception or a disconnected channel.
+fn eval_with_deadline<R: Runtime>(
+    view: &Webview<R>,
+    script: String,
+    page_world: bool,
+    timeout: Duration,
+    require_foreground: bool,
+) -> Result<Option<String>, String> {
     let (tx, rx) = mpsc::channel();
     let held = view.clone();
     view.with_webview(move |platform| {
@@ -170,9 +184,18 @@ fn eval_in_world_inner<R: Runtime>(
         }
     })
     .map_err(text)?;
-    rx.recv_timeout(timeout).map_err(|_| {
-        "WebKit did not confirm the action. Inspect the page before retrying.".to_owned()
-    })?
+    receive_eval(rx, timeout)
+}
+
+fn receive_eval(
+    rx: mpsc::Receiver<Result<String, String>>,
+    timeout: Duration,
+) -> Result<Option<String>, String> {
+    match rx.recv_timeout(timeout) {
+        Ok(result) => result.map(Some),
+        Err(mpsc::RecvTimeoutError::Timeout) => Ok(None),
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err(UNCONFIRMED.to_owned()),
+    }
 }
 
 fn eval_in_world<R: Runtime>(
@@ -191,6 +214,14 @@ pub fn interact<R: Runtime>(view: &Webview<R>, script: String) -> Result<String,
 /// Evaluates an interaction script inside a dedicated background or routine WKWebView's private client world.
 pub(crate) fn interact_background<R: Runtime>(view: &Webview<R>, script: String) -> Result<String, String> {
     eval_in_world_inner(view, script, false, Duration::from_secs(12), false)
+}
+
+/// Only the isolated read path may distinguish a timeout from an unconfirmed write.
+pub(crate) fn read_routine<R: Runtime>(
+    view: &Webview<R>,
+    script: String,
+) -> Result<Option<String>, String> {
+    eval_with_deadline(view, script, false, Duration::from_secs(12), false)
 }
 
 /// Evaluates a fixed, shell-owned script in `pageWorld` (used only for real `DataTransfer` file
@@ -1180,6 +1211,34 @@ pub fn press<R: Runtime>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn routine_deadline_ignores_late_callbacks_and_never_tags_disconnects_or_errors() {
+        let (late, first) = mpsc::channel();
+        assert_eq!(receive_eval(first, Duration::ZERO), Ok(None));
+        let (current, second) = mpsc::channel();
+        assert!(late.send(Ok("late".to_owned())).is_err());
+        current.send(Ok("current".to_owned())).unwrap();
+        assert_eq!(
+            receive_eval(second, Duration::ZERO),
+            Ok(Some("current".to_owned()))
+        );
+
+        let (gone, lost) = mpsc::channel();
+        drop(gone);
+        assert_eq!(
+            receive_eval(lost, Duration::ZERO),
+            Err(UNCONFIRMED.to_owned())
+        );
+        let (failed, error) = mpsc::channel();
+        failed
+            .send(Err("WebKit read timed out.".to_owned()))
+            .unwrap();
+        assert_eq!(
+            receive_eval(error, Duration::ZERO),
+            Err("WebKit read timed out.".to_owned())
+        );
+    }
 
     #[test]
     fn key_parser_supports_chords_navigation_and_function_keys() {

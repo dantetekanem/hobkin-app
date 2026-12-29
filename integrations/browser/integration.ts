@@ -24,7 +24,10 @@ export default defineIntegration({
     'browser.routine.finish': {
       description: 'Return an isolated routine browser result.',
       runs: 'host',
-      args: Type.Object({ ...routine, text: Type.String({ maxLength: 32000 }), failed: Type.Optional(Type.Boolean()), handedOff: Type.Boolean() }, { additionalProperties: false }),
+      args: Type.Object({
+        ...routine, text: Type.String({ maxLength: 32000 }), failed: Type.Optional(Type.Boolean()), handedOff: Type.Boolean(),
+        timeout: Type.Optional(Type.Union([Type.Literal('load'), Type.Literal('read')])),
+      }, { additionalProperties: false }),
     },
     'browser.canvas.claim': {
       description: 'Take one pending navigation for the visible canvas.',

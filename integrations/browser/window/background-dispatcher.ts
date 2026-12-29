@@ -6,8 +6,10 @@ import type {
   CanvasAction,
   CanvasClaim,
   CanvasRequest,
-  RoutineAction,
   RoutineClaim,
+  RoutineDispatch,
+  RoutineReply,
+  RoutineRequest,
   RoutineResult,
 } from '../protocol.ts'
 import {
@@ -28,6 +30,8 @@ export const FOREGROUND_STALL_GRACE_MS = 1_200
 export interface BackgroundDispatcherHostState extends HostCanvasSnapshot {
   integrationCatalog?: readonly IntegrationCatalogEntry[] | null
   slices: Record<string, unknown>
+  link?: 'none' | 'connecting' | 'open' | 'lost'
+  snapshotReady?: boolean
 }
 
 export interface BackgroundDispatcherDeps {
@@ -49,9 +53,9 @@ export interface BackgroundDispatcherDeps {
     actions: CanvasAction[]
   }): Promise<{ do: string; ok: boolean; text: string }[]>
   closeBackgroundCanvas(owner: string): Promise<unknown>
-  claimRoutine(key: { lease: string; id: string }): Promise<RoutineClaim | null>
-  finishRoutine(key: { lease: string; id: string; text: string; handedOff: boolean; failed?: boolean }): Promise<unknown>
-  runRoutineStep(args: { lease: string; origins: readonly string[]; step: RoutineAction }): Promise<RoutineResult>
+  claimRoutine(key: RoutineRequest): Promise<RoutineClaim | null>
+  finishRoutine(key: RoutineReply): Promise<unknown>
+  runRoutineStep(args: { lease: string; id: string; origins: readonly string[]; step: RoutineDispatch }): Promise<RoutineResult>
   closeRoutine(lease: string): Promise<unknown>
   deferGraceMs?: number
   foregroundGraceMs?: number
@@ -84,7 +88,9 @@ export function createBackgroundBrowserDispatcher(deps: BackgroundDispatcherDeps
   const scheduledCanvas = new Map<string, ScheduledTimer>()
   const openedBackgroundOwners = new Map<string, OpenedBackgroundOwner>()
   const inFlightRoutine = new Set<string>()
-  const activeRoutineLeases = new Set<string>()
+  // Remember the last requested id until the lease disappears. Unrelated snapshots are not retry signals.
+  const activeRoutineLeases = new Map<string, string | undefined>()
+  const undelivered = new Map<string, RoutineReply>()
 
   function browserSlice(host: BackgroundDispatcherHostState): BrowserState {
     if (!integrationRunning(host.integrationCatalog, 'browser')) return {}
@@ -218,51 +224,80 @@ export function createBackgroundBrowserDispatcher(deps: BackgroundDispatcherDeps
     }
   }
 
-  function reconcileRoutine(seats: readonly { lease: string; id?: string }[]): void {
+  // A reconnect keeps the previous snapshot on screen until the host sends a reset.
+  function liveSeats() {
+    const host = deps.getHostState()
+    if ((host.link && host.link !== 'open') || host.snapshotReady === false) return
+    return browserSlice(host).routine ?? []
+  }
+
+  async function executeRoutine(request: RoutineRequest, claim: RoutineClaim): Promise<RoutineReply> {
+    try {
+      const outcome = await deps.runRoutineStep({ ...request, ...claim })
+      if (outcome.handedOff || claim.step.do === 'close') activeRoutineLeases.delete(request.lease)
+      return { ...request, text: outcome.text.slice(0, 32_000), handedOff: outcome.handedOff }
+    } catch (error) {
+      const failure = { ...request, failed: true, handedOff: false }
+      if (error && typeof error === 'object' && 'routineTimeout' in error && 'text' in error &&
+        (error.routineTimeout === 'load' || error.routineTimeout === 'read') && typeof error.text === 'string') {
+        return { ...failure, text: error.text.slice(0, 1_000), timeout: error.routineTimeout }
+      }
+      return { ...failure, text: String(error).slice(0, 1_000) }
+    }
+  }
+
+  async function runRoutine(request: RoutineRequest) {
+    const { lease, id } = request
+    if (inFlightRoutine.has(lease)) return
+    // A lost claim response must not lock out the next id. Serialize actual native calls,
+    // not claims, and recheck the live snapshot after every asynchronous claim.
+    let claimed: RoutineClaim | null = null
+    if (!undelivered.has(lease)) {
+      if (activeRoutineLeases.get(lease) === id) return
+      activeRoutineLeases.set(lease, id)
+      claimed = await deps.claimRoutine(request).catch(() => null)
+      if (!claimed || stopped || activeRoutineLeases.get(lease) !== id || inFlightRoutine.has(lease)) return
+      if (!liveSeats()?.some(s => s.lease === lease && s.id === id)) return
+    }
+    inFlightRoutine.add(lease)
+    try {
+      const reply = claimed ? await executeRoutine(request, claimed) : undelivered.get(lease)
+      if (!reply) return
+      // A lost finish acknowledgement is not a failed native operation. Keep only its original
+      // receipt across a disconnect; the host checks the lease/id and honors late stops.
+      if (stopped) return
+      undelivered.delete(lease)
+      if (!liveSeats()) undelivered.set(lease, reply)
+      else {
+        try {
+          await deps.finishRoutine(reply)
+        } catch {
+          if (!liveSeats()) undelivered.set(lease, reply)
+        }
+      }
+    } finally {
+      inFlightRoutine.delete(lease)
+      // A new id can arrive while the preceding native call or finish is still in flight.
+      const next = liveSeats()?.find(s => s.lease === lease)
+      if (!stopped && next?.id && next.id !== id) void runRoutine({ lease, id: next.id })
+    }
+  }
+
+  function reconcileRoutine(): void {
+    const seats = liveSeats()
+    if (!seats) return
     const currentLeases = new Set(seats.map(seat => seat.lease))
-    for (const lease of [...activeRoutineLeases]) {
+    for (const lease of undelivered.keys()) if (!currentLeases.has(lease)) undelivered.delete(lease)
+    for (const lease of activeRoutineLeases.keys()) {
       if (!currentLeases.has(lease)) {
         activeRoutineLeases.delete(lease)
         void deps.closeRoutine(lease).catch(() => {})
       }
     }
-
-    for (const seat of seats) {
-      activeRoutineLeases.add(seat.lease)
-      if (!seat.id) continue
-      const stepKey = `${seat.lease}:${seat.id}`
-      if (inFlightRoutine.has(stepKey)) continue
-      inFlightRoutine.add(stepKey)
-      const request = { lease: seat.lease, id: seat.id }
-
-      void (async () => {
-        try {
-          const claimed = await deps.claimRoutine(request)
-          if (!claimed || stopped) return
-          const outcome = await deps.runRoutineStep({
-            lease: request.lease,
-            origins: claimed.origins,
-            step: claimed.step,
-          })
-          if (outcome.handedOff || claimed.step.do === 'close') {
-            activeRoutineLeases.delete(request.lease)
-          }
-          await deps.finishRoutine({
-            ...request,
-            text: outcome.text.slice(0, 32_000),
-            handedOff: outcome.handedOff,
-          })
-        } catch (error) {
-          await deps.finishRoutine({
-            ...request,
-            text: String(error).slice(0, 1_000),
-            failed: true,
-            handedOff: false,
-          }).catch(() => {})
-        } finally {
-          inFlightRoutine.delete(stepKey)
-        }
-      })()
+    for (const { lease, id } of seats) {
+      if (!activeRoutineLeases.has(lease)) activeRoutineLeases.set(lease, undefined)
+      const pending = undelivered.get(lease) ?? (id ? { lease, id } : undefined)
+      if (pending) void runRoutine(pending)
     }
   }
 
@@ -273,7 +308,7 @@ export function createBackgroundBrowserDispatcher(deps: BackgroundDispatcherDeps
     const requests = slice.navigation ?? []
     reconcileCanvas(requests)
     reconcileClosedCanvases(host, new Set(requests.map(request => request.owner)))
-    reconcileRoutine(slice.routine ?? [])
+    reconcileRoutine()
   }
 
   const unsubscribers = [

@@ -1,23 +1,38 @@
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
-import type { RoutineBrowserGrant } from 'hobkin/src/cli/routine-browser.mjs'
+import { isRoutineLookup, ROUTINE_BACKOFF_MS, ROUTINE_PHASE_MS, type RoutineBrowserGrant } from 'hobkin/src/cli/routine-browser.mjs'
 import type { HostContext } from '#host/integration-contract.ts'
-import type { RoutineAction, RoutineClaim, RoutineRequest, RoutineResult } from '../protocol.ts'
+import type { RoutineAction, RoutineClaim, RoutineDispatch, RoutineReply, RoutineRequest } from '../protocol.ts'
 import type { CanvasStepOutcome } from './canvas.ts'
 import type { BrowserStep } from './steps.ts'
 
+interface Outcome extends CanvasStepOutcome {
+  attempts?: number
+  code?: 'routine_timeout'
+}
+
+type Reply = Omit<Outcome, 'do'>
+type Stop = 'blocked' | 'handed off' | 'stopped' | 'timed out'
+
 interface Pending {
-  id: string
-  step: RoutineAction
+  id?: string
+  step: RoutineDispatch
   claimed: boolean
-  end(result: CanvasStepOutcome): void
+  claim(): void
+  timeout(phase: 'claimed' | 'unclaimed' | 'disconnected' | 'load' | 'read'): void
+  end(result: Reply): void
 }
 interface Seat {
   grant: RoutineBrowserGrant
   lease: string
   pending?: Pending
+  late: Set<string>
   revoke(): void
 }
+
+// Page text may veto automation, never authorize a retry. The routine can still hand the page to the user.
+const humanCheck = /\b(?:verify (?:that )?you(?:['’]re| are) (?:a )?human|human verification|verification required|captcha|i['’]m not a robot)\b/i
+const automationBlock = /\b(?:access denied|automation (?:is )?block(?:ed)?|automated (?:access|requests|traffic) (?:is |are )?(?:blocked|denied|prohibited))\b/i
 
 // Validate the entire batch before the first navigation. No OS input, uploads or stored logins.
 function allowed(step: BrowserStep, grant: RoutineBrowserGrant): RoutineAction | { do: 'wait'; ms: number } {
@@ -41,15 +56,15 @@ function allowed(step: BrowserStep, grant: RoutineBrowserGrant): RoutineAction |
 /** Run credentials never leave the host. The window sees only a disposable view id and the current step id. */
 export function routineNavigation(context: HostContext, lookup: (agent: string) => RoutineBrowserGrant | undefined) {
   const seats = new Map<RoutineBrowserGrant, Seat>()
-  const stopped = new WeakSet<RoutineBrowserGrant>()
+  const stopped = new WeakMap<RoutineBrowserGrant, Stop>()
   const expired = 'The routine browser authorization ended.'
   let closed = false
 
-  function retire(seat: Seat, reason: string) {
+  function retire(seat: Seat, reply: Reply) {
     if (seats.get(seat.grant) !== seat) return
     seats.delete(seat.grant)
     seat.grant.signal.removeEventListener('abort', seat.revoke)
-    if (seat.pending) seat.pending.end({ do: seat.pending.step.do, text: reason, ok: false })
+    if (seat.pending) seat.pending.end(reply)
     else context.changed()
   }
 
@@ -57,89 +72,175 @@ export function routineNavigation(context: HostContext, lookup: (agent: string) 
     return !closed && !grant.signal.aborted && lookup(grant.run) === grant
   }
 
-  function find({ lease, id }: RoutineRequest) {
-    const seat = [...seats.values()].find(s => s.lease === lease && s.pending?.id === id)
-    if (!seat) return
-    if (!current(seat.grant)) {
+  function find(lease: string) {
+    const seat = [...seats.values()].find(s => s.lease === lease)
+    if (seat && !current(seat.grant)) {
       seat.revoke()
       return
     }
-    return seat.pending ? { seat, pending: seat.pending } : undefined
+    return seat
   }
 
-  function dispatch(seat: Seat, step: RoutineAction, signal: AbortSignal): Promise<CanvasStepOutcome> {
+  function stop(grant: RoutineBrowserGrant, text: string) {
+    stopped.set(grant, 'stopped')
+    const seat = seats.get(grant)
+    if (seat) retire(seat, { text, ok: false })
+  }
+
+  function dispatch(seat: Seat, step: RoutineAction, signal: AbortSignal, budget?: { attempts: number }): Promise<Outcome> {
     signal.throwIfAborted()
     return new Promise(resolve => {
-      // A late result may correspond to a real navigation, so never replay it or continue the batch.
-      const fail = (reason: string) => {
-        stopped.add(seat.grant)
-        retire(seat, reason)
+      let timer: ReturnType<typeof setTimeout>
+      const cancel = () => stop(seat.grant, 'Routine browser call cancelled.')
+      const arm = () => {
+        clearTimeout(timer)
+        timer = setTimeout(() => pending.timeout(pending.claimed ? 'claimed' : 'unclaimed'), ROUTINE_PHASE_MS)
       }
-      const cancel = () => fail('Routine browser call cancelled.')
-      const timer = setTimeout(() => fail('The isolated routine browser did not respond. Collection was not verified.'), 45_000)
-      seat.pending = {
-        id: randomUUID(), step, claimed: false,
+      const send = () => {
+        if (!current(seat.grant)) return seat.revoke()
+        if (signal.aborted) return cancel()
+        if (!context.connected()) return pending.timeout('disconnected')
+        pending.id = randomUUID()
+        pending.claimed = false
+        arm()
+        context.changed()
+      }
+      const pending: Pending = {
+        step, claimed: false,
+        claim() {
+          pending.claimed = true
+          // Waiting for the window must not eat the native load + WebKit budget.
+          if (budget) arm()
+        },
+        timeout(phase) {
+          const attempt = budget?.attempts ?? 1
+          context.log(`routine browser timeout step=${pending.step.do} phase=${phase} attempt=${attempt} connected=${context.connected()}`)
+          if (!current(seat.grant)) return seat.revoke()
+          if (!budget) return stop(seat.grant, 'The isolated routine browser did not respond. Collection was not verified. Do not retry.')
+          const pause = ROUTINE_BACKOFF_MS[attempt - 1]
+          if (pause === undefined) {
+            stopped.set(seat.grant, 'timed out')
+            return retire(seat, {
+              ok: false, code: 'routine_timeout',
+              text: `Routine browser timed out after ${attempt} attempts. Collection was not verified. Do not retry.`,
+            })
+          }
+          // A claim may have issued a navigation. Only inspect its receipt on this lease; never open again.
+          if (pending.claimed && pending.id) {
+            if (phase === 'claimed') seat.late.add(pending.id)
+            if (pending.step.do === 'open') pending.step = { do: 'confirmopen', id: pending.id, url: pending.step.url }
+          }
+          clearTimeout(timer)
+          delete pending.id
+          pending.claimed = false
+          timer = setTimeout(() => {
+            budget.attempts++
+            send()
+          }, pause)
+          context.changed()
+        },
         end(outcome) {
           clearTimeout(timer)
           signal.removeEventListener('abort', cancel)
           delete seat.pending
-          resolve(outcome)
+          resolve({ ...outcome, do: step.do })
           context.changed()
         },
       }
+      seat.pending = pending
       signal.addEventListener('abort', cancel, { once: true })
-      context.changed()
+      send()
     })
   }
 
   async function runSteps(grant: RoutineBrowserGrant, steps: BrowserStep[], caller?: AbortSignal) {
     const actions = steps.map(step => allowed(step, grant))
     if (actions.slice(0, -1).some(step => step.do === 'handoff')) throw Error('A routine handoff must be the last step.')
-    const results: CanvasStepOutcome[] = []
+    const budget = isRoutineLookup(actions) ? { attempts: 1 } : undefined
+    const results: Outcome[] = []
     const signal = caller ? AbortSignal.any([grant.signal, caller]) : grant.signal
     for (const step of actions) {
       if (!current(grant)) throw Error(expired)
-      if (stopped.has(grant)) throw Error('Routine browser stopped or handed off. Do not retry.')
-      if (!context.connected()) throw Error('The Hobkin app is not connected. Routine browser unavailable.')
+      let seat = seats.get(grant)
+      const stopReason = stopped.get(grant)
+      if (stopReason && !(stopReason === 'blocked' && seat && actions.length === 1 && step.do === 'handoff')) {
+        throw Error(`Routine browser ${stopReason}. Do not retry.`)
+      }
+      if (signal.aborted) stop(grant, 'Routine browser call cancelled.')
       signal.throwIfAborted()
+      if (!budget && !context.connected()) throw Error('The Hobkin app is not connected. Routine browser unavailable.')
       if (step.do === 'wait') {
-        await delay(step.ms, undefined, { signal })
+        try {
+          await delay(step.ms, undefined, { signal })
+        } catch (error) {
+          if (signal.aborted) stop(grant, 'Routine browser call cancelled.')
+          throw error
+        }
         results.push({ do: step.do, text: 'Wait ended.', ok: true })
         continue
       }
-      let seat = seats.get(grant)
       if (!seat) {
         if (step.do !== 'open') throw Error('Open an approved page in the routine browser first.')
-        const created: Seat = { grant, lease: randomUUID(), revoke: () => retire(created, expired) }
+        const created: Seat = { grant, lease: randomUUID(), late: new Set(), revoke: () => stop(grant, expired) }
         seats.set(grant, created)
         grant.signal.addEventListener('abort', created.revoke, { once: true })
         seat = created
       }
-      const result = await dispatch(seat, step, signal)
+      const result = await dispatch(seat, step, signal, budget)
       results.push(result)
       if (!result.ok || step.do === 'handoff') break
     }
+    const last = results.at(-1)
+    if (last && budget && budget.attempts > 1) last.attempts = budget.attempts
     return results
   }
 
   return {
     runSteps,
-    state: () => [...seats.values()].map(({ lease, pending }) => ({ lease, ...(pending && { id: pending.id }) })),
-    claim(key: RoutineRequest): RoutineClaim | null {
-      const job = find(key)
-      if (!job || job.pending.claimed) return null
-      job.pending.claimed = true
-      return { origins: job.seat.grant.origins, step: job.pending.step }
+    state: () => [...seats.values()].map(({ lease, pending }) => ({ lease, ...(pending?.id && { id: pending.id }) })),
+    claim({ lease, id }: RoutineRequest): RoutineClaim | null {
+      const seat = find(lease)
+      const pending = seat?.pending
+      if (!seat || !pending || pending.id !== id || pending.claimed) return null
+      pending.claim()
+      return { origins: seat.grant.origins, step: pending.step }
     },
-    finish(result: RoutineRequest & RoutineResult & { failed?: boolean }) {
-      const job = find(result)
-      if (!job?.pending.claimed) return null
-      const { pending, seat } = job
+    finish(result: RoutineReply) {
+      const seat = find(result.lease)
+      if (!seat) return null
+      const pending = seat.pending
+      const late = seat.late.delete(result.id)
+      if (!late && (!pending?.claimed || pending.id !== result.id)) return null
+      // Late content cannot complete another request, but a genuine stop always wins.
+      if (result.handedOff || (!late && pending?.step.do === 'handoff')) {
+        stopped.set(seat.grant, result.handedOff ? 'handed off' : 'stopped')
+        retire(seat, {
+          ok: !late && !result.failed && !result.timeout && result.handedOff && pending?.step.do === 'handoff',
+          text: late ? 'Routine browser handed off. Do not retry.' : result.text,
+        })
+        return null
+      }
+      if (humanCheck.test(result.text) || automationBlock.test(result.text)) {
+        stopped.set(seat.grant, 'blocked')
+        const reason = late ? 'A previous step reported a verification or automation block.' : result.text
+        pending?.end({ ok: false, text: `${reason} Automation stopped. Do not retry. Hand off the page to the user.` })
+        return null
+      }
+      if (/\bdo not retry\b/i.test(result.text)) {
+        stop(seat.grant, late ? 'Routine browser stopped. Do not retry.' : result.text)
+        return null
+      }
+      if (late || !pending) return null
       const verb = pending.step.do
-      const ok = !result.failed && result.handedOff === (verb === 'handoff')
-      if (result.handedOff) stopped.add(seat.grant)
-      pending.end({ do: verb, ok, text: result.text })
-      if (result.handedOff || verb === 'close' || (verb === 'open' && !ok)) retire(seat, expired)
+      if (result.failed && (result.timeout === 'load' || (verb === 'read' && result.timeout === 'read'))) {
+        pending.timeout(result.timeout)
+      } else if (result.failed || result.timeout) {
+        stop(seat.grant, result.text)
+      } else if (verb === 'close') {
+        retire(seat, { ok: true, text: result.text })
+      } else {
+        pending.end({ ok: true, text: result.text })
+      }
       return null
     },
     close() {

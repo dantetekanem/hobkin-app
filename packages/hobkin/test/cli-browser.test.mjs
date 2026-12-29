@@ -180,6 +180,25 @@ test('an admitted routine sends only its private dispatch credential, never the 
   assert.deepEqual(bodies, ['read', 'handoff'].map(verb => ({ input: { target: 'canvas', do: verb }, routineToken: 'dispatch' })));
 });
 
+test('only isolated lookups have room for all three attempts on a single CLI request', async t => {
+  const root = temp();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'client'));
+  writeFileSync(join(root, 'client', 'host.json'), JSON.stringify({ port: 49999, token: 'fixture' }));
+  const deadlines = [];
+  const fetchImpl = async (_url, request) => {
+    deadlines.push(request.timeout);
+    return Response.json({ ok: true, text: 'Result' });
+  };
+  const env = { HOBKIN_ROUTINE_BROWSER: 'dispatch' };
+  const open = 'open https://example.org';
+  for (const args of [['read'], ['batch', open], ['batch', open, 'read'], ['batch', open, 'click e1'], ['handoff']]) {
+    await runBrowserCommand(root, args, { env, fetchImpl });
+  }
+  await runBrowserCommand(root, ['batch', open, 'read'], { env: {}, fetchImpl });
+  assert.deepEqual(deadlines, [600_000, 600_000, 600_000, undefined, undefined, undefined]);
+});
+
 test('runBrowserCommand posts authenticated requests to the running host and routes turn tokens', async () => {
   const root = temp();
   const helpResult = await runBrowserCommand(root, ['help']);
