@@ -66,7 +66,7 @@ export function Frame() {
   const review = useView((view) => view.openReview)
   const pageOwner = split ? `split:${split.owner}` : besideReview ? `review:${review}` : null
   const pageWidth = conversationWidth + DIVIDER_WIDTH
-  const fallbackWidth = !pageOwner ? conversationWidth : besideReview ? reviewAgentWidth(pageWidth) : pageWidth
+  const browserWidths = useView(view => view.browserWidths)
   const [seat, setSeat] = useState<{ owner: string | null; node: HTMLDivElement } | null>(null)
   // Motion retains exiting pages. Only the active owner can offer a seat, and a late cleanup cannot clear its successor.
   const attach = useCallback((node: HTMLDivElement | null) => {
@@ -78,9 +78,10 @@ export function Frame() {
   const voicePane = useMemo(() => ({ owner: pageOwner, ref: attach }), [pageOwner, attach])
   const voiceOpen = useVoice((state) => state.open)
   const windowWidth = useBoardWidth()
-  const { grow, strip, back, underPage, availableWidth } = sidebarLayout({
-    screen, trail, canvasEngaged, conversationWidth, windowWidth, voiceOpen, needsModel, besideReview, canvas: split?.canvas ?? main,
+  const { grow, strip, back, underPage, availableWidth, chatWidth, mainBrowser } = sidebarLayout({
+    screen, trail, canvasEngaged, conversationWidth, browserWidths, windowWidth, voiceOpen, needsModel, besideReview, canvas: split?.canvas ?? main,
   })
+  const fallbackWidth = !pageOwner ? chatWidth : besideReview ? reviewAgentWidth(pageWidth) : pageWidth
   const noPet = useSettings(state => state.pet === 'none')
   const movement = useSettings((state) => state.movement)
   const chatSide = useRef<HTMLDivElement | null>(null)
@@ -128,7 +129,7 @@ export function Frame() {
         data-no-pet={noPet || undefined}
         className={`relative flex h-full shrink-0 flex-col${voiceOpen && !pageOwner ? ' z-40' : ''}`}
         // Clip the chat itself: translucent pages must not reveal the transcript behind them.
-        style={{ width: conversationWidth, clipPath: strip === null ? undefined : `inset(0 calc(100% - ${strip}px) 0 0)` }}
+        style={{ width: chatWidth, clipPath: strip === null ? undefined : `inset(0 calc(100% - ${strip}px) 0 0)` }}
       >
         <ChatBoundary>
           <ChatHeader />
@@ -144,7 +145,7 @@ export function Frame() {
         </ChatBoundary>
       </div>
       <VoicePaneContext.Provider value={voicePane}>
-        <Canvas split={split} besideReview={besideReview} needsModel={needsModel} grow={grow} availableWidth={availableWidth} />
+        <Canvas split={split} besideReview={besideReview} needsModel={needsModel} grow={grow} availableWidth={availableWidth} chatWidth={chatWidth} mainBrowser={mainBrowser} />
       </VoicePaneContext.Provider>
       {/* One logical sheet: move its DOM to the active pane, retaining its draft and controls across navigation. */}
       <VoiceOverlay topInset mount={seat?.owner === pageOwner ? seat.node : undefined} fallbackWidth={fallbackWidth} />

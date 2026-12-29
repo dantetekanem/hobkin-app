@@ -8,6 +8,9 @@ import { hobkinOfAgent } from '#shared/protocol/hobkins.ts'
  * tested without a window.
  */
 
+/** Width of a visible browser, including its toolbar, in the app's CSS pixels (independent of page zoom). */
+export const MAX_BROWSER_WIDTH = 1200
+
 /**
  * What the framed page may do. A page on this Mac (localhost or 127.0.0.1 over http) runs scripts with its own
  * origin, as it does in a tab, so a dev server works. Any other page runs scripts but without its origin, so it

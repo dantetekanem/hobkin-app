@@ -92,6 +92,7 @@ function Cards({ drag, screen, still }: { drag: AgentDrag; screen: Rect; still: 
   const preferredOwner = useCanvasBoards((state) => state.preferredSplitOwner)
   const hasHost = useHasHost()
   const conversationWidth = useView((state) => state.conversationWidth)
+  const agentWidth = useView(state => state.browserWidths.agent)
   const gridCanvasShare = useView((state) => state.gridCanvasShare)
 
   const grid = drag.plan?.grid ?? drag.grid
@@ -113,7 +114,8 @@ function Cards({ drag, screen, still }: { drag: AgentDrag; screen: Rect; still: 
   let canvasRect: Rect | null = null
   if (previewCanvas) {
     const cols = columnsOf(grid)
-    const sizes = splitSizes(screen.width, conversationWidth, cols, gridCanvasShare)
+    const browser = previewCanvas.canvas.kind !== 'drawing' ? { width: agentWidth } : undefined
+    const sizes = splitSizes(screen.width, conversationWidth, cols, gridCanvasShare, browser)
     const canvasWidth = sizes.canvasWidth > 0 ? Math.min(sizes.canvasWidth, Math.max(220, screen.width - 260)) : Math.round(screen.width / (cols + 1))
     const pageWidth = Math.max(0, screen.width - canvasWidth)
     if (pageWidth > MARGIN * 2 && canvasWidth > MARGIN * 2) {

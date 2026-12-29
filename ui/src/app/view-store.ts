@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
+import { MAX_BROWSER_WIDTH } from '@/features/canvas-panel/rules.ts'
 import { requestCanvasFocus } from './focus.ts'
 import { PANE_GAP, SMALLEST } from './grids.ts'
 import { arrive, readKeep } from './kept-place.ts'
@@ -22,7 +23,7 @@ export const DIVIDER_WIDTH = 10
 
 /**
  * How far the canvas slides over the chat, in pixels. A review that has the user's attention covers 98% of the window,
- * as does a visible browser. Agent drawings and review agents take the whole chat. The canvas starts after the chat
+ * as does a focused browser until it reaches its width limit. Agent drawings and review agents take the whole chat. The canvas starts after the chat
  * and divider, so its growth moves that edge to the review's share. Other screens leave the chat its room.
  */
 export function canvasGrowth({
@@ -38,7 +39,9 @@ export function canvasGrowth({
   // A TLA+ run opened from a review is part of reading it, so it keeps the review's room.
   const reviewing = screen === 'review' || (screen === 'proof' && trail.at(-1)?.screen === 'review')
   if (!browser && (!reviewing || !canvasEngaged)) return 0
-  const keeps = Math.round(windowWidth * (1 - REVIEW_SHARE))
+  const strip = Math.round(windowWidth * (1 - REVIEW_SHARE))
+  // A split includes the agent pages. Only its browser, not the whole split, has a width limit.
+  const keeps = browser && !split ? Math.max(strip, windowWidth - MAX_BROWSER_WIDTH) : strip
   return Math.max(0, conversationWidth + DIVIDER_WIDTH - keeps)
 }
 
@@ -62,18 +65,29 @@ export function covered({ growth, conversationWidth, settled, chatFocused }: {
 /** Least width, in pixels, the canvas keeps beside a multi-column grid when the window has room. */
 export const MIN_GRID_CANVAS_WIDTH = 320
 
+export type BrowserSide = 'main' | 'agent'
+
+/** The visible chat or single agent gets every pixel left by the browser, without changing the ordinary chat setting. */
+export function browserConversation(total: number, conversationWidth: number, browserWidth?: number | null) {
+  const room = Math.max(0, total - DIVIDER_WIDTH)
+  const max = Math.max(0, room - MIN_GRID_CANVAS_WIDTH)
+  const min = Math.min(max, Math.max(CONVERSATION_WIDTH.min, room - MAX_BROWSER_WIDTH))
+  const wanted = typeof browserWidth === 'number' && Number.isFinite(browserWidth) ? room - Math.round(browserWidth) : conversationWidth
+  return { min, max, width: Math.min(max, Math.max(min, wanted)) }
+}
+
 /**
  * Min and max width, in pixels, the canvas may take beside a multi-column grid (`columns >= 2`).
  * Both the canvas and every agent column keep usable width whenever the window has room.
  */
-export function gridCanvasBounds(windowWidth: number, columns: number): { min: number; max: number; even: number } {
+export function gridCanvasBounds(windowWidth: number, columns: number, browser = false): { min: number; max: number; even: number } {
   const total = Math.max(0, windowWidth)
   const count = Math.max(2, columns)
   const even = Math.round(total / (count + 1))
   const min = Math.min(MIN_GRID_CANVAS_WIDTH, Math.floor(total / (count + 1)))
   const minPages = count * SMALLEST.row + (count - 1) * PANE_GAP
-  const max = Math.max(min, total - minPages)
-  return { min, max, even }
+  const max = Math.min(browser ? MAX_BROWSER_WIDTH : Infinity, Math.max(min, total - minPages))
+  return { min, max, even: browser ? Math.min(max, even) : even }
 }
 
 /**
@@ -87,14 +101,16 @@ export function splitSizes(
   conversationWidth: number,
   columns = 1,
   canvasShare?: number | null,
+  browser?: { width?: number | null },
 ): { grow: number; pageWidth: number; canvasWidth: number } {
   const grow = Math.max(0, conversationWidth + DIVIDER_WIDTH)
   if (columns <= 1) {
-    return { grow, pageWidth: grow, canvasWidth: Math.max(0, windowWidth - grow) }
+    const pageWidth = browser ? browserConversation(windowWidth, conversationWidth, browser.width).width + DIVIDER_WIDTH : grow
+    return { grow, pageWidth, canvasWidth: Math.max(0, windowWidth - pageWidth) }
   }
   const total = Math.max(0, windowWidth)
   if (total === 0) return { grow, pageWidth: 0, canvasWidth: 0 }
-  const { min, max } = gridCanvasBounds(total, columns)
+  const { min, max } = gridCanvasBounds(total, columns, !!browser)
   const defaultShare = 1 / (columns + 1)
   const wantedShare = typeof canvasShare === 'number' && Number.isFinite(canvasShare) ? canvasShare : defaultShare
   const canvasWidth = Math.min(max, Math.max(min, Math.round(total * wantedShare)))
@@ -134,6 +150,9 @@ interface ViewState {
   conversationWidth: number
   /** Share of the window width (0..1) given to the canvas beside a multi-column agent grid, or null for equal screens. */
   gridCanvasShare: number | null
+  /** Manual single-pane browser widths. Absent until resized, independent of chat and grid preferences. */
+  browserWidths: Partial<Record<BrowserSide, number | null>>
+  resizeBrowser: (side: BrowserSide, width: number | null) => void
   /** How tall the user dragged the list of working agents under the chat, in pixels, or 0 for its own four rows (`dock-rows.ts`). */
   agentsHeight: number
   /** Id of the review open on the canvas, if any. */
@@ -330,7 +349,7 @@ function backFromPartScreen(state: ViewState): ScreenId | null {
  * What a new launch of the app comes back to. Settings is not a place to reopen in: the app comes back on the screen that
  * was under it. Nor is the canvas: the app comes back on the place it was opened over (Command+R keeps it, location.ts).
  */
-export function launchView({ screen, settingsReturn, canvasReturn, conversationWidth, agentsHeight, openAgent, canvasSeen }: ViewState) {
+export function launchView({ screen, settingsReturn, canvasReturn, conversationWidth, browserWidths, agentsHeight, openAgent, canvasSeen }: ViewState) {
   const onCanvas = ground({ screen, settingsReturn }) === 'canvas'
   const place = onCanvas ? (canvasReturn ?? UNDER_CANVAS) : { screen, settingsReturn, openAgent }
   const under = ground(place)
@@ -339,6 +358,7 @@ export function launchView({ screen, settingsReturn, canvasReturn, conversationW
     // An integration's screen saved before its folder went is not one this window has.
     screen: under === 'digest' || under === 'review' || under === 'canvas' || under === 'proof' || under === 'project' || screenIndex(under) < 0 ? 'work' : under,
     conversationWidth,
+    browserWidths,
     agentsHeight,
     openReview: null,
     openAgent: place.openAgent,
@@ -362,6 +382,7 @@ export const useView = create<ViewState>()(
       spotlight: false,
       conversationWidth: CONVERSATION_WIDTH.initial,
       gridCanvasShare: null,
+      browserWidths: {},
       agentsHeight: 0,
       openReview: null,
       digestId: null,
@@ -432,6 +453,9 @@ export const useView = create<ViewState>()(
       closeSpotlight: () => set({ spotlight: false }),
       resizeConversation: (width) =>
         set({ conversationWidth: Math.round(Math.min(CONVERSATION_WIDTH.max, Math.max(CONVERSATION_WIDTH.min, width))) }),
+      resizeBrowser: (side, width) => set(({ browserWidths }) => ({
+        browserWidths: { ...browserWidths, [side]: width === null ? null : Math.round(Math.min(MAX_BROWSER_WIDTH, Math.max(MIN_GRID_CANVAS_WIDTH, width))) },
+      })),
       resizeGridCanvas: (share) =>
         set({ gridCanvasShare: share === null || !Number.isFinite(share) ? null : Math.min(0.85, Math.max(0.1, share)) }),
       resizeAgents: (agentsHeight) => set({ agentsHeight }),

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { BrowserArea, BrowserShell, BrowserShown } from '../src/lib/native.ts'
 import { addressFrom, areaOf, barOf, covered, createNativeView, nativeShown, samplePoints, supportsOnePassword } from '../src/features/canvas-panel/browser.ts'
+import { sidebarLayout } from '../src/app/chat-back.ts'
 import { canvasControlOf } from '../src/features/canvas-panel/control.ts'
 
 test('a typed address becomes a page, and words are not searched', () => {
@@ -90,6 +91,25 @@ function fakeShell() {
   return { shell, calls }
 }
 const key = (area: BrowserArea) => `${area.x},${area.y},${area.width}x${area.height}`
+
+test('native open, hit testing and placement follow the capped toolbar in CSS pixels', async () => {
+  const { shell, calls } = fakeShell()
+  const view = createNativeView(shell)
+  for (const [windowWidth, main, slide, expected] of [[5120, null, 0, 1200], [5120, 960, 0, 960], [1100, null, 0, 630], [3440, 2400, 0, 1200], [3440, null, 1060, 140]] as const) {
+    const { availableWidth: width } = sidebarLayout({
+      screen: 'canvas', canvasEngaged: false, windowWidth, conversationWidth: 460, browserWidths: { main },
+      canvas: { open: true, kind: 'page', url: 'https://example.com/', title: null },
+      trail: [], needsModel: false, besideReview: false, voiceOpen: false,
+    })
+    const left = windowWidth - width + slide
+    const area = areaOf({ left, top: 120, width, height: 780 }, { width: windowWidth, height: 900 })
+    assert.ok(area)
+    assert.equal(area.width, expected)
+    assert.equal(covered(area, ({ x, y }) => x > left && x < windowWidth && y > 120 && y < 900), false)
+    await view.sync({ url: 'https://example.com/', visit: 1, area })
+  }
+  assert.deepEqual(calls, ['open https://example.com/ 3920,120,1200x780', 'place 4160,120,960x780', 'place 470,120,630x780', 'place 2240,120,1200x780', 'place 3300,120,140x780'])
+})
 
 test('the window tells the native view only what changed, opens it when it first shows, and closes it once', async () => {
   const { shell, calls } = fakeShell()

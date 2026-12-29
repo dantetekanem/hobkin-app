@@ -8,7 +8,7 @@ import { BrowserPane, useShellBrowser } from './BrowserPane.tsx'
 import { DidNotShow, SavedNoteRow } from './CanvasNotes.tsx'
 import { closeCanvasFromKeys, openInBrowser, openSaved } from './controls.ts'
 import { LiveDrawing } from './LiveDrawing.tsx'
-import { canvasKey, drawingOf, isOpen, labelFor, LOAD_PATIENCE_MS, sandboxFor } from './rules.ts'
+import { canvasKey, drawingOf, isOpen, labelFor, LOAD_PATIENCE_MS, MAX_BROWSER_WIDTH, sandboxFor } from './rules.ts'
 import { savedNote, useCanvasBoards } from './store.ts'
 import { useBoard } from './use-board.ts'
 
@@ -53,7 +53,8 @@ export function CanvasView({ owner, agent, arrived, className, style, ref }: {
       tabIndex={-1}
       inert={!present}
       className={cn('flex min-h-0 flex-col overflow-hidden outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset', className)}
-      style={style}
+      // Keep the toolbar and measured native slot together even mid-slide or before the window resize render.
+      style={kind === 'page' ? { ...style, maxWidth: MAX_BROWSER_WIDTH } : style}
     >
       {canvas && note ? <SavedNoteRow note={note} onOpen={openSaved} /> : null}
       {!canvas ? null : browser && kind === 'page' ? (

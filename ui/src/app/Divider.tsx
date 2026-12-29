@@ -1,5 +1,5 @@
 import { useRef, type ComponentPropsWithoutRef, type CSSProperties } from 'react'
-import { CONVERSATION_WIDTH, gridCanvasBounds, useView } from './view-store.ts'
+import { browserConversation, CONVERSATION_WIDTH, DIVIDER_WIDTH, gridCanvasBounds, useView, type BrowserSide } from './view-store.ts'
 
 const KEY_STEP = 16
 const CANVAS_KEY_STEP = 24
@@ -34,9 +34,16 @@ export function ResizeHandle({ onPointerDown, onPointerMove, onPointerUp, onLost
 }
 
 /** The gap between the chat and the canvas. Drag it, or focus it and use the arrow keys, to resize the conversation. */
-export function Divider({ style }: { style: CSSProperties }) {
-  const width = useView((view) => view.conversationWidth)
-  const resize = useView((view) => view.resizeConversation)
+export function Divider({ style, browser }: { style: CSSProperties; browser?: { side: BrowserSide; total: number; width: number } }) {
+  const saved = useView((view) => view.conversationWidth)
+  const width = browser?.width ?? saved
+  const bounds = browser ? browserConversation(browser.total, width) : CONVERSATION_WIDTH
+  const resize = (next: number | null) => {
+    const view = useView.getState()
+    if (!browser) return view.resizeConversation(next ?? CONVERSATION_WIDTH.initial)
+    const chat = next === null ? null : Math.min(bounds.max, Math.max(bounds.min, next))
+    view.resizeBrowser(browser.side, chat === null ? null : browser.total - DIVIDER_WIDTH - chat)
+  }
   const drag = useRef<{ startX: number; startWidth: number } | null>(null)
 
   return (
@@ -45,8 +52,8 @@ export function Divider({ style }: { style: CSSProperties }) {
       aria-orientation="vertical"
       aria-label="Resize the conversation"
       data-layout-conversation-divider=""
-      aria-valuemin={CONVERSATION_WIDTH.min}
-      aria-valuemax={CONVERSATION_WIDTH.max}
+      aria-valuemin={bounds.min}
+      aria-valuemax={bounds.max}
       aria-valuenow={width}
       className="group absolute inset-y-0 z-20 w-2.5 touch-none outline-none"
       onPointerDown={(event) => {
@@ -57,12 +64,12 @@ export function Divider({ style }: { style: CSSProperties }) {
       }}
       onPointerUp={() => (drag.current = null)}
       onLostPointerCapture={() => (drag.current = null)}
-      onDoubleClick={() => resize(CONVERSATION_WIDTH.initial)}
+      onDoubleClick={() => resize(null)}
       onKeyDown={(event) => {
         if (event.key === 'ArrowLeft') resize(width - KEY_STEP)
         else if (event.key === 'ArrowRight') resize(width + KEY_STEP)
-        else if (event.key === 'Home') resize(CONVERSATION_WIDTH.min)
-        else if (event.key === 'End') resize(CONVERSATION_WIDTH.max)
+        else if (event.key === 'Home') resize(bounds.min)
+        else if (event.key === 'End') resize(bounds.max)
         else return
         event.preventDefault()
       }}
@@ -77,14 +84,14 @@ export function Divider({ style }: { style: CSSProperties }) {
  * The seam between a multi-column agent grid and the split canvas on its right (e.g. 2 verticals + canvas = 3 screens).
  * Dragging left widens the canvas, dragging right widens the agents; double-clicking shares the window evenly again.
  */
-export function GridCanvasDivider({ columns, canvasWidth, availableWidth }: { columns: number; canvasWidth: number; availableWidth: number }) {
+export function GridCanvasDivider({ columns, canvasWidth, availableWidth, browser }: { columns: number; canvasWidth: number; availableWidth: number; browser: boolean }) {
   const resize = useView((view) => view.resizeGridCanvas)
   const drag = useRef<{ startX: number; startCanvas: number; windowWidth: number } | null>(null)
-  const bounds = gridCanvasBounds(availableWidth, columns)
+  const bounds = gridCanvasBounds(availableWidth, columns, browser)
 
   const setPx = (nextCanvas: number, total: number) => {
     if (total <= 0) return
-    const { min, max } = gridCanvasBounds(total, columns)
+    const { min, max } = gridCanvasBounds(total, columns, browser)
     const clamped = Math.min(max, Math.max(min, nextCanvas))
     resize(clamped / total)
   }

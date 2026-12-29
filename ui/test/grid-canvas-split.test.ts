@@ -5,7 +5,7 @@ import type { CanvasState } from '#shared/protocol/canvas.ts'
 import type { HobkinSummary } from '#shared/protocol/hobkins.ts'
 import { applyPlan, openPane, separateAgent, useGrids } from '../src/app/grid-store.ts'
 import { columnsOf, planDrop, type Grid } from '../src/app/grids.ts'
-import { canvasGrowth, gridCanvasBounds, splitSizes, useView } from '../src/app/view-store.ts'
+import { browserConversation, canvasGrowth, gridCanvasBounds, launchView, splitSizes, useView } from '../src/app/view-store.ts'
 import { sidebarLayout } from '../src/app/chat-back.ts'
 import { CanvasOwnerBar } from '../src/features/canvas-panel/CanvasPane.tsx'
 import { canvasShowingNow, closeCanvas, mainCanvasInMenu, watchSplitOwner } from '../src/features/canvas-panel/controls.ts'
@@ -21,8 +21,8 @@ const PAGE_B: CanvasState = { open: true, url: 'https://beta.example.com/', titl
 const DRAWING_C: CanvasState = { open: true, url: 'http://127.0.0.1:9/canvas/c?r=1', title: 'Architecture', kind: 'drawing', revision: 2 }
 const CLOSED: CanvasState = { open: false, url: null, title: null }
 
-test('a browser leaves only the review strip, including an already-open browser in an agent grid', () => {
-  for (const windowWidth of [1250, 1440, 1450, 1900]) {
+test('a focused browser leaves the review strip while it fits, including a restored agent grid', () => {
+  for (const windowWidth of [1100, 1224, 1250, 1440, 1450, 1900]) {
     for (const conversationWidth of [360, 460, 720]) {
       const view = { windowWidth, conversationWidth, voiceOpen: false, needsModel: false, besideReview: false, trail: [] }
       const grow = canvasGrowth({ ...view, screen: 'review', canvasEngaged: true })
@@ -30,13 +30,22 @@ test('a browser leaves only the review strip, including an already-open browser 
         const options = { ...view, screen, canvasEngaged: screen === 'canvas', canvas: PAGE_A }
         const layout = sidebarLayout(options)
         const rail = Math.round(windowWidth / 50)
-        assert.equal(layout.grow, grow)
-        assert.equal(layout.strip, rail)
-        assert.equal(layout.back, 'dim')
+        if (screen === 'agent' || windowWidth - rail <= 1200) {
+          // The projected chat can reflow. Compare its visible edge, not the distance it moved.
+          assert.equal(layout.chatWidth - layout.grow, conversationWidth - grow)
+          assert.equal(layout.strip, rail)
+          assert.equal(layout.back, 'dim')
+        }
         assert.equal(layout.underPage, screen === 'agent' ? 'browser' : undefined)
-        for (const columns of [1, 2, 3]) {
-          const sizes = splitSizes(layout.availableWidth, conversationWidth, columns)
-          assert.equal(rail + sizes.pageWidth + sizes.canvasWidth, windowWidth)
+        if (screen === 'agent') {
+          for (const columns of [1, 2, 3]) {
+            const sizes = splitSizes(layout.availableWidth, conversationWidth, columns, null, {})
+            assert.equal(rail + sizes.pageWidth + sizes.canvasWidth, windowWidth)
+            assert.ok(sizes.canvasWidth <= 1200)
+          }
+        } else {
+          assert.equal(layout.availableWidth, Math.min(1200, windowWidth - rail))
+          assert.equal(layout.chatWidth + 10 - layout.grow + layout.availableWidth, windowWidth)
         }
         assert.equal(sidebarLayout({ ...options, canvas: CLOSED }).grow, 0)
         assert.equal(sidebarLayout({ ...options, needsModel: true }).grow, 0)
@@ -54,13 +63,69 @@ test('only the visible page can minimize the main chat, and returning to chat pr
   const layout = () => sidebarLayout({ ...useView.getState(), needsModel: false, besideReview: false, windowWidth: 1440, voiceOpen: false, canvas: PAGE_A })
   assert.equal(layout().grow, 0)
   view.openCanvasPlace()
-  assert.equal(layout().strip, 29)
+  assert.equal(layout().strip, 240)
   view.disengageCanvas()
   assert.equal(layout().strip, null)
   assert.equal(layout().grow, 0)
   view.closeCanvasPlace()
   assert.equal(useView.getState().conversationWidth, 513)
   useView.setState(view)
+})
+
+test('the main browser gives spare room to chat on open, focus change, resize and restore', () => {
+  const original = useView.getState()
+  const layout = (windowWidth: number) => sidebarLayout({ ...useView.getState(), windowWidth, needsModel: false, besideReview: false, voiceOpen: false, canvas: PAGE_A })
+  try {
+    useView.setState({ screen: 'work', conversationWidth: 460, browserWidths: {} })
+    original.openCanvasPlace()
+    for (const width of [1224, 1225, 1570, 1670, 5120, 1100, 3440]) {
+      const main = layout(width)
+      assert.equal(main.availableWidth, Math.min(1200, width - Math.round(width / 50)))
+      if (width >= 1570) {
+        assert.equal(main.strip, null)
+        assert.equal(main.chatWidth + 10 + main.availableWidth, width)
+      }
+    }
+    original.disengageCanvas()
+    assert.equal(layout(1440).availableWidth, 970)
+    assert.equal(layout(5120).availableWidth, 1200)
+    original.resizeBrowser('main', 960)
+    original.engageCanvas()
+    assert.equal(layout(5120).availableWidth, 960)
+    assert.equal(layout(1100).availableWidth, 730)
+    assert.equal(layout(5120).availableWidth, 960)
+    assert.deepEqual(launchView(useView.getState()).browserWidths, { main: 960 })
+    useView.setState({ browserWidths: { main: 3100 } })
+    assert.equal(layout(5120).availableWidth, 1200)
+    assert.equal(useView.getState().conversationWidth, 460)
+    original.closeCanvasPlace()
+    assert.equal(layout(5120).availableWidth, 4650)
+  } finally { useView.setState(original) }
+})
+
+test('agent browsers resize from the displayed seam and give excess width to the agent or grid', () => {
+  for (const total of [1078, 1669, 1670, 1671, 3371, 5018]) {
+    const single = splitSizes(total, 460, 1, null, {})
+    assert.equal(single.canvasWidth, Math.min(total - 470, 1200))
+    assert.equal(single.pageWidth + single.canvasWidth, total)
+    const seam = browserConversation(total, 460)
+    assert.equal(seam.width + 10, single.pageWidth)
+    assert.ok(seam.width + 16 <= seam.max)
+    const resized = splitSizes(total, 460, 1, null, { width: single.canvasWidth - 16 })
+    assert.equal(resized.pageWidth, single.pageWidth + 16)
+    assert.equal(splitSizes(total, 460, 1, null, { width: 4000 }).canvasWidth, Math.min(1200, total - 370))
+    for (const columns of [2, 3]) {
+      for (const share of [null, 0.15, 0.85]) {
+        const drawing = splitSizes(total, 460, columns, share)
+        const browser = splitSizes(total, 460, columns, share, {})
+        assert.equal(browser.canvasWidth, Math.min(1200, drawing.canvasWidth))
+        assert.equal(browser.pageWidth + browser.canvasWidth, total)
+        assert.ok(browser.canvasWidth <= gridCanvasBounds(total, columns, true).max)
+      }
+    }
+  }
+  assert.equal(splitSizes(5018, 460).canvasWidth, 4548)
+  assert.equal(gridCanvasBounds(5018, 2, true).max, 1200)
 })
 
 const one = (agent: string) => ({ size: 1, cells: [{ agent, size: 1 }] })

@@ -190,12 +190,14 @@ function usePageInset(onPage: boolean, split: boolean, canvasWidth: number, stil
  * The menu, the drag strip and the page's top-right control keep
  * their places over the canvas, on the same spring.
  */
-export function Canvas({ split, besideReview, needsModel, grow, availableWidth }: {
+export function Canvas({ split, besideReview, needsModel, grow, availableWidth, chatWidth, mainBrowser }: {
   split: ActiveSplit | null
   besideReview: boolean
   needsModel: boolean
   grow: number
   availableWidth: number
+  chatWidth: number
+  mainBrowser: boolean
 }) {
   useHost(state => state.reviewedScreens)
   const catalog = useHost(state => state.snapshotReady && state.link === 'open' ? state.integrationCatalog : null)
@@ -203,7 +205,7 @@ export function Canvas({ split, besideReview, needsModel, grow, availableWidth }
   const motionOf = useView((view) => view.screenMotion)
   const openAgent = useView((view) => view.openAgent)
   const engageCanvas = useView((view) => view.engageCanvas)
-  const conversationWidth = useView((view) => view.conversationWidth)
+  const agentWidth = useView(view => view.browserWidths.agent)
   const hasHost = useHasHost()
   const still = useStill()
   const enteringAgent = screen === 'agent' && !needsModel
@@ -223,7 +225,8 @@ export function Canvas({ split, besideReview, needsModel, grow, availableWidth }
   const multiColumnSplit = split !== null && gridColumns > 1
   const splitting = split !== null || besideReview
   const share = useView(view => view.gridCanvasShare)
-  const sizes = splitSizes(availableWidth, conversationWidth, gridColumns, share)
+  const agentBrowser = split && split.canvas.kind !== 'drawing' ? { width: agentWidth } : undefined
+  const sizes = splitSizes(availableWidth, chatWidth, gridColumns, share, agentBrowser)
   // The main canvas moves the view, unless the right side covers the chat right then.
   useCanvasPlace({ covered: grow > 0, split: split ? { owner: split.owner, revision: split.canvas.revision } : null })
   const growth = useGrowth(splitting, enteringAgent, still, motionOf)
@@ -275,9 +278,13 @@ export function Canvas({ split, besideReview, needsModel, grow, availableWidth }
         />
         {/* Keep the grip at the visible seam, above the panes, including when an agent's canvas covers the sidebar. */}
         {multiColumnSplit ? (
-          <GridCanvasDivider columns={gridColumns} canvasWidth={sizes.canvasWidth} availableWidth={availableWidth} />
+          <GridCanvasDivider columns={gridColumns} canvasWidth={sizes.canvasWidth} availableWidth={availableWidth} browser={!!agentBrowser} />
         ) : grow === 0 || split ? (
-          <Divider style={{ right: split ? sizes.canvasWidth : '100%' }} />
+          <Divider
+            style={{ right: split ? sizes.canvasWidth : '100%' }}
+            browser={agentBrowser ? { side: 'agent', total: availableWidth, width: sizes.pageWidth - DIVIDER_WIDTH }
+              : mainBrowser ? { side: 'main', total: chatWidth + DIVIDER_WIDTH + availableWidth, width: chatWidth } : undefined}
+          />
         ) : null}
         {needsModel ? null : <ScreenMenu shift={shift} transition={growth} />}
         {/* Every page starts at the same height under the menu and the trail, whatever the menu shows (screen-layout.ts). */}
@@ -320,7 +327,7 @@ export function Canvas({ split, besideReview, needsModel, grow, availableWidth }
   // WebKit briefly painted the entire pane (menu included) at the window origin during fast scrolling.
   // Keep the composited layer at that origin and lay the pane out inside it. The padding must not catch chat clicks.
   return (
-    <div className="pointer-events-none absolute inset-0 z-30 flex transform-gpu" style={{ paddingLeft: conversationWidth }}>
+    <div className="pointer-events-none absolute inset-0 z-30 flex transform-gpu" style={{ paddingLeft: chatWidth }}>
       {pane}
     </div>
   )

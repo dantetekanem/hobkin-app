@@ -24,7 +24,8 @@ The canvas becomes a real drawing surface and whiteboard, as big as the right si
 - It closes by Close, by Escape while the keyboard is in it, or by Hobkin's `canvas.close`. Closing returns to the place it was opened over, Settings or an agent's page included. Command+R on the canvas comes back to it while it is open; a new launch comes back on the place under it.
 
 ### A durable Hobkin's canvas: the split
-- A visible browser leaves the same dim strip of chat as a focused Change Review (2% of the window, rounded to a pixel). Clip the sidebar at that edge in the same render, even when a grid reopens on an existing browser or the window is translucent. The strip brings the conversation back without resetting its width or closing the browser session. A background page does not take space.
+- The visible browser and toolbar together take at most 1200 CSS pixels. A focused main browser expands up to that limit or 98% of the window. Keep the remaining chat usable when it fits; otherwise clip and dim it at the browser edge. The strip brings the conversation back without resetting its width or closing the browser session. A background page does not take space.
+- An agent browser leaves the same dim strip of main chat as a focused Change Review (2% of the window, rounded to a pixel). Give any width beyond the browser limit to the agent or grid. Apply the limit when restoring layouts and resizing. Remember manual widths separately for the main and single-agent browsers; double-click the divider to reset.
 - An agent's page and browser share the remaining width. A drawing keeps the original full split, covering the chat and the 10-point divider. Sign-in replaces either split.
 - The menu, the window-drag strip and the top-right controls stay where they are, over the canvas: their offset follows the growth on the same spring.
 - The menu's second row shows the agents, then that Hobkin's canvas group.
