@@ -4,6 +4,7 @@ import { useEffect } from 'react'
 import { canvasShowingNow } from '@/features/canvas-panel/controls.ts'
 import { hostStore } from '@/lib/host/index.ts'
 import { inMacWindow } from '@/lib/native.ts'
+import { windowUpdates } from '@/lib/window-updates.ts'
 import type { RoutineResult } from '../protocol.ts'
 import { createBackgroundBrowserDispatcher } from './background-dispatcher.ts'
 import { run } from './commands.ts'
@@ -51,6 +52,7 @@ function ensureBackgroundBrowserDispatcher(): { stop(): void } | null {
     runBackgroundAction: args => invoke<string>('browser_canvas_background_action', args),
     runBackgroundBatch: args => invoke<{ do: string; ok: boolean; text: string }[]>('browser_canvas_background_batch', args),
     closeBackgroundCanvas: owner => invoke('browser_canvas_background_close', { owner }),
+    holdWindowUpdates: () => windowUpdates.hold(),
     claimRoutine: key => run('browser.routine.claim', key),
     finishRoutine: key => run('browser.routine.finish', key),
     runRoutineStep: args => invoke<RoutineResult>('browser_routine_step', args),

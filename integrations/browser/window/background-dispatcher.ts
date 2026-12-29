@@ -53,6 +53,7 @@ export interface BackgroundDispatcherDeps {
     actions: CanvasAction[]
   }): Promise<{ do: string; ok: boolean; text: string }[]>
   closeBackgroundCanvas(owner: string): Promise<unknown>
+  holdWindowUpdates(): () => void
   claimRoutine(key: RoutineRequest): Promise<RoutineClaim | null>
   finishRoutine(key: RoutineReply): Promise<unknown>
   runRoutineStep(args: { lease: string; id: string; origins: readonly string[]; step: RoutineDispatch }): Promise<RoutineResult>
@@ -87,6 +88,7 @@ export function createBackgroundBrowserDispatcher(deps: BackgroundDispatcherDeps
   const inFlightCanvas = new Map<string, string>()
   const scheduledCanvas = new Map<string, ScheduledTimer>()
   const openedBackgroundOwners = new Map<string, OpenedBackgroundOwner>()
+  let releaseRoutineHold: (() => void) | undefined
   const inFlightRoutine = new Set<string>()
   // Remember the last requested id until the lease disappears. Unrelated snapshots are not retry signals.
   const activeRoutineLeases = new Map<string, string | undefined>()
@@ -286,6 +288,16 @@ export function createBackgroundBrowserDispatcher(deps: BackgroundDispatcherDeps
   function reconcileRoutine(): void {
     const seats = liveSeats()
     if (!seats) return
+    // Reloading the main webview destroys every isolated page. Protect the whole lease,
+    // including idle gaps, backoff and reconnect, not just the native call.
+    if (seats.length && !releaseRoutineHold) {
+      try {
+        releaseRoutineHold = deps.holdWindowUpdates()
+      } catch {
+        // Replacement has already started. Leave the request unclaimed for the next window.
+        return
+      }
+    }
     const currentLeases = new Set(seats.map(seat => seat.lease))
     for (const lease of undelivered.keys()) if (!currentLeases.has(lease)) undelivered.delete(lease)
     for (const lease of activeRoutineLeases.keys()) {
@@ -293,6 +305,10 @@ export function createBackgroundBrowserDispatcher(deps: BackgroundDispatcherDeps
         activeRoutineLeases.delete(lease)
         void deps.closeRoutine(lease).catch(() => {})
       }
+    }
+    if (!seats.length && releaseRoutineHold) {
+      releaseRoutineHold()
+      releaseRoutineHold = undefined
     }
     for (const { lease, id } of seats) {
       if (!activeRoutineLeases.has(lease)) activeRoutineLeases.set(lease, undefined)
@@ -326,6 +342,7 @@ export function createBackgroundBrowserDispatcher(deps: BackgroundDispatcherDeps
       for (const unsubscribe of unsubscribers) unsubscribe()
       for (const { timer } of scheduledCanvas.values()) clearTimeout(timer)
       scheduledCanvas.clear()
+      releaseRoutineHold?.()
     },
   }
 }

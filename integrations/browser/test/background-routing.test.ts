@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
+import { WindowUpdates } from '@/lib/window-updates.ts'
 import type { CanvasClaim, RoutineClaim, RoutineResult } from '../protocol.ts'
 import {
   createBackgroundBrowserDispatcher,
@@ -27,6 +28,7 @@ function createDispatcherHarness(initial?: Partial<BackgroundDispatcherHostState
     slices: {},
     ...initial,
   }
+  const updates = new WindowUpdates()
   const hostListeners = new Set<() => void>()
   const windowListeners = new Set<() => void>()
   let showing: string | null = null
@@ -99,6 +101,7 @@ function createDispatcherHarness(initial?: Partial<BackgroundDispatcherHostState
       closeBackgroundCanvas: async owner => {
         calls.closeCanvas.push(owner)
       },
+      holdWindowUpdates: () => updates.hold(),
       claimRoutine: async key => {
         calls.claimRoutine.push(key)
         return nextRoutineClaim(key)
@@ -119,6 +122,7 @@ function createDispatcherHarness(initial?: Partial<BackgroundDispatcherHostState
 
   return {
     calls,
+    updates,
     setHostState,
     emitWindowSignal,
     setNextCanvasClaim: (fn: typeof nextCanvasClaim) => { nextCanvasClaim = fn },
@@ -409,6 +413,70 @@ test('dispatcher refuses foreground-only actions in background and closes backgr
     slices: { browser: { navigation: [] } },
   })
   assert.deepEqual(h.calls.closeCanvas, ['owner-c'])
+})
+
+test('a queued window reload cannot destroy the isolated page between a read and the next click', async t => {
+  const h = createDispatcherHarness()
+  const dispatcher = h.start()
+  t.after(() => dispatcher.stop())
+  const lease = 'page'
+  const read = { lease, id: 'read' }
+  const click = { lease, id: 'click' }
+  const events: string[] = []
+  h.setNextRoutineClaim(async ({ id }) => ({
+    origins: ['https://example.org'], step: id === read.id ? { do: 'read' } : { do: 'click', on: 'e7' },
+  }))
+  h.setNextRoutineResult(async () => {
+    events.push('step')
+    return { text: 'ok', handedOff: false }
+  })
+  h.setHostState({ slices: { browser: { routine: [read] } } })
+  await new Promise(resolve => setImmediate(resolve))
+  h.setHostState({ slices: { browser: { routine: [{ lease }] } } })
+  h.updates.request('reload', () => events.push('reload'))
+  await Promise.resolve()
+  h.setHostState({ slices: { browser: { routine: [click] } } })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(events, ['step', 'step'])
+  assert.deepEqual(h.calls.claimRoutine, [read, click])
+  assert.deepEqual(h.calls.runRoutine.map(call => call.step), [{ do: 'read' }, { do: 'click', on: 'e7' }])
+  h.setHostState({ slices: {} })
+  await Promise.resolve()
+  assert.deepEqual(h.calls.closeRoutine, [lease])
+  assert.deepEqual(events, ['step', 'step', 'reload'])
+})
+
+test('an idle lease can intercept a scheduled update and stays protected through reconnect and partial retirement', async t => {
+  const h = createDispatcherHarness()
+  const dispatcher = h.start()
+  t.after(() => dispatcher.stop())
+  let applied = 0
+  h.updates.request('reload', () => ++applied)
+  h.setHostState({ slices: { browser: { routine: [{ lease: 'a' }, { lease: 'b' }] } } })
+  await Promise.resolve()
+  h.setHostState({ link: 'lost', slices: {} })
+  h.setHostState({ link: 'open', snapshotReady: false })
+  await Promise.resolve()
+  assert.equal(applied, 0)
+  h.setHostState({ snapshotReady: true, slices: { browser: { routine: [{ lease: 'b' }] } } })
+  await Promise.resolve()
+  assert.equal(applied, 0)
+  assert.deepEqual(h.calls.closeRoutine, ['a'])
+  dispatcher.stop()
+  await Promise.resolve()
+  assert.equal(applied, 1)
+})
+
+test('once a window update starts the departing dispatcher leaves new requests unclaimed', async t => {
+  const h = createDispatcherHarness()
+  const dispatcher = h.start()
+  t.after(() => dispatcher.stop())
+  h.updates.request('reload', () => {})
+  await Promise.resolve()
+  h.setHostState({ slices: { browser: { routine: [{ lease: 'lease', id: 'pending' }] } } })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(h.calls.claimRoutine, [])
+  assert.deepEqual(h.calls.runRoutine, [])
 })
 
 test('an expired claim arriving after disconnect or lease revocation never touches the native window', async t => {
