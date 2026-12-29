@@ -5,6 +5,7 @@ import type { HobkinTurn } from '#shared/protocol/hobkins.ts'
 import type { ChatItem, LaunchItem, RemoteActionItem, RemoteActivityItem, RemoteRoutineItem, ReportHead, ReportItem, UsageItem } from '#shared/remote/messaging.ts'
 import { isRemoteId } from '#shared/remote/messaging.ts'
 import { fromHost } from '#shared/tiers/host-tiers.ts'
+import { JobActivity } from 'hobkin/src/cli/job-activity.mjs'
 import { phoneRows, RemoteContents, usageItemFromReading, type PhoneSnapshot } from '../src/remote/contents.ts'
 import { launchItem, legacyStartFolder, startFor, type LaunchSources } from '../src/remote/launch.ts'
 import { RemoteVoiceLeases } from '../src/remote/leases.ts'
@@ -73,6 +74,83 @@ test('what an agent says while it works shows by paragraph, and its answer takes
   const { items } = contents({ hobkins: [hobkin({ state: 'working', turns: 2, run: 'run-2' })] }, { turns: [turn({}), turn({ n: 2, status: 'running', reply: null, endedAt: null })], activity })
   const last = (await items('chat/a1b2c3d4')).at(-1)!
   assert.deepEqual([last.id, last.text, last.live], ['t2:reply', 'First part.', true])
+})
+
+test("Companion's answer shows while it is written, each once, and never one from before", async () => {
+  // The Mac's own feed of the main chat's steps, which goes on from turn to turn.
+  let now = MS
+  const feed = new JobActivity({ now: () => now })
+  const messages: object[] = [], snapshot: { busy: boolean; messages: object[]; pulses?: PhoneSnapshot['pulses'] } = { busy: false, messages }
+  const activity: Record<string, ActivityEntry[]> = {}
+  const { items } = contents(snapshot, { activity })
+  const chat = async () => {
+    activity.main = feed.snapshot() as ActivityEntry[]
+    return (await items('chat/main')).map(({ id, text, live }) => [text, live ? id : null] as const)
+  }
+  const says = (text: string) => { now += 100; feed.accept({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: text } }) }
+  let began = 0
+  const begins = () => { now += 100; began = now; feed.accept({ type: 'message_start', message: { role: 'assistant' } }) }
+  /** The feed has the end of a message at once, and the chat a moment later. */
+  const ends = (...texts: string[]) => {
+    now += 100
+    feed.accept({ type: 'message_end', message: { role: 'assistant', content: texts.map((text) => ({ type: 'text', text })) } })
+    const row = { id: `a${messages.length}`, role: 'assistant', content: texts.join('\n'), at: began }
+    return () => void messages.push(row)
+  }
+  const asks = (text: string) => { now += 100; messages.push({ id: `u${messages.length}`, role: 'user', content: text, at: now }) }
+  const starts = () => { now += 5_000; Object.assign(snapshot, { busy: true, pulses: { '#main': { startedAt: now } } }) }
+
+  starts()
+  asks('What is left?')
+  begins()
+  says('Two runs.')
+  ends('Two runs.')()
+  assert.deepEqual(await chat(), [['What is left?', null], ['Two runs.', null]], 'the chat has it already, though the turn is not over')
+  snapshot.busy = false
+  const before = [['What is left?', null], ['Two runs.', null]]
+  assert.deepEqual(await chat(), before)
+
+  // The next turn: first busy, then with its message, then with its first words.
+  snapshot.busy = true
+  assert.deepEqual(await chat(), before, 'the answer from before is not said again, also while the time is still that of its turn')
+  snapshot.pulses = undefined
+  assert.deepEqual(await chat(), before)
+  starts()
+  assert.deepEqual(await chat(), before)
+  asks('Run them')
+  const asked = [...before, ['Run them', null]]
+  assert.deepEqual(await chat(), asked)
+  begins()
+  says('I look at')
+  assert.deepEqual(await chat(), asked, 'a paragraph shows when it is finished')
+  says(' both.\n\nThen I')
+  const first = await chat()
+  assert.deepEqual(first.map(([text]) => text), [...asked.map(([text]) => text), 'I look at both.'])
+  const place = first.at(-1)![1]
+  assert.ok(place, 'it is still being written')
+  says(' run them.')
+  const isInTheChat = ends('I look at both.\n\nThen I run them.')
+  assert.deepEqual((await chat()).at(-1), ['I look at both.\n\nThen I run them.', place], 'it stays in its place until the chat has it')
+
+  // A second message of the same turn begins before the chat has the first.
+  begins()
+  says('Done.\n\nAl')
+  const both = await chat()
+  assert.deepEqual(both.slice(asked.length).map(([text]) => text), ['I look at both.\n\nThen I run them.', 'Done.'])
+  assert.equal(both.at(-2)![1], place)
+  assert.ok(both.at(-1)![1] && both.at(-1)![1] !== place, 'each has a place of its own')
+  isInTheChat()
+  const last = both.at(-1)!
+  assert.deepEqual(await chat(), [...asked, ['I look at both.\n\nThen I run them.', null], last])
+
+  // Words in two parts are one message, and a note that Hobkin shows is none. One about a report comes after what was begun before it.
+  ends('Done.\n\nAll went well.', 'See you.')
+  now += 100
+  feed.accept({ type: 'message_end', message: { role: 'custom', display: true, content: 'A note' } })
+  messages.push({ id: 'n1', role: 'notice', content: 'A report is there', at: now })
+  assert.deepEqual((await chat()).slice(-2), [['Done.\n\nAll went well.\nSee you.', last[1]], ['A report is there', null]])
+  Object.assign(snapshot, { busy: false, pulses: undefined })
+  assert.ok((await chat()).every(([, live]) => live === null))
 })
 
 test('no secret and no local path crosses in any list', async () => {

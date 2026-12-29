@@ -43,7 +43,7 @@ Mac to phone:
 - Pace: at most 8 list frames unacknowledged and 30 a second, so a long load can never fill the relay's queue of 64 frames or its 100 frames a second, which would drop the session.
 
 ### Messages
-- A chat item is `{key, id, role, text, at?, images?, about?, from?, tone?, sent?, live?, cut?}`. `role` is `user`, `assistant`, `agent` (words from another Hobkin, named in `from`) or `notice`. `at` is milliseconds. `about` is the title of the report it was about. `tone: "error"` marks a turn that failed. `sent` is the `message_id` of the phone's message it came from, lower case. `live` marks what the agent is saying in the turn still running; the final answer takes the same id. `cut` marks a text over 128 KB, which ends early.
+- A chat item is `{key, id, role, text, at?, images?, about?, from?, tone?, sent?, live?, cut?}`. `role` is `user`, `assistant`, `agent` (words from another Hobkin, named in `from`) or `notice`. `at` is milliseconds. `about` is the title of the report it was about. `tone: "error"` marks a turn that failed. `sent` is the `message_id` of the phone's message it came from, lower case. `live` marks what the agent is saying in the turn still running, as far as a paragraph is finished. An agent's final answer takes the same id. Companion's chat has each of its messages as soon as that one is finished, under an id of its own, so only what is not there yet is `live`. `cut` marks a text over 128 KB, which ends early.
 - The text is the whole message as the Mac shows it, with the Mac's redaction: secrets and local paths never leave the Mac.
 - `chat/main` is what the main chat holds now, without the empty steps between tool calls. A durable Hobkin's chat is every turn: what was asked, what was added while it worked, its earlier replies, its answer or error. A background run's chat is what it has said so far.
 
@@ -126,6 +126,7 @@ Mac to phone:
 - A23. The phone's list has agents and who works for them, and nothing else. Companion is there once, also while it answers.
 - A24. An agent at work is closed from the phone only when the user said yes to that. Each time the user asks closes it once at most, and nothing asked over one connection closes anything once there is the next.
 - A25. History on the phone has the conversations of the Mac's History that the phone may see. An agent from there goes on where it was, or the phone learns why not. An earlier conversation of Companion's opens to read.
+- A26. What Companion says shows once: while it is written, and then as the message it became. Nothing from an earlier turn shows as new.
 
 ## Proof
 - A1. `host/test/remote-lists.test.ts` › "a chat opens with its newest messages whole, and a long one crosses in frames the relay takes"
@@ -153,6 +154,7 @@ Mac to phone:
 - A23. `host/test/remote-messages.test.ts` › "the phone lists agents and who works for them: no job, and Companion once, also while it answers"
 - A24. `packages/hobkin/test/cli-hobkins.test.mjs` › "ending one only when it does nothing leaves its turn alone, and never stops one that begins meanwhile"; `host/test/remote-history.test.ts` › "an agent is closed when it does nothing, or when the user said yes to stopping it"; "a phone that may not write, or a Mac without it, closes nothing, and no answer follows a phone that is gone"; model `RemoteClose` in `_specs/tla/remote/`, proved with `tlapm --strict`
 - A25. `host/test/remote-history.test.ts` › "on a whole Mac, the phone closes an agent, finds it in History and opens it again"; "History on the phone has every conversation the user may see, the newest last, without a file name"; "an earlier conversation of Companion opens to read, and no other name does"; `packages/hobkin/test/cli-hobkins.test.mjs` › "a conversation that cannot be opened again yet, or at all, says which of the two it is"
+- A26. `host/test/remote-messages.test.ts` › "Companion's answer shows while it is written, each once, and never one from before"
 
 ## Steps
 - [x] S1 (A11). The models and their proofs.
@@ -164,3 +166,4 @@ Mac to phone:
 - [x] S7 (A17, A18). Copies of pictures for the phone's screen, and ids that last.
 - [x] S8 (A19, A20, A21, A22). Files and videos from the phone.
 - [x] S9 (A23, A24, A25). Only agents in the list, closing them, and History.
+- [x] S10 (A26). What Companion is saying.

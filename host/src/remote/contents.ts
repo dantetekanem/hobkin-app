@@ -3,6 +3,7 @@ import { dreamWakeOf, scheduleWakeOf } from '#shared/hobkins/wake.ts'
 import { MAIN_ACTIVITY, type ActivityEntry } from '#shared/protocol/activity.ts'
 import type { HistoryConversation } from '#shared/commands/registry.ts'
 import type { HobkinConversation, HobkinSummary, HobkinTurn } from '#shared/protocol/hobkins.ts'
+import { MAIN_PULSE, type RunPulse } from '#shared/protocol/pulse.ts'
 import type { ChatMessage } from '#shared/protocol/snapshot.ts'
 import { categoryLabel, compareCategories } from '#shared/reports/categories.ts'
 import { categoryOf, countsAsRead, isReport, kindOf, readerParts, sourceOf, summaryOf, toneOf, triageOf, type Report } from '#shared/reports/report.ts'
@@ -19,6 +20,8 @@ import { isOut, Subagents, type Subagent, type SubagentSource } from './subagent
 /** What of Hobkin's snapshot the lists are made from. */
 export interface PhoneSnapshot extends SubagentSource {
   readonly busy?: boolean
+  /** Since when each run works, and the main chat's turn. */
+  readonly pulses?: Readonly<Record<string, Pick<RunPulse, 'startedAt'>>>
   readonly messages?: readonly unknown[]
   readonly hobkins?: readonly unknown[]
   readonly runs?: readonly unknown[]
@@ -262,13 +265,38 @@ export class RemoteContents {
       return item ? [item] : []
     })
     this.#main = made
+    // Something else may have come since it began to say this, such as a note about a report.
+    for (const said of this.#beingSaid(snapshot, rows)) items.splice(items.findLastIndex(({ at }) => (at ?? 0) <= said.at!) + 1, 0, said)
     const thread = this.#options.mainThread()
-    const live = snapshot.busy ? this.#live('main', 'live') : null
     return {
-      items: live ? [...items, ...live] : items,
+      items,
       start: rows.length < MAIN_KEPT,
       ...(thread ? { thread: createHash('sha256').update(thread).digest('hex').slice(0, 12) } : {}),
     }
+  }
+
+  /**
+   * What Companion says and its chat does not have yet, as far as a paragraph is finished. The main chat's steps go on from turn
+   * to turn, and the chat has each message as soon as it is finished, often long before the turn is. A message there has the time
+   * when it began, so the first words since then are its own, and only those after them are new.
+   */
+  #beingSaid(snapshot: PhoneSnapshot, rows: readonly ChatMessage[]): ChatItem[] {
+    const began = snapshot.busy ? snapshot.pulses?.[MAIN_PULSE]?.startedAt : undefined
+    if (began === undefined) return []
+    const answered = moment(rows.findLast((row) => row?.role === 'assistant' && row.content)?.at) ?? 0
+    const messages = new Map<string, ActivityEntry[]>()
+    for (const entry of this.#options.activity('main')) {
+      // What Hobkin itself puts in the chat has no state.
+      if (entry.kind !== 'assistant' || !entry.state || !entry.text || !entry.at || entry.at < Math.max(began, answered)) continue
+      const message = entry.id.slice(0, entry.id.lastIndexOf(':')), parts = messages.get(message)
+      if (parts) parts.push(entry)
+      else messages.set(message, [entry])
+    }
+    return [...messages.values()].slice(answered < began ? 0 : 1).flatMap((parts) => {
+      const text = parts.map((part) => part.text).join('\n'), at = parts[0]!.at!
+      const said = remoteText(parts.at(-1)!.state === 'running' ? text.slice(0, Math.max(0, text.lastIndexOf('\n\n'))) : text, this.files)
+      return said ? [keyed({ id: `live:${at}`, role: 'assistant' as const, ...said, at, live: true as const })] : []
+    })
   }
 
   /** Read again when the main conversation is another or its turn ended, or when something of an agent changed. */
