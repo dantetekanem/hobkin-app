@@ -1205,6 +1205,7 @@ function Talk({ id, showDictation, escapeReturnsToReview, split, sent, sending, 
             // macOS would offer its own corrections in a bubble over the field; the user writes as they mean.
             autoCorrect="off"
             autoCapitalize="off"
+            autoComplete="off"
             // Which agent the box writes to, so the full prompt opened from it writes there too.
             data-agent-input={agent}
             data-dictation={canDictate ? agent : undefined}
