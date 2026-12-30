@@ -84,6 +84,30 @@ test('persisted failed attempts create a hold without opening the mutable runtim
   assert.deepEqual(snapshot(root), before);
 });
 
+test('slow SQLite receipt reads log only timings and run three queries regardless of routine count', async t => {
+  const { root, write } = fixture(t);
+  write('one');
+  const runtime = await HobkinRuntime.open(root, loadConfig(root));
+  try {
+    await runtime.change(state => { state.runs.private = { id: 'private', scheduleId: 'one', status: 'completed' }; });
+  } finally { await runtime.close(); }
+  const inspect = async step => {
+    let time = 0;
+    const warnings = [];
+    const result = await readRoutineInventory(root, {
+      receiptDiagnostics: { clock: () => (time += step), warn: line => warnings.push(line) },
+    });
+    assert.equal(result.status, 'available');
+    assert.equal(result.routines.find(row => row.id === 'one').state, 'scheduled');
+    return warnings;
+  };
+  assert.deepEqual(await inspect(1), []);
+  const slow = ['Hobkin SQLite routine receipts: 3 queries; documents=110ms, base=110ms, deltas=110ms'];
+  assert.deepEqual(await inspect(110), slow);
+  for (let n = 0; n < 24; n++) write(`more-${n}`);
+  assert.deepEqual(await inspect(110), slow);
+});
+
 test('annual leap-day notice uses timezone-aware reminder date and excludes an admitted occurrence', async t => {
   const initializedAt = '2025-01-01T00:00:00.000Z';
   const now = new Date('2026-03-01T12:00:00Z');
