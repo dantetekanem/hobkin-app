@@ -40,6 +40,62 @@ static NSEvent *offer(NSWindow *window, unsigned short code, NSEventModifierFlag
     return event;
 }
 
+// Supply only the foreground state that an inactive fixture cannot obtain. AppKit's
+// installed menu, Tauri's focused-window lookup, and the close/hide handlers are real.
+static NSWindow *fixtureWindow;
+static BOOL (*original_is_key)(id, SEL);
+static BOOL is_key(id window, SEL sel) {
+    return window == fixtureWindow || original_is_key(window, sel);
+}
+static void (*original_order_out)(id, SEL, id);
+static void (^didHide)(void);
+static void order_out(id window, SEL sel, id sender) {
+    original_order_out(window, sel, sender);
+    if (window == fixtureWindow && didHide) {
+        void (^receipt)(void) = didHide;
+        didHide = nil;
+        dispatch_async(dispatch_get_main_queue(), receipt);
+    }
+}
+static void chooseClose(NSString *title, void (^next)(void)) {
+    NSMenu *menu = [NSApp.mainMenu itemWithTitle:title].submenu;
+    NSInteger index = [menu indexOfItemWithTitle:@"Close"];
+    require(menu && index >= 0, [title stringByAppendingString:@" > Close is missing"]);
+    [fixtureWindow orderBack:nil];
+    require(fixtureWindow.isVisible, @"The scratch window must be shown before Close");
+    dispatch_block_t deadline = dispatch_block_create(0, ^{
+        require(NO, [title stringByAppendingString:@" > Close did not hide the main window in time"]);
+    });
+    didHide = ^{
+        dispatch_block_cancel(deadline);
+        require(!fixtureWindow.isVisible && [NSApp.windows containsObject:fixtureWindow],
+            [title stringByAppendingString:@" > Close must hide the main window without destroying it"]);
+        printf("%s > Close hid the main window\n", title.UTF8String);
+        next();
+    };
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), deadline);
+    [menu performActionForItemAtIndex:index];
+}
+static void checkCloseMenu(NSWindow *window) {
+    fixtureWindow = window;
+    Class windowClass = object_getClass(window);
+    original_is_key = (void *)method_setImplementation(class_getInstanceMethod(windowClass, @selector(isKeyWindow)), (IMP)is_key);
+    original_order_out = (void *)method_setImplementation(class_getInstanceMethod(windowClass, @selector(orderOut:)), (IMP)order_out);
+    [NSNotificationCenter.defaultCenter addObserverForName:NSWindowWillCloseNotification
+        object:window queue:nil usingBlock:^(NSNotification *note) { require(NO, @"The main window was destroyed"); }];
+    window.alphaValue = 0;
+    [window orderBack:nil];
+    require(window.isVisible && window.isKeyWindow, @"The scratch window must be visible and report focus");
+    NSEvent *commandW = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
+        modifierFlags:NSEventModifierFlagCommand timestamp:NSProcessInfo.processInfo.systemUptime
+        windowNumber:window.windowNumber context:nil characters:@"w"
+        charactersIgnoringModifiers:@"w" isARepeat:NO keyCode:13];
+    require(![NSApp.mainMenu performKeyEquivalent:commandW] && window.isVisible,
+        @"Command-W must not activate a native menu item or hide the window");
+    puts("Command-W left the main window open");
+    chooseClose(@"File", ^{ chooseClose(@"Window", ^{ exit(0); }); });
+}
+
 @interface ShortcutProbe : NSObject
 @property WKWebView *view;
 @end
@@ -62,7 +118,8 @@ static NSEvent *offer(NSWindow *window, unsigned short code, NSEventModifierFlag
             inContentWorld:WKContentWorld.pageWorld completionHandler:^(id value, NSError *err) {
             require(!err && [value isEqual:@"control;control-command;"],
                 [NSString stringWithFormat:@"Unexpected WKWebView receipt: %@ (%@)", value, err]);
-            puts("WKWebView received both shortcuts once"); exit(0);
+            puts("WKWebView received both shortcuts once");
+            checkCloseMenu(window);
         }];
     }];
 }
@@ -87,7 +144,7 @@ __attribute__((constructor)) static void install(void) {
 `
 
 // Run explicitly with Bun on macOS with Xcode and the locked Cargo dependencies already cached.
-test('native setup delivers Control-Return to the focused WebKit composer exactly once', { timeout: 540_000 }, () => {
+test('native composer shortcuts and explicit Close menu commands', { timeout: 540_000 }, () => {
   const root = mkdtempSync(join(tmpdir(), 'hobkin-shortcut-'))
   const repo = new URL('../../', import.meta.url)
   const cargo = join(root, 'src-tauri')
@@ -136,5 +193,8 @@ test('native setup delivers Control-Return to the focused WebKit composer exactl
     const receipt = run(binary, [], { PATH: '/usr/bin:/bin', HOME: home, CFFIXED_USER_HOME: home,
       HOBKIN_CLIENT_HOME: home, TMPDIR: root, DYLD_INSERT_LIBRARIES: join(root, 'Probe.dylib') })
     assert.match(receipt, /^WKWebView received both shortcuts once$/m)
+    assert.match(receipt, /^Command-W left the main window open$/m)
+    assert.match(receipt, /^File > Close hid the main window$/m)
+    assert.match(receipt, /^Window > Close hid the main window$/m)
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
