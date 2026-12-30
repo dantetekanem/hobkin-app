@@ -11,6 +11,7 @@ type Row = Table['rows'][number]
 type Kind = Table['fields'][number]['kind']
 type Props = {
   tables: Table[]
+  initial?: string
   items: Item[]
   onChange: (tables: Table[]) => void
   onOpen: (id: string) => void
@@ -31,8 +32,8 @@ const selectClass = 'block h-8 w-full min-w-0 rounded-lg border border-input bg-
 const headerCell = 'border-b border-border px-3 py-2.5 text-left font-medium'
 const bodyCell = 'border-b border-border/60 px-3 py-2'
 
-export function Tables({ tables, items, onChange, onOpen }: Props) {
-  const [selected, setSelected] = useState('')
+export function Tables({ tables, initial, items, onChange, onOpen }: Props) {
+  const [selected, setSelected] = useState(initial ?? '')
   const active = tables.find(({ id }) => id === selected) ?? tables[0]
 
   return (

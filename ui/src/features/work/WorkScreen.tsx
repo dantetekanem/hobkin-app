@@ -161,6 +161,8 @@ export function WorkScreen() {
   // Discovery slides over the screen: the main stops wait under it, and its trigger gets the keyboard back.
   const [discovering, setDiscovering] = useState(false)
   const [preview, setPreview] = useState(false)
+  const previewWork = useMemo(() => live && preview && parts ? { projects: parts.projects.projects, finished: parts.finished.finished } : null,
+    [live, preview, parts?.projects.projects, parts?.finished.finished])
   const previewButton = useRef<HTMLButtonElement>(null)
   const closePreview = useCallback(() => setPreview(false), [])
   const previewEntry = useMemo(() => ProjectsPreview && (
@@ -289,7 +291,7 @@ export function WorkScreen() {
       <AnimatePresence>{listing ? <DecidedPanel key="decided" listing={listing} /> : null}</AnimatePresence>
       <NewSheet open={adding} from="work" live={live} onClose={closeNewProject} returnTo={newProjectButton} />
       {preview && ProjectsPreview && <Suspense fallback={<p role="status">Opening Projects…</p>}>
-        <ProjectsPreview reviews={reviewList} onClose={closePreview} returnTo={previewButton} />
+        <ProjectsPreview work={previewWork} preferred={only} reviews={live ? reviewList : null} onClose={closePreview} returnTo={previewButton} />
       </Suspense>}
       {queueWork ? <QueueAll open={queueOpen} work={queueWork} only={only && view?.name ? { slug: only, name: view.name } : null} live={live} onClose={closeQueue} /> : null}
       {work ? <Sheet open={sheet !== null} at={sheet?.at ?? null} work={work} live={live} onClose={closeSheet} returnTo={sheetButton} /> : null}

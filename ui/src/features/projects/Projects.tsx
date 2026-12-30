@@ -2,6 +2,11 @@ import { Dialog } from '@base-ui/react/dialog'
 import { ArrowLeft, ChevronDown, Database, Film, FolderKanban, FolderPlus, GitBranch, Images, ListChecks, Plus, Users, Waypoints, X } from 'lucide-react'
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useState, type RefObject } from 'react'
 import type { ReviewList } from '#shared/review/status.ts'
+import type { WorkState } from '#shared/protocol/work.ts'
+import { trackedProjects } from '../work/projects.ts'
+import { ArtifactDesk, artifactReads } from './ArtifactDesk.tsx'
+import { projectRoot } from './artifacts.ts'
+import { shelfKey } from './artifact-shelf.ts'
 import { Button } from '@/components/ui/button.tsx'
 import { runCommand, useHost } from '@/lib/host/index.ts'
 import { hushlings } from './hushlings.ts'
@@ -20,13 +25,21 @@ const pages = [
 type Page = typeof pages[number][0]
 interface PreviewProps { reviews: ReviewList | null; onClose: () => void }
 
-export default memo(function ProjectsPreview({ reviews, onClose, returnTo }: PreviewProps & { returnTo: RefObject<HTMLButtonElement | null> }) {
+interface WorkPreview {
+  work?: Pick<WorkState, 'projects' | 'finished'> | null
+  preferred?: string | null
+}
+
+export default memo(function ProjectsPreview({ work, preferred, reviews, onClose, returnTo }: PreviewProps & WorkPreview & { returnTo: RefObject<HTMLButtonElement | null> }) {
   const home = useHost(state => state.home)
+  const epoch = useHost(state => state.epoch)
+  const live = useHost(state => state.link === 'open' && state.snapshotReady && state.snapshot.connection === 'connected')
   return <Dialog.Root open onOpenChange={open => { if (!open) onClose() }}>
     <Dialog.Portal>
       <Dialog.Backdrop className="fixed inset-0 z-50 bg-scrim backdrop-blur-md" />
       <Dialog.Popup data-ui-drive-overlay="dialog" finalFocus={returnTo} className="@container fixed inset-2 z-50 flex min-h-0 flex-col overflow-hidden rounded-[26px] bg-background shadow-float outline-none sm:inset-4">
-        <Workspace key={home ?? 'sample'} home={home ?? 'sample'} initial={hushlings} reviews={home ? reviews : null} onClose={onClose} />
+        <Workspace key={JSON.stringify([home, epoch])} home={home ?? 'sample'} epoch={epoch} initial={hushlings}
+          work={live && home ? work : null} preferred={preferred} reviews={live && home ? reviews : null} onClose={onClose} />
       </Dialog.Popup>
     </Dialog.Portal>
   </Dialog.Root>
@@ -42,10 +55,32 @@ function readShelf(key: string, initial: Project) {
 }
 
 /** Window-local prototype. Files and existing Work records are references, never persisted contents. */
-export function Workspace({ home, initial, reviews, onClose }: PreviewProps & { home: string; initial: Project }) {
+export function Workspace({ home, epoch = 0, initial, work, preferred, reviews, onClose }: PreviewProps & WorkPreview & { home: string; epoch?: number; initial: Project }) {
   const key = `hobkin.projects.preview.v1:${home}`
   const [{ projects, problem }, setShelf] = useState(() => readShelf(key, initial))
-  const project = projects[0]!
+  const [reads] = useState(artifactReads)
+  const roster = useMemo(() => trackedProjects(work?.projects ?? []), [work?.projects])
+  const [remembered] = useState(() => {
+    try { return window.localStorage.getItem(`${key}:selection`) } catch { return null }
+  })
+  const [choice, setChoice] = useState<string | null>(null)
+  // Wait for the first real roster before choosing. Later removals must never auto-open a
+  // different project (or load the study's artwork) underneath the user's editor.
+  if (choice === null && (work !== null || home === 'sample')) {
+    const start = roster.find(p => p.slug === preferred)
+    const known = roster.some(p => `work:${p.slug}` === remembered) || projects.some(p => `local:${p.id}` === remembered)
+    const fallback = roster.length ? `work:${roster[0]!.slug}` : `local:${projects[0]!.id}`
+    setChoice(start ? `work:${start.slug}` : known && remembered ? remembered : fallback)
+  }
+  const select = (value: string) => {
+    setChoice(value)
+    try { window.localStorage.setItem(`${key}:selection`, value) } catch { /* Selection is optional. */ }
+  }
+  const project = projects.find(p => `local:${p.id}` === choice)
+  const tracked = roster.find(p => `work:${p.slug}` === choice)
+  const snapshot = useHost(state => state.snapshot.work)
+  const root = useMemo(() => tracked ? projectRoot(snapshot, tracked.slug) : null, [snapshot, tracked])
+  const folder = project ? folderOf(project) : root ?? tracked?.repo ?? tracked?.slug
   const [adding, setAdding] = useState(false)
   const choose = (next: Project) => {
     const updated = [next, ...projects.filter(p => p.id !== next.id)]
@@ -54,28 +89,38 @@ export function Workspace({ home, initial, reviews, onClose }: PreviewProps & { 
       try { window.localStorage.setItem(key, JSON.stringify(updated)) }
       catch { warning = 'Local storage is unavailable or full. New changes will be lost when you close Projects.' }
     }
+    if (`local:${next.id}` !== choice) select(`local:${next.id}`)
     setShelf({ projects: updated, problem: warning })
   }
   return <>
-    <header className="flex shrink-0 items-center gap-3 border-b px-4 py-3 @min-[800px]:px-6">
+    <header className="flex shrink-0 items-center gap-1.5 border-b px-3 py-3 @min-[480px]:gap-3 @min-[800px]:px-6">
       <Dialog.Title className="flex shrink-0 items-center gap-2 font-heading text-[16px] font-semibold tracking-tight"><FolderKanban size={19} /> Projects</Dialog.Title>
       <span className="hidden rounded-full border px-2 py-0.5 font-mono text-[10px] tracking-wide text-muted-foreground uppercase @min-[640px]:inline">Local preview</span>
       <span aria-hidden="true" className="text-border-strong">/</span>
       <label className="relative flex min-w-0 max-w-[42%] items-center">
-        <select aria-label="Current project" value={project.id} onChange={e => {
-          const next = projects.find(p => p.id === e.target.value)
-          if (next) choose(next)
-        }} className="h-8 min-w-0 cursor-pointer appearance-none truncate rounded-full bg-tone-1 pr-8 pl-3 font-heading font-medium">
-          {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+        <select aria-label="Current project" value={choice && (tracked || project) ? choice : ''} onChange={e => select(e.target.value)}
+          className="h-8 min-w-0 cursor-pointer appearance-none truncate rounded-full bg-tone-1 pr-8 pl-3 font-heading font-medium">
+          {!tracked && !project && <option disabled value="">Choose a project</option>}
+          {!!roster.length && <optgroup label={`Tracked by Work · ${roster.length}`}>
+            {roster.map(p => <option key={p.slug} value={`work:${p.slug}`}>{p.name}{p.paused ? ' · Paused' : ''}</option>)}
+          </optgroup>}
+          <optgroup label="Local studios">
+            {projects.map(p => <option key={p.id} value={`local:${p.id}`}>{p.name}{p.id === hushlings.id ? ' · Study' : ''}</option>)}
+          </optgroup>
         </select>
         <ChevronDown aria-hidden="true" size={15} className="pointer-events-none absolute right-2.5" />
       </label>
       <Button size="icon" variant="ghost" title="New local project" aria-label="New local project" onClick={() => setAdding(true)}><FolderPlus /></Button>
-      <span className="ml-auto hidden min-w-0 truncate font-mono text-[11px] text-muted-foreground select-text @min-[800px]:block" title={folderOf(project)}>{folderOf(project)}</span>
+      <span className="ml-auto hidden min-w-0 truncate font-mono text-[11px] text-muted-foreground select-text @min-[800px]:block" title={folder}>{folder}</span>
       <Button variant="ghost" size="icon" className="ml-auto @min-[800px]:ml-0" aria-label="Close Projects" title="Close Projects" onClick={onClose}><X /></Button>
     </header>
-    {problem && <p className="bg-tone-1 px-5 py-2 text-destructive" role="alert">{problem}</p>}
-    <Desk key={project.id} project={project} onSave={choose} onClose={onClose} reviews={reviews} saved={!problem} />
+    {project && problem && <p className="bg-tone-1 px-5 py-2 text-destructive" role="alert">{problem}</p>}
+    {tracked && work ? <ArtifactDesk key={shelfKey(home, tracked, root)} home={home} epoch={epoch} root={root} project={tracked}
+      projects={roster} finished={work.finished} reviews={reviews} reads={reads} onClose={onClose} />
+      : project ? <>
+        {!roster.length && <p className="border-b px-5 py-2 text-[13px] text-muted-foreground" role="status">{work ? 'No projects tracked by Work.' : 'Work is unavailable.'} Showing local studios only.</p>}
+        <Desk key={choice} project={project} onSave={choose} onClose={onClose} reviews={reviews} saved={!problem} />
+      </> : <p role="status" className="m-auto max-w-sm p-5 text-center">{work ? 'Work no longer tracks this project. Choose another project above.' : 'Work is unavailable. You can still choose a local studio above.'}</p>}
     {adding && <ProjectEditor onClose={() => setAdding(false)} onCreate={next => { setAdding(false); choose(next) }} />}
   </>
 }
