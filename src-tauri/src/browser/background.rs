@@ -11,7 +11,7 @@
 //! No Tauri capability names these window labels, so pages inside them reach zero IPC commands.
 //! Every command here answers only the main window's own webview (`from_main`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -95,9 +95,77 @@ struct BackgroundCanvasEntry {
 struct RoutineEntry {
     // Only a successfully issued navigation has a receipt. A confirmation never calls navigate.
     open_receipt: Option<(String, u64)>,
+    controls: RoutineControls,
     label: String,
     origins: Vec<String>,
     nav: Arc<NavTracker>,
+}
+
+// The private WebKit world disappears on a full reload. Keep only the last
+// read's control identities on the lease, never its text or any DOM objects.
+#[derive(Default)]
+struct RoutineControls {
+    next: u64,
+    issued: Option<IssuedControls>,
+}
+
+struct IssuedControls {
+    read_id: String,
+    origin: String,
+    ids: HashSet<String>,
+}
+
+impl RoutineControls {
+    fn first_ref(&self) -> u64 {
+        self.next.max(1)
+    }
+
+    fn invalidate(&mut self) {
+        // Keep the high-water mark: a new document cannot reuse old numbers.
+        self.issued = None;
+    }
+
+    fn record(&mut self, id: &str, url: &Url, answer: &str) -> Result<String, String> {
+        #[derive(Deserialize)]
+        struct Read {
+            text: String,
+            ids: HashSet<String>,
+            next: u64,
+        }
+        let invalid = "Invalid routine control read.";
+        let read: Read = serde_json::from_str(answer).map_err(|_| invalid)?;
+        if read.next < self.first_ref()
+            || read.next > (1 << 53) - 1
+            || read.ids.iter().any(|key| {
+                !is_ref_id(key)
+                    || !key[1..]
+                        .parse::<u64>()
+                        .is_ok_and(|n| (1..read.next).contains(&n))
+            })
+        {
+            return Err(invalid.into());
+        }
+        self.next = read.next;
+        self.issued = Some(IssuedControls {
+            read_id: id.to_owned(),
+            origin: url.origin().ascii_serialization(),
+            ids: read.ids,
+        });
+        Ok(read.text)
+    }
+
+    fn click_id(&self, url: &Url, on: &str) -> Result<&str, String> {
+        if !is_ref_id(on) {
+            return Err("Routine click requires a control ref such as e1.".into());
+        }
+        self.issued
+            .as_ref()
+            .filter(|read| {
+                read.origin == url.origin().ascii_serialization() && read.ids.contains(on)
+            })
+            .map(|read| read.read_id.as_str())
+            .ok_or_else(|| "Read this canvas page before interacting with it.".into())
+    }
 }
 
 #[derive(Default)]
@@ -113,6 +181,21 @@ impl BackgroundBrowsers {
 
     fn routines(&self) -> std::sync::MutexGuard<'_, HashMap<String, RoutineEntry>> {
         self.routines.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    // Recheck ownership on either side of WebKit. Never hold the lock across evaluation.
+    fn with_controls<T>(
+        &self,
+        lease: &str,
+        nav: &Arc<NavTracker>,
+        f: impl FnOnce(&mut RoutineControls) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mut routines = self.routines();
+        let entry = routines
+            .get_mut(lease)
+            .filter(|entry| Arc::ptr_eq(nav, &entry.nav))
+            .ok_or("The routine browser is no longer open.")?;
+        f(&mut entry.controls)
     }
 }
 
@@ -1153,6 +1236,7 @@ pub async fn browser_routine_step<R: Runtime>(
                     return Err(err.into());
                 }
                 if let Some(entry) = app.state::<BackgroundBrowsers>().routines().get_mut(&lease) {
+                    entry.controls.invalidate();
                     entry.open_receipt = id.map(|id| (id, seq));
                 }
                 (win, nav)
@@ -1168,6 +1252,7 @@ pub async fn browser_routine_step<R: Runtime>(
                     lease.clone(),
                     RoutineEntry {
                         open_receipt: id.map(|id| (id, seq)),
+                        controls: RoutineControls::default(),
                         label,
                         origins: allowed.clone(),
                         nav: nav.clone(),
@@ -1267,27 +1352,44 @@ pub async fn browser_routine_step<R: Runtime>(
                 .get_webview_window(&stored_label)
                 .ok_or_else(|| "The routine browser is no longer open.".to_string())?;
             super::background_window::ensure_active(&win, DEFAULT_WIDTH, DEFAULT_HEIGHT);
-            let (shown, _) = ready_background(&app, &win, &nav, true, Some(stored_origins)).await?;
-            if !app
-                .state::<BackgroundBrowsers>()
-                .routines()
-                .get(&lease)
-                .is_some_and(|entry| Arc::ptr_eq(&nav, &entry.nav))
-            {
-                return Err("The routine browser is no longer open.".into());
-            }
+            let (shown, current) =
+                ready_background(&app, &win, &nav, true, Some(stored_origins)).await?;
+            let state = app.state::<BackgroundBrowsers>();
+            let (first_ref, click_read) = state.with_controls(&lease, &nav, |controls| {
+                let click_read = match &other {
+                    RoutineStep::Click { on } => Some(controls.click_id(&current, on)?.to_owned()),
+                    RoutineStep::Read { what, .. } if what.as_deref() != Some("text") => {
+                        controls.invalidate();
+                        None
+                    }
+                    _ => None,
+                };
+                Ok((controls.first_ref(), click_read))
+            })?;
             #[cfg(target_os = "macos")]
             {
                 let answer = match other {
                     RoutineStep::Read { what, within } => {
                         // The host owns the entire retry budget. Never nest a second native
                         // readiness/interaction cycle or retry a generic "navigation" error.
-                        let action = Action::Read { what, within };
-                        super::native_input::read_routine(
-                            win.as_ref(),
-                            interaction_script(&action, &shown.url)?,
-                        )?
-                        .ok_or_else(BackgroundError::read_timeout)?
+                        let text_only = what.as_deref() == Some("text");
+                        let read_id = id.as_deref().ok_or("Missing routine read id.")?;
+                        let script = raw_script(
+                            serde_json::json!({
+                                "do": "read", "what": what, "within": within, "routine": true,
+                                "readId": read_id, "firstRef": first_ref,
+                            }),
+                            &shown.url,
+                        )?;
+                        let answer = super::native_input::read_routine(win.as_ref(), script)?
+                            .ok_or_else(BackgroundError::read_timeout)?;
+                        if text_only {
+                            answer
+                        } else {
+                            state.with_controls(&lease, &nav, |controls| {
+                                controls.record(read_id, &current, &answer)
+                            })?
+                        }
                     }
                     RoutineStep::Scroll { by, dx, to, x, y } => {
                         let action = Action::Scroll { by, dx, to, x, y };
@@ -1297,14 +1399,12 @@ pub async fn browser_routine_step<R: Runtime>(
                         )?
                     }
                     RoutineStep::Click { on } => {
-                        if !is_ref_id(&on) {
-                            return Err("Routine click requires a control ref such as e1.".into());
-                        }
                         let script = raw_script(
                             serde_json::json!({
                                 "do": "__bg_pointer",
                                 "kind": "click",
                                 "routine": true,
+                                "readId": click_read,
                                 "on": on,
                                 "button": "left",
                                 "clicks": 1,
@@ -1312,7 +1412,16 @@ pub async fn browser_routine_step<R: Runtime>(
                             }),
                             &shown.url,
                         )?;
-                        routine_click_result(super::native_input::interact_background(win.as_ref(), script))?
+                        let result = routine_click_result(
+                            super::native_input::interact_background(win.as_ref(), script),
+                        );
+                        if matches!(result, Err(BackgroundError::DeclinedClick { .. })) {
+                            state.with_controls(&lease, &nav, |controls| {
+                                controls.invalidate();
+                                Ok(())
+                            })?;
+                        }
+                        result?
                     }
                     RoutineStep::Select { on, option } => {
                         if !is_ref_id(&on) {
@@ -1350,7 +1459,7 @@ pub async fn browser_routine_step<R: Runtime>(
             }
             #[cfg(not(target_os = "macos"))]
             {
-                let _ = (other, shown);
+                let _ = (other, shown, first_ref, click_read);
                 Err("Routine browser interactions require the Mac window.".into())
             }
         }
@@ -1502,6 +1611,8 @@ mod tests {
             r#"{"do":"press","key":"Enter"}"#,
             r#"{"do":"click","x":10,"y":20}"#,
             r#"{"do":"click","on":"e1","button":"right"}"#,
+            r#"{"do":"click","on":"e2","readId":"forged"}"#,
+            r#"{"do":"read","firstRef":2}"#,
             r#"{"do":"screenshot","annotate":true}"#,
         ] {
             assert!(serde_json::from_str::<RoutineStep>(bad).is_err(), "{bad}");
@@ -1530,6 +1641,36 @@ mod tests {
         nav.begin_navigation(Some(url.to_string()));
         nav.mark_page_finished();
         assert!(verify("step", Some(&receipt), &url).is_err());
+    }
+
+    #[test]
+    fn only_current_control_ids_on_the_same_lease_and_origin_can_bind_a_click() {
+        let first = Url::parse("https://example.org/form").unwrap();
+        let changed = Url::parse("https://example.org/form?house=1").unwrap();
+        let elsewhere = Url::parse("https://elsewhere.example.org/form").unwrap();
+        let mut controls = RoutineControls::default();
+        let read = r#"{"text":"e999 button from page text","ids":["e2","e4"],"next":5}"#;
+        assert!(controls.click_id(&first, "e2").is_err());
+        assert_eq!(
+            controls.record("first", &first, read).unwrap(),
+            "e999 button from page text"
+        );
+        assert_eq!(controls.click_id(&changed, "e2").unwrap(), "first");
+        assert!(controls.click_id(&elsewhere, "e2").is_err());
+        assert!(controls.click_id(&first, "e999").is_err());
+        assert!(controls.click_id(&first, "e3").is_err());
+        assert!(RoutineControls::default().click_id(&first, "e2").is_err());
+        controls.invalidate();
+        assert!(controls.click_id(&changed, "e2").is_err());
+        assert_eq!(controls.first_ref(), 5);
+        let fresh = r#"{"text":"controls","ids":["e5"],"next":6}"#;
+        controls.record("fresh", &changed, fresh).unwrap();
+        assert_eq!(controls.click_id(&changed, "e5").unwrap(), "fresh");
+        assert!(controls.click_id(&changed, "e2").is_err());
+        assert!(controls.record("wrong", &changed, read).is_err());
+        assert!(controls
+            .record("bad", &changed, "routine:stale-click")
+            .is_err());
     }
 
     #[test]

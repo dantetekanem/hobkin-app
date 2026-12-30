@@ -138,7 +138,7 @@ function fixture(extraButtonCount = 0) {
   }
 }
 
-test('only the same document can decline a routine click before dispatch, on either side of the native URL snapshot', () => {
+test('a same-document URL change declines a routine click on either side of the native URL snapshot', () => {
   for (const beforeSnapshot of [true, false]) {
     const page = fixture()
     const on = page.run({ do: 'read' }).match(/(e\d+) button "Sign In"/)?.[1]
@@ -158,6 +158,61 @@ test('only the same document can decline a routine click before dispatch, on eit
     assert.equal(page.events.filter(e => e === 'Sign In:click').length, 1)
     assert.throws(() => fixture().run(click, current), /page changed/)
   }
+})
+
+test('a full reload after a routine read declines the issued click before input and never recycles the old numbers', () => {
+  for (const query of ['', '?house=1']) {
+    const old = fixture()
+    const read = { do: 'read', what: 'all', routine: true, readId: 'first', firstRef: 1 }
+    const issued = JSON.parse(old.run(read)) as { text: string; ids: string[]; next: number }
+    const on = issued.text.match(/(e\d+) button "Sign In"/)?.[1]
+    assert.ok(on && issued.ids.includes(on))
+    const click = { do: '__bg_pointer', kind: 'click', on, routine: true, readId: 'first' }
+    for (const beforeSnapshot of [true, false]) {
+      const replacement = fixture()
+      replacement.location.search = query
+      const current = replacement.location.href
+      if (!beforeSnapshot) replacement.run({ do: 'read', routine: true, what: 'text' }, current)
+      assert.equal(replacement.run(click, beforeSnapshot ? current : undefined), 'routine:stale-click')
+      assert.deepEqual(replacement.events, [])
+      const refreshed = JSON.parse(replacement.run({ ...read, readId: 'next', firstRef: issued.next }, current))
+      const fresh = refreshed.text.match(/(e\d+) button "Sign In"/)?.[1]
+      assert.ok(fresh && !issued.ids.includes(fresh))
+      assert.throws(() => replacement.run({ ...click, readId: 'next' }, current))
+      assert.equal(replacement.run({ ...click, on: fresh, readId: 'next' }, current), 'Clicked the canvas control.')
+      assert.equal(replacement.events.filter(e => e === 'Sign In:click').length, 1)
+    }
+  }
+})
+
+test('routine reads bind only reported controls and a text read cannot refresh old numbers', () => {
+  const page = fixture(300)
+  const request = { do: 'read', routine: true, readId: 'initial', firstRef: 10 }
+  const read = JSON.parse(page.run(request)) as { text: string; ids: string[]; next: number }
+  assert.match(read.text, /more; pass/)
+  assert.deepEqual(read.ids, [...read.text.matchAll(/^(e\d+) /gm)].map(m => m[1]))
+  assert.equal(read.ids[0], 'e10')
+  const on = read.text.match(/(e\d+) button "Sign In"/)?.[1]
+  assert.ok(on)
+  const latest = JSON.parse(page.run({ ...request, readId: 'latest', firstRef: read.next }))
+  assert.ok(latest.ids.includes(on))
+  page.location.search = '?house=1'
+  const current = page.location.href
+  assert.match(page.run({ ...request, what: 'text' }, current), /Form body text/)
+  const click = { do: '__bg_pointer', kind: 'click', on, routine: true, readId: 'latest' }
+  assert.equal(page.run(click, current), 'routine:stale-click')
+  assert.deepEqual(page.events, [])
+})
+
+test('a fresh document is not a receipt without a native read binding, or across a site change', () => {
+  const page = fixture()
+  const click = { do: '__bg_pointer', kind: 'click', on: 'e2', routine: true, readId: 'first' }
+  assert.throws(() => page.run({ ...click, readId: undefined }), /Read this canvas page/)
+  assert.throws(() => page.run({ ...click, routine: false }), /Read this canvas page/)
+  assert.throws(() => page.run({ ...click, kind: 'hover' }), /Read this canvas page/)
+  page.location.hostname = 'elsewhere.example.org'
+  assert.throws(() => page.run(click), /page changed/)
+  assert.deepEqual(page.events, [])
 })
 
 test('both Canvas click paths accept generated downloads without allowing non-web navigation', () => {

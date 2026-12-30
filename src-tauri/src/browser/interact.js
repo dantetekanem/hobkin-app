@@ -1,16 +1,21 @@
 // Evaluated in a private WKContentWorld. Arguments are serialized data, never executable source.
 (action, expectedURL) => {
-  // The private world's ref table belongs to this document. A History API change
-  // can race either the native URL snapshot or the last read. Invalidate every
-  // old number before returning a receipt; no pointer, scroll or focus ran.
+  // Native code binds readId to an issued number on this lease and origin.
+  // A full load replaces the private world even when the URL stays the same.
+  // Decline before resolving a target, scrolling, focusing or sending input.
   if (action.routine && action.do === '__bg_pointer' && action.kind === 'click') {
     const previous = globalThis.__hobkinCanvasRefs
-    if (previous?.readURL && previous.byId.has(action.on) &&
-        (location.href !== expectedURL || previous.readURL !== location.href) &&
-        new URL(expectedURL).origin === location.origin && new URL(previous.readURL).origin === location.origin) {
-      previous.byId.clear()
-      previous.byElement = new WeakMap()
-      delete previous.readURL
+    const replaced = action.readId && previous?.readId !== action.readId
+    const moved = previous?.readURL && previous.byId.has(action.on) &&
+      (location.href !== expectedURL || previous.readURL !== location.href) &&
+      new URL(previous.readURL).origin === location.origin
+    if ((replaced || moved) && location.protocol === 'https:' && new URL(expectedURL).origin === location.origin) {
+      if (previous) {
+        previous.byId.clear()
+        previous.byElement = new WeakMap()
+        delete previous.readURL
+        delete previous.readId
+      }
       return 'routine:stale-click'
     }
   }
@@ -1536,16 +1541,29 @@
       rootOffset = activeModal ? activeModal.offset : { x: 0, y: 0 }
     }
     if (!root) throw Error('No such area on this page.')
-    refs.readURL = location.href
     const header = pageHeader()
     if (action.what === 'text') {
+      // A text-only routine read cannot refresh the previously issued controls.
+      if (!action.routine) refs.readURL = location.href
       const text = collectText(root).slice(0, 16000)
       return `${header}\n${text}`
     }
+    if (action.routine && action.readId) {
+      if (refs.next < action.firstRef || (refs.readURL && refs.readURL !== location.href)) {
+        refs.byElement = new WeakMap()
+      }
+      refs.next = Math.max(refs.next, action.firstRef)
+      refs.readId = action.readId
+    }
+    // Send only the IDs retained after truncation, separately from untrusted page text.
+    const result = text => action.routine && action.readId
+      ? JSON.stringify({ text, ids: [...refs.byId.keys()], next: refs.next })
+      : text
+    refs.readURL = location.href
     refs.byId.clear()
     if (action.what === 'all') {
       const prioritize = (!action.within && !activeModal && openDialogs.length) ? openDialogs : []
-      return `${header}\n${buildA11yTree(root, rootOffset, 16000, prioritize)}`
+      return result(`${header}\n${buildA11yTree(root, rootOffset, 16000, prioritize)}`)
     }
     let items
     if (!action.within && !activeModal && openDialogs.length) {
@@ -1587,7 +1605,7 @@
       count++
     }
     if (count < entries.length) lines.push(more(entries.length - count))
-    return lines.join('\n')
+    return result(lines.join('\n'))
   }
 
   // ── scroll ──────────────────────────────────────────────────────────────────────────────────
