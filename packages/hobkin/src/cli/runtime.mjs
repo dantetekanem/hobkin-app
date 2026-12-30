@@ -418,7 +418,10 @@ export class HobkinRuntime {
       saved,
       fresh,
       // What the main conversation asks is about what it said in Chat, so its questions say where they belong.
-      askQuestion: this.askQuestion && ((request, signal) => this.askQuestion({ ...request, inChat: true }, signal)),
+      askQuestion: this.askQuestion && Object.assign(
+        (request, signal) => this.askQuestion({ ...request, inChat: true }, signal),
+        { handoff: () => this.mainTurn?.session === main ? this.mainTurn.handoff : undefined },
+      ),
       triggerSchedule: (scheduleId, callId, signal) => this.triggerSchedule(scheduleId, `${this.main.sessionId}:${callId}`, signal),
       messageCheck: this.messageCheck,
       stopWorkload: this.stopWorkload,
@@ -1221,6 +1224,11 @@ export class HobkinRuntime {
           throw error;
         }
         turn.children.push(id);
+        // A pending tool must yield to steering before Pi can read it. Subsequent direct requests are not wake asks.
+        if (disposition !== 'handled') {
+          turn.handoff?.interrupt();
+          if (!watched) turn.handoff = undefined;
+        }
         // One an extension handled never reaches the model, and nothing of it waits to be read.
         if (!watched || (disposition === 'handled' && turn.unreadSteered?.delete(id))) hear(onRead, true);
         return { id, queued: true };
@@ -1258,6 +1266,8 @@ export class HobkinRuntime {
       const words = userWords(event.message);
       const read = [...turn.unreadSteered].find(([, entry]) => entry.text === words);
       if (!read) return;
+      turn.handoff?.interrupt();
+      turn.handoff = undefined;
       turn.unreadSteered.delete(read[0]);
       hear(read[1].onRead, true);
     });
@@ -1380,6 +1390,7 @@ export class HobkinRuntime {
       session,
       sessionId: session.sessionId,
       preflight: undefined,
+      handoff: origin.handoff,
       release,
       steering: new Set(),
       children: [],
@@ -1496,6 +1507,7 @@ export class HobkinRuntime {
     }).catch(error => {
       this.fault = error;
     }).finally(() => {
+      turn.handoff?.interrupt();
       this.settleReads(turn);
       if (!turn.stopping) {
         if (this.mainTurn === turn) this.mainTurn = null;

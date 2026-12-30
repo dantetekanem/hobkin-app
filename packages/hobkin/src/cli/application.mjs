@@ -93,6 +93,7 @@ import { acceptedActionDelivery, DISMISSALS_FILE, actionSelection, actionSelecti
 import { runActionItemRequest } from './action-item-tool.mjs';
 import { fileDecision, findActionDecision, findDecision, findOpenDecision, markShown, openDecisions, QUESTION_WAIT_MS, tickDecisionDefaults } from './decisions.mjs';
 import { isPresent } from './pending.mjs';
+import { HandoffQuestions } from './handoff-questions.mjs';
 import { Desk, deskEnabled } from './desk-queue.mjs';
 import { listActionItems, readActionDecisions, readPending, readPendingAndWaiting, readWaiting } from './pending-read.mjs';
 import { arrivedCount, arrivedSince, asksForBrief, BRIEF_BAR, briefMaterial, briefNote, briefSince, offerLine, readBriefState, returnedSince, seenMoved, withoutBriefNote, writeBriefState } from './brief.mjs';
@@ -256,7 +257,13 @@ const UNSEEN_MS = 10 * 60000;
 // How often the code host is asked whether a Ludicrous run's pull request merged or closed, which lets Work back onto its project.
 const LUDICROUS_HOLDS_MS = 10 * 60000;
 // A decision as the main agent reads it when the user talks it over: its summary, then the question and each choice in words.
-const aboutDecision = ({ tldr, question, choices }) => ({ title: tldr, body: [question, '', ...choices.map(({ label }) => `- ${label}`)].join('\n') });
+const aboutDecision = ({ tldr, question, choices, answerTo }) => ({
+  title: tldr,
+  body: [
+    ...(answerTo?.kind === 'chat' && answerTo.source ? [`Agent: ${answerTo.source}`] : []),
+    question, '', ...choices.map(({ label }) => `- ${label}`),
+  ].join('\n'),
+});
 
 // What a schedule's wake may be (056-agent-schedules): as a hidden turn of the main chat, and as a message steered into
 // a working turn.
@@ -2334,6 +2341,23 @@ export class HobkinApplication {
     }
   }
 
+  /** Only trusted agent wakes carry a question gate. Never infer provenance from user-supplied markup. */
+  sendHandoff(brief, sources, id = randomUUID()) {
+    const hasContext = published => {
+      const messages = this.runtime.messages();
+      const start = messages.findLastIndex(message => message.role === 'user');
+      if (start < 0 || textOf(messages[start]) !== brief || this.runtime.mainTurn?.stopping) return false;
+      const shown = visibleChatMessages(messages.slice(start + 1));
+      const index = shown.findLastIndex(message => message.role === 'assistant' && textOf(message).trim());
+      if (index < 0) return false;
+      // message_end precedes tool execution, but the dashboard publishes on its own clock.
+      const context = chatMessage(shown[index], index, shown, true);
+      return Boolean(context.content.trim() && (!published || this.snapshot.messages?.some(row => row.id === context.id)));
+    };
+    const handoff = new HandoffQuestions(this, sources, hasContext);
+    return this.runtime.send(brief, id, undefined, undefined, undefined, 'steer', undefined, { handoff });
+  }
+
   /** Admission starts a wake. A completed turn consumes it, as does an explicit stop: never undo Esc with a retry. */
   async wakeWasHandled(id) {
     const turn = this.runtime.mainTurn;
@@ -2363,7 +2387,7 @@ export class HobkinApplication {
     const sessions = this.now() >= (this.sessionsWakeAfter ?? 0) ? sessionsToWake(root) : [];
     if (sessions.length) {
       this.waking = true;
-      return this.runtime.send(sessionsBrief(sessions)).then(async ({ id }) => {
+      return this.sendHandoff(sessionsBrief(sessions), { sessions }).then(async ({ id }) => {
         if (!await this.wakeWasHandled(id)) {
           this.sessionsWakeAfter = this.now() + HOBKIN_WAKE_RETRY_MS;
           return;
@@ -2385,7 +2409,7 @@ export class HobkinApplication {
         replies.pop();
         brief = jobsBrief(replies);
       }
-      return this.runtime.send(brief).then(async ({ id }) => {
+      return this.sendHandoff(brief, { jobs: replies }).then(async ({ id }) => {
         if (await this.wakeWasHandled(id)) this.runner.toldIdle(replies);
         else this.jobsWakeAfter = this.now() + HOBKIN_WAKE_RETRY_MS;
       }).catch(error => { if (error?.message !== MAIN_BUSY) this.jobsWakeAfter = this.now() + HOBKIN_WAKE_RETRY_MS; })
@@ -2396,7 +2420,7 @@ export class HobkinApplication {
     const messages = this.now() >= (this.messagesWakeAfter ?? 0) ? this.hobkins.forMain() : [];
     if (messages.length) {
       this.waking = true;
-      return this.runtime.send(messagesBrief(messages), this.hobkins.mainTurnFor(messages)).then(() => this.hobkins.heardByMain(messages))
+      return this.sendHandoff(messagesBrief(messages), { messages }, this.hobkins.mainTurnFor(messages)).then(() => this.hobkins.heardByMain(messages))
         .catch(error => { if (error?.message !== MAIN_BUSY) this.messagesWakeAfter = this.now() + HOBKIN_WAKE_RETRY_MS; })
         .finally(() => { this.waking = false; });
     }
