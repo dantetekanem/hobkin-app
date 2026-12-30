@@ -10,6 +10,7 @@ import { extensionPaths, LEFT_OUT_OF_THE_MAIN_CHAT } from '../src/cli/pi-extensi
 import { readEvents } from '../src/cli/events.mjs';
 import { startRpcProcess } from '../src/cli/rpc-process.mjs';
 import { codeToolGuardExtension } from '../src/cli/code-tool-crash.mjs';
+import { folderChangesExtension } from '../src/cli/folder-changes-extension.mjs';
 import { HANDSHAKE_FAILURE, handshakeRetryExtension, RETRYABLE_HANDSHAKE_FAILURE } from '../src/cli/handshake-retry-extension.mjs';
 import { quietExtension } from '../src/cli/quiet-extension.mjs';
 
@@ -1286,6 +1287,7 @@ test('every job that loads tools leaves pi-emote behind, and the user\'s Pi sett
     assert.deepEqual(job.extensions.filter(path => path.includes('pi-emote')), []);
     assert.ok(job.extensions.includes(codeToolGuardExtension), "it loads Hobkin's guard against Pi's code tool crash");
     assert.ok(job.extensions.includes(handshakeRetryExtension), "it loads Hobkin's TLS handshake retry guard");
+    assert.equal(job.extensions.filter(path => path === folderChangesExtension).length, 1);
   }
   assert.equal(toolFree.extensions, undefined, 'a tool-free job already loads no extensions');
 });

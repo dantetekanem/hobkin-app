@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { guardCodeToolAbort } from './code-tool-crash.mjs';
+import folderChanges from './folder-changes-extension.mjs';
 import { defaultRoot } from './config.mjs';
 import { directionsSection, readDirections } from './directions.mjs';
 import { runIndex } from './memories.mjs';
@@ -25,6 +26,7 @@ export const AGENTS_ENVIRONMENT = Object.freeze({ PI_EXTENDED_TEAMS_AGENT_EXTENS
  */
 export default function agentDirections(pi, { root = defaultRoot() } = {}) {
   guardCodeToolAbort();
+  folderChanges(pi);
   let section;
   pi.on('before_agent_start', event => {
     section ??= [directionsSection(readDirections(root)), runIndex(root)].filter(Boolean).join('\n\n');

@@ -9,6 +9,7 @@ import { fileDecision, openDecisions } from '../src/cli/decisions.mjs';
 import { closePiSession, openImportedPiSession, openPiSession } from '../src/cli/pi-session.mjs';
 import { readAnswers } from '../src/cli/questions.mjs';
 import { extensionPath } from '../src/cli/rpc-session.mjs';
+import { folderChangesExtension } from '../src/cli/folder-changes-extension.mjs';
 import { TLA_SKILL } from '../src/cli/skills-extension.mjs';
 import { HobkinRuntime } from '../src/cli/runtime.mjs';
 import { dialog, fakePiRpc } from './helpers/fake-rpc-pi.mjs';
@@ -190,6 +191,7 @@ test('the main chat starts as `<launcher> --mode rpc` with its session, binding,
     'pi', '--mode', 'rpc', '--session', join(h.root, 'sessions', 'main.jsonl'),
     '--model', 'fixture/local', '--thinking', 'medium', '--extension', extensionPath,
   ]);
+  assert.equal(args[args.indexOf(folderChangesExtension) - 1], '--extension');
   assert.ok(args.includes('--no-skills'));
   assert.equal(args[args.indexOf('--skill') + 1], TLA_SKILL, 'the skills Hobkin ships load in the main chat');
   assert.equal(args.filter(value => value.includes('# Presidential Brief')).length, 1, 'the main launcher includes the writing brief once');

@@ -42,7 +42,9 @@ test('Pi loads the extension Hobkin names for the agents its runs spawn', async 
 
   const { errors, extensions } = loader.getExtensions();
   assert.deepEqual(errors, []);
-  assert.deepEqual(extensions.map(extension => [extension.path, [...extension.handlers.keys()]]), [[directionsExtension, ['before_agent_start']]]);
+  assert.deepEqual(extensions.map(extension => [extension.path, [...extension.handlers.keys()]]), [
+    [directionsExtension, ['tool_call', 'tool_result', 'context_with_system', 'agent_settled', 'session_shutdown', 'before_agent_start']],
+  ]);
 });
 
 test("an agent starts with the main chat's directions section, read once as it starts, so an edit reaches the next agent", t => {

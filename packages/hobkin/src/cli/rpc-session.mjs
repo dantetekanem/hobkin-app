@@ -24,6 +24,7 @@ import { MAIN_INDEX_BYTES, memorySnapshot } from './memories.mjs';
 import { formatMemoryTreeSummary } from './memory-tree.mjs';
 import { mainMemoryTools, memoryHandler } from './memory-tools.mjs';
 import { INTEGRATIONS_ENV, integrationExtension } from './integration-extension.mjs';
+import { folderChangesExtension } from './folder-changes-extension.mjs';
 import { integrationEnvironment, integrationOffer, isIntegrationCall, MAIN_AGENT, serveIntegration } from './integrations.mjs';
 
 export const extensionPath = fileURLToPath(new URL('./hobkin-extension.mjs', import.meta.url));
@@ -506,6 +507,7 @@ export async function openRpcSession(
     '--extension', extensionPath,
     ...(clientBridge ? ['--extension', clientBridge.extensionPath] : []),
     ...(offer ? ['--extension', integrationExtension] : []),
+    '--extension', folderChangesExtension,
     ...skillArguments(root),
     ...prompts.flatMap(text => ['--append-system-prompt', text]),
     // A launcher's Pi loads its own extensions, so the main chat leaves out the tools the user listed for it there.

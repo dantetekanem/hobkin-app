@@ -29,6 +29,7 @@ import { agentsOut, defaultTeamsDir } from './teams-agents.mjs';
 import { AGENTS_ENVIRONMENT } from './agent-directions-extension.mjs';
 import { codeToolGuardExtension, crashedInCodeTool } from './code-tool-crash.mjs';
 import { handshakeRetryExtension, isHandshakeFailure } from './handshake-retry-extension.mjs';
+import { folderChangesExtension } from './folder-changes-extension.mjs';
 import { askedWait, MOST_WAITS, PI_WAIT_TOOLS, piWaitNote, stoppedMidStep, WAITING } from './run-waits.mjs';
 import { waitExtension } from './wait-extension.mjs';
 import { doneExtension } from './done-extension.mjs';
@@ -160,6 +161,7 @@ function launcherExtensions(request) {
     ...(request.hasIntegrations === true ? [integrationExtension] : []),
     ...(request.untilDone === true ? [doneExtension] : []),
     ...(request.schedules === true ? [scheduleExtension] : []),
+    folderChangesExtension,
     toolLoadingExtension,
   ];
   return hobkinsOwn.flatMap(path => ['--extension', path]);
@@ -308,7 +310,7 @@ export const namingExtensions = run => async (request, options) => {
   const extensions = [loadSkillExtension, ...await extensionPaths(request.cwd, { leaveOut }), codeToolGuardExtension, handshakeRetryExtension, outwardGuardExtension, cacheNoticeExtension,
     ...(pulse ? [buildPulseExtension] : []),
     ...(request.untilDone === true ? [doneExtension] : []), ...(request.quietCheck === true ? [quietExtension] : []), ...(schedules ? [scheduleExtension] : []), ...(memories ? [memories] : []),
-    ...(offer ? [integrationExtension] : []), toolLoadingExtension];
+    ...(offer ? [integrationExtension] : []), folderChangesExtension, toolLoadingExtension];
   // Naming them comes before the process starts, so the turn's stages show how long it took.
   const turn = { since: asked, origin: 'run', ...options?.turn, marks: { ...options?.turn?.marks, resolved: Date.now() } };
   const env = { ...request.env, [RUN_KIND_ENV]: outwardRunKind(request), ...(pulse ? { [BUILD_PULSE_ENV]: pulse } : {}), ...(offer ? integrationEnvironment(offer) : {}) };

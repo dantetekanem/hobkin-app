@@ -13,6 +13,7 @@ import { loadSkillExtension } from '../src/cli/load-skill-extension.mjs';
 import { toolLoadingExtension } from '../src/cli/tool-loading-extension.mjs';
 import { codeToolGuardExtension } from '../src/cli/code-tool-crash.mjs';
 import { handshakeRetryExtension } from '../src/cli/handshake-retry-extension.mjs';
+import { folderChangesExtension } from '../src/cli/folder-changes-extension.mjs';
 import { ownedRoleTools } from '../src/cli/owned-agent-extension.mjs';
 import { atomicJson, initialize } from '../src/cli/config.mjs';
 import { HobkinApplication } from '../src/cli/application.mjs';
@@ -323,8 +324,8 @@ test('through a launcher only a run that keeps schedules is given their tools, a
   const other = buildInvocation(request(t, { launcher }));
   assert.equal(session.args.includes(scheduleExtension), true, 'a hobkin session run');
   // Every run beside a launcher loads skills by name, is guarded against the code tool crash, tells Chat of Pi's cache
-  // misses, loads rarely used tools on demand, and keeps the launcher's own extensions.
-  assert.deepEqual(other.args.filter((_, at) => other.args[at - 1] === '--extension'), [loadSkillExtension, codeToolGuardExtension, handshakeRetryExtension, cacheNoticeExtension, toolLoadingExtension]);
+  // misses, notices folder changes, loads rarely used tools on demand, and keeps the launcher's own extensions.
+  assert.deepEqual(other.args.filter((_, at) => other.args[at - 1] === '--extension'), [loadSkillExtension, codeToolGuardExtension, handshakeRetryExtension, cacheNoticeExtension, folderChangesExtension, toolLoadingExtension]);
   assert.equal(other.args.includes('--no-extensions'), false);
 });
 

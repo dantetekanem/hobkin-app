@@ -10,6 +10,7 @@ import https from 'node:https';
 import { syncBuiltinESMExports } from 'node:module';
 import { SHIPPED_SKILLS, TLA_SKILL } from '../src/cli/skills-extension.mjs';
 import { outwardGuardExtension } from '../src/cli/outward-guard-extension.mjs';
+import { folderChangesExtension } from '../src/cli/folder-changes-extension.mjs';
 
 async function fixture(t) {
   // Refuse before importing/opening if an SDK boundary could fall back to the real loader.
@@ -63,7 +64,7 @@ test('empty inheritance isolates discovery but retains Hobkin prompts, hooks and
   const loader = h.loader();
   for (const flag of ['noExtensions', 'noSkills', 'noPromptTemplates', 'noContextFiles', 'noThemes']) assert.equal(loader[flag], true, flag);
   assert.deepEqual(loader.settingsManager.isolated, {});
-  assert.deepEqual(loader.additionalExtensionPaths, ['builtin:codemode', 'builtin:tool-search', outwardGuardExtension]);
+  assert.deepEqual(loader.additionalExtensionPaths, ['builtin:codemode', 'builtin:tool-search', outwardGuardExtension, folderChangesExtension]);
   assert.deepEqual(loader.additionalSkillPaths, [...SHIPPED_SKILLS], 'the skills Hobkin ships still load');
   const shipped = { filePath: TLA_SKILL };
   assert.deepEqual(loader.skillsOverride({ skills: [shipped], diagnostics: [] }).skills, [shipped]);
@@ -95,7 +96,7 @@ test('trusted installed candidates bind only explicit local resources', async t 
   h.config.resourceSelection = { version: 1, purposes: { main: Object.fromEntries(kinds.map(kind => [kind, [`test.${kind}`]])) } };
   await h.open();
   const loader = h.loader();
-  assert.deepEqual(loader.additionalExtensionPaths, ['builtin:codemode', 'builtin:tool-search', join(h.root, 'extensions.md'), outwardGuardExtension]);
+  assert.deepEqual(loader.additionalExtensionPaths, ['builtin:codemode', 'builtin:tool-search', join(h.root, 'extensions.md'), outwardGuardExtension, folderChangesExtension]);
   assert.deepEqual(loader.additionalSkillPaths, [...SHIPPED_SKILLS, join(h.root, 'skills.md')]);
   assert.deepEqual(loader.additionalPromptTemplatePaths, [join(h.root, 'templates.md')]);
   assert.deepEqual(loader.agentsFilesOverride({ agentsFiles: [] }).agentsFiles, [{ path: join(h.root, 'instructions.md'), content: 'selected instructions' }]);

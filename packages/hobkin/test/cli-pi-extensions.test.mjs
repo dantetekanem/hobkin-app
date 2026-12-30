@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { extensionArguments, extensionPaths, LEFT_OUT_FOR_HOBKINS_OWN, ownedExtensionArguments } from '../src/cli/pi-extensions.mjs';
 import { loadSkillExtension } from '../src/cli/load-skill-extension.mjs';
+import { folderChangesExtension } from '../src/cli/folder-changes-extension.mjs';
 import { toolLoadingExtension } from '../src/cli/tool-loading-extension.mjs';
 
 function agentHome(t, settings) {
@@ -95,6 +96,7 @@ test('owned children allow only their role tools with explicit extension exclusi
     assert.ok(args.includes('--no-extensions'));
     assert.ok(args.includes('--no-mcp'));
     assert.equal(args[args.indexOf('--extension') + 1].endsWith('/owned-agent-extension.mjs'), true);
+    assert.ok(args.includes(folderChangesExtension));
     assert.equal(args[args.indexOf('--tools') + 1].includes('bash'), role === 'write');
     assert.equal(args[args.indexOf('--exclude-tools') + 1], 'mcp__*');
   }

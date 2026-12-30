@@ -3,6 +3,7 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { resolveResourcePolicy } from './resource-policy.mjs';
 import { fileURLToPath } from 'node:url';
 import { ownedRoleTools } from './owned-agent-extension.mjs';
+import { folderChangesExtension } from './folder-changes-extension.mjs';
 import { hobkinSkills } from './skills-extension.mjs';
 
 // Naming extensions turns off the ones Pi adds by itself, so its built-in ones are named too.
@@ -85,7 +86,7 @@ export function mainSdkResources(selection, candidates = [], root) {
     },
     loader: {
       noExtensions: true, noSkills: true, noPromptTemplates: true, noContextFiles: true, noThemes: true,
-      additionalExtensionPaths: [...builtinPaths, ...extensions, outwardGuardExtension],
+      additionalExtensionPaths: [...builtinPaths, ...extensions, outwardGuardExtension, folderChangesExtension],
       additionalSkillPaths: loadedSkills, additionalPromptTemplatePaths: templates,
       agentsFilesOverride: () => ({ agentsFiles: instructions }),
       systemPrompt: '', systemPromptOverride: () => undefined,
@@ -106,7 +107,10 @@ export function ownedExtensionArguments(role, launcher) {
     ...(role === 'theme'
       ? ['--no-builtin-tools', '--no-context-files']
       : []),
-    ...extensionArguments([fileURLToPath(new URL('./owned-agent-extension.mjs', import.meta.url))]),
+    ...extensionArguments([
+      fileURLToPath(new URL('./owned-agent-extension.mjs', import.meta.url)),
+      ...(role === 'theme' ? [] : [folderChangesExtension]),
+    ]),
     '--no-mcp', '--no-skills', '--no-prompt-templates', '--no-themes',
     '--tools', ownedRoleTools(role).join(','), '--exclude-tools', 'mcp__*',
   ];
