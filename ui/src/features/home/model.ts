@@ -787,15 +787,18 @@ function runningOf(agents: HomeInput['agents'], work: HomeInput['work']): HomeMo
   }
 }
 
-/** YOLO mode in Home's words, or null when Hobkin has not said how it stands. */
+/** Home counts only projects with their own switch on, even while they are getting ready. */
 function yoloOf(yolo: YoloState | null | undefined): HomeYolo | null {
   if (!yolo) return null
+  const projects = yolo.projects.filter(project => project.on === true)
+  const ready = projects.filter(project => project.ready).length
   return {
     on: yolo.on,
     rate: yolo.rate,
-    summary: readyCount(yolo),
+    ready,
+    summary: projects.length ? readyCount({ ...yolo, projects, ready }) : 'No projects have YOLO mode turned on',
     says: yoloSays(yolo),
-    projects: yolo.projects.map(({ slug, name, ready, needs }) => ({
+    projects: projects.map(({ slug, name, ready, needs }) => ({
       slug,
       name,
       ready,
@@ -807,15 +810,14 @@ function yoloOf(yolo: YoloState | null | undefined): HomeYolo | null {
 type Chips = HomeModel['header']['chips']
 
 /** The header's chips that do not count the agents at work: the ones before that count, and the ones after it. */
-function chipParts(input: HomeInput): { first: Chips; rest: Chips } {
+function chipParts(input: HomeInput, yolo: HomeYolo | null): { first: Chips; rest: Chips } {
   const first: Chips = []
   const rest: Chips = []
   const next = forecasts(input)[0]
-  const yolo = input.work?.yolo
   if (yolo?.on) {
     const readiness = yolo.projects.length ? ` · ${yolo.ready} of ${yolo.projects.length} ready` : ''
     first.push({ tone: 'accent', label: `YOLO on${readiness}`, target: screen('yolo') })
-  } else if (yolo?.projects.length) {
+  } else if (input.work?.yolo?.projects.length) {
     first.push({ tone: 'quiet', label: 'YOLO off', target: screen('yolo') })
   }
   if (next) {
@@ -890,6 +892,7 @@ export function homeParts(input: HomeInput): HomeParts {
   const facts = reportFacts(input)
   const problems = problemsOf(input, facts.problems).filter(row => kept(row.id))
   const { fresh } = facts
+  const yolo = yoloOf(input.work?.yolo)
   return {
     idle: null,
     header: {
@@ -898,7 +901,7 @@ export function homeParts(input: HomeInput): HomeParts {
       line: fresh?.count ? `${fresh.count} ${fresh.count === 1 ? 'report' : 'reports'} since you looked` : null,
       mood: needs.length ? 'listening' : problems.length ? 'focused' : 'idle',
     },
-    chips: chipParts(input),
+    chips: chipParts(input, yolo),
     stack: stackParts(input, needs, facts),
     work: input.work,
     dismissed: input.dismissed,
@@ -911,7 +914,7 @@ export function homeParts(input: HomeInput): HomeParts {
       projects: { rows: projectsOf(input, facts.byProject) },
       connections: connectionsOf(input),
       week: weekOf(input),
-      yolo: yoloOf(input.work?.yolo),
+      yolo,
     },
   }
 }

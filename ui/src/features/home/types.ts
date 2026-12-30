@@ -204,6 +204,8 @@ export interface HomeYolo {
   on: boolean
   /** The lowest general rate a change may have to merge by itself. */
   rate: number
+  /** How many of the enabled projects are ready. */
+  ready: number
   /** "3 of 5 projects ready". */
   summary: string
   /** What the switch means as it stands. */

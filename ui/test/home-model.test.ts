@@ -726,9 +726,9 @@ test('connections show gh and each Pi server, and a server waiting for sign-in n
 const yolo = (rest: Partial<YoloState> = {}): YoloState => ({
   on: true, rate: 8, lowest: 6, highest: 10, ready: 1,
   projects: [
-    { slug: 'app', name: 'App', ready: true, needs: [] },
-    { slug: 'api', name: 'API', ready: false, needs: ['Alerts: No alert reaches you.', 'Tests: None run.'] },
-    { slug: 'docs', name: 'Docs', ready: false, needs: [] },
+    { slug: 'app', name: 'App', on: true, ready: true, needs: [] },
+    { slug: 'api', name: 'API', on: true, ready: false, needs: ['Alerts: No alert reaches you.', 'Tests: None run.'] },
+    { slug: 'docs', name: 'Docs', on: true, ready: false, needs: [] },
   ],
   ...rest,
 })
@@ -758,6 +758,36 @@ test('YOLO mode shows as Hobkin reports it: a chip to its page, and each project
     assert.equal(unknown.yolo, null)
     assert.equal(unknown.header.chips.some(chip => /YOLO/.test(chip.label)), false)
   }
+})
+
+test('Home counts only projects with their own YOLO switch on, regardless of readiness', () => {
+  const state = yolo({ ready: 2 })
+  state.projects.push(
+    { slug: 'off', name: 'Off', on: false, ready: true, needs: [] },
+    { slug: 'legacy', name: 'Legacy', ready: false, needs: [] },
+  )
+  const model = homeModel(input({ work: { ...work(), yolo: state } }))
+  assert.deepEqual(model.yolo?.projects.map(project => project.slug), ['app', 'api', 'docs'])
+  assert.equal(model.yolo?.summary, '1 of 3 projects ready')
+  assert.equal(model.header.chips[0]?.label, 'YOLO on · 1 of 3 ready')
+  assert.equal(state.projects.length, 5)
+  assert.equal(state.ready, 2)
+})
+
+test('Home shows an empty YOLO card when every project switch is off', () => {
+  const projects = yolo().projects.map(project => ({ ...project, on: false }))
+  const model = homeModel(input({ work: { ...work(), yolo: yolo({ projects }) } }))
+  assert.deepEqual(model.yolo?.projects, [])
+  assert.equal(model.yolo?.summary, 'No projects have YOLO mode turned on')
+  assert.equal(model.header.chips[0]?.label, 'YOLO on')
+})
+
+test('Home keeps the only enabled YOLO project and its next need even when it is not ready', () => {
+  const projects = yolo().projects.map(project => ({ ...project, on: project.slug === 'api' }))
+  const model = homeModel(input({ work: { ...work(), yolo: yolo({ projects }) } }))
+  assert.deepEqual(model.yolo?.projects, [{ slug: 'api', name: 'API', ready: false, note: 'Alerts: No alert reaches you.' }])
+  assert.equal(model.yolo?.summary, '0 of 1 project ready')
+  assert.equal(model.header.chips[0]?.label, 'YOLO on · 0 of 1 ready')
 })
 
 test('held routines show as one chip that opens Routines', () => {

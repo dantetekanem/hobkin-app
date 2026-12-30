@@ -123,10 +123,9 @@ export function Needs({ needs, unavailable }: { needs: HomeModel['needs']; unava
   )
 }
 
-/** YOLO mode as it stands, and how far each project is. Its switch and readiness checks live on its own page, which the header link opens. */
+/** YOLO mode as it stands, and how far each enabled project is. Its switch and readiness checks live on its own page, which the header link opens. */
 export function Yolo({ yolo }: { yolo: HomeYolo | null }) {
   const page = screen('yolo')
-  const allReady = yolo !== null && yolo.projects.length > 0 && yolo.projects.every(project => project.ready)
   return (
     <Section title="YOLO mode" aside={<HeaderLink target={page} homeKey={openKey("yolo",page)}>Open</HeaderLink>}>
       {!yolo ? (
@@ -137,28 +136,26 @@ export function Yolo({ yolo }: { yolo: HomeYolo | null }) {
             <span aria-hidden="true" className={cn('size-2.5 rounded-full', yolo.on ? 'bg-sun' : 'bg-border-strong')} />
             {yolo.on ? `On · rate ${yolo.rate}+` : 'Off'}
           </p>
-          {yolo.on ? (
+          {yolo.on && yolo.projects.length > 0 ? (
             <>
               <p className="text-sm">
-                <span className="font-semibold">{allReady ? 'Every project is ready.' : 'Getting projects ready first.'}</span>{' '}
+                <span className="font-semibold">{yolo.ready === yolo.projects.length ? 'Every project is ready.' : 'Getting projects ready first.'}</span>{' '}
                 <span className="text-muted-foreground">{yolo.summary}. Until a project is ready, only Hobkin’s own work to improve it merges by itself.</span>
               </p>
-              {yolo.projects.length ? (
-                <ul aria-label="Projects in YOLO mode" className="flex flex-col gap-2">
-                  {yolo.projects.map(project => (
-                    <li key={project.slug} className="flex min-w-0 items-center gap-2.5 text-[13px]">
-                      <span aria-hidden="true" className={cn('grid size-[18px] shrink-0 place-items-center rounded-full text-[11px] font-bold text-primary-foreground', project.ready ? 'bg-ok' : 'bg-warn')}>
-                        {project.ready ? <Check className="size-3" strokeWidth={3} /> : '!'}
-                      </span>
-                      <span className="shrink-0 font-medium">{project.name}</span>
-                      <span title={project.note} className="min-w-0 flex-1 truncate text-right text-muted-foreground">{project.note}</span>
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
+              <ul aria-label="Projects in YOLO mode" className="flex flex-col gap-2">
+                {yolo.projects.map(project => (
+                  <li key={project.slug} className="flex min-w-0 items-center gap-2.5 text-[13px]">
+                    <span aria-hidden="true" className={cn('grid size-[18px] shrink-0 place-items-center rounded-full text-[11px] font-bold text-primary-foreground', project.ready ? 'bg-ok' : 'bg-warn')}>
+                      {project.ready ? <Check className="size-3" strokeWidth={3} /> : '!'}
+                    </span>
+                    <span className="shrink-0 font-medium">{project.name}</span>
+                    <span title={project.note} className="min-w-0 flex-1 truncate text-right text-muted-foreground">{project.note}</span>
+                  </li>
+                ))}
+              </ul>
             </>
           ) : (
-            <p className="text-sm leading-relaxed text-muted-foreground">{yolo.says}</p>
+            <p className="text-sm leading-relaxed text-muted-foreground">{yolo.on ? `${yolo.summary}.` : yolo.says}</p>
           )}
         </>
       )}
