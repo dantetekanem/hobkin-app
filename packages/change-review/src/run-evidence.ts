@@ -26,6 +26,10 @@ function counts(output: string): { passed: number; failed: number; skipped: numb
     const skipped = [...output.matchAll(/^(?:(?:# |ℹ )(?:skipped|todo) (\d+)|\s*(\d+) (?:skip|todo))\s*$/gm)].reduce((n, m) => n + Number(m[1] ?? m[2]), 0)
     return { passed: Number(pass[1]), failed: Number(fail[1]), skipped }
   }
+  const cargo = /^test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored;/m.exec(output)
+  if (cargo) {
+    return { passed: Number(cargo[1]), failed: Number(cargo[2]), skipped: Number(cargo[3]) }
+  }
   const tests = /^\s*Tests:?\s+((?:\d+ (?:passed|failed|skipped|pending|todo|total)\b)[^\n]*)/m.exec(output)?.[1]
   if (!tests) return null
   const count = (label: string) => Number(tests.match(new RegExp(`(\\d+) ${label}\\b`))?.[1] ?? 0)

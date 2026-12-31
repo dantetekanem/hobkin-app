@@ -1695,7 +1695,7 @@ test('with no model for scouts a large change is read by the Reviewer alone, and
 test('a repository with no local test runner falls back to hosted CI checks when complete CI passed at head', async (t) => {
   const { repo, base, head, out } = repoOf(
     t,
-    { 'Cargo.toml': '[package]\nname = "api"\n', 'src/total.js': 'export function total(a, b) {\n  return a + b\n}\n', 'test/total.test.js': 'export {}\n' },
+    { 'go.mod': 'module example.com/api\n', 'src/total.js': 'export function total(a, b) {\n  return a + b\n}\n', 'test/total.test.js': 'export {}\n' },
     { 'src/total.js': 'export function total(a, b) {\n  return Math.round(a + b)\n}\n' },
   )
   const scan = scanOf()

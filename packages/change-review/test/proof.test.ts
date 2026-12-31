@@ -124,11 +124,11 @@ test('JavaScript tests that import node:test run with node --test even in a repo
     'test/javascript/worker_shutdown_test.mjs': 'import { test } from "node:test";\ntest("x", () => {});\n',
   })
   const books = detectRunbooks(dir)
-  assert.equal(books.length, 1)
-  assert.deepEqual(books[0]!.command, [proofNode()!, '--test'])
-  assert.equal(books[0]!.report?.runner, 'node')
-  assert.ok(books[0]!.accepts.some((ending) => 'test/javascript/worker_shutdown_test.mjs'.endsWith(ending)))
-  assert.ok(!books[0]!.accepts.some((ending) => 'tests/integration.rs'.endsWith(ending)))
+  const nodeBook = books.find((book) => book.report?.runner === 'node')
+  assert.ok(nodeBook, 'detects node --test alongside any repository runbook')
+  assert.deepEqual(nodeBook.command, [proofNode()!, '--test'])
+  assert.ok(nodeBook.accepts.some((ending) => 'test/javascript/worker_shutdown_test.mjs'.endsWith(ending)))
+  assert.ok(!nodeBook.accepts.some((ending) => 'tests/integration.rs'.endsWith(ending)))
 })
 
 // ───────────────────────── Candidates ─────────────────────────

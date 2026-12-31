@@ -15,10 +15,10 @@ export type Receipt = NonNullable<TestRun['cases']>[number]
  * The runner that reports each case: node's and Bun's in JUnit XML and Vitest's in JSON, with each case's line when it
  * can, each in a file it writes; Minitest's in the lines it prints when verbose.
  */
-export type CaseReport = { runner: 'node' | 'bun' } | { runner: 'vitest'; lines: boolean } | { runner: 'minitest' }
+export type CaseReport = { runner: 'node' | 'bun' } | { runner: 'vitest'; lines: boolean } | { runner: 'minitest' } | { runner: 'cargo' }
 
 /** Whether the runner writes its report to a file. */
-export const writesFile = (report: CaseReport) => report.runner !== 'minitest'
+export const writesFile = (report: CaseReport) => report.runner !== 'minitest' && report.runner !== 'cargo'
 
 /**
  * The runner's arguments that also give its report, while it prints what it prints without them: Minitest's verbose
@@ -26,6 +26,7 @@ export const writesFile = (report: CaseReport) => report.runner !== 'minitest'
  */
 export function reportArgs(report: CaseReport, file: string | null): string[] {
   if (report.runner === 'minitest') return ['-v']
+  if (report.runner === 'cargo') return []
   if (file === null) return []
   if (report.runner === 'vitest') {
     const lines = report.lines ? ['--includeTaskLocation'] : []
@@ -36,7 +37,7 @@ export function reportArgs(report: CaseReport, file: string | null): string[] {
 }
 
 /** The cases a report file gives for the test file at `path`, relative to `cwd`. */
-export function reportCases(report: Exclude<CaseReport, { runner: 'minitest' }>, text: string, path: string, cwd: string): Receipt[] {
+export function reportCases(report: Exclude<CaseReport, { runner: 'minitest' | 'cargo' }>, text: string, path: string, cwd: string): Receipt[] {
   return report.runner === 'vitest' ? vitestJsonCases(text, path, cwd) : junitCases(text, path, cwd)
 }
 
@@ -239,6 +240,31 @@ export function minitestCases(output: string, path: string, cut: boolean): Recei
   const found = lines.flatMap((line): Receipt[] => {
     const match = MINITEST_RESULT.exec(line)
     const status = match ? MINITEST_STATUS.get(match[2]!) : undefined
+    return match && status ? [{ path, name: match[1]!, status }] : []
+  })
+  return receipts(found)
+}
+
+// ───────────────────────── Cargo libtest lines ─────────────────────────
+
+/** A case's result as Rust's libtest prints it: `test name ... ok`, `test mod::name ... FAILED`, `test name ... ignored`. */
+const CARGO_RESULT = /^test (\S+)(?: - should panic)? \.\.\. (ok|FAILED|ignored)(?:,.*)?$/
+const CARGO_STATUS = new Map<string, Receipt['status']>([
+  ['ok', 'passed'],
+  ['FAILED', 'failed'],
+  ['ignored', 'skipped'],
+])
+
+/**
+ * The cases Cargo's libtest output gives for the one integration test target a run ran. Only that target was run, so
+ * its cases are its own. Output kept from its end only (`cut`) starts inside a line, which is dropped.
+ */
+export function cargoCases(output: string, path: string, cut: boolean): Receipt[] {
+  const lines = output.replace(ANSI, '').split(/\r?\n/)
+  if (cut) lines.shift()
+  const found = lines.flatMap((line): Receipt[] => {
+    const match = CARGO_RESULT.exec(line.trim())
+    const status = match ? CARGO_STATUS.get(match[2]!) : undefined
     return match && status ? [{ path, name: match[1]!, status }] : []
   })
   return receipts(found)

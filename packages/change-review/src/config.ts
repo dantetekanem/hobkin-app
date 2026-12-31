@@ -61,6 +61,7 @@ export const DEFAULT_CONFIG: ReviewConfig = {
     '(^|/)e2e/',
     '\\.(e2e|integration)\\.(test|spec)\\.[jt]sx?$',
     '(^|/)(host|server)/test/',
+    '(^|/)tests/[^/]+\\.rs$',
   ],
   notRequest: ['(^|/)(test|tests|spec|specs|__tests__|scripts?|bin|tools?|support)/', '\\.(test|spec)\\.[jt]sx?$', '_(test|spec)\\.rb$'],
   sensitive: ['money', 'price', 'amount', 'tax', 'payment', 'charge', 'refund', 'auth', 'password', 'token', 'secret', 'session', 'permission', 'tenant', 'account'],

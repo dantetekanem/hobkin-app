@@ -12,26 +12,30 @@ import { runOutcome } from './run-evidence.ts'
 import { proofNode } from './node-runtime.ts'
 import { homedir, tmpdir } from 'node:os'
 import { basename, delimiter, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path'
-import { minitestCases, reportArgs, reportCases, writesFile, type CaseReport, type Receipt } from './case-reports.ts'
+import { cargoCases, minitestCases, reportArgs, reportCases, writesFile, type CaseReport, type Receipt } from './case-reports.ts'
 import type { CiReceipt } from './ci-receipts.ts'
 import { gitRepo, runProgram, type GitRepo, type ProgramRun } from './git.ts'
+import { cargoProgram, cargoTestTarget, cleanCargoEnv, hasCargoManifest, isRustIntegrationTestPath, probeRust, rustEdition, rustfmtProgram, rustParses } from './rust.ts'
 import type { ChecksMode, CiPass, FileDiff, Finding, Hunk, Proof, ReviewNode, Scan, TestRun } from './types.ts'
 
 // ───────────────────────── Runbook ─────────────────────────
 
 export const RUN_TIMEOUT_MS = 180_000
+export const CARGO_TIMEOUT_MS = 300_000
 
 /** How this repository runs given test files. */
 export interface Runbook {
   /** The program and its first arguments; the test files follow them. */
   command: string[]
-  filesAt: 'end'
+  filesAt: 'end' | 'cargo'
   /** Added to the environment of every run. */
   env: Record<string, string>
   /** Most time one run may take. */
   timeoutMs: number
   /** Endings of the test files it runs, such as `_test.rb`. Empty: any file. */
   accepts: string[]
+  /** Optional stricter file predicate (for example Cargo integration test targets under `tests/*.rs`). */
+  matches?: (path: string) => boolean
   /** How it was found, in words. */
   source: string
   /** How the runner reports each case's own result in a run of one test file, beside the output it prints. */
@@ -79,7 +83,7 @@ function object(value: unknown): Record<string, unknown> {
 export function detectRunbooks(cwd: string, override?: RunbookOverride): Runbook[] {
   if (override) return [overrideRunbook(override)]
   const scripts = packageRunbook(cwd) ?? bunImportsRunbook(cwd) ?? nodeImportsRunbook(cwd)
-  return [railsRunbook(cwd), rspecRunbook(cwd), scripts].filter((book) => book !== null)
+  return [railsRunbook(cwd), rspecRunbook(cwd), cargoRunbook(cwd), scripts].filter((book) => book !== null)
 }
 
 /** The first of `detectRunbooks`: Ruby's before the one package.json names, since a Rails app is first a Ruby app. */
@@ -124,6 +128,23 @@ function rspecRunbook(cwd: string): Runbook | null {
   if (!isFolder(join(cwd, 'spec'))) return null
   if (!/\brspec\b/.test(readOr(join(cwd, 'Gemfile'))) && !/\brspec\b/.test(readOr(join(cwd, 'Gemfile.lock')))) return null
   return runbook(['bundle', 'exec', 'rspec'], ['_spec.rb'], 'a spec folder with rspec in the Gemfile')
+}
+
+function cargoRunbook(cwd: string): Runbook | null {
+  if (!hasCargoManifest(cwd)) return null
+  const cargo = cargoProgram()
+  if (!cargo) return null
+  const locked = existsSync(join(cwd, 'Cargo.lock')) ? ['--locked'] : []
+  return {
+    command: [cargo, 'test', ...locked],
+    filesAt: 'cargo',
+    env: {},
+    timeoutMs: CARGO_TIMEOUT_MS,
+    accepts: ['.rs'],
+    matches: (path) => cargoTestTarget(cwd, path) !== null,
+    source: 'Cargo.toml with cargo test',
+    report: { runner: 'cargo' },
+  }
 }
 
 function packageRunbook(cwd: string): Runbook | null {
@@ -281,11 +302,13 @@ function nodeImportsRunbook(cwd: string): Runbook | null {
   return node ? runbook([node, '--test'], SCRIPT_TEST_FILES, 'test files that import node:test, run with node --test', { runner: 'node' }) : null
 }
 
-const accepts = (book: Runbook, path: string) => book.accepts.length === 0 || book.accepts.some((ending) => path.endsWith(ending))
+const accepts = (book: Runbook, path: string) =>
+  (book.accepts.length === 0 || book.accepts.some((ending) => path.endsWith(ending))) && (book.matches ? book.matches(path) : true)
 
 const TEST_FILES = [...SCRIPT_TEST_FILES, '_test.rb', '_spec.rb', '_test.py', '_test.go']
 /** A test file by its name, whatever runs it. A fixture or helper beside the tests is not one. */
-const isTestFile = (path: string) => TEST_FILES.some((ending) => path.endsWith(ending)) || /(^|\/)test_[^/]+\.py$/.test(path)
+const isTestFile = (path: string) =>
+  TEST_FILES.some((ending) => path.endsWith(ending)) || /(^|\/)test_[^/]+\.py$/.test(path) || isRustIntegrationTestPath(path)
 
 // ───────────────────────── Candidates ─────────────────────────
 
@@ -349,6 +372,18 @@ function conventionNames(path: string): string[] {
       ]
     }
     return [joined('test', segments) + '_test.rb', joined('spec', segments) + '_spec.rb']
+  }
+  if (ending === '.rs') {
+    const src = segments.lastIndexOf('src')
+    const root = src >= 0 ? segments.slice(0, src) : []
+    const rest = (src >= 0 ? segments.slice(src + 1) : segments).filter((seg) => seg && seg !== 'mod' && seg !== 'lib' && seg !== 'main')
+    const leaf = rest.at(-1)
+    const parent = rest.length >= 2 ? rest.at(-2) : undefined
+    const names: string[] = []
+    if (leaf) names.push(joined(root, 'tests', `${leaf}.rs`))
+    if (parent && leaf) names.push(joined(root, 'tests', `${parent}_${leaf}.rs`))
+    if (parent) names.push(joined(root, 'tests', `${parent}.rs`))
+    return [...new Set(names)]
   }
   if (!SCRIPT_FILES.includes(ending)) return []
   const folder = segments.slice(0, -1)
@@ -477,9 +512,27 @@ export async function candidateTests({
   const name = shortName(node.symbol)
   const named = asWord(name)
   const isScriptNode = SCRIPT_FILES.includes(extname(node.path))
+  const isRustNode = extname(node.path) === '.rs'
   const normalizedNode = isScriptNode
     ? (index?.normalizedSourcePath?.(node.path) ?? withoutScriptEnding(resolve('/', node.path)))
     : ''
+  const rustCratePrefix = (filePath: string) => {
+    const crateMatch = /^((?:[\w.-]+\/)*crates\/[^/]+)\//.exec(filePath)
+    return crateMatch ? crateMatch[1]! : ''
+  }
+  const RUST_GENERIC_SEGMENTS = new Set(['src', 'crates', 'controllers', 'models', 'workers', 'api', 'v1', 'mod', 'lib', 'main', 'pages'])
+  const nodeCrate = isRustNode ? rustCratePrefix(node.path) : ''
+  const nodeRustTokens = isRustNode
+    ? new Set(
+        node.path
+          .replace(/\.rs$/, '')
+          .split(/[/_-]/)
+          .filter((seg) => seg.length >= 3 && !RUST_GENERIC_SEGMENTS.has(seg)),
+      )
+    : new Set<string>()
+  const changedRustSameCrate = isRustNode
+    ? changedTestPaths.filter((path) => isRustIntegrationTestPath(path) && rustCratePrefix(path) === nodeCrate)
+    : []
   let affinity = 0
   for (const path of changedTestPaths) {
     const text = await read(path)
@@ -493,6 +546,12 @@ export async function candidateTests({
       // the mutation run, never the filename or import, determines what they observe.
       add(path, `this diff changed it and it imports ${node.path}`, 'diff')
       affinity++
+    } else if (isRustNode && isRustIntegrationTestPath(path) && rustCratePrefix(path) === nodeCrate) {
+      const stem = basename(path, '.rs')
+      const stemTokens = stem.split(/[_-]/).filter((seg) => seg.length >= 3)
+      if (stemTokens.some((seg) => nodeRustTokens.has(seg)) || changedRustSameCrate.length <= 3) {
+        add(path, `this diff changed Rust integration test ${path} in the same crate`, 'diff')
+      }
     }
   }
   for (const path of conventionNames(node.path)) add(path, `named after ${node.path}`, 'convention')
@@ -609,7 +668,7 @@ export function revertNode(text: string, [start, end]: readonly [number, number]
 }
 
 /** The file endings of the languages a script with none may be written in, by the language the scan read from its `#!` line. */
-const ENDING_OF_LANGUAGE: Record<string, string> = { ruby: '.rb', javascript: '.js', typescript: '.ts' }
+const ENDING_OF_LANGUAGE: Record<string, string> = { ruby: '.rb', javascript: '.js', typescript: '.ts', rust: '.rs' }
 
 /** A file's ending, or the one its language goes by when its name has none. */
 const endingOf = (path: string, language?: string): string => extname(path) || ENDING_OF_LANGUAGE[language ?? ''] || ''
@@ -641,6 +700,7 @@ export function probeNode(text: string, node: { id: string; path: string; lines:
   const marker = `change-review probe ${node.id.replace(/[^\w.-]/g, '_')}`
   const ending = endingOf(node.path, node.language)
   if (ending === '.rb') return probeRuby(lines, start, end, marker)
+  if (ending === '.rs') return probeRust(text, start, end, marker)
   if (PROBED_SCRIPTS.has(ending)) return probeScript(text, lines, start, end, marker)
   return { why: `no probe is placed in ${ending || 'extensionless'} files: nothing here can check that the result still parses.` }
 }
@@ -902,11 +962,13 @@ async function rubyParses(texts: string[], rubyProgram = 'ruby'): Promise<boolea
   return answers
 }
 
-/** Per-proof-run parse checker caching verified original-file parse verdicts and resolved Node/Ruby binary paths. */
+/** Per-proof-run parse checker caching verified original-file parse verdicts and resolved Node/Ruby/Rust binary paths. */
 function makeCachedParseCheck(cwd?: string): ParseCheck {
   const originalParses = new Map<string, boolean>()
+  const rustEditions = new Map<string, string>()
   let resolvedNode: string | null | undefined
   let resolvedRuby: string | undefined
+  let resolvedRustfmt: string | null | undefined
   const getNode = () => {
     if (resolvedNode === undefined) resolvedNode = proofNode() ?? null
     return resolvedNode
@@ -918,23 +980,41 @@ function makeCachedParseCheck(cwd?: string): ParseCheck {
     }
     return resolvedRuby
   }
+  const getRustfmt = () => {
+    if (resolvedRustfmt === undefined) resolvedRustfmt = rustfmtProgram() ?? null
+    return resolvedRustfmt
+  }
+  const getRustEdition = (path: string) => {
+    if (!cwd) return '2021'
+    const dir = dirname(path)
+    let cached = rustEditions.get(dir)
+    if (cached === undefined) {
+      cached = rustEdition(cwd, path)
+      rustEditions.set(dir, cached)
+    }
+    return cached
+  }
   return async (path, original, changed, language) => {
     const ending = endingOf(path, language)
-    if (ending !== '.rb' && !(ending in SCRIPT_LOADERS)) return `nothing here can check that ${path} still parses.`
+    if (ending !== '.rb' && ending !== '.rs' && !(ending in SCRIPT_LOADERS)) return `nothing here can check that ${path} still parses.`
     const key = `${ending}\0${original}`
     const cachedOrig = originalParses.get(key)
     if (cachedOrig !== undefined) {
       if (!cachedOrig) return `${path} does not parse here as it is, so a changed copy cannot be checked.`
       const verdict = ending === '.rb'
         ? await rubyParses([changed], getRuby())
-        : await scriptsParse(SCRIPT_LOADERS[ending]!, [changed], getNode())
+        : ending === '.rs'
+          ? await rustParses([changed], getRustEdition(path), getRustfmt() ?? undefined)
+          : await scriptsParse(SCRIPT_LOADERS[ending]!, [changed], getNode())
       if (!verdict) return `nothing here can check that ${path} still parses.`
       if (!verdict[0]) return `the changed ${path} would not parse.`
       return null
     }
     const verdict = ending === '.rb'
       ? await rubyParses([original, changed], getRuby())
-      : await scriptsParse(SCRIPT_LOADERS[ending]!, [original, changed], getNode())
+      : ending === '.rs'
+        ? await rustParses([original, changed], getRustEdition(path), getRustfmt() ?? undefined)
+        : await scriptsParse(SCRIPT_LOADERS[ending]!, [original, changed], getNode())
     if (!verdict) return `nothing here can check that ${path} still parses.`
     originalParses.set(key, verdict[0]!)
     if (!verdict[0]) return `${path} does not parse here as it is, so a changed copy cannot be checked.`
@@ -943,11 +1023,12 @@ function makeCachedParseCheck(cwd?: string): ParseCheck {
   }
 }
 
-/** The parse check this package has: JavaScript and TypeScript through trusted node or Bun's syntax-only transpiler, Ruby through `ruby -c`. */
+/** The parse check this package has: JavaScript and TypeScript through trusted node or Bun's syntax-only transpiler, Ruby through `ruby -c`, Rust through `rustfmt`. */
 export const checkParses: ParseCheck = async (path, original, changed, language) => {
   const ending = endingOf(path, language)
   let verdict: boolean[] | null = null
   if (ending === '.rb') verdict = await rubyParses([original, changed])
+  else if (ending === '.rs') verdict = await rustParses([original, changed])
   else if (ending in SCRIPT_LOADERS) verdict = await scriptsParse(SCRIPT_LOADERS[ending]!, [original, changed])
   if (!verdict) return `nothing here can check that ${path} still parses.`
   if (!verdict[0]) return `${path} does not parse here as it is, so a changed copy cannot be checked.`
@@ -1152,8 +1233,8 @@ function tailOf(run: Started, timeoutMs: number): string {
   return lines
 }
 
-/** What a runner prints once tests have run, whatever their result: minitest and Rails, node, RSpec, jest and vitest. */
-const RAN_TESTS = [/\b\d+ (runs|tests), \d+ assertions/, /^[#ℹ] tests \d+/m, /\b\d+ examples?, \d+ failures?/, /^\s*Tests:?\s+\d+/m, /^\s*Test Files\s+\d+/m]
+/** What a runner prints once tests have run, whatever their result: minitest and Rails, node, RSpec, Cargo, jest and vitest. */
+const RAN_TESTS = [/\b\d+ (runs|tests), \d+ assertions/, /^[#ℹ] tests \d+/m, /\b\d+ examples?, \d+ failures?/, /^test result: (?:ok|FAILED)\. \d+ passed; \d+ failed;/m, /^\s*Tests:?\s+\d+/m, /^\s*Test Files\s+\d+/m]
 /** What a test command prints when it dies while starting: a gem, a module or a database it needs is not there. */
 const NOT_STARTED = [
   /\bCould not find (?:[\w.-]+-\d|gem ['"])[^\n]*/,
@@ -1164,6 +1245,8 @@ const NOT_STARTED = [
   /\bcannot load such file -- [^\n]*/,
   /\bActiveRecord::(?:NoDatabaseError|PendingMigrationError|ConnectionNotEstablished)[^\n]*/,
   /\bdatabase "[^"\n]+" does not exist[^\n]*/,
+  /connection to server at [^\n]+ failed[^\n]*/i,
+  /\berror: the lock file [^\n]+ needs to be updated[^\n]*/,
 ]
 
 /**
@@ -1268,10 +1351,23 @@ function casesOf(command: Command, files: readonly string[], run: Extract<Progra
   if (run.aborted || run.timedOut) return []
   const report = reporting?.report
   if (report?.runner === 'minitest') return minitestCases(run.stdout.toString('utf8'), files[0]!, run.overflow)
+  if (report?.runner === 'cargo') return cargoCases(run.stdout.toString('utf8'), files[0]!, run.overflow)
   if (report && reporting.file) return reportCases(report, reportText(reporting.file), files[0]!, command.cwd)
   const [program, subcommand] = command.book.command
   const bun = basename(program ?? '') === 'bun' && subcommand === 'test'
   return bun ? bunCases(run.tail, files, command.cwd) : []
+}
+
+function commandFileArgs(command: Command, files: readonly string[], reportWords: readonly string[]): { args: string[] } | { stopped: string } {
+  const [, ...baseArgs] = command.book.command
+  if (command.book.filesAt !== 'cargo') return { args: [...baseArgs, ...reportWords, ...files] }
+  const resolved = files.map((file) => cargoTestTarget(command.cwd, file))
+  if (resolved.some((item) => item === null)) return { stopped: 'one or more Rust test files are not Cargo integration test targets.' }
+  const pkgs = new Set(resolved.map((item) => item!.package ?? ''))
+  if (pkgs.size > 1) return { stopped: 'Cargo batch spanned multiple workspace packages.' }
+  const pkg = resolved[0]!.package
+  const targets = [...new Set(resolved.map((item) => item!.target))]
+  return { args: [...baseArgs, ...(pkg ? ['-p', pkg] : []), ...targets.flatMap((target) => ['--test', target])] }
 }
 
 /**
@@ -1279,15 +1375,17 @@ function casesOf(command: Command, files: readonly string[], run: Extract<Progra
  * prints it, and the others write it to a folder outside the checkout that is removed once it is read.
  */
 async function start(command: Command, files: readonly string[]): Promise<Started | { stopped: string }> {
-  const [program, ...args] = command.book.command
+  const [program] = command.book.command
   if (files.some((file) => file.startsWith('-'))) return { stopped: 'a test file must not be a command option.' }
 
   const report = files.length === 1 ? command.book.report : undefined
   const folder = report && writesFile(report) ? reportFolder() : null
   const reporting = report ? { report, file: folder ? join(folder, 'cases') : null } : null
   const reportWords = reporting ? reportArgs(reporting.report, reporting.file) : []
+  const built = commandFileArgs(command, files, reportWords)
+  if ('stopped' in built) return built
   try {
-    const run = await runProgram(program!, [...args, ...reportWords, ...files], {
+    const run = await runProgram(program!, built.args, {
       cwd: command.cwd,
       env: command.env,
       timeoutMs: command.timeoutMs,
@@ -1335,10 +1433,12 @@ function testRunOf(command: Command, files: readonly string[], kind: TestRun['ki
   const failedAt = failed.length ? failuresIn(run.tail, failed) : []
   const why = notRun ?? (failed.length ? null : notRunOf(run))
   const { cases } = run
+  const built = commandFileArgs(command, files, [])
+  const invoked = 'args' in built ? [command.book.command[0]!, ...built.args] : [...command.book.command, ...files]
   return {
     outcome: notRun ? 'inconclusive' : run.evidence,
     ...(cases.length ? { cases } : {}),
-    command: commandLine([...command.book.command, ...files]),
+    command: commandLine(invoked),
     tests: [...files],
     kind,
     ...(node ? { node } : {}),
@@ -1370,10 +1470,23 @@ async function runFiles(runner: Runner, files: readonly string[], kind: TestRun[
   for (const command of runner.commands) {
     const mine = byCommand.get(command)
     if (!mine?.length) continue
-    const ran = await runCommand(command, mine, kind, node)
-    if ('stopped' in ran) return ran
-    for (const [file, outcome] of ran.outcomes) outcomes.set(file, outcome)
-    for (const [file, why] of ran.unstarted ?? []) unstarted.set(file, why)
+    let batches: string[][] = [mine]
+    if (command.book.filesAt === 'cargo') {
+      const grouped = new Map<string, string[]>()
+      for (const file of mine) {
+        const key = cargoTestTarget(runner.cwd, file)?.package ?? ''
+        const list = grouped.get(key)
+        if (list) list.push(file)
+        else grouped.set(key, [file])
+      }
+      batches = [...grouped.values()]
+    }
+    for (const batch of batches) {
+      const ran = await runCommand(command, batch, kind, node)
+      if ('stopped' in ran) return ran
+      for (const [file, outcome] of ran.outcomes) outcomes.set(file, outcome)
+      for (const [file, why] of ran.unstarted ?? []) unstarted.set(file, why)
+    }
   }
   return { outcomes, ...(unstarted.size ? { unstarted } : {}) }
 }
@@ -1615,7 +1728,14 @@ async function proveInCheckout(request: ProofRequest, scratch: string[]): Promis
     }
     onRun?.(run)
   }
-  const commands = books.map((book): Command => ({ cwd, book, env: testEnv(book.env), timeoutMs: request.timeoutMs ?? book.timeoutMs, signal, record }))
+  const commands = books.map((book): Command => ({
+    cwd,
+    book,
+    env: book.filesAt === 'cargo' ? cleanCargoEnv(testEnv(book.env), book.command[0]) : testEnv(book.env),
+    timeoutMs: request.timeoutMs ?? book.timeoutMs,
+    signal,
+    record,
+  }))
   const runner: Runner = { cwd, commands, timeoutMs: Math.max(...commands.map((command) => command.timeoutMs)) }
   const timeoutOf = (path: string) => commands.find((command) => accepts(command.book, path))?.timeoutMs ?? runner.timeoutMs
 
