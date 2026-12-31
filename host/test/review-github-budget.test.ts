@@ -337,3 +337,57 @@ test('terminal CI stops polling for the same head and resumes immediately on a n
   assert.equal(ciCalls, 2)
   assert.equal(reviews.status(id).ci?.state, 'pending')
 })
+
+test('opening a review interactively checks staleness and CI immediately even right after a background look', async (t) => {
+  const root = temporaryDirectory(t)
+  const store = reviewStore(root)
+  const id = 'change:shop:open01'
+  const target = targetOfReviewId(id)!
+  store.write(target, SAMPLE, SAMPLE_FILES, { preparedAt: '2026-12-31T10:00:00.000Z', storyBy: 'host', graph: GRAPH_RULES })
+  const movedHead = 'e'.repeat(40)
+  let currentHead = SAMPLE.change.head
+  let now = 2_000_000
+  let headCalls = 0
+  let ciCalls = 0
+
+  const reviews = new Reviews({
+    store,
+    now: () => now,
+    sources: {
+      change: {
+        head: async () => {
+          headCalls += 1
+          return currentHead
+        },
+        start: async () => SAMPLE.change.base,
+        read: async () => Promise.reject(new Error('no rebuild')),
+      },
+      pull: { head: async () => null, read: async () => Promise.reject(new Error('no')) },
+    },
+    work: () => ({ workAction: async () => ({}) }),
+    card: () => ({ landing: 'mergePr', yes: 'Merge', branch: 'hobkin/open01', pr: 'https://github.com/acme/shop/pull/91' }),
+    head: () => SAMPLE.change.head,
+    ciStatus: async (_target, at): Promise<ReviewCi> => {
+      ciCalls += 1
+      return { head: at, state: 'passed', total: 1, running: 0, failed: [] }
+    },
+  })
+  t.after(() => reviews.close())
+
+  // Background check runs at t=0 and skips advisory CI.
+  await reviews.lookAgain(id, () => now, 'background')
+  assert.equal(headCalls, 1)
+  assert.equal(ciCalls, 0)
+
+  // PR moves 5 seconds later; user opens the review -> interactive open MUST bypass background cooldown, detect staleness, and load CI.
+  currentHead = movedHead
+  now += 5_000
+  reviews.get(id)
+  await new Promise((resolve) => setImmediate(resolve))
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(headCalls, 2)
+  assert.equal(ciCalls, 1)
+  assert.equal(reviews.status(id).head, movedHead)
+  assert.equal(reviews.status(id).stale, true)
+  assert.equal(reviews.status(id).ci?.state, 'passed')
+})

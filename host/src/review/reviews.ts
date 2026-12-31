@@ -654,9 +654,10 @@ export class Reviews {
   private readonly readKept = new Map<string, number>()
   private readonly controller = new AbortController()
   private working = false
-  /** When each review last asked where its change is now. */
+  /** When each review last asked where its change is now (background or interactive), and last interactive open check. */
   private readonly lookedAt = new Map<string, number>()
-  private readonly looking = new Map<string, Promise<void>>()
+  private readonly lookedInteractiveAt = new Map<string, number>()
+  private readonly looking = new Map<string, { reason: 'interactive' | 'background'; promise: Promise<void> }>()
   /** What each change's card named when this host last looked its commit up. The look stands until the card names another. */
   private readonly cardAtLook = new Map<string, string | null>()
   /** The commit each review's change was last looked up at, for one this host has no status of: a look makes no status. */
@@ -1259,19 +1260,26 @@ export class Reviews {
     const checking = this.looking.get(id)
     const at = now()
     if (checking) {
-      const last = this.lookedAt.get(id) ?? at
-      return at - last < LOOK_AGAIN_MS ? checking : checking.then(() => this.lookAgain(id, () => at, reason))
+      // An interactive open must never be swallowed by an in-flight background look (which skips CI and cached starts).
+      if (reason === 'interactive' && checking.reason === 'background') {
+        return checking.promise.then(() => this.lookAgain(id, () => at, 'interactive'))
+      }
+      const last = (reason === 'interactive' ? this.lookedInteractiveAt.get(id) : this.lookedAt.get(id)) ?? at
+      return at - last < LOOK_AGAIN_MS ? checking.promise : checking.promise.then(() => this.lookAgain(id, () => at, reason))
     }
-    const lookup = this.lookup(id, at, reason).finally(() => this.looking.delete(id))
-    this.looking.set(id, lookup)
-    return lookup
+    const promise = this.lookup(id, at, reason).finally(() => {
+      if (this.looking.get(id)?.promise === promise) this.looking.delete(id)
+    })
+    this.looking.set(id, { reason, promise })
+    return promise
   }
 
   private async lookup(id: string, at: number, reason: 'interactive' | 'background' = 'interactive'): Promise<void> {
     const target = this.target(id)
-    const last = this.lookedAt.get(id)
+    const last = reason === 'interactive' ? this.lookedInteractiveAt.get(id) : this.lookedAt.get(id)
     if ((last != null && at - last < LOOK_AGAIN_MS) || this.landingOf(target)?.state === 'merged') return
     this.lookedAt.set(id, at)
+    if (reason === 'interactive') this.lookedInteractiveAt.set(id, at)
     const readOpts = { priority: reason } as const
     try {
       const source = target.kind === 'change' ? this.options.sources.change : this.options.sources.pull
@@ -2207,7 +2215,7 @@ export class Reviews {
     // A pending automatic re-review is removed too, until another push changes its head.
     const observed = this.observationFor(target)
     if (observed) this.watched.set(id, versionOf(observed.head))
-    for (const kept of [this.statuses, this.opened, this.lookedAt, this.cardAtLook, this.lookedHead, this.changedAt, this.about, this.runs, this.merges, this.ciStatuses, this.ciReads, this.ciChecked, this.checksChecked, this.idleChecked]) kept.delete(id)
+    for (const kept of [this.statuses, this.opened, this.lookedAt, this.lookedInteractiveAt, this.cardAtLook, this.lookedHead, this.changedAt, this.about, this.runs, this.merges, this.ciStatuses, this.ciReads, this.ciChecked, this.checksChecked, this.idleChecked]) kept.delete(id)
     this.asked.delete(id)
     this.notify()
     this.endAgent(id)
