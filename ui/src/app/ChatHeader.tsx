@@ -1,6 +1,8 @@
 import { useEffect } from 'react'
 import { Brain, History, Moon, Settings2, Sun } from 'lucide-react'
 import { Mark } from '@/components/Mark.tsx'
+import { MARK_BOX, PET_FOOT_Y, PET_TOP, isPet } from '@/avatar/pets.ts'
+import { usePetChoice } from '@/avatar/use-pet.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
 import { cn } from '@/lib/utils.ts'
@@ -20,11 +22,22 @@ const round = (on = false) =>
   )
 
 /**
+ * How far to lift the mark so the pet's drawing, not its shared box, sits on the row's center. A custom pet or
+ * No Pet keeps the box.
+ */
+function markLift(pet: string, size: number): number {
+  if (!isPet(pet)) return 0
+  return (((PET_TOP[pet] + PET_FOOT_Y) / 2 - (MARK_BOX.y + MARK_BOX.size / 2)) * size) / MARK_BOX.size
+}
+
+/**
  * The strip above the chat. The window is dragged by it. It holds the wordmark, the button that veils the chat
- * with earlier conversations, and the theme switch. The spotlight (Command+K) is drawn from here, over the whole window.
+ * with earlier conversations, and the theme switch. In the Mac window the wordmark sits under the
+ * traffic lights, inside the strip's own height. The spotlight (Command+K) is drawn from here, over the whole window.
  */
 export function ChatHeader() {
   const theme = useTheme()
+  const pet = usePetChoice()
   const historyOpen = useView((view) => view.veil === 'history')
   const openVeil = useView((view) => view.openVeil)
   const closeVeil = useView((view) => view.closeVeil)
@@ -42,9 +55,11 @@ export function ChatHeader() {
   const word = connection.status === 'live' || connection.status === 'sample' ? null : connection.label
 
   return (
-    <header data-tauri-drag-region className="select-none-chrome relative z-20 flex h-12 shrink-0 items-center gap-1 pr-2 pl-[var(--titlebar-inset,16px)]">
-      <div data-tauri-drag-region="deep" className="flex items-center gap-2">
-        <Mark size={20} />
+    <header data-tauri-drag-region className="select-none-chrome relative z-20 flex h-12 shrink-0 items-center gap-1 pr-2 pl-4">
+      <div data-tauri-drag-region="deep" className="flex items-center gap-2 in-data-titlebar:absolute in-data-titlebar:top-[26px] in-data-titlebar:left-4 in-data-titlebar:h-5">
+        <span className="flex empty:hidden" style={{ transform: `translateY(${-markLift(pet, 20)}px)` }}>
+          <Mark size={20} />
+        </span>
         <span className="wordmark text-[19px]">Hobkin</span>
         <span
           title={said}

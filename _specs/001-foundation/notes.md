@@ -13,7 +13,7 @@ Findings and decisions made while building the foundation.
 - The avatar's reaction rules (`ui/src/avatar/reactions.ts`) are a port of Hobkin's `src/cli/face-reactions.mjs` with the same timings, covered by `ui/test/avatar-reactions.test.ts`.
 - The view state (screen, sidebar section, divider) is kept in the browser's storage for now. `014-continuity` moves it into the home.
 - `pnpm check:contrast` checks 90 token pairs across both themes, including code text on the diff tints. All pass.
-- The Tauri window uses an overlay title bar. The top bar leaves room for the window buttons through `--titlebar-inset`, set in `ui/index.html` when the page runs inside Tauri.
+- The Tauri window uses an overlay title bar. The wordmark sits under the window buttons, inside the top bar's own height, through `data-titlebar`, set in `ui/index.html` when the page runs inside Tauri.
 
 ## 2026-11-09, after the user saw the first frame
 
