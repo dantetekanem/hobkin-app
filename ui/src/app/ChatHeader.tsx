@@ -1,8 +1,7 @@
 import { useEffect } from 'react'
 import { Brain, History, Moon, Settings2, Sun } from 'lucide-react'
 import { Mark } from '@/components/Mark.tsx'
-import { MARK_BOX, PET_FOOT_Y, PET_TOP, isPet } from '@/avatar/pets.ts'
-import { usePetChoice } from '@/avatar/use-pet.ts'
+import { MARK_BOX, PET_FOOT_Y } from '@/avatar/pets.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
 import { cn } from '@/lib/utils.ts'
@@ -21,14 +20,8 @@ const round = (on = false) =>
     on ? 'bg-surface-2 text-foreground' : 'text-muted-foreground',
   )
 
-/**
- * How far to lift the mark so the pet's drawing, not its shared box, sits on the row's center. A custom pet or
- * No Pet keeps the box.
- */
-function markLift(pet: string, size: number): number {
-  if (!isPet(pet)) return 0
-  return (((PET_TOP[pet] + PET_FOOT_Y) / 2 - (MARK_BOX.y + MARK_BOX.size / 2)) * size) / MARK_BOX.size
-}
+/** The mark's box goes a little below the pet's feet. This much, in pixels, brings the feet down to its bottom edge. */
+const footGap = (size: number) => ((MARK_BOX.y + MARK_BOX.size - PET_FOOT_Y) * size) / MARK_BOX.size
 
 /**
  * The strip above the chat. The window is dragged by it. It holds the wordmark in its middle, the button that veils the chat
@@ -36,7 +29,6 @@ function markLift(pet: string, size: number): number {
  */
 export function ChatHeader() {
   const theme = useTheme()
-  const pet = usePetChoice()
   const historyOpen = useView((view) => view.veil === 'history')
   const openVeil = useView((view) => view.openVeil)
   const closeVeil = useView((view) => view.closeVeil)
@@ -57,8 +49,9 @@ export function ChatHeader() {
     <header data-tauri-drag-region className="select-none-chrome relative z-20 grid h-12 shrink-0 grid-cols-[1fr_auto_1fr] items-center pr-2 pl-4">
       {/* The first column keeps clear of the traffic lights, so a narrow chat moves the wordmark right, never under them. */}
       <div data-tauri-drag-region className="min-w-[calc(var(--titlebar-inset,16px)-28px)] self-stretch" />
-      <div data-tauri-drag-region="deep" className="flex items-center gap-2">
-        <span className="flex empty:hidden" style={{ transform: `translateY(${-markLift(pet, 20)}px)` }}>
+      <div data-tauri-drag-region="deep" className="flex items-baseline gap-2">
+        {/* The feet stand on the name's baseline. The margin keeps the taller pet from pushing the name off center. */}
+        <span className="-mt-1.5 flex empty:hidden" style={{ transform: `translateY(${footGap(20)}px)` }}>
           <Mark size={20} />
         </span>
         <span className="wordmark text-[19px]">Hobkin</span>
