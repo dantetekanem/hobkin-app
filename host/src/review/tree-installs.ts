@@ -10,8 +10,8 @@
  * start here", for a package or a gem the checkout did not have.
  */
 import { createHash } from 'node:crypto'
-import { access, lstat, mkdir, readdir, readFile, rm, rmdir, symlink, unlink, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { access, lstat, mkdir, readdir, readFile, readlink, realpath, rm, rmdir, symlink, unlink, writeFile } from 'node:fs/promises'
+import { dirname, join, sep } from 'node:path'
 import { runProgram, type ProgramRun, type RunOptions } from '../../../packages/change-review/src/git.ts'
 
 export type GitRun = (cwd: string, ...args: string[]) => Promise<string>
@@ -109,7 +109,7 @@ export async function readyInstalls({ repo, tree, kept, git, run = runProgram, e
 
   const lockfiles = await lockfilesIn(tree)
   // A project with no JavaScript lockfile at its top still borrows the folder's install there, as it always has.
-  if (!lockfiles.some(({ dir }) => dir === '')) await linkModules({ from: join(repo, 'node_modules'), to: join(tree, 'node_modules'), tree, dir: '', git })
+  if (!lockfiles.some(({ dir }) => dir === '')) await linkModules({ repo, from: join(repo, 'node_modules'), to: join(tree, 'node_modules'), tree, dir: '', git })
 
   const scrubbedEnv = installEnv(env)
   for (const { dir, file } of lockfiles) {
@@ -123,7 +123,7 @@ export async function readyInstalls({ repo, tree, kept, git, run = runProgram, e
       // The folder's own install fits the change: the checkout borrows it, and an install of its own from before goes.
       if (done[key]?.installed) await rm(modules, { recursive: true, force: true })
       delete done[key]
-      await linkModules({ from: join(repo, dir, 'node_modules'), to: modules, tree, dir, git })
+      await linkModules({ repo, from: join(repo, dir, 'node_modules'), to: modules, tree, dir, git })
       continue
     }
     const before = done[key]
@@ -135,6 +135,10 @@ export async function readyInstalls({ repo, tree, kept, git, run = runProgram, e
     done[key] = await install({ tree, dir, file, hash, command, modules, run, env: scrubbedEnv, git })
     tell(done[key].line)
   }
+
+  // Rails apps commonly keep compiled CSS/JS under gitignored `app/assets/builds/*`. Borrow those gitignored
+  // built files from the user's checkout so Sprockets/Propshaft view and mailer tests do not crash on missing builds.
+  await linkBuiltAssets({ repo, tree, git })
 
   await writeKept(kept, done)
   return lines
@@ -180,9 +184,10 @@ async function install({ tree, dir, file, hash, command, modules, run, env, git 
  * The checkout gets a real `node_modules` holding a link to every entry of the folder's own but its caches. A link in
  * place of the folder would not match an ignore rule written for a folder (`node_modules/`), so the checkout would look
  * changed and the proof step, which needs a clean checkout, would refuse it. Only a `node_modules` git ignores there
- * is linked. The links follow the folder at every review: what it gained is linked, and a link to what it lost goes.
+ * is linked. Workspace symlinks pointing inside the project's own repository (outside `node_modules`) are rewritten to
+ * point into `tree` so tests run the reviewed commit's own workspace packages instead of the live checkout's.
  */
-export async function linkModules({ from, to, tree, dir, git }: { from: string; to: string; tree: string; dir: string; git: GitRun }) {
+export async function linkModules({ repo, from, to, tree, dir, git }: { repo?: string; from: string; to: string; tree: string; dir: string; git: GitRun }) {
   const there = await entryAt(to)
   if (!await exists(from) || (there && !there.isDirectory())) return
   if (!there) await mkdir(to, { recursive: true })
@@ -191,13 +196,112 @@ export async function linkModules({ from, to, tree, dir, git }: { from: string; 
     if (!there) await rmdir(to)
     return
   }
-  for (const entry of await readdir(to)) {
-    const link = join(to, entry)
-    // A link whose install is gone, or one to a cache, which an older checkout linked into the project.
-    if ((await lstat(link)).isSymbolicLink() && (!await exists(link) || CACHES.has(entry))) await unlink(link)
+
+  const repoRoot = repo ?? (dir ? dirname(from).slice(0, -(dir.length + 1)) : dirname(from))
+  const realRepo = await realpath(repoRoot).catch(() => repoRoot)
+  const inside = `${realRepo}${sep}`
+
+  const targetFor = async (source: string): Promise<string> => {
+    const stat = await entryAt(source)
+    if (!stat?.isSymbolicLink()) return source
+    const resolved = await realpath(source).catch(() => null)
+    if (!resolved) return await readlink(source).catch(() => source)
+    const ownPackage = resolved.startsWith(inside) && !resolved.includes(`${sep}node_modules${sep}`)
+    return ownPackage ? join(tree, resolved.slice(inside.length)) : source
   }
+
+  const ensureLink = async (source: string, dest: string) => {
+    const target = await targetFor(source)
+    const existing = await entryAt(dest)
+    if (existing) {
+      if (!existing.isSymbolicLink()) return
+      const current = await readlink(dest).catch(() => null)
+      if (current === target) return
+      await unlink(dest)
+    }
+    await symlink(target, dest)
+  }
+
+  const pruneLinks = async (folder: string, skipCaches: boolean) => {
+    for (const entry of await readdir(folder).catch(() => [])) {
+      const link = join(folder, entry)
+      const stat = await entryAt(link)
+      if (stat?.isSymbolicLink() && (!await exists(link) || (skipCaches && CACHES.has(entry)))) await unlink(link)
+    }
+  }
+
+  await pruneLinks(to, true)
   for (const entry of await readdir(from)) {
-    if (!CACHES.has(entry) && !await entryAt(join(to, entry))) await symlink(join(from, entry), join(to, entry))
+    if (CACHES.has(entry)) continue
+    const source = join(from, entry)
+    const dest = join(to, entry)
+    if (entry.startsWith('@') || entry === '.bin') {
+      const children = await readdir(source).catch(() => null)
+      if (children) {
+        const existing = await entryAt(dest)
+        if (existing?.isSymbolicLink()) await unlink(dest)
+        if (!existing || existing.isSymbolicLink()) await mkdir(dest, { recursive: true })
+        await pruneLinks(dest, false)
+        for (const child of children) await ensureLink(join(source, child), join(dest, child))
+        continue
+      }
+    }
+    await ensureLink(source, dest)
+  }
+}
+
+/**
+ * Borrows gitignored prebuilt Rails assets (`app/assets/builds/*`) from the user's checkout into the review checkout
+ * without touching tracked files (such as `.keep`) or dirtying `git status`.
+ */
+export async function linkBuiltAssets({ repo, tree, git }: { repo: string; tree: string; git: GitRun }): Promise<void> {
+  const rel = 'app/assets/builds'
+  const from = join(repo, rel)
+  const to = join(tree, rel)
+  const fromStat = await entryAt(from)
+  if (!fromStat?.isDirectory()) return
+  const toStat = await entryAt(to)
+  if (toStat && !toStat.isDirectory()) return
+  if (!toStat && !await exists(join(tree, 'config/application.rb'))) return
+
+  if (toStat) {
+    for (const entry of await readdir(to).catch(() => [])) {
+      const link = join(to, entry)
+      const stat = await entryAt(link)
+      if (stat?.isSymbolicLink() && !await exists(link)) await unlink(link)
+    }
+  }
+
+  const names = (await readdir(from).catch(() => [])).filter((entry) => entry !== '.keep' && !entry.startsWith('.'))
+  if (!names.length) return
+
+  const candidates: string[] = []
+  for (const name of names) {
+    const dest = join(to, name)
+    const existing = await entryAt(dest)
+    if (existing && !existing.isSymbolicLink()) continue
+    candidates.push(`${rel}/${name}`)
+  }
+  if (!candidates.length) return
+
+  const ignoredRaw = await git(tree, '-c', 'core.quotePath=false', 'check-ignore', '--', ...candidates).catch(() => '')
+  const ignored = new Set(ignoredRaw.split(/\r?\n/).filter(Boolean))
+  if (!ignored.size) return
+
+  if (!toStat) await mkdir(to, { recursive: true })
+  for (const relPath of ignored) {
+    const name = relPath.slice(rel.length + 1)
+    if (!name || name.includes('/')) continue
+    const source = join(from, name)
+    const dest = join(to, name)
+    const existing = await entryAt(dest)
+    if (existing?.isSymbolicLink()) {
+      if ((await readlink(dest).catch(() => null)) === source) continue
+      await unlink(dest)
+    } else if (existing) {
+      continue
+    }
+    await symlink(source, dest)
   }
 }
 

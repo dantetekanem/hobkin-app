@@ -148,6 +148,17 @@ test('partitionReviews keeps YOLO-owned changes and unstarted backlog out of for
   const off = partitionReviews(queueRowsOf(list), workWithYolo({ yolo: { ...work.yolo!, on: false } }))
   assert.equal(off.yolo.length, 0)
   assert.ok(off.forUser.some((row) => row.item.id === 'change:finances:auto-1'))
+
+  // Pausing Work mode keeps YOLO-owned rows in the YOLO drawer instead of flooding forUser.
+  const paused = partitionReviews(queueRowsOf(list), workWithYolo({ yolo: { ...work.yolo!, waits: 'work mode is paused' } }))
+  assert.deepEqual(
+    paused.yolo.map((row) => row.item.id).sort(),
+    ['change:finances:agent-1', 'change:finances:auto-1', 'change:finances:hobkin-1', 'pr:acme/finances/226'],
+  )
+  assert.deepEqual(
+    paused.forUser.map((row) => row.item.id).sort(),
+    ['change:finances:auto-merge-fail', 'change:finances:user-1', 'change:hobkin-dev:dev-ready', 'pr:acme/other/9'],
+  )
 })
 
 test('ChangeReviewScreen badge counts only forUser and renders collapsed YOLO and queued drawers that expand on demand', async (t) => {

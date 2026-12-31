@@ -425,3 +425,73 @@ test('a change of tests, test helpers, and docs supplies safety and rollback evi
   assert.equal(helperOnly.evidence?.['test/controllers/notice_helper.rb']?.uncertain, true)
   assert.equal(evaluateProofDecision({ head: HEAD, base: BASE, facts: helperOnly }).eligibility, 'held')
 })
+
+test('mixed code and TLA+ model changes never treat .tla or .cfg files as unproven runtime definitions', () => {
+  const runtimeNode: ReviewNode = {
+    ...node,
+    id: 'n1',
+    symbol: 'applySave',
+    path: 'src/save.ts',
+    facts: {
+      proof: { value: 'lifecycle-observed', evidence: 'test/save.test.ts fails when applySave is reverted' },
+      effect: { value: 'data', evidence: 'writes saved row' },
+      exposure: { value: 'everyone', evidence: 'route handler' },
+      undo: { value: 'rollback', evidence: 'reversible' },
+    },
+    extras: { testChangedWithIt: true },
+  }
+  const tlaNode: ReviewNode = {
+    ...node,
+    id: 'm1',
+    symbol: '_specs/tla/SaveFlow.tla',
+    path: '_specs/tla/SaveFlow.tla',
+    kind: 'general',
+    findings: [{ rule: 'not-mapped', by: 'scan', text: 'Not mapped by language parser.' }],
+    facts: {
+      proof: { value: 'unknown', evidence: 'no definition was mapped, so no test was looked for' },
+      effect: { value: 'data', evidence: 'specification' },
+      exposure: { value: 'everyone', evidence: 'spec' },
+      undo: { value: 'rollback', evidence: 'reversible' },
+    },
+  }
+  const cfgNode: ReviewNode = {
+    ...node,
+    id: 'm2',
+    symbol: '_specs/tla/SaveFlow.cfg',
+    path: '_specs/tla/SaveFlow.cfg',
+    kind: 'general',
+    findings: [{ rule: 'not-mapped', by: 'scan', text: 'Not mapped by language parser.' }],
+    facts: {
+      proof: { value: 'unknown', evidence: 'no definition was mapped, so no test was looked for' },
+      effect: { value: 'data', evidence: 'specification' },
+      exposure: { value: 'everyone', evidence: 'spec' },
+      undo: { value: 'rollback', evidence: 'reversible' },
+    },
+  }
+  const files = [
+    { path: 'src/save.ts', status: 'modified' as const, added: 5, deleted: 2, binary: false },
+    { path: 'test/save.test.ts', status: 'modified' as const, added: 10, deleted: 0, binary: false },
+    { path: '_specs/tla/SaveFlow.tla', status: 'added' as const, added: 40, deleted: 0, binary: false },
+    { path: '_specs/tla/SaveFlow.cfg', status: 'added' as const, added: 6, deleted: 0, binary: false },
+  ]
+
+  // Even when the TLA+ model has not been checked yet, only uncheckedModels holds it — never unit-test revert proof.
+  const uncheckedFacts = needsFacts({ nodes: [runtimeNode, tlaNode, cfgNode], files, checks: [], monitoring: true })
+  assert.deepEqual(uncheckedFacts.unproven, [])
+  assert.deepEqual(uncheckedFacts.uncheckedModels, ['SaveFlow.tla'])
+  assert.equal(uncheckedFacts.testsNotRun, false)
+  const uncheckedDecision = evaluateProofDecision({ head: HEAD, base: BASE, facts: uncheckedFacts, nodes: [runtimeNode, tlaNode, cfgNode], checks: [] })
+  assert.equal(uncheckedDecision.risk, 'safe')
+  assert.equal(uncheckedDecision.proof, 'missing')
+  assert.equal(uncheckedDecision.blockingReasons.some((line) => /revert-tested run/.test(line)), false)
+
+  // Once TLC holds on the model, the mixed change is fully eligible.
+  const holding = [{ run: 'run-1', spec: '_specs/tla/SaveFlow.tla', result: 'holds' as const, states: 42, rules: [{ name: 'Inv', kind: 'invariant' as const, held: true }], models: ['src/save.ts'], unfired: [] }]
+  const checkedFacts = needsFacts({ nodes: [runtimeNode, tlaNode, cfgNode], files, checks: holding, monitoring: true })
+  assert.deepEqual(checkedFacts.unproven, [])
+  assert.deepEqual(checkedFacts.uncheckedModels, [])
+  const checkedDecision = evaluateProofDecision({ head: HEAD, base: BASE, facts: checkedFacts, nodes: [runtimeNode, tlaNode, cfgNode], checks: holding })
+  assert.equal(checkedDecision.risk, 'safe')
+  assert.equal(checkedDecision.proof, 'demonstrated')
+  assert.equal(checkedDecision.eligibility, 'eligible')
+})

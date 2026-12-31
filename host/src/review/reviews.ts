@@ -1134,6 +1134,8 @@ export class Reviews {
       if (status.landing?.state === 'merged' || this.options.store.landedAt(target)) return []
       // So is a change Hobkin closed or no longer has, once it is no finished change any more.
       if (target.kind === 'change' && !this.finished.has(id) && this.isClosed(target)) return []
+      // A pull request of Hobkin's own Work change is tracked as that change, never listed beside it as a duplicate PR.
+      if (target.kind === 'pull' && !status.mergeAsked && this.options.ownPull?.(target) === true) return []
       const kept = stored.get(id)
       const head = status.head ?? kept?.change?.head ?? null
       const about = this.about.get(id) ?? this.options.describe?.(target) ?? kept?.change ?? aboutFromTarget(target)

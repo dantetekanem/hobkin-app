@@ -4,7 +4,7 @@
  */
 import { accessSync, constants, existsSync, lstatSync, readFileSync, statSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { delimiter, dirname, isAbsolute, join } from 'node:path'
+import { basename, delimiter, dirname, isAbsolute, join } from 'node:path'
 import { runProgram } from './git.ts'
 
 export type CargoTestTarget =
@@ -89,6 +89,17 @@ export function cleanCargoEnv(inherited: NodeJS.ProcessEnv, cargoBin?: string): 
     const binDir = dirname(cargoBin)
     const parts = (env.PATH ?? '').split(delimiter).filter(Boolean)
     if (!parts.includes(binDir)) env.PATH = [binDir, ...parts].join(delimiter)
+    // Under an isolated temp HOME (such as suite checks), a rustup proxy at `<owner>/.cargo/bin/<tool>`
+    // would otherwise attempt to download a fresh toolchain into the empty temp HOME unless CARGO_HOME
+    // and RUSTUP_HOME point to the installed toolchain beside that binary.
+    if (basename(binDir) === 'bin') {
+      const cargoRoot = dirname(binDir)
+      if (basename(cargoRoot) === '.cargo') {
+        if (!env.CARGO_HOME) env.CARGO_HOME = cargoRoot
+        const rustupRoot = join(dirname(cargoRoot), '.rustup')
+        if (!env.RUSTUP_HOME && existsSync(rustupRoot)) env.RUSTUP_HOME = rustupRoot
+      }
+    }
   }
   env.CARGO_TERM_COLOR = 'never'
   env.CARGO_TERM_PROGRESS_WHEN = 'never'
@@ -621,10 +632,19 @@ const RUST_PARSE_TIMEOUT_MS = 20_000
 export async function rustParses(texts: readonly string[], edition = '2021', rustfmtBin = rustfmtProgram()): Promise<boolean[] | null> {
   if (!rustfmtBin) return null
   const answers: boolean[] = []
+  const env = cleanCargoEnv(
+    {
+      PATH: process.env.PATH ?? '',
+      ...(process.env.HOME ? { HOME: process.env.HOME } : {}),
+      ...(process.env.CARGO_HOME ? { CARGO_HOME: process.env.CARGO_HOME } : {}),
+      ...(process.env.RUSTUP_HOME ? { RUSTUP_HOME: process.env.RUSTUP_HOME } : {}),
+    },
+    rustfmtBin,
+  )
   for (let i = 0; i < texts.length; i += 1) {
     const run = await runProgram(rustfmtBin, ['--edition', edition, '--emit', 'stdout'], {
       cwd: tmpdir(),
-      env: { PATH: process.env.PATH ?? '' },
+      env,
       timeoutMs: RUST_PARSE_TIMEOUT_MS,
       input: texts[i]!,
     })

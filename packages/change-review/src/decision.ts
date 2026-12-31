@@ -3,6 +3,8 @@
  * unverified CI passes never discharge missing or contradicted proof. Pure.
  */
 import type { NeedsFacts } from './needs.ts'
+import { isModelCompanion, isModelFile } from './tla.ts'
+import { isDocument } from './triage.ts'
 import type { ModelCheck, Proof, ReviewNode, TestRun, Unit } from './types.ts'
 
 export type RiskState = 'safe' | 'risky' | 'unknown'
@@ -100,9 +102,22 @@ interface DefinitionSnapshot {
 }
 
 function definitionsFromInput(input: ProofDecisionInput): DefinitionSnapshot[] {
+  const modelPaths = [
+    ...(input.nodes ?? []).map((node) => node.path),
+    ...(input.checks ?? []).map((check) => check.spec),
+    ...(input.facts.definitions ?? []).map((def) => def.path),
+  ]
+  const isSpecOrDoc = (path: string) => isModelFile(path, modelPaths) || isModelCompanion(path, modelPaths) || isDocument(path)
   if (input.nodes) {
     const parts = input.nodes.filter((node) => !node.hidden && node.kind !== 'test' && node.change !== 'none')
-    const defs = parts.filter((node) => (node.kind === 'function' || node.findings.some((finding) => finding.rule === 'not-mapped')) && node.change !== 'removed' && node.facts.effect.value !== 'text' && node.facts.proof.value !== 'not-applicable')
+    const defs = parts.filter(
+      (node) =>
+        (node.kind === 'function' || node.findings.some((finding) => finding.rule === 'not-mapped')) &&
+        node.change !== 'removed' &&
+        node.facts.effect.value !== 'text' &&
+        node.facts.proof.value !== 'not-applicable' &&
+        !isSpecOrDoc(node.path),
+    )
     return defs.map((node) => {
       const brokenFinding = node.findings.find((finding) => finding.rule === 'breaks-test' || finding.rule === 'dangling-reference')
       const broken = node.extras.broken ?? brokenFinding?.text
@@ -125,7 +140,7 @@ function definitionsFromInput(input: ProofDecisionInput): DefinitionSnapshot[] {
     })
   }
   if (input.facts.definitions?.length) {
-    return input.facts.definitions.filter((def) => def.proof !== 'not-applicable').map((def) => ({
+    return input.facts.definitions.filter((def) => def.proof !== 'not-applicable' && !isSpecOrDoc(def.path)).map((def) => ({
       id: def.id,
       symbol: def.symbol,
       path: def.path,

@@ -671,6 +671,11 @@ test('while Hobkin cannot say whether a pull request is its own, that pull reque
   reviews.watch(wanted)
   await reviews.settled()
   assert.equal(reviews.status('pr:acme/shop/12').state, 'ready', 'not Hobkin’s: it is prepared on the next look, at the same version')
+  assert.equal(reviews.list().reviews.some((row) => row.id === 'pr:acme/shop/12'), true)
+
+  // Once Hobkin owns that PR as a Work change, any stored standalone `pr:` review is omitted from the list.
+  own = true
+  assert.equal(reviews.list().reviews.some((row) => row.id === 'pr:acme/shop/12'), false)
 })
 
 test('a pull request one of Hobkin’s changes opened is never reviewed by itself, wherever that change stands: finished, left with a note, or sent back to work', async (t) => {

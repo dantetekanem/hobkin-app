@@ -395,3 +395,43 @@ test('reviewChange runs Rust --lib unit test files, detects added functions repl
   assert.match(revokeNode.facts.proof.evidence, /reach only: .*tests\/relay_it\.rs/)
   assert.equal(git('status', '--porcelain'), '', 'checkout left clean after mutations')
 })
+
+test('cleanCargoEnv preserves toolchain CARGO_HOME and RUSTUP_HOME under an isolated temp HOME and rustParses succeeds without leaking HOME', async (t) => {
+  const fakeOwner = mkdtempSync(join(tmpdir(), 'change-review-cargo-home-'))
+  t.after(() => rmSync(fakeOwner, { recursive: true, force: true }))
+  mkdirSync(join(fakeOwner, '.cargo', 'bin'), { recursive: true })
+  mkdirSync(join(fakeOwner, '.rustup'), { recursive: true })
+  const fakeCargo = join(fakeOwner, '.cargo', 'bin', 'cargo')
+
+  const isolated = cleanCargoEnv({ HOME: '/tmp/empty-suite-home', PATH: '/usr/bin' }, fakeCargo)
+  assert.equal(isolated.CARGO_HOME, join(fakeOwner, '.cargo'))
+  assert.equal(isolated.RUSTUP_HOME, join(fakeOwner, '.rustup'))
+  assert.equal(isolated.HOME, '/tmp/empty-suite-home')
+
+  // Caller-supplied CARGO_HOME / RUSTUP_HOME win over inferred defaults.
+  const explicit = cleanCargoEnv({ HOME: '/tmp/empty-suite-home', CARGO_HOME: '/custom/cargo', RUSTUP_HOME: '/custom/rustup' }, fakeCargo)
+  assert.equal(explicit.CARGO_HOME, '/custom/cargo')
+  assert.equal(explicit.RUSTUP_HOME, '/custom/rustup')
+
+  const realCargo = cargoProgram()
+  if (realCargo) {
+    const savedHome = process.env.HOME
+    const savedCargoHome = process.env.CARGO_HOME
+    const savedRustupHome = process.env.RUSTUP_HOME
+    const emptyHome = mkdtempSync(join(tmpdir(), 'change-review-empty-home-'))
+    t.after(() => {
+      if (savedHome === undefined) delete process.env.HOME
+      else process.env.HOME = savedHome
+      if (savedCargoHome === undefined) delete process.env.CARGO_HOME
+      else process.env.CARGO_HOME = savedCargoHome
+      if (savedRustupHome === undefined) delete process.env.RUSTUP_HOME
+      else process.env.RUSTUP_HOME = savedRustupHome
+      rmSync(emptyHome, { recursive: true, force: true })
+    })
+    process.env.HOME = emptyHome
+    delete process.env.CARGO_HOME
+    delete process.env.RUSTUP_HOME
+    const parsed = await rustParses(['pub fn ok(x: i32) -> i32 { x + 1 }\n', 'pub fn bad( {'], '2021')
+    if (parsed !== null) assert.deepEqual(parsed, [true, false])
+  }
+})

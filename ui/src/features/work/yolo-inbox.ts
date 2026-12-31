@@ -21,7 +21,7 @@ export type YoloTurn = NonNullable<YoloChange['turn']>
 function yoloTurnsOf(work: WorkState | null): Map<string, YoloTurn> {
   const turns = new Map<string, YoloTurn>()
   const yolo = work?.yolo
-  if (!yolo?.on || yolo.waits) return turns
+  if (!yolo?.on) return turns
   const paused = new Set((work?.projects ?? []).filter((project) => project.paused).map((project) => project.slug))
   const prByKey = new Map<string, string>()
   for (const group of work?.finished ?? []) {

@@ -121,9 +121,9 @@ export function AiReviews({ live, reviews, priorityOf }: {
       {yoloRows.length > 0 ? (
         <BackgroundDrawer
           id="yolo-pipeline-reviews"
-          label="Handled by YOLO"
+          label={work?.yolo?.waits ? 'Handled by YOLO · paused' : 'Handled by YOLO'}
           count={yoloRows.length}
-          description="Preparing, rating, raising, or auto-merging. Changes that need your decision move up here."
+          description={work?.yolo?.waits ? `Paused (${work.yolo.waits}). Changes that need your decision stay above.` : 'Preparing, rating, raising, or auto-merging. Changes that need your decision move up here.'}
           open={showYolo}
           onToggle={() => setShowYolo((open) => !open)}
           action={{ label: 'Open YOLO', onClick: () => useView.getState().openScreen('yolo') }}

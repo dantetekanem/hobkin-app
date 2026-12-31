@@ -133,8 +133,17 @@ const nothingRuns = ({ onlyTests, onlyModels, onlyUnread, mayRun }: Pick<NeedsFa
 export function needsFacts({ nodes, files, checks, monitoring, onlyUnread = false, runs = [], passedInCi = [], proofCoverage, specs: atHead = [] }: { specs?: readonly string[]; proofCoverage?: ReviewNeeds['proofCoverage']; nodes: readonly ReviewNode[]; runs?: readonly TestRun[]; /** The test files left to CI, which ran and passed each at this commit (spec 098). */ passedInCi?: readonly CiPass[]; files: readonly ChangedFile[]; checks: readonly ModelCheck[]; monitoring: boolean; onlyUnread?: boolean }): NeedsFacts {
   const paths = files.map((file) => file.path)
   const parts = nodes.filter((node) => !node.hidden && node.kind !== 'test' && node.change !== 'none')
-  const definitions = parts.filter((node) => (node.kind === 'function' || node.findings.some((finding) => finding.rule === 'not-mapped')) && node.change !== 'removed' && node.facts.effect.value !== 'text' && node.facts.proof.value !== 'not-applicable')
   const modelPaths = [...paths, ...atHead, ...checks.map((check) => check.spec)]
+  const definitions = parts.filter(
+    (node) =>
+      (node.kind === 'function' || node.findings.some((finding) => finding.rule === 'not-mapped')) &&
+      node.change !== 'removed' &&
+      node.facts.effect.value !== 'text' &&
+      node.facts.proof.value !== 'not-applicable' &&
+      !isModelFile(node.path, modelPaths) &&
+      !isModelCompanion(node.path, modelPaths) &&
+      !isDocument(node.path),
+  )
   const specs = modelsOf(paths.filter((path) => isModelFile(path, modelPaths)))
   const checkOf = (spec: string) => checks.find((check) => check.spec === spec)
   const onlyTests = paths.length > 0 && paths.some(isTestPath) && paths.every((path) => isTestPath(path) || isDocument(path))
