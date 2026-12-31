@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { centeredOn, dragged, followedAgent, leastHeight, listHeight, moreOf, mostRows, MOST_ROWS, ROW, rowsInView, rowTop, stepped, tallest, viewHeight, type DockShape } from '../src/app/dock-rows.ts'
+import { centeredOn, dragged, fadesOf, followedAgent, leastHeight, listHeight, mostRows, MOST_ROWS, ROW, rowsInView, rowTop, stepped, tallest, viewHeight, type DockShape } from '../src/app/dock-rows.ts'
 
 /** The dock's list as the user walks it: what Up and Down select, where the list scrolls, and which rows it mounts. */
 function walk(shape: DockShape) {
@@ -65,9 +65,9 @@ test('dragged taller, the list shows more agents, and mounts one more row for ea
   assert.equal(viewHeight(few), 607)
   assert.equal(centeredOn(few, 6), 0)
   assert.equal(walk(few).length, 13)
-  assert.deepEqual(moreOf(few, 0), { above: false, below: false })
+  assert.deepEqual(fadesOf(few, 0), { above: 0, below: 0 })
   // Dragged taller while scrolled to its end, the list has less left to scroll: with all of it in view, nothing is above.
-  assert.deepEqual(moreOf(few, 120), { above: false, below: false })
+  assert.deepEqual(fadesOf(few, 120), { above: 0, below: 0 })
 })
 
 test('the list is never shorter than its four rows, nor taller than 40% of the window', () => {
@@ -97,11 +97,15 @@ test("the fades at the list's edges follow its own sizes and how far it is scrol
   // Without a drag handle, a short list stays compact even with a saved height.
   assert.equal(viewHeight({ ...twoAgents, tall: 607 }), listHeight(twoAgents))
   // Two agents fit, so the list goes on nowhere, wherever a row still arriving or leaving is drawn.
-  assert.deepEqual(moreOf(twoAgents, 0), { above: false, below: false })
+  assert.deepEqual(fadesOf(twoAgents, 0), { above: 0, below: 0 })
 
-  assert.deepEqual(moreOf(twelveAgents, 0), { above: false, below: true })
-  assert.deepEqual(moreOf(twelveAgents, inTheMiddle), { above: true, below: true })
-  assert.deepEqual(moreOf(twelveAgents, atTheEnd), { above: true, below: false })
+  assert.deepEqual(fadesOf(twelveAgents, 0), { above: 0, below: 30 })
+  assert.deepEqual(fadesOf(twelveAgents, inTheMiddle), { above: 30, below: 30 })
+  assert.deepEqual(fadesOf(twelveAgents, atTheEnd), { above: 30, below: 0 })
+  // A few pixels off an end hide a few pixels, not most of the first or last agent.
+  assert.deepEqual(fadesOf(twelveAgents, 7), { above: 7, below: 30 })
+  assert.deepEqual(fadesOf(twelveAgents, atTheEnd - 7), { above: 30, below: 7 })
+  assert.deepEqual(fadesOf(twelveAgents, 1), { above: 0, below: 30 })
 })
 
 test('an agent opened before the list has it is followed once the list has it, and only then', () => {

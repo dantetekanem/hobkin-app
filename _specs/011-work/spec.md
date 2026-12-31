@@ -5,7 +5,7 @@
   "kind": "work",
   "status": "doing",
   "depends": ["002-host", "017-model-tiers"],
-  "updated": "2026-12-26"
+  "updated": "2026-12-30"
 }
 ---
 # Work mode on the canvas
@@ -20,6 +20,7 @@ The Work screen shows one Hobkin delegating to many. Hobkin sits on the left of 
 - The delegation map uses the same node and wire language as Change Review. Hobkin is one node. Each running agent is a node with a small hood in its own hue, its project, its task, its tier and what it is doing. A wire pulses when an agent reports back. A finished agent slides into the finished column.
 - Running agents are listed at the bottom of the chat, under the input, and only while something runs. The list is navigated as pi-extended-teams' activity card is: Down from an empty input enters it. Down and Up move, and the canvas shows the selected agent at once. Enter opens that agent with the keyboard in its input, `i` interrupts the tool command the agent is running, `x` stops the agent, and Escape returns to the input and puts the canvas back as it was.
 - The list shows four rows and scrolls through the rest. The user can drag its top edge up to see more of them, to 40% of the window's height at the most, and the chat above gives it the room (the user, 2026-12-26: "i want to be able to resize and increase the height of the working hobkins from the fixed now, drag, minimum is what is now and max is 40% of height of the screen"). The window's height stands for the screen's, so the list never fills a small window. A list that fits in four rows stays compact and has no edge to drag. Otherwise the edge can travel all the way to 40% even if that leaves space below the last agent. The window remembers the height (`agentsHeight`), as it does the list's order.
+- With an agent on the canvas, the list brings that agent's row to the middle. Off the agents' pages it goes back to its top, however the user left: Escape, Back, the menu, the browser or Settings. From 2026-12-25 only Escape and Up did that (the user's picture, 2026-12-30: the first agent half hidden under the message box). A list the user scrolls with no agent open stays where they left it. An edge fades for at most 30 px, and for no more than the list goes on past it, so a few pixels of scroll do not hide an agent.
 - An agent's canvas always has an input at its bottom, which is how the user talks to it. What the user sends goes to that agent while it works, as steering, the way Hobkin's `message_check` does. Escape in the input goes back onto the same agent in the list. (The user, 2026-11-12: this replaces stepping in, where the canvas grew over the chat and the input rose only after Enter.)
 - A new agent pops into the list from below like a bubble rising, and the rows above make room. While an agent works its hood moves. The screen menu's item for an open agent carries the agent's name. A row shows the agent's title, project, what it is doing, its tier, and the elapsed time.
 - An agent's canvas is a rendered view of how the work is going, not a raw log: the mission (goal, question, expected result), the steps taken so far as a short path, the tool calls and their output as they happen from Hobkin's job activity, and what it changed. The Agent item appears in the screen menu while one is open.
@@ -86,6 +87,7 @@ The Work screen shows one Hobkin delegating to many. Hobkin sits on the left of 
 - A34. A branch an agent made, registered with `hobkin work item <project>` and no id, becomes finished work under its own name that the survey reads and a yes merges. Only a real branch with work the default branch lacks, named by no open item, is registered, and an agent cannot name an issue on a new item.
 - A35. With this machine's default branch and origin's parted, a finished change's files, size, area, TLA+ models and same-code commits come from its own commits. Nothing merged on origin since it started counts as part of it.
 - A36. Dragging the top edge of the agents list makes it taller, from its four rows to 40% of the window's height, and the chat above it shorter. The edge, the rows and the message box stay with the pointer. Focused, Up and Down move the edge by a row, Home and End take it to either end, and a double-click gives the four rows back. The height is there after a restart.
+- A37. Leaving an agent's page takes the agents list back to its first agent, however the user leaves. Going from one agent to another brings the next one to the middle, with no stop at the top. With no agent open the list stays where the user scrolled it, and a few pixels off its top it still shows its first agent.
 
 ## Proof
 
@@ -156,6 +158,7 @@ The later `_specs/066-work-one-list/spec.md` explicitly replaces the grouped fin
 - A34. In Hobkin, `test/cli-work-adopt.test.mjs` › "a session's branch registered with no id is finished work under its own name, which the survey reads and a yes merges", › "only a real branch holding work the default branch lacks is registered, and only once", › "an issue the branch is for puts it on Hobkin's own item for that issue, and an agent never names an issue on a new item" and › "an issue item an agent is already working on, or that has a branch of its own, keeps it"; check: a session's branch shows in Finished after it hands back (not seen live yet).
 - A35. In Hobkin, `test/cli-work-done.test.mjs` › "with this machine's main and origin's parted, a finished change holds only its own commits"
 - A36. `ui/test/agents-dock-height.test.tsx`; `ui/test/agents-dock-rows.test.ts` › "dragged taller, the list shows more agents, and mounts one more row for each row it grew by" and "the list is never shorter than its four rows, nor taller than 40% of the window"; `ui/test/canvas-place.test.ts` › "a new launch comes back on the place under the canvas, and keeps what was seen". Check (2026-12-26, WebKit, 18 agents): over a drag of 300 px up in 1.5 s, three times, 94 frames at 17 ms with none over 18, the edge at most half a pixel from the pointer, and the rows and the message box with it.
+- A37. `ui/test/agents-dock-height.test.tsx` › "leaving an agent takes the list back to its top once, whichever way the user leaves", › "with no agent open the list stays where the user scrolled it, until Escape takes them back to the input" and › "from one agent to another the list goes straight there, and it stays put when the one being read finishes"; `ui/test/agents-dock-rows.test.ts` › "the fades at the list's edges follow its own sizes and how far it is scrolled"; check: with more agents than the list shows, open one near its end, then the browser. The first agent is back under the message box, whole.
 
 ## Steps
 
@@ -176,6 +179,7 @@ The later `_specs/066-work-one-list/spec.md` explicitly replaces the grouped fin
 - [x] S9 (A24, A25, A26). The projects list in Work with each project's state and Hobkin's answers to a proposal (`work.proposal`), the number of work agents at once (`work.agents`), and no Herdr for any home (`keepToSurroundings` in `host/src/owner.ts`). Proof: the three tests pass (2026-11-10). Seen in Chrome on sample data: Down from the switch reached the agent count, Right made it 3 and the map drew a third place; Enter on a proposal took it, and it joined the taken projects with its own settings.
 - [x] S16 (A35). Runtime: the survey measures a finished change from where it left its default branch, on this machine or on origin. hobkin d15cfd2. How far behind a change is and whether it conflicts still read from where it lands. Left as they were: `earnsAReview` in `director.mjs` and the `/diff` range in `controls.mjs` still measure from this machine's default branch.
 - [x] S17 (A36). The agents list's height, dragged by its top edge.
+- [ ] S18 (A37). The list back at its top off the agents' pages, and its fades on a box that does not scroll, as the transcripts have had since f8e6a0803. The tests pass, and still drawings of the real components show it in a chat 2430 px wide (2026-12-30). Left: the check.
 
 ## Open questions
 

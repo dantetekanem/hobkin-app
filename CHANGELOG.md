@@ -14,6 +14,7 @@
 - Your iPhone shows every sub-agent at work again, under the agent it works for, and what each one was asked and does. It knew how many there were, but most of them were missing from the list: nearly all that Pi starts on OpenAI's models, and all but one of a swarm. Opening one needs the new iPhone app.
 - Pictures in a message reach your iPhone by themselves, most of them in about a second. The Mac sends a copy as wide as the phone's screen first, and the picture itself when you stay with it. They stay on the phone when Hobkin restarts here. Two files that could not be sent no longer keep every later one from coming. This needs the new iPhone app.
 - When you write to Companion from your iPhone, its last answer no longer shows a second time below your message. Each answer shows once, also while Companion is still writing it. With the new iPhone app it also stays where it is when it is finished, and what you wrote meanwhile stays below it.
+- When you leave an agent's page, the list of agents under the message box goes back to its first agent. Since 0.7.7 only Escape or the Up arrow did that, and any other way out left the first agents scrolled out of sight.
 
 ## 0.7.8 — 2026-12-26
 

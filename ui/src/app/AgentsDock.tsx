@@ -25,7 +25,7 @@ import { cn } from '@/lib/utils.ts'
 import { usePoolVisibility } from '@/lib/host/pool.ts'
 import { DelegatedJobs } from './pool-jobs.tsx'
 import { moveDockUnit, unitPlacement, useDockOrder, type MoveDirection } from './dock-order.ts'
-import { centeredOn, dragged, followedAgent, headsOf, leastHeight, listHeight, moreOf, ROW, rowsInView, rowTop, stepped, tallest, viewHeight, type DockShape } from './dock-rows.ts'
+import { centeredOn, dragged, fadesOf, followedAgent, headsOf, leastHeight, listHeight, ROW, rowsInView, rowTop, stepped, tallest, viewHeight, type DockShape } from './dock-rows.ts'
 import { ResizeHandle } from './Divider.tsx'
 import { AgentModelPill } from './AgentModelChoice.tsx'
 import { useAgentDrag } from './agent-drag.ts'
@@ -70,8 +70,9 @@ const BOX_INSET = 'pr-[7px] pl-4 no-pet:pl-0'
  * A new agent pops up into the list like a bubble rising, and the others make room. The list is not drawn
  * when nothing is running. It shows four agents at a time, or as many as fit the height the user drags its top edge to,
  * and the chat above gives it the room. With more, it follows the selection like a
- * camera: the selected agent glides to the middle, and the edges fade where the list goes on. Only the rows in view
- * are drawn, each at its place in the whole list, with the selected one wherever it is (`dock-rows.ts`).
+ * camera: the selected agent glides to the middle, and the edges fade where the list goes on. With no agent on the
+ * canvas it goes back to its top. Only the rows in view are drawn, each at its place in the whole list, with the
+ * selected one wherever it is (`dock-rows.ts`).
  */
 export function AgentsDock() {
   const still = useStill()
@@ -103,8 +104,7 @@ export function AgentsDock() {
   const agentsHeight = useView((view) => view.agentsHeight)
   const shape: DockShape = { durable: durable.length, others: others.length, row, tall: Math.min(agentsHeight, tallest(windowHeight)) }
   const whole = listHeight(shape)
-  /** Whether the list goes on above and below what is in view. */
-  const more = moreOf(shape, scrollTop)
+  const fades = fadesOf(shape, scrollTop)
   /** The agents now, and the ones the list has drawn before: a row of one of those that comes into view does not arrive again. */
   const present = useMemo(() => new Set(agents.map((agent) => agent.id)), [agents])
   const known = useRef<ReadonlySet<string>>(present)
@@ -137,6 +137,10 @@ export function AgentsDock() {
   useLayoutEffect(() => {
     if (followed) follow(agents.findIndex((agent) => agent.id === followed))
   }, [followed])
+  // Off the agents' pages there is no row to follow, whichever way the user left: the browser, the menu, Back.
+  useLayoutEffect(() => {
+    if (!onAgent) rest()
+  }, [onAgent])
 
   /** Selection is visible immediately; browser-defined smooth scrolling has no entry deadline. */
   const follow = (index: number) => {
@@ -145,6 +149,11 @@ export function AgentsDock() {
     const top = centeredOn(shape, index)
     element.scrollTop = top
     setScrollTop(top)
+  }
+
+  /** Takes the list back to its top, where its first agent is. */
+  const rest = () => {
+    if (list.current?.scrollTop) list.current.scrollTo({ top: 0, behavior: still ? 'auto' : 'smooth' })
   }
 
   if (agents.length === 0 && helpers.length === 0 && !pool?.jobs.length) return null
@@ -169,7 +178,8 @@ export function AgentsDock() {
     const view = useView.getState()
     if (view.previewReturn !== null || view.previewFrom !== null) endAgentPreview()
     else view.closeAgentCanvas()
-    if (useView.getState().screen !== 'agent') list.current?.scrollTo({ top: 0, behavior: still ? 'auto' : 'smooth' })
+    // Leaving an agent already takes the list to its top. With none open, the user may have scrolled it.
+    if (!onAgent) rest()
     focusInput()
   }
 
@@ -214,100 +224,104 @@ export function AgentsDock() {
         {agents.length ? (
           <div className="group/side relative">
             {whole > leastHeight(shape) ? <DockEdge shape={shape} windowHeight={windowHeight} /> : null}
+            {/* The fades at the edges say the list goes on, instead of a row cut in half. A list that goes on nowhere has no
+                fade to draw. They are on a box that does not scroll: masking the scrolling layer itself triggers stale WebKit
+                repaints, which leave rows on screen where they were before the scroll. */}
             <div
-              ref={list}
-              role="listbox"
-              aria-label="Agents working now"
-              aria-keyshortcuts="Shift+Enter"
-              title="Shift+Enter adds the selected agent to the previous agent screen"
-              aria-activedescendant={at === null ? undefined : `${id}-${agents[at]!.id}`}
-              // Reached only by Down from an empty message (011 A11). Tab passes by, so it never swaps the canvas.
-              tabIndex={-1}
-              data-agents-dock
-              data-entry-agent={at === null ? agents[0]?.id : undefined}
-              // Four rows tall, or as tall as the user dragged it, with room for the headers and the line between the groups.
-              // The fades at the edges say the list goes on, instead of a row cut in half. A list that goes on nowhere has
-              // no fade to draw.
-              className="group/dock overflow-x-hidden overflow-y-auto outline-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
               style={{
-                height: viewHeight(shape),
                 maskImage:
-                  more.above || more.below
-                    ? `linear-gradient(to bottom, ${more.above ? 'transparent' : 'black'}, black 30px, black calc(100% - 30px), ${more.below ? 'transparent' : 'black'})`
+                  fades.above || fades.below
+                    ? `linear-gradient(to bottom, ${fades.above ? 'transparent' : 'black'}, black ${fades.above}px, black calc(100% - ${fades.below}px), ${fades.below ? 'transparent' : 'black'})`
                     : undefined,
               }}
-              onScroll={measure}
-              onBlur={(event) => {
-                const next = event.relatedTarget
-                // Losing the window isn't leaving the list.
-                if (!next && !document.hasFocus()) return
-                // The Stop confirmation, an agent's model choice, or its right-click menu takes the keyboard for a moment.
-                if (useAgentControl.getState().target) return
-                if (next instanceof Element && (next.closest('[data-agent-model]') || next.closest('[data-agent-dock-menu]'))) return
-                // Only Escape or Up cancels a walk. Moving focus elsewhere keeps what the user is reading.
-                const view = useView.getState()
-                if (view.screen === 'agent' && view.openAgent && (view.previewReturn !== null || view.previewFrom !== null)) {
-                  view.openAgentCanvas(view.openAgent)
-                }
-              }}
-              onKeyDown={(event) => {
-                // Restored focus can have no selection. Never act on an unselected row.
-                if (event.key === 'Escape' || (at === null && event.key === 'ArrowUp')) backToInput()
-                else if (at === null && event.key === 'ArrowDown') select(0, 1)
-                else if (at === null) return
-                else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-                  // Up from the first agent goes back to the input, the way the list was entered.
-                  const next = stepped(at, event.key, agents.length)
-                  if (next === 'input') backToInput()
-                  else if (next !== at) select(next, event.key === 'ArrowDown' ? 1 : -1)
-                } else if (event.key === 'Enter' && event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
-                  addPreviewToGrid(agents[at]!.id)
-                } else if (event.key === 'Enter') enter(at)
-                else if (event.key === 'x' && !event.metaKey && !event.ctrlKey && !event.altKey) stop(agents[at]!)
-                else if (event.key === 'i' && !event.metaKey && !event.ctrlKey && !event.altKey) agentControls.interrupt(agents[at]!.id)
-                else return
-                event.preventDefault()
-              }}
             >
-              {/* The whole list's height, with each piece at its own place in it, so rows out of view need not be drawn. */}
-              <div className="relative" style={{ height: whole }}>
-                <AnimatePresence initial={false} custom={present}>
-                  {/* The agents that come and go start under their count, and under a line when durable Hobkins sit above. */}
-                  {heads.line === null ? null : <GroupLine key="line" still={still} top={heads.line} whole={whole} />}
-                  {heads.head === null ? null : <OthersHead key="head:others" still={still} top={heads.head} whole={whole} count={othersCount(counts)} needYou={counts.needYou} />}
-                  {rowsInView(shape, scrollTop, at).map((index) => {
-                    const agent = agents[index]!
-                    const partner = partners.get(agent.id)
-                    const partnerTitles = partner ? namesOf(partner.map((other) => agents.find((each) => each.id === other)?.title ?? 'another agent')) : null
-                    const grid = partner ? gridOf(grids, agent.id) : null
-                    const above = index > 0 ? agents[index - 1]! : null
-                    const below = index + 1 < agents.length ? agents[index + 1]! : null
-                    const sameGroup = (other: RunningAgent | null) => other !== null && Boolean(other.durable) === Boolean(agent.durable)
-                    const gridAbove = grid !== null && sameGroup(above) && inGrid(grid, above!.id)
-                    const gridBelow = grid !== null && sameGroup(below) && inGrid(grid, below!.id)
-                    return (
-                      <AgentRow
-                        key={agent.id}
-                        agent={agent}
-                        top={rowTop(shape, index)}
-                        whole={whole}
-                        known={known}
-                        selected={index === at}
-                        beside={index !== at && shownGrid !== null && inGrid(shownGrid, agent.id)}
-                        grid={grid}
-                        gridAbove={gridAbove}
-                        gridBelow={gridBelow}
-                        partnerTitles={partnerTitles}
-                        still={still}
-                        listId={id}
-                        list={list}
-                        faceBeside={drawsPet}
-                        openAgentCanvas={openAgentCanvas}
-                        onContextMenu={openContextMenu}
-                      />
-                    )
-                  })}
-                </AnimatePresence>
+              <div
+                ref={list}
+                role="listbox"
+                aria-label="Agents working now"
+                aria-keyshortcuts="Shift+Enter"
+                title="Shift+Enter adds the selected agent to the previous agent screen"
+                aria-activedescendant={at === null ? undefined : `${id}-${agents[at]!.id}`}
+                // Reached only by Down from an empty message (011 A11). Tab passes by, so it never swaps the canvas.
+                tabIndex={-1}
+                data-agents-dock
+                data-entry-agent={at === null ? agents[0]?.id : undefined}
+                // Four rows tall, or as tall as the user dragged it, with room for the headers and the line between the groups.
+                className="group/dock overflow-x-hidden overflow-y-auto outline-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                style={{ height: viewHeight(shape) }}
+                onScroll={measure}
+                onBlur={(event) => {
+                  const next = event.relatedTarget
+                  // Losing the window isn't leaving the list.
+                  if (!next && !document.hasFocus()) return
+                  // The Stop confirmation, an agent's model choice, or its right-click menu takes the keyboard for a moment.
+                  if (useAgentControl.getState().target) return
+                  if (next instanceof Element && (next.closest('[data-agent-model]') || next.closest('[data-agent-dock-menu]'))) return
+                  // Only Escape or Up cancels a walk. Moving focus elsewhere keeps what the user is reading.
+                  const view = useView.getState()
+                  if (view.screen === 'agent' && view.openAgent && (view.previewReturn !== null || view.previewFrom !== null)) {
+                    view.openAgentCanvas(view.openAgent)
+                  }
+                }}
+                onKeyDown={(event) => {
+                  // Restored focus can have no selection. Never act on an unselected row.
+                  if (event.key === 'Escape' || (at === null && event.key === 'ArrowUp')) backToInput()
+                  else if (at === null && event.key === 'ArrowDown') select(0, 1)
+                  else if (at === null) return
+                  else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                    // Up from the first agent goes back to the input, the way the list was entered.
+                    const next = stepped(at, event.key, agents.length)
+                    if (next === 'input') backToInput()
+                    else if (next !== at) select(next, event.key === 'ArrowDown' ? 1 : -1)
+                  } else if (event.key === 'Enter' && event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
+                    addPreviewToGrid(agents[at]!.id)
+                  } else if (event.key === 'Enter') enter(at)
+                  else if (event.key === 'x' && !event.metaKey && !event.ctrlKey && !event.altKey) stop(agents[at]!)
+                  else if (event.key === 'i' && !event.metaKey && !event.ctrlKey && !event.altKey) agentControls.interrupt(agents[at]!.id)
+                  else return
+                  event.preventDefault()
+                }}
+              >
+                {/* The whole list's height, with each piece at its own place in it, so rows out of view need not be drawn. */}
+                <div className="relative" style={{ height: whole }}>
+                  <AnimatePresence initial={false} custom={present}>
+                    {/* The agents that come and go start under their count, and under a line when durable Hobkins sit above. */}
+                    {heads.line === null ? null : <GroupLine key="line" still={still} top={heads.line} whole={whole} />}
+                    {heads.head === null ? null : <OthersHead key="head:others" still={still} top={heads.head} whole={whole} count={othersCount(counts)} needYou={counts.needYou} />}
+                    {rowsInView(shape, scrollTop, at).map((index) => {
+                      const agent = agents[index]!
+                      const partner = partners.get(agent.id)
+                      const partnerTitles = partner ? namesOf(partner.map((other) => agents.find((each) => each.id === other)?.title ?? 'another agent')) : null
+                      const grid = partner ? gridOf(grids, agent.id) : null
+                      const above = index > 0 ? agents[index - 1]! : null
+                      const below = index + 1 < agents.length ? agents[index + 1]! : null
+                      const sameGroup = (other: RunningAgent | null) => other !== null && Boolean(other.durable) === Boolean(agent.durable)
+                      const gridAbove = grid !== null && sameGroup(above) && inGrid(grid, above!.id)
+                      const gridBelow = grid !== null && sameGroup(below) && inGrid(grid, below!.id)
+                      return (
+                        <AgentRow
+                          key={agent.id}
+                          agent={agent}
+                          top={rowTop(shape, index)}
+                          whole={whole}
+                          known={known}
+                          selected={index === at}
+                          beside={index !== at && shownGrid !== null && inGrid(shownGrid, agent.id)}
+                          grid={grid}
+                          gridAbove={gridAbove}
+                          gridBelow={gridBelow}
+                          partnerTitles={partnerTitles}
+                          still={still}
+                          listId={id}
+                          list={list}
+                          faceBeside={drawsPet}
+                          openAgentCanvas={openAgentCanvas}
+                          onContextMenu={openContextMenu}
+                        />
+                      )
+                    })}
+                  </AnimatePresence>
+                </div>
               </div>
             </div>
             <AgentDockContextMenu

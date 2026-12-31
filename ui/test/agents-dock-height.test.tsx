@@ -20,14 +20,14 @@ const { useView } = await import('../src/app/view-store.ts')
 const { useSettings } = await import('../src/features/settings/store.ts')
 const { runningAgents } = await import('../src/app/running-agents.ts')
 const { AgentsDock } = await import('../src/app/AgentsDock.tsx')
-const { leastHeight, listHeight, ROW } = await import('../src/app/dock-rows.ts')
+const { centeredOn, leastHeight, listHeight, ROW } = await import('../src/app/dock-rows.ts')
 const initial = useView.getState()
 const agents = useSettings.getState().agents
 
 beforeEach(() => {
   handle = null
   win.innerHeight = 900
-  useView.setState(initial)
+  useView.setState({ ...initial, screen: 'home', trail: [] })
   useSettings.setState({ agents: 100 })
 })
 after(() => {
@@ -37,12 +37,14 @@ after(() => {
   else Reflect.deleteProperty(globalThis, 'window')
 })
 
-/** The dock with every sample agent at work, and what the list's own style says of its height. */
+/** The dock with every sample agent at work, its height, and its list, which is at once where it is told to glide. */
 async function mountDock() {
   const page = await mountView(() => <AgentsDock />, true)
+  Object.assign(document, { querySelector: () => null })
   const list = page.container.querySelector('[data-agents-dock]')!
-  Object.assign(list, { scrollTo() {} })
-  return { ...page, height: () => handle!['aria-valuenow'] }
+  const glides: number[] = []
+  Object.assign(list, { scrollTo: ({ top }: { top: number }) => glides.push(list.scrollTop = top) })
+  return { ...page, list, glides, height: () => handle!['aria-valuenow'] }
 }
 const shape = () => ({ durable: runningAgents().filter((agent) => agent.durable).length, others: runningAgents().filter((agent) => !agent.durable).length, row: ROW, tall: 0 })
 
@@ -111,8 +113,7 @@ test('a shorter window takes the list down with it, and the height comes back wi
     await page.change(() => handle!.onPointerMove({ clientY: 900 }))
     await page.change(() => handle!.onPointerUp({}))
     assert.equal(page.height(), 800, 'the handle follows the drag past the last row')
-    const list = page.container.querySelector('[data-agents-dock]')!
-    assert.equal(Reflect.get(list.style, 'height'), '800px', 'the list itself takes the full height')
+    assert.equal(Reflect.get(page.list.style, 'height'), '800px', 'the list itself takes the full height')
     await page.change(() => handle!.onPointerDown({ clientY: 1060 }))
     await page.change(() => handle!.onPointerMove({ clientY: 1100 }))
     assert.equal(page.height(), 760, 'dragging back starts at the handle, not the last row')
@@ -125,5 +126,58 @@ test('with no more agents than its four rows show, the list has no edge to drag'
   try {
     assert.ok(runningAgents().length > 0)
     assert.equal(handle, null)
+  } finally { await page.unmount() }
+})
+
+test('leaving an agent takes the list back to its top once, whichever way the user leaves', async () => {
+  const view = () => useView.getState()
+  const last = runningAgents().length - 1
+  const ways: Record<string, (list: { press(key: string): void }) => void> = {
+    'to the browser': () => view().openCanvasPlace(),
+    'by the menu': () => view().openMenuScreen('reports'),
+    'with Back': () => view().back(),
+    'to Settings': () => view().toggleSettings(),
+    'with Escape': (list) => list.press('Escape'),
+  }
+  for (const [way, leave] of Object.entries(ways)) {
+    useView.setState({ ...initial, screen: 'home', trail: [] })
+    const page = await mountDock()
+    try {
+      await page.change(() => view().openAgentCanvas(runningAgents()[last]!.id))
+      assert.ok(page.list.scrollTop > 0)
+      assert.equal(page.list.scrollTop, centeredOn(shape(), last), 'the list follows the agent on the canvas')
+      await page.change(() => leave(page.list))
+      assert.notEqual(view().screen, 'agent')
+      assert.deepEqual([page.list.scrollTop, page.glides], [0, [0]], `left ${way}`)
+    } finally { await page.unmount() }
+  }
+})
+
+test('with no agent open the list stays where the user scrolled it, until Escape takes them back to the input', async () => {
+  const page = await mountDock()
+  try {
+    page.list.scrollTop = 60
+    await page.change(() => useView.getState().openMenuScreen('reports'))
+    await page.change(() => useView.getState().openCanvasPlace())
+    assert.equal(page.list.scrollTop, 60)
+    await page.change(() => page.list.press('Escape'))
+    assert.equal(page.list.scrollTop, 0)
+  } finally { await page.unmount() }
+})
+
+test('from one agent to another the list goes straight there, and it stays put when the one being read finishes', async () => {
+  const page = await mountDock()
+  const last = runningAgents().length - 1
+  const open = (index: number) => page.change(() => useView.getState().openAgentCanvas(runningAgents()[index]!.id))
+  try {
+    await open(last)
+    await open(last - 1)
+    assert.equal(page.list.scrollTop, centeredOn(shape(), last - 1))
+    await open(last)
+    const read = page.list.scrollTop
+    await page.change(() => useSettings.setState({ agents: last }))
+    assert.equal(runningAgents().length, last, 'the agent on the canvas left the list')
+    assert.equal(page.list.scrollTop, read)
+    assert.deepEqual(page.glides, [])
   } finally { await page.unmount() }
 })

@@ -70,19 +70,20 @@ export function viewHeight(shape: DockShape): number {
 
 /** A list scrolled to within this many pixels of an end is at that end. */
 const AT_END = 2
+/** The most an edge fades, in pixels. */
+const FADE = 30
 
 /**
- * Whether the list goes on above and below what is in view, which is where its edges fade. From the list's own sizes,
- * never the page's: a row still arriving or leaving is drawn past the list's end for a moment, and is not more list.
+ * How many pixels fade at the list's top and bottom edges, where it goes on past what is in view. An edge fades no more
+ * than the list goes on past it, so a list a few pixels off its top does not hide its first agent. From the list's own
+ * sizes, never the page's: a row still arriving or leaving is drawn past the list's end for a moment, and is not more list.
  */
-export function moreOf(shape: DockShape, scrollTop: number): { above: boolean; below: boolean } {
+export function fadesOf(shape: DockShape, scrollTop: number): { above: number; below: number } {
   // A list that grew while it was scrolled has less left to scroll, before the page says how far it is scrolled now.
   const left = listHeight(shape) - viewHeight(shape)
+  const fade = (past: number) => (past > AT_END ? Math.min(past, FADE) : 0)
 
-  return {
-    above: Math.min(scrollTop, left) > AT_END,
-    below: scrollTop < left - AT_END,
-  }
+  return { above: fade(Math.min(scrollTop, left)), below: fade(left - scrollTop) }
 }
 
 /** The scroll that puts row `index` in the middle of the view, within the list's ends. */
