@@ -1,8 +1,7 @@
 import { useEffect, type CSSProperties } from 'react'
 import { Brain, History, Moon, Settings2, Sun } from 'lucide-react'
 import { Mark } from '@/components/Mark.tsx'
-import { MARK_BOX, PET_FOOT_Y, PET_TOP, isPet } from '@/avatar/pets.ts'
-import { usePetChoice } from '@/avatar/use-pet.ts'
+import { MARK_BOX, PET_FOOT_Y, PET_TOP } from '@/avatar/pets.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
 import { cn } from '@/lib/utils.ts'
@@ -25,10 +24,10 @@ const round = (on = false) =>
 const CAP_EM = 0.7
 
 /**
- * The mark's box that draws this pet, from its top to its feet, as tall as the H, in em of the name's size. A custom
- * pet is measured as Ears, whose part it reshapes.
+ * The mark's box, in em of the name's size, that makes the pet's body and feet as tall as the H. Ears and the other
+ * parts on top rise above it: counted in the height, their thin tips make the pet read small.
  */
-const markSize = (pet: string) => `${(CAP_EM * MARK_BOX.size) / (PET_FOOT_Y - PET_TOP[isPet(pet) ? pet : 'ears'])}em`
+const MARK_EM = (CAP_EM * MARK_BOX.size) / (PET_FOOT_Y - PET_TOP.round)
 
 /** The box goes a little below the feet. This share of its height brings them down to its bottom edge. */
 const FOOT_GAP = `${((MARK_BOX.y + MARK_BOX.size - PET_FOOT_Y) * 100) / MARK_BOX.size}%`
@@ -39,7 +38,6 @@ const FOOT_GAP = `${((MARK_BOX.y + MARK_BOX.size - PET_FOOT_Y) * 100) / MARK_BOX
  */
 export function ChatHeader() {
   const theme = useTheme()
-  const pet = usePetChoice()
   const historyOpen = useView((view) => view.veil === 'history')
   const openVeil = useView((view) => view.openVeil)
   const closeVeil = useView((view) => view.closeVeil)
@@ -61,10 +59,10 @@ export function ChatHeader() {
       {/* The first column keeps clear of the traffic lights, so a narrow chat moves the wordmark right, never under them. */}
       <div data-tauri-drag-region className="min-w-[calc(var(--titlebar-inset,16px)-28px)] self-stretch" />
       <div data-tauri-drag-region="deep" className="flex items-baseline gap-2">
-        {/* The pet is the H's height and stands on the name's baseline. The margin keeps its box from pushing the name off center. */}
+        {/* The pet's body is the H's height and it stands on the name's baseline. The margin keeps its box from pushing the name off center. */}
         <span
           className="-mt-1.5 flex text-[19px] empty:hidden [&>svg]:size-(--pet)"
-          style={{ '--pet': markSize(pet), transform: `translateY(${FOOT_GAP})` } as CSSProperties}
+          style={{ '--pet': `${MARK_EM}em`, transform: `translateY(${FOOT_GAP})` } as CSSProperties}
         >
           <Mark />
         </span>
