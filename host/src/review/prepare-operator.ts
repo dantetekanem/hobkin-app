@@ -5,7 +5,8 @@ import type { Reviews } from './reviews.ts'
 import type { Started } from './agent-prompt.ts'
 
 type Op = 'prepare' | 'refresh' | 'stop' | 'make-stack'
-type Request = { op: Op; id: string; preview: boolean; head?: string }
+/** `quiet` says the caller must not cause a question. Only a rebuild has it, and a host too old to know it refuses the request. */
+type Request = { op: Op; id: string; preview: boolean; head?: string; quiet?: true }
 interface Seat { home: string; dataRoot: string; epoch: string }
 interface Options {
   capture: () => Seat | null
@@ -17,10 +18,14 @@ function valid(value: unknown): value is Request {
   if (!value || typeof value !== 'object') return false
   const r = value as Request
   const target = typeof r.id === 'string' && targetOfReviewId(r.id)
-  return !!target && reviewIdOf(target) === r.id && ['prepare','refresh','stop','make-stack'].includes(r.op) && typeof r.preview === 'boolean' && (r.head === undefined || typeof r.head === 'string' && /^[a-f0-9]{40}$/.test(r.head)) && Object.keys(r).every(key => ['op','id','preview','head'].includes(key))
+  return !!target && reviewIdOf(target) === r.id && ['prepare','refresh','stop','make-stack'].includes(r.op) && typeof r.preview === 'boolean' && (r.head === undefined || typeof r.head === 'string' && /^[a-f0-9]{40}$/.test(r.head)) && (r.quiet === undefined || r.quiet === true && r.op === 'refresh' && !r.preview) && Object.keys(r).every(key => ['op','id','preview','head','quiet'].includes(key))
 }
 
-/** The CLI can ask for approval, never answer it. An exact native operation is dispatched once. */
+/**
+ * The CLI can ask for approval, never answer it. An exact native operation is dispatched once. A rebuild asks nothing:
+ * it changes no verdict and merges nothing, and the user wants it done, not asked about. Its commit, range and
+ * generation are still checked, and a review already under way is refused.
+ */
 export function reviewPreparationOperator(options: Options) {
   const pending = new Set<string>()
   return async (request: Request, seat: Seat, signal: AbortSignal) => {
@@ -47,10 +52,12 @@ export function reviewPreparationOperator(options: Options) {
         guard()
       }
       guard()
-      if (preview) return {...facts,status:'preview',approvalRequired:true,waiting:target.waiting,stale:target.stale,startedAt:target.status.startedAt??target.status.assessment?.startedAt??null,error:target.status.error??target.status.assessment?.error??null, assessment:target.status.assessment&&{state:target.status.assessment.state,steps:target.status.assessment.steps,log:target.status.assessment.log?.slice(-20).map(line=>({...line,text:line.text.slice(0,500)}))}}
-      if (!options.confirm) throw Error('Open the live Mac app for independent native approval.')
-      const effect = op === 'refresh' ? 'Rebuild (including a full review cost even when nothing changed)' : op === 'make-stack' ? 'Start a max-tier agent to split the change' : op === 'stop' ? 'Stop this exact preparation generation' : 'Review now'
-      if (!await options.confirm(`${effect}\nReview: ${id}\nCommit: ${head}\nBase: ${base ?? 'unknown'}`,signal)) throw Error('Review operation cancelled; nothing was dispatched.')
+      if (preview) return {...facts,status:'preview',approvalRequired:op !== 'refresh',waiting:target.waiting,stale:target.stale,startedAt:target.status.startedAt??target.status.assessment?.startedAt??null,error:target.status.error??target.status.assessment?.error??null, assessment:target.status.assessment&&{state:target.status.assessment.state,steps:target.status.assessment.steps,log:target.status.assessment.log?.slice(-20).map(line=>({...line,text:line.text.slice(0,500)}))}}
+      if (op !== 'refresh') {
+        if (!options.confirm) throw Error('Open the live Mac app for independent native approval.')
+        const effect = op === 'make-stack' ? 'Start a max-tier agent to split the change' : op === 'stop' ? 'Stop this exact preparation generation' : 'Review now'
+        if (!await options.confirm(`${effect}\nReview: ${id}\nCommit: ${head}\nBase: ${base ?? 'unknown'}`,signal)) throw Error('Review operation cancelled; nothing was dispatched.')
+      }
       await recheck()
       if (op === 'make-stack') {
         const result = await options.stack(id,head,base,recheck,guard)

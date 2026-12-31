@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- An agent that rebuilds a review no longer asks you first. Each rebuild used to open its own question, so a batch of twelve asked twelve times, and Escape only brought up the next one.
 - YOLO mode gets a project ready by itself. While Work mode runs, Hobkin runs the project's own tests on the default branch and goes by what they say, so nothing hangs on an agent's word any more. It tries out the way back too. A project where both work and that deploys nothing is ready at once.
 - YOLO mode raises its own ratings. Hobkin files the next improvement of each project from what holds it down: tests that fail, then a model that breaks, then the score its reviews keep marking low. It files one at a time and three a day at most, and your no ends that kind for good. This work starts among the first on its project, however much is open there. It merges by its rating while the project is still getting ready, and becomes a pull request only when what is left is yours to decide.
 - A change that rates too low, or whose tests fail, goes back to its own agent with what the review said would raise it, twice at most. Before, it waited for you.
