@@ -240,51 +240,88 @@ export function reviewOpening(review: Review, plan: Reading, assessment?: Change
   return candidates.sort((a, b) => b.priority - a.priority)[0] ?? null
 }
 
-/** Resolve on the original, unfolded snapshot. Reserve one distinct, host-linked example for each
- * additional decision. An older assessment can explain a named case without inventing a source rule.
- * Ranking never establishes execution or changes which findings the decision must consider. */
+/** Maximum total stops in the guided walk, including the opening Decision brief (1 + 14 walk steps). */
+export const MAX_GUIDE_STEPS = 15
+const MAX_GUIDE_WALK = MAX_GUIDE_STEPS - 1
+
+/** Resolve on the original, unfolded snapshot. Assessed reviews walk their units in narrative order,
+ * capped at MAX_GUIDE_STEPS total stops (prioritizing high risks, then the primary request match,
+ * then units with grounded lessons, then mid, then safe). Unassessed host-only scans stay short
+ * (opening + primary) until Change Review units arrive. Grounded WalkLessons attach optionally
+ * without dropping units that lack a direct static test match. */
 export function guideOf(review: Review) {
   const main = mainDetail(review)
   if (main == null) return null
-  const guide = new Map<string, WalkLesson | null>([[main, null]])
-  if (review.nodes.length > 8_000 || review.edges.length > 32_000) return guide
-  const targets = new Map<string, Set<string>>()
-  for (const edge of review.edges) {
-    if (edge.certainty !== 'host' || edge.kind !== 'exercises') continue
-    if (!targets.has(edge.from)) targets.set(edge.from, new Set())
-    targets.get(edge.from)!.add(edge.to)
+  const unitSteps = review.story.filter((step) => step.kind === 'walk' && Boolean(step.unit))
+  const restStep = review.story.find((step) => step.kind === 'walk' && step.id === 'rest')
+  const lessons = new Map<string, WalkLesson>()
+  if (review.nodes.length <= 8_000 && review.edges.length <= 32_000) {
+    const targets = new Map<string, Set<string>>()
+    for (const edge of review.edges) {
+      if (edge.certainty !== 'host' || edge.kind !== 'exercises') continue
+      if (!targets.has(edge.from)) targets.set(edge.from, new Set())
+      targets.get(edge.from)!.add(edge.to)
+    }
+    if (review.observations?.length || targets.size) {
+      const plan = defense(review, review.story, null)
+      const examples = plan.cases.filter(row => !/\.(?:[cm]?[jt]sx?|rb|rs)$/.test(row.node.title))
+        .map(row => ({ row, words: topicTerms(row.node.title), targets: targets.get(row.node.id) }))
+      const request = terms(review.change.title + ' ' + (purpose(review.change.description) ?? ''))
+      const used = new Set<string>()
+      const selected = new Set(plan.after.map(row => row.node.id))
+      const recorded = new Set(review.observations?.map(row => row.node))
+      const primary = review.story.find(step => step.id === main)!
+      for (const step of [primary, ...unitSteps.filter(step => step !== primary)]) {
+        if (step.kind !== 'walk') continue
+        const first = step === primary
+        const source = step.focus.some(id => selected.has(id))
+        const heading = topicTerms(step.title)
+        if (!source && (!step.text || step.focus.some(id => recorded.has(id)) || !heading.some(word => request.has(word)))) continue
+        const subject = terms([step.title, plainSentences(step.text)[0], ...step.focus.map(id => plan.nodes.get(id)?.title)].join(' '))
+        const linked = examples.find(example => !used.has(example.row.node.id) &&
+          step.focus.some(id => example.targets?.has(id)) && example.words.some(word => heading.includes(word)) &&
+          example.words.filter(word => subject.has(word)).length >= 2)
+        if (!linked && !(first && source)) continue
+        // Only the primary decision may suggest a test without a mapped path. It is labeled accordingly.
+        const example = linked?.row ?? examples.find(({ row, words }) =>
+          row.observations.length && words.filter(word => request.has(word)).length >= 2)?.row
+        const rows = source ? step.focus.flatMap(id => plan.facts.get(id) ?? []) : []
+        const now = rows.filter(row => row.side === 'added')
+        const paired = rows.find(row => row.side === 'deleted' && now.some(other => other.node === row.node))
+        // A rule removed from another site in the same unit is an example, never presented as a caller.
+        const earlier = paired ? { node: plan.nodes.get(paired.node)!, fact: paired }
+          : source ? plan.before.find(row => step.unit && row.node.unit === step.unit) : undefined
+        if (example) used.add(example.node.id)
+        lessons.set(step.id, { earlier, now, example, mapped: !!linked })
+      }
+    }
   }
-  if (!review.observations?.length && !targets.size) return guide
-  const plan = defense(review, review.story, null)
-  const examples = plan.cases.filter(row => !/\.(?:[cm]?[jt]sx?|rb|rs)$/.test(row.node.title))
-    .map(row => ({ row, words: topicTerms(row.node.title), targets: targets.get(row.node.id) }))
-  const request = terms(review.change.title + ' ' + (purpose(review.change.description) ?? ''))
-  const used = new Set<string>()
-  const selected = new Set(plan.after.map(row => row.node.id))
-  const recorded = new Set(review.observations?.map(row => row.node))
-  const primary = review.story.find(step => step.id === main)!
-  for (const step of [primary, ...review.story.filter(step => step !== primary && step.unit)]) {
-    if (step.kind !== 'walk') continue
-    const first = step === primary
-    const source = step.focus.some(id => selected.has(id))
-    const heading = topicTerms(step.title)
-    if (!source && (!step.text || step.focus.some(id => recorded.has(id)) || !heading.some(word => request.has(word)))) continue
-    const subject = terms([step.title, plainSentences(step.text)[0], ...step.focus.map(id => plan.nodes.get(id)?.title)].join(' '))
-    const linked = examples.find(example => !used.has(example.row.node.id) &&
-      step.focus.some(id => example.targets?.has(id)) && example.words.some(word => heading.includes(word)) &&
-      example.words.filter(word => subject.has(word)).length >= 2)
-    if (!linked && !(first && source)) continue
-    // Only the primary decision may suggest a test without a mapped path. It is labeled accordingly.
-    const example = linked?.row ?? examples.find(({ row, words }) =>
-      row.observations.length && words.filter(word => request.has(word)).length >= 2)?.row
-    const rows = source ? step.focus.flatMap(id => plan.facts.get(id) ?? []) : []
-    const now = rows.filter(row => row.side === 'added')
-    const paired = rows.find(row => row.side === 'deleted' && now.some(other => other.node === row.node))
-    // A rule removed from another site in the same unit is an example, never presented as a caller.
-    const earlier = paired ? { node: plan.nodes.get(paired.node)!, fact: paired }
-      : source ? plan.before.find(row => step.unit && row.node.unit === step.unit) : undefined
-    if (example) used.add(example.node.id)
-    guide.set(step.id, { earlier, now, example, mapped: !!linked })
+  if (!unitSteps.length) {
+    return new Map<string, WalkLesson | null>([[main, lessons.get(main) ?? null]])
   }
+  const unitLimit = restStep ? MAX_GUIDE_WALK - 1 : MAX_GUIDE_WALK
+  let chosen: StoryStep[]
+  if (unitSteps.length <= unitLimit) {
+    chosen = unitSteps
+  } else {
+    const rankOf = (step: StoryStep) => {
+      if (step.level === 'high') return 0
+      if (step.id === main) return 1
+      if (lessons.has(step.id)) return 2
+      if (step.level === 'mid') return 3
+      return 4
+    }
+    const picked = new Set(
+      unitSteps
+        .map((step, index) => ({ step, index, rank: rankOf(step) }))
+        .sort((a, b) => a.rank - b.rank || a.index - b.index)
+        .slice(0, unitLimit)
+        .map(({ step }) => step.id),
+    )
+    chosen = unitSteps.filter((step) => picked.has(step.id))
+  }
+  const guide = new Map<string, WalkLesson | null>()
+  for (const step of chosen) guide.set(step.id, lessons.get(step.id) ?? null)
+  if (restStep) guide.set(restStep.id, null)
   return guide
 }

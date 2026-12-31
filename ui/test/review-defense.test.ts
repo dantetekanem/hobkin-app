@@ -261,7 +261,7 @@ test('the sidebar keeps the graph example during source inspection unless a more
 
 test('implementation code keeps its own explanation, but a test or another source speaks for itself', () => {
   const { getState } = createSession(review, createReviewMemory(memoryStorage()))
-  getState().walkTo(1)
+  getState().walkTo(2)
   const { walk, story, focus } = getState()
   assert.equal(walk.steps[walk.index]?.id, 'parse')
   assert.ok(walk.lesson?.now[0]?.text.includes('deadline'))
@@ -430,25 +430,44 @@ test('the sidebar follows the guide, separates whole-review checks and keeps the
     return renderToStaticMarkup(createElement(StageProvider, { value,
       children: createElement(WhatMatters, { matters, ask: null, status, decision: null, models: [model] }) }))
   }
-  session.getState().walkTo(2)
+  session.getState().walkTo(3)
   const html = render()
-  assert.doesNotMatch(html, /Restarts the mail queue|no check of this model/)
+  assert.doesNotMatch(html, /no check of this model/)
   assert.match(html, /holds · 12 states/)
   assert.match(html, /aria-current="step"[^>]*>[^]*?A retry needs delivery authorization/)
-  assert.equal(html.match(/data-guide-stop=/g)?.length, 3)
+  assert.equal(html.match(/data-guide-stop=/g)?.length, 4)
   session.getState().setMode('roam')
   assert.doesNotMatch(render(), /data-guide-stop=/)
 })
 
+test('the sidebar shows all stops up to 15 in a multi-step guided review', () => {
+  const baseReview = receiptBoundary()
+  const manyUnits = Array.from({ length: 12 }, (_, i) => ({
+    ...baseReview.story[2]!,
+    id: `unit-${i + 1}`,
+    unit: `u${i + 1}`,
+    title: `Step ${i + 1} enforces rule ${i + 1}`,
+  }))
+  const session = createSession({ ...baseReview, story: [baseReview.story[0]!, ...manyUnits] }, createReviewMemory(memoryStorage()))
+  session.getInitialState = session.getState
+  const value = { session } as Parameters<typeof StageProvider>[0]['value']
+  const html = renderToStaticMarkup(createElement(StageProvider, { value,
+    children: createElement(WhatMatters, { matters, ask: null, status, decision: null, models: [] }) }))
+  assert.equal(html.match(/data-guide-stop=/g)?.length, 13)
+})
+
 test('graph cards teach the rule, the alternative and the expected outcome without opening source', () => {
   const session = createSession(receiptBoundary(), createReviewMemory(memoryStorage()))
+  session.getState().step(1)
+  assert.equal(session.getState().walk.steps[session.getState().walk.index]?.id, 'reset')
+  assert.equal(session.getState().walk.lesson, null)
   session.getState().step(1)
   const opening = card(session)
   assert.match(opening, /Ignoring the date/)
   assert.match(opening, /Next: A retry needs delivery authorization/)
   session.getState().step(1)
   assert.match(card(session), /Review actions/)
-  assert.equal(session.getState().walk.index, 2)
+  assert.equal(session.getState().walk.index, 3)
   session.getState().step(-1)
   assert.match(opening, /receipt.deadline/)
   assert.match(opening, /allowed/)
@@ -457,37 +476,44 @@ test('graph cards teach the rule, the alternative and the expected outcome witho
   assert.doesNotMatch(card(session, true), /Passed locally/)
 })
 
-test('a separate mapped consequence earns a stop, not the unrelated high-risk job or a model guess', () => {
-  const r = receiptBoundary()
+test('all assessed units stay in the walk while only host-verified units earn a grounded lesson', () => {
+  const baseReview = receiptBoundary()
+  const offGuide = { ...baseReview.story[1]!, id: 'caller-extra', unit: undefined, title: 'Caller chain' }
+  const r = { ...baseReview, story: [...baseReview.story, offGuide] }
   const session = createSession(r, createReviewMemory(memoryStorage()))
   const state = session.getState
   const route = () => state().walk.steps.map(step => step.id)
-  assert.deepEqual(route(), ['goal', 'parse', 'access'])
-  state().walkTo(2)
-  assert.deepEqual(state().story.seen, ['goal', 'access'])
+  assert.deepEqual(route(), ['goal', 'reset', 'parse', 'access'])
+  state().walkTo(1)
+  assert.equal(state().walk.lesson, null)
+  state().walkTo(3)
+  assert.deepEqual(state().story.seen, ['goal', 'reset', 'access'])
   assert.match(card(session), /retry_count/)
   assert.doesNotMatch(card(session), /receipt.deadline/)
   state().reach('check')
   state().back()
-  assert.equal(state().walk.index, 2)
+  assert.equal(state().walk.index, 3)
   state().step(-1)
   assert.deepEqual(state().focus, ['read'])
-  state().goTo(state().view.stepOf.reset!)
-  assert.deepEqual(route(), ['goal', 'parse', 'access'])
-  assert.equal(state().walk.detail?.id, 'reset')
+  state().goTo(state().view.stepOf['caller-extra']!)
+  assert.deepEqual(route(), ['goal', 'reset', 'parse', 'access'])
+  assert.equal(state().walk.detail?.id, 'caller-extra')
   assert.equal(state().walk.lesson, null)
   const additional = card(session)
   assert.match(additional, /Additional topic/)
   assert.doesNotMatch(additional, /Step \d+ of|data-review-explanation/)
   state().step(-1)
   assert.deepEqual(state().focus, ['read'])
-  state().step(-1)
+  state().step(-2)
   assert(showsBrief(state()))
-  assert.deepEqual(route(), ['goal', 'parse', 'access'])
+  assert.deepEqual(route(), ['goal', 'reset', 'parse', 'access'])
+  // Model-proposed edges and out-of-anchor observations never manufacture a WalkLesson.
   state().adopt({ ...r, edges: r.edges.map(edge => ({ ...edge, certainty: 'model' })) })
-  assert.deepEqual(route(), ['goal', 'parse'])
+  assert.deepEqual(route(), ['goal', 'reset', 'parse', 'access'])
+  state().walkTo(3)
+  assert.equal(state().walk.lesson, null)
   state().adopt({ ...r, observations: r.observations!.map(row => row.node === 'gate' ? { ...row, line: 200 } : row) })
-  assert.deepEqual(route(), ['goal', 'parse'])
+  assert.equal(state().walk.lesson, null)
   assert.deepEqual(primaryDecision(r, matters, status)?.evidenceTarget, { node: 'send' })
 })
 
@@ -496,14 +522,16 @@ test('an older assessment can connect separate decisions to distinct named tests
   const second = { ...r.story.at(-1)!, id: 'copy', unit: 'copy' }
   const fixture = { ...r, observations: [], story: [...r.story, second] }
   const session = createSession(fixture, createReviewMemory(memoryStorage()))
-  assert.deepEqual(session.getState().walk.steps.map(step => step.id), ['goal', 'parse', 'access'])
-  session.getState().walkTo(2)
+  assert.deepEqual(session.getState().walk.steps.map(step => step.id), ['goal', 'reset', 'parse', 'access', 'copy'])
+  session.getState().walkTo(3)
   assert.match(card(session), /second delivery requires a valid receipt/)
   assert.match(card(session), /expired receipt cannot authorize a second delivery/)
   assert.deepEqual(session.getState().walk.lesson?.now, [])
-  session.getState().walkTo(0)
+  session.getState().walkTo(4)
+  assert.equal(session.getState().walk.lesson, null, 'a test already paired with another unit is not reused')
+  session.getState().walkTo(3)
   session.getState().adopt({ ...fixture, edges: fixture.edges.slice(0, 1) })
-  assert.deepEqual(session.getState().walk.steps.map(step => step.id), ['goal', 'parse'])
+  assert.equal(session.getState().walk.lesson, null, 'removing the host exercise edge drops the lesson')
 })
 
 test('a carried explanation cannot lead with an unqualified passing sentence', () => {

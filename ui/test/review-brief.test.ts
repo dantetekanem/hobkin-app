@@ -421,7 +421,7 @@ function longReview() {
   return { ...review, nodes: [...nodes, check], story: [goal, ...steps] }
 }
 
-test('a 38-entry comparison walks from the brief to the requested implementation, never through the inventory', () => {
+test('a 38-entry comparison caps the guided walk at 15 steps, keeping high risks and the requested implementation', () => {
   const fixture = longReview()
   const memory = createReviewMemory(memoryStorage())
   const session = createSession(fixture, memory)
@@ -431,22 +431,27 @@ test('a 38-entry comparison walks from the brief to the requested implementation
     const { walk, story } = get()
     return pagerOf({ steps: walk.steps, step: walk.index, seen: story.seen, away: awayFrom(story), pending: '' })
   }
+  const expected = [goal.id, ...Array.from({ length: 13 }, (_, i) => `part${i}`), 'part20']
   assert.equal(get().view.story.length, 38, 'every ID stays addressable')
-  for (const key of ['ArrowRight', 'End', '2']) {
-    assert.ok(showsBrief(get()))
-    press(key)
-    assert.equal(get().view.story[get().story.step]?.id, 'part20', key)
-    assert.deepEqual(get().focus, ['n20'], 'unfold the actual destination')
-    assert.equal(pager().label, 'Step 2 of 2')
-    assert.equal(pager().next, false)
-    press('ArrowRight')
-    assert.deepEqual(get().story.seen, [goal.id, 'part20'])
-    assert.deepEqual([...get().seen], ['n20'])
-    assert.equal(memory.getState().of(fixture).progress?.totalSteps, 2)
-    press('ArrowLeft')
-  }
+  assert.deepEqual(get().walk.steps.map(({ id }) => id), expected)
   assert.ok(showsBrief(get()))
-  assert.deepEqual(pager().positions.map((p) => p.title), [goal.title, related.title])
+  press('ArrowRight')
+  assert.equal(get().view.story[get().story.step]?.id, 'part0')
+  assert.equal(pager().label, 'Step 2 of 15')
+  assert.equal(pager().next, true)
+  press('End')
+  assert.equal(get().view.story[get().story.step]?.id, 'part20')
+  assert.deepEqual(get().focus, ['n20'], 'unfold the actual destination')
+  assert.equal(pager().label, 'Step 15 of 15')
+  assert.equal(pager().next, false)
+  press('ArrowRight')
+  assert.deepEqual(get().story.seen, [goal.id, 'part0', 'part20'])
+  assert.deepEqual([...get().seen].sort(), ['n0', 'n20'])
+  assert.equal(memory.getState().of(fixture).progress?.totalSteps, 15)
+  press('Home')
+  assert.ok(showsBrief(get()))
+  assert.equal(pager().positions.length, 15)
+  assert.equal(pager().positions.at(-1)?.title, related.title)
 })
 
 test('the pending scan is also short and yields to the assessment without carrying its unrelated first caller', () => {
@@ -457,60 +462,66 @@ test('the pending scan is also short and yields to the assessment without carryi
   assert.deepEqual(session.getState().walk.steps.map(({ id }) => id), [goal.id, 'part20'])
   assert.deepEqual(session.getState().story.seen, [goal.id])
   session.getState().adopt(fixture)
-  session.getState().step(1)
+  assert.equal(session.getState().walk.steps.length, 15)
+  assert.ok(session.getState().walk.steps.some(({ id }) => id === 'part4'))
+  assert.equal(session.getState().walk.steps.at(-1)?.id, 'part20')
+  session.getState().walkTo(14)
   assert.deepEqual(session.getState().focus, ['n20'])
   assert.deepEqual(session.getState().story.seen, [goal.id, 'part20'])
 })
 
-test('voice and workspace commands follow the two visible stops while named links still open any original topic', () => {
+test('voice and workspace commands follow the capped guided stops while named links still open any off-guide topic', () => {
   const fixture = longReview()
   const id = `change:${fixture.change.project}:${fixture.change.item}`
   const session = createSession({ ...fixture, id }, createReviewMemory(memoryStorage()))
   const unregister = registerActiveReviewSession({ reviewId: id, session, place: 'topic', shown: shownPlaces(null) })
   const route = { kind: 'review-workspace' as const, family: 'view' as const, id, head, layer: fixture.change.item }
   const number = (number: number) => actOnReviewWorkspace(session, { ...route, op: 'number', number }, () => true)
+  const expected = [goal.id, ...Array.from({ length: 13 }, (_, i) => `part${i}`), 'part20']
   try {
-    assert.deepEqual(readActiveReviewState(id)?.stepOrder, [goal.id, 'part20'])
-    assert.equal(number(3), undefined)
-    assert.equal(number(2)?.state.step, 'part20')
-    assert.equal(readActiveReviewState(id)?.step, 2)
+    assert.deepEqual(readActiveReviewState(id)?.stepOrder, expected)
+    assert.equal(number(16), undefined)
+    assert.equal(number(15)?.state.step, 'part20')
+    assert.equal(readActiveReviewState(id)?.step, 15)
     assert.equal(number(1)?.state.step, goal.id)
-    assert.ok(applyVoiceReviewCursor({ type: 'reviewCursor', reviewId: id, step: 2 }))
+    assert.ok(applyVoiceReviewCursor({ type: 'reviewCursor', reviewId: id, step: 15 }))
     assert.deepEqual(session.getState().focus, ['n20'])
     assert.equal(actOnReviewWorkspace(session, { ...route, op: 'first' }, () => true)?.state.step, goal.id)
     assert.equal(actOnReviewWorkspace(session, { ...route, op: 'last' }, () => true)?.state.step, 'part20')
     assert.ok(applyVoiceReviewCursor({ type: 'reviewCursor', reviewId: id, stepId: 'part35' }))
-    assert.deepEqual(readActiveReviewState(id)?.stepOrder, [goal.id, 'part20'])
-    assert.equal(readActiveReviewState(id)?.totalSteps, 2)
+    assert.deepEqual(readActiveReviewState(id)?.stepOrder, expected)
+    assert.equal(readActiveReviewState(id)?.totalSteps, 15)
     assert.equal(readActiveReviewState(id)?.stepId, 'part20')
     assert.equal(session.getState().walk.detail?.id, 'part35')
     const detail = actOnReviewWorkspace(session, { ...route, op: 'step', target: 'part35' }, () => true)!.state
     assert.equal(detail.stepNumber, null)
     assert.deepEqual(detail.stepIds, ['part35'])
-    assert.equal(number(2)?.state.step, 'part20')
+    assert.equal(number(15)?.state.step, 'part20')
     assert.equal(session.getState().walk.detail, null)
     assert.deepEqual(session.getState().story.seen, [goal.id, 'part20', 'part35'])
   } finally { unregister() }
 })
 
-test('an explicit detail is a short trip back to the brief; a detour and a new assessment do not spend extra visits', () => {
+test('an explicit off-guide detail is a short trip back to the brief; a detour and a new assessment do not spend extra visits', () => {
   const fixture = longReview()
   const session = createSession(fixture, createReviewMemory(memoryStorage()))
   const get = session.getState
-  traceStep(session, get().view.stepOf.part4!)
-  assert.deepEqual(get().walk.steps.map((step) => step.id), [goal.id, 'part20'])
-  assert.equal(get().walk.detail?.id, 'part4')
+  traceStep(session, get().view.stepOf.part35!)
+  assert.equal(get().walk.steps.length, 15)
+  assert.equal(get().walk.detail?.id, 'part35')
   assert.equal(get().walk.index, 0)
   get().reach(check.id)
   get().step(-1)
   assert.ok(showsBrief(get()))
-  assert.deepEqual(get().walk.steps.map((step) => step.id), [goal.id, 'part20'])
-  assert.deepEqual(get().story.seen, [goal.id, 'part4'])
+  assert.equal(get().walk.steps.length, 15)
+  assert.deepEqual(get().story.seen, [goal.id, 'part35'])
   get().adopt({ ...fixture, story: fixture.story.filter(({ id }) => id !== 'part20') })
-  assert.deepEqual(get().walk.steps.map((step) => step.id), [goal.id, 'part4'], 'an unmatched request falls back to the high risk')
-  get().walkTo(1)
+  assert.equal(get().walk.steps.length, 15)
+  assert.ok(get().walk.steps.some(({ id }) => id === 'part4'), 'high risk stays in the capped guide')
+  assert.ok(get().walk.steps.some(({ id }) => id === 'part13'), 'the next unit fills the freed slot')
+  get().walkTo(5)
   assert.deepEqual(get().focus, ['n4'])
-  assert.deepEqual([...get().seen], ['n4'])
+  assert.deepEqual([...get().seen].sort(), ['n35', 'n4'])
 })
 
 test('nested topics remember the guide across history and resume; digits and Home restore the actual brief even with code open', () => {
@@ -519,49 +530,49 @@ test('nested topics remember the guide across history and resume; digits and Hom
   const session = createSession(fixture, memory)
   const get = session.getState
   const press = (key: string) => pressKey(get(), { key, shift: false, alt: false }, { panelKey: () => false, toggleSteps: () => {}, verdict: () => {}, proofKey: () => {} })
-  get().walkTo(1)
-  get().goTo(get().view.stepOf.part4!)
-  get().goTo(get().view.stepOf.part9!)
+  get().walkTo(14)
+  get().goTo(get().view.stepOf.part30!)
+  get().goTo(get().view.stepOf.part35!)
   get().historyBack()
-  assert.equal(get().walk.detail?.id, 'part4')
-  assert.equal(get().walk.index, 1)
+  assert.equal(get().walk.detail?.id, 'part30')
+  assert.equal(get().walk.index, 14)
   const saved = memory.getState().of(fixture).progress!
-  assert.deepEqual([saved.step, saved.currentStep, saved.totalSteps], ['part20', 2, 2])
+  assert.deepEqual([saved.step, saved.currentStep, saved.totalSteps], ['part20', 15, 15])
   const resumed = createSession(fixture, memory, get().placeNow())
   resumed.getState().back()
   assert.deepEqual(resumed.getState().focus, ['n20'])
   get().historyForward()
-  assert.equal(get().walk.detail?.id, 'part9')
-  press('2')
+  assert.equal(get().walk.detail?.id, 'part35')
+  get().walkTo(14)
   assert.equal(get().walk.detail, null)
   assert.deepEqual(get().focus, ['n20'])
-  for (const key of ['Home', '1', 'b', 'ArrowLeft']) {
+  for (const key of ['Home', 'b', 'ArrowLeft']) {
     get().walkTo(0)
-    get().goTo(get().view.stepOf.part4!)
+    get().goTo(get().view.stepOf.part35!)
     get().openCode()
     assert.ok(get().code)
     press(key)
     assert.ok(showsBrief(get()), key)
   }
-  assert.deepEqual(get().story.seen, [goal.id, 'part20', 'part4', 'part9'])
+  assert.deepEqual(get().story.seen, [goal.id, 'part20', 'part30', 'part35'])
 })
 
 test('an updated assessment anchors a topic by id and falls back to the brief if that stop disappears', () => {
   const fixture = longReview()
   const session = createSession(fixture, createReviewMemory(memoryStorage()))
   const get = session.getState
-  get().walkTo(1)
-  get().goTo(get().view.stepOf.part9!)
+  get().walkTo(14)
+  get().goTo(get().view.stepOf.part18!)
   const reordered = { ...fixture, story: [goal, ...fixture.story.slice(1).reverse()] }
   get().adopt(reordered)
-  assert.equal(get().walk.detail?.id, 'part9')
-  assert.equal(get().walk.index, 1)
+  assert.equal(get().walk.detail?.id, 'part18')
+  assert.equal(get().walk.steps[get().walk.index]?.id, 'part20')
   get().adopt({ ...reordered, story: reordered.story.filter(step => step.id !== 'part20') })
-  assert.equal(get().walk.detail?.id, 'part9')
+  assert.equal(get().walk.detail?.id, 'part18')
   assert.equal(get().walk.index, 0)
   get().back()
   assert.ok(showsBrief(get()))
-  assert.deepEqual(get().story.seen, [goal.id, 'part9'])
+  assert.deepEqual(get().story.seen, [goal.id, 'part18'])
 })
 
 test('graph from the opening and back does not mark details as read or change the chosen mode', () => {
@@ -578,7 +589,11 @@ test('graph from the opening and back does not mark details as read or change th
 
 test('ReviewBrief: every navigation edge for three details agrees with the model, including return from the opening map', () => {
   const nodes = sample.nodes.filter((node) => node.kind === 'code').slice(0, 4)
-  const story = [goal, ...nodes.slice(0, 3).map(({ id }) => ({ ...related, id: `step-${id}`, unit: id, focus: [id] }))]
+  const story = [
+    goal,
+    ...nodes.slice(0, 2).map(({ id }) => ({ ...related, id: `step-${id}`, unit: id, focus: [id] })),
+    { ...related, id: `step-${nodes[2]!.id}`, unit: undefined, focus: [nodes[2]!.id] },
+  ]
   const second = nodes[1]!
   const test = { ...check, title: 'Saved settings preserve explicit false', change: 'added' as const, supports: [],
     status: 'proves-change' as const, testContrast: { kind: 'revert' as const, symbol: 'read' } }
@@ -785,7 +800,7 @@ test('first view offers the evidence and the separate high risk without requirin
   assert.match(html, /Reward receipt/)
   assert.match(html, /Open test/)
   assert.match(html, /Walk through the change/)
-  assert.match(html, /Step 1 of 2/)
+  assert.match(html, /Step 1 of 3/)
   assert.doesNotMatch(html, /All tests pass|Safe to merge/)
   assert.equal(session.getState(), current)
   for (const visit of [() => current.reach(check.id), () => current.leave(), () => current.goTo(1), () => current.setMode('roam'), () => current.setLook('code')]) {

@@ -170,6 +170,11 @@ An unanswered question or missing test is a gap, not a high-risk event, even if 
 
 Rules grouped the nodes into units by structure. You may reshape that map with operations in `map`, applied by code in the order you give them. Code checks each one against the map and refuses one that breaks a rule below; a refused operation changes nothing. Most answers need few operations or none: leave `map` out when the map already reads well.
 
+Size the units to the complexity of the change so each unit becomes one clear step of the reviewer's walkthrough (plus the opening, the walkthrough holds at most 15 steps, so aim for at most 14 units):
+
+- Small, focused changes need 1–3 units; medium changes often need 4–8; long or complex changes may need 9–14. Never exceed 14 units when related definitions can be grouped cleanly, and do not collapse distinct behavioral changes into 1–2 oversized units just to be short.
+- When the automatic map has more than 14 units, use `merge`, `unit` and `move` to combine closely related definitions into cohesive units (keeping stand-alone parts on their own), and use `{ "op": "order", "units": [...] }` so the units walk in the clearest order for the reviewer.
+
 - `{ "op": "describe", "node", "title", "what" }`: a clearer name for a part (at most 60 characters, plain words, no backticks) and one line on what it is or does now (at most 250 characters). Either may be left out.
 - `{ "op": "move", "node", "unit" }`: put a part in another unit, after what that unit holds.
 - `{ "op": "unit", "id", "nodes", "title", "what" }`: make a new unit holding these parts, taking each from its unit: this is how a unit is split. The `id` is new, such as `g1`. `title` and `what` are optional, as in `words.units`.

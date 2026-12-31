@@ -108,6 +108,46 @@ test('a small change keeps its story: every unit a step, in the order the story 
   assert.equal(story.some((step) => step.id === 'rest'), false)
 })
 
+test('a non-large change with more than 14 units caps detailed steps at 13 plus one general step, keeping high risks first', async () => {
+  // 18 services (under the 60-file large threshold): 2 safe, 13 mid, 2 high (one critical), 1 safe.
+  const review = await reviewOf(18, docs.slice(0, 2))
+  const levels: Level[] = ['safe', 'safe', ...Array<Level>(13).fill('mid'), 'high', 'high', 'safe']
+  const { units, places } = unitsOf(levels)
+  units[16]!.critical = true
+  const story = unitStory(review, { units, places, words: null, story: STORY, buckets: [] })
+
+  const walks = story.filter((step) => step.kind === 'walk')
+  const detailed = walks.filter((step) => step.unit)
+  assert.equal(detailed.length, 13)
+  assert.equal(walks.length, 14)
+  // Both high units (u16 and critical u17) survive, plus the first 11 mid units (u3..u13), preserved in story order.
+  assert.deepEqual(detailed.map((step) => step.unit), ['u3', 'u4', 'u5', 'u6', 'u7', 'u8', 'u9', 'u10', 'u11', 'u12', 'u13', 'u16', 'u17'])
+  const rest = walks.at(-1)!
+  assert.deepEqual([rest.id, rest.title, rest.level, rest.unit], ['rest', 'The rest of the change', 'mid', undefined])
+  assert.match(rest.text, /2 more parts worth a look: Step 14 bills by the day and Step 15 bills by the day\./)
+})
+
+test('a capped change whose folded units share files with walked units still produces a general step summarizing them', async () => {
+  const review = await reviewOf(4, [])
+  const levels: Level[] = [...Array<Level>(15).fill('mid'), 'safe']
+  const { units } = unitsOf(levels)
+  const places: UnitPlace[] = levels.map((_, index) => ({
+    id: `n${index + 1}`,
+    kind: 'function',
+    path: `app/services/step${(index % 4) + 1}.rb`,
+    lines: [2, 2],
+    change: 'modified',
+  }))
+  const story = unitStory(review, { units, places, words: null, story: STORY, buckets: [] })
+  const walks = story.filter((step) => step.kind === 'walk')
+  assert.equal(walks.length, 14)
+  const rest = walks.at(-1)!
+  assert.equal(rest.id, 'rest')
+  assert.equal(rest.level, 'mid')
+  assert.match(rest.text, /2 more parts worth a look: Step 14 bills by the day and Step 15 bills by the day\./)
+  assert.match(rest.text, /1 more safe part: Step 16 bills by the day\./)
+})
+
 test('the areas of a large change no scout could read reach the window as one notice that says what was not read', async (t) => {
   const review = await reviewOf(3, [...generated, ...lockfiles])
   const target = { kind: 'change' as const, slug: 'billing', item: '7' }

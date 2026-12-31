@@ -7,6 +7,7 @@ import { awayFrom } from '../story/pager.ts'
 import { InvestigationButton, InvestigationLink } from './AskLink.tsx'
 import { draftSafetyComment, safetyDraftAction, type AskReview } from './ask.ts'
 import { briefSource, traceStep } from './brief.ts'
+import { MAX_GUIDE_STEPS } from './defense.ts'
 import { InlineCode } from './InlineCode.tsx'
 import { differentRange, safetyCheck, safetyScope, unitInvestigationScope, type PrimaryDecision } from './investigate.ts'
 import { ModelChecks } from './ModelChecks.tsx'
@@ -69,9 +70,9 @@ function BriefContents() {
   const { steps, index } = useSession(session => session.walk)
   const aside = useSession(session => awayFrom(session.story) || briefSource(session) === 'reference')
   if (steps.length < 2 || steps[0]?.kind !== 'outcome') return null
-  // Long authored walkthroughs keep their pager. Only show the decision and
-  // nearby destinations here, without renumbering or building the full list.
-  const stops = steps.length <= 5 ? steps.map((_, at) => at)
+  // Show every stop in a guided review (up to 15). Longer authored walkthroughs keep their pager
+  // and list only the decision and nearby destinations here.
+  const stops = steps.length <= MAX_GUIDE_STEPS ? steps.map((_, at) => at)
     : [0, ...[index - 1, index, index + 1].filter(at => at > 0 && at < steps.length)]
   return (
     <nav aria-label="In this brief" className="rv-guide">
