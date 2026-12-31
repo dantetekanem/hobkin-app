@@ -394,12 +394,14 @@ test('a change of tests, test helpers, and docs supplies safety and rollback evi
     exit_code: 0,
     seconds: 2,
     failed: [],
+    cases: [{ path: 'test/controllers/home_controller_test.rb', name: 'test_home_snapshot', status: 'passed' as const }],
   }
   const measured = needsFacts({ nodes: [], files, runs: [passedRun], checks: [], monitoring: true })
   assert.equal(measured.onlyTests, true)
   assert.deepEqual(measured.mayRun, ['test/controllers/notice_helper.rb'])
   assert.ok(measured.evidence?.monitoring, 'helper may run so monitoring stays active for visibility')
   assert.deepEqual(measured.evidence?.['test/controllers/home_controller_test.rb']?.criteria, ['coverage', 'proof', 'safety', 'rollback'])
+  assert.match(measured.evidence?.['test/controllers/home_controller_test.rb']?.text ?? '', /test_home_snapshot=passed/)
   assert.equal(measured.evidence?.['test/controllers/notice_helper.rb']?.uncertain, false, 'helper is not flagged unrun when named tests passed')
   const rated = capNeeds(answered({
     coverage: { score: 8, evidence: 'passed', facts: ['test/controllers/home_controller_test.rb'] },

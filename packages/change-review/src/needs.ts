@@ -165,9 +165,12 @@ export function needsFacts({ nodes, files, checks, monitoring, onlyUnread = fals
     // A file left to CI was not run at head here: its pass there, at this commit, is its result, and no uncertainty.
     const inCi = baselines.length ? undefined : passedInCi.find((passed) => passed.path === path)
     const isHelper = isTestPath(path) && !NAMED_TEST.test(path) && baselines.length === 0 && !inCi
+    const caseSummary = own?.cases?.length
+      ? ` (cases: ${own.cases.slice(0, 12).map((c) => `${c.name}=${c.status}`).join(', ')}${own.cases.length > 12 ? `, +${own.cases.length - 12} more` : ''})`
+      : ''
     const result = check ? `${modelCheckWords(check.spec, check)} Run ${check.run}`
       : run?.not_run ? `not run at head: ${run.not_run}`
-      : own?.outcome ? `${own.outcome} at head`
+      : own?.outcome ? `${own.outcome} at head${caseSummary}`
       : inCi ? `passed in CI at this commit (${inCi.job}); not run at head here`
       : isHelper ? 'test helper or fixture (not a runnable test file)'
       : baselines.length ? 'no individual file result' : 'not run at head'
