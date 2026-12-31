@@ -1691,3 +1691,22 @@ test('with no model for scouts a large change is read by the Reviewer alone, and
   assert.equal(reviewed!.scouts, undefined)
   assert.equal(existsSync(join(out, 'scouts.json')), false)
 })
+
+test('a repository with no local test runner falls back to hosted CI checks when complete CI passed at head', async (t) => {
+  const { repo, base, head, out } = repoOf(
+    t,
+    { 'Cargo.toml': '[package]\nname = "api"\n', 'src/total.js': 'export function total(a, b) {\n  return a + b\n}\n', 'test/total.test.js': 'export {}\n' },
+    { 'src/total.js': 'export function total(a, b) {\n  return Math.round(a + b)\n}\n' },
+  )
+  const scan = scanOf()
+
+  const passed = await reviewChange({ cwd: repo, base, head, out, clock: steadyClock(), scan: scanning(scan), hostedChecks: jobRanTotal(head, 'success') })
+  assert.equal(passed.graph.checks, 'hosted')
+  assert.equal(passed.graph.nodes.find((node) => node.id === 'n1')!.facts.proof.value, 'ci-passed')
+  assert.equal(assessTestEvidence(passed.graph).why, null)
+
+  // Pending or missing hosted CI still refuses without a local runbook.
+  const pending = await reviewChange({ cwd: repo, base, head, out: `${out}-pending`, clock: steadyClock(), scan: scanning(scan), hostedChecks: jobRanTotal(head, null) })
+  assert.equal(pending.graph.checks, undefined)
+  assert.match(assessTestEvidence(pending.graph).why ?? '', /no way to run this repository's tests was found/)
+})

@@ -212,3 +212,65 @@ test('ambiguous host merge failure reconciles authoritative PR state once so a m
   assert.deepEqual(await yoloPass(h.root, { now: NOW + 60000, gh: second.host.gh, handOff: () => {} }), []);
   assert.equal(second.host.merges().length, 1);
 });
+
+test('a repository with no hosted CI and a local test runner admits and merges a clean zero-check PR safely, and blocks again once workflows or required checks appear', async t => {
+  const { mkdirSync, writeFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const h = workspace(t);
+  makeReady(h);
+  setYoloRules(h.root, 'api', { mergePulls: true });
+
+  // Give the repo a local test runner (Rails layout) committed on main and NO .github/workflows.
+  mkdirSync(join(h.checkouts.api, 'bin'), { recursive: true });
+  mkdirSync(join(h.checkouts.api, 'test'), { recursive: true });
+  writeFileSync(join(h.checkouts.api, 'bin', 'rails'), '#!/bin/sh\n');
+  writeFileSync(join(h.checkouts.api, 'test', 'test_helper.rb'), '');
+  git(h.checkouts.api, 'add', 'bin/rails', 'test/test_helper.rb');
+  git(h.checkouts.api, 'commit', '-q', '-m', 'Add local rails test runner');
+
+  const branch = 'hobkin/fix-no-ci-pr';
+  branched(h.checkouts.api, branch);
+  const head = git(h.checkouts.api, 'rev-parse', branch);
+  const base = git(h.checkouts.api, 'merge-base', 'main', head);
+  const host = codeHost({ number: 226, branch, head, baseRefOid: git(h.checkouts.api, 'rev-parse', 'main') });
+  host.view.statusCheckRollup = [];
+  host.protection = [];
+  host.rules = [];
+  host.required = [];
+  host.checksError = Object.assign(Error('Command failed'), { code: 1, stdout: '', stderr: `no checks reported on the '${branch}' branch` });
+
+  const { id } = fileItem(h.root, 'api', { key: 'fix-no-ci-pr', kind: 'fix', title: 'Fix no-CI PR', brief: 'Small fix.' }, NOW);
+  updateItem(h.root, 'api', id, { state: 'pr', pr: host.url, branch, proof: 'Rails tests pass.' }, NOW);
+  await surveyUnmerged(h.root, { now: NOW, gh: host.gh, reviews: `${h.base}/no-reviews` });
+
+  // Before rating, YOLO admits reviewHead instead of blocking on "has no checks at this commit".
+  const unrated = whyOf(h, { id });
+  assert.equal(unrated.reviewHead, head);
+  assert.equal(unrated.turn, 'hobkin');
+
+  // Once rated cleanly, YOLO merges the PR after confirming rules.names === [] and CLEAN.
+  recordGrades(h.root, 'api', id, { base, kind: 'bug-fix', head, scores: scored() }, NOW);
+  const reports = await yoloPass(h.root, { now: NOW, gh: host.gh, handOff: () => {} });
+  assert.equal(reports.length, 1);
+  assert.equal(host.merges().length, 1);
+  assert.equal(readItems(h.root, 'api').find(item => item.id === id).state, 'merged');
+
+  // Adding a GitHub workflow on main immediately re-enables the hosted CI requirement.
+  mkdirSync(join(h.checkouts.api, '.github', 'workflows'), { recursive: true });
+  writeFileSync(join(h.checkouts.api, '.github', 'workflows', 'ci.yml'), 'name: CI\n');
+  git(h.checkouts.api, 'add', '.github/workflows/ci.yml');
+  git(h.checkouts.api, 'commit', '-q', '-m', 'Add CI workflow');
+  const branch2 = 'hobkin/fix-with-ci-pr';
+  branched(h.checkouts.api, branch2);
+  const head2 = git(h.checkouts.api, 'rev-parse', branch2);
+  const base2 = git(h.checkouts.api, 'merge-base', 'main', head2);
+  const host2 = codeHost({ number: 227, branch: branch2, head: head2, baseRefOid: git(h.checkouts.api, 'rev-parse', 'main') });
+  host2.view.statusCheckRollup = [];
+  host2.protection = [];
+  host2.rules = [];
+  const second = fileItem(h.root, 'api', { key: 'fix-with-ci-pr', kind: 'fix', title: 'Fix with CI', brief: 'Small fix.' }, NOW);
+  updateItem(h.root, 'api', second.id, { state: 'pr', pr: host2.url, branch: branch2, proof: 'Rails tests pass.', review: { kind: 'bug-fix', scores: scored(), head: head2, base: base2, by: 'change-review' } }, NOW);
+  await surveyUnmerged(h.root, { now: NOW, gh: host2.gh, reviews: `${h.base}/no-reviews` });
+  assert.deepEqual(await yoloPass(h.root, { now: NOW, gh: host2.gh, handOff: () => {} }), []);
+  assert.equal(whyOf(h, { id: second.id }).why, 'its pull request has no checks at this commit');
+});

@@ -41,6 +41,7 @@ import { useReviewOrder } from './review-order.ts'
 import { ReviewRowMenu, type ReviewRowMenuItem } from './ReviewRowMenu.tsx'
 import { ACTION_LABEL, createReviewAgain, createRowActions, rowActions, type RowAction, type RowCommands } from './review-row-actions.ts'
 import type { ReviewListView } from './use-review-list.ts'
+import { partitionReviews } from './yolo-inbox.ts'
 
 /**
  * The Review list (spec 032, 067): every review the host knows, finished changes and pull requests together, as one
@@ -67,10 +68,17 @@ export function AiReviews({ live, reviews, priorityOf }: {
   const placeOf = useMemo(() => placeLookup((finished ?? []).flatMap((group) => group.changes), pulls, merging), [finished, pulls, merging])
   const projectOf = useMemo(() => projectLookup(work?.projects ?? []), [work?.projects])
   const rows = useMemo(() => oneRowPerLayer(queueRowsOf(reviews.list, priorityOf), placeOf), [reviews.list, priorityOf, placeOf])
+  const { forUser, yolo: yoloRows, queued: queuedRows } = useMemo(() => partitionReviews(rows, work), [rows, work])
   const words = useMemo(() => repoWordsOf(reviews.list), [reviews.list])
   const stackOf = useMemo(() => stackLookupOf(placeOf), [placeOf])
-  const placed = usePlacedRows(rows, order, stackOf, work !== null)
+  const placed = usePlacedRows(forUser, order, stackOf, work !== null)
+  const placedYolo = usePlacedRows(yoloRows, order, stackOf, work !== null)
+  const placedQueued = usePlacedRows(queuedRows, order, stackOf, work !== null)
   const projects = useMemo(() => projectEntries(entriesOf(placed, placeOf), projectOf), [placed, placeOf, projectOf])
+  const yoloProjects = useMemo(() => projectEntries(entriesOf(placedYolo, placeOf), projectOf), [placedYolo, placeOf, projectOf])
+  const queuedProjects = useMemo(() => projectEntries(entriesOf(placedQueued, placeOf), projectOf), [placedQueued, placeOf, projectOf])
+  const [showYolo, setShowYolo] = useState(false)
+  const [showQueued, setShowQueued] = useState(false)
 
   const listed = useMemo(() => journeyRows(projects, placeOf, work?.projects), [projects, placeOf, work?.projects])
   useEffect(() => live ? showRows('review', listed.map(({ id, title, standing }) => ({ id, title, state: standing }))) : undefined, [live, listed])
@@ -79,12 +87,12 @@ export function AiReviews({ live, reviews, priorityOf }: {
   const epoch = useHost((state) => state.epoch)
   useEffect(() => {
     if (!live || !home || !reviews.list) return
-    const queue = waitingRows(rows)
+    const queue = waitingRows(forUser)
     const storyIds=offersStory(queue)?sortStory(queue,stackOf).map(row=>row.item.id):[]
     return mountReviewQueue({home, epoch, order, storyIds, fresh:!reviews.reading&&!reviews.error, rows:listed})
-  },[home,epoch,live,order,listed,reviews.list,reviews.reading,reviews.error,rows,stackOf])
+  },[home,epoch,live,order,listed,reviews.list,reviews.reading,reviews.error,forUser,stackOf])
   const chooseOrder = useReviewOrder((state) => state.choose)
-  const waiting = useMemo(() => waitingRows(rows), [rows])
+  const waiting = useMemo(() => waitingRows(forUser), [forUser])
   useTipOccasion('review-pass', live && offersStory(waiting) && JSON.stringify(waiting.map(row => row.item.id).sort()))
 
   return (
@@ -105,9 +113,39 @@ export function AiReviews({ live, reviews, priorityOf }: {
       ) : null}
       {live && offersStory(waiting) ? <StoryOffer count={waiting.length} onStart={() => startStory(sortStory(waiting, stackOf))} /> : null}
       {reviews.list && rows.length === 0 ? <NoReviews /> : null}
+      {reviews.list && rows.length > 0 && forUser.length === 0 ? <InboxClear yoloCount={yoloRows.length} queuedCount={queuedRows.length} /> : null}
       {projects.map(({ project, entries, count }) => (
         <Project key={project} project={project} words={words.get(project)} entries={entries} count={count} live={live} onAgain={reviews.refresh} />
       ))}
+      {yoloRows.length > 0 ? (
+        <BackgroundDrawer
+          id="yolo-pipeline-reviews"
+          label="Handled by YOLO"
+          count={yoloRows.length}
+          description="Preparing, rating, raising, or auto-merging. Changes that need your decision move up here."
+          open={showYolo}
+          onToggle={() => setShowYolo((open) => !open)}
+          action={{ label: 'Open YOLO', onClick: () => useView.getState().openScreen('yolo') }}
+          projects={yoloProjects}
+          words={words}
+          live={live}
+          onAgain={reviews.refresh}
+        />
+      ) : null}
+      {queuedRows.length > 0 ? (
+        <BackgroundDrawer
+          id="queued-backlog-reviews"
+          label="Waiting in queue"
+          count={queuedRows.length}
+          description="Waiting for a review slot. Open any item or click Review now to pull it forward."
+          open={showQueued}
+          onToggle={() => setShowQueued((open) => !open)}
+          projects={queuedProjects}
+          words={words}
+          live={live}
+          onAgain={reviews.refresh}
+        />
+      ) : null}
     </div>
   )
 }
@@ -170,6 +208,70 @@ function NoReviews() {
             <Button key={screen.id} variant="outline" data-stop="" onClick={() => useView.getState().openPartScreen(screen.id)}>
               Open {screen.label}
             </Button>
+          ))}
+        </div>
+      ) : null}
+    </section>
+  )
+}
+
+/** Shown when every active row belongs to YOLO's pipeline or unstarted queue backlog, so the user's inbox is clear. */
+function InboxClear({ yoloCount, queuedCount }: { yoloCount: number; queuedCount: number }) {
+  const parts = [
+    yoloCount > 0 ? `${yoloCount} ${yoloCount === 1 ? 'change is' : 'changes are'} in YOLO’s pipeline` : null,
+    queuedCount > 0 ? `${queuedCount} ${queuedCount === 1 ? 'change is' : 'changes are'} waiting for a review slot` : null,
+  ].filter(Boolean)
+  return (
+    <section aria-label="Nothing needs your review" className="flex flex-col items-start gap-2 rounded-3xl bg-background p-6">
+      <p className="font-heading text-[18px] leading-snug font-semibold tracking-[-0.015em]">Nothing needs your review</p>
+      <p className="max-w-[64ch] text-[14px] leading-relaxed text-muted-foreground">
+        {parts.join(' and ')}. Any change that needs your decision moves up here automatically.
+      </p>
+    </section>
+  )
+}
+
+/** Quiet collapsible drawer for background rows (YOLO pipeline or unstarted queue backlog). */
+function BackgroundDrawer({ id, label, count, description, open, onToggle, action, projects, words, live, onAgain }: {
+  id: string
+  label: string
+  count: number
+  description: string
+  open: boolean
+  onToggle: () => void
+  action?: { label: string; onClick: () => void }
+  projects: readonly { project: string; entries: ListEntry[]; count: number }[]
+  words: ReadonlyMap<string, string>
+  live: boolean
+  onAgain: () => void
+}) {
+  const Chevron = open ? ChevronDown : ChevronRight
+  return (
+    <section aria-label={label} className="flex flex-col gap-4 border-t border-border/60 pt-5">
+      <div className="flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          data-stop=""
+          aria-expanded={open}
+          aria-controls={id}
+          onClick={onToggle}
+          className="inline-flex min-h-8 items-center gap-2 rounded-xl px-1 text-left transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2"
+        >
+          <Chevron aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+          <span className="font-heading text-[15px] font-semibold tracking-[-0.01em]">{label}</span>
+          <span className={TAG}>{count}</span>
+        </button>
+        <span className="min-w-0 flex-1 text-[13px] leading-snug text-muted-foreground">{description}</span>
+        {action ? (
+          <Button variant="outline" size="sm" data-stop="" onClick={action.onClick} className="shrink-0">
+            {action.label}
+          </Button>
+        ) : null}
+      </div>
+      {open ? (
+        <div id={id} className="flex flex-col gap-6">
+          {projects.map(({ project, entries, count: projectCount }) => (
+            <Project key={project} project={project} words={words.get(project)} entries={entries} count={projectCount} live={live} onAgain={onAgain} />
           ))}
         </div>
       ) : null}

@@ -244,3 +244,69 @@ test('changes that wait for it are asked one at a time, each in its turn', async
   assert.equal(new Set(asked.map(({ out }) => out)).size, 2)
   assert.deepEqual(['a1', 'b2'].map((item) => graded.findLast((one) => one.item === item)?.needs.scores.visibility?.score), [8, 8])
 })
+
+test('a Work change whose assessment lives under its linked pull request has its visibility re-rated and forwarded immediately', async (t) => {
+  const root = temporaryDirectory(t)
+  const pullTarget = { kind: 'pull' as const, owner: 'acme', repo: 'shop', number: 139 }
+  const prUrl = 'https://github.com/acme/shop/pull/139'
+  const folder = assessmentFolder(root, pullTarget, HEAD)
+  mkdirSync(folder, { recursive: true })
+  writeFileSync(join(folder, 'story.md'), 'The totals are rounded.')
+  const scores = { coverage: given(8), proof: given(8), safety: given(9), visibility: BY_RULE, rollback: given(9) }
+  writeFileSync(join(folder, 'graph.json'), JSON.stringify({
+    base: BASE,
+    head: HEAD,
+    nodes: [NODE],
+    needs: { kind: 'bug-fix', head: HEAD, by: 'change-review', monitoring: 'unknown', scores },
+  }))
+  writeFileSync(join(folder, 'summary.json'), JSON.stringify({
+    level: 'mid', critical: false, needsYou: 0, worthALook: 1, safe: 0, storyBy: 'model',
+    at: '2026-12-20T10:00:00.000Z', range: { base: BASE, head: HEAD },
+  }))
+  const changeReview = { change: { title: 'Round the totals', project: 'shop', head: HEAD, base: BASE }, files: [{ id: 'src/total.ts', path: 'src/total.ts', status: 'modified' }] } as unknown as Review
+  reviewStore(root).write(pullTarget, changeReview, [])
+
+  const asked: Asked[] = []
+  const graded: { item: string; needs: ReviewNeeds }[] = []
+  const assessments = new Assessments({
+    root,
+    run: async () => Promise.reject(new Error('no review is built here')),
+    repoOf: () => null,
+    visibility: {
+      monitoring: (target) => (target.kind === 'pull' && target.number === 139 ? LINES : undefined),
+      model: (out) => async ({ pass, prompt }) => {
+        asked.push({ out, pass, prompt })
+        return ANSWER
+      },
+      tries: () => 2,
+    },
+  })
+  const reviews = new Reviews({
+    store: reviewStore(root),
+    sources: {
+      change: { head: async () => HEAD, start: async () => BASE, read: async () => Promise.reject(new Error('no rebuild')) },
+      pull: { head: async () => HEAD, read: async () => Promise.reject(new Error('no rebuild')) },
+    },
+    work: () => ({ workAction: async () => ({}) }),
+    card: () => ({ branch: 'hobkin/a1', pr: prUrl, landing: 'mergePr', yes: 'Merge PR' }),
+    head: () => HEAD,
+    assessments,
+    graded: ({ item }, _head, ratings) => graded.push({ item, needs: ratings }),
+  })
+  t.after(() => reviews.close())
+
+  reviews.watch([{ id: 'change:shop:a1', head: HEAD, reviewHead: HEAD, yolo: true, project: 'shop', at: '2026-12-20T09:00:00.000Z' }])
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  await reviews.settled()
+  await assessments.settled()
+
+  assert.equal(asked.length, 1)
+  assert.equal(asked[0]!.out, folder)
+  const saved = JSON.parse(readFileSync(join(folder, 'graph.json'), 'utf8'))
+  assert.equal(saved.needs.monitoring, 'given')
+  assert.equal(saved.needs.scores.visibility.score, 8)
+  const forwarded = graded.findLast((entry) => entry.item === 'a1')
+  assert.equal(forwarded?.needs.scores.visibility?.score, 8)
+  assert.equal(forwarded?.needs.scores.visibility?.byRule, undefined)
+  assert.equal(forwarded?.needs.base, BASE)
+})

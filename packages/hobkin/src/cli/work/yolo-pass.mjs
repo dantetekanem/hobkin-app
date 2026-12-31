@@ -17,7 +17,7 @@ import { changeHoldsWith } from './patterns.mjs';
 import { changeModels, specName } from './proofs.mjs';
 import { askToRaise, canGoBack, MOST_RAISES } from './raise.mjs';
 import { heldByItsGrade, landingList, ratingWords, weighedRows } from './reads.mjs';
-import { readMode, readItems, readProject, retryItem, updateItem } from './store.mjs';
+import { paths, readMode, readItems, readProject, retryItem, updateItem } from './store.mjs';
 import { checkSuites } from './suite.mjs';
 import { readUnmerged } from './unmerged.mjs';
 import { fullHead, readVerification } from './verification/evidence.mjs';
@@ -25,7 +25,7 @@ import { holdProject, isImprovementWork, prepareProjects, readinessOf, readYolo,
 import { fixesTheSuite, landChecked, suiteHold } from './yolo-land.mjs';
 import { MONITORING } from './yolo-parts.mjs';
 import { FLOOR_RULES, floorsOf, HIGHEST_RATE, projectRulesOf, RULE_DEFAULTS, rulesOf } from './yolo-rules.mjs';
-import { defaultPullGh, mergeOwnPull, pullCandidates, PULLS_OFF, pullSurveyHolds, signedInUser } from './yolo-pulls.mjs';
+import { defaultPullGh, mergeOwnPull, noHostedCiWithLocalTests, pullCandidates, PULLS_OFF, pullSurveyHolds, signedInUser } from './yolo-pulls.mjs';
 
 /**
  * The one place a change merges with no yes from the user. It runs after the director's own survey and returns at once while YOLO mode is off.
@@ -235,7 +235,7 @@ function violatedProperties(properties, head) {
   return violated;
 }
 
-export function* holdsOf({ yolo, on, project, readiness, landable, leftOut = null, row, item, unit = {}, models = [], unmodeled = [], properties = [], proof = null, ownReadiness = false, tested = null, monitored = false, rules = { ...RULE_DEFAULTS, lowestRate: yolo.rate }, now = Date.now() }) {
+export function* holdsOf({ yolo, on, project, readiness, landable, leftOut = null, row, item, unit = {}, models = [], unmodeled = [], properties = [], proof = null, ownReadiness = false, tested = null, monitored = false, allowNoHostedCi = false, rules = { ...RULE_DEFAULTS, lowestRate: yolo.rate }, now = Date.now() }) {
   if (proof) {
     yield asks(`it is proof work, which lands once Hobkin's own checks pass: ${proof.why}`, null, proof.whose);
     return;
@@ -263,7 +263,7 @@ export function* holdsOf({ yolo, on, project, readiness, landable, leftOut = nul
     // Nothing takes a review's commits to a pull request, so a review that changed the change leaves its scores on a commit the pull request lacks.
     let why = 'its scores are for an older commit';
     if (scores.head === unit.sha) {
-      why = unit.headHere === false ? pullSurveyHolds(item, unit).next().value : 'its review did not verify this pending comparison';
+      why = unit.headHere === false ? pullSurveyHolds(item, unit, { allowNoHostedCi }).next().value : 'its review did not verify this pending comparison';
     } else if (item.state === 'pr' && unit.sha) {
       why = `its review scored ${String(scores.head).slice(0, SHORT_SHA)}, and its pull request is at ${unit.sha.slice(0, SHORT_SHA)}`;
     }
@@ -288,7 +288,7 @@ export function* holdsOf({ yolo, on, project, readiness, landable, leftOut = nul
     if (scores.rate < rules.lowestRate) yield asks(`its general rate is ${scores.rate}, under ${rules.lowestRate}`, 'lowestRate', 'raise');
   }
   // What the survey read of a pull request comes first, since the change rules can only read a head this repository holds.
-  if (item.state === 'pr') for (const reason of pullSurveyHolds(item, unit)) yield asks(reason);
+  if (item.state === 'pr') for (const reason of pullSurveyHolds(item, unit, { allowNoHostedCi })) yield asks(reason);
   yield* changeHoldsWith(item, unit, rules);
   // Said last: the suite runs only on a change nothing else holds.
   if (tested) yield { setting: null, ...tested };
@@ -447,6 +447,27 @@ export function whoseTurn({ asked, models, holds = [...holdsOf({ ...asked, model
 }
 
 /**
+ * Whether a change on a YOLO-on project belongs to YOLO's background pipeline (`yolo`, `hobkin`, `agent`) or should be
+ * escalated to the user's Change Review inbox (`user`). Permanent user-policy holds (size, areas, sensitive paths,
+ * features, deleted tests, or exhausted retries) escalate to `user` unless active Hobkin/agent/rebase/proof work is in
+ * flight. Projects with YOLO off or paused always return `user`.
+ */
+const IN_FLIGHT_HOBKIN = /^(an agent is still working on it|it conflicts with the default branch|it lands after the layer under it|the last survey did not read its branch|it is proof work)/;
+
+export function inboxTurn({ yolo, asked, models, lastPull = null, refused = null }) {
+  if (!yolo?.on || asked.on === false || asked.project?.paused) return 'user';
+  if (lastPull || refused) return 'user';
+  const holds = [...holdsOf({ ...asked, models, readiness: { ...asked.readiness, ready: true } })];
+  if (!holds.length) return asked.readiness.ready || asked.ownReadiness ? 'yolo' : 'hobkin';
+  if (holds.some(({ hobkin, why }) => hobkin && IN_FLIGHT_HOBKIN.test(why))) return 'hobkin';
+  if (holds.some(({ raise, model, needsReview, hobkin, again }) => !raise && !model && !needsReview && !hobkin && !again)) return 'user';
+  if (holds.some(({ hobkin, again }) => hobkin || again)) return 'hobkin';
+  if (holds.some(({ raise }) => raise)) return canGoBack(asked.item, foundOf(asked, models)) ? 'agent' : 'user';
+  if (holds.some(({ needsReview }) => needsReview)) return 'hobkin';
+  return mayAskForModel(asked.item) ? 'agent' : 'user';
+}
+
+/**
  * A change that waits only for what its own agent can put right goes back to it with those reasons (`raise.mjs`). A machine no model covers yet is
  * asked for by itself once nothing else holds the change (`askForModel`), and its rating comes once it is back, so neither is among them.
  */
@@ -466,11 +487,14 @@ function askedProjectContext(root, slug) {
   return readOnce(`askedProject:${root}:${slug}`, () => {
     const mode = readMode(root);
     const allRules = readOnce(`yoloAllRules:${root}`, () => rulesOf(root, null, mode));
+    const project = readProject(root, slug);
+    const repo = project?.path ?? paths(root, slug).clone;
     return {
       on: yoloOnProject(root, slug, mode),
-      project: readProject(root, slug),
+      project,
       readiness: readinessOf(root, slug),
       machines: readMachines(root, slug)?.machines,
+      allowNoHostedCi: noHostedCiWithLocalTests(repo),
       rules: { ...allRules, ...projectRulesOf(mode, slug) },
     };
   });
@@ -497,6 +521,7 @@ export function askedOf(root, { yolo, landing, row, item, unit, now = Date.now()
     ownReadiness: isImprovementWork(root, row.slug, item),
     tested: item.state === 'branch' ? suiteHold(item, unit, { tests: readBar(root, row.slug)?.tests, mayLoseTests: ctx.rules.deletedTestsMayMerge, now }) : null,
     monitored: MONITORING.some(name => ctx.readiness.parts[name].recorded),
+    allowNoHostedCi: ctx.allowNoHostedCi,
     rules: ctx.rules,
     now,
   };
@@ -581,7 +606,7 @@ export async function yoloPass(root, { now = Date.now(), handOff, gh = defaultPu
     landing = null;
     let landed;
     if (item.state === 'pr') {
-      landed = await mergeOwnPull(root, { row, item, unit, gh, user, mayStart, now });
+      landed = await mergeOwnPull(root, { row, item, unit, gh, user, mayStart, suite, signal, now });
     } else if (counted(testedOn, slug) < asked.rules.mergesAPass) {
       const mayLoseTests = asked.rules.deletedTestsMayMerge;
       const checked = await landChecked(root, { slug, item, head: unit.sha, suite, mayStart, mayLoseTests, signal, now });

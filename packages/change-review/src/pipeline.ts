@@ -22,7 +22,7 @@ import { type EntryTestSearch, type EntryTestsOutcome, searchEntryTests } from '
 import { deriveFacts, goneAtHead, guardsPutOn, type CallerSite } from './facts.ts'
 import { gitRepo } from './git.ts'
 import { heldBases } from './held-bases.ts'
-import { applyCiPassed, passedAtHead } from './hosted-checks.ts'
+import { applyCiPassed, ciPassedAtHead, passedAtHead } from './hosted-checks.ts'
 import { type ContextEntry, placesIn, readReviewAnswer, reviewRequest } from './model.ts'
 import { applyModelChecks, checkMissingModels } from './model-checks.ts'
 import { verifyProofCoverage } from './proof-coverage.ts'
@@ -552,7 +552,7 @@ export async function changeReview(options: ReviewChangeOptions): Promise<Review
       ? { ...checks, status: 'unknown', checks: [], reason: 'Hosted checks do not all match the reviewed head.' }
       : checks
   const propertyChecks = normalizePropertyEvidence(options.propertyChecks, head)
-  const checksMode: ChecksMode = options.checks ?? 'again'
+  let checksMode: ChecksMode = options.checks ?? 'again'
   const config = options.config ?? DEFAULT_CONFIG
   const signal = options.signal ?? new AbortController().signal
   const stopped = () => Object.assign(new Error('The review was stopped before it finished.', { cause: signal.reason }), { name: 'AbortError' })
@@ -811,6 +811,11 @@ export async function changeReview(options: ReviewChangeOptions): Promise<Review
   const provable = nodes.filter((node) => node.kind === 'function' && node.change !== 'removed' && node.facts.effect.value !== 'text')
   tracker.start('map-proof', provable.length + pairs.length, provable.length ? 'map-proof: finding how this repository runs its tests' : pairs.length ? `map-proof: checking ${pairs.length} TLA+ models with TLC` : 'map-proof: nothing that runs needs proof')
   const runbook = detectRunbooks(cwd, options.runbook)
+  // When a repository has no locally detected test runner (such as Rust/Cargo) and complete hosted CI passed at
+  // this exact commit, rely on hosted CI checks instead of failing with no test runner.
+  if (checksMode === 'again' && !options.runbook && runbook.length === 0 && ciPassedAtHead(hostedChecks, head)) {
+    checksMode = 'hosted'
+  }
 
   // Read-only pre-proof checkout cache: valid strictly until `runProof` executes, then discarded.
   const preProofExistsCache = new Map<string, boolean>()

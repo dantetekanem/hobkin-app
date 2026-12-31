@@ -215,4 +215,24 @@ test('a completed pull request Change Review whose URL matches a Work change rec
   await syncPullGrades(reviews, workWithOther)
   assert.equal(store.readItems(root, slug).find((item) => item.id === other.id)?.review, undefined, 'mismatched PR review head is never written')
   assert.equal(refreshes, 1)
+
+  // Updating the PR assessment on disk with monitoring: 'given' (after visibility re-rating) forwards the refreshed score even though the item was already rated natively.
+  writeFileSync(join(folder, 'graph.json'), JSON.stringify({
+    base: start,
+    head,
+    nodes: [{ id: 'n1', path: 'cart.txt', lines: [1, 1], changed_lines: [1], change: 'added' }],
+    needs: {
+      by: 'change-review',
+      kind: 'bug-fix',
+      head,
+      monitoring: 'given',
+      scores: { coverage: score(9), proof: score(8), safety: score(9), visibility: score(9), rollback: score(9) },
+    },
+  }))
+  const workAlreadyRated = {
+    finished: [{ changes: [{ slug, item: id, head, pr: prUrl, branch: 'hobkin/fix-cart', project: 'shop', scoring: { kind: 'Bug fix', rate: 8.4, scores: [], floors: [], stale: false, head, base: start } }] }],
+  } as unknown as WorkState
+  await syncPullGrades(reviews, workAlreadyRated)
+  assert.equal(itemNow()?.review?.scores?.visibility?.score, 9)
+  assert.equal(refreshes, 2)
 })

@@ -54,6 +54,8 @@ const SWEEP_EVERY_MS = 2 * 60_000
 export interface Watched {
   /** A surveyed YOLO candidate's commit. Null observes existing results without admitting a review. */
   reviewHead?: string | null
+  /** True when admitted by YOLO mode so it is scheduled ahead of non-YOLO backlog. */
+  yolo?: boolean
   id: string
   head?: string | null
   updatedAt?: string | null
@@ -3263,7 +3265,8 @@ export class Reviews {
     this.grade(entries)
     this.dropAtWork()
     this.followPulls(entries)
-    for (const entry of wanted) this.watchOne(entry)
+    const ordered = [...wanted.filter((entry) => entry.yolo), ...wanted.filter((entry) => !entry.yolo)]
+    for (const entry of ordered) this.watchOne(entry)
   }
 
   private autoSelected(target: ReviewTarget) {
@@ -3354,11 +3357,13 @@ export class Reviews {
       if (last?.pr === opened.pr && last.reviewHead === entry.reviewHead && now - last.at < LOOK_AGAIN_MS) continue
       const checking = { pr: opened.pr, at: now, head: undefined as string | null | undefined, ...(entry.reviewHead ? { reviewHead: entry.reviewHead } : {}) }
       this.followedPulls.set(entry.id, checking)
-      void this.options.sources.pull.head(opened.pull).then((head) => {
+      void this.options.sources.pull.head(opened.pull).then(async (head) => {
         if (this.controller.signal.aborted || this.followedPulls.get(entry.id) !== checking || this.pullOfChange(target)?.pr !== opened.pr || !this.finished.has(entry.id)) return
         checking.head = head
         if (head) {
           this.observePull(target, opened.pull, head)
+          if (this.options.sources.change.start && !this.startFor(entry.id, head)) await this.lookAgain(entry.id, () => now)
+          if (this.controller.signal.aborted || this.followedPulls.get(entry.id) !== checking || !this.finished.has(entry.id)) return
           this.watchOne(entry)
         }
       }).catch((error: unknown) => this.options.log?.(`Review ${entry.id}: looking up its pull request failed: ${messageOf(error)}`))
@@ -3394,8 +3399,14 @@ export class Reviews {
         const reviewed = this.reviewFinished(target, entry.head ?? null)
         const failedAt = this.failedBuild(target, entry.head ?? null)?.at
         const asked = entry.reviewHead ?? entry.head
-        const tried = Boolean(reviewed && asked && this.options.assessments?.triedToday?.(target, asked))
-        return [{ id: entry.id, repo: target.slug, name: entry.project ?? target.slug, grade: entry.grade ?? null, conflict: entry.conflict ?? null, refreshing, reviewed, tried, ...(at ? { at } : {}), ...(failedAt ? { failedAt } : {}) }]
+        const linked = this.pullOfChange(target)?.pull
+        const tried = Boolean(
+          asked && (
+            (reviewed && this.options.assessments?.triedToday?.(target, asked))
+            || (linked && this.options.assessments?.triedToday?.(linked, asked))
+          ),
+        )
+        return [{ id: entry.id, repo: target.slug, name: entry.project ?? target.slug, grade: entry.grade ?? null, conflict: entry.conflict ?? null, refreshing, reviewed, tried, ...(entry.yolo ? { yolo: true } : {}), ...(at ? { at } : {}), ...(failedAt ? { failedAt } : {}) }]
       })
       const kept = this.options.keepCurrent?.()
       return lineOf(weighed, { keep: kept === undefined ? KEPT_CURRENT : kept, now: this.now() })
@@ -3614,7 +3625,7 @@ export class Reviews {
   }
 
   /** The background's look at one thing to prepare, at the version it is at now. Never throws: the host publishes around it. */
-  private watchOne({ id, head: card = null, updatedAt = null, reviewHead }: Watched) {
+  private watchOne({ id, head: card = null, updatedAt = null, reviewHead, yolo }: Watched) {
     const { store } = this.options
     try {
       const target = targetOfReviewId(id)
@@ -3632,10 +3643,6 @@ export class Reviews {
       if (!pull && !reviewHead && newest && card && head !== card) return
       if (observed && observed.quietUntil > this.now()) return
       const version = versionOf(head, head ? null : updatedAt)
-      if (this.queue.length + this.running.size >= this.watchLimit || this.statuses.get(id)?.phase) {
-        if (observed?.quietUntil && this.watched.get(id) !== version) this.retryWhenFree = true
-        return
-      }
       // A build that failed here is tried again once a day has passed, in its turn, and not before.
       const failed = this.failedBuild(target, head)
       if (failed && this.now() - Date.parse(failed.at) < FAILED_WAITS_MS) return
@@ -3648,6 +3655,12 @@ export class Reviews {
       if (own === null) return
       const retargeted = this.startFor(id, head)?.stale === true
       if (target.kind === 'change' && retargeted && !reviewHead) return
+      if (this.queue.length + this.running.size >= this.watchLimit || this.statuses.get(id)?.phase) {
+        if (!this.statuses.get(id)?.phase && (yolo || unseen || observed?.quietUntil) && (this.watched.get(id) !== version || unseen)) {
+          this.retryWhenFree = true
+        }
+        return
+      }
       if (unseen) return this.rateVisibility(target, head!)
       this.watched.set(id, version)
       if (own) return
@@ -3669,18 +3682,39 @@ export class Reviews {
     }
   }
 
+  /** Target whose finished assessment needs visibility re-rated: the change itself, or its linked PR review on disk. */
+  private visibilityTarget(target: ReviewTarget, head: string | null): { reviewTarget: ReviewTarget; base?: string } | null {
+    if (target.kind !== 'change' || !head || !this.decisionRange(target, head)) return null
+    const base = this.startFor(reviewIdOf(target), head)?.start
+    if (this.options.assessments?.visibilityDue?.(target, head, base)) return { reviewTarget: target, ...(base ? { base } : {}) }
+    const linked = this.pullOfChange(target)?.pull
+    if (linked && this.options.assessments?.visibilityDue?.(linked, head, base)) return { reviewTarget: linked, ...(base ? { base } : {}) }
+    return null
+  }
+
   /** Whether a finished change's review rated its visibility before anything was known of its project's monitoring, and can ask for it now (spec 106). */
   private visibilityDue(target: ReviewTarget, head: string | null): boolean {
-    if (target.kind !== 'change' || !head || !this.decisionRange(target, head)) return false
-    return this.options.assessments?.visibilityDue?.(target, head, this.startFor(reviewIdOf(target), head)?.start) ?? false
+    return this.visibilityTarget(target, head) !== null
   }
 
   /** Asks for that one score, which costs one short question where building the review again costs a whole one. */
   private rateVisibility(target: ReviewTarget, head: string): void {
-    const files = (this.options.store.read(target, head)?.review.files ?? []).filter(({ status }) => status !== 'unchanged')
-    void this.options.assessments!.rateVisibility(target, head, files)
+    const resolved = this.visibilityTarget(target, head)
+    if (!resolved) return
+    const stored = this.options.store.read(resolved.reviewTarget, head) ?? this.options.store.read(target, head)
+    const files = (stored?.review.files ?? []).filter(({ status }) => status !== 'unchanged')
+    void this.options.assessments!.rateVisibility(resolved.reviewTarget, head, files)
       .then((rated) => {
-        if (rated) this.notify()
+        if (rated) {
+          if (target.kind === 'change' && resolved.reviewTarget.kind === 'pull') {
+            const needs = this.options.assessments?.needsOf?.(resolved.reviewTarget, head, resolved.base)
+            if (needs && needs.head === head && this.currentPullHead(target, head)) {
+              const base = resolved.base ?? this.options.assessments?.status(resolved.reviewTarget, head).summary?.range?.base ?? needs.base
+              this.options.graded?.(target, head, base ? { ...needs, base } : needs)
+            }
+          }
+          this.notify()
+        }
         // This look sends Work the new ratings, and asks for the next change that waits for the same.
         this.watch(this.latestWatch, this.watchLimit)
       })

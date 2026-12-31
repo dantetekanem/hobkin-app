@@ -1,10 +1,13 @@
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { postClientNotice } from '../client-notices.mjs';
 import { mergePullRequest } from './controls.mjs';
 import { nameOf } from './names.mjs';
 import { pullRequestEntries } from './reads.mjs';
 import { paths, readItems, readProject, updateItem } from './store.mjs';
-import { BRANCH_PREFIX, defaultBranch, gitOrNothing } from './tree.mjs';
-import { closeMergedPull, ghWithin, pullNow, readUnmerged } from './unmerged.mjs';
+import { suitesAt } from './suite.mjs';
+import { BRANCH_PREFIX, defaultBranch, gitOrNothing, mergeCommit } from './tree.mjs';
+import { closeMergedPull, ghWithin, landingTip, pullNow, readUnmerged } from './unmerged.mjs';
 import { rulesOf } from './yolo-rules.mjs';
 
 /**
@@ -44,8 +47,49 @@ export function pullCandidates(root) {
   return pullRequestEntries(root);
 }
 
+const HOSTED_CI_FILES = ['.gitlab-ci.yml', '.circleci/config.yml', 'Jenkinsfile', 'azure-pipelines.yml', '.buildkite/pipeline.yml', '.travis.yml'];
+const NPM_PLACEHOLDER = /no test specified/;
+
+/** Whether the repository checkout configures hosted CI workflows (GitHub Actions, GitLab CI, etc.). */
+export function repoHasHostedCi(repo) {
+  if (!repo || !existsSync(repo)) return false;
+  if (HOSTED_CI_FILES.some(file => existsSync(join(repo, file)))) return true;
+  const workflows = join(repo, '.github', 'workflows');
+  if (!existsSync(workflows)) return false;
+  try {
+    return readdirSync(workflows).some(name => /\.ya?ml$/i.test(name));
+  } catch {
+    return false;
+  }
+}
+
+/** Whether the repository checkout has a local test runner that Hobkin or Change Review can execute locally. */
+export function repoHasLocalTests(repo) {
+  if (!repo || !existsSync(repo)) return false;
+  if (existsSync(join(repo, 'bin', 'rails')) && existsSync(join(repo, 'test'))) return true;
+  if (existsSync(join(repo, 'spec')) && existsSync(join(repo, 'Gemfile'))) return true;
+  const pkgPath = join(repo, 'package.json');
+  if (existsSync(pkgPath)) {
+    try {
+      const scripts = JSON.parse(readFileSync(pkgPath, 'utf8'))?.scripts ?? {};
+      const testScript = scripts['test:ci:all'] || scripts['test:ci'] || scripts.test;
+      if (typeof testScript === 'string' && testScript.trim() && !NPM_PLACEHOLDER.test(testScript)) return true;
+    } catch {
+      // Ignore unreadable package.json.
+    }
+  }
+  return false;
+}
+
+/**
+ * True when a repository has no hosted CI workflows configured and carries a local test runner. On such a repository,
+ * a PR with zero GitHub check runs and zero required branch-protection checks can be gated by local tests and
+ * Change Review proof instead of deadlocking forever on "no checks at this commit".
+ */
+export const noHostedCiWithLocalTests = repo => !repoHasHostedCi(repo) && repoHasLocalTests(repo);
+
 /** What the last survey read of the change's own pull request that keeps it asking, before anything is read again. */
-export function* pullSurveyHolds(item, unit) {
+export function* pullSurveyHolds(item, unit, { allowNoHostedCi = false } = {}) {
   if (!item.pr || !String(item.branch ?? '').startsWith(BRANCH_PREFIX)) yield 'its pull request is not on a branch of Hobkin\'s own';
   if (unit.kind !== 'pr') {
     yield 'the last survey saw no open pull request for it';
@@ -61,8 +105,11 @@ export function* pullSurveyHolds(item, unit) {
   if (unit.conflict) yield 'its pull request conflicts with its base branch';
   if (unit.review === 'CHANGES_REQUESTED') yield 'changes were requested on its pull request';
   if (unit.review === 'REVIEW_REQUIRED') yield 'its pull request needs a review approval';
-  if (unit.ci === 'none') yield 'its pull request has no checks at this commit';
-  else if (unit.ci !== 'passing') yield `its pull request's checks have not all passed at this commit: they are ${unit.ci}`;
+  if (unit.ci === 'none') {
+    if (!allowNoHostedCi) yield 'its pull request has no checks at this commit';
+  } else if (unit.ci !== 'passing') {
+    yield `its pull request's checks have not all passed at this commit: they are ${unit.ci}`;
+  }
 }
 
 export const pullSurveyed = (item, unit) => pullSurveyHolds(item, unit).next().value ?? null;
@@ -279,7 +326,7 @@ export async function signedInUser(gh, repo) {
  * Why the pull request, read again from the code host now, keeps the change asking, as a sentence, or null when it may merge, or `{ relied }`
  * when it may merge on the host's own clean state alone, since the checks its branch requires could not be listed. Checked in this order.
  */
-export async function pullHolds({ gh, repo, item, unit, user, scoredBase }) {
+export async function pullHolds({ gh, repo, item, unit, user, scoredBase, allowNoHostedCi = noHostedCiWithLocalTests(repo) }) {
   const view = await gh(['pr', 'view', unit.url, '--json', VIEW_FIELDS], repo).then(parsed, () => null);
   if (!view?.state) return 'its pull request could not be read, so nothing merges';
   if (view.state !== 'OPEN') return `its pull request is ${view.state.toLowerCase()}`;
@@ -305,7 +352,16 @@ export async function pullHolds({ gh, repo, item, unit, user, scoredBase }) {
   if (queue || rules?.queue) return QUEUE_WORDS;
 
   const rollup = Array.isArray(view.statusCheckRollup) ? view.statusCheckRollup : [];
-  if (!rollup.length) return 'its pull request has no checks at this commit';
+  if (!rollup.length) {
+    if (!allowNoHostedCi || !rules || rules.names.length > 0) return 'its pull request has no checks at this commit';
+    const required = await requiredChecks(gh, unit.url, repo, view);
+    if (!required) return 'its pull request\'s checks could not be read, so nothing merges';
+    if (required.length > 0) return 'its pull request has no checks at this commit';
+    if (view.mergeStateStatus !== 'CLEAN') {
+      return mergeStateWords[view.mergeStateStatus] ?? `the code host says its pull request is ${String(view.mergeStateStatus).toLowerCase()}, not clean to merge`;
+    }
+    return null;
+  }
   const required = await requiredChecks(gh, unit.url, repo);
   if (!required) return 'its pull request\'s checks could not be read, so nothing merges';
   const listed = rules?.names ?? null;
@@ -417,12 +473,13 @@ export const pullNoted = (item, unit) => (item.yoloPull && item.yoloPull.head ==
  * setting for YOLO mode, which then waits a pass saying so, and yes at once for the proof lane, which checked the change itself. `mayStart` is
  * asked once the host was read and right before it is asked to merge, since those reads take time: with a no, nothing is asked of it.
  */
-export async function mergeOwnPull(root, { row, item, unit, gh, user, route = 'yolo', mayRely = null, mayStart = null, now }) {
+export async function mergeOwnPull(root, { row, item, unit, gh, user, route = 'yolo', mayRely = null, mayStart = null, suite = null, signal = null, now }) {
   // A merge asked for at this commit that did not happen is not asked for again until the pull request moves, or a day after a refusal.
   if (askedAlready(item, unit.sha, now)) return null;
   const project = readProject(root, row.slug);
   const repo = project.path ?? paths(root, row.slug).clone;
-  const held = await pullHolds({ gh, repo, item, unit, user: await user(), ...(route === 'yolo' ? { scoredBase: item.review?.base ?? null } : {}) });
+  const allowNoHostedCi = noHostedCiWithLocalTests(repo);
+  const held = await pullHolds({ gh, repo, item, unit, user: await user(), allowNoHostedCi, ...(route === 'yolo' ? { scoredBase: item.review?.base ?? null } : {}) });
   if (typeof held === 'string') {
     noteWhy(root, row.slug, item, unit.sha, held, now);
     return null;
@@ -435,6 +492,25 @@ export async function mergeOwnPull(root, { row, item, unit, gh, user, route = 'y
   if (relied && mayRely === null && !(item.yoloPull?.head === unit.sha && item.yoloPull.why === UNLISTED_WAIT)) {
     noteWhy(root, row.slug, item, unit.sha, UNLISTED_WAIT, now);
     return null;
+  }
+
+  // On a repository with no hosted CI, run Hobkin's local test suite on the exact merged commit when Hobkin knows how.
+  if (unit.ci === 'none' && allowNoHostedCi && suite) {
+    const base = await defaultBranch(repo);
+    const tip = base ? await landingTip(repo, base) : null;
+    if (tip && suitesAt(repo, tip).suites.length > 0) {
+      const target = await mergeCommit({ repo, tip, head: unit.sha, message: `Merge: ${item.title}` }).catch(() => null);
+      if (!target) {
+        noteWhy(root, row.slug, item, unit.sha, 'its pull request conflicts with its base branch', now);
+        return null;
+      }
+      const result = await suite(root, { slug: row.slug, repo, commit: target, now, signal });
+      if (signal?.aborted) return null;
+      if (result.outcome !== 'passed') {
+        noteWhy(root, row.slug, item, unit.sha, `its project's tests fail on the commit that would land: ${result.line}`, now, { tried: true, again: true });
+        return null;
+      }
+    }
   }
 
   if (mayStart && !mayStart()) return null;

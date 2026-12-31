@@ -117,6 +117,20 @@ test('JavaScript tests that import bun:test run with bun, in a Rails app with no
   assert.deepEqual(detectRunbooks(plain).map((book) => book.command.slice(1)), [['test']])
 })
 
+test('JavaScript tests that import node:test run with node --test even in a repository without package.json', (t) => {
+  const dir = tempDir(t, 'node-imports')
+  writeIn(dir, {
+    'Cargo.toml': '[package]\nname = "hobkin-api"\n',
+    'test/javascript/worker_shutdown_test.mjs': 'import { test } from "node:test";\ntest("x", () => {});\n',
+  })
+  const books = detectRunbooks(dir)
+  assert.equal(books.length, 1)
+  assert.deepEqual(books[0]!.command, [proofNode()!, '--test'])
+  assert.equal(books[0]!.report?.runner, 'node')
+  assert.ok(books[0]!.accepts.some((ending) => 'test/javascript/worker_shutdown_test.mjs'.endsWith(ending)))
+  assert.ok(!books[0]!.accepts.some((ending) => 'tests/integration.rs'.endsWith(ending)))
+})
+
 // ───────────────────────── Candidates ─────────────────────────
 
 test('changed tests importing the source are bounded candidates even when they call only its public entry', async () => {

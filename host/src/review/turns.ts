@@ -36,6 +36,8 @@ export interface LineChange {
   failedAt?: string
   /** Its finished review was asked today for the score it still owes and gave none, so it has nothing to do until tomorrow. */
   tried?: boolean
+  /** Admitted as an active YOLO candidate, so it claims review slots ahead of non-YOLO backlog. */
+  yolo?: boolean
 }
 
 export interface Line {
@@ -94,15 +96,31 @@ export function lineOf(changes: readonly LineChange[], { keep = KEPT_CURRENT, no
       if (why) waits.set(change.id, { ahead: 0, why })
       else (change.tried ? tried : inLine).push(change)
     }
-    const urgent = inLine.filter((change) => change.grade === 'P0')
-    // Work's order would take these anyway, so the place for the longest wait is not spent on one of them.
-    const taken = new Set([...urgent, ...inLine.filter((change) => change.grade !== 'P0')].slice(0, kept))
-    // The one that waited longest past two days with no finished review at its commit takes one place; the rest follow Work's order.
-    const longest = inLine
-      .filter((change) => change.grade !== 'P0' && !taken.has(change) && !change.reviewed && waitedTooLong(change, now))
-      .reduce<LineChange | undefined>((oldest, change) => (!oldest || Date.parse(change.at!) < Date.parse(oldest.at!) ? change : oldest), undefined)
-    const rest = inLine.filter((change) => !urgent.includes(change) && change !== longest)
-    const ordered = [...urgent, ...(longest ? [longest] : []), ...rest, ...tried]
+    const urgent = [
+      ...inLine.filter((change) => change.grade === 'P0' && change.yolo),
+      ...inLine.filter((change) => change.grade === 'P0' && !change.yolo),
+    ]
+    const yolo = inLine.filter((change) => change.grade !== 'P0' && change.yolo)
+    const other = inLine.filter((change) => change.grade !== 'P0' && !change.yolo)
+    // Work's order (YOLO candidates before non-YOLO backlog) would take these anyway, so the place for the longest wait is not spent on one of them.
+    const taken = new Set([...urgent, ...yolo, ...other].slice(0, kept))
+    const longestOf = (pool: readonly LineChange[]) =>
+      pool
+        .filter((change) => !taken.has(change) && !change.reviewed && waitedTooLong(change, now))
+        .reduce<LineChange | undefined>((oldest, change) => (!oldest || Date.parse(change.at!) < Date.parse(oldest.at!) ? change : oldest), undefined)
+    // The one that waited longest past two days with no finished review at its commit takes one place, without letting non-YOLO backlog evict a YOLO candidate.
+    const longestYolo = longestOf(yolo)
+    const longestOther = longestYolo || urgent.length + yolo.length >= kept ? undefined : longestOf(other)
+    const restYolo = yolo.filter((change) => change !== longestYolo)
+    const restOther = other.filter((change) => change !== longestOther)
+    const ordered = [
+      ...urgent,
+      ...(longestYolo ? [longestYolo] : []),
+      ...restYolo,
+      ...(longestOther ? [longestOther] : []),
+      ...restOther,
+      ...tried,
+    ]
     ordered.forEach((change, ahead) => {
       if (ahead < kept) current.add(change.id)
       else waits.set(change.id, { ahead, why: `Waits its turn: ${ahead} ahead in ${change.name}.` })

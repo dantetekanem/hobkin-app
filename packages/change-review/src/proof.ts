@@ -78,7 +78,7 @@ function object(value: unknown): Record<string, unknown> {
  */
 export function detectRunbooks(cwd: string, override?: RunbookOverride): Runbook[] {
   if (override) return [overrideRunbook(override)]
-  const scripts = packageRunbook(cwd) ?? bunImportsRunbook(cwd)
+  const scripts = packageRunbook(cwd) ?? bunImportsRunbook(cwd) ?? nodeImportsRunbook(cwd)
   return [railsRunbook(cwd), rspecRunbook(cwd), scripts].filter((book) => book !== null)
 }
 
@@ -235,10 +235,9 @@ const BUN_IMPORT_LOOKS = 40
 const TEST_FOLDERS = ['test', 'tests', 'spec', '__tests__']
 
 /**
- * With no test script to say how, a checkout whose JavaScript tests import `bun:test` runs them with Bun: those tests
- * run under nothing else. Only the test folders are looked in, at most 40 files.
+ * Checks test folders (up to 40 files) for a script test file matching `pattern`.
  */
-function bunImportsRunbook(cwd: string): Runbook | null {
+function testFilesImport(cwd: string, pattern: RegExp): boolean {
   let looked = 0
   const imports = (dir: string, depth: number): boolean => {
     let entries: string[] = []
@@ -254,14 +253,32 @@ function bunImportsRunbook(cwd: string): Runbook | null {
         if (depth > 0 && imports(path, depth - 1)) return true
       } else if (SCRIPT_TEST_FILES.some((ending) => name.endsWith(ending))) {
         looked += 1
-        if (/from\s+["']bun:test["']|require\(\s*["']bun:test["']\s*\)/.test(readOr(join(cwd, path)))) return true
+        if (pattern.test(readOr(join(cwd, path)))) return true
       }
     }
     return false
   }
-  if (!TEST_FOLDERS.some((folder) => imports(folder, 3))) return null
+  return TEST_FOLDERS.some((folder) => imports(folder, 3))
+}
+
+/**
+ * With no test script to say how, a checkout whose JavaScript tests import `bun:test` runs them with Bun: those tests
+ * run under nothing else. Only the test folders are looked in, at most 40 files.
+ */
+function bunImportsRunbook(cwd: string): Runbook | null {
+  if (!testFilesImport(cwd, /from\s+["']bun:test["']|require\(\s*["']bun:test["']\s*\)/)) return null
   const bun = bunProgram()
   return bun ? runbook([bun, 'test'], SCRIPT_TEST_FILES, 'test files that import bun:test, run with bun test', { runner: 'bun' }) : null
+}
+
+/**
+ * With no package.json test script (for example a Rust or Rails repository carrying standalone JavaScript tests), a
+ * checkout whose script test files import `node:test` runs them with `node --test`.
+ */
+function nodeImportsRunbook(cwd: string): Runbook | null {
+  if (!testFilesImport(cwd, /from\s+["']node:test["']|require\(\s*["']node:test["']\s*\)/)) return null
+  const node = proofNode()
+  return node ? runbook([node, '--test'], SCRIPT_TEST_FILES, 'test files that import node:test, run with node --test', { runner: 'node' }) : null
 }
 
 const accepts = (book: Runbook, path: string) => book.accepts.length === 0 || book.accepts.some((ending) => path.endsWith(ending))

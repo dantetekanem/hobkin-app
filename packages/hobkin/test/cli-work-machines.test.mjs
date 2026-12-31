@@ -387,3 +387,36 @@ test('shared-file state machines: when multiple machines share a file, a spec co
   assert.equal(onMain(h, change, change.head), false);
   assert.deepEqual(itemOf(h, change).modelAsked, { machines: [{ name: 'YoloDeployWatch', files: [sharedFile] }] });
 });
+
+test('hub files shared across five or more machines do not implicate unrelated machines that own dedicated files', () => {
+  const hub = 'src/app.rs';
+  const machines = [
+    { name: 'PushWake', files: [hub, 'src/remote/push.rs'] },
+    { name: 'DeviceAdmission', files: [hub, 'src/remote/devices.rs'] },
+    { name: 'TelemetryIngest', files: [hub, 'src/telemetry/ingest.rs'] },
+    { name: 'AdminForm', files: [hub, 'src/controllers/admin.rs'] },
+    { name: 'RateWindow', files: [hub, 'src/rate/window.rs'] },
+  ];
+
+  // Editing only the shared hub wiring file implicates none of the five machines that each own dedicated files.
+  assert.deepEqual(unmodeledIn(machines, { paths: [hub], models: [] }), []);
+
+  // Editing a dedicated file implicates only that machine, reporting its dedicated file.
+  assert.deepEqual(
+    unmodeledIn(machines, { paths: [hub, 'src/remote/push.rs'], models: [] }),
+    [{ name: 'PushWake', files: ['src/remote/push.rs'] }],
+  );
+
+  // A machine whose only files are hub files stays quiet on a single hub edit, and triggers when multiple of its hub files change.
+  const hubOnly = [...machines, { name: 'BootstrapOnly', files: [hub, 'src/settings.rs'] },
+    { name: 'S1', files: ['src/settings.rs', 'src/s1.rs'] },
+    { name: 'S2', files: ['src/settings.rs', 'src/s2.rs'] },
+    { name: 'S3', files: ['src/settings.rs', 'src/s3.rs'] },
+    { name: 'S4', files: ['src/settings.rs', 'src/s4.rs'] },
+  ];
+  assert.deepEqual(unmodeledIn(hubOnly, { paths: [hub], models: [] }), []);
+  assert.deepEqual(
+    unmodeledIn(hubOnly, { paths: [hub, 'src/settings.rs'], models: [] }),
+    [{ name: 'BootstrapOnly', files: [hub, 'src/settings.rs'] }],
+  );
+});

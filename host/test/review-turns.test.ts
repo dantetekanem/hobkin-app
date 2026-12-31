@@ -559,3 +559,65 @@ test("a pull request waits in the line at the commit GitHub says it is at, so th
   assert.deepEqual(wanted[0], { id: 'pr:acme/shop/1', updatedAt: listed[0]!.updatedAt, head: sha(1) })
   assert.deepEqual(built, ['pr:acme/shop/1', 'pr:acme/shop/2', 'pr:acme/shop/4'])
 })
+
+test('YOLO-admitted candidates take priority over non-YOLO reviewOnFinish backlog, even when non-YOLO items waited over two days', () => {
+  const changes = finished(5, (index) => ({
+    at: new Date(NOW - (index === 0 ? 100 : 1) * HOUR).toISOString(),
+    ...(index >= 3 ? { yolo: true } : {}),
+  }))
+
+  const line = lineOf(changes, { now: NOW, keep: 3 })
+
+  assert.deepEqual([...line.current], ['change:shop:c4', 'change:shop:c5', 'change:shop:c1'])
+  assert.equal(line.waits.get('change:shop:c2')?.ahead, 3)
+  assert.equal(line.waits.get('change:shop:c3')?.ahead, 4)
+
+  // With three YOLO candidates, old (>48h) non-YOLO items never evict any YOLO candidate from its slot.
+  const threeYolo = finished(5, (index) => ({
+    at: new Date(NOW - (index < 2 ? 100 : 1) * HOUR).toISOString(),
+    ...(index >= 2 ? { yolo: true } : {}),
+  }))
+  assert.deepEqual([...lineOf(threeYolo, { now: NOW, keep: 3 }).current], ['change:shop:c3', 'change:shop:c4', 'change:shop:c5'])
+})
+
+test('when watchLimit fills up, deferred YOLO candidates set retryWhenFree and drain first while non-YOLO items respect the per-watch limit', async (t) => {
+  const { watch, started, settle, release } = background(t, { held: true })
+  const entries: Watched[] = [
+    { id: 'change:other:o1', head: sha(1), project: 'Other', grade: null, conflict: false, at: new Date(NOW - HOUR).toISOString() },
+    { id: 'change:shop:y1', head: sha(2), project: 'Shop', grade: null, conflict: false, yolo: true, at: new Date(NOW - HOUR).toISOString() },
+    { id: 'change:shop:y2', head: sha(3), project: 'Shop', grade: null, conflict: false, yolo: true, at: new Date(NOW - HOUR).toISOString() },
+  ]
+
+  // Single global watch slot: y1 takes it ahead of o1; y2 is deferred and sets retryWhenFree so both YOLO items drain automatically.
+  watch(entries, 1)
+  await settle()
+  assert.deepEqual(started, ['change:shop:y1'], 'YOLO candidate takes the first global slot ahead of non-YOLO entry')
+
+  release()
+  await settle()
+  assert.deepEqual(started, ['change:shop:y1', 'change:shop:y2'], 'second YOLO candidate drains automatically once the first finishes')
+
+  release()
+  await settle()
+  assert.deepEqual(started, ['change:shop:y1', 'change:shop:y2'], 'non-YOLO item waits for the next watch call rather than exceeding watchLimit')
+
+  // Next watch call starts the remaining non-YOLO item once YOLO slots are free.
+  watch(entries, 1)
+  await settle()
+  assert.deepEqual(started, ['change:shop:y1', 'change:shop:y2', 'change:other:o1'])
+  release()
+  await settle()
+
+  // Conversely, a YOLO candidate arriving while a non-YOLO job holds the slot sets retryWhenFree and runs as soon as the slot frees.
+  const o2: Watched = { id: 'change:other:o2', head: sha(4), project: 'Other', grade: null, conflict: false, at: new Date(NOW - HOUR).toISOString() }
+  const y3: Watched = { id: 'change:shop:y3', head: sha(5), project: 'Shop', grade: null, conflict: false, yolo: true, at: new Date(NOW - HOUR).toISOString() }
+  watch([o2], 1)
+  await settle()
+  assert.equal(started.at(-1), 'change:other:o2')
+  watch([o2, y3], 1)
+  release()
+  await settle()
+  assert.equal(started.at(-1), 'change:shop:y3', 'YOLO candidate starts immediately once the blocking non-YOLO slot frees')
+  release()
+  await settle()
+})

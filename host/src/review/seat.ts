@@ -361,13 +361,13 @@ export function hostReviews(seat: ReviewSeat): Reviews {
         // A code host's own tree, for a repository too large to check out whole (entry 15).
         hostTree: hosts.treeOf,
         // A review made before anything was known of its project's monitoring has its visibility asked for again once something is (spec 106).
-        visibility: { monitoring: (target) => projectMonitoring(seat, target), model: modelFor, tries: () => triesOf(seat.work()?.yolo?.rules) },
+        visibility: { monitoring: (target) => projectMonitoring(seat, target, changeOfPull), model: modelFor, tries: () => triesOf(seat.work()?.yolo?.rules) },
         run: async (request) => {
           const model = modelFor(request.out)
           // Hobkin's TLC runs at the head of the change's models, which the Reviewer weighs like tests that ran (050-tla-proofs).
           const modelChecks = await reviewModelChecks(request, { data: seat.data, log: seat.log })
           // What Hobkin's readiness record says of the project's monitoring and its way back, for the visibility rating (spec 058).
-          const monitoring = projectMonitoring(seat, request.target)
+          const monitoring = projectMonitoring(seat, request.target, changeOfPull)
           const tries = triesOf(seat.work()?.yolo?.rules)
           // A named code host's checks are read through its own API, as the code host file names it. Hobkin's own change
           // whose branch has a pull request has its CI read through that pull request, at the change's commit (spec 087).
@@ -626,13 +626,15 @@ export function hostReviews(seat: ReviewSeat): Reviews {
     pullGrades.set(reviews, async (work) => {
       const pending: Promise<unknown>[] = []
       for (const change of finishedIn(work)) {
-        if (!change.pr || !change.head || !FULL_SHA.test(change.head) || alreadyRated(change)) continue
+        if (!change.pr || !change.head || !FULL_SHA.test(change.head)) continue
         const linked = targetOfReviewId(change.pr)
         if (linked?.kind !== 'pull') continue
         const changeTarget: ChangeTarget = { kind: 'change', slug: change.slug, item: change.item }
         if (assessments.needsOf(changeTarget, change.head)) continue
         const needs = assessments.needsOf(linked, change.head)
         if (!needs || needs.head !== change.head) continue
+        // Skip only when already rated natively and the PR assessment has no fresher monitoring update to forward.
+        if (alreadyRated(change) && needs.monitoring !== 'given') continue
         const base = assessments.status(linked, change.head).summary?.range?.base ?? needs.base
         if (!base || !FULL_SHA.test(base)) continue
         pending.push(sendGrade(changeTarget, change.head, { ...needs, base }))
@@ -645,12 +647,18 @@ export function hostReviews(seat: ReviewSeat): Reviews {
 
 /**
  * What Hobkin's readiness record says of the monitoring and the way back of a change's project, in the lines its Reviewer is
- * handed, or undefined when Hobkin has no record of it, as for a pull request. One that cannot be read is no monitoring known, and the
- * log says why.
+ * handed, or undefined when Hobkin has no record of it, as for an unrelated pull request. Work-linked pull requests resolve
+ * to their Work change so their visibility is rated with project monitoring from the start. One that cannot be read is no
+ * monitoring known, and the log says why.
  */
-function projectMonitoring(seat: { data: () => string; log?: (line: string) => void }, target: ReviewTarget): string[] | undefined {
-  if (target.kind !== 'change') return undefined
-  const { slug, item } = target
+function projectMonitoring(
+  seat: { data: () => string; log?: (line: string) => void },
+  target: ReviewTarget,
+  resolveTarget?: (target: ReviewTarget) => ChangeTarget | null,
+): string[] | undefined {
+  const resolved = target.kind === 'change' ? target : (resolveTarget?.(target) ?? null)
+  if (!resolved) return undefined
+  const { slug, item } = resolved
   try {
     return monitoringLines(readinessOf(seat.data(), slug), partWords, item)
   } catch (error) {
@@ -908,6 +916,7 @@ export function toPrepare(work: WorkState | null, known: KnownPulls | null = nul
       id: reviewIdOf({ kind: 'change', slug: change.slug, item: change.item }),
       head: change.head,
       reviewHead: yoloAdmitted || finishAdmitted ? head : null,
+      ...(yoloAdmitted ? { yolo: true } : {}),
       project: change.project,
       grade: change.grade,
       conflict: change.conflict,

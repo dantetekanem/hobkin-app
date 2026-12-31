@@ -414,6 +414,8 @@ export interface YoloChange {
   reviewHead?: string
   /** Work Hobkin filed to improve the project itself, which is rated and merges while the project is still getting ready. An older Hobkin does not send it. */
   readiness?: boolean
+  /** Whose turn this change is in YOLO's pipeline (`yolo`, `hobkin`, `agent`), omitted when it waits on the user (`user`). */
+  turn?: 'yolo' | 'hobkin' | 'agent' | 'user'
 }
 
 /** A change YOLO mode merged by itself, from its ledger. */

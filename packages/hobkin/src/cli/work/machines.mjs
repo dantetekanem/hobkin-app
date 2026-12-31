@@ -92,10 +92,16 @@ function specCoversMachineFile(specEntry, machine, file, sharedFile) {
   return true;
 }
 
+/** A file listed by at least this many registered machines is a shared project hub (e.g., routes, app bootstrap, schema) rather than one machine's dedicated implementation. */
+const HUB_FILE_MACHINES = 5;
+
 /**
  * The machines a change touches with no model to answer for it: each one with the files it touches that no matching spec at the change's head
  * covers. When multiple registered machines share a file, a spec covering that file satisfies only machines whose identity matches the spec
  * (`\* machine:`, `MODULE` name, spec filename, or the machine's `model`).
+ *
+ * A machine that owns dedicated (non-hub) files is only implicated when at least one of its dedicated files changed, so editing a shared hub
+ * wiring file such as `src/app.rs` or `config/routes.rb` never fires dozens of unrelated state-machine holds on a small change.
  */
 export function unmodeledIn(machines = [], unit = {}) {
   const touched = new Set(unit.paths ?? []);
@@ -106,13 +112,19 @@ export function unmodeledIn(machines = [], unit = {}) {
       fileCounts.set(file, (fileCounts.get(file) ?? 0) + 1);
     }
   }
+  const isHub = file => (fileCounts.get(file) ?? 0) >= HUB_FILE_MACHINES;
   return machines
     .map(machine => {
-      const files = (machine.files ?? []).filter(file => {
+      const declared = [...new Set(machine.files ?? [])];
+      const hasSpecific = declared.some(file => !isHub(file));
+      const unmodeled = declared.filter(file => {
         if (!touched.has(file)) return false;
         const sharedFile = (fileCounts.get(file) ?? 0) > 1;
         return !specs.some(specEntry => specCoversMachineFile(specEntry, machine, file, sharedFile));
       });
+      const files = hasSpecific
+        ? unmodeled.filter(file => !isHub(file))
+        : (unmodeled.length >= 2 || (declared.length === 1 && unmodeled.length === 1) ? unmodeled : []);
       return { name: machine.name, files, ...(machine.model ? { model: machine.model } : {}) };
     })
     .filter(({ files }) => files.length);

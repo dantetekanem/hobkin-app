@@ -10,8 +10,9 @@ import { waitingRows } from './review-story.ts'
 import { rowKey, useRowFocus } from './row-keys.ts'
 import { useWorkView } from './store.ts'
 import { useReviewList } from './use-review-list.ts'
+import { partitionReviews } from './yolo-inbox.ts'
 
-/** The same one-per-layer count as the queue, at the shared source's idle pace. */
+/** The same one-per-layer count as the user's Change Review inbox, excluding YOLO-handled and unstarted backlog rows. */
 export function useReviewCount() {
   const { work, live } = useWorkView()
   const { list } = useReviewList(live, { fast: false })
@@ -21,8 +22,9 @@ export function useReviewCount() {
   return useMemo(() => {
     const place = placeLookup((finished ?? []).flatMap(group => group.changes), pulls, merging)
     const rows = oneRowPerLayer(queueRowsOf(list), place)
-    return waitingRows(rows).length + rows.filter(row => row.state.kind === 'requested').length
-  }, [list, finished, pulls, merging])
+    const { forUser } = partitionReviews(rows, work)
+    return waitingRows(forUser).length + forUser.filter(row => row.state.kind === 'requested').length
+  }, [list, finished, pulls, merging, work])
 }
 
 /** Work supplies optional priorities and stack metadata, never the scope of Change Review. */
