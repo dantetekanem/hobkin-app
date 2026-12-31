@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setGrade, syncWork } from '../src/cli/work/controls.mjs';
 import { readyItems } from '../src/cli/work/reads.mjs';
-import { chooseProject, fileItem, readItems, updateItem } from '../src/cli/work/store.mjs';
+import { chooseProject, fileItem, readItems, setShipFirstAt, setShipFirstOn, updateItem, writeMode } from '../src/cli/work/store.mjs';
 import { pendingMerges, surveyUnmerged, unmergedNow } from '../src/cli/work/unmerged.mjs';
 import { branched, commit, git, pull, repository, withOrigin } from './helpers/work-fixture.mjs';
 
@@ -456,4 +456,93 @@ test('with no survey yet, READY keeps its rows and knows nothing about them', t 
   const [{ behind, conflict }] = readyItems(h.root);
 
   assert.deepEqual({ behind, conflict }, { behind: null, conflict: null });
+});
+
+test('a fix filed over a day ago that finished within the last 24h suppresses a repeat rebase on a newer tip', async t => {
+  const h = workspace(t);
+  conflicted(h);
+  itemOn(h, 'hobkin/abc');
+  await survey(h);
+  const [first] = fixes(h);
+
+  // Filed at NOW, finished 20 hours later (`updatedAt` = NOW + 20h).
+  const finishedAt = NOW + 20 * HOUR;
+  updateItem(h.root, 'api', first.id, { state: 'done' }, finishedAt);
+  moveMain(h.checkout, 'main moved 6h after finish\n');
+
+  // 26h after creation (`at`), but only 6h after completion (`updatedAt`): must NOT re-file.
+  const tooSoon = await survey(h, [], finishedAt + 6 * HOUR);
+  assert.deepEqual(tooSoon.filed, []);
+  assert.equal(fixes(h).length, 1);
+
+  // 24h after completion (`updatedAt`): eligible again on a newer tip.
+  moveMain(h.checkout, 'main moved 24h after finish\n');
+  const nextDay = await survey(h, [], finishedAt + DAY);
+  assert.equal(nextDay.filed.length, 1);
+  assert.equal(fixes(h).length, 2);
+});
+
+test('a fix dropped within the last 24h suppresses a repeat rebase even when originally created over a day ago', async t => {
+  const h = workspace(t);
+  conflicted(h);
+  itemOn(h, 'hobkin/abc');
+  await survey(h);
+  const [first] = fixes(h);
+
+  const droppedAt = NOW + 20 * HOUR;
+  updateItem(h.root, 'api', first.id, { state: 'dropped' }, droppedAt);
+  moveMain(h.checkout, 'main moved after drop\n');
+
+  assert.deepEqual((await survey(h, [], droppedAt + 6 * HOUR)).filed, []);
+  assert.equal(fixes(h).length, 1);
+
+  moveMain(h.checkout, 'main moved a day after drop\n');
+  assert.equal((await survey(h, [], droppedAt + DAY)).filed.length, 1);
+  assert.equal(fixes(h).length, 2);
+});
+
+test('automatic rebases are skipped on a non-YOLO project at or above its ship-first bar, while CI fixes and YOLO projects still file', async t => {
+  const h = workspace(t);
+  setShipFirstAt(h.root, 3);
+  branched(h.checkout, 'hobkin/conflict', 'app.txt');
+  branched(h.checkout, 'hobkin/waiting-1');
+  branched(h.checkout, 'hobkin/waiting-2');
+  moveMain(h.checkout);
+  itemOn(h, 'hobkin/conflict');
+  const extra = itemOn(h, 'hobkin/waiting-1');
+  itemOn(h, 'hobkin/waiting-2');
+  itemOn(h, 'hobkin/4-fix', 'pr');
+
+  // YOLO off, shipFirst on, 4 waiting >= 3: rebase is skipped, CI fix is still filed.
+  const atBar = await survey(h, [pull(4, FAILING)]);
+  assert.deepEqual(atBar.filed.map(({ branch }) => branch), ['hobkin/4-fix']);
+
+  // YOLO on globally, but OFF on this project: rebase is still skipped.
+  writeMode(h.root, { yolo: { on: true, rate: 8 }, yoloProjects: { api: false } });
+  assert.deepEqual((await survey(h, [pull(4, FAILING)], NOW + HOUR)).filed, []);
+
+  // Turning YOLO on for this project allows automatic rebases to unblock landing.
+  writeMode(h.root, { yolo: { on: true, rate: 8 }, yoloProjects: { api: true } });
+  const withYolo = await survey(h, [pull(4, FAILING)], NOW + 2 * HOUR);
+  assert.deepEqual(withYolo.filed.map(({ branch }) => branch), ['hobkin/conflict']);
+
+  // With YOLO off again and a new conflict a day later, turning shipFirst off allows rebases;
+  // keeping shipFirst on and dropping below the bar also allows rebases.
+  writeMode(h.root, { yolo: { on: false, rate: 8 }, yoloProjects: { api: false } });
+  updateItem(h.root, 'api', withYolo.filed[0].id, { state: 'done' }, NOW + 2 * HOUR);
+  moveMain(h.checkout, 'main moved a day later\n');
+  assert.deepEqual((await survey(h, [pull(4, FAILING)], NOW + 2 * HOUR + DAY)).filed, [], 'still held at bar with YOLO off');
+
+  // Drop under the bar (3 -> 2 waiting branches, omitting the PR): rebase files again.
+  updateItem(h.root, 'api', extra.id, { state: 'declined' }, NOW + 2 * HOUR + DAY);
+  const underBar = await survey(h, [], NOW + 2 * HOUR + DAY + HOUR);
+  assert.deepEqual(underBar.filed.map(({ branch }) => branch), ['hobkin/conflict']);
+
+  // Back at bar, with shipFirst disabled in workload settings: rebase files again.
+  updateItem(h.root, 'api', extra.id, { state: 'branch' }, NOW + 2 * HOUR + DAY + HOUR);
+  updateItem(h.root, 'api', underBar.filed[0].id, { state: 'done' }, NOW + 2 * HOUR + DAY + HOUR);
+  setShipFirstOn(h.root, false);
+  moveMain(h.checkout, 'main moved two days later\n');
+  const shipFirstOff = await survey(h, [], NOW + 3 * HOUR + 2 * DAY);
+  assert.deepEqual(shipFirstOff.filed.map(({ branch }) => branch), ['hobkin/conflict']);
 });

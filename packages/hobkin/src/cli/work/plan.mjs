@@ -7,7 +7,7 @@ import { oneRead } from './one-read.mjs';
 import { belowWanted, canWatch, readSignals, signalsDue } from './signals.mjs';
 // `reads.mjs` imports this file too. Neither calls the other while loading, so the cycle is safe.
 import { heldGoals } from './goals.mjs';
-import { unblocksLanding } from './improvement-keys.mjs';
+import { RAISE_KEY, unblocksLanding } from './improvement-keys.mjs';
 import { readyItems } from './reads.mjs';
 import { holdsProject, shipFirst } from './ship.mjs';
 import { weightedTurns } from './turns.mjs';
@@ -66,6 +66,13 @@ const IDEAS_STEPS = 2;
 const entryOrder = ['discover', 'study', 'guide', 'watch', 'item', 'signals', 'machines', 'look', 'ideas'];
 // The state-machines look comes once a week for every project, whatever its priority: it is a deep read, not a pace.
 const MACHINES_EVERY_MS = 7 * 24 * HOUR_MS;
+// Automatic state-machines sweeps wait once a project already carries this many runnable items.
+const MACHINES_BACKLOG_LIMIT = 20;
+// Two open items blocked on the same default-branch commit indicate a broken baseline; hold new ordinary items until it clears.
+const BASELINE_BLOCKED_AT = 2;
+const SUITE_RAISE_KEY = `${RAISE_KEY}suite:`;
+const BASELINE_FIX_KINDS = ['fix', 'security', 'chore'];
+const BASELINE_WAIT = 'default branch baseline blocked';
 
 const elapsedSince = (at, now) => (at ? now - Date.parse(at) : Infinity);
 const plainList = parts => parts.filter(Boolean).join(', ');
@@ -246,12 +253,17 @@ export const goalLookEntry = (project, state, now, triggered) => lensEntry(proje
  * that can disagree. Due at once on a project never looked at this way, and then once a week. With the TLA+ tools in
  * place (`tools`), a project never looked at while they were is due at once too, since its models count for readiness
  * only after such a look. It runs on the max tier (the director binds it), so it is worth as much as a security look
- * and comes before the next lens.
+ * and comes before the next lens. Unless explicitly triggered, automatic sweeps wait while the project already carries
+ * a large backlog or unresolved `machine:` items from an earlier sweep.
  */
-export function machinesEntry(project, state, now, triggered, { tools = false } = {}) {
+export function machinesEntry(project, state, now, triggered, { tools = false, openItems = 0, hasOpenMachines = false } = {}) {
   const { slug, level } = project;
   const neverWithTools = tools && !state.lastMachinesTlcAt;
-  if (!neverWithTools && elapsedSince(state.lastMachinesAt, now) < MACHINES_EVERY_MS && !triggered) return null;
+  if (!triggered) {
+    if (!neverWithTools && elapsedSince(state.lastMachinesAt, now) < MACHINES_EVERY_MS) return null;
+    if (openItems >= MACHINES_BACKLOG_LIMIT) return null;
+    if (hasOpenMachines && Boolean(state.lastMachinesAt)) return null;
+  }
   let why = 'a week old';
   if (!state.lastMachinesAt) why = 'never done';
   else if (neverWithTools) why = 'never looked for with TLC';
@@ -348,13 +360,78 @@ function guideEntry(project) {
   };
 }
 
+const normalizeRepoPath = path => path.trim().replace(/^\.\//, '');
+
+/**
+ * Detect when a project's default branch has a broken baseline: two or more open, non-skipped items currently
+ * blocked on the same non-empty `baseHead`. Returns the set of reported blocked paths (possibly empty if no
+ * path was named), or null when the baseline is not held.
+ */
+function blockedBaselineOf(runnable, { slug, queueSkippedSet, surveyTip }) {
+  const byBaseHead = new Map();
+  for (const item of runnable) {
+    if (item.state !== 'open' || queueSkippedSet.has(`item:${slug}:${item.id}`)) continue;
+    const blocker = item.workCheckpoint?.blockedOn;
+    const baseHead = typeof blocker?.baseHead === 'string' ? blocker.baseHead.trim() : '';
+    if (!baseHead) continue;
+    const path = typeof blocker.path === 'string' ? normalizeRepoPath(blocker.path) : '';
+    // A real base-file blocker carries `path` and is cleared by `releaseBaseBlockers` once `path` changes on the default branch.
+    if (!path && surveyTip && baseHead !== surveyTip) continue;
+    let group = byBaseHead.get(baseHead);
+    if (!group) {
+      group = { count: 0, paths: [] };
+      byBaseHead.set(baseHead, group);
+    }
+    group.count += 1;
+    if (path) group.paths.push(path);
+  }
+  let blockedPaths = null;
+  for (const { count, paths: groupPaths } of byBaseHead.values()) {
+    if (count < BASELINE_BLOCKED_AT) continue;
+    blockedPaths ??= new Set();
+    for (const path of groupPaths) blockedPaths.add(path);
+  }
+  return blockedPaths;
+}
+
+/** True when `path` appears in `text` as a standalone path token rather than inside another identifier or path. */
+function mentionsPath(text, path) {
+  if (typeof text !== 'string' || !text || !path) return false;
+  let at = text.indexOf(path);
+  while (at !== -1) {
+    const before = at === 0 ? '' : text[at - 1];
+    const after = text[at + path.length] ?? '';
+    const leftOk = !before || !/[A-Za-z0-9_./-]/.test(before);
+    const rightOk = !after || !/[A-Za-z0-9_./-]/.test(after);
+    if (leftOk && rightOk) return true;
+    at = text.indexOf(path, at + 1);
+  }
+  return false;
+}
+
+/** Whether an item repairs the broken default-branch baseline itself (so it is not held behind it). */
+function repairsBlockedBaseline(item, blockedPaths) {
+  if (!item) return false;
+  if (item.key?.startsWith(SUITE_RAISE_KEY)) return true;
+  if (!blockedPaths?.size || !BASELINE_FIX_KINDS.includes(item.kind)) return false;
+  if (Array.isArray(item.files) && item.files.some(file => typeof file === 'string' && blockedPaths.has(normalizeRepoPath(file)))) {
+    return true;
+  }
+  for (const path of blockedPaths) {
+    if (mentionsPath(item.title, path) || mentionsPath(item.brief, path) || mentionsPath(item.key, path)) return true;
+  }
+  return false;
+}
+
 /** A project has one look due at most: its study until that is done, then its weekly state-machines look, then a lens, then ideas. A trigger makes a look due, and nothing else about it changes. */
-function lookEntry(context, project, state, studied, items) {
+function lookEntry(context, project, state, studied, items, { openItems = 0, hasOpenMachines = false } = {}) {
   const triggered = kind => context.queueNextSet.has(`${kind}:${project.slug}`);
   if (triggered('study')) return studyEntry(project, items);
   // A goal has no code to look at: its study, then one look of its own.
   if (isGoal(project) && studied) return goalLookEntry(project, state, context.now, triggered('look'));
-  const machines = context.mode.machinesLook === false ? null : machinesEntry(project, state, context.now, triggered('machines'), { tools: context.tools });
+  const machines = context.mode.machinesLook === false
+    ? null
+    : machinesEntry(project, state, context.now, triggered('machines'), { tools: context.tools, openItems, hasOpenMachines });
   if (studied) return machines ?? lensEntry(project, state, context.now, triggered('look')) ?? ideasEntry(project, state, context);
   if (elapsedSince(state.lastLookAt, context.now) < STUDY_RETRY_MS) return null;
   // Once a study has been tried the items run without it, so trying again unlocks nothing.
@@ -368,22 +445,31 @@ export function machinesLookDue(root, project, now = Date.now()) {
 }
 
 function projectEntries(context, project, signals) {
-  const { root, runningKeys, unmergedProjects, queueNextSet } = context;
+  const { root, runningKeys, unmergedProjects, queueNextSet, queueSkippedSet, blockedBaselines } = context;
   const { slug, paused } = project;
   const state = readState(root, slug);
   const studied = existsSync(paths(root, slug).project);
   // A paused goal's tasks wait in the queue, and a removed goal's never start again (080-project-goals).
   const goals = heldGoals(root, slug);
   const openUnits = unmergedProjects[slug]?.open ?? [];
-  const items = readItems(root, slug)
+  const runnable = readItems(root, slug)
     .filter(item => runnableStates.includes(item.state) && doableKinds.includes(item.kind))
     .filter(item => !(item.explicitMergeHead && queuedByHobkin(item)
       && openUnits.some(unit => unit.branch === item.branch && unit.sha === item.explicitMergeHead)))
+    .filter(item => goals.get(item.goal) !== 'removed');
+  const openItems = runnable.length;
+  const hasOpenMachines = runnable.some(item => item.key?.startsWith('machine:'));
+  const blockedPaths = blockedBaselineOf(runnable, {
+    slug,
+    queueSkippedSet,
+    surveyTip: unmergedProjects[slug]?.readAt?.tip ?? null,
+  });
+  if (blockedPaths) blockedBaselines.set(slug, blockedPaths);
+  const items = runnable
     .filter(item => !runningKeys.has(`${slug}\0${item.id}`))
-    .filter(item => goals.get(item.goal) !== 'removed')
     .map(item => itemEntry(project, item));
   const triggered = kind => queueNextSet.has(`${kind}:${slug}`);
-  const look = lookEntry(context, project, state, studied, items);
+  const look = lookEntry(context, project, state, studied, items, { openItems, hasOpenMachines });
   const code = !isGoal(project);
   const watch = code ? watchRule(project, state, context.root, triggered('watch'), signals)(context.now) : null;
   const signalsRow = studied && code ? signalsEntry(project, state, { ...context, signals }, triggered('signals')) : null;
@@ -445,8 +531,8 @@ function maxWait({ running, budget }) {
 /** With auto-pick off a row starts only on a pick, or when it finishes work already done. */
 const mayStart = ({ autoPick }, row) => autoPick || row.picked || row.item?.workCheckpoint?.resume === true || finishesWork(row);
 
-/** Only an eligible row can hold another behind it. A blocked checkpoint cannot do so. */
-export const canStart = (mode, row) => !row.skipped && !row.held && !row.paused && !row.item?.workCheckpoint?.blockedOn && mayStart(mode, row);
+/** Only an eligible row can hold another behind it. A blocked checkpoint or baseline hold cannot do so. */
+export const canStart = (mode, row) => !row.skipped && !row.held && !row.baselineBlocked && !row.paused && !row.item?.workCheckpoint?.blockedOn && mayStart(mode, row);
 
 // A study holds its project's items only while it can start. One its priority cannot start yet would hold back work that is never paced, such as an urgent fix.
 function needsItsStudy(context, entry, entries) {
@@ -524,6 +610,7 @@ function ownWait(entry, waitIndex, context) {
   if (entry.item?.workCheckpoint?.blockedOn) return entry.item.workCheckpoint.blockedOn.condition;
   if (entry.paused) return 'paused';
   if (entry.held) return 'shipping first';
+  if (entry.baselineBlocked) return BASELINE_WAIT;
   const limited = workloadWait(entry, context);
   if (limited) return limited;
   const paced = startBudgetWait(context, entry);
@@ -596,9 +683,11 @@ export function rowWait({ waiting, pickedNow, needsPick }, free) {
   return free > 0 || pickedNow ? null : 'a free worker';
 }
 
-// Urgent work may pass the hour's share. A look is routine, however high it ranks. The weekly state-machines look is
-// larger than an hour's share by design, and the user asked for it by name, so the hour never holds it: the day does.
-export const skipsTheHour = entry => entry.kind === 'machines' || (entry.grade === 'P0' && entry.kind !== 'look');
+// Urgent work may pass the hour's share. A look is routine, however high it ranks. An explicitly triggered state-machines
+// look may pass the hour's share because the user asked for it by name; an automatic weekly sweep respects the hour.
+export const skipsTheHour = entry => (entry.kind === 'machines'
+  ? Boolean(entry.picked)
+  : (entry.grade === 'P0' && entry.kind !== 'look'));
 
 function budgetWait(entry, budget) {
   if (!fitsDay(budget, entry.estimate.fresh)) return 'over today\'s budget';
@@ -666,10 +755,11 @@ function planOf(root, { mode = readMode(root), now = Date.now(), running = [], c
   const runningBySlug = Map.groupBy(running, run => run.slug);
   const unmergedProjects = readUnmerged(root).projects;
   const tools = toolsHere(root);
+  const blockedBaselines = new Map();
   const context = {
     root, mode, now, running, budget, reading, workload, hours,
     spent: outOfStarts(mode.countedStarts, now),
-    queueNextSet, runningKeys, unmergedProjects, tools,
+    queueNextSet, queueSkippedSet, runningKeys, unmergedProjects, tools, blockedBaselines,
   };
   const history = costHistory(root);
   // Every row of one kind and level gets the same estimate from the same history, so each is worked out once.
@@ -699,7 +789,17 @@ function planOf(root, { mode = readMode(root), now = Date.now(), running = [], c
         estimate: estimateOf(entry.lane === 'do' ? 'do' : entry.kind, entry.level),
       };
       // What gets a project to land by itself is no addition to its pile.
-      return { ...row, held: holdsProject(shipping, row.slug) && startsNewWork(row) && !getsItToLand(yoloWorksOn(mode, row.slug), row.item) };
+      const blockedPaths = row.kind === 'item' ? blockedBaselines.get(row.slug) : null;
+      const baselineBlocked = Boolean(blockedPaths)
+        && !row.item?.workCheckpoint?.blockedOn
+        && startsNewWork(row)
+        && row.item?.grade !== 'P0'
+        && !repairsBlockedBaseline(row.item, blockedPaths);
+      return {
+        ...row,
+        held: holdsProject(shipping, row.slug) && startsNewWork(row) && !getsItToLand(yoloWorksOn(mode, row.slug), row.item),
+        baselineBlocked,
+      };
     })
     .toSorted(byGrade);
   const lastRun = lastRuns(context);

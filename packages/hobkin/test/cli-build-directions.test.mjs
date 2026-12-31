@@ -202,3 +202,15 @@ test('the directions carry the browser section the setting chooses', () => {
   assert.ok(!native.includes(browserSection('background', 'default')));
   assert.ok(!usual.includes('{browser}'));
 });
+
+test('both build prompts state that published or draft work.landing authorizes work.openPull without asking', () => {
+  for (const [label, text] of [
+    ['build/core', buildDirectionsOf(['order', 'item'])],
+    ['work-do', workDirections('work-do', { workAbout: ['order', 'item'] })],
+  ]) {
+    assert.match(text, /`work\.landing` is `published` or `draft`.*standing authorization to push.*`work\.openPull` \(`hobkin work run-pr`\)/, label);
+    assert.match(text, /do not stop at `branch` or ask the user for push or pull-request permission/, label);
+    assert.match(text, /Only when `work\.landing` is `off` must nothing be pushed/, label);
+    assert.match(text, /`dependency:`/, label);
+  }
+});

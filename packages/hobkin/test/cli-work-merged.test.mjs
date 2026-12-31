@@ -4,8 +4,11 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { readyItems } from '../src/cli/work/reads.mjs';
 import { chooseProject, fileItem, paths, readItems, updateItem } from '../src/cli/work/store.mjs';
 import { ghWithin, readUnmerged, surveyUnmerged, unmergedNow } from '../src/cli/work/unmerged.mjs';
+import { holdOf } from '../src/cli/work/yolo-pass.mjs';
+import { RULE_DEFAULTS } from '../src/cli/work/yolo-rules.mjs';
 import { branched, commit, git, pull, repository, withOrigin } from './helpers/work-fixture.mjs';
 
 const HOUR = 3600000;
@@ -464,4 +467,112 @@ test('closing items writes nothing to the repository', async t => {
   await surveyWithNoGh(h);
 
   assert.deepEqual(seen(), before);
+});
+
+const scored = Object.fromEntries(['coverage', 'proof', 'safety', 'visibility', 'rollback']
+  .map(name => [name, { score: 10, evidence: `Saw ${name}.` }]));
+
+function yoloHoldFor(h, finishedItem, unit) {
+  const row = readyItems(h.root).find(entry => entry.item === finishedItem.id);
+  const review = { kind: 'bug-fix', scores: scored, head: unit.sha, base: unit.diffBase, by: 'change-review' };
+  return {
+    row,
+    hold: holdOf({
+      yolo: { on: true, rate: 8 },
+      on: true,
+      project: {},
+      readiness: { ready: true },
+      landable: true,
+      row,
+      item: { ...read(h, finishedItem), review },
+      unit,
+      rules: RULE_DEFAULTS,
+    }),
+  };
+}
+
+test('a branch merged into origin/main is closed and dropped from open even when local main lags behind origin/main', async t => {
+  const h = workspace(t);
+  withOrigin(dirname(h.checkout), h.checkout);
+  branched(h.checkout, 'hobkin/old-merged');
+  mergeHere(h.checkout, 'hobkin/old-merged');
+  git(h.checkout, 'push', '-q', 'origin', 'main');
+  // Local main lags behind origin/main (for example when the user checked out a feature branch).
+  git(h.checkout, 'reset', '-q', '--hard', 'HEAD~1');
+  // A fresh 1-commit branch cut from origin/main contains hobkin/old-merged in its ancestry.
+  git(h.checkout, 'switch', '-qc', 'hobkin/new-work', 'origin/main');
+  commit(h.checkout, 'new-work.txt', 'new work\n');
+  git(h.checkout, 'switch', '-q', 'main');
+
+  const oldItem = item(h, { state: 'branch', branch: 'hobkin/old-merged', proof: 'Old proof.' });
+  const newItem = item(h, { state: 'branch', branch: 'hobkin/new-work', proof: 'New proof.' });
+
+  const { projects, settled } = await surveyWithNoGh(h);
+
+  assert.deepEqual(projects.api.open.map(unit => unit.branch), ['hobkin/new-work']);
+  assert.equal(read(h, oldItem).state, 'merged');
+  assert.equal(read(h, newItem).state, 'branch');
+  assert.deepEqual(settled.map(({ id }) => id), [oldItem.id]);
+
+  const { row, hold } = yoloHoldFor(h, newItem, projects.api.open[0]);
+  assert.equal(row.holds, 0);
+  assert.equal(row.stack, null);
+  assert.equal(hold, null, 'a branch merged into origin/main must not cause a false earlierBranchesMayMerge hold');
+});
+
+test('when local main diverges from origin/main, branches merged into either copy stay closed and do not trigger earlierBranchesMayMerge', async t => {
+  const h = workspace(t);
+  withOrigin(dirname(h.checkout), h.checkout);
+  branched(h.checkout, 'hobkin/merged-on-origin');
+  branched(h.checkout, 'hobkin/merged-on-origin-stray');
+  mergeHere(h.checkout, 'hobkin/merged-on-origin');
+  mergeHere(h.checkout, 'hobkin/merged-on-origin-stray');
+  git(h.checkout, 'push', '-q', 'origin', 'main');
+
+  // Rewind local main before those remote merges and make a local-only merge so local main diverges from origin/main.
+  git(h.checkout, 'reset', '-q', '--hard', 'HEAD~2');
+  branched(h.checkout, 'hobkin/merged-locally');
+  mergeHere(h.checkout, 'hobkin/merged-locally');
+
+  // Cut a new 1-commit branch from origin/main (which holds hobkin/merged-on-origin* in its ancestry).
+  git(h.checkout, 'switch', '-qc', 'hobkin/new-from-origin', 'origin/main');
+  commit(h.checkout, 'fresh.txt', 'fresh\n');
+  git(h.checkout, 'switch', '-q', 'main');
+
+  const remoteItem = item(h, { state: 'branch', branch: 'hobkin/merged-on-origin', proof: 'Remote proof.' });
+  const localItem = item(h, { state: 'branch', branch: 'hobkin/merged-locally', proof: 'Local proof.' });
+  const newItem = item(h, { state: 'branch', branch: 'hobkin/new-from-origin', proof: 'Fresh proof.' });
+
+  const { projects } = await surveyWithNoGh(h);
+
+  assert.deepEqual(projects.api.open.map(unit => unit.branch), ['hobkin/new-from-origin']);
+  assert.equal(read(h, remoteItem).state, 'merged');
+  assert.equal(read(h, localItem).state, 'merged');
+  assert.equal(read(h, newItem).state, 'branch');
+
+  const { row, hold } = yoloHoldFor(h, newItem, projects.api.open[0]);
+  assert.equal(row.holds, 0);
+  assert.equal(row.stack, null);
+  assert.equal(hold, null, 'diverged local main must not resurrect origin-merged branches as earlierBranchesMayMerge');
+});
+
+test('a deleted branch that landed on origin/main still closes its item when local main lags or diverges', async t => {
+  const h = workspace(t);
+  withOrigin(dirname(h.checkout), h.checkout);
+  branched(h.checkout, 'hobkin/deleted-after-remote-merge');
+  const tracked = item(h, { state: 'branch', branch: 'hobkin/deleted-after-remote-merge' });
+  await surveyWithNoGh(h);
+
+  // Land on origin/main, then diverge local main and delete the local feature branch.
+  mergeHere(h.checkout, 'hobkin/deleted-after-remote-merge');
+  git(h.checkout, 'push', '-q', 'origin', 'main');
+  git(h.checkout, 'reset', '-q', '--hard', 'HEAD~1');
+  commit(h.checkout, 'local-only.txt', 'local only\n');
+  git(h.checkout, 'branch', '-qD', 'hobkin/deleted-after-remote-merge');
+
+  const { settled, projects } = await surveyWithNoGh(h, NOW + HOUR);
+
+  assert.equal(read(h, tracked).state, 'merged');
+  assert.deepEqual(settled.map(({ id }) => id), [tracked.id]);
+  assert.equal(projects.api.lastMergeAt, iso(NOW + HOUR));
 });

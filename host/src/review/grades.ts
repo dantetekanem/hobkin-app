@@ -89,9 +89,15 @@ export async function hobkinGradesRuntime(): Promise<GradesRuntime> {
   }
 }
 
+export type ChangeTarget = Extract<ReviewTarget, { kind: 'change' }>
+
 export interface GradesBridgeOptions {
   root: () => string
   runtime?: () => Promise<GradesRuntime>
+  /** Resolves a non-change target (such as a GitHub pull request) to its matching finished Work change, when one exists. */
+  resolveTarget?: (target: ReviewTarget) => ChangeTarget | null
+  /** Called once after new or updated grades are written to Hobkin's runtime (never on deduplicated repeats). */
+  onRecorded?: (target: ChangeTarget, head: string) => void
   log?: (line: string) => void
 }
 
@@ -106,25 +112,33 @@ export class GradesBridge {
 
   private readonly generations = new Map<string, number>()
 
+  private resolve(target: ReviewTarget): ChangeTarget | null {
+    return target.kind === 'change' ? target : (this.options.resolveTarget?.(target) ?? null)
+  }
+
   withdraw(target: ReviewTarget, head: string, base: string) {
-    if (target.kind !== 'change') return
-    const key = `${reviewIdOf(target)}@${head}`
+    const resolved = this.resolve(target)
+    if (!resolved) return
+    const key = `${reviewIdOf(resolved)}@${head}`
     this.generations.set(key, (this.generations.get(key) ?? 0) + 1)
     this.done.delete(key)
-    withdrawGrades(this.options.root(), target.slug, target.item, head, base)
+    withdrawGrades(this.options.root(), resolved.slug, resolved.item, head, base)
   }
 
   /** What became of this change's grades at this commit, when the host sent or refused to send them. */
   outcomeOf(target: ReviewTarget, head: string): GradeOutcome | undefined {
-    return this.done.get(`${reviewIdOf(target)}@${head}`)?.outcome
+    const resolved = this.resolve(target)
+    if (!resolved) return undefined
+    return this.done.get(`${reviewIdOf(resolved)}@${head}`)?.outcome
   }
 
   /** Send a finished review's grades once; reconsider them when the evidence changes. */
   async send(target: ReviewTarget, needs: ReviewNeeds | null | undefined, current: string | null): Promise<GradeOutcome> {
-    if (target.kind !== 'change') return { state: 'skipped', why: 'Only a Hobkin change has grades to record.' }
+    const resolved = this.resolve(target)
+    if (!resolved) return { state: 'skipped', why: 'Only a Hobkin change has grades to record.' }
     const grades = gradesOf(needs, current)
     if (!grades) return { state: 'skipped', why: 'Its ratings are not the change review\'s complete ratings at the commit the change is at.' }
-    const key = `${reviewIdOf(target)}@${grades.head}`
+    const key = `${reviewIdOf(resolved)}@${grades.head}`
     const evidence = JSON.stringify(grades)
     const known = this.done.get(key)
     if (known?.evidence === evidence && known.outcome.state !== 'unavailable') return known.outcome
@@ -139,15 +153,18 @@ export class GradesBridge {
       return none
     }
     try {
-      await recordGrades(this.options.root(), target.slug, target.item, grades)
+      await recordGrades(this.options.root(), resolved.slug, resolved.item, grades)
+      if (generation !== this.generations.get(key)) return { state: 'skipped', why: 'A new review is replacing these grades.' }
       const recorded: GradeOutcome = { state: 'recorded' }
       this.done.set(key, { evidence, outcome: recorded })
+      this.options.onRecorded?.(resolved, grades.head)
       return recorded
     } catch (error) {
+      if (generation !== this.generations.get(key)) return { state: 'skipped', why: 'A new review is replacing these grades.' }
       const refused: GradeOutcome = { state: 'refused', why: messageOf(error) }
-      if (grades.proofCoverage && error instanceof Error && 'code' in error && error.code === 'STALE_SURVEY_HEAD') this.done.delete(key)
+      if (error instanceof Error && 'code' in error && error.code === 'STALE_SURVEY_HEAD') this.done.delete(key)
       else this.done.set(key, { evidence, outcome: refused })
-      this.options.log?.(`Grades of ${reviewIdOf(target)} at ${grades.head.slice(0, 7)} were not recorded: ${refused.why}`)
+      this.options.log?.(`Grades of ${reviewIdOf(resolved)} at ${grades.head.slice(0, 7)} were not recorded: ${refused.why}`)
       return refused
     }
   }

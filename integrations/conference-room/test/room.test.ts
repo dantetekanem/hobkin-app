@@ -6,9 +6,10 @@ import type { RestrictedAgents, RestrictedGroup, RestrictedMember } from '#host/
 import type { CreateRoom, Seat } from '../contract.ts'
 import { Coordinator } from '../coordinator.ts'
 import { Journal } from '../journal.ts'
+import { projectFixture } from './project-fixture.ts'
 
 const dossier={findings:'Visual cue',concerns:[{question:'Which cue?',position:'Light',evidence:['room.test.ts:1'],change:'A better test',challenge:'No contrast'}]}
-const project = import.meta.dirname
+const project = projectFixture('room.test.ts')
 const seats: (Seat & RestrictedMember)[] = ['director', 'dev', 'artist'].map(id => ({ id, project, engine: 'pi', model: 'test/model', effort: 'medium',
   name: id, role: id, percent: id === 'dev' ? 55 : 0, agenda: 'Check the evidence' }))
 const input: CreateRoom = { title: 'One decision', project, goal: 'Choose the cue', web: false, minutes: 5,

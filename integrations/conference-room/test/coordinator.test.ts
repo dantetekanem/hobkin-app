@@ -5,8 +5,9 @@ import { join } from 'node:path'
 import type { RestrictedAgents, RestrictedGroup, RestrictedMember } from '#host/integration-contract.ts'
 import type { CreateRoom, Room, Seat, SystemAction, OwnerAction } from '../contract.ts'
 import { Coordinator } from '../coordinator.ts'
+import { projectFixture } from './project-fixture.ts'
 
-const project = import.meta.dirname
+const project = projectFixture()
 const agents: RestrictedMember[] = ['aa','bb','cc'].map(id => ({id, name:id, project, model:'provider/model', effort:'medium', percent:0, engine:'pi'}))
 const input: CreateRoom = {project, title:'Dialog', goal:'Assess a prototype.', minutes:180, web:false, invites:agents.map(a => ({id:a.id,role:a.id,agenda:'Review'}))}
 function setup(members: RestrictedMember[] = agents) {

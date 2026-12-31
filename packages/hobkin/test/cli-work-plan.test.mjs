@@ -1724,3 +1724,105 @@ test('Work descendant incomplete holds expire only outside both budget windows',
   recordTokens(root, { tokens: 0, cleanupUnknown: true, usageIncomplete: true }, now - 3 * 24 * HOUR);
   assert.equal(budgetFor(root, mode, at + HOUR).helperHold, true, 'unknown cleanup never expires with spend windows');
 });
+
+test('automatic state-machines looks throttle on flooded backlogs or open machine items, while explicit triggers still run', t => {
+  const root = dataRoot(t);
+  project(root, 'flooded', 'important');
+  writeState(root, 'flooded', { lastMachinesAt: null, lastLensAt: new Date(now).toISOString() });
+  for (let i = 0; i < 19; i++) fileItem(root, 'flooded', item(`task-${i}`), now);
+  assert.equal(plan(root).entries.some(entry => entry.key === 'machines:flooded'), true, 'under 20 open items still allows an initial sweep');
+
+  fileItem(root, 'flooded', item('task-19'), now);
+  assert.equal(plan(root).entries.some(entry => entry.key === 'machines:flooded'), false, '20 open items suppresses automatic sweeps');
+
+  // An explicit user trigger overrides backlog backpressure.
+  pickNext(root, 'machines:flooded');
+  assert.equal(plan(root).entries.some(entry => entry.key === 'machines:flooded' && entry.picked), true);
+
+  // A project with an earlier machines look and an open machine: item skips automatic repeat sweeps until resolved.
+  project(root, 'pending-machine', 'important');
+  writeState(root, 'pending-machine', {
+    lastMachinesAt: new Date(now - 8 * 24 * HOUR).toISOString(),
+    lastMachinesTlcAt: new Date(now - 8 * 24 * HOUR).toISOString(),
+  });
+  const openMachine = fileItem(root, 'pending-machine', item('machine:checkout', { kind: 'chore' }), now);
+  assert.equal(plan(root).entries.some(entry => entry.key === 'machines:pending-machine'), false);
+
+  updateItem(root, 'pending-machine', openMachine.id, { state: 'done' }, now);
+  assert.equal(plan(root).entries.some(entry => entry.key === 'machines:pending-machine'), true, 'once open machine items close, weekly sweep resumes');
+});
+
+test('automatic state-machines looks respect the hourly share while triggered ones skip it', t => {
+  const root = dataRoot(t);
+  project(root, 'api', 'critical');
+  writeState(root, 'api', { lastMachinesAt: null });
+  writeMode(root, { dailyTokens: 10000000 });
+  recordTokens(root, { slug: 'api', lane: 'do', tokens: 900000 }, now - HOUR / 2);
+
+  const automatic = plan(root).entries.find(entry => entry.key === 'machines:api');
+  assert.equal(automatic.waiting, 'over this hour\'s share', 'an untriggered sweep respects the hourly share even on a critical project');
+
+  pickNext(root, 'machines:api');
+  const triggered = plan(root).entries.find(entry => entry.key === 'machines:api');
+  assert.equal(triggered.waiting, null, 'a triggered sweep skips the hourly share');
+});
+
+test('two open items blocked on the same baseHead hold new ordinary items on that project without blocking repairs, picks, urgent work, or other projects', t => {
+  const root = dataRoot(t);
+  project(root, 'api', 'important');
+  project(root, 'other', 'casual');
+  ranRecently(root, 'api', 'other');
+  const sha1 = '1'.repeat(40);
+  const sha2 = '2'.repeat(40);
+  const brokenPath = 'app/models/listing.rb';
+
+  const b1 = fileItem(root, 'api', item('blocked-1'), now);
+  const b2 = fileItem(root, 'api', item('blocked-2'), now);
+  const ordinary = fileItem(root, 'api', item('ordinary-fix', { kind: 'fix', title: 'Fix unrelated view', brief: 'Unrelated UI bug.' }), now);
+  const featureMention = fileItem(root, 'api', item('feature-mention', { kind: 'feature', title: `Add badge using ${brokenPath}`, brief: 'New feature.' }), now);
+  const nearMiss = fileItem(root, 'api', item('near-miss', { kind: 'fix', title: 'Fix other_listing.rb', brief: 'Not the blocked path.' }), now);
+  const otherWork = fileItem(root, 'other', item('other-project-work'), now);
+
+  const waitOf = (slug, id) => plan(root).entries.find(entry => entry.key === `item:${slug}:${id}`)?.waiting;
+
+  // One blocked item or two items on different baseHeads do not hold ordinary work.
+  updateItem(root, 'api', b1.id, { workCheckpoint: { blockedOn: { condition: 'Listing spec fails on main.', path: brokenPath, baseHead: sha1 } } }, now);
+  assert.equal(waitOf('api', ordinary.id), null, 'a single base-blocked item does not hold the project');
+  updateItem(root, 'api', b2.id, { workCheckpoint: { blockedOn: { condition: 'Listing spec fails on older main.', path: brokenPath, baseHead: sha2 } } }, now);
+  assert.equal(waitOf('api', ordinary.id), null, 'different baseHeads do not trigger the baseline hold');
+
+  // Two open items blocked on the exact same baseHead hold ordinary new items on that project.
+  updateItem(root, 'api', b2.id, { workCheckpoint: { blockedOn: { condition: 'Listing spec fails on main.', path: brokenPath, baseHead: sha1 } } }, now);
+  // Even if an unrelated commit moved surveyed tip while releaseBaseBlockers kept the path blockers, the hold stays active.
+  writeJson(join(root, 'work', 'unmerged.json'), {
+    at: new Date(now).toISOString(),
+    projects: { api: { open: [], lastMergeAt: null, trees: 0, readAt: { version: 1, tip: sha2, copies: [sha2] } } },
+  });
+  assert.equal(waitOf('api', b1.id), 'Listing spec fails on main.');
+  assert.equal(waitOf('api', b2.id), 'Listing spec fails on main.');
+  assert.equal(waitOf('api', ordinary.id), 'default branch baseline blocked');
+  assert.equal(waitOf('api', featureMention.id), 'default branch baseline blocked', 'features are not baseline fixes');
+  assert.equal(waitOf('api', nearMiss.id), 'default branch baseline blocked', 'substring path misses do not bypass the hold');
+  assert.equal(waitOf('other', otherWork.id), null, 'other projects remain runnable');
+  assert.equal(plan(root).next.key, `item:other:${otherWork.id}`);
+
+  // Exemptions that must still run on the blocked project: path fix (title, brief or files), yolo:raise:suite:, pr-fix, urgent, and picked.
+  const titleFix = fileItem(root, 'api', item('fix-by-title', { kind: 'fix', title: `Repair ${brokenPath} spec`, brief: 'Restore green main.' }), now);
+  const briefFix = fileItem(root, 'api', item('fix-by-brief', { kind: 'fix', title: 'Restore main lint', brief: `Format ${brokenPath} on main.` }), now);
+  const filesFix = fileItem(root, 'api', item('fix-by-files', { kind: 'chore', title: 'Fix baseline lint', brief: 'Restore lint.' }), now);
+  updateItem(root, 'api', filesFix.id, { files: [`./${brokenPath}`] }, now);
+  const suiteFix = fileItem(root, 'api', item('yolo:raise:suite:abcd1234', { kind: 'improvement', title: 'Fix failing test suite' }), now);
+  const prFix = fileItem(root, 'api', item('rebase-branch', { kind: 'pr-fix', title: 'Rebase existing branch' }), now);
+  const urgentFix = fileItem(root, 'api', item('urgent-fix', { kind: 'fix', urgent: true, title: 'Urgent production fix' }), now);
+  const pickedWork = fileItem(root, 'api', item('picked-work', { kind: 'feature', title: 'User picked feature' }), now);
+  pickNext(root, `item:api:${pickedWork.id}`);
+
+  for (const allowed of [titleFix, briefFix, filesFix, suiteFix, prFix, urgentFix, pickedWork]) {
+    assert.equal(waitOf('api', allowed.id), null, `${allowed.title} should not be held by baseline guard`);
+  }
+
+  // Clearing one blocker (as releaseBaseBlockers does when the base changes) lifts the hold immediately.
+  updateItem(root, 'api', b1.id, { blockedOn: null, workCheckpoint: { blockedOn: null, held: false, resume: true } }, now);
+  assert.equal(waitOf('api', ordinary.id), null, 'lifting the base blocker releases ordinary items');
+  assert.equal(waitOf('api', featureMention.id), null);
+});

@@ -206,3 +206,70 @@ test("an agent's run cannot write grades: no command, tool or channel of the app
   assert.deepEqual(names.filter((name) => /grade/i.test(name) || /grade/i.test(COMMANDS[name as keyof typeof COMMANDS].description)), [])
   assert.equal(gradesOf(rated({ by: 'hobkin' }), HEAD), null)
 })
+
+test('a pull request target matching a Work change forwards verified grades through recordGrades, deduplicates, and triggers onRecorded once', async () => {
+  const runtime = fakeRuntime()
+  const pullTarget = { kind: 'pull' as const, owner: 'acme', repo: 'shop', number: 140 }
+  const unrelatedPull = { kind: 'pull' as const, owner: 'acme', repo: 'shop', number: 999 }
+  const recorded: string[] = []
+  const grades = new GradesBridge({
+    root: () => '/home/none',
+    runtime: async () => ({ recordGrades: runtime.recordGrades as never }),
+    resolveTarget: (t) => (t.kind === 'pull' && t.number === 140 ? target : null),
+    onRecorded: (t, head) => recorded.push(`${t.slug}:${t.item}@${head.slice(0, 7)}`),
+  })
+
+  assert.equal((await grades.send(unrelatedPull, rated(), HEAD)).state, 'skipped', 'unrelated pull stays skipped')
+  assert.deepEqual(await grades.send(pullTarget, rated(), HEAD), { state: 'recorded' })
+  assert.equal(runtime.calls.length, 1)
+  assert.deepEqual(runtime.calls[0]!.slice(0, 3), ['/home/none', 'shop', 'c1'])
+  assert.deepEqual(recorded, [`shop:c1@${HEAD.slice(0, 7)}`])
+
+  // Sending the same grades again via either the change target or the pull target deduplicates without re-recording or re-firing onRecorded.
+  assert.deepEqual(await grades.send(target, rated(), HEAD), { state: 'recorded' })
+  assert.deepEqual(await grades.send(pullTarget, rated(), HEAD), { state: 'recorded' })
+  assert.equal(runtime.calls.length, 1)
+  assert.equal(recorded.length, 1)
+  assert.deepEqual(grades.outcomeOf(pullTarget, HEAD), { state: 'recorded' })
+})
+
+test('any grade refused with STALE_SURVEY_HEAD retries once the survey catches up', async () => {
+  let calls = 0
+  const grades = new GradesBridge({
+    root: () => '/home/none',
+    runtime: async () => ({
+      recordGrades() {
+        if (++calls === 1) throw Object.assign(new Error('Older survey'), { code: 'STALE_SURVEY_HEAD' })
+      },
+    }),
+  })
+  assert.equal((await grades.send(target, rated(), HEAD)).state, 'refused')
+  assert.equal((await grades.send(target, rated(), HEAD)).state, 'recorded')
+  assert.equal((await grades.send(target, rated(), HEAD)).state, 'recorded')
+  assert.equal(calls, 2)
+})
+
+test('withdrawal during an in-flight recordGrades call prevents stale caching or onRecorded firing', async () => {
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  const recorded: string[] = []
+  const pullTarget = { kind: 'pull' as const, owner: 'acme', repo: 'shop', number: 140 }
+  const grades = new GradesBridge({
+    root: () => '/tmp/nonexistent-hobkin-root-for-withdraw',
+    resolveTarget: (t) => (t.kind === 'pull' && t.number === 140 ? target : null),
+    onRecorded: (t, head) => recorded.push(`${t.slug}:${t.item}@${head.slice(0, 7)}`),
+    runtime: async () => ({
+      async recordGrades() {
+        await gate
+      },
+    }),
+  })
+  const inflight = grades.send(pullTarget, rated(), HEAD)
+  await Promise.resolve()
+  await Promise.resolve()
+  grades.withdraw(target, HEAD, 'c'.repeat(40))
+  release()
+  assert.equal((await inflight).state, 'skipped')
+  assert.equal(grades.outcomeOf(target, HEAD), undefined)
+  assert.equal(recorded.length, 0)
+})

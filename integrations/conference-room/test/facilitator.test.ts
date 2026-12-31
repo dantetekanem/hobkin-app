@@ -4,14 +4,15 @@ import type { Member, Room, SeatAction, SystemAction } from '../contract.ts'
 import { facilitate, type Floor } from '../facilitator.ts'
 import { Journal } from '../journal.ts'
 import { Library } from '../research.ts'
+import { projectFixture } from './project-fixture.ts'
 
 const concern = {question:'Which cue?',position:'Light',evidence:['study'],challenge:'Cost?',change:'New data'}
 const dossier = {findings:'Study',concerns:[concern]}
-const agent: Member & RestrictedMember = { id: 'a', role: 'Story', name: 'Director', project: import.meta.dirname, engine: 'pi', model: 'a/b', effort: 'medium', percent: 51, agenda: 'Look at the camera.', status: 'invited' }
+const agent: Member & RestrictedMember = { id: 'a', role: 'Story', name: 'Director', project: projectFixture('protocol.test.ts'), engine: 'pi', model: 'a/b', effort: 'medium', percent: 51, agenda: 'Look at the camera.', status: 'invited' }
 function fixture() {
   const events: string[] = []
   const logs: SystemAction[] = []
-  const room: Room = { id: 'one', title: 'Design', goal: 'Assess the opening', project: import.meta.dirname, web: false, createdAt: 0, minutes: 180, revision: 1, status: 'inviting', members: [{...agent}], entries: [], motions: [], notebook: [], done: [] }
+  const room: Room = { id: 'one', title: 'Design', goal: 'Assess the opening', project: agent.project, web: false, createdAt: 0, minutes: 180, revision: 1, status: 'inviting', members: [{...agent}], entries: [], motions: [], notebook: [], done: [] }
   const controller = new AbortController()
   const calls: string[] = []
   const group: RestrictedGroup = { members: [agent], release: async () => {}, compact: async () => { events.push('compact-context') },

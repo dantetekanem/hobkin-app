@@ -5,9 +5,12 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import * as hobkinControls from 'hobkin/src/cli/work/controls.mjs'
 import * as hobkinStore from 'hobkin/src/cli/work/store.mjs'
+import type { WorkState } from '#shared/protocol/work.ts'
 import type { ReviewNeeds } from '#shared/review/needs.ts'
+import { assessmentFolder } from '../src/review/assessment.ts'
 import { GradesBridge, gradesOf } from '../src/review/grades.ts'
 import { engineNeeds } from '../src/review/ratings.ts'
+import { hostReviews, syncPullGrades } from '../src/review/seat.ts'
 import { temporaryDirectory } from './support.ts'
 
 /**
@@ -118,4 +121,98 @@ test('ratings with a score that has no line of evidence are not sent, since Hobk
 
   assert.equal(outcome.state, 'skipped')
   assert.equal(itemNow()?.review, undefined, 'nothing was written, and the same review can be sent once it is whole')
+})
+
+test('a completed pull request Change Review whose URL matches a Work change records its verified grades into items.jsonl', async (t) => {
+  const { root, slug, id, head, start, itemNow } = await world(t)
+  const prUrl = 'https://github.com/acme/shop/pull/140'
+  store.updateItem(root, slug, id, { state: 'pr', pr: prUrl })
+
+  const pullTarget = { kind: 'pull' as const, owner: 'acme', repo: 'shop', number: 140 }
+  const folder = assessmentFolder(root, pullTarget, head)
+  mkdirSync(folder, { recursive: true })
+  const score = (value: number) => ({ score: value, evidence: `Verified at ${value}.` })
+  writeFileSync(join(folder, 'summary.json'), JSON.stringify({
+    at: '2026-12-30T23:34:03.324Z',
+    deploy: 'safe',
+    storyBy: 'model',
+    range: { base: start, head },
+  }))
+  writeFileSync(join(folder, 'graph.json'), JSON.stringify({
+    base: start,
+    head,
+    nodes: [{ id: 'n1', path: 'cart.txt', lines: [1, 1], changed_lines: [1], change: 'added' }],
+    needs: {
+      by: 'change-review',
+      kind: 'bug-fix',
+      head,
+      monitoring: 'unknown',
+      scores: { coverage: score(9), proof: score(8), safety: score(9), visibility: score(7), rollback: score(9) },
+    },
+  }))
+
+  let refreshes = 0
+  const work = {
+    finished: [{ changes: [{ slug, item: id, head, pr: prUrl, branch: 'hobkin/fix-cart', project: 'shop', scoring: null }] }],
+  } as unknown as WorkState
+  const reviews = hostReviews({
+    root,
+    live: true,
+    data: () => root,
+    work: () => work,
+    app: () => ({ workAction: async () => ({}), requestRefresh: () => { refreshes += 1 } }),
+    runtime: async () => undefined,
+  })
+  t.after(() => reviews.close())
+
+  await syncPullGrades(reviews, work)
+  const kept = itemNow()?.review
+  assert.deepEqual({ by: kept?.by, kind: kept?.kind, head: kept?.head }, { by: 'change-review', kind: 'bug-fix', head })
+  assert.deepEqual(Object.fromEntries(Object.entries(kept?.scores ?? {}).map(([name, { score: value }]) => [name, value])), {
+    coverage: 9,
+    proof: 8,
+    safety: 9,
+    visibility: 7,
+    rollback: 9,
+  })
+  assert.equal(refreshes, 1, 'Work refreshes once when new grades are recorded')
+
+  // Repeated sync at the same commit deduplicates without refreshing again.
+  await syncPullGrades(reviews, work)
+  assert.equal(refreshes, 1)
+
+  // A change whose PR review is for another commit or whose PR has no review does not record grades.
+  const other = store.fileItem(root, slug, { key: 'fix:other', kind: 'fix', title: 'Other fix', brief: 'Other.' })
+  store.updateItem(root, slug, other.id, { state: 'pr', pr: 'https://github.com/acme/shop/pull/141', branch: 'hobkin/fix-other' })
+  const staleFolder = assessmentFolder(root, { kind: 'pull', owner: 'acme', repo: 'shop', number: 141 }, 'd'.repeat(40))
+  mkdirSync(staleFolder, { recursive: true })
+  writeFileSync(join(staleFolder, 'summary.json'), JSON.stringify({
+    at: '2026-12-30T23:34:03.324Z',
+    deploy: 'safe',
+    storyBy: 'model',
+    range: { base: start, head: 'd'.repeat(40) },
+  }))
+  writeFileSync(join(staleFolder, 'graph.json'), JSON.stringify({
+    base: start,
+    head: 'd'.repeat(40),
+    nodes: [{ id: 'n1', path: 'cart.txt', lines: [1, 1], changed_lines: [1], change: 'added' }],
+    needs: {
+      by: 'change-review',
+      kind: 'bug-fix',
+      head: 'd'.repeat(40),
+      monitoring: 'unknown',
+      scores: { coverage: score(9), proof: score(8), safety: score(9), visibility: score(7), rollback: score(9) },
+    },
+  }))
+  const workWithOther = {
+    finished: [{
+      changes: [
+        { slug, item: id, head, pr: prUrl, branch: 'hobkin/fix-cart', project: 'shop', scoring: null },
+        { slug, item: other.id, head, pr: 'https://github.com/acme/shop/pull/141', branch: 'hobkin/fix-other', project: 'shop', scoring: null },
+      ],
+    }],
+  } as unknown as WorkState
+  await syncPullGrades(reviews, workWithOther)
+  assert.equal(store.readItems(root, slug).find((item) => item.id === other.id)?.review, undefined, 'mismatched PR review head is never written')
+  assert.equal(refreshes, 1)
 })

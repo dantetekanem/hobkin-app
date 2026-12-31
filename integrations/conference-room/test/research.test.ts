@@ -3,6 +3,9 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { join } from 'node:path'
 import { homedir, tmpdir } from 'node:os'
 import { Library } from '../research.ts'
+import { projectFixture } from './project-fixture.ts'
+
+const webProject = projectFixture()
 
 test('a discussion needs no filesystem; Home, its ancestors and relative folders cannot be research roots', async () => {
   const book = await Library.open('', false)
@@ -18,6 +21,9 @@ test('only bounded text in the selected project is readable; lines remain tracea
   try {
     const project = join(root, 'project')
     mkdirSync(project)
+    const hidden = join(root, '.private')
+    mkdirSync(hidden)
+    await expect(Library.open(hidden, false)).rejects.toThrow('private directory')
     writeFileSync(join(root, 'outside.md'), 'not allowed')
     for (const name of ['.env', 'credentials.json', 'backup.sqlite', '.hidden.md']) writeFileSync(join(project, name), 'private')
     symlinkSync(join(root, 'outside.md'), join(project, 'linked.md'))
@@ -36,7 +42,7 @@ test('only bounded text in the selected project is readable; lines remain tracea
 
 test('web lookup only when enabled; duplicate requests share the same response and never follow links', async () => {
   let calls = 0
-  const book = await Library.open(import.meta.dirname, true, async url => {
+  const book = await Library.open(webProject, true, async url => {
     expect(new URL(url).hostname).toBe('api.duckduckgo.com')
     calls++
     return Response.json({ AbstractText: 'Source text', AbstractURL: 'https://example.org/' })

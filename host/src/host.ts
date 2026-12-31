@@ -240,7 +240,7 @@ import { metricsReader } from './metrics.ts'
 import { workReader } from './work-items.ts'
 import type { GhCall } from './review/gh.ts'
 import { reviewBrief } from './review/guide.ts'
-import { hostReviews, refreshFacts, reviewHandlers, stackFacts, toPrepare } from './review/seat.ts'
+import { hostReviews, refreshFacts, reviewHandlers, stackFacts, syncPullGrades, toPrepare } from './review/seat.ts'
 import { refreshHandlers } from './review/refresh-code.ts'
 import { discussHandlers, reviewAgentOf } from './review/discuss.ts'
 import { descriptionHandlers, ghTokenOf } from './review/description.ts'
@@ -482,6 +482,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       watchedOnce = true
       lastWatchedWork = now.work
       lastWatchedPulls = pulls
+      void syncPullGrades(reviews, now.work)
       reviews.watch(toPrepare(now.work, pulls, { pulls: pullsOf(now.work?.yolo?.rules, now.work?.workload?.reviewPulls) }))
     }
     // Push background agent completions & questions into an active voice session (zero overhead when voice is closed).

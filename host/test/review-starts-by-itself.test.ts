@@ -369,7 +369,7 @@ test('only the opted-in YOLO head starts a change review on publish; repeated pu
     const bot = pull(12, { author: 'app/dependabot' })
     const work = {
       finished: [{ changes: [{ ...TARGET, head: card, branch, pr: linkedBot ? `${bot.url}/files` : null }] }],
-      workload: { reviewOnFinish: true },
+      workload: { reviewOnFinish: false },
       yolo: { on: global, waits: paused ? 'work mode is paused' : null, projects: [{ slug: 'shop', on, ready, changes: [{ item: TARGET.item, reviewHead }] }] },
     } as unknown as WorkState
     reviews.watch(toPrepare(work, known(githubWith({ reviews: [bot] })), { pulls: 'both' }))
@@ -552,6 +552,56 @@ test('a project still getting ready has only its own readiness work rated by its
   assert.equal(admitted(work({})), null, 'any other change waits for its project to be ready')
   assert.equal(admitted(work({ readiness: true })), head, 'what makes the project ready is rated now')
   assert.equal(admitted(work({}, true)), head)
+})
+
+test('reviewOnFinish admits eligible unrated finished Work changes even without a YOLO reviewHead, while honoring exclusions', () => {
+  const head = 'a'.repeat(40)
+  const base = 'b'.repeat(40)
+  const draft = pull(21, { draft: true })
+  const botPr = pull(22, { author: 'app/dependabot' })
+  const readyPr = pull(23)
+  const pulls = known(githubWith({ pulls: [draft, botPr, readyPr] }))
+  const makeWork = ({
+    reviewOnFinish = true,
+    enabled = true,
+    waits = null as string | null,
+    holding = null as { kind: string } | null,
+    projectPaused = false,
+    yoloOn = false,
+    yoloReviewHead = undefined as string | undefined,
+    change = {} as Record<string, unknown>,
+  } = {}) => ({
+    enabled,
+    holding,
+    projects: [{ slug: 'shop', paused: projectPaused }],
+    finished: [{ changes: [{ slug: 'shop', item: '4c9e21', head, branch: BRANCH, pr: readyPr.url, conflict: false, ...change }] }],
+    workload: { reviewOnFinish },
+    yolo: { on: yoloOn, waits, projects: [{ slug: 'shop', on: yoloOn, ready: true, changes: [{ item: '4c9e21', ...(yoloReviewHead ? { reviewHead: yoloReviewHead } : {}) }] }] },
+  }) as unknown as WorkState
+
+  const admitted = (opts?: Parameters<typeof makeWork>[0]) => toPrepare(makeWork(opts), pulls, { pulls: 'both' })[0]?.reviewHead
+
+  assert.equal(admitted(), head, 'admits finished PR when YOLO is off / mergePulls is off and reviewOnFinish is on')
+  assert.equal(admitted({ yoloOn: true }), head, 'admits finished PR when YOLO emitted no reviewHead')
+  assert.equal(admitted({ reviewOnFinish: false }), null, 'does not admit when reviewOnFinish is off')
+  assert.equal(admitted({ enabled: false }), null, 'does not admit when work mode is off')
+  assert.equal(admitted({ waits: 'work mode is paused' }), null, 'does not admit when work mode is paused')
+  assert.equal(admitted({ holding: { kind: 'paused' } }), null, 'does not admit when holding is paused')
+  assert.equal(admitted({ projectPaused: true }), null, 'does not admit when project is paused')
+  assert.equal(admitted({ change: { head: 'shortsha' } }), null, 'requires a full 40-char commit SHA')
+  assert.equal(admitted({ change: { head: null } }), null, 'requires a commit SHA')
+  assert.equal(admitted({ change: { branch: 'dependabot/npm/pkg-1' } }), null, 'skips bot branches')
+  assert.equal(admitted({ change: { branch: 'renovate/typescript-7' } }), null, 'skips renovate branches')
+  assert.equal(admitted({ change: { pr: draft.url } }), null, 'skips draft PRs')
+  assert.equal(admitted({ change: { pr: botPr.url } }), null, 'skips bot-authored PRs')
+  assert.equal(admitted({ change: { conflict: true } }), null, 'skips conflicted changes')
+
+  const nativeScoring = { kind: 'Bug fix', rate: 9, scores: [], floors: [], stale: false, head, base }
+  assert.equal(admitted({ change: { scoring: nativeScoring } }), null, 'skips changes already rated natively at this head to free queue slots')
+  assert.equal(admitted({ change: { scoring: { ...nativeScoring, stale: true } } }), head, 'admits changes with stale native grades')
+  assert.equal(admitted({ change: { scoring: { ...nativeScoring, head: 'c'.repeat(40) } } }), head, 'admits changes whose native grade is for an older head')
+  assert.equal(admitted({ change: { scoring: { ...nativeScoring, needs: { by: 'hobkin' } } } }), head, 'admits changes that only have legacy Hobkin run scores')
+  assert.equal(admitted({ yoloOn: true, yoloReviewHead: head, change: { scoring: nativeScoring } }), head, 'YOLO visibility re-rate still admits even when already rated')
 })
 
 test('pull requests are prepared by themselves only as the setting names them: the user’s own, those waiting for their review, both, or none', () => {

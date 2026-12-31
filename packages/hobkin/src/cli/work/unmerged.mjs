@@ -15,7 +15,7 @@ import { offerRiskChecks } from './risk-check.mjs';
 import { readOnce } from './one-read.mjs';
 import { modelsAt, sameCodeAs, specsAt } from './proofs.mjs';
 import { BRANCH_PREFIX, branchComparison, changesOnlyDocs, currentBranch, knownDefaultBranch, gitOrNothing, gitWithin, isMerged, readsNoting, realPlace } from './tree.mjs';
-import { chosenProjects, fileItem, isGoal, paths, readFrozenJson, readItems, readKeptJson, readProject, reopenedCompletionHead, runnableStates, updateItem } from './store.mjs';
+import { chosenProjects, fileItem, isGoal, paths, readFrozenJson, readItems, readKeptJson, readModeFrozen, readProject, reopenedCompletionHead, runnableStates, updateItem, workloadOf, yoloWorksOn } from './store.mjs';
 
 export const SHIP_KIND = 'pr-fix';
 const SHORT_SHA = 7;
@@ -165,15 +165,24 @@ function sizeOf(shortstat) {
 /**
  * Hobkin's own branches, and any other branch a finished item names, such as one a session made, so that work is read and pinned to a commit like the rest.
  * Only names a real local branch came back with reach `git branch`, so nothing an item says can pass for an option.
+ * A branch is merged once any live copy of the default branch (`targets`, e.g. local default or `origin/<base>`) holds its commit.
  */
-async function localBranches(repo, base, named = new Set()) {
+async function localBranches(repo, base, named = new Set(), targets = base ? [base] : []) {
   const itemBranches = [...named].filter(name => name !== base && !name.startsWith(BRANCH_PREFIX));
   const refs = await gitOrNothing(repo, 'for-each-ref', '--format=%(refname:short)%09%(committerdate:iso-strict)%09%(objectname)', `refs/heads/${BRANCH_PREFIX}`,
     ...itemBranches.map(name => `refs/heads/${name}`));
   const found = refs.split('\n').filter(Boolean).map(line => line.split('\t'))
     .filter(([name]) => name.startsWith(BRANCH_PREFIX) || itemBranches.includes(name));
+  if (!found.length) return [];
   const others = found.map(([name]) => name).filter(name => !name.startsWith(BRANCH_PREFIX));
-  const merged = new Set((await gitOrNothing(repo, 'branch', '--merged', base, '--format=%(refname:short)', '--list', `${BRANCH_PREFIX}*`, ...others)).split('\n'));
+  const merged = new Set();
+  for (const target of targets) {
+    if (!target) continue;
+    const listed = await gitOrNothing(repo, 'branch', '--merged', target, '--format=%(refname:short)', '--list', `${BRANCH_PREFIX}*`, ...others);
+    for (const name of listed.split('\n')) {
+      if (name) merged.add(name);
+    }
+  }
   return found.map(([name, at, sha]) => {
     // With no default branch known, `base` is whatever is checked out, and a branch holding itself proves nothing.
     return { name, at, sha, merged: merged.has(name) && name !== base };
@@ -209,8 +218,8 @@ async function samePatchesOn(repo, tip, sha) {
 // Each answer of `samePatchesOn` by branch, with the two commits it was asked at. It holds until one of them moves, so a survey asks git again only then.
 const patchChecks = new Map();
 
-async function landedByPatch(repo, tip, { name, sha }) {
-  const key = `${repo}\0${name}`;
+async function landedByPatch(repo, tip, { name, sha }, slot = '') {
+  const key = slot ? `${repo}\0${slot}\0${name}` : `${repo}\0${name}`;
   const known = patchChecks.get(key);
   if (known?.tip === tip && known.sha === sha) return known.commits;
   // A check git could not finish answers nothing, and is asked again next time.
@@ -220,15 +229,20 @@ async function landedByPatch(repo, tip, { name, sha }) {
 }
 
 /**
- * The branches an item waits on whose every commit has landed on the tip by patch, though not by ancestry, each with the commits that carry it.
+ * The branches an item waits on whose every commit has landed on any live default copy by patch, though not by ancestry, each with the commits that carry it.
  * Only those can close work, so no other branch costs a check, and one at a time, so many waiting branches never ask git for many checks at once.
  */
-async function patchLandings({ repo, tip, branches, settling }) {
+async function patchLandings({ repo, targets, branches, settling }) {
   const found = new Map();
-  if (!tip) return found;
+  if (!targets.length) return found;
   for (const branch of branches.filter(({ name, merged }) => !merged && settling.has(name) && !BACKUP_BRANCH.test(name))) {
-    const commits = await landedByPatch(repo, tip, branch);
-    if (commits) found.set(branch.name, commits);
+    for (let index = 0; index < targets.length; index++) {
+      const commits = await landedByPatch(repo, targets[index], branch, index ? String(index) : '');
+      if (commits) {
+        found.set(branch.name, commits);
+        break;
+      }
+    }
   }
   return found;
 }
@@ -496,11 +510,18 @@ async function pullHead({ repo, start, pr, grades, previousByBranch, headHere })
   };
 }
 
-/** Branches open last time that the default branch holds now. Only the last survey knows them once a merged branch is deleted. */
-async function mergedHere({ repo, base, units, previous }) {
+/** Branches open last time that any live default copy holds now. Only the last survey knows them once a merged branch is deleted. */
+async function mergedHere({ repo, targets, units, previous, mergedShas = null }) {
+  if (!targets.length) return [];
   const stillOpen = new Set(units.map(unit => unit.branch));
-  const gone = (previous.open ?? []).filter(unit => unit.kind === 'branch' && !stillOpen.has(unit.branch));
-  const landed = await inTurns(gone, unit => isMerged(repo, unit.sha, base));
+  const gone = (previous.open ?? []).filter(unit => unit.kind === 'branch' && unit.sha && !stillOpen.has(unit.branch));
+  const landed = await inTurns(gone, async unit => {
+    if (mergedShas?.get(unit.branch) === unit.sha) return true;
+    for (const target of targets) {
+      if (await isMerged(repo, unit.sha, target)) return true;
+    }
+    return false;
+  });
   return gone.filter((_unit, index) => landed[index]).map(unit => unit.branch);
 }
 
@@ -537,21 +558,35 @@ async function surveyProject({ repo, trees, previous = {}, now, gh, grades, fini
     }
   }
   let tip = null;
+  let defaultTips = [];
   if (base && !base.startsWith(BRANCH_PREFIX)) {
-    if (localRef && remoteRef && localRef !== remoteRef && !await isMerged(repo, localRef, remoteRef)) tip = localRef;
-    else tip = remoteRef || localRef || null;
+    if (localRef && remoteRef && localRef !== remoteRef) {
+      if (await isMerged(repo, localRef, remoteRef)) {
+        tip = remoteRef;
+        defaultTips = [remoteRef];
+      } else {
+        tip = localRef;
+        defaultTips = [localRef, remoteRef];
+      }
+    } else {
+      tip = remoteRef || localRef || null;
+      if (tip) defaultTips = [tip];
+    }
   }
-  const copies = base && remoteRef ? [base, `refs/remotes/origin/${base}`] : [base];
-  const copyShas = localRef
-    ? [localRef, ...(remoteRef ? [remoteRef] : [])]
+  const copies = base && remoteRef
+    ? (localRef ? [base, `refs/remotes/origin/${base}`] : [`refs/remotes/origin/${base}`])
+    : [base];
+  const copyShas = localRef || remoteRef
+    ? [localRef, remoteRef].filter(Boolean)
     : lines(await gitOrNothing(repo, 'rev-parse', ...copies));
   const previousByBranch = indexUnitsByBranch(previous.open);
   let objectsPromise = null;
   const objectsDir = () => (objectsPromise ??= gitOrNothing(repo, 'rev-parse', '--path-format=absolute', '--git-path', 'objects'));
 
-  const listed = await localBranches(repo, base, finished);
+  const listed = await localBranches(repo, base, finished, defaultTips);
+  const mergedShas = new Map(listed.filter(branch => branch.merged).map(branch => [branch.name, branch.sha]));
   // A branch whose change landed by another commit has landed as surely as one merged, so it is no open work either.
-  const samePatch = await patchLandings({ repo, tip, branches: listed, settling });
+  const samePatch = await patchLandings({ repo, targets: defaultTips, branches: listed, settling });
   const branches = listed.map(branch => (samePatch.has(branch.name) ? { ...branch, merged: true } : branch));
   const { pulls, unknown: pullsUnknown } = await pullRequests(repo, gh);
   // Count Hobkin heads and explicitly adopted branches whose recorded PR matches the host's URL and head name.
@@ -565,7 +600,7 @@ async function surveyProject({ repo, trees, previous = {}, now, gh, grades, fini
   const readAt = { version: READ_VERSION, tip, copies: copyShas };
   const sameDefaults = JSON.stringify(previous.readAt) === JSON.stringify(readAt);
   const units = await inTurns(bare, branch => branchUnit({ repo, copies, tip, branch, grades, others, previousByBranch, sameDefaults, pullsUnknown, objectsDir }));
-  const landed = await mergedHere({ repo, base, units, previous });
+  const landed = await mergedHere({ repo, targets: defaultTips, units, previous, mergedShas });
   // Git keeps no date for a local merge, so one seen now is dated now.
   const merges = [previous.lastMergeAt, landed.length ? new Date(now).toISOString() : null, ...ownPulls.map(pr => pr.mergedAt)];
   // A PR's head is known locally when a run made it, and a merge from elsewhere leaves nothing else to tell what it touched. What it touches is
@@ -576,7 +611,7 @@ async function surveyProject({ repo, trees, previous = {}, now, gh, grades, fini
     if (!headHere || !pr.url || !/^[0-9a-f]{40}$/.test(pr.baseRefOid)) return false;
     const hostBase = await gitOrNothing(repo, 'rev-parse', '--verify', '--quiet', `${pr.baseRefOid}^{commit}`);
     if (!hostBase) return false;
-    const fetched = pr.baseRefName === base && readAt.copies[1];
+    const fetched = pr.baseRefName === base && remoteRef;
     const target = fetched && await isMerged(repo, hostBase, fetched) ? fetched : hostBase;
     if (await sameTree(repo, head, target)) return false;
     return !await landedByPatch(repo, target, { name: `pr:${pr.url}`, sha: head });
@@ -768,24 +803,25 @@ function shipWork({ branch, conflict, ci, url }, base) {
   };
 }
 
-const beingWorkedOn = ({ branch }, items) => items.some(item => item.branch === branch && runnableStates.includes(item.state));
-
-// One more commit on the default branch does not help a run that gave up on this branch, and each try is a whole run.
-const fixedToday = ({ branch }, items, now) => items.some(item => item.kind === SHIP_KIND && item.branch === branch && now - Date.parse(item.at) < DAY_MS);
+// One more commit on the default branch does not help a run that just finished or gave up on this branch, and each try is a whole run.
+const lastShipActivityAt = ({ at, updatedAt }) => Math.max(Date.parse(at) || 0, Date.parse(updatedAt) || 0);
 
 /**
  * Finished work that cannot merge goes in the queue, on its own branch. The key holds the default branch's commit, so a repeat survey files nothing,
- * and the same trouble after a newer default branch is new work, once a day at most. It reads as `settleItems` does, after the survey's waits and with none before the writes.
+ * and the same trouble after a newer default branch is new work, once a day at most (measured from the latest activity on any prior fix for that
+ * branch). When ship-first is on and YOLO mode is off on a project already at its waiting bar, automatic rebases are skipped so an unmerged pile
+ * does not churn. It reads as `settleItems` does, after the survey's waits and with none before the writes.
  */
 function fileShipWork(root, slug, { survey, base, tip }, now) {
   if (!tip) return [];
-  let items = null;
+  let loaded = false;
   let waitingBranches = null;
   let workingBranches = null;
   let fixedTodayBranches = null;
   let itemKeys = null;
+  let skipRebase = false;
   const loadIndex = () => {
-    items = readItems(root, slug);
+    const items = readItems(root, slug);
     waitingBranches = new Map();
     workingBranches = new Set();
     fixedTodayBranches = new Set();
@@ -797,14 +833,28 @@ function fileShipWork(root, slug, { survey, base, tip }, now) {
         waitingBranches.set(item.branch, item);
       }
       if (runnableStates.includes(item.state)) workingBranches.add(item.branch);
-      if (item.kind === SHIP_KIND && now - Date.parse(item.at) < DAY_MS) fixedTodayBranches.add(item.branch);
+      if (item.kind === SHIP_KIND) {
+        const activity = lastShipActivityAt(item);
+        if (activity > 0 && now - activity < DAY_MS) fixedTodayBranches.add(item.branch);
+      }
     }
+    const mode = readModeFrozen(root);
+    const { shipFirst, shipFirstAt } = workloadOf(mode);
+    if (shipFirst && !yoloWorksOn(mode, slug)) {
+      let waitingCount = 0;
+      for (const unit of survey.open) {
+        if (!unit.landedOn && waitingBranches.has(unit.branch)) waitingCount += 1;
+      }
+      skipRebase = waitingCount >= shipFirstAt;
+    }
+    loaded = true;
   };
   const filed = [];
   for (const unit of survey.open) {
     const work = shipWork(unit, base);
     if (!work) continue;
-    if (!items) loadIndex();
+    if (!loaded) loadIndex();
+    if (work.need === 'rebase' && skipRebase) continue;
     const shipped = waitingBranches.get(unit.branch);
     if (!shipped || workingBranches.has(unit.branch) || fixedTodayBranches.has(unit.branch)) continue;
     const key = `ship:${work.need}:${unit.branch}:${tip.slice(0, SHORT_SHA)}`;
@@ -812,8 +862,9 @@ function fileShipWork(root, slug, { survey, base, tip }, now) {
 
     const { id } = fileItem(root, slug, { ...work, key, kind: SHIP_KIND, impact: 'high', effort: 'small' }, now);
     updateItem(root, slug, id, { branch: unit.branch, ships: shipped.id }, now);
-    // Invalidate index since we added an open SHIP_KIND item for this branch.
-    items = null;
+    itemKeys.add(key);
+    workingBranches.add(unit.branch);
+    fixedTodayBranches.add(unit.branch);
     filed.push({ slug, id, title: work.title, branch: unit.branch });
   }
   return filed;

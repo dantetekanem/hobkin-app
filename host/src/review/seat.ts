@@ -13,11 +13,11 @@ import { whyProjectWaits } from 'hobkin/src/cli/work/controls.mjs'
 import { readinessOf } from 'hobkin/src/cli/work/yolo.mjs'
 import { partWords } from 'hobkin/src/cli/work/yolo-parts.mjs'
 import type { PullRequest } from '#shared/protocol/pulls.ts'
-import type { FinishedChange, ReviewPulls, WorkState } from '#shared/protocol/work.ts'
+import type { ChangeScores, FinishedChange, ReviewPulls, WorkState } from '#shared/protocol/work.ts'
 import type { GrammarAsk } from '#shared/review/grammar.ts'
 import type { PlaceAsk } from './comment-places.ts'
 import { pullUrl, reviewIdOf, targetOfReviewId, type ReviewTarget } from '#shared/review/ids.ts'
-import { readNeeds } from '#shared/review/needs.ts'
+import { readNeeds, type ReviewNeeds } from '#shared/review/needs.ts'
 import type { ReviewLanding } from '#shared/review/status.ts'
 import type { Vicinity } from '#shared/review/vicinity.ts'
 import { Unavailable, type HostHandlers } from '../commands.ts'
@@ -36,7 +36,7 @@ import { reviewPropertyChecks } from './property-verification.ts'
 import { pullChecks, readCiStatus } from './pull-checks.ts'
 import { monitoringLines } from './ratings.ts'
 import { capOf, triesOf } from './rules.ts'
-import { GradesBridge } from './grades.ts'
+import { GradesBridge, type ChangeTarget } from './grades.ts'
 import { carryReview } from './carry.ts'
 import { withRequests } from './requests.ts'
 import { reviewLearning } from './learning.ts'
@@ -163,6 +163,16 @@ export const stackFacts = new WeakMap<Reviews, (id: string) => Promise<StackFact
 
 /** What a review's change is, for Code stale, refresh: set once per review seat, read by `review.refresh-code`. */
 export const refreshFacts = new WeakMap<Reviews, (id: string) => Promise<RefreshFacts>>()
+
+const pullGrades = new WeakMap<Reviews, (work: WorkState | null) => Promise<void>>()
+
+/**
+ * Forward verified grades from already-completed pull request assessments on disk to their matching finished Work
+ * changes, so a PR reviewed under `pr:...` (before startup or before Work linked it) still records its scores.
+ */
+export function syncPullGrades(reviews: Reviews, work: WorkState | null): Promise<void> {
+  return pullGrades.get(reviews)?.(work) ?? Promise.resolve()
+}
 
 export function hostReviews(seat: ReviewSeat): Reviews {
   const hosts = codeHostsSeat(seat)
@@ -296,6 +306,41 @@ export function hostReviews(seat: ReviewSeat): Reviews {
       onAgentRequestFailure: seat.onAgentRequestFailure,
       onUsage: (call) => recordUsage(folder, call),
     })
+  /** The finished Work change whose pull request is `target`, or null when `target` is not a finished Work PR. */
+  const changeOfPull = (target: ReviewTarget): ChangeTarget | null => {
+    if (target.kind === 'change') return target
+    const id = reviewIdOf(target)
+    const listed = finishedIn(seat.work()).find((change) => pullId(change.pr) === id)
+    if (listed) return { kind: 'change', slug: listed.slug, item: listed.item }
+    const data = dataNow()
+    if (!data) return null
+    try {
+      for (const { slug } of readProjects(data)) {
+        const matched = readItems(data, slug).find((item) => FINISHED.includes(item.state) && typeof item.pr === 'string' && pullId(item.pr) === id)
+        if (matched) return { kind: 'change', slug, item: matched.id }
+      }
+    } catch {
+      return null
+    }
+    return null
+  }
+  const grades = new GradesBridge({
+    root: seat.data,
+    resolveTarget: changeOfPull,
+    onRecorded: () => {
+      try {
+        seat.app().requestRefresh?.()
+      } catch {
+        // Hobkin is not open yet.
+      }
+    },
+    ...(seat.log ? { log: seat.log } : {}),
+  })
+  const sendGrade = (target: ReviewTarget, head: string, needs: ReviewNeeds) =>
+    grades.send(target, needs, head).catch((error: unknown) => {
+      seat.log?.(`Grades of ${reviewIdOf(target)} could not be sent: ${error instanceof Error ? error.message : String(error)}`)
+      return null
+    })
   // The change review of each finished change and each pull request asked for (spec 032): their own tests run in a
   // review worktree, and the Reviewer and the blind check go to the tiers. Only a live host runs it: the scripted one
   // runs no tests and asks no model.
@@ -345,6 +390,11 @@ export function hostReviews(seat: ReviewSeat): Reviews {
         // Told once for each run that finishes, with the review to open.
         onReady: async ({ target, head, summary, request }) => {
           if (!await reviews.currentAssessment(target, head, summary.range?.base)) return
+          const needs = assessments?.needsOf(target, head, summary.range?.base)
+          if (needs) {
+            const base = summary.range?.base ?? needs.base
+            await sendGrade(target, head, base ? { ...needs, base } : needs)
+          }
           const about = describe(target)
           const named = target.kind === 'change' ? { title: target.item, project: target.slug } : { title: `#${target.number}`, project: `${target.owner}/${target.repo}` }
           void tell?.({ id: reviewIdOf(target), kind: target.kind, title: request?.title ?? about?.title ?? named.title, project: request?.project ?? about?.project ?? named.project, head, at: summary.at, summary })
@@ -354,7 +404,6 @@ export function hostReviews(seat: ReviewSeat): Reviews {
         log: seat.log,
       })
     : undefined
-  const grades = new GradesBridge({ root: seat.data, ...(seat.log ? { log: seat.log } : {}) })
   /** How many reviews each repository keeps current, when the workload names a whole number (spec 058). */
   const keepCurrent = () => {
     // The YOLO rules first (spec 063): null there is none, and lifts the number. A runtime with none leaves the workload's.
@@ -443,7 +492,7 @@ export function hostReviews(seat: ReviewSeat): Reviews {
     keepCurrent,
     ratingTries: () => triesOf(seat.work()?.yolo?.rules),
     // A finished review's ratings go to Hobkin through its one door, so YOLO mode reads the numbers the user sees (spec 063).
-    graded: (target, head, needs) => void grades.send(target, needs, head).catch((error: unknown) => seat.log?.(`Grades of ${reviewIdOf(target)} could not be sent: ${error instanceof Error ? error.message : String(error)}`)),
+    graded: (target, head, needs) => void sendGrade(target, head, needs),
     backAtWork,
     finishedAt: finishTimes(repoOf, { data: seat.data, ...(seat.log ? { log: seat.log } : {}) }),
     closed,
@@ -573,6 +622,24 @@ export function hostReviews(seat: ReviewSeat): Reviews {
     const { title, repository, folder, merged, branch, kind, pull } = await stackFacts.get(reviews)!(id)
     return { title, repository, folder, merged, branch, kind, ...(pull ? { pull } : {}), code: reviews.status(id).code ?? codeOf({}) }
   })
+  if (assessments) {
+    pullGrades.set(reviews, async (work) => {
+      const pending: Promise<unknown>[] = []
+      for (const change of finishedIn(work)) {
+        if (!change.pr || !change.head || !FULL_SHA.test(change.head) || alreadyRated(change)) continue
+        const linked = targetOfReviewId(change.pr)
+        if (linked?.kind !== 'pull') continue
+        const changeTarget: ChangeTarget = { kind: 'change', slug: change.slug, item: change.item }
+        if (assessments.needsOf(changeTarget, change.head)) continue
+        const needs = assessments.needsOf(linked, change.head)
+        if (!needs || needs.head !== change.head) continue
+        const base = assessments.status(linked, change.head).summary?.range?.base ?? needs.base
+        if (!base || !FULL_SHA.test(base)) continue
+        pending.push(sendGrade(changeTarget, change.head, { ...needs, base }))
+      }
+      await Promise.all(pending)
+    })
+  }
   return reviews
 }
 
@@ -787,15 +854,31 @@ function pullId(url: string | null): string | null {
   return target && target.kind === 'pull' ? reviewIdOf(target) : null
 }
 
+const FULL_SHA = /^[0-9a-f]{40}$/
+
 const botUpdate = (author?: string | null, branch?: string | null) =>
   /(?:\[bot\]$|^app\/|^(?:dependabot|renovate)$)/i.test(author ?? '') || /^(?:dependabot|renovate)\//i.test(branch ?? '')
 
+function alreadyRated(change: FinishedChange): boolean {
+  const scoring = change.scoring as (ChangeScores & { needs?: unknown }) | null | undefined
+  return Boolean(
+    change.head
+    && scoring
+    && !scoring.stale
+    && scoring.head === change.head
+    && FULL_SHA.test(scoring.base ?? '')
+    && !scoring.needs,
+  )
+}
+
 /**
- * The background observes finished changes for existing grades and risky results. Only an opted-in YOLO candidate
- * needs a new review, at the exact commit the survey admitted. Separately, the workload may select open pull requests:
- * the user's own, those waiting for the user's review, both, or none, as the code host last listed them, each watched by when it
- * last changed there. A draft is not ready for a review, a pull request a finished change opened is that change's review,
- * and made-up data is never reviewed. Any other pull request is reviewed once the user asks ("Start AI review", spec 032).
+ * The background observes finished changes for existing grades and risky results. An opted-in YOLO candidate is
+ * admitted at the exact commit the survey approved; when `workload.reviewOnFinish` is on (and work mode is active),
+ * other unrated, non-conflicted finished Work changes are admitted at their commit too. Drafts and bot updates are
+ * skipped. Separately, the workload may select open pull requests: the user's own, those waiting for the user's
+ * review, both, or none, as the code host last listed them, each watched by when it last changed there. A pull
+ * request a finished change opened is that change's review, and made-up data is never reviewed. Any other pull
+ * request is reviewed once the user asks ("Start AI review", spec 032).
  */
 export function toPrepare(work: WorkState | null, known: KnownPulls | null = null, { pulls = 'none' }: { pulls?: ReviewPulls } = {}): Watched[] {
   const finished = finishedIn(work)
@@ -810,19 +893,27 @@ export function toPrepare(work: WorkState | null, known: KnownPulls | null = nul
       }
     }
   }
+  const reviewOnFinish = work?.workload?.reviewOnFinish === true && work.enabled !== false && !yolo?.waits
+    && work.holding?.kind !== 'paused' && work.holding?.kind !== 'off'
+  const pausedProjects = new Set((work?.projects ?? []).filter((project) => project.paused).map((project) => project.slug))
   const blockedPulls = new Set((known && !known.sample ? [...known.mine, ...known.waiting] : [])
     .filter((pull) => pull.draft || botUpdate(pull.author, pull.headBranch)).map((pull) => pullId(pull.url)))
   // In Work's order, with what each repository's line weighs (spec 058).
-  const changes = finished.map((change) => ({
-    id: reviewIdOf({ kind: 'change', slug: change.slug, item: change.item }),
-    head: change.head,
-    reviewHead: change.head && candidates.get(`${change.slug}:${change.item}`) === change.head &&
-      !botUpdate(null, change.branch) && !(change.pr && blockedPulls.has(pullId(change.pr))) ? change.head : null,
-    project: change.project,
-    grade: change.grade,
-    conflict: change.conflict,
-    ...(change.at ? { at: change.at } : {}),
-  }))
+  const changes = finished.map((change) => {
+    const head = change.head && FULL_SHA.test(change.head) ? change.head : null
+    const eligible = Boolean(head && !botUpdate(null, change.branch) && !(change.pr && blockedPulls.has(pullId(change.pr))))
+    const yoloAdmitted = eligible && candidates.get(`${change.slug}:${change.item}`) === head
+    const finishAdmitted = eligible && reviewOnFinish && !pausedProjects.has(change.slug) && change.conflict !== true && !alreadyRated(change)
+    return {
+      id: reviewIdOf({ kind: 'change', slug: change.slug, item: change.item }),
+      head: change.head,
+      reviewHead: yoloAdmitted || finishAdmitted ? head : null,
+      project: change.project,
+      grade: change.grade,
+      conflict: change.conflict,
+      ...(change.at ? { at: change.at } : {}),
+    }
+  })
   if (pulls === 'none' || !known || known.sample) return changes
   const openedByChanges = new Set(finished.map((change) => pullId(change.pr)))
   const mine = pulls === 'mine' || pulls === 'both' ? known.mine : []
