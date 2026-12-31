@@ -274,3 +274,63 @@ test('a repository with no hosted CI and a local test runner admits and merges a
   assert.deepEqual(await yoloPass(h.root, { now: NOW, gh: host2.gh, handOff: () => {} }), []);
   assert.equal(whyOf(h, { id: second.id }).why, 'its pull request has no checks at this commit');
 });
+
+test('a private free GitHub repo with branch protection off treats the GitHub Pro ruleset 403 as zero rules, while a generic 403 still fails closed', async t => {
+  const { mkdirSync, writeFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const h = workspace(t);
+  makeReady(h);
+  setYoloRules(h.root, 'api', { mergePulls: true });
+
+  mkdirSync(join(h.checkouts.api, 'bin'), { recursive: true });
+  mkdirSync(join(h.checkouts.api, 'test'), { recursive: true });
+  writeFileSync(join(h.checkouts.api, 'bin', 'rails'), '#!/bin/sh\n');
+  writeFileSync(join(h.checkouts.api, 'test', 'test_helper.rb'), '# helper\n');
+  git(h.checkouts.api, 'add', 'bin/rails', 'test/test_helper.rb');
+  git(h.checkouts.api, 'commit', '-q', '-m', 'Add local rails test runner');
+
+  const branch = 'hobkin/free-private-pr';
+  branched(h.checkouts.api, branch);
+  const head = git(h.checkouts.api, 'rev-parse', branch);
+  const base = git(h.checkouts.api, 'merge-base', 'main', head);
+  const host = codeHost({ number: 229, branch, head, baseRefOid: git(h.checkouts.api, 'rev-parse', 'main') });
+  host.view.statusCheckRollup = [];
+  host.required = [];
+  host.checksError = Object.assign(Error('Command failed'), { code: 1, stdout: '', stderr: `no checks reported on the '${branch}' branch` });
+  const baseGh = host.gh;
+  let rulesError = Object.assign(Error('gh: HTTP 403'), {
+    code: 1,
+    stdout: JSON.stringify([{ message: 'Upgrade to GitHub Pro or make this repository public to enable this feature.', status: '403' }]),
+    stderr: 'gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)\n',
+  });
+  let branchProtected = false;
+  host.gh = async args => {
+    if (args[0] === 'api' && args.at(-1) === 'repos/the-user/api/branches/main') {
+      return JSON.stringify({
+        name: 'main',
+        protected: branchProtected,
+        protection: { enabled: branchProtected, required_status_checks: { checks: [], contexts: [], enforcement_level: branchProtected ? 'everyone' : 'off' } },
+      });
+    }
+    if (args[0] === 'api' && args.at(-1) === 'repos/the-user/api/rules/branches/main') throw rulesError;
+    return baseGh(args);
+  };
+
+  // Generic 403 still fails closed (blocks zero-check PR).
+  const first = fileItem(h.root, 'api', { key: 'free-private-pr', kind: 'fix', title: 'Free private PR', brief: 'Small fix.' }, NOW);
+  updateItem(h.root, 'api', first.id, { state: 'pr', pr: host.url, branch, proof: 'Rails tests pass.' }, NOW);
+  await surveyUnmerged(h.root, { now: NOW, gh: host.gh, reviews: `${h.base}/no-reviews` });
+  recordGrades(h.root, 'api', first.id, { base, kind: 'bug-fix', head, scores: scored() }, NOW);
+  const generic403 = Object.assign(Error('gh: HTTP 403'), { code: 1, stdout: JSON.stringify([{ message: 'Resource not accessible', status: '403' }]) });
+  const plan403 = rulesError;
+  rulesError = generic403;
+  assert.deepEqual(await yoloPass(h.root, { now: NOW, gh: host.gh, handOff: () => {} }), []);
+  assert.equal(host.merges().length, 0);
+
+  // Plan 403 with branch protection off merges cleanly.
+  rulesError = plan403;
+  const reports = await yoloPass(h.root, { now: NOW, gh: host.gh, handOff: () => {} });
+  assert.equal(reports.length, 1);
+  assert.equal(host.merges().length, 1);
+  assert.equal(readItems(h.root, 'api').find(item => item.id === first.id).state, 'merged');
+});

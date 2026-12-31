@@ -184,7 +184,7 @@ async function branchRules(gh, url, base, repo, explicit = false) {
       // gh --slurp wraps the REST error body in one page. Access denied, rate limits and partial pages are not plan evidence.
       const pages = parsed(error.stdout);
       const denial = Array.isArray(pages) && pages.length === 1 && pages[0];
-      return explicit && error.code === 1 && !error.signal && !error.killed && denial?.status === '403' &&
+      return error.code === 1 && !error.signal && !error.killed && denial?.status === '403' &&
         denial.message === 'Upgrade to GitHub Pro or make this repository public to enable this feature.' ? planUnavailable : null;
     }),
   ]);
