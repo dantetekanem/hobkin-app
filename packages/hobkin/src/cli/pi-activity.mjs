@@ -1,5 +1,5 @@
 import { plugin } from 'bun';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { piSdkUrl } from './pi-installation.mjs';
@@ -66,27 +66,49 @@ export function activityEvent(event) {
   }
 }
 
+const canonical = file => {
+  try {
+    return realpathSync(file);
+  } catch {
+    return file;
+  }
+};
+
+const escapeRegex = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 if (import.meta.main) {
   // Pi's unbundled CLI lets this child scope its adapters to the RPC writer, HTTP dispatcher
   // and AgentSession without modifying Pi's installation or the host's SDK.
-  const sdk = piSdkUrl();
-  const httpDispatcher = fileURLToPath(new URL('./core/http-dispatcher.js', sdk));
-  const undiciEntry = resolvePiUndici(sdk);
+  const rawSdk = piSdkUrl();
+  const sdk = pathToFileURL(canonical(fileURLToPath(rawSdk))).href;
+  const httpDispatchers = [...new Set([
+    fileURLToPath(new URL('./core/http-dispatcher.js', rawSdk)),
+    canonical(fileURLToPath(new URL('./core/http-dispatcher.js', sdk))),
+  ])];
+  const undiciEntry = resolvePiUndici(rawSdk) ?? resolvePiUndici(sdk);
   // Register before importing any Pi module so transitive loads of http-dispatcher.js never cache Bun's stub undici.
+  // Match exact symlink and canonical paths in the filter so onLoad never intercepts unrelated files or returns undefined.
   if (undiciEntry) {
+    const httpDispatcherFilter = new RegExp(`^(?:${httpDispatchers.map(escapeRegex).join('|')})$`);
     plugin({
       name: 'hobkin-pi-undici',
       setup(build) {
-        build.onLoad({ filter: /http-dispatcher\.js$/ }, ({ path }) => {
-          if (path !== httpDispatcher) return;
-          return { contents: rewriteUndiciImport(readFileSync(path, 'utf8'), undiciEntry), loader: 'js' };
-        });
+        build.onLoad({ filter: httpDispatcherFilter }, ({ path }) => ({
+          contents: rewriteUndiciImport(readFileSync(path, 'utf8'), undiciEntry),
+          loader: 'js',
+        }));
       },
     });
   }
-  const rpc = fileURLToPath(new URL('./modes/rpc/rpc-mode.js', sdk));
+  const rpcPaths = new Set([
+    fileURLToPath(new URL('./modes/rpc/rpc-mode.js', rawSdk)),
+    canonical(fileURLToPath(new URL('./modes/rpc/rpc-mode.js', sdk))),
+  ]);
   const { toJsonEvent } = await import(new URL('./modes/json-event.js', sdk).href);
-  const session = fileURLToPath(new URL('./core/agent-session.js', sdk));
+  const sessionPaths = new Set([
+    fileURLToPath(new URL('./core/agent-session.js', rawSdk)),
+    canonical(fileURLToPath(new URL('./core/agent-session.js', sdk))),
+  ]);
   // Voice lookups share the durable run kind, but only durable chats own team controls.
   const localChat = process.env.HOBKIN_RUN_KIND === 'durable' && process.env.PI_TEAMS_PARENT_CONTROLS === '1';
   const pi = localChat && await import(new URL('./core/compaction/index.js', sdk).href);
@@ -95,7 +117,7 @@ if (import.meta.main) {
     name: 'hobkin-pi-activity',
     setup(build) {
       build.onResolve({ filter: /^\.\.\/json-event\.js$/ }, ({ importer }) => {
-        if (importer === rpc) return { namespace: 'hobkin', path: 'activity' };
+        if (rpcPaths.has(importer) || rpcPaths.has(canonical(importer))) return { namespace: 'hobkin', path: 'activity' };
       });
       build.onLoad({ namespace: 'hobkin', filter: /^activity$/ }, () => ({
         loader: 'object', exports: { toJsonEvent(event) {
@@ -105,7 +127,7 @@ if (import.meta.main) {
       }));
       if (!guard) return;
       build.onResolve({ filter: /^\.\/compaction\/index\.js$/ }, ({ importer }) => {
-        if (importer === session) return { namespace: 'hobkin', path: 'compaction' };
+        if (sessionPaths.has(importer) || sessionPaths.has(canonical(importer))) return { namespace: 'hobkin', path: 'compaction' };
       });
       build.onLoad({ namespace: 'hobkin', filter: /^compaction$/ }, () => ({
         loader: 'object', exports: { ...pi, compact: guard.compact, shouldCompact: guard.shouldCompact },

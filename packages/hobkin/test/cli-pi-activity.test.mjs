@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { handshakeRetryExtension, HANDSHAKE_FAILURE } from '../src/cli/handshake-retry-extension.mjs';
 import { buildInvocation } from '../src/cli/harnesses.mjs';
 import { activityEvent, resolvePiUndici, rewriteUndiciImport } from '../src/cli/pi-activity.mjs';
+import { piSdkEntry } from '../src/cli/pi-installation.mjs';
 import { startRpcProcess } from '../src/cli/rpc-process.mjs';
 import { png } from './helpers/png.mjs';
 
@@ -187,6 +188,45 @@ export default function(pi) {
     assert.equal(finalMsg.stopReason, 'stop');
     assert.deepEqual(JSON.parse(finalMsg.content[0].text), { calls: 3, toolRuns: 1 });
     assert.deepEqual(records.filter(r => r.type === 'auto_retry_start').map(r => r.attempt), [1]);
+  } finally {
+    await child.shutdown();
+  }
+});
+
+test('pi-activity starts cleanly and strips tool images when Pi is installed through a symlinked node_modules tree', { timeout: 15000 }, async t => {
+  const realPiDir = dirname(dirname(piSdkEntry()));
+  const realRuntime = dirname(dirname(dirname(realPiDir)));
+  const cwd = mkdtempSync(join(tmpdir(), 'hobkin-pi-symlink-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const linkedRuntime = join(cwd, 'runtime');
+  mkdirSync(join(linkedRuntime, 'node_modules', '@earendil-works'), { recursive: true });
+  symlinkSync(join(realRuntime, 'package.json'), join(linkedRuntime, 'package.json'));
+  cpSync(join(realRuntime, 'src'), join(linkedRuntime, 'src'), { recursive: true });
+  symlinkSync(realPiDir, join(linkedRuntime, 'node_modules', '@earendil-works', 'pi-coding-agent'), 'dir');
+  const sessionFile = join(cwd, 'session.jsonl');
+  const extension = join(cwd, 'provider.mjs');
+  const bytes = png(4, 4);
+  const data = bytes.toString('base64');
+  writeFileSync(extension, provider(data));
+  writeFileSync(join(cwd, 'sample.png'), bytes);
+  const invocation = buildInvocation({
+    harness: 'pi', purpose: 'durable', id: 'f094b0ba-036c-4abc-9198-745fd1226766',
+    cwd, sessionFile, extensions: [extension, 'builtin:codemode'], model: 'fixture/local', effort: 'off', prompt: 'Test',
+  });
+  const records = [];
+  const settled = Promise.withResolvers();
+  const child = startRpcProcess({
+    command: invocation.command,
+    args: [join(linkedRuntime, 'src/cli/pi-activity.mjs'), ...invocation.args.slice(1), '--tools', 'read,codemode'],
+    cwd, utility: false,
+    env: { HOME: cwd, TMPDIR: cwd, PATH: process.env.PATH, PI_CODING_AGENT_DIR: cwd, PI_OFFLINE: '1', PI_TELEMETRY: '0' },
+    onRecord: record => { records.push(record); if (record.type === 'agent_settled') settled.resolve(); },
+  });
+  try {
+    await child.request('prompt', { message: 'Test' });
+    await Promise.race([settled.promise, child.closed.then(({ error }) => { throw error; })]);
+    assert.equal(records.findLast(r => r.type === 'message_end').message.content[0].text, '2:original');
+    assert.equal(JSON.stringify(records).split(data).length - 1, 0);
   } finally {
     await child.shutdown();
   }
