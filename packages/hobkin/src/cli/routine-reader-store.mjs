@@ -22,7 +22,7 @@ const title = (value, fallback) => typeof value === 'string' && value.trim() ? v
 // The durable store's runtime document is the admission ledger. Opening HobkinRuntime would recover interrupted attempts and write.
 // Read its base and deltas using the same delta implementation as pi-durable, in a single read transaction. Unknown storage layouts
 // or unreadable receipts are unavailable, not an empty ledger. Never create a database or SQLite sidecar for an offline home.
-function readReceipts(root) {
+function readReceipts(root, { clock = () => performance.now(), warn = line => console.warn(line) } = {}) {
   const directory = present(join(root, 'runtime'));
   if (directory && !directory.isDirectory()) throw Error('Runtime receipt directory is unavailable.');
   const path = join(root, 'runtime', 'hobkin.sqlite');
@@ -36,25 +36,41 @@ function readReceipts(root) {
   const uri = pathToFileURL(path);
   if (!wal) uri.searchParams.set('immutable', '1');
   const db = new DatabaseSync(uri, { readOnly: true });
+  const timings = new Map();
+  let queries = 0;
+  const query = (label, sql, use) => {
+    const start = clock();
+    queries++;
+    try { return use(db.prepare(sql)); }
+    finally { timings.set(label, Math.max(timings.get(label) ?? 0, clock() - start)); }
+  };
   try {
     db.exec('BEGIN');
-    const docs = db.prepare("SELECT id FROM documents WHERE kind = 'companion.v2.runtime' AND retired_at IS NULL AND scope_kind = 'conversation'").all();
+    const docs = query('documents', "SELECT id FROM documents WHERE kind = 'companion.v2.runtime' AND retired_at IS NULL AND scope_kind = 'conversation'", statement => statement.all());
     if (docs.length !== 1) throw Error('Unknown runtime receipt document.');
-    const base = db.prepare("SELECT seq, version, content FROM document_revisions WHERE document_id = ? AND kind = 'base' ORDER BY seq DESC LIMIT 1").get(docs[0].id);
+    const base = query('base', "SELECT seq, version, content FROM document_revisions WHERE document_id = ? AND kind = 'base' ORDER BY seq DESC LIMIT 1", statement => statement.get(docs[0].id));
     if (base?.version !== 1) throw Error('Unknown runtime receipt version.');
     let state = JSON.parse(base.content);
-    const deltas = db.prepare('SELECT kind, version, content FROM document_revisions WHERE document_id = ? AND seq > ? ORDER BY seq').iterate(docs[0].id, base.seq);
-    for (const delta of deltas) {
-      if (delta.kind !== 'delta' || delta.version !== base.version) throw Error('Incomplete runtime receipt chain.');
-      state = apply(state, JSON.parse(delta.content));
-    }
+    // The streaming query's elapsed time includes decoding deltas. Do not add a clock read for each row.
+    query('deltas', 'SELECT kind, version, content FROM document_revisions WHERE document_id = ? AND seq > ? ORDER BY seq', statement => {
+      for (const delta of statement.iterate(docs[0].id, base.seq)) {
+        if (delta.kind !== 'delta' || delta.version !== base.version) throw Error('Incomplete runtime receipt chain.');
+        state = apply(state, JSON.parse(delta.content));
+      }
+    });
     if (!state?.runs || typeof state.runs !== 'object' || Array.isArray(state.runs)) throw Error('Missing runtime receipts.');
     db.exec('COMMIT');
     // If the DB began changing while being read without WAL locks, the snapshot cannot be trusted.
     const after = present(path);
     if (!wal && (!after || after.ino !== before.ino || after.size !== before.size || after.mtimeMs !== before.mtimeMs || present(`${path}-wal`))) throw Error('Runtime receipt source changed.');
     return Object.values(state.runs);
-  } finally { db.close(); }
+  } finally {
+    db.close();
+    if (queries > 3 || [...timings.values()].some(ms => ms >= 100)) {
+      const elapsed = [...timings].map(([label, ms]) => `${label}=${Math.round(ms)}ms`).join(', ');
+      try { warn(`Hobkin SQLite routine receipts: ${queries} queries; ${elapsed}`); } catch { /* diagnostics cannot change inventory */ }
+    }
+  }
 }
 
 function nativeState(schedule, runsBySchedule, config, now) {
@@ -76,7 +92,7 @@ function brokenRow(error, folder) {
 }
 
 /** Read only user routines in the selected, admitted home. No scheduler or job is started, and no private content leaves this projection. */
-export async function readRoutineInventory(requestedRoot, { now = new Date(), id: targetId = undefined, includeReports = true } = {}) {
+export async function readRoutineInventory(requestedRoot, { now = new Date(), id: targetId = undefined, includeReports = true, receiptDiagnostics = undefined } = {}) {
   try {
     const root = assertRuntimeAdmission(requestedRoot);
     const config = loadConfig(root);
@@ -88,7 +104,7 @@ export async function readRoutineInventory(requestedRoot, { now = new Date(), id
     // A recurrence directory read failure leaves the inventory incomplete.
     if (loaded.errors.some(error => dirname(error.path) === folder)) return unavailable();
     let runs = null;
-    try { runs = readReceipts(root); } catch { /* unavailable, not a guessed empty admission ledger */ }
+    try { runs = readReceipts(root, receiptDiagnostics); } catch { /* unavailable, not a guessed empty admission ledger */ }
     let runsBySchedule = null;
     if (runs !== null) {
       runsBySchedule = new Map();
