@@ -1,7 +1,8 @@
-import { useEffect } from 'react'
+import { useEffect, type CSSProperties } from 'react'
 import { Brain, History, Moon, Settings2, Sun } from 'lucide-react'
 import { Mark } from '@/components/Mark.tsx'
-import { MARK_BOX, PET_FOOT_Y } from '@/avatar/pets.ts'
+import { MARK_BOX, PET_FOOT_Y, PET_TOP, isPet } from '@/avatar/pets.ts'
+import { usePetChoice } from '@/avatar/use-pet.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
 import { cn } from '@/lib/utils.ts'
@@ -20,8 +21,17 @@ const round = (on = false) =>
     on ? 'bg-surface-2 text-foreground' : 'text-muted-foreground',
   )
 
-/** The mark's box goes a little below the pet's feet. This much, in pixels, brings the feet down to its bottom edge. */
-const footGap = (size: number) => ((MARK_BOX.y + MARK_BOX.size - PET_FOOT_Y) * size) / MARK_BOX.size
+/** Space Grotesk's capital height, in em: how tall the H of the name stands. */
+const CAP_EM = 0.7
+
+/**
+ * The mark's box that draws this pet, from its top to its feet, as tall as the H, in em of the name's size. A custom
+ * pet is measured as Ears, whose part it reshapes.
+ */
+const markSize = (pet: string) => `${(CAP_EM * MARK_BOX.size) / (PET_FOOT_Y - PET_TOP[isPet(pet) ? pet : 'ears'])}em`
+
+/** The box goes a little below the feet. This share of its height brings them down to its bottom edge. */
+const FOOT_GAP = `${((MARK_BOX.y + MARK_BOX.size - PET_FOOT_Y) * 100) / MARK_BOX.size}%`
 
 /**
  * The strip above the chat. The window is dragged by it. It holds the wordmark in its middle, the button that veils the chat
@@ -29,6 +39,7 @@ const footGap = (size: number) => ((MARK_BOX.y + MARK_BOX.size - PET_FOOT_Y) * s
  */
 export function ChatHeader() {
   const theme = useTheme()
+  const pet = usePetChoice()
   const historyOpen = useView((view) => view.veil === 'history')
   const openVeil = useView((view) => view.openVeil)
   const closeVeil = useView((view) => view.closeVeil)
@@ -50,9 +61,12 @@ export function ChatHeader() {
       {/* The first column keeps clear of the traffic lights, so a narrow chat moves the wordmark right, never under them. */}
       <div data-tauri-drag-region className="min-w-[calc(var(--titlebar-inset,16px)-28px)] self-stretch" />
       <div data-tauri-drag-region="deep" className="flex items-baseline gap-2">
-        {/* The feet stand on the name's baseline. The margin keeps the taller pet from pushing the name off center. */}
-        <span className="-mt-1.5 flex empty:hidden" style={{ transform: `translateY(${footGap(20)}px)` }}>
-          <Mark size={20} />
+        {/* The pet is the H's height and stands on the name's baseline. The margin keeps its box from pushing the name off center. */}
+        <span
+          className="-mt-1.5 flex text-[19px] empty:hidden [&>svg]:size-(--pet)"
+          style={{ '--pet': markSize(pet), transform: `translateY(${FOOT_GAP})` } as CSSProperties}
+        >
+          <Mark />
         </span>
         <span className="wordmark text-[19px]">Hobkin</span>
       </div>
