@@ -412,7 +412,7 @@ test('committed symlink adapter is rejected fail-closed', async t => {
   assert.equal(res.trace, undefined);
 });
 
-test('AbortSignal interrupts a running property check cleanly without a check deadline', async t => {
+test('AbortSignal interrupts a running property check cleanly without a check deadline', ownSandbox, async t => {
   const tmpBase = makeTmpBase(t);
   const { dir, head } = makeRepo(t, {
     'src/slow.mjs': 'export const slow = true;\n',
