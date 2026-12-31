@@ -1006,3 +1006,23 @@ test('a mixed model+test PR always executes/verifies changed test files at its h
   assert.deepEqual(landed.merged[0].tests, [TEST]);
   assert.equal(host.merges().length, 1);
 });
+
+test('a proof work PR on a repo with no hosted CI workflows and a local test runner merges once verified and branch protection requires zero checks', async t => {
+  const h = workspace(t);
+  mkdirSync(join(h.checkouts.api, 'bin'), { recursive: true });
+  mkdirSync(join(h.checkouts.api, 'test'), { recursive: true });
+  commit(h.checkouts.api, 'bin/rails', '#!/bin/sh\n', 'Add bin/rails');
+  commit(h.checkouts.api, 'test/test_helper.rb', '# test helper\n', 'Add test helper');
+  const work = await proofPull(h);
+  work.host.view.statusCheckRollup = [];
+  work.host.protection = [];
+  work.host.rules = [];
+  work.host.required = [];
+  work.host.checksError = Object.assign(Error('Command failed'), { code: 1, stdout: '', stderr: `no checks reported on the '${work.branch}' branch` });
+
+  const { merged, waiting } = await pass(h, { ...tools(), gh: work.host.gh, explicit: true });
+  assert.deepEqual(waiting, []);
+  assert.equal(merged.length, 1);
+  assert.equal(work.host.merges().length, 1);
+  assert.equal(itemOf(h, work).state, 'merged');
+});

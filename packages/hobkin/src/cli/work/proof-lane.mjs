@@ -18,7 +18,7 @@ import { lineOf, specName, whyNotVerified } from './proofs.mjs';
 import { chosenProjects, isGoal, ownerView, paths, readItems, readJson, readKeptJson, readMode } from './store.mjs';
 import { defaultBranch, gitOrNothing, gitWithin, isMerged, mergeCandidate } from './tree.mjs';
 import { landingTip, readUnmerged, SHIP_KIND } from './unmerged.mjs';
-import { defaultPullGh, mergeOwnPull, signedInUser } from './yolo-pulls.mjs';
+import { defaultPullGh, mergeOwnPull, noHostedCiWithLocalTests, signedInUser } from './yolo-pulls.mjs';
 
 /**
  * The verified proof lane (_specs/050-tla-proofs). Proof work lands by itself once Hobkin's own checks pass on the very commit that lands,
@@ -545,8 +545,9 @@ async function landPullWork(root, { project, item, unit }, { check, test, gh, us
 
   const row = { slug: project.slug, item: item.id };
   // Where the checks its branch requires cannot be listed, the host's own state is enough here: every check at the commit passed, the
-  // host calls it clean, and Hobkin checked the change itself. That is no setting of YOLO mode's.
-  const merged = await mergeOwnPull(root, { row, item, unit, gh, user, route: 'proof', mayRely: true, now });
+  // host calls it clean, and Hobkin checked the change itself. Repositories with no hosted CI workflows and a local test runner also pass
+  // once branch protection confirms zero required checks and the PR is clean.
+  const merged = await mergeOwnPull(root, { row, item, unit, gh, user, route: 'proof', mayRely: true, allowNoHostedCi: noHostedCiWithLocalTests(repo), now });
   if (!merged) {
     const noted = readItems(root, project.slug).find(({ id }) => id === item.id)?.yoloPull?.why;
     return { why: noted ?? 'its host did not merge its pull request' };

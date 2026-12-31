@@ -452,7 +452,7 @@ export function whoseTurn({ asked, models, holds = [...holdsOf({ ...asked, model
  * features, deleted tests, or exhausted retries) escalate to `user` unless active Hobkin/agent/rebase/proof work is in
  * flight. Projects with YOLO off or paused always return `user`.
  */
-const IN_FLIGHT_HOBKIN = /^(an agent is still working on it|it conflicts with the default branch|it lands after the layer under it|the last survey did not read its branch|it is proof work)/;
+const IN_FLIGHT_HOBKIN = /^(an agent is still working on it|it conflicts with the default branch|it lands after the layer under it|the last survey did not read its branch|the last survey saw no open PR for it|it is proof work)/;
 
 export function inboxTurn({ yolo, asked, models, lastPull = null, refused = null }) {
   if (!yolo?.on || asked.on === false || asked.project?.paused) return 'user';
