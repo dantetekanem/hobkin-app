@@ -31,9 +31,8 @@ function markLift(pet: string, size: number): number {
 }
 
 /**
- * The strip above the chat. The window is dragged by it. It holds the wordmark, the button that veils the chat
- * with earlier conversations, and the theme switch. In the Mac window the wordmark sits under the
- * traffic lights, inside the strip's own height. The spotlight (Command+K) is drawn from here, over the whole window.
+ * The strip above the chat. The window is dragged by it. It holds the wordmark in its middle, the button that veils the chat
+ * with earlier conversations, the theme switch and, last, the dot for the link to Hobkin. The spotlight (Command+K) is drawn from here, over the whole window.
  */
 export function ChatHeader() {
   const theme = useTheme()
@@ -55,17 +54,96 @@ export function ChatHeader() {
   const word = connection.status === 'live' || connection.status === 'sample' ? null : connection.label
 
   return (
-    <header data-tauri-drag-region className="select-none-chrome relative z-20 flex h-12 shrink-0 items-center gap-1 pr-2 pl-4">
-      <div data-tauri-drag-region="deep" className="flex items-center gap-2 in-data-titlebar:absolute in-data-titlebar:top-[26px] in-data-titlebar:left-4 in-data-titlebar:h-5">
+    <header data-tauri-drag-region className="select-none-chrome relative z-20 grid h-12 shrink-0 grid-cols-[1fr_auto_1fr] items-center pr-2 pl-4">
+      {/* The first column keeps clear of the traffic lights, so a narrow chat moves the wordmark right, never under them. */}
+      <div data-tauri-drag-region className="min-w-[calc(var(--titlebar-inset,16px)-28px)] self-stretch" />
+      <div data-tauri-drag-region="deep" className="flex items-center gap-2">
         <span className="flex empty:hidden" style={{ transform: `translateY(${-markLift(pet, 20)}px)` }}>
           <Mark size={20} />
         </span>
         <span className="wordmark text-[19px]">Hobkin</span>
+      </div>
+      <div data-tauri-drag-region className="flex items-center justify-end gap-1 self-stretch">
+        <MicReadyButton target="main" compact />
+        {/* Hobkin's mind: the main agent at work, on the canvas beside the chat. */}
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <button
+                type="button"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={toggleMind}
+                aria-label="Hobkin's mind"
+                aria-pressed={mindOpen}
+                className={round(mindOpen)}
+              />
+            }
+          >
+            <Brain className="size-4" aria-hidden="true" />
+          </TooltipTrigger>
+          <TooltipContent>
+            Hobkin's mind <Kbd>⌘J</Kbd>
+          </TooltipContent>
+        </Tooltip>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <button
+                type="button"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => (historyOpen ? closeVeil() : openVeil('history'))}
+                aria-label="History"
+                aria-pressed={historyOpen}
+                className={round(historyOpen)}
+              />
+            }
+          >
+            <History className="size-4" aria-hidden="true" />
+          </TooltipTrigger>
+          <TooltipContent>
+            History <Kbd>⌘Y</Kbd>
+          </TooltipContent>
+        </Tooltip>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <button
+                type="button"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={toggleSettings}
+                aria-label="Settings"
+                aria-pressed={settingsOpen}
+                className={round(settingsOpen)}
+              />
+            }
+          >
+            <Settings2 className="size-4" aria-hidden="true" />
+          </TooltipTrigger>
+          <TooltipContent>
+            Settings <Kbd>⌘,</Kbd>
+          </TooltipContent>
+        </Tooltip>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <button
+                type="button"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={(event) => toggleTheme(originOf(event.currentTarget))}
+                aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+                className={round()}
+              />
+            }
+          >
+            {theme === 'dark' ? <Sun className="size-4" aria-hidden="true" /> : <Moon className="size-4" aria-hidden="true" />}
+          </TooltipTrigger>
+          <TooltipContent>{theme === 'dark' ? 'Light theme' : 'Dark theme'}</TooltipContent>
+        </Tooltip>
         <span
           title={said}
           aria-label={said}
           className={cn(
-            'ml-0.5 size-1.5 rounded-full transition-colors duration-[450ms] ease-[ease]',
+            'mx-1.5 size-1.5 shrink-0 rounded-full transition-colors duration-[450ms] ease-[ease]',
             connection.status === 'live' ? 'bg-ok' : connection.status === 'offline' ? 'bg-bad' : 'bg-border-strong',
           )}
         />
@@ -75,82 +153,6 @@ export function ChatHeader() {
           </span>
         ) : null}
       </div>
-      <div data-tauri-drag-region className="flex-1 self-stretch" />
-      <MicReadyButton target="main" compact />
-      {/* Hobkin's mind: the main agent at work, on the canvas beside the chat. */}
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <button
-              type="button"
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={toggleMind}
-              aria-label="Hobkin's mind"
-              aria-pressed={mindOpen}
-              className={round(mindOpen)}
-            />
-          }
-        >
-          <Brain className="size-4" aria-hidden="true" />
-        </TooltipTrigger>
-        <TooltipContent>
-          Hobkin's mind <Kbd>⌘J</Kbd>
-        </TooltipContent>
-      </Tooltip>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <button
-              type="button"
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => (historyOpen ? closeVeil() : openVeil('history'))}
-              aria-label="History"
-              aria-pressed={historyOpen}
-              className={round(historyOpen)}
-            />
-          }
-        >
-          <History className="size-4" aria-hidden="true" />
-        </TooltipTrigger>
-        <TooltipContent>
-          History <Kbd>⌘Y</Kbd>
-        </TooltipContent>
-      </Tooltip>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <button
-              type="button"
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={toggleSettings}
-              aria-label="Settings"
-              aria-pressed={settingsOpen}
-              className={round(settingsOpen)}
-            />
-          }
-        >
-          <Settings2 className="size-4" aria-hidden="true" />
-        </TooltipTrigger>
-        <TooltipContent>
-          Settings <Kbd>⌘,</Kbd>
-        </TooltipContent>
-      </Tooltip>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <button
-              type="button"
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={(event) => toggleTheme(originOf(event.currentTarget))}
-              aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-              className={round()}
-            />
-          }
-        >
-          {theme === 'dark' ? <Sun className="size-4" aria-hidden="true" /> : <Moon className="size-4" aria-hidden="true" />}
-        </TooltipTrigger>
-        <TooltipContent>{theme === 'dark' ? 'Light theme' : 'Dark theme'}</TooltipContent>
-      </Tooltip>
       <Spotlight />
     </header>
   )
