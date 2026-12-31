@@ -114,10 +114,31 @@ export interface ReviewPeople {
   for?: ReviewPerson
 }
 
-/** Whose a pull request is: its author as its host names them, and whether it is the user's own. */
+/** Whose a pull request is: its author as its host names them, whether it is the user's own, and the signed-in login when read. */
 export interface PullOwner {
   author: string | null
   mine: boolean
+  viewer?: string | null
+}
+
+/** Whether a GitHub pull request was opened by the signed-in GitHub user, from verified viewer and author logins. */
+export function authoredByGitHubViewer(target: { kind: string; host?: string } | null | undefined, owner?: PullOwner | null): boolean {
+  if (target?.kind !== 'pull' || target.host || !owner?.mine) return false
+  const author = owner.author?.trim()
+  const viewer = owner.viewer?.trim()
+  return Boolean(author && viewer && author.toLowerCase() === viewer.toLowerCase())
+}
+
+/** Refines a stored GitHub pull request owner with a live signed-in viewer check (`undefined` when not checked yet). */
+export function resolveGitHubPullOwner(owner: PullOwner | null | undefined, liveViewer: string | null | undefined): PullOwner | null | undefined {
+  if (!owner || liveViewer === undefined) return owner
+  const viewer = liveViewer?.trim() || null
+  const author = owner.author?.trim().toLowerCase() || null
+  if (!viewer) return { ...owner, viewer: null }
+  if (author && author === viewer.toLowerCase()) return { ...owner, mine: true, viewer }
+  const recordedViewer = owner.viewer?.trim().toLowerCase() || null
+  if (recordedViewer && author && author === recordedViewer) return { ...owner, mine: false, viewer }
+  return { ...owner, viewer }
 }
 
 /**

@@ -314,15 +314,22 @@ test('a pull request is approved and merged, approved, asked for changes or comm
   assert.deepEqual([verdictKind(PULL), verdictKind(CHANGE)], ['pull', 'change'])
 })
 
-test("on someone else's pull request Approve, Publish comments and Request changes are offered, with why; on the user's own every choice", () => {
-  const verdicts = (id: string, owner?: { author: string | null; mine: boolean }) => verdictChoices(id, owner).choices.map(({ verdict }) => verdict)
-  assert.deepEqual(verdicts(PULL, { author: 'dev', mine: true }), ['approve-merge', 'approve', 'request-changes', 'comment', 'discard', 'discard-branch'])
-  assert.deepEqual(verdicts(PULL, { author: 'dev', mine: false }), ['approve', 'request-changes', 'comment'])
+test("on someone else's pull request Approve, Publish comments and Request changes are offered, with why; on the user's own every choice, with Merge when authored by the signed-in GitHub user", () => {
+  const verdicts = (id: string, owner?: { author: string | null; mine: boolean; viewer?: string | null }) => verdictChoices(id, owner).choices.map(({ verdict }) => verdict)
+  const firstLabel = (id: string, owner?: { author: string | null; mine: boolean; viewer?: string | null }) => verdictChoices(id, owner).choices[0]?.label
+  assert.deepEqual(verdicts(PULL, { author: 'dev', mine: true, viewer: 'Dev' }), ['approve-merge', 'approve', 'request-changes', 'comment', 'discard', 'discard-branch'])
+  assert.equal(firstLabel(PULL, { author: 'dev', mine: true, viewer: 'Dev' }), 'Merge')
+  assert.equal(firstLabel(PULL, { author: 'helper-bot[bot]', mine: true, viewer: 'Dev' }), 'Approve and merge', 'an agent-authored PR still gets approved before merging')
+  assert.equal(firstLabel('pr:corp:acme/shop/7', { author: 'dev', mine: true, viewer: 'dev' }), 'Approve and merge', 'named code hosts keep their merge action unchanged')
+  assert.equal(firstLabel(PULL, { author: 'dev', mine: true }), 'Approve and merge', 'without verified viewer evidence it does not claim self-authorship')
+  assert.equal(firstLabel(PULL, { author: 'dev', mine: true, viewer: null }), 'Approve and merge')
+  assert.deepEqual(verdicts(PULL, { author: 'dev', mine: false, viewer: 'me' }), ['approve', 'request-changes', 'comment'])
   assert.deepEqual(verdicts(PULL), ['approve', 'request-changes', 'comment'], 'a review from before it was recorded reads as someone else’s')
   assert.equal(verdictChoices(PULL, { author: 'dev', mine: false }).why, 'This pull request is by dev: merging or closing it is left to them.')
   assert.equal(verdictChoices(PULL).why, 'Merging or closing this pull request is left to its author.')
-  assert.equal(verdictChoices(PULL, { author: 'dev', mine: true }).why, null)
+  assert.equal(verdictChoices(PULL, { author: 'dev', mine: true, viewer: 'dev' }).why, null)
   assert.deepEqual(verdicts(CHANGE), ['approve-merge', 'approve', 'request-changes', 'discard', 'discard-branch'])
+  assert.equal(firstLabel(CHANGE), 'Approve and merge')
   assert.equal(verdictChoices(CHANGE).why, null)
 })
 

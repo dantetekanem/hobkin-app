@@ -5,8 +5,9 @@ import { conflictRequest } from '#shared/review/conflict.ts'
 import type { ReviewChange } from '#shared/review/types.ts'
 import { targetOfReviewId } from '#shared/review/ids.ts'
 import type { Note } from '#shared/review/notes.ts'
-import type { PullOwner, ReviewStatus, VerdictPreview } from '#shared/review/status.ts'
+import { authoredByGitHubViewer, resolveGitHubPullOwner, type PullOwner, type ReviewStatus, type VerdictPreview } from '#shared/review/status.ts'
 import { postedComments, questionsToDiscuss, type Verdict } from '#shared/review/verdict.ts'
+import { integrationRunning, type IntegrationCatalog } from '@/integration/registry.ts'
 import type { SuggestedComments } from './suggested-comments.ts'
 
 export type VerdictOutcome = Verdict | 'handed-over'
@@ -218,9 +219,17 @@ export function failureRequest(words: string, send: (message: string) => Promise
 }
 
 /** The panel's failure callback captures the same head as its verdict controller without sending anything. */
-export function createPanelFailure(kind: 'change' | 'pull', head: string | null | undefined, show: (failure: FailureRequest) => void, send: (message: string) => Promise<boolean>) {
+export function createPanelFailure(
+  kind: 'change' | 'pull',
+  head: string | null | undefined,
+  show: (failure: FailureRequest) => void,
+  send: (message: string) => Promise<boolean>,
+  owner?: PullOwner | null,
+  id?: string,
+) {
   return async (choice: Verdict, reason: string, phase: unknown) => {
-    const label = VERDICT_CHOICES[kind].find((item) => item.verdict === choice)?.label ?? choice
+    const choices = id ? verdictChoices(id, owner).choices : VERDICT_CHOICES[kind]
+    const label = choices.find((item) => item.verdict === choice)?.label ?? VERDICT_CHOICES[kind].find((item) => item.verdict === choice)?.label ?? choice
     const failure = failureRequest(handOver(label, reason, phase, head), send)
     if (head && (choice === 'approve' || choice === 'approve-merge')) failure.approval = { verdict: choice, head }
     show(failure)
@@ -292,17 +301,50 @@ export function ownsReview(id: string, owner?: PullOwner | null): boolean {
   return owner?.mine ?? (verdictKind(id) === 'change')
 }
 
+/** Whether a review is of a GitHub pull request authored by the signed-in GitHub user. */
+export function isOwnGitHubPull(id: string, owner?: PullOwner | null): boolean {
+  return authoredByGitHubViewer(targetOfReviewId(id), owner)
+}
+
+/** Live signed-in GitHub login from the host's GitHub integration slice, or `undefined` when not yet known. */
+export function liveGitHubViewerOf(
+  state: { integrationCatalog?: IntegrationCatalog; slices: Record<string, unknown> },
+  live: boolean,
+): string | null | undefined {
+  if (!live || !integrationRunning(state.integrationCatalog, 'github')) return undefined
+  const slice = state.slices.github
+  if (!slice || typeof slice !== 'object' || (slice as { sample?: unknown }).sample === true) return undefined
+  const { connection, login } = slice as { connection?: unknown; login?: unknown }
+  if (connection === 'connected') return typeof login === 'string' && login.trim() ? login.trim() : null
+  if (connection === 'signed-out' || connection === 'missing') return null
+  return undefined
+}
+
+/** Refines a GitHub pull request's stored owner with live signed-in GitHub viewer evidence when available. */
+export function effectivePullOwner(id: string, owner: PullOwner | null | undefined, liveViewer: string | null | undefined): PullOwner | null | undefined {
+  const target = targetOfReviewId(id)
+  if (target?.kind !== 'pull' || target.host) return owner
+  return resolveGitHubPullOwner(owner, liveViewer)
+}
+
 /** What someone else's pull request can get here: an approval, comments or a request for changes. Its author merges or closes it. */
 const THEIRS = new Set<Verdict>(['approve', 'comment', 'request-changes'])
 
 /**
  * The choices a review offers, and why some are missing. A pull request that is not the user's, as its review recorded
  * it, offers approval and feedback, and says that merging or closing it is left to its author. A review prepared
- * before that was recorded reads as someone else's until it is reviewed again.
+ * before that was recorded reads as someone else's until it is reviewed again. On a GitHub pull request authored by
+ * the signed-in GitHub user, merging never self-approves, so the action is named Merge.
  */
 export function verdictChoices(id: string, owner?: PullOwner | null): { choices: readonly VerdictChoice[]; why: string | null } {
   const kind = verdictKind(id)
-  if (ownsReview(id, owner)) return { choices: VERDICT_CHOICES[kind], why: null }
+  if (ownsReview(id, owner)) {
+    const base = VERDICT_CHOICES[kind]
+    const choices = isOwnGitHubPull(id, owner)
+      ? base.map((choice) => (choice.verdict === 'approve-merge' ? { ...choice, label: 'Merge' } : choice))
+      : base
+    return { choices, why: null }
+  }
   const subject = kind === 'pull' ? 'pull request' : 'change'
   const why = owner?.author ? `This ${subject} is by ${owner.author}: merging or closing it is left to them.` : `Merging or closing this ${subject} is left to its author.`
   return { choices: VERDICT_CHOICES[kind].filter((choice) => THEIRS.has(choice.verdict)), why }

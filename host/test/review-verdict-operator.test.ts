@@ -182,7 +182,7 @@ test('PR preview distinguishes closure, branch removal and draft stack hold with
     expect((await examine('discard')).lines.join(' ')).toContain('Its branch stays')
     expect((await examine('discard-branch')).lines.join(' ')).toContain('delete its branch topic')
     const merge=await examine('approve-merge','submit')
-    expect(merge).toMatchObject({status:'handoff',pullDraft:true,conflict:true,stack:{below:[6],of:2}})
+    expect(merge).toMatchObject({status:'handoff',handoff:'Review actions / Merge (draft must be made ready by the user)',pullDraft:true,conflict:true,stack:{below:[6],of:2}})
     expect(merge.blocked).toContain('merge #6 first')
     expect(writes).toBe(0)
   } finally {await rm(home,{recursive:true,force:true})}

@@ -18,7 +18,14 @@ export async function dispatchVerdictFocus(action: VerdictFocusAction, mayAct: (
   if(!root||!current())return
   const visible=(element:HTMLElement)=>element.isConnected&&element.getClientRects().length>0&&!element.matches(':disabled,[aria-disabled="true"]')
   const find=(selector:string)=>{const found=[...root.querySelectorAll<HTMLElement>(selector)].filter(visible);return found.length===1?found[0]:undefined}
-  const controlOf=(selector:string)=>action.verdict==='remove-review'?(selector.includes('data-remove-choice')?'Only remove the review':selector.includes('data-remove-kind="review"')?'Remove the review':'Remove'):action.verdict==='discard-branch'?(selector.includes('data-remove-choice')?'Remove it and delete the branch':'Remove'):({'approve':'Approve','approve-merge':'Approve and merge','request-changes':'Request changes',comment:'Publish comments',discuss:'Discuss'} as const)[action.verdict]
+  const controlOf=(selector:string,text?:string|null)=>
+    action.verdict==='remove-review'
+      ?(selector.includes('data-remove-choice')?(text?.includes('Remove the review')?'Remove the review':'Only remove the review'):selector.includes('data-remove-kind="review"')?'Remove the review':'Remove')
+      :action.verdict==='discard-branch'
+        ?(selector.includes('data-remove-choice')?'Remove it and delete the branch':'Remove')
+        :action.verdict==='approve-merge'
+          ?(text?.includes('Approve and merge')?'Approve and merge':'Merge')
+          :({'approve':'Approve','request-changes':'Request changes',comment:'Publish comments',discuss:'Discuss'} as const)[action.verdict]
   const focus=():VerdictFocusReceipt|undefined=>{
     if(!current())return
     for(const selector of verdictFocusSelectors(action.verdict)) {
@@ -26,8 +33,7 @@ export async function dispatchVerdictFocus(action: VerdictFocusAction, mayAct: (
       if(!offered||!current())continue
       offered.focus({preventScroll:true})
       if(current()&&root.ownerDocument.activeElement===offered){
-        const desired=controlOf(selector)
-        const control=action.verdict==='remove-review'&&selector.includes('data-remove-choice')&&offered.textContent?.includes('Remove the review')?'Remove the review':desired
+        const control=controlOf(selector,offered.textContent)
         if(offered.textContent?.includes(control))return {action,state:{status:'human-handoff',control}}
       }
     }

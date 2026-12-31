@@ -2,11 +2,13 @@ import { BellRing, FolderGit2, GitPullRequest, Sparkles } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useMemo, useRef } from 'react'
 import { useStore } from 'zustand'
+import type { PullOwner } from '#shared/review/status.ts'
 import { useStops } from '@/app/stops.ts'
 import { Hob } from '@/avatar/Hob.tsx'
 import type { Mood } from '@/avatar/moods.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { useNow } from '@/features/chat/use-now.ts'
+import { useHost } from '@/lib/host/hooks.ts'
 import { spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import { ModeSwitch } from './Chrome.tsx'
@@ -17,7 +19,7 @@ import { Timeline } from './preparing/Timeline.tsx'
 import './preparing/preparing.css'
 import { elapsedAt, preparingOf, type Preparing as Run, type Subject } from './preparing-model.ts'
 import { useReduced, useRig } from './state/context.tsx'
-import { createVerdict, ownsReview, type VerdictCommands } from './verdict.ts'
+import { createVerdict, effectivePullOwner, isOwnGitHubPull, liveGitHubViewerOf, ownsReview, type VerdictCommands } from './verdict.ts'
 
 const CARD = 'rounded-3xl bg-background p-5'
 const HEADING = 'font-heading text-[14px] font-semibold text-muted-foreground'
@@ -37,6 +39,8 @@ export function Preparing({ loader, closeReview, merge }: { loader: ReviewLoader
   const status = useStore(loader, (state) => state.status)
   const preparation = useStore(loader, (state) => state.preparation)
   const startedAt = useStore(loader, (state) => state.startedAt)
+  const liveViewer = useHost((state) => liveGitHubViewerOf(state, Boolean(merge)))
+  const owner = useMemo(() => (merge ? effectivePullOwner(merge.id, preparation?.owner, liveViewer) : preparation?.owner), [merge, preparation?.owner, liveViewer])
   const reduced = useReduced()
   // A pull request waits for "Start AI review": opening it, or the graph look over one the code look opened (spec 071).
   const awaitingStart = useStore(loader, (state) => state.awaitingStart)
@@ -69,10 +73,10 @@ export function Preparing({ loader, closeReview, merge }: { loader: ReviewLoader
             </div>
           </>
         )}
-        {merge && ownsReview(merge.id, preparation?.owner) && (
+        {merge && ownsReview(merge.id, owner) && (
           <details className="self-start rounded-xl border border-border bg-card px-4 py-2">
             <summary data-stop className="cursor-pointer text-sm font-medium">Review actions</summary>
-            <div className="pt-3"><MergeWithoutReview id={merge.id} command={merge.command} close={closeReview} /></div>
+            <div className="pt-3"><MergeWithoutReview id={merge.id} owner={owner} command={merge.command} close={closeReview} /></div>
           </details>
         )}
       </motion.div>
@@ -80,15 +84,16 @@ export function Preparing({ loader, closeReview, merge }: { loader: ReviewLoader
   )
 }
 
-function MergeWithoutReview({ id, command, close }: { id: string; command: VerdictCommands; close: () => void }) {
+function MergeWithoutReview({ id, owner, command, close }: { id: string; owner?: PullOwner | null; command: VerdictCommands; close: () => void }) {
   const flow = useMemo(() => createVerdict({ id, command, current: () => true, saveNotes: async () => {}, done: () => close() }), [id, command, close])
   useEffect(() => flow.connect(), [flow])
   const { busy, preview, error } = useStore(flow)
+  const label = isOwnGitHubPull(id, owner) ? 'Merge' : 'Approve and merge'
   return <div className="flex flex-col gap-2">
     {preview && <ul className="list-disc pl-5 text-sm">{preview.lines.map((line) => <li key={line}>{line}</li>)}</ul>}
     {error && <p role="alert" className="text-bad-fg text-sm">{error}</p>}
     <div className="flex gap-2">
-      <Button disabled={busy} onClick={() => void (preview ? flow.confirm() : flow.preview('approve-merge'))}>{preview ? 'Confirm merge' : 'Approve and merge'}</Button>
+      <Button disabled={busy} onClick={() => void (preview ? flow.confirm() : flow.preview('approve-merge'))}>{preview ? 'Confirm merge' : label}</Button>
       {preview && <Button variant="outline" onClick={flow.cancel}>Cancel</Button>}
     </div>
   </div>

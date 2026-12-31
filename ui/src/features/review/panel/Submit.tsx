@@ -11,6 +11,7 @@ import { dayLabel, timeOf } from '@/features/reports/time.ts'
 import { Button } from '@/components/ui/button.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { assessmentOf } from '@/features/work/review-follow.ts'
+import { useHost } from '@/lib/host/hooks.ts'
 import { cn } from '@/lib/utils.ts'
 import type { Note } from '../notes/notes.ts'
 import { registerNativeSuggestion } from '../review-suggestion-drive.ts'
@@ -27,8 +28,8 @@ import { headerBadge, type UnitMatter } from './sidebar.ts'
 import { ReviewFollowUp } from './ReviewFollowUp.tsx'
 import { SuggestedComments } from './SuggestedComments.tsx'
 import type { PrimaryDecision } from './investigate.ts'
-import { CONFIRM_MS, createPanelFailure, createVerdictChoices, failureRequest, forcePushForFailure, handOver, heldDown, reviewRemedy, sendsComments, suggestionNote, VERDICT_CHOICES, verdictComments, verdictKind, type FailureRequest, type VerdictCommands, type VerdictOutcome } from '../verdict.ts'
-import { createReviewRemoval, KEEPS, lineAction, REMOVE_REVIEW_LINES, removeChoices, submitKey, submitOf, type RemoveChoice, type RemoveWays, type SubmitAction, type SubmitLine } from './foot.ts'
+import { CONFIRM_MS, createPanelFailure, createVerdictChoices, effectivePullOwner, failureRequest, forcePushForFailure, handOver, heldDown, isOwnGitHubPull, liveGitHubViewerOf, reviewRemedy, sendsComments, suggestionNote, verdictChoices, verdictComments, verdictKind, type FailureRequest, type VerdictChoice, type VerdictCommands, type VerdictOutcome } from '../verdict.ts'
+import { createReviewRemoval, doesOf, KEEPS, lineAction, REMOVE_REVIEW_LINES, removeChoices, submitKey, submitOf, type RemoveChoice, type RemoveWays, type SubmitAction, type SubmitLine } from './foot.ts'
 
 /** What the verdict needs from the review screen, in the panel's foot and along the code view's line. */
 export interface VerdictProps {
@@ -79,27 +80,6 @@ export function mergedWords({ into, sha, at }: ReviewLanding): string {
   return `${where} · ${day === 'Today' ? time : `${day}, ${time}`}`
 }
 
-/** One line of what a choice does, under its name. The host says it in full once the choice is pressed. */
-function doesOf(line: SubmitLine, kind: 'change' | 'pull', ways: RemoveWays, codeHost: string): string {
-  if (line.kind === 'discuss') return `Opens the review's agent beside the review with ${line.questions === 1 ? 'your question' : `your ${line.questions} questions`}.`
-  if (line.kind === 'remove') {
-    if (ways === 'review') return 'Takes it off your list. The pull request is not touched.'
-    return kind === 'pull' ? 'Closes the pull request unmerged. You choose whether its branch goes too.' : 'Says no to the change. You choose whether its branch goes too.'
-  }
-  switch (line.verdict) {
-    case 'approve-merge':
-      return kind === 'pull' ? `Merges it on ${codeHost}, your comments posted first.` : 'Merges it into its base branch.'
-    case 'approve':
-      return kind === 'pull' ? `Approves it on ${codeHost}, with your comments.` : 'Pushes its branch and opens its pull request. Nothing is merged.'
-    case 'request-changes':
-      return kind === 'pull' ? `Asks for changes on ${codeHost}, with your comments.` : 'Sends your comments and questions back to its agent.'
-    case 'comment':
-      return `Posts your comments on ${codeHost} as one review.`
-    default:
-      return ''
-  }
-}
-
 /**
  * Submit (spec 086), over the review, as pi-coder's `s` asks what to do: the choices this review has, each on its own
  * line with its key and what it does (`submitOf`). "Discuss with the agent" comes first while questions wait, and opens
@@ -134,8 +114,12 @@ export function Submit({ review, notes, decision, risks, live, verdict, saveNote
   const kind = verdictKind(review.id)
   const codeHost = pullOfReview(review.id)?.host ?? 'GitHub'
   const questions = questionsToDiscuss(notes).length
+  const liveViewer = useHost((state) => liveGitHubViewerOf(state, live))
+  const owner = useMemo(() => effectivePullOwner(review.id, status?.owner, liveViewer), [review.id, status?.owner, liveViewer])
+  const ownPull = isOwnGitHubPull(review.id, owner)
+  const offeredChoices = useMemo(() => verdictChoices(review.id, owner).choices, [review.id, owner])
   // Someone else's pull request is approved or commented on, and only its review is removed: its author merges or closes it.
-  const { lines, why, remove: ways } = submitOf(review.id, status?.owner, questions)
+  const { lines, why, remove: ways } = submitOf(review.id, owner, questions)
   const choosable = removeChoices(ways)
   const comments = verdictComments(review.id, notes).length
   const selection = useReviewSuggestions()
@@ -201,9 +185,9 @@ export function Submit({ review, notes, decision, risks, live, verdict, saveNote
         comments: () => verdictComments(review.id, reviewMemory.getState().notesOf(review)),
         markSent: (ids) => reviewMemory.getState().markSent(review, ids, Date.now()),
         landed: (done, message) => onLanded.current?.(done, message),
-        failed: createPanelFailure(kind, head, setFailureRequest, sendFailure),
+        failed: createPanelFailure(kind, head, setFailureRequest, sendFailure, owner, review.id),
       }),
-    [review, verdict, live, selection, saveNotes, head, kind, sendFailure],
+    [review, verdict, live, selection, saveNotes, head, kind, sendFailure, owner],
   )
   useEffect(() => choices.connect(), [choices])
   useLayoutEffect(() => selection.subscribe((state, before) => {
@@ -417,7 +401,7 @@ export function Submit({ review, notes, decision, risks, live, verdict, saveNote
     const sends = choice && sendsComments(review.id, choice.verdict) ? selected : 0
     const counted = line.kind === 'discuss' ? line.questions : choice && needsComment(choice.verdict) ? comments + sends : null
     // Under its name, what it does; while it waits for its second press, how to give it; while the host works, that it does.
-    let says = doesOf(line, kind, ways, codeHost)
+    let says = doesOf(line, kind, ways, codeHost, { ownPull, hasComments: comments + sends > 0 })
     if (choice && waitingHere && flow.preview?.keepEditsOn) says = 'Choose how to keep your edits below'
     else if (choice && waitingHere) says = 'Again, or ↵, to confirm'
     else if (choice && working) says = doing.current === choice.verdict ? choice.doing : 'Checking…'
@@ -485,7 +469,7 @@ export function Submit({ review, notes, decision, risks, live, verdict, saveNote
       tabIndex={-1}
       className={cn('rv-scroll min-h-0 flex-1 overflow-y-auto rounded-xl bg-background px-3 py-2.5 text-[13.5px] leading-[1.45] [overflow-wrap:anywhere] outline-none', push && 'max-h-[min(180px,25vh)] flex-auto')}
     >
-      <Said kind={kind} codeHost={codeHost} live={live} flow={flow} doing={doing.current != null} landing={landing} unseen={unseen} unanswered={unanswered} suggestion={suggestion} />
+      <Said choices={offeredChoices} codeHost={codeHost} live={live} flow={flow} doing={doing.current != null} landing={landing} unseen={unseen} unanswered={unanswered} suggestion={suggestion} />
     </div>
   )
 
@@ -626,16 +610,14 @@ function RemoveSaid({ ways, choices, flow, removal, lines, buttons, onChoose }: 
   )
 }
 
-const choiceOf = (kind: 'change' | 'pull', verdict: Verdict) => VERDICT_CHOICES[kind].find((choice) => choice.verdict === verdict)
-
 /**
  * What Submit says under its choices: how the change lands, the host at work, what a choice will do while it waits for
  * its second press, the host's reason when it will not do it, its words when it did, or the sample notice. Nothing when
  * there is nothing to say.
  */
-function Said({ kind, codeHost, live, flow, doing, landing, unseen, unanswered, suggestion }: {
+function Said({ choices, codeHost, live, flow, doing, landing, unseen, unanswered, suggestion }: {
   suggestion: Suggestion
-  kind: 'change' | 'pull'
+  choices: readonly VerdictChoice[]
   /** The code host a pull request is on, in words. */
   codeHost: string
   live: boolean
@@ -667,7 +649,8 @@ function Said({ kind, codeHost, live, flow, doing, landing, unseen, unanswered, 
   }
   if (flow.preview) {
     const yes = isYes(flow.preview.verdict)
-    return <Preview kind={kind} codeHost={codeHost} preview={flow.preview} unseen={yes ? unseenWords(unseen) : null} unanswered={yes ? unanswered : null} suggestion={suggestion} />
+    const choice = choices.find((item) => item.verdict === flow.preview!.verdict)
+    return <Preview choice={choice} codeHost={codeHost} preview={flow.preview} unseen={yes ? unseenWords(unseen) : null} unanswered={yes ? unanswered : null} suggestion={suggestion} />
   }
   if (flow.message) return <Markdown text={flow.message} />
   if (!live) return <p className="text-muted-foreground">Sample review: nothing is sent from here.</p>
@@ -697,8 +680,7 @@ interface Unanswered {
  * What a choice will do, as the host says it, while the choice waits for its second press. A yes given with nodes that
  * need the reviewer not seen says how many first, and that U goes to the next: the second press still does it.
  */
-function Preview({ kind, codeHost, preview, unseen, unanswered, suggestion }: { kind: 'change' | 'pull'; codeHost: string; preview: VerdictPreview; unseen: string | null; unanswered: Unanswered | null; suggestion: Suggestion }) {
-  const choice = choiceOf(kind, preview.verdict)
+function Preview({ choice, codeHost, preview, unseen, unanswered, suggestion }: { choice: VerdictChoice | undefined; codeHost: string; preview: VerdictPreview; unseen: string | null; unanswered: Unanswered | null; suggestion: Suggestion }) {
   return (
     <div className="flex flex-col gap-2" aria-label={`What ${choice?.label ?? ''} will do`}>
       {unseen ? (

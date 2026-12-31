@@ -9,6 +9,8 @@ test('focus receipt is tied to the exact native requested verdict and review',()
   expect(isVerdictFocusAction({...action,layer:'other'})).toBe(false)
   const view={screen:'review',visible:true,reviewDetail:{action,state:{status:'human-handoff',control:'Approve and merge'}}}
   expect(matchesVerdictFocus(action,view)).toBe(true)
+  const ownAction={...action,id:'pr:fixture/repo/7',repo:'fixture/repo',layer:'#7'}
+  expect(matchesVerdictFocus(ownAction,{...view,reviewDetail:{action:ownAction,state:{status:'human-handoff',control:'Merge'}}})).toBe(true)
   expect(matchesVerdictFocus(action,null)).toBe(false)
   expect(matchesVerdictFocus(action,{...view,reviewDetail:{...view.reviewDetail,action:{...action,head:'b'.repeat(40)}}})).toBe(false)
   expect(matchesVerdictFocus(action,{...view,reviewDetail:{...view.reviewDetail,state:{status:'merged',control:'Approve and merge'}}})).toBe(false)

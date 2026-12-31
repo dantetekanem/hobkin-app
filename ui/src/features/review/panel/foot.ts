@@ -51,6 +51,38 @@ export function submitOf(id: string, owner: PullOwner | null | undefined, questi
   return { lines, why, remove }
 }
 
+/** One line of what a choice does, under its name. The host says it in full once the choice is pressed. */
+export function doesOf(
+  line: SubmitLine,
+  kind: 'change' | 'pull',
+  ways: RemoveWays,
+  codeHost: string,
+  options?: { ownPull?: boolean; hasComments?: boolean },
+): string {
+  if (line.kind === 'discuss') return `Opens the review's agent beside the review with ${line.questions === 1 ? 'your question' : `your ${line.questions} questions`}.`
+  if (line.kind === 'remove') {
+    if (ways === 'review') return 'Takes it off your list. The pull request is not touched.'
+    return kind === 'pull' ? 'Closes the pull request unmerged. You choose whether its branch goes too.' : 'Says no to the change. You choose whether its branch goes too.'
+  }
+  switch (line.verdict) {
+    case 'approve-merge':
+      if (kind === 'pull' && options?.ownPull) {
+        return options.hasComments
+          ? `Merges it on ${codeHost} without an approval, your comments posted first.`
+          : `Merges it on ${codeHost} without an approval.`
+      }
+      return kind === 'pull' ? `Merges it on ${codeHost}, your comments posted first.` : 'Merges it into its base branch.'
+    case 'approve':
+      return kind === 'pull' ? `Approves it on ${codeHost}, with your comments.` : 'Pushes its branch and opens its pull request. Nothing is merged.'
+    case 'request-changes':
+      return kind === 'pull' ? `Asks for changes on ${codeHost}, with your comments.` : 'Sends your comments and questions back to its agent.'
+    case 'comment':
+      return `Posts your comments on ${codeHost} as one review.`
+    default:
+      return ''
+  }
+}
+
 /** A key as Submit hears it, and whether it was pressed on one of Submit's buttons, which take Enter and Space themselves. */
 export interface SubmitPress {
   key: string

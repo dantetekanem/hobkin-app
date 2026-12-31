@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { createElement } from 'react'
 import type { Review } from '#shared/review/types.ts'
 import type { Verdict } from '#shared/review/verdict.ts'
 import { pressKey, type KeyEffects } from '../src/features/review/keys.ts'
-import { submitKey, submitOf, type SubmitLine, type SubmitPress } from '../src/features/review/panel/foot.ts'
+import { doesOf, submitKey, submitOf, type SubmitLine, type SubmitPress } from '../src/features/review/panel/foot.ts'
 import { createReviewMemory, memoryStorage } from '../src/features/review/state/memory.ts'
 import { createSession } from '../src/features/review/state/session.ts'
 import { createVerdictChoices, type VerdictCommands } from '../src/features/review/verdict.ts'
@@ -20,15 +21,24 @@ const shown = (lines: readonly SubmitLine[]) => lines.map((line) => [line.label,
 const sends = (lines: readonly SubmitLine[]) => lines.map((line) => (line.kind === 'verdict' ? line.verdict : line.kind))
 const press = (key: string, more: Partial<SubmitPress> = {}): SubmitPress => ({ key, meta: false, ctrl: false, alt: false, shift: false, repeat: false, onButton: false, ...more })
 
-test("Submit lists the review's own choices, each with its key, in one order: a finished change's, the user's own pull request's and someone else's", () => {
+test("Submit lists the review's own choices, each with its key, in one order: a finished change's, the user's own pull request's, an agent's, unknown viewer's and someone else's", () => {
   const change = submitOf(CHANGE, undefined, 0)
   assert.deepEqual(shown(change.lines), [['Approve and merge', 'M'], ['Approve', 'A'], ['Request changes', 'R'], ['Remove', null]])
   // A finished change's Request changes is the host's verdict that takes the comments and questions back to its agent.
   assert.deepEqual(sends(change.lines), ['approve-merge', 'approve', 'request-changes', 'remove'])
 
-  const own = submitOf(PULL, { author: 'me', mine: true }, 0)
-  assert.deepEqual(shown(own.lines), [['Approve and merge', 'M'], ['Approve', 'A'], ['Request changes', 'R'], ['Publish comments', 'P'], ['Remove', null]])
+  const own = submitOf(PULL, { author: 'Me', mine: true, viewer: 'me' }, 0)
+  assert.deepEqual(shown(own.lines), [['Merge', 'M'], ['Approve', 'A'], ['Request changes', 'R'], ['Publish comments', 'P'], ['Remove', null]])
   assert.deepEqual(sends(own.lines), ['approve-merge', 'approve', 'request-changes', 'comment', 'remove'])
+  assert.equal(doesOf(own.lines[0]!, 'pull', own.remove, 'GitHub', { ownPull: true, hasComments: false }), 'Merges it on GitHub without an approval.')
+  assert.equal(doesOf(own.lines[0]!, 'pull', own.remove, 'GitHub', { ownPull: true, hasComments: true }), 'Merges it on GitHub without an approval, your comments posted first.')
+
+  const delegated = submitOf(PULL, { author: 'helper-bot[bot]', mine: true, viewer: 'me' }, 0)
+  assert.deepEqual(shown(delegated.lines), [['Approve and merge', 'M'], ['Approve', 'A'], ['Request changes', 'R'], ['Publish comments', 'P'], ['Remove', null]])
+  assert.equal(doesOf(delegated.lines[0]!, 'pull', delegated.remove, 'GitHub'), 'Merges it on GitHub, your comments posted first.')
+
+  const unknownViewer = submitOf(PULL, { author: 'me', mine: true }, 0)
+  assert.deepEqual(shown(unknownViewer.lines), [['Approve and merge', 'M'], ['Approve', 'A'], ['Request changes', 'R'], ['Publish comments', 'P'], ['Remove', null]])
 
   const theirs = submitOf(PULL, THEIRS, 0)
   assert.deepEqual(shown(theirs.lines), [['Approve', 'A'], ['Request changes', 'R'], ['Publish comments', 'P'], ['Remove the review', null]])
@@ -123,4 +133,123 @@ test("Submit keeps every other key from the review underneath: ⌘D opens the re
   assert.equal(submitKey(press('/', { meta: true }), lines, null), null)
   // With no question waiting, D is nothing in Submit; ⌘D still opens the agent.
   assert.deepEqual(submitKey(press('d'), submitOf(CHANGE, undefined, 0).lines, null), { do: 'none' })
+})
+
+function descendants(parent: any): any[] {
+  return ((parent?.childNodes ?? []) as any[]).flatMap((child) => [child, ...descendants(child)])
+}
+
+test('Review actions renders Merge, matching description, accessible preview and Merging… on PRs authored by the signed-in GitHub user, and focuses Merge on handoff', async () => {
+  const priorWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  const priorDocument = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  const priorStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  const storage = { getItem: () => null, setItem() {}, removeItem() {} }
+  const documentShim = {
+    documentMode: null, head: { appendChild() {} },
+    createElement: () => ({ style: {}, styleSheet: {}, setAttribute() {}, removeAttribute() {} }),
+    getElementById: () => null, addEventListener() {}, removeEventListener() {},
+  }
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: documentShim })
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { HTMLIFrameElement: class {}, document: documentShim, localStorage: storage } })
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: storage })
+  const [{ StageProvider, reviewMemory }, { registerActiveReviewSession }, { createSession: makeSession }, { dispatchVerdictFocus }, { IDLE_STATUS }, { initialHostState }, { hostStore }, { mountView, readViews }] = await Promise.all([
+    import('../src/features/review/state/context.tsx'),
+    import('../src/features/review/state/live-session.ts'),
+    import('../src/features/review/state/session.ts'),
+    import('../src/features/review/review-verdict-drive.ts'),
+    import('#shared/review/status.ts'),
+    import('../src/lib/host/state.ts'),
+    import('../src/lib/host/client.ts'),
+    import('./view-draws.ts'),
+  ])
+  const nativeMotion = new Proxy({}, { get: (_target, tag) => ({ children, initial: _initial, animate: _animate, transition: _transition, ...props }: any) => createElement(String(tag), props, children) })
+  readViews({ 'motion/react': { motion: nativeMotion } })
+  const { Submit } = await import('../src/features/review/panel/Submit.tsx')
+
+  const head = 'a'.repeat(40)
+  const review = { ...sample, id: PULL, snapshot: 'b'.repeat(64), memoryScope: 'host:/synthetic/home', change: { ...sample.change, project: 'acme/shop', item: '#482', head } } as Review
+  const session = makeSession(review, reviewMemory)
+  let resolveMerge!: (value: { message: string }) => void
+  const mergePending = new Promise<{ message: string }>((resolve) => { resolveMerge = resolve })
+  const calls: { name: string; args: unknown }[] = []
+  const command = (async (name: string, args: unknown) => {
+    calls.push({ name, args })
+    if (name === 'review.preview') {
+      return {
+        verdict: 'approve-merge',
+        lines: ['GitHub does not let you approve your own pull request, so this merges it without an approval.', 'Merge acme/shop#482 into main by squashing its commits into one, as you, through gh.'],
+        confirm: 'c'.repeat(64),
+      }
+    }
+    return mergePending
+  }) as VerdictCommands
+
+  const priorHost = hostStore.getState()
+  let mounted: Awaited<ReturnType<typeof mountView>> | undefined
+  let stopSession: (() => void) | undefined
+  try {
+    // Saved review from before viewer was persisted on PullOwner: live connected GitHub slice supplies viewer='me'.
+    hostStore.setState({
+      ...initialHostState,
+      link: 'open',
+      snapshotReady: true,
+      home: '/synthetic/home',
+      epoch: 1,
+      owner: { state: 'live' } as never,
+      snapshot: { connection: 'connected' },
+      integrationCatalog: [{ id: 'github', name: 'GitHub', summary: '', running: true, source: 'built-in' }] as never,
+      slices: { github: { connection: 'connected', login: 'me', sample: false } },
+    }, true)
+    const status = { ...IDLE_STATUS(PULL), state: 'ready' as const, head, owner: { author: 'Me', mine: true } }
+    mounted = await mountView(() => createElement('div', { 'data-rv-root': '' }, createElement(StageProvider, {
+      value: { session, source: {} as never, camera: {} as never },
+      children: createElement(Submit, { review, notes: [], status, live: true, verdict: command, saveNotes: async () => {}, asked: { choice: null, key: 1 }, onClose: () => {} }),
+    })), true)
+
+    const root = mounted.container.querySelector('[data-rv-root]') as any
+    const findLine = (verdict: string) => descendants(root).find((node) => node.nodeName === 'BUTTON' && node.attributes?.['data-verdict'] === verdict)
+    const mergeButton = findLine('approve-merge')
+    assert.ok(mergeButton, 'M row is rendered')
+    assert.equal(mergeButton.attributes['aria-keyshortcuts'], 'M')
+    assert.match(mergeButton.textContent, /^MMergeMerges it on GitHub without an approval\.$/)
+    assert.doesNotMatch(mergeButton.textContent, /Approve and merge/)
+
+    // Verdict focus handoff recognizes the native Merge control on own GitHub PRs without clicking or submitting.
+    root.querySelectorAll = (selector: string) => selector === '[data-submit-line][data-verdict="approve-merge"]' ? [mergeButton] : []
+    stopSession = registerActiveReviewSession({
+      reviewId: PULL, session, place: 'own-pr-submit', shown: { mark() {} } as never, workspaceEpoch: 1,
+      workspaceReady: () => true, workspaceRoot: () => root,
+    })
+    const focused = await dispatchVerdictFocus({ kind: 'review-detail', op: 'verdict-focus', id: PULL, repo: 'acme/shop', head, layer: '#482', verdict: 'approve-merge' }, () => true)
+    assert.deepEqual(focused?.state, { status: 'human-handoff', control: 'Merge' })
+    assert.equal(calls.length, 0, 'handoff focus sends no preview or verdict')
+
+    // First click arms preview with matching accessible text ("What Merge will do" / "Merge will").
+    await mounted.change(() => mergeButton.click())
+    await mounted.change(() => {})
+    const previewBox = descendants(root).find((node) => node.attributes?.['aria-label'] === 'What Merge will do')
+    assert.ok(previewBox, 'preview aria-label matches Merge')
+    assert.match(previewBox.textContent, /Merge will/)
+    assert.equal(String(mergeButton.attributes['aria-pressed']), 'true')
+
+    // Second click confirms: while merging, the M row shows "Merge" above "Merging…".
+    await mounted.change(() => mergeButton.click())
+    assert.match(mergeButton.textContent, /^MMergeMerging…$/)
+    assert.equal(calls.some(({ args }) => (args as { verdict?: string })?.verdict === 'approve'), false, 'never attempts self-approval')
+    resolveMerge({ message: 'Merged acme/shop#482 into main.' })
+    await mounted.change(() => {})
+
+    // When signed out of GitHub (unknown live viewer), own-PR self-authorship is not assumed.
+    await mounted.change(() => {
+      hostStore.setState({ ...hostStore.getState(), slices: { github: { connection: 'signed-out', login: null, sample: false } } }, true)
+    })
+    assert.match(findLine('approve-merge').textContent, /^MApprove and merge/)
+  } finally {
+    stopSession?.()
+    await mounted?.unmount()
+    hostStore.setState(priorHost, true)
+    if (priorWindow) Object.defineProperty(globalThis, 'window', priorWindow); else Reflect.deleteProperty(globalThis, 'window')
+    if (priorDocument) Object.defineProperty(globalThis, 'document', priorDocument); else Reflect.deleteProperty(globalThis, 'document')
+    if (priorStorage) Object.defineProperty(globalThis, 'localStorage', priorStorage); else Reflect.deleteProperty(globalThis, 'localStorage')
+  }
 })

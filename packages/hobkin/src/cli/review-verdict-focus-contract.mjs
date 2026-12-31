@@ -1,5 +1,5 @@
 import { exactId, sha } from './review-journey-contract.mjs';
-const controls={approve:['Approve'],'approve-merge':['Approve and merge'],'request-changes':['Request changes'],comment:['Publish comments'],discuss:['Discuss'],'remove-review':['Only remove the review','Remove the review','Remove'],'discard-branch':['Remove it and delete the branch','Remove']};
+const controls={approve:['Approve'],'approve-merge':['Approve and merge','Merge'],'request-changes':['Request changes'],comment:['Publish comments'],discuss:['Discuss'],'remove-review':['Only remove the review','Remove the review','Remove'],'discard-branch':['Remove it and delete the branch','Remove']};
 const handoffVerdicts=['approve','approve-merge','request-changes','comment','discuss','discard-branch','remove-review'];
 const layerOf=id=>id.startsWith('change:')?id.split(':')[2]:`#${id.split('/').at(-1)}`;
 export const repoWord=v=>typeof v==='string'&&v.length>0&&v.length<=512&&!/[\p{Cc}\p{Cf}]/u.test(v);

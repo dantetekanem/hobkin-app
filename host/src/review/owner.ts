@@ -24,9 +24,11 @@ export function requestedBy(description: string): string[] {
 }
 
 export function whosePull({ author, description }: { author: string | null; description: string }, { viewer, emails = [], agents = [] }: WhoIsMe): PullOwner {
-  if (!author) return { author, mine: false }
+  const signedIn = viewer?.trim() || null
+  const knownViewer = signedIn ? { viewer: signedIn } : {}
+  if (!author) return { author, mine: false, ...knownViewer }
   const same = (a: string) => (b: string) => a.toLowerCase() === b.toLowerCase()
   const isMine = (address: string) => emails.some(same(address))
-  const mine = (viewer != null && same(author)(viewer)) || isMine(author) || (agents.some(same(author)) && requestedBy(description).some(isMine))
-  return { author, mine }
+  const mine = (signedIn != null && same(author)(signedIn)) || isMine(author) || (agents.some(same(author)) && requestedBy(description).some(isMine))
+  return { author, mine, ...knownViewer }
 }

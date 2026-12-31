@@ -20,7 +20,7 @@ import type { ReviewNeeds } from '#shared/review/needs.ts'
 import { ratingOf } from './ratings.ts'
 import { observations } from './observations.ts'
 import { count } from '#shared/review/prose.ts'
-import { IDLE_STATUS, shownAsRow, type MergeAsked, type OpenedReview, type ReviewCursor, type ReviewLanding, type ReviewList, type ReviewListItem, type ReviewNotes, type ReviewPeople, type ReviewRepoLine, type ReviewStatus, type ReviewTurn, type VerdictPreview } from '#shared/review/status.ts'
+import { IDLE_STATUS, resolveGitHubPullOwner, shownAsRow, type MergeAsked, type OpenedReview, type ReviewCursor, type ReviewLanding, type ReviewList, type ReviewListItem, type ReviewNotes, type ReviewPeople, type ReviewRepoLine, type ReviewStatus, type ReviewTurn, type VerdictPreview } from '#shared/review/status.ts'
 import { hashLines, lineCount } from '#shared/review/lines.ts'
 import type { AnchorSide, Review, ReviewFileContents } from '#shared/review/types.ts'
 import { openReview } from '#shared/review/validate.ts'
@@ -661,6 +661,9 @@ export class Reviews {
   private readonly runs = new Map<string, RunLog>()
   /** The verdict under way on each review, and the token it was confirmed with: one at a time. */
   private readonly mergePreviews = new Map<string, { confirm: string; head: string; keepEditsOn?: string; unreviewed: boolean }>()
+  private viewerLogin: string | null = null
+  private viewerLookedAt: number | null = null
+  private viewerRead: Promise<void> | null = null
   private readonly deciding = new Map<string, { identity: string; done: Promise<{ message: string }> }>()
   /** The confirmations whose words went on a pull request: one confirmation posts once, so the same words never go twice. */
   private readonly posted = new Set<string>()
@@ -918,8 +921,12 @@ export class Reviews {
     const needs = !current ? [] : this.needsOf(target, !comparison && stale ? (this.opened.get(id)?.review.change.head ?? at) : at, head, carriedFrom)
     const rating = this.ratingFor(target, head, assessment, turn, needs)
     const presentationRevision = this.options.assessments?.presentationRevision?.(target)
+    const owner = target.kind === 'pull' && !target.host && known.owner && this.viewerLookedAt != null
+      ? resolveGitHubPullOwner(known.owner, this.viewerLogin) ?? undefined
+      : known.owner
     return {
       ...known,
+      ...(owner ? { owner } : {}),
       ...(presentationRevision ? { presentationRevision } : {}),
       head,
       stale,
@@ -1222,7 +1229,7 @@ export class Reviews {
       }
       // A pull request's merge is read with it, so its review says whether it conflicts or is behind, and how its CI
       // stands, before any press; and a review made while its CI was still to come reads its checks again.
-      const merging = target.kind === 'pull' ? Promise.all([this.lookMerge(id, target), this.lookChecks(target, head, target)]) : null
+      const merging = target.kind === 'pull' ? Promise.all([this.lookMerge(id, target), this.lookChecks(target, head, target), ...(!target.host ? [this.lookViewer(at)] : [])]) : null
       // Hobkin's own change whose branch has a pull request reads its CI there too, for which tests ran (spec 087).
       const linked = target.kind === 'change' ? targetOfReviewId(this.options.card(target.slug, target.item)?.pr ?? '') : null
       if (target.kind === 'change' && linked?.kind === 'pull') void this.lookChecks(target, head, linked)
@@ -1245,6 +1252,31 @@ export class Reviews {
       if (target.kind === 'change') this.lookedStart.delete(id)
       this.options.log?.(`Review ${id} could not look up its commit: ${messageOf(error)}`)
     }
+  }
+
+  private lookViewer(at: number): Promise<void> {
+    if (!this.options.gh) return Promise.resolve()
+    if (this.viewerRead) return this.viewerRead
+    if (this.viewerLookedAt != null && at - this.viewerLookedAt < LOOK_AGAIN_MS) return Promise.resolve()
+    const api = githubApi(this.options.gh)
+    const read = api({ path: 'user' })
+      .then((text) => {
+        const parsed = JSON.parse(text) as { login?: unknown }
+        return typeof parsed?.login === 'string' && parsed.login.trim() ? parsed.login.trim() : null
+      }, () => null)
+      .then((next) => {
+        if (this.controller.signal.aborted) return
+        const first = this.viewerLookedAt == null
+        const changed = next !== this.viewerLogin
+        this.viewerLogin = next
+        this.viewerLookedAt = at
+        if (changed || first) this.notify()
+      })
+      .finally(() => {
+        this.viewerRead = null
+      })
+    this.viewerRead = read
+    return read
   }
 
   private lookCi(id: string, target: ReviewTarget, head: string, pull: PullTarget | null): void {
@@ -1822,6 +1854,7 @@ export class Reviews {
     let stack:unknown=localCard?.stack??null
     let conflict=status.code?.conflict??null
     let pullDraft:boolean|null=null
+    let pullByViewer=false
     if(pull) {
       checkRepository()
       const api=this.apiFor(pull)
@@ -1833,12 +1866,13 @@ export class Reviews {
         checkRepository()
         const facts=await this.pullFacts(pull)
         if(facts.head!==head) throw new Unavailable('The pull request moved.')
+        pullByViewer=!pull.host&&facts.mine
         if(facts.ref&&facts.defaultBranch) {
           checkRepository()
           const remoteStack=await pullLayers(api,{owner:pull.owner,repo:pull.repo,head:facts.ref,base:facts.base,defaultBranch:facts.defaultBranch})
           stack=localCard?.stack?{work:localCard.stack,remote:remoteStack}:remoteStack
         }
-        if(pr.draft&&verdict==='approve-merge') handoff='Review actions / Approve and merge (draft must be made ready by the user)'
+        if(pr.draft&&verdict==='approve-merge') handoff=`Review actions / ${pullByViewer?'Merge':'Approve and merge'} (draft must be made ready by the user)`
       }
     }
     if(local) {
@@ -1860,7 +1894,7 @@ export class Reviews {
         // An exact refusal is evidence, not permission to retry without the head pin.
         blocked=messageOf(error);lines=[]
       }
-      if(!handoff) handoff=verdict==='discard' ? 'Close without deleting branch (not offered as a separate Submit control)' : verdict==='discard-branch' ? 'Review actions / Remove / Remove it and delete the branch' : `Review actions / ${verdict==='approve-merge'?'Approve and merge':verdict==='request-changes'?'Request changes':verdict==='comment'?'Publish comments':'Approve'}`
+      if(!handoff) handoff=verdict==='discard' ? 'Close without deleting branch (not offered as a separate Submit control)' : verdict==='discard-branch' ? 'Review actions / Remove / Remove it and delete the branch' : `Review actions / ${verdict==='approve-merge'?(pullByViewer?'Merge':'Approve and merge'):verdict==='request-changes'?'Request changes':verdict==='comment'?'Publish comments':'Approve'}`
     }
     if(verdict==='approve-merge'&&localCard?.stack?.below) blocked=blocked??`Layer ${localCard.stack.layer} of ${localCard.stack.of}: land ${localCard.stack.below} first.`
     const after=await readCurrent()
@@ -2471,7 +2505,8 @@ export class Reviews {
       if (verdict === 'approve-merge' && target.host && exact) throw new Unavailable(`Nothing was merged: ${target.host} merges on a comment, which cannot hold its merge to ${at.slice(0, 7)}. Merge it from the review screen.`)
       if (verdict === 'approve-merge' && target.host) return this.hostMergePlan({ target, name, review, feedback, files, summary, loose, at, token })
       if (verdict === 'approve-merge') {
-        const { mine, method, base, head: now, ref, defaultBranch } = await this.pullFacts(target)
+        const { mine, viewerKnown, method, base, head: now, ref, defaultBranch } = await this.pullFacts(target)
+        if (!viewerKnown) throw new Unavailable('GitHub did not confirm both the signed-in user and the pull request author, so Hobkin will not attempt an approval or merge.')
         await this.layersUnder(target, { base, head: ref, defaultBranch })
         requireReviewedHead(name, at, now)
         // GitHub lets nobody approve their own pull request: what the user wrote still goes, as a comment, and then it merges.
@@ -2493,9 +2528,12 @@ export class Reviews {
       // GitHub would refuse it, so it is refused here, before anything is sent.
       const approval = verdict === 'approve' && this.apiFor(target) ? await this.pullFacts(target) : null
       if (approval) requireReviewedHead(name, at, approval.head)
+      if (approval && !target.host && !approval.viewerKnown && meta?.owner?.mine) {
+        throw new Unavailable('GitHub did not confirm both the signed-in user and the pull request author, so Hobkin will not attempt a self-approval.')
+      }
       if (approval?.mine) {
         if (target.host) throw new Unavailable(`On ${target.host} your own approval counts for nothing. Approve and merge asks ${target.host} to merge it, or leave a comment.`)
-        throw new Unavailable('GitHub does not let you approve your own pull request. Approve and merge merges it without an approval, or leave a comment.')
+        throw new Unavailable('GitHub does not let you approve your own pull request. Merge merges it without an approval, or leave a comment.')
       }
       const { post, checked, suggested } = await this.feedbackPost(target, review, feedback, files, loose, verdict, summary)
       if (verdict === 'comment' && saysNothing(post)) throw new Unavailable('There is nothing to post: write a comment first.')
@@ -2771,7 +2809,7 @@ export class Reviews {
    * What GitHub says of a pull request before it is approved or merged: whether the user opened it, the branch it merges
    * into, and how its repository lets it be merged, squashed first, then with a merge commit, then rebased.
    */
-  private async pullFacts(target: PullTarget): Promise<{ mine: boolean; method: MergeMethod; base: string; head: string | null; ref: string | null; defaultBranch: string | null }> {
+  private async pullFacts(target: PullTarget): Promise<{ mine: boolean; viewerKnown: boolean; method: MergeMethod; base: string; head: string | null; ref: string | null; defaultBranch: string | null }> {
     const host = this.apiFor(target)
     if (!host) throw new Unavailable(`This host merges nothing on ${target.host ?? 'GitHub'}.`)
     const api = async <Value>(path: string) => JSON.parse(await host({ path })) as Value
@@ -2790,11 +2828,13 @@ export class Reviews {
     // A named host merges its own way, so how GitHub would merge is no question there.
     if (!method && !target.host) throw new Unavailable(`${target.owner}/${target.repo} allows no way to merge a pull request.`)
     // On GitHub the user opened it when gh's login is its author's; elsewhere, when one of their addresses is its author's name.
-    const author = pull.user?.login?.toLowerCase()
+    const author = pull.user?.login?.trim().toLowerCase() || null
+    const viewerLogin = typeof viewer.login === 'string' && viewer.login.trim() ? viewer.login.trim().toLowerCase() : null
+    const viewerKnown = target.host ? Boolean(author) : Boolean(viewerLogin && author)
     const mine = target.host
       ? Boolean(author && (this.options.hostWays?.(target)?.emails ?? []).includes(author))
-      : Boolean(viewer.login && author && viewer.login.toLowerCase() === author)
-    return { mine, method: method ?? 'merge', base: pull.base?.ref ?? 'its base branch', head: pull.head?.sha ?? null, ref: pull.head?.ref ?? null, defaultBranch: settings.default_branch ?? null }
+      : Boolean(viewerLogin && author && viewerLogin === author)
+    return { mine, viewerKnown, method: method ?? 'merge', base: pull.base?.ref ?? 'its base branch', head: pull.head?.sha ?? null, ref: pull.head?.ref ?? null, defaultBranch: settings.default_branch ?? null }
   }
 
   /**

@@ -645,9 +645,13 @@ test('the merge method is the repository’s: squash when it allows it, else a m
 })
 
 test('on the user’s own pull request, approve and merge merges it without an approval and says so; approve alone is refused before anything is sent', async (t) => {
-  const { id, reviews, sent } = pullSeat(t, { viewer: 'Dev', author: 'dev' })
-  await assert.rejects(reviews.preview(id, 'approve', 'Looks right.'), /GitHub does not let you approve your own pull request/)
-  await assert.rejects(reviews.verdict(id, 'approve', 'Looks right.', 'any'), /GitHub does not let you approve your own pull request/)
+  const { id, reviews, calls, sent } = pullSeat(t, { viewer: 'Dev', author: 'dev' })
+  await Promise.all([reviews.lookAgain(id, () => 1000), reviews.lookAgain(id, () => 1000)])
+  await reviews.lookAgain(id, () => 30_000)
+  assert.equal(calls.filter(({ args }) => args.at(-1) === 'user').length, 1, 'viewer lookup coalesces concurrent reads and reuses the one-minute cache')
+  assert.deepEqual(reviews.status(id).owner, { author: 'dev', mine: true, viewer: 'Dev' })
+  await assert.rejects(reviews.preview(id, 'approve', 'Looks right.'), /GitHub does not let you approve your own pull request\. Merge merges it without an approval/)
+  await assert.rejects(reviews.verdict(id, 'approve', 'Looks right.', 'any'), /GitHub does not let you approve your own pull request\. Merge merges it without an approval/)
 
   const preview = await reviews.preview(id, 'approve-merge', '')
   assert.deepEqual(preview.lines, ['GitHub does not let you approve your own pull request, so this merges it without an approval.', 'Merge acme/shop#482 into main by squashing its commits into one, as you, through gh.', PINNED])
@@ -657,6 +661,17 @@ test('on the user’s own pull request, approve and merge merges it without an a
 
   // A second merge of this closed pull must not start.
   await assert.rejects(reviews.preview(id, 'approve-merge', ''), /comparison changed/i)
+})
+
+test('unknown GitHub viewer or pull author evidence refuses approval and merge before any self-approval attempt', async (t) => {
+  for (const [viewer, author] of [['', 'dev'], ['dev', '']] as const) {
+    const { id, reviews, sent } = pullSeat(t, { viewer, author, owner: { author: 'dev', mine: true } })
+    for (const verdict of ['approve-merge', 'approve'] as const) {
+      await assert.rejects(reviews.preview(id, verdict, ''), /GitHub did not confirm both the signed-in user and the pull request author/)
+      await assert.rejects(reviews.verdict(id, verdict, '', 'any'), /GitHub did not confirm both the signed-in user and the pull request author/)
+    }
+    assert.deepEqual(sent(), [])
+  }
 })
 
 test('what the user wrote on their own pull request goes as a comment before the merge', async t => {
