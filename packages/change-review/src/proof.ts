@@ -355,7 +355,7 @@ function conventionNames(path: string): string[] {
   const segments = stem.split('/')
   const name = segments.at(-1)!
   const joined = (...parts: (string | string[])[]) => parts.flat().filter(Boolean).join('/')
-  if (ending === '.rb') {
+  if (ending === '.rb' || ending === '.rake') {
     const app = segments.lastIndexOf('app')
     const lib = segments.lastIndexOf('lib')
     if (app >= 0) {
@@ -678,6 +678,9 @@ const ENDING_OF_LANGUAGE: Record<string, string> = { ruby: '.rb', javascript: '.
 /** A file's ending, or the one its language goes by when its name has none. */
 const endingOf = (path: string, language?: string): string => extname(path) || ENDING_OF_LANGUAGE[language ?? ''] || ''
 
+/** Ruby source endings checked with `ruby -Ku -c` and probed with Ruby `raise`. */
+const RUBY_ENDINGS = new Set(['.rb', '.rake'])
+
 /** Script files a probe can be checked in. JSX has no probe body rewriter here. */
 const PROBED_SCRIPTS = new Set(['.js', '.mjs', '.cjs', '.ts', '.mts', '.cts'])
 
@@ -704,7 +707,7 @@ export function probeNode(text: string, node: { id: string; path: string; lines:
   if (start < 1 || end < start || end > lines.length) return { why: `lines ${start} to ${end} are not in the file.` }
   const marker = `change-review probe ${node.id.replace(/[^\w.-]/g, '_')}`
   const ending = endingOf(node.path, node.language)
-  if (ending === '.rb') return probeRuby(lines, start, end, marker)
+  if (RUBY_ENDINGS.has(ending)) return probeRuby(lines, start, end, marker)
   if (ending === '.rs') return probeRust(text, start, end, marker)
   if (PROBED_SCRIPTS.has(ending)) return probeScript(text, lines, start, end, marker)
   return { why: `no probe is placed in ${ending || 'extensionless'} files: nothing here can check that the result still parses.` }
@@ -1001,12 +1004,12 @@ function makeCachedParseCheck(cwd?: string): ParseCheck {
   }
   return async (path, original, changed, language) => {
     const ending = endingOf(path, language)
-    if (ending !== '.rb' && ending !== '.rs' && !(ending in SCRIPT_LOADERS)) return `nothing here can check that ${path} still parses.`
+    if (!RUBY_ENDINGS.has(ending) && ending !== '.rs' && !(ending in SCRIPT_LOADERS)) return `nothing here can check that ${path} still parses.`
     const key = `${ending}\0${original}`
     const cachedOrig = originalParses.get(key)
     if (cachedOrig !== undefined) {
       if (!cachedOrig) return `${path} does not parse here as it is, so a changed copy cannot be checked.`
-      const verdict = ending === '.rb'
+      const verdict = RUBY_ENDINGS.has(ending)
         ? await rubyParses([changed], getRuby())
         : ending === '.rs'
           ? await rustParses([changed], getRustEdition(path), getRustfmt() ?? undefined)
@@ -1015,7 +1018,7 @@ function makeCachedParseCheck(cwd?: string): ParseCheck {
       if (!verdict[0]) return `the changed ${path} would not parse.`
       return null
     }
-    const verdict = ending === '.rb'
+    const verdict = RUBY_ENDINGS.has(ending)
       ? await rubyParses([original, changed], getRuby())
       : ending === '.rs'
         ? await rustParses([original, changed], getRustEdition(path), getRustfmt() ?? undefined)
@@ -1032,7 +1035,7 @@ function makeCachedParseCheck(cwd?: string): ParseCheck {
 export const checkParses: ParseCheck = async (path, original, changed, language) => {
   const ending = endingOf(path, language)
   let verdict: boolean[] | null = null
-  if (ending === '.rb') verdict = await rubyParses([original, changed])
+  if (RUBY_ENDINGS.has(ending)) verdict = await rubyParses([original, changed])
   else if (ending === '.rs') verdict = await rustParses([original, changed])
   else if (ending in SCRIPT_LOADERS) verdict = await scriptsParse(SCRIPT_LOADERS[ending]!, [original, changed])
   if (!verdict) return `nothing here can check that ${path} still parses.`

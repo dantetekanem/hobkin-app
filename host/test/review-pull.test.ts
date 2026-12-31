@@ -215,17 +215,17 @@ test('a pull request’s review records who opened it and whether it is the user
   const theirs = seat(t)
   theirs.reviews.prepare(ID)
   await theirs.reviews.settled(ID)
-  assert.deepEqual(theirs.reviews.status(ID).owner, { author: 'dev', mine: false })
-  assert.deepEqual(theirs.reviews.list().reviews.find((item) => item.id === ID)?.owner, { author: 'dev', mine: false }, 'and its row in the list says so')
+  assert.deepEqual(theirs.reviews.status(ID).owner, { author: 'dev', mine: false, viewer: 'me' })
+  assert.deepEqual(theirs.reviews.list().reviews.find((item) => item.id === ID)?.owner, { author: 'dev', mine: false, viewer: 'me' }, 'and its row in the list says so')
 
   const mine = seat(t, { viewer: 'Dev' })
   mine.reviews.prepare(ID)
   await mine.reviews.settled(ID)
-  assert.deepEqual(mine.reviews.status(ID).owner, { author: 'dev', mine: true })
+  assert.deepEqual(mine.reviews.status(ID).owner, { author: 'dev', mine: true, viewer: 'Dev' })
   // A host that starts again reads it from the review in the home.
   const again = new Reviews({ store: reviewStore(mine.root), sources: { change: changeSource({ find: () => null, repoOf: () => null, baseOf: async () => 'main' }), pull: pullSource({ gh: async () => ({ kind: 'missing' }) }) }, work: () => ({ workAction: async () => ({}) }), card: () => null })
   t.after(() => again.close())
-  assert.deepEqual(again.status(ID).owner, { author: 'dev', mine: true })
+  assert.deepEqual(again.status(ID).owner, { author: 'dev', mine: true, viewer: 'Dev' })
 })
 
 test('a pull request’s review is told as its units, in the order the story walks, with no step for a test', async (t) => {

@@ -1203,6 +1203,11 @@ test('checkParses parses UTF-8 Ruby files on stdin even under a C locale', async
     const broken = 'def greet(\n  "Olá"\nend\n'
     assert.equal(await checkParses('app/models/bot.rb', original, changed), null)
     assert.match((await checkParses('app/models/bot.rb', original, broken)) ?? '', /would not parse/)
+    // .rake files use Ruby syntax too and must parse and probe cleanly.
+    const rake = 'namespace :updates do\n  task topic_followers: :environment do\n    puts "olá"\n  end\nend\n'
+    assert.equal(await checkParses('lib/tasks/updates.rake', rake, rake.replace('olá', 'oi')), null)
+    const probed = probeNode('def sync_topic\n  true\nend\n', { id: 'n1', path: 'lib/tasks/updates.rake', lines: [1, 3] })
+    assert.ok('text' in probed && probed.text.includes('change-review probe n1'))
   } finally {
     if (prevLcAll === undefined) delete process.env.LC_ALL
     else process.env.LC_ALL = prevLcAll

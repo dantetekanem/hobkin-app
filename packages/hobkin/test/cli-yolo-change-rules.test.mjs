@@ -115,3 +115,19 @@ test('a path word removed no longer asks, and one added does', () => {
   assert.equal(asks({ unit: { paths: ['src/ci/run.sh'], size: { additions: 1, deletions: 0, files: 1 } } })?.setting, 'askPaths', 'a folder named ci asks');
   assert.equal(asks({ unit: { paths: ['src/specific/run.sh'], size: { additions: 1, deletions: 0, files: 1 } } }), null);
 });
+
+test('TLA+ spec files never trigger askPaths or count as an extra code area, and test+docs changes never trip mostAreas', () => {
+  const withTla = {
+    paths: ['app/models/goal.rb', 'app/controllers/goals_controller.rb', '_specs/tla/BrowserSession.tla', '_specs/tla/money/PaymentInstallments.cfg'],
+    area: 'multi',
+    size: { additions: 80, deletions: 10, files: 4 },
+  };
+  assert.equal(asks({ unit: withTla }), null, 'TLA+ specs named BrowserSession/PaymentInstallments do not trigger askPaths or mostAreas');
+
+  const testsAndDocs = {
+    paths: ['CHANGELOG.md', 'README.md', 'test/controllers/home_controller_test.rb', 'test/controllers/helper.rb'],
+    area: 'multi',
+    size: { additions: 120, deletions: 2, files: 4 },
+  };
+  assert.equal(asks({ unit: testsAndDocs }), null, 'a test+docs PR with zero code files is not blocked by mostAreas');
+});

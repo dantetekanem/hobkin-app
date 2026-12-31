@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 
 const TEST_PATH = /(^|\/)(tests?|specs?|__tests__|e2e)\/|[._-](test|spec)\.[^/]+$/i;
 const DOC_PATH = /(^|\/)docs?\/|\.(md|mdx|rst|adoc)$/i;
+const MODEL_PATH = /(^|\/)_specs\/tla\/.+\.(tla|cfg|checks)$|\.tla$/i;
 const DEPENDENCY_PATH = /(^|\/)(package\.json|pnpm-lock\.yaml|package-lock\.json|yarn\.lock|bun\.lockb?|gemfile(\.lock)?|go\.(mod|sum)|cargo\.(toml|lock)|requirements[^/]*\.txt|poetry\.lock|uv\.lock|pyproject\.toml|composer\.(json|lock)|pubspec\.(yaml|lock)|podfile\.lock)$/i;
 // A word inside a name is enough here, because a false match only means the normal walk.
 const SENSITIVE_PATH = /migrat|schema|auth|session|token|secret|credential|password|payment|billing|deploy|kamal|dockerfile|docker-compose|fly\.toml|procfile|vercel\.json|netlify\.toml|render\.ya?ml|\.github\/|\.gitlab-ci|\.circleci|jenkinsfile|(^|\/)ci\//i;
@@ -47,10 +48,11 @@ function linesByArea(files) {
  */
 export function areaOf(files) {
   if (!files.length) return null;
-  const code = files.filter(({ path }) => !TEST_PATH.test(path) && !DOC_PATH.test(path));
+  const code = files.filter(({ path }) => !TEST_PATH.test(path) && !DOC_PATH.test(path) && !MODEL_PATH.test(path));
   if (!code.length) {
     if (files.every(({ path }) => DOC_PATH.test(path))) return 'docs';
-    return files.every(({ path }) => TEST_PATH.test(path)) ? 'tests' : 'multi';
+    if (files.every(({ path }) => TEST_PATH.test(path))) return 'tests';
+    return files.every(({ path }) => MODEL_PATH.test(path) || DOC_PATH.test(path)) ? 'models' : 'multi';
   }
   const areas = [...linesByArea(code)].toSorted(([firstName, first], [secondName, second]) => second - first || firstName.localeCompare(secondName));
   return areas.length > MOST_AREAS ? 'multi' : areas[0][0];
@@ -207,17 +209,20 @@ function gradeVetoes({ safety, sha, onlyDocs }, { quality }) {
   ];
 }
 
-// How many areas a change touches, counted as the survey names an area: tests and docs follow the code beside them, and only both at once make two.
+// How many areas a change touches, counted as the survey names an area: tests, docs and TLA+ models follow the code beside them.
 function areaCount(paths) {
-  const code = paths.filter(path => !TEST_PATH.test(path) && !DOC_PATH.test(path));
-  if (!code.length) return paths.every(path => DOC_PATH.test(path)) || paths.every(path => TEST_PATH.test(path)) ? 1 : 2;
+  const code = paths.filter(path => !TEST_PATH.test(path) && !DOC_PATH.test(path) && !MODEL_PATH.test(path));
+  if (!code.length) return paths.every(path => DOC_PATH.test(path)) || paths.every(path => TEST_PATH.test(path)) || paths.every(path => MODEL_PATH.test(path)) ? 1 : 2;
   return new Set(code.map(areaOfPath)).size;
 }
 
-// The survey's own `multi` is more than two areas. Another limit counts the areas again from the paths, or has none.
+// The survey's own `multi` is more than two areas. Recompute from paths when TLA+ specs or non-code-only diffs are present so stale `multi` flags never block them.
 function tooManyAreas({ area, paths = [] }, mostAreas) {
-  if (mostAreas === MOST_AREAS) return area === 'multi';
   if (mostAreas === null || !area) return false;
+  if (paths.length && (paths.some(path => MODEL_PATH.test(path)) || paths.every(path => TEST_PATH.test(path) || DOC_PATH.test(path) || MODEL_PATH.test(path)))) {
+    return areaCount(paths) > mostAreas;
+  }
+  if (mostAreas === MOST_AREAS) return area === 'multi';
   return areaCount(paths) > mostAreas;
 }
 
@@ -231,7 +236,8 @@ const hasWord = (path, words) => words.some(word => `/${path.toLowerCase()}`.inc
 function changeReasons({ area, conflict, size, paths = [], deletedTests = [], ...rest }, limits = {}) {
   const { mostLines = MOST_LINES_OFFERED, mostAreas = MOST_AREAS, askPaths, deletedTestsMayMerge = false } = limits;
   const lines = (size?.additions ?? 0) + (size?.deletions ?? 0);
-  const sensitive = paths.find(path => (askPaths ? hasWord(path, askPaths) : SENSITIVE_PATH.test(path)));
+  // TLA+ specifications never run in production and are verified by TLC/TLAPS, so spec names like BrowserSession.tla never trigger askPaths.
+  const sensitive = paths.find(path => !MODEL_PATH.test(path) && (askPaths ? hasWord(path, askPaths) : SENSITIVE_PATH.test(path)));
   return [
     !area && ['the survey has not read this branch yet', null],
     tooManyAreas({ area, paths, ...rest }, mostAreas) && ['touches too many areas', 'mostAreas'],

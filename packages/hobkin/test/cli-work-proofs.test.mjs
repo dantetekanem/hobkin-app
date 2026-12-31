@@ -185,6 +185,47 @@ test('Hobkin checks a reviewed manifest model at an open PR head when strict evi
   assert.equal(flagOf(calls[0], '--item'), id);
 });
 
+test('Hobkin checks unchecked models on ordinary open PRs when the commit is local, prioritizing clean low-count changes over conflicted branches', async t => {
+  const h = workspace(t);
+  withSpec(h, SPEC, specText('app.txt', 'WorkItem'));
+  withSpec(h, QUEUE, specText('queue.txt', 'ReviewQueue'));
+
+  // A conflicted local branch touching both specs comes first in items.jsonl.
+  const wide = finished(h, 'Wide conflicted branch', { file: 'app.txt', text: 'branch\n' });
+  git(h.checkout, 'switch', '-q', wide.branch);
+  commit(h.checkout, 'queue.txt', 'branch queue\n');
+  const wideHead = git(h.checkout, 'rev-parse', wide.branch);
+  git(h.checkout, 'switch', '-q', 'main');
+
+  // A clean open PR touching only one spec comes second.
+  const prBranch = 'hobkin/clean-pr-model';
+  branched(h.checkout, prBranch, 'app.txt', 'pr fix\n');
+  const prHead = git(h.checkout, 'rev-parse', prBranch);
+  const { id: prId } = fileItem(h.root, 'api', { key: 'Clean PR model', kind: 'fix', title: 'Clean PR model', brief: 'Fix one file.' }, NOW);
+  updateItem(h.root, 'api', prId, { state: 'pr', branch: prBranch, pr: 'https://example.test/pull/7' }, NOW);
+
+  // Move main so the local branch conflicts while the PR stays clean on its base.
+  const prBase = git(h.checkout, 'merge-base', 'main', prHead);
+  commit(h.checkout, 'app.txt', 'conflicting main\n');
+
+  const gh = async () => JSON.stringify([pull(7, { headRefName: prBranch, headRefOid: prHead, baseRefName: 'main', baseRefOid: prBase })]);
+  await surveyUnmerged(h.root, { now: NOW, gh, reviews: join(h.base, 'no-reviews') });
+  const projects = readUnmerged(h.root).projects;
+  const wideUnit = projects.api.open.find(open => open.branch === wide.branch && open.kind === 'branch');
+  if (wideUnit) wideUnit.sha = wideHead;
+
+  const { spawn, calls } = fakeSpawn();
+  const first = await checkChangeModels(h.root, { now: NOW, survey: projects, spawn });
+  assert.deepEqual([first.item, first.spec, first.head], [prId, SPEC, prHead], 'clean open PR with 1 unchecked model goes ahead of conflicted branch');
+  assert.equal(calls.length, 1);
+
+  // A PR whose commit is not fetched locally (headHere: false) is skipped safely.
+  const prUnit = projects.api.open.find(open => open.branch === prBranch && open.kind === 'pr');
+  prUnit.headHere = false;
+  const second = await checkChangeModels(h.root, { now: NOW + 60000, survey: projects, spawn });
+  assert.equal(second.item, wide.id);
+});
+
 test('a proof branch is marked when its GitHub PR survey fails, but the branch stays unmarked without a GitHub remote', async t => {
   const h = workspace(t);
   const change = finished(h, 'Proof branch', { file: 'app.txt', text: 'proof work\n' });

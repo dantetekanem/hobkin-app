@@ -68,6 +68,7 @@ export function repoHasLocalTests(repo) {
   if (!repo || !existsSync(repo)) return false;
   if (existsSync(join(repo, 'bin', 'rails')) && existsSync(join(repo, 'test'))) return true;
   if (existsSync(join(repo, 'spec')) && existsSync(join(repo, 'Gemfile'))) return true;
+  if (existsSync(join(repo, 'Cargo.toml'))) return true;
   const pkgPath = join(repo, 'package.json');
   if (existsSync(pkgPath)) {
     try {

@@ -104,16 +104,25 @@ function uncheckedModels(root, slug, units, runs) {
   const modeled = units.filter(unit => ['branch', 'pr'].includes(unit.kind) && unit.models?.length);
   const items = readItems(root, slug);
   const stacks = stackPlaces(items, units);
-  return items.filter(({ state }) => ['branch', 'pr'].includes(state)).flatMap(item => {
+  const entries = items.filter(({ state }) => ['branch', 'pr'].includes(state)).flatMap(item => {
     const unit = modeled.find(({ branch, kind }) => branch === item.branch && kind === item.state);
     if (!unit) return [];
     const proofManifest = unit.paths?.some(path => /^_specs\/\d{3}-[\w-]+\/proof-coverage\.json$/.test(path));
     const reviewedProof = proofManifest && gradesMatch(item.review, unit, stacks.get(item.branch));
-    if (unit.kind === 'pr' && !reviewedProof) return [];
-    return modelFacts(runs, { slug, head: unit.sha, specs: unit.models })
-      .filter(fact => reviewedProof ? fact.formal !== true : fact.state === 'unchecked')
-      .map(({ spec }) => ({ slug, item: item.id, spec, head: unit.sha }));
+    if (unit.kind === 'pr' && unit.headHere === false) return [];
+    const missing = modelFacts(runs, { slug, head: unit.sha, specs: unit.models })
+      .filter(fact => reviewedProof ? fact.formal !== true : fact.state === 'unchecked');
+    if (!missing.length) return [];
+    return [{
+      conflicted: unit.conflict === true ? 1 : 0,
+      modelCount: missing.length,
+      checks: missing.map(({ spec }) => ({ slug, item: item.id, spec, head: unit.sha })),
+    }];
   });
+  // Clean items with the fewest unchecked models go ahead of conflicted or huge-surface branches so PRs clear quickly.
+  return entries
+    .toSorted((left, right) => left.conflicted - right.conflicted || left.modelCount - right.modelCount)
+    .flatMap(({ checks }) => checks);
 }
 
 /**
