@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
+import { loadPiSdk } from './pi-installation.mjs';
 import { readLiveHomeLock } from './home-lock.mjs';
 import { taskClassIn } from './autonomy.mjs';
 import { loadConfig } from './config.mjs';
@@ -120,7 +121,7 @@ async function piSupportedEfforts(modelReference, providerExtensions) {
   try {
     const [{ getSupportedThinkingLevels }, { ModelRuntime }] = await Promise.all([
       import('@earendil-works/pi-ai'),
-      import('@earendil-works/pi-coding-agent'),
+      loadPiSdk(),
     ]);
     const runtime = await ModelRuntime.create({ allowModelNetwork: false });
     if (providerExtensions && Object.keys(providerExtensions).length) {
@@ -146,7 +147,7 @@ async function assertTierEffortSupported(root, tier, effort, keep, supportedEffo
     return;
   }
   const { model } = tierBinding(config, effectiveTier);
-  if (!model) return;
+  if (!model || config.launcher) return;
   const levels = supportedEfforts ? await supportedEfforts(model) : await piSupportedEfforts(model, config.providerExtensions);
   if (Array.isArray(levels) && !levels.includes(effort)) {
     throw Error(`The ${effectiveTier} tier (${model}) does not support effort "${effort}". Supported levels: ${levels.join(', ')}.`);

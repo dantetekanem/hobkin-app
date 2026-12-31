@@ -434,3 +434,41 @@ for (const result of [false, 'unknown', true] as const) {
     if (!result) assert.equal(sends[1], sends[0])
   })
 }
+
+for (const source of ['configured', 'path'] as const) {
+  test(`a working ${source} Pi reuses the model catalog without offering personal sign-in`, async () => {
+    observed = { ...pi, source, launcher: 'company-pi' }
+    home.models = offline
+    await start('subscription')
+    assert.equal(at(), 'subscription', 'Pi and the model catalog can arrive separately')
+    assert.doesNotMatch(view.container.textContent, /ChatGPT|API key/)
+    await view.change(() => { home.models = online; state().note({}) })
+    assert.equal(at(), 'found')
+    assert.equal(saves, 1)
+    assert.deepEqual(commands, [])
+  })
+}
+
+test('a Mac without Pi can choose a company command instead of installing a private copy', async () => {
+  observed = { ...pi, source: 'missing', installed: false, matches: false, version: null, bunVersion: '1.4.5', canInstall: true }
+  home.models = offline
+  await start('subscription', [], { replies: {} })
+  assert.equal(at(), 'pi')
+  assert.match(view.container.textContent, /Install Pi for Hobkin/)
+  assert.ok(commandButton())
+  assert.doesNotMatch(view.container.textContent, /ChatGPT|API key|Terminal|npm|Not now/)
+  await view.change(() => commandButton()!.click())
+  assert.equal(at(), 'launcher')
+  await view.change(() => typed(''))
+  assert.equal(at(), 'pi')
+  assert.deepEqual(commands, [])
+
+  launch = async () => ({ ...pi, source: 'configured', launcher: 'team-pi' })
+  await view.change(() => commandButton()!.click())
+  await view.change(() => typed('team-pi'))
+  assert.deepEqual(commands, [{ command: 'team-pi' }])
+  assert.equal(at(), 'subscription')
+  assert.doesNotMatch(view.container.textContent, /ChatGPT|API key/)
+  await view.change(() => { home.models = online; state().note({}) })
+  assert.equal(at(), 'found')
+})

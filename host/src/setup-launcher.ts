@@ -1,6 +1,6 @@
 import { Unavailable } from './commands.ts'
 import { piVersionPasses } from '#shared/protocol/setup.ts'
-import { listLauncher, runLauncher, type Launcher, type LauncherRun } from './launcher-models.ts'
+import { listLauncher, runLauncher, type Launcher, type LauncherModel, type LauncherRun } from './launcher-models.ts'
 
 /**
  * Setup accepts an optional company command to start Pi, regardless of whose Mac it is (025-onboarding). It is
@@ -31,6 +31,20 @@ export function splitCommand(text: string): string[] {
   return words
 }
 
+export interface VerifiedLauncher {
+  launcher: Launcher
+  version: string
+  models: LauncherModel[]
+}
+
+export async function launcherVersion({ command, env }: Launcher, run: LauncherRun): Promise<string> {
+  const [file, ...args] = command
+  const { text } = await run(file!, [...args, '--version'], { ...process.env, ...env })
+  const version = text.match(/\d+\.\d+\.\d+\S*/)?.[0]
+  if (!version || !piVersionPasses(version)) throw Error('No supported Pi version found.')
+  return version
+}
+
 export interface UseLauncherDeps {
   run?: LauncherRun
   /** hobkin's own rule for a launcher: it throws a plain sentence for one it would refuse. */
@@ -39,7 +53,7 @@ export interface UseLauncherDeps {
   read: () => Record<string, unknown>
   write: (config: Record<string, unknown>, previous: unknown) => void
   /** Starts the main conversation again, so it runs behind the launcher. */
-  restart: () => Promise<void>
+  restart: (verified: VerifiedLauncher) => Promise<void>
 }
 
 /**
@@ -59,21 +73,21 @@ export async function useLauncher(text: string, { run = runLauncher, validate, r
   const previous = config.launcher as Launcher | undefined
   if (previous && !replace) throw new Unavailable('The hobkin config already names a launcher.')
   if (previous?.command.join(' ') !== replace) throw new Unavailable('The launcher changed. Check again before replacing it.')
+  let version: string
   try {
-    const [file, ...args] = command
-    const { text } = await run(file!, [...args, '--version'], { ...process.env })
-    if (!piVersionPasses(text.match(/\d+\.\d+\.\d+\S*/)?.[0] ?? null)) throw Error('No supported Pi version found.')
+    version = await launcherVersion(launcher, run)
   } catch (error) {
     throw new Unavailable(`Could not verify the Pi version: ${error instanceof Error ? error.message : String(error)}`)
   }
 
+  let models: LauncherModel[]
   try {
-    await listLauncher(launcher, run)
+    models = await listLauncher(launcher, run)
   } catch (error) {
     throw new Unavailable(`\`${command.join(' ')}\` listed no models. It printed:\n${error instanceof Error ? error.message : String(error)}`)
   }
   write({ ...config, launcher }, previous)
-  await restart()
+  await restart({ launcher, version, models })
   return launcher
 }
 

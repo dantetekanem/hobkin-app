@@ -17,7 +17,9 @@ import { sharedPiDirections } from './claude-code/directions.ts'
 import { resolveKeptSessionEngine, type RunFacts } from './claude-code/route.ts'
 import { CLIENT_TOOL } from './client-tool.ts'
 import { Unavailable } from './commands.ts'
-import { loadPiCodingAgent, type PiCodingAgent } from './pi.ts'
+import { launcherDefaults } from './launcher-models.ts'
+import type { PiCodingAgent, PiModel } from './pi.ts'
+import { piAgentFolder } from './pi/install.ts'
 import { saveDefaults, setFirstModels, type FirstDefaults, type FirstModelsHost } from './first-models.ts'
 import { applyHostTiers, readHostTiers, readGuardedHostTiers, type AgySlotOptions, type GuardedHostTiers, type TierGuard } from './tiers.ts'
 import { selectedTeamsSlotPackage } from './teams-slot-runtime.ts'
@@ -88,10 +90,11 @@ export function keepToSurroundings({ root, live, real }: { root: string; live: b
  * and Pi's folder, whose AGENTS.md it learns from (038-resources, A23). Only the real home is given them, so a home
  * started for development or a test never reads ~/.pi/agent.
  */
-export async function usersFolders(real: boolean, loadPi: () => Promise<Pick<PiCodingAgent, 'getAgentDir'>> = loadPiCodingAgent): Promise<Pick<OpenOptions, 'teamsHome' | 'piAgentDir'>> {
+export async function usersFolders(real: boolean, loadPi?: () => Promise<Pick<PiCodingAgent, 'getAgentDir'>>): Promise<Pick<OpenOptions, 'teamsHome' | 'piAgentDir'>> {
   if (!real) return {}
   try {
-    return { teamsHome: homedir(), piAgentDir: (await loadPi()).getAgentDir() }
+    // Deriving the agent folder must not import a personal SDK when a launcher owns the session.
+    return { teamsHome: homedir(), piAgentDir: loadPi ? (await loadPi()).getAgentDir() : piAgentFolder() }
   } catch {
     // Without Pi's folder Hobkin learns nothing from it, and still starts.
     return { teamsHome: homedir() }
@@ -103,7 +106,7 @@ interface PiMainSession extends MainSession {
   modelCatalog?(): Promise<unknown>
   refreshProviderAccess?(provider: string): Promise<void>
   apply?(choice: { model?: unknown; effort?: string }): Promise<import('hobkin/src/cli/settings.mjs').Binding>
-  model?: { provider: string; id: string }
+  model?: PiModel
   thinkingLevel: string
   setModel?(model: unknown, options: { persist: boolean }): Promise<void>
   setThinkingLevel(level: string, options: { persist: boolean }): void
@@ -788,7 +791,10 @@ export class HomeOwner {
       return { set: false, why: 'no-model' } as const
     }
     return setFirstModels({
-      models,
+      models: async () => {
+        const state = await models()
+        return app.config.launcher && main.model ? launcherDefaults(state, main.model) : state
+      },
       tiers: () => this.guardedTiers(),
       commit: (change, observed) => this.commitDefaults(change, observed, same),
     }, provider)

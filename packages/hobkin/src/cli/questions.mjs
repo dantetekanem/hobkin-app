@@ -2,7 +2,6 @@ import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Type } from 'typebox';
 import { Check } from 'typebox/value';
-import { defineTool } from '@earendil-works/pi-coding-agent';
 import { answerPutOff, filePutOff } from './decisions.mjs';
 import { isGenericRebasePrompt, REBASE_STATUS } from './rebase-prompt-policy.mjs';
 
@@ -166,7 +165,7 @@ async function askOnSheet(askQuestion, root, asked, signal, source) {
  * Questions asked together go up in a row on one sheet and come back together; put off, each waits in Action Items on its own.
  */
 export function createQuestionTool(askQuestion, root = null) {
-  return defineTool({
+  return {
     name: 'ask_question',
     label: 'Ask a question',
     description: 'Present the findings in Chat first. On an agent wake, set `source` to the exact job routineId, message from or session name. Only use `urgent` for immediate safety risks. A suppressed or recheck result is not an answer. Ask the user one question with selectable answers: `question` and its `choices`. To ask two to four related questions together, give `questions` instead, each with a short `header` such as "Deploy": the user answers them in a row on one sheet, and they come back together as `answers`, each beside its question. The user can type their own answer instead of a choice, returned as `typed`, or put the question off, returned as `later`: it then waits in Action Items, and their answer comes to you in Chat.',
@@ -192,5 +191,5 @@ export function createQuestionTool(askQuestion, root = null) {
       if (suppressed.length) details = { ...details, suppressed: [...suppressed, ...(details.suppressed ?? [])], message: [details.message, REBASE_STATUS].filter(Boolean).join(' ') };
       return { content: [{ type: 'text', text: JSON.stringify(details) }], details };
     },
-  });
+  };
 }

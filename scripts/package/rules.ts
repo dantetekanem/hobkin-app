@@ -237,6 +237,8 @@ export interface PackageManifest {
   bun: { version: string }
   /** The Mac chip the package runs on. */
   chip: Chip
+  /** Whether the build opted into the Pi coding agent and CLI. */
+  bundledPi: boolean
   /** Bytes in each top-level folder of the package. */
   sizes: Record<string, number>
 }
@@ -254,6 +256,7 @@ export function packageManifest(input: Omit<PackageManifest, 'format'>): Package
     runtime: { name: input.runtime.name, version: input.runtime.version, ...stagedCommit(input.runtime) },
     bun: { version: input.bun.version },
     chip: input.chip,
+    bundledPi: input.bundledPi,
     sizes,
   }
 }

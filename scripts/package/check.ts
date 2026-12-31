@@ -6,7 +6,7 @@
  * It fails on a link that leaves the staged tree or a /Users path in the host's own staged files. Then it copies the
  * package to a temporary folder outside the repository, since Bun looks for packages in every folder above the code
  * and a copy inside the repository would quietly borrow its node_modules. The copy is made read only, as an app on a
- * disk image or a translocated app is. The staged Bun starts the staged host there with only HOME and a short PATH,
+ * disk image or a translocated app is. The staged Bun starts the staged host there with an isolated HOME, Pi folder and PATH,
  * the way Finder starts an app, on a fresh home and a free port. It passes when the host says it is listening and
  * its host.json names a pid, a port and a token. The host is stopped with SIGTERM and every temporary folder removed.
  *
@@ -20,53 +20,70 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { leakedUserPaths } from './rules.ts'
+import { assertPiMode, bundlePi, unexpectedPiArtifact } from './pi.ts'
 import { entriesUnder, isInside, linksLeaving } from './tree.ts'
 
 const REPO = resolve(import.meta.dirname, '..', '..')
 const LISTENING = /[Hh]obkin host listening on 127\.0\.0\.1:(\d+)/
 const SHORT_PATH = '/usr/bin:/bin:/usr/sbin:/sbin'
 const START_MS = 90_000
-// Long enough for the scripted main session the host starts beside it to load, so a crash right after start shows.
+// Let startup work settle, including the scripted session in the full bundle, so an immediate crash shows.
 const SETTLE_MS = 5_000
 const STOP_MS = 15_000
 
-/**
- * The scripted host may never load what only a live host uses, so the copy's Bun also loads it directly, the way
- * the host finds it: Pi's SDK and its unexported files through `host/src/pi.ts`, Hobkin's application, and pi-tui's
- * native helper, found from Hobkin's package.json as `pi.ts` finds Pi. Loading the helper reads no clipboard.
- */
-const LOAD_PROBE = `
+/** Probe libraries in both builds. The default must report a missing agent; the opt-in must load its SDK. */
+function probeCode(bundledPi: boolean): string {
+  return `
 import { readFileSync } from 'node:fs'
-
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 const app = process.cwd()
+const runtime = join(app, 'node_modules/hobkin')
 const pi = await import(pathToFileURL(join(app, 'host/src/pi.ts')).href)
-const [agent, ai] = await Promise.all([pi.loadPiCodingAgent(), pi.loadPiAi()])
-const [pick, defaults, keys] = await Promise.all([pi.loadPiModelPick(), pi.loadPiDefaultModels(), pi.loadPiKeyVariables()])
-const mcp = await import(pi.piCodingAgentFile('./extensions/mcp/config.js'))
-const tuiEntry = import.meta.resolve('@earendil-works/pi-tui', pathToFileURL(join(app, 'node_modules/hobkin/package.json')).href)
+const { piSdkEntry, piCliPath, PI_VERSION } = await import(pathToFileURL(join(runtime, 'src/cli/pi-installation.mjs')).href)
+const name = '@earendil-works/pi-coding-agent'
+const lock = Bun.JSONC.parse(readFileSync(join(runtime, 'bun.lock'), 'utf8'))
+const ai = await pi.loadPiAi()
+const keys = await pi.loadPiKeyVariables()
+const tuiEntry = import.meta.resolve('@earendil-works/pi-tui', pathToFileURL(join(runtime, 'package.json')).href)
 const tui = await import(tuiEntry)
-const application = await import(pathToFileURL(join(app, 'node_modules/hobkin/src/cli/application.mjs')).href)
-console.log(JSON.stringify({
-  piCodingAgent: typeof agent.createAgentSession === 'function',
+const application = await import(pathToFileURL(join(runtime, 'src/cli/application.mjs')).href)
+const loaded = {
+  installerPin: !!PI_VERSION && lock.workspaces[''].peerDependencies[name] === PI_VERSION && lock.packages[name][0] === name + '@' + PI_VERSION,
   piAi: typeof ai.getSupportedThinkingLevels === 'function',
-  modelPick: pick !== null,
-  defaultModels: Object.keys(defaults).length > 0,
   keyVariables: keys('anthropic').length > 0,
-  mcpConfig: Object.keys(mcp).length > 0,
   nativeHelper: typeof tui.getNativeClipboard()?.getText === 'function',
   hobkinApplication: typeof application.HobkinApplication === 'function',
-  piFrom: fileURLToPath(pi.piCodingAgentFile('./index.js')),
   piTuiFrom: fileURLToPath(tuiEntry),
-}))
+}
+if (${bundledPi}) {
+  const agent = await pi.loadPiCodingAgent()
+  const [pick, defaults] = await Promise.all([pi.loadPiModelPick(), pi.loadPiDefaultModels()])
+  const mcp = await import(pi.piCodingAgentFile('./extensions/mcp/config.js'))
+  Object.assign(loaded, {
+    piCodingAgent: typeof agent.createAgentSession === 'function',
+    modelPick: pick !== null,
+    defaultModels: Object.keys(defaults).length > 0,
+    mcpConfig: Object.keys(mcp).length > 0,
+    piFrom: fileURLToPath(pi.piCodingAgentFile('./index.js')),
+    piCliFrom: piCliPath(),
+  })
+} else if (piSdkEntry() !== null || piCliPath() !== null) {
+  throw Error('Unexpected Pi SDK or CLI in the default build.')
+}
+console.log(JSON.stringify(loaded))
 `
+}
+
+function isolatedEnvironment(user: string): Record<string, string> {
+  return { HOME: user, PATH: SHORT_PATH, PI_CODING_AGENT_DIR: join(dirname(user), 'pi') }
+}
 
 /** Loads what a live host would load, in the copy, with the same short environment. */
-function loadProbe(copy: string, user: string): string[] {
-  const result = spawnSync(join(copy, 'bun', 'bin', 'bun'), ['--no-install', '-e', LOAD_PROBE], {
+export function loadProbe(copy: string, user: string, bundledPi: boolean): string[] {
+  const result = spawnSync(join(copy, 'bun', 'bin', 'bun'), ['--no-env-file', '--no-install', '-e', probeCode(bundledPi)], {
     cwd: join(copy, 'app'),
-    env: { HOME: user, PATH: SHORT_PATH },
+    env: isolatedEnvironment(user),
     encoding: 'utf8',
     timeout: 60_000,
   })
@@ -76,19 +93,24 @@ function loadProbe(copy: string, user: string): string[] {
   const problems = Object.entries(loaded)
     .filter(([, value]) => value === false)
     .map(([name]) => `the load probe found no ${name}`)
-  for (const name of ['piFrom', 'piTuiFrom']) {
+  for (const name of bundledPi ? ['piFrom', 'piCliFrom', 'piTuiFrom'] : ['piTuiFrom']) {
     if (!isInside(copy, String(loaded[name]))) problems.push(`the load probe found ${name} outside the copy: ${String(loaded[name])}`)
   }
   return problems
 }
 
-/** The /Users paths in the host's own staged files and the manifest. Packages in node_modules are not ours to judge. */
-function leaks(root: string): string[] {
+/** Check for unexpected Pi artifacts everywhere, and for /Users paths only in the host files and manifest. */
+function fileProblems(root: string, bundledPi: boolean): string[] {
+  const problems: string[] = []
   const files = [join(root, 'manifest.json')]
   for (const { path, stat } of entriesUnder(join(root, 'app'))) {
+    if (!bundledPi && unexpectedPiArtifact(path)) problems.push(`unexpected Pi artifact: ${relative(root, path)}`)
     if (stat.isFile() && !relative(root, path).split('/').includes('node_modules')) files.push(path)
   }
-  return files.flatMap((file) => leakedUserPaths(readFileSync(file, 'utf8')).map((found) => `${relative(root, file)} names ${found}`))
+  for (const file of files) {
+    for (const found of leakedUserPaths(readFileSync(file, 'utf8'))) problems.push(`a staged file names a user folder: ${relative(root, file)} names ${found}`)
+  }
+  return problems
 }
 
 /** Folders above the copy that hold node_modules, which Bun would search for any package the copy lacks. */
@@ -129,11 +151,16 @@ interface Started {
   stop(signal: NodeJS.Signals): void
 }
 
-function startHost(copy: string, user: string, home: string, traceArgs: string[]): Started {
-  const environment: Record<string, string> = { HOME: user, PATH: SHORT_PATH }
+/** Only the scripted development session needs the SDK just to start. */
+export function checkHostArguments(home: string, bundledPi: boolean): string[] {
+  return ['--no-env-file', '--no-install', 'host/src/main.ts', ...(bundledPi ? [] : ['--live']), '--home', home, '--port', '0']
+}
+
+function startHost(copy: string, user: string, home: string, traceArgs: string[], bundledPi: boolean): Started {
+  const environment = isolatedEnvironment(user)
   // Children the host starts with its own Bun are traced too.
   if (traceArgs.length) environment.NODE_OPTIONS = traceArgs.join(' ')
-  const child = spawn(join(copy, 'bun', 'bin', 'bun'), ['host/src/main.ts', '--home', home, '--port', '0'], {
+  const child = spawn(join(copy, 'bun', 'bin', 'bun'), checkHostArguments(home, bundledPi), {
     cwd: join(copy, 'app'),
     env: environment,
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -216,10 +243,12 @@ async function check(args: readonly string[]): Promise<boolean> {
   for (const part of ['app/host/src/main.ts', 'bun/bin/bun', 'manifest.json']) {
     if (!existsSync(join(root, part))) throw Error(`${root} has no ${part}. Run bun scripts/package/stage.ts first.`)
   }
+  const bundledPi = bundlePi()
+  assertPiMode(JSON.parse(readFileSync(join(root, 'manifest.json'), 'utf8')), bundledPi)
   const failures: string[] = []
   if (existsSync(join(root, 'dictation'))) failures.push('Hex and its models must be installed separately.')
   failures.push(...linksLeaving(root).map((link) => `a link leaves the staged tree: ${link}`))
-  failures.push(...leaks(root).map((leak) => `a staged file names a user folder: ${leak}`))
+  failures.push(...fileProblems(root, bundledPi))
 
   const temporary = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-package-check-')))
   const copy = join(temporary, 'package')
@@ -233,6 +262,7 @@ async function check(args: readonly string[]): Promise<boolean> {
     cpSync(root, copy, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE })
     setWritable(copy, false)
     mkdirSync(home, { recursive: true })
+    mkdirSync(join(temporary, 'pi'))
 
     const traceArgs: string[] = []
     if (trace) {
@@ -245,9 +275,10 @@ async function check(args: readonly string[]): Promise<boolean> {
     const manifest = JSON.parse(readFileSync(join(copy, 'manifest.json'), 'utf8')) as { app: Part; runtime: Part; bun: { version: string } }
     const at = ({ version, commit, source }: Part) => `${version} at ${commit.slice(0, 12)} (${source})`
     console.log(`Checking a copy of ${relative(REPO, root) || root}: app ${at(manifest.app)}, Hobkin ${at(manifest.runtime)}, Bun ${manifest.bun.version}.`)
-    console.log(`  env -i HOME=<temp>/user PATH=${SHORT_PATH} <copy>/bun/bin/bun host/src/main.ts --home <temp>/user/hobkin-home --port 0  (cwd <copy>/app, read only)`)
+    const command = checkHostArguments('<temp>/user/hobkin-home', bundledPi).join(' ')
+    console.log(`  env -i HOME=<temp>/user PI_CODING_AGENT_DIR=<temp>/pi PATH=${SHORT_PATH} <copy>/bun/bin/bun ${command}  (cwd <copy>/app, read only)`)
 
-    const host = startHost(copy, user, home, traceArgs)
+    const host = startHost(copy, user, home, traceArgs, bundledPi)
     const notListening = await untilListening(host)
     const listening = notListening === null
     if (listening) {
@@ -275,7 +306,8 @@ async function check(args: readonly string[]): Promise<boolean> {
     console.log(`  host pid ${String(host.pid)}, ${listening ? `listening on port ${host.port}` : 'not listening'}`)
     console.log('  host output:')
     for (const line of host.output) console.log(`    ${clean(line)}`)
-    failures.push(...loadProbe(copy, user))
+    if (!bundledPi && existsSync(join(home, 'client/bin/pi'))) failures.push('the host created a Pi shim without an installed Pi')
+    failures.push(...loadProbe(copy, user, bundledPi))
     const written = writtenUnder(user, home)
     console.log(`  written in HOME outside the Hobkin home: ${written.length ? written.join(', ') : 'nothing'}`)
     if (trace) {

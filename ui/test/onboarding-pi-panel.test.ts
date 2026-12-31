@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createElement, type ReactNode } from 'react'
+import { createElement, useState, type ReactNode } from 'react'
 import type { PiSetup } from '../../shared/protocol/setup.ts'
 import { mountView, readViews, stillMotion } from './view-draws.ts'
 
@@ -26,6 +26,7 @@ const presses: Record<string, () => void> = {}
 const asked: string[] = []
 let failsOnce: string | null = null
 let installed = true
+let returned: PiSetup | null = null
 
 readViews({
   'components/ui/button.tsx': {
@@ -42,7 +43,7 @@ readViews({
         failsOnce = null
         throw Error('npm could not install Pi.\nnpm error code ENOTFOUND')
       }
-      return name === 'setup.install-node' || !installed ? bare : { ...bare, installed: true, version: bare.pinned, matches: true }
+      return returned ?? (name === 'setup.install-node' || !installed ? bare : { ...bare, installed: true, version: bare.pinned, matches: true })
     },
   },
   'motion/react': { motion: stillMotion },
@@ -133,4 +134,55 @@ test('while Pi itself is missing or too old there is no Not now, and with only p
   await packagesOnly.view.change(() => presses['Not now']!())
   assert.deepEqual(packagesOnly.outcomes, ['later'])
   await packagesOnly.view.unmount()
+})
+
+test('external Pi failures only offer Look again and a different command', async () => {
+  const external: PiSetup = { ...bare, source: 'configured', launcher: '/tools/custom-launcher pi', problem: 'This command returned no usable models.', packages: [], canInstallNode: false }
+  const outcomes: string[] = []
+  for (const words of Object.keys(presses)) delete presses[words]
+  const view = await mountView(() => createElement(PiPanel, {
+    pi: external, onState() {}, onDone: outcome => outcomes.push(outcome), onBusy() {}, still: true,
+    launcherButton: createElement('button', null, 'Change company command'),
+  }))
+  try {
+    assert.match(view.container.textContent, /no usable models/)
+    assert.match(view.container.textContent, /Change company command/)
+    assert.doesNotMatch(view.container.textContent, /npm|Terminal|Copy a prompt|Not now/)
+    assert.equal(presses.Install, undefined)
+    asked.length = 0
+    returned = { ...external, installed: true, matches: true, problem: undefined }
+    await view.change(async () => { presses['Look again']!(); await settled() })
+    assert.deepEqual(asked, ['setup.pi'])
+    assert.deepEqual(outcomes, ['installed'])
+  } finally {
+    returned = null
+    await view.unmount()
+  }
+})
+
+test('installing Pi for Hobkin does not consent to the packages returned after installation', async () => {
+  const missing: PiSetup = { ...bare, source: 'missing', bunVersion: '1.4.5', packages: [], canInstall: true, canInstallNode: false }
+  const personal: PiSetup = { ...missing, source: 'private', installed: true, matches: true, version: bare.pinned, packages: bare.packages }
+  const outcomes: string[] = []
+  for (const words of Object.keys(presses)) delete presses[words]
+  asked.length = 0
+  const view = await mountView(function Panel() {
+    const [pi, setPi] = useState(missing)
+    return createElement(PiPanel, { pi, onState: setPi, onDone: outcome => outcomes.push(outcome), onBusy() {}, still: true })
+  })
+  try {
+    assert.deepEqual(asked, [])
+    assert.doesNotMatch(view.container.textContent, /npm|Terminal|pi-extended-teams|Not now/)
+    returned = personal
+    await view.change(async () => { presses['Install Pi for Hobkin']!(); await settled() })
+    assert.deepEqual(asked, ['setup.install-pi'])
+    assert.deepEqual(outcomes, [])
+    assert.match(view.container.textContent, /pi-extended-teams/)
+    await view.change(async () => { presses['Install']!(); await settled() })
+    assert.deepEqual(asked, ['setup.install-pi', 'pi-extended-teams', 'pi-agentic-search'])
+    assert.deepEqual(outcomes, ['installed'])
+  } finally {
+    returned = null
+    await view.unmount()
+  }
 })

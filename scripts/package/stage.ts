@@ -5,7 +5,8 @@
  *                                 [--chip aarch64] [--bun <official Bun binary>]
  *
  *   app/             the host's files, found by following its imports from host/src/main.ts, a package.json for
- *                    them, and node_modules: the host's own packages, and Hobkin with its own node_modules (Pi).
+ *                    them, and node_modules: the host's own packages and Hobkin with its libraries. Only
+ *                    HOBKIN_BUNDLE_PI=1 includes the Pi coding agent and CLI.
  *                    Prebuilt native modules for another platform or the other Mac chip are left out.
  *   bun/bin/bun    the official Bun binary for the chip: `--bun`, or the one the Hobkin checkout downloaded
  *   manifest.json    what went in, from which commits, and how big each part is
@@ -41,6 +42,7 @@ import {
 } from './rules.ts'
 import { coversChip, foreignPlatformFolder, type BinaryFormat } from './binaries.ts'
 import type { Chip } from './feed.ts'
+import { bundlePi, runtimeInstallManifest, unexpectedPiArtifact } from './pi.ts'
 import { bytesUnder, entriesUnder, formatOf, isInside, linksUnder, megabytes } from './tree.ts'
 
 const REPO = resolve(import.meta.dirname, '..', '..')
@@ -51,8 +53,8 @@ const RUNTIME_OUT = join(MODULES, 'hobkin')
 const BUN_OUT = join(OUT, 'bun', 'bin', 'bun')
 /** The host's entry. Every other file it loads is found from here. */
 const ENTRY = 'host/src/main.ts'
-/** What Hobkin's code needs from its checkout: its code, and the package.json it reads its version and pins from. */
-const RUNTIME_PARTS = ['src', 'package.json']
+/** Keep both original files for a later, private frozen installation, even when the stage omits the agent. */
+const RUNTIME_PARTS = ['src', 'package.json', 'bun.lock']
 type PackageLock = { packages: Record<string, unknown> }
 declare const Bun: { JSONC: { parse(text: string): PackageLock } }
 /** What Bun leaves in node_modules for itself. Nothing reads it at run time, and `.bin` holds links. */
@@ -231,16 +233,22 @@ function stageHostPackages(client: string, root: RootPackage, packages: readonly
   return staged
 }
 
-/** Hobkin's files, and its packages at the versions its lockfile resolves, Pi among them. */
-function stageRuntime(runtime: string, realRuntime: string): { version: string; packages: Record<string, string> } {
+/** Hobkin's files and the selected packages, always at the resolutions in its own lockfile. */
+function stageRuntime(runtime: string, realRuntime: string, bundledPi: boolean): { version: string; packages: Record<string, string> } {
   for (const part of RUNTIME_PARTS) {
     cpSync(join(runtime, part), join(RUNTIME_OUT, part), { recursive: true, filter: (source) => basename(source) !== '.DS_Store' })
   }
-  const files = { 'package.json': readFileSync(join(runtime, 'package.json'), 'utf8'), 'bun.lock': readFileSync(join(runtime, 'bun.lock'), 'utf8') }
-  installTree(join(RUNTIME_OUT, 'node_modules'), files, true, "Hobkin's packages")
+  const manifest = readJson<{ version: string; dependencies?: Record<string, string>; peerDependencies?: Record<string, string> }>(join(RUNTIME_OUT, 'package.json'))
+  const install = runtimeInstallManifest(manifest, bundledPi)
+  const files = { 'package.json': JSON.stringify(install), 'bun.lock': readFileSync(join(RUNTIME_OUT, 'bun.lock'), 'utf8') }
+  const modules = join(RUNTIME_OUT, 'node_modules')
+  installTree(modules, files, bundledPi, "Hobkin's packages")
+  if (!bundledPi) {
+    // pi-ai's standalone CLI isn't part of its model API. Never edit a file hard-linked into Bun's store.
+    for (const suffix of ['js', 'js.map', 'd.ts', 'd.ts.map']) rmSync(join(modules, '@earendil-works/pi-ai/dist', `cli.${suffix}`), { force: true })
+  }
 
-  const manifest = readJson<{ version: string; dependencies?: Record<string, string>; peerDependencies?: Record<string, string> }>(join(runtime, 'package.json'))
-  const wanted = { ...manifest.dependencies, ...manifest.peerDependencies }
+  const wanted = { ...install.dependencies, ...install.peerDependencies }
   const packages: Record<string, string> = {}
   for (const [name, range] of Object.entries(wanted)) {
     const folder = join(RUNTIME_OUT, 'node_modules', name)
@@ -339,10 +347,11 @@ const shortCommit = ({ commit, source, uncommittedFiles }: StagedCommit) =>
 
 function stage(args: readonly string[]): void {
   const options = stageArguments(args)
+  const bundledPi = bundlePi()
   const createdAt = options.time ?? new Date().toISOString()
   const realRuntime = realpathSync(join(REPO, 'node_modules', 'hobkin'))
   const client = sourceFolder(options.client, REPO, ['package.json', 'bun.lock', ENTRY], '--client')
-  const runtime = sourceFolder(options.runtime, realRuntime, [...RUNTIME_PARTS, 'bun.lock'], '--runtime')
+  const runtime = sourceFolder(options.runtime, realRuntime, RUNTIME_PARTS, '--runtime')
   const bunSource = realpathSync(options.bun ?? process.execPath)
   const appCommit = stagedCommit(REPO, options.client)
   const runtimeCommit = stagedCommit(realRuntime, options.runtime)
@@ -357,11 +366,16 @@ function stage(args: readonly string[]): void {
     copyFileSync(join(client, file), join(APP, file))
   }
   const hostVersions = stageHostPackages(client, root, packages)
-  const hobkin = stageRuntime(runtime, realRuntime)
+  const hobkin = stageRuntime(runtime, realRuntime, bundledPi)
   writeFileSync(join(APP, 'package.json'), `${JSON.stringify(appPackage(root, { ...hostVersions, hobkin: hobkin.version }), null, 2)}\n`)
 
   dropBookkeeping(MODULES)
   dropBookkeeping(join(RUNTIME_OUT, 'node_modules'))
+  if (!bundledPi) {
+    for (const { path } of entriesUnder(APP)) {
+      if (unexpectedPiArtifact(path)) throw Error(`Unexpected Pi artifact in the default stage: ${relative(APP, path)}`)
+    }
+  }
   const links = linksUnder(OUT)
   if (links.length) throw Error(`The staged tree still holds links:\n- ${links.join('\n- ')}`)
   const natives = stageNativeCode(options.chip)
@@ -375,6 +389,7 @@ function stage(args: readonly string[]): void {
     runtime: { name: 'hobkin', version: hobkin.version, ...runtimeCommit },
     bun: { version: bunVersion },
     chip: options.chip,
+    bundledPi,
     sizes,
   })
   writeFileSync(join(OUT, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`)

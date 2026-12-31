@@ -5,6 +5,7 @@ import lockfile from 'proper-lockfile';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { createRegistry, defineDoc, Harness } from '@earendil-works/pi-durable';
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node';
+import { PI_VERSION, piSdkVersion } from '../pi-installation.mjs';
 import { CAPABILITIES, TEST_CHAT } from './profile-wire.mjs';
 import { CHECK_NAME, CHECK_OUTPUT_BYTES, CHECK_PROJECT, CHECK_WALL_MS, MACHINE_NAME, MOST_CHECK_OUTPUT_BYTES, MOST_CHECK_WALL_MS, REFUSALS, SHA256, TOOL, UUID,
   newId, newPairingCode, safeRelative, sha256, tokenHash, validTestImage, WORKER_ENDED } from './protocol.mjs';
@@ -18,20 +19,9 @@ import { CHECK_NAME, CHECK_OUTPUT_BYTES, CHECK_PROJECT, CHECK_WALL_MS, MACHINE_N
 
 export const DEFAULT_AGENT = Object.freeze(['pi', '--print', '--mode', 'text', '--no-approve']);
 // Check the SDK this worker will import, not the name of a binary on PATH. Missing peers or a mismatched SDK never advertise roles.
-let cachedPinnedSdk = null;
-function pinnedSdkInstalled() {
-  if (cachedPinnedSdk !== null) return cachedPinnedSdk;
-  const name = '@earendil-works/pi-coding-agent';
-  try {
-    const expected = JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url), 'utf8')).peerDependencies[name];
-    const installed = JSON.parse(readFileSync(new URL('../package.json', import.meta.resolve(name)), 'utf8'));
-    cachedPinnedSdk = installed.name === name && installed.version === expected;
-  } catch { cachedPinnedSdk = false; }
-  return cachedPinnedSdk;
-}
 export function capabilitiesOf(config, readyImage = null) {
   const enabled = config?.profiles === 'sdk' || (config?.profiles === undefined && !config?.agent?.model && JSON.stringify(config?.agent?.command) === JSON.stringify(DEFAULT_AGENT));
-  if (!enabled || !['darwin', 'linux'].includes(process.platform) || !pinnedSdkInstalled()) return [];
+  if (!enabled || !['darwin', 'linux'].includes(process.platform) || piSdkVersion() !== PI_VERSION) return [];
   const testsReady = readyImage && readyImage === config.testImage && SHA256.test(config.testImageProof);
   return CAPABILITIES.filter(kind => kind !== TEST_CHAT || testsReady);
 }

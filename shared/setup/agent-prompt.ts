@@ -31,7 +31,16 @@ const cleaned = (failure: string) =>
     .trim()
 
 export function agentPrompt(pi: PiSetup, failure: string | null): string {
-  if (pi.bunVersion) return [`Hobkin uses Bun ${pi.bunVersion} and bundled Pi ${pi.pinned}. Check the configured launcher or repair the app installation. Do not install Node or a global Pi.`, ...pi.packages.filter(entry => !entry.installed).map(entry => `Missing Pi package: ${entry.name}`), failure ? cleaned(failure) : '', 'Then press Look again in Hobkin.'].filter(Boolean).join('\n')
+  if (pi.bunVersion) {
+    const how = pi.launcher
+      ? 'Check the existing Pi command and its model access. Do not change its sign-in or replace it.'
+      : pi.source === 'missing' || pi.source === 'private'
+        ? `Check the private Pi ${pi.pinned} installation offered by Hobkin setup.`
+        : `Check the bundled Pi ${pi.pinned} installation.`
+    return [`Hobkin uses Bun ${pi.bunVersion}. ${how} Do not install Node or a global Pi.`,
+      ...pi.packages.filter(entry => !entry.installed).map(entry => `Missing Pi package: ${entry.name}`),
+      failure ? cleaned(failure) : '', 'Then press Look again in Hobkin.'].filter(Boolean).join('\n')
+  }
   const needs = [`- Node ${PI_NODE} or newer, with npm. ${nodeSaid(pi)}`]
   if (!pi.installed || !pi.matches) {
     const found = pi.installed ? `hobkin found Pi ${pi.version ?? 'that does not say its version'}.` : 'hobkin found no `pi` program.'

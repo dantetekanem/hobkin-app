@@ -2,6 +2,7 @@ import { plugin } from 'bun';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { piSdkUrl } from './pi-installation.mjs';
 import { durableCompaction } from './pi-compaction.mjs';
 
 const image = part => part?.type === 'image' && typeof part.data === 'string';
@@ -68,7 +69,7 @@ export function activityEvent(event) {
 if (import.meta.main) {
   // Pi's unbundled CLI lets this child scope its adapters to the RPC writer, HTTP dispatcher
   // and AgentSession without modifying Pi's installation or the host's SDK.
-  const sdk = import.meta.resolve('@earendil-works/pi-coding-agent');
+  const sdk = piSdkUrl();
   const httpDispatcher = fileURLToPath(new URL('./core/http-dispatcher.js', sdk));
   const undiciEntry = resolvePiUndici(sdk);
   // Register before importing any Pi module so transitive loads of http-dispatcher.js never cache Bun's stub undici.

@@ -2,6 +2,7 @@ import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, re
 import { randomUUID } from 'node:crypto';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { loadPiSdk, piSdkUrl } from './pi-installation.mjs';
 import { readVersioned } from './file-version.mjs';
 import { assertRuntimeAdmission, adoptedSession } from './migration/admission.mjs';
 import { readSessionHeader } from './migration/ownership.mjs';
@@ -20,10 +21,10 @@ import { attachUserBash } from './user-bash.mjs';
 import { createOwnedAgentSessionTool } from './owned-agent-tool.mjs';
 import { hobkinCommand } from './work/chat.mjs';
 import { presidentialBrief } from './presidential-brief.mjs';
-import { createToolLoading } from './tool-loading-extension.mjs';
+import { createToolLoading } from './tool-loading.mjs';
 import { USE_TOOL } from './use-tool.mjs';
 import { HOBKIN_VERSION } from './version.mjs';
-import hobkinBridge, { HOBKIN_BRIDGE_TOOLS } from './hobkin-extension.mjs';
+import hobkinBridge, { HOBKIN_BRIDGE_TOOLS } from './hobkin-bridge.mjs';
 import { createIntegrationExtension } from './integration-extension.mjs';
 import { agentScheduleTools } from './schedule-tools.mjs';
 import { mainMemoryTools, memoryHandler } from './memory-tools.mjs';
@@ -230,7 +231,7 @@ export async function importedBinding(root, sessionId, explicit) {
 }
 
 export async function bindingFromSession(bytes, explicit) {
-  const { buildSessionContext } = await import('@earendil-works/pi-coding-agent');
+  const { buildSessionContext } = await loadPiSdk();
   const entries = bytes.toString('utf8').split('\n').filter(Boolean).slice(1).map(line => JSON.parse(line));
   const context = buildSessionContext(entries);
   const binding = explicit ?? {
@@ -275,7 +276,7 @@ export function followEntryLink(argv = process.argv) {
 
 async function pickInitialModel(modelRuntime, settings) {
   let resolver;
-  try { resolver = await import(new URL('./core/model-resolver.js', import.meta.resolve('@earendil-works/pi-coding-agent')).href); }
+  try { resolver = await import(new URL('./core/model-resolver.js', piSdkUrl()).href); }
   catch { return undefined; }
   return (await resolver.findInitialModel({ scopedModels: [], isContinuing: false,
     defaultProvider: settings.getDefaultProvider(), defaultModelId: settings.getDefaultModel(),
@@ -294,7 +295,7 @@ export async function openConversation(
   { root, config, expected, file, fresh = false, customTools = [], modelSettings },
   { createSession, agentDir, resourceCandidates = [], modelRuntime: suppliedModelRuntime, deferExtensionBinding = false, rpcBridge,
     recoverScriptedHistory = false, pickModel = pickInitialModel, scriptedMain = false,
-    loadSdk = () => import('@earendil-works/pi-coding-agent') } = {},
+    loadSdk = loadPiSdk } = {},
 ) {
   refuseInProcess(config);
   scriptedMain = scriptedMain === true;
@@ -306,6 +307,7 @@ export async function openConversation(
   validateBinding({ harness: 'pi', ...config.main });
   const resources = mainSdkResources(config.resourceSelection, resourceCandidates, root);
   followEntryLink();
+  const sdk = await loadSdk();
   const {
     SessionManager,
     createAgentSession,
@@ -317,7 +319,7 @@ export async function openConversation(
     SettingsManager,
     getAgentDir,
     loadProjectContextFiles,
-  } = await loadSdk();
+  } = sdk;
   claimSessionFile(file, { fresh, expected });
   const manager = SessionManager.open(file, dirname(file), config.main.cwd);
   if (expected && manager.getSessionId() !== expected.sessionId) throw Error('Main Pi conversation identity changed.');
@@ -328,7 +330,7 @@ export async function openConversation(
   // The tools integrations offer the main conversation, as its parent handed them to this child (065-integration-drops).
   const offered = !scriptedMain && rpcBridge?.integrations ? rpcBridge.integrations : null;
   // Hobkin's own search stands in for Pi's: it also loads the tools that wait, which a conversation starts without (103-lean-start).
-  const toolLoading = createToolLoading();
+  const toolLoading = createToolLoading(sdk);
   const builtIns = [
     { name: 'codemode', factory: createCodemodeExtension(), builtin: true, replaceable: true },
     { name: 'tool-search', factory: scriptedMain ? createToolSearchExtension() : toolLoading.extension, builtin: true, replaceable: true },
@@ -343,7 +345,7 @@ export async function openConversation(
     // Hobkin's own AGENTS.md is not among them: it reaches the main chat in its directions.
     agentsFilesOverride: base => withPiAgents(resources.loader.agentsFilesOverride(base), effectiveAgentDir, loadProjectContextFiles),
     additionalExtensionPaths: [...resources.loader.additionalExtensionPaths, ...(rpcBridge?.clientExtensionPath ? [rpcBridge.clientExtensionPath] : [])],
-    extensionFactories: [...builtIns, rpcBridge && !scriptedMain ? hobkinBridge : createMemoryExtension(root), ...(offered ? [createIntegrationExtension(offered)] : [])],
+    extensionFactories: [...builtIns, rpcBridge && !scriptedMain ? pi => hobkinBridge(pi, sdk) : createMemoryExtension(root), ...(offered ? [createIntegrationExtension(offered)] : [])],
     appendSystemPrompt,
   });
   await resourceLoader.reload();

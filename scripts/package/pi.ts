@@ -8,6 +8,34 @@ export const PI_FAMILY = [agent, '@earendil-works/pi-ai', '@earendil-works/pi-tu
 type Manifest = { dependencies?: Record<string, string>; peerDependencies?: Record<string, string> }
 type Lookup = (url: string, options: RequestInit) => Promise<Response>
 
+/** Build input only. A misspelling must not silently change the installer being signed. */
+export function bundlePi(env: NodeJS.ProcessEnv = process.env): boolean {
+  const value = env.HOBKIN_BUNDLE_PI
+  if (value === undefined || value === '0') return false
+  if (value === '1') return true
+  throw Error('HOBKIN_BUNDLE_PI must be 0 (default) or 1 (bundle Pi).')
+}
+
+/** The outer builder also checks the exported commit's stage, including commits predating this choice. */
+export function assertPiMode(manifest: unknown, expected: boolean): void {
+  if (!manifest || typeof manifest !== 'object' || !('bundledPi' in manifest) || manifest.bundledPi !== expected) {
+    throw Error(`Expected a stage ${expected ? 'with' : 'without'} bundled Pi.`)
+  }
+}
+
+/** Only the throwaway installation project is reduced. The app keeps the original manifest and lockfile. */
+export function runtimeInstallManifest(runtime: Manifest, bundledPi: boolean): Manifest {
+  if (bundledPi) return runtime
+  const peerDependencies = { ...runtime.peerDependencies }
+  delete peerDependencies[agent]
+  return { ...runtime, peerDependencies }
+}
+
+/** Applied to all entries, including nested node_modules, not just the runtime's direct dependencies. */
+export function unexpectedPiArtifact(path: string): boolean {
+  return /(?:^|\/)node_modules\/(?:@earendil-works\/(?:pi-coding-agent|pi-agent-core|pi-ai\/dist\/cli\.js)|\.bin\/pi(?:-ai)?)$/.test(path)
+}
+
 export async function checkBundledPi(runtime: Manifest, lookup: Lookup = fetch): Promise<string> {
   let latest: string
   try {
@@ -33,7 +61,7 @@ export async function checkBundledPi(runtime: Manifest, lookup: Lookup = fetch):
 export async function verifyPiForBuild(source: string) {
   const runtime = JSON.parse(readFileSync(join(source, 'packages/hobkin/package.json'), 'utf8')) as Manifest
   const latest = await checkBundledPi(runtime)
-  console.log(`Bundled Pi ${latest} matches npm latest.`)
+  console.log(`Pinned Pi ${latest} matches npm latest.`)
 }
 
 if (import.meta.main) await verifyPiForBuild(fileURLToPath(new URL('../../', import.meta.url)))

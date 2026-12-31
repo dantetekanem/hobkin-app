@@ -40,9 +40,9 @@ import { memoryExtension } from './memory-extension.mjs';
 import { memoryKeeperExtension } from './memory-keeper-extension.mjs';
 import { MEMORY_TOOLS, memoryTools } from './memory-tools.mjs';
 import { integrationExtension } from './integration-extension.mjs';
-import { cacheNoticeExtension } from './cache-notice-extension.mjs';
-import { loadSkillExtension } from './load-skill-extension.mjs';
-import { toolLoadingExtension } from './tool-loading-extension.mjs';
+import { cacheNoticeExtension } from './cache-notice.mjs';
+import { loadSkillExtension } from './load-skill.mjs';
+import { toolLoadingExtension } from './tool-loading.mjs';
 import { skillArguments } from './skills-extension.mjs';
 import { outwardGuardExtension, RUN_KIND_ENV } from './outward-guard-extension.mjs';
 import { integrationEnvironment, serveIntegration, serveIntegrationParsed } from './integrations.mjs';
@@ -296,7 +296,7 @@ export function buildInvocation(request, root) {
  * request) gets the pulse, which watches its tool calls and blocks none (`build-pulse-extension.mjs`, 097-build-pulse).
  */
 export const namingExtensions = run => async (request, options) => {
-  if (!usesTools(request.purpose) || request.conferenceTurn === true) return run(request, options);
+  if (request.launcher || !usesTools(request.purpose) || request.conferenceTurn === true) return run(request, options);
   const asked = Date.now();
   const schedules = request.schedules === true;
   const memories = Object.hasOwn(MEMORY_EXTENSIONS, request.memories ?? '') ? MEMORY_EXTENSIONS[request.memories] : null;
@@ -1062,7 +1062,7 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
         const stats = await child.request('get_session_stats');
         return stats?.sessionId === sessionId ? stats : null;
       },
-      settings: readCompaction(request.cwd, state.model, env.PI_CODING_AGENT_DIR),
+      settings: request.launcher ? null : readCompaction(request.cwd, state.model, env.PI_CODING_AGENT_DIR),
       auto: state.autoCompactionEnabled,
       emit: context => onEvent({ type: CONTEXT_EVENT, context }),
     });

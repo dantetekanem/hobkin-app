@@ -115,6 +115,7 @@ test('the manifest says what went in and for which chip, and takes its time from
     runtime: { name: 'hobkin', version: '0.1.6', commit: 'e8cdbc1', source: 'checkout', uncommittedFiles: 33 },
     bun: { version: '26.3.1' },
     chip: 'x86_64',
+    bundledPi: false,
     sizes: { bun: 144511152, app: 2000 },
   })
   assert.deepEqual(manifest, {
@@ -124,6 +125,7 @@ test('the manifest says what went in and for which chip, and takes its time from
     runtime: { name: 'hobkin', version: '0.1.6', commit: 'e8cdbc1', source: 'checkout', uncommittedFiles: 33 },
     bun: { version: '26.3.1' },
     chip: 'x86_64',
+    bundledPi: false,
     sizes: { app: 2000, bun: 144511152 },
   })
   assert.throws(() => packageManifest({ ...manifest, createdAt: 'yesterday' }), /createdAt/)

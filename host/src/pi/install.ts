@@ -214,12 +214,10 @@ async function launcherVia(launcher: PiSetupOptions['launcher']): Promise<{ file
   }
 }
 
-/** The default Pi is already installed with Hobkin. Never run a different pi or node from PATH. */
+/** Inspect a private or explicitly bundled Pi. This path never searches the shell's PATH. */
 export async function bundledPiSetup({ launcher, run = realRun, pinned = pinnedPi() }: PiSetupOptions = {}): Promise<PiSetup> {
   const via = await launcherVia(launcher)
-  const { command, args } = piCommand(undefined, [])
-  const file = via?.file ?? command
-  const prefix = via?.prefix ?? args
+  const { command: file, args: prefix } = via ? { command: via.file, args: via.prefix } : piCommand(undefined, [])
   const [versionText, list] = await Promise.all([
     read(run, file, [...prefix, '--version'], via?.env),
     read(run, file, [...prefix, 'list'], via?.env),
@@ -345,7 +343,7 @@ export function piSetupHandlers({
     // the login shell is asked again before the setup says so.
     'setup.pi': async () => {
       const found = await readSetup()
-      if (found.bunVersion || (found.installed && found.canInstall) || !refreshPath) return found
+      if ((found.bunVersion && found.source !== 'missing') || (found.installed && found.canInstall) || !refreshPath) return found
       const added = await refreshPath().catch(() => false)
       return added ? readSetup() : found
     },

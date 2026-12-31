@@ -594,6 +594,13 @@ declare module 'hobkin/src/cli/config.mjs' {
 }
 
 declare module 'hobkin/src/cli/launcher.mjs' {
+  export interface LauncherModel {
+    provider: string
+    id: string
+    thinks: boolean
+    contextWindow: number | null
+  }
+  export function parseLauncherModels(text: string): LauncherModel[]
   /** Throws a plain sentence for a launcher Hobkin would refuse. */
   export function validateLauncher(launcher: unknown): void
   /** The program and arguments that run Pi with `args`: through the launcher when there is one, else `pi`. Validates it first. */

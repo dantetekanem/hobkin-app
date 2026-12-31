@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Type } from 'typebox';
-import { defineTool } from '@earendil-works/pi-coding-agent';
 import { STOP_ON, WAKE_ON } from './agent-schedules.mjs';
 import { readVersioned } from './file-version.mjs';
 
@@ -49,7 +48,7 @@ const answer = details => ({ content: [{ type: 'text', text: details.text ?? JSO
 
 /** `make(params, signal)` answers `{ text, schedule }` or throws the refusal. Hobkin supplies it; a tool without it says so. */
 export function createAgentScheduleTool(make) {
-  return defineTool({
+  return {
     name: SCHEDULE_TOOL,
     label: 'Schedule for yourself',
     description: words('schedule-tool'),
@@ -59,12 +58,12 @@ export function createAgentScheduleTool(make) {
       if (!make) throw Error('Schedules are not available here.');
       return answer(await make(params, signal));
     },
-  });
+  };
 }
 
 /** `manage(params, signal)` answers what the action did, or throws the refusal. */
 export function createAgentSchedulesTool(manage) {
-  return defineTool({
+  return {
     name: SCHEDULES_TOOL,
     label: 'Your schedules',
     description: words('schedules-tool'),
@@ -74,7 +73,7 @@ export function createAgentSchedulesTool(manage) {
       if (!manage) throw Error('Schedules are not available here.');
       return answer(await manage(params, signal));
     },
-  });
+  };
 }
 
 /** Both tools on one handler, `{ make, manage }`, by name, as a bridge serves them. */

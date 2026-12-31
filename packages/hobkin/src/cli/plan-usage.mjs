@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
+import { loadPiSdk } from './pi-installation.mjs';
 import { atomicJson } from './config.mjs';
 import { readKeptJson } from './work/store.mjs';
 import { openWindows, readGoogleAiUltra, readSubscription, writeSubscription } from './work/usage.mjs';
@@ -199,7 +200,7 @@ function readStoredOpenaiCodexAuth(agentDir) {
 }
 
 async function refreshOpenaiCodexAuth(agentDir, signal) {
-  const { ModelRuntime } = await import('@earendil-works/pi-coding-agent');
+  const { ModelRuntime } = await loadPiSdk();
   const authPath = piAuthFile(agentDir);
   const runtime = await ModelRuntime.create({
     authPath,

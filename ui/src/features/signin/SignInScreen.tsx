@@ -8,6 +8,7 @@ import { Hob } from '@/avatar/Hob.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { useHost, useModels } from '@/lib/host/index.ts'
 import { spring, tween } from '@/lib/motion.ts'
+import { useSetup } from '../onboarding/store.ts'
 import { ConnectModels } from './ConnectModels.tsx'
 import { readFirstModelsNote, useFirstModelsNote, type FirstModelsNote } from './first-models.ts'
 
@@ -61,6 +62,8 @@ export function SignInScreen({ face = true }: { face?: boolean } = {}) {
   useStops(root)
   const signIn = useHost((state) => state.signIn)
   const models = useModels()
+  const openSetup = useSetup(state => state.openSetup)
+  const needsPi = signIn.status === 'signed-out' && models.ready && !models.providers.length && !models.models.length
   const signingIn = signIn.status === 'signing-in' ? (models.providers.find(({ id }) => id === signIn.provider)?.name ?? signIn.provider) : null
   // A provider connected here set Hobkin's first models: said in place of the list, until the person goes on.
   const note = useFirstModelsNote((state) => state)
@@ -73,9 +76,9 @@ export function SignInScreen({ face = true }: { face?: boolean } = {}) {
         <motion.header variants={rise} initial="hidden" animate="shown" className="flex items-center gap-4">
           {face ? <Hob mood={said ? 'celebrating' : signingIn ? 'listening' : 'hello'} size={72} stage="var(--card)" /> : null}
           <div className="min-w-0">
-            <h1 className="font-heading text-[22px] leading-tight font-semibold">{said || preparing ? "You're connected" : signingIn ? `Signing in to ${signingIn}` : 'Connect a model'}</h1>
+            <h1 className="font-heading text-[22px] leading-tight font-semibold">{said || preparing ? "You're connected" : signingIn ? `Signing in to ${signingIn}` : needsPi ? 'Check Pi' : 'Connect a model'}</h1>
             <p className="mt-1 text-[14px] leading-relaxed text-muted-foreground">
-              {said ? setSaid(said.set) : preparing ? 'Preparing your chat…' : 'Hobkin answers with a model Pi can reach. Pi keeps every account and key. This app never sees them.'}
+              {said ? setSaid(said.set) : preparing ? 'Preparing your chat…' : needsPi ? 'Setup can check your Pi command or help you install Pi for Hobkin.' : 'Hobkin answers with a model Pi can reach. Pi keeps every account and key. This app never sees them.'}
             </p>
           </div>
         </motion.header>
@@ -88,7 +91,9 @@ export function SignInScreen({ face = true }: { face?: boolean } = {}) {
               Go on
             </Button>
           </div>
-        ) : !preparing ? <ConnectModels /> : null}
+        ) : preparing ? null : needsPi ? (
+          <Button className="self-start" data-stop size="lg" onClick={openSetup}>Open setup</Button>
+        ) : <ConnectModels />}
       </div>
     </div>
   )

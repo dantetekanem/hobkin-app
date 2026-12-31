@@ -2,7 +2,6 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Type } from 'typebox';
 import { readVersioned } from './file-version.mjs';
-import { defineTool } from '@earendil-works/pi-coding-agent';
 import {
   addMemory, changeMemory, forgetMemory, keepMemory, MEMORY_KINDS, MOST_DESCRIPTION, MOST_TEXT, recallMemories, restoreMemory, memorySecretKind, secretRefusal,
 } from './memories.mjs';
@@ -261,7 +260,7 @@ export function memoryHandler(root, owner, { now = Date.now, onChange = () => {}
 }
 
 function tool(name, label, prompt, parameters, run, missing = NOT_HERE) {
-  return defineTool({
+  return {
     name,
     label,
     description: words(prompt),
@@ -271,7 +270,7 @@ function tool(name, label, prompt, parameters, run, missing = NOT_HERE) {
       if (!run) throw Error(missing);
       return answer(await run(params, signal));
     },
-  });
+  };
 }
 
 export const createRecallTool = recall => tool(RECALL_TOOL, 'Recall a memory', 'recall-tool', recallParameters, recall);

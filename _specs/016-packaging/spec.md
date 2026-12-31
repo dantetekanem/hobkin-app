@@ -16,7 +16,7 @@ A production build makes an app and DMG for Apple silicon Macs on macOS 14 or ne
 
 ## Decisions
 
-- The app carries its host, Hobkin's runtime (`packages/hobkin`), Pi and the official Bun pinned by `engines.bun`.
+- The app carries its host, Hobkin's runtime (`packages/hobkin`) and the official Bun pinned by `engines.bun`. Pi's coding agent and CLI are separate by default. `HOBKIN_BUNDLE_PI=1` opts a QA or release build into the full bundle.
 - A release build opens `~/.hobkin`. `HOBKIN_CLIENT_HOME` points it elsewhere.
 - `BUILD_CHIPS` in `scripts/package/feed.ts` selects Apple silicon only. The DMG is `hobkin-macos-arm-<version>.dmg`. The updater reads `darwin-aarch64` from `latest.json` and downloads `hobkin-<version>-aarch64.app.tar.gz`. Prior Intel artifacts may remain on disk but are not gathered or advertised.
 - Builds come from commits, never from the working folder. `scripts/package/build.ts` exports the commit with `git archive`, installs its packages from frozen Bun lockfiles offline, and runs that commit's own `stage.ts`, `sign.ts`, `check.ts` and `tauri build`.
@@ -54,6 +54,7 @@ A production build makes an app and DMG for Apple silicon Macs on macOS 14 or ne
 - A11. `release.ts` gathers only notarized builds for enabled targets, of one version and one commit. The recorded chip must match its folder.
 - A12. `release.ts` uploads nothing. It prints the command that publishes the files as release `v<version>` at the built commit, marked latest.
 - A13. No release on the repository but an app's is ever marked latest: every other one is a pre-release.
+- A14. The default app contains neither the Pi CLI nor `@earendil-works/pi-coding-agent` or `@earendil-works/pi-agent-core`. It starts on a fresh home without Pi. Both variants carry the original runtime `package.json` and `bun.lock`. The full bundle must load the pinned agent and find its CLI inside the copy.
 
 ## Proof
 
@@ -76,6 +77,7 @@ The remaining A1–A10, A12–A13 criteria need separate checks or model extensi
 - A11. check: read `release.ts`.
 - A12. `host/test/package-release.test.ts` › "a version is released as tag v<version>, by a gh command that marks it the latest release"; check: `release.ts` in a scratch copy on stand-in files.
 - A13. check: the TLAPS command below has `--prerelease --latest=false`.
+- A14. `host/test/package-pi.test.ts` and `host/test/package-stage.test.ts` check the build switch, runtime install inputs, artifact exclusions and stage record. Run `check.ts` on each signed stage with the same build switch.
 
 ## Steps
 
@@ -95,7 +97,15 @@ Before distributing, check the mounted image on another Mac. Finder can save the
 
 ## Bundled prerequisites
 
-Both installer builds check the committed Pi family against npm's stable `latest` tag once, before frozen installation. A stale pin or failed registry lookup stops packaging. Run `bun scripts/package/pi.ts` to check without building. Installed copies receive Pi with the signed Hobkin update, never through a global install or a write inside the app.
+Both installer builds check the committed Pi family against npm's stable `latest` tag once, before frozen installation. A stale pin or failed registry lookup stops packaging. Run `bun scripts/package/pi.ts` to check without building.
+
+### Optional Pi coding agent
+
+Leave `HOBKIN_BUNDLE_PI` unset or set it to `0` for the default app. Set it to `1` for a full build. Other values stop packaging. The stage records `bundledPi`; the builder and isolated check reject a missing or mismatched choice. The build switch never selects a runtime installation.
+
+Only the temporary install manifest drops the agent. Bun reduces the lockfile offline, and every remaining package entry, including its integrity, must match the committed lock before frozen installation. The app keeps `pi-durable`, `chord`, `pi-ai` and `pi-tui` for storage, model support and the native clipboard helper. It omits the standalone `pi-ai` CLI. A private Pi install requested later uses copies of Hobkin's original manifest and lockfile outside the app.
+
+`check.ts` starts the default host with `--live` on a throwaway home and Pi folder with only system tools on PATH. It checks that no agent or CLI is available. The full build runs the scripted host and probes the SDK, model resolver, MCP and CLI. Both checks load Hobkin's application, model support and the native clipboard helper from a read-only copy.
 
 ### Separate Hex installation
 

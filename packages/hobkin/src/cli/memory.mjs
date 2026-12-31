@@ -4,7 +4,6 @@ import { join } from 'node:path';
 import { fileVersion, statVersion } from './file-version.mjs';
 import { Type } from 'typebox';
 import { Check } from 'typebox/value';
-import { defineTool } from '@earendil-works/pi-coding-agent';
 import { decidedSection, readDecided } from './decided.mjs';
 import { directionsSection, readDirections } from './directions.mjs';
 import { writePrivate } from './reports.mjs';
@@ -135,7 +134,7 @@ export function changeMemoryList(root, request) {
 }
 
 export function createMemoryTool(root) {
-  return defineTool({
+  return {
     name: 'hobkin_memory',
     label: 'Hobkin memory',
     description: `Change the user's short list of things that matter, kept across Hobkin conversations. `
@@ -149,7 +148,7 @@ export function createMemoryTool(root) {
       const summary = `Memory holds ${items.length} of ${MAX_ITEMS} items.\n${bulletList(items)}`.trim();
       return { content: [{ type: 'text', text: summary }], details: { items } };
     },
-  });
+  };
 }
 
 export const memorySection = items => `## Current memory\n\n${items.length ? bulletList(items) : 'Memory is empty.'}`;

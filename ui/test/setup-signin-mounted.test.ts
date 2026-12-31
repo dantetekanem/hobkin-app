@@ -9,20 +9,42 @@ import type { FirstModelsNote } from '../src/features/signin/first-models.ts'
 
 const state:Pick<HostState,'home'|'epoch'|'model'|'link'|'signIn'|'models'>={home:'/fixture',epoch:1,model:'live',link:'open',signIn:{status:'signing-in',provider:'fixture',authUrl:'https://example.invalid/private-code',lines:['private instructions']},models:null}
 let note:FirstModelsNote={state:'idle'}
+let noPi = false
+let setupOpened = 0
 const effects={start:0,answer:0,cancel:0,browser:0,save:0}
 readViews({
   'motion/react':{motion:stillMotion,AnimatePresence:({children}:{children:unknown})=>children},
   'app/stops.ts':{useStops(){}},
+  'features/onboarding/store.ts':{useSetup:(pick:(s:{openSetup:()=>void})=>unknown)=>pick({openSetup:()=>{setupOpened++}})},
   'avatar/Hob.tsx':{Hob:()=>null},
   'components/ui/button.tsx':{Button:(props:ComponentProps<'button'>)=>createElement('button',props)},
   'lib/host/index.ts':{
     useHost:(pick:(s:typeof state)=>unknown)=>pick(state),
-    useModels:()=>({providers:[{id:'fixture',name:'Private account'}],models:[{provider:'fixture',name:'Unused option',id:'unused',thinking:['high']}],ready:true}),
+    useModels:()=>noPi ? { providers: [], models: [], ready: true } : ({providers:[{id:'fixture',name:'Private account'}],models:[{provider:'fixture',name:'Unused option',id:'unused',thinking:['high']}],ready:true}),
     runCommand:async (name:string)=>{if(name==='signin.start')effects.start++;if(name==='signin.answer')effects.answer++;if(name==='signin.cancel')effects.cancel++},
   },
   'features/signin/first-models.ts':{useFirstModelsNote:(pick:(s:FirstModelsNote)=>unknown)=>pick(note),readFirstModelsNote:()=>{effects.save++}},
 })
 const {SignInScreen}=await import('../src/features/signin/SignInScreen.tsx')
+
+test('an upgraded home without Pi can reopen setup instead of facing an empty provider list', async () => {
+  const before = state.signIn
+  state.signIn = { status: 'signed-out' }
+  noPi = true
+  const view = await mountView(() => createElement<{ face?: boolean }>(SignInScreen, { face: false }))
+  try {
+    const open = view.container.querySelector('button')
+    assert.ok(open)
+    assert.equal(setupOpened, 0)
+    open.click()
+    assert.equal(setupOpened, 1)
+    assert.equal(effects.start, 0)
+  } finally {
+    state.signIn = before
+    noPi = false
+    await view.unmount()
+  }
+})
 
 test('real sign-in screen mounts exact Cancel and Go on controls; native handoff never activates them',async()=>{
   const observation:UiDriveObservation={screen:'connect',visible:true,owner:null,focus:null,selection:null,overlay:null,overlayStack:[],controls:[]}

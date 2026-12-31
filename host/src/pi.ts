@@ -1,13 +1,19 @@
 import { realpathSync } from 'node:fs'
+import { piSdkEntry } from 'hobkin/src/cli/pi-installation.mjs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 /**
- * Pi is installed inside Hobkin, not in the client. The host imports the copy Hobkin itself loads,
- * because a second copy would be a second model runtime with its own idea of who is signed in.
+ * Share the runtime's optional coding agent. Pi's model library is also used for local data and
+ * remains part of the host even on a Mac that starts every session through a company command.
  */
 const hobkinManifest = pathToFileURL(realpathSync(fileURLToPath(import.meta.resolve('hobkin/package.json')))).href
 
 function entryOf(name: string): string {
+  if (name === '@earendil-works/pi-coding-agent') {
+    const entry = piSdkEntry()
+    if (!entry) throw Error('This feature needs a local Pi installation. Check Pi in Hobkin setup.')
+    return pathToFileURL(entry).href
+  }
   return import.meta.resolve(name, hobkinManifest)
 }
 
@@ -106,7 +112,7 @@ export interface PiAi {
   getSupportedThinkingLevels(model: PiModel): string[]
 }
 
-export const loadPiCodingAgent = (): Promise<PiCodingAgent> => import(entryOf('@earendil-works/pi-coding-agent'))
+export const loadPiCodingAgent = async (): Promise<PiCodingAgent> => import(entryOf('@earendil-works/pi-coding-agent'))
 export const loadPiAi = (): Promise<PiAi> => import(entryOf('@earendil-works/pi-ai'))
 
 /** A module of Pi's package that it does not export by name, by its file next to Pi's entry, such as its MCP code. */

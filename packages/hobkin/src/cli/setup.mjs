@@ -5,24 +5,23 @@ import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { loadConfig } from './config.mjs';
-import { piCommand, piEnvironment } from './launcher.mjs';
+import { parseLauncherModels, piCommand, piEnvironment } from './launcher.mjs';
+import { PI_VERSION, piSdkVersion as installedPiSdk } from './pi-installation.mjs';
 import { resolveDataRoot } from './migration/admission.mjs';
 import { loadSchedules } from './schedules.mjs';
 import { inspectTools, TLA2TOOLS } from './proof/tools.mjs';
 
-const PI_PACKAGE = '@earendil-works/pi-coding-agent';
 // `gh` reaches GitHub, and no tool may hold up a report.
 const TIMEOUT_MS = 15000;
 const STATE_WIDTH = 'optional'.length;
 const STEP_LABELS = { ok: 'Next', missing: 'Fix', optional: 'To add' };
 const VERSION = /\d+\.\d+\.\d+\S*/;
 
-const { engines, peerDependencies } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
-const PI_VERSION = peerDependencies[PI_PACKAGE];
+const { engines } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
 const REQUIRED_BUN = engines.bun;
 
-const INSTALL_PI = 'Reinstall Hobkin, or run `bun run bootstrap` in its checkout.';
-const MATCH_PI = `${INSTALL_PI} \`pi update\` moves Pi past that version, so skip it. To run a patched Pi, point \`launcher\` in config.json at it: hobkin's runtime README explains how, under "Start Pi through a launcher".`;
+const INSTALL_PI = 'Open Hobkin setup to choose an existing Pi or install a private copy. In a checkout, run `bun run bootstrap`.';
+const MATCH_PI = `${INSTALL_PI} To use another version, set a \`launcher\` in config.json.`;
 const SIGN_IN = 'Sign in to a provider. While Pi has no model it can use, hobkin\'s window shows Connect a model, with every way in. /login in `pi` is the same sign-in.';
 const GH_USE = 'Work mode uses it for GitHub PRs. A repository on another host works without it, through that host\'s own CLI, with less to read.';
 const INSTALL_QMD = 'Run `bun add -g @tobilu/qmd`. Hobkin finds it the next time it opens, and qmd downloads a 330 MB model the first time it indexes.';
@@ -37,10 +36,10 @@ export const setupGuide = promptPath('setup');
 const run = promisify(execFile);
 const defaultExec = async (command, args, options) => {
   const tool = command === 'qmd' ? qmdCommand() : null;
-  const { stdout } = tool
+  const { stdout, stderr } = tool
     ? await run(tool.file, [...tool.prefix, ...args], { timeout: TIMEOUT_MS, ...options, env: tool.env })
     : await run(command, args, { timeout: TIMEOUT_MS, ...options });
-  return stdout;
+  return options?.env && !stdout.trim() ? stderr : stdout;
 };
 
 const row = state => (name, detail, fix = null) => ({ name, state, detail, fix });
@@ -61,16 +60,6 @@ export const askWith = exec => async (command, args, options) => {
     return { failed: true, absent: error?.code === 'ENOENT', unauthorized };
   }
 };
-
-/** The main chat runs on this copy, and `pi` on the PATH runs everything else, so each can drift from the pin alone. */
-function installedPiSdk() {
-  try {
-    const manifest = new URL('../../package.json', import.meta.resolve(`${PI_PACKAGE}/rpc-entry`));
-    return JSON.parse(readFileSync(manifest, 'utf8')).version;
-  } catch {
-    return null;
-  }
-}
 
 function readHome(root) {
   const home = { config: null, schedules: [], errors: [] };
@@ -97,34 +86,25 @@ const askPi = (ask, launcher, args) => {
   return ask(command, piArgs, { env: piEnvironment(launcher) });
 };
 
-const launcherFix = launcher => `Make \`${launcher.command.join(' ')}\` start Pi ${PI_VERSION}.`;
+const launcherFix = launcher => `Make \`${launcher.command.join(' ')}\` start Pi 1.0 or later with at least one available model.`;
 
-async function piRow(ask, launcher, sdkVersion) {
+async function piRow(ask, launcher, sdkVersion, parsedModels) {
+  if (!launcher && !sdkVersion) return missing('Pi', 'No local Pi installation found.', INSTALL_PI);
   const answer = await askPi(ask, launcher, ['--version']);
-
   if (answer.absent) {
-    const { command } = piCommand(launcher, []);
-    return missing(
-      'Pi',
-      `\`${command}\` is not on your PATH. Checks and work mode start it, so nothing scheduled can run.`,
-      launcher ? launcherFix(launcher) : INSTALL_PI,
-    );
+    if (!launcher) return missing('Pi', 'Could not start the installed Pi.', INSTALL_PI);
+    return missing('Pi', `\`${launcher.command[0]}\` is not on your PATH.`, launcherFix(launcher));
   }
 
   const version = answer.text?.match(VERSION)?.[0];
-  if (version !== PI_VERSION) {
-    const found = version ? `Found ${version}` : 'It did not report a version';
-    return missing('Pi', `${found}. Hobkin pins ${PI_VERSION}.`, launcher ? launcherFix(launcher) : MATCH_PI);
+  const found = version ? `Found ${version}` : 'It did not report a version';
+  if (launcher) {
+    if (!version || Number(version.split('.')[0]) < 1) return missing('Pi', `${found}.`, launcherFix(launcher));
+    if (!(await parsedModels).models?.length) return missing('Pi', `${found}, but the launcher listed no usable models.`, launcherFix(launcher));
+    return ready('Pi', `${version} through ${launcher.command.join(' ')}.`);
   }
-
-  if (!launcher && sdkVersion !== PI_VERSION) {
-    return missing(
-      'Pi',
-      `\`pi\` is ${PI_VERSION}, but the copy the main chat runs on is ${sdkVersion ?? 'missing'}.`,
-      'Run `bun run bootstrap` in the Hobkin checkout, then reopen Hobkin.',
-    );
-  }
-
+  if (version !== PI_VERSION) return missing('Pi', `${found}. Hobkin pins ${PI_VERSION}.`, MATCH_PI);
+  if (sdkVersion !== PI_VERSION) return missing('Pi', `The main chat uses ${sdkVersion}. Hobkin pins ${PI_VERSION}.`, INSTALL_PI);
   return ready('Pi', `${PI_VERSION}, the version Hobkin pins.`);
 }
 
@@ -238,20 +218,11 @@ async function ghRow(ask) {
   return ready('gh', `Signed in. ${GH_USE}`);
 }
 
-/** Pi prints a table, or a paragraph when it has no model, and the paragraph can hold a path with spaces. */
-function listedModels(text = '') {
-  const [header, ...lines] = text.split('\n');
-  if (!/^provider\s+model\b/.test(header)) return [];
-
-  const columns = lines.map(line => line.trim().split(/\s+/));
-  return columns.filter(([, model]) => model).map(([provider, model]) => `${provider}/${model}`);
-}
-
-function modelRow(name, setting, saved, answer, parsedModels = null) {
-  if (answer.absent) return missing(name, 'Cannot tell until Pi is installed.', 'Install Pi first, then run this again.');
+function modelRow(name, setting, saved, { answer, models }, launcher) {
+  if (launcher && !models?.length) return missing(name, 'The Pi command listed no usable models.', launcherFix(launcher));
+  if (answer.absent) return missing(name, 'Cannot check models until Pi is available.', 'Choose a Pi in Hobkin setup, then run this again.');
   if (answer.failed) return missing(name, 'Pi did not list its models.', 'Run `pi --list-models` and read what it says.');
 
-  const models = parsedModels ?? listedModels(answer.text);
   if (!models.length) return missing(name, 'Pi has no model it can use, so Hobkin cannot run one.', SIGN_IN);
   if (!saved) return ready(name, `Pi's default, from ${count(models.length, 'model')} Pi can use.`);
 
@@ -260,7 +231,8 @@ function modelRow(name, setting, saved, answer, parsedModels = null) {
     return missing(
       name,
       `${saved} is saved, but Pi cannot use it.`,
-      `${SIGN_IN} Or set \`${setting}\` in config.json to a model from \`pi --list-models\`.`,
+      launcher ? `Check \`${launcher.command.join(' ')} --list-models\` and choose an available model for \`${setting}\`.`
+        : `${SIGN_IN} Or set \`${setting}\` in config.json to a model from \`pi --list-models\`.`,
     );
   }
 
@@ -322,7 +294,7 @@ const grouped = (rows, group) => rows.map(item => ({ ...item, group }));
 export async function setupChecks(root, {
   exec = defaultExec,
   bunVersion = process.versions.bun,
-  piSdkVersion = installedPiSdk(),
+  piSdkVersion,
   proofTools = inspectTools,
   which = onPath,
   platform = process.platform,
@@ -331,22 +303,23 @@ export async function setupChecks(root, {
   const home = readHome(root);
   const { config } = home;
   const launcher = config?.launcher;
-  const models = askPi(ask, launcher, ['--no-approve', '--list-models']);
+  const sdkVersion = !launcher && piSdkVersion === undefined ? installedPiSdk() : piSdkVersion;
+  const models = launcher || sdkVersion ? askPi(ask, launcher, ['--no-approve', '--list-models']) : Promise.resolve({ absent: true });
   const parsedModels = models.then(answer => ({
     answer,
-    models: answer.absent || answer.failed ? null : listedModels(answer.text),
+    models: answer.absent || answer.failed ? [] : parseLauncherModels(answer.text).map(({ provider, id }) => `${provider}/${id}`),
   }));
 
   const [needed, extras] = await Promise.all([
     Promise.all([
       ...(home.problem ? [homeRow(root, home.problem)] : []),
-      piRow(ask, launcher, piSdkVersion),
+      piRow(ask, launcher, sdkVersion, parsedModels),
       bunRow(bunVersion),
       gitRow(ask, { which, platform }),
       hobkinRow(ask),
       ghRow(ask),
-      parsedModels.then(({ answer, models: list }) => modelRow('Chat model', 'main.model', config?.main.model, answer, list)),
-      parsedModels.then(({ answer, models: list }) => modelRow('Checks model', 'background.model', config?.background.model, answer, list)),
+      parsedModels.then(result => modelRow('Chat model', 'main.model', config?.main.model, result, launcher)),
+      parsedModels.then(result => modelRow('Checks model', 'background.model', config?.background.model, result, launcher)),
       schedulesRow(home),
     ]),
     Promise.all([

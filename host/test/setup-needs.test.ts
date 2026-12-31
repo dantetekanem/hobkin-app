@@ -359,6 +359,18 @@ test('a read that fails or takes too long is said on its row, and the rest still
   assert.equal(byId.qmd!.found, true)
 })
 
+test('a managed Pi with no models explains the command failure without offering personal accounts or package installs', async () => {
+  const problem = 'The command returned no usable models.'
+  const { needs } = await review({
+    models: async () => ({ providers: [], models: [] }),
+    pi: async () => pi({ source: 'configured', launcher: 'custom-launcher pi', matches: false, problem, canInstall: false, packages: [] }),
+    programs: { 'agentic-search': null },
+  })
+  assert.equal(needs.pi!.problem, problem)
+  assert.equal(needs['sign-in']!.fix, null)
+  assert.equal(needs['agentic-search']!.fix, null)
+})
+
 test('no model, an unreadable Claude status or a launcher that did not run is not ready', async () => {
   const { needs } = await review({
     models: async () => ({ providers: [{ id: 'work', name: 'Work', connected: true }], models: [] }),

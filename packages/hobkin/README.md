@@ -56,7 +56,9 @@ The report includes measured time, tokens and the path to a private Downloads fo
 
 ## Start Pi through a launcher
 
-If Pi must start through a wrapper, such as one that sets up credentials or loads required extensions, add `launcher` to `config.json` in Hobkin's home:
+On the Mac, setup checks your saved launcher first. Otherwise it looks for `pi` on your login PATH. If Pi starts through another command, enter it once in setup. It saves the command only after a supported version and usable models are confirmed. It uses that command’s account, not a mix of company and personal accounts. If the check fails, fix the command’s sign-in and check again, or enter a different command. Hobkin won’t install a second Pi to bypass the failure.
+
+You can also add a wrapper that supplies credentials or loads required extensions to `config.json` in Hobkin's home:
 
 ```json
 "launcher": { "command": ["my-pi-launcher", "pi"], "env": { "EXAMPLE_MODE": "1" }, "managedExtensions": true }

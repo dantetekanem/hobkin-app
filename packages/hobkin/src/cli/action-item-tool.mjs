@@ -1,6 +1,5 @@
 import { Type } from 'typebox';
 import { Check } from 'typebox/value';
-import { defineTool } from '@earendil-works/pi-coding-agent';
 import { carryOutAnswer } from './answer.mjs';
 import { findActionDecision, isActionItem, markAlways, openDecisions, settleActionItemById, settleWorkQuestions } from './decisions.mjs';
 import { runLearningCommand } from './learning/commands.mjs';
@@ -375,7 +374,7 @@ export function createActionItemTool(root, handler) {
       all: Type.Optional(Type.Boolean()),
     },
   });
-  return defineTool({
+  return {
     name: 'hobkin_action_items',
     label: 'Manage Action Items',
     description: [
@@ -402,5 +401,5 @@ export function createActionItemTool(root, handler) {
         : await runActionItemRequest(root, request);
       return { content: [{ type: 'text', text: JSON.stringify(details) }], details };
     },
-  });
+  };
 }

@@ -1,6 +1,7 @@
 import { lstatSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { loadPiSdk } from './pi-installation.mjs';
 
 const SELECTION_ENV = 'HOBKIN_PROVIDER_EXTENSIONS';
 
@@ -36,7 +37,7 @@ export async function loadProviderExtensions(modelRuntime, selection, { cwd, age
   const providers = validateProviderExtensions(selection);
   const paths = [...new Set(Object.values(providers).map(installedFile))];
   if (!paths.length) return;
-  const { createAgentSessionServices, SettingsManager, getAgentDir } = await import('@earendil-works/pi-coding-agent');
+  const { createAgentSessionServices, SettingsManager, getAgentDir } = await loadPiSdk();
   const services = await createAgentSessionServices({
     cwd: cwd ?? process.cwd(), agentDir: agentDir ?? getAgentDir(), modelRuntime,
     settingsManager: SettingsManager.inMemory({}),
@@ -61,7 +62,7 @@ export async function loadProviderExtensions(modelRuntime, selection, { cwd, age
 /** Pi CLI calls this factory before model resolution. Forward only the chosen provider registration, not its hooks. */
 export default async function registerSelectedProvider(pi) {
   const selection = validateProviderExtensions(JSON.parse(process.env[SELECTION_ENV] ?? '{}'));
-  const { ModelRuntime } = await import('@earendil-works/pi-coding-agent');
+  const { ModelRuntime } = await loadPiSdk();
   const runtime = await ModelRuntime.create({ allowModelNetwork: false });
   await loadProviderExtensions(runtime, selection);
   for (const provider of Object.keys(selection)) {

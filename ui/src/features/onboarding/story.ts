@@ -187,6 +187,16 @@ export interface Beat {
   ask?: Ask
 }
 
+/** These Pi commands own their models and sign-in. Setup never installs into them. */
+export function externalPi(pi: PiSetup | null): boolean {
+  return pi?.source === 'configured' || pi?.source === 'path'
+}
+
+/** A checked command may arrive before its model catalog reaches this window. */
+export function awaitingPiModels(facts: Facts): boolean {
+  return externalPi(facts.pi) && facts.pi?.matches === true && facts.connected.length === 0
+}
+
 /** What of Pi is missing: Pi itself, the version hobkin runs on, or only some packages. Null when nothing is. */
 export function piNeeds(pi: PiSetup | null): 'pi' | 'version' | 'packages' | null {
   if (!pi) return null
@@ -238,6 +248,10 @@ export interface PiStep {
  * says nothing of Node, and gets the steps it always got.
  */
 export function piSteps(pi: PiSetup): PiStep[] {
+  if (externalPi(pi)) return []
+  if (pi.source === 'missing') {
+    return [{ id: 'pi', kind: 'pi', name: `Pi ${pi.pinned}`, adds: 'A copy just for Hobkin.' }]
+  }
   const missing = piNeeds(pi)
   const needsPi = missing === 'pi' || missing === 'version'
   const packages = pi.packages.filter((entry) => !entry.installed).map((entry): PiStep => ({ id: entry.name, kind: 'package', name: entry.name, adds: entry.adds }))
@@ -248,6 +262,7 @@ export function piSteps(pi: PiSetup): PiStep[] {
 
 /** Pi has to be installed by hand: it is missing, and there is no npm to install it with nor a Node hobkin can install. */
 export function piByHand(pi: PiSetup): boolean {
+  if (externalPi(pi) || pi.source === 'missing') return false
   const missing = piNeeds(pi)
   return (missing === 'pi' || missing === 'version') && !pi.canInstall && !pi.canInstallNode
 }
@@ -271,6 +286,8 @@ function nodeMissing(pi: PiSetup): string {
 function piWords(pi: PiSetup | null): string[] {
   const packagesToo = "I'll add the packages my agents use too."
   const missing = piNeeds(pi)
+  if (externalPi(pi)) return ["I couldn't use the Pi command on this Mac."]
+  if (pi?.source === 'missing') return ["I couldn't find Pi on this Mac. Want me to install a copy just for Hobkin?"]
   // Without npm hobkin says so, and offers its own Node when it can install one, or says what to do when it cannot.
   if (pi?.bunVersion && (missing === 'pi' || missing === 'version')) {
     return [pi.launcher ? "I couldn't start Pi with your saved command." : "I couldn't start the copy of Pi that comes with Hobkin."]
@@ -302,6 +319,7 @@ function piWords(pi: PiSetup | null): string[] {
 function installingWords(pi: PiSetup | null): string {
   if (!pi || !piBlocks(pi)) return 'Adding the packages now.'
 
+  if (pi.source === 'missing') return 'Installing Pi for Hobkin now.'
   const nodeFirst = !pi.canInstall && pi.canInstallNode
   return nodeFirst ? 'Installing Node now, then Pi.' : `Installing Pi ${pi.pinned} now.`
 }
@@ -472,7 +490,7 @@ function wordsOf(id: BeatId, answers: Answers, facts: Facts): Omit<Beat, 'id'> {
       return {
         mood: 'thinking',
         lines: ["I'm checking your AI connection."],
-        ask: { kind: 'go', label: 'Continue' },
+        ask: awaitingPiModels(facts) ? undefined : { kind: 'go', label: 'Continue' },
       }
     case 'launcher':
       return {
@@ -484,7 +502,9 @@ function wordsOf(id: BeatId, answers: Answers, facts: Facts): Omit<Beat, 'id'> {
           type: 'text',
           placeholder: 'The command that starts Pi',
           optional: true,
-          note: facts.pi?.launcher ? "I'll test it before replacing your saved command." : "I'll run it to check Pi and your models before saving.",
+          note: facts.pi?.launcher && facts.pi.source !== 'path'
+            ? "I'll test it before replacing your saved command."
+            : "I'll run it to check Pi and your models before saving.",
         },
       }
     case 'pi':
@@ -593,7 +613,9 @@ function wordsOf(id: BeatId, answers: Answers, facts: Facts): Omit<Beat, 'id'> {
 const beforeSettings = (facts: Facts): BeatId => (asksUsage(facts) ? 'usage' : 'settings')
 
 /** An account Pi already reaches is found. With none, the setup offers its one sign-in. */
-const accounts = (facts: Facts): BeatId => (facts.connected.length > 0 ? 'found' : 'connect')
+const accounts = (facts: Facts): BeatId => (
+  facts.connected.length > 0 ? 'found' : awaitingPiModels(facts) ? 'subscription' : 'connect'
+)
 
 /** Pi when something of it is missing, else the account. */
 const piOrAccounts = (facts: Facts): BeatId => (piNeeds(facts.pi) ? 'pi' : accounts(facts))
@@ -639,7 +661,8 @@ export function skipShows(answers: Answers, facts: Facts): boolean {
  * unfinished, and opens again before these steps.
  */
 export function holdsAt(at: BeatId, facts: Facts): boolean {
-  return at === 'connect' || (at === 'pi' && piBlocks(facts.pi)) || (at === 'subscription' && facts.host === true && !facts.pi)
+  return at === 'connect' || (at === 'pi' && piBlocks(facts.pi)) ||
+    (at === 'subscription' && ((!facts.pi && facts.host === true) || awaitingPiModels(facts)))
 }
 
 /** Projects were picked for code, with a host to hand them to work mode, so hobkin says what it did with them. */
@@ -670,7 +693,7 @@ export function beatAfter(id: BeatId, answers: Answers, facts: Facts): BeatId | 
     case 'launcher':
       if (!facts.pi) return 'subscription'
       if (piBlocks(facts.pi)) return 'pi'
-      return facts.connected.length ? 'connected' : 'connect'
+      return facts.connected.length ? 'connected' : accounts(facts)
     case 'pi':
       return answers.pi === 'installed' ? 'pi-ready' : 'pi-later'
     case 'pi-ready':
@@ -851,7 +874,7 @@ export function tellOn(tale: Tale, event: TaleEvent, answers: Answers, facts: Fa
     }
     case 'on':
       if (tale.line < beat.lines.length - 1) return { ...tale, line: tale.line + 1 }
-      if (tale.at === 'subscription' && facts.host && !facts.pi) return tale
+      if (tale.at === 'subscription' && holdsAt(tale.at, facts)) return tale
       if (beat.ask && beat.ask.kind !== 'go') return tale
       return nextBeat(tale, beat, answers, facts)
     case 'answered':

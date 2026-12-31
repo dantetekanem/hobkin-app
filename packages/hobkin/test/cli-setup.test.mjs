@@ -167,12 +167,38 @@ test('Pi: a launcher starts every Pi, so it is asked and its own copy does not c
   assert.equal(rows.Pi.state, 'ok');
   assert.equal(rows['Chat model'].state, 'ok');
 
-  const other = (await checks(root, { tools: { ...tools, 'my-pi-launcher pi --version': '99.0.0\n' } })).Pi;
-  assert.equal(other.state, 'missing');
-  assert.match(other.fix, /my-pi-launcher pi/);
+  for (const version of ['1.0.0', '99.0.0']) {
+    const other = (await checks(root, { tools: { ...tools, 'my-pi-launcher pi --version': version } })).Pi;
+    assert.equal(other.state, 'ok');
+    assert.ok(other.detail.includes(version));
+  }
+  const old = (await checks(root, { tools: { ...tools, 'my-pi-launcher pi --version': '0.9.0' } })).Pi;
+  assert.equal(old.state, 'missing');
+  assert.match(old.fix, /my-pi-launcher pi/);
+  const empty = (await checks(root, { tools: { ...tools, 'my-pi-launcher pi --no-approve --list-models': 'provider model\n' } })).Pi;
+  assert.equal(empty.state, 'missing');
 
   const gone = (await checks(root, { tools: { ...tools, 'my-pi-launcher pi --version': absent } })).Pi;
   assert.ok(gone.detail.includes('my-pi-launcher'));
+});
+
+test("a company banner is not a model, and an unavailable launcher never suggests personal sign-in", async t => {
+  const root = home(t, { ...startedByLauncher, ...chatUses('openrouter/vendor/model-y') });
+  const inspect = listing => checks(root, { piSdkVersion: null, tools: {
+    'my-pi-launcher pi --version': 'Pi 1.20.2',
+    'my-pi-launcher pi --no-approve --list-models': listing,
+  } });
+  const ready = await inspect('Company managed Pi\n\x1b[1m' + modelTable + '\x1b[0m\nFinished with status 0\n');
+  assert.equal(ready.Pi.state, 'ok');
+  assert.equal(ready['Chat model'].state, 'ok');
+  assert.match(ready['Checks model'].detail, /2 models/);
+  for (const listing of [broken, absent, 'provider model context thinking\nSign in first\n']) {
+    const blocked = await inspect(listing);
+    for (const name of ['Pi', 'Chat model', 'Checks model']) {
+      assert.equal(blocked[name].state, 'missing');
+      assert.match(blocked[name].fix, /my-pi-launcher pi/);
+    }
+  }
 });
 
 test('Bun setup accepts only the runtime pinned in engines', async t => {
@@ -313,7 +339,7 @@ test('models: no credentials, no Pi, or a Pi that cannot list them', async t => 
 
   const noPi = await checks(root, { tools: { 'pi --no-approve --list-models': absent } });
   assert.equal(noPi['Chat model'].state, 'missing');
-  assert.match(noPi['Chat model'].fix, /Install Pi first/);
+  assert.match(noPi['Chat model'].fix, /Hobkin setup/);
 
   const stuck = await checks(root, { tools: { 'pi --no-approve --list-models': broken } });
   assert.equal(stuck['Checks model'].state, 'missing');

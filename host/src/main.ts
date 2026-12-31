@@ -1,5 +1,6 @@
 import 'hobkin/src/cli/bun-runtime.mjs'
-import { statSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
+import { piCliPath } from 'hobkin/src/cli/pi-installation.mjs'
 import { localErrorGroup } from './local-error-group.ts'
 import { CLIENT_PRODUCER_VERSION } from './producer-version.ts'
 import { homedir } from 'node:os'
@@ -11,14 +12,15 @@ import { chooseFolder } from './folder-pick.ts'
 import { openFileInSystem, openHtmlInBrowser, openInSystem } from './open.ts'
 import { watchParent } from './parent-watch.ts'
 import { installPackage, piAgentFolder } from './pi/install.ts'
-import { configLauncher } from './setup-launcher.ts'
+import { DesktopPi, findDesktopPi } from './pi/desktop.ts'
+import { privatePiInstaller, privatePiProject } from './pi/private.ts'
 import { refreshPath } from './pi/login-path.ts'
 import { setupProofTools } from './setup-proof.ts'
 import { openInBrowser } from './signin.ts'
 import { findGh, spawnGh } from './review/gh.ts'
 import { findClaude } from './claude-code/install.ts'
 import { addOwnGh, installGh } from './setup/gh.ts'
-import { ensureCliShims } from './setup/cli-shims.ts'
+import { defaultHobkinMain, defaultPiCli, ensureCliShims } from './setup/cli-shims.ts'
 import { installClaude, installCommandLineTools, installQmd } from './setup/programs.ts'
 import { ProgramSignIns } from './setup/sign-in.ts'
 import { ApplePush, readAppleKey } from './remote/apple-push.ts'
@@ -75,10 +77,14 @@ async function main(args: readonly string[]): Promise<void> {
     console.log('The model is scripted: a message sent here gets a scripted reply, and both stay in the real conversation.')
   }
 
-  // Include Hobkin's own CLI shims and gh so packaged apps and agents work on a fresh Mac without global installs.
+  // Pin runtime lookup to this host's home, including the child processes it starts. Never borrow
+  // a different home's Pi when setup runs on a throwaway Mac or the optional download is absent.
+  const project = privatePiProject(home.root)
+  if (defaultPiCli(defaultHobkinMain()) && !existsSync(project)) delete process.env.HOBKIN_PI_HOME
+  else process.env.HOBKIN_PI_HOME = project
   if (options.live) {
     try {
-      ensureCliShims(home.root)
+      ensureCliShims(home.root, { piCli: null })
     } catch {
       // Non-fatal: continue starting host even if home is read-only.
     }
@@ -110,8 +116,16 @@ async function main(args: readonly string[]): Promise<void> {
     // Installing Pi or a Pi package changes the Mac outside the app: only a live host may, on the user's word in the window.
     ...(options.live
       ? {
-          installPiPackage: (name: string) => installPackage(name, { agentDir: piAgentFolder, launcher: () => configLauncher(home.root) }),
-          refreshPath: () => refreshPath(),
+          desktopPi: new DesktopPi({
+            root: home.root,
+            // A development checkout deliberately tests its pin, never the developer's login command.
+            find: () => options.dev ? null : findDesktopPi(home.root),
+            local: () => !piCliPath() ? null : process.env.HOBKIN_PI_HOME ? 'private' : 'bundled',
+            activate: () => ensureCliShims(home.root, { piCli: piCliPath() }),
+          }),
+          installPi: privatePiInstaller(home.root),
+          installPiPackage: (name: string) => installPackage(name, { agentDir: piAgentFolder }),
+          refreshPath: home.real ? () => refreshPath() : undefined,
           // The first-run setup sets up the TLA+ tools by default, through Hobkin's own proof setup (050-tla-proofs).
           installProofTools: (root: string) => setupProofTools(root),
           // The setup's review installs these and runs their sign-ins on the user's press, so no one needs Terminal.

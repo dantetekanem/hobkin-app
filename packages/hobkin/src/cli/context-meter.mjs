@@ -1,4 +1,5 @@
 import { statSync } from 'node:fs';
+import { loadPiSdk } from './pi-installation.mjs';
 
 // How full an agent's context is (the client's `_specs/083-context-meter`), read the way Pi's footer reads it: the tokens
 // the conversation holds, the model's window, and whether the engine compacts by itself. Each engine's harness reads its
@@ -76,7 +77,7 @@ export function piReading(usage, { auto = null, compaction = null, compacting = 
  */
 export async function piCompactionSettings(cwd, model, agentDir) {
   try {
-    const { SettingsManager } = await import('@earendil-works/pi-coding-agent');
+    const { SettingsManager } = await loadPiSdk();
     return SettingsManager.create(cwd, agentDir || undefined).getCompactionSettings(model ?? undefined);
   } catch {
     return null;

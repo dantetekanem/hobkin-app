@@ -5,19 +5,19 @@ EXTENDS TLAPS
 VARIABLES stage, changed, saved, restarted
 vars == <<stage, changed, saved, restarted>>
 Init == /\ stage = "new" /\ changed = FALSE /\ saved = FALSE /\ restarted = FALSE
-\* code: host/src/setup-launcher.ts:64
+\* code: host/src/setup-launcher.ts:78
 Version == /\ stage = "new" /\ stage' = "supported" /\ UNCHANGED <<changed, saved, restarted>>
-\* code: host/src/setup-launcher.ts:71
+\* code: host/src/setup-launcher.ts:85
 Catalog == /\ stage = "supported" /\ stage' = "listed" /\ UNCHANGED <<changed, saved, restarted>>
-\* code: host/src/setup-launcher.ts:73
+\* code: host/src/setup-launcher.ts:87
 Failed == /\ stage \in {"new", "supported"} /\ stage' = "failed" /\ UNCHANGED <<changed, saved, restarted>>
-\* code: host/src/setup-launcher.ts:60
-Retry == /\ stage = "failed" /\ stage' = "new" /\ changed' = FALSE /\ UNCHANGED <<saved, restarted>>
-\* code: host/src/setup-launcher.ts:92
-Edit == /\ ~saved /\ changed' = TRUE /\ UNCHANGED <<stage, saved, restarted>>
 \* code: host/src/setup-launcher.ts:75
+Retry == /\ stage = "failed" /\ stage' = "new" /\ changed' = FALSE /\ UNCHANGED <<saved, restarted>>
+\* code: host/src/setup-launcher.ts:113
+Edit == /\ ~saved /\ changed' = TRUE /\ UNCHANGED <<stage, saved, restarted>>
+\* code: host/src/setup-launcher.ts:89
 Commit == /\ ~changed /\ stage = "listed" /\ saved' = TRUE /\ UNCHANGED <<stage, changed, restarted>>
-\* code: host/src/setup-launcher.ts:76
+\* code: host/src/setup-launcher.ts:90
 Restart == /\ saved /\ restarted' = TRUE /\ UNCHANGED <<stage, changed, saved>>
 Next == Version \/ Catalog \/ Failed \/ Retry \/ Edit \/ Commit \/ Restart
 Spec == Init /\ [][Next]_vars

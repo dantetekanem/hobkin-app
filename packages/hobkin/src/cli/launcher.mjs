@@ -1,7 +1,5 @@
 import { fileURLToPath } from 'node:url';
-
-// The installed peer exports its bundled RPC entry next to its CLI. Use the same pinned copy as the SDK.
-const piCli = () => fileURLToPath(new URL('./cli.js', import.meta.resolve('@earendil-works/pi-coding-agent/rpc-entry')));
+import { piCliPath, PI_MISSING } from './pi-installation.mjs';
 
 const controls = /[\x00-\x1f\x7f-\x9f]/;
 const plain = value => typeof value === 'string' && value.trim() !== '' && !controls.test(value);
@@ -30,13 +28,47 @@ export function validateLauncher(launcher) {
   if (typeof managedExtensions !== 'boolean') throw Error('launcher.managedExtensions must be true or false');
 }
 
+const SIZE = /^(\d+(?:\.\d+)?)([KkMm])?$/;
+
+function sizeOf(text) {
+  const found = SIZE.exec(text ?? '');
+  if (!found) return null;
+  const unit = found[2]?.toUpperCase();
+  return Math.round(Number(found[1]) * (unit === 'M' ? 1_000_000 : unit === 'K' ? 1000 : 1));
+}
+
+/** Desktop discovery and the CLI check must agree, even when a wrapper prints a banner or Pi prints login instructions. */
+export function parseLauncherModels(text = '') {
+  const lines = text.replace(/\x1b\[[0-9;]*m/g, '').split('\n');
+  const header = lines.findIndex(line => /^\s*provider\s+model(?:\s|$)/.test(line));
+  if (header < 0) return [];
+  const names = lines[header].trim().split(/\s+/);
+  const thinking = names.indexOf('thinking');
+  const context = names.indexOf('context');
+  const models = [];
+  for (const line of lines.slice(header + 1)) {
+    if (!line.trim() && models.length) break;
+    const columns = line.trim().split(/\s+/);
+    const [provider, id] = columns;
+    if (!provider || !id || columns.length < names.length) continue;
+    if (thinking > 1 && !/^(yes|no)$/i.test(columns[thinking] ?? '')) continue;
+    models.push({
+      provider, id,
+      thinks: thinking > 1 && columns[thinking].toLowerCase() === 'yes',
+      contextWindow: context > 1 ? sizeOf(columns[context]) : null,
+    });
+  }
+  return models;
+}
+
 const activityCli = fileURLToPath(new URL('./pi-activity.mjs', import.meta.url));
 
 export function piCommand(launcher, args, { activity = false } = {}) {
   validateLauncher(launcher);
-  return launcher
-    ? { command: launcher.command[0], args: [...launcher.command.slice(1), ...args] }
-    : { command: process.execPath, args: [activity ? activityCli : piCli(), ...args] };
+  if (launcher) return { command: launcher.command[0], args: [...launcher.command.slice(1), ...args] };
+  const cli = piCliPath();
+  if (!cli) throw Error(PI_MISSING);
+  return { command: process.execPath, args: [activity ? activityCli : cli, ...args] };
 }
 
 // A launcher owns Pi's environment, so Hobkin adds only launcher.env and leaves network and telemetry defaults to it.

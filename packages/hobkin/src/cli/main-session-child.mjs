@@ -2,6 +2,7 @@ import { lstatSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
+import { loadPiSdk } from './pi-installation.mjs';
 import { readSessionHeader } from './migration/ownership.mjs';
 import { resolveResourcePolicy } from './resource-policy.mjs';
 import { validateProviderExtensions } from './provider-extensions.mjs';
@@ -130,7 +131,7 @@ export function startMainSessionChild(payload, { startupTimeoutMs = 180000, onFa
  * integrations offer the main conversation come in the environment its parent started it with (065-integration-drops).
  */
 export function runMainSessionChild(channel = process, {
-  loadSdk = () => import('@earendil-works/pi-coding-agent'),
+  loadSdk = loadPiSdk,
   openSession = async (...args) => (await import('./pi-session.mjs')).openConversation(...args),
   env = process.env,
 } = {}) {

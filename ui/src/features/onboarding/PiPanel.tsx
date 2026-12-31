@@ -8,7 +8,7 @@ import { runCommand } from '@/lib/host/index.ts'
 import { spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import { copyText, useCopied } from './copy.ts'
-import { piBlocks, piByHand, piHandWords, piNeeds, piSteps, type PiStep } from './story.ts'
+import { externalPi, piBlocks, piByHand, piHandWords, piNeeds, piSteps, type PiStep } from './story.ts'
 import './story.css'
 
 /** Installs one step through the host, which answers with Pi as it is after. */
@@ -85,10 +85,12 @@ export function PiPanel({ pi, launcherButton, onState, onDone, onBusy, still }: 
   const primary = useRef<HTMLButtonElement | null>(null)
   const running = run.state === 'running'
   const byHand = piByHand(pi)
-  // Something is still missing after a failure, or must be installed by hand: the user may look again, or ask an agent.
+  const external = externalPi(pi)
+  const privateOffer = pi.source === 'missing'
   const stuck = byHand || lastFailure !== null
+  const agentHelp = stuck && !external && !privateOffer
   // Without Pi the story cannot go on, so only the packages can be put off.
-  const mayPutOff = !piBlocks(pi)
+  const mayPutOff = !external && !piBlocks(pi)
 
   useEffect(() => {
     primary.current?.focus({ preventScroll: true })
@@ -100,6 +102,7 @@ export function PiPanel({ pi, launcherButton, onState, onDone, onBusy, still }: 
   }
 
   const install = async (from: number) => {
+    if (external || (privateOffer && !pi.canInstall)) return
     onBusy(true)
     for (let at = from; at < steps.length; at += 1) {
       setRun({ state: 'running', at })
@@ -107,7 +110,15 @@ export function PiPanel({ pi, launcherButton, onState, onDone, onBusy, still }: 
         const step = steps[at]!
         const now = await installStep(step)
         onState(now)
-        if (step.kind !== 'node' && piBlocks(now)) throw Error("I still can't start a compatible version of Pi. Check the installation and try again.")
+        if (step.kind !== 'node' && piBlocks(now)) throw Error(now.problem ?? "I still can't start a compatible version of Pi. Check the installation and try again.")
+        if (privateOffer && piNeeds(now) === 'packages') {
+          // The first press authorized only Pi. Show the packages returned by the host for a fresh decision.
+          setSteps(piSteps(now))
+          setRun({ state: 'idle' })
+          setLastFailure(null)
+          onBusy(false)
+          return
+        }
       } catch (error) {
         fail(at, reasonOf(error))
         onBusy(false)
@@ -126,6 +137,7 @@ export function PiPanel({ pi, launcherButton, onState, onDone, onBusy, still }: 
       if (!piNeeds(now)) return onDone('installed')
       setSteps(piSteps(now))
       setRun({ state: 'idle' })
+      if (externalPi(now)) setLastFailure(null)
     } catch (error) {
       fail(0, reasonOf(error))
     } finally {
@@ -142,13 +154,19 @@ export function PiPanel({ pi, launcherButton, onState, onDone, onBusy, still }: 
 
   return (
     <motion.section
-      aria-label="Install Pi"
+      aria-label={external ? 'Check Pi command' : 'Install Pi'}
       initial={{ opacity: 0, transform: still ? LANDED : 'translateX(-50%) translateY(28px) scale(0.96)' }}
       animate={{ opacity: 1, transform: LANDED, transition: { transform: spring.rise, opacity: tween.enter } }}
       exit={{ opacity: 0, transform: still ? LANDED : 'translateX(-50%) translateY(14px) scale(0.98)', transition: tween.exit }}
       className="tale-glassy tale-glass absolute bottom-[5vh] left-1/2 z-[80] flex w-[min(520px,calc(100vw-48px))] flex-col gap-3 rounded-3xl p-4"
     >
-      <ul className="flex flex-col gap-0.5">
+      {external ? (
+        <div className="flex flex-col gap-2 px-2">
+          <p role="status" className="text-[13px] leading-relaxed">{pi.problem ?? 'Check your Pi command and look again.'}</p>
+          <code className="scroll-quiet overflow-x-auto rounded-xl bg-code-bg px-3 py-1.5 font-mono text-[12px] whitespace-pre text-code-text select-text">{pi.launcher}</code>
+        </div>
+      ) : null}
+      {!external && steps.length > 0 ? <ul className="flex flex-col gap-0.5">
         {steps.map((step, index) => {
           const mark = markOf(index)
           return (
@@ -166,7 +184,7 @@ export function PiPanel({ pi, launcherButton, onState, onDone, onBusy, still }: 
             </li>
           )
         })}
-      </ul>
+      </ul> : null}
 
       {byHand ? (
         <div className="flex flex-col gap-2 px-2">
@@ -192,7 +210,7 @@ export function PiPanel({ pi, launcherButton, onState, onDone, onBusy, still }: 
         </p>
       ) : null}
 
-      {stuck ? (
+      {agentHelp ? (
         <div className="flex items-center gap-3 px-2">
           <p className="min-w-0 flex-1 text-[12.5px] leading-snug text-muted-foreground">A coding agent can do this for you. Give it this prompt, then press Look again.</p>
           <Button variant="outline" size="sm" className="px-3" data-setup-mac-pi-control="prompt" onClick={() => copyText(agentPrompt(pi, lastFailure), copiedPrompt)}>
@@ -209,18 +227,18 @@ export function PiPanel({ pi, launcherButton, onState, onDone, onBusy, still }: 
             Not now
           </Button>
         ) : null}
-        {stuck && !byHand ? (
+        {stuck && !byHand && !external ? (
           <Button variant="outline" size="lg" className="px-3.5" data-setup-mac-pi-control="look-again" disabled={running || checking} onClick={() => void lookAgain()}>
             {checking ? 'Looking' : 'Look again'}
           </Button>
         ) : null}
-        {byHand ? (
+        {byHand || external ? (
           <Button ref={primary} size="lg" className="min-w-[132px] px-4 text-[14px]" data-setup-mac-pi-control="look-again" disabled={checking} onClick={() => void lookAgain()}>
             {checking ? 'Looking' : 'Look again'}
           </Button>
         ) : (
           <Button ref={primary} size="lg" className="min-w-[132px] px-4 text-[14px]" data-setup-mac-pi-control={run.state === 'failed' ? 'retry' : 'install'} disabled={running || checking} onClick={() => void install(run.state === 'failed' ? run.at : 0)}>
-            {running ? 'Installing' : run.state === 'failed' ? 'Try again' : 'Install'}
+            {running ? 'Installing' : run.state === 'failed' ? 'Try again' : privateOffer ? 'Install Pi for Hobkin' : 'Install'}
           </Button>
         )}
       </div>

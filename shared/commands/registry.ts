@@ -791,13 +791,13 @@ export const COMMANDS = {
     ),
   },
   'setup.pi': {
-    description: "Read whether Pi is installed on this Mac at the version Hobkin runs on, whether npm is there to install it, and which of the Pi packages Hobkin's agents use Pi has. It only reads.",
+    description: "Check Pi on this Mac. Setup reuses a verified Pi command and its models before offering a private installation. It never installs anything from this check.",
     runs: 'host',
     args: nothing,
   },
   'setup.needs': {
     description:
-      "Read everything Hobkin needs on this Mac, for the setup's review: Node, Pi and a model sign-in to run; git and gh for code work; Pi's packages, the TLA+ tools, agentic-search and, while its agents are on, Claude Code; and optional Hex dictation and qmd memory search. Each says what needs it, whether it was found, its version, and how to fix it. It only reads. Only the authenticated github.com account check reaches the network. With only: 'gh', check just GitHub CLI and that account.",
+      "Read everything Hobkin needs on this Mac, for the setup's review: Bun, Pi and a model sign-in to run; git and gh for code work; Pi's packages, the TLA+ tools, agentic-search and, while its agents are on, Claude Code; and optional Hex dictation and qmd memory search. Each says what needs it, whether it was found, its version, and how to fix it. It does not install anything. Pi commands and the authenticated github.com account check may reach the network. With only: 'gh', check just GitHub CLI and that account.",
     runs: 'host',
     args: Type.Object({ only: Type.Optional(Type.Literal('gh')) }, { additionalProperties: false }),
   },
@@ -860,7 +860,7 @@ export const COMMANDS = {
     args: Type.Object({ folder: words(1024), projects: Type.Array(absolutePath, { maxItems: PROJECTS_MAX }) }, { additionalProperties: false }),
   },
   'setup.install-pi': {
-    description: 'Install the Pi version Hobkin runs on, globally on this Mac, with npm. Answers with Pi as it is after.',
+    description: 'Install the pinned Pi privately for Hobkin if no existing Pi was found. Answers with Pi as it is after.',
     runs: 'host',
     args: nothing,
     outside: true,

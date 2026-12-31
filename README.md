@@ -6,7 +6,7 @@ Your coding agent waits for you. Hobkin doesn't. It's a Mac app that runs on top
 
 You talk to Hobkin on the left side of the window. The right side shows its work: the projects it's moving forward, the changes waiting for your review, the reports it wrote while you were away, and anything it wants to show you. One Hobkin hands work to many agents, and you can watch each of them at work.
 
-Hobkin's main chat runs on the [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) coding agent using your OpenAI (ChatGPT) subscription or an API key. Its other agents (Work, delegated jobs, and routines) can also run on Claude Code or Antigravity once you turn them on in Settings. Everything it keeps lives in one folder on your Mac, `~/.hobkin`.
+Hobkin's main chat runs on the [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) coding agent using the models available to your Pi, a ChatGPT subscription or an API key. Its other agents (Work, delegated jobs, and routines) can also run on Claude Code or Antigravity once you turn them on in Settings. Everything it keeps lives in one folder on your Mac, `~/.hobkin`.
 
 Hobkin requires an Apple silicon Mac running macOS 14 or newer. New builds and updates are not available for Intel Macs, Windows or Linux.
 
@@ -19,7 +19,7 @@ Hobkin requires an Apple silicon Mac running macOS 14 or newer. New builds and u
 Open the `.dmg`, drag **Hobkin** into **Applications**, and launch it.
 
 **What you need:**
-- **Main chat (required):** an OpenAI (ChatGPT) subscription or an API key. Hobkin bundles Bun and Pi, so you don't need Node or a separate Pi install.
+- **Main chat (required):** Pi with access to a model. The download above includes Pi. New installers built from this branch leave Pi out by default. Setup checks your saved command first, then looks for `pi` on your PATH. If neither is available, enter a custom command or install Pi just for Hobkin. Bun is included; you don't need a global Pi or Node installation.
 - **Other agents (optional):** Claude Code (`claude`) or Antigravity (`agy`) CLI installed on your Mac. Turn either one on in **Settings › Models & Providers › Agent providers** to run Work, delegated jobs, or routines on it while the main chat stays on Pi.
 
 ### Build from source
@@ -69,7 +69,7 @@ Or do it yourself:
 
    The first start builds the Mac shell, which takes a few minutes.
 
-4. Follow the setup. Hobkin includes Pi and runs it with Bun; you don't need Node or a global Pi installation. The setup screen lists any additional tools and Pi packages you can install. The TLA+ tools set themselves up in the background. Then you connect a model: an OpenAI (ChatGPT) subscription or an API key. Hobkin picks its first models from that account, and Settings changes them. Settings › Check this Mac runs the same check at any time.
+4. Follow the setup. The development checkout includes Pi and runs it with Bun; you don't need Node or a global Pi installation. The setup screen lists any additional tools and Pi packages you can install. The TLA+ tools set themselves up in the background. Then you connect a model: an OpenAI (ChatGPT) subscription or an API key. Hobkin picks its first models from that account, and Settings changes them. Settings › Check this Mac runs the same check at any time.
 
 ### Rehearse installation on a test Mac
 

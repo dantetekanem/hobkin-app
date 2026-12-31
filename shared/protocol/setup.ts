@@ -37,7 +37,11 @@ export const piVersionPasses = (version: string | null): boolean => {
 
 /** Pi on this Mac. Checks, agents and work mode start the `pi` program, so they need it installed. */
 export interface PiSetup {
-  /** Present when the host supplies both Bun and Pi. Older hosts report their external Node installation. */
+  /** Desktop setup checks a saved command, then pi on PATH before a Hobkin-only copy. */
+  source?: 'configured' | 'path' | 'private' | 'bundled' | 'missing'
+  /** Safe to display. A command which cannot start or list models never authorizes a fallback. */
+  problem?: string
+  /** The Bun the host supplies. Older hosts report their external Node installation. */
   bunVersion?: string
   /** A `pi` program was found. */
   installed: boolean
@@ -47,9 +51,9 @@ export interface PiSetup {
   pinned: string
   /** The installed Pi is one hobkin runs on: any Pi from `PI_MIN_MAJOR` on (`piVersionPasses`), not only the pinned one. */
   matches: boolean
-  /** npm was found, so the window can install Pi. When false the user runs `installCommand` themselves. */
+  /** The window can install Pi for Hobkin. Older hosts install with npm. */
   canInstall: boolean
-  /** The command that installs the pinned Pi, for a person to read or run. */
+  /** How to set up or check Pi, for a person to read. */
   installCommand: string
   /** The packages hobkin's agents use. All `installed: false` while Pi itself is missing. */
   packages: PiPackageState[]

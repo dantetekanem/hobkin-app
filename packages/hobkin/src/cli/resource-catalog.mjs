@@ -1,6 +1,7 @@
 import { closeSync, existsSync, lstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { loadPiSdk } from './pi-installation.mjs';
 import { LEFT_OUT_OF_THE_MAIN_CHAT } from './pi-extensions.mjs';
 import { SELECTION_KINDS } from './resource-policy.mjs';
 
@@ -124,7 +125,7 @@ export async function buildCatalog({ agentDir, root, cwd } = {}) {
     throw Error('The resource catalog needs the Pi folder it reads named as an absolute path, so it never falls back to ~/.pi/agent.');
   }
   if (cwd !== undefined && (typeof cwd !== 'string' || !isAbsolute(cwd))) throw Error('A run folder for the resource catalog must be absolute.');
-  const { DefaultPackageManager, SettingsManager, loadProjectContextFiles, loadSkills } = await import('@earendil-works/pi-coding-agent');
+  const { DefaultPackageManager, SettingsManager, loadProjectContextFiles, loadSkills } = await loadPiSdk();
   // An untrusted folder: Pi reads nothing of a folder's .pi, neither its settings nor its packages, extensions or skills.
   const settingsManager = SettingsManager.create(agentDir, agentDir, { projectTrusted: false });
   const manager = new DefaultPackageManager({ cwd: agentDir, agentDir, settingsManager, builtinExtensions: Object.keys(BUILT_INS) });

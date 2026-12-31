@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { pickFirstModels, pickPiDefault } from '#shared/tiers/first-models.ts'
-import { LauncherModels, parseLauncherModels, type Launcher, type LauncherRun } from '../src/launcher-models.ts'
+import { LauncherModels, launcherDefaults, parseLauncherModels, type Launcher, type LauncherRun } from '../src/launcher-models.ts'
 
 const TABLE = [
   'provider   model            context  max-out  thinking  images',
@@ -35,6 +35,11 @@ test('the table Pi prints is read into models, thinking or not, with their conte
   assert.deepEqual(parseLauncherModels(''), [])
 })
 
+test('a company banner and footer around the model table are not models', () => {
+  assert.deepEqual(parseLauncherModels('Starting managed Pi…\n\x1b[1m' + TABLE + '\x1b[0m\nFinished with status 0\n'), parseLauncherModels(TABLE))
+  assert.deepEqual(parseLauncherModels('provider model context thinking\nSign in first'), [])
+})
+
 test('a launcher is asked for its models through its own command and environment, and they make one connected account named by the command', async () => {
   const calls: { file: string; args: string[]; env: NodeJS.ProcessEnv }[] = []
   const models = new LauncherModels({ launcher: () => LAUNCHER, run: fakeRun(TABLE, calls) })
@@ -53,6 +58,18 @@ test('a model that thinks offers every level, max too, and one that does not off
   assert.deepEqual(by('deep-1')?.thinking, ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
   assert.deepEqual(by('plain.model-2')?.thinking.at(-1), 'max')
   assert.deepEqual(by('quick-1')?.thinking, ['off'])
+})
+
+test('the active launcher model wins even with duplicate ids and never mutates the shared listing', async () => {
+  const { account, models } = (await new LauncherModels({ launcher: () => LAUNCHER, run: fakeRun(TABLE) }).list())!
+  const listing = { providers: [account], models: [...models, { ...models[0]!, provider: 'other' }] }
+  const before = structuredClone(listing)
+  const active = { provider: 'other', id: 'deep-1', name: 'Active', reasoning: false }
+  const choice = pickFirstModels(await launcherDefaults(listing, active))
+  assert.equal(choice?.lead.model, 'other/deep-1')
+  assert.equal(choice?.lead.effort, 'off')
+  assert.equal(await launcherDefaults(listing, { ...active, provider: 'unlisted' }), listing)
+  assert.deepEqual(listing, before)
 })
 
 test('the answer is kept five minutes, then asked again', async () => {

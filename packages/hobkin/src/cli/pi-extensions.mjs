@@ -1,5 +1,6 @@
 import { isAbsolute, sep } from 'node:path';
 import { lstatSync, readFileSync } from 'node:fs';
+import { loadPiSdk } from './pi-installation.mjs';
 import { resolveResourcePolicy } from './resource-policy.mjs';
 import { fileURLToPath } from 'node:url';
 import { ownedRoleTools } from './owned-agent-extension.mjs';
@@ -32,7 +33,7 @@ const outwardGuardExtension = fileURLToPath(new URL('./outward-guard-extension.m
 
 /** What Pi would load in this folder, without the extensions Hobkin leaves out. Nothing is loaded or installed to find out. */
 export async function extensionPaths(cwd, { agentDir, builtIns = PI_BUILT_INS, leaveOut = [] } = {}) {
-  const { DefaultPackageManager, SettingsManager, getAgentDir } = await import('@earendil-works/pi-coding-agent');
+  const { DefaultPackageManager, SettingsManager, getAgentDir } = await loadPiSdk();
   const directory = agentDir ?? getAgentDir();
   const settingsManager = SettingsManager.create(cwd, directory);
   const manager = new DefaultPackageManager({ cwd, agentDir: directory, settingsManager, builtinExtensions: builtIns });

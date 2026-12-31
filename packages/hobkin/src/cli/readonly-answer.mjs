@@ -1,4 +1,5 @@
 import { homedir, userInfo } from 'node:os';
+import { loadPiSdk } from './pi-installation.mjs';
 
 const OPUS = 'claude-opus-5-6';
 // Claude Code 2.1.354 reports these bundled components even in --safe-mode with no tools.
@@ -15,7 +16,7 @@ const TIMEOUT_MS = 120_000;
 const nonempty = value => typeof value === 'string' && value.trim().length > 0;
 
 async function piRuntime(options) {
-  const { ModelRuntime } = await import('@earendil-works/pi-coding-agent');
+  const { ModelRuntime } = await loadPiSdk();
   options.signal.throwIfAborted();
   return ModelRuntime.create(options);
 }

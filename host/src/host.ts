@@ -144,8 +144,8 @@ import { checkCatalog, compareProfiles } from './model-profiles.ts'
 import { whyNotUsable } from './main-model.ts'
 import { folderPickHandlers } from './folder-pick.ts'
 import { openableUrl } from './open.ts'
-import { LauncherModels, withLauncher, type Launcher } from './launcher-models.ts'
-import { piModelAccess, type LiveModelAccess, type ModelAccess } from './model-access.ts'
+import { DesktopPi } from './pi/desktop.ts'
+import type { LiveModelAccess, ModelAccess } from './model-access.ts'
 import { HomeOwner } from './owner.ts'
 import { Questions, filedDetails } from './questions.ts'
 import { scriptedModelAccess } from './scripted-access.ts'
@@ -295,6 +295,8 @@ export interface HostOptions {
   antigravityStatus?: () => Promise<AntigravityStatus>
   /** What the host finds of Pi for the first-run setup (025-onboarding). The real lookup runs `pi` when not given. */
   piSetup?: () => Promise<PiSetup>
+  /** Only the desktop entry enables automatic discovery on this Mac's login PATH. */
+  desktopPi?: DesktopPi
   /**
    * Install the pinned Pi, and one of Hobkin's Pi packages by name. They change the Mac outside the app, so a host
    * refuses without them, and only the entry (`main.ts`) passes the real ones, for a live host.
@@ -508,25 +510,12 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     },
   })
 
-  // Every way to reach a model is Pi's: its own runtime for a live host, a scripted set of its providers otherwise.
-  // A launcher the home's config names is another account, asked for its models (see `launcher-models.ts`). Only Pi's own access gets it.
-  const launcherModels = new LauncherModels({ launcher: async () => (await import('hobkin/src/cli/config.mjs')).loadConfig(root).launcher as Launcher | undefined })
-  const access = retryableAccess(() =>
-    options.access
-      ? options.access()
-      : live
-        ? (async () => {
-            const { loadConfig } = await import('hobkin/src/cli/config.mjs')
-            let config
-            try {
-              config = loadConfig(root)
-            } catch (error) {
-              if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-            }
-            const pi = await piModelAccess({}, config?.launcher ? undefined : config?.providerExtensions, !config?.launcher)
-            return withLauncher(pi, launcherModels)
-          })()
-        : scriptedModelAccess())
+  // Never open a personal SDK before the desktop has checked for a launcher. An empty catalog is
+  // temporary: the same host must see the user's installation or command without a restart.
+  const desktopPi = live && !options.access
+    ? options.desktopPi ?? new DesktopPi({ root, find: () => null, local: () => 'bundled' })
+    : null
+  const access = desktopPi ? () => desktopPi.access() : retryableAccess(options.access ?? (() => scriptedModelAccess()))
 
   // Hobkin reaches the app through one tool, which runs the same commands a click does (`013-hobkin-access`).
   // What Hobkin's own agent asks of the reviews takes its turn in a repository's line and counts toward the day's
@@ -1405,7 +1394,13 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     readStored: () => voiceSettings.readRaw(),
   })
   const audioNotes = new AudioNotes(() => hobkin().runtime.directory)
-  const readPi = options.piSetup ?? (() => bundledPiSetup(live ? { launcher: () => configLauncher(root) } : {}))
+  const readPi = options.piSetup ?? (async () => {
+    if (!desktopPi) return bundledPiSetup(live ? { launcher: () => configLauncher(root) } : {})
+    const status = await desktopPi.read()
+    // Publish the admitted account before setup advances. The launcher shares its verified model listing.
+    if (status.launcher || (status.matches && !signIn.models?.providers.length)) await signIn.refresh()
+    return status
+  })
   // The images attached to an agent's or a durable Hobkin's message go with it as Pi takes them.
   const imagesForAgents = agentImages(attachments, hobkin, () => owner.imageOnlyText)
   // The CLI and the window validate the same model choices and close the same external sessions.
@@ -1728,8 +1723,14 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     ...piSetupHandlers({
       live,
       read: readPi,
-      installPi: options.installPi ?? refuseInstall,
-      installPackage: options.installPiPackage ?? refuseInstall,
+      installPi: async () => {
+        await desktopPi?.requireMissing()
+        await (options.installPi ?? refuseInstall)()
+      },
+      installPackage: async name => {
+        await desktopPi?.requireLocal()
+        await (options.installPiPackage ?? refuseInstall)(name)
+      },
       installNode: options.installNode,
       refreshPath: options.refreshPath,
     }),
@@ -1766,11 +1767,13 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     // A work computer's launcher, asked for and kept in the config (025-onboarding), then the main conversation starts behind it.
     'setup.launcher': async ({ command, replace }) => {
       if (!live) throw new Unavailable('This is the scripted development host, so no launcher is kept. Start the host with --live to use one.')
-      await useLauncher(command, { ...(await configDeps(root)), restart: () => {
+      const expected = desktopPi ? await desktopPi.replacement(replace) : replace
+      await useLauncher(command, { ...(await configDeps(root)), restart: verified => {
+        desktopPi?.use(verified)
         setupOwnerStarted = true
         return owner.restart()
-      } }, replace)
-      await signIn.refresh()
+      } }, expected)
+      if (!desktopPi) await signIn.refresh()
       return readPi()
     },
     ...projectsHandlers(),

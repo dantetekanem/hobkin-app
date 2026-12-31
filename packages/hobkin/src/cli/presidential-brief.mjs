@@ -1,6 +1,5 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { stripFrontmatter } from '@earendil-works/pi-coding-agent';
 import { readVersioned } from './file-version.mjs';
 
 const guidanceFile = fileURLToPath(new URL('../prompts/human-facing-brief.md', import.meta.url));
@@ -14,4 +13,4 @@ const fileCache = new Map();
 export const presidentialBrief = () => readVersioned(fileCache, guidanceFile, () => readFileSync(guidanceFile, 'utf8').trim(), 4);
 
 /** The whole brief, which `hobkin guide brief` prints: the odds, the shapes and the worked examples. */
-export const wholeBrief = () => readVersioned(fileCache, skillFile, () => stripFrontmatter(readFileSync(skillFile, 'utf8')).trim(), 4);
+export const wholeBrief = () => readVersioned(fileCache, skillFile, () => readFileSync(skillFile, 'utf8').replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '').trim(), 4);

@@ -2,15 +2,15 @@ import { closeSync, existsSync, lstatSync, openSync, readSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { clampThinkingLevel } from '@earendil-works/pi-ai';
-import { createAgentSession, createExtensionRuntime, ModelRuntime, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
+import { loadPiSdk } from '../pi-installation.mjs';
 import { TEST_CHAT, isChatKind, PACKET } from './profile-wire.mjs';
 import { MOST_RESULT_CHARS } from './protocol.mjs';
 import { workspaceTools } from './profile-tools.mjs';
 import { runProjectCommand } from './project-runner.mjs';
 
 // No models.json overrides, virtual routes, extensions or project resource resolution. Only worker-owned credentials for a built-in provider.
-const runtimeOf = () => ModelRuntime.create({ modelsPath: null, allowModelNetwork: false });
+const runtimeOf = ({ ModelRuntime }) => ModelRuntime.create({ modelsPath: null, allowModelNetwork: false });
 function exactModel(runtime, name, effort) {
   const split = name.indexOf('/');
   const model = runtime.getPhysicalModel(name.slice(0, split), name.slice(split + 1));
@@ -21,11 +21,12 @@ function exactModel(runtime, name, effort) {
   return model;
 }
 export async function checkProfileModel(model, effort) {
-  exactModel(await runtimeOf(), model, effort);
+  const sdk = await loadPiSdk();
+  exactModel(await runtimeOf(sdk), model, effort);
   return true;
 }
 
-const resources = system => ({
+const resources = (system, { createExtensionRuntime }) => ({
   getExtensions: () => ({ extensions: [], errors: [], runtime: createExtensionRuntime() }),
   getSkills: () => ({ skills: [], diagnostics: [] }), getPrompts: () => ({ prompts: [], diagnostics: [] }), getThemes: () => ({ themes: [], diagnostics: [] }),
   getAgentsFiles: () => ({ agentsFiles: [] }), getSystemPrompt: () => system, getSystemPromptSource: () => undefined,
@@ -67,7 +68,7 @@ function readFirstLine(file) {
   }
 }
 
-function sessionFor(file, cwd, continuation, previousId) {
+function sessionFor(file, cwd, continuation, previousId, { SessionManager }) {
   if (continuation) {
     const info = lstatSync(file, { throwIfNoEntry: false });
     if (!previousId || !info?.isFile() || !info.size || info.nlink !== 1) throw Error('The preceding worker session is unavailable; no replacement was started.');
@@ -96,9 +97,10 @@ function testReceipt(argv, result) {
 
 /** Real Pi history and model execution, never an arbitrary configured command. Only the current turn's user text is prompted. */
 export async function runProfileSession({ cwd, workspace, job, brief, sessionFile, previousSessionId, modelRuntime, signal, authorizePrompt }, runTest = runProjectCommand) {
-  const sessionManager = sessionFor(sessionFile, cwd, isChatKind(job.profile.kind) && job.profile.turn > 1, previousSessionId);
+  const sdk = await loadPiSdk();
+  const sessionManager = sessionFor(sessionFile, cwd, isChatKind(job.profile.kind) && job.profile.turn > 1, previousSessionId, sdk);
   const { system, writable } = await setupOf(workspace, job);
-  const runtime = modelRuntime ?? await runtimeOf();
+  const runtime = modelRuntime ?? await runtimeOf(sdk);
   const model = exactModel(runtime, job.model, job.effort);
   const customTools = workspaceTools(workspace, cwd, writable);
   const receipts = [];
@@ -122,10 +124,10 @@ export async function runProfileSession({ cwd, workspace, job, brief, sessionFil
     },
   });
   const names = customTools.map(tool => tool.name);
-  const { session } = await createAgentSession({
+  const { session } = await sdk.createAgentSession({
     cwd, agentDir: dirname(sessionFile), sessionManager,
-    resourceLoader: resources(system),
-    settingsManager: SettingsManager.inMemory({ cacheWarming: 'off', retry: { enabled: false } }),
+    resourceLoader: resources(system, sdk),
+    settingsManager: sdk.SettingsManager.inMemory({ cacheWarming: 'off', retry: { enabled: false } }),
     tools: names, noTools: 'all', customTools,
     model, modelRuntime: runtime, thinkingLevel: job.effort,
   });

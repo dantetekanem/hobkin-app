@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:f
 import { join } from 'node:path';
 import { inflateSync } from 'node:zlib';
 import { getNativeClipboard } from '@earendil-works/pi-tui';
+import { loadPiSdk } from './pi-installation.mjs';
 
 export const MAX_IMAGES = 4;
 export const MAX_PASTE_BYTES = 64 * 1024 * 1024;
@@ -163,7 +164,7 @@ export class PastedImages {
     const mimeType = imageType(bytes);
     if (!mimeType) return UNSUPPORTED;
 
-    const { resizeImage } = await import('@earendil-works/pi-coding-agent');
+    const { resizeImage } = await loadPiSdk();
     const sendable = await resizeImage(bytes, mimeType, SEND_LIMITS);
     if (!sendable) return UNSHRINKABLE;
 

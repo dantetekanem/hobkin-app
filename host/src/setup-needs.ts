@@ -157,7 +157,7 @@ const found = (need: Need, version: string | null = null): SetupNeed => ({
   fix: null,
 })
 
-const missing = (need: Need, problem: string, fix: SetupFix, version: string | null = null): SetupNeed => ({
+const missing = (need: Need, problem: string, fix: SetupFix | null, version: string | null = null): SetupNeed => ({
   ...need,
   found: false,
   version,
@@ -268,6 +268,7 @@ function piNeed(pi: PiSetup | null): SetupNeed {
   const need = pi.launcher ? { ...PI, name: `Pi through ${pi.launcher}` } : PI
   const fix = piFix(pi)
 
+  if (pi.problem) return missing(need, pi.problem, null, pi.version)
   if (!pi.installed) return missing(need, pi.launcher ? 'Launcher did not report a Pi version' : 'Not installed', fix)
   if (!pi.matches) return missing(need, pi.version ? `Needs ${PI_MIN_MAJOR}.0 or newer` : 'Did not say its version', fix, pi.version)
   return found(need, pi.version)
@@ -292,7 +293,9 @@ function packageNeeds(pi: PiSetup | null): SetupNeed[] {
   })
 }
 
-function signInNeed(models: ModelsState | null): SetupNeed {
+function signInNeed(models: ModelsState | null, pi: PiSetup | null): SetupNeed {
+  if (pi?.source === 'missing') return missing(SIGN_IN, 'Set up Pi first', null)
+  if (pi?.launcher && (!pi.matches || !hasUsableModel(models))) return missing(SIGN_IN, 'The Pi command manages sign-in', null)
   if (!models) return missing(SIGN_IN, NO_ANSWER, SIGN_IN_FIX)
   if (!hasUsableModel(models)) return missing(SIGN_IN, 'No usable model was found', SIGN_IN_FIX)
   return found(SIGN_IN)
@@ -330,7 +333,7 @@ function tlaNeed(tools: ProofTools | null, supportsTlaps: boolean): SetupNeed {
 }
 
 /** A program that was asked its version: found when it answered, and otherwise fixed by `fix`. */
-function programNeed(need: Need, said: Asked, fix: SetupFix | (() => SetupFix)): SetupNeed {
+function programNeed(need: Need, said: Asked, fix: SetupFix | null | (() => SetupFix)): SetupNeed {
   if (said.failed) return missing(need, said.absent ? 'Not installed' : 'Did not run', typeof fix === 'function' ? fix() : fix)
   return found(need, versionOf(said))
 }
@@ -393,13 +396,13 @@ export async function readSetupNeeds({
   const needs = [
     pi?.bunVersion ? found({ id: 'bun', group: 'run', name: 'Bun', neededBy: 'Hobkin and Pi run on it' }, pi.bunVersion) : nodeNeed(pi, lines),
     piNeed(pi),
-    signInNeed(models),
+    signInNeed(models, pi),
     git,
     gh,
     ...packageNeeds(pi),
     tlaNeed(tools, platform === 'darwin' && arch === 'arm64'),
     // Pi keeps the program in its own folder with its package, where Change Review looks for it.
-    programNeed(SEARCH, search, packageFix(pi, 'pi-agentic-search')),
+    programNeed(SEARCH, search, pi?.launcher ? null : packageFix(pi, 'pi-agentic-search')),
     ...claudeNeeds(claude, presses),
     ...antigravityNeeds(antigravity),
     ...(read.hex ? [hexNeed(hex ?? 'unchecked')] : []),

@@ -75,14 +75,14 @@ test('a new home, which has no config yet, keeps the launcher: the step makes it
     const run: LauncherRun = home(TABLE).deps.run!
     let restarts = 0
 
-    const launcher = await useLauncher('devx pi', { ...(await configDeps(root)), run, restart: async () => void restarts++ })
+    const launcher = await useLauncher('custom-launcher pi', { ...(await configDeps(root)), run, restart: async () => void restarts++ })
 
-    assert.deepEqual(launcher, { command: ['devx', 'pi'] })
+    assert.deepEqual(launcher, { command: ['custom-launcher', 'pi'] })
     const config = JSON.parse(readFileSync(file, 'utf8')) as { version: number; main: { cwd: string }; launcher: unknown }
-    assert.deepEqual(config.launcher, { command: ['devx', 'pi'] })
+    assert.deepEqual(config.launcher, { command: ['custom-launcher', 'pi'] })
     assert.equal(config.version, 2)
     assert.equal(config.main.cwd, root, 'the main agent works in the home until the user points it somewhere, as in a home the host opened')
-    assert.deepEqual(await configLauncher(root), { command: ['devx', 'pi'] })
+    assert.deepEqual(await configLauncher(root), { command: ['custom-launcher', 'pi'] })
     assert.equal(restarts, 1)
   } finally {
     rmSync(root, { recursive: true, force: true })
@@ -96,10 +96,10 @@ test('a home that has its config keeps everything in it when the launcher is add
     const before = initialize(root, { cwd: '/Users/someone/work', now: '2026-11-01T10:00:00.000Z' })
     const run: LauncherRun = home(TABLE).deps.run!
 
-    await useLauncher('devx pi', { ...(await configDeps(root)), run, restart: async () => {} })
+    await useLauncher('custom-launcher pi', { ...(await configDeps(root)), run, restart: async () => {} })
 
     const config = JSON.parse(readFileSync(join(root, 'config.json'), 'utf8')) as Record<string, unknown>
-    assert.deepEqual(config, { ...before, launcher: { command: ['devx', 'pi'] } })
+    assert.deepEqual(config, { ...before, launcher: { command: ['custom-launcher', 'pi'] } })
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -119,9 +119,9 @@ test('a concurrent Dream source opt-out survives launcher setup', async () => {
       setDream(root, { sources: { privateMemories: false } })
       return { text: TABLE }
     }
-    await useLauncher('devx pi', { ...(await configDeps(root)), run, restart: async () => {} })
+    await useLauncher('custom-launcher pi', { ...(await configDeps(root)), run, restart: async () => {} })
     assert.equal(readDream(root).settings.sources.privateMemories, false)
-    assert.deepEqual(await configLauncher(root), { command: ['devx', 'pi'] })
+    assert.deepEqual(await configLauncher(root), { command: ['custom-launcher', 'pi'] })
     assert.throws(() => updateConfig(root, current => {
       setDream(root, { sources: { privateMemories: true } })
       return current

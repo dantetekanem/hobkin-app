@@ -3,6 +3,7 @@
  *
  *   bun scripts/package/build.ts --chip aarch64 --commit <sha> [--work <folder, dist/build.noindex by default>]
  *
+ * HOBKIN_BUNDLE_PI=1 opts into carrying Pi's coding agent and CLI in the app. By default both are absent.
  * From the environment, never printed:
  *   APPLE_SIGNING_IDENTITY        "Developer ID Application: <name> (<team id>)", or - for an ad hoc proof run
  *   APPLE_API_KEY, APPLE_API_ISSUER, APPLE_API_KEY_PATH
@@ -32,7 +33,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 import { clearCodegenAssets, verifyCodegenAssets } from './codegen-assets.ts'
 import { BUILD_CHIPS, isBuildChip, type Chip } from './feed.ts'
-import { verifyPiForBuild } from './pi.ts'
+import { assertPiMode, bundlePi, verifyPiForBuild } from './pi.ts'
 import { describeSignature, signatureSummary } from './sign.ts'
 import { notarizationVerdict, notarytoolCredentials, releaseSigning, signatureProblems, type NotaryAuth, type ReleaseSigning } from './signing.ts'
 import { isInside, machOFilesUnder } from './tree.ts'
@@ -359,6 +360,7 @@ export function qaEnvironment(work: string, parent: NodeJS.ProcessEnv = process.
   }
   return {
     ...env, ...MAC_BUNDLE_ENV, APPLE_SIGNING_IDENTITY: '-', PI_OFFLINE: '1',
+    HOBKIN_BUNDLE_PI: bundlePi(parent) ? '1' : '0',
     CARGO_TARGET_DIR: join(work, 'target'), CARGO_BUILD_JOBS: '5', CARGO_NET_OFFLINE: 'true',
   }
 }
@@ -379,6 +381,7 @@ export function tauriArguments(source: string, triple: string, kind: BuildMode['
 async function assembleMac(commit: string, chip: Chip, work: string, mode: BuildMode) {
   const triple = `${chip}-apple-darwin`
   const env = mode.kind === 'qa' ? qaEnvironment(work) : withoutSecrets()
+  const bundledPi = bundlePi(env)
   const source = exportCommit(commit, work, env)
   await verifyPiForBuild(source)
   const plain = { cwd: source, env }
@@ -387,9 +390,11 @@ async function assembleMac(commit: string, chip: Chip, work: string, mode: Build
   }
   const bun = mode.kind === 'qa' ? process.execPath : await officialBun(source, chip, work)
   const scripts = join(source, 'scripts', 'package')
-  step('stage', process.execPath, [join(scripts, 'stage.ts'), '--client', source, '--client-commit', commit, '--runtime', join(source, 'packages', 'hobkin'), '--runtime-commit', commit, '--chip', chip, '--bun', bun], plain)
+  step('stage', process.execPath, ['--no-env-file', join(scripts, 'stage.ts'), '--client', source, '--client-commit', commit, '--runtime', join(source, 'packages', 'hobkin'), '--runtime-commit', commit, '--chip', chip, '--bun', bun], plain)
+  const manifest: unknown = JSON.parse(readFileSync(join(source, 'dist/package/manifest.json'), 'utf8'))
+  assertPiMode(manifest, bundledPi)
   step('sign the staged Mach-O files', process.execPath, [join(scripts, 'sign.ts')], plain)
-  step('check the stage runs alone', process.execPath, [join(scripts, 'check.ts')], plain)
+  step('check the stage runs alone', process.execPath, ['--no-env-file', join(scripts, 'check.ts')], plain)
   // An earlier build's bundle or half-written compressed UI assets are never taken for this one's.
   rmSync(join(work, 'target', triple, 'release', 'bundle'), { recursive: true, force: true })
   const cargoBuildDir = join(work, 'target', triple, 'release', 'build')
@@ -402,7 +407,12 @@ async function assembleMac(commit: string, chip: Chip, work: string, mode: Build
 
   const bundle = bundleOf(work, triple, chip, mode.kind)
   checkSignatures(bundle.app, mode.kind === 'qa' ? '-' : mode.signing.identity!)
-  return { bundle, source }
+  // A later private installation must see the committed inputs, not the stage's temporary subset.
+  for (const name of ['package.json', 'bun.lock']) {
+    const shipped = readFileSync(join(bundle.app, 'Contents/Resources/app/node_modules/hobkin', name))
+    if (!shipped.equals(readFileSync(join(source, 'packages/hobkin', name)))) throw new Stop(`The app changed Hobkin's ${name}.`)
+  }
+  return { bundle, source, manifest }
 }
 
 export async function buildLocalMac(work: string, chip: Chip) {
@@ -412,8 +422,7 @@ export async function buildLocalMac(work: string, chip: Chip) {
   }).trim()
   if (!/^[a-f0-9]{40}$/.test(commit)) throw new Stop('Expected one full commit ID.')
   console.log(`Building a local QA installer from ${commit}. Uncommitted edits are not included.`)
-  const { bundle, source } = await assembleMac(commit, chip, work, { kind: 'qa' })
-  const manifest: unknown = JSON.parse(readFileSync(join(source, 'dist/package/manifest.json'), 'utf8'))
+  const { bundle, manifest } = await assembleMac(commit, chip, work, { kind: 'qa' })
   return { app: bundle.app, dmg: bundle.dmg, version: bundle.version, commit, manifest }
 }
 

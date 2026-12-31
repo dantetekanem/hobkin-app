@@ -1,7 +1,10 @@
 import { execFile } from 'node:child_process'
+import { parseLauncherModels, type LauncherModel } from 'hobkin/src/cli/launcher.mjs'
 import { scrubText } from '#shared/integrations/redact.ts'
 import type { ModelChoice, ModelsState, ProviderAccess } from '#shared/protocol/models.ts'
+import { Unavailable } from './commands.ts'
 import type { ModelAccess } from './model-access.ts'
+import { loadPiAi, type PiModel } from './pi.ts'
 
 /**
  * The launcher named in Hobkin's `config.json`, as Hobkin's own `hobkin setup` check treats it (its
@@ -25,38 +28,7 @@ export const LAUNCHER_KEEP_MS = 5 * 60_000
 /** Every thinking level the picker knows, lowest first. Pi brings a level down to what a model has. */
 const THINKING = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
 
-export interface LauncherModel {
-  provider: string
-  id: string
-  thinks: boolean
-  contextWindow: number | null
-}
-
-const SIZE = /^(\d+(?:\.\d+)?)([KkMm])?$/
-
-function sizeOf(text: string | undefined): number | null {
-  const found = SIZE.exec(text ?? '')
-  if (!found) return null
-  const unit = found[2]?.toUpperCase()
-  return Math.round(Number(found[1]) * (unit === 'M' ? 1_000_000 : unit === 'K' ? 1000 : 1))
-}
-
-/** Pi prints a table, or a paragraph when it has no model, and the paragraph can hold a path with spaces. */
-export function parseLauncherModels(text: string): LauncherModel[] {
-  const [header = '', ...lines] = text.split('\n')
-  const names = header.trim().split(/\s+/)
-  if (names[0] !== 'provider' || names[1] !== 'model') return []
-  const thinking = names.indexOf('thinking')
-  const context = names.indexOf('context')
-  const models: LauncherModel[] = []
-  for (const line of lines) {
-    const columns = line.trim().split(/\s+/)
-    const [provider, id] = columns
-    if (!provider || !id) continue
-    models.push({ provider, id, thinks: thinking > 1 && columns[thinking]?.toLowerCase() === 'yes', contextWindow: context > 1 ? sizeOf(columns[context]) : null })
-  }
-  return models
-}
+export { parseLauncherModels, type LauncherModel }
 
 export type LauncherRun = (file: string, args: readonly string[], env: NodeJS.ProcessEnv) => Promise<{ text: string }>
 
@@ -143,35 +115,55 @@ export class LauncherModels {
     return { answer, added: (answer?.models ?? []).map(({ provider, id }) => `${provider}/${id}`).filter((id) => !known.has(id)) }
   }
 
+  /** Admission already paid for this listing. The first refresh must not start the company command again. */
+  remember(launcher: Launcher, models: LauncherModel[]): void {
+    this.kept = { key: JSON.stringify(launcher), at: this.now(), answer: Promise.resolve(answerOf(launcher, models)) }
+  }
+
   private async ask(launcher: Launcher): Promise<LauncherAnswer | null> {
     try {
-      const models = await listLauncher(launcher, this.run)
-      return {
-        account: { id: LAUNCHER_ACCOUNT, name: launcher.command.join(' '), connected: true, connectedBy: 'launcher' },
-        models: models.map(({ provider, id, thinks, contextWindow }) => ({ id, provider, accountId: LAUNCHER_ACCOUNT, name: id, thinking: thinks ? THINKING : ['off'], contextWindow })),
-      }
+      return answerOf(launcher, await listLauncher(launcher, this.run))
     } catch {
       return null
     }
   }
 }
 
-/**
- * Pi's model access with the launcher's account and models added to what it lists, so the app counts as signed in.
- * A launcher that cannot be asked leaves the list as Pi alone gave it.
- */
-export function withLauncher(access: ModelAccess, launcher: LauncherModels): ModelAccess {
-  const joined = (state: ModelsState, found: LauncherAnswer | null): ModelsState => (found ? { providers: [...state.providers, found.account], models: [...state.models, ...found.models] } : state)
+function answerOf(launcher: Launcher, models: LauncherModel[]): LauncherAnswer {
   return {
-    ...access,
+    account: { id: LAUNCHER_ACCOUNT, name: launcher.command.join(' '), connected: true, connectedBy: 'launcher' },
+    models: models.map(({ provider, id, thinks, contextWindow }) => ({ id, provider, accountId: LAUNCHER_ACCOUNT, name: id, thinking: thinks ? THINKING : ['off'], contextWindow })),
+  }
+}
+
+/**
+ * --list-models gives only yes/no for thinking, and table order is not the launcher's default.
+ * Reuse the model from the already-open session, but only if this command still lists that exact
+ * provider and id. Don't change the shared listing or expose any extra fields from the RPC model.
+ */
+export async function launcherDefaults(state: ModelsState, active: PiModel): Promise<ModelsState> {
+  const row = state.models.find(m => m.accountId === LAUNCHER_ACCOUNT && m.provider === active.provider && m.id === active.id)
+  if (!row) return state
+  const thinking = typeof active.reasoning === 'boolean' ? (await loadPiAi()).getSupportedThinkingLevels(active) : row.thinking
+  return {
+    providers: state.providers.map(p => p.id === LAUNCHER_ACCOUNT ? { ...p, defaultModel: row.id } : p),
+    // A single launcher may serve two providers with the same bare model id.
+    models: [{ ...row, thinking }, ...state.models.filter(m => m !== row)],
+  }
+}
+
+/** A launcher owns the entire catalog and its credentials. Never open or mix in the personal SDK. */
+export function launcherAccess(launcher?: LauncherModels): ModelAccess {
+  const state = (found?: LauncherAnswer | null): ModelsState => ({ providers: found ? [found.account] : [], models: found?.models ?? [] })
+  const managed = async (): Promise<never> => {
+    throw new Unavailable(launcher ? 'This launcher manages its own sign-in.' : 'Check your Pi command in setup first.')
+  }
+  return {
+    list: async () => state(await launcher?.list()),
     update: async () => {
-      const updated = await access.update()
-      const { answer, added } = await launcher.refresh().catch(() => ({ answer: null, added: [] as string[] }))
-      return { ...joined(updated, answer), added: [...updated.added, ...added], errors: updated.errors }
+      const updated = await launcher?.refresh()
+      return { ...state(updated?.answer), added: updated?.added ?? [], errors: [] }
     },
-    list: async () => {
-      const [state, found] = await Promise.all([access.list(), launcher.list().catch(() => null)])
-      return joined(state, found)
-    },
+    login: managed, logout: managed, storeKeyCommand: managed, hasStoredCredential: async () => false,
   }
 }

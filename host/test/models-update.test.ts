@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { ModelsState, ModelsUpdate } from '#shared/protocol/models.ts'
 import { createClientTool } from '../src/client-tool.ts'
-import { LauncherModels, withLauncher, type Launcher, type LauncherRun } from '../src/launcher-models.ts'
+import { LauncherModels, launcherAccess, type Launcher, type LauncherRun } from '../src/launcher-models.ts'
 import { CATALOG_REFRESH_MS, refreshCatalogs, updatingAccess } from '../src/model-access.ts'
 import type { PiModelRuntime } from '../src/pi.ts'
 import { scriptedModelAccess } from '../src/scripted-access.ts'
@@ -79,11 +79,7 @@ test('an update asks the launcher again at once and adds what it newly lists', a
   const asked: string[][] = []
   const run: LauncherRun = async (_file, args) => (asked.push([...args]), { text })
   const models = new LauncherModels({ launcher: () => launcher, run })
-  const base = {
-    list: async () => state('a/old'),
-    update: async (): Promise<ModelsUpdate> => ({ ...state('a/old', 'a/fresh'), added: ['a/fresh'], errors: [] }),
-  } as unknown as Parameters<typeof withLauncher>[0]
-  const access = withLauncher(base, models)
+  const access = launcherAccess(models)
 
   await access.list()
   assert.equal(asked.length, 1)
@@ -93,8 +89,8 @@ test('an update asks the launcher again at once and adds what it newly lists', a
   text = table('deep-1', 'deep-2')
   const result = await access.update()
   assert.equal(asked.length, 2, 'the update does not wait out the kept answer')
-  assert.deepEqual(result.added, ['a/fresh', 'acme/deep-2'])
-  assert.deepEqual(result.models.map(({ id }) => id), ['old', 'fresh', 'deep-1', 'deep-2'])
+  assert.deepEqual(result.added, ['acme/deep-2'])
+  assert.deepEqual(result.models.map(({ id }) => id), ['deep-1', 'deep-2'])
 })
 
 test('the scripted host updates without a network call and finds nothing new', async () => {
