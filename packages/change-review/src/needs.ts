@@ -4,6 +4,7 @@
  * it sets no level and no fact; and no level sets a rating, except through the caps here, each said in the score's
  * evidence when it bites.
  */
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { evaluateProofDecision, type ProofDecisionInput } from './decision.ts'
 import { isDocument, isTestPath } from './triage.ts'
@@ -14,6 +15,12 @@ import type { Answered, ChangedFile, CiPass, ModelCheck, NeedCriterion, NeedKind
 
 /** Optional additional review artifacts passed through to `evaluateProofDecision`. */
 export type DecisionContext = Partial<Omit<ProofDecisionInput, 'head' | 'facts' | 'missing'>>
+
+/** Short fingerprint of the project monitoring lines handed to the Reviewer, or undefined when monitoring is absent. */
+export function monitoringDigest(lines: readonly string[] | undefined): string | undefined {
+  if (!lines?.length) return undefined
+  return createHash('sha256').update(JSON.stringify(lines)).digest('hex').slice(0, 16)
+}
 
 /** A part of the review behind a measured gap: where a rule item is placed, and the places a Reviewer's item on it may name. */
 export interface GapPlace {

@@ -132,7 +132,8 @@ test("a change rated while nothing was known of its project's monitoring has tha
   const kept = saved().needs.scores.visibility
   assert.deepEqual({ ...kept, items: undefined }, { ...score, items: undefined })
   const moved = { ...before.needs, monitoring: 'given', scores: { ...before.needs.scores, visibility: kept } }
-  assert.deepEqual(saved(), { ...before, needs: moved }, 'nothing else of the review moved')
+  assert.equal(typeof saved().monitoringHash, 'string')
+  assert.deepEqual({ ...saved(), monitoringHash: undefined }, { ...before, monitoringHash: undefined, needs: moved }, 'nothing else of the review moved')
   const { rate, base, scores: { visibility, coverage } } = graded.at(-1)!.needs
   assert.deepEqual([visibility?.score, visibility?.byRule, visibility?.items?.[0]?.at], [8, undefined, 'src/total.ts:4'])
   assert.deepEqual([coverage?.score, rate, base], [8, 8.4, BASE])
@@ -142,6 +143,15 @@ test("a change rated while nothing was known of its project's monitoring has tha
   await next.look()
   await next.look()
   assert.equal(asked.length, 1, 'neither a second look at that commit nor another host asks again')
+
+  // When the project later records new monitoring parts (e.g. Sentry alerts), visibility re-rates once with the new lines.
+  now.lines = [...LINES, 'Alerts: Sentry emails on new production exceptions.']
+  now.answers = [ANSWER, JSON.stringify({ needs: { scores: { visibility: { score: 9, evidence: 'Sentry error tracking and alerts cover total.', facts: ['monitoring'], items: [{ at: 'src/total.ts:4', do: 'Add a latency alert.', why: 'Surfaces slow totals.', gain: 1, effort: 'small' }] } } } })]
+  assert.equal(next.due(), true, 'new monitoring lines mark visibility due once')
+  await next.look()
+  assert.equal(asked.length, 2)
+  assert.equal(graded.at(-1)?.needs.scores.visibility?.score, 9)
+  assert.equal(next.due(), false, 'settled after re-rating with the new monitoring lines')
 })
 
 test('a review whose Reviewer was handed the monitoring is never asked again, however low the score, and neither is one a rule already gave a 10', async (t) => {

@@ -27,7 +27,7 @@ import { type ContextEntry, placesIn, readReviewAnswer, reviewRequest } from './
 import { applyModelChecks, checkMissingModels } from './model-checks.ts'
 import { verifyProofCoverage } from './proof-coverage.ts'
 import { changesOnlyUnread } from './unread.ts'
-import { DEFAULT_RATING_TRIES, needsFacts, rateNeeds, type AskRatings } from './needs.ts'
+import { DEFAULT_RATING_TRIES, monitoringDigest, needsFacts, rateNeeds, type AskRatings } from './needs.ts'
 import { nodeTestsOf, removedTestsOf } from './node-tests.ts'
 import { callsFromChanged, indexScanOrigins, packOrigins, runsFromOf, walkOrigin, type ScanOriginIndex } from './origins.ts'
 import { progressFiles, trackProgress } from './progress.ts'
@@ -878,6 +878,7 @@ export async function changeReview(options: ReviewChangeOptions): Promise<Review
   /** The bases merged by CI PR-merge jobs that `head` already holds, persisted for check refreshes. */
   let held = new Set<string>()
   let changedCodeCut = false
+  const monitoringHash = monitoringDigest(options.monitoring)
   const graphOf = (list: ReviewNode[]): Graph => ({
     schema: 'review-graph/1',
     range: triage.range,
@@ -892,6 +893,7 @@ export async function changeReview(options: ReviewChangeOptions): Promise<Review
     coverage: { truncated: scan.coverage.truncated, notes: scan.coverage.notes, ...(changedCodeCut ? { changedCodeCut } : {}) },
     test_evidence_version: 1,
     ...(checksMode === 'again' ? {} : { checks: checksMode }),
+    ...(monitoringHash ? { monitoringHash } : {}),
     ...tested,
     zones: zonesOf(list, zoneNames, zoneCache),
     ...(needs ? { needs } : {}),

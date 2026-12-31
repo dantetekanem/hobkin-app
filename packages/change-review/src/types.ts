@@ -814,6 +814,8 @@ export interface Graph {
   not_run?: { path: string; why: string }[]
   /** How much of the project's checks this review ran itself, when not all of them (spec 098). Absent: `again`. */
   checks?: Exclude<ChecksMode, 'again'>
+  /** Short digest of the project monitoring lines passed to the Reviewer, so new monitoring parts trigger a visibility re-rate. */
+  monitoringHash?: string
   /**
    * The test files the proof did not run at head because CI ran and passed each at this exact commit, with the job
    * that ran it and that job's page (spec 098). Absent in a review that runs every check again.

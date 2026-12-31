@@ -24,7 +24,7 @@ import { STEP_IDS, type ChangedFile, type CiPass, type Effect, type Exposure, ty
 import { gitRepo } from '../../../packages/change-review/src/git.ts'
 import { applyCiPassed, checksPending, hasBadConclusion, isStaleSuccessOverFailure, passedAtHead } from '../../../packages/change-review/src/hosted-checks.ts'
 import { placesIn } from '../../../packages/change-review/src/model.ts'
-import { DEFAULT_RATING_TRIES, needsFacts, rateVisibility, reapplyNeedsCaps } from '../../../packages/change-review/src/needs.ts'
+import { DEFAULT_RATING_TRIES, monitoringDigest, needsFacts, rateVisibility, reapplyNeedsCaps } from '../../../packages/change-review/src/needs.ts'
 import { savedSuggestions } from '../../../packages/change-review/src/suggestions.ts'
 import type { ReviewSnapshot } from '../../../packages/change-review/src/learning.ts'
 import { changesOnlyUnread } from '../../../packages/change-review/src/unread.ts'
@@ -1549,13 +1549,18 @@ export class Assessments {
 
   /**
    * Whether the visibility of a finished review at this commit is to be asked for again (spec 106): it was made while nothing was known of the
-   * project's monitoring, and something is now. One review at a time, and one that was asked and gave nothing waits a day.
+   * project's monitoring, or the project's monitoring record gained new parts since the review ran. One review at a time, and one that was asked and gave nothing waits a day.
    */
   visibilityDue(target: ReviewTarget, head: string, base?: string): boolean {
     const { visibility } = this.options
     const needs = visibility && !this.rating ? this.needsOf(target, head, base) : null
-    if (needs?.monitoring !== 'unknown' || needs.scores.visibility?.score === 10 || this.triedToday(target, head)) return false
-    return visibility!.monitoring(target) != null
+    if (!needs || needs.scores.visibility?.score === 10 || this.triedToday(target, head)) return false
+    const monitoring = visibility!.monitoring(target)
+    if (!monitoring?.length) return false
+    if (needs.monitoring === 'unknown') return true
+    const graph = readJson<{ monitoringHash?: string }>(join(assessmentFolder(this.options.root, target, head), 'graph.json'))
+    const nextHash = monitoringDigest(monitoring)
+    return Boolean(graph?.monitoringHash && nextHash && graph.monitoringHash !== nextHash)
   }
 
   /** Whether the review at this commit was asked for its visibility alone in the last day and gave none. */
@@ -1615,7 +1620,8 @@ export class Assessments {
     const now = read()
     if (!now.graph?.needs || now.at !== at) return false
     const needs: EngineNeeds = { ...now.graph.needs, monitoring: 'given', scores: { ...now.graph.needs.scores, visibility: visible } }
-    writeWhole(join(folder, 'graph.json'), JSON.stringify({ ...now.graph, needs }))
+    const monitoringHash = monitoringDigest(monitoring)
+    writeWhole(join(folder, 'graph.json'), JSON.stringify({ ...now.graph, ...(monitoringHash ? { monitoringHash } : {}), needs }))
     this.ratings.delete(this.key(target, head))
     say(`its visibility was rated again with what is known of the monitoring: ${visible.score}.`)
     return true
