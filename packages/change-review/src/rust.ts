@@ -7,12 +7,21 @@ import { homedir, tmpdir } from 'node:os'
 import { delimiter, dirname, isAbsolute, join } from 'node:path'
 import { runProgram } from './git.ts'
 
-export interface CargoTestTarget {
-  /** Workspace package name when the test lives inside a member crate; omitted for the root package. */
-  package?: string
-  /** Cargo integration test target name (`--test <target>`). */
-  target: string
-}
+export type CargoTestTarget =
+  | {
+      kind: 'integration'
+      /** Workspace package name when the test lives inside a member crate; omitted for the root package. */
+      package?: string
+      /** Cargo integration test target name (`--test <target>`). */
+      target: string
+    }
+  | {
+      kind: 'lib'
+      /** Workspace package name when the test lives inside a member crate; omitted for the root package. */
+      package?: string
+      /** Module path filter passed to `cargo test --lib <filter>` (for example `remote::relay::subscriptions_test::`). */
+      filter: string
+    }
 
 export interface RustFunction {
   /** Qualified symbol name (`Type::method`, `module::func`, or `func`). */
@@ -86,8 +95,25 @@ export function cleanCargoEnv(inherited: NodeJS.ProcessEnv, cargoBin?: string): 
   return env
 }
 
-/** Syntactic check for Cargo integration test paths (`tests/<name>.rs` or `<crate>/tests/<name>.rs`). */
-export const isRustIntegrationTestPath = (path: string): boolean => /^(?:[\w.-]+\/)*tests\/[^/]+\.rs$/.test(path)
+/** Syntactic check for Cargo integration test paths (`tests/<name>.rs` or `<crate>/tests/<name>.rs`, never under `src/`). */
+export const isRustIntegrationTestPath = (path: string): boolean => !/(^|\/)src\//.test(path) && /^(?:[\w.-]+\/)*tests\/[^/]+\.rs$/.test(path)
+
+/** Syntactic check for Rust crate unit-test files (`src/.../*_test.rs`, `src/.../*_tests.rs`, `src/.../tests.rs`). */
+export const isRustUnitTestPath = (path: string): boolean => /^(?:[\w.-]+\/)*src\/(?:.+\/)?(?:[^/]+_tests?\.rs|tests\.rs)$/.test(path)
+
+/** Syntactic check for any Rust test file runnable by Cargo (integration test or crate unit-test file). */
+export const isRustTestPath = (path: string): boolean => isRustIntegrationTestPath(path) || isRustUnitTestPath(path)
+
+const VALID_MOD_SEG = /^[A-Za-z_][A-Za-z0-9_]*$/
+
+/** Extracts the first Cargo/rustc compiler error line from failed build output, or null if none is present. */
+export function cargoCompileError(output: string): string | null {
+  const specific = output.match(/^\s*error\[E\d{4}\]:[^\n]+/m)
+  if (specific) return specific[0].trim().slice(0, 240)
+  const compile = output.match(/^\s*error: could not compile [^\n]+/m)
+  if (compile) return compile[0].trim().slice(0, 240)
+  return null
+}
 
 function readManifestSection(toml: string, section: string): string {
   const header = new RegExp(`^\\[${section.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\]\\s*(?:#.*)?$`, 'm')
@@ -98,7 +124,7 @@ function readManifestSection(toml: string, section: string): string {
   return next ? after.slice(0, next.index) : after
 }
 
-function manifestPackageInfo(manifestPath: string): { name: string | null; autotests: boolean; explicitTests: Map<string, string> } | null {
+function manifestPackageInfo(manifestPath: string): { name: string | null; autotests: boolean; hasLib: boolean; explicitTests: Map<string, string> } | null {
   try {
     if (!lstatSync(manifestPath, { throwIfNoEntry: false })?.isFile()) return null
     const text = readFileSync(manifestPath, 'utf8')
@@ -107,6 +133,7 @@ function manifestPackageInfo(manifestPath: string): { name: string | null; autot
     const name = nameMatch && VALID_PKG.test(nameMatch[1]!) ? nameMatch[1]! : null
     const autoMatch = /^\s*autotests\s*=\s*(true|false)\b/m.exec(pkg)
     const autotests = autoMatch ? autoMatch[1] === 'true' : true
+    const hasLib = /^\s*\[lib\]\s*(?:#.*)?$/m.test(text)
     const explicitTests = new Map<string, string>()
     for (const block of text.split(/^\s*\[\[test\]\]\s*(?:#.*)?$/m).slice(1)) {
       const nextSection = /^\s*\[/m.exec(block)
@@ -115,34 +142,60 @@ function manifestPackageInfo(manifestPath: string): { name: string | null; autot
       const tPath = /^\s*path\s*=\s*"([^"\n]+)"/m.exec(body)?.[1]
       if (tName && tPath && VALID_IDENT.test(tName)) explicitTests.set(tPath.replace(/^\.\//, ''), tName)
     }
-    return { name, autotests, explicitTests }
+    return { name, autotests, hasLib, explicitTests }
   } catch {
     return null
   }
 }
 
 /**
- * Resolves a repo-relative Rust integration test file (`tests/<name>.rs` or `<member>/tests/<name>.rs`) to the Cargo
- * `--test <target>` (and optional `-p <package>`) needed to run it, or null when the file is not a Cargo test target.
+ * Resolves a repo-relative Rust test file to the Cargo invocation target needed to run it:
+ * - Integration test (`tests/<name>.rs` or `<member>/tests/<name>.rs`) -> `--test <target>`
+ * - Library unit-test file (`src/.../<name>_test.rs`, `src/.../<name>_tests.rs`, `src/.../tests.rs`) -> `--lib <mod::path::>`
+ * Returns null when the file is not a valid Cargo test target.
  */
 export function cargoTestTarget(cwd: string, path: string): CargoTestTarget | null {
-  const match = /^(?:(.+)\/)?tests\/([^/]+)\.rs$/.exec(path)
-  if (!match) return null
-  const prefix = match[1] ?? ''
-  const stem = match[2]!
-  if (!VALID_IDENT.test(stem)) return null
-  if (prefix && prefix.split('/').some((seg) => seg === '' || seg === '.' || seg === '..' || seg === 'tests')) return null
+  if (isRustIntegrationTestPath(path)) {
+    const match = /^(?:(.+)\/)?tests\/([^/]+)\.rs$/.exec(path)
+    if (!match) return null
+    const prefix = match[1] ?? ''
+    const stem = match[2]!
+    if (!VALID_IDENT.test(stem)) return null
+    if (prefix && prefix.split('/').some((seg) => seg === '' || seg === '.' || seg === '..' || seg === 'tests')) return null
 
-  const manifestPath = prefix ? join(cwd, prefix, 'Cargo.toml') : join(cwd, 'Cargo.toml')
-  const info = manifestPackageInfo(manifestPath)
-  if (!info) return null
-  if (prefix && !info.name) return null
+    const manifestPath = prefix ? join(cwd, prefix, 'Cargo.toml') : join(cwd, 'Cargo.toml')
+    const info = manifestPackageInfo(manifestPath)
+    if (!info) return null
+    if (prefix && !info.name) return null
 
-  const relInPkg = `tests/${stem}.rs`
-  const explicit = info.explicitTests.get(relInPkg)
-  if (explicit) return prefix ? { package: info.name!, target: explicit } : { target: explicit }
-  if (!info.autotests) return null
-  return prefix ? { package: info.name!, target: stem } : { target: stem }
+    const relInPkg = `tests/${stem}.rs`
+    const explicit = info.explicitTests.get(relInPkg)
+    if (explicit) return prefix ? { kind: 'integration', package: info.name!, target: explicit } : { kind: 'integration', target: explicit }
+    if (!info.autotests) return null
+    return prefix ? { kind: 'integration', package: info.name!, target: stem } : { kind: 'integration', target: stem }
+  }
+
+  if (isRustUnitTestPath(path)) {
+    const match = /^(?:(.+)\/)?src\/(.+)\.rs$/.exec(path)
+    if (!match) return null
+    const prefix = match[1] ?? ''
+    const rel = match[2]!
+    if (prefix && prefix.split('/').some((seg) => seg === '' || seg === '.' || seg === '..' || seg === 'src')) return null
+
+    const pkgDir = prefix ? join(cwd, prefix) : cwd
+    const info = manifestPackageInfo(join(pkgDir, 'Cargo.toml'))
+    if (!info) return null
+    if (prefix && !info.name) return null
+    if (!info.hasLib && !lstatSync(join(pkgDir, 'src', 'lib.rs'), { throwIfNoEntry: false })?.isFile()) return null
+
+    const segs = rel.split('/')
+    if (segs.at(-1) === 'mod') segs.pop()
+    if (!segs.length || !segs.every((seg) => VALID_MOD_SEG.test(seg))) return null
+    const filter = `${segs.join('::')}::`
+    return prefix ? { kind: 'lib', package: info.name!, filter } : { kind: 'lib', filter }
+  }
+
+  return null
 }
 
 /** Reads the Rust edition for `filePath` from its nearest `Cargo.toml` or workspace root, defaulting to `'2021'`. */

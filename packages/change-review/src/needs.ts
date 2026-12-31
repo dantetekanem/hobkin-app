@@ -107,7 +107,7 @@ const PROVEN = new Set(['lifecycle-observed', 'lifecycle', 'isolated'])
  */
 const CI_CAP = 4
 /** A test by its own name, or its snapshot. `isTestPath` takes every file a test folder holds, and code may load some of those. */
-const NAMED_TEST = /\.(test|spec)\.[cm]?[jt]sx?(\.snap)?$|_(test|spec)\.rb$|(^|\/)test_[^/]+\.py$|_test\.(py|go|exs)$|(^|\/)tests\/[^/]+\.rs$/
+const NAMED_TEST = /\.(test|spec)\.[cm]?[jt]sx?(\.snap)?$|_(test|spec)\.rb$|(^|\/)test_[^/]+\.py$|_test\.(py|go|exs)$|_tests?\.rs$|(^|\/)src\/(?:.+\/)?tests\.rs$|(^|\/)tests\/[^/]+\.rs$/
 const PARSER_UNAVAILABLE = /parser unavailable|nothing here can check that .+ still parses|does not parse here|no parser/i
 const fileOf = (path: string) => path.split('/').filter(Boolean).at(-1) ?? path
 
@@ -133,16 +133,16 @@ const nothingRuns = ({ onlyTests, onlyModels, onlyUnread, mayRun }: Pick<NeedsFa
 export function needsFacts({ nodes, files, checks, monitoring, onlyUnread = false, runs = [], passedInCi = [], proofCoverage, specs: atHead = [] }: { specs?: readonly string[]; proofCoverage?: ReviewNeeds['proofCoverage']; nodes: readonly ReviewNode[]; runs?: readonly TestRun[]; /** The test files left to CI, which ran and passed each at this commit (spec 098). */ passedInCi?: readonly CiPass[]; files: readonly ChangedFile[]; checks: readonly ModelCheck[]; monitoring: boolean; onlyUnread?: boolean }): NeedsFacts {
   const paths = files.map((file) => file.path)
   const parts = nodes.filter((node) => !node.hidden && node.kind !== 'test' && node.change !== 'none')
-  const definitions = parts.filter((node) => (node.kind === 'function' || node.findings.some((finding) => finding.rule === 'not-mapped')) && node.change !== 'removed' && node.facts.effect.value !== 'text')
+  const definitions = parts.filter((node) => (node.kind === 'function' || node.findings.some((finding) => finding.rule === 'not-mapped')) && node.change !== 'removed' && node.facts.effect.value !== 'text' && node.facts.proof.value !== 'not-applicable')
   const modelPaths = [...paths, ...atHead, ...checks.map((check) => check.spec)]
   const specs = modelsOf(paths.filter((path) => isModelFile(path, modelPaths)))
   const checkOf = (spec: string) => checks.find((check) => check.spec === spec)
-  const onlyTests = paths.length > 0 && paths.every(isTestPath)
+  const onlyTests = paths.length > 0 && paths.some(isTestPath) && paths.every((path) => isTestPath(path) || isDocument(path))
   const onlyModels = changesOnlyModels(paths, modelPaths)
   // A renamed file was something else before, so that counts too, and one whose old place nobody says may have been anything.
   const touched = files.flatMap((file) => (file.status === 'renamed' ? [file.path, file.oldPath ?? ''] : [file.path]))
   const runsNothing = (path: string) =>
-    onlyTests ? NAMED_TEST.test(path) : isModelFile(path, modelPaths) || isModelCompanion(path, modelPaths) || isDocument(path)
+    onlyTests ? NAMED_TEST.test(path) || isDocument(path) : isModelFile(path, modelPaths) || isModelCompanion(path, modelPaths) || isDocument(path)
   const mayRun = onlyTests || onlyModels ? touched.filter((path) => !runsNothing(path)) : []
   const evidence: NonNullable<NeedsFacts['evidence']> = Object.create(null)
   for (const node of parts) {
@@ -152,6 +152,11 @@ export function needsFacts({ nodes, files, checks, monitoring, onlyUnread = fals
     if (node.facts.proof.value === 'unknown' || node.unverified || node.extras.unresolvedReference) evidence[`${node.id}:uncertainty`] = { criteria: ['safety'], uncertain: true, text: `${node.symbol}: impact is uncertain, not a demonstrated regression; ${node.extras.unresolvedReference ?? node.unverified ?? node.facts.proof.evidence}` }
     if (node.watch) evidence[`${node.id}:watch`] = { criteria: ['visibility'], text: JSON.stringify(node.watch) }
   }
+  const anyNamedTestRan = paths.some((p) =>
+    NAMED_TEST.test(p) &&
+    (runs.some((r) => r.kind === 'baseline' && !r.node && r.tests.length === 1 && r.tests[0] === p && !r.not_run && (r.outcome === 'passed' || r.outcome === 'failed')) ||
+      passedInCi.some((c) => c.path === p)),
+  )
   for (const path of paths.filter((path) => isTestPath(path) || isModelFile(path, modelPaths))) {
     const check = checks.find((check) => check.spec === path.replace(/\.cfg$/, '.tla'))
     const baselines = runs.filter((run) => run.kind === 'baseline' && !run.node && run.tests.includes(path))
@@ -159,12 +164,14 @@ export function needsFacts({ nodes, files, checks, monitoring, onlyUnread = fals
     const run = own ?? baselines.find(run => run.not_run)
     // A file left to CI was not run at head here: its pass there, at this commit, is its result, and no uncertainty.
     const inCi = baselines.length ? undefined : passedInCi.find((passed) => passed.path === path)
+    const isHelper = isTestPath(path) && !NAMED_TEST.test(path) && baselines.length === 0 && !inCi
     const result = check ? `${modelCheckWords(check.spec, check)} Run ${check.run}`
       : run?.not_run ? `not run at head: ${run.not_run}`
       : own?.outcome ? `${own.outcome} at head`
       : inCi ? `passed in CI at this commit (${inCi.job}); not run at head here`
+      : isHelper ? 'test helper or fixture (not a runnable test file)'
       : baselines.length ? 'no individual file result' : 'not run at head'
-    evidence[path] = { criteria: onlyTests || onlyModels ? ['coverage', 'proof', 'safety', 'rollback'] : isTestPath(path) ? ['coverage', 'proof'] : [], uncertain: !check && !inCi && (Boolean(own?.not_run) || (own?.outcome !== 'passed' && own?.outcome !== 'failed')), text: `${path}: ${result}; ${onlyModels ? 'model evidence, not an implementation test' : 'test changes, not branch coverage'}. Reverting restores the previous check.` }
+    evidence[path] = { criteria: onlyTests || onlyModels ? ['coverage', 'proof', 'safety', 'rollback'] : isTestPath(path) ? ['coverage', 'proof'] : [], uncertain: !check && !inCi && !(isHelper && anyNamedTestRan) && (Boolean(own?.not_run) || (own?.outcome !== 'passed' && own?.outcome !== 'failed')), text: `${path}: ${result}; ${onlyModels ? 'model evidence, not an implementation test' : 'test changes, not branch coverage'}. Reverting restores the previous check.` }
   }
   if (proofCoverage) evidence.conformance = { criteria: ['coverage', 'proof'], text: `Native Review matched ${proofCoverage.spec} to ${proofCoverage.models.join(', ')} and observed passing real trace and negative-control cases in ${proofCoverage.tests.join(', ')}.` }
   if (monitoring && !nothingRuns({ onlyTests, onlyModels, onlyUnread, mayRun })) {

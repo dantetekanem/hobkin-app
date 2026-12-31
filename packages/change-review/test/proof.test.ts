@@ -1191,3 +1191,21 @@ test('a test command that dies before any test runs did not fail a test: it coul
   assert.equal(couldNotStart('something went wrong', 1), null)
   assert.equal(couldNotStart(bundler, 0), null)
 })
+
+test('checkParses parses UTF-8 Ruby files on stdin even under a C locale', async () => {
+  const prevLcAll = process.env.LC_ALL
+  const prevLang = process.env.LANG
+  process.env.LC_ALL = 'C'
+  delete process.env.LANG
+  try {
+    const original = 'def greet\n  "Olá — não use <a>"\nend\n'
+    const changed = 'def greet\n  "Você é bem-vindo"\nend\n'
+    const broken = 'def greet(\n  "Olá"\nend\n'
+    assert.equal(await checkParses('app/models/bot.rb', original, changed), null)
+    assert.match((await checkParses('app/models/bot.rb', original, broken)) ?? '', /would not parse/)
+  } finally {
+    if (prevLcAll === undefined) delete process.env.LC_ALL
+    else process.env.LC_ALL = prevLcAll
+    if (prevLang !== undefined) process.env.LANG = prevLang
+  }
+})

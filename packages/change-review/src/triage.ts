@@ -15,7 +15,7 @@ const GENERATED = /(^|\/)(dist|build|out|generated|__generated__)\/|\.min\.(js|c
 const ASSET = /\.(png|jpe?g|gif|webp|avif|ico|icns|bmp|tiff?|svg|woff2?|ttf|otf|eot|mp3|wav|ogg|mp4|mov|webm|pdf|zip|gz)$/i
 const LOCALE_FOLDER = /(^|\/)(locales?|i18n|lang|langs|translations?)\//
 const LOCALE_FILE = /\.(po|pot|xliff|xlf|arb|strings)$|(^|\/)res\/values-[^/]+\/strings\.xml$/
-const TEST = /(^|\/)(test|tests|spec|specs|__tests__|e2e)\/|\.(test|spec)\.[cm]?[jt]sx?$|_(test|spec)\.rb$|(^|\/)test_[^/]+\.py$|_test\.py$|_test\.go$/
+const TEST = /(^|\/)(test|tests|spec|specs|__tests__|e2e)\/|\.(test|spec)\.[cm]?[jt]sx?$|_(test|spec)\.rb$|(^|\/)test_[^/]+\.py$|_test\.py$|_test\.go$|_tests?\.rs$|(^|\/)src\/(?:.+\/)?tests\.rs$/
 const MIGRATION = /(^|\/)db\/(migrate|data)\/|(^|\/)migrations?\/|(^|\/)db\/(schema\.rb|structure\.sql)$|(^|\/)schema\.prisma$/
 const DEPENDENCY = /(^|\/)(Gemfile|package\.json|(requirements|constraints)[^/]*\.txt|pyproject\.toml|setup\.py|setup\.cfg|go\.mod|Cargo\.toml|composer\.json|Podfile|mix\.exs|build\.gradle(\.kts)?|pom\.xml|[^/]+\.gemspec|[^/]+\.csproj)$/
 /** Agent instructions change what an agent does, so they are read like configuration, not skipped like prose. */

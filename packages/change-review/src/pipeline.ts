@@ -442,37 +442,42 @@ async function diffParts({ triage, diffByPath, nodes, unparsedScanPaths, scanned
  * Maps changed or added non-test Rust functions in unmapped `.rs` code files so proof can run Cargo integration
  * tests with revert/probe verification even when `agentic-search` has no Rust parser.
  */
-async function rustDiffNodes({ triage, diffByPath, nodes, textAt, prefetchTexts, head, config }: {
+async function rustDiffNodes({ triage, diffByPath, nodes, textAt, prefetchTexts, base, head, config }: {
   triage: Triage
   diffByPath: ReadonlyMap<string, FileDiff>
   nodes: readonly ReviewNode[]
   textAt: (rev: string, path: string) => Promise<string | null>
   prefetchTexts: (specs: readonly { rev: string; path: string }[]) => Promise<void>
+  base: string
   head: string
   config: ReviewConfig
 }): Promise<ReviewNode[]> {
   const taken = new Set(nodes.map((node) => node.id))
   const mapped = new Set(nodes.map((node) => node.path))
-  const candidates: { bucketId: string; path: string; file: FileDiff }[] = []
+  const candidates: { bucketId: string; path: string; file: FileDiff; isNewFile: boolean }[] = []
   for (const bucket of triage.buckets) {
     if (bucket.treatment !== 'scan' || bucket.kind !== 'code') continue
     for (const path of bucket.paths) {
       if (!path.endsWith('.rs') || mapped.has(path)) continue
       const file = diffByPath.get(path)
       if (!file?.hunks.length) continue
-      candidates.push({ bucketId: bucket.id, path, file })
+      const isNewFile = file.hunks.every((hunk) => hunk.oldStart === 0 && hunk.oldLines === 0)
+      candidates.push({ bucketId: bucket.id, path, file, isNewFile })
     }
   }
   if (!candidates.length) return []
-  await prefetchTexts(candidates.map(({ path }) => ({ rev: head, path })))
+  await prefetchTexts(
+    candidates.flatMap(({ path, isNewFile }) => (isNewFile ? [{ rev: head, path }] : [{ rev: head, path }, { rev: base, path }])),
+  )
 
   const parts: ReviewNode[] = []
-  for (const { bucketId, path, file } of candidates) {
+  for (const { bucketId, path, file, isNewFile } of candidates) {
     const atHead = await textAt(head, path)
     if (!atHead) continue
     const fns = rustFunctionsIn(atHead)
     if (!fns.length) continue
-    const isNewFile = file.hunks.every((hunk) => hunk.oldStart === 0 && hunk.oldLines === 0)
+    const atBase = isNewFile ? null : await textAt(base, path)
+    const baseSymbols = atBase !== null ? new Set(rustFunctionsIn(atBase).map((fn) => fn.symbol)) : null
     const addedSet = new Set<number>()
     const touchedLines = new Set<number>()
     for (const hunk of file.hunks) {
@@ -509,7 +514,7 @@ async function rustDiffNodes({ triage, diffByPath, nodes, textAt, prefetchTexts,
       let id = `r${parts.length + 1}`
       while (taken.has(id)) id = `${id}x`
       taken.add(id)
-      const isAddedFn = isNewFile || (nonEmptyCount > 0 && addedNonEmptyCount === nonEmptyCount)
+      const isAddedFn = isNewFile || (baseSymbols !== null && !baseSymbols.has(fn.symbol)) || (nonEmptyCount > 0 && addedNonEmptyCount === nonEmptyCount)
       parts.push({
         id,
         kind: 'function',
@@ -910,7 +915,7 @@ export async function changeReview(options: ReviewChangeOptions): Promise<Review
     if (!referred && !scan.coverage.truncated) node.extras.unreferencedRemoval = true
   }
   // Map changed Rust functions directly when the scan has no Rust parser, before falling back to file-level diff parts.
-  const rustMapped = await rustDiffNodes({ triage, diffByPath, nodes, textAt, prefetchTexts, head, config })
+  const rustMapped = await rustDiffNodes({ triage, diffByPath, nodes, textAt, prefetchTexts, base, head, config })
   nodes.push(...rustMapped)
   // What the scan was given and holds nothing for is read from its diff, never left out or only counted.
   const unmapped = await diffParts({ triage, diffByPath, nodes, unparsedScanPaths, scanned, textAt, prefetchTexts, base, head, config, isModel })

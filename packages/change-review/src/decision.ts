@@ -102,7 +102,7 @@ interface DefinitionSnapshot {
 function definitionsFromInput(input: ProofDecisionInput): DefinitionSnapshot[] {
   if (input.nodes) {
     const parts = input.nodes.filter((node) => !node.hidden && node.kind !== 'test' && node.change !== 'none')
-    const defs = parts.filter((node) => (node.kind === 'function' || node.findings.some((finding) => finding.rule === 'not-mapped')) && node.change !== 'removed' && node.facts.effect.value !== 'text')
+    const defs = parts.filter((node) => (node.kind === 'function' || node.findings.some((finding) => finding.rule === 'not-mapped')) && node.change !== 'removed' && node.facts.effect.value !== 'text' && node.facts.proof.value !== 'not-applicable')
     return defs.map((node) => {
       const brokenFinding = node.findings.find((finding) => finding.rule === 'breaks-test' || finding.rule === 'dangling-reference')
       const broken = node.extras.broken ?? brokenFinding?.text
@@ -125,7 +125,7 @@ function definitionsFromInput(input: ProofDecisionInput): DefinitionSnapshot[] {
     })
   }
   if (input.facts.definitions?.length) {
-    return input.facts.definitions.map((def) => ({
+    return input.facts.definitions.filter((def) => def.proof !== 'not-applicable').map((def) => ({
       id: def.id,
       symbol: def.symbol,
       path: def.path,

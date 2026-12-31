@@ -179,8 +179,9 @@ test('a change of tests, or of models and notes, alone has nothing that runs; on
     return visibility?.score
   }
   for (const alone of [
-    ['test/cart.test.ts', 'src/cart.spec.tsx', 'spec/models/cart_spec.rb', 'tests/test_cart.py', 'cart/cart_test.go', 'crate/tests/cart.rs'],
+    ['test/cart.test.ts', 'src/cart.spec.tsx', 'spec/models/cart_spec.rb', 'tests/test_cart.py', 'cart/cart_test.go', 'crate/tests/cart.rs', 'src/relay/subscriptions_test.rs'],
     ['test/cart.test.ts', 'test/__snapshots__/cart.test.ts.snap'],
+    ['test/cart.test.ts', 'README.md', 'CHANGELOG.md'],
     [{ path: 'test/cart.test.ts', oldPath: 'test/basket.test.ts' }],
     ['_specs/tla/Review.tla', '_specs/tla/Review.cfg', 'docs/review.md'],
   ]) assert.equal(rated(...alone), 10, JSON.stringify(alone))
@@ -335,4 +336,90 @@ test('a change nothing reads is not held for tests it has no code to run', () =>
   assert.equal(unread.decision?.proof, 'not-applicable')
   assert.equal(unread.decision?.eligibility, 'eligible')
   assert.equal(capNeeds(answered(), facts({ proven: 0, testsChanged: 0 }), 'abc123')!.scores.proof!.score, 4, 'a change of code with no test is still held')
+})
+
+test('TLA+ model nodes marked not-applicable are checked by model checks, never as unproven code definitions', () => {
+  const provenFn = {
+    ...node,
+    id: 'n1',
+    facts: { ...node.facts, proof: { value: 'lifecycle-observed', evidence: 'test/total.test.js fails when reverted' } },
+    extras: { testChangedWithIt: true },
+  } as ReviewNode
+  const tlaNode = (id: string, path: string) => ({
+    ...node,
+    id,
+    kind: 'general',
+    symbol: path,
+    path,
+    findings: [{ rule: 'not-mapped', text: 'A TLA+ model: TLC checks it, not a test.', by: 'search' }],
+    facts: { ...node.facts, proof: { value: 'not-applicable', evidence: 'a TLA+ model, checked by TLC at this commit' } },
+  }) as unknown as ReviewNode
+  const files = [
+    { path: 'src/total.js', status: 'modified' as const, added: 5, deleted: 1, binary: false },
+    { path: 'test/total.test.js', status: 'modified' as const, added: 8, deleted: 0, binary: false },
+    { path: '_specs/tla/HabitStreak.tla', status: 'added' as const, added: 50, deleted: 0, binary: false },
+    { path: '_specs/tla/HabitStreak.cfg', status: 'added' as const, added: 4, deleted: 0, binary: false },
+  ]
+  const nodes = [provenFn, tlaNode('d1', '_specs/tla/HabitStreak.cfg'), tlaNode('d2', '_specs/tla/HabitStreak.tla')]
+  const holds = [{ spec: '_specs/tla/HabitStreak.tla', result: 'holds' as const, states: 42, unfired: [], rules: [{ name: 'Inv', kind: 'invariant' as const, held: true }], models: ['src/total.js'], run: 'run-1' }]
+  const measured = needsFacts({ nodes, files, checks: holds, monitoring: true })
+  assert.deepEqual(measured.unproven, [])
+  assert.equal(measured.proven, 1)
+  const decision = evaluateProofDecision({ head: HEAD, base: BASE, facts: measured, nodes, checks: holds })
+  assert.equal(decision.proof, 'demonstrated')
+  assert.equal(decision.eligibility, 'eligible')
+  assert.deepEqual(decision.blockingReasons, [])
+
+  // An unchecked or violated TLA+ model still holds eligibility through the model check gate.
+  const uncheckedFacts = needsFacts({ nodes, files, checks: [], monitoring: true })
+  assert.deepEqual(uncheckedFacts.uncheckedModels, ['HabitStreak.tla'])
+  const uncheckedDecision = evaluateProofDecision({ head: HEAD, base: BASE, facts: uncheckedFacts, nodes, checks: [] })
+  assert.equal(uncheckedDecision.proof, 'missing')
+  assert.equal(uncheckedDecision.eligibility, 'held')
+})
+
+test('a change of tests, test helpers, and docs supplies safety and rollback evidence while still rating visibility against monitoring', () => {
+  const files = [
+    { path: 'CHANGELOG.md', status: 'modified' as const, added: 2, deleted: 0, binary: false },
+    { path: 'README.md', status: 'modified' as const, added: 6, deleted: 0, binary: false },
+    { path: 'test/controllers/home_controller_test.rb', status: 'modified' as const, added: 4, deleted: 1, binary: false },
+    { path: 'test/controllers/notice_helper.rb', status: 'added' as const, added: 20, deleted: 0, binary: false },
+  ]
+  const passedRun = {
+    outcome: 'passed' as const,
+    command: 'bin/rails test test/controllers/home_controller_test.rb',
+    tests: ['test/controllers/home_controller_test.rb'],
+    kind: 'baseline' as const,
+    condition_state: 'default' as const,
+    exit_code: 0,
+    seconds: 2,
+    failed: [],
+  }
+  const measured = needsFacts({ nodes: [], files, runs: [passedRun], checks: [], monitoring: true })
+  assert.equal(measured.onlyTests, true)
+  assert.deepEqual(measured.mayRun, ['test/controllers/notice_helper.rb'])
+  assert.ok(measured.evidence?.monitoring, 'helper may run so monitoring stays active for visibility')
+  assert.deepEqual(measured.evidence?.['test/controllers/home_controller_test.rb']?.criteria, ['coverage', 'proof', 'safety', 'rollback'])
+  assert.equal(measured.evidence?.['test/controllers/notice_helper.rb']?.uncertain, false, 'helper is not flagged unrun when named tests passed')
+  const rated = capNeeds(answered({
+    coverage: { score: 8, evidence: 'passed', facts: ['test/controllers/home_controller_test.rb'] },
+    proof: { score: 8, evidence: 'passed', facts: ['test/controllers/home_controller_test.rb'] },
+    safety: { score: 9, evidence: 'tests only', facts: ['test/controllers/home_controller_test.rb'] },
+    visibility: { score: 7, evidence: 'monitoring checked', facts: ['monitoring'] },
+    rollback: { score: 10, evidence: 'revertable', facts: ['test/controllers/home_controller_test.rb'] },
+  }), measured, HEAD)
+  assert.deepEqual(Object.keys(rated.scores), ['coverage', 'proof', 'safety', 'visibility', 'rollback'])
+  assert.equal(rated.scores.visibility?.byRule, undefined)
+  assert.equal(rated.decision?.eligibility, 'eligible')
+
+  // Helper-only diff with zero test runs remains uncertain and held.
+  const helperOnly = needsFacts({
+    nodes: [],
+    files: [{ path: 'README.md', status: 'modified', added: 2, deleted: 0, binary: false }, { path: 'test/controllers/notice_helper.rb', status: 'added', added: 20, deleted: 0, binary: false }],
+    runs: [],
+    checks: [],
+    monitoring: true,
+  })
+  assert.equal(helperOnly.evidence?.['test/controllers/notice_helper.rb']?.uncertain, true)
+  assert.equal(evaluateProofDecision({ head: HEAD, base: BASE, facts: helperOnly }).eligibility, 'held')
 })

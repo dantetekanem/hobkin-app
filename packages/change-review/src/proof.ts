@@ -15,7 +15,7 @@ import { basename, delimiter, dirname, extname, isAbsolute, join, resolve, sep }
 import { cargoCases, minitestCases, reportArgs, reportCases, writesFile, type CaseReport, type Receipt } from './case-reports.ts'
 import type { CiReceipt } from './ci-receipts.ts'
 import { gitRepo, runProgram, type GitRepo, type ProgramRun } from './git.ts'
-import { cargoProgram, cargoTestTarget, cleanCargoEnv, hasCargoManifest, isRustIntegrationTestPath, probeRust, rustEdition, rustfmtProgram, rustParses } from './rust.ts'
+import { cargoCompileError, cargoProgram, cargoTestTarget, cleanCargoEnv, hasCargoManifest, isRustTestPath, isRustUnitTestPath, probeRust, rustEdition, rustfmtProgram, rustParses, type CargoTestTarget } from './rust.ts'
 import type { ChecksMode, CiPass, FileDiff, Finding, Hunk, Proof, ReviewNode, Scan, TestRun } from './types.ts'
 
 // ───────────────────────── Runbook ─────────────────────────
@@ -308,7 +308,7 @@ const accepts = (book: Runbook, path: string) =>
 const TEST_FILES = [...SCRIPT_TEST_FILES, '_test.rb', '_spec.rb', '_test.py', '_test.go']
 /** A test file by its name, whatever runs it. A fixture or helper beside the tests is not one. */
 const isTestFile = (path: string) =>
-  TEST_FILES.some((ending) => path.endsWith(ending)) || /(^|\/)test_[^/]+\.py$/.test(path) || isRustIntegrationTestPath(path)
+  TEST_FILES.some((ending) => path.endsWith(ending)) || /(^|\/)test_[^/]+\.py$/.test(path) || isRustTestPath(path)
 
 // ───────────────────────── Candidates ─────────────────────────
 
@@ -383,6 +383,9 @@ function conventionNames(path: string): string[] {
     if (leaf) names.push(joined(root, 'tests', `${leaf}.rs`))
     if (parent && leaf) names.push(joined(root, 'tests', `${parent}_${leaf}.rs`))
     if (parent) names.push(joined(root, 'tests', `${parent}.rs`))
+    if (src >= 0 && name !== 'mod' && name !== 'lib' && name !== 'main') {
+      names.push(`${stem}_test.rs`, `${stem}_tests.rs`, `${stem}/tests.rs`)
+    }
     return [...new Set(names)]
   }
   if (!SCRIPT_FILES.includes(ending)) return []
@@ -531,8 +534,9 @@ export async function candidateTests({
       )
     : new Set<string>()
   const changedRustSameCrate = isRustNode
-    ? changedTestPaths.filter((path) => isRustIntegrationTestPath(path) && rustCratePrefix(path) === nodeCrate)
+    ? changedTestPaths.filter((path) => isRustTestPath(path) && rustCratePrefix(path) === nodeCrate)
     : []
+  const nodeModuleDir = isRustNode ? `${node.path.replace(/\.rs$/, '')}/` : ''
   let affinity = 0
   for (const path of changedTestPaths) {
     const text = await read(path)
@@ -546,11 +550,12 @@ export async function candidateTests({
       // the mutation run, never the filename or import, determines what they observe.
       add(path, `this diff changed it and it imports ${node.path}`, 'diff')
       affinity++
-    } else if (isRustNode && isRustIntegrationTestPath(path) && rustCratePrefix(path) === nodeCrate) {
-      const stem = basename(path, '.rs')
+    } else if (isRustNode && isRustTestPath(path) && rustCratePrefix(path) === nodeCrate) {
+      const stem = basename(path, '.rs').replace(/_tests?$/, '')
       const stemTokens = stem.split(/[_-]/).filter((seg) => seg.length >= 3)
-      if (stemTokens.some((seg) => nodeRustTokens.has(seg)) || changedRustSameCrate.length <= 3) {
-        add(path, `this diff changed Rust integration test ${path} in the same crate`, 'diff')
+      const sameModule = isRustUnitTestPath(path) && (path.startsWith(nodeModuleDir) || dirname(path) === dirname(node.path))
+      if (sameModule || stemTokens.some((seg) => nodeRustTokens.has(seg)) || changedRustSameCrate.length <= 3) {
+        add(path, `this diff changed Rust ${isRustUnitTestPath(path) ? 'unit' : 'integration'} test ${path} in the same crate`, 'diff')
       }
     }
   }
@@ -950,7 +955,7 @@ async function scriptsParse(loader: ScriptLoader, texts: string[], resolvedNode?
 async function rubyParses(texts: string[], rubyProgram = 'ruby'): Promise<boolean[] | null> {
   const answers: boolean[] = []
   for (let i = 0; i < texts.length; i += 1) {
-    const run = await runProgram(rubyProgram, ['-c'], { cwd: tmpdir(), timeoutMs: CHECK_TIMEOUT_MS, input: texts[i]! })
+    const run = await runProgram(rubyProgram, ['-Ku', '-c'], { cwd: tmpdir(), timeoutMs: CHECK_TIMEOUT_MS, input: texts[i]! })
     if (!run.started || run.timedOut) return null
     const ok = run.code === 0
     answers.push(ok)
@@ -1187,12 +1192,13 @@ export function doublesIn(text: string, path: string, symbol: string, nodePath: 
 type Started = Extract<ProgramRun, { started: true }> & {
   cases: Receipt[]
   setupError: string | null
+  compileError: string | null
   evidence: ReturnType<typeof runOutcome>
 }
 /** How a test file did in a run. `not-run`: the runner found no test to run in it. */
 type Outcome = 'passed' | 'failed' | 'timed-out' | 'not-run'
-/** How each file did, and for the files whose command could not start, why. */
-type Ran = { outcomes: Map<string, Outcome>; unstarted?: Map<string, string> } | { stopped: string }
+/** How each file did, and for the files whose command could not start or compile, why. */
+type Ran = { outcomes: Map<string, Outcome>; unstarted?: Map<string, string>; compileErrors?: Map<string, string> } | { stopped: string }
 
 /** One test command: its runbook, the environment it runs in and its time limit. */
 interface Command {
@@ -1276,7 +1282,7 @@ function notRunOf(run: Started): string | null {
     case 'not-run': return 'the test runner found no test to run.'
     case 'skipped': return 'the test runner reported only skipped cases.'
     case 'setup-failed': return `the test command could not start here (${run.setupError}).`
-    case 'inconclusive': return 'the command did not report a verified test result.'
+    case 'inconclusive': return run.compileError ? `Rust compilation failed (${run.compileError}).` : 'the command did not report a verified test result.'
     default: return null
   }
 }
@@ -1362,12 +1368,19 @@ function commandFileArgs(command: Command, files: readonly string[], reportWords
   const [, ...baseArgs] = command.book.command
   if (command.book.filesAt !== 'cargo') return { args: [...baseArgs, ...reportWords, ...files] }
   const resolved = files.map((file) => cargoTestTarget(command.cwd, file))
-  if (resolved.some((item) => item === null)) return { stopped: 'one or more Rust test files are not Cargo integration test targets.' }
+  if (resolved.some((item) => item === null)) return { stopped: 'one or more Rust test files are not Cargo test targets.' }
   const pkgs = new Set(resolved.map((item) => item!.package ?? ''))
   if (pkgs.size > 1) return { stopped: 'Cargo batch spanned multiple workspace packages.' }
+  const kinds = new Set(resolved.map((item) => item!.kind))
+  if (kinds.size > 1) return { stopped: 'Cargo batch mixed integration and unit test targets.' }
   const pkg = resolved[0]!.package
-  const targets = [...new Set(resolved.map((item) => item!.target))]
-  return { args: [...baseArgs, ...(pkg ? ['-p', pkg] : []), ...targets.flatMap((target) => ['--test', target])] }
+  const pkgArgs = pkg ? ['-p', pkg] : []
+  if (resolved[0]!.kind === 'lib') {
+    const filters = [...new Set(resolved.map((item) => (item as Extract<CargoTestTarget, { kind: 'lib' }>).filter))]
+    return { args: [...baseArgs, ...pkgArgs, '--lib', ...filters] }
+  }
+  const targets = [...new Set(resolved.map((item) => (item as Extract<CargoTestTarget, { kind: 'integration' }>).target))]
+  return { args: [...baseArgs, ...pkgArgs, ...targets.flatMap((target) => ['--test', target])] }
 }
 
 /**
@@ -1398,7 +1411,11 @@ async function start(command: Command, files: readonly string[]): Promise<Starte
     const cases = casesOf(command, files, run, reporting)
     const setupError = couldNotStart(run.tail, run.code)
     const evidence = runOutcome({ ...run, cases }, setupError)
-    return { ...run, cases, setupError, evidence }
+    const compileError =
+      command.book.filesAt === 'cargo' && !run.aborted && !run.timedOut && !setupError && evidence === 'inconclusive'
+        ? cargoCompileError(run.tail)
+        : null
+    return { ...run, cases, setupError, compileError, evidence }
   } finally {
     if (folder) rmSync(folder, { recursive: true, force: true })
   }
@@ -1459,6 +1476,7 @@ function testRunOf(command: Command, files: readonly string[], kind: TestRun['ki
 async function runFiles(runner: Runner, files: readonly string[], kind: TestRun['kind'], node?: string): Promise<Ran> {
   const outcomes = new Map<string, Outcome>()
   const unstarted = new Map<string, string>()
+  const compileErrors = new Map<string, string>()
   const byCommand = new Map<Command, string[]>()
   for (const file of files) {
     const owner = runner.commands.find((each) => accepts(each.book, file))
@@ -1474,7 +1492,8 @@ async function runFiles(runner: Runner, files: readonly string[], kind: TestRun[
     if (command.book.filesAt === 'cargo') {
       const grouped = new Map<string, string[]>()
       for (const file of mine) {
-        const key = cargoTestTarget(runner.cwd, file)?.package ?? ''
+        const target = cargoTestTarget(runner.cwd, file)
+        const key = `${target?.package ?? ''}\0${target?.kind ?? ''}`
         const list = grouped.get(key)
         if (list) list.push(file)
         else grouped.set(key, [file])
@@ -1486,9 +1505,10 @@ async function runFiles(runner: Runner, files: readonly string[], kind: TestRun[
       if ('stopped' in ran) return ran
       for (const [file, outcome] of ran.outcomes) outcomes.set(file, outcome)
       for (const [file, why] of ran.unstarted ?? []) unstarted.set(file, why)
+      for (const [file, why] of ran.compileErrors ?? []) compileErrors.set(file, why)
     }
   }
-  return { outcomes, ...(unstarted.size ? { unstarted } : {}) }
+  return { outcomes, ...(unstarted.size ? { unstarted } : {}), ...(compileErrors.size ? { compileErrors } : {}) }
 }
 
 /**
@@ -1516,7 +1536,18 @@ async function runCommand(command: Command, files: readonly string[], kind: Test
   if (files.length === 1 || first.aborted) {
     command.record(testRunOf(command, files, kind, node, first, failedIn(first, files)))
     if (first.aborted) return { stopped: 'the proof was stopped.' }
-    return { outcomes: new Map(files.map((file) => [file, outcomeOf(first)])) }
+    return {
+      outcomes: new Map(files.map((file) => [file, outcomeOf(first)])),
+      ...(first.compileError ? { compileErrors: new Map(files.map((file) => [file, first.compileError!])) } : {}),
+    }
+  }
+  // When a Cargo crate build fails before reaching any individual test file, rerunning each test file alone hits the same error.
+  if (first.compileError && !files.some((file) => first.tail.includes(file))) {
+    command.record(testRunOf(command, files, kind, node, first, []))
+    return {
+      outcomes: new Map(files.map((file) => [file, 'not-run' as const])),
+      compileErrors: new Map(files.map((file) => [file, first.compileError!])),
+    }
   }
   const alone: [string, Started][] = []
   let stopped: string | null = null
@@ -1535,7 +1566,13 @@ async function runCommand(command: Command, files: readonly string[], kind: Test
   // Cut short, the batch cannot say how the files that never ran alone did.
   command.record(testRunOf(command, files, kind, node, first, alone.flatMap(([file, run]) => failedIn(run, [file])), stopped ?? undefined))
   for (const [file, run] of alone) command.record(testRunOf(command, [file], kind, node, run, failedIn(run, [file])))
-  return stopped ? { stopped } : { outcomes: new Map(alone.map(([file, run]) => [file, outcomeOf(run)])) }
+  if (stopped) return { stopped }
+  const compileErrors = new Map<string, string>()
+  for (const [file, run] of alone) if (run.compileError) compileErrors.set(file, run.compileError)
+  return {
+    outcomes: new Map(alone.map(([file, run]) => [file, outcomeOf(run)])),
+    ...(compileErrors.size ? { compileErrors } : {}),
+  }
 }
 
 // ───────────────────────── The proof ─────────────────────────
@@ -1970,8 +2007,28 @@ async function proveNode({
     return { answer: unknown(made.parseUnavailable ? `could not ${action} (parser unavailable; review held): ${made.why}` : `could not ${action}: ${made.why}`) }
   }
   const { text, runWith } = made
-  const ran = await runWith(made.changed, passing, fallback ? 'reach' : mutation)
+  let ran = await runWith(made.changed, passing, fallback ? 'reach' : mutation)
   if ('stopped' in ran) return ran
+  // Reverting one function in a compiled language (such as Rust) can fail to compile when coupled callers or enum
+  // variants changed in the same commit. Fall back to a panic probe so reachability is measured honestly.
+  if (
+    mutation === 'revert' &&
+    !fallback &&
+    !('why' in loaded) &&
+    ran.compileErrors?.size &&
+    passing.every((test) => !('stopped' in ran) && ran.outcomes.get(test.path) === 'not-run')
+  ) {
+    const compileErr = [...ran.compileErrors.values()][0]!
+    const thrown = await mutate(context, 'probe', loaded)
+    if ('why' in thrown) {
+      return { answer: unknown(`could not put it back to base: putting it back alone did not compile (${compileErr}).`) }
+    }
+    const probed = await thrown.runWith(thrown.changed, passing, 'reach')
+    if ('stopped' in probed) return probed
+    ran = probed
+    mutation = 'probe'
+    fallback = `putting it back alone did not compile (${compileErr})`
+  }
 
   // A file that failed with the change made observes it only if it passes again run alone at head: one that fails
   // there too is flaky, fails only beside other files, or never ran, and says nothing about the change.
