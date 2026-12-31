@@ -485,7 +485,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       lastWatchedWork = now.work
       lastWatchedPulls = pulls
       void syncPullGrades(reviews, now.work)
-      reviews.watch(toPrepare(now.work, pulls, { pulls: pullsOf(now.work?.yolo?.rules, now.work?.workload?.reviewPulls) }))
+      reviews.watch(toPrepare(now.work, pulls, { pulls: pullsOf(now.work?.yolo?.rules, now.work?.workload?.reviewPulls) }), undefined, { knownPulls: pulls })
     }
     // Push background agent completions & questions into an active voice session (zero overhead when voice is closed).
     if (voiceBridge?.isActive) voiceBridge.observeHostState(mergedRemoteSnapshot())

@@ -33,13 +33,17 @@ export interface ReadWatch {
   titled?: (title: string) => void
 }
 
+export interface SourceReadOptions {
+  priority?: 'interactive' | 'background'
+}
+
 export interface ReviewSource {
   /** The commit the change is at now, or null when it is gone: merged, closed or deleted. */
-  head(target: ReviewTarget): Promise<string | null>
+  head(target: ReviewTarget, options?: SourceReadOptions): Promise<string | null>
   /** Explicit merge confirmation from the pull request's own host, not merely a closed state. */
-  merged?(target: ReviewTarget): Promise<boolean>
+  merged?(target: ReviewTarget, options?: SourceReadOptions): Promise<boolean>
   /** Where the change starts at that commit, for a source that reads it with git here. A review is built from there. */
-  start?(target: ReviewTarget, head: string, baseBranch?: string | null): Promise<string | null>
+  start?(target: ReviewTarget, head: string, baseBranch?: string | null, options?: SourceReadOptions): Promise<string | null>
   /** Whether this verified range has identical trees despite different commits. */
   empty?(target: ReviewTarget, base: string, head: string): Promise<boolean>
   /** Public intent for a saved local review, only if the card still identifies the same head. */
@@ -180,6 +184,7 @@ const sameRange = (seen: PullRange | undefined, now: PullRange) => seen?.head ==
  */
 export function pullSource({
   gh,
+  github,
   apiOf = () => null,
   canCheckOut = () => true,
   checkout,
@@ -188,6 +193,8 @@ export function pullSource({
   whoIsMe,
 }: {
   gh: GhCall
+  /** Optional shared GitHub REST client (ETag cache, coalescing, rate-limit circuit breaker). */
+  github?: HostApi
   /** The API of a pull request on a named code host, or null for one on GitHub, which gh answers. */
   apiOf?: (target: PullTarget) => HostApi | null
   /** Whether a review may check the pull request's repository out. One that may not gets no call-graph scan. */
@@ -200,11 +207,12 @@ export function pullSource({
   vicinity?: (target: PullTarget, repo: string, base: string, head: string, say?: Say) => Promise<Vicinity>
   limit?: SizeLimit
 }): ReviewSource {
-  const github = githubApi(gh)
+  const defaultGithub = github ?? githubApi(gh)
   // A retargeted PR can keep the same head, so its range is its head and its base, by tip and by branch, under its review's name.
   const ranges = new Map<string, PullRange>()
   /** A read on the pull request's own host. */
-  const read = (target: PullTarget) => async <Value>(path: string): Promise<Value> => JSON.parse(await (apiOf(target) ?? github)({ path })) as Value
+  const read = (target: PullTarget, options?: SourceReadOptions) => async <Value>(path: string): Promise<Value> =>
+    JSON.parse(await (apiOf(target) ?? defaultGithub)({ path, ...(options?.priority ? { priority: options.priority } : {}) })) as Value
   // Who the user is, when it cannot be said, leaves every pull request someone else's: nothing is merged or closed on a guess.
   const me = async (target: PullTarget): Promise<WhoIsMe> => {
     try {
@@ -219,16 +227,16 @@ export function pullSource({
   }
 
   return {
-    async merged(target) {
+    async merged(target, options) {
       const pull = pullOf(target)
-      const api = apiOf(pull) ?? (pull.host ? null : github)
+      const api = apiOf(pull) ?? (pull.host ? null : defaultGithub)
       if (!api) return false
-      const answer = JSON.parse(await api({ path: `repos/${pull.owner}/${pull.repo}/pulls/${pull.number}` })) as { merged?: boolean }
+      const answer = JSON.parse(await api({ path: `repos/${pull.owner}/${pull.repo}/pulls/${pull.number}`, ...(options?.priority ? { priority: options.priority } : {}) })) as { merged?: boolean }
       return answer.merged === true
     },
-    async head(target) {
+    async head(target, options) {
       const pull = pullOf(target)
-      const answer = await read(pull)<{ state?: string; head?: { sha?: string }; base?: { sha?: string; ref?: string } }>(`repos/${pull.owner}/${pull.repo}/pulls/${pull.number}`)
+      const answer = await read(pull, options)<{ state?: string; head?: { sha?: string }; base?: { sha?: string; ref?: string } }>(`repos/${pull.owner}/${pull.repo}/pulls/${pull.number}`)
       const head = answer.state === 'open' ? answer.head?.sha : null
       const key = reviewIdOf(pull)
       const range = rangeOf(pull, head, answer.base)
@@ -236,7 +244,7 @@ export function pullSource({
       else if (!sameRange(ranges.get(key), range)) ranges.set(key, range)
       return head ?? null
     },
-    async start(target, head, baseBranch) {
+    async start(target, head, baseBranch, options) {
       const pull = pullOf(target)
       const key = reviewIdOf(pull)
       const seen = ranges.get(key)
@@ -251,7 +259,7 @@ export function pullSource({
         if (base) seen.base = base
         return base
       }
-      const compared = await read(pull)<{ merge_base_commit?: { sha?: string } }>(`repos/${pull.owner}/${pull.repo}/compare/${seen.tip}...${head}?per_page=1`)
+      const compared = await read(pull, options)<{ merge_base_commit?: { sha?: string } }>(`repos/${pull.owner}/${pull.repo}/compare/${seen.tip}...${head}?per_page=1`)
       if (ranges.get(key) !== seen) return null
       const base = compared.merge_base_commit?.sha
       if (!base || !SHA.test(base)) throw new Error(`GitHub did not identify the merge base of #${pull.number}.`)

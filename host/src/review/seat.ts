@@ -29,6 +29,7 @@ import { changeReview } from '../../../packages/change-review/src/pipeline.ts'
 import { piModelRunner } from './agent.ts'
 import { Assessments, gitIn } from './assessment.ts'
 import { githubApi, namedApi, readCodeHosts, type CodeHosts, type HostApi } from './code-hosts.ts'
+import { createGitHubRestClient } from './github-client.ts'
 import { reviewCode, reviewMap } from './guide.ts'
 import { mergePlan } from './landing.ts'
 import type { BackgroundMergeSeat } from './merge-queue.ts'
@@ -53,7 +54,7 @@ import { Reviews, type Watched } from './reviews.ts'
 import type { RiskWork } from './risk-fix.ts'
 import { samplePullSource } from './sample-source.ts'
 import { gitPublisher } from './publish.ts'
-import { changeSource, pullSource } from './sources.ts'
+import { changeSource, pullSource, type SourceReadOptions } from './sources.ts'
 import { reviewStore } from './store.ts'
 import { scanVicinity, type ScanRun } from './vicinity-scan.ts'
 
@@ -105,7 +106,7 @@ function ghCredentialHelper(): string | null {
  * The home's code hosts besides GitHub (spec 048, entry 13), read from its code host file each time, so an edit counts
  * at once. A file that cannot be read stops only what goes to a named host: GitHub's reviews never wait on it.
  */
-function codeHostsSeat(seat: ReviewSeat) {
+function codeHostsSeat(seat: ReviewSeat, sharedGithubApi: HostApi | null = null) {
   const strict = (): CodeHosts => readCodeHosts(seat.data())
   const known = (): CodeHosts => {
     try {
@@ -138,8 +139,8 @@ function codeHostsSeat(seat: ReviewSeat) {
     const { emails, agents } = known()
     let viewer: string | null = null
     try {
-      const api = apiOf(target) ?? (seat.gh ? githubApi(seat.gh) : null)
-      viewer = api ? ((JSON.parse(await api({ path: 'user' })) as { login?: string }).login ?? null) : null
+      const api = apiOf(target) ?? sharedGithubApi ?? (seat.gh ? githubApi(seat.gh) : null)
+      viewer = api ? ((JSON.parse(await api({ path: 'user', priority: 'background' })) as { login?: string }).login ?? null) : null
     } catch {
       // Not said: their login then counts for nothing, and their addresses still do.
     }
@@ -178,7 +179,8 @@ export function syncPullGrades(reviews: Reviews, work: WorkState | null): Promis
 }
 
 export function hostReviews(seat: ReviewSeat): Reviews {
-  const hosts = codeHostsSeat(seat)
+  const githubClient = seat.gh ? createGitHubRestClient(seat.gh, { log: seat.log }) : null
+  const hosts = codeHostsSeat(seat, githubClient?.api ?? null)
   // This side learns the named hosts' pages at once, when Hobkin is open, so their pull requests read as reviews.
   try {
     seat.data()
@@ -376,7 +378,7 @@ export function hostReviews(seat: ReviewSeat): Reviews {
           // whose branch has a pull request has its CI read through that pull request, at the change's commit (spec 087).
           const linked = request.target.kind === 'change' ? targetOfReviewId(find(request.target.slug, request.target.item)?.pr ?? '') : null
           const ciTarget = request.target.kind === 'pull' ? request.target : linked?.kind === 'pull' ? linked : null
-          const hostedChecks = ciTarget ? await pullChecks({ target: ciTarget, head: request.head, gh: seat.gh, apiOf: hosts.apiOf }) : undefined
+          const hostedChecks = ciTarget ? await pullChecks({ target: ciTarget, head: request.head, gh: seat.gh, apiOf: hosts.apiOf, github: githubClient?.api, priority: 'interactive' }) : undefined
           // Pull requests never execute untrusted repository tests locally on this host; they rely on hosted CI checks.
           // Local finished changes honor the project's or Work's checks mode (spec 098).
           const data = dataNow()
@@ -443,7 +445,7 @@ export function hostReviews(seat: ReviewSeat): Reviews {
           scan: (base, at) => scanVicinity({ repo, base, head: at }),
           checks: data ? reviewChecks(data, target.slug) : 'again',
           // Which test files CI passed there is what its jobs' logs name, so they are read; only asked when checks are not all run again.
-          ...(linked?.kind === 'pull' ? { hostedAt: (at: string) => pullChecks({ target: linked, head: at, gh: seat.gh, apiOf: hosts.apiOf }) } : {}),
+          ...(linked?.kind === 'pull' ? { hostedAt: (at: string) => pullChecks({ target: linked, head: at, gh: seat.gh, apiOf: hosts.apiOf, github: githubClient?.api, priority: 'background' }) } : {}),
         })
       }
     : undefined
@@ -461,6 +463,7 @@ export function hostReviews(seat: ReviewSeat): Reviews {
   const pull = seat.gh
     ? pullSource({
         gh: seat.gh,
+        github: githubClient?.api,
         // A pull request on a code host the home names is read through that host, and checked out only where it allows.
         apiOf: hosts.apiOf,
         canCheckOut: hosts.checksOut,
@@ -471,12 +474,12 @@ export function hostReviews(seat: ReviewSeat): Reviews {
       })
     : samplePullSource()
   // A published change merges on its host. The local branch can still point at a previous version.
-  const changeHead = async (target: ReviewTarget) => {
+  const changeHead = async (target: ReviewTarget, options?: SourceReadOptions) => {
     const change = target.kind === 'change' ? find(target.slug, target.item) : null
-    if (!change?.pr) return localChange.head(target)
+    if (!change?.pr) return localChange.head(target, options)
     const linked = targetOfReviewId(change.pr)
     if (!checkout || linked?.kind !== 'pull') throw new Unavailable(`Cannot verify the head of ${change.pr}.`)
-    const head = await pull.head(linked)
+    const head = await pull.head(linked, options)
     if (!head || !/^[0-9a-f]{40}$/.test(head)) throw new Unavailable(`No open pull request head was found at ${change.pr}.`)
     const repo = repoOf(change.slug)
     if (!repo) throw new Unavailable(`No repository folder for ${change.slug}.`)
@@ -531,12 +534,12 @@ export function hostReviews(seat: ReviewSeat): Reviews {
       change: {
         ...localChange,
         head: changeHead,
-        async start(target, head) {
+        async start(target, head, _baseBranch, options) {
           const pr = target.kind === 'change' && find(target.slug, target.item)?.pr
-          if (!pr) return localChange.start!(target, head)
+          if (!pr) return localChange.start!(target, head, undefined, options)
           const linked = targetOfReviewId(pr)
-          if (!seat.gh || linked?.kind !== 'pull' || await pull.head(linked) !== head) return null
-          return await pull.start?.(linked, head) ?? null
+          if (!seat.gh || linked?.kind !== 'pull' || await pull.head(linked, options) !== head) return null
+          return await pull.start?.(linked, head, undefined, options) ?? null
         },
       },
       pull,
@@ -553,7 +556,7 @@ export function hostReviews(seat: ReviewSeat): Reviews {
       return change && { landing: change.landing, yes: change.yes, branch: change.branch, pr: change.pr, scores: change.scoring ?? null, hobkinNeeds, stack: change.stack ?? null, code: codeOf({ behind: change.behind, conflict: change.conflict, base: intoNow(slug) }) }
     },
     // Only a live host posts to GitHub or opens a pull request, and only for a verdict the user confirmed.
-    ...(seat.live && seat.gh ? { gh: seat.gh, publish: gitPublisher({ repoOf, baseOf: defaultBranch, gh: seat.gh, prModeOf: (slug) => {
+    ...(seat.live && seat.gh ? { gh: seat.gh, githubApi: githubClient?.api, followPullFallbackMs: 15 * 60_000, publish: gitPublisher({ repoOf, baseOf: defaultBranch, gh: seat.gh, prModeOf: (slug) => {
       const prMode = readProject(seat.data(), slug)?.prMode
       return prMode === 'draft' || prMode === 'published' ? prMode : 'off'
     } }) } : {}),
@@ -563,8 +566,8 @@ export function hostReviews(seat: ReviewSeat): Reviews {
     ...(seat.live ? { placement: midPlacement(seat) } : {}),
     // Verdicts on a named code host's pull request go through that host, from a live host only, as GitHub's do, and so
     // does the read of a pull request's check runs, for what its CI says.
-    ...(seat.live ? { ciStatus: (_target: ReviewTarget, head: string, pull: PullTarget | null) => pull ? readCiStatus({ target: pull, head, gh: seat.gh, apiOf: hosts.apiOf }) : Promise.resolve(unavailableCi(head)) } : {}),
-    ...(seat.live && seat.gh ? { apiOf: hosts.apiOf, pullChecks: (target: PullTarget, head: string) => pullChecks({ target, head, gh: seat.gh, apiOf: hosts.apiOf }) } : {}),
+    ...(seat.live ? { ciStatus: (_target: ReviewTarget, head: string, pullTarget: PullTarget | null, priority?: 'interactive' | 'background') => pullTarget ? readCiStatus({ target: pullTarget, head, gh: seat.gh, apiOf: hosts.apiOf, github: githubClient?.api, priority: priority ?? 'interactive' }) : Promise.resolve(unavailableCi(head)) } : {}),
+    ...(seat.live && seat.gh ? { apiOf: hosts.apiOf, pullChecks: (target: PullTarget, head: string, priority?: 'interactive' | 'background') => pullChecks({ target, head, gh: seat.gh, apiOf: hosts.apiOf, github: githubClient?.api, priority: priority ?? 'background' }) } : {}),
     checksOut: hosts.checksOut,
     namedHosts: hosts.named,
     peopleOf: hosts.peopleOf,

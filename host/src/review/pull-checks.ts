@@ -62,10 +62,27 @@ async function ciJobsOf(target: PullTarget, done: readonly DoneJob[], gh: GhCall
  * code host through that host's API, which answers GitHub's paths. On GitHub, each completed GitHub Actions job's log
  * says which test files it ran and how each went (`ci`, spec 087).
  */
-export async function pullChecks({ target, head, gh, apiOf, logs = true }: { target: PullTarget; head: string; gh?: GhCall; apiOf?: (target: PullTarget) => HostApi | null; logs?: boolean }): Promise<HostedChecks> {
+export async function pullChecks({
+  target,
+  head,
+  gh,
+  apiOf,
+  github,
+  priority,
+  logs = true,
+}: {
+  target: PullTarget
+  head: string
+  gh?: GhCall
+  apiOf?: (target: PullTarget) => HostApi | null
+  /** Optional shared GitHub REST client for ETag/coalescing/rate-limit protection. */
+  github?: HostApi
+  priority?: 'interactive' | 'background'
+  logs?: boolean
+}): Promise<HostedChecks> {
   const unknown = (reason: string): HostedChecks => ({ status: 'unknown', headSha: head, checks: [], truncated: false, reason })
   const where = target.host ?? 'GitHub'
-  if (!target.host && !gh) return unknown('GitHub CLI is unavailable.')
+  if (!target.host && !gh && !github) return unknown('GitHub CLI is unavailable.')
   if (!FULL_SHA.test(head)) return unknown('An exact commit SHA is required.')
   const path = `repos/${encodeURIComponent(target.owner)}/${encodeURIComponent(target.repo)}/commits/${head}/check-runs?per_page=100`
 
@@ -74,7 +91,9 @@ export async function pullChecks({ target, head, gh, apiOf, logs = true }: { tar
     if (target.host) {
       const api = apiOf?.(target)
       if (!api) return unknown(`Hosted checks are unavailable for ${target.host}.`)
-      stdout = await api({ path })
+      stdout = await api({ path, ...(priority ? { priority } : {}) })
+    } else if (github) {
+      stdout = await github({ path, ...(priority ? { priority } : {}) })
     } else {
       const result = await gh!(['api', '--method', 'GET', path], undefined, { timeoutMs: 10_000 })
       if (result.kind !== 'done') return unknown(`GitHub checks could not be read (${result.kind}).`)

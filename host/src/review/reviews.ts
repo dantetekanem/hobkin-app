@@ -8,6 +8,7 @@
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
+import type { PullRequest } from '#shared/protocol/pulls.ts'
 import type { ChangeScores, Grade, StackPlace } from '#shared/protocol/work.ts'
 import { agentMessage } from '#shared/agent-message.ts'
 import { CLIENT_PRODUCER_VERSION } from '../producer-version.ts'
@@ -48,8 +49,19 @@ import type { Carried } from './carry.ts'
 import type { ReviewLearning } from './learning.ts'
 import type { VerdictFacts, VerdictRequest } from './verdict-operator.ts'
 
-/** How often reviewed pull requests are asked of GitHub, to see which are no longer open. */
-const SWEEP_EVERY_MS = 2 * 60_000
+/** How often reviewed pull requests not already confirmed open in batched listings are asked of GitHub. */
+const SWEEP_EVERY_MS = 15 * 60_000
+/** Steady-state fallback cadence for following a PR that is not present in the batched GitHub listing. */
+const FOLLOW_PULL_FALLBACK_MS = 15 * 60_000
+/** How long the authenticated GitHub viewer login is cached before re-checking `/user`. */
+const VIEWER_TTL_MS = 60 * 60_000
+/** How long a settled (passed/failed) CI status is reused on interactive opens before revalidating (0 quota on 304). */
+const CI_SETTLED_INTERACTIVE_TTL_MS = 5 * 60_000
+/** Upper cap on exponential backoff while background polling pending CI checks. */
+const PENDING_BACKOFF_MAX_MS = 15 * 60_000
+
+const backoffMs = (attempts: number) => Math.min(PENDING_BACKOFF_MAX_MS, LOOK_AGAIN_MS * 2 ** Math.min(Math.max(0, attempts), 4))
+const isTerminalCi = (state: ReviewCi['state']) => state === 'passed' || state === 'failed'
 
 /** Something to prepare in the background, with what says it changed: a change's commit, or when a pull request last changed on GitHub. */
 export interface Watched {
@@ -138,6 +150,10 @@ export interface ReviewsOptions {
   card: (slug: string, item: string) => ChangeCard | null
   /** gh, for a verdict on a pull request. A host given none posts nothing. */
   gh?: GhCall
+  /** Optional shared GitHub REST client (ETag cache, coalescing, concurrency cap, rate-limit circuit breaker). */
+  githubApi?: HostApi
+  /** Steady-state fallback cadence for following an open PR absent from batched knownPulls. */
+  followPullFallbackMs?: number
   /** The quick model, for fixing the grammar of the user's words before a pull request gets them. A host that asks no models has none. */
   grammar?: GrammarAsk
   /** The mid tier, for an agent that places comments on the lines they are about before a pull request gets them. */
@@ -171,9 +187,9 @@ export interface ReviewsOptions {
   /** How long to wait between asks of GitHub for the result of an asynchronous merge. */
   mergePollMs?: number
   /** A pull request's check runs at a commit, on GitHub or on its named code host, for what its CI says. A host given none reads none on a named host. */
-  pullChecks?: (target: PullTarget, head: string) => Promise<HostedChecks>
+  pullChecks?: (target: PullTarget, head: string, priority?: 'interactive' | 'background') => Promise<HostedChecks>
   /** Optional normalized CI provider, polled independently of review preparation. */
-  ciStatus?: (target: ReviewTarget, head: string, pull: PullTarget | null) => Promise<ReviewCi>
+  ciStatus?: (target: ReviewTarget, head: string, pull: PullTarget | null, priority?: 'interactive' | 'background') => Promise<ReviewCi>
   /** How long to wait to read a pull request's merge once more, when its code host was still working it out. */
   mergeAgainMs?: number
   /**
@@ -670,6 +686,15 @@ export class Reviews {
   /** Last advisory CI status, and one active read per candidate. */
   private readonly ciStatuses = new Map<string, ReviewCi>()
   private readonly ciReads = new Map<string, { head: string; request: object }>()
+  /** Per-review CI check timing/backoff so terminal CI stops polling and pending CI backs off. */
+  private readonly ciChecked = new Map<string, { head: string; state: ReviewCi['state']; at: number; attempts: number }>()
+  /** Per-review hosted-checks backoff while assessments wait for pending CI. */
+  private readonly checksChecked = new Map<string, { head: string; at: number; attempts: number }>()
+  /** Latest non-sample batched open PR snapshot from the GitHub integration, keyed by review id (`pr:owner/repo/n`). */
+  private readonly knownPulls = new Map<string, PullRequest>()
+  private hasKnownPulls = false
+  /** Tracks idle (`reviewHead === null`) reviews already checked once for `(head, pr)` so background watches never re-poll them every minute. */
+  private readonly idleChecked = new Map<string, { head: string | null; pr: string | null }>()
   /** Each pull request's merge, as its code host last said it when its review opened, looked again or was built again. */
   private readonly merges = new Map<string, PullMerge>()
   /** The read of each pull request's merge under way, and the one more read waiting after a code host still working it out. */
@@ -1230,37 +1255,41 @@ export class Reviews {
    * A pull request is asked of GitHub, a finished change's branch of git, with where the change starts at that commit.
    * Nothing is prepared here: the reviewer chooses when to rebuild.
    */
-  lookAgain(id: string, now: () => number = this.options.now ?? Date.now): Promise<void> {
+  lookAgain(id: string, now: () => number = this.options.now ?? Date.now, reason: 'interactive' | 'background' = 'interactive'): Promise<void> {
     const checking = this.looking.get(id)
     const at = now()
     if (checking) {
       const last = this.lookedAt.get(id) ?? at
-      return at - last < LOOK_AGAIN_MS ? checking : checking.then(() => this.lookAgain(id, () => at))
+      return at - last < LOOK_AGAIN_MS ? checking : checking.then(() => this.lookAgain(id, () => at, reason))
     }
-    const lookup = this.lookup(id, at).finally(() => this.looking.delete(id))
+    const lookup = this.lookup(id, at, reason).finally(() => this.looking.delete(id))
     this.looking.set(id, lookup)
     return lookup
   }
 
-  private async lookup(id: string, at: number): Promise<void> {
+  private async lookup(id: string, at: number, reason: 'interactive' | 'background' = 'interactive'): Promise<void> {
     const target = this.target(id)
     const last = this.lookedAt.get(id)
     if ((last != null && at - last < LOOK_AGAIN_MS) || this.landingOf(target)?.state === 'merged') return
     this.lookedAt.set(id, at)
+    const readOpts = { priority: reason } as const
     try {
       const source = target.kind === 'change' ? this.options.sources.change : this.options.sources.pull
-      const head = await source.head(target)
+      const head = await source.head(target, readOpts)
       if (!head) {
         if (target.kind === 'change') this.lookedStart.delete(id)
         return
       }
       // A pull request's merge is read with it, so its review says whether it conflicts or is behind, and how its CI
       // stands, before any press; and a review made while its CI was still to come reads its checks again.
-      const merging = target.kind === 'pull' ? Promise.all([this.lookMerge(id, target), this.lookChecks(target, head, target), ...(!target.host ? [this.lookViewer(at)] : [])]) : null
+      const merging = target.kind === 'pull' ? Promise.all([this.lookMerge(id, target), this.lookChecks(target, head, target, at, reason), ...(!target.host ? [this.lookViewer(at)] : [])]) : null
       // Hobkin's own change whose branch has a pull request reads its CI there too, for which tests ran (spec 087).
       const linked = target.kind === 'change' ? targetOfReviewId(this.options.card(target.slug, target.item)?.pr ?? '') : null
-      if (target.kind === 'change' && linked?.kind === 'pull') void this.lookChecks(target, head, linked)
-      this.lookCi(id, target, head, target.kind === 'pull' ? target : linked?.kind === 'pull' ? linked : null)
+      if (target.kind === 'change' && linked?.kind === 'pull') void this.lookChecks(target, head, linked, at, reason)
+      // Advisory UI CI status is needed when a user opens/inspects a review; background idle watches do not hammer check-runs.
+      if (reason === 'interactive') {
+        this.lookCi(id, target, head, target.kind === 'pull' ? target : linked?.kind === 'pull' ? linked : null, at, reason)
+      }
       this.cardAtLook.set(id, this.options.head?.(target) ?? null)
       // A review this host knows of moves to the commit. Of any other only the commit is kept: a look makes no status,
       // so what the user removed or stopped is not listed again for it.
@@ -1271,9 +1300,13 @@ export class Reviews {
         this.lookedHead.set(id, head)
         this.notify()
       }
-      const start = await source.start?.(target, head)
-      if (start) await this.keepStart(id, head, start)
-      else if (target.kind === 'change') this.lookedStart.delete(id)
+      // Skip redundant merge-base/PR REST lookup on background passes when this commit's start is already cached.
+      const cachedStart = target.kind === 'change' && reason === 'background' ? this.startFor(id, head) : null
+      if (!cachedStart) {
+        const start = await source.start?.(target, head, undefined, readOpts)
+        if (start) await this.keepStart(id, head, start)
+        else if (target.kind === 'change') this.lookedStart.delete(id)
+      }
       await merging
     } catch (error) {
       if (target.kind === 'change') this.lookedStart.delete(id)
@@ -1282,11 +1315,11 @@ export class Reviews {
   }
 
   private lookViewer(at: number): Promise<void> {
-    if (!this.options.gh) return Promise.resolve()
+    if (!this.options.gh && !this.options.githubApi) return Promise.resolve()
     if (this.viewerRead) return this.viewerRead
-    if (this.viewerLookedAt != null && at - this.viewerLookedAt < LOOK_AGAIN_MS) return Promise.resolve()
-    const api = githubApi(this.options.gh)
-    const read = api({ path: 'user' })
+    if (this.viewerLookedAt != null && at - this.viewerLookedAt < VIEWER_TTL_MS) return Promise.resolve()
+    const api = this.options.githubApi ?? githubApi(this.options.gh!)
+    const read = api({ path: 'user', priority: 'background' })
       .then((text) => {
         const parsed = JSON.parse(text) as { login?: unknown }
         return typeof parsed?.login === 'string' && parsed.login.trim() ? parsed.login.trim() : null
@@ -1306,9 +1339,17 @@ export class Reviews {
     return read
   }
 
-  private lookCi(id: string, target: ReviewTarget, head: string, pull: PullTarget | null): void {
+  private lookCi(id: string, target: ReviewTarget, head: string, pull: PullTarget | null, at: number, reason: 'interactive' | 'background' = 'interactive'): void {
     const provider = this.options.ciStatus
     if (!provider || this.ciReads.get(id)?.head === head) return
+    const prior = this.ciChecked.get(id)
+    if (prior?.head === head) {
+      if (isTerminalCi(prior.state)) {
+        if (reason === 'background' || at - prior.at < CI_SETTLED_INTERACTIVE_TTL_MS) return
+      } else if (reason === 'background' && at - prior.at < backoffMs(prior.attempts)) {
+        return
+      }
+    }
     const request = {}
     this.ciReads.set(id, { head, request })
     const previous = this.ciStatuses.get(id)
@@ -1316,12 +1357,14 @@ export class Reviews {
 
     const isCurrent = () => this.ciReads.get(id)?.request === request && !this.controller.signal.aborted
     void Promise.resolve()
-      .then(() => provider(target, head, pull))
+      .then(() => provider(target, head, pull, reason))
       .then((result) => validatedCi(result, head), () => unavailableCi(head))
       .then((next) => {
         if (!isCurrent()) return
         const before = this.ciStatuses.get(id)
         this.ciStatuses.set(id, next)
+        const prevAttempts = prior?.head === head ? prior.attempts : 0
+        this.ciChecked.set(id, { head, state: next.state, at, attempts: isTerminalCi(next.state) ? 0 : prevAttempts + 1 })
         if (JSON.stringify(before) !== JSON.stringify(next)) this.notify()
       })
       .finally(() => {
@@ -1358,14 +1401,17 @@ export class Reviews {
    * unless its review runs now, and the review takes them once they settled or new ones came in, with no model asked.
    * The window hears of it then.
    */
-  private async lookChecks(target: ReviewTarget, head: string, ci: PullTarget): Promise<void> {
+  private async lookChecks(target: ReviewTarget, head: string, ci: PullTarget, at = this.now(), reason: 'interactive' | 'background' = 'interactive'): Promise<void> {
     const { assessments, pullChecks } = this.options
     if (!assessments || !pullChecks || assessments.busy(target) || !assessments.checksPendingAt(target, head)) return
-    const fresh = await pullChecks(ci, head).catch(() => null)
+    const id = reviewIdOf(target)
+    const prior = this.checksChecked.get(id)
+    if (reason === 'background' && prior?.head === head && at - prior.at < backoffMs(prior.attempts)) return
+    const fresh = await pullChecks(ci, head, reason).catch(() => null)
     const files = (this.options.store.read(target, head)?.review.files ?? []).map(({ path, status }) => ({ path, status }))
     if (fresh && assessments.updateChecks(target, head, fresh, files)) {
       if (target.kind === 'change') {
-        const range = this.startFor(reviewIdOf(target), head)
+        const range = this.startFor(id, head)
         const needs = assessments.needsOf(target, head, range?.start)
         if (needs && needs.head === head && this.decisionRange(target, head) && this.currentPullHead(target, head)) {
           this.options.graded?.(target, head, range ? { ...needs, base: range.start } : needs)
@@ -1374,6 +1420,12 @@ export class Reviews {
         }
       }
       this.notify()
+    }
+    if (assessments.checksPendingAt(target, head)) {
+      const prevAttempts = prior?.head === head ? prior.attempts : 0
+      this.checksChecked.set(id, { head, at, attempts: prevAttempts + 1 })
+    } else {
+      this.checksChecked.delete(id)
     }
   }
 
@@ -2058,16 +2110,19 @@ export class Reviews {
     this.sweeping = true
     this.sweptAt = now
     let gone = false
+    const readOpts = { priority: force ? 'interactive' : 'background' } as const
     try {
       for (const { target } of this.options.store.list()) {
         if (target.kind !== 'pull' || this.options.store.landedAt(target) || this.preparing(reviewIdOf(target))) continue
-        const head = await this.options.sources.pull.head(target).catch(() => undefined)
+        // Already confirmed open in the latest batched GraphQL listing: skip per-PR REST check.
+        if (!force && this.hasKnownPulls && !target.host && this.knownPulls.has(reviewIdOf(target))) continue
+        const head = await this.options.sources.pull.head(target, readOpts).catch(() => undefined)
         if (head !== null) continue
         this.options.store.saveLanded(target, new Date(this.now()).toISOString())
         this.retire(reviewIdOf(target), target)
         gone = true
       }
-      await this.reconcileMergedNotices()
+      await this.reconcileMergedNotices(force)
     } finally {
       this.sweeping = false
     }
@@ -2075,14 +2130,16 @@ export class Reviews {
   }
 
   /** A retired review is not necessarily merged. Reconcile the notices against explicit evidence, including old rows. */
-  private async reconcileMergedNotices(): Promise<void> {
+  private async reconcileMergedNotices(force = false): Promise<void> {
     if (!this.options.readyNoticeIds || !this.options.onNoticeMerged) return
+    const readOpts = { priority: force ? 'interactive' : 'background' } as const
     for (const id of await this.options.readyNoticeIds()) {
       const target = targetOfReviewId(id)
       if (!target) continue
+      if (!force && target.kind === 'pull' && !target.host && this.hasKnownPulls && this.knownPulls.has(id)) continue
       const merged = target.kind === 'change'
         ? this.landingOf(target)?.state === 'merged'
-        : await this.options.sources.pull.merged?.(target).catch(() => false)
+        : await this.options.sources.pull.merged?.(target, readOpts).catch(() => false)
       if (merged) await this.options.onNoticeMerged(id)
     }
   }
@@ -2150,7 +2207,7 @@ export class Reviews {
     // A pending automatic re-review is removed too, until another push changes its head.
     const observed = this.observationFor(target)
     if (observed) this.watched.set(id, versionOf(observed.head))
-    for (const kept of [this.statuses, this.opened, this.lookedAt, this.cardAtLook, this.lookedHead, this.changedAt, this.about, this.runs, this.merges, this.ciStatuses, this.ciReads]) kept.delete(id)
+    for (const kept of [this.statuses, this.opened, this.lookedAt, this.cardAtLook, this.lookedHead, this.changedAt, this.about, this.runs, this.merges, this.ciStatuses, this.ciReads, this.ciChecked, this.checksChecked, this.idleChecked]) kept.delete(id)
     this.asked.delete(id)
     this.notify()
     this.endAgent(id)
@@ -2278,10 +2335,10 @@ export class Reviews {
     return this.options.namedHosts?.() ?? []
   }
 
-  /** Where a pull request's reads and verdicts go: gh for GitHub, else its code host's API. Null when this host sends nothing there. */
+  /** Where a pull request's reads and verdicts go: shared GitHub REST client (or gh) for GitHub, else its code host's API. */
   private apiFor(target: PullTarget): HostApi | null {
     if (target.host) return this.options.apiOf?.(target) ?? null
-    return this.options.gh ? githubApi(this.options.gh) : null
+    return this.options.githubApi ?? (this.options.gh ? githubApi(this.options.gh) : null)
   }
 
   /** The user's words checked for grammar once, by their exact texts. Null on a host that asks no models. */
@@ -3520,8 +3577,25 @@ export class Reviews {
    * time, so the rest are looked at as those finish. A failure is not
    * tried again until the change moves.
    */
-  watch(entries: readonly Watched[], limit = 3): void {
+  watch(
+    entries: readonly Watched[],
+    limit = 3,
+    options?: { knownPulls?: { mine: readonly PullRequest[]; waiting: readonly PullRequest[]; sample: boolean } | null },
+  ): void {
     if (this.controller.signal.aborted) return
+    if (options && 'knownPulls' in options) {
+      this.knownPulls.clear()
+      const known = options.knownPulls
+      if (known && !known.sample) {
+        this.hasKnownPulls = true
+        for (const pr of [...known.mine, ...known.waiting]) {
+          const id = targetOfReviewId(pr.url)
+          if (id?.kind === 'pull') this.knownPulls.set(reviewIdOf(id), pr)
+        }
+      } else {
+        this.hasKnownPulls = false
+      }
+    }
     this.latestWatch = entries
     this.watchLimit = limit
     const wanted = entries.filter((entry) => entry.reviewHead !== null)
@@ -3617,33 +3691,64 @@ export class Reviews {
   /** Only a change's explicitly linked open pull request can move its background review to another commit. */
   private followPulls(wanted: readonly Watched[]) {
     for (const id of this.followedPulls.keys()) if (!this.finished.has(id)) this.followedPulls.delete(id)
+    const activeIds = new Set(wanted.map(({ id }) => id))
+    for (const id of this.idleChecked.keys()) if (!activeIds.has(id)) this.idleChecked.delete(id)
     const now = this.now()
     for (const entry of wanted) {
       const target = targetOfReviewId(entry.id)
       if (target?.kind !== 'change') continue
+      const opened = this.pullOfChange(target)
       if (entry.reviewHead === null) {
         this.followedPulls.delete(entry.id)
-        // A requested review still publishes its existing grades after a restart. Checking its range runs no model.
-        if (this.options.store.newest(target)) void this.lookAgain(entry.id, () => now)
+        if (!this.options.store.newest(target)) {
+          this.idleChecked.delete(entry.id)
+          continue
+        }
+        // Observe any batched GraphQL PR head with zero REST cost.
+        const knownPr = opened && !opened.pull.host && this.hasKnownPulls ? this.knownPulls.get(reviewIdOf(opened.pull)) : undefined
+        const observedHead = knownPr?.head && FULL_COMMIT.test(knownPr.head) ? knownPr.head : null
+        if (opened && observedHead) this.observePull(target, opened.pull, observedHead, true)
+        const sig = { head: observedHead ?? entry.head ?? null, pr: opened?.pr ?? null }
+        const prev = this.idleChecked.get(entry.id)
+        // Check an idle review's range once per (head, pr) so existing grades publish after restart without polling every minute.
+        if (prev && prev.head === sig.head && prev.pr === sig.pr) continue
+        this.idleChecked.set(entry.id, sig)
+        void this.lookAgain(entry.id, () => now, 'background')
         continue
       }
-      const opened = this.pullOfChange(target)
       if (!opened) {
         this.followedPulls.delete(entry.id)
-        // Keep the status and grade current without scheduling a replacement review.
-        void this.lookAgain(entry.id, () => now)
+        const sig = { head: entry.head ?? null, pr: null }
+        const prev = this.idleChecked.get(entry.id)
+        if (prev && prev.head === sig.head && prev.pr === null && (!sig.head || this.startFor(entry.id, sig.head))) continue
+        this.idleChecked.set(entry.id, sig)
+        // Keep the status and grade current without polling unchanged local branches every minute.
+        void this.lookAgain(entry.id, () => now, 'background')
+        continue
+      }
+      // Prefer the batched GraphQL listing head when present (zero per-PR REST calls).
+      const knownPr = !opened.pull.host && this.hasKnownPulls ? this.knownPulls.get(reviewIdOf(opened.pull)) : undefined
+      if (knownPr?.head && FULL_COMMIT.test(knownPr.head)) {
+        const prev = this.followedPulls.get(entry.id)
+        this.followedPulls.set(entry.id, { pr: opened.pr, at: now, head: knownPr.head, ...(entry.reviewHead ? { reviewHead: entry.reviewHead } : {}) })
+        this.observePull(target, opened.pull, knownPr.head, true)
+        if (this.options.sources.change.start && (!this.startFor(entry.id, knownPr.head) || prev?.head !== knownPr.head)) {
+          void this.lookAgain(entry.id, () => now, 'background')
+        }
+        this.watchOne(entry)
         continue
       }
       const last = this.followedPulls.get(entry.id)
-      if (last?.pr === opened.pr && last.reviewHead === entry.reviewHead && now - last.at < LOOK_AGAIN_MS) continue
+      const fallbackMs = this.options.followPullFallbackMs ?? (this.hasKnownPulls ? FOLLOW_PULL_FALLBACK_MS : LOOK_AGAIN_MS)
+      if (last?.pr === opened.pr && last.reviewHead === entry.reviewHead && now - last.at < fallbackMs) continue
       const checking = { pr: opened.pr, at: now, head: undefined as string | null | undefined, ...(entry.reviewHead ? { reviewHead: entry.reviewHead } : {}) }
       this.followedPulls.set(entry.id, checking)
-      void this.options.sources.pull.head(opened.pull).then(async (head) => {
+      void this.options.sources.pull.head(opened.pull, { priority: 'background' }).then(async (head) => {
         if (this.controller.signal.aborted || this.followedPulls.get(entry.id) !== checking || this.pullOfChange(target)?.pr !== opened.pr || !this.finished.has(entry.id)) return
         checking.head = head
         if (head) {
           this.observePull(target, opened.pull, head)
-          if (this.options.sources.change.start && !this.startFor(entry.id, head)) await this.lookAgain(entry.id, () => now)
+          if (this.options.sources.change.start && !this.startFor(entry.id, head)) await this.lookAgain(entry.id, () => now, 'background')
           if (this.controller.signal.aborted || this.followedPulls.get(entry.id) !== checking || !this.finished.has(entry.id)) return
           this.watchOne(entry)
         }

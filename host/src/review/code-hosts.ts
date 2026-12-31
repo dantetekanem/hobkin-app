@@ -201,6 +201,10 @@ export interface ApiCall {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
   path: string
   body?: unknown
+  /** 'interactive' (default) may use reserve quota; 'background' yields below reserve or when rate-limited. */
+  priority?: 'interactive' | 'background'
+  /** Bypass short-lived cache freshness window and revalidate/fetch now. */
+  fresh?: boolean
 }
 
 /** One REST call on a pull request's host: what it answered, or an error that says why. */
