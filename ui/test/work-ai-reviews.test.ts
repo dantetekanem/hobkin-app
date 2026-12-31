@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { AssessmentSummary } from '#shared/review/assessment.ts'
 import type { ReviewListItem } from '#shared/review/status.ts'
-import { canReviewAgain, canReviewNow, nothingChanged, repoWordsOf, reviewCounts, reviewToOpen, rowsOf, stateOf } from '../src/features/work/ai-reviews.ts'
+import { canReviewAgain, canReviewNow, isActive, nothingChanged, repoWordsOf, reviewCounts, reviewToOpen, rowsOf, stateOf } from '../src/features/work/ai-reviews.ts'
 
 const HEAD = 'f3a9c1e7'.padEnd(40, '0')
 const at = (minutesAgo: number) => new Date(Date.parse('2026-11-12T12:00:00Z') - minutesAgo * 60_000).toISOString()
@@ -265,4 +265,22 @@ test("a scored change's row carries its general rate, and a row with none carrie
   })
   const rates = Object.fromEntries(rows.map((row) => [row.item.id, row.rate]))
   assert.deepEqual(rates, { 'change:storefront:a1': 8.4, 'change:storefront:a2': null, 'pr:acme/web/12': null })
+})
+
+test('a queued or active background merge shows merging status, carries any spawned conflict-fix agent, and stays active while disabling rebuilds', () => {
+  const rows = rowsOf({
+    reviews: [
+      item('change:storefront:q1', { mergeAsked: { at: at(2), state: 'merging', phase: 'queued', ahead: 1, message: 'Queued to merge into main (1 ahead).' } }),
+      item('change:storefront:f1', { mergeAsked: { at: at(3), state: 'merging', phase: 'fixing', hobkin: 'a1b2c3d4', message: 'Resolving conflicts with main…' } }),
+    ],
+  })
+  const byId = Object.fromEntries(rows.map((row) => [row.item.id, row]))
+  assert.deepEqual(byId['change:storefront:q1']!.state, { kind: 'merging', phase: 'queued', ahead: 1 })
+  assert.equal(byId['change:storefront:q1']!.merge, null)
+  assert.equal(byId['change:storefront:q1']!.line, 'Queued to merge into main (1 ahead).')
+  assert.equal(canReviewAgain(byId['change:storefront:q1']!), false)
+  assert.deepEqual(byId['change:storefront:f1']!.state, { kind: 'merging', phase: 'fixing', ahead: null })
+  assert.equal(byId['change:storefront:f1']!.mergeAgent, 'a1b2c3d4')
+  assert.equal(isActive(byId['change:storefront:f1']!.item), true)
+  assert.deepEqual(reviewCounts(rows), { unmerged: 0, running: 2, waiting: 0, ready: 0, failed: 0 })
 })

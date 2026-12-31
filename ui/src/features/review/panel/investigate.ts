@@ -366,6 +366,11 @@ export function primaryDecision(review: Review, matters: Pick<WhatMatters, 'unit
     return display('hold', unit.text, 'The review has not demonstrated that this part works as intended.', scope, 'Check the risk')
   }
   if (gap) return display('waiting', 'Evidence gap', sentence(gap), general(gap), 'Check the evidence')
+  if (current?.mergeAsked?.state === 'merging') {
+    const title = current.mergeAsked.phase === 'fixing' ? 'Fixing conflicts' : 'Merging in background'
+    const fact = current.mergeAsked.message || 'Queued to merge in the background.'
+    return display('waiting', title, fact, general(fact))
+  }
   if (current?.mergeAsked?.state === 'failed') {
     const fact = current.mergeAsked.why || 'The requested merge did not complete.'
     return display('hold', 'Merge did not complete', fact, general(fact))

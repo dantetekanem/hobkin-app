@@ -19,7 +19,7 @@ export function conflictRequest(status: ReviewStatus, start: string, forcePush?:
   const target = targetOfReviewId(id)
   const pull = pullOfReview(id, status.pr)
   if (!target || reviewIdOf(target) !== id || !head || !sha.test(head) || !sha.test(start) || head === start) return null
-  if (status.state !== 'ready' || status.stale || status.carried || status.historical || status.phase || status.landing || status.mergeAsked?.state === 'waiting' ||
+  if (status.state !== 'ready' || status.stale || status.carried || status.historical || status.phase || status.landing || status.mergeAsked?.state === 'waiting' || status.mergeAsked?.state === 'merging' ||
     (status.comparison && status.comparison !== 'pending') || (status.startsAt && status.startsAt !== start)) return null
   if (owner?.mine === false || (target.kind === 'pull' && !owner?.mine) || (status.pr && !pull)) return null
   const merge = 'merge' in status && typeof status.merge === 'object' && status.merge != null ? status.merge : null

@@ -31,6 +31,7 @@ import { Assessments, gitIn } from './assessment.ts'
 import { githubApi, namedApi, readCodeHosts, type CodeHosts, type HostApi } from './code-hosts.ts'
 import { reviewCode, reviewMap } from './guide.ts'
 import { mergePlan } from './landing.ts'
+import type { BackgroundMergeSeat } from './merge-queue.ts'
 import { checkerForReview, reviewModelChecks } from './model-checks.ts'
 import { reviewPropertyChecks } from './property-verification.ts'
 import { pullChecks, readCiStatus } from './pull-checks.ts'
@@ -78,6 +79,8 @@ export interface ReviewSeat {
   gh?: GhCall
   /** Something merged on the user's word: its pull request leaves GitHub's lists at once, and they are read again, so the issue it fixed leaves too. */
   merged?: (pull: { repo?: string; number?: number; url?: string }) => void
+  /** Queues confirmed `approve-merge` verdicts in the background and auto-spawns a conflict-fix agent on conflicts. */
+  backgroundMerge?: BackgroundMergeSeat
   log?: (line: string) => void
 }
 
@@ -571,6 +574,18 @@ export function hostReviews(seat: ReviewSeat): Reviews {
       if (!host || !checkout) return null
       return { merge: host.merge, mergeBy: host.mergeBy ?? null, emails: hosts.emails(), deleteBranch: (branch: string, sha: string) => checkout.deleteBranch(target, branch, sha) }
     },
+    ...(seat.backgroundMerge
+      ? {
+          backgroundMerge: {
+            ...seat.backgroundMerge,
+            folderOf: async (target: ReviewTarget, head: string) => {
+              if (target.kind === 'change') return repoOf(target.slug)
+              if (!checkout || !hosts.checksOut(target)) return null
+              return checkout.repoFor(target, head).catch(() => null)
+            },
+          },
+        }
+      : {}),
     log: seat.log,
   })
   /** A pull request's named code host, and how the stack agent fetches its head from there by hand. Nothing for GitHub's. */

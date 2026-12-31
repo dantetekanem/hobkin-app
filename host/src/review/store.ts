@@ -283,10 +283,21 @@ export function reviewStore(root: string): ReviewStore {
     },
     mergeAsked(target) {
       const saved = readJson<Partial<MergeAsked>>(join(folderOf(target), 'merge-asked.json'))
-      if (!saved?.at || (saved.state !== 'waiting' && saved.state !== 'failed')) return null
+      if (!saved?.at || (saved.state !== 'merging' && saved.state !== 'waiting' && saved.state !== 'failed')) return null
       const said = (value: unknown) => (typeof value === 'string' && value ? value : undefined)
-      const [why, message, confirm] = [said(saved.why), said(saved.message), said(saved.confirm)]
-      return { at: saved.at, state: saved.state, ...(why ? { why } : {}), ...(message ? { message } : {}), ...(confirm ? { confirm } : {}) }
+      const [why, message, confirm, hobkin] = [said(saved.why), said(saved.message), said(saved.confirm), said(saved.hobkin)]
+      const phase = saved.phase === 'queued' || saved.phase === 'merging' || saved.phase === 'fixing' ? saved.phase : undefined
+      const ahead = typeof saved.ahead === 'number' && Number.isSafeInteger(saved.ahead) && saved.ahead >= 0 ? saved.ahead : undefined
+      return {
+        at: saved.at,
+        state: saved.state,
+        ...(phase ? { phase } : {}),
+        ...(ahead !== undefined ? { ahead } : {}),
+        ...(hobkin ? { hobkin } : {}),
+        ...(why ? { why } : {}),
+        ...(message ? { message } : {}),
+        ...(confirm ? { confirm } : {}),
+      }
     },
     saveMergeAsked(target, asked) {
       const folder = folderOf(target)

@@ -141,16 +141,26 @@ export function resolveGitHubPullOwner(owner: PullOwner | null | undefined, live
   return { ...owner, viewer }
 }
 
+/** Where a background merge order stands while `MergeAsked.state === 'merging'`. */
+export type MergePhase = 'queued' | 'merging' | 'fixing'
+
 /**
- * A merge the user asked for, kept until it happens, so a yes that did not land is never lost from sight. `waiting`:
- * something runs first, as when its branch is brought up to date. `failed`: it was refused, and `why` is the reason given.
+ * A merge the user asked for, kept until it happens, so a yes that did not land is never lost from sight. `merging`:
+ * queued or running in the background merge queue (including when an agent was spawned to resolve conflicts). `waiting`:
+ * a remote merge queue or named code host owns the merge in its own time. `failed`: it could not merge, and `why` says why.
  */
 export interface MergeAsked {
   /** When the user said merge, as an ISO time. */
   at: string
-  state: 'waiting' | 'failed'
+  state: 'merging' | 'waiting' | 'failed'
+  /** While `state === 'merging'`: waiting in the per-repository queue, merging now, or fixing conflicts with an agent. */
+  phase?: MergePhase
+  /** For `phase === 'queued'`: how many merges are ahead in the same repository's queue. */
+  ahead?: number
+  /** Durable Hobkin id spawned to resolve conflicts or merge blockers, when one was started. */
+  hobkin?: string
   why?: string
-  /** For a merge a code host does in its own time: what it does once asked, in the code host file's words. */
+  /** Progress line while merging, or for a merge a code host does in its own time. */
   message?: string
   /** The confirmation the merge was asked with, so the same yes again asks nothing more. */
   confirm?: string
@@ -391,7 +401,7 @@ export function readRepoLines(value: unknown): ReviewRepoLine[] {
  * fails. One that is only known, as a review the user stopped before anything ran, is no row.
  */
 export function shownAsRow(item: ReviewListItem): boolean {
-  if (item.mergeAsked) return item.mergeAsked.state === 'failed'
+  if (item.mergeAsked) return item.mergeAsked.state === 'failed' || item.mergeAsked.state === 'merging'
   if (item.waiting) return true
   if (item.state !== 'idle') return true
   const assessment = item.assessment?.state

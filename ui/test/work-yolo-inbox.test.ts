@@ -200,3 +200,17 @@ test('ChangeReviewScreen badge counts only forUser and renders collapsed YOLO an
     await mounted.unmount()
   }
 })
+
+test('background merging rows stay visible in forUser while dropping out of the waiting review count and story queue', () => {
+  const list: ReviewList = {
+    reviews: [
+      item('change:finances:merging-1', { mergeAsked: { at: AT, state: 'merging', phase: 'merging', message: 'Merging into main…' } }),
+      item('change:finances:user-1'),
+    ],
+  }
+  const work = workWithYolo()
+  work.yolo!.projects[0]!.changes!.push({ item: 'merging-1', title: 'Merging now', kind: 'a bug fix', rate: 9, why: null, turn: 'yolo' })
+  const { forUser, yolo } = partitionReviews(queueRowsOf(list), work)
+  assert.deepEqual(forUser.map((row) => row.item.id).sort(), ['change:finances:merging-1', 'change:finances:user-1'])
+  assert.equal(yolo.length, 0)
+})

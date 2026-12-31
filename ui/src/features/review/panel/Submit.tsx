@@ -1,11 +1,13 @@
 import { CircleCheck, RefreshCw, TriangleAlert, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useStore } from 'zustand'
+import { hobkinAgentId } from '#shared/protocol/hobkins.ts'
 import { conflictKey } from '#shared/review/conflict.ts'
-import type { ReviewLanding, ReviewStatus, VerdictPreview } from '#shared/review/status.ts'
+import type { MergeAsked, ReviewLanding, ReviewStatus, VerdictPreview } from '#shared/review/status.ts'
 import type { Review } from '#shared/review/types.ts'
 import { pullOfReview } from '#shared/review/ids.ts'
 import { questionsToDiscuss, type Verdict } from '#shared/review/verdict.ts'
+import { useView } from '@/app/view-store.ts'
 import { Markdown } from '@/features/chat/markdown.ts'
 import { dayLabel, timeOf } from '@/features/reports/time.ts'
 import { Button } from '@/components/ui/button.tsx'
@@ -43,7 +45,7 @@ export interface VerdictProps {
   /** Keeps the reviewer's notes in the host first, so what the host shows is what goes. */
   saveNotes?: () => Promise<void>
   /** Hears of a verdict the host did, with its words. */
-  landed?: (verdict: VerdictOutcome, message: string) => void | Promise<void>
+  landed?: (verdict: VerdictOutcome, message: string, mergeWaiting?: boolean) => void | Promise<void>
   /** Sends the review's agent a message when explicitly asked, or null where Hobkin is not connected. */
   ask?: AskCommand | null
   /** How the host says the review stands: how its change lands, and the commit the change is at now. */
@@ -126,6 +128,8 @@ export function Submit({ review, notes, decision, risks, live, verdict, saveNote
   const drafts = useStore(selection, (state) => state.drafts)
   const selected = live && verdict ? drafts?.ids.length ?? 0 : 0
   const landing = status?.landing ?? null
+  const mergeAsked = status?.mergeAsked ?? null
+  const mergingInBg = mergeAsked?.state === 'merging'
   const merged = landing?.state === 'merged'
   const remedy = live && verdict ? reviewRemedy(review, status) : null
   const moved = remedy?.kind === 'review'
@@ -184,7 +188,7 @@ export function Submit({ review, notes, decision, risks, live, verdict, saveNote
         suggestions: () => live && verdict ? selection.getState().drafts : null,
         comments: () => verdictComments(review.id, reviewMemory.getState().notesOf(review)),
         markSent: (ids) => reviewMemory.getState().markSent(review, ids, Date.now()),
-        landed: (done, message) => onLanded.current?.(done, message),
+        landed: (done, message, merging) => onLanded.current?.(done, message, merging),
         failed: createPanelFailure(kind, head, setFailureRequest, sendFailure, owner, review.id),
       }),
     [review, verdict, live, selection, saveNotes, head, kind, sendFailure, owner],
@@ -297,7 +301,7 @@ export function Submit({ review, notes, decision, risks, live, verdict, saveNote
       void removal.run()
     }
   }
-  const off = !verdict || landing != null
+  const off = !verdict || landing != null || mergingInBg
   /** Whether a line can be chosen now. A key chooses only what a click could. */
   const usable = (line: SubmitLine): boolean => {
     if (line.kind === 'discuss') return ask != null
@@ -380,11 +384,11 @@ export function Submit({ review, notes, decision, risks, live, verdict, saveNote
       }
     : null
   // Under the choices, Submit says something only while it has something to say.
-  const speaks = removeShown || Boolean(landing) || flow.busy || flow.error != null || flow.preview != null || flow.message != null || !live
+  const speaks = removeShown || Boolean(landing) || mergingInBg || flow.busy || flow.error != null || flow.preview != null || flow.message != null || !live
 
   // Reuse the same dialog and keyboard handling. A saved review has no command
   // channel; it offers local work only, never a pretend submission.
-  const followUp = !landing && !armed && !flow.busy && !removalFlow.busy && !removeShown && !flow.error && !removalFlow.error
+  const followUp = !landing && !mergingInBg && !armed && !flow.busy && !removalFlow.busy && !removeShown && !flow.error && !removalFlow.error
     && (!verdict || decision != null || notes.length > 0 || status?.assessment?.fix?.state === 'waiting')
   const answerPanel = useRef<HTMLDivElement>(null)
   // React to the local choice phase, not each new answer string or a refreshed host status.
@@ -469,7 +473,7 @@ export function Submit({ review, notes, decision, risks, live, verdict, saveNote
       tabIndex={-1}
       className={cn('rv-scroll min-h-0 flex-1 overflow-y-auto rounded-xl bg-background px-3 py-2.5 text-[13.5px] leading-[1.45] [overflow-wrap:anywhere] outline-none', push && 'max-h-[min(180px,25vh)] flex-auto')}
     >
-      <Said choices={offeredChoices} codeHost={codeHost} live={live} flow={flow} doing={doing.current != null} landing={landing} unseen={unseen} unanswered={unanswered} suggestion={suggestion} />
+      <Said choices={offeredChoices} codeHost={codeHost} live={live} flow={flow} doing={doing.current != null} landing={landing} mergeAsked={mergeAsked} unseen={unseen} unanswered={unanswered} suggestion={suggestion} />
     </div>
   )
 
@@ -615,7 +619,7 @@ function RemoveSaid({ ways, choices, flow, removal, lines, buttons, onChoose }: 
  * its second press, the host's reason when it will not do it, its words when it did, or the sample notice. Nothing when
  * there is nothing to say.
  */
-function Said({ choices, codeHost, live, flow, doing, landing, unseen, unanswered, suggestion }: {
+function Said({ choices, codeHost, live, flow, doing, landing, mergeAsked, unseen, unanswered, suggestion }: {
   suggestion: Suggestion
   choices: readonly VerdictChoice[]
   /** The code host a pull request is on, in words. */
@@ -624,11 +628,28 @@ function Said({ choices, codeHost, live, flow, doing, landing, unseen, unanswere
   flow: { busy: boolean; preview: VerdictPreview | null; error: string | null; message: string | null }
   doing: boolean
   landing: ReviewLanding | null
+  mergeAsked: MergeAsked | null
   /** How many nodes that need the reviewer are not seen. */
   unseen: number
   unanswered: Unanswered | null
 }): ReactNode {
   if (landing?.state === 'merged') return <p className="text-pretty text-muted-foreground">Nothing is left to decide here.</p>
+  if (mergeAsked?.state === 'merging') {
+    const hobkin = mergeAsked.hobkin
+    return (
+      <div className="flex flex-col gap-2">
+        <p className="flex items-start gap-2.5 text-pretty">
+          <span aria-hidden="true" className="pv-breath relative mt-[7px] size-2 shrink-0 rounded-full bg-primary" />
+          <span>{mergeAsked.message ?? 'Merging in the background…'}</span>
+        </p>
+        {hobkin ? (
+          <Button data-stop size="sm" variant="outline" className="h-7 self-start rounded-full px-2.5 text-[13px]" onClick={() => useView.getState().openAgentCanvas(hobkinAgentId(hobkin))}>
+            Open conflict-fix agent
+          </Button>
+        ) : null}
+      </div>
+    )
+  }
   if (landing?.state === 'refreshing') {
     return (
       <p className="flex items-start gap-2.5 text-pretty">

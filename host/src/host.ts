@@ -241,6 +241,7 @@ import { workReader } from './work-items.ts'
 import type { GhCall } from './review/gh.ts'
 import { reviewBrief } from './review/guide.ts'
 import { hostReviews, refreshFacts, reviewHandlers, stackFacts, syncPullGrades, toPrepare } from './review/seat.ts'
+import { mergeFixPrompt, mergeFixTitle, type BackgroundMergeSeat, type MergeFixEnd } from './review/merge-queue.ts'
 import { refreshHandlers } from './review/refresh-code.ts'
 import { discussHandlers, reviewAgentOf } from './review/discuss.ts'
 import { descriptionHandlers, ghTokenOf } from './review/description.ts'
@@ -465,6 +466,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
   let phoneNotices: PhoneNotices | null = null
   let agentBriefs: AgentBriefs | null = null
   let lastPrewarmedHobkins: readonly HobkinSummary[] | undefined = undefined
+  const hobkinWatchers = new Set<(hobkins: readonly HobkinSummary[]) => void>()
   let lastWatchedWork: unknown = undefined
   let lastWatchedPulls: unknown = undefined
   let watchedOnce = false
@@ -492,6 +494,9 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     if (currentHobkins && currentHobkins !== lastPrewarmedHobkins) {
       lastPrewarmedHobkins = currentHobkins
       agentBriefs?.prewarm(currentHobkins, { focused: user.focused })
+      for (const watch of hobkinWatchers) {
+        try { watch(currentHobkins) } catch (error) { log(`Hobkin watcher failed: ${error}`) }
+      }
     }
   }
   const connected = () => [...(server?.sockets() ?? [])].some((socket) => socket.readyState === socket.OPEN)
@@ -748,6 +753,67 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
   const activity = new ActivityKeeper()
   // Work mode for the Work screen and Change Review, from the snapshot with Hobkin's own rules and Hobkin's items (011-work).
   const workOf = workReader(() => hobkin().runtime.directory)
+  // Wait for a spawned durable Hobkin's first turn to settle via snapshot updates (no busy polling).
+  const waitHobkinTurn = (hobkinId: string, signal: AbortSignal): Promise<MergeFixEnd> =>
+    new Promise((resolve, reject) => {
+      if (signal.aborted) return reject(new Error('Aborted'))
+      let saw = false
+      let settled = false
+      const finish = (result: MergeFixEnd) => {
+        if (settled) return
+        settled = true
+        hobkinWatchers.delete(check)
+        clearInterval(fallback)
+        signal.removeEventListener('abort', onAbort)
+        resolve(result)
+      }
+      const onAbort = () => {
+        if (settled) return
+        settled = true
+        hobkinWatchers.delete(check)
+        clearInterval(fallback)
+        reject(new Error('Aborted'))
+      }
+      const check = (hobkins: readonly HobkinSummary[]) => {
+        const found = hobkins.find((item) => item.id === hobkinId)
+        if (found) {
+          saw = true
+          if (found.state !== 'working' && !found.run && (found.turns >= 1 || found.last != null)) {
+            finish({ status: found.last?.status ?? 'completed', said: found.last?.said ?? '' })
+          }
+          return
+        }
+        if (saw) finish({ status: 'ended', said: '' })
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+      hobkinWatchers.add(check)
+      const fallback = setInterval(() => {
+        const list = owner.snapshot?.hobkins
+        if (list) check(list)
+        if (!settled && !saw) {
+          void Promise.resolve().then(() => handlers['hobkin.read']?.({ id: hobkinId })).catch(() => finish({ status: 'ended', said: '' }))
+        }
+      }, 5000)
+      fallback.unref()
+      const initial = owner.snapshot?.hobkins
+      if (initial) check(initial)
+    })
+
+  const backgroundMerge: BackgroundMergeSeat | undefined = live
+    ? {
+        startFix: async (facts) => {
+          const started = (await handlers['hobkin.start']!({
+            cwd: facts.folder ?? '~',
+            title: mergeFixTitle(facts),
+            text: mergeFixPrompt(facts),
+            engine: { kind: 'tier', tier: 'high' },
+          })) as { id: string }
+          return { id: started.id }
+        },
+        waitFix: waitHobkinTurn,
+      }
+    : undefined
+
   // Change Review: reviews prepared in the background and kept in the home, and verdicts only on the user's word.
   const reviews = hostReviews({
     root,
@@ -760,6 +826,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     onAgentRequestFailure,
     // A pull request that merged on the user's word is heard by the integrations, which drop it from their lists now.
     merged: (pull) => integrationHost?.merged(pull),
+    ...(backgroundMerge ? { backgroundMerge } : {}),
     log,
   })
   // A pull request merged or closed outside the app leaves Work and the Review list on the cadence of the integrations' lists, not at Hobkin's half-hourly survey. Only a live host asks the code host.
@@ -3442,7 +3509,10 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     landed: (message) => {
       let mergeWaiting = false
       if (message.verdict === 'approve-merge') {
-        try { mergeWaiting = reviews.status(message.id).mergeAsked?.state === 'waiting' } catch { /* the completed result still goes to the window */ }
+        try {
+          const state = reviews.status(message.id).mergeAsked?.state
+          mergeWaiting = state === 'waiting' || state === 'merging'
+        } catch { /* the completed result still goes to the window */ }
       }
       broadcast({ ...message, ...(mergeWaiting ? { mergeWaiting: true } : {}) })
     },
@@ -3463,7 +3533,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     const runs: unknown = (snapshot as { runs?: unknown }).runs
     const going = (run: unknown) => ['running', 'queued', 'cancelling'].includes(String((run as { state?: unknown; status?: unknown })?.state ?? (run as { status?: unknown })?.status))
     if (Array.isArray(runs) && runs.some(going)) return true
-    return reviews.list().reviews.some((item) => item.state === 'preparing' || item.assessment?.state === 'queued' || item.assessment?.state === 'running')
+    return reviews.list().reviews.some((item) => item.state === 'preparing' || item.assessment?.state === 'queued' || item.assessment?.state === 'running' || item.mergeAsked?.state === 'merging')
   }
   const stopCodeReload = startCodeReload({
     kept,

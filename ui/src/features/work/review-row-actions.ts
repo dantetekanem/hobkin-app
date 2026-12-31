@@ -24,6 +24,7 @@ export type RowCommands = <Name extends RowCommand>(name: Name, args: CommandArg
  * has nothing to say no from: those have Remove alone.
  */
 export function rowActions(row: ReviewRow): RowAction[] {
+  if (row.state.kind === 'merging') return []
   const { kind, owner, state, assessment } = row.item
   const built = !(state === 'failed' && !assessment)
   const actions: RowAction[] = []

@@ -219,6 +219,11 @@ test('approve and merge closes the review at once: with Merged! when it is known
   await afterVerdict('approve-merge', 'An agent is bringing it up to date.', later.screen)
   assert.deepEqual(later.seen, ['done: An agent is bringing it up to date.', 'close'])
 
+  // Background merge queue: closes immediately with quiet confirmation (not premature Merged!) so the reviewer advances to the next review.
+  const bgMerging = screenOf(null, 'pull', { at: '2026-12-31T05:00:00.000Z', state: 'merging', phase: 'queued', ahead: 1, message: 'Queued to merge into main (1 ahead).' })
+  await afterVerdict('approve-merge', 'Queued to merge into main (1 ahead).', bgMerging.screen)
+  assert.deepEqual(bgMerging.seen, ['done: Queued to merge into main (1 ahead).', 'close'])
+
   // Every other verdict closes the review with a short confirmation of what the host did.
   for (const verdict of ['approve', 'request-changes', 'comment'] as const) {
     const { screen, seen } = screenOf(null)

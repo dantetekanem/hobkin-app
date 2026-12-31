@@ -26,7 +26,7 @@ export function createReviewSuggestions() {
     const range = assessment?.summary.range
     const ready = status?.assessment
     const valid = status?.state === 'ready' && status.id === review.id && status.head === head &&
-      !status.stale && !status.phase && !status.carried && !status.historical && !status.landing && status.mergeAsked?.state !== 'waiting' &&
+      !status.stale && !status.phase && !status.carried && !status.historical && !status.landing && status.mergeAsked?.state !== 'waiting' && status.mergeAsked?.state !== 'merging' &&
       (status.startsAt == null || status.startsAt === base) && (status.comparison == null || status.comparison === 'pending') &&
       assessment?.head === head && !assessment.summary.carried && range?.base === base && range.head === head &&
       ready?.state === 'ready' && ready.head === head && ready.summary?.at === assessment.summary.at &&

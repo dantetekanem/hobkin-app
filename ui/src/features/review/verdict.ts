@@ -46,7 +46,7 @@ interface VerdictOptions {
   current: () => boolean
   /** The current immutable selection/assessment revision, if this panel has improvement drafts. */
   suggestions?: () => SuggestedComments | null
-  done?: (verdict: VerdictOutcome, message: string) => void | Promise<unknown>
+  done?: (verdict: VerdictOutcome, message: string, merging?: boolean) => void | Promise<unknown>
   failed?: (verdict: Verdict, reason: string, phase: FailurePhase) => Promise<boolean>
 }
 
@@ -122,15 +122,17 @@ export function createVerdict({ id, head, command, saveNotes, current, suggestio
     store.setState({ busy: true, preview: null, error: null })
     try {
       let message: string
+      let merging: boolean | undefined
       try {
         const result = await command('review.verdict', { id, verdict, summary: '', confirm: shown.confirm, ...(shown.keepEditsOn ? { keepEditsOn: shown.keepEditsOn } : {}), ...(head ? { head } : {}), ...(suggestionIds?.length ? { suggestionIds } : {}) })
         message = result.message
+        merging = result.merging
       } catch (error) {
         await reportFailure(turn, verdict, error, 'confirmed')
         return
       }
       if (active(turn)) store.setState({ message })
-      await done?.(verdict, message)
+      await done?.(verdict, message, merging)
     } finally {
       if (active(turn)) store.setState({ busy: false })
     }
@@ -242,7 +244,7 @@ export function reviewRemedy(
   review: { id: string; change: Pick<ReviewChange, 'head' | 'base'> },
   status: ReviewStatus | null | undefined,
 ) {
-  if (!status || status.id !== review.id || status.landing || status.phase || status.mergeAsked?.state === 'waiting') return null
+  if (!status || status.id !== review.id || status.landing || status.phase || status.mergeAsked?.state === 'waiting' || status.mergeAsked?.state === 'merging') return null
   const { head, base } = review.change
   if (status.stale || status.historical || status.carried || (status.head && status.head !== head) || (status.startsAt && status.startsAt !== base)) {
     return { kind: 'review' } as const
@@ -365,7 +367,7 @@ export function verdictKind(id: string): 'change' | 'pull' {
 interface VerdictChoicesOptions extends Omit<VerdictOptions, 'done'> {
   comments?: () => string[]
   markSent?: (ids: readonly string[]) => void
-  landed?: (verdict: VerdictOutcome, message: string) => void | Promise<unknown>
+  landed?: (verdict: VerdictOutcome, message: string, merging?: boolean) => void | Promise<unknown>
 }
 
 export function createVerdictChoices({ comments = () => [], markSent = () => {}, landed, ...options }: VerdictChoicesOptions) {
@@ -373,10 +375,10 @@ export function createVerdictChoices({ comments = () => [], markSent = () => {},
   let waiting: ReturnType<typeof setTimeout> | undefined
   const flow = createVerdict({
     ...options,
-    done: (verdict, message) => {
+    done: (verdict, message, merging) => {
       if (verdict !== 'handed-over' && carried.length > 0) markSent(carried)
       carried = []
-      return landed?.(verdict, message)
+      return landed?.(verdict, message, merging)
     },
   })
   // The ten seconds start when the host has said what the choice will do, and end with it.
@@ -436,7 +438,7 @@ export async function afterVerdict(verdict: VerdictOutcome, message: string, scr
   if (verdict === 'handed-over') return closeWith()
   if (verdict !== 'approve-merge' || screen.mergeWaiting) return closeWith('done')
   const now = await screen.status().catch(() => null)
-  if (now?.mergeAsked?.state === 'waiting') return closeWith('done')
+  if (now?.mergeAsked?.state === 'waiting' || now?.mergeAsked?.state === 'merging') return closeWith('done')
   if (screen.kind === 'pull') return closeWith('tada')
   return closeWith(now?.landing?.state === 'merged' ? 'tada' : 'done')
 }

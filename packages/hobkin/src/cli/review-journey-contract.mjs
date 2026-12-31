@@ -28,7 +28,7 @@ export function parseReviewJourneyArgs(command,args){
   }
   if(!isReviewJourneyAction(action))throw Error(REVIEW_JOURNEY_HELP);return {action,json};
 }
-function row(v){return keys(v,['id','repo','head','title','state','standing','kind','layer','stack','project','position'],['pr'])&&exactId(v.id)&&words(v.repo)&&(v.head===null||sha(v.head))&&words(v.title)&&['idle','preparing','ready','failed'].includes(v.state)&&['requested','ready','reviewing','waits','failed'].includes(v.standing)&&(v.standing!=='requested'||v.state==='idle'&&v.kind==='pull')&&['change','pull'].includes(v.kind)&&words(v.project)&&v.layer===layerOf(v.id)&&(v.position===null||Number.isSafeInteger(v.position)&&v.position>0)&&(v.stack===null||words(v.stack))&&(!Object.hasOwn(v,'pr')||words(v.pr));}
+function row(v){return keys(v,['id','repo','head','title','state','standing','kind','layer','stack','project','position'],['pr'])&&exactId(v.id)&&words(v.repo)&&(v.head===null||sha(v.head))&&words(v.title)&&['idle','preparing','ready','failed'].includes(v.state)&&['requested','ready','reviewing','waits','merging','failed'].includes(v.standing)&&(v.standing!=='requested'||v.state==='idle'&&v.kind==='pull')&&['change','pull'].includes(v.kind)&&words(v.project)&&v.layer===layerOf(v.id)&&(v.position===null||Number.isSafeInteger(v.position)&&v.position>0)&&(v.stack===null||words(v.stack))&&(!Object.hasOwn(v,'pr')||words(v.pr));}
 /** A queue lookup is never evidence of a visible window. */
 export function matchesReviewQueue(a,r){
   if(!keys(r,['op','source','order','rows'],['project'])||r.source!=='host-queue'||r.op!==a.op||!orders.includes(r.order)||!Array.isArray(r.rows)||!r.rows.every(row))return false;

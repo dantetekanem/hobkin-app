@@ -20,7 +20,7 @@ export function pendingSuggestions(
   if (!assessment?.suggestions?.length || assessment.head !== head || assessment.summary.carried ||
     assessment.summary.range?.base !== base || assessment.summary.range.head !== head ||
     status.head !== head || status.state !== 'ready' || status.stale || status.historical || status.phase || status.carried ||
-    status.landing || status.mergeAsked?.state === 'waiting' || status.assessment?.state !== 'ready' ||
+    status.landing || status.mergeAsked?.state === 'waiting' || status.mergeAsked?.state === 'merging' || status.assessment?.state !== 'ready' ||
     status.assessment.head !== head || status.assessment.summary?.at !== assessment.summary.at ||
     status.assessment.summary.carried || status.assessment.summary.range?.base !== base || status.assessment.summary.range.head !== head ||
     (status.comparison && status.comparison !== 'pending') || (status.startsAt && status.startsAt !== base)) return []

@@ -234,7 +234,7 @@ export function reviewsOf(list: ReviewList, slug: string): ProjectReviews {
     // One that never ran and waits for nothing is no review the window can open.
     if (!state) continue
     // A merge that failed is counted by what its review does, as the list does.
-    if (state.kind === 'reviewing') counts.running += 1
+    if (state.kind === 'reviewing' || state.kind === 'merging') counts.running += 1
     else if (state.kind !== 'waits') counts[state.kind] += 1
     const item = review.id.split(':').at(-1)!
     items[item] = { answer: review.assessment ?? null, head: review.assessment?.head ?? review.head ?? null }

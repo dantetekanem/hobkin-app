@@ -14,6 +14,12 @@ export function stateWords(state: RowState): string {
   switch (state.kind) {
     case 'requested':
       return 'Requested'
+    case 'merging':
+      return state.phase === 'fixing'
+        ? 'Fixing conflicts'
+        : state.phase === 'queued' && state.ahead
+          ? `Merging · ${state.ahead} ahead`
+          : 'Merging'
     case 'reviewing':
       return state.percent != null ? `Reviewing · ${state.percent}%` : 'Reviewing'
     case 'waits':
@@ -50,9 +56,10 @@ const COMPARE: Record<Exclude<ReviewOrder, 'easiest'>, (a: ReviewRow, b: ReviewR
 export function orderRows(rows: readonly ReviewRow[], order: ReviewOrder, stackOf: StackOf = () => null): ReviewRow[] {
   if (order !== 'easiest') return rows.toSorted(COMPARE[order])
   const merge = rows.filter((row) => row.merge)
+  const merging = rows.filter((row) => !row.merge && row.state.kind === 'merging')
   const failed = rows.filter((row) => !row.merge && row.state.kind === 'failed')
-  const queue = rows.filter((row) => !row.merge && row.state.kind !== 'failed')
-  return [...merge, ...sortStory(queue, stackOf), ...failed]
+  const queue = rows.filter((row) => !row.merge && row.state.kind !== 'merging' && row.state.kind !== 'failed')
+  return [...merge, ...merging, ...sortStory(queue, stackOf), ...failed]
 }
 
 /** Which rows there are, whatever their order and whatever they say: a row's place changes only when this does. */

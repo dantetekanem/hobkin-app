@@ -56,6 +56,7 @@ export function aiOf(row: ReviewRow | undefined): PullAi {
   switch (row.state.kind) {
     case 'requested':
       return { state: 'none' }
+    case 'merging':
     case 'reviewing':
       return { state: 'running', percent: row.percent, line: row.line, startedAt: row.startedAt }
     case 'waits':

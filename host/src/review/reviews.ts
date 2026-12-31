@@ -12,7 +12,7 @@ import type { ChangeScores, Grade, StackPlace } from '#shared/protocol/work.ts'
 import { agentMessage } from '#shared/agent-message.ts'
 import { CLIENT_PRODUCER_VERSION } from '../producer-version.ts'
 import { completeReview, draftReview } from '#shared/review/prepare.ts'
-import { reviewIdOf, targetOfReviewId, type NamedCodeHost, type ReviewTarget } from '#shared/review/ids.ts'
+import { pullUrl, reviewIdOf, targetOfReviewId, type NamedCodeHost, type ReviewTarget } from '#shared/review/ids.ts'
 import { detached as detachedNotes, draftKeyOf, draftMatches, draftRevisionKey, foldNotes, type Note, type NoteEntry, type NoteIntent, type NoteTarget } from '#shared/review/notes.ts'
 import { deployOf, deployWhy, type AssessmentLogLine, type AssessmentRequest, type AssessmentStatus, type ReviewSuggestion } from '#shared/review/assessment.ts'
 import { unavailableCi, validatedCi, type ReviewCi } from '#shared/review/ci.ts'
@@ -37,6 +37,7 @@ import { ghText, type GhCall } from './gh.ts'
 import { explicitPullHolds } from 'hobkin/src/cli/work/yolo-pulls.mjs'
 import type { MergePlan } from './landing.ts'
 import { mergeOfPull, mergeOfView, PULL_VIEW_FIELDS, sameMerge, unreadMerge, type PullMerge } from './pull-merge.ts'
+import { BackgroundMergeQueue, FixableMergeError, type AfterFixOutcome, type BackgroundMergeSeat, type MergeFixEnd, type MergeFixFacts } from './merge-queue.ts'
 import { fixBrief } from '../../../packages/change-review/src/fix.ts'
 import type { HostedChecks } from '../../../packages/change-review/src/types.ts'
 import { riskShown, riskStep, type RiskWork } from './risk-fix.ts'
@@ -230,6 +231,13 @@ export interface ReviewsOptions {
   carry?: (target: ChangeTarget, head: string) => Promise<Carried>
   /** Whether Hobkin closed a change without a merge, or no longer has it (spec 058): its review leaves the list. */
   closed?: (target: ChangeTarget) => boolean
+  /**
+   * Queues confirmed `approve-merge` verdicts in the background per repository and automatically spawns a durable
+   * agent to resolve conflicts, run checks, and finish the merge when conflicts or stale-base blockers arise.
+   */
+  backgroundMerge?: BackgroundMergeSeat & {
+    folderOf?: (target: ReviewTarget, head: string) => Promise<string | null>
+  }
 }
 
 /**
@@ -293,6 +301,10 @@ interface Merge {
   mine: boolean
   /** The commit it merges: where the pull request is now, as the preview showed it. */
   head: string
+  /** Head branch ref reported by the code host, used when an unreviewed pull request needs conflict recovery. */
+  branch?: string
+  /** Conflict or stale-base reason detected at preview time when background conflict recovery is enabled. */
+  needsFix?: string
 }
 
 interface VerdictSelection {
@@ -494,15 +506,19 @@ export function reviewedAt(at: string, carried?: { from: string; why: string }):
   return `Carried from ${from} to ${here}, its tests run at ${here}: this review was built from ${from}.`
 }
 
-function landingLines(plan: MergePlan, pr: string | null, carried?: { from: string; why: string }): string[] {
+function landingLines(plan: MergePlan, pr: string | null, carried?: { from: string; why: string }, background = false): string[] {
   const at = plan.head.slice(0, 7)
-  const how = plan.route === 'mergePr'
-    ? `Merge its pull request on GitHub${pr ? `, ${pr}` : ''}, at ${at}.`
-    : plan.merges === 'fast-forward'
-      ? `Merge it into ${plan.into} on this machine: ${plan.into} moves up to ${at}. Nothing is pushed.`
-      : `Merge it into ${plan.into} on this machine, with a merge commit. Nothing is pushed.`
+  const how =
+    plan.route === 'refreshMerge' || plan.merges === 'conflicts'
+      ? `It conflicts with ${plan.into}. Queue in the background: spawn an agent to resolve conflicts, run checks, and merge into ${plan.into}.`
+      : plan.route === 'mergePr'
+        ? `Merge its pull request on GitHub${pr ? `, ${pr}` : ''}, at ${at}.`
+        : plan.merges === 'fast-forward'
+          ? `Merge it into ${plan.into} on this machine: ${plan.into} moves up to ${at}. Nothing is pushed.`
+          : `Merge it into ${plan.into} on this machine, with a merge commit. Nothing is pushed.`
   const keep = plan.keepEdits ? [`Local edits overlap this merge. Switch this checkout to the new branch ${plan.keepEdits.branch} first. It stays there with all edits and staging intact. Nothing from your edits goes into ${plan.into}.`] : []
-  return [...keep, how, reviewedAt(plan.head, carried)]
+  const queueNote = background && plan.route !== 'refreshMerge' && plan.merges !== 'conflicts' ? ['Runs in the background merge queue and spawns a conflict-fix agent if needed.'] : []
+  return [...keep, how, ...queueNote, reviewedAt(plan.head, carried)]
 }
 
 /** Why a review's change review stops, or never starts, once its change is done on its host. */
@@ -679,10 +695,17 @@ export class Reviews {
   private readonly settling = new Map<string, Promise<'done' | 'later'>>()
   /** The commit each finished change was last looked at for a risky answer, and when: done looks are not repeated, others after a minute. */
   private readonly riskLooked = new Map<string, { head: string; at: number }>()
+  private readonly mergeQueue: BackgroundMergeQueue | null
   private readonly options: ReviewsOptions
 
   constructor(options: ReviewsOptions) {
     this.options = options
+    this.mergeQueue = options.backgroundMerge ? new BackgroundMergeQueue(options.backgroundMerge) : null
+  }
+
+  /** Waits for one queued background merge (or all of them when omitted) to settle. */
+  async settledMerges(id?: string): Promise<void> {
+    await this.mergeQueue?.settled(id ? reviewIdOf(this.target(id)) : undefined)
   }
 
   private now() {
@@ -993,7 +1016,7 @@ export class Reviews {
   private waitsItsTurn(id: string, target: ReviewTarget, status: ReviewStatus): boolean {
     // A finished change, or a pull request the workload names: what the background reviews when its turn comes.
     if (target.kind === 'change' ? !this.finished.has(id) : !this.watchedPulls.has(id)) return false
-    if (this.preparing(id) || status.phase || status.landing || status.comparison === 'integrated' || status.comparison === 'empty') return false
+    if (this.preparing(id) || status.phase || status.landing || status.mergeAsked?.state === 'merging' || status.comparison === 'integrated' || status.comparison === 'empty') return false
     const { head } = status
     if (this.failedBuild(target, head)) return true
     if (this.watched.get(id) === versionOf(head)) return false
@@ -1030,9 +1053,11 @@ export class Reviews {
   }
 
   private mergeOrdered(target: ReviewTarget, head: string | null | undefined): boolean {
+    const id = reviewIdOf(target)
+    if (this.mergeQueue?.has(id)) return true
     if (!head || (this.options.store.explicitMergeHead(target) !== head && !this.options.explicitMerge?.(target, head))) return false
     // A failed dispatch is a receipt, not an outstanding order. Rechecking the same commit must remain possible.
-    return this.deciding.has(reviewIdOf(target)) || this.options.store.mergeAsked(target)?.state !== 'failed'
+    return this.deciding.has(id) || this.options.store.mergeAsked(target)?.state !== 'failed'
   }
 
   /** Retires every review waiting or running whose change merged, or whose pull request closed, since it was queued. */
@@ -1087,13 +1112,13 @@ export class Reviews {
       const head = status.head ?? kept?.change?.head ?? null
       const about = this.about.get(id) ?? this.options.describe?.(target) ?? kept?.change ?? aboutFromTarget(target)
       const known = this.assessmentOf(id, target, head)
-      const times = [this.changedAt.get(id), Date.parse(status.preparedAt ?? ''), Date.parse(known?.summary?.at ?? ''), Date.parse(known?.startedAt ?? '')].filter(
+      const times = [this.changedAt.get(id), Date.parse(status.preparedAt ?? ''), Date.parse(known?.summary?.at ?? ''), Date.parse(known?.startedAt ?? ''), Date.parse(status.mergeAsked?.at ?? '')].filter(
         (time): time is number => time != null && Number.isFinite(time),
       )
       const at = times.length > 0 ? Math.max(...times) : (kept?.at ?? 0)
       const waiting = this.waitsItsTurn(id, target, status)
       // Nothing ran, nothing waits: a finished change the background will not prepare at this commit is not listed for it.
-      if (!kept && !this.statuses.has(id) && !waiting) return []
+      if (!kept && !this.statuses.has(id) && !waiting && !status.mergeAsked) return []
       // A queued rebuild does not make the graph from the previous commit current.
       const builtFor = kept?.change?.head
       const outdated = head != null && builtFor != null && builtFor !== head && FULL_COMMIT.test(builtFor)
@@ -2445,6 +2470,7 @@ export class Reviews {
     if (landing?.state === 'merged') return { review, card: null, done: mergedWords(landing), preview: { verdict, lines: [mergedWords(landing)], confirm: token('merged', landing.sha ?? null) } }
     if (verdict === 'approve' || verdict === 'approve-merge') {
       if (landing?.state === 'refreshing') throw new Unavailable('An update is already under way. Review its new commit and approve it separately when checks finish.')
+      if (this.mergeQueue?.has(reviewIdOf(target))) throw new Unavailable('This change is already queued to merge in the background.')
       if (target.kind === 'change') {
         const source = this.options.sources.change
         requireReviewedHead('its branch', at, await source.head(target))
@@ -2522,10 +2548,12 @@ export class Reviews {
               pinned,
             ]
           : [`Approve ${name} on GitHub, as you, through gh, ${lineComments(post)}.`, ...checked, `Then merge it into ${base} ${MERGE_WORDS[method]}.`, pinned]
-        const merge: Merge = { post: says ? post : null, method, base, mine, head: at }
+        const merge: Merge = { post: says ? post : null, method, base, mine, head: at, ...(ref ? { branch: ref } : {}) }
         // What would hold the merge back on GitHub is said at this first press, not after the yes.
-        const advice = await this.mergeAdvice(target, merge)
-        return { review, feedback, card: null, merge, preview: { verdict, lines: [...lines, ...advice], ...(says ? { post, ...(suggested.length ? { suggested } : {}) } : {}), confirm: token(merge) } }
+        const { lines: advice, fixable } = await this.mergeAdvice(target, merge)
+        if (fixable) merge.needsFix = fixable
+        const queueLine = this.mergeQueue && !fixable ? ['Runs in the background merge queue and spawns a conflict-fix agent if needed.'] : []
+        return { review, feedback, card: null, merge, preview: { verdict, lines: [...lines, ...advice, ...queueLine], ...(says ? { post, ...(suggested.length ? { suggested } : {}) } : {}), confirm: token(merge) } }
       }
       // GitHub would refuse it, so it is refused here, before anything is sent.
       const approval = verdict === 'approve' && this.apiFor(target) ? await this.pullFacts(target) : null
@@ -2586,11 +2614,14 @@ export class Reviews {
         throw new Unavailable(messageOf(error))
       }
       this.checkLanding(id, at, plan)
-      return { review, card, plan, preview: { verdict, lines: landingLines(plan, card.pr, this.status(id).carried), ...(plan.keepEdits ? { keepEditsOn: plan.keepEdits.branch } : {}), confirm: token(plan, card.branch, card.pr) } }
+      return { review, card, plan, preview: { verdict, lines: landingLines(plan, card.pr, this.status(id).carried, Boolean(this.mergeQueue)), ...(plan.keepEdits ? { keepEditsOn: plan.keepEdits.branch } : {}), confirm: token(plan, card.branch, card.pr) } }
     }
     if (verdict === 'approve-merge') {
-      if (card.landing === 'refreshMerge') throw new Unavailable('The branch needs an update. Rebase it, run checks, then review and approve the new commit.')
-      return { review, card, preview: { verdict, lines: [card.yes, `${reviewedAt(at, this.status(id).carried)} A branch that moved since is refused.`], confirm: token(card.landing, card.branch, card.pr) } }
+      if (card.landing === 'refreshMerge' && !this.mergeQueue) throw new Unavailable('The branch needs an update. Rebase it, run checks, then review and approve the new commit.')
+      const lines = card.landing === 'refreshMerge'
+        ? ['It conflicts with or is behind its base branch. Queue in the background: spawn an agent to resolve conflicts, run checks, and finish merging.', reviewedAt(at, this.status(id).carried)]
+        : [card.yes, ...(this.mergeQueue ? ['Runs in the background merge queue and spawns a conflict-fix agent if needed.'] : []), `${reviewedAt(at, this.status(id).carried)} A branch that moved since is refused.`]
+      return { review, card, preview: { verdict, lines, confirm: token(card.landing, card.branch, card.pr) } }
     }
     const note = askForChanges(review, notes, summary, suggestions)
     if (!note) throw new Unavailable('There is nothing to talk over yet. Write a comment, or a question to discuss with D.')
@@ -2608,7 +2639,8 @@ export class Reviews {
     requireReviewedHead('its branch', at, plan.head)
     if (plan.route === 'refreshMerge' || plan.merges === 'conflicts') {
       this.rememberMerge(id, { at: new Date(this.now()).toISOString(), head: at, base: plan.into, state: 'conflicts', ci: null })
-      throw new Unavailable(`It conflicts with ${plan.into}. Rebase and resolve the conflict, run checks, then review and approve the new commit. Nothing was merged.`)
+      if (!this.mergeQueue) throw new Unavailable(`It conflicts with ${plan.into}. Rebase and resolve the conflict, run checks, then review and approve the new commit. Nothing was merged.`)
+      return
     }
     if (this.merges.delete(id)) this.notify()
   }
@@ -2625,14 +2657,15 @@ export class Reviews {
       if (gap) throw new Unavailable(gap)
       const plan = await this.options.merging(target, { reviewed: current, current, pr: card.pr != null })
       this.checkLanding(id, current, plan)
-      return { review: null, card, plan, preview: { verdict: 'approve-merge', lines: [line, ...landingLines(plan, card.pr, this.status(id).carried)], ...(plan.keepEdits ? { keepEditsOn: plan.keepEdits.branch } : {}), confirm: token(plan, card.branch, card.pr) } }
+      return { review: null, card, plan, preview: { verdict: 'approve-merge', lines: [line, ...landingLines(plan, card.pr, this.status(id).carried, Boolean(this.mergeQueue))], ...(plan.keepEdits ? { keepEditsOn: plan.keepEdits.branch } : {}), confirm: token(plan, card.branch, card.pr) } }
     }
     if (target.host) throw new Unavailable('Without a review, this code host cannot verify whether the pull request is yours.')
     const facts = await this.pullFacts(target)
     if (!facts.mine || !facts.head || (head && head !== facts.head)) throw new Unavailable('GitHub did not confirm that the pull request is yours at the shown head.')
     await this.layersUnder(target, { base: facts.base, head: facts.ref, defaultBranch: facts.defaultBranch })
-    const merge: Merge = { post: null, method: facts.method, base: facts.base, mine: true, head: facts.head }
-    const advice = await this.mergeAdvice(target, merge)
+    const merge: Merge = { post: null, method: facts.method, base: facts.base, mine: true, head: facts.head, ...(facts.ref ? { branch: facts.ref } : {}) }
+    const { lines: advice, fixable } = await this.mergeAdvice(target, merge)
+    if (fixable) merge.needsFix = fixable
     return { review: null, card: null, merge, preview: { verdict: 'approve-merge', lines: [line, `Merge ${target.owner}/${target.repo}#${target.number} into ${facts.base} at commit ${facts.head.slice(0, 7)}.`, 'If it is a draft, mark it ready first.', ...advice], confirm: token(merge) } }
   }
 
@@ -2642,7 +2675,7 @@ export class Reviews {
    * could not read of it holds nothing back: `unread` says what, and GitHub, which enforces its own rules, decides then.
    * A draft is made ready at the yes and checked then, so before that `draft` says so and nothing is checked.
    */
-  private async mergeHold(gh: GhCall, target: PullTarget, merge: Pick<Merge, 'head' | 'base'>): Promise<{ held: string | null; unread: string | null; draft: boolean }> {
+  private async mergeHold(gh: GhCall, target: PullTarget, merge: Pick<Merge, 'head' | 'base'>): Promise<{ held: string | null; fixable: string | null; unread: string | null; draft: boolean }> {
     const address = `https://github.com/${target.owner}/${target.repo}/pull/${target.number}`
     const read = async (args: string[]) => {
       const result = await gh(args)
@@ -2650,27 +2683,29 @@ export class Reviews {
       throw Object.assign(new Unavailable('GitHub required checks cannot be verified.'), result)
     }
     const view = await read(['pr', 'view', address, '--json', PULL_VIEW_FIELDS]).then((text) => JSON.parse(text)).catch(() => null)
-    if (!view) return { held: null, unread: 'its checks', draft: false }
+    if (!view) return { held: null, fixable: null, unread: 'its checks', draft: false }
     const observed = mergeOfView(view, new Date(this.now()).toISOString())
     this.rememberMerge(reviewIdOf(target), observed)
-    if (observed.head !== merge.head) return { held: 'The pull request moved. Review its new commit before approving it.', unread: null, draft: false }
-    if (view.baseRefName !== merge.base) return { held: 'The confirmed base branch has changed.', unread: null, draft: false }
+    if (observed.head !== merge.head) return { held: 'The pull request moved. Review its new commit before approving it.', fixable: null, unread: null, draft: false }
+    if (view.baseRefName !== merge.base) return { held: 'The confirmed base branch has changed.', fixable: null, unread: null, draft: false }
     if (observed.state === 'behind' || observed.state === 'conflicts') {
       const why = observed.state === 'behind' ? 'is behind its base branch' : 'conflicts with its base branch'
-      return { held: `The pull request ${why}. Rebase and run checks, then review and approve the updated commit.`, unread: null, draft: false }
+      if (this.mergeQueue) return { held: null, fixable: `The pull request ${why} (${merge.base}).`, unread: null, draft: false }
+      return { held: `The pull request ${why}. Rebase and run checks, then review and approve the updated commit.`, fixable: null, unread: null, draft: false }
     }
-    if (view.isDraft === true) return { held: null, unread: null, draft: true }
+    if (view.isDraft === true) return { held: null, fixable: null, unread: null, draft: true }
     const said = await explicitPullHolds({ gh: read, address, head: merge.head, view })
     const unread = said ? (UNREAD.exec(said)?.[1] ?? null) : null
-    return { held: said && !unread ? said : null, unread, draft: false }
+    return { held: said && !unread ? said : null, fixable: null, unread, draft: false }
   }
 
   /** At the first press of approve and merge on GitHub: refused with the code host's reason, or what Hobkin could not read of it as advice. */
-  private async mergeAdvice(target: PullTarget, merge: Pick<Merge, 'head' | 'base'>): Promise<string[]> {
-    if (!this.options.gh) return []
-    const { held, unread } = await this.mergeHold(this.options.gh, target, merge)
+  private async mergeAdvice(target: PullTarget, merge: Pick<Merge, 'head' | 'base'>): Promise<{ lines: string[]; fixable: string | null }> {
+    if (!this.options.gh) return { lines: [], fixable: null }
+    const { held, fixable, unread } = await this.mergeHold(this.options.gh, target, merge)
     if (held) throw new Unavailable(held)
-    return unread ? [`Hobkin could not read ${unread}, so GitHub's own rules decide the merge.`] : []
+    if (fixable) return { lines: [`${fixable} Queue in the background: spawn an agent to resolve conflicts, run checks, push the fix, and merge into ${merge.base}.`], fixable }
+    return { lines: unread ? [`Hobkin could not read ${unread}, so GitHub's own rules decide the merge.`] : [], fixable: null }
   }
 
   /**
@@ -2720,8 +2755,11 @@ export class Reviews {
     if (pull.draft) throw new Unavailable(`${name} is a draft on ${host}: mark it ready for review first.`)
     const observed = mergeOfPull(pull, null, new Date(this.now()).toISOString())
     this.rememberMerge(reviewIdOf(target), observed)
+    let needsFix: string | undefined
     if (observed.state === 'conflicts' || observed.state === 'behind') {
-      throw new Unavailable(`${name} ${observed.state === 'conflicts' ? 'has conflicts' : 'is behind'} on ${host}. Rebase and run checks, then review and approve the updated commit.`)
+      const why = `${name} ${observed.state === 'conflicts' ? 'has conflicts' : 'is behind'} on ${host}.`
+      if (!this.mergeQueue) throw new Unavailable(`${why} Rebase and run checks, then review and approve the updated commit.`)
+      needsFix = why
     }
     const current = pull.head?.sha
     if (!current) throw new Unavailable(`${host} did not say which commit ${name} is at, so its merge is not asked.`)
@@ -2739,12 +2777,13 @@ export class Reviews {
       ...(opened
         ? [`On ${host} your own approval counts for nothing, so nothing is approved.`, ...(says ? [`Comment on ${name} on ${host} first, as you, through its API command, ${lineComments}.`, ...checked] : [])]
         : [`Approve ${name} on ${host}, as you, through its API command, ${lineComments}.`, ...checked]),
+      ...(needsFix ? [`${needsFix} Queue in the background: spawn an agent to resolve conflicts and run checks first.`] : []),
       `Then post "${comment}" on it, which asks ${host} to merge it.`,
       ...(after ? [after] : []),
       // Not the branch it merges into: a stacked pull request's base is the one below it.
       `If ${name} moves from ${current.slice(0, 7)} before the request, nothing more is posted. After that, ${host} controls the queue; its merge comment cannot pin a commit.`,
     ]
-    const merge: Merge = { asks: ways.mergeBy, post: says ? post : null, method: 'merge', base: into ?? '', mine: opened, head: current }
+    const merge: Merge = { asks: ways.mergeBy, post: says ? post : null, method: 'merge', base: into ?? '', mine: opened, head: current, ...(pull.head?.ref ? { branch: pull.head.ref } : {}), ...(needsFix ? { needsFix } : {}) }
     return { review, feedback, card: null, merge, preview: { verdict: 'approve-merge', lines, ...(says ? { post, ...(suggested.length ? { suggested } : {}) } : {}), confirm: token(merge) } }
   }
 
@@ -2862,7 +2901,7 @@ export class Reviews {
    * when given, the commit of the review they were shown. A pull request gets one GitHub review through gh, and
    * approve and merge merges it too; a finished change gets one of Hobkin's own work actions.
    */
-  async verdict(id: string, verdict: Verdict, summary: string, confirm: string, head?: string, exact = false, selection: VerdictSelection = {}): Promise<{ message: string }> {
+  async verdict(id: string, verdict: Verdict, summary: string, confirm: string, head?: string, exact = false, selection: VerdictSelection = {}): Promise<{ message: string; merging?: boolean }> {
     // One verdict at a time on a review, from however many windows: the same yes again joins the one under way.
     const key = reviewIdOf(this.target(id))
     const choice = { keepEditsOn: selection.keepEditsOn, suggestionIds: [...(selection.suggestionIds ?? [])] }
@@ -2872,13 +2911,19 @@ export class Reviews {
       if (under.identity === identity) return under.done
       throw new Unavailable('Another verdict on this review is under way. Wait for it to end, then look again.')
     }
+    if (verdict === 'approve-merge' && this.mergeQueue?.has(key)) {
+      return { message: this.status(key).mergeAsked?.message ?? 'Already merging in the background.', merging: true }
+    }
     const shown = this.mergePreviews.get(key)
     if (verdict === 'approve-merge' && shown?.confirm === confirm) {
       if (shown.keepEditsOn !== choice.keepEditsOn) throw new Unavailable('Confirm the new branch for your local edits before merging.')
       if (shown.unreviewed && !shown.keepEditsOn) this.skipForMerge(id, shown.head)
       this.mergePreviews.delete(key)
     }
-    const done = this.decide(id, verdict, summary, confirm, head, exact, choice)
+    const done =
+      verdict === 'approve-merge' && this.mergeQueue
+        ? this.enqueueBackgroundMerge(id, key, summary, confirm, head, exact, choice)
+        : this.decide(id, verdict, summary, confirm, head, exact, choice)
     this.deciding.set(key, { identity, done })
     try {
       const said = await done
@@ -2886,6 +2931,223 @@ export class Reviews {
       return said
     } finally {
       this.deciding.delete(key)
+    }
+  }
+
+  /** Canonical repository key so Work changes and pull requests in the same repo serialize in one FIFO merge queue. */
+  private repoKeyOf(target: ReviewTarget): string {
+    if (target.kind === 'pull') return `${target.host ?? 'github'}:${target.owner.toLowerCase()}/${target.repo.toLowerCase()}`
+    const repo = this.options.projectRepository?.(target.slug)
+    return repo ? `github:${repo.toLowerCase()}` : `change:${target.slug}`
+  }
+
+  private async enqueueBackgroundMerge(
+    id: string,
+    key: string,
+    summary: string,
+    confirm: string,
+    head: string | undefined,
+    exact: boolean,
+    selection: VerdictSelection,
+  ): Promise<{ message: string; merging?: boolean }> {
+    const target = this.target(id)
+    let planned = await this.planned(id, 'approve-merge', summary, head, exact, undefined, selection.suggestionIds)
+    if (planned.preview.confirm !== confirm && !exact && !selection.suggestionIds?.length) {
+      const unreviewed = await this.unreviewedMerge(id, target, head).catch(() => null)
+      if (unreviewed?.preview.confirm === confirm) planned = unreviewed
+    }
+    if (planned.preview.confirm !== confirm) throw new Unavailable('What would be sent has changed since it was shown. Look at it again before sending.')
+    if (planned.preview.keepEditsOn !== selection.keepEditsOn) throw new Unavailable('Confirm the new branch for your local edits before merging.')
+    if (planned.done) return { message: planned.done }
+    await this.verifyVerdictRange(id, planned)
+
+    const orderedHead = planned.merge?.head ?? planned.plan?.head ?? planned.review!.change.head
+    const base = planned.merge?.base ?? planned.plan?.into ?? planned.card?.code?.base ?? planned.review?.change.base ?? 'main'
+    const at = new Date(this.now()).toISOString()
+    this.skipForMerge(id, orderedHead)
+
+    let notifiedMerge = false
+    const queued = this.mergeQueue!.enqueue({
+      id: key,
+      repoKey: this.repoKeyOf(target),
+      at,
+      confirm,
+      base,
+      execute: async () => {
+        let activePlanned = planned
+        // Re-check local mergeability at dequeue time so a queued item after an earlier merge in the same repo
+        // uses the new base tip when clean, or hands off cleanly to the conflict-fix agent if the earlier merge conflicted.
+        if (target.kind === 'change' && !planned.card?.pr && this.options.merging) {
+          const freshPlan = await this.options.merging(target, { reviewed: orderedHead, current: orderedHead, pr: false })
+          if (freshPlan.route === 'refreshMerge' || freshPlan.merges === 'conflicts') {
+            throw new FixableMergeError(`It conflicts with ${freshPlan.into}.`)
+          }
+          if (freshPlan.keepEdits && freshPlan.keepEdits.branch !== planned.plan?.keepEdits?.branch) {
+            throw new Unavailable('Local edits now overlap this merge. Confirm keeping edits on a new branch before merging.')
+          }
+          activePlanned = { ...planned, plan: freshPlan }
+        }
+        const result = await this.dispatchVerdict(id, target, activePlanned, { background: true })
+        notifiedMerge = result.waiting == null
+        if (activePlanned.review) this.answered(target, activePlanned.review.change.head)
+        return result
+      },
+      fixFacts: () => this.mergeFixFactsOf(id, target, planned, base, orderedHead),
+      afterFix: (hobkinId, end) => this.verifyAfterFix(id, target, planned, base, hobkinId, end),
+      onUpdate: (asked) => {
+        this.options.store.saveMergeAsked(target, asked)
+        this.changedAt.set(key, this.now())
+        this.notify()
+      },
+      onMerged: async () => {
+        this.options.store.saveMergeAsked(target, null)
+        this.options.store.saveLanded(target, new Date(this.now()).toISOString())
+        if (planned.review) this.answered(target, planned.review.change.head)
+        if (!notifiedMerge) {
+          this.merged(key)
+          await this.options.onNoticeMerged?.(key)
+        }
+        if (this.closedOn(target)) this.retire(key, target)
+        this.notify()
+      },
+      onWaiting: (waiting) => {
+        this.options.store.saveMergeAsked(target, { at, state: 'waiting', message: waiting, confirm })
+        this.notify()
+      },
+      onFailed: (why, hobkin) => {
+        this.options.store.saveMergeAsked(target, { at: new Date(this.now()).toISOString(), state: 'failed', why, ...(hobkin ? { hobkin } : {}) })
+        this.options.store.saveLanded(target, null)
+        this.notify()
+      },
+    })
+    return { message: queued.asked.message ?? 'Merging in the background…', merging: true }
+  }
+
+  private async mergeFixFactsOf(id: string, target: ReviewTarget, planned: Planned, base: string, head: string): Promise<MergeFixFacts | null> {
+    const folder = (await this.options.backgroundMerge?.folderOf?.(target, head).catch(() => null)) ?? null
+    const title = planned.review?.change.title ?? this.about.get(id)?.title ?? this.options.describe?.(target)?.title ?? id
+    if (target.kind === 'change') {
+      const card = planned.card ?? this.options.card(target.slug, target.item)
+      const linked = card?.pr ? targetOfReviewId(card.pr) : null
+      return {
+        id,
+        title,
+        repository: this.options.projectRepository?.(target.slug) ?? target.slug,
+        folder,
+        branch: card?.branch ?? planned.review?.change.branch ?? null,
+        base,
+        head,
+        reason: '',
+        kind: 'own',
+        slug: target.slug,
+        item: target.item,
+        ...(card?.pr && linked?.kind === 'pull' ? { pull: { number: linked.number, address: card.pr, method: 'merge', ...(linked.host ? { host: linked.host } : {}) } } : {}),
+      }
+    }
+    const address = pullUrl(target) ?? `https://github.com/${target.owner}/${target.repo}/pull/${target.number}`
+    return {
+      id,
+      title,
+      repository: `${target.owner}/${target.repo}`,
+      folder,
+      branch: planned.review?.change.branch ?? planned.merge?.branch ?? null,
+      base,
+      head,
+      reason: '',
+      kind: 'mine',
+      pull: { number: target.number, address, method: planned.merge?.method ?? 'merge', ...(target.host ? { host: target.host } : {}) },
+    }
+  }
+
+  private async verifyAfterFix(
+    _id: string,
+    target: ReviewTarget,
+    planned: Planned,
+    base: string,
+    _hobkinId: string,
+    end: MergeFixEnd,
+  ): Promise<AfterFixOutcome> {
+    const firstLine = (text: string) => text.trim().split('\n', 1)[0]?.slice(0, 300) ?? ''
+    const fallbackWhy = firstLine(end.said) || 'Conflict-fix agent finished without merging. Open the agent for details.'
+    if (target.kind === 'change') {
+      if (this.landingOf(target)?.state === 'merged' || this.isClosed(target)) {
+        return { outcome: 'merged', message: firstLine(end.said) || `Merged into ${base}.` }
+      }
+      const card = this.options.card(target.slug, target.item) ?? planned.card
+      const linked = card?.pr ? targetOfReviewId(card.pr) : null
+      if (linked?.kind === 'pull') {
+        const api = this.apiFor(linked)
+        if (api) {
+          try {
+            const pull = JSON.parse(await api({ path: `repos/${linked.owner}/${linked.repo}/pulls/${linked.number}` })) as { merged?: boolean; state?: string; head?: { sha?: string } }
+            if (pull.merged === true) return { outcome: 'merged', message: firstLine(end.said) || `Merged ${card!.pr}.` }
+          } catch { /* fall through to Work check */ }
+        }
+      }
+      if (end.status !== 'completed' || !card) return { outcome: 'failed', why: fallbackWhy }
+      const updatedHead = await this.options.sources.change.head(target).catch(() => null)
+      if (!updatedHead) return { outcome: 'failed', why: fallbackWhy }
+      try {
+        if (card.pr) {
+          const said = (await this.options.work().workAction('mergePr', target.slug, target.item, { head: updatedHead, expectedPr: card.pr })) as { ok?: boolean; message?: unknown } | null
+          if (said?.ok !== false) return { outcome: 'merged', message: String(said?.message ?? `Merged ${card.pr}.`) }
+        } else if (this.options.merging) {
+          const nextPlan = await this.options.merging(target, { reviewed: updatedHead, current: updatedHead, pr: false })
+          if (nextPlan.merges !== 'conflicts' && !nextPlan.keepEdits) {
+            const said = (await this.options.work().workAction('merge', target.slug, target.item, { head: updatedHead, ...(nextPlan.tip ? { expectedTip: nextPlan.tip } : {}) })) as { ok?: boolean; message?: unknown } | null
+            if (said?.ok !== false) return { outcome: 'merged', message: String(said?.message ?? `Merged into ${nextPlan.into}.`) }
+          }
+        }
+      } catch (error) {
+        return { outcome: 'failed', why: `${fallbackWhy} (${messageOf(error)})` }
+      }
+      return { outcome: 'failed', why: fallbackWhy }
+    }
+
+    const name = `${target.owner}/${target.repo}#${target.number}`
+    const api = this.apiFor(target)
+    if (!api) return { outcome: 'failed', why: fallbackWhy }
+    const pullPath = `repos/${target.owner}/${target.repo}/pulls/${target.number}`
+    type PullState = { merged?: boolean; state?: string; draft?: boolean; mergeable?: boolean | null; mergeable_state?: string; head?: { sha?: string }; base?: { ref?: string } }
+    let pull: PullState
+    try {
+      pull = JSON.parse(await api({ path: pullPath })) as PullState
+    } catch (error) {
+      return { outcome: 'failed', why: `${fallbackWhy} (${messageOf(error)})` }
+    }
+    if (pull.merged === true) return { outcome: 'merged', message: firstLine(end.said) || `Merged ${name} into ${base}.` }
+    if (pull.state !== 'open') return { outcome: 'failed', why: `${name} is closed without merging.` }
+    if (end.status !== 'completed' || !pull.head?.sha) return { outcome: 'failed', why: fallbackWhy }
+    if (planned.merge?.asks) {
+      if (pull.mergeable === false || pull.mergeable_state === 'dirty' || pull.mergeable_state === 'behind') return { outcome: 'failed', why: fallbackWhy }
+      try {
+        await api({ method: 'POST', path: `repos/${target.owner}/${target.repo}/issues/${target.number}/comments`, body: { body: planned.merge.asks.comment } })
+        const after = planned.merge.asks.after ?? `${target.host ?? 'The host'} merges it in its own time.`
+        return { outcome: 'waiting', message: after }
+      } catch (error) {
+        return { outcome: 'failed', why: messageOf(error) }
+      }
+    }
+    if (pull.draft || pull.mergeable === false || pull.mergeable_state === 'dirty' || pull.mergeable_state === 'behind') {
+      return { outcome: 'failed', why: fallbackWhy }
+    }
+    const method = planned.merge?.method ?? 'merge'
+    const body = { sha: pull.head.sha, merge_method: method }
+    try {
+      const result = JSON.parse(await api({ method: 'PUT', path: `${pullPath}/merge`, body })) as { merged?: boolean; message?: string }
+      if (result.merged === true) return { outcome: 'merged', message: `Resolved conflicts and merged ${name} into ${base}.` }
+      return { outcome: 'failed', why: result.message ?? fallbackWhy }
+    } catch (error) {
+      if (/asynchronous merge endpoint/i.test(messageOf(error))) {
+        try {
+          const queued = await this.mergedAsync(api, target, body)
+          if (queued) return { outcome: 'waiting', message: queued }
+          return { outcome: 'merged', message: `Resolved conflicts and merged ${name} into ${base}.` }
+        } catch (asyncError) {
+          return { outcome: 'failed', why: messageOf(asyncError) }
+        }
+      }
+      return { outcome: 'failed', why: `${fallbackWhy} (${messageOf(error)})` }
     }
   }
 
@@ -2926,10 +3188,24 @@ export class Reviews {
     if (!stored) return undefined
     // The confirmation it was asked with stays in the host: the window is shown what waits, and why.
     const { confirm: _confirm, ...asked } = stored
-    // Only a remote PR can have a pending merge. Older Work refresh receipts never authorize one.
-    if (landing?.state !== 'merged' && !(target.kind === 'change' && asked.state === 'waiting')) return asked
-    this.options.store.saveMergeAsked(target, null)
-    return undefined
+    if (landing?.state === 'merged' || (target.kind === 'change' && asked.state === 'waiting')) {
+      this.options.store.saveMergeAsked(target, null)
+      return undefined
+    }
+    // A persisted `merging` state with no active in-memory queue entry was cut short by a host restart.
+    if (asked.state === 'merging' && !this.mergeQueue?.has(reviewIdOf(target))) {
+      const failed: MergeAsked = {
+        at: asked.at,
+        state: 'failed',
+        why: asked.hobkin
+          ? 'Hobkin restarted while the conflict-fix agent was running. Check the agent or press Approve and merge again.'
+          : 'Hobkin restarted before this background merge finished. Press Approve and merge again.',
+        ...(asked.hobkin ? { hobkin: asked.hobkin } : {}),
+      }
+      this.options.store.saveMergeAsked(target, failed)
+      return failed
+    }
+    return asked
   }
 
   private async give(id: string, verdict: Verdict, summary: string, confirm: string, head?: string, exact = false, selection: VerdictSelection = {}): Promise<{ message: string; waiting?: string }> {
@@ -2949,11 +3225,11 @@ export class Reviews {
     return result
   }
 
-  private async dispatchVerdict(id: string, target: ReviewTarget, planned: Planned): Promise<{ message: string; waiting?: string }> {
+  private async dispatchVerdict(id: string, target: ReviewTarget, planned: Planned, { background = false } = {}): Promise<{ message: string; waiting?: string }> {
     const { preview, review, card, publication, merge, plan, done, discard } = planned
     const { verdict, confirm } = preview
     if (done) return { message: done }
-    await this.verifyVerdictRange(id, planned)
+    if (!background) await this.verifyVerdictRange(id, planned)
     if (verdict === 'approve-merge') {
       const orderedHead = merge?.head ?? plan?.head ?? review!.change.head
       this.skipForMerge(id, orderedHead)
@@ -2982,6 +3258,7 @@ export class Reviews {
       if (merge?.asks) {
         // The review first, then the pull request read again: the merge is asked only at the commit shown.
         const posted = merge.post && !this.posted.has(confirm) ? await post(merge.post) : null
+        if (background && merge.needsFix) throw new FixableMergeError(merge.needsFix)
         const went = merge.post ? (merge.mine ? 'Your comment went' : 'It was approved') : null
         const latest = JSON.parse(await api({ path: `repos/${target.owner}/${target.repo}/pulls/${target.number}` })) as { state?: string; draft?: boolean; head?: { sha?: string }; base?: { ref?: string } }
         const now = latest.head?.sha
@@ -3007,12 +3284,13 @@ export class Reviews {
         if (!this.options.gh) throw new Unavailable('GitHub required checks cannot be verified.')
         // What GitHub reports holds the merge back, checked once more now; what Hobkin could not read of it does not.
         // GitHub, which enforces its own rules, decides the merge then, and the user is told.
-        const { held, unread } = await this.mergeHold(this.options.gh, target, merge)
+        const { held, fixable, unread } = await this.mergeHold(this.options.gh, target, merge)
         if (held) throw new Unavailable(held)
         const advice = unread ? ` Hobkin could not read ${unread}, so GitHub's own rules decided the merge.` : ''
         if ((await readHead()).draft) throw new Unavailable('GitHub still reports this pull request as a draft.')
         // A merge that failed after its review went is tried again with that same yes: the review does not go twice.
         const posted = merge.post && !this.posted.has(confirm) ? await post(merge.post) : null
+        if (background && (fixable || merge.needsFix)) throw new FixableMergeError(fixable ?? merge.needsFix!)
         try {
           // `sha` is the commit the preview showed: GitHub refuses the merge if the pull request has moved since.
           const body = { sha: merge.head, merge_method: merge.method }
@@ -3045,6 +3323,9 @@ export class Reviews {
       return { message: `Opened ${url}` }
     }
     const landingAction = card?.pr ? 'mergePr' : plan?.route ?? card?.landing
+    if (background && verdict === 'approve-merge' && (plan?.route === 'refreshMerge' || plan?.merges === 'conflicts' || (!plan && card?.landing === 'refreshMerge'))) {
+      throw new FixableMergeError(`It conflicts with ${plan?.into ?? card?.code?.base ?? 'its base branch'}.`)
+    }
     const said =
       verdict === 'approve-merge'
         ? await this.options.work().workAction(landingAction!, target.slug, target.item, { head: plan?.head ?? review!.change.head, ...(card?.pr ? { expectedPr: card.pr } : plan?.route === 'merge' && plan.tip ? { expectedTip: plan.tip } : {}), ...(plan?.keepEdits ? { keepEdits: plan.keepEdits } : {}) })
@@ -3722,6 +4003,7 @@ export class Reviews {
   }
 
   close(): void {
+    this.mergeQueue?.close()
     for (const wake of [...this.wakes.values(), ...this.mergeAgain.values()]) clearTimeout(wake)
     this.wakes.clear()
     this.mergeAgain.clear()

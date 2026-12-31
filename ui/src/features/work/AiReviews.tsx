@@ -4,6 +4,7 @@ import { useTipOccasion } from '@/features/discovery/local-occasions.ts'
 import { ChevronDown, ChevronRight, GitBranch, GitPullRequest, LoaderCircle, Play, RotateCcw, Square, TriangleAlert } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { useStore } from 'zustand'
+import { hobkinAgentId } from '#shared/protocol/hobkins.ts'
 import { useView } from '@/app/view-store.ts'
 import { Button } from '@/components/ui/button.tsx'
 import { githubFailureLine, githubProblem } from '#shared/review/github-setup.ts'
@@ -301,18 +302,18 @@ function Project({ project, words, entries, count, live, onAgain }: { project: s
 
 /** When it happened, in the words of its state: the time so far, when the merge was asked, when it finished, or when it stopped. */
 function whenOf({ state, merge, startedAt, at }: ReviewRow, now: number): string {
-  if (state.kind === 'reviewing') return startedAt === null ? '' : `${clockWords((now - startedAt) / 1000)} so far`
+  if (state.kind === 'reviewing' || state.kind === 'merging') return startedAt === null ? '' : `${clockWords((now - startedAt) / 1000)} so far`
   if (at === null || state.kind === 'waits') return ''
   if (merge) return `asked ${waited(at, now)} ago`
   return `${state.kind === 'ready' ? 'finished' : 'stopped'} ${waited(at, now)} ago`
 }
 
 /**
- * The row's time, the one part of it that follows the clock: a review being reviewed counts seconds, otherwise
+ * The row's time, the one part of it that follows the clock: a review being reviewed or merged counts seconds, otherwise
  * "finished 3 minutes ago" is enough. Only this draws again as the time moves.
  */
 function When({ row }: { row: ReviewRow }) {
-  const now = useNow(true, row.state.kind === 'reviewing' ? 1_000 : 30_000)
+  const now = useNow(true, row.state.kind === 'reviewing' || row.state.kind === 'merging' ? 1_000 : 30_000)
   return <span className="ml-auto shrink-0 pl-2 tabular-nums">{whenOf(row, now)}</span>
 }
 
@@ -479,8 +480,10 @@ function RatePlace({ row }: { row: ReviewRow }) {
 /** Where the grades go, for a row with none: what the row is doing, or that its review has not rated it. */
 function Standing({ row }: { row: ReviewRow }) {
   const failed = row.state.kind === 'failed'
+  const merging = row.state.kind === 'merging'
   return (
-    <span title={row.item.rating?.text ?? row.line} className={cn(PLACE, 'text-[12px] leading-tight', failed ? 'text-bad-fg' : 'text-muted-foreground')}>
+    <span title={row.item.rating?.text ?? row.line} className={cn(PLACE, 'text-[12px] leading-tight', failed ? 'text-bad-fg' : merging ? 'gap-1 bg-primary/10 font-medium text-primary' : 'text-muted-foreground')}>
+      {merging ? <LoaderCircle aria-hidden="true" className="size-3.5 shrink-0 motion-safe:animate-spin" /> : null}
       <span className="line-clamp-2">{stateWords(row.state)}</span>
     </span>
   )
@@ -492,7 +495,7 @@ const TAG = 'inline-flex h-5 shrink-0 items-center rounded-full bg-surface-2 px-
 function detailOf(row: ReviewRow): { text: string; bad: boolean } | null {
   if (row.merge) return { text: `You said merge, and it did not merge: ${row.merge.why}`, bad: true }
   if (row.state.kind === 'failed') return { text: row.line, bad: true }
-  if (row.state.kind === 'reviewing' || row.state.kind === 'waits' || row.state.kind === 'requested') return { text: row.line, bad: false }
+  if (row.state.kind === 'merging' || row.state.kind === 'reviewing' || row.state.kind === 'waits' || row.state.kind === 'requested') return { text: row.line, bad: false }
   return null
 }
 
@@ -522,7 +525,12 @@ function LayerLine({ row, line, news, menu }: { row: ReviewRow; line: LineOf; ne
       <RatePlace row={row} />
       <span className="w-9 shrink-0 text-[12px] font-medium text-muted-foreground tabular-nums">{line.place}</span>
       <span title={row.item.title} className="min-w-0 flex-1 basis-40 truncate text-[13.5px] leading-snug font-medium">{row.item.title}</span>
-      {news && row.needs ? <span className={cn(TAG, row.state.kind === 'failed' && 'bg-bad/15 text-bad-fg')}>{news}</span> : null}
+      {news && row.needs ? (
+        <span className={cn(TAG, row.state.kind === 'failed' && 'bg-bad/15 text-bad-fg', row.state.kind === 'merging' && 'gap-1 bg-primary/15 text-primary')}>
+          {row.state.kind === 'merging' ? <LoaderCircle aria-hidden="true" className="size-3 motion-safe:animate-spin" /> : null}
+          {news}
+        </span>
+      ) : null}
       {row.merge ? <span className={cn(TAG, 'bg-bad/15 text-bad-fg')}>Did not merge</span> : null}
       {menu}
       <Chevron aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
@@ -544,14 +552,15 @@ function Card({ row, live, onAgain, line, at = null }: { row: ReviewRow; live: b
   const control = useReviewAgain(row, live)
   const stopping = useStop(item.id, live, onAgain)
   const rowControls = useRowActions(row, live, onAgain)
-  const stopsHere = state.kind !== 'requested' && !again && !item.waiting
-  const buildsHere = state.kind === 'requested' || again || canReviewNow(row)
+  const stopsHere = state.kind !== 'requested' && state.kind !== 'merging' && !again && !item.waiting
+  const buildsHere = state.kind !== 'merging' && (state.kind === 'requested' || again || canReviewNow(row))
   const detail = detailOf(row)
   const setup = live && (row.githubSetup || control.setup)
   // A rated row shows its grades, so what it is doing is a tag; an unrated one says it where its grades would be.
   const news = row.needs ? stateNews(state) : null
+  const hasMergeAgent = live && Boolean(row.mergeAgent)
   const menu = (
-    <span className={cn('flex shrink-0 items-center', !line && !buildsHere && !stopsHere && 'ml-auto')}>
+    <span className={cn('flex shrink-0 items-center', !line && !buildsHere && !stopsHere && !hasMergeAgent && 'ml-auto')}>
       <ReviewRowMenu label={`More for ${item.title}`} items={menuItems({ row, live, control, stopping, rowControls, canBuild: buildsHere, canStop: stopsHere })} />
     </span>
   )
@@ -593,7 +602,12 @@ function Card({ row, live, onAgain, line, at = null }: { row: ReviewRow; live: b
                 {item.title}
               </span>
               <span className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
-                {news ? <span className={cn(TAG, state.kind === 'failed' && 'bg-bad/15 text-bad-fg')}>{news}</span> : null}
+                {news ? (
+                  <span className={cn(TAG, state.kind === 'failed' && 'bg-bad/15 text-bad-fg', state.kind === 'merging' && 'gap-1 bg-primary/15 text-primary')}>
+                    {state.kind === 'merging' ? <LoaderCircle aria-hidden="true" className="size-3 motion-safe:animate-spin" /> : null}
+                    {news}
+                  </span>
+                ) : null}
                 {row.merge ? <span className={cn(TAG, 'bg-bad/15 text-bad-fg')}>Did not merge</span> : null}
                 {row.needs?.other ? <span className={cn(TAG, 'text-warn-fg')} title={row.needs.other}>rated at {row.needs.at}, older</span> : null}
                 {state.kind === 'ready' && row.summary ? <ReviewBadge status={item.assessment} size="md" /> : null}
@@ -629,6 +643,11 @@ function Card({ row, live, onAgain, line, at = null }: { row: ReviewRow; live: b
         <div className={cn('flex min-h-8 items-center gap-3', setup && 'flex-wrap')}>
           {setup ? <GitHubSetup /> : null}
           {row.summary ? <DeployWhy summary={row.summary} head={item.head} /> : null}
+          {hasMergeAgent ? (
+            <Button variant="outline" size="sm" data-stop="" className={cn('shrink-0', !buildsHere && !stopsHere && 'ml-auto')} onClick={() => useView.getState().openAgentCanvas(hobkinAgentId(row.mergeAgent!))}>
+              Open merge agent
+            </Button>
+          ) : null}
           {buildsHere ? <ReviewAgain control={control} /> : null}
           {/* A row that waits its turn has nothing running to stop. */}
           {stopsHere ? <StopReview control={stopping} /> : null}

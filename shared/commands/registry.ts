@@ -2610,8 +2610,8 @@ export interface CommandResults {
   /** The note's id. */
   'review.note': { id: string }
   'review.preview': VerdictPreview
-  /** What was done, in plain words: where GitHub shows the review, or what Hobkin said. */
-  'review.verdict': { message: string }
+  /** What was done, in plain words: where GitHub shows the review, what Hobkin said, or that the merge was queued in the background. */
+  'review.verdict': { message: string; merging?: boolean }
   'integrations.setRunning': { id: string; running: boolean }
   /** Each answers with the servers as they stand once the change is made and the server it touched was looked at. */
   'integrations.refresh': IntegrationsState

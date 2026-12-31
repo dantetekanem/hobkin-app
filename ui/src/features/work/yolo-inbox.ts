@@ -62,7 +62,7 @@ export function partitionReviews(rows: readonly ReviewRow[], work: WorkState | n
   const yolo: ReviewRow[] = []
   const queued: ReviewRow[] = []
   for (const row of rows) {
-    if (row.merge || row.state.kind === 'requested') {
+    if (row.merge || row.state.kind === 'merging' || row.state.kind === 'requested') {
       forUser.push(row)
       continue
     }

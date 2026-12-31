@@ -108,3 +108,15 @@ test("a row's place holds while its facts change, and the set key changes only w
   assert.equal(placedRows(['change:shop:a'], later)[0]!.state.kind, 'reviewing', 'with their newest facts')
   assert.notEqual(setKeyOf(rows([item('a'), item('b'), item('c')])), setKeyOf(before))
 })
+
+test('merging rows render clear queue/fixing labels and order right after failed merges ahead of waiting reviews', () => {
+  assert.equal(stateWords({ kind: 'merging', phase: 'merging', ahead: null }), 'Merging')
+  assert.equal(stateWords({ kind: 'merging', phase: 'queued', ahead: 2 }), 'Merging · 2 ahead')
+  assert.equal(stateWords({ kind: 'merging', phase: 'fixing', ahead: null }), 'Fixing conflicts')
+  const list = rows([
+    item('ready1', { lines: 20 }),
+    item('merging1', { lines: 500, mergeAsked: { at: at(2), state: 'merging', phase: 'merging', message: 'Merging into main…' } }),
+    item('failed1', { lines: 900, mergeAsked: { at: at(1), state: 'failed', why: 'Tests failed.' } }),
+  ])
+  assert.deepEqual(order(list, 'easiest'), ['failed1', 'merging1', 'ready1'])
+})
