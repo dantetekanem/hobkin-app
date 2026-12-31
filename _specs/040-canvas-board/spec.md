@@ -5,7 +5,7 @@
   "kind": "work",
   "status": "doing",
   "depends": ["030-canvas-panel", "035-canvas-drawings", "036-canvas-browser", "034-durable-hobkins", "019-keyboard"],
-  "updated": "2026-11-25"
+  "updated": "2026-12-30"
 }
 ---
 # Canvas: the right side, live drawings and the kit
@@ -25,6 +25,7 @@ The canvas becomes a real drawing surface and whiteboard, as big as the right si
 
 ### A durable Hobkin's canvas: the split
 - The visible browser and toolbar together take at most 1200 CSS pixels. A focused main browser expands up to that limit or 98% of the window. Keep the remaining chat usable when it fits; otherwise clip and dim it at the browser edge. The strip brings the conversation back without resetting its width or closing the browser session. A background page does not take space.
+- The chat beside that browser can be far wider than the conversation. What stands around the message box keeps to the conversation's 640 px column: the agents list, the key hints and the notices over the box (2026-12-30).
 - An agent browser leaves the same dim strip of main chat as a focused Change Review (2% of the window, rounded to a pixel). Give any width beyond the browser limit to the agent or grid. Apply the limit when restoring layouts and resizing. Remember manual widths separately for the main and single-agent browsers; double-click the divider to reset.
 - An agent's page and browser share the remaining width. A drawing keeps the original full split, covering the chat and the 10-point divider. Sign-in replaces either split.
 - The menu, the window-drag strip and the top-right controls stay where they are, over the canvas: their offset follows the growth on the same spring.

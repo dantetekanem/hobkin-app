@@ -305,7 +305,8 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
   }
 
   return (
-    <div className="shrink-0 pb-2">
+    // The conversation's column and the room beside it, so what stands over the input stays with it in a wide chat.
+    <div className="mx-auto w-full max-w-[672px] shrink-0 pb-2">
       {welcome && freeToSuggest && (
         <div className="mx-3 mb-2 flex items-start gap-1">
           <button type="button" data-setup-suggestion="" onClick={takeSuggestion}
