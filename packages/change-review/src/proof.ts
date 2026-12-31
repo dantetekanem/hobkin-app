@@ -7,7 +7,7 @@
  * proof refuses a checkout that is not exactly the change. No coverage tooling, clone or sandbox.
  */
 import { accessSync, constants, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { prepareRuby } from './locked-ruby.ts'
+import { prepareRuby, rubyBinDir, withRubyPath } from './locked-ruby.ts'
 import { runOutcome } from './run-evidence.ts'
 import { proofNode } from './node-runtime.ts'
 import { homedir, tmpdir } from 'node:os'
@@ -887,10 +887,10 @@ async function scriptsParse(loader: ScriptLoader, texts: string[], resolvedNode?
   return bunScriptsParse(loader, texts)
 }
 
-async function rubyParses(texts: string[]): Promise<boolean[] | null> {
+async function rubyParses(texts: string[], rubyProgram = 'ruby'): Promise<boolean[] | null> {
   const answers: boolean[] = []
   for (let i = 0; i < texts.length; i += 1) {
-    const run = await runProgram('ruby', ['-c'], { cwd: tmpdir(), timeoutMs: CHECK_TIMEOUT_MS, input: texts[i]! })
+    const run = await runProgram(rubyProgram, ['-c'], { cwd: tmpdir(), timeoutMs: CHECK_TIMEOUT_MS, input: texts[i]! })
     if (!run.started || run.timedOut) return null
     const ok = run.code === 0
     answers.push(ok)
@@ -902,13 +902,21 @@ async function rubyParses(texts: string[]): Promise<boolean[] | null> {
   return answers
 }
 
-/** Per-proof-run parse checker caching verified original-file parse verdicts and the resolved Node binary path. */
-function makeCachedParseCheck(): ParseCheck {
+/** Per-proof-run parse checker caching verified original-file parse verdicts and resolved Node/Ruby binary paths. */
+function makeCachedParseCheck(cwd?: string): ParseCheck {
   const originalParses = new Map<string, boolean>()
   let resolvedNode: string | null | undefined
+  let resolvedRuby: string | undefined
   const getNode = () => {
     if (resolvedNode === undefined) resolvedNode = proofNode() ?? null
     return resolvedNode
+  }
+  const getRuby = () => {
+    if (resolvedRuby === undefined) {
+      const dir = cwd ? rubyBinDir(cwd, process.env.PATH) : undefined
+      resolvedRuby = dir ? join(dir, 'ruby') : 'ruby'
+    }
+    return resolvedRuby
   }
   return async (path, original, changed, language) => {
     const ending = endingOf(path, language)
@@ -918,14 +926,14 @@ function makeCachedParseCheck(): ParseCheck {
     if (cachedOrig !== undefined) {
       if (!cachedOrig) return `${path} does not parse here as it is, so a changed copy cannot be checked.`
       const verdict = ending === '.rb'
-        ? await rubyParses([changed])
+        ? await rubyParses([changed], getRuby())
         : await scriptsParse(SCRIPT_LOADERS[ending]!, [changed], getNode())
       if (!verdict) return `nothing here can check that ${path} still parses.`
       if (!verdict[0]) return `the changed ${path} would not parse.`
       return null
     }
     const verdict = ending === '.rb'
-      ? await rubyParses([original, changed])
+      ? await rubyParses([original, changed], getRuby())
       : await scriptsParse(SCRIPT_LOADERS[ending]!, [original, changed], getNode())
     if (!verdict) return `nothing here can check that ${path} still parses.`
     originalParses.set(key, verdict[0]!)
@@ -1553,7 +1561,7 @@ export async function runProof(request: ProofRequest): Promise<ProofResult> {
 
 async function proveInCheckout(request: ProofRequest, scratch: string[]): Promise<ProofResult> {
   const { cwd, nodes, candidates, runbook, diffs, doublePatterns, signal, onRun } = request
-  const parses = request.parses ?? makeCachedParseCheck()
+  const parses = request.parses ?? makeCachedParseCheck(cwd)
   const books: Runbook[] = !runbook ? [] : 'command' in runbook ? [runbook] : [...runbook]
   const repo = gitRepo(cwd)
   const runs: TestRun[] = []
@@ -1624,6 +1632,7 @@ async function proveInCheckout(request: ProofRequest, scratch: string[]): Promis
   // what its command needs is still prepared.
   const baselineFiles = byCi.size ? atHeadFiles.filter((file) => !byCi.has(file)) : atHeadFiles
   const ruby = commands.filter(({ book }) => book.accepts.some(ending => ending.endsWith('.rb')) && atHeadFiles.some(file => accepts(book, file)))
+  for (const command of ruby) command.env = withRubyPath(cwd, command.env)
   if (request.prepareLockedRuby && ruby.length && existsSync(join(cwd, 'Gemfile.lock')) && lstatSync(join(cwd, '.git')).isFile()) {
     const dir = mkdtempSync(join(tmpdir(), 'change-review-bundle-'))
     scratch.push(dir)
