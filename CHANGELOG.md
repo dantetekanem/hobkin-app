@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.7.9 — Unreleased
+
+- If you installed Hobkin from a DMG, you can check for a signed update in Settings → Privacy & System → Check for Updates. Hobkin tells you if it couldn’t reach the release feed. QA builds stay off that feed.
+- Setup can use Pi on your Mac or a command you provide. If you need a copy, you can install one for Hobkin alone. You choose whether to install Hex for dictation.
+- Connect GitHub during setup. Hobkin checks the account Change Review will use before it says you’re connected.
+- Browse routine templates by category. Pick one to start a draft in chat, then edit it before you send it.
 
 - An agent that rebuilds a review no longer asks you first. Each rebuild used to open its own question, so a batch of twelve asked twelve times, and Escape only brought up the next one.
 - YOLO mode gets a project ready by itself. While Work mode runs, Hobkin runs the project's own tests on the default branch and goes by what they say, so nothing hangs on an agent's word any more. It tries out the way back too. A project where both work and that deploys nothing is ready at once.
