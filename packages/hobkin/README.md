@@ -80,11 +80,13 @@ The model picker and the main Pi session then register that provider through Pi.
 
 ## Build on your local telemetry
 
+**Sharing is off by default.** Hobkin saves telemetry locally for you whether or not you share it. Run `hobkin telemetry` for a 30-day JSON summary, `hobkin telemetry help` to see the available views, or `hobkin telemetry --days 7 > week.json` to save a week's summary. The raw events are in `runtime/events/YYYY-MM.jsonl` under Hobkin's data folder. Hobkin keeps the six newest monthly files.
+
 `hobkin telemetry models --days 7` prints JSON grouped by model and effort. Compare dispatch counts, observed model responses, and median and p90 milliseconds to first output and dispatch end. Each timing has its own sample count. A missing model or effort stays `null`.
 
 `hobkin telemetry tasks --days 7` lists Work items updated in the window. `elapsedMs` runs from filing (or refiling) to closure, including waiting between runs. An outstanding deploy has no end time. `evidence` distinguishes a live deploy, a proof merge, passed acceptance checks on a no-change task, and a deployment regression. `successRate` is successes divided by known outcomes, or `null` without evidence; unknowns are reported separately. A finished run or an ordinary merge alone isn't proof of success.
 
-`activity` counts linked runs, model dispatches and window messages across the item's retained history, not just the selected days. Messages count accepted sends from the window, including steering, not model responses or automated wakes. A chat without a run or report link isn't assigned to a Work item. Message recording starts with the updated host; zero observed is not proof that an older task needed no messages. The event log keeps the newest six month files. Neither view needs uploads or includes conversation text.
+`activity` counts linked runs, model dispatches and window messages across the item's retained history, not just the selected days. Messages count accepted sends from the window, including steering, not model responses or automated wakes. A chat without a run or report link isn't assigned to a Work item. Message recording starts with the updated host; zero observed is not proof that an older task needed no messages. Neither view needs uploads or includes conversation text.
 
 ## What leaves your machine
 
@@ -95,6 +97,8 @@ Your chats, reports, memory and event history stay on your machine. Three kinds 
 Your messages, and whatever your agents read while they work, are sent to the model provider you use. A tool you connect, such as GitHub, gets whatever your agents send it.
 
 ### Usage counts go to Hobkin's server only after you say yes
+
+You can opt in during setup, in Settings or from the command line. Skipping the question leaves sharing off unless you already opted in. A machine key alone is not consent. Turning sharing off drops pending uploads, not your local history.
 
 Usage counts say which parts of Hobkin you used and how runs and decisions ended. They hold fixed labels, counts and durations. They never hold a message, a report, a name or a file path, and each one gets a new random id that is not used anywhere on your machine. Chat tells you the first time they are sent.
 

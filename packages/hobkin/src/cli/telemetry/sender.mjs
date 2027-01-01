@@ -231,7 +231,7 @@ export async function sendTelemetry(root, options = {}) {
 }
 
 function statusLine(on, enrolled, sendsTo) {
-  if (!on) return 'Upload is off. No usage events leave this machine. hobkin telemetry upload on turns it back on.';
+  if (!on) return 'Upload is off by default. Hobkin saves telemetry locally for you. Run hobkin telemetry to see your summary.';
   if (!enrolled) return "Upload is on. This machine gets its own key from Hobkin's server on its next send; until then nothing is sent.";
   return `Hobkin sends usage events to ${sendsTo}: which parts were used and how runs, questions and decisions ended, with fresh random ids, never what you type, your reports, your names or your paths. hobkin telemetry upload off stops it.`;
 }
@@ -260,13 +260,15 @@ export function uploadStatus(root) {
 
 const SETTING_SAID = {
   on: "Upload is on. Usage events go to Hobkin's server from now on, once this machine is enrolled. hobkin telemetry upload status says what goes.",
-  off: 'Upload is off. No usage events leave this machine, and what was waiting was dropped. hobkin telemetry upload on turns it back on.',
+  off: 'Upload is off. Hobkin dropped pending uploads, not your local telemetry. Run hobkin telemetry to see your summary.',
 };
 
 export function runUploadCommand(root, [action = 'status', ...extra] = []) {
   if (extra.length) throw Error(UPLOAD_USAGE);
   if (action === 'status') return uploadStatus(root);
   if (action !== 'on' && action !== 'off') throw Error(UPLOAD_USAGE);
+  // An enrolled home might still have a legacy cursor or batch before its first disabled pass.
+  if (action === 'on' && !telemetryUploadEnabled(root)) forget(root);
   setTelemetryUpload(root, action === 'on');
   if (action === 'off') forget(root);
   return { upload: action, message: SETTING_SAID[action] };

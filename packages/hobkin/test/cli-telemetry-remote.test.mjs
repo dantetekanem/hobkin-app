@@ -94,6 +94,7 @@ function fixture(t, { enrolled = true } = {}) {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const config = initialize(root, { cwd: root, now: '2026-01-01T00:00:00Z' });
   atomicJson(join(root, 'config.json'), { ...config, main: { ...config.main, model: 'fixture/local' }, background: { ...config.background, model: 'fixture/check' } });
+  setTelemetryUpload(root, true);
   if (enrolled) provision(root);
   let clock = NOW;
   return {
@@ -201,6 +202,7 @@ test('a batch the server could not take goes again later with the same bytes and
 
   assert.equal((await sendTelemetry(h.root, h.options(server))).sent, 0);
   assert.equal(uploadStatus(h.root).waiting.events, 1);
+  runUploadCommand(h.root, ['on']); // A repeated yes must not discard this batch.
   await sendTelemetry(h.root, h.options(server));
   assert.equal(server.calls.length, 3, 'nothing goes before the batch is due again');
 
@@ -249,7 +251,7 @@ test('off drops what waits and sends nothing, and on starts again from that mome
 
   assert.deepEqual(runUploadCommand(h.root, ['off']), {
     upload: 'off',
-    message: 'Upload is off. No usage events leave this machine, and what was waiting was dropped. hobkin telemetry upload on turns it back on.',
+    message: 'Upload is off. Hobkin dropped pending uploads, not your local telemetry. Run hobkin telemetry to see your summary.',
   });
   h.record('tab_opened', { tab: 'work' });
   const server = fakeServer(batchReceipt);
@@ -266,7 +268,6 @@ test('off drops what waits and sends nothing, and on starts again from that mome
 
 test('a machine whose enrollment fails sends no usage events and writes nothing', async t => {
   const h = fixture(t, { enrolled: false });
-  setTelemetryUpload(h.root, true);
   new RemoteSender({ root: h.root, ...h.options(fakeServer(reply(503, { error: {} }))) });
   h.record('app_opened');
   const server = fakeServer(reply(503, { error: {} }));
@@ -328,6 +329,8 @@ test('hobkin telemetry upload says where it stands and sets it, and plain hobkin
   assert.deepEqual((await run('telemetry', 'upload')).json, (await run('telemetry', 'upload', 'status')).json);
   assert.equal((await run('telemetry', 'upload', 'off')).json.upload, 'off');
   assert.equal(JSON.parse(readFileSync(join(h.root, 'config.json'), 'utf8')).telemetryUpload.enabled, false);
+  recordEvent(h.root, 'app_opened');
+  assert.equal((await run('telemetry')).json.byType.app_opened, 1);
   assert.equal((await run('telemetry', 'upload', 'on')).json.upload, 'on');
   assert.equal(typeof (await run('telemetry')).json.events, 'number');
   assert.equal(typeof (await run('telemetry', '--days', '7')).json.events, 'number');

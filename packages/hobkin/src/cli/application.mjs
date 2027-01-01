@@ -1005,7 +1005,7 @@ export class HobkinApplication {
       const told = this.templateLine();
       if (told) notices.push(told);
     }
-    // Usage upload is on by default, so the first start that sends says so, once, with how to stop it.
+    // After opt-in, the first start that sends says so, once, with how to stop it.
     if (!this.uploadLooked) {
       this.uploadLooked = true;
       const told = uploadNotice(this.runtime.directory, this.now());

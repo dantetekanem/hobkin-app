@@ -281,6 +281,8 @@ test('hobkin telemetry help lists each view in one line', async t => {
   const output = printed();
 
   assert.equal(await main(['telemetry', 'help', '--home', dataRoot(t)], output), 0);
+  assert.match(output.text(), /sharing is off by default/i);
+  assert.match(output.text(), /saves telemetry locally/i);
 
   const lines = output.text().trim().split('\n');
   for (const name of Object.keys(TELEMETRY_VIEWS)) assert.equal(lines.filter(line => line.trim().startsWith(`${name} `)).length, 1, name);
@@ -301,6 +303,7 @@ test('help names the views', async () => {
   await main(['--help'], output);
   assert.match(output.text(), /telemetry <view> \[--days n\]/);
   assert.match(output.text(), /telemetry help lists them all/);
+  assert.match(output.text(), /telemetry upload .*off by default.*local telemetry/i);
 });
 
 test('the memory view lists the shared memories agents used and those nobody used, never a private one or one past its day', t => {

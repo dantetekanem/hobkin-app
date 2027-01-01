@@ -308,14 +308,14 @@ export interface SetupSaved {
   savedAt: string
 }
 
-/** What `setup.telemetry` did: whether hobkin sends its usage counts from this home now. */
+/** The explicit sharing choice saved by setup, not an enrollment or delivery receipt. */
 export interface SetupTelemetry {
   upload: boolean
 }
 
 /**
- * hobkin's usage upload as Settings shows it (`usage.read`): whether usage counts go from this home now, and whether
- * this host keeps the setting, which only a live host on the real home does.
+ * Whether the user allowed sharing (off by default), and whether this host can save that choice.
+ * Local telemetry is separate. Registration alone never grants permission to share.
  */
 export interface UsageUpload {
   upload: boolean

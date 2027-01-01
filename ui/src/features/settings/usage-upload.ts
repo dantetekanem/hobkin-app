@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { TELEMETRY_DATA, useUsageRevision } from '../onboarding/usage-ask.ts'
+import { TELEMETRY_DATA, TELEMETRY_DEFAULT, TELEMETRY_LOCAL, useUsageRevision } from '../onboarding/usage-ask.ts'
 import type { UsageUpload } from '#shared/protocol/setup.ts'
 import { runCommand, useHasHost } from '@/lib/host/index.ts'
 
@@ -21,11 +21,11 @@ export interface UsageSwitch {
 
 /** The switch as it shows: Hobkin's setting where the host keeps it, and otherwise the window's own, which says so. */
 export function usageSwitch(host: UsageUpload | null, local: boolean): UsageSwitch {
-  if (!host?.saves) return { checked: local, onHost: false, says: host ? LOCAL_ONLY : UNKNOWN }
+  if (!host?.saves) return { checked: local, onHost: false, says: `${host ? LOCAL_ONLY : UNKNOWN} ${TELEMETRY_DEFAULT} ${TELEMETRY_LOCAL}` }
   const status = host.upload
-    ? 'Sharing is on. This Mac must register with Hobkin before it can send data. This switch doesn’t confirm delivery.'
-    : 'Sharing is off.'
-  return { checked: host.upload, onHost: true, says: `${status} ${TELEMETRY_DATA}` }
+    ? 'Sharing is on. This gives permission to send telemetry, but doesn’t confirm delivery.'
+    : 'Sharing is off (the default).'
+  return { checked: host.upload, onHost: true, says: `${status} ${TELEMETRY_LOCAL} See recent usage in Nerd stats. ${TELEMETRY_DATA}` }
 }
 
 const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error))

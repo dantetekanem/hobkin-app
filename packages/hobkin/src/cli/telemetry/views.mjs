@@ -355,7 +355,7 @@ export const VIEW_USAGE = `Usage: hobkin telemetry [--days n] | hobkin telemetry
 export function telemetryHelp(defaultDays) {
   const width = Math.max(...NAMES.map(name => name.length)) + 2;
   const lines = [...Object.entries(TELEMETRY_VIEWS).map(([name, { line }]) => [name, line]), ['help', 'this list']];
-  const usage = `Usage: hobkin telemetry <view> [--days n]. Each view prints JSON from this machine's events, ${defaultDays} days by default. Facts and memory names only, never their text.`;
+  const usage = `Usage: hobkin telemetry <view> [--days n]. Each view prints JSON from this machine's events, ${defaultDays} days by default. Facts and memory names only, never their text.\nSharing is off by default. Hobkin saves telemetry locally for you. Run hobkin telemetry for a summary.`;
   return `${usage}\n${lines.map(([name, line]) => `  ${name.padEnd(width)}${line}`).join('\n')}\n`;
 }
 

@@ -17,12 +17,11 @@ export function projectPrivacyControl(data, key, shared = null) {
   const usage = key === 'usageEvents';
   if (!usage && key !== 'feedback') throw Error('Unknown privacy control.');
   const setting = config?.[usage ? 'telemetryUpload' : 'feedback']?.enabled;
-  const policySource = !config ? 'unknown' : typeof setting === 'boolean' ? 'configured' : usage ? 'enrollment-default' : 'default';
-  // Match the production policy: without explicit consent usage upload follows
-  // enrollment (and invalid credentials fail closed); feedback defaults on.
-  const value = !config ? undefined : typeof setting === 'boolean' ? setting : usage ? remote.enrolled : true;
+  const policySource = !config ? 'unknown' : typeof setting === 'boolean' ? 'configured' : 'default';
+  // Enrollment affects delivery, never consent. Feedback retains its independent opt-out policy.
+  const value = !config ? undefined : typeof setting === 'boolean' ? setting : !usage;
   const effective = value === undefined ? 'unknown'
-    : value === false && policySource !== 'enrollment-default' ? 'disabled'
+    : value === false ? 'disabled'
       : enrolled === 'unknown' ? 'unknown' : enrolled === 'not-enrolled' ? 'not-enrolled' : 'eligible';
   const result = {
     source: usage ? 'telemetry upload policy' : 'feedback outbox policy',
@@ -32,7 +31,7 @@ export function projectPrivacyControl(data, key, shared = null) {
     effective,
     command: usage ? 'hobkin telemetry upload status' : 'hobkin feedback list',
     note: usage
-      ? 'Saved usageEvents is a window fallback, not upload consent. Eligibility is not evidence of an upload; enrollment describes usable local credentials, not server verification.'
+      ? 'Sharing is off by default. Saved usageEvents is a window fallback, not upload consent. Eligibility is not evidence of an upload; enrollment describes usable local credentials, not server verification.'
       : 'Saved feedback is a window checkbox, not outbox consent. Sending requires enrollment and approval of each report’s exact bytes. Counts cover recognized local records only, including sent receipts; eligibility and an empty local inventory never authorize submission.',
   };
   if (usage) return result;

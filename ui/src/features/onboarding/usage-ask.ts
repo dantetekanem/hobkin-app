@@ -13,9 +13,11 @@ export const USAGE_BEAT = 'usage'
 export const USAGE_MOOD: Mood = 'wink'
 
 /** The disclosure stays visible alongside the choice rather than disappearing one click before it. */
-export const USAGE_LINES: readonly string[] = ['Would you like to share telemetry with Hobkin’s developers to help improve the app?']
-export const TELEMETRY_DATA = 'If you share, Hobkin sends feature usage, errors, task duration, token counts and costs. Telemetry never includes your messages, reports, name or file paths.'
-export const USAGE_DETAIL = `${TELEMETRY_DATA} You can change this in Settings.`
+export const USAGE_LINES: readonly string[] = ['Share telemetry with Hobkin’s developers?']
+export const TELEMETRY_DEFAULT = 'Sharing is off by default.'
+export const TELEMETRY_LOCAL = 'Hobkin saves telemetry on this Mac for you to review anytime.'
+export const TELEMETRY_DATA = 'If you opt in, Hobkin shares feature usage, errors, task duration, token counts and costs. This excludes your messages, reports, name and file paths.'
+export const USAGE_DETAIL = `${TELEMETRY_DEFAULT} ${TELEMETRY_LOCAL} ${TELEMETRY_DATA} You can change this in Settings.`
 
 /** No sits where the person's eye lands first, so saying nothing is never a yes. */
 export const USAGE_CHOICES = [

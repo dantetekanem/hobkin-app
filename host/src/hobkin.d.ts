@@ -576,10 +576,7 @@ declare module 'hobkin/src/cli/config.mjs' {
   export function initialize(root: string, options?: { cwd?: string; now?: string; legacySources?: string[] }): HobkinConfig
   export function learningEnabled(root: string): boolean
   export function setTelemetryUpload(root: string, enabled: boolean): { enabled: boolean }
-  /**
-   * Yes or no as the user set it. With no answer saved, no, unless the home was enrolled before Hobkin asked. While
-   * yes, Hobkin enrolls the home with its server and sends usage.
-   */
+  /** Telemetry uploads and enrollment require an explicit yes, even if this home already has credentials. */
   export function telemetryUploadEnabled(root: string): boolean
   /** Whether agents opt into Hobkin's built-in native Canvas browser (false by default). */
   export function nativeBrowserEnabled(root: string): boolean

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { atomicJson, initialize } from '../src/cli/config.mjs';
+import { provision } from './fixtures/hobkin-api/fake-server.mjs';
 import { main } from '../src/cli/main.mjs';
 import { projectPrivacyControl } from '../src/cli/privacy-controls-projection.mjs';
 
@@ -72,10 +73,20 @@ test('saved mirrors and independent upload/outbox policy never imply delivery', 
   atomicJson(config, { ...before, telemetryUpload: { enabled: true } });
   assert.equal(usage().effective, 'unknown');
   assert.equal(feedback().effective, 'unknown');
-  // No credential, not an on/off command: an unset policy follows enrollment.
+  // Credentials and a saved window mirror are not an opt-in.
   rmSync(remote);
+  atomicJson(window, { usageEvents: true });
   atomicJson(config, before);
-  assert.equal(usage().effective, 'not-enrolled');
-  assert.equal(usage().policySource, 'enrollment-default');
+  assert.equal(usage().effective, 'disabled');
+  assert.equal(usage().policySource, 'default');
+  provision(root);
+  for (const setting of [undefined, { enabled: 'true' }]) {
+    atomicJson(config, { ...before, telemetryUpload: setting });
+    assert.equal(usage().enrollment, 'enrolled');
+    assert.equal(usage().value, false);
+    assert.equal(usage().effective, 'disabled');
+    assert.equal(usage().policySource, 'default');
+    assert.equal(feedback().effective, 'eligible');
+  }
   assert.equal(networkCalls, 0);
 });

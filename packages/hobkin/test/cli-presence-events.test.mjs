@@ -3,7 +3,7 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { atomicJson, initialize } from '../src/cli/config.mjs';
+import { atomicJson, initialize, setTelemetryUpload } from '../src/cli/config.mjs';
 import { readEvents, recordEvent, recordPresence } from '../src/cli/events.mjs';
 import { transportEvent, transportId } from '../src/cli/telemetry/events.mjs';
 import { sendTelemetry } from '../src/cli/telemetry/sender.mjs';
@@ -69,6 +69,7 @@ test('presence stays on this machine: the upload catalog has no such event, so a
   const root = dataRoot(t);
   const config = initialize(root, { cwd: root, now: '2026-01-01T00:00:00Z' });
   atomicJson(join(root, 'config.json'), { ...config, main: { ...config.main, model: 'fixture/local' }, background: { ...config.background, model: 'fixture/check' } });
+  setTelemetryUpload(root, true);
   provision(root);
   const now = local(25, 12);
   const receipt = call => reply(201, { id: '77777777-7777-4777-8777-777777777777', batch_id: call.headers['Idempotency-Key'], status: 'received', received_at: iso(now) });

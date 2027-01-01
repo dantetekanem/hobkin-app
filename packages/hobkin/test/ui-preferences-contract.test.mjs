@@ -53,6 +53,7 @@ describe('typed durable window preference contract', () => {
       expect(getPreferenceSchema(key).source).toBe('local-mirror');
       expect(getPreferenceSchema(key).canonical).toBeString();
     }
+    expect(getPreferenceSchema('usageEvents').default).toBe(false);
     expect(parsePreference('agents', '100')).toBe(100);
     expect(parsePreference('agents', '101')).toBeUndefined();
     expect(parsePreference('dailyTokens', '20000000')).toBe(20_000_000);

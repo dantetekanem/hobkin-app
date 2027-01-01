@@ -66,7 +66,10 @@ test('a later save of the other answers keeps the usage answer, and the setup re
 
   // A setup saved before the question was asked has no answer.
   const fresh = newHome(t)
-  await runCommand(setupAnswerHandlers({ root: () => fresh }), 'setup.save', answers)
+  const skipped = await runCommand(setupAnswerHandlers({ root: () => fresh, live: true, real: true }), 'setup.save', answers)
+  assert.ok(skipped.ok)
+  assert.equal(savedSetting(fresh), undefined)
+  assert.equal(telemetryUploadEnabled(fresh), false)
   assert.equal(JSON.parse(readFileSync(join(fresh, 'client', 'setup.json'), 'utf8')).telemetry, undefined)
 })
 

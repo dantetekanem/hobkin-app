@@ -101,6 +101,7 @@ test('a test home the application opens with uploads on never enrolls, and nothi
 
 test('a test home holding a key sends no usage and no feedback through the real fetch', async t => {
   const root = home(t);
+  setTelemetryUpload(root, true);
   provision(root);
   const reached = replaceGlobalFetch(t);
   const options = { now: () => NOW, sleep: async () => {} };

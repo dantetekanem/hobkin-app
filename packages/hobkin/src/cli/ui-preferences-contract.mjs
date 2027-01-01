@@ -47,7 +47,7 @@ const entries = {
   themeChoice: choice('system', 'system', 'light', 'dark', 'northern-lights'),
   agents: integer(2, 1, 100, 1, localMirror, 'work agents N; work status'),
   dailyTokens: integer(100_000_000, 10_000_000, 200_000_000, 10_000_000, localMirror, 'work tokens N; work status'),
-  usageEvents: { ...bool(true, localMirror, 'telemetry upload status|on|off'), note: 'Local window fallback only; live host upload consent is independently controlled.' },
+  usageEvents: { ...bool(false, localMirror, 'telemetry upload status|on|off'), note: 'Local window fallback only; live host upload consent is independently controlled.' },
   feedback: { ...bool(true, localMirror, 'feedback on|off|list|delete (outbox only; app sending is not implemented)'), note: 'Local window checkbox only; does not change the feedback outbox or send feedback.' },
 };
 export const PREFERENCE_SCHEMA = Object.freeze(Object.fromEntries(Object.entries(entries).map(([key, schema]) => [key, Object.freeze({ ...schema, writable: key !== 'agents' && key !== 'dailyTokens', path: Object.freeze(key.split('.')) })])));

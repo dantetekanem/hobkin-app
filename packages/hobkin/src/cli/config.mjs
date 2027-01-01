@@ -9,7 +9,6 @@ import { validateLauncherExcludeTools } from './launcher-profile.mjs';
 import { validateProviderExtensions } from './provider-extensions.mjs';
 import { resolveDataRoot } from './migration/admission.mjs';
 import { copyJson, readVersioned } from './file-version.mjs';
-import { enrollment } from './remote/credentials.mjs';
 import { validatePersona } from './persona.mjs';
 import { validateReview, validateSlots, validateTiers } from './tiers.mjs';
 import { changeSelection, normalizeSelection, validateResourceSelection, resolveResourcePolicy } from './resource-policy.mjs';
@@ -86,22 +85,12 @@ export function loadConfig(root) {
 
 // The settings as saved, read again whenever the file's version changes, so `hobkin learning` in another terminal reaches a running
 // dashboard on its next look. Null when the file cannot be read, which is not worth failing a refresh. Only the switches below read this.
-function savedConfigWithHome(root) {
-  let home;
-  try {
-    home = resolveDataRoot(root);
-  } catch {
-    return { home: null, config: null };
-  }
-  try {
-    return { home, config: readCachedConfig(home) };
-  } catch {
-    return { home, config: null };
-  }
-}
-
 function savedConfig(root) {
-  return savedConfigWithHome(root).config;
+  try {
+    return readCachedConfig(resolveDataRoot(root));
+  } catch {
+    return null;
+  }
 }
 
 function settingOn(root, name) {
@@ -136,18 +125,8 @@ export const feedbackEnabled = root => settingNotOff(root, 'feedback');
 
 export const setFeedback = (root, enabled) => setSetting(root, 'feedback', enabled);
 
-/**
- * Usage events go only once the user said yes, in the first-run setup or with `hobkin telemetry upload on`. A home
- * never asked sends and enrolls nothing, unless it was enrolled with Hobkin's server before Hobkin asked: that one
- * keeps sending, as it did, until the user says no. A configuration Hobkin cannot read sends nothing.
- */
-export function telemetryUploadEnabled(root) {
-  const { home, config } = savedConfigWithHome(root);
-  if (!config) return false;
-  const said = config.telemetryUpload?.enabled;
-  if (typeof said === 'boolean') return said;
-  return enrollment(home).enrolled;
-}
+/** Only an explicit yes permits telemetry enrollment or uploads. Existing credentials are not consent. */
+export const telemetryUploadEnabled = root => settingOn(root, 'telemetryUpload');
 
 export const setTelemetryUpload = (root, enabled) => setSetting(root, 'telemetryUpload', enabled);
 

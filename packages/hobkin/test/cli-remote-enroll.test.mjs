@@ -45,6 +45,7 @@ test('a machine without a key enrolls with the live server on its first pass and
 
 test('a key already in place is never replaced, even one that cannot be used', async t => {
   const root = home(t);
+  setTelemetryUpload(root, true);
   const file = provision(root, { ...ISSUED, base_url: 'https://api.example.test' }, 0o644);
   const before = readFileSync(file);
   const server = fakeServer(reply(201, ISSUED));
