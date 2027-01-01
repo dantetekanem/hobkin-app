@@ -8,6 +8,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { atomicJson, initialize } from '../src/cli/config.mjs';
 import { HobkinApplication } from '../src/cli/application.mjs';
 import { runScheduleCommand, SCHEDULE_ENVIRONMENT } from '../src/cli/agent-schedule-command.mjs';
+import { main } from '../src/cli/main.mjs';
 import { startSession } from '../src/cli/session.mjs';
 import { fakePi } from './helpers/pi-session.mjs';
 
@@ -111,6 +112,47 @@ test('a run on Claude Code schedules with hobkin schedule and its own token, and
   const endedAt = Date.now();
   await assert.rejects(schedule(app, all, ['list']), /not a run Hobkin is running now/, 'the token names the run only while it runs');
   assert.ok(Date.now() - endedAt < 2000, 'at once, not after the answer time');
+});
+
+test('hobkin background goes through the token-bound shell route; a restricted, forged or expired token cannot use it', async t => {
+  const h = home(t);
+  const app = await h.open();
+  const started = await startSession({ root: h.root, title: 'Build', brief: 'Build.', cwd: h.root, approved: true, tier: 'mid' });
+  void app.tickSessions();
+  await until(() => h.calls.length === 1);
+  const [call] = h.calls;
+  const allow = await app.agentScheduleEnvironment(call.request.id, { commands: true });
+  const restricted = await app.agentScheduleEnvironment(call.request.id, { commands: false });
+  const ticking = setInterval(() => { void app.tickAgentSchedules(); }, 20);
+  t.after(() => clearInterval(ticking));
+  const cli = async (env, args, input) => {
+    let text = '';
+    await main(['background', ...args, '--home', h.root], { write: line => { text += line; } }, { env, input });
+    return JSON.parse(text);
+  };
+  const params = { command: 'pwd', name: 'Location' };
+  await assert.rejects(cli({}, ['list']), /inside a run/);
+  await assert.rejects(cli({ HOBKIN_SCHEDULE_TOKEN: 'f'.repeat(32) }, ['list']), /not a run/);
+  await assert.rejects(cli(restricted, ['start'], json(params)), /permission/i);
+  await assert.rejects(cli(allow, ['start'], json({ ...params, action: 'stop' })), /action/i);
+  const { command } = await cli(allow, ['start'], json(params));
+  assert.deepEqual(command.owner, { kind: 'run', id: `session:${started.name}` });
+  await app.backgroundCommands.idle();
+  assert.equal((await cli(allow, ['status', command.id])).command.exitCode, 0);
+  assert.equal((await cli(allow, ['output', command.id])).stdout.trim(), h.root);
+  await assert.rejects(cli(restricted, ['restart', command.id]), /permission/i);
+  const retry = await cli(allow, ['restart', command.id]);
+  assert.notEqual(retry.command.id, command.id);
+  const large = await cli(allow, ['start'], json({ command: 'head -c 16384 /dev/zero' }));
+  await app.backgroundCommands.idle();
+  assert.equal((await cli(allow, ['output', large.command.id])).stdout.length, 16384, 'JSON escapes can exceed the request limit');
+  const running = await cli(allow, ['start'], json({ command: 'exec sleep 60' }));
+  assert.equal((await cli(allow, ['stop', running.command.id])).command.state, 'stopping');
+  await app.backgroundCommands.idle();
+  assert.equal((await cli(allow, ['list'])).commands.at(-1).state, 'stopped');
+  call.end.resolve({ status: 'completed', text: 'Done.', cost: null });
+  await until(async () => (await app.runtime.state()).runs[command.owner.id].status === 'completed');
+  await assert.rejects(cli(allow, ['list']), /not a run/);
 });
 
 test('hobkin schedule takes what the tool takes: a lifetime with no end, an interval of a day and no cap on wakes', async t => {

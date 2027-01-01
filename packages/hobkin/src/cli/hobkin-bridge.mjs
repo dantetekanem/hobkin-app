@@ -7,7 +7,7 @@ import { applyHobkinSections, createMemoryTool, memorySection } from './memory.m
 import { createActionItemTool } from './action-item-tool.mjs';
 import { createQuestionTool } from './questions.mjs';
 import { createCheckMessageTool, createScheduleTool, createSettingsTool, createStopWorkloadTool } from './hobkin-tools.mjs';
-import { createAgentScheduleTool, createAgentSchedulesTool } from './schedule-tools.mjs';
+import { agentScheduleTools, SCHEDULE_TOOLS } from './schedule-tools.mjs';
 import { createRecallTool, createRememberTool } from './memory-tools.mjs';
 import cacheNotices from './cache-notice.mjs';
 import handshakeRetry from './handshake-retry-extension.mjs';
@@ -20,7 +20,7 @@ import { watchSubscriptionUsage } from './work/usage-extension.mjs';
  * than in the host, since only that Pi knows its skills (070-load-skill).
  */
 export const HOBKIN_BRIDGE_TOOLS = Object.freeze(['ask_question', 'run_routine', 'message_check', 'hobkin_memory', 'model_settings', 'stop_workload',
-  'hobkin_schedule', 'hobkin_schedules', 'hobkin_recall', 'hobkin_remember', 'hobkin_action_items', 'owned_agent', 'load_skill']);
+  ...SCHEDULE_TOOLS, 'hobkin_recall', 'hobkin_remember', 'hobkin_action_items', 'owned_agent', 'load_skill']);
 
 /** Hobkin's memories for the prompt. A host from before has none to give, and that costs the index, never the turn. */
 async function memoriesSection(ctx) {
@@ -45,7 +45,7 @@ export default function hobkin(pi, sdk) {
   handshakeRetry(pi);
   watchSubscriptionUsage(pi);
   const tools = [createQuestionTool(), createScheduleTool(), createCheckMessageTool(), createMemoryTool(), createSettingsTool(), createStopWorkloadTool(),
-    createAgentScheduleTool(), createAgentSchedulesTool(), createRecallTool(), createRememberTool(), createActionItemTool()];
+    ...Object.values(agentScheduleTools()), createRecallTool(), createRememberTool(), createActionItemTool()];
   for (const tool of tools) {
     pi.registerTool({
       ...tool,

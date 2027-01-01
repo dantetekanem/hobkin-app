@@ -306,14 +306,17 @@ const isEnv = (value: unknown): value is Record<string, string> =>
 
 /** The token that makes a shell's `hobkin` commands a durable Hobkin's own (`TURN_TOKEN` in Hobkin's `hobkin-tell.mjs`). */
 const TURN_TOKEN = 'HOBKIN_TURN'
+const SCHEDULE_TOKEN = 'HOBKIN_SCHEDULE_TOKEN'
 
 /**
  * What Hobkin's runtime put in a run's environment, such as its name in `HOBKIN_RUN` (057-shared-memory), over the
  * host's, or nothing when it put nothing. A run that is not a durable turn never gets a turn's token, so `hobkin memory`
  * in its shell never reads a private memory.
  */
-function runEnvironment(request: Record<string, unknown>): { env?: NodeJS.ProcessEnv } {
-  const { [TURN_TOKEN]: _turn, ...given } = isEnv(request.env) ? request.env : {}
+function runEnvironment(request: Record<string, unknown>, durable = false): { env?: NodeJS.ProcessEnv } {
+  // Only schedulingFor may grant shell control. Never forward a token inherited by the host or supplied by a request.
+  const { [SCHEDULE_TOKEN]: _schedules, ...given } = isEnv(request.env) ? request.env : {}
+  if (!durable) delete given[TURN_TOKEN]
   const host = hostEnvironment()
   if (Object.keys(given).length > 0) return { env: { ...host, ...given } }
   return host === process.env ? {} : { env: host }
@@ -321,8 +324,8 @@ function runEnvironment(request: Record<string, unknown>): { env?: NodeJS.Proces
 
 /** The host's environment for a run that is not a durable turn: without a turn's token the host itself inherited. */
 function hostEnvironment(): NodeJS.ProcessEnv {
-  if (process.env[TURN_TOKEN] === undefined) return process.env
-  const { [TURN_TOKEN]: _turn, ...host } = process.env
+  if (process.env[TURN_TOKEN] === undefined && process.env[SCHEDULE_TOKEN] === undefined) return process.env
+  const { [TURN_TOKEN]: _turn, [SCHEDULE_TOKEN]: _schedules, ...host } = process.env
   return host
 }
 
@@ -425,7 +428,7 @@ export function routeHarness(route: HarnessRoute): Harness {
           {
             directions: withSharedPi(typeof request.directions === 'string' ? request.directions : '', route.sharedPi?.() ?? ''),
             // The turn's token and home, so `hobkin tell` from Claude's shell is sent as this Hobkin, as on Pi.
-            ...(isEnv(request.env) ? { env: { ...process.env, ...request.env } } : {}),
+            ...runEnvironment(request, true),
           },
           scheduling,
           { durable: true, commands },
@@ -441,7 +444,7 @@ export function routeHarness(route: HarnessRoute): Harness {
       const durable = { ...route.antigravity.settings(), ...chosen.settings, permissions: 'all' as const }
       if (!agy) return antigravityNotInstalled(request, durable)
       const run = await route.runFor(String(request.id), request.signal instanceof AbortSignal ? request.signal : undefined)
-      const commands = durable.permissions === 'all'
+      const commands = durable.permissions === 'all' && !durable.sandbox && request.conferenceTurn !== true
       const scheduling = await schedulingFor(route, String(request.id), commands)
       return route.antigravity.run(chosen.ownLevel ? { ...request, effort: undefined } : request, options, {
         ...(run?.id ? { runId: run.id } : {}),
@@ -457,7 +460,7 @@ export function routeHarness(route: HarnessRoute): Harness {
               route.antigravity.skills?.() ?? '',
               route.antigravity.nativeBrowser?.() ?? false,
             ),
-            ...(isEnv(request.env) ? { env: { ...process.env, ...request.env } } : {}),
+            ...runEnvironment(request, true),
           },
           scheduling,
           { durable: true, commands },
@@ -536,7 +539,7 @@ export function routeHarness(route: HarnessRoute): Harness {
           : agySettings
       const agy = agyConfig.findAgy()
       if (!agy) return antigravityNotInstalled(request, chosen, pinned)
-      const commands = chosen.permissions === 'all'
+      const commands = chosen.permissions === 'all' && !chosen.sandbox
       const scheduling = kind === 'sessions' ? await schedulingFor(route, String(request.id), commands) : null
       const directions = agyConfig.directions(directionsPurpose, build)
       const writing = kind === 'sessions' && typeof request.humanFacingWriting === 'string' ? request.humanFacingWriting : ''

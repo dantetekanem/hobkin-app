@@ -10,6 +10,8 @@ When the brief or a later message asks you to act and the user's existing author
 
 To ask the user something only they can answer, ask it plainly in your reply and end your turn. Hobkin tells the main agent and the user what you said, and their answer comes back to you here as a message. Do not guess and carry on, and never call `hobkin_done` to ask.
 
+For a long one-off command, use `hobkin_background` when available with a note for a completion wake. Check its result before finishing. Do not detach commands or poll for completion.
+
 To watch something, such as a pull request's checks, schedule it with `hobkin_schedule` and end your turn. Never sleep, poll in a loop or keep a command open to wait.
 
 ## Where you work

@@ -377,6 +377,7 @@ test('a session run on Claude Code gets its schedule token and home, and directi
   assert.equal(call!.launch?.env?.HOBKIN_HOME, '/home/data')
   assert.equal(call!.launch?.env?.PATH, process.env.PATH, 'with the rest of the host environment')
   assert.equal(call!.launch?.directions, `directions for a routine\n\n${scheduleDirections({ durable: false, commands: true })}`)
+  assert.match(call!.launch!.directions, /hobkin background start/)
   assert.match(call!.launch!.directions, /hobkin schedule make/)
   assert.match(call!.launch!.directions, /end when its turn ends/)
   assert.doesNotMatch(call!.launch!.directions, /plain wakes only/)
@@ -391,6 +392,7 @@ test('a run whose permissions are not "all" asks for wakes only, and its directi
     await run(session, {})
 
     assert.deepEqual(asked, [['s1', { commands: false }]], permissions)
+    assert.doesNotMatch(calls[0]!.launch!.directions, /hobkin background start/)
     assert.match(calls[0]!.launch!.directions, /plain wakes only/, permissions)
   }
 })
@@ -460,6 +462,20 @@ test("a run on Claude Code carries the name Hobkin's runtime gave it, and only a
   assert.deepEqual([sessionRun?.HOBKIN_TURN, workRun?.HOBKIN_TURN, routineRun?.HOBKIN_TURN], [undefined, undefined, undefined], 'a run that is not a turn never reads as a Hobkin')
   assert.equal(turn?.HOBKIN_TURN, 'a'.repeat(32), "a durable turn's token lets hobkin memory read its private memories")
   assert.equal(turn?.HOBKIN_RUN, undefined)
+})
+
+test('only the host grant can put a background command token in an agent shell', async t => {
+  const old = process.env.HOBKIN_SCHEDULE_TOKEN
+  process.env.HOBKIN_SCHEDULE_TOKEN = 'inherited'
+  t.after(() => {
+    if (old === undefined) delete process.env.HOBKIN_SCHEDULE_TOKEN
+    else process.env.HOBKIN_SCHEDULE_TOKEN = old
+  })
+  const { run, calls } = router(changeClaudeCode(CLAUDE_CODE_DEFAULTS, { enabled: true }), runs)
+  await run(work, {})
+  await run({ ...session, env: { HOBKIN_SCHEDULE_TOKEN: 'supplied' } }, {})
+  await run({ ...durableTurn, env: { ...durableTurn.env, HOBKIN_SCHEDULE_TOKEN: 'supplied' } }, {})
+  assert.deepEqual(calls.map(call => call.launch?.env?.HOBKIN_SCHEDULE_TOKEN), [undefined, undefined, undefined])
 })
 
 test("a turn's token the host itself inherited never reaches a run that is not a durable turn", async (t) => {

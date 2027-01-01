@@ -125,7 +125,7 @@ export const claudeDirections =
   }
 
 /** The paragraphs `schedules.md` gives only some runs, each after a line `<!-- name -->`. */
-type MarkedParagraph = 'session' | 'durable' | 'wakes only'
+type MarkedParagraph = 'session' | 'durable' | 'wakes only' | 'background'
 
 /**
  * `hobkin schedule` for a run on Claude Code (056-agent-schedules): what every such run is told, and the marked
@@ -151,7 +151,7 @@ const SCHEDULE_NOTE = readScheduleNote()
  */
 export function scheduleDirections({ durable, commands }: { durable: boolean; commands: boolean }): string {
   const names: MarkedParagraph[] = [durable ? 'durable' : 'session']
-  if (!commands) names.push('wakes only')
+  names.push(commands ? 'background' : 'wakes only')
 
   const paragraphs = names.map((name) => SCHEDULE_NOTE.marked.get(name) ?? '')
   return [SCHEDULE_NOTE.common, ...paragraphs].join('\n\n')

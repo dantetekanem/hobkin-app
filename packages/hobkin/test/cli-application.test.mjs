@@ -862,7 +862,7 @@ test('application reset refreshes the connected view after preserving the previo
   const reset = await app.reset();
   const tools = toolSets.at(-1);
   assert.deepEqual(tools.map(tool => tool.name), ['ask_question', 'run_routine', 'message_check', 'hobkin_memory', 'stop_workload', 'hobkin_action_items',
-    'owned_agent', 'hobkin_schedule', 'hobkin_schedules', 'hobkin_recall', 'hobkin_remember', 'model_settings']);
+    'owned_agent', 'hobkin_schedule', 'hobkin_schedules', 'hobkin_background', 'hobkin_recall', 'hobkin_remember', 'model_settings']);
   const activeBinding = (await tools.find(tool => tool.name === 'model_settings').execute('binding', {
     action: 'inspect', scope: 'main',
   })).details.activeMainBinding;

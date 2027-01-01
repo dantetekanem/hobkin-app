@@ -532,7 +532,7 @@ export class Hobkins {
   mail = {};
   // Each running turn's token and the turn it names. A token names nothing outside its turn.
   tokens = new Map();
-  // A kept process has one token per engine session, never shared with the next project session on the same page.
+  // A kept process has distinct credentials per engine session, never shared with the next project session on the same page.
   hobkinTokens = new Map();
   // The main turn's message origins, including each sender in a batched wake.
   mainChain = null;
@@ -865,7 +865,7 @@ export class Hobkins {
     });
     if (accepted.record) {
       // The old engine file stays readable. Its process, token and Claude resume id do not enter the project.
-      this.tokens.delete(this.hobkinTokens.get(accepted.oldSession));
+      this.tokens.delete(this.hobkinTokens.get(accepted.oldSession)?.turn);
       this.hobkinTokens.delete(accepted.oldSession);
       this.memoryPrompts.delete(id);
       await closeKept(accepted.oldSession);
@@ -918,7 +918,7 @@ export class Hobkins {
     });
     const carried = durableImages(this.root, [accepted.source]).get(`${fromRun}:asked`);
     const images = carried?.length ? { images: carried } : {};
-    this.tokens.delete(this.hobkinTokens.get(accepted.oldSession));
+    this.tokens.delete(this.hobkinTokens.get(accepted.oldSession)?.turn);
     this.hobkinTokens.delete(accepted.oldSession);
     this.memoryPrompts.delete(id);
     await closeKept(accepted.oldSession);
@@ -928,9 +928,18 @@ export class Hobkins {
 
   /** Calls from a kept process belong to its engine session, not just its durable chat id. */
   tokenOf(sessionFile) {
-    const token = this.hobkinTokens.get(sessionFile) ?? turnToken();
-    this.hobkinTokens.set(sessionFile, token);
-    return token;
+    const tokens = this.hobkinTokens.get(sessionFile) ?? { turn: turnToken() };
+    this.hobkinTokens.set(sessionFile, tokens);
+    return tokens.turn;
+  }
+
+  // A warm Antigravity process keeps the environment of its first turn. Rebind its separate shell
+  // capability only during an admitted turn on that very session, never across permission levels.
+  scheduleTokenOf(id, runId, commands) {
+    const record = this.records[id];
+    const tokens = this.hobkinTokens.get(record?.sessionFile);
+    if (record?.run !== runId || !tokens || this.tokens.get(tokens.turn)?.run !== runId) return null;
+    return commands ? (tokens.commands ??= turnToken()) : (tokens.wakes ??= turnToken());
   }
 
   /**

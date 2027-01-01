@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { callBridge } from './bridge.mjs';
-import { createAgentScheduleTool, createAgentSchedulesTool } from './schedule-tools.mjs';
+import { agentScheduleTools } from './schedule-tools.mjs';
 
 /**
  * The path Hobkin loads with `--extension` into a run that keeps schedules (`namingExtensions` in `harnesses.mjs`): a
@@ -10,7 +10,7 @@ import { createAgentScheduleTool, createAgentSchedulesTool } from './schedule-to
 export const scheduleExtension = fileURLToPath(import.meta.url);
 
 export default function hobkinSchedules(pi) {
-  for (const tool of [createAgentScheduleTool(), createAgentSchedulesTool()]) {
+  for (const tool of Object.values(agentScheduleTools())) {
     pi.registerTool({
       ...tool,
       execute: (id, params, signal, _update, ctx) => callBridge(ctx, { op: 'tool', name: tool.name, id, params }, signal),

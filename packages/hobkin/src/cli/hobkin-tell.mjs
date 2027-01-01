@@ -76,11 +76,11 @@ async function running(root) {
  * The JSON in a small regular file. It never follows a link, never waits on a pipe and never reads past the bound, so
  * whatever is put in the folder, reading it ends at once. Null for anything else.
  */
-function readSmall(path) {
+function readSmall(path, most = MOST_REQUEST_BYTES) {
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.size > MOST_REQUEST_BYTES) return null;
+    if (!stat.isFile() || stat.size > most) return null;
     const { size } = stat;
     const bytes = Buffer.alloc(size);
     for (let read = 0; read < size;) {
@@ -94,9 +94,9 @@ function readSmall(path) {
   }
 }
 
-function readAnswer(file) {
+function readAnswer(file, most) {
   try {
-    return readSmall(file);
+    return readSmall(file, most);
   } catch (error) {
     if (error.code === 'ENOENT') return null;
     throw error;
@@ -137,7 +137,7 @@ export async function runTellCommand(root, args, { env = process.env, input = pr
  * answered with, or its refusal thrown. One Hobkin never took is taken back, so it is never done after the command
  * said it was not.
  */
-export async function askRunning(root, name, request, { waitMs = ANSWER_WAIT_MS } = {}) {
+export async function askRunning(root, name, request, { waitMs = ANSWER_WAIT_MS, maxAnswerBytes } = {}) {
   if (!await running(root)) throw Error(NOT_RUNNING);
 
   const id = randomUUID();
@@ -147,7 +147,7 @@ export async function askRunning(root, name, request, { waitMs = ANSWER_WAIT_MS 
   let deadline = Date.now() + waitMs;
   let taken = false;
   for (;;) {
-    const answered = readAnswer(answer);
+    const answered = readAnswer(answer, maxAnswerBytes);
     if (answered) {
       rmSync(answer, { force: true });
       if (!answered.ok) throw Error(answered.error);

@@ -14,10 +14,11 @@ mock.method(globalThis, 'fetch', refuse);
 syncBuiltinESMExports();
 // Replace SDK and transport BEFORE importing the dependency graph; no resource loader can initialize.
 guardImports(/\/node_modules\/@earendil-works\//, () => null);
+modules.module('@earendil-works/pi-tui', () => ({ getNativeClipboard: refuse }));
 modules.module('@earendil-works/pi-coding-agent', () => ({ defineTool: value => value, stripFrontmatter: text => text }));
 const clampThinkingLevel = () => { throw Error("Model API forbidden"); };
 modules.module('@earendil-works/pi-ai', () => ({ clampThinkingLevel, getSupportedThinkingLevels: clampThinkingLevel }));
-modules.module('../src/cli/rpc-process.mjs', () => ({ startRpcProcess: options => globalThis[Symbol.for('persona-rpc-transport')](options) }));
+modules.module('../src/cli/rpc-process.mjs', () => ({ clean: refuse, startRpcProcess: options => globalThis[Symbol.for('persona-rpc-transport')](options) }));
 after(() => { modules.restore(); mock.restoreAll(); syncBuiltinESMExports(); delete globalThis[Symbol.for('persona-rpc-transport')]; });
 const { default: hobkin } = await import('../src/cli/hobkin-extension.mjs');
 const { PiRpcSession, openRpcSession } = await import('../src/cli/rpc-session.mjs');
@@ -87,7 +88,7 @@ test('configured main RPC reads durable persona lazily without changing session 
   const state = { sessionId: 'exact-pi-id', sessionFile: file, model: { provider: 'fake', id: 'local' }, thinkingLevel: 'medium' };
   config.main = { cwd: root, model: 'fake/local', effort: 'medium' };
   globalThis[Symbol.for('persona-rpc-transport')] = ({ onRecord }) => {
-    onRecord({ type: 'extension_ui_request', method: 'setStatus', statusKey: BRIDGE, statusText: JSON.stringify({ tools: ['ask_question', 'run_routine', 'message_check', 'stop_workload', 'owned_agent', 'hobkin_memory', 'model_settings', 'hobkin_schedule', 'hobkin_schedules', 'hobkin_recall', 'hobkin_remember', 'hobkin_action_items'] }) });
+    onRecord({ type: 'extension_ui_request', method: 'setStatus', statusKey: BRIDGE, statusText: JSON.stringify({ tools: ['ask_question', 'run_routine', 'message_check', 'stop_workload', 'owned_agent', 'hobkin_memory', 'model_settings', 'hobkin_schedule', 'hobkin_schedules', 'hobkin_background', 'hobkin_recall', 'hobkin_remember', 'hobkin_action_items'] }) });
     return { closed: new Promise(() => {}), request: async name => name === 'get_state' ? state : name === 'get_messages' ? { messages: [] } : {}, shutdown: async () => {} };
   };
   const session = await openRpcSession({ root, config, file, prompts: [] });

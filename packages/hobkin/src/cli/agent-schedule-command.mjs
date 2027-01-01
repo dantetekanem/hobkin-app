@@ -21,15 +21,40 @@ const MOST_INPUT = 65536;
 export const SCHEDULE_USAGE = 'Usage: hobkin schedule [list | make | cancel <id> | pause <id> | resume <id> | run <id>]. make reads the schedule as JSON on standard input, with the fields hobkin_schedule takes: note, and command, in or at, every, wakeOn, stopOn, pendingExit, maxRuns, maxWakes, expiresIn, timeoutMs and name.';
 const OUTSIDE = "Nothing was done: hobkin schedule works only inside a run Hobkin started, which tells Hobkin who is asking.";
 
-async function readAll(input) {
+async function readAll(input, what = 'schedule') {
   const pieces = [];
   let bytes = 0;
   for await (const piece of input) {
-    pieces.push(Buffer.from(piece));
-    bytes += piece.length;
-    if (bytes > MOST_INPUT) throw Error('A schedule is at most 64 KB of JSON.');
+    const chunk = Buffer.from(piece);
+    bytes += chunk.length;
+    if (bytes > MOST_INPUT) throw Error(`A ${what} is at most 64 KB of JSON.`);
+    pieces.push(chunk);
   }
   return Buffer.concat(pieces).toString('utf8');
+}
+
+export const BACKGROUND_USAGE = 'Usage: hobkin background [list | start | status <id> | output <id> | stop <id> | restart <id>]. start reads JSON on stdin: command, optional name, and optional note to wake you on completion.';
+
+/** Use the same per-run identity and request drain as schedules. No second ticket or polling loop in the host. */
+export async function runBackgroundCommand(root, args, { env = process.env, input = process.stdin, waitMs } = {}) {
+  const token = env[SCHEDULE_TOKEN];
+  if (typeof token !== 'string' || !TOKEN.test(token)) throw Error('hobkin background works only inside a run Hobkin started.');
+  const [action = 'list', id] = args;
+  let params;
+  if (action === 'start' && args.length === 1) {
+    const text = await readAll(input, 'background command');
+    try { params = JSON.parse(text); } catch { throw Error(BACKGROUND_USAGE); }
+    if (!params || typeof params !== 'object' || Array.isArray(params)) throw Error(BACKGROUND_USAGE);
+    if (Object.hasOwn(params, 'action')) throw Error('Do not give an action inside the start request.');
+    params.action = action;
+  } else if (action === 'list' && args.length <= 1) params = { action };
+  else if (['status', 'output', 'stop', 'restart'].includes(action) && args.length === 2) params = { action, id };
+  else throw Error(BACKGROUND_USAGE);
+
+  const request = { token, action: 'background', params };
+  if (Buffer.byteLength(JSON.stringify(request)) > MOST_INPUT) throw Error('The background request exceeds 64 KB. Shorten the command.');
+  // Control characters in two 16 KiB tails can expand sixfold when serialized as JSON.
+  return askRunning(root, SCHEDULE_REQUESTS, request, { waitMs, maxAnswerBytes: 256 * 1024 });
 }
 
 /** The folder `hobkin schedule` writes to. */

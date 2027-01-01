@@ -45,6 +45,7 @@ import { endSessionJob, markHeard, markPosted, markWoken, sessionNotice, session
 import { resumeSessionJob, startKeptSession, startSessionJob, takeSessionRequests } from './session-jobs.mjs';
 import { MOST_WAITS, WAITING } from './run-waits.mjs';
 import { AgentScheduleRunner } from './agent-schedule-runner.mjs';
+import { BackgroundCommands } from './background-commands.mjs';
 import { scheduledText, scheduleWakeBlock, sameOwner, isDue, isLive } from './agent-schedules.mjs';
 import { quotaSignal } from './quota-signal.mjs';
 import { claimQuota, quotaView, quotaWaits, QUOTA_NOTICE, QUOTA_PROMPT, sameQuotaContext } from './quota-resume.mjs';
@@ -270,7 +271,7 @@ const aboutDecision = ({ tldr, question, choices, answerTo }) => ({
 const MAIN_WAKE_MOST = 32768;
 const STEER_MOST = 4096;
 
-const NOT_A_RUN = 'Nothing was done: that is not a run Hobkin is running now. hobkin schedule works only from a run Hobkin started, while it runs.';
+const NOT_A_RUN = 'Nothing was done: that is not a run Hobkin is running now. This command works only from a run Hobkin started, while it runs.';
 const NO_COMMANDS = 'This run\'s Claude Code permissions are not "all", so Hobkin runs no command for it: a scheduled command would run without the prompt Claude Code would have shown. Schedule a plain wake instead, with no command, and look yourself when it wakes you.';
 
 /** Who a run's schedules belong to: a durable Hobkin for its turn, the run itself for a session, and nobody else. */
@@ -555,6 +556,17 @@ export class HobkinApplication {
     try {
       // The schedules agents keep for themselves (056-agent-schedules), before the main chat opens with its tools for them.
       app.agentSchedules = openAgentSchedules(app);
+      app.backgroundCommands = new BackgroundCommands({
+        now: app.now,
+        onChange: (command, note) => {
+          if (!note) return app.requestRefresh();
+          // Use the existing one-owner delivery queue, without creating a timer or saving shell text or logs.
+          const { id, owner, name, state, exitCode } = command;
+          const endedWhy = state === 'stopped' ? 'The user stopped this command. Do not restart it.' : `Background command ${state}.`;
+          app.agentSchedules.queue({ id, owner, name, note, state, endedWhy }, { kind: 'background', outcome: state, exitCode });
+          app.agentSchedules.save();
+        },
+      });
       // A run whose Pi crashed in its code tool starts again once (`code-tool-crash.mjs`).
       runHarness = app.ownedHarness(restartingAfterCodeToolCrash(runHarness));
       // A report's short version comes in the background once the report is listed, and the list refreshes when it does (051-short-reports).
@@ -761,7 +773,10 @@ export class HobkinApplication {
       const ownedScope = admission && app.runtime.ownedLifecycle.register({ id: scopeId, allowHelpers: Boolean(external), external, macs, binding, beforeSpawn: options?.beforeSpawn });
       // A session run and a durable Hobkin's turn keep schedules for themselves (056-agent-schedules).
       const owner = admission && request.schedules === true ? scheduleOwnerOf(admission.id) : null;
-      const schedules = owner ? app.scheduleHandler(owner, request.cwd, { waits: request.waits, lives: request.untilDone === true }) : undefined;
+      const schedules = owner ? app.scheduleHandler(owner, request.cwd, {
+        waits: request.waits, lives: request.untilDone === true,
+        active: () => dispatchOpen && !request.signal?.aborted && request.conferenceTurn !== true,
+      }) : undefined;
       // A run that reads Hobkin's memories reaches them as Hobkin knows it by its run, never by what its request says
       // (057-shared-memory): a durable Hobkin's turn as that Hobkin, any other run as itself.
       const turnRun = Boolean(admission) && isTurnRunId(admission.id);
@@ -1269,6 +1284,7 @@ export class HobkinApplication {
       routineAlerts: currentRoutineAlerts(runs, loaded.schedules, deleted),
       // The schedules agents keep for themselves, live and ended in the last hour (056-agent-schedules), not the routines above.
       agentSchedules: this.agentScheduleView(state),
+      backgroundCommands: this.backgroundCommands?.view() ?? [],
       // Moves when any memory or the right-now list changes, so an open Memory page reads the list again (057-shared-memory).
       memoriesStamp: memoryStamp,
       usage: this.usageOf(state, version),
@@ -1520,6 +1536,10 @@ export class HobkinApplication {
    */
   async cancelAgentSchedule(id) { return this.scheduleCommand(id, schedules => schedules.cancel(id, 'user')); }
 
+  stopBackgroundCommand(id) { return this.backgroundCommands.window('stop', id); }
+
+  backgroundCommandOutput(id) { return this.backgroundCommands.window('output', id); }
+
   /** Native operator's one-use exact-owner cancellation. Retain the actual schedule generation across approval. */
   captureScheduleCancellation(owner, id, action = 'cancel') {
     const runner = this.agentSchedules;
@@ -1624,7 +1644,9 @@ export class HobkinApplication {
   async tickAgentSchedules() {
     // A home where `hobkin schedule` never ran and no run holds a token has nothing to answer.
     const asked = this.scheduleTokens?.size > 0 || scheduleAskedHere(this.runtime.directory);
-    if (!asked && !this.agentSchedules?.live() && !this.agentSchedules?.pending.length) {
+    if (!asked && !this.agentSchedules?.live() && !this.agentSchedules?.pending.length && !this.backgroundCommands?.hasRunOwner()) {
+      // The chat and durable conversations are already in memory. Only session owners need the run index.
+      this.backgroundCommands?.reap(owner => this.scheduleOwnerAlive(owner, {}));
       // Cancelling the last schedule can leave a failed write with no live owner or wake to drive a retry.
       if (this.agentSchedules?.lastError && !this.agentSchedules.closed) {
         this.agentSchedules.save();
@@ -1635,7 +1657,9 @@ export class HobkinApplication {
     try {
       const { runs } = await this.runner.runIndex();
       if (asked) this.takeScheduleRequests(runs);
-      this.agentSchedules.tick({ alive: owner => this.scheduleOwnerAlive(owner, runs) });
+      const alive = owner => this.scheduleOwnerAlive(owner, runs);
+      this.backgroundCommands?.reap(alive);
+      this.agentSchedules.tick({ alive });
       this.deliverScheduleWakes(runs);
       // A store that could not be written is kept as the schedules' trouble, and the next write tries again.
       this.agentSchedulesError = this.agentSchedules.lastError ?? null;
@@ -1693,7 +1717,7 @@ export class HobkinApplication {
     this.requestRefresh();
   }
 
-  scheduleHandler(owner, cwd, { waits, canWait = true, lives = false } = {}) {
+  scheduleHandler(owner, cwd, { waits, canWait = true, lives = false, active = () => true } = {}) {
     const schedules = () => {
       if (!this.agentSchedules) throw Error('Schedules are not available here.');
       return this.agentSchedules;
@@ -1712,7 +1736,14 @@ export class HobkinApplication {
         this.requestRefresh();
         return { text: JSON.stringify(answer), ...answer };
       },
-      liveUntil: () => this.agentSchedules?.liveUntil(owner) ?? null,
+      background: params => {
+        if (!active() || !this.backgroundCommands || this.closing) throw Error('Background commands are not available here.');
+        if (owner.kind === 'run' && !lives && waits >= MOST_WAITS && (params?.note || params?.action === 'restart')) {
+          throw Error('This run cannot wait again. Start without a wake note instead.');
+        }
+        return this.backgroundCommands.manage(owner, cwd, params);
+      },
+      liveUntil: () => this.backgroundCommands?.waitsFor(owner) ? Infinity : this.agentSchedules?.liveUntil(owner) ?? null,
     };
   }
 
@@ -1781,10 +1812,11 @@ export class HobkinApplication {
       const run = Object.values(runs).find(item => item.harnessId === harnessId && item.status === 'running');
       const owner = run && scheduleOwnerOf(run.id);
       if (!owner) return null;
-      const { cwd, wait } = (await this.runtime.state()).runs[run.id] ?? {};
-      const token = turnToken();
+      const { cwd, wait } = (await this.runtime.document()).runs[run.id] ?? {};
+      const token = owner.kind === 'hobkin' ? this.hobkins.scheduleTokenOf(owner.id, run.id, commands === true) : turnToken();
+      if (!token) return null;
       const waits = owner.kind === 'run' ? wait?.waits ?? 0 : undefined;
-      (this.scheduleTokens ??= new Map()).set(token, { owner, runId: run.id, cwd, waits, commands: commands === true });
+      (this.scheduleTokens ??= new Map()).set(token, { owner, runId: run.id, harnessId, cwd, waits, commands: commands === true });
       return { [SCHEDULE_ENVIRONMENT.token]: token, [SCHEDULE_ENVIRONMENT.home]: this.runtime.directory };
     } catch (error) {
       this.agentSchedulesError = String(error?.message ?? error);
@@ -1795,7 +1827,10 @@ export class HobkinApplication {
   /** What `hobkin schedule` asked from a run's shell, each answered once, as the run its token names. A token outlives no run. */
   takeScheduleRequests(runs) {
     this.scheduleTokens ??= new Map();
-    for (const [token, entry] of this.scheduleTokens) if (runs[entry.runId]?.status !== 'running') this.scheduleTokens.delete(token);
+    for (const [token, entry] of this.scheduleTokens) {
+      const run = runs[entry.runId];
+      if (run?.status !== 'running' || run.harnessId !== entry.harnessId) this.scheduleTokens.delete(token);
+    }
     for (const { id, request } of takeRequests(this.runtime.directory, SCHEDULE_REQUESTS)) {
       let answer;
       try {
@@ -1816,6 +1851,10 @@ export class HobkinApplication {
     if (!entry) throw Error(NOT_A_RUN);
     // A session run on Claude Code has no waiting outcome, so its schedules end with its turn.
     const handler = this.scheduleHandler(entry.owner, entry.cwd, { waits: entry.waits, canWait: false });
+    if (request.action === 'background') {
+      if (!entry.commands) throw Error('These permissions do not allow running background commands through Hobkin.');
+      return handler.background(request.params);
+    }
     if (request.action === 'make') {
       if (!entry.commands && request.params?.command !== undefined) throw Error(NO_COMMANDS);
       return handler.make(request.params);
@@ -3038,6 +3077,7 @@ export class HobkinApplication {
     const result = await this.runtime.reset();
     // The main chat's schedules end with its conversation (056-agent-schedules).
     this.agentSchedules?.endOwner({ kind: 'main' }, 'the chat was reset');
+    this.backgroundCommands?.endOwner({ kind: 'main' });
     this.workNoteSeen = null;
     await this.refreshing?.catch(() => {});
     this.background.cancel('dashboard');
@@ -3072,7 +3112,7 @@ export class HobkinApplication {
           // The dashboard has just cancelled any open question, and a quit must not reach the agent as an answer.
           const children = this.runtime.ownedLifecycle?.close();
           // A scheduled command running now stops too, and the next start counts its run as cut off.
-          await Promise.all([children, this.runtime.quitMain(), this.runner?.stop(), this.confirmRoutines?.close(), this.memoryIndex?.stop(), this.agentSchedules?.close(), this.ludicrous?.close()]);
+          await Promise.all([children, this.runtime.quitMain(), this.runner?.stop(), this.confirmRoutines?.close(), this.memoryIndex?.stop(), this.backgroundCommands?.close(), this.agentSchedules?.close(), this.ludicrous?.close()]);
           // A durable Hobkin's turn stopped here reads as cut off, so its record is written before the store closes.
           await drainedJobs;
           await this.hobkins?.idle();

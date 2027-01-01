@@ -77,6 +77,15 @@ function clientFixture(t, { hello = { version: 1, tools: ['client'] }, base, exe
   return h;
 }
 
+test('main Pi reaches background commands over its own bridge without an optional client extension', async t => {
+  const h = fixture(t);
+  const calls = [];
+  await h.connected({ agentSchedules: { background: params => { calls.push(params); return { commands: [] }; } } });
+  const { answer } = await bridge(h.fake, { op: 'tool', name: 'hobkin_background', id: 'list', params: { action: 'list' } });
+  assert.deepEqual(calls, [{ action: 'list' }]);
+  assert.deepEqual(answer.result.details, { commands: [] });
+});
+
 test('configured main client forwards list, describe and run with Pi call IDs to its captured host', { timeout: 10000 }, async t => {
   const calls = [];
   const h = clientFixture(t, { execute: async (id, params, signal) => {
@@ -88,7 +97,7 @@ test('configured main client forwards list, describe and run with Pi call IDs to
   const runtime = await h.connected();
   const args = h.fake.spawned[0].args;
   assert.ok(args.includes('/fixture/client-bridge-extension.ts'));
-  assert.equal(args.filter(value => value === '--extension').length, 2);
+  assert.deepEqual(args.filter((_, index) => args[index - 1] === '--extension'), [extensionPath, '/fixture/client-bridge-extension.ts', folderChangesExtension]);
   for (const params of [{ action: 'list' }, { action: 'describe', name: 'app.state' }, { action: 'run', name: 'app.refresh', args: {} }]) {
     const id = `pi-client-${params.action}`;
     const { answer } = await bridge(h.fake, { op: 'tool', name: 'client', id, params });
@@ -136,7 +145,8 @@ test('a main without the optional capability refuses client calls and does not l
   await h.connected();
   const { answer } = await bridge(h.fake, { op: 'tool', name: 'client', id: 'unowned', params: { action: 'list' } });
   assert.deepEqual(answer, { ok: false, error: 'Invalid bridge request.' });
-  assert.equal(h.fake.spawned[0].args.filter(value => value === '--extension').length, 1);
+  const args = h.fake.spawned[0].args;
+  assert.deepEqual(args.filter((_, index) => args[index - 1] === '--extension'), [extensionPath, folderChangesExtension]);
 });
 
 test('configured client capability rejects a model-selected path or tool name before spawning', { timeout: 10000 }, async t => {

@@ -13,7 +13,8 @@ import { readVersioned } from './file-version.mjs';
 
 export const SCHEDULE_TOOL = 'hobkin_schedule';
 export const SCHEDULES_TOOL = 'hobkin_schedules';
-export const SCHEDULE_TOOLS = Object.freeze([SCHEDULE_TOOL, SCHEDULES_TOOL]);
+export const BACKGROUND_TOOL = 'hobkin_background';
+export const SCHEDULE_TOOLS = Object.freeze([SCHEDULE_TOOL, SCHEDULES_TOOL, BACKGROUND_TOOL]);
 
 const wordsCache = new Map();
 const words = name => {
@@ -76,8 +77,30 @@ export function createAgentSchedulesTool(manage) {
   };
 }
 
-/** Both tools on one handler, `{ make, manage }`, by name, as a bridge serves them. */
+/** Immediate commands share the schedule bridge's authenticated owner, not its timer or output limits. */
+export function createBackgroundTool(background) {
+  return {
+    name: BACKGROUND_TOOL,
+    label: 'Background commands',
+    description: words('background-tool'),
+    parameters: Type.Object({
+      action: oneOf(['start', 'list', 'status', 'output', 'stop', 'restart']),
+      id: Type.Optional(Type.String({ description: 'Command id, except for start and list.' })),
+      command: Type.Optional(Type.String({ description: 'Start only: shell command to run once.' })),
+      name: Type.Optional(Type.String({ description: 'Start only: short name shown to the user.' })),
+      note: Type.Optional(Type.String({ description: 'Start only: wake me on completion with this note.' })),
+    }, { additionalProperties: false }),
+    async execute(_id, params, signal) {
+      signal?.throwIfAborted();
+      if (!background) throw Error('Background commands are not available here.');
+      return answer(await background(params));
+    },
+  };
+}
+
+/** Tools served through the same private bridge. */
 export const agentScheduleTools = handler => ({
   [SCHEDULE_TOOL]: createAgentScheduleTool(handler?.make),
   [SCHEDULES_TOOL]: createAgentSchedulesTool(handler?.manage),
+  [BACKGROUND_TOOL]: createBackgroundTool(handler?.background),
 });

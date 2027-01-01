@@ -43,7 +43,7 @@ test('the snapshot carries every schedule as agentSchedules, and the window may 
   const made = app.agentSchedules.make({ kind: 'main' }, h.root, { name: 'Look again', in: '10m', note: 'Read the deploy log.' });
   const [shown] = (await app.refresh()).agentSchedules;
   assert.deepEqual([shown.id, shown.owner, shown.ownerTitle, shown.name, shown.does, shown.state, shown.nextAt, shown.maxWakes],
-    [made.id, { kind: 'main' }, 'hobkin', 'Look again', 'wake', 'waiting', new Date(NOW + 10 * 60000).toISOString(), 12]);
+    [made.id, { kind: 'main' }, 'Hobkin', 'Look again', 'wake', 'waiting', new Date(NOW + 10 * 60000).toISOString(), 12]);
 
   assert.deepEqual(await app.pauseAgentSchedule(made.id, true), { ok: true });
   assert.equal((await app.refresh()).agentSchedules[0].state, 'paused');
@@ -64,6 +64,41 @@ test('the snapshot carries every schedule as agentSchedules, and the window may 
 
   clock = NOW + 2 * 3600000;
   assert.deepEqual((await app.refresh()).agentSchedules, [], 'an ended one shows for an hour');
+});
+
+test('quiet background work in the chat adds no run-index reads to an idle tick', async t => {
+  const h = home(t);
+  const app = await h.open({ now: () => NOW });
+  const runIndex = app.runner.runIndex.bind(app.runner);
+  let reads = 0;
+  app.runner.runIndex = () => { reads++; return runIndex(); };
+  await app.tickAgentSchedules();
+  const baseline = reads;
+  app.runtime.agentSchedules.background({ action: 'start', command: 'exec sleep 60' });
+  await app.tickAgentSchedules();
+  assert.equal(reads, baseline);
+});
+
+test('a window stop ends only that command, wakes once with the stop and never replays it on reopen', async t => {
+  const h = home(t);
+  const app = await h.open({ now: () => NOW });
+  const schedule = app.agentSchedules.make({ kind: 'main' }, h.root, { in: '10m', note: 'Look.' });
+  const { command } = app.runtime.agentSchedules.background({ action: 'start', command: 'exec sleep 60', name: 'Build', note: 'Check the build.' });
+  const snapshot = await app.refresh();
+  assert.deepEqual(snapshot.backgroundCommands, [command]);
+  assert.equal(snapshot.agentSchedules[0].id, schedule.id);
+  assert.equal(app.stopBackgroundCommand(schedule.id).ok, false);
+  assert.deepEqual(app.stopBackgroundCommand(command.id), { ok: true });
+  await app.backgroundCommands.idle();
+  assert.equal((await app.refresh()).backgroundCommands[0].state, 'stopped');
+  assert.equal(app.agentSchedules.live(), 1);
+  const { wakes } = readAgentSchedules(h.root);
+  assert.deepEqual(wakes.map(w => [w.kind, w.scheduleId, w.outcome]), [['background', command.id, 'stopped']]);
+  assert.doesNotMatch(JSON.stringify(wakes), /exec sleep/);
+  await app.close();
+  const reopened = await h.open({ now: () => NOW });
+  assert.deepEqual((await reopened.refresh()).backgroundCommands, []);
+  assert.equal(reopened.agentSchedules.live(), 1);
 });
 
 test("a failure in the schedules' tick is kept and the runtime's tick goes on", async t => {

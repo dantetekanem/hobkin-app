@@ -3,10 +3,10 @@ import { isAbsolute } from 'node:path';
 
 /**
  * Only the compatibility adapter may supply an already-authorized legacy command, and Hobkin a command an agent
- * scheduled for itself (`agent-schedule-runner.mjs`) or a Home widget's command (`widgets.mjs`). `env` is the
- * environment it starts with, Hobkin's own when none.
+ * scheduled or started in the background, or a Home widget's command. `env` is Hobkin's own when omitted.
+ * A streaming caller owns its bounded output buffer instead of the one-shot limit below.
  */
-export async function executeShell({ command, cwd, signal, env }, { spawnProcess = spawn, maxOutputBytes = 1048576 } = {}) {
+export async function executeShell({ command, cwd, signal, env }, { spawnProcess = spawn, maxOutputBytes = 1048576, onChunk } = {}) {
   if (typeof command !== 'string' || !command.trim() || Buffer.byteLength(command) > 65536 || !isAbsolute(cwd ?? '')
     || !Number.isSafeInteger(maxOutputBytes) || maxOutputBytes < 1) {
     throw Error('Invalid scheduled shell bounds.');
@@ -68,6 +68,7 @@ export async function executeShell({ command, cwd, signal, env }, { spawnProcess
   for (const channel of ['stdout', 'stderr']) {
     child[channel].on('data', data => {
       const chunk = Buffer.isBuffer(data) ? data : Buffer.from(data);
+      if (onChunk) return onChunk(channel, chunk);
       const available = Math.max(0, maxOutputBytes - bytes);
       if (available > 0) {
         chunks[channel].push(available >= chunk.length ? chunk : Buffer.from(chunk.subarray(0, available)));
@@ -86,6 +87,9 @@ export async function executeShell({ command, cwd, signal, env }, { spawnProcess
   });
   child.on('close', (code, exitSignal) => {
     if (closed) return;
+    // A descendant ignoring TERM may have closed both pipes before the leader exited. Do not leave it
+    // running when the close event disarms escalation for this background process group.
+    if (onChunk && result.killed && !hardKilled && process.platform !== 'win32' && child.pid) kill('SIGKILL');
     closed = true;
     result.code = code;
     result.signal = exitSignal;

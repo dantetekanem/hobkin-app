@@ -21,16 +21,19 @@ function makeRouter({
   agyPath = '/usr/local/bin/agy',
   claudePath = '/usr/local/bin/claude',
   workTier,
+  scheduling,
 }: {
   claude?: ClaudeCodeSettings & { tiers?: ClaudeTiers }
   antigravity?: AntigravitySettings & { tiers?: AntigravityTiers }
   runs?: Record<string, RunFacts>
   agyPath?: string | null
   claudePath?: string | null
+  scheduling?: (id: string, options: { commands: boolean }) => Promise<unknown>
   workTier?: (run: RunFacts, root: string | undefined) => TierId | null
 }) {
   const calls: Call[] = []
   const run = routeHarness({
+    scheduling,
     ...(workTier ? { workTier } : {}),
     pi: async (request) => {
       calls.push({ harness: 'pi', request })
@@ -69,6 +72,26 @@ const runs: Record<string, RunFacts> = {
   h1: { id: 'hobkin.h1.1', scheduleId: 'hobkin.h1', title: 'My Antigravity Hobkin' },
   p1: { id: 'hobkin.p1.1', scheduleId: 'hobkin.p1', title: 'My Pi Hobkin' },
 }
+
+test('Antigravity gets background command control only with command permission outside the sandbox', async () => {
+  for (const sandbox of [false, true]) {
+    const grants: boolean[] = []
+    const { run, calls } = makeRouter({
+      runs, antigravity: { ...ANTIGRAVITY_DEFAULTS, enabled: true, permissions: 'all', sandbox },
+      scheduling: async (_id, options) => {
+        grants.push(options.commands)
+        return { HOBKIN_SCHEDULE_TOKEN: 'a'.repeat(32), HOBKIN_HOME: '/home/data' }
+      },
+    })
+    await run({ ...session, id: 'h1', purpose: 'durable', harness: 'antigravity' }, {})
+    await run(session, {})
+    assert.deepEqual(grants, [!sandbox, !sandbox])
+    for (const { antigravity } of calls) {
+      assert.equal(antigravity?.env?.HOBKIN_SCHEDULE_TOKEN, 'a'.repeat(32))
+      assert.equal(antigravity?.directions.includes('hobkin background start'), !sandbox)
+    }
+  }
+})
 
 test('with Antigravity off and no tier assigned, runs stay on Pi', async () => {
   const { run, calls } = makeRouter({ runs })

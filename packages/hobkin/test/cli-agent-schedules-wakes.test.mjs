@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { buildInvocation, namingExtensions, runHarness } from '../src/cli/harnesses.mjs';
 import { BRIDGE } from '../src/cli/bridge.mjs';
+import { agentScheduleTools } from '../src/cli/schedule-tools.mjs';
 import { scheduleExtension } from '../src/cli/schedule-extension.mjs';
 import { cacheNoticeExtension } from '../src/cli/cache-notice-extension.mjs';
 import { loadSkillExtension } from '../src/cli/load-skill-extension.mjs';
@@ -288,6 +289,70 @@ test("a schedule a durable Hobkin's turn makes with its tool is the Hobkin's own
   calls[1].end.resolve({ status: 'completed', text: 'Nothing yet.', cost: null });
   await until(async () => (await app.hobkins.read(id)).hobkin.state === 'waiting');
   assert.deepEqual(await listed(), owned, 'after it');
+});
+
+test('background commands follow the durable owner across Pi and a kept CLI process; completion wakes that conversation once', async t => {
+  const h = home(t);
+  const calls = [];
+  const app = await h.open({ runHarness: async (request, options) => {
+    if (request.purpose !== 'durable' || request.warm) return request.warm ? { status: 'warmed' } : notHere;
+    return heldCall(calls, request, options);
+  } });
+  const { id } = await app.hobkins.start({ text: 'Copy files.', cwd: h.root, engine: { kind: 'tier', tier: 'mid' }, title: 'Copy' });
+  await until(() => calls.length === 1);
+  const [first] = calls;
+  const env = await app.agentScheduleEnvironment(first.request.id, { commands: true });
+  const token = env.HOBKIN_SCHEDULE_TOKEN;
+  assert.notEqual(token, first.request.env.HOBKIN_TURN);
+  const tool = agentScheduleTools(first.options.schedules).hobkin_background;
+  const { details: { command } } = await tool.execute('call', { action: 'start', name: 'Copy', command: 'echo done', note: 'Check the result.' });
+  await app.backgroundCommands.idle();
+  assert.equal((await app.refresh()).backgroundCommands[0].state, 'succeeded');
+  assert.deepEqual(app.scheduleHandler({ kind: 'main' }, h.root).background({ action: 'list' }), { commands: [] });
+  assert.deepEqual(app.backgroundCommandOutput(command.id), { ok: true, id: command.id, stdout: 'done\n', stderr: '', truncated: false });
+  assert.equal(app.stopBackgroundCommand(command.id).ok, false);
+  assert.equal(app.agentSchedules.view().length, 0, 'not a timer');
+  const wakes = app.agentSchedules.wakes();
+  assert.equal(wakes.length, 1);
+  assert.deepEqual(wakes[0].owner, { kind: 'hobkin', id });
+  assert.doesNotMatch(JSON.stringify(wakes), /echo done/);
+  await app.tickAgentSchedules();
+  await until(() => first.heard.length === 1);
+  assert.match(first.heard[0], /"what":"background"/);
+  assert.match(first.heard[0], /"outcome":"succeeded"/);
+  first.end.resolve({ status: 'completed', text: 'Copied.', cost: null });
+  await until(async () => (await app.hobkins.read(id)).hobkin.state === 'waiting');
+  await app.tickAgentSchedules();
+  const read = () => app.fromScheduleCommand({ token, action: 'background', params: { action: 'output', id: command.id } });
+  assert.throws(read, /not a run/);
+  await app.hobkins.say(id, { text: 'Result?' });
+  await until(() => calls.length === 2);
+  const later = await app.agentScheduleEnvironment(calls[1].request.id, { commands: true });
+  assert.equal(later.HOBKIN_SCHEDULE_TOKEN, token, 'warm Antigravity retains the environment, but access is bound to the new active turn');
+  assert.equal(read().stdout, 'done\n');
+  assert.equal(calls[1].options.schedules.background({ action: 'list' }).commands[0].id, command.id);
+  const running = calls[1].options.schedules.background({ action: 'start', command: 'exec sleep 60' }).command;
+  calls[1].end.resolve({ status: 'completed', text: 'Started.', cost: null });
+  await until(async () => (await app.hobkins.read(id)).hobkin.state === 'waiting');
+  await app.tickAgentSchedules();
+  assert.equal(app.backgroundCommandOutput(running.id).ok, true);
+  await app.hobkins.end(id);
+  await app.tickAgentSchedules();
+  await app.backgroundCommands.idle();
+  assert.equal(app.backgroundCommandOutput(running.id).ok, false);
+  assert.deepEqual(app.agentSchedules.wakes(), []);
+});
+
+test('a main chat reset stops background work and the next chat cannot inspect or restart it', async t => {
+  const h = home(t);
+  const app = await h.open({ runHarness: async () => notHere });
+  const api = app.runtime.agentSchedules;
+  const { id } = api.background({ action: 'start', command: 'exec sleep 60', note: 'Report completion.' }).command;
+  await app.reset();
+  await app.backgroundCommands.idle();
+  assert.throws(() => api.background({ action: 'restart', id }), /no background command/i);
+  assert.deepEqual((await app.refresh()).backgroundCommands, []);
+  assert.deepEqual(app.agentSchedules.wakes(), []);
 });
 
 test("a durable Hobkin started through a configured launcher schedules with its tool too, and the schedule is the Hobkin's", async t => {
