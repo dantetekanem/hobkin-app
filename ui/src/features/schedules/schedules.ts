@@ -1,6 +1,6 @@
 import { MAIN_ACTIVITY } from '#shared/protocol/activity.ts'
 import { hobkinOfAgent } from '#shared/protocol/hobkins.ts'
-import { ENDED_SCHEDULE_STATES, type AgentSchedule, type AgentScheduleState } from '#shared/protocol/schedules.ts'
+import { ENDED_SCHEDULE_STATES, type AgentSchedule, type AgentScheduleOwner, type AgentScheduleState } from '#shared/protocol/schedules.ts'
 
 /**
  * The schedules agents keep for themselves (`056-agent-schedules`), as the window words them: which show where, the
@@ -33,7 +33,7 @@ export function placeOfAgent(agentId: string): SchedulePlace {
 }
 
 /** One key for a place, for the one list open at a time. */
-export const placeKey = (place: SchedulePlace): string => (place.kind === 'main' ? 'main' : `${place.kind}:${place.id}`)
+export const placeKey = (place: AgentScheduleOwner): string => (place.kind === 'main' ? 'main' : `${place.kind}:${place.id}`)
 
 /** Each place shows the schedules its own agent made: the main chat its own, a page its agent's. An agent's is never in the main chat. */
 export function schedulesIn(all: readonly AgentSchedule[], place: SchedulePlace): readonly AgentSchedule[] {

@@ -1,4 +1,5 @@
 import type { ActivityEntry } from './activity.ts'
+import type { BackgroundCommand } from './background-commands.ts'
 import type { AgentContext } from './context.ts'
 import type { ExecutionTarget } from '../commands/registry.ts'
 import type { HobkinSummary } from './hobkins.ts'
@@ -325,6 +326,11 @@ export interface WireSnapshot {
    * owner's together. Not the routines, which are `schedules`. A host from before sends none.
    */
   agentSchedules?: readonly AgentSchedule[]
+  /**
+   * The commands agents run in the background (`109-background-commands`), running ones and the ones that ended lately,
+   * every owner's together, without their command lines or output. A host from before sends none.
+   */
+  backgroundCommands?: readonly BackgroundCommand[]
   /**
    * Changes whenever a memory or the "right now" list does (`057-shared-memory`), so an open Memory page reads the list
    * again. A host from before sends none, and the page then reads only when it opens.

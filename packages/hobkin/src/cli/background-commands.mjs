@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { isAbsolute } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 import { MOST_IN_HOME, MOST_NAME, MOST_NOTE, MOST_PER_OWNER, SHOWN_AFTER_END_MS, sameOwner } from './agent-schedules.mjs';
 import { redactSecrets } from './feedback/draft.mjs';
 import { executeShell } from './shell.mjs';
@@ -33,7 +34,7 @@ class Tail {
     const at = this.written % STREAM_BYTES;
     const bytes = truncated ? Buffer.concat([this.bytes.subarray(at), this.bytes.subarray(0, at)]) : this.bytes.subarray(0, this.written);
     // Drop a split first character. A malformed byte can expand to a three-byte replacement character.
-    const clean = redactSecrets(bytes.toString('utf8').replace(/^�+/, ''));
+    const clean = redactSecrets(stripVTControlCharacters(bytes.toString('utf8').replace(/^�+/, '')));
     const bounded = Buffer.from(clean);
     return { text: bounded.subarray(-STREAM_BYTES).toString('utf8').replace(/^�+/, ''), truncated: truncated || bounded.length > STREAM_BYTES };
   }
@@ -76,13 +77,26 @@ export class BackgroundCommands {
   prune(limit = MAX_ROWS) {
     const cutoff = this.now() - SHOWN_AFTER_END_MS;
     for (const [id, entry] of this.entries) {
-      if (entry.finished !== undefined && (entry.finished <= cutoff || this.entries.size > limit)) this.entries.delete(id);
+      if (entry.finished !== undefined && (entry.finished <= cutoff || this.entries.size > limit)) {
+        this.entries.delete(id);
+        this.snapshot = null;
+      }
     }
   }
 
+  // Output is read separately, so only lifecycle changes and the next expiry invalidate the shared projection.
   view() {
+    if (this.snapshot && this.now() < this.snapshot.expires) return this.snapshot.rows;
     this.prune();
-    return Array.from(this.entries.values(), row);
+    let expires = Infinity;
+    const rows = Array.from(this.entries.values(), entry => {
+      if (entry.finished !== undefined) expires = Math.min(expires, entry.finished + SHOWN_AFTER_END_MS);
+      const item = row(entry);
+      Object.freeze(item.owner);
+      return Object.freeze(item);
+    });
+    this.snapshot = { rows: Object.freeze(rows), expires };
+    return this.snapshot.rows;
   }
 
   // All three harnesses arrive with an owner and folder supplied by the host, never by the agent.
@@ -132,6 +146,7 @@ export class BackgroundCommands {
     const entry = { info, cwd, request: { ...request }, controller: new AbortController(), stdout: new Tail(), stderr: new Tail() };
     this.running.add(entry);
     this.entries.set(id, entry);
+    this.snapshot = null;
     entry.done = this.run(entry);
     this.onChange();
     return { command: row(entry) };
@@ -157,6 +172,7 @@ export class BackgroundCommands {
     if (result.signal) info.signal = result.signal;
     if (!stopped && result.error) info.error = redactSecrets(result.error).slice(0, 200);
     if (this.closed || this.entries.get(info.id) !== entry) return;
+    this.snapshot = null;
     const notify = request.note && (!stopped || entry.byUser);
     this.onChange(row(entry), notify ? redactSecrets(request.note) : undefined);
   }
@@ -164,18 +180,22 @@ export class BackgroundCommands {
   stop(entry, byUser) {
     if (entry.finished !== undefined) throw Error('That background command has ended.');
     if (entry.info.state === 'stopping') return;
+    this.snapshot = null;
     entry.info.state = 'stopping';
     entry.byUser = byUser;
     entry.controller.abort();
-    this.onChange();
+    if (this.entries.has(entry.info.id)) this.onChange();
   }
 
   endOwner(owner) {
+    const before = this.entries.size;
     for (const [id, entry] of this.entries) {
       if (!sameOwner(entry.info.owner, owner)) continue;
       this.entries.delete(id);
+      this.snapshot = null;
       if (entry.finished === undefined) this.stop(entry, false);
     }
+    if (before !== this.entries.size) this.onChange();
   }
 
   hasRunOwner() {
@@ -210,6 +230,7 @@ export class BackgroundCommands {
   async close() {
     this.closed = true;
     this.entries.clear();
+    this.snapshot = null;
     for (const entry of this.running) this.stop(entry, false);
     // As for scheduled shells, a child that left its group must never hold app shutdown open.
     let deadline;

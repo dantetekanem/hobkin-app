@@ -628,10 +628,37 @@ test('ending stops the turn and keeps the conversation, and a forty-ninth is ref
   const kept = [];
   for (let n = 0; n < 48; n++) kept.push(await app.hobkins.start({ text: `Job ${n}.`, cwd: h.folder, engine: { kind: 'tier', tier: 'fast' } }));
   await assert.rejects(app.hobkins.start({ text: 'One more.', cwd: h.folder, engine: { kind: 'tier', tier: 'fast' } }), /already 48 Hobkins\. End one first\./);
-  await assert.rejects(app.hobkins.reopen(id), { code: 'HOBKINS_FULL', message: /already 48 hobkins/ });
+  await assert.rejects(app.hobkins.reopen(id), { code: 'HOBKINS_FULL', message: /already 48 Hobkins/ });
   assert.equal((await app.refresh()).hobkins.length, 48);
   await app.hobkins.end(kept[0].id);
   assert.match((await app.hobkins.start({ text: 'One more.', cwd: h.folder, engine: { kind: 'tier', tier: 'fast' } })).id, /^[0-9a-f]{8}$/);
+});
+
+test('ending a durable owner revokes its commands and undelivered wakes before an immediate reopen', async t => {
+  const h = fixture(t);
+  const turns = fakeTurns();
+  const app = await h.openApp({ runHarness: turns.runHarness });
+  t.after(() => app.close());
+  const { id } = await app.hobkins.start({ text: 'Start a build.', cwd: h.folder, engine: { kind: 'tier', tier: 'mid' } });
+  const call = await turns.nth(0);
+  const { background } = call.options.schedules;
+  const token = (await app.agentScheduleEnvironment(call.request.id, { commands: true })).HOBKIN_SCHEDULE_TOKEN;
+  const finished = background({ action: 'start', command: 'true', note: 'Read the build.' }).command;
+  await app.backgroundCommands.idle();
+  assert.equal(app.agentSchedules.wakes().length, 1);
+  const active = background({ action: 'start', command: 'exec sleep 60', note: 'Check the server.' }).command;
+  assert.deepEqual(await app.hobkins.end(id, { idle: true }), { ok: false });
+  assert.equal(background({ action: 'status', id: active.id }).command.state, 'running');
+  await app.hobkins.end(id);
+  // No scheduler tick between ending this conversation and reopening the same saved id.
+  await app.hobkins.reopen(id);
+  assert.equal(app.backgroundCommandOutput(active.id).ok, false);
+  assert.equal(app.backgroundCommandOutput(finished.id).ok, false);
+  assert.throws(() => app.fromScheduleCommand({ token, action: 'background', params: { action: 'list' } }), /not a run/);
+  assert.throws(() => background({ action: 'start', command: 'true' }), /not available/);
+  await app.backgroundCommands.idle();
+  assert.deepEqual(app.agentSchedules.wakes(), []);
+  assert.deepEqual((await app.refresh()).backgroundCommands, []);
 });
 
 test('ending one only when it does nothing leaves its turn alone, and never stops one that begins meanwhile', async t => {
@@ -756,10 +783,10 @@ test('a kept session that cannot start is told in Chat and to the main agent, no
   const view = await app.refresh();
   assert.equal(view.hobkins.length, 48);
   const notice = view.messages.find(message => message.id === `notice:session:${name}`);
-  assert.match(notice.content, /^One too many: .*already 48 hobkins/);
+  assert.match(notice.content, /^One too many: .*already 48 Hobkins/);
   const [told] = sessionsToTell(h.root);
   assert.deepEqual([told.name, told.title], [name, 'One too many']);
-  assert.match(told.said, /already 48 hobkins/);
+  assert.match(told.said, /already 48 Hobkins/);
 });
 
 test("the main agent's message tool neither lists nor reaches a Hobkin's turn", async t => {

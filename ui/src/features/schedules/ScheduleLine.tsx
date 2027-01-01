@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
 // The breathing dot of a running schedule is the tasks list's own (`aa-running`, on opacity), and so is its glow (`aa-glow`).
 import '@/features/agent-activity/agent-activity.css'
+import { CHAT_DROPS, useDrop } from '@/features/agent-activity/drop.ts'
 import { liveIf } from '@/features/agent-activity/glow.ts'
 import { useNow } from '@/features/chat/use-now.ts'
 import { spring, tween } from '@/lib/motion.ts'
@@ -120,6 +121,8 @@ export function ScheduleLineView({
     const active = document.activeElement
     keyboardWasAt.current = active instanceof HTMLElement && active !== document.body ? active : null
     setOpenedByKey(byKey)
+    // The chat's commands hang in the same place. A key opens this list with no press outside theirs to close it.
+    useDrop.getState().setOpen('commands', false, CHAT_DROPS)
     useScheduleList.getState().setOpen(key, true)
   }
 
@@ -449,7 +452,7 @@ function RowControls({ id, state, send }: { id: string; state: AgentScheduleStat
 }
 
 /** Words that take turns in one place, as wide as the widest, so the button never changes size. Only the one shown is read. */
-function Stacked({ shown, labels }: { shown: number; labels: readonly string[] }) {
+export function Stacked({ shown, labels }: { shown: number; labels: readonly string[] }) {
   return (
     <span className="grid justify-items-center">
       {labels.map((label, index) => (

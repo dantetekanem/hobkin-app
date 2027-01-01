@@ -45,6 +45,7 @@ import type { SourceObservation, UpdateAgent, VersionStatus } from '../protocol/
 import type { SlashCommand, SlashOutcome } from '../protocol/slash.ts'
 import type { ListedAgent, ShellFields } from '../protocol/snapshot.ts'
 import type { AgentScheduleRuns } from '../protocol/schedules.ts'
+import { BACKGROUND_COMMAND_ID, type BackgroundCommandOutput } from '../protocol/background-commands.ts'
 import {
   COMPUTER_KINDS,
   GOALS,
@@ -222,6 +223,8 @@ const hobkinEngine = Type.Union([
 ])
 /** One of the schedules an agent keeps for itself, by the runtime's id for it (`056-agent-schedules`). */
 const scheduleId = Type.String({ pattern: '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$' })
+/** One of the commands an agent runs in the background, by the runtime's id for it (`109-background-commands`). */
+const backgroundTarget = Type.Object({ id: Type.String({ pattern: BACKGROUND_COMMAND_ID.source }) }, { additionalProperties: false })
 /** A memory by its name, which is its file's name, and the fingerprint or change id the runtime gave (`057-shared-memory`). */
 const memoryName = Type.String({ pattern: MEMORY_NAME.source })
 const memoryMark = Type.String({ pattern: '^\\S{1,128}$' })
@@ -2089,6 +2092,21 @@ export const COMMANDS = {
     args: Type.Object({ kind: oneOf(['main', 'hobkin', 'run']), id: Type.Optional(scheduleId) }, { additionalProperties: false }),
     rule: ({ kind, id }) => ((kind === 'main') === (id === undefined) ? null : kind === 'main' ? 'the main chat has no id' : 'need the id of the Hobkin or run'),
   },
+  // The commands agents run in the background (109-background-commands). Agents control theirs with their own tools, and
+  // what a command printed may hold secrets, so these are the window's alone and no workflow hears them.
+  'background.stop': {
+    description: 'Stop one of the commands an agent runs in the background, by its id, without stopping the agent. Refused for a command Hobkin does not have or one that has ended.',
+    runs: 'host',
+    args: backgroundTarget,
+    outside: true,
+    privateWindow: true,
+  },
+  'background.output': {
+    description: 'Read what one of the commands an agent runs in the background printed lately, by its id: the end of each stream, at most 16 KiB, and whether earlier output was left out.',
+    runs: 'host',
+    args: backgroundTarget,
+    privateWindow: true,
+  },
   // What Hobkin remembers for every agent it runs (057-shared-memory), on the window's Memory page. Hobkin's own agents
   // change memories with their own tools and rules, so only the window sends the four that change them.
   'memory.list': {
@@ -2696,6 +2714,9 @@ export interface CommandResults {
   'schedule.pause': { ok: true }
   'schedule.run': { ok: true }
   'schedule.runs': { schedules: AgentScheduleRuns[] }
+  /** The runtime took the stop. The command's end comes in the snapshot. */
+  'background.stop': Record<string, never>
+  'background.output': BackgroundCommandOutput
   /** A refusal of a change comes as its answer, in plain words, so the window keeps the user's draft and says why. */
   'memory.list': MemoryList
   'memory.save': MemorySaved

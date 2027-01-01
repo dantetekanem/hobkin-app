@@ -158,6 +158,7 @@ import { readsOf, Windows } from './windows.ts'
 import { TurnRelay } from './turn-relay.ts'
 import { ActivityKeeper } from './activity.ts'
 import { agentHandlers } from './agents.ts'
+import { BackgroundCommandReader, backgroundCommandHandlers, backgroundCommandOperationsOf } from './background-commands.ts'
 import { AgentScheduleReader, scheduleEnvironmentOf, scheduleHandlers, scheduleOperationsOf, scheduleRunsOf } from './schedules.ts'
 import { memoryHandlers, memoryOperationsAt } from './memories.ts'
 import { endHobkin, hobkinHandlers, type HobkinsSeat } from './hobkins.ts'
@@ -552,6 +553,8 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
   const antigravityMcp = new AntigravityMcpBridge(() => integrationHost?.runtimeOption() ?? null)
   // The schedules agents keep for themselves (056-agent-schedules), read without trust on their way to the window.
   const agentSchedules = new AgentScheduleReader()
+  // The commands agents run in the background (109-background-commands), read the same way.
+  const backgroundCommands = new BackgroundCommandReader()
   // CLI provider reads may reuse a recent native observation, but must never start
   // a provider process to obtain one. Tie the observation to the executable identity.
   const fileIdentity = (file: string | null) => {
@@ -931,7 +934,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     // Work mode for the Work screen, read from the snapshot with Hobkin's own rules (011-work).
     work: homeEvidence(owner.snapshot ? workOf(owner.snapshot) : null, (url, head) => mergedPulls?.openAt(url, head) ?? false),
     snapshot: owner.snapshot && {
-      ...activity.keep(antigravitySubagents.merge(antigravityRuns.mark(claudeRuns.mark(agentSchedules.wire(owner.wireSnapshot()!))))),
+      ...activity.keep(antigravitySubagents.merge(antigravityRuns.mark(claudeRuns.mark(backgroundCommands.wire(agentSchedules.wire(owner.wireSnapshot()!)))))),
       reminderOccurrences: reminders(),
       sourceUpdater: live && owner.snapshot.connection === 'connected' ? sourceUpdater.current(owner.captureExecution(), owner.snapshot.hobkins) : null,
     },
@@ -2042,6 +2045,11 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       schedules: () => agentSchedules.read(owner.snapshot),
       runs: () => scheduleRunsOf(hobkin()),
       mainClearedAt: () => sync.clearedAtNow(),
+    }),
+    // A command an agent runs in the background, stopped or its output read from the window, through Hobkin's own methods (109).
+    ...backgroundCommandHandlers({
+      operations: () => backgroundCommandOperationsOf(hobkin()),
+      commands: () => backgroundCommands.read(owner.snapshot),
     }),
     // What Hobkin remembers for every agent, on the window's Memory page, through Hobkin's own memory functions (057).
     ...memoryHandlers({ operations: () => memoryOperationsAt(owner.app?.runtime.directory ?? resolveDataRoot(root)) }),

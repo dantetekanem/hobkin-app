@@ -548,8 +548,8 @@ export class Hobkins {
    * says the runner's harness takes a request to start a process ahead of its turn (`warm` below). `phone` is the user's
    * iPhone (104-phone-notifications): whether it takes messages now, and one agent's words for it.
    */
-  constructor({ runtime, runner, root, config, now = Date.now, warms = false, memoryKeeper, home = homedir(), autoresearchMissing = checkAutoresearch, canDispatchWindowGrant, claudeProjectsDir = defaultClaudeProjectsDir(), phone = null }) {
-    Object.assign(this, { runtime, runner, root, config, now, warms, home, autoresearchMissing, canDispatchWindowGrant, claudeProjectsDir, phone });
+  constructor({ runtime, runner, root, config, now = Date.now, warms = false, memoryKeeper, onEnd, home = homedir(), autoresearchMissing = checkAutoresearch, canDispatchWindowGrant, claudeProjectsDir = defaultClaudeProjectsDir(), phone = null }) {
+    Object.assign(this, { runtime, runner, root, config, now, warms, home, onEnd, autoresearchMissing, canDispatchWindowGrant, claudeProjectsDir, phone });
     // What a Hobkin's memory tools reach, as that Hobkin (057-shared-memory). Hobkin's own posts its changes in Chat.
     this.memoryKeeper = memoryKeeper ?? (owner => memoryHandler(root, owner, { now: () => new Date(this.now()).getTime() }));
     // Each Hobkin's index of memories as its process was first started with it while Hobkin runs, and what it was told since.
@@ -1720,6 +1720,8 @@ export class Hobkins {
       throw Error('Stop requested; this conversation stays open until its worker outcome is known.');
     }
     if (check) fence.reusable = false;
+    // The end committed. Retire its commands before the same id can be reopened, even if turn cleanup fails.
+    this.onEnd?.(id);
     const checkCleanup = () => {
       if (held && this.#heldTurns(id).some(turn => !held.has(turn))) throw Error('The conversation cleanup target changed.');
     };

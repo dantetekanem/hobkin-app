@@ -653,6 +653,7 @@ export class HobkinApplication {
         canDispatchWindowGrant: canDispatchWindowGrant && (() => canDispatchWindowGrant(app)),
         // What a durable Hobkin's `hobkin memory` reaches in its turn, as that Hobkin (057-shared-memory).
         memoryKeeper: owner => app.memoryKeeper(owner),
+        onEnd: id => app.endAgentWork({ kind: 'hobkin', id }, 'its agent ended'),
         phone });
       Object.assign(app, { askQuestion, showDone, showRow, presence });
       app.confirmRoutines = new ConfirmRoutines({
@@ -775,7 +776,8 @@ export class HobkinApplication {
       const owner = admission && request.schedules === true ? scheduleOwnerOf(admission.id) : null;
       const schedules = owner ? app.scheduleHandler(owner, request.cwd, {
         waits: request.waits, lives: request.untilDone === true,
-        active: () => dispatchOpen && !request.signal?.aborted && request.conferenceTurn !== true,
+        active: () => dispatchOpen && !request.signal?.aborted && request.conferenceTurn !== true
+          && (owner.kind !== 'hobkin' || app.hobkins.records[owner.id]?.run === admission.id),
       }) : undefined;
       // A run that reads Hobkin's memories reaches them as Hobkin knows it by its run, never by what its request says
       // (057-shared-memory): a durable Hobkin's turn as that Hobkin, any other run as itself.
@@ -1860,6 +1862,15 @@ export class HobkinApplication {
       return handler.make(request.params);
     }
     return handler.manage({ action: request.action, ...(request.id === undefined ? {} : { id: request.id }) });
+  }
+
+  // An end and a reopen can both fit between two ticks. Revoke the old grants and pending wakes at the end.
+  endAgentWork(owner, why) {
+    for (const [token, entry] of this.scheduleTokens ?? []) {
+      if (sameOwner(owner, entry.owner)) this.scheduleTokens.delete(token);
+    }
+    this.backgroundCommands?.endOwner(owner);
+    this.agentSchedules?.endOwner(owner, why);
   }
 
   /** The main chat lives as long as Hobkin does, a durable Hobkin until it is ended, and a run while it runs or waits. */
@@ -3076,8 +3087,7 @@ export class HobkinApplication {
   async reset() {
     const result = await this.runtime.reset();
     // The main chat's schedules end with its conversation (056-agent-schedules).
-    this.agentSchedules?.endOwner({ kind: 'main' }, 'the chat was reset');
-    this.backgroundCommands?.endOwner({ kind: 'main' });
+    this.endAgentWork({ kind: 'main' }, 'the chat was reset');
     this.workNoteSeen = null;
     await this.refreshing?.catch(() => {});
     this.background.cancel('dashboard');

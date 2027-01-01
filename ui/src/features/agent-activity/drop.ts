@@ -1,8 +1,11 @@
 import { useEffect, type RefObject } from 'react'
 import { create } from 'zustand'
 
-/** A list that hangs under an agent's header: its tasks or its schedules. Its agents are under its input. */
-export type DropName = 'tasks' | 'schedules'
+/** A list that hangs under an agent's header: its tasks, its schedules or its background commands. Its agents are under its input. */
+export type DropName = 'tasks' | 'schedules' | 'commands'
+
+/** The owner of the lists the main chat opens. Hobkin's mind shows the same agent on its own page, and opens its own. */
+export const CHAT_DROPS = 'chat'
 
 export interface DropState {
   open: DropName | null

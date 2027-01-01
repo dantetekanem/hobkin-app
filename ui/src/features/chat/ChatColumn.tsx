@@ -3,6 +3,7 @@ import { sampleMessages } from '@/app/sample.ts'
 import { useWelcome } from '../onboarding/welcome.ts'
 import { useHasHost, useHost } from '@/lib/host/index.ts'
 import type { ChatMessage } from '#shared/protocol/snapshot.ts'
+import { ChatCommands } from '@/features/background-commands/CommandsLine.tsx'
 import { ReportHighlight } from '@/features/reports/ReportHighlight.tsx'
 import { ScheduleLine } from '@/features/schedules/ScheduleLine.tsx'
 import { useScheduleRuns } from '@/features/schedules/use-schedule-runs.ts'
@@ -59,6 +60,7 @@ export function ChatColumn() {
   return (
     <div ref={column} className="flex h-full min-w-0 flex-col">
       <ScheduleLine place={MAIN} />
+      <ChatCommands />
       <ReportHighlight />
       <div className="min-h-0 flex-1">
         <MessageList

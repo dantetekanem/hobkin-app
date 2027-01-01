@@ -121,15 +121,15 @@ const TAIL_MAX = 2000
 
 type Row = Record<string, unknown>
 
-const isRow = (value: unknown): value is Row => typeof value === 'object' && value !== null && !Array.isArray(value)
-const oneOf = <Word extends string>(words: readonly Word[], value: unknown): Word | undefined => (words.includes(value as Word) ? (value as Word) : undefined)
+export const isRow = (value: unknown): value is Row => typeof value === 'object' && value !== null && !Array.isArray(value)
+export const oneOf = <Word extends string>(words: readonly Word[], value: unknown): Word | undefined => (words.includes(value as Word) ? (value as Word) : undefined)
 const idOf = (value: unknown): string | undefined => (typeof value === 'string' && value.length > 0 && value.length <= ID_MAX ? value : undefined)
 const countOf = (value: unknown): number | undefined => (Number.isSafeInteger(value) && (value as number) >= 0 ? (value as number) : undefined)
-const timeOf = (value: unknown): string | undefined => (typeof value === 'string' && value.length <= 64 && Number.isFinite(Date.parse(value)) ? value : undefined)
+export const timeOf = (value: unknown): string | undefined => (typeof value === 'string' && value.length <= 64 && Number.isFinite(Date.parse(value)) ? value : undefined)
 const secondsOf = (value: unknown): number | undefined => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined)
 
 /** Words no longer than `most`, cut before a character that would be split in two. */
-function cut(value: unknown, most: number): string | undefined {
+export function cut(value: unknown, most: number): string | undefined {
   if (typeof value !== 'string') return undefined
   if (value.length <= most) return value
   const end = /[\uD800-\uDBFF]/.test(value[most - 1]!) ? most - 1 : most
@@ -137,10 +137,10 @@ function cut(value: unknown, most: number): string | undefined {
 }
 
 /** Only the fields that have a value, so a missing one is missing rather than undefined. */
-const present = <Shape extends object>(fields: { [Key in keyof Shape]: Shape[Key] | undefined }): Shape =>
+export const present = <Shape extends object>(fields: { [Key in keyof Shape]: Shape[Key] | undefined }): Shape =>
   Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as Shape
 
-function ownerOf(value: unknown): AgentScheduleOwner | undefined {
+export function ownerOf(value: unknown): AgentScheduleOwner | undefined {
   if (!isRow(value)) return undefined
   const kind = oneOf(OWNERS, value.kind)
   return kind && present<AgentScheduleOwner>({ kind, id: idOf(value.id) })
