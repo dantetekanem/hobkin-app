@@ -32,7 +32,11 @@ const ESCAPES = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?]*[A-Za-z]/g
 /** An address in a terminal link, `ESC ] 8 ; ; <address> ST`, which a program may print around the text. */
 const LINKED = /\x1b\]8;[^;\x07\x1b]*;(https:\/\/[^\x07\x1b\s]+)/
 const ADDRESS = /https:\/\/[^\s"'<>]+/
-const GH_CODE = /one-time code: ([A-Z0-9]{4}-[A-Z0-9]{4})\b/
+const GH_DEVICE = 'https://github.com/login/device'
+// cli/cli v2.105.0 defaults to clipboard: enabled (internal/config/config.go). DisplayCode
+// in internal/authflow/flow.go uses the older form when clipboard is off or the copy failed.
+const GH_COPIED = /\bOne-time code \(([A-Z0-9]{4}-[A-Z0-9]{4})\) copied to clipboard[ \t]*$/m
+const GH_CODE = /\bone-time code: ([A-Z0-9]{4}-[A-Z0-9]{4})[ \t]*$/m
 
 interface SignInWay {
   args: string[]
@@ -40,7 +44,6 @@ interface SignInWay {
   sites: string[]
   /** It prints what to do on stderr, not stdout. */
   onStderr: boolean
-  needsCode: boolean
   pastes: boolean
   /** What runs with the same program once it signed in, and what its failure is called. */
   after?: { args: string[]; failed: string }
@@ -51,11 +54,10 @@ const WAYS: Record<SignInProgram, SignInWay> = {
     args: ['auth', 'login', '--web', '--hostname', 'github.com', '--git-protocol', 'https'],
     sites: ['github.com'],
     onStderr: true,
-    needsCode: true,
     pastes: false,
     after: { args: ['auth', 'setup-git', '--hostname', 'github.com'], failed: 'Git could not be set to use this GitHub account.' },
   },
-  claude: { args: ['auth', 'login', '--claudeai'], sites: ['claude.ai', 'claude.com', 'anthropic.com'], onStderr: false, needsCode: false, pastes: true },
+  claude: { args: ['auth', 'login', '--claudeai'], sites: ['claude.ai', 'claude.com', 'anthropic.com'], onStderr: false, pastes: true },
 }
 
 const NAMES: Record<SignInProgram, string> = { gh: 'gh', claude: 'Claude Code' }
@@ -89,25 +91,51 @@ export function signInPage(printed: string, sites: readonly string[]): string | 
   }
 }
 
-/** What the user does next, once the program has printed all of it: its page, and gh's code too. Null until then. */
-function promptIn(printed: string, name: SignInProgram, attempt: string): ProgramSignIn | null {
-  const way = WAYS[name]
-  const url = signInPage(printed, way.sites)
-  const code = GH_CODE.exec(printed.replace(ESCAPES, ''))?.[1] ?? null
-  if (!url || (way.needsCode && !code)) return null
-
-  return {
-    name,
-    attempt,
-    url,
-    code: way.needsCode ? code : null,
-    pastes: way.pastes,
-  }
+/** A chunk is not a line. In particular, a provider's bare hostname can already parse as a URL. */
+function completeLines(printed: string): string {
+  const end = Math.max(printed.lastIndexOf('\n'), printed.lastIndexOf('\r'), printed.lastIndexOf('\x07'))
+  return printed.slice(0, end + 1)
 }
 
-/** Why a sign-in ended without signing in, then the program's last lines, without the one-time code, which is spent. */
+function ghChallenge(lines: string) {
+  const text = lines.replace(ESCAPES, '')
+  const code = GH_COPIED.exec(text)?.[1] ?? GH_CODE.exec(text)?.[1] ?? null
+  // A warning may link elsewhere on GitHub. Never send a code to that page.
+  const page = lines.split(/[\r\n]/).some(line => signInPage(line, WAYS.gh.sites) === GH_DEVICE)
+  return { code, page }
+}
+
+/** What the user does next, once the program has printed all of it: its page, and gh's code too. Null until then. */
+function promptIn(lines: string, name: SignInProgram, attempt: string): ProgramSignIn | null {
+  const way = WAYS[name]
+  if (name === 'gh') {
+    const { code, page } = ghChallenge(lines)
+    return code && page ? { name, attempt, url: GH_DEVICE, code, pastes: way.pastes } : null
+  }
+  const url = signInPage(lines, way.sites)
+  return url ? { name, attempt, url, code: null, pastes: way.pastes } : null
+}
+
+/** Even a failed attempt may print an unrecognized or partial device code. Never echo gh's transcript. */
+function ghTimeout(printed: string): string {
+  const { code, page } = ghChallenge(completeLines(printed))
+  if (code) return 'GitHub CLI did not show the expected GitHub device page. Try again.'
+  if (page || printed.trim()) return 'Hobkin could not read a one-time code from GitHub CLI. Try again.'
+  return 'GitHub CLI did not respond in time. Check your connection to github.com and try again.'
+}
+
+function ghFailure(said: string): string {
+  if (/error connecting|failed to connect|dial tcp|tls handshake|timeout/i.test(said)) {
+    return 'GitHub CLI could not reach GitHub. Check your connection and try again.'
+  }
+  if (/environment variable is being used for authentication/i.test(said)) {
+    return 'GitHub CLI is using an authentication token from the environment. Remove it before trying again.'
+  }
+  return 'GitHub CLI did not finish signing in. Try again with a new code.'
+}
+
 function lastWords(why: string, said: string): string {
-  const lines = lastLines(said).filter((line) => !GH_CODE.test(line))
+  const lines = lastLines(said).filter(line => !/\bone-time code\b/i.test(line))
   const printed = lines.length ? `\n${lines.join('\n')}` : ''
   return scrubText(`${why}${printed}`)
 }
@@ -160,15 +188,17 @@ export class ProgramSignIns {
     let shown = false
     let escalation: ReturnType<typeof setTimeout> | undefined
 
-    const finish = (signedIn: boolean, why: string) => {
+    const finish = (success: boolean, why: string) => {
       if (!record.active) return
       delete record.active
       clearTimeout(promptTimer)
       clearTimeout(signInTimer)
       if (!shown) {
-        const ended = name === 'gh' ? 'GitHub returned no sign-in code.' : `${NAMES[name]} is signed in.`
-        prompt.reject(signedIn ? new Unavailable(ended) : Error(why))
+        const ended = name === 'gh' ? 'GitHub CLI returned no sign-in code. Try again.' : `${NAMES[name]} is signed in.`
+        prompt.reject(success ? new Unavailable(ended) : Error(why))
       }
+      // An exit alone, without a device challenge, cannot authorize changing git's global config.
+      const signedIn = success && (name !== 'gh' || shown)
       if (signedIn && way.after && this.running.get(name) === record) {
         const after = way.after
         void ran(this.options.run ?? realRun, file, after.args, AFTER_MS, env).then(
@@ -185,7 +215,9 @@ export class ProgramSignIns {
       escalation.unref?.()
       child.kill('SIGTERM')
     }
-    const promptTimer = setTimeout(() => stop(`${NAMES[name]} did not say how to sign in within ${Math.round(promptMs / 1000)} seconds, so it was stopped.`), promptMs)
+    const promptTimer = setTimeout(() => stop(name === 'gh'
+      ? ghTimeout(printed)
+      : `${NAMES[name]} did not say how to sign in within ${Math.round(promptMs / 1000)} seconds, so it was stopped.`), promptMs)
     const signInTimer = setTimeout(() => stop(`The sign-in waited ${Math.round(signInMs / 60_000)} minutes for you, so it was stopped. Press Sign in to start again.`), signInMs)
     record.active = { child, stop }
     // One bounded receipt per program. A fast exit cannot race the window's first wait.
@@ -196,10 +228,9 @@ export class ProgramSignIns {
         said = (said + chunk).slice(-16_384)
         if (shown || stream !== (way.onStderr ? child.stderr : child.stdout)) return
         printed = (printed + chunk).slice(-65_536)
-        // A chunk is not a line. In particular, a provider's bare hostname can already parse as a URL.
-        const complete = Math.max(printed.lastIndexOf('\n'), printed.lastIndexOf('\r'), printed.lastIndexOf('\x07'))
-        if (complete < 0) return
-        const found = promptIn(printed.slice(0, complete + 1), name, attempt)
+        const lines = completeLines(printed)
+        if (!lines) return
+        const found = promptIn(lines, name, attempt)
         if (!found) return
         shown = true
         clearTimeout(promptTimer)
@@ -208,7 +239,7 @@ export class ProgramSignIns {
     }
     child.on('exit', code => {
       clearTimeout(escalation)
-      finish(code === 0, lastWords(`${NAMES[name]} did not sign in.`, said))
+      finish(code === 0, name === 'gh' ? ghFailure(said) : lastWords(`${NAMES[name]} did not sign in.`, said))
     })
     child.on('error', error => finish(false, `${NAMES[name]} could not start its sign-in: ${scrubText(error.message)}`))
     child.stdin?.on('error', () => stop('The sign-in stopped accepting input.'))

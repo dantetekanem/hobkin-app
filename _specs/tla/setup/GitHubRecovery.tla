@@ -20,7 +20,7 @@ Init == /\ panel = "before" /\ observed = "unknown" /\ requested = "none"
         /\ retry = "none" /\ refresh = FALSE
 
 \* words: Opening or looking again is read-only. The previous confirmation is not displayed while checking.
-\* code: ui/src/features/onboarding/NeedsReview.tsx:296
+\* code: ui/src/features/onboarding/NeedsReview.tsx:302
 Inspect == /\ panel \in Rest \cup {"before","closed","left"}
            /\ panel' = "reading" /\ observed' = "unknown" /\ refresh' = FALSE
            /\ UNCHANGED <<requested, full, shell, look, retry>>
@@ -28,7 +28,7 @@ Inspect == /\ panel \in Rest \cup {"before","closed","left"}
 \* words: Only an authorized, successful install with an explicit sign-in remedy can proceed to login. No second login after a failed verification.
 \* code: packages/hobkin/src/cli/setup.mjs:213
 \* code: host/src/setup-needs.ts:315
-\* code: ui/src/features/onboarding/NeedsReview.tsx:376
+\* code: ui/src/features/onboarding/NeedsReview.tsx:382
 \* code: integrations/github/host.ts:58
 Observe == /\ panel \in {"reading","checking","verifying"} /\ observed' \in Facts
            /\ IF panel = "checking" /\ observed' \in SignedOut
@@ -38,39 +38,39 @@ Observe == /\ panel \in {"reading","checking","verifying"} /\ observed' \in Fact
            /\ UNCHANGED <<full, shell, look, retry>>
 
 \* words: The label and the operation agree. Plain Install in the focused dialog does not authorize login.
-\* code: ui/src/features/onboarding/NeedsReview.tsx:243
-\* code: ui/src/features/onboarding/NeedsReview.tsx:355
+\* code: ui/src/features/onboarding/NeedsReview.tsx:248
+\* code: ui/src/features/onboarding/NeedsReview.tsx:362
 Press == /\ panel \in {"install","signIn"}
          /\ requested' = IF panel = "install" /\ full THEN "both" ELSE panel
          /\ panel' = IF panel = "install" THEN "installing" ELSE "starting"
          /\ UNCHANGED <<observed, full, shell, look, retry, refresh>>
 
 \* words: Only a finished combined install gets the intermediate account check. Failure and plain install go directly to final verification.
-\* code: ui/src/features/onboarding/NeedsReview.tsx:372
+\* code: ui/src/features/onboarding/NeedsReview.tsx:380
 Installed == /\ panel = "installing"
              /\ panel' \in {"checking","verifying"} /\ (panel' = "checking" => requested = "both")
              /\ observed' = "unknown" /\ UNCHANGED <<requested, full, shell, look, retry, refresh>>
 
 \* words: One challenge is visible for the current attempt. The user opens GitHub, or cancels.
-\* code: ui/src/features/onboarding/NeedsReview.tsx:341
+\* code: ui/src/features/onboarding/NeedsReview.tsx:348
 Challenge == /\ panel = "starting" /\ panel' = "approving"
              /\ UNCHANGED <<observed, requested, full, shell, look, retry, refresh>>
 
 \* words: Rejection, cancellation, failure and a successful login exit all need a new account read.
-\* code: ui/src/features/onboarding/NeedsReview.tsx:390
-\* code: ui/src/features/onboarding/NeedsReview.tsx:411
+\* code: ui/src/features/onboarding/NeedsReview.tsx:398
+\* code: ui/src/features/onboarding/NeedsReview.tsx:419
 Finish == /\ panel \in {"starting","approving"} /\ panel' = "verifying" /\ observed' = "unknown"
           /\ UNCHANGED <<requested, full, shell, look, retry, refresh>>
 
 \* words: No GitHub connection is required to continue. A chosen connection holds navigation through its final check.
 \* code: ui/src/features/onboarding/NeedsPanel.tsx:59
-\* code: ui/src/features/onboarding/Storyteller.tsx:1092
+\* code: ui/src/features/onboarding/Storyteller.tsx:1114
 Continue == /\ full /\ panel \in Rest \cup {"reading"} /\ requested = "none"
             /\ panel' = "left" /\ observed' = "unknown" /\ refresh' = FALSE
             /\ UNCHANGED <<requested, full, shell, look, retry>>
 
 \* words: Unmount, including a host change, forgets approval and invalidates callbacks. Late replies stutter.
-\* code: ui/src/features/onboarding/NeedsReview.tsx:283
+\* code: ui/src/features/onboarding/NeedsReview.tsx:289
 Close == /\ panel \in Rest \cup Working \cup {"reading"} /\ panel' = "closed"
          /\ observed' = "unknown" /\ requested' = "none" /\ refresh' = FALSE
          /\ UNCHANGED <<full, shell, look, retry>>

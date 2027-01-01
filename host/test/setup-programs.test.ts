@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { readFileSync } from 'node:fs'
-import { delimiter } from 'node:path'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { delimiter, join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { test } from 'node:test'
 import type { SignInProgram } from '../../shared/protocol/setup.ts'
@@ -10,7 +10,7 @@ import type { PiRun } from '../src/pi/install.ts'
 import type { NodeFetch } from '../src/pi/node.ts'
 import { CLAUDE_INSTALLER, installClaude, installCommandLineTools, installQmd, programSetup, QMD_VERSION } from '../src/setup/programs.ts'
 import { ProgramSignIns, signInPage, type SignInChild, type SignInSpawn } from '../src/setup/sign-in.ts'
-import { afterTest, Client, hostFor } from './support.ts'
+import { afterTest, Client, hostFor, temporaryDirectory } from './support.ts'
 
 interface Ran { file: string; args: string[]; env: NodeJS.ProcessEnv; script?: string }
 
@@ -208,13 +208,85 @@ test("gh: its web sign-in runs without a terminal, and the window gets GitHub's 
   assert.deepEqual(await all.wait('gh', attempt), await ended)
 })
 
-test('gh exiting successfully before showing a device code cannot confirm an account to the window', async () => {
-  const { signIns: all, started } = signIns()
+// cli/cli v2.105.0 internal/config/config.go enables clipboard by default. The two successful
+// DisplayCode branches in internal/authflow/flow.go print different notices before BrowseURL.
+const devicePage = 'https://github.com/login/device'
+const openPage = `Open this URL to continue in your web browser: ${devicePage}\n`
+const clipboardNotice = '! One-time code (AB12-CD34) copied to clipboard\n'
+
+test('gh 2.105.0: the default clipboard transcript crosses real child pipes and still waits for approval', async (t) => {
+  const home = temporaryDirectory(t)
+  const file = join(home, 'gh')
+  // A local stand-in only. Never call gh, a browser, the clipboard, the network or git.
+  writeFileSync(file, `#!/bin/sh\nprintf '%s' '\n${clipboardNotice}${openPage}' >&2\nIFS= read -r input\nexit 1\n`, { mode: 0o700 })
+  const ranAfter: Ran[] = []
+  const all = new ProgramSignIns({ find: () => file, env: () => ({ HOME: home }), run: fakeRun(ranAfter), promptMs: 3000 })
+  afterTest(t, () => all.close())
+  const prompt = await all.start('gh')
+  assert.deepEqual(prompt, { attempt: prompt.attempt, name: 'gh', url: devicePage, code: 'AB12-CD34', pastes: false })
+  assert.throws(() => all.paste('gh', 'not accepted', prompt.attempt), Unavailable)
+  all.cancel('gh', prompt.attempt)
+  assert.deepEqual(await all.wait('gh', prompt.attempt), { signedIn: false, message: null })
+  assert.deepEqual(ranAfter, [])
+})
+
+test('gh: a split clipboard notice and device URL are read whole, never repeated on failure', async () => {
+  const { started, signIns: all, ranAfter } = signIns(undefined, { promptMs: 250 })
+  const result = all.start('gh')
+  const { child } = started[0]!
+  const colored = clipboardNotice.replace('AB12-CD34', '\x1b[1mAB12-CD34\x1b[0m')
+  for (const byte of colored + openPage) child.stderr.write(byte)
+  const { attempt, code, url } = await result
+  assert.equal(code, 'AB12-CD34')
+  assert.equal(url, devicePage)
+  child.stderr.write('authorization denied for AB12-CD34\n')
+  child.end(1)
+  const end = await all.wait('gh', attempt)
+  assert.equal(end.signedIn, false)
+  assert.doesNotMatch(end.message ?? '', /AB12-CD34|copied to clipboard/)
+  assert.deepEqual(ranAfter, [])
+})
+
+test('gh: failed clipboard copy falls back to the original prompt even after an unrelated URL', async () => {
+  const { started, signIns: all } = signIns(undefined, { promptMs: 250 })
+  const result = all.start('gh')
+  const { child } = started[0]!
+  child.stderr.write('! Failed to copy one-time code to clipboard\n  See https://github.com/cli/cli\n')
+  child.stderr.write(`! First copy your one-time code: AB12-CD34\n${openPage}`)
+  const { attempt, url } = await result
+  all.cancel('gh', attempt)
+  assert.equal(url, devicePage)
+})
+
+test('gh: a missing or untrusted challenge gives a safe, actionable diagnostic, not raw output', async () => {
+  for (const [transcript, missing] of [
+    ['', /connection/i],
+    [`! One-time code (AB12-CD34X) copied to clipboard\n${openPage}`, /one-time code/i],
+    [clipboardNotice + devicePage, /device page/i],
+    [`one-time code: AB12-CD34\n${devicePage}?private=secret\n`, /device page/i],
+    [`one-time code: AB12-CD34\nhttps://github.com.evil.invalid/login/device\n`, /device page/i],
+  ] as const) {
+    const { started, signIns: all, ranAfter } = signIns(undefined, { promptMs: 10 })
+    const failed = failureOf(all.start('gh'))
+    const { child } = started[0]!
+    child.stderr.write(transcript)
+    const error = await failed
+    assert.match(error.message, missing)
+    assert.match(error.message, /try again|sign in again/i)
+    assert.doesNotMatch(error.message, /AB12-CD34|secret|evil\.invalid/)
+    assert.equal(child.killed, true)
+    assert.deepEqual(ranAfter, [])
+  }
+})
+
+test('gh exiting successfully before showing a device code cannot confirm an account or configure git', async () => {
+  const { signIns: all, started, ranAfter } = signIns()
   const result = failureOf(all.start('gh'))
   await settled()
   started[0]!.child.end(0)
   const error = await result
   assert.match(error.message, /no sign-in code/i)
+  assert.deepEqual(ranAfter.map(run => run.args), [])
 })
 
 test('once gh signs in, git is set to use that sign-in, and a failure there is said without undoing the sign-in', async () => {
@@ -223,8 +295,9 @@ test('once gh signs in, git is set to use that sign-in, and a failure there is s
     const prompt = all.start('gh')
     await settled()
     const { child } = started[0]!
-    child.stderr.write('! First copy your one-time code: AB12-CD34\nOpen this URL to continue in your web browser: https://github.com/login/device\n')
+    child.stderr.write(clipboardNotice + openPage)
     const ended = all.wait('gh', (await prompt).attempt)
+    assert.equal(ranAfter.length, 0, 'a prompt is not approval')
     child.end(0)
     return { end: await ended, ranAfter }
   }
@@ -277,15 +350,16 @@ test("Claude Code: the window gets the page it prints for a browser that did not
   assert.deepEqual(await ended, { signedIn: true, message: null })
 })
 
-test('a sign-in that ends, sends the user elsewhere or says nothing in time is refused with its own last words', async () => {
+test('a sign-in that ends, sends the user elsewhere or says nothing in time is refused safely', async () => {
   // It ends before it says what to do.
   const early = signIns()
   const failed = early.signIns.start('gh')
   await settled()
-  early.started[0]!.child.stderr.write('error connecting to api.github.com\n')
+  early.started[0]!.child.stderr.write('error connecting to api.github.com\nDEBUG: private device response\n')
   early.started[0]!.child.end(1)
   const error = await failureOf(failed)
-  assert.match(error.message, /^gh did not sign in\.\nerror connecting to api\.github\.com$/)
+  assert.match(error.message, /could not reach GitHub.*connection/i)
+  assert.doesNotMatch(error.message, /DEBUG|private/)
   assert.deepEqual(await early.signIns.wait('gh', 'unknown'), { signedIn: false, message: null })
 
   // A page off GitHub is not one the window opens.

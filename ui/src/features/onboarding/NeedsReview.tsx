@@ -109,7 +109,7 @@ interface NeedRowProps {
   waiting: boolean
   /** In the full setup one explicit press covers both steps. A review's Install stays install-only. */
   connectAfterInstall: boolean
-  /** This row's press failed, so it offers its line to copy until Look again. */
+  /** Offer a retry for GitHub or a line to copy for another program. */
   failed: boolean
   /** This row's press opened an installer that finishes in its own window (Apple's, for git). */
   opened: boolean
@@ -127,10 +127,11 @@ function NeedMark({ need }: { need: SetupNeed }) {
 }
 
 /** What the row says under its name: what needs it, then what to do in a sign-in, or what its press installs. */
-function aboutLine({ need, opened, signingIn, connectAfterInstall }: Pick<NeedRowProps, 'need' | 'opened' | 'signingIn' | 'connectAfterInstall'>): string {
+function aboutLine({ need, opened, signingIn, fixing, connectAfterInstall }: Pick<NeedRowProps, 'need' | 'opened' | 'signingIn' | 'fixing' | 'connectAfterInstall'>): string {
   if (signingIn?.code) return 'Copy the code, open GitHub and enter it there. Hobkin checks your sign-in automatically.'
   if (signingIn) return 'Sign in on the page in your browser. If it shows a code, paste it here.'
   if (need.found) return need.id === 'gh' ? 'Signed in to GitHub' : need.neededBy
+  if (fixing && need.id === 'gh' && need.fix?.kind === 'sign-in-program') return 'Requesting a one-time code from GitHub…'
   if (opened) return "Apple's installer is open. When it finishes, press Look again."
   if (connectAfterInstall && need.fix?.kind === 'install-program') {
     return `${need.neededBy}. ${need.fix.says} Approve a code to sign in and let Git use this account for github.com over HTTPS.`
@@ -162,16 +163,19 @@ function FixControl({ need, fixing, waiting, failed, signingIn, connectAfterInst
       <div className="flex shrink-0 items-center gap-1.5">
         {signingIn.code ? <TextToCopy text={signingIn.code} label="Copy the code" className="w-[112px]" /> : null}
         {signingIn.pastes ? <CodeToPaste onPaste={onPaste} /> : null}
-        {open}
-        <Button variant="ghost" size="sm" onClick={onCancel}>Cancel</Button>
+        <div data-setup-options="needs" className="flex items-center gap-1.5">
+          {open}
+          <Button variant="ghost" size="sm" onClick={onCancel}>Cancel</Button>
+        </div>
       </div>
     )
   }
   if (fix.kind === 'command') return <TextToCopy remedy={need.id} text={fix.command} label={`Copy ${fix.command}`} className="max-w-[210px]" />
-  if (failed && isProgramFix(fix)) return <TextToCopy remedy={need.id} text={fix.byHand} label={`Copy ${fix.byHand}`} className="max-w-[210px]" />
+  if (failed && need.id !== 'gh' && isProgramFix(fix)) return <TextToCopy remedy={need.id} text={fix.byHand} label={`Copy ${fix.byHand}`} className="max-w-[210px]" />
 
   const [idle, busy] = PRESS_WORDS[fix.kind]
-  const label = connectAfterInstall ? 'Install & sign in' : need.id === 'hex' ? (need.problem ? 'Retry' : 'Install Hex') : idle
+  const retryLogin = failed && need.id === 'gh' && fix.kind === 'sign-in-program'
+  const label = connectAfterInstall ? 'Install & sign in' : retryLogin ? 'Retry sign-in' : need.id === 'hex' ? (need.problem ? 'Retry' : 'Install Hex') : idle
   return (
     <Button variant="outline" size="sm" className="min-w-[76px]" data-setup-mac-remedy={need.id} data-setup-mac-control={fix.kind === 'sign-in' ? 'connect' : fix.kind === 'sign-in-program' ? 'sign-in' : 'install'} disabled={fixing || waiting} onClick={() => onFix(need)}>
       {fixing ? busy : label}
@@ -185,6 +189,7 @@ function NeedRow(props: NeedRowProps & { focused?: boolean }) {
   const about = aboutLine(props)
   const github = need.id === 'gh'
   const working = github && props.fixing
+  const installed = github && !need.found && (need.fix?.kind === 'sign-in-program' || !!need.version)
   const grows = focused || github || need.id === 'hex'
   return (
     <li className={cn('flex items-center gap-3 px-2', grows ? 'min-h-[58px] py-1' : 'h-[58px]', focused && 'flex-wrap')}>
@@ -196,6 +201,7 @@ function NeedRow(props: NeedRowProps & { focused?: boolean }) {
           {/* What is wrong gives way first, so the name always shows whole; its tooltip has it all. */}
           <span className="max-w-full shrink-0 truncate font-heading text-[13.5px] font-medium">{need.name}</span>
           {need.version ? <span className="shrink-0 font-mono text-[11.5px] text-muted-foreground">{need.version}</span> : null}
+          {installed && <span className="text-[12px] text-muted-foreground">· Installed</span>}
           {need.id === 'hex' ? <HexDetail need={need} /> : need.problem && !working ? (
             <span className={cn('min-w-0 text-[12px] text-muted-foreground', !github && 'truncate', NEEDED.includes(need.group) && 'text-destructive')} title={need.problem}>
               · {need.problem}
@@ -206,7 +212,7 @@ function NeedRow(props: NeedRowProps & { focused?: boolean }) {
           {about}
         </p>
       </div>
-      {need.id !== 'hex' && !working && <span className="sr-only">{need.found ? 'found' : 'missing'}</span>}
+      {need.id !== 'hex' && !working && !installed && <span className="sr-only">{need.found ? 'found' : 'missing'}</span>}
       <FixControl {...props} />
     </li>
   )
@@ -265,7 +271,7 @@ function MacReview({ onboarding = false, only, onSignIn, onBusy, children, listC
   ) ?? null, [measured, hex])
   const [reading, setReading] = useState(false)
   const [fixing, setFixing] = useState<string | null>(null)
-  // What the last read or install said when it failed. One line at the foot, so nothing above it moves.
+  // The full diagnostic stays outside the scrolling tool list, above the footer controls.
   const [trouble, setTrouble] = useState<string | null>(null)
   const [failed, setFailed] = useState<ReadonlySet<string>>(new Set())
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set())
@@ -325,8 +331,9 @@ function MacReview({ onboarding = false, only, onSignIn, onBusy, children, listC
   }, [read])
 
   const failedOn = (need: SetupNeed, error: unknown) => {
-    setTrouble(`${need.name}: ${reasonOf(error)}`)
-    if (need.id !== 'gh') setFailed((ids) => withId(ids, need.id))
+    const reason = reasonOf(error)
+    setTrouble(reason.startsWith(need.name) ? reason : `${need.name}: ${reason}`)
+    setFailed((ids) => withId(ids, need.id))
   }
 
   /** The program provides a challenge. Its exit is not proof that the account works. */
@@ -361,6 +368,7 @@ function MacReview({ onboarding = false, only, onSignIn, onBusy, children, listC
     release.current = () => onBusy?.(false)
     setFixing(need.id)
     setTrouble(null)
+    if (failed.has(need.id)) setFailed(ids => new Set([...ids].filter(id => id !== need.id)))
     onBusy?.(true)
     try {
       if (how.kind === 'sign-in-program') {
@@ -512,10 +520,12 @@ export function NeedsView({ review, onboarding, only, needs, reading, fixing, tr
           {row(optionalHex)}
         </ul>
       )}
-      <div className="flex items-center gap-2">
-        <p role={trouble ? 'alert' : undefined} className={cn('min-w-0 flex-1 px-2 text-[12.5px] text-destructive select-text', only ? 'break-words' : 'truncate')} title={trouble ?? undefined}>
+      {trouble && (
+        <p role="alert" className="scroll-quiet max-h-24 shrink-0 overflow-y-auto px-2 text-[12.5px] leading-snug break-words whitespace-pre-wrap text-destructive select-text">
           {trouble}
         </p>
+      )}
+      <div data-setup-options={onboarding && !signingIn ? 'needs' : undefined} className="flex shrink-0 items-center justify-end gap-2">
         <Button variant="outline" size="lg" className="px-3.5" data-setup-mac-control="look-again" disabled={reading || fixing !== null || signingIn !== null} onClick={onLookAgain}>
           {reading ? 'Looking' : 'Look again'}
         </Button>

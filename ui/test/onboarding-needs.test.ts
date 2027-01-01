@@ -145,6 +145,36 @@ test('first setup takes a fresh Mac through GitHub approval and holds Go on unti
   } finally { await view.unmount() }
 })
 
+test('GitHub setup distinguishes an installed CLI from a missing code and retries without reinstalling', async () => {
+  const starting = Promise.withResolvers<ProgramSignIn>()
+  const login = Promise.withResolvers<ProgramSignInEnd>()
+  const failure = 'GitHub CLI did not respond in time. Check your connection to github.com and try again.'
+  let gh = GH
+  let attempts = 0
+  const { view, text, press } = await review(() => [gh], {
+    'setup.install-program': () => { gh = { ...GH_OUT, version: '2.105.0' }; return { finished: true } },
+    'setup.sign-in-program': () => ++attempts === 1 ? starting.promise : GH_PROMPT,
+    'setup.sign-in-program-wait': () => login.promise,
+  }, true)
+  try {
+    await press('Install & sign in')
+    assert.match(text(), /2\.105\.0.*Installed.*code/i)
+    assert.equal(presses['Sign in'], undefined)
+    await view.change(() => starting.reject(Error(failure)))
+    assert.equal(view.container.querySelector('[role="alert"]')?.textContent, failure)
+    assert.match(text(), /Installed.*Not signed in/)
+    assert.doesNotMatch(text(), /gh auth login/)
+    await press('Retry sign-in')
+    assert.equal(view.container.querySelector('[role="alert"]'), null)
+    assert.ok(presses['Open GitHub'])
+    gh = GH_IN
+    await view.change(() => login.resolve({ signedIn: true, message: null }))
+    assert.match(text(), /Signed in to GitHub/)
+    assert.equal(attempts, 2)
+    assert.equal(asked.filter(name => name.startsWith('setup.install-program')).length, 1)
+  } finally { await view.unmount() }
+})
+
 test('setup uses an existing GitHub account after installation and never starts sign-in on an uncertain check', async () => {
   for (const account of [GH_IN, { ...GH_OUT, problem: 'Could not verify', fix: null }]) {
     let installed = false
