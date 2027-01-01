@@ -14,12 +14,14 @@ Hobkin requires an Apple silicon Mac running macOS 14 or newer. New builds and u
 
 ### Download for macOS
 
-- **Apple silicon:** [hobkin-macos-arm-0.7.4.dmg](https://downloads.hobkin.dev/hobkin-macos-arm-0.7.4.dmg)
+- **Apple silicon:** [hobkin-macos-arm-0.8.0.dmg](https://github.com/dantetekanem/hobkin-app/releases/download/v0.8.0/hobkin-macos-arm-0.8.0.dmg)
 
 Open the `.dmg`, drag **Hobkin** into **Applications**, and launch it.
 
+Choose **Ask for permissions** during setup to review microphone, notification and screen recording access. You can skip this and return in **Settings → Check this Mac**. The [microphone check](_specs/025-onboarding/mac-permissions.md) briefly activates the mic without recording anything. macOS may still ask about a file, local network or another app when you use it.
+
 **What you need:**
-- **Main chat (required):** Pi with access to a model. The download above includes Pi. New installers built from this branch leave Pi out by default. Setup checks your saved command first, then looks for `pi` on your PATH. If neither is available, enter a custom command or install Pi just for Hobkin. Bun is included; you don't need a global Pi or Node installation.
+- **Main chat (required):** Pi with access to a model. Setup checks your saved command first, then looks for `pi` on your PATH. You can also enter a custom command. If you need Pi, setup can install a copy just for Hobkin with your permission. Bun is included; you don't need a global Pi or Node installation.
 - **Other agents (optional):** Claude Code (`claude`) or Antigravity (`agy`) CLI installed on your Mac. Turn either one on in **Settings › Models & Providers › Agent providers** to run Work, delegated jobs, or routines on it while the main chat stays on Pi.
 
 ### Build from source
@@ -179,7 +181,7 @@ Some data does leave your Mac:
 
 - Your messages, and what your agents read while they work, go to your AI model provider.
 - A tool you connect, such as GitHub, gets what your agents send it.
-- Hobkin sends usage counts to its own server only if you say yes during the setup. They hold fixed words and counts, never your messages, names or file paths. Settings turns them on or off at any time.
+- Telemetry sharing is off by default. You can inspect your local history with `hobkin telemetry`. If you opt in during setup or in Settings, Hobkin sends counts and fixed labels to its server, never your messages, names or file paths.
 - Feedback goes to Hobkin's server only when you send it.
 - Hobkin looks on GitHub for a new version of itself.
 

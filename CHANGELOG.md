@@ -1,12 +1,16 @@
 # Changelog
 
-## 0.7.9 — Unreleased
+## 0.8.0 — 2027-01-01
+
+- Use Left and Right to highlight an answer throughout setup, including whose Mac you’re using and whether to set up routines. Press Enter to choose. You can also move back and forth through routine cards without losing your place.
+- Setup offers to ask macOS for notification, microphone and screen recording access together. You can skip these requests and come back in Settings → Check this Mac. Files, local network access and automation can still require approval when you use them.
+- Sharing telemetry is off by default. Your usage history stays on your Mac for you to inspect, whether or not you share counts.
+- Arrow keys no longer leave stray characters in text fields. GitHub sign-in now recognizes the one-time code copied by newer versions of GitHub CLI. If sign-in fails, you can retry without reinstalling it.
 
 - If you installed Hobkin from a DMG, you can check for a signed update in Settings → Privacy & System → Check for Updates. Hobkin tells you if it couldn’t reach the release feed. QA builds stay off that feed.
 - Setup can use Pi on your Mac or a command you provide. If you need a copy, you can install one for Hobkin alone. You choose whether to install Hex for dictation.
 - Connect GitHub during setup. Hobkin checks the account Change Review will use before it says you’re connected.
 - Browse routine templates by category. Pick one to start a draft in chat, then edit it before you send it.
-
 - An agent that rebuilds a review no longer asks you first. Each rebuild used to open its own question, so a batch of twelve asked twelve times, and Escape only brought up the next one.
 - YOLO mode gets a project ready by itself. While Work mode runs, Hobkin runs the project's own tests on the default branch and goes by what they say, so nothing hangs on an agent's word any more. It tries out the way back too. A project where both work and that deploys nothing is ready at once.
 - YOLO mode raises its own ratings. Hobkin files the next improvement of each project from what holds it down: tests that fail, then a model that breaks, then the score its reviews keep marking low. It files one at a time and three a day at most, and your no ends that kind for good. This work starts among the first on its project, however much is open there. It merges by its rating while the project is still getting ready, and becomes a pull request only when what is left is yours to decide.
