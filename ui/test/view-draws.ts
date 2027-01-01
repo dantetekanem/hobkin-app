@@ -85,8 +85,12 @@ class Node {
     return this.childNodes.flatMap(child => child.tagName === 'OPTION' ? [child] : child.options)
   }
   matches(selector:string):boolean {
-    return selector.split(',').some(part => {
+    // Keep lists inside :not(...) together, e.g. the setup's text-input exceptions.
+    return selector.split(/,(?![^()]*\))/).some(part => {
       part=part.trim()
+      const not = part.match(/:not\(([^()]+)\)/)
+      if (not) return !this.matches(not[1]!) && this.matches(part.replace(not[0], '') || '*')
+      if (part === '*') return true
       if (part.includes(':disabled') && !this.disabled) return false
       const tag=part.match(/^[a-zA-Z][\w-]*/)?.[0]
       if(tag&&this.tagName!==tag.toUpperCase())return false
@@ -121,7 +125,7 @@ class Node {
   checked = false
   private listeners: Record<string, (event: object) => void> = {}
   addEventListener(type: string, listener: (event: object) => void, capture = false) {
-    if (['focusin', 'focusout', 'pointerdown', 'input', 'click'].includes(type) || (!capture && ['keydown', 'change', 'paste'].includes(type))) {
+    if (['focusin', 'focusout', 'pointerdown', 'input', 'click', 'keydown'].includes(type) || (!capture && ['change', 'paste'].includes(type))) {
       this.listeners[capture ? `capture:${type}` : type] = listener
     }
   }

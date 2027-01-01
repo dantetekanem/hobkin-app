@@ -511,6 +511,19 @@ test('with two choices up, Left and Right reach for them instead', () => {
   assert.deepEqual(resolveTaleKey(key('Escape'), choosing), { do: 'back' })
 })
 
+test('two-option rows keep arrows for focus, but fields, shortcuts and routine cards keep their own keys', () => {
+  for (const asking of ['pi', 'connect', 'needs', 'pick', 'follow-up', 'input'] as const) {
+    const pair = { ...idle, asking, paired: true, pressable: true }
+    for (const [name, side] of [['ArrowLeft', 'left'], ['ArrowRight', 'right']] as const) {
+      assert.deepEqual(resolveTaleKey(key(name), pair), { do: 'reach', side })
+      assert.equal(resolveTaleKey(key(name), { ...pair, typing: true }), null)
+      assert.equal(resolveTaleKey(key(name, { shift: true }), pair), null)
+      assert.equal(resolveTaleKey(key(name), { ...pair, asking: 'cards' }), null)
+    }
+    assert.equal(resolveTaleKey(key('Enter'), pair), null)
+  }
+})
+
 test('keys held with Command, Control or Option, and Tab, are not the story\'s', () => {
   for (const name of ['Enter', ' ', 'Escape', 'ArrowLeft', 'ArrowRight']) {
     assert.equal(resolveTaleKey(key(name, { meta: true }), idle), null)

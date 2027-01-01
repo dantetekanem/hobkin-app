@@ -22,6 +22,8 @@ export interface TaleKeyContext {
   pressable: boolean
   /** What is being asked now, once the question's bubble is fully said. */
   asking: Ask['kind'] | null
+  /** A panel or follow-up has exactly two options, like the story's two bubbles. */
+  paired?: boolean
   /** A sign-in is under way. Escape stops it before it goes back. */
   signingIn: boolean
   /** An install is running. It cannot be gone back from. */
@@ -33,7 +35,7 @@ export type TaleKey = { do: 'on' } | { do: 'back' } | { do: 'cancel-signin' } | 
 /** What the story does for a key, or null when the key is the control's own, or nobody's. */
 export function resolveTaleKey(press: TalePress, context: TaleKeyContext): TaleKey | null {
   if (press.meta || press.ctrl || press.alt) return null
-  const choosing = context.asking === 'choice'
+  const choosing = context.asking === 'choice' || context.paired
   // The routine cards move between themselves, put a card in Change back, and go back to the goal's question.
   if (context.asking === 'cards' && ['Escape', 'ArrowLeft', 'ArrowRight'].includes(press.key)) return null
 

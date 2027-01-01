@@ -126,7 +126,7 @@ export function ConnectPanel({ onDone, launcherButton, still }: ConnectPanelProp
               {loading ? 'Checking sign-in options…' : "ChatGPT sign-in isn't available here."}
             </p>
           )}
-          <div className="flex flex-wrap items-center justify-center gap-2">
+          <div data-setup-options="connect" className="flex flex-wrap items-center justify-center gap-2">
             {provider ? (
               <Button data-setup-api-key-list-toggle variant="ghost" size="lg" className="px-3.5" aria-expanded={keys} onClick={() => setKeys((open) => !open)}>
                 {keys ? 'Hide the API keys' : 'Use an API key'}

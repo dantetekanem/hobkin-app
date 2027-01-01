@@ -1,6 +1,6 @@
 import { Activity, ArrowRight, BriefcaseBusiness, Check, Clock, House, LockKeyhole, MessageCircleQuestion, ShieldCheck, Volume2, VolumeX, X, type LucideIcon } from 'lucide-react'
 import { motion, useMotionValue, useSpring, useTransform, type MotionValue } from 'motion/react'
-import { useEffect, useRef, useState, type RefObject } from 'react'
+import { useEffect, useState } from 'react'
 import { ease, spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import { lean, shadesFor, sizesFor } from './balance.ts'
@@ -52,8 +52,6 @@ interface ChoicesProps {
   /** Told the moment a bubble is picked, before its sound and its flight, for a choice that changes either. */
   onPicked?: (value: string) => void
   still: boolean
-  /** Filled with the way to hand the keyboard to a side, for the story's Left and Right. */
-  reach: RefObject<((side: Side) => void) | null>
 }
 
 /**
@@ -61,9 +59,8 @@ interface ChoicesProps {
  * a little and the other gives up the same, on a spring, since the pointer never stops asking. The keyboard does
  * the same as it lands on one. The picked one flies into hobkin, and the other lets go.
  */
-export function Choices({ label, options, around, apart, onChoose, onPicked, still, reach }: ChoicesProps) {
+export function Choices({ label, options, around, apart, onChoose, onPicked, still }: ChoicesProps) {
   const [picked, setPicked] = useState<string | null>(null)
-  const buttons = useRef<Record<Side, HTMLButtonElement | null>>({ left: null, right: null })
   const middles = { left: { x: around.x - apart, y: around.y }, right: { x: around.x + apart, y: around.y } }
 
   // 1 leans to the left bubble, -1 to the right one. The sizes follow it on a spring that never overshoots much.
@@ -93,13 +90,6 @@ export function Choices({ label, options, around, apart, onChoose, onPicked, sti
     // The middles are numbers taken from these three.
   }, [still, around.x, around.y, apart])
 
-  useEffect(() => {
-    reach.current = (side) => buttons.current[side]?.focus()
-    return () => {
-      reach.current = null
-    }
-  }, [reach])
-
   const choose = (value: string) => {
     if (picked !== null) return
     onPicked?.(value)
@@ -109,7 +99,7 @@ export function Choices({ label, options, around, apart, onChoose, onPicked, sti
   }
 
   return (
-    <div role="group" aria-label={label}>
+    <div role="group" aria-label={label} data-setup-options="choice">
       {SIDES.map((side, index) => {
         const option = options[index]!
         const Icon = ICONS[option.icon ?? option.value]
@@ -142,9 +132,6 @@ export function Choices({ label, options, around, apart, onChoose, onPicked, sti
                 <span className="tale-bead" data-n="1" />
                 <span className="tale-bead" data-n="2" />
                 <motion.button
-                  ref={(element) => {
-                    buttons.current[side] = element
-                  }}
                   type="button"
                   data-setup-choice={option.value}
                   disabled={picked !== null}

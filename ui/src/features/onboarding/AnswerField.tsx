@@ -75,7 +75,7 @@ export function AnswerField({ ask, label, initial, onAnswer, still }: AnswerFiel
       className="absolute bottom-[7vh] left-1/2 z-[80] flex w-[min(480px,calc(100vw-48px))] flex-col items-center gap-2.5"
     >
       {ask.suggestions ? (
-        <div className="flex flex-wrap justify-center gap-1.5">
+        <div data-setup-options="input" className="flex flex-wrap justify-center gap-1.5">
           {ask.suggestions.map((suggestion) => {
             const on = picked.includes(suggestion)
             return (

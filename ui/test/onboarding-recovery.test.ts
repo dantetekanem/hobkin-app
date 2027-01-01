@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, afterEach, beforeEach, mock, test } from 'node:test'
 import { createElement as h, useEffect, type ComponentProps } from 'react'
-import { mountView, passing, readViews, stillMotion } from './view-draws.ts'
+import { mountView, passing, readViews } from './view-draws.ts'
 import { sampleGoalCards } from '../src/features/onboarding/sample-cards.ts'
 import { beatOf, type Answers, type BeatId, type Facts } from '../src/features/onboarding/story.ts'
 import { cardPicksOf, cardsInOrder, keepCard, NO_PICKS } from '../src/features/onboarding/cards.ts'
@@ -18,7 +18,7 @@ let saved: SetupSaved | null
 let profile: Promise<unknown>
 let reads: number, failPi: boolean, observed: PiSetup
 let launch: () => Promise<PiSetup>
-let commands: unknown[]
+let commands: unknown[], uploads: unknown[]
 let profileWrites: unknown[]
 let firstModels: Promise<unknown>, saves: number
 let follow: ((id: string, answer: { value: string }) => Promise<string | null>) | undefined
@@ -27,8 +27,8 @@ let answered: unknown[]
 let sends: string[]
 let outcome: boolean | 'unknown'
 let tours: number
-let pick: (answers: string[]) => void, choose: (choice: string) => void, typed: (text: string) => Promise<string | null>
-let done: () => void, cards: ComponentProps<typeof CardsScreen> | undefined
+let pick: (answers: string[]) => void, typed: (text: string) => Promise<string | null>
+let cards: ComponentProps<typeof CardsScreen> | undefined
 const send = async (text: string) => { sends.push(text); return outcome }
 const storage = new Map<string, string>()
 const globals = {
@@ -53,11 +53,13 @@ function reply(key: string, args: SetupSaved) {
       if (failPi) throw Error('Pi check unavailable')
       return observed
     case 'setup.launcher': commands.push(args); return launch()
+    case 'setup.install-pi': commands.push(key); return observed
     case 'claude-code.read': return { status: {} }
     case 'setup.saved': return saved
+    case 'setup.needs': return { needs: [] }
     case 'setup.watchers': return { goals: sampleGoalCards(args.goals) }
     case 'setup.save': saved = args; return args
-    case 'setup.telemetry': return {}
+    case 'setup.telemetry': uploads.push(args); return args
     case 'tiers.first': saves++; return firstModels
     case 'profile.set': profileWrites.push(args); return profile
     default: throw Error('Unexpected command ' + key)
@@ -67,7 +69,7 @@ readViews({
   'app/keys.ts': { focusInput() {} }, 'app/setup-controls-window.ts': { bindSetupControls() {}, cleanSetupInput() {} },
   'app/still.ts': { useStill: () => true }, 'avatar/pets.ts': { isPet: () => false, PET_TOP: {}, PET_TOP_Y: 38, PET_FOOT_Y: 223 },
   'avatar/use-pet.ts': { usePet: () => 'none' }, 'components/ui/kbd.tsx': { Kbd: passing },
-  'components/ui/button.tsx': { Button: ({ children, onClick }: ComponentProps<'button'>) => h('button', { onClick }, children) },
+  'components/ui/button.tsx': { Button: ({ children, onClick, ref, disabled }: ComponentProps<'button'>) => h('button', { onClick, ref, disabled }, children) },
   'features/chat/chat-store.ts': { useChat: { getState: () => ({ send, sendPlain: send }) } },
   'features/settings/store.ts': { useSettings: Object.assign(() => 'still', { getState: () => ({ setSound() {}, setUsageEvents() {} }) }) },
   'features/sound/index.ts': { play() {}, wakeStory() {} }, 'features/tour/store.ts': { useTour: { getState: () => ({ startWith: () => ++tours }) } },
@@ -76,20 +78,21 @@ readViews({
     useHasHost: () => true, useHost: (read: (state: typeof home) => unknown) => read(home),
     useModels: () => ({ ...home.models, ready: home.models.models.length > 0 }), usePendingQuestion: () => question,
   },
-  'lib/motion.ts': { spring: {}, tween: {} }, 'lib/utils.ts': { cn: () => '' },
+  'lib/motion.ts': { spring: {}, tween: {}, ease: {} }, 'lib/utils.ts': { cn: () => '' },
   'features/routines/host-data.ts': { routinesFromHost: () => ({ routines: [] }) },
   'features/onboarding/Actor.tsx': { Actor: ({ onArrived }: { onArrived: () => void }) => { useEffect(onArrived, []); return null } },
   'features/onboarding/AnswerField.tsx': { AnswerField: ({ onAnswer }: { onAnswer: typeof typed }) => { typed = onAnswer; return null } },
   'features/onboarding/Bubble.tsx': { Bubble: () => null, saidAfter: () => 0 },
   'features/onboarding/CardsScreen.tsx': { CardsScreen: (props: ComponentProps<typeof CardsScreen>) => { cards = props; return null } },
-  'features/onboarding/Choices.tsx': { Choices: ({ onChoose }: { onChoose: typeof choose }) => { choose = onChoose; return null } },
   'features/signin/ConnectModels.tsx': { ConnectModels: () => null, SigningIn: () => null },
   'features/onboarding/FollowUps.tsx': { FollowUps: ({ onAnswer }: { onAnswer: typeof follow }) => { follow = onAnswer; return null } },
-  'features/onboarding/NeedsPanel.tsx': { NeedsPanel: ({ onDone }: { onDone: typeof done }) => { done = onDone; return null } },
   'features/onboarding/PickCloud.tsx': { PickCloud: ({ onAnswer }: { onAnswer: typeof pick }) => { pick = onAnswer; return null } },
   'features/onboarding/use-proof-tools.ts': { useProofTools: () => null },
   'features/onboarding/World.tsx': { World: passing, WORLD_TIMES: {} },
-  'motion/react': { motion: stillMotion, MotionConfig: passing, AnimatePresence: passing },
+  'motion/react': {
+    motion: { div: passing, section: passing, span: passing, button: 'button' }, MotionConfig: passing, AnimatePresence: passing,
+    useMotionValue: () => ({ set() {} }), useSpring: () => null, useTransform: () => '',
+  },
 })
 const { useSetup } = await import('../src/features/onboarding/store.ts')
 const { Storyteller } = await import('../src/features/onboarding/Storyteller.tsx')
@@ -106,6 +109,7 @@ beforeEach(() => {
   home.models = online
   home.owner.state = 'live'
   commands = []
+  uploads = []
   profileWrites = []
   launch = async () => { throw Error('No supported Pi version found.') }
   reads = 0
@@ -133,6 +137,79 @@ async function start(at: BeatId = 'goals', trail: BeatId[] = [], answers: Answer
 const go = () => view.change(() => view.container.querySelector('[data-setup-step]')!.click())
 const back = () => view.change(() => state().tell('back', facts()))
 const at = () => state().tale.at
+function choose(value: string) {
+  const button = view.container.querySelector(`[data-setup-choice="${value}"]`)
+  assert.ok(button, `Missing ${value} at ${at()}`)
+  button.click()
+  mock.timers.tick(1)
+}
+
+async function arrows(left: string, right: string) {
+  const step = at()
+  const dialog = view.container.querySelector('[data-setup-step]')!
+  const buttons = dialog.querySelectorAll('button')
+  for (const [key, expected] of [['ArrowLeft', left], ['ArrowRight', right], ['ArrowLeft', left]] as const) {
+    const focused = [dialog, ...buttons].find(node => Object.is(node, document.activeElement))
+    assert.ok(focused, `the new question needs the keyboard at ${step}`)
+    await view.change(() => focused.press(key))
+    assert.equal(at(), step, `${key} must not navigate away from ${step}`)
+    assert.equal(buttons.find(button => Object.is(button, document.activeElement))?.textContent, expected, `${step} ${key}`)
+  }
+}
+
+test('the two choices after sound reach the Pi command and installer without activating either', async () => {
+  observed = { ...pi, source: 'missing', installed: false, matches: false, version: null, canInstall: true, bunVersion: '1.4.5' }
+  home.models = offline
+  await start('sound', [], { replies: {} })
+  await arrows('With sound', 'Quiet')
+  await view.change(() => choose('sound-off'))
+  assert.equal(at(), 'pi')
+  await arrows('Use a company command', 'Install Pi for Hobkin')
+  assert.deepEqual(commands, [])
+  assert.equal(reads, 1)
+})
+
+test('the optional packages offer lets the keyboard choose Not now or Install', async () => {
+  observed = { ...pi, packages: [{ name: 'tools', installed: false, adds: 'Tools' }] }
+  await start('subscription')
+  await go() // The first line explains which packages are missing. The second offers them.
+  await arrows('Not now', 'Install')
+  assert.equal(state().answers.pi, undefined)
+})
+
+test('the package choice stays keyboard accessible as soon as a private install changes the panel', async () => {
+  observed = { ...pi, source: 'missing', installed: false, matches: false, version: null, canInstall: true, bunVersion: '1.4.5' }
+  await start('subscription')
+  const install = view.container.querySelectorAll('button').find(button => button.textContent === 'Install Pi for Hobkin')
+  assert.ok(install)
+  observed = { ...pi, source: 'private', packages: [{ name: 'tools', installed: false, adds: 'Tools' }] }
+  await view.change(() => install.click())
+  await arrows('Not now', 'Install')
+  assert.deepEqual(commands, ['setup.install-pi'])
+})
+
+test('the next pair takes focus, including telemetry, without carrying over an answer', async () => {
+  await start('computer', ['goals-said'], { replies: {}, goals: ['life'] })
+  await arrows('My own', 'From work')
+  await view.change(() => choose('personal'))
+  await arrows('Set them up', 'Take me in')
+  await view.change(() => choose('no'))
+  await arrows('Don’t share', 'Share telemetry')
+  assert.equal(state().answers.usage, undefined)
+  assert.deepEqual(uploads, [])
+  await view.change(() => choose('no'))
+  assert.deepEqual(uploads, [{ upload: false }])
+  await arrows('Look again', 'Go on')
+})
+
+test('a two-button account panel responds to arrows without launching either option', async () => {
+  home.models = { providers: [], models: [] }
+  await start('subscription')
+  assert.equal(at(), 'connect')
+  await arrows('Use a company command', 'Check again')
+  assert.deepEqual(commands, [])
+})
+
 async function reach(step: BeatId) {
   for (let i = 0; i < 16 && at() !== step; i++) await go()
   assert.equal(at(), step)
@@ -156,7 +233,7 @@ async function finish() {
   const last = beatOf('usage', state().answers, facts()).lines.length - 1
   for (let line = state().tale.line; line < last; line++) await go()
   await view.change(() => choose('no'))
-  await view.change(() => done())
+  await view.change(() => view.container.querySelectorAll('button').find(button => button.textContent === 'Go on')!.click())
   await reach('tour')
   await go()
   await view.change(() => { mock.timers.tick(300) })

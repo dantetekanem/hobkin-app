@@ -140,6 +140,16 @@ function controlOf(target: Element): Pick<TaleKeyContext, 'typing' | 'pressable'
   }
 }
 
+/** Only the current question's options count, never Skip setup or buttons in a panel still fading out. */
+function optionPair(dialog: HTMLElement, target: Element, kind: Ask['kind'] | undefined) {
+  if (!kind || kind === 'cards') return null
+  const selector = `[data-setup-options="${kind}"]`
+  const row = target.closest(selector) ?? dialog.querySelector(selector)
+  const buttons = row?.querySelectorAll('button')
+  if (buttons?.length !== 2) return null
+  return { left: buttons[0]!, right: buttons[1]! }
+}
+
 /** A click on a control is the control's. A click anywhere else goes on with the story. */
 const OWN_CLICKS = 'button, a, input, textarea, label, form, section, [role="group"], [data-own]'
 
@@ -587,7 +597,6 @@ export function Storyteller() {
   const liveHost = useHost((state) => state.link === 'open' && state.model === 'live')
   const { providers, ready: canStart } = useModels()
   const root = useRef<HTMLDivElement | null>(null)
-  const reach = useRef<((side: 'left' | 'right') => void) | null>(null)
 
   useFrameOutOfReach(root)
   useKeyboardKept(root)
@@ -637,6 +646,15 @@ export function Storyteller() {
   const [said, sayAll] = useSaid(bubble, line, talking, still)
   // The question comes with the last bubble, once that bubble is said.
   const asking: Ask | null = talking && !leaving && lastLine && said ? (beat.ask ?? null) : null
+  // A removed button or an outgoing text field can still own the keyboard when the next pair appears.
+  // Start on the dialog, not an answer: Enter must never opt in on arrival.
+  useLayoutEffect(() => {
+    if (asking?.kind !== 'choice') return
+    const active = document.activeElement
+    if (active?.closest('[role="dialog"]') && !root.current?.contains(active)) return
+    root.current?.focus({ preventScroll: true })
+  }, [bubble, asking?.kind])
+
   // With nothing asked, or only a bubble to pass, the story waits for the user to go on.
   const waitsToGoOn = !lastLine || !beat.ask || beat.ask.kind === 'go'
 
@@ -988,7 +1006,7 @@ export function Storyteller() {
     })
   })
 
-  const perform = (action: TaleKey) => {
+  const perform = (action: TaleKey, pair: ReturnType<typeof optionPair>) => {
     switch (action.do) {
       case 'on':
         return on()
@@ -997,7 +1015,7 @@ export function Storyteller() {
       case 'cancel-signin':
         return void runCommand('signin.cancel').catch(() => {})
       case 'reach':
-        return reach.current?.(action.side)
+        return pair?.[action.side].focus({ preventScroll: true })
     }
   }
 
@@ -1013,12 +1031,16 @@ export function Storyteller() {
       alt: event.altKey,
       shift: event.shiftKey,
     }
-    const context: TaleKeyContext = { ...controlOf(event.target), asking: asking?.kind ?? null, signingIn, busy }
-    const action = resolveTaleKey(press, context)
+    const control = controlOf(event.target)
+    const sideways = press.key === 'ArrowLeft' || press.key === 'ArrowRight'
+    // Pi can keep its panel on screen while the next package question is still being spoken.
+    const kind = piPanelShows ? 'pi' : asking?.kind
+    const pair = sideways && !control.typing ? optionPair(event.currentTarget, event.target, kind) : null
+    const action = resolveTaleKey(press, { ...control, asking: kind ?? null, paired: !!pair, signingIn, busy })
     if (!action) return
 
     event.preventDefault()
-    perform(action)
+    perform(action, pair)
   }
 
   const onClick = (event: ReactMouseEvent<HTMLDivElement>) => {
@@ -1155,7 +1177,6 @@ export function Storyteller() {
             onChoose={(value) => chosen(asking, value)}
             onPicked={asking.field === 'sound' ? (value) => { if (currentStep()) chooseStorySound(value === 'sound-on') } : undefined}
             still={still}
-            reach={reach}
           />
         ) : null}
 

@@ -94,7 +94,7 @@ export function PickCloud({ label, options, projectFolders, state, note, initial
       className="absolute inset-x-0 bottom-0 z-[80] flex flex-col items-center gap-3 px-6 pb-[4vh]"
       style={{ top }}
     >
-      <div role="group" aria-label={label} className="flex min-h-0 w-full max-w-[1100px] flex-1 flex-wrap content-center items-center justify-center gap-x-2 gap-y-2.5 overflow-hidden">
+      <div role="group" aria-label={label} data-setup-options={shown.length === 2 ? 'pick' : undefined} className="flex min-h-0 w-full max-w-[1100px] flex-1 flex-wrap content-center items-center justify-center gap-x-2 gap-y-2.5 overflow-hidden">
         <AnimatePresence initial>
           {shown.map((option, index) => {
             const on = picked.includes(option)

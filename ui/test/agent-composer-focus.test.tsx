@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, beforeEach, test } from 'node:test'
 import type { Grid } from '../src/app/grids.ts'
+import { installFunctionKeyGuard } from '../src/app/function-key-guard.ts'
 import { mountView, passing, readViews } from './view-draws.ts'
 
 const previous = Object.getOwnPropertyDescriptor(globalThis, 'window')
@@ -22,7 +23,7 @@ readViews({
 })
 const { useView } = await import('../src/app/view-store.ts')
 const { useGrids } = await import('../src/app/grid-store.ts')
-const { useChat } = await import('../src/features/chat/chat-store.ts')
+const { useChat, canSendDraft } = await import('../src/features/chat/chat-store.ts')
 const { Composer } = await import('../src/features/chat/Composer.tsx')
 const { GridPages } = await import('../src/features/hobkins/GridPages.tsx')
 const { AgentsDock, focusAgentsDock } = await import('../src/app/AgentsDock.tsx')
@@ -61,6 +62,36 @@ for (const [from, entry] of [['home', 'focusIn'], ['reports', 'pointerDown']] as
     } finally { await page.unmount() }
   })
 }
+
+test('a WebKit arrow insertion never becomes a sendable draft, even when beforeinput is missing', async () => {
+  chat.change({ type: 'typed', text: '' })
+  const seen: string[] = []
+  const page = await mountView(() => (
+    <div onInput={event => seen.push((event.target as HTMLTextAreaElement).value)}>
+      <Composer scroll={scroll} followWithin={{ current: null }} />
+    </div>
+  ), true)
+  try {
+    page.body.appendChild(page.container)
+    installFunctionKeyGuard(page.body as unknown as HTMLElement)
+    const box = page.container.querySelector('textarea[data-chat-draft-target="main:main"]')!
+    const insert = async (text: string) => {
+      const caret = text.length
+      Object.assign(box, {
+        value: text, selectionStart: caret, selectionEnd: caret,
+        setRangeText(replacement: string, from: number, to: number) {
+          box.value = box.value.slice(0, from) + replacement + box.value.slice(to)
+        },
+      })
+      await page.change(() => box.input())
+    }
+    await insert('\uF703\uF703\uF703')
+    assert.equal(box.value, '')
+    assert.equal(canSendDraft(useChat.getState().draft), false)
+    await insert('Olá')
+    assert.deepEqual(seen, ['', 'Olá'], 'React sees the repaired field, then the next real edit')
+  } finally { await page.unmount() }
+})
 
 test('Command-L focuses the visible main input without acting as Back', async () => {
   view().openAgentCanvas('a')

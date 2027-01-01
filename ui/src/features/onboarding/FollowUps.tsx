@@ -94,7 +94,7 @@ export function FollowUps({ label, ask, top, onAnswer, onEnough, still }: Follow
       className="absolute inset-x-0 bottom-0 z-[80] flex flex-col items-center gap-3 px-6 pb-[4vh]"
       style={{ top }}
     >
-      <div role="group" aria-label={label} className="flex min-h-0 w-full max-w-[1100px] flex-1 flex-wrap content-center items-center justify-center gap-x-2 gap-y-2.5 overflow-hidden">
+      <div role="group" aria-label={label} data-setup-options={ask?.options.length === 2 ? 'follow-up' : undefined} className="flex min-h-0 w-full max-w-[1100px] flex-1 flex-wrap content-center items-center justify-center gap-x-2 gap-y-2.5 overflow-hidden">
         <AnimatePresence initial>
           {(ask?.options ?? []).map((option, index) => {
             const wait = index * ARRIVE_STEP

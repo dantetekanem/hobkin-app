@@ -220,7 +220,7 @@ export function PiPanel({ pi, launcherButton, onState, onDone, onBusy, still }: 
         </div>
       ) : null}
 
-      <div className="flex flex-wrap items-center justify-end gap-2">
+      <div data-setup-options="pi" className="flex flex-wrap items-center justify-end gap-2">
         {!running && !checking && launcherButton}
         {mayPutOff ? (
           <Button variant="ghost" size="lg" className="px-3.5" disabled={running || checking} onClick={() => onDone('later')}>

@@ -77,7 +77,7 @@ The whole app can be used without touching the mouse. The message input is home.
 - A9. Every action that has a button can be done with keys alone. A check lists the commands that have neither a key nor a place in the command list, and the list is empty.
 - A10. The element holding the keyboard is visibly marked in both themes.
 - A11. Cmd+K opens the command list. Typing filters it, Enter runs the chosen command, and each row shows the command's keys.
-- A12. Left and Right in the message input only move the caret, with or without text. They never change the screen.
+- A12. Left and Right in a text field only move the caret. In the message input they never change the screen. Pressing or holding Left at the start or Right at the end (either in an empty field) must not type a macOS function-key character, dirty a draft or enable Send. Fields keep selection, composition, shortcuts, pasted text and drops.
 - A13. Inside a canvas screen, Up and Down move between its controls in reading order, and Left and Right change the control that has the keyboard.
 - A14. Choosing a screen from the menu, Spotlight, Settings, or a review opener moves the keyboard into it. Reentering the current screen does the same. Data loading and refreshes do not steal typing focus. History and theme buttons leave the keyboard where it was.
 - A15. Tab and Shift+Tab never move between agents. In the agents list, or in the input of an agent being talked to, Tab does nothing and only Up and Down move. Back in the message input, Tab walks the menu again, counting from the screen that was under the agent.
@@ -93,7 +93,7 @@ The whole app can be used without touching the mouse. The message input is home.
 
 ## Proof
 
-Formal checkpoint: [`InputOwnership.tla`](../tla/keyboard/InputOwnership.tla) and [`InputOwnership.cfg`](../tla/keyboard/InputOwnership.cfg) model the routing subset of A4 and A12 (unmodified arrows on an unobstructed menu message input). `ArrowSafety` and `InitialSafety` exclude agent entry except on empty Down; `EscapeSafety` covers only Escape at home. The model assumes no veil, overlay or board; caret movement, actual focus and visual markers require separate evidence.
+Formal checkpoint: [`InputOwnership.tla`](../tla/keyboard/InputOwnership.tla) and [`InputOwnership.cfg`](../tla/keyboard/InputOwnership.cfg) cover routing in A4 and A12, setup pair focus, and prevention or capture of leaked key codes before the draft reads the field. The model assumes unmodified keys and an unobstructed input, and treats successful repair of an insertion as one action. It does not test WebKit event delivery or visual focus.
 
 Formal checkpoint for A20: [`NativeAgentKeyDelivery.tla`](../tla/host/NativeAgentKeyDelivery.tla) and [`NativeAgentKeyDelivery.cfg`](../tla/host/NativeAgentKeyDelivery.cfg) check that one non-repeating Control+X or Control+W in the main window calls the End handler at most once and only for the agent visible when called. The model covers native delivery, stale receivers, and DOM fallback, not focus, IPC ordering, key repeat, or the confirmation and stop themselves.
 
@@ -109,7 +109,7 @@ Full conformance is not established: A2 and A15 conflict with current Control+Ta
 - A9. `shared/test/commands.test.ts` › "every command has a key or is in the command list"
 - A10. check: walk every zone with the keyboard in light and dark.
 - A11. `ui/test/command-list.test.ts` › "filters, runs, and shows keys"
-- A12. `ui/test/keys.test.ts` › "left and right never change the screen"
+- A12. `ui/test/keys.test.ts` › "left and right never change the screen". `ui/test/function-key-guard.test.ts` exercises both limits, key repeat, selections, mirrored direction, modifiers and missing or incomplete input events. `ui/test/agent-composer-focus.test.tsx` checks that React receives the repaired text before a message can become sendable.
 - A13. check: open Settings and walk it with Down and Up, changing each control with Left and Right.
 - A14. `ui/test/screen-focus.test.ts` covers explicit entry, delayed focus handoff, and typing during refresh. One-shot Lightpanda on the sample UI verified menu entry, Spotlight entry, Settings, and the Actions review button with `document.activeElement`. Delaying review data verified that resumed typing keeps focus when loading finishes; the real host was blocked.
 - A15. `ui/test/keys.test.ts` › "among the agents tab is held, and it is the menu's again once the keyboard has left them"
