@@ -22,6 +22,7 @@ function fixture(extraButtonCount = 0) {
       inputMode: (extra.inputMode as string) ?? '',
       form: extra.form ?? null,
       getAttribute: (name: string) => attrs[name] ?? null,
+      setAttribute: (name: string, value: string) => { attrs[name] = value },
       hasAttribute: (name: string) => name in attrs,
       getClientRects: () => [1],
       getBoundingClientRect: () => ({ left: 10, top: 10, right: 60, bottom: 30, width: 50, height: 20 }),
@@ -34,7 +35,7 @@ function fixture(extraButtonCount = 0) {
       matches: (selector: string) => {
         if (selector === 'input[type=file]') return type === 'file'
         if (selector.startsWith('textarea,')) return ['text', 'email', 'password', 'search', 'tel', 'url', 'number', ''].includes(type) && localName === 'input'
-        if (selector.includes(':disabled')) return Boolean(obj.disabled)
+        if (selector.includes(':disabled')) return obj.disabled || (selector.includes('[aria-disabled=true]') && attrs['aria-disabled'] === 'true')
         if (selector === 'a[href]') return localName === 'a' && Boolean(obj.href)
         return false
       },
@@ -126,6 +127,7 @@ function fixture(extraButtonCount = 0) {
     location,
     run: (step: Record<string, unknown>, expected = url) => act(step, expected),
     field,
+    document,
     scopes,
     title,
     select,
@@ -183,6 +185,92 @@ test('a full reload after a routine read declines the issued click before input 
       assert.equal(replacement.events.filter(e => e === 'Sign In:click').length, 1)
     }
   }
+})
+
+test('a routine click is declined before input when a carousel disables Next after the full read', () => {
+  for (const native of [true, false]) {
+    const page = fixture()
+    const next = page.field('Next', 'button', '', { nodeType: 1 })
+    const other = page.field('Another row', 'button', '', { nodeType: 1 })
+    const position = { nodeType: 3, nodeValue: '1 of 2' }
+    page.document.body = page.field('Recommendations', 'section', '', {
+      nodeType: 1, childNodes: [position, next, other], querySelectorAll: () => [],
+    })
+    const read = (readId: string, firstRef: number) => JSON.parse(page.run({
+      do: 'read', what: 'all', routine: true, readId, firstRef,
+    })) as { text: string; ids: string[]; next: number }
+    const click = (readId: string, on: string) => page.run({ do: '__bg_pointer', kind: 'click', on, routine: true, readId })
+    const start = read('start', 1)
+    const on = start.text.match(/(e\d+) button "Next"/)?.[1]
+    assert.ok(on)
+    assert.equal(click('start', on), 'Clicked the canvas control.')
+    position.nodeValue = '2 of 2'
+    const moving = read('moving', start.next)
+    assert.match(moving.text, new RegExp(`${on} button "Next" \\[focused\\]`))
+    const before = [...page.events]
+    if (native) next.disabled = true
+    else next.setAttribute('aria-disabled', 'true')
+    assert.equal(click('moving', on), 'routine:stale-click')
+    assert.deepEqual(page.events, before)
+
+    const settled = read('settled', moving.next)
+    assert.match(settled.text, /2 of 2/)
+    assert.match(settled.text, /button "Next" \[disabled, focused\]/)
+    assert.ok(settled.ids.every(id => !moving.ids.includes(id)))
+    assert.throws(() => click('settled', on), /No visible control/)
+    assert.throws(() => click('settled', settled.ids[0]!), /That control is disabled/)
+    assert.deepEqual(page.events, before)
+    assert.equal(click('settled', settled.ids[1]!), 'Clicked the canvas control.')
+    assert.deepEqual(page.events.filter(event => event.endsWith(':click')), ['Next:click', 'Another row:click'])
+  }
+})
+
+test('a disabled error stays terminal without evidence of a change on the issued full-read control', () => {
+  const page = fixture()
+  const read = { do: 'read', what: 'all', routine: true, readId: 'first', firstRef: 1 }
+  const issued = JSON.parse(page.run(read))
+  const on = issued.text.match(/(e\d+) button "Sign In"/)?.[1]
+  assert.ok(on)
+  const click = { do: '__bg_pointer', kind: 'click', on, routine: true, readId: 'first' }
+  page.submitBtn.disabled = true
+  for (const override of [{ routine: false }, { kind: 'hover' }, { readId: undefined }]) {
+    assert.throws(() => page.run({ ...click, ...override }), /That control is disabled/)
+  }
+  page.submitBtn.setAttribute('aria-hidden', 'true')
+  assert.throws(() => page.run(click), /That control is disabled/)
+  page.submitBtn.setAttribute('aria-hidden', 'false')
+  Object.assign(page.submitBtn, { parentElement: page.field('Blocked', 'section', '', { attrs: { inert: '' } }) })
+  assert.throws(() => page.run(click), /That control is disabled/)
+  page.submitBtn.disabled = false
+  assert.throws(() => page.run(click), /That control is disabled/)
+  assert.deepEqual(page.events, [])
+})
+
+test('a later control read replaces the enabled evidence even when the same number survives', () => {
+  for (const update of [{ what: 'all' }, { what: 'elements' }, { what: 'all', within: '#form' }]) {
+    const page = fixture()
+    page.scopes.set('#form', { querySelectorAll: (selector: string) => selector === '*' ? [] : [page.submitBtn] })
+    const read = { do: 'read', what: 'all', routine: true, readId: 'first', firstRef: 1 }
+    const issued = JSON.parse(page.run(read))
+    const on = issued.text.match(/(e\d+) button "Sign In"/)?.[1]
+    assert.ok(on)
+    page.submitBtn.disabled = update.what === 'all' && !update.within
+    const latest = JSON.parse(page.run({ ...read, ...update, firstRef: issued.next, readId: 'latest' }))
+    assert.ok(latest.ids.includes(on))
+    page.submitBtn.disabled = true
+    assert.throws(() => page.run({ do: '__bg_pointer', kind: 'click', on, routine: true, readId: 'latest' }), /That control is disabled/)
+    assert.deepEqual(page.events, [])
+  }
+})
+
+test('a disabled-looking exception after pointer input is never a pre-input receipt', () => {
+  const page = fixture()
+  const issued = JSON.parse(page.run({ do: 'read', what: 'all', routine: true, readId: 'first', firstRef: 1 }))
+  const on = issued.text.match(/(e\d+) button "Sign In"/)?.[1]
+  assert.ok(on)
+  page.submitBtn.click = () => { throw Error('That control is disabled.') }
+  assert.throws(() => page.run({ do: '__bg_pointer', kind: 'click', on, routine: true, readId: 'first' }), /That control is disabled/)
+  assert.ok(page.events.includes('Sign In:pointerdown'))
 })
 
 test('routine reads bind only reported controls and a text read cannot refresh old numbers', () => {

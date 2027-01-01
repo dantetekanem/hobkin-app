@@ -1,22 +1,29 @@
 // Evaluated in a private WKContentWorld. Arguments are serialized data, never executable source.
 (action, expectedURL) => {
+  // Only the fixed routine click program can return this receipt, before any
+  // scrolling, focus or input. Retire all numbers without resetting the counter.
+  function declineRoutineClick(previous) {
+    if (previous) {
+      previous.byId.clear()
+      previous.byElement = new WeakMap()
+      delete previous.enabledAtRead
+      delete previous.readURL
+      delete previous.readId
+    }
+    return 'routine:stale-click'
+  }
+
   // Native code binds readId to an issued number on this lease and origin.
   // A full load replaces the private world even when the URL stays the same.
-  // Decline before resolving a target, scrolling, focusing or sending input.
-  if (action.routine && action.do === '__bg_pointer' && action.kind === 'click') {
+  const routineClick = action.routine && action.do === '__bg_pointer' && action.kind === 'click'
+  if (routineClick) {
     const previous = globalThis.__hobkinCanvasRefs
     const replaced = action.readId && previous?.readId !== action.readId
     const moved = previous?.readURL && previous.byId.has(action.on) &&
       (location.href !== expectedURL || previous.readURL !== location.href) &&
       new URL(previous.readURL).origin === location.origin
     if ((replaced || moved) && location.protocol === 'https:' && new URL(expectedURL).origin === location.origin) {
-      if (previous) {
-        previous.byId.clear()
-        previous.byElement = new WeakMap()
-        delete previous.readURL
-        delete previous.readId
-      }
-      return 'routine:stale-click'
+      return declineRoutineClick(previous)
     }
   }
   if (location.href !== expectedURL) throw Error('The canvas page changed. Read it again.')
@@ -124,13 +131,14 @@
     return box.width > 0 && box.height > 0
   }
   const choiceLabel = el => choiceControl(el) && visible(el) && hasArea(el) && styleOf(el)?.pointerEvents !== 'none'
-  const disabled = el => {
-    if (matches(el, ':disabled,[aria-disabled=true]') || Boolean(el.closest?.('[inert]'))) return true
+  const inert = el => {
+    if (el.closest?.('[inert]')) return true
     for (let cur = hostOrParent(el); cur; cur = hostOrParent(cur)) {
       if (typeof cur.hasAttribute === 'function' ? cur.hasAttribute('inert') : getAttr(cur, 'inert') !== null) return true
     }
     return false
   }
+  const disabled = el => matches(el, ':disabled,[aria-disabled=true]') || inert(el)
   const controlDisabled = el => disabled(el) || Boolean(choiceControl(el) && disabled(el.control))
 
   // In WebKit, a Shadow DOM button/heading wrapping `<slot>` reports empty innerText and textContent.
@@ -298,6 +306,7 @@
       states.push(checked ? 'checked' : 'not checked')
     }
     if (controlDisabled(el)) states.push('disabled')
+    else if (refId && action.do === 'read' && stateControl === el) refs.enabledAtRead?.add(el)
     if (el.readOnly || getAttr(el, 'aria-readonly') === 'true') states.push('readonly')
     if (el.required || getAttr(el, 'aria-required') === 'true') states.push('required')
     if (getAttr(el, 'aria-invalid') === 'true') states.push('invalid')
@@ -731,7 +740,7 @@
     return scored.map(item => describe(item.el, ref(item.el, item.offset))).join('\n')
   }
 
-  function resolveTarget(on, preferFields = false) {
+  function resolveTarget(on, preferFields = false, enabledAtRead = null) {
     let entries = []
     if (/^@?e\d+$/.test(on.trim())) {
       const id = on.trim().replace(/^@/, '')
@@ -781,7 +790,13 @@
       throw Error(entries.length ? 'Several controls match. Read and use a ref.' : 'No visible control matches. Read the page again.')
     }
     const found = entries[0]
-    if (controlDisabled(found.el)) throw Error('That control is disabled.')
+    if (controlDisabled(found.el)) {
+      // Only a live control that changed since its bound read can decline.
+      // Inert backgrounds, hidden controls and disabled labels stay errors.
+      const { el } = found
+      if (enabledAtRead?.has(el) && !choiceControl(el) && !inert(el) && !isAriaHidden(el) && isRefControl(el)) return null
+      throw Error('That control is disabled.')
+    }
     return found
   }
 
@@ -1344,9 +1359,11 @@
       el = (typeof document.elementFromPoint === 'function' ? document.elementFromPoint(clientX, clientY) : null) || document.body || document.documentElement
     } else {
       if (refs.readURL !== location.href) throw Error('Read this canvas page before interacting with it.')
-      const entry = resolveTarget(action.on, false)
-      el = entry.el
       const byRef = /^e\d+$/.test(action.on)
+      const issued = routineClick && byRef && action.readId && action.readId === refs.readId
+      const entry = resolveTarget(action.on, false, issued ? refs.enabledAtRead : null)
+      if (entry === null) return declineRoutineClick(refs)
+      el = entry.el
       if (byRef && (!isRefControl(el) || (choiceControl(el) && !choiceLabel(el)))) {
         throw Error('That control is no longer clickable. Read the page again.')
       }
@@ -1561,6 +1578,8 @@
       : text
     refs.readURL = location.href
     refs.byId.clear()
+    // Capture the very state we render, not a second DOM sample or page text.
+    refs.enabledAtRead = action.routine && action.readId && action.what === 'all' && !action.within ? new WeakSet() : null
     if (action.what === 'all') {
       const prioritize = (!action.within && !activeModal && openDialogs.length) ? openDialogs : []
       return result(`${header}\n${buildA11yTree(root, rootOffset, 16000, prioritize)}`)
