@@ -76,6 +76,13 @@ test('live runtime values match without requiring any extra RPCs', () => {
   assert.equal(toolMatch.expandToolColors, true)
 })
 
+test('release update search only points to Setup when the native updater is available', () => {
+  for (const query of ['check for updates', 'Hobkin updates']) {
+    assert.equal(searchSettings(query, { releaseUpdates: true }).orderedBlockIds[0], 'setup')
+    assert.equal(searchSettings(query).matchedBlockIds.has('setup'), false)
+  }
+})
+
 test('unmatched query returns zero blocks and deep-link navigation clears active filters', () => {
   const none = searchSettings('zxqv-nonexistent-setting')
   assert.equal(none.active, true)

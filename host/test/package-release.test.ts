@@ -63,7 +63,7 @@ test('release gathering ignores old Intel builds and checks the recorded target 
   t.after(() => rmSync(repo, { recursive: true, force: true }))
   const scripts = join(repo, 'scripts/package')
   mkdirSync(scripts, { recursive: true })
-  for (const file of ['release.ts', 'feed.ts', 'tauri.release.conf.json']) {
+  for (const file of ['release.ts', 'feed.ts', 'publish.ts', 'updater-signature.ts', 'tauri.release.conf.json']) {
     copyFileSync(join(import.meta.dirname, '../../scripts/package', file), join(scripts, file))
   }
   const out = join(repo, 'dist/release')

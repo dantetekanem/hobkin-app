@@ -6,6 +6,7 @@ import { NeedsReview } from '@/features/onboarding/NeedsReview.tsx'
 import { useSetup } from '@/features/onboarding/store.ts'
 import { useTour } from '@/features/tour/store.ts'
 import { useHasHost } from '@/lib/host/index.ts'
+import { ReleaseUpdates } from './ReleaseUpdates.tsx'
 
 /**
  * The way back into the first-run setup and the tour that follows it (025-onboarding). Each opens over the app, from
@@ -38,6 +39,7 @@ export function SetupAgainTile() {
             Run setup again
           </Button>
         </div>
+        <ReleaseUpdates />
       </section>
       <Dialog open={checking} onOpenChange={setChecking}>
         {/* The review mounts as the dialog opens, so each opening reads the Mac afresh. */}

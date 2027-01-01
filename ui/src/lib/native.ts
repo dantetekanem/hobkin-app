@@ -226,10 +226,12 @@ export function shellHostAddress(): Promise<HostAddress | null> {
   return invoke<HostAddress | null>('host_address').then((address) => address ?? null, () => null)
 }
 
-/** The updater's commands (src-tauri). A development build never registers them, so each call may reject. */
+/** The release shell alone enables these commands. Development and QA refuse them. */
 export const updater = {
   /** The version downloaded and ready to start, or null. */
   status: () => invoke<string | null>('update_status'),
+  /** Wait for the installed version, or null only after a successful check with no update. */
+  check: () => invoke<string | null>('update_check'),
   restart: () => invoke<void>('update_restart'),
   onReady: (listener: (payload: unknown) => void) => listen<unknown>('update-ready', ({ payload }) => listener(payload)),
 }

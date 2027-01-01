@@ -4,8 +4,7 @@ import type { VersionStatus } from '#shared/protocol/version.ts'
 import { useView } from '@/app/view-store.ts'
 import { Toaster } from '@/components/ui/sonner.tsx'
 import { hostStore, isLive, runCommand } from '@/lib/host/index.ts'
-import { inMacWindow, updater } from '@/lib/native.ts'
-import { windowUpdates } from '@/lib/window-updates.ts'
+import { inMacWindow } from '@/lib/native.ts'
 import { putOff, remindLater } from './later.ts'
 import {
   clearUpdateWindowNotice, setSourceUpdaterAgentAccess,
@@ -13,7 +12,7 @@ import {
 } from './window.ts'
 import { createSourceUpdaterAccess } from './source-updater-agent.ts'
 import { watchNewVersion } from './new-version.ts'
-import { watchUpdate } from './watch.ts'
+import { restartForUpdate, watchReleaseUpdates } from './release.ts'
 
 /**
  * This notice has a toaster of its own. The app mounts none, so the toasts other features raise are not shown, and a
@@ -96,7 +95,7 @@ async function showReadyNotice(version: string): Promise<boolean> {
     testId: `update-ready:${version}`,
     toasterId: TOASTER,
     duration: Infinity,
-    action: { label: 'Restart', onClick: () => windowUpdates.request('restart', () => updater.restart()) },
+    action: { label: 'Restart', onClick: restartForUpdate },
     onDismiss: () => clearUpdateWindowNotice('packaged', version),
   })
   setUpdateWindowNotice({ source: 'packaged', version, open: () => visibleToast(`update-ready:${version}`) })
@@ -162,7 +161,7 @@ export function UpdateNotice() {
     setSourceUpdaterAgentAccess(updaterAgentAccess())
     if (!inMacWindow()) return () => setSourceUpdaterAgentAccess(null)
     setUpdateReadyPresenter(showReadyNotice)
-    const stop = watchUpdate({ ...updater, show: showReadyNotice })
+    const stop = watchReleaseUpdates(showReadyNotice)
     return () => {
       stop()
       setUpdateReadyPresenter(null)

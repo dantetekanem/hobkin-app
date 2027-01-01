@@ -473,7 +473,7 @@ pub fn run() {
         ))
         .manage(browser::Browser::default())
         .manage(browser::background::BackgroundBrowsers::default())
-        .manage(updates::Ready::default())
+        .manage(updates::Updates::default())
         .manage(speech_updates::SpeechUpdates::default())
         .manage(Arc::new(screen_capture::ScreenCaptures::default()))
         // The window's own commands: what this shell offers, what is behind the page (052), notifications, the canvas's
@@ -523,6 +523,7 @@ pub fn run() {
             screen_capture::screen_capture_cleanup_now,
             speech_updates::speech_capture,
             updates::update_status,
+            updates::update_check,
             updates::update_restart,
         ])
         // A window that loads its page again no longer drives the browser it opened, so that browser goes.

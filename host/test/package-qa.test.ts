@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import release from '../../scripts/package/tauri.release.conf.json' with { type: 'json' }
 import { openTestMac, requireGuest } from '../../scripts/package/qa-vm.ts'
 import { qaEnvironment, tauriArguments } from '../../scripts/package/build.ts'
 import { qaTarget, verifyInstaller, verifyStage } from '../../scripts/package/qa.ts'
@@ -28,15 +29,21 @@ test('local packaging passes a small environment and cannot request production u
   for (const key of ['APPLE_ID', 'APPLE_API_KEY', 'APPLE_PASSWORD', 'TAURI_SIGNING_PRIVATE_KEY', 'HOBKIN_HOME', 'OTHER']) {
     assert.equal(local[key], undefined)
   }
+})
 
-  const base = ['--bun', '/src/node_modules/@tauri-apps/cli/tauri.js', 'build', '--config', 'scripts/package/tauri.release.conf.json']
+test('QA keeps the release layout but never ships a production updater endpoint', () => {
+  const source = join(import.meta.dirname, '../..')
+  const base = ['--bun', join(source, 'node_modules/@tauri-apps/cli/tauri.js'), 'build', '--config']
   const target = ['--target', 'aarch64-apple-darwin']
-  assert.deepEqual(tauriArguments('/src', 'aarch64-apple-darwin', 'release'), [...base, ...target])
-  const args = tauriArguments('/src', 'aarch64-apple-darwin', 'qa')
-  const override = args[args.lastIndexOf('--config') + 1]!
-  assert.deepEqual(args, [...base, '--ci', '--config', override, ...target, '--', '--offline', '--locked'])
-  assert.deepEqual(JSON.parse(override), { bundle: { createUpdaterArtifacts: false } },
-    'QA inherits the release window configuration')
+  assert.deepEqual(tauriArguments(source, 'aarch64-apple-darwin', 'release'), [...base, 'scripts/package/tauri.release.conf.json', ...target])
+  const args = tauriArguments(source, 'aarch64-apple-darwin', 'qa')
+  const config = args[base.length]!
+  assert.deepEqual(args, [...base, config, '--ci', ...target, '--', '--offline', '--locked'])
+  const qa = JSON.parse(config)
+  assert.deepEqual(qa.app, release.app)
+  assert.deepEqual(qa.bundle, { ...release.bundle, createUpdaterArtifacts: false })
+  assert.equal(qa.plugins?.updater, undefined)
+  assert.ok(!config.includes(release.plugins.updater.endpoints[0]!))
 })
 
 test('a QA stage must contain both archives from the pinned commit and the expected build', () => {

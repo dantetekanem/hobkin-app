@@ -8,13 +8,15 @@ export interface UpdateWatchDeps {
   status: () => Promise<unknown>
   onReady: (listener: (payload: unknown) => void) => Promise<() => void>
   show: (version: string) => void
+  /** The shell supports updates but has none installed yet. No network check has been requested. */
+  available?: () => void
 }
 
 /**
  * Tells `show` which version is ready: the one the shell already holds, and any that arrives later. A window outside
  * the Mac app, or a shell without the updater, makes both calls fail, and then nothing is shown. Returns how to stop.
  */
-export function watchUpdate({ status, onReady, show }: UpdateWatchDeps): () => void {
+export function watchUpdate({ status, onReady, show, available }: UpdateWatchDeps): () => void {
   let stopped = false
   let shown: string | null = null
   const ready = (payload: unknown) => {
@@ -24,16 +26,20 @@ export function watchUpdate({ status, onReady, show }: UpdateWatchDeps): () => v
     show(version)
   }
   let unlisten: (() => void) | null = null
-  // The listener goes first so an update that lands during the status question is not missed.
-  onReady(ready).then(
-    (stop) => {
-      // Stopped before the listener was in place: take it out again at once.
-      if (stopped) stop()
-      else unlisten = stop
-    },
-    () => {},
-  )
-  status().then(ready, () => {})
+  // Await registration before reading the snapshot so no install can fall between the two.
+  const read = () => {
+    if (stopped || shown) return
+    status().then((value) => {
+      if (stopped || shown) return
+      if (value === null) available?.()
+      else ready(value)
+    }, () => {})
+  }
+  onReady(ready).then((stop) => {
+    if (stopped) return stop()
+    unlisten = stop
+    read()
+  }, read)
   return () => {
     stopped = true
     unlisten?.()

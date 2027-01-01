@@ -46,6 +46,27 @@ test('without the commands nothing is shown and nothing throws', async () => {
   assert.deepEqual(shown, [])
 })
 
+test('registers before reading, so a slow empty status never overrides an install', async () => {
+  const order: string[] = []
+  const registered = Promise.withResolvers<() => void>()
+  const snapshot = Promise.withResolvers<null>()
+  let emit = (_: unknown) => {}
+  const stop = watchUpdate({
+    onReady: (notify) => { emit = notify; return registered.promise },
+    status: () => { order.push('read'); return snapshot.promise },
+    available: () => order.push('empty'),
+    show: (version) => order.push(version),
+  })
+  assert.deepEqual(order, [])
+  registered.resolve(() => {})
+  await settle()
+  emit({ version: '1.2.3' })
+  snapshot.resolve(null)
+  await settle()
+  assert.deepEqual(order, ['read', '1.2.3'])
+  stop()
+})
+
 test('stopping lets go of the listener and ignores later events', async () => {
   const t = fakes(Promise.resolve(null))
   const stop = watchUpdate(t.deps)

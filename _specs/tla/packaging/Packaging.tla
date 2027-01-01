@@ -17,11 +17,11 @@ Init == /\ built \in SUBSET (Records \ Enabled)
         /\ released = {}
         /\ last = "start"
 
-\* code: scripts/package/build.ts:427
+\* code: scripts/package/build.ts:446
 \* words: An ad hoc run or a failed verification cannot change the recorded builds.
 ProofBuild == last' = "local" /\ UNCHANGED <<built, released>>
 
-\* code: scripts/package/build.ts:438
+\* code: scripts/package/build.ts:457
 \* words: A verified notarized build replaces the record for its chip.
 RecordBuild ==
     \E b \in Enabled :
@@ -29,14 +29,14 @@ RecordBuild ==
         /\ built' = {old \in built : old.chip # b.chip} \cup {b}
         /\ UNCHANGED released
 
-\* code: scripts/package/release.ts:54
+\* code: scripts/package/release.ts:80
 \* words: Only a nonempty set of records from one revision can be gathered.
 Gather == /\ Coherent(Selected)
           /\ released' = Selected
           /\ last' = "gathered"
           /\ UNCHANGED built
 
-\* code: scripts/package/release.ts:63
+\* code: scripts/package/release.ts:70
 \* words: An incompatible or empty set leaves the previous release alone.
 Reject == /\ ~Coherent(Selected) /\ last' = "rejected" /\ UNCHANGED <<built, released>>
 

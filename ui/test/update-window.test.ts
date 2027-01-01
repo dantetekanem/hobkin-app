@@ -114,6 +114,7 @@ test('check and restart are explicit no-effect human handoffs', async () => {
   if (check.op === 'check') {
     assert.equal(check.performed, false)
     assert.match(check.message, /not performed/i)
+    assert.match(check.message, /Privacy & System.*Check for Updates/i)
   }
   const restart = await driver(action('restart'), allowed)
   assert.equal(restart.op, 'restart')

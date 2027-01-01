@@ -1,69 +1,128 @@
 ---- MODULE NativeInstalledUpdate ----
-\* models: src-tauri/src/updates.rs, ui/src/features/update/watch.ts, src-tauri/src/lib.rs, ui/src/lib/native.ts
-\* words: One updater worker per process, with a retained ready value for late status readers; event delivery, UI display and restart are outside the model.
+\* models: src-tauri/src/updates.rs, ui/src/features/update/watch.ts, ui/src/features/update/release.ts, scripts/package/build.ts
+\* words: A timer and Settings share one native worker. A reply can arrive after the install event, but cannot undo it.
 EXTENDS TLAPS
 
-\* words: Mutable updater state and coverage markers for retry and status paths.
-VARIABLES phase, ready, installed, history
-\* words: Leaving this tuple unchanged is a stuttering step.
-vars == <<phase, ready, installed, history>>
-\* words: No worker has yet checked for or installed an update.
-Init == /\ phase = "startup" /\ ready = FALSE /\ installed = FALSE /\ history = {}
-\* words: Each field has one of the bounded values represented here.
-TypeOK == /\ phase \in {"startup", "disabled", "wait", "check", "download", "publish", "done"}
-          /\ ready \in BOOLEAN /\ installed \in BOOLEAN /\ history \subseteq {"fail", "none", "status"}
+\* eligible means a non-debug build with updater settings and a registered plugin.
+\* jobs records which trigger started an outstanding check, not the number of people
+\* waiting on it. Track one manual caller; other listeners get the same result.
+VARIABLES eligible, phase, jobs, caller, reply, view, installed, ready, restarted
+vars == <<eligible, phase, jobs, caller, reply, view, installed, ready, restarted>>
+Active == phase \in {"check", "download", "publish"}
+Init == /\ eligible \in BOOLEAN /\ phase = "startup" /\ jobs = {}
+        /\ caller = FALSE /\ reply = "none" /\ view = "idle"
+        /\ installed = FALSE /\ ready = FALSE /\ restarted = FALSE
 
-\* code: src-tauri/src/updates.rs:36
-\* words: Debug builds, missing updater settings and plugin setup failures leave the worker disabled.
-Disable == /\ phase = "startup" /\ phase' = "disabled" /\ UNCHANGED <<ready, installed, history>>
-\* code: src-tauri/src/updates.rs:49
-\* words: An eligible build starts its first wait.
-Start == /\ phase = "startup" /\ phase' = "wait" /\ UNCHANGED <<ready, installed, history>>
-\* code: src-tauri/src/updates.rs:52
-\* words: The wait ends and the worker looks for an update.
-Check == /\ phase = "wait" /\ phase' = "check" /\ UNCHANGED <<ready, installed, history>>
-\* code: src-tauri/src/updates.rs:55
-\* words: There is nothing newer, so the worker waits to look again.
-NoUpdate == /\ phase = "check" /\ phase' = "wait" /\ history' = history \cup {"none"} /\ UNCHANGED <<ready, installed>>
-\* code: src-tauri/src/updates.rs:56
-\* words: A check or installation error leaves the worker able to try again.
-Fail == /\ phase \in {"check", "download"} /\ phase' = "wait" /\ history' = history \cup {"fail"} /\ UNCHANGED <<ready, installed>>
-\* code: src-tauri/src/updates.rs:69
-\* words: An available version proceeds to download and installation.
-Found == /\ phase = "check" /\ phase' = "download" /\ UNCHANGED <<ready, installed, history>>
-\* code: src-tauri/src/updates.rs:70
-\* words: Installation succeeds before the ready version is recorded.
-Install == /\ phase = "download" /\ phase' = "publish" /\ installed' = TRUE /\ UNCHANGED <<ready, history>>
-\* code: src-tauri/src/updates.rs:76
-\* words: The worker retains the ready version and does not check again.
-Publish == /\ phase = "publish" /\ phase' = "done" /\ ready' = TRUE /\ UNCHANGED <<installed, history>>
+\* code: src-tauri/src/updates.rs:107
+Disable == /\ phase = "startup" /\ ~eligible /\ phase' = "disabled"
+           /\ UNCHANGED <<eligible, jobs, caller, reply, view, installed, ready, restarted>>
+\* code: src-tauri/src/updates.rs:114
+Start == /\ phase = "startup" /\ eligible /\ phase' = "wait"
+         /\ UNCHANGED <<eligible, jobs, caller, reply, view, installed, ready, restarted>>
+\* code: src-tauri/src/updates.rs:79
+Timer == /\ phase = "wait" /\ phase' = "check" /\ jobs' = jobs \cup {"timer"}
+         /\ UNCHANGED <<eligible, caller, reply, view, installed, ready, restarted>>
+CanAsk == ~caller /\ reply = "none" /\ view # "ready"
+\* code: src-tauri/src/updates.rs:59
+Manual == /\ phase = "wait" /\ CanAsk /\ phase' = "check"
+          /\ jobs' = jobs \cup {"manual"} /\ caller' = TRUE /\ view' = "checking"
+          /\ UNCHANGED <<eligible, reply, installed, ready, restarted>>
+\* code: src-tauri/src/updates.rs:67
+Join == /\ Active /\ CanAsk /\ caller' = TRUE /\ view' = "checking"
+        /\ UNCHANGED <<eligible, phase, jobs, reply, installed, ready, restarted>>
+\* code: src-tauri/src/updates.rs:165
+Found == /\ phase = "check" /\ phase' = "download"
+         /\ UNCHANGED <<eligible, jobs, caller, reply, view, installed, ready, restarted>>
+
+\* Under the phase lock, retain a successful install and take the callers.
+\* Each caller owns a channel; its reply survives the start of another attempt.
+Finish(result) ==
+    /\ phase' = IF result = "ready" THEN "done" ELSE "wait"
+    /\ ready' = (result = "ready") /\ jobs' = {} /\ caller' = FALSE
+    /\ reply' = IF caller THEN result ELSE reply
+    /\ UNCHANGED <<eligible, view, installed, restarted>>
+
+\* code: src-tauri/src/updates.rs:161
+NoUpdate == phase = "check" /\ Finish("current")
+\* code: src-tauri/src/updates.rs:121
+Fail == phase \in {"check", "download"} /\ Finish("failed")
+\* The download, signature check and speech-protected install all succeeded.
+\* code: src-tauri/src/updates.rs:169
+Install == /\ phase = "download" /\ phase' = "publish" /\ installed' = TRUE
+           /\ UNCHANGED <<eligible, jobs, caller, reply, view, ready, restarted>>
 \* code: src-tauri/src/updates.rs:93
-\* words: A late status request reads the retained version without clearing it.
-LateStatus == /\ ready /\ history' = history \cup {"status"} /\ UNCHANGED <<phase, ready, installed>>
+Publish == phase = "publish" /\ Finish("ready")
 
-\* words: One event from the native updater lifecycle may advance the state.
-Next == Disable \/ Start \/ Check \/ NoUpdate \/ Fail \/ Found \/ Install \/ Publish \/ LateStatus
-\* words: Start in the initial state, then take modeled steps or leave the state unchanged.
+\* The event, late status or a check after installation reads the same retained version.
+\* code: ui/src/features/update/release.ts:21
+Observe == /\ ready /\ view' = "ready"
+           /\ UNCHANGED <<eligible, phase, jobs, caller, reply, installed, ready, restarted>>
+\* code: ui/src/features/update/release.ts:34
+Receive == /\ reply # "none" /\ reply' = "none"
+           /\ view' = IF view = "checking" THEN reply ELSE view
+           /\ UNCHANGED <<eligible, phase, jobs, caller, installed, ready, restarted>>
+\* The independent audio and draft holds can delay this step (SpeechUpdateHold).
+\* code: src-tauri/src/updates.rs:210
+Restart == /\ view = "ready" /\ ready /\ restarted' = TRUE
+           /\ UNCHANGED <<eligible, phase, jobs, caller, reply, view, installed, ready>>
+
+Next == Disable \/ Start \/ Timer \/ Manual \/ Join \/ Found \/ NoUpdate
+        \/ Fail \/ Install \/ Publish \/ Observe \/ Receive \/ Restart
 Spec == Init /\ [][Next]_vars
-\* words: A ready version requires a finished installation and no further checks.
-ReadyOnlyInstalled == ready => installed /\ phase = "done"
-\* words: After successful installation the worker can only publish or remain done.
-NoRepeatedInstall == installed => phase \in {"publish", "done"}
-\* words: The publish and done phases can only be reached from a successful installation.
-InstalledBeforePublish == phase \in {"publish", "done"} => installed
-\* words: The safety rules together are strong enough to hold across each individual step.
-Inv == TypeOK /\ ReadyOnlyInstalled /\ NoRepeatedInstall /\ InstalledBeforePublish
+TypeOK == /\ eligible \in BOOLEAN /\ installed \in BOOLEAN /\ ready \in BOOLEAN
+          /\ restarted \in BOOLEAN /\ caller \in BOOLEAN
+          /\ phase \in {"startup", "disabled", "wait", "check", "download", "publish", "done"}
+          /\ reply \in {"none", "current", "failed", "ready"}
+          /\ view \in {"idle", "checking", "current", "failed", "ready"}
+ReleaseOnly == ~eligible => phase \in {"startup", "disabled"}
+OneWorker == IF Active THEN jobs \in {{"manual"}, {"timer"}} ELSE jobs = {}
+SharedAttempt == caller => Active /\ reply = "none" /\ view = "checking"
+ReadyOnlyInstalled == ready <=> phase = "done"
+NoRepeatedInstall == installed <=> phase \in {"publish", "done"}
+RetainReady == (view = "ready" \/ reply = "ready" \/ restarted) => ready
+Inv == TypeOK /\ ReleaseOnly /\ OneWorker /\ SharedAttempt /\ ReadyOnlyInstalled
+       /\ NoRepeatedInstall /\ RetainReady
 
-\* words: The initial updater state satisfies all safety rules.
 THEOREM Initial == Init => Inv
-BY DEF Init, Inv, TypeOK, ReadyOnlyInstalled, NoRepeatedInstall, InstalledBeforePublish
+BY DEF Init, Inv, TypeOK, ReleaseOnly, OneWorker, Active, SharedAttempt,
+       ReadyOnlyInstalled, NoRepeatedInstall, RetainReady
 
-\* words: Each updater action, including a step with no change, preserves the safety rules.
 THEOREM Preserve == Inv /\ [Next]_vars => Inv'
-BY DEF Inv, TypeOK, ReadyOnlyInstalled, NoRepeatedInstall, InstalledBeforePublish,
-       Next, vars, Disable, Start, Check, NoUpdate, Fail, Found, Install, Publish, LateStatus
+<1> SUFFICES ASSUME Inv, [Next]_vars PROVE Inv'
+  OBVIOUS
+<1> USE DEF Inv, TypeOK, ReleaseOnly, OneWorker, Active, SharedAttempt,
+            ReadyOnlyInstalled, NoRepeatedInstall, RetainReady
+<1>1. CASE Disable
+  BY <1>1 DEF Disable
+<1>2. CASE Start
+  BY <1>2 DEF Start
+<1>3. CASE Timer
+  BY <1>3 DEF Timer
+<1>4. CASE Manual
+  BY <1>4 DEF Manual, CanAsk
+<1>5. CASE Join
+  BY <1>5 DEF Join, CanAsk
+<1>6. CASE Found
+  BY <1>6 DEF Found
+<1>7. CASE NoUpdate
+  BY <1>7 DEF NoUpdate, Finish
+<1>8. CASE Fail
+  BY <1>8 DEF Fail, Finish
+<1>9. CASE Install
+  BY <1>9 DEF Install
+<1>10. CASE Publish
+  BY <1>10 DEF Publish, Finish
+<1>11. CASE Observe
+  BY <1>11 DEF Observe
+<1>12. CASE Receive
+  BY <1>12 DEF Receive
+<1>13. CASE Restart
+  BY <1>13 DEF Restart
+<1>14. CASE UNCHANGED vars
+  BY <1>14 DEF vars
+<1> QED BY <1>1, <1>2, <1>3, <1>4, <1>5, <1>6, <1>7, <1>8, <1>9,
+           <1>10, <1>11, <1>12, <1>13, <1>14 DEF Next
 
-\* words: Every behavior of the model preserves the updater safety rules.
 THEOREM Safety == Spec => []Inv
 BY PTL, Initial, Preserve DEF Spec
 ====

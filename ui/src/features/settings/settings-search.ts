@@ -12,6 +12,7 @@ export interface SettingsLiveValues {
   readonly themes?: readonly string[]
   readonly pets?: readonly string[]
   readonly toolColors?: readonly string[]
+  readonly releaseUpdates?: boolean
 }
 
 export interface SettingsSearchResult {
@@ -59,6 +60,8 @@ const SUMMARY_WEIGHTS = { exact: 40, prefix: 35, wordStart: 30, contains: 15 }
 function liveStringsForBlock(blockId: SettingsBlockId, live?: SettingsLiveValues): readonly string[] {
   if (!live) return []
   switch (blockId) {
+    case 'setup':
+      return live.releaseUpdates ? ['Check for Updates', 'Hobkin updates'] : []
     case 'models':
       return live.models ?? []
     case 'subscriptions':

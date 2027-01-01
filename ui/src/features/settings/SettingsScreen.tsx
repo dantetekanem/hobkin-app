@@ -58,6 +58,7 @@ import { useSettingsScrollSpy } from './use-scroll-spy.ts'
 import { spring } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import { useSettingsFileStatus } from './file-status.ts'
+import { useReleaseUpdate } from '@/features/update/release.ts'
 import { AboutLine } from './AboutLine.tsx'
 import { NotificationsLine } from '@/features/notifications/NotificationsLine.tsx'
 import { NerdStats } from './NerdStats.tsx'
@@ -110,6 +111,7 @@ export function SettingsScreen() {
   const keptThemes = useHost((state) => state.themes)
   const customPets = useSettings((state) => state.customPets)
   const toolColors = useSettings((state) => state.toolColors)
+  const releaseUpdates = useReleaseUpdate((update) => update.state !== 'disabled')
 
   const liveValues = useMemo(
     () => ({
@@ -121,8 +123,9 @@ export function SettingsScreen() {
       themes: (keptThemes?.themes ?? []).map((t) => t.name).filter((name): name is string => Boolean(name)),
       pets: customPets.map((p) => p.name),
       toolColors: Object.keys(toolColors),
+      releaseUpdates,
     }),
-    [tierConfig, providers, keptThemes, customPets, toolColors],
+    [tierConfig, providers, keptThemes, customPets, toolColors, releaseUpdates],
   )
 
   const search = useMemo(() => searchSettings(query, liveValues), [query, liveValues])

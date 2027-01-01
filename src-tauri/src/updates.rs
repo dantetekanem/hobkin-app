@@ -1,104 +1,274 @@
-//! Updates for a release build, through tauri-plugin-updater. Hobkin looks for a newer version shortly after it opens
-//! and every six hours, downloads and installs one it finds, and tells the window, which offers to restart into it. A
-//! development build never looks: the updater's settings are only in the release configuration
-//! (scripts/package/tauri.release.conf.json). The updater is driven from here only, so no capability grants the window
-//! any of its commands.
+//! A release has one updater worker. The timer and Settings both use it, never two
+//! simultaneous downloads. Only the main webview may ask; it gets no plugin capabilities.
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
+use tauri::async_runtime::{channel, Receiver, Sender};
 use tauri::{AppHandle, Emitter, EventTarget, Manager, Runtime, Webview};
 use tauri_plugin_updater::UpdaterExt;
 
 use crate::browser::{from_main, MAIN};
 
-/// Sent to the main window's webview once an update is installed, with its version.
-const READY: &str = "update-ready";
-/// The first look waits a little, so it never competes with the host starting.
 const FIRST_LOOK: Duration = Duration::from_secs(15);
 const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+const DISABLED: &str = "This build does not use release updates.";
+type Answer = Result<Option<String>, String>;
 
-/// The version installed and waiting for a restart, once there is one.
 #[derive(Default)]
-pub struct Ready(Mutex<Option<String>>);
+enum Phase {
+    #[default]
+    Disabled,
+    Waiting,
+    // Each manual caller gets the result of this attempt, even if the next one starts immediately.
+    Checking(Vec<Sender<Answer>>),
+    Ready(String),
+}
 
-impl Ready {
-    fn version(&self) -> std::sync::MutexGuard<'_, Option<String>> {
+#[derive(Default)]
+pub struct Updates(Mutex<Phase>, Condvar);
+
+impl Updates {
+    fn phase(&self) -> MutexGuard<'_, Phase> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn enable(&self) {
+        *self.phase() = Phase::Waiting;
+    }
+
+    fn status(&self) -> Answer {
+        match &*self.phase() {
+            Phase::Disabled => Err(DISABLED.into()),
+            Phase::Ready(version) => Ok(Some(version.clone())),
+            _ => Ok(None),
+        }
+    }
+
+    fn request(&self) -> Result<Receiver<Answer>, String> {
+        let (reply, receive) = channel(1);
+        let mut phase = self.phase();
+        match &mut *phase {
+            Phase::Disabled => return Err(DISABLED.into()),
+            Phase::Ready(version) => {
+                let _ = reply.try_send(Ok(Some(version.clone())));
+            }
+            Phase::Waiting => {
+                *phase = Phase::Checking(vec![reply]);
+                self.1.notify_one();
+            }
+            Phase::Checking(callers) => {
+                callers.retain(|sender| !sender.is_closed());
+                if callers.len() >= 8 {
+                    return Err("An update check is already in progress.".into());
+                }
+                callers.push(reply);
+            }
+        }
+        Ok(receive)
+    }
+
+    /// Only the worker calls this. A click can arrive before, during or after the wait.
+    fn begin(&self, delay: Duration) -> bool {
+        let deadline = SystemTime::now() + delay;
+        let mut phase = self.phase();
+        while matches!(*phase, Phase::Waiting) {
+            let Ok(left) = deadline.duration_since(SystemTime::now()) else {
+                *phase = Phase::Checking(Vec::new());
+                break;
+            };
+            // Revisit wall time after sleep: a Mac asleep for six hours should check soon after wake.
+            (phase, _) = self
+                .1
+                .wait_timeout(phase, left.min(Duration::from_secs(60)))
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        matches!(*phase, Phase::Checking(_))
+    }
+
+    fn finish(&self, result: &Answer) {
+        let next = match result {
+            Ok(Some(version)) => Phase::Ready(version.clone()),
+            _ => Phase::Waiting,
+        };
+        let previous = std::mem::replace(&mut *self.phase(), next);
+        if let Phase::Checking(callers) = previous {
+            for reply in callers {
+                let _ = reply.try_send(result.clone());
+            }
+        }
     }
 }
 
-/// Starts looking for updates, in a release build that has the updater's settings. Nothing the updater does can stop
-/// the app: a failure is written to updates.log, and the next look tries again.
 pub fn start(app: &AppHandle) {
-    if cfg!(debug_assertions) {
-        return;
-    }
-    // A release built without the release configuration has no updater settings, and the plugin would refuse them.
-    if !app.config().plugins.0.contains_key("updater") {
-        note(app, "No updater settings in this build, so it never looks for updates.");
+    // Development and QA builds never start the plugin or accept manual checks.
+    if cfg!(debug_assertions) || !app.config().plugins.0.contains_key("updater") {
         return;
     }
     if let Err(error) = app.plugin(tauri_plugin_updater::Builder::new().build()) {
         note(app, &format!("The updater could not start: {error}"));
         return;
     }
+    app.state::<Updates>().enable();
     let app = app.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(FIRST_LOOK);
-        loop {
-            match tauri::async_runtime::block_on(look(&app)) {
-                // Once one is installed, there is nothing newer to look for until the app restarts into it.
-                Ok(Some(version)) => return ready(&app, version),
+        let updates = app.state::<Updates>();
+        let mut delay = FIRST_LOOK;
+        while updates.begin(delay) {
+            let result = tauri::async_runtime::block_on(look(&app));
+            updates.finish(&result);
+            match result {
+                Ok(Some(version)) => {
+                    note(
+                        &app,
+                        &format!("Version {version} is installed and opens with the next restart."),
+                    );
+                    let _ = app.emit_to(
+                        EventTarget::webview(MAIN),
+                        "update-ready",
+                        serde_json::json!({ "version": version }),
+                    );
+                    return;
+                }
                 Ok(None) => {}
-                Err(error) => note(&app, &format!("Looking for an update failed: {error}")),
+                Err(message) => note(&app, &message),
             }
-            // The clock on the wall, not the time awake: a Mac that slept through the six hours looks soon after it wakes.
-            let next = SystemTime::now() + EVERY;
-            while SystemTime::now() < next {
-                std::thread::sleep(Duration::from_secs(60));
-            }
+            delay = EVERY;
         }
     });
 }
 
-/// Looks once, and installs what it finds. The version installed, or nothing when this one is the newest.
-async fn look(app: &AppHandle) -> tauri_plugin_updater::Result<Option<String>> {
-    let Some(update) = app.updater()?.check().await? else { return Ok(None) };
-    let bytes = update.download(|_, _| {}, || {}).await?;
-    app.state::<crate::speech_updates::SpeechUpdates>().install(|| update.install(bytes))?;
+/// A missing feed or bad signature is never reported as "up to date". Keep URLs and
+/// provider error text out of the window and the log.
+fn check_error(error: tauri_plugin_updater::Error) -> &'static str {
+    match error {
+        tauri_plugin_updater::Error::ReleaseNotFound => {
+            "The update feed is unavailable. Try again later."
+        }
+        _ => "Hobkin couldn’t check for updates. Try again later.",
+    }
+}
+
+async fn look(app: &AppHandle) -> Answer {
+    let updater = app
+        .updater_builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|_| "Hobkin couldn’t start the updater.")?;
+    let Some(mut update) = updater.check().await.map_err(check_error)? else {
+        return Ok(None);
+    };
+    update.timeout = Some(Duration::from_secs(15 * 60));
+    let bytes = update
+        .download(|_, _| {}, || {})
+        .await
+        .map_err(|_| "Hobkin couldn’t download or verify the update.")?;
+    app.state::<crate::speech_updates::SpeechUpdates>()
+        .install(|| update.install(bytes))
+        .map_err(|_| "Hobkin couldn’t install the update. Make sure it’s in Applications.")?;
     Ok(Some(update.version))
 }
 
-fn ready(app: &AppHandle, version: String) {
-    note(app, &format!("Version {version} is installed and opens with the next restart."));
-    *app.state::<Ready>().version() = Some(version.clone());
-    let _ = app.emit_to(EventTarget::webview(MAIN), READY, serde_json::json!({ "version": version }));
-}
-
-/// Writes one line to updates.log in the app's log folder, where the updater's failures go.
 fn note(app: &AppHandle, line: &str) {
-    let Ok(dir) = app.path().app_log_dir() else { return };
+    let Ok(dir) = app.path().app_log_dir() else {
+        return;
+    };
     let _ = fs::create_dir_all(&dir);
-    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(dir.join("updates.log")) {
+    if let Ok(mut file) = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("updates.log"))
+    {
         let _ = writeln!(file, "{line}");
     }
 }
 
-/// The version installed and waiting for a restart, or nothing: for a window that loads after `update-ready` was sent.
+/// Read-only, including when a window loads after the ready event.
 #[tauri::command]
-pub fn update_status<R: Runtime>(app: AppHandle<R>, webview: Webview<R>) -> Result<Option<String>, String> {
+pub fn update_status<R: Runtime>(app: AppHandle<R>, webview: Webview<R>) -> Answer {
     from_main(&webview)?;
-    Ok(app.state::<Ready>().version().clone())
+    app.state::<Updates>().status()
 }
 
-/// Restarts the app into the version installed. It quits the way any quit does first, so the host is stopped.
+#[tauri::command]
+pub async fn update_check<R: Runtime>(app: AppHandle<R>, webview: Webview<R>) -> Answer {
+    from_main(&webview)?;
+    let mut reply = app.state::<Updates>().request()?;
+    reply.recv().await.ok_or("The update check stopped.")?
+}
+
 #[tauri::command]
 pub fn update_restart<R: Runtime>(app: AppHandle<R>, webview: Webview<R>) -> Result<(), String> {
     from_main(&webview)?;
-    app.state::<crate::speech_updates::SpeechUpdates>().reserve_restart()?;
+    app.state::<Updates>()
+        .status()?
+        .ok_or("No update is ready.")?;
+    app.state::<crate::speech_updates::SpeechUpdates>()
+        .reserve_restart()?;
     app.request_restart();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_feed_is_reported_separately_from_a_successful_check() {
+        use tauri_plugin_updater::Error;
+        assert!(check_error(Error::ReleaseNotFound).contains("update feed"));
+        assert!(!check_error(Error::Network("private details".into())).contains("private"));
+    }
+
+    #[test]
+    fn unconfigured_builds_cannot_check_or_restart() {
+        let updates = Updates::default();
+        assert!(updates.status().is_err());
+        assert!(updates.request().is_err());
+        assert!(!updates.begin(Duration::ZERO));
+    }
+
+    #[test]
+    fn manual_requests_wake_the_worker_and_share_one_result_with_the_timer() {
+        let updates = Updates::default();
+        updates.enable();
+        let mut early = updates.request().unwrap();
+        assert!(updates.begin(Duration::from_secs(1))); // the click preceded the worker's wait
+        let mut also = updates.request().unwrap();
+        assert_eq!(updates.status(), Ok(None));
+        updates.finish(&Ok(None));
+        assert_eq!(early.try_recv(), Ok(Ok(None)));
+        assert_eq!(also.try_recv(), Ok(Ok(None)));
+
+        assert!(updates.begin(Duration::ZERO)); // a scheduled check already started
+        let mut joined = updates.request().unwrap();
+        let failure = Err("offline".to_string());
+        updates.finish(&failure);
+        assert_eq!(joined.try_recv(), Ok(failure));
+        assert_eq!(updates.status(), Ok(None));
+
+        let mut retry = updates.request().unwrap();
+        assert!(updates.begin(Duration::from_secs(1)));
+        let installed = Ok(Some("1.2.3".to_string()));
+        updates.finish(&installed);
+        assert_eq!(retry.try_recv(), Ok(installed.clone()));
+        assert_eq!(updates.status(), installed);
+        assert_eq!(updates.request().unwrap().try_recv(), Ok(installed));
+        assert!(!updates.begin(Duration::ZERO));
+    }
+
+    #[test]
+    fn a_dropped_window_never_holds_up_the_install_or_the_next_check() {
+        let updates = Updates::default();
+        updates.enable();
+        assert!(updates.begin(Duration::ZERO));
+        for _ in 0..32 {
+            drop(updates.request().unwrap());
+        }
+        let mut current = updates.request().unwrap();
+        updates.finish(&Ok(None));
+        assert_eq!(current.try_recv(), Ok(Ok(None)));
+    }
 }

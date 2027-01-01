@@ -174,7 +174,9 @@ export function createUpdateWindowDriver(deps: UpdateWindowDeps) {
           ? 'Not performed: no provider was contacted. The current source notice can be opened to use its Update action yourself.'
           : deps.source === 'packaged' && deps.notice()?.source === 'packaged'
             ? 'Not performed: no provider was contacted. A packaged ready notice is available; it is not a provider check.'
-            : 'Not performed: no provider was contacted. No current update notice is known; Hobkin checks on its own schedule.' }
+            : deps.source === 'packaged'
+              ? 'Not performed: no provider was contacted. In a release build, use Settings › Privacy & System › Check for Updates.'
+              : 'Not performed: no provider was contacted. No current update notice is known; Hobkin checks on its own schedule.' }
     }
     if (action.op === 'restart') {
       const status = await readStatus(mayAct)

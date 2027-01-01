@@ -18,7 +18,7 @@ function ed25519Key(raw: Buffer) {
 }
 
 /** Why the archive would be refused with this signature and key, or nothing when an installed app would accept it. */
-export function updaterSignatureProblems(archive: Uint8Array, signature: string, publicKey: string): string[] {
+export function updaterSignatureProblems(archive: Uint8Array, signature: string, publicKey: string, version?: string): string[] {
   const [keyLine] = dataLines(decoded(publicKey))
   const key = Buffer.from(keyLine ?? '', 'base64')
   if (key.length !== 42 || key.subarray(0, 2).toString() !== 'Ed') return ['the public key in the release config is not a minisign key']
@@ -38,6 +38,10 @@ export function updaterSignatureProblems(archive: Uint8Array, signature: string,
   const trusted = Buffer.from(trustedLine.slice('trusted comment: '.length))
   if (!verify(null, Buffer.concat([signed.subarray(10), trusted]), publicKeyObject, Buffer.from(globalLine, 'base64'))) {
     problems.push("the signature's trusted comment does not match it")
+  } else if (version !== undefined) {
+    // Tauri puts tab-separated fields in the signed comment. Check the same field as the Mac updater.
+    const field = trusted.toString('utf8').split('\t').find((part) => part.startsWith('version:'))
+    if (field?.slice('version:'.length).replace(/^v/, '') !== version) problems.push(`the archive was not signed for version ${version}`)
   }
   return problems
 }

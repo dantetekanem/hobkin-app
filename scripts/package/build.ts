@@ -210,7 +210,7 @@ function checkSignatures(app: string, identity: string): void {
 function checkUpdaterArchive(bundle: Bundle, source: string, stapled: boolean): void {
   console.log('\n== updater archive')
   const config = JSON.parse(readFileSync(join(source, 'scripts', 'package', 'tauri.release.conf.json'), 'utf8')) as { plugins: { updater: { pubkey: string } } }
-  const problems = updaterSignatureProblems(readFileSync(bundle.archive), readFileSync(bundle.signature, 'utf8'), config.plugins.updater.pubkey)
+  const problems = updaterSignatureProblems(readFileSync(bundle.archive), readFileSync(bundle.signature, 'utf8'), config.plugins.updater.pubkey, bundle.version)
   const unpacked = mkdtempSync(join(tmpdir(), 'hobkin-archive-'))
   try {
     run('tar', '/usr/bin/tar', ['-xzf', bundle.archive, '-C', unpacked])
@@ -368,13 +368,17 @@ export function qaEnvironment(work: string, parent: NodeJS.ProcessEnv = process.
 type BuildMode = { kind: 'qa' } | { kind: 'release'; signing: ReleaseSigning }
 
 export function tauriArguments(source: string, triple: string, kind: BuildMode['kind']): string[] {
-  const args = ['--bun', join(source, 'node_modules/@tauri-apps/cli/tauri.js'), 'build', '--config', 'scripts/package/tauri.release.conf.json']
-  if (kind === 'qa') {
-    args.push('--ci', '--config', JSON.stringify({ bundle: { createUpdaterArtifacts: false } }))
-  }
-  args.push('--target', triple)
-  if (kind === 'qa') args.push('--', '--offline', '--locked')
-  return args
+  const args = ['--bun', join(source, 'node_modules/@tauri-apps/cli/tauri.js'), 'build', '--config']
+  const file = 'scripts/package/tauri.release.conf.json'
+  if (kind === 'release') return [...args, file, '--target', triple]
+
+  // Disabling archive generation alone leaves the production feed embedded in the QA app.
+  // Take the pinned export's layout and resources, never its updater.
+  const qa: { bundle: { createUpdaterArtifacts: boolean }; plugins?: { updater?: unknown } } =
+    JSON.parse(readFileSync(join(source, file), 'utf8'))
+  delete qa.plugins?.updater
+  qa.bundle.createUpdaterArtifacts = false
+  return [...args, JSON.stringify(qa), '--ci', '--target', triple, '--', '--offline', '--locked']
 }
 
 /** Shared packaging ends at the signed app. The release caller alone can open, notarize or publish it. */
