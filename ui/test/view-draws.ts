@@ -76,7 +76,7 @@ class Node {
     return child
   }
   setAttribute(name: string, value: string) {
-    this.attributes[name] = value
+    this.attributes[name] = String(value)
   }
   removeAttribute(name: string) {
     delete this.attributes[name]
@@ -88,6 +88,8 @@ class Node {
     // Keep lists inside :not(...) together, e.g. the setup's text-input exceptions.
     return selector.split(/,(?![^()]*\))/).some(part => {
       part=part.trim()
+      const descendant = part.match(/^(\[[^\]]+\])\s+(\[[^\]]+\])$/)
+      if (descendant) return this.matches(descendant[2]!) && !!this.parentNode?.closest(descendant[1]!)
       const not = part.match(/:not\(([^()]+)\)/)
       if (not) return !this.matches(not[1]!) && this.matches(part.replace(not[0], '') || '*')
       if (part === '*') return true
@@ -113,7 +115,10 @@ class Node {
   clientHeight = 0
   value = ''
   files: File[] = []
-  focus() { (this.ownerDocument as { activeElement?: Node }).activeElement = this }
+  focus() {
+    if (this.disabled || this.closest('[inert]')) return
+    Object.assign(this.ownerDocument, { activeElement: this })
+  }
   getAttribute(name: string) { return this.attributes[name] ?? null }
   hasAttribute(name: string) { return Object.hasOwn(this.attributes, name) }
   getClientRects() { return this.isConnected ? [this.getBoundingClientRect()] : [] }
@@ -130,7 +135,7 @@ class Node {
     }
   }
   removeEventListener() {}
-  press(key: string) { this.bubble('keydown', key) }
+  press(key: string, detail: Partial<KeyboardEvent> = {}) { this.bubble('keydown', key, detail) }
   pointerDown() { this.bubble('pointerdown') }
   paste(files: File[]) { this.bubble('paste', undefined, { clipboardData: { files } }) }
   pick(files: File[]) { this.files = files; this.bubble('change') }
@@ -173,7 +178,8 @@ export async function mountView(tree: () => ReactNode, useDocument = false) {
   pageWindow.innerHeight ??= 768
   pageWindow.getComputedStyle ??= () => ({ visibility: 'visible', display: 'block', opacity: '1', overflowX: 'visible', overflowY: 'visible' })
   const page: Record<string, unknown> = { nodeType: 9, HTMLIFrameElement: pageWindow.HTMLIFrameElement, defaultView: pageWindow, addEventListener() {}, removeEventListener() {} }
-  page.createElement = (tag: string) => new Node(1, tag.toUpperCase(), page)
+  const createNode = (tag: string) => new Node(1, tag.toUpperCase(), page)
+  page.createElement = createNode
   page.createElementNS = (_space: string, tag: string) => new Node(1, tag, page)
   page.createTextNode = (text: string) => Object.assign(new Node(3, '#text', page), { nodeValue: text })
   const container = new Node(1, 'DIV', page)
@@ -197,6 +203,7 @@ export async function mountView(tree: () => ReactNode, useDocument = false) {
   return {
     container,
     body: page.body as Node,
+    createElement: createNode,
     /** Runs a change, such as a host message into the store, and lets React draw what it causes. */
     async change(run: () => void) {
       await act(async () => run())

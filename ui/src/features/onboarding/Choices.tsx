@@ -5,6 +5,7 @@ import { ease, spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import { lean, shadesFor, sizesFor } from './balance.ts'
 import type { Option } from './story.ts'
+import type { ChoiceSide } from './tale-keys.ts'
 import './story.css'
 
 /** The picture on each choice, by its value. A choice without one shows its words alone. */
@@ -24,8 +25,7 @@ const ICONS: Partial<Record<string, LucideIcon>> = {
   Later: Clock,
 }
 
-type Side = 'left' | 'right'
-const SIDES: readonly Side[] = ['left', 'right']
+const SIDES: readonly ChoiceSide[] = ['left', 'right']
 
 /** How long the picked bubble takes to fly into hobkin, in seconds, before the story goes on. */
 const PICK = 0.3
@@ -48,6 +48,8 @@ interface ChoicesProps {
   around: { x: number; y: number }
   /** How far each one sits from the middle. */
   apart: number
+  reached: ChoiceSide | null
+  onLeave: (side: ChoiceSide) => void
   onChoose: (value: string) => void
   /** Told the moment a bubble is picked, before its sound and its flight, for a choice that changes either. */
   onPicked?: (value: string) => void
@@ -59,19 +61,19 @@ interface ChoicesProps {
  * a little and the other gives up the same, on a spring, since the pointer never stops asking. The keyboard does
  * the same as it lands on one. The picked one flies into hobkin, and the other lets go.
  */
-export function Choices({ label, options, around, apart, onChoose, onPicked, still }: ChoicesProps) {
+export function Choices({ label, options, around, apart, reached, onLeave, onChoose, onPicked, still }: ChoicesProps) {
   const [picked, setPicked] = useState<string | null>(null)
   const middles = { left: { x: around.x - apart, y: around.y }, right: { x: around.x + apart, y: around.y } }
 
   // 1 leans to the left bubble, -1 to the right one. The sizes follow it on a spring that never overshoots much.
   const pull = useMotionValue(0)
   const eased = useSpring(pull, { stiffness: 300, damping: 30 })
-  const sizes: Record<Side, MotionValue<string>> = {
+  const sizes: Record<ChoiceSide, MotionValue<string>> = {
     left: useTransform(eased, (value) => `scale(${sizesFor(value)[0]})`),
     right: useTransform(eased, (value) => `scale(${sizesFor(value)[1]})`),
   }
   // The one leaned to also gets lighter, and the other darker.
-  const lights: Record<Side, MotionValue<string>> = {
+  const lights: Record<ChoiceSide, MotionValue<string>> = {
     left: useTransform(eased, (value) => `brightness(${shadesFor(value)[0]})`),
     right: useTransform(eased, (value) => `brightness(${shadesFor(value)[1]})`),
   }
@@ -79,6 +81,11 @@ export function Choices({ label, options, around, apart, onChoose, onPicked, sti
   useEffect(() => {
     // Held still, the bubbles keep their size.
     if (still) return
+    // A keyboard highlight wins over pointer drift until focus leaves this answer.
+    if (reached) {
+      pull.set(reached === 'left' ? 1 : -1)
+      return
+    }
     const onMove = (event: PointerEvent) => pull.set(lean({ x: event.clientX, y: event.clientY }, middles.left, middles.right))
     const rest = () => pull.set(0)
     addEventListener('pointermove', onMove)
@@ -87,8 +94,7 @@ export function Choices({ label, options, around, apart, onChoose, onPicked, sti
       removeEventListener('pointermove', onMove)
       document.documentElement.removeEventListener('pointerleave', rest)
     }
-    // The middles are numbers taken from these three.
-  }, [still, around.x, around.y, apart])
+  }, [still, reached, around.x, around.y, apart, pull])
 
   const choose = (value: string) => {
     if (picked !== null) return
@@ -134,12 +140,15 @@ export function Choices({ label, options, around, apart, onChoose, onPicked, sti
                 <motion.button
                   type="button"
                   data-setup-choice={option.value}
+                  data-setup-reached={reached === side && picked === null ? '' : undefined}
                   disabled={picked !== null}
                   style={{ transform: sizes[side], filter: lights[side] }}
                   onClick={() => choose(option.value)}
-                  // The keyboard landing on one leans to it, as the pointer nearing it does.
-                  onFocus={(event) => {
-                    if (!still && event.currentTarget.matches(':focus-visible')) pull.set(toward)
+                  onFocus={() => { if (!still) pull.set(toward) }}
+                  onBlur={event => {
+                    if (!event.relatedTarget || event.relatedTarget === document.body) return
+                    if (!still) pull.set(0)
+                    onLeave(side)
                   }}
                   className={cn('tale-glassy tale-glass tale-orb grid place-items-center rounded-full font-heading text-[16px] font-semibold tracking-[-0.01em] text-foreground outline-none', ORB_SIZE)}
                 >

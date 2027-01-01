@@ -238,7 +238,13 @@
   transition: opacity 200ms ease;
   pointer-events: none;
 }
-.tale-orb:focus-visible::after { opacity: 1; }
+.tale-orb:focus-visible::after,
+.tale-orb[data-setup-reached]::after { opacity: 1; }
+/* Keyboard selection stays distinct from hover, even without motion or a native focus ring. */
+.tale-orb[data-setup-reached] {
+  outline: 3px solid var(--hb-focus);
+  outline-offset: 4px;
+}
 .tale-orb-face { transition: transform 160ms var(--ease-out); }
 .tale-orb:active .tale-orb-face { transform: scale(0.95); }
 @media (hover: hover) and (pointer: fine) {

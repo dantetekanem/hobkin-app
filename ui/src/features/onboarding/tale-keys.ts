@@ -14,6 +14,15 @@ export interface TalePress {
   shift?: boolean
 }
 
+/** Accept AppKit's arrow characters and physical key codes as well as the standard DOM names. */
+export function setupKey({ key, code }: Pick<KeyboardEvent, 'key' | 'code'>): string {
+  if (key === '\uF702' || key === 'Left') return 'ArrowLeft'
+  if (key === '\uF703' || key === 'Right') return 'ArrowRight'
+  return (!key || key === 'Unidentified') && (code === 'ArrowLeft' || code === 'ArrowRight') ? code : key
+}
+
+export type ChoiceSide = 'left' | 'right'
+
 /** What the control that has the keyboard does with keys itself, and what the story is doing. */
 export interface TaleKeyContext {
   /** A text field: Enter sends it, Space is typed, and Left and Right move the caret. */
@@ -24,13 +33,15 @@ export interface TaleKeyContext {
   asking: Ask['kind'] | null
   /** A panel or follow-up has exactly two options, like the story's two bubbles. */
   paired?: boolean
+  /** An arrow highlighted an answer on this exact question and the keyboard still belongs to it. */
+  reached?: boolean
   /** A sign-in is under way. Escape stops it before it goes back. */
   signingIn: boolean
   /** An install is running. It cannot be gone back from. */
   busy: boolean
 }
 
-export type TaleKey = { do: 'on' } | { do: 'back' } | { do: 'cancel-signin' } | { do: 'reach'; side: 'left' | 'right' }
+export type TaleKey = { do: 'on' } | { do: 'back' } | { do: 'cancel-signin' } | { do: 'reach'; side: ChoiceSide } | { do: 'confirm' }
 
 /** What the story does for a key, or null when the key is the control's own, or nobody's. */
 export function resolveTaleKey(press: TalePress, context: TaleKeyContext): TaleKey | null {
@@ -42,7 +53,9 @@ export function resolveTaleKey(press: TalePress, context: TaleKeyContext): TaleK
   switch (press.key) {
     case 'Enter':
     case ' ':
-      return press.shift || context.typing || context.pressable ? null : { do: 'on' }
+      if (press.shift || context.typing) return null
+      if (context.asking === 'choice' && context.reached) return { do: 'confirm' }
+      return context.pressable ? null : { do: 'on' }
     case 'Escape':
       if (context.signingIn) return { do: 'cancel-signin' }
       return context.busy ? null : { do: 'back' }

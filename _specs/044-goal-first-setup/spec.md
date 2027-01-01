@@ -92,7 +92,7 @@ This takes over the questions half of `025-onboarding` on the user's word of 202
 - A kept card shows a mark and a lit edge. A dropped card dims, with Undo. A card left alone is neither written nor turned down.
 - At most five cards are kept across all goals. A sixth Keep does nothing, and the card says why in one line. Every run spends the subscription, and the guide already says two or three are enough to start (`hobkin/src/prompts/setup.md:55`).
 - "More for this goal" adds the goal's other templates as cards after the starters.
-- Done goes on at any time, with "2 of 5 kept" beside it. Left and Right move between cards, Tab moves through a card's buttons, and Enter presses one. Escape goes back to the goal's question until the writing message has gone. While the cards are up, the story leaves Escape, Left and Right to them.
+- Done goes on at any time, with "2 of 5 kept" beside it. Left and Right move to the same button on the next or previous card. The row moves only as far as it needs to, and the keyboard goes to that button once the card is no longer inert, without waiting for the slide or fade. Opening More puts the keyboard on the first added card's Keep. Tab moves through a card's buttons, and Enter presses one. Left and Right still move the caret in a Change field. Escape closes Change first, then goes back to the goal's question until the writing message has gone. While the cards are up, the story leaves Escape, Left and Right to them.
 - With Movement still, the cards fade in and out and Change swaps the rows without travel.
 - In a browser tab on sample data, the cards are made-up ones from `ui/src/features/onboarding/sample-cards.ts`, and nothing is saved or sent.
 
@@ -158,6 +158,7 @@ This takes over the questions half of `025-onboarding` on the user's word of 202
 ## Formal model checkpoint
 
 - [GoalCardMarks](../tla/setup/GoalCardMarks.tla) and [TLC configuration](../tla/setup/GoalCardMarks.cfg): A7 marking only, six distinct available cards, initially empty. `Keep` and `Drop` model the real card reducers; `Exclusive` and `Capacity` are TLC invariants. TLAPS obligations cover initialization, exclusivity and capacity preservation within the six-card universe; TLC additionally checks `CountBound` directly. Card edits, restored picks, keyboard interaction and visuals are outside this model.
+- [CardNavigation](../tla/setup/CardNavigation.tla) and [TLC configuration](../tla/setup/CardNavigation.cfg): A7 carousel focus only, with three starters, one More card, and one or two cards in view. TLC checks that the row commits the requested card in view before the focus handoff, that the handoff takes the requested button, and that a settled row has focus on a card in view. Strict TLAPS proves the model's state invariants. Pointer scrolling, Change fields and actual browser focus and animation are outside this model.
 - Shared setup persistence and question boundaries with 025 and 022, routine creation and care with 010, and report/action boundaries with 012 remain unproved. Other acceptance criteria remain open; visual A8 and empirical agent behavior require separate evidence.
 
 ## Acceptance
@@ -204,7 +205,7 @@ This takes over the questions half of `025-onboarding` on the user's word of 202
 - A4. `ui/test/onboarding-story.test.ts` › "each picked goal asks its own question in the goals' order, and none or no account offers no routines"
 - A5. `hobkin/test/cli-routine-templates.test.mjs` › "each goal offers its starters, a template shows once under the first picked goal it starts, and the rest are more"
 - A6. `ui/test/onboarding-cards.test.ts` › "a card has the parts its template gives, in order"; the rows as drawn: check: the still renders of A8.
-- A7. `ui/test/onboarding-cards.test.ts` › "a card is kept, changed or dropped, at most five are kept, and one left alone is neither written nor turned down"; by mouse and keyboard: check: walk the cards in a browser tab on sample data. Not seen.
+- A7. `ui/test/onboarding-cards.test.ts` › "a card is kept, changed or dropped, at most five are kept, and one left alone is neither written nor turned down". `ui/test/onboarding-card-keys.test.ts` mounts the cards and checks forward and back focus in narrow and wide rows, Change and Escape, WebKit key values, and More. A mouse and keyboard walk in a browser tab on sample data has not been seen.
 - A8. check: still renders of the cards screen, without a browser (the app's built CSS and a server render), at 1440 by 900 and 900 by 600, in light and dark, with a card in Change, a kept one and a dropped one, and the same with Movement still. Not seen.
 - A9. `host/test/setup-watchers.test.ts` › "setup.watchers lists each goal's starters and more with their parts, the user's own winning, and hobkin may run it"
 - A10. `hobkin/test/cli-routine-templates.test.mjs` › "every shipped template names its goals, its bar, what it gives and what closes an item, and every starter names its goal" and "a template of the user's own with only a group reads under the goal its group maps to"

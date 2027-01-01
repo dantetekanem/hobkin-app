@@ -1,5 +1,5 @@
 import { AnimatePresence, MotionConfig, motion, type Transition } from 'motion/react'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type RefObject } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type RefObject } from 'react'
 import { focusInput } from '@/app/keys.ts'
 import { bindSetupControls, cleanSetupInput } from '@/app/setup-controls-window.ts'
 import type { SetupControlsReceipt } from 'hobkin/src/cli/setup-controls-contract.mjs'
@@ -45,7 +45,7 @@ import { endedAs, markSetupEnded, tourFollows } from './first-run.ts'
 import { useSetup } from './store.ts'
 import { keepUsage, usageAnswer } from './usage-ask.ts'
 import { useProofTools } from './use-proof-tools.ts'
-import { resolveTaleKey, type TaleKey, type TaleKeyContext } from './tale-keys.ts'
+import { resolveTaleKey, setupKey, type ChoiceSide, type TaleKey, type TaleKeyContext } from './tale-keys.ts'
 import { WORLD_TIMES, World, type WorldPhase } from './World.tsx'
 import { LAYER, arrivalFor, cardsStage, stageFor, type Arrival } from './world-geometry.ts'
 
@@ -148,6 +148,18 @@ function optionPair(dialog: HTMLElement, target: Element, kind: Ask['kind'] | un
   const buttons = row?.querySelectorAll('button')
   if (buttons?.length !== 2) return null
   return { left: buttons[0]!, right: buttons[1]! }
+}
+
+const DIALOGS = '[role="dialog"], [role="alertdialog"], dialog[open], [role="menu"]'
+const COVERED = '[inert], [data-base-ui-inert], [aria-hidden="true"], [hidden], [data-ending-style]'
+
+/** A field disappearing can leave the next key on the page before focus is restored. */
+function setupOwnsKey(dialog: HTMLElement, target: Element): boolean {
+  if (dialog.closest(COVERED)) return false
+  if (target !== document.body) return target.closest(DIALOGS) === dialog
+  if (document.activeElement && document.activeElement !== target) return false
+  return ![...document.body.querySelectorAll(DIALOGS)].some(other =>
+    other !== dialog && !other.closest(COVERED) && other.getClientRects().length > 0)
 }
 
 /** A click on a control is the control's. A click anywhere else goes on with the story. */
@@ -646,6 +658,11 @@ export function Storyteller() {
   const [said, sayAll] = useSaid(bubble, line, talking, still)
   // The question comes with the last bubble, once that bubble is said.
   const asking: Ask | null = talking && !leaving && lastLine && said ? (beat.ask ?? null) : null
+  // An arrow belongs to this visit to this question, even if button focus fails or the next question
+  // reuses both option values. Going back creates a new tale, with no answer highlighted.
+  const [cursor, setCursor] = useState<{ question: Tale; side: ChoiceSide } | null>(null)
+  const reached = cursor?.question === tale && asking?.kind === 'choice' ? cursor.side : null
+
   // A removed button or an outgoing text field can still own the keyboard when the next pair appears.
   // Start on the dialog, not an answer: Enter must never opt in on arrival.
   useLayoutEffect(() => {
@@ -1014,34 +1031,55 @@ export function Storyteller() {
         return back()
       case 'cancel-signin':
         return void runCommand('signin.cancel').catch(() => {})
-      case 'reach':
-        return pair?.[action.side].focus({ preventScroll: true })
+      case 'reach': {
+        const button = pair?.[action.side]
+        if (!button || button.disabled) return
+        button.focus({ preventScroll: true })
+        if (asking?.kind === 'choice') setCursor({ question: tale, side: action.side })
+        return
+      }
+      case 'confirm':
+        // Use the same disabled check, sound, animation and single answer as a pointer press.
+        if (reached) pair?.[reached].click()
+        return
     }
   }
 
-  // Read before anything inside the setup sees the key, so a control that owns a key is told apart here, not by luck.
-  const onKeyDownCapture = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+  // The setup is a portal on the body. Listen there, not just inside the dialog: a lost first arrow
+  // cannot be recovered by moving focus back on the next animation frame.
+  const keyDown = useEffectEvent((event: KeyboardEvent) => {
+    const dialog = root.current
+    const target = event.target
+    if (!dialog || event.defaultPrevented || event.isComposing || !(target instanceof Element) || !currentStep()) return
+    if (!setupOwnsKey(dialog, target)) return
     wakeCharacter()
-    if (event.nativeEvent.isComposing || !(event.target instanceof Element)) return
-
     const press = {
-      key: event.key,
+      key: setupKey(event),
       meta: event.metaKey,
       ctrl: event.ctrlKey,
       alt: event.altKey,
       shift: event.shiftKey,
     }
-    const control = controlOf(event.target)
+    if (press.key === 'Tab' && reached) setCursor(null)
+    const control = controlOf(target)
     const sideways = press.key === 'ArrowLeft' || press.key === 'ArrowRight'
+    const confirm = reached !== null && (press.key === 'Enter' || press.key === ' ') &&
+      (target === dialog || target === document.body || target.matches('[data-setup-choice]'))
     // Pi can keep its panel on screen while the next package question is still being spoken.
     const kind = piPanelShows ? 'pi' : asking?.kind
-    const pair = sideways && !control.typing ? optionPair(event.currentTarget, event.target, kind) : null
-    const action = resolveTaleKey(press, { ...control, asking: kind ?? null, paired: !!pair, signingIn, busy })
+    const pair = (sideways || confirm) && !control.typing ? optionPair(dialog, target, kind) : null
+    const action = resolveTaleKey(press, { ...control, asking: kind ?? null, paired: !!pair, reached: confirm, signingIn, busy })
     if (!action) return
 
     event.preventDefault()
+    if (event.repeat && action.do === 'confirm') return
     perform(action, pair)
-  }
+  })
+  useLayoutEffect(() => {
+    const listen = (event: KeyboardEvent) => keyDown(event)
+    document.body.addEventListener('keydown', listen, true)
+    return () => document.body.removeEventListener('keydown', listen, true)
+  }, [])
 
   const onClick = (event: ReactMouseEvent<HTMLDivElement>) => {
     if (event.target instanceof Element && event.target.closest(OWN_CLICKS)) return
@@ -1133,7 +1171,6 @@ export function Storyteller() {
         data-setup-project-question={projectQuestion}
         tabIndex={-1}
         onPointerDownCapture={wakeCharacter}
-        onKeyDownCapture={onKeyDownCapture}
         onClick={onClick}
         className={cn('fixed inset-0 z-[45] overflow-hidden text-foreground outline-none select-none-chrome', leaving && 'pointer-events-none')}
       >
@@ -1174,6 +1211,8 @@ export function Storyteller() {
             options={asking.options}
             around={choicesAt}
             apart={choicesApart}
+            reached={reached}
+            onLeave={side => { if (reached === side) setCursor(null) }}
             onChoose={(value) => chosen(asking, value)}
             onPicked={asking.field === 'sound' ? (value) => { if (currentStep()) chooseStorySound(value === 'sound-on') } : undefined}
             still={still}
@@ -1346,7 +1385,7 @@ function useKeyboardKept(root: RefObject<HTMLElement | null>): void {
       target.focus({ preventScroll: true })
     }
     const onFocusIn = (event: FocusEvent) => {
-      if (event.target instanceof HTMLElement && event.target !== element) last = event.target
+      if (event.target instanceof HTMLElement) last = event.target === element ? null : event.target
     }
     const onFocusOut = (event: FocusEvent) => {
       if (!event.relatedTarget) requestAnimationFrame(rescue)

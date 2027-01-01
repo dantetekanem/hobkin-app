@@ -5,12 +5,12 @@ EXTENDS Naturals, TLAPS
 VARIABLES line, last, answered
 vars == <<line, last, answered>>
 Init == line = 0 /\ last \in 0..2 /\ answered = FALSE
-\* code: ui/src/features/onboarding/story.ts:853
+\* code: ui/src/features/onboarding/story.ts:876
 On == /\ ~answered /\ line < last /\ line' = line + 1 /\ UNCHANGED <<answered, last>>
-\* code: ui/src/features/onboarding/story.ts:847
+\* code: ui/src/features/onboarding/story.ts:870
 Back == /\ ~answered /\ line > 0 /\ line' = line - 1 /\ UNCHANGED <<answered, last>>
 \* words: A supplied answer advances to the next beat, ending this local trace.
-\* code: ui/src/features/onboarding/story.ts:857
+\* code: ui/src/features/onboarding/story.ts:881
 Answer == /\ ~answered /\ answered' = TRUE /\ line' = last + 1 /\ UNCHANGED last
 Next == On \/ Back \/ Answer
 Spec == Init /\ [][Next]_vars

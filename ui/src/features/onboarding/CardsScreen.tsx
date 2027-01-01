@@ -8,6 +8,7 @@ import { cn } from '@/lib/utils.ts'
 import { changeCard, dropCard, keepCard, keptLine, templateKey, type CardPicks, type GoalCards } from './cards.ts'
 import { CARD_BUTTONS, RoutineCard, type CardButton } from './RoutineCard.tsx'
 import { bindSuggestionOffer } from './suggestions-offer.ts'
+import { setupKey } from './tale-keys.ts'
 import './story.css'
 
 /** The part of the window the cards may take, in window pixels: beside hobkin, never over it. */
@@ -57,8 +58,8 @@ const LANDED = 'translateY(0px) scale(1)'
 const ARRIVE_STEP = 0.06
 
 /**
- * How a card comes and goes. It rises into place after the ones before it, or only fades in when held still. A card
- * before the first in view fades out and is then gone, so it is never drawn over hobkin.
+ * How a card comes and goes. It rises into place after the ones before it, or only fades in when held still.
+ * Opacity hides earlier cards; inert, not the animation, decides when their buttons can take the keyboard.
  */
 function cardMotion({ before, place, still }: { before: boolean; place: number; still: boolean }) {
   const wait = place * ARRIVE_STEP
@@ -67,7 +68,6 @@ function cardMotion({ before, place, still }: { before: boolean; place: number; 
     animate: {
       opacity: before ? 0 : 1,
       transform: LANDED,
-      ...(before ? { transitionEnd: { visibility: 'hidden' as const } } : { visibility: 'visible' as const }),
       transition: {
         transform: { ...spring.rise, delay: wait },
         opacity: before ? tween.exit : { ...tween.enter, delay: wait },
@@ -110,6 +110,7 @@ export function CardsScreen({ group, picks, onPicks, work, area, wide, onDone, o
   const [full, setFull] = useState<string | null>(null)
   // The first card in view.
   const [first, setFirst] = useState(0)
+  const [focusRequest, setFocusRequest] = useState<{ index: number; button: CardButton } | null>(null)
   const cards = moreShown ? [...group.starters, ...group.more] : group.starters
   const size = cardSize(area, wide)
   const step = size.width + GAP
@@ -126,10 +127,23 @@ export function CardsScreen({ group, picks, onPicks, work, area, wide, onDone, o
     buttonOf(0, 'keep')?.focus({ preventScroll: true })
   }, [group.goal])
 
+  // The row must commit before we can focus: an earlier card was inert, and an extra card may not exist yet.
+  useLayoutEffect(() => {
+    if (!focusRequest) return
+    const { index, button } = focusRequest
+    const target = buttonOf(index, button) ?? buttonOf(index, 'keep')
+    target?.focus({ preventScroll: true })
+  }, [focusRequest])
+
   /** Brings a card into view, moving the row as little as it takes. */
   const show = (index: number) => {
     if (index < start) setFirst(index)
     else if (index >= start + fit) setFirst(index - fit + 1)
+  }
+
+  const showAndFocus = (index: number, button: CardButton) => {
+    show(index)
+    setFocusRequest({ index, button })
   }
 
   const keep = (id: string) => {
@@ -151,9 +165,7 @@ export function CardsScreen({ group, picks, onPicks, work, area, wide, onDone, o
     const next = index + by
     if (next < 0 || next >= cards.length) return true
 
-    show(next)
-    const target = buttonOf(next, cardButtonOf(from)) ?? buttonOf(next, 'keep')
-    target?.focus({ preventScroll: true })
+    showAndFocus(next, cardButtonOf(from))
     return true
   }
 
@@ -161,17 +173,18 @@ export function CardsScreen({ group, picks, onPicks, work, area, wide, onDone, o
     const held = event.metaKey || event.ctrlKey || event.altKey
     if (event.defaultPrevented || held || event.nativeEvent.isComposing) return
     const target = event.target as HTMLElement
+    const key = setupKey(event)
 
-    if (event.key === 'Escape') {
+    if (key === 'Escape') {
       event.preventDefault()
       if (changing) setChanging(null)
       else onBack()
       return
     }
 
-    const sideways = event.key === 'ArrowLeft' || event.key === 'ArrowRight'
+    const sideways = key === 'ArrowLeft' || key === 'ArrowRight'
     if (!sideways || event.shiftKey || typingIn(target)) return
-    if (move(target, event.key === 'ArrowLeft' ? -1 : 1)) event.preventDefault()
+    if (move(target, key === 'ArrowLeft' ? -1 : 1)) event.preventDefault()
   }
 
   /** A card not wholly in view is brought into view by a click, before any of its buttons can be pressed. */
@@ -201,10 +214,7 @@ export function CardsScreen({ group, picks, onPicks, work, area, wide, onDone, o
 
   const openMore = () => {
     setMoreShown(true)
-    const index = group.starters.length
-    show(index)
-    // The first of the more takes the keyboard, once it is drawn.
-    requestAnimationFrame(() => buttonOf(index, 'keep')?.focus({ preventScroll: true }))
+    showAndFocus(group.starters.length, 'keep')
   }
 
   // As wide as the cards that fit side by side, whatever this goal has, so Done never moves.

@@ -29,7 +29,7 @@ GitHubCanvas == /\ Press /\ zone' = "github"
                 /\ key' \in {"Left", "Right", "Home", "End", "Down", "Up"}
                 /\ prevented' = FALSE /\ result' = "none"
 
-\* code: ui/src/features/onboarding/Storyteller.tsx:1018
+\* code: ui/src/features/onboarding/Storyteller.tsx:1037
 \* words: A visible pair outside an editor receives focus, not a press or an answer.
 Pair == /\ Press /\ zone' = "pair" /\ key' \in Sides
         /\ prevented' = TRUE /\ result' = IF key' = "Left" THEN "focusLeft" ELSE "focusRight"

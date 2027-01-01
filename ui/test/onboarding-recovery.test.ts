@@ -132,6 +132,8 @@ async function start(at: BeatId = 'goals', trail: BeatId[] = [], answers: Answer
   state().openSetup()
   useSetup.setState({ tale: { at, line: beatOf(at, answers, facts()).lines.length - 1, trail, ended: null }, answers })
   view = await mountView(() => h(Storyteller), true)
+  // FirstRunSetup portals the story into the body, outside the inert app frame.
+  view.body.appendChild(view.container)
   document.querySelector = () => null
 }
 const go = () => view.change(() => view.container.querySelector('[data-setup-step]')!.click())
@@ -208,6 +210,130 @@ test('a two-button account panel responds to arrows without launching either opt
   assert.equal(at(), 'connect')
   await arrows('Use a company command', 'Check again')
   assert.deepEqual(commands, [])
+})
+
+function activeControl() {
+  const dialog = view.container.querySelector('[data-setup-step]')!
+  const active = [dialog, ...dialog.querySelectorAll('button'), view.body].find(node => Object.is(node, document.activeElement))
+  assert.ok(active, `No keyboard owner at ${at()}`)
+  return active
+}
+
+async function press(key: string, detail: Partial<KeyboardEvent> = {}) {
+  await view.change(() => activeControl().press(key, detail))
+}
+
+function reached() {
+  return view.container.querySelectorAll('[data-setup-reached]').map(node => node.textContent)
+}
+
+test('arrows and Enter work from sound through the Mac and routine questions in one setup', async () => {
+  await start('sound', [], { replies: {} })
+  await press('ArrowRight')
+  assert.deepEqual(reached(), ['Quiet'])
+  await press('Enter')
+  await view.change(() => { mock.timers.tick(1) })
+  assert.equal(state().answers.sound, false)
+  assert.equal(at(), 'found')
+  view.body.focus()
+  await press('Enter')
+  assert.equal(at(), 'name')
+  await view.change(async () => { assert.equal(await typed('Test'), null) })
+  await press('Enter')
+  assert.equal(at(), 'email')
+  await view.change(async () => { assert.equal(await typed(''), null) })
+  assert.equal(at(), 'goals')
+  await view.change(() => pick(['Keeping life in order']))
+  await press('Enter')
+  assert.equal(at(), 'computer')
+  // WebKit can put the next key on the page, not on the dialog, when a form disappears.
+  view.body.focus()
+  await press('ArrowRight')
+  assert.equal(activeControl().textContent, 'From work')
+  assert.deepEqual(reached(), ['From work'])
+  await press('ArrowLeft')
+  assert.deepEqual(reached(), ['My own'])
+  assert.equal(state().answers.computer, undefined)
+  await press('Enter')
+  await view.change(() => { mock.timers.tick(1) })
+  assert.equal(state().answers.computer, 'personal')
+  assert.equal(at(), 'more')
+  assert.deepEqual(reached(), [])
+  await press('ArrowLeft')
+  assert.deepEqual(reached(), ['Set them up'])
+  await press('ArrowRight')
+  assert.deepEqual(reached(), ['Take me in'])
+  assert.equal(state().answers.more, undefined)
+  await press('Enter')
+  await view.change(() => { mock.timers.tick(1) })
+  assert.equal(at(), 'usage')
+  assert.deepEqual(reached(), [])
+  await press('Enter')
+  await view.change(() => { mock.timers.tick(1) })
+  assert.deepEqual(uploads, [], 'the last highlight is not consent to the next question')
+})
+
+test('a choice stays visible and Enter works even if the Mac declines button focus', async () => {
+  await start('computer', ['goals-said'], { replies: {}, goals: ['life'] })
+  for (const item of view.container.querySelectorAll('[data-setup-choice]')) item.focus = () => {}
+  await press('ArrowRight')
+  assert.deepEqual(reached(), ['From work'])
+  await press('ArrowLeft', { shiftKey: true })
+  await press('ArrowLeft', { isComposing: true })
+  assert.deepEqual(reached(), ['From work'])
+  assert.deepEqual(profileWrites, [])
+  await press('Enter', { repeat: true })
+  await view.change(() => { mock.timers.tick(1) })
+  assert.deepEqual(profileWrites, [], 'a held Enter is not a confirmation')
+  await press('Enter')
+  await view.change(() => { mock.timers.tick(1) })
+  assert.deepEqual(profileWrites, [{ computer: 'work' }])
+  assert.equal(at(), 'computer-work')
+  await press('Enter')
+  assert.equal(at(), 'more')
+  assert.deepEqual(reached(), [])
+})
+
+test('a covering dialog and its text field keep the arrows and Enter', async () => {
+  await start('computer', [], { replies: {} })
+  const overlay = view.body.appendChild(view.createElement('div'))
+  overlay.setAttribute('role', 'dialog')
+  const field = overlay.appendChild(view.createElement('input'))
+  field.focus()
+  await view.change(() => field.press('ArrowLeft'))
+  await view.change(() => field.press('Enter'))
+  view.body.focus()
+  await press('ArrowRight')
+  assert.deepEqual(reached(), [])
+  assert.deepEqual(profileWrites, [])
+  view.body.removeChild(overlay)
+  await press('ArrowLeft')
+  assert.deepEqual(reached(), ['My own'])
+})
+
+test('when focus falls to the page the visible highlight can still be confirmed, but Tab releases it', async () => {
+  await start('computer', [], { replies: {}, goals: ['life'] })
+  await press('ArrowLeft')
+  await view.change(() => activeControl().focusOut(null))
+  view.body.focus()
+  assert.deepEqual(reached(), ['My own'])
+  await press('Enter')
+  await view.change(() => { mock.timers.tick(1) })
+  assert.equal(at(), 'more')
+  await press('ArrowRight')
+  const skip = view.container.querySelectorAll('button').find(button => button.textContent === 'Skip setup')!
+  await view.change(() => { activeControl().focusOut(skip); skip.focusIn() })
+  assert.deepEqual(reached(), [])
+  assert.equal(state().answers.more, undefined)
+})
+
+test('the physical Mac arrows still choose after text input when key is not an arrow name', async () => {
+  await start('more', [], { replies: {}, goals: ['life'], computer: 'personal' })
+  await press('\uF703', { code: 'ArrowRight' })
+  assert.equal(activeControl().textContent, 'Take me in')
+  await press('Unidentified', { code: 'ArrowLeft' })
+  assert.equal(activeControl().textContent, 'Set them up')
+  assert.equal(state().answers.more, undefined)
 })
 
 async function reach(step: BeatId) {
