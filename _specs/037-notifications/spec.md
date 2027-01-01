@@ -11,7 +11,7 @@
 # Notifications for what needs the user
 
 ## Outcome
-When something needs the user and the window is not in front (it is hidden, minimized, or another app is active), the Mac shows one notification for it, from Hobkin, with a title and one line. Each thing is told once, across reconnects and restarts of the window. Ordinary notifications stay quiet while the window is in front. An explicitly approved routine may request an in-app banner instead. A click brings the window to the front and opens the place that answers it. The first time there is something to tell, the Mac asks for permission; a refusal is respected and Settings says how to turn notifications on.
+When something needs the user and the window is not in front (it is hidden, minimized, or another app is active), the Mac shows one notification for it, from Hobkin, with a title and one line. Each thing is told once, across reconnects and restarts of the window. Ordinary notifications stay quiet while the window is in front. An explicitly approved routine may request an in-app banner instead. A click brings the window to the front and opens the place that answers it. The user can ask for permission during setup or while enabling alerts. A background delivery never prompts. Settings explains how to request or restore access.
 
 ## Decisions
 
@@ -57,8 +57,8 @@ Hobkin's desk puts a `level` on a line it lets through by itself and posts what 
 - Something that first appears while the window is in front counts as seen, and is never told later.
 
 ### Permission
-- The Mac's prompt shows only when there is a first thing to tell, never at start.
-- A refusal is respected: what was waiting then is not told, then or later. Settings shows one plain line after a refusal, with how to turn notifications on (`NotificationsLine`).
+- Ask only when the user chooses [Ask for permissions](../025-onboarding/mac-permissions.md) in the Mac review or enables a routine's alerts. Launch and background delivery only read the status.
+- Skipped and refused permissions leave notifications off. Do not replay those needs on a later grant. Settings points to Check this Mac when unasked and System Settings after a refusal (`NotificationsLine`). An unanswered native status is not a grant; retry the read later.
 - The prompt and the refusal come from the Mac's own notification settings (UNUserNotificationCenter), which only an app bundle has. In `tauri dev` the app is a bare binary: there the plugin's own answer, always yes on a desktop, stands.
 
 ### A click
@@ -84,11 +84,11 @@ Hobkin's desk puts a `level` on a line it lets through by itself and posts what 
 - A2. A filed question is one need on the sheet and under Action Items. The main agent's question put off into Action Items is not told again.
 - A3. Each need is told once in its home, across a reload and a reconnect. What waited in a home the window never saw is not told; what comes after is.
 - A4. Nothing is told while the window is in front, and what was seen there is not told later.
-- A5. A refusal tells nothing, then or later, and Settings shows a line saying how to turn notifications on. Only a refusal shows it.
+- A5. No dispatch on a skipped or refused permission, then or later for that need. Settings explains how to ask or restore access.
 - A6. A click opens the need's own place while it still waits, a question that left the sheet opens Action Items, and anything else opens nothing.
 - A7. A change of home, connection or state during any step stops the notification, and a failure is tried again.
 - A8. With the window hidden or another app in front, a question from the main agent shows a Mac notification from Hobkin; a click brings the window up with the question on the sheet. (Native patch needed.)
-- A9. The first notification of a built hobkin.app shows the Mac's own permission prompt first; after "Don't Allow", Settings shows the line. (Native patch and a built app needed.)
+- A9. In a built Hobkin.app, a background need never prompts. Setup can request the Mac's permission; after “Don’t Allow”, Settings shows recovery instructions.
 - A10. With the window in front, the same question shows no notification. (Native patch needed.)
 - A11. A fresh `P0` line notifies with the chime, a fresh lone `P1` line plays the nudge alone, a fresh digest is one notification with the nudge, and `P2`, `P3` and old lines tell nothing. A line without a level is as before. A cue asks the Mac nothing and plays after a refusal, and nothing sounds with the window in front.
 
@@ -104,11 +104,11 @@ Shared boundaries still to prove: identity and dismissal from [012](../012-repor
 - A2. `ui/test/notification-rules.test.ts` › "a filed question keeps its own identity: on the sheet and under Action Items it is one need" and "the main agent's question put off into Action Items is the question it was, and is not told again"
 - A3. `ui/test/request-notifications.test.ts` › "each thing that needs the user is told once, across a reload and a reconnect, and in each home" and "a home this window never saw is taken as it is: what already waits is not told, what comes after is"
 - A4. `ui/test/request-notifications.test.ts` › "nothing is told while the window is in front, and what was seen there is not told later"
-- A5. `ui/test/request-notifications.test.ts` › "a refusal is respected, while an unavailable shell or a dispatch that failed is tried again"; `ui/test/notification-rules.test.ts` › "only a refusal shows a line in Settings"
+- A5. `ui/test/request-notifications.test.ts` › "a refusal is respected, while an unavailable shell or a dispatch that failed is tried again"; `ui/test/notification-rules.test.ts` › "Settings explains how to request or restore notifications"
 - A6. `ui/test/request-notifications.test.ts` › "the listener comes before the first notification; a click opens only what still waits, and dispose removes it"
 - A7. `ui/test/request-notifications.test.ts` › "home, generation, reset and closed requests invalidate pending permission checks" and "async listener, window and send steps recheck freshness; failures remain retryable"
 - A8. check: after the native patch, hide the window and have the main agent ask a question. One notification shows; click it.
-- A9. check: in a built hobkin.app never allowed before, cause a first question with the window hidden; answer the prompt "Don't Allow" and open Settings.
+- A9. `ui/test/mac-permissions.test.ts` covers the passive read and explicit request with fakes. Built-app check: with notification access not yet determined, a first question while hidden must not prompt. In Check this Mac, choose Ask for permissions; refuse notifications and verify the Settings line.
 - A10. check: after the native patch, with the window in front, cause a question. No notification shows.
 - A11. `ui/test/notification-rules.test.ts` › "levels set how a line reaches the user: P0 with the chime, a lone P1 as a soft cue alone, a digest as one soft notification", "a review that is ready keeps its notification without a level, and follows its level with one" and "a leveled line or a digest is news only while it is fresh, and needs nobody once it is history"; `ui/test/request-notifications.test.ts` › "a refusal stops the notifications, never a cue beside them" and "a cue asks the Mac nothing, a digest is one soft notification that opens the chat, and in front nothing sounds"; `ui/test/sound.test.ts` › "what cannot wait chimes, and what can wait a little nudges: one bell, softer and shorter than the chime"; check: with the window hidden, a desk digest shows one notification and nudges. Not yet heard or seen.
 

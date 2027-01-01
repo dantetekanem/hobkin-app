@@ -203,7 +203,8 @@ export function needsOf({ question, items, hobkins, messages, now }: NeedSources
 /** What the Mac allows: asked and allowed, refused, not asked yet, unknown, or no notifications in this window at all. */
 export type NoticePermission = 'granted' | 'denied' | 'prompt' | 'unknown' | 'unavailable'
 
-/** The line Settings shows: only after a refusal, with how to turn notifications on. */
+/** The line Settings shows: with how to request or restore notifications. */
 export function permissionLine(state: NoticePermission): string | null {
+  if (state === 'prompt') return 'To allow notifications, choose Check this Mac in Settings.'
   return state === 'denied' ? 'Notifications are off for Hobkin. To have them, turn them on in System Settings › Notifications › Hobkin.' : null
 }

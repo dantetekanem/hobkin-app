@@ -7,7 +7,7 @@
   <key>CFBundleDisplayName</key>
   <string>Hobkin</string>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Hobkin uses your microphone only when you explicitly activate Voice Mode.</string>
+  <string>Check microphone access briefly during setup, or use Voice Mode, dictation and audio notes. Setup records nothing.</string>
   <key>NSScreenCaptureUsageDescription</key>
   <string>Hobkin captures screen context only when you explicitly start dictation screen capture.</string>
   <key>NSAppleEventsUsageDescription</key>

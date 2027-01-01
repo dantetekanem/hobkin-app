@@ -235,3 +235,11 @@ export const updater = {
   restart: () => invoke<void>('update_restart'),
   onReady: (listener: (payload: unknown) => void) => listen<unknown>('update-ready', ({ payload }) => listener(payload)),
 }
+
+/** Setup uses status-only commands until an explicit press. A bare process has no app identity. */
+export const microphonePermission = () => invoke<ShellPermission | null>('microphone_permission')
+
+/** CoreGraphics can say whether access works, not whether a prior request was refused. */
+export const screenPermission = (ask: boolean) => invoke<{ granted: boolean; asked: boolean }>(
+  ask ? 'screen_capture_request_permission' : 'screen_capture_permission',
+)

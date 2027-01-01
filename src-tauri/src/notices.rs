@@ -38,7 +38,7 @@ mod mac {
     use objc2_foundation::{NSBundle, NSError};
     use objc2_user_notifications::{UNAuthorizationOptions, UNAuthorizationStatus, UNNotificationSettings, UNUserNotificationCenter};
 
-    fn bundled() -> bool {
+    pub(crate) fn bundled() -> bool {
         NSBundle::mainBundle().bundlePath().to_string().ends_with(".app")
     }
 
@@ -62,15 +62,18 @@ mod mac {
             return None;
         }
         let (tx, rx) = mpsc::channel();
-        let answer = RcBlock::new(move |granted: Bool, _error: *mut NSError| {
-            let _ = tx.send(granted.as_bool());
+        let answer = RcBlock::new(move |granted: Bool, error: *mut NSError| {
+            let _ = tx.send(error.is_null().then_some(granted.as_bool()));
         });
         UNUserNotificationCenter::currentNotificationCenter()
             .requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound, &answer);
         // The user may take a while to answer the prompt.
-        rx.recv_timeout(Duration::from_secs(120)).ok()
+        rx.recv_timeout(Duration::from_secs(120)).ok().flatten()
     }
 }
+
+#[cfg(target_os = "macos")]
+pub(crate) use mac::bundled;
 
 /// What the Mac allows Hobkin's notifications: `granted`, `denied`, `prompt` (not asked yet) or `unknown`. With `ask`,
 /// a Mac that was never asked shows its own prompt now.
@@ -81,7 +84,7 @@ pub async fn notice_permission<R: Runtime>(app: AppHandle<R>, webview: Webview<R
     {
         use objc2_user_notifications::UNAuthorizationStatus;
         match mac::status() {
-            Some(UNAuthorizationStatus::NotDetermined) if ask => {
+            Some(UNAuthorizationStatus::NotDetermined) if ask && webview.window().is_focused().unwrap_or(false) => {
                 return Ok(match mac::ask() {
                     Some(true) => "granted",
                     Some(false) => "denied",
@@ -91,6 +94,8 @@ pub async fn notice_permission<R: Runtime>(app: AppHandle<R>, webview: Webview<R
             Some(UNAuthorizationStatus::NotDetermined) => return Ok("prompt"),
             Some(UNAuthorizationStatus::Denied) => return Ok("denied"),
             Some(_) => return Ok("granted"),
+            // A bundled app must not mistake a missing native answer for the desktop plugin’s default grant.
+            None if mac::bundled() => return Ok("unknown"),
             None => {}
         }
     }

@@ -13,7 +13,7 @@ interface Options {
   storage: Pick<Storage, 'getItem' | 'setItem'>
   adapter: {
     available(): boolean
-    /** Whether Hobkin may notify. It may show the Mac's own prompt, the first time there is something to tell. */
+    /** Whether Hobkin may notify. Read only; a background need cannot ask for permission. */
     permission(): Promise<boolean>
     listen(click: (id: string) => Promise<void>): Promise<() => void>
     /**
@@ -122,7 +122,7 @@ export function createRequestNotifications(options: Options) {
     }
     if (!targets.some(({ target }) => current(target))) return
 
-    // Only a notification asks the Mac. A cue is a sound in the window, so a refusal never silences it.
+    // Only a notification checks permission. A cue is a sound in the window, so a refusal never silences it.
     const notifies = (need: Need) => need.reach !== 'cue'
     const refused = targets.some(({ need }) => notifies(need)) && !(await options.adapter.permission())
     if (refused) {

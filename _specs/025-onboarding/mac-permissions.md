@@ -1,0 +1,16 @@
+# Optional Mac permissions
+
+The full Mac review in setup and **Settings → Check this Mac** offers **Ask for permissions**. **Go on** skips it. There is no permission request on launch, on opening the review, on **Look again**, in the GitHub-only repair, or on background notification delivery. Only a trusted foreground press starts the sequence. There is no new agent or Canvas control. Browser tabs and shells without the app identity and permission commands omit this option.
+
+1. **Microphone** for Voice Mode, dictation and audio notes. Read the app's AVFoundation authorization and honor a WebKit refusal. If not yet determined, request audio only from WebKit within the press. The mic may switch on briefly. Stop every returned track immediately, even if the user left. No audio graph, recording, upload or feature activation.
+2. **Notifications** for alerts. Request only when undetermined via `notice_permission`. Reflect the answer in Settings. Never send a test notification. A missing or timed-out response is not permission and ends the sequence. An explicit routine alert opt-in remains independent. See [037](../037-notifications/spec.md).
+3. **Screen Recording** for screenshots during dictation. Preflight and request without starting capture. Ask last: macOS can switch to System Settings or require a restart. CoreGraphics only reports whether access is usable. Keep an app-local request marker shared with dictation to avoid repeating requests, not as evidence of a grant. A refusal before the marker existed cannot be distinguished from a first visit; macOS decides whether to show a prompt.
+
+A denial does not prevent the next eligible request. Recheck the foreground before advancing. **Stop asking**, closing the review or a connection change invalidates continuation, not a dialog already handed to macOS. While the review owns the sequence, hold conflicting fixes and navigation; release on finish or cancellation. A late answer cannot start a new prompt. The user can return and choose **Look again** after changing System Settings → Notifications or Privacy & Security → Microphone / Screen & System Audio Recording.
+
+Files and folders, Local Network, Automation for a particular target, and identity checks such as Keychain or Touch ID can still require approval at use. Setup does not visit resources, contact devices, send Apple events, or change user preferences to trigger these approvals. No tool, agent, browser or telemetry settings change.
+
+## Evidence
+
+- `ui/test/mac-permissions.test.ts`: mounted review with fake native commands and media, including denial, rechecks, trusted clicks, cancellation, late cleanup, missing input and background notification checks. `src-tauri/src/microphone.rs`: native status mapping only.
+- [`MacPermissions.tla`](../tla/setup/MacPermissions.tla) models all subsets of eligible permissions, a single serial request owner, cancellation and late responses. The inductive invariant checks order, eligibility and mic cleanup before handoff. Eligibility and trusted foreground checks are inputs; an answer models release of any returned tracks, not hardware behavior. The model does not prove actual macOS UI, device readiness or timing. TLC: 45 distinct states; `tlapm --strict`: 26 obligations proved. No live permission prompts were used.

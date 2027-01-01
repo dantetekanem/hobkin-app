@@ -53,6 +53,7 @@ struct HobkinDisplayQuery {
 #[cfg(target_os = "macos")]
 extern "C" {
     fn hobkin_sc_preflight_access() -> bool;
+    fn hobkin_sc_asked() -> bool;
     fn hobkin_sc_request_access() -> bool;
     fn hobkin_sc_query_pointer_display(out: *mut HobkinDisplayQuery) -> bool;
     fn hobkin_sc_reset_cache();
@@ -1259,6 +1260,7 @@ fn capture_single_tick(shared: &SessionShared, elapsed_ms: u64) {
 #[serde(rename_all = "camelCase")]
 pub struct PermissionResult {
     pub granted: bool,
+    pub asked: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -1299,14 +1301,20 @@ pub struct CleanupResult {
     pub removed: usize,
 }
 
+fn permission_result() -> PermissionResult {
+    #[cfg(target_os = "macos")]
+    // SAFETY: Both functions take no arguments and only read app-local and system status.
+    unsafe {
+        PermissionResult { granted: hobkin_sc_preflight_access(), asked: hobkin_sc_asked() }
+    }
+    #[cfg(not(target_os = "macos"))]
+    PermissionResult { granted: false, asked: false }
+}
+
 #[tauri::command]
 pub fn screen_capture_permission<R: Runtime>(webview: Webview<R>) -> Result<PermissionResult, String> {
     from_main(&webview)?;
-    #[cfg(target_os = "macos")]
-    let granted = unsafe { hobkin_sc_preflight_access() };
-    #[cfg(not(target_os = "macos"))]
-    let granted = false;
-    Ok(PermissionResult { granted })
+    Ok(permission_result())
 }
 
 #[tauri::command]
@@ -1315,10 +1323,11 @@ pub fn screen_capture_request_permission<R: Runtime>(
 ) -> Result<PermissionResult, String> {
     from_main(&webview)?;
     #[cfg(target_os = "macos")]
-    let granted = unsafe { hobkin_sc_request_access() };
-    #[cfg(not(target_os = "macos"))]
-    let granted = false;
-    Ok(PermissionResult { granted })
+    if webview.window().is_focused().unwrap_or(false) {
+        // SAFETY: Only the main view may request; the bridge skips prior decisions.
+        let _ = unsafe { hobkin_sc_request_access() };
+    }
+    Ok(permission_result())
 }
 
 #[tauri::command]

@@ -160,7 +160,8 @@ test('a leveled line or a digest is news only while it is fresh, and needs nobod
   assert.deepEqual(needs, [])
 })
 
-test('only a refusal shows a line in Settings', () => {
+test('Settings explains how to request or restore notifications', () => {
   assert.equal(typeof permissionLine('denied'), 'string')
-  for (const state of ['granted', 'prompt', 'unknown', 'unavailable'] as const) assert.equal(permissionLine(state), null, state)
+  assert.match(permissionLine('prompt') ?? '', /Check this Mac/)
+  for (const state of ['granted', 'unknown', 'unavailable'] as const) assert.equal(permissionLine(state), null, state)
 })

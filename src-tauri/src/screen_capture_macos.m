@@ -24,7 +24,18 @@ bool hobkin_sc_preflight_access(void) {
     return CGPreflightScreenCaptureAccess();
 }
 
+// CoreGraphics cannot distinguish a refusal from a first visit. Remember a request,
+// never a grant, for this app only, whether made here in setup or during dictation.
+static NSString *const screenAsked = @"HobkinScreenAccessRequested";
+
+bool hobkin_sc_asked(void) {
+    return [NSUserDefaults.standardUserDefaults boolForKey:screenAsked];
+}
+
 bool hobkin_sc_request_access(void) {
+    if (hobkin_sc_preflight_access()) return true;
+    if (hobkin_sc_asked()) return false;
+    [NSUserDefaults.standardUserDefaults setBool:YES forKey:screenAsked];
     return CGRequestScreenCaptureAccess();
 }
 

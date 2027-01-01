@@ -21,6 +21,7 @@ mod bun_runtime;
 mod composer_shortcut;
 mod host_file;
 mod login_path;
+mod microphone;
 mod notices;
 mod screen_capture;
 mod speech_updates;
@@ -508,6 +509,7 @@ pub fn run() {
             browser::browser_close,
             browser::browser_zoom,
             browser::browser_find,
+            microphone::microphone_permission,
             notices::notice_permission,
             notices::notice_send,
             host_file::host_address,

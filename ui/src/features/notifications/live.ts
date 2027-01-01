@@ -5,7 +5,7 @@ import { shell, windowInFront, type NoticeShell } from '@/lib/native.ts'
 import { reachCue } from '@/features/sound/cues.ts'
 import { play } from '@/features/sound/index.ts'
 import { useActionItems } from '../actions/store.ts'
-import { useNoticePermission } from './permission.ts'
+import { backgroundPermission, useNoticePermission } from './permission.ts'
 import { createRequestNotifications, type RequestFacts } from './request.ts'
 import { needsOf, type Need, type Reach } from './rules.ts'
 
@@ -42,16 +42,10 @@ function adapterOf(notices: NoticeShell) {
     available: () => true,
     permission: () => {
       if (Date.now() < unsureUntil) return Promise.reject(Error('The Mac has not answered yet.'))
-      asking ??= notices
-        .permission(true)
-        .then((state) => {
-          useNoticePermission.setState({ state })
-          // Only a refusal is an answer of no. Anything unsure is asked again later.
-          if (state !== 'granted' && state !== 'denied') {
-            unsureUntil = Date.now() + ASK_AGAIN_MS
-            throw Error('The Mac has not answered yet.')
-          }
-          return state === 'granted'
+      asking ??= backgroundPermission(notices)
+        .catch(error => {
+          unsureUntil = Date.now() + ASK_AGAIN_MS
+          throw error
         })
         .finally(() => {
           asking = null

@@ -6,8 +6,10 @@ import { Button } from '@/components/ui/button.tsx'
 import { Input } from '@/components/ui/input.tsx'
 import { HexProgress } from '@/features/voice/HexProgress.tsx'
 import { runCommand, useHost } from '@/lib/host/index.ts'
+import { inMacWindow } from '@/lib/native.ts'
 import { openAddress } from '@/lib/open-link.ts'
 import { cn } from '@/lib/utils.ts'
+import { MacPermissions } from './MacPermissions.tsx'
 import { copyText, useCopied } from './copy.ts'
 
 const GROUP_NAMES: Record<SetupNeedGroup, string> = {
@@ -270,6 +272,7 @@ function MacReview({ onboarding = false, only, onSignIn, onBusy, children, listC
     need.id !== 'hex' ? [need] : hex ? [hexNeed(hex)] : [],
   ) ?? null, [measured, hex])
   const [reading, setReading] = useState(false)
+  const [revision, setRevision] = useState(0)
   const [fixing, setFixing] = useState<string | null>(null)
   // The full diagnostic stays outside the scrolling tool list, above the footer controls.
   const [trouble, setTrouble] = useState<string | null>(null)
@@ -424,6 +427,7 @@ function MacReview({ onboarding = false, only, onSignIn, onBusy, children, listC
   }
 
   const lookAgain = () => {
+    setRevision(value => value + 1)
     setTrouble(null)
     setFailed(new Set())
     void read()
@@ -445,6 +449,16 @@ function MacReview({ onboarding = false, only, onSignIn, onBusy, children, listC
       onPaste={paste}
       onCancel={() => void cancel()}
       onLookAgain={lookAgain}
+      permissions={!only && inMacWindow() && <MacPermissions
+        revision={revision}
+        disabled={reading || fixing !== null || signingIn !== null}
+        onBusy={busy => {
+          if (!busy) return finish()
+          release.current = () => onBusy?.(false)
+          setFixing('permissions')
+          onBusy?.(true)
+        }}
+      />}
       listClassName={listClassName}
     >
       {children}
@@ -454,6 +468,7 @@ function MacReview({ onboarding = false, only, onSignIn, onBusy, children, listC
 
 interface NeedsViewProps extends Pick<NeedsReviewProps, 'children' | 'listClassName' | 'onboarding' | 'only'> {
   review?: React.Ref<HTMLDivElement>
+  permissions?: ReactNode
   /** Null until the first read answers. */
   needs: SetupNeed[] | null
   reading: boolean
@@ -472,7 +487,7 @@ interface NeedsViewProps extends Pick<NeedsReviewProps, 'children' | 'listClassN
 const NONE: ReadonlySet<string> = new Set()
 
 /** The review as it stands, with nothing of its own to keep. */
-export function NeedsView({ review, onboarding, only, needs, reading, fixing, trouble, failed = NONE, opened = NONE, signingIn = null, onFix, onPaste = () => {}, onCancel = () => {}, onLookAgain, children, listClassName }: NeedsViewProps) {
+export function NeedsView({ review, permissions, onboarding, only, needs, reading, fixing, trouble, failed = NONE, opened = NONE, signingIn = null, onFix, onPaste = () => {}, onCancel = () => {}, onLookAgain, children, listClassName }: NeedsViewProps) {
   // Keep the optional choice in sight next to Go on, even when the list of developer tools scrolls.
   const optionalHex = onboarding ? needs?.find(need => need.id === 'hex') : undefined
   const row = (need: SetupNeed) => reading && need.id === 'gh' ? (
@@ -498,22 +513,21 @@ export function NeedsView({ review, onboarding, only, needs, reading, fixing, tr
   )
   return (
     <div ref={review} data-setup-mac-review="" className="flex min-h-0 min-w-0 flex-col gap-3">
-      {needs ? (
-        <div className={cn('scroll-quiet flex min-h-0 flex-col gap-2 overflow-y-auto', listClassName)}>
-          {SETUP_NEED_GROUPS.map((group) => {
-            const inGroup = needs.filter((need) => need.group === group && need !== optionalHex)
-            if (!inGroup.length) return null
-            return (
-              <section key={group} aria-label={GROUP_NAMES[group]}>
-                {!only && <h3 className="eyebrow px-2 pb-0.5">{GROUP_NAMES[group]}</h3>}
-                <ul>{inGroup.map(row)}</ul>
-              </section>
-            )
-          })}
-        </div>
-      ) : (
-        <p role="status" className="px-2 text-[13px] text-muted-foreground">{reading ? (only ? 'Checking GitHub…' : 'Looking at this Mac.') : 'Nothing to show yet.'}</p>
-      )}
+      <div className={cn('scroll-quiet flex min-h-0 flex-col gap-2 overflow-y-auto', listClassName)}>
+        {permissions}
+        {needs ? SETUP_NEED_GROUPS.map((group) => {
+          const inGroup = needs.filter((need) => need.group === group && need !== optionalHex)
+          if (!inGroup.length) return null
+          return (
+            <section key={group} aria-label={GROUP_NAMES[group]}>
+              {!only && <h3 className="eyebrow px-2 pb-0.5">{GROUP_NAMES[group]}</h3>}
+              <ul>{inGroup.map(row)}</ul>
+            </section>
+          )
+        }) : (
+          <p role="status" className="px-2 text-[13px] text-muted-foreground">{reading ? (only ? 'Checking GitHub…' : 'Looking at this Mac.') : 'Nothing to show yet.'}</p>
+        )}
+      </div>
 
       {optionalHex && (
         <ul aria-label="Optional dictation" className="shrink-0 border-t border-border pt-1">
