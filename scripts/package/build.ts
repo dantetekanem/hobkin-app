@@ -259,6 +259,18 @@ async function probeSetupWindow(port: number, token: string, home: string): Prom
   }
 }
 
+/** Only this temporary user's own .hobkin qualifies for the signed-out desktop setup check. */
+export function releaseCheckEnvironment(trial: string) {
+  const user = join(trial, 'user')
+  return {
+    HOME: user,
+    CFFIXED_USER_HOME: user,
+    HOBKIN_CLIENT_HOME: join(user, '.hobkin'),
+    PI_CODING_AGENT_DIR: join(trial, 'pi'),
+    PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
+  }
+}
+
 /**
  * Opens the built app on a throwaway HOME, Hobkin home and Pi folder, and waits for both the host it starts (on the
  * Bun in the app, listening on a port of its own) and the WebView window to load its assets and connect to the host.
@@ -266,12 +278,13 @@ async function probeSetupWindow(port: number, token: string, home: string): Prom
  */
 async function openApp(app: string): Promise<void> {
   console.log('\n== opening the app on a throwaway home')
-  const trial = mkdtempSync(join(tmpdir(), 'hobkin-open-check-'))
-  const [user, home, pi] = ['user', 'home', 'pi'].map((name) => join(trial, name))
-  for (const folder of [user, home, pi]) mkdirSync(folder)
+  const trial = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-open-check-')))
+  const env = releaseCheckEnvironment(trial)
+  const home = env.HOBKIN_CLIENT_HOME
+  for (const folder of [env.HOME, home, env.PI_CODING_AGENT_DIR]) mkdirSync(folder, { mode: 0o700 })
   const carried = join(app, 'Contents', 'Resources', 'bun', 'bin', 'bun')
   const child = spawn(join(app, 'Contents', 'MacOS', 'hobkin'), [], {
-    env: { HOME: user, CFFIXED_USER_HOME: user, HOBKIN_CLIENT_HOME: home, PI_CODING_AGENT_DIR: pi, PATH: '/usr/bin:/bin:/usr/sbin:/sbin' },
+    env,
     stdio: 'ignore',
   })
   const exited = new Promise<void>((done) => child.on('exit', () => done()))

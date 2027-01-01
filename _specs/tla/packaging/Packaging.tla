@@ -17,11 +17,11 @@ Init == /\ built \in SUBSET (Records \ Enabled)
         /\ released = {}
         /\ last = "start"
 
-\* code: scripts/package/build.ts:446
+\* code: scripts/package/build.ts:459
 \* words: An ad hoc run or a failed verification cannot change the recorded builds.
 ProofBuild == last' = "local" /\ UNCHANGED <<built, released>>
 
-\* code: scripts/package/build.ts:457
+\* code: scripts/package/build.ts:470
 \* words: A verified notarized build replaces the record for its chip.
 RecordBuild ==
     \E b \in Enabled :

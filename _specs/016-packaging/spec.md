@@ -46,7 +46,7 @@ A production build makes an app and DMG for Apple silicon Macs on macOS 14 or ne
 - A2. A stage carries native code only for its chip: what sits in another platform's folder is left out, every Mach-O file left is built for the chip, and every package with native modules keeps one for it.
 - A3. The carried Bun is the pinned official Apple silicon executable. The stage checks its architecture, version and developer signature before re-signing it.
 - A4. Every Mach-O file in `hobkin.app` is signed with `APPLE_SIGNING_IDENTITY` and the hardened runtime, and a Developer ID one has a secure timestamp. The app passes `codesign --verify --deep --strict`.
-- A5. The signed Bun runs the host. The signed stage passes `check.ts`. The built app, opened on a throwaway home, starts its host on the Bun inside it, and the host stops when the app quits.
+- A5. The signed Bun runs the host. The signed stage passes `check.ts`. The built app starts its host on the Bun inside it. For this check a temporary user has its own `HOME/.hobkin`, not a separate development home: only a normal signed-out desktop can confirm the mounted setup via the authenticated status request. The probe uses no personal home or credentials. The host stops when the app quits.
 - A6. With a Developer ID and notary credentials, the app and the DMG are notarized and stapled. `spctl -a -t exec` accepts the app and `spctl -a -t open --context context:primary-signature` accepts the DMG, and `xcrun stapler validate` passes on both.
 - A7. The updater archive holds the signed, stapled app (the same CDHash, and a stapled ticket), and its `.sig` verifies against the release config's public key.
 - A8. A missing identity, credential or tool stops the build before anything is built and names the variables, never their values. An ad hoc identity runs every step but notarization and then stops with what is missing.
@@ -71,7 +71,7 @@ The remaining A1–A10 and A13 criteria need separate checks or model extensions
 - A2. `host/test/package-binaries.test.ts` › "drops a native binary only from a folder named for another platform or the other Mac chip", "a Mach-O file runs on a chip when lipo lists its architecture", "tells Mach-O files ... from everything else"; check: the stage's list of kept and dropped files.
 - A3. `host/test/package-stage.test.ts` › "accepts only a standalone official Bun for the stage's chip"; check: the stage's Bun verification.
 - A4. `host/test/package-sign.test.ts` › "a signature passes with the hardened runtime ...", "signs with the hardened runtime and a secure timestamp ..."; check: the build's list of Mach-O files and its `codesign --verify` output.
-- A5. check: `check.ts` and the build's open check on a throwaway home.
+- A5. `host/test/package-build.test.ts` checks the isolated profile against the host’s home rules. Run `check.ts` and the build's signed app launch check on a throwaway home.
 - A6. check: the build's `spctl` and `stapler` output, once there is a Developer ID.
 - A7. `host/test/package-sign.test.ts` › "an updater archive passes only with a signature the release's public key made ..."; check: the build's archive line, and the verifier against the published 0.1.19 archives.
 - A8. `host/test/package-sign.test.ts` › "says which variables are missing ...", "an ad hoc identity is a proof run ..."; check: the build with nothing set, and the ad hoc run's last words.
