@@ -57,6 +57,11 @@ export function startAgentCompletion({ host, notice, later = afterDelay }: { hos
       stopWaiting()
       return
     }
+    if (run?.state === 'waiting') {
+      // A waiting run can resume. Keep watching it, but give its real end a fresh grace period.
+      stopWaiting()
+      return
+    }
     if (!armed) return
 
     const report = state.snapshot.completedJobReports?.[id]
