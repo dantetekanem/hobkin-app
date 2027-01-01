@@ -187,6 +187,137 @@ test('a full reload after a routine read declines the issued click before input 
   }
 })
 
+function bannerPage(longPage = false) {
+  const page = fixture()
+  const backdrop = page.field('', 'div')
+  let covered = true
+  let hits = 0
+  const dismiss = page.field('Dismiss', 'a', '', {
+    nodeType: 1, href: `${page.location.href}#`, protocol: 'https:',
+    getBoundingClientRect: () => ({ left: 80, right: 100, top: 90, bottom: 100, width: 20, height: 10 }),
+    getRootNode: () => ({ elementFromPoint(x: number, y: number): unknown {
+      hits++
+      assert.deepEqual([x, y], [90, 95])
+      return covered ? backdrop : dismiss
+    } }),
+  })
+  const gotIt = page.field('Got It', 'button', '', { nodeType: 1, click() {
+    page.events.push('Got It:click')
+    covered = false
+    alert.childNodes.length = 0
+  } })
+  const alert = { ...page.field('', 'div', '', { attrs: { role: 'alert' } }), nodeType: 1, childNodes: [gotIt] }
+  const listings = longPage ? Array.from({ length: 80 }, () => ({ nodeType: 3, nodeValue: 'Listing '.repeat(40) })) : []
+  page.document.body = page.field('', 'form', '', {
+    nodeType: 1, childNodes: [dismiss, ...listings, alert],
+    querySelectorAll: (query: string) => query.includes('[role=alert]') ? [alert] : [],
+  })
+  const read = (readId: string) => JSON.parse(page.run({
+    do: 'read', what: 'all', routine: true, readId, firstRef: 1,
+  })) as { text: string; ids: string[] }
+  const click = (readId: string, on: string) => page.run({ do: '__bg_pointer', kind: 'click', on, routine: true, readId })
+  return { page, dismiss, read, click, cover(value: boolean) { covered = value }, hits: () => hits }
+}
+
+test('a full routine read numbers the exposed dismissal, not the cookie link under a backdrop', () => {
+  const { page, read, click, hits } = bannerPage()
+  const first = read('first')
+  assert.match(first.text, /- link "Dismiss" \[covered\]/)
+  const promo = first.text.match(/(e\d+) button "Got It"/)?.[1]
+  assert.ok(promo, first.text)
+  assert.deepEqual(first.ids, [promo])
+  assert.equal(hits(), 1)
+  assert.equal(page.events.length, 0)
+  assert.equal(click('first', promo), 'Clicked the canvas control.')
+  const fresh = read('fresh')
+  const cookie = fresh.text.match(/(e\d+) link "Dismiss"/)?.[1]
+  assert.ok(cookie, fresh.text)
+  assert.deepEqual(fresh.ids, [cookie])
+  assert.equal(click('fresh', cookie), 'Clicked the canvas control.')
+  assert.equal(hits(), 3, 'one hit test per read and one at dispatch')
+  assert.deepEqual(page.events.filter(event => event.endsWith(':click')), ['Got It:click', 'Dismiss:click'])
+})
+
+test('a late-page alert remains reachable before truncation without acting as a modal', () => {
+  const { page, read, click, cover } = bannerPage(true)
+  cover(false)
+  const first = read('first')
+  assert.match(first.text, /truncated/)
+  assert.match(first.text, /e\d+ button "Got It"/)
+  const cookie = first.text.match(/(e\d+) link "Dismiss"/)?.[1]
+  assert.ok(cookie)
+  assert.equal(click('first', cookie), 'Clicked the canvas control.')
+  assert.deepEqual(page.events.filter(event => event.endsWith(':click')), ['Dismiss:click'])
+})
+
+test('a late backdrop declines a previously exposed link before scrolling or input and retires all refs', () => {
+  const { page, read, click, cover, hits } = bannerPage()
+  cover(false)
+  const first = read('first')
+  assert.equal(first.ids.length, 2, 'an alert alone does not cover the page')
+  const cookie = first.text.match(/(e\d+) link "Dismiss"/)?.[1]
+  assert.ok(cookie, first.text)
+  cover(true)
+  assert.equal(click('first', cookie), 'routine:stale-click')
+  assert.equal(hits(), 2)
+  assert.deepEqual(page.events, [])
+  const fresh = read('fresh')
+  assert.match(fresh.text, /link "Dismiss" \[covered\]/)
+  assert.ok(fresh.ids.every(id => !first.ids.includes(id)))
+  assert.throws(() => click('fresh', cookie), /No visible control/)
+  assert.deepEqual(page.events, [])
+})
+
+test('a missing hit or a scoped read cannot certify a declined click', () => {
+  const { page, dismiss, read, click, cover } = bannerPage()
+  cover(false)
+  const first = read('first')
+  const cookie = first.text.match(/(e\d+) link "Dismiss"/)?.[1]
+  assert.ok(cookie)
+  Object.assign(dismiss, { getRootNode: () => ({ elementFromPoint: () => null }) })
+  assert.throws(() => click('first', cookie), /cannot be hit/)
+  assert.deepEqual(page.events, [])
+  const unknown = read('unknown')
+  assert.ok(!unknown.ids.includes(cookie))
+  assert.match(unknown.text, /link "Dismiss" \[hit unknown\]/)
+  const next = bannerPage()
+  next.cover(false)
+  next.read('full')
+  next.page.scopes.set('#form', { querySelectorAll: (query: string) => query === '*' ? [] : [next.dismiss] })
+  const other = JSON.parse(next.page.run({ do: 'read', routine: true, what: 'all', within: '#form', readId: 'other', firstRef: 1 }))
+  const on = other.text.match(/(e\d+) link "Dismiss"/)?.[1]
+  assert.ok(on)
+  next.cover(true)
+  assert.throws(() => next.click('other', on), /covered/)
+  assert.deepEqual(next.page.events, ['Dismiss:scroll'])
+})
+
+test('a covered-looking exception after input is never a pre-input receipt', () => {
+  const { page, dismiss, cover, read, click } = bannerPage()
+  cover(false)
+  const cookie = read('first').text.match(/(e\d+) link "Dismiss"/)?.[1]
+  assert.ok(cookie)
+  dismiss.click = () => { throw Error('The control is covered. Nothing was clicked.') }
+  assert.throws(() => click('first', cookie), /covered/)
+  assert.ok(page.events.includes('Dismiss:pointerdown'))
+})
+
+test('a control that moved out of view cannot decline after scrolling it back into view', () => {
+  const { dismiss, page, cover, read, click } = bannerPage()
+  cover(false)
+  const cookie = read('original').text.match(/(e\d+) link "Dismiss"/)?.[1]
+  assert.ok(cookie)
+  const onScreen = dismiss.getBoundingClientRect
+  dismiss.getBoundingClientRect = () => ({ ...onScreen(), top: 190, bottom: 200 })
+  dismiss.scrollIntoView = () => {
+    page.events.push('scroll')
+    dismiss.getBoundingClientRect = onScreen
+    cover(true)
+  }
+  assert.throws(() => click('original', cookie), /covered/)
+  assert.deepEqual(page.events, ['scroll'])
+})
+
 test('a routine click is declined before input when a carousel disables Next after the full read', () => {
   for (const native of [true, false]) {
     const page = fixture()

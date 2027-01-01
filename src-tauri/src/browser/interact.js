@@ -305,8 +305,25 @@
       const checked = ariaChecked !== null ? ariaChecked === 'true' : Boolean(stateControl.checked)
       states.push(checked ? 'checked' : 'not checked')
     }
+    const box = el.getBoundingClientRect?.()
+    const off = refs.offsets.get(el) || { x: 0, y: 0 }
     if (controlDisabled(el)) states.push('disabled')
-    else if (refId && action.do === 'read' && stateControl === el) refs.enabledAtRead?.add(el)
+    else if (refId && action.do === 'read' && refs.enabledAtRead) {
+      // A banner can be visible behind an unrelated backdrop. Keep its context,
+      // but do not issue a number for a point that cannot reach the control.
+      const rect = box && viewportRect(box, off, vw(), vh())
+      const hit = rect?.inView ? hitsControl(el, off, rect, true) : undefined
+      if (hit === false || hit === null) {
+        states.push(hit === false ? 'covered' : 'hit unknown')
+        refs.byId.delete(refId)
+        refs.byElement.delete(el)
+        parts[0] = role
+        refId = null
+      } else if (stateControl === el) {
+        // Offscreen controls still support scrolling, not a no-scroll receipt.
+        refs.enabledAtRead.set(el, hit === true ? 'exposed' : 'enabled')
+      }
+    }
     if (el.readOnly || getAttr(el, 'aria-readonly') === 'true') states.push('readonly')
     if (el.required || getAttr(el, 'aria-required') === 'true') states.push('required')
     if (getAttr(el, 'aria-invalid') === 'true') states.push('invalid')
@@ -321,16 +338,12 @@
     if (tag === 'a' && typeof el.href === 'string' && /^https?:\/\//i.test(el.href)) {
       parts.push(`href=${JSON.stringify(clean(el.href, 200))}`)
     }
-    if (typeof el.getBoundingClientRect === 'function') {
-      const box = el.getBoundingClientRect()
-      if (box && box.width > 0 && box.height > 0) {
-        const off = refs.offsets.get(el) || { x: 0, y: 0 }
-        const cx = Math.round(box.left + off.x + box.width / 2)
-        const cy = Math.round(box.top + off.y + box.height / 2)
-        if (cx >= 0 && cy >= 0 && cx <= vw() && cy <= vh()) {
-          if (tag === 'canvas') parts.push(`@(${cx},${cy}) ${Math.round(box.width)}x${Math.round(box.height)}`)
-          else if (refId) parts.push(`@(${cx},${cy})`)
-        }
+    if (box && box.width > 0 && box.height > 0) {
+      const cx = Math.round(box.left + off.x + box.width / 2)
+      const cy = Math.round(box.top + off.y + box.height / 2)
+      if (cx >= 0 && cy >= 0 && cx <= vw() && cy <= vh()) {
+        if (tag === 'canvas') parts.push(`@(${cx},${cy}) ${Math.round(box.width)}x${Math.round(box.height)}`)
+        else if (refId) parts.push(`@(${cx},${cy})`)
       }
     }
     return parts.join(' ')
@@ -427,10 +440,14 @@
     return items
   }
 
-  function findVisibleDialogs(root = document, offset = { x: 0, y: 0 }) {
-    return collect(root, DIALOG_QUERY, offset).filter(item =>
-      isDialogElement(item.el) && (typeof item.el.getBoundingClientRect !== 'function' || hasArea(item.el))
-    )
+  function findVisibleDialogs(root = document, offset = { x: 0, y: 0 }, includeAlerts = false) {
+    // An on-screen notice may come after thousands of characters of results.
+    // Surface it in the same traversal as dialogs, without making it modal.
+    const query = includeAlerts ? `${DIALOG_QUERY},[role=alert]` : DIALOG_QUERY
+    return collect(root, query, offset).filter(({ el, offset }) => {
+      if (isDialogElement(el)) return typeof el.getBoundingClientRect !== 'function' || hasArea(el)
+      return includeAlerts && getAttr(el, 'role') === 'alert' && viewportRect(el.getBoundingClientRect(), offset, vw(), vh()).inView
+    })
   }
 
   function activeModalEntry(root = document) {
@@ -800,36 +817,45 @@
     return found
   }
 
-  function viewportPointOf(entry, requireControlHit = false) {
+  function viewportRect(box, offset, w, h) {
+    const left = box.left + offset.x, right = box.right + offset.x
+    const top = box.top + offset.y, bottom = box.bottom + offset.y
+    const visibleLeft = Math.max(0, left), visibleRight = Math.min(w, right)
+    const visibleTop = Math.max(0, top), visibleBottom = Math.min(h, bottom)
+    const inView = visibleRight > visibleLeft && visibleBottom > visibleTop
+    return { left, right, top, bottom, x: (visibleLeft + visibleRight) / 2, y: (visibleTop + visibleBottom) / 2, inView }
+  }
+
+  function hitsControl(el, offset, pt, strict) {
+    const root = typeof el.getRootNode === 'function' ? el.getRootNode() : document
+    const hit = root?.elementFromPoint?.(pt.x - offset.x, pt.y - offset.y)
+    if (!hit) return null
+    if (!strict) return Boolean(hit === el || el.contains?.(hit) || hit.control === el || hit.contains?.(el))
+    if (hit === el) return true
+    if (!el.contains?.(hit)) return false
+    const innerControl = hit.closest?.(INTERACTIVE_QUERY)
+    return !(innerControl && innerControl !== el && el.contains?.(innerControl))
+  }
+
+  function viewportPointOf(entry, requireControlHit = false, exposedAtRead = false) {
     const { el, offset } = entry
     const w = vw(), h = vh()
-    const measure = () => {
-      const box = el.getBoundingClientRect()
-      const left = box.left + offset.x
-      const right = box.right + offset.x
-      const top = box.top + offset.y
-      const bottom = box.bottom + offset.y
-      const visibleLeft = Math.max(0, left)
-      const visibleRight = Math.min(w, right)
-      const visibleTop = Math.max(0, top)
-      const visibleBottom = Math.min(h, bottom)
-      const inView = visibleRight > visibleLeft && visibleBottom > visibleTop
-      return { left, right, top, bottom, x: (visibleLeft + visibleRight) / 2, y: (visibleTop + visibleBottom) / 2, inView }
-    }
-    const isCovered = (pt) => {
-      const localX = pt.x - offset.x
-      const localY = pt.y - offset.y
-      const root = typeof el.getRootNode === 'function' ? el.getRootNode() : document
-      const hit = typeof root?.elementFromPoint === 'function' ? root.elementFromPoint(localX, localY) : null
-      if (requireControlHit) {
-        if (!hit || !(hit === el || el.contains?.(hit))) return true
-        const innerControl = hit.closest?.(INTERACTIVE_QUERY)
-        return Boolean(innerControl && innerControl !== el && el.contains?.(innerControl))
-      }
-      return Boolean(hit && !(hit === el || el.contains?.(hit) || hit.control === el || hit.contains?.(el)))
+    const measure = () => viewportRect(el.getBoundingClientRect(), offset, w, h)
+    const strict = requireControlHit || exposedAtRead
+    const isCovered = pt => {
+      const hit = hitsControl(el, offset, pt, strict)
+      return hit === false || (hit === null && strict)
     }
 
     let rect = measure()
+    if (exposedAtRead && rect.inView) {
+      // Only a definite change on the issued, still-live control can decline.
+      // Once we scroll, any failure below stays terminal, even with identical text.
+      const hit = hitsControl(el, offset, rect, true)
+      if (hit === null) throw Error('The control cannot be hit.')
+      if (!hit) return null
+      return [rect.x / w, rect.y / h]
+    }
     let centered = false
     if (!rect.inView || rect.top < 0 || rect.bottom > h || rect.left < 0 || rect.right > w) {
       if (typeof el.scrollIntoView === 'function') {
@@ -1376,7 +1402,10 @@
         throw Error(candidates ? `${msg}\n${candidates}` : msg)
       }
       checkLink(el)
-      const pt = viewportPointOf(entry, byRef && (Boolean(choiceControl(el)) || !isInteractive(el)))
+      const exposed = issued && refs.enabledAtRead?.get(el) === 'exposed'
+      if (exposed && isAriaHidden(el)) throw Error('That control is no longer visible.')
+      const pt = viewportPointOf(entry, byRef && (Boolean(choiceControl(el)) || !isInteractive(el)), exposed)
+      if (pt === null) return declineRoutineClick(refs)
       clientX = pt[0] * vw()
       clientY = pt[1] * vh()
     }
@@ -1541,6 +1570,7 @@
 
   // ── read ────────────────────────────────────────────────────────────────────────────────────
   if (action.do === 'read') {
+    const fullRoutineRead = action.routine && action.readId && action.what === 'all' && !action.within
     let root
     let rootOffset = { x: 0, y: 0 }
     let activeModal = null
@@ -1551,7 +1581,7 @@
       rootOffset = found?.offset || { x: 0, y: 0 }
     } else {
       const baseRoot = document.body || document.documentElement
-      openDialogs = baseRoot ? findVisibleDialogs(baseRoot) : []
+      openDialogs = baseRoot ? findVisibleDialogs(baseRoot, rootOffset, fullRoutineRead) : []
       const modals = openDialogs.filter(item => isModalDialog(item.el))
       activeModal = modals.length ? modals[modals.length - 1] : null
       root = activeModal ? activeModal.el : baseRoot
@@ -1579,7 +1609,7 @@
     refs.readURL = location.href
     refs.byId.clear()
     // Capture the very state we render, not a second DOM sample or page text.
-    refs.enabledAtRead = action.routine && action.readId && action.what === 'all' && !action.within ? new WeakSet() : null
+    refs.enabledAtRead = fullRoutineRead ? new WeakMap() : null
     if (action.what === 'all') {
       const prioritize = (!action.within && !activeModal && openDialogs.length) ? openDialogs : []
       return result(`${header}\n${buildA11yTree(root, rootOffset, 16000, prioritize)}`)

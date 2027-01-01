@@ -13,10 +13,10 @@ EXTENDS Naturals, TLAPS
 \* lease. Model through the next independent read; close/handoff are Stop.
 \* binding records the original click target, not page text. "issued" means the
 \* number belongs to this lease's last successful control read on the same site.
-\* "missing" covers unknown numbers, other leases and reads without controls.
+\* "missing" includes controls withheld at read because their point was covered or unknown.
 \* A claim is a possible write; sent tracks actual input, even if its reply is lost.
-\* enabledAtRead records the original click's evidence: that same element was
-\* enabled in the last unscoped full control read. It never describes a later read.
+\* enabledAtRead is evidence for the original element in the last full unscoped read.
+\* "exposed" also requires a positive hit at its visible center. It is not page text.
 VARIABLES verb, phase, attempt, slept, ticket, flight, accepted, opens, writes, binding, sent, enabledAtRead
 vars == <<verb, phase, attempt, slept, ticket, flight, accepted, opens, writes, binding, sent, enabledAtRead>>
 Recoverable == verb \in {"open", "confirm", "read"}
@@ -30,7 +30,7 @@ Init ==
   /\ opens = 0 /\ writes = 0
   /\ binding \in (IF verb = "write" THEN {"other", "missing", "issued"} ELSE {"other"})
   /\ sent = FALSE
-  /\ enabledAtRead \in (IF binding = "issued" THEN BOOLEAN ELSE {FALSE})
+  /\ enabledAtRead \in (IF binding = "issued" THEN {"none", "enabled", "exposed"} ELSE {"none"})
 
 TypeOK ==
   /\ verb \in {"open", "confirm", "read", "mixed", "write"}
@@ -38,8 +38,8 @@ TypeOK ==
   /\ attempt \in 1..3 /\ ticket \in 1..4
   /\ flight \in 0..ticket /\ accepted \in 0..ticket
   /\ opens \in 0..1 /\ writes \in 0..1
-  /\ binding \in {"other", "missing", "issued", "moved", "replaced", "foreign", "disabled", "unavailable"}
-  /\ sent \in BOOLEAN /\ enabledAtRead \in BOOLEAN
+  /\ binding \in {"other", "missing", "issued", "moved", "replaced", "foreign", "disabled", "covered", "unavailable"}
+  /\ sent \in BOOLEAN /\ enabledAtRead \in {"none", "enabled", "exposed"}
 
 Budget ==
   /\ (attempt = 1 => slept = 0)
@@ -76,7 +76,9 @@ ClickSafety ==
               /\ phase \in {"claimed", "done", "stopped"})
   /\ (verb = "write" /\ binding # "other" /\ phase = "done" => sent)
   /\ (phase = "needsRead" \/ (verb = "read" /\ writes = 1)
-      => ~sent /\ (binding \in {"moved", "replaced"} \/ (binding = "disabled" /\ enabledAtRead)))
+      => ~sent /\ (binding \in {"moved", "replaced"}
+                    \/ (binding = "disabled" /\ enabledAtRead # "none")
+                    \/ (binding = "covered" /\ enabledAtRead = "exposed")))
 
 Inv == TypeOK /\ Budget /\ NoReplay /\ Fresh /\ ClickSafety
 
@@ -126,14 +128,21 @@ PageChange ==
   /\ binding' \in {"moved", "replaced", "foreign"}
   /\ UNCHANGED <<verb, phase, attempt, slept, ticket, flight, accepted, opens, writes, sent, enabledAtRead>>
 
-\* code: src-tauri/src/browser/interact.js:797
+\* code: src-tauri/src/browser/interact.js:814
 \* words: A live control can become disabled without navigation. Hidden, inert or detached targets are unavailable, never a receipt.
 ControlDisabled ==
   /\ Active /\ verb = "write" /\ binding = "issued" /\ ~sent
   /\ binding' \in {"disabled", "unavailable"}
   /\ UNCHANGED <<verb, phase, attempt, slept, ticket, flight, accepted, opens, writes, sent, enabledAtRead>>
 
-\* code: src-tauri/src/browser/interact.js:1405
+\* code: src-tauri/src/browser/interact.js:856
+\* words: Only a definite obstruction before scrolling is covered. Missing hits and failures after scrolling are unavailable.
+PointBlocked ==
+  /\ phase = "claimed" /\ verb = "write" /\ binding = "issued" /\ ~sent
+  /\ binding' \in {"covered", "unavailable"}
+  /\ UNCHANGED <<verb, phase, attempt, slept, ticket, flight, accepted, opens, writes, sent, enabledAtRead>>
+
+\* code: src-tauri/src/browser/interact.js:1434
 \* words: Only input on the original document with its issued number can run. A later error cannot become a no-click receipt.
 SendClick ==
   /\ phase = "claimed" /\ verb = "write" /\ binding = "issued" /\ ~sent
@@ -144,7 +153,9 @@ SendClick ==
 \* words: Only the current matching, pre-input click receipt can discard the batch and invalidate the old refs.
 DeclineClick ==
   /\ phase = "claimed" /\ flight = ticket /\ verb = "write"
-  /\ ~sent /\ (binding \in {"moved", "replaced"} \/ (binding = "disabled" /\ enabledAtRead))
+  /\ ~sent /\ (binding \in {"moved", "replaced"}
+               \/ (binding = "disabled" /\ enabledAtRead # "none")
+               \/ (binding = "covered" /\ enabledAtRead = "exposed"))
   /\ phase' = "needsRead" /\ flight' = 0
   /\ UNCHANGED <<verb, attempt, slept, ticket, accepted, opens, writes, binding, sent, enabledAtRead>>
 
@@ -177,7 +188,7 @@ Stop ==
   /\ phase' = "stopped"
   /\ UNCHANGED <<verb, attempt, slept, ticket, flight, accepted, opens, writes, binding, sent, enabledAtRead>>
 
-Next == Claim \/ Timeout \/ Retry \/ Exhaust \/ Advance \/ PageChange \/ ControlDisabled \/ SendClick \/ DeclineClick \/ FreshRead \/ Finish \/ Late \/ Stop
+Next == Claim \/ Timeout \/ Retry \/ Exhaust \/ Advance \/ PageChange \/ ControlDisabled \/ PointBlocked \/ SendClick \/ DeclineClick \/ FreshRead \/ Finish \/ Late \/ Stop
 Spec == Init /\ [][Next]_vars
 NoRevival == [][Terminal => phase' = phase]_vars
 StopsOnlyWhenFinished == (~ENABLED Next) => Terminal
@@ -214,7 +225,9 @@ THEOREM Step == Inv /\ [Next]_vars => Inv' /\ (Terminal => phase' = phase)
   BY SMT DEF SendClick, Inv, TypeOK, Budget, NoReplay, Fresh, ClickSafety, Recoverable, Terminal
 <1>14. Inv /\ ControlDisabled => Inv' /\ ~Terminal
   BY SMT DEF ControlDisabled, Active, Inv, TypeOK, Budget, NoReplay, Fresh, ClickSafety, Recoverable, Terminal
-<1> QED BY <1>1, <1>2, <1>3, <1>4, <1>5, <1>6, <1>7, <1>8, <1>9, <1>10, <1>11, <1>12, <1>13, <1>14 DEF Next
+<1>15. Inv /\ PointBlocked => Inv' /\ ~Terminal
+  BY SMT DEF PointBlocked, Inv, TypeOK, Budget, NoReplay, Fresh, ClickSafety, Recoverable, Terminal
+<1> QED BY <1>1, <1>2, <1>3, <1>4, <1>5, <1>6, <1>7, <1>8, <1>9, <1>10, <1>11, <1>12, <1>13, <1>14, <1>15 DEF Next
 
 THEOREM Safety == Spec => []Inv
   BY Initial, Step, PTL DEF Spec

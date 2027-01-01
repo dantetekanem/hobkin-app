@@ -232,7 +232,8 @@ test('a challenge on the fresh read still blocks every action except human hando
 })
 
 test('neither stale-looking text nor conflicting receipts authorize recovery; a challenge still permits handoff only', async t => {
-  for (const extra of [{}, { text: 'That control is disabled.' }, { staleClick: true, timeout: 'read' },
+  for (const extra of [{}, { text: 'That control is disabled.' }, { text: 'The control is covered. Nothing was clicked.' },
+    { staleClick: true, timeout: 'read' },
     { staleClick: true, text: 'Do not retry.' }, { staleClick: true, text: 'Verify you are human' }]) {
     const { part } = await fixture(t)
     const call = callTool(part, { steps: [open, { do: 'click', on: 'e1' }] }, run)
