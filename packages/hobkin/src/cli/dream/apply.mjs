@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, readFileSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import { atomicJson } from '../config.mjs';
 import { latestAnswersByPrefix } from '../decisions.mjs';
 import {
@@ -15,7 +15,8 @@ import {
 } from '../memories.mjs';
 import { writePrivate } from '../reports.mjs';
 import { dreamCompilePath, warmPath, writeDreamCompile, writeWarmMemory } from '../routine-memory.mjs';
-import { dreamPaths } from './config.mjs';
+import { routinesFolder } from '../schedules.mjs';
+import { dreamPaths, readDreamState } from './config.mjs';
 
 /**
  * Parses, validates, privacy-checks, applies, journals, and rolls back Deep Dream results.
@@ -92,6 +93,7 @@ export function applyDreamPass(root, parsed, {
   pass = 'shared',
   validEvidenceIds = new Set(),
   knownRoutineIds = new Set(),
+  appliedProposalKeys = null,
   now = Date.now(),
 } = {}) {
   const isPrivatePass = pass === 'private';
@@ -264,10 +266,13 @@ export function applyDreamPass(root, parsed, {
     }
   }
 
-  // 3. Routine/system proposals (never executed automatically; routed by friction-gated Decision Router).
+  // 3. Routine/system proposals (safe local ones may auto-apply; outward/destructive ones route to approval).
   if (Array.isArray(parsed.proposals) && parsed.proposals.length) {
     const seenKeys = new Set();
     const previousAnswers = latestAnswersByPrefix(root, 'dream:');
+    const alreadyApplied = appliedProposalKeys instanceof Set
+      ? appliedProposalKeys
+      : new Set(readDreamState(root).appliedProposalKeys ?? []);
     for (const item of parsed.proposals) {
       if (!item || typeof item !== 'object') continue;
       if (!hasValidEvidence(item.evidenceIds, validEvidenceIds)) {
@@ -286,7 +291,7 @@ export function applyDreamPass(root, parsed, {
         continue;
       }
       const key = PROPOSAL_KEY.test(item.key ?? '') ? item.key : slugKey(`${kind}-${item.routineId ?? ''}-${title}`);
-      if (!key || seenKeys.has(key)) continue;
+      if (!key || seenKeys.has(key) || alreadyApplied.has(key)) continue;
       const previous = previousAnswers.get(`dream:${key}`);
       if (previous?.answer === 'drop' || previous?.answer === 'done') continue;
       seenKeys.add(key);
@@ -300,6 +305,7 @@ export function applyDreamPass(root, parsed, {
         why: why || 'Suggested from recent patterns in reports and telemetry.',
         recommended: item.recommended === 'no' ? 'no' : 'yes',
         reversible: item.reversible !== false,
+        requiresApproval: item.requiresApproval === true || item.outward === true,
         confidence: CONFIDENCES.has(item.confidence) ? item.confidence : 'medium',
         evidenceIds: [...new Set(item.evidenceIds)],
         private: isPrivatePass,
@@ -379,7 +385,47 @@ export function undoDreamJournal(root, dreamId, { now = Date.now() } = {}) {
     restoredRoutines += 1;
   }
 
-  const updated = { ...journal, undoneAt: new Date(now).toISOString(), undoSummary: { restoredRoutines, undoneMemories, skipped } };
+  // Restore auto-applied routine definition edits only if unchanged since dream wrote them.
+  const routinesBase = resolve(routinesFolder(root));
+  const routineDefinitionFiles = Array.isArray(journal.routineDefinitionFiles) ? [...journal.routineDefinitionFiles].reverse() : [];
+  for (const entry of routineDefinitionFiles) {
+    if (typeof entry?.path !== 'string' || typeof entry?.before !== 'string' || typeof entry?.after !== 'string') continue;
+    const target = resolve(entry.path);
+    const rel = relative(routinesBase, target);
+    if (!rel || rel.startsWith('..') || isAbsolute(rel)) continue;
+    const current = readExistingText(target);
+    if (current !== entry.after) {
+      skipped.push(`${entry.routineId ?? basename(target)} definition: modified since dream`);
+      continue;
+    }
+    writePrivate(target, entry.before);
+    restoredRoutines += 1;
+  }
+
+  // Restore non-outward standing-rules.json changes only if unchanged since dream wrote them.
+  let restoredStandingRules = false;
+  const standing = journal.standingRulesChange;
+  if (standing && typeof standing.path === 'string' && typeof standing.after === 'string') {
+    const expected = resolve(join(root, 'runtime', 'standing-rules.json'));
+    if (resolve(standing.path) === expected) {
+      const current = readExistingText(expected);
+      if (current !== standing.after) {
+        skipped.push('standing-rules.json: modified since dream');
+      } else if (standing.before === null) {
+        if (existsSync(expected)) rmSync(expected, { force: true });
+        restoredStandingRules = true;
+      } else if (typeof standing.before === 'string') {
+        writePrivate(expected, standing.before);
+        restoredStandingRules = true;
+      }
+    }
+  }
+
+  const updated = {
+    ...journal,
+    undoneAt: new Date(now).toISOString(),
+    undoSummary: { restoredRoutines, undoneMemories, restoredStandingRules, skipped },
+  };
   saveDreamJournal(root, updated);
   return {
     ok: true,
@@ -387,6 +433,6 @@ export function undoDreamJournal(root, dreamId, { now = Date.now() } = {}) {
     restoredRoutines,
     undoneMemories,
     skipped,
-    message: `Undid dream ${dreamId}: restored ${restoredRoutines} routine memory file(s) and reversed ${undoneMemories} memory change(s).${skipped.length ? ` Skipped ${skipped.length} item(s) edited since.` : ''}`,
+    message: `Undid dream ${dreamId}: restored ${restoredRoutines} routine file(s)${restoredStandingRules ? ', restored standing rules' : ''} and reversed ${undoneMemories} memory change(s).${skipped.length ? ` Skipped ${skipped.length} item(s) edited since.` : ''}`,
   };
 }

@@ -64,7 +64,7 @@ function workPromptOf({ purpose, workPrompt }) {
   const standsInForPurpose = goalPrompts[purpose] === workPrompt;
   return standsInForPurpose ? workPrompt : null;
 }
-const usesTools = purpose => purpose === undefined || purpose === 'compatibility-check' || purpose === 'durable' || purpose === 'voice-companion' || workPurposes.includes(purpose);
+const usesTools = purpose => purpose === undefined || purpose === 'compatibility-check' || purpose === 'durable' || purpose === 'voice-companion' || purpose === 'dream-apply' || workPurposes.includes(purpose);
 const promptCache = new Map();
 const prompt = name => {
   const file = fileURLToPath(new URL(`../prompts/${name}.md`, import.meta.url));
@@ -217,7 +217,7 @@ export function buildInvocation(request, root) {
     throw Error('Invalid harness request identity, cwd or bounded prompt.');
   }
   if (!warm) assertPromptBytes(request.prompt, maxPromptBytes, 'harness prompt');
-  if (request.purpose !== undefined && !['migration-repair', 'reflection', 'compatibility-check', 'humanizer', 'short-report', 'conference-report', 'conference-facilitator', 'catch-up', 'dream', 'dream-step', 'durable', 'voice-companion', ...workPurposes].includes(request.purpose)) {
+  if (request.purpose !== undefined && !['migration-repair', 'reflection', 'compatibility-check', 'humanizer', 'short-report', 'conference-report', 'conference-facilitator', 'catch-up', 'dream', 'dream-step', 'dream-apply', 'durable', 'voice-companion', ...workPurposes].includes(request.purpose)) {
     throw Error('Unsupported harness purpose.');
   }
   if (workPromptOf(request) === null) throw Error('Unsupported work prompt.');

@@ -27,6 +27,7 @@ export interface DreamSettings {
   dailyAt: string
   tier: DreamTier
   sources: DreamSources
+  autoApply: boolean
   recalibration: boolean
   recalibrationThreshold: number
 }
@@ -38,6 +39,7 @@ export interface DreamPatch {
   dailyAt?: string
   tier?: DreamTier
   sources?: Partial<DreamSources>
+  autoApply?: boolean
   recalibration?: boolean
   recalibrationThreshold?: number
 }
@@ -103,6 +105,7 @@ export const DEFAULT_DREAM_SETTINGS: DreamSettings = {
     projects: true,
     privateMemories: false,
   },
+  autoApply: true,
   recalibration: true,
   recalibrationThreshold: 3,
 }

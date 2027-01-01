@@ -8,7 +8,7 @@ import { isReportWindowId } from '../report-window-contract.mjs';
 import { parseUiDrive, runUiDrive } from '../ui-drive.mjs';
 import { readDreamState, validateDreamPatch } from './config.mjs';
 
-export const DREAM_CONFIG_HELP = `Usage: hobkin dream config [--on-reports on|off] [--schedule quiet|daily|manual] [--daily-at HH:MM] [--tier fast|mid|high] [--recalibration on|off] [--recalibration-threshold 1..20] [--source routines|telemetry|projects|privateMemories on|off]
+export const DREAM_CONFIG_HELP = `Usage: hobkin dream config [--on-reports on|off] [--schedule quiet|daily|manual] [--daily-at HH:MM] [--tier fast|mid|high] [--auto-apply on|off] [--recalibration on|off] [--recalibration-threshold 1..20] [--source routines|telemetry|projects|privateMemories on|off]
   Explicit source enable requests require independent native human approval; CLI options cannot grant it.
   dream now queues an incremental pass (the first becomes a foundation pass); --foundation requests full foundation explicitly, --history supports the native 30/90/all-day choices and positive custom day spans (up to 3650).
   hobkin open dream report|recalibration [--json] opens the existing Dream report or recalibration agent.
@@ -22,7 +22,7 @@ const boolean = value => {
 
 export function parseDreamConfig(args) {
   const patch = {};
-  const fields = { '--on-reports': ['onReports', boolean], '--schedule': ['schedule', String], '--daily-at': ['dailyAt', String], '--tier': ['tier', String], '--recalibration': ['recalibration', boolean], '--recalibration-threshold': ['recalibrationThreshold', Number] };
+  const fields = { '--on-reports': ['onReports', boolean], '--schedule': ['schedule', String], '--daily-at': ['dailyAt', String], '--tier': ['tier', String], '--auto-apply': ['autoApply', boolean], '--recalibration': ['recalibration', boolean], '--recalibration-threshold': ['recalibrationThreshold', Number] };
   for (let i = 0; i < args.length;) {
     const flag = args[i++], value = args[i++];
     if (value === undefined) throw Error(DREAM_CONFIG_HELP);

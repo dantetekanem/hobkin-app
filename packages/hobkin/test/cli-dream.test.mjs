@@ -8,6 +8,8 @@ import { clientNotice, clientNoticesToPost } from '../src/cli/client-notices.mjs
 import { Desk } from '../src/cli/desk-queue.mjs';
 import { answerDecision, fileDecision, openDecisions } from '../src/cli/decisions.mjs';
 import { applyDreamPass, readDreamJournal } from '../src/cli/dream/apply.mjs';
+import { canAutoApplyProposal, partitionDreamProposals } from '../src/cli/dream/auto-apply.mjs';
+import { buildInvocation } from '../src/cli/harnesses.mjs';
 import { scheduleDefinition } from '../src/cli/checks.mjs';
 import { loadSchedules } from '../src/cli/schedules.mjs';
 import { appendAction } from '../src/cli/learning/store.mjs';
@@ -155,7 +157,7 @@ test('Deep Dream enforces grounding, secret safety, privacy partition, rollback 
   writeFileSync(join(root, 'work', 'projects.jsonl'), `${JSON.stringify({ slug: 'finances', name: 'Household Finances', kind: 'goal' })}\n`);
   writeFileSync(join(root, 'work', 'finances', 'project.md'), 'Track monthly savings rate and renewal calendar.\n');
 
-  setDream(root, { enabled: true, sources: { privateMemories: true } });
+  setDream(root, { enabled: true, autoApply: false, sources: { privateMemories: true } });
 
   const reports = [{
     id: 'rep-mail-1',
@@ -367,6 +369,7 @@ test('only saved outcomes reach reports, notices, activity and journals, even wh
 test('existing cards, deduplication and deferred briefs are not counted as new deliveries', async t => {
   const root = makeHome(t);
   addRoutine(root, 'daily', 'mail');
+  setDream(root, { autoApply: false });
   const proposals = ['one', 'two', 'three', 'four', 'five'].map(suggestion);
   await isolatedDream(root, NOW, { proposals: proposals.slice(0, 1) });
   const partial = await isolatedDream(root, NOW + DAY, { proposals: [proposals[0], proposals[0], proposals[1]] });
@@ -821,7 +824,7 @@ test('first dream auto-upgrades to foundation mode on high tier, includes routin
     title: 'Weekly reading curator',
     body: 'Curate 3 durable engineering articles.',
   });
-  setDream(root, { enabled: true, tier: 'mid', recalibration: true, recalibrationThreshold: 3 });
+  setDream(root, { enabled: true, tier: 'mid', autoApply: false, recalibration: true, recalibrationThreshold: 3 });
 
   // Flood reports with 60 Work mode runs plus 2 routine reports (one older weekly report from 12 days ago).
   const reports = [
@@ -924,7 +927,7 @@ test('first dream auto-upgrades to foundation mode on high tier, includes routin
   // Recalibration agent uses Foundation framing (not "Morning / overnight") and <hobkin-dream> structured kickoff!
   assert.equal(app.startedHobkins.length, 1);
   assert.match(app.startedHobkins[0].title, /^Foundation recalibration — /);
-  assert.match(app.trackedReports[0].result.text, /3 staged for recalibration; handed to a hobkin/);
+  assert.match(app.trackedReports[0].result.text, /3 staged for recalibration; handed to a Hobkin/);
   assert.doesNotMatch(readFileSync(readDreamJournal(root, readDream(root).lastDreamId).recalibration.briefPath, 'utf8'), /Established foundation across routines/);
   assert.equal(app.startedHobkins[0].engine.tier, 'high');
   assert.match(app.startedHobkins[0].text, /^<hobkin-dream>\n/);
@@ -1021,4 +1024,387 @@ test('Deep Dream shared pass filters out open and answered decisions owned by pr
   assert.equal(payload.decisions.recentAnswered.length, 0);
   const serialized = JSON.stringify(payload.decisions);
   assert.doesNotMatch(serialized, /12,000|brokerage|lab follow-up|fincol/);
+});
+
+test('Dreaming auto-applies safe reversible proposals by default, skips Action Items, deduplicates, and rolls back routine edits safely', async t => {
+  const root = makeHome(t);
+  const mailFile = addRoutine(root, 'daily', 'mail-triage', { title: 'Email triage', body: 'Check important emails.' });
+  const originalMail = readFileSync(mailFile, 'utf8');
+  setDream(root, { enabled: true });
+  assert.equal(readDream(root).settings.autoApply, true);
+
+  const reports = [{
+    id: 'rep-auto-1',
+    scheduleId: 'mail-triage',
+    title: 'Email triage',
+    category: 'communication',
+    at: new Date(NOW - 3600000).toISOString(),
+    outcome: 'completed',
+    body: 'Repeated timeouts on carrier lookup.',
+  }];
+
+  const purposes = [];
+  const activity = [];
+  const app = fakeApp(root, {
+    reports,
+    runHarness: async (req) => {
+      purposes.push(req.purpose);
+      if (req.purpose === 'dream') {
+        return {
+          status: 'completed',
+          text: JSON.stringify({
+            routineUpdates: [],
+            memoryActions: [],
+            proposals: [{
+              key: 'mail-carrier-backoff',
+              kind: 'improve-routine',
+              routineId: 'mail-triage',
+              title: 'Back off failed carrier lookups',
+              detail: 'Add daily backoff on repeated carrier lookup timeouts.',
+              why: 'Avoids wasted retries.',
+              recommended: 'yes',
+              reversible: true,
+              requiresApproval: false,
+              confidence: 'high',
+              evidenceIds: ['rep:rep-auto-1'],
+            }],
+          }),
+        };
+      }
+      assert.equal(req.purpose, 'dream-apply');
+      const input = JSON.parse(req.prompt);
+      assert.equal(input.proposals.length, 1);
+      assert.equal(input.proposals[0].routinePath, mailFile);
+      writeFileSync(mailFile, originalMail.replace('Check important emails.', 'Check important emails. Back off failed carrier lookups to once daily.'));
+      return {
+        status: 'completed',
+        text: JSON.stringify({
+          results: [{
+            key: 'mail-carrier-backoff',
+            status: 'applied',
+            summary: 'Added daily carrier-lookup backoff guidance to mail-triage.',
+          }],
+        }),
+      };
+    },
+  });
+  app.runner.onActivity = (_id, event) => activity.push(event);
+
+  assert.equal(startDream(root, app, { trigger: 'manual', mode: 'incremental' }).started, true);
+  await dreamIdle(root);
+
+  assert.deepEqual(purposes, ['dream', 'dream-apply']);
+  assert.equal(openDecisions(root).length, 0, 'safe proposal must not file an Action Item');
+  assert.equal(app.startedHobkins.length, 0, 'safe proposal must not open a recalibration Hobkin');
+  assert.match(readFileSync(mailFile, 'utf8'), /Back off failed carrier lookups/);
+  assert.ok(activity.some(e => e.type === 'tool_execution_start' && e.toolName === 'dream_apply'));
+  assert.ok(activity.some(e => e.type === 'tool_execution_end' && e.toolName === 'dream_apply' && e.isError === false));
+
+  const status = readDream(root);
+  assert.equal(status.canUndo, true);
+  assert.match(status.lastSummary ?? '', /1 auto-applied/);
+  assert.match(app.trackedReports[0].result.text, /Auto-applied improvements:/);
+
+  // Next dream pass sees the applied proposal in gatherSharedMaterial and never re-applies the same key.
+  const gathered = gatherSharedMaterial(root, { settings: status.settings, listedReports: reports, now: NOW + DAY });
+  assert.deepEqual(gathered.payload.appliedProposals.map(item => item.key), ['mail-carrier-backoff']);
+  const dup = applyDreamPass(root, {
+    proposals: [{
+      key: 'mail-carrier-backoff',
+      kind: 'improve-routine',
+      routineId: 'mail-triage',
+      title: 'Back off failed carrier lookups',
+      detail: 'Same proposal.',
+      evidenceIds: ['rep:rep-auto-1'],
+    }],
+  }, { validEvidenceIds: new Set(['rep:rep-auto-1']), now: NOW + DAY });
+  assert.deepEqual(dup.proposals, []);
+
+  // Undo restores the edited routine definition and releases the proposal key.
+  const undone = undoDream(root, status.lastDreamId);
+  assert.equal(undone.ok, true);
+  assert.equal(undone.restoredRoutines, 1);
+  assert.equal(readFileSync(mailFile, 'utf8'), originalMail);
+  assert.deepEqual(readDreamState(root).appliedProposalKeys, []);
+
+  // If the user edits the routine after auto-apply, Undo skips that file instead of clobbering user edits.
+  const app2 = fakeApp(root, {
+    now: NOW + 2 * DAY,
+    reports,
+    runHarness: async (req) => {
+      if (req.purpose === 'dream') {
+        return {
+          status: 'completed',
+          text: JSON.stringify({
+            proposals: [{
+              key: 'mail-carrier-backoff-2',
+              kind: 'improve-routine',
+              routineId: 'mail-triage',
+              title: 'Add concise timeout note',
+              detail: 'Keep timeout notes concise.',
+              evidenceIds: ['rep:rep-auto-1'],
+            }],
+          }),
+        };
+      }
+      writeFileSync(mailFile, originalMail.replace('Check important emails.', 'Check important emails. Keep timeout notes concise.'));
+      return { status: 'completed', text: JSON.stringify({ results: [{ key: 'mail-carrier-backoff-2', status: 'applied', summary: 'Updated mail-triage.' }] }) };
+    },
+  });
+  assert.equal(startDream(root, app2, { trigger: 'manual', mode: 'incremental' }).started, true);
+  await dreamIdle(root);
+  const userEdited = originalMail.replace('Check important emails.', 'User custom mail rules.');
+  writeFileSync(mailFile, userEdited);
+  const undone2 = undoDream(root, readDream(root).lastDreamId);
+  assert.equal(readFileSync(mailFile, 'utf8'), userEdited);
+  assert.ok(undone2.skipped.some(item => item.includes('mail-triage')));
+});
+
+test('Dreaming auto-apply blocks outward, destructive, private, and lifecycle proposals, and escalates needs_approval cleanly', async t => {
+  const root = makeHome(t);
+  addRoutine(root, 'daily', 'mail-triage', { title: 'Email triage' });
+  setDream(root, { enabled: true });
+
+  const unsafeCases = [
+    { key: 'send-recruiter', kind: 'insight', title: 'Send an email to the recruiter', detail: 'Reply with availability.', reversible: true, recommended: 'yes', confidence: 'high' },
+    { key: 'push-fix', kind: 'insight', title: 'Push branch to origin/main', detail: 'Deploy the fix to production.', reversible: true, recommended: 'yes', confidence: 'high' },
+    { key: 'delete-reports', kind: 'insight', title: 'Delete old reports', detail: 'Purge reports older than 30 days.', reversible: true, recommended: 'yes', confidence: 'high' },
+    { key: 'pause-mail', kind: 'pause-routine', routineId: 'mail-triage', title: 'Pause Email triage', detail: 'Disable schedule.', reversible: true, recommended: 'yes', confidence: 'high' },
+    { key: 'remove-mail', kind: 'remove-routine', routineId: 'mail-triage', title: 'Remove Email triage', detail: 'Delete schedule.', reversible: false, recommended: 'yes', confidence: 'high' },
+    { key: 'new-check', kind: 'new-routine', title: 'Create weekly check', detail: 'Add a new routine.', reversible: true, recommended: 'yes', confidence: 'high' },
+    { key: 'explicit-gate', kind: 'improve-routine', routineId: 'mail-triage', title: 'Needs check', detail: 'Safe prose.', reversible: true, requiresApproval: true, recommended: 'yes', confidence: 'high' },
+    { key: 'private-prop', kind: 'insight', title: 'Adjust savings target', detail: 'Review budget.', reversible: true, private: true, recommended: 'yes', confidence: 'high' },
+    { key: 'low-conf', kind: 'insight', title: 'Maybe tweak timeout', detail: 'Speculative.', reversible: true, recommended: 'yes', confidence: 'low' },
+  ];
+  for (const item of unsafeCases) {
+    assert.equal(canAutoApplyProposal(item, { settings: { autoApply: true } }), false, `${item.key} must not auto-apply`);
+  }
+
+  // Negated safety text stays eligible for auto-apply.
+  const safeWithNegation = {
+    key: 'check-without-sending',
+    kind: 'improve-routine',
+    routineId: 'mail-triage',
+    title: 'Improve mail triage checks',
+    detail: 'Verify headers locally without sending an email or deleting old reports.',
+    reversible: true,
+    recommended: 'yes',
+    confidence: 'high',
+  };
+  assert.equal(canAutoApplyProposal(safeWithNegation, { settings: { autoApply: true } }), true);
+  assert.equal(partitionDreamProposals([safeWithNegation], { settings: { autoApply: false } }).askUser.length, 1);
+
+  // End-to-end: 1 outward proposal goes straight to Action Items; 1 safe proposal escalated via `needs_approval` also files an Action Item.
+  const app = fakeApp(root, {
+    runHarness: async (req) => {
+      if (req.purpose === 'dream') {
+        return {
+          status: 'completed',
+          text: JSON.stringify({
+            proposals: [
+              {
+                key: 'send-vendor-email',
+                kind: 'insight',
+                title: 'Send an email to hosting support',
+                detail: 'Send an email requesting invoice correction.',
+                recommended: 'yes',
+                reversible: false,
+                requiresApproval: true,
+                confidence: 'high',
+                evidenceIds: ['chk:mail-triage'],
+              },
+              {
+                key: 'inspect-mail-rule',
+                kind: 'insight',
+                title: 'Inspect mail triage timing',
+                detail: 'Check whether mail triage should adjust its filter.',
+                recommended: 'yes',
+                reversible: true,
+                confidence: 'high',
+                evidenceIds: ['chk:mail-triage'],
+              },
+            ],
+          }),
+        };
+      }
+      const input = JSON.parse(req.prompt);
+      assert.deepEqual(input.proposals.map(p => p.key), ['inspect-mail-rule']);
+      return {
+        status: 'completed',
+        text: JSON.stringify({
+          results: [{
+            key: 'inspect-mail-rule',
+            status: 'needs_approval',
+            summary: 'Changing the filter affects billing notices and needs user choice.',
+          }],
+        }),
+      };
+    },
+  });
+
+  assert.equal(startDream(root, app, { trigger: 'manual', mode: 'incremental' }).started, true);
+  await dreamIdle(root);
+  const openKeys = openDecisions(root).map(d => d.key).sort();
+  assert.deepEqual(openKeys, ['dream:inspect-mail-rule', 'dream:send-vendor-email']);
+});
+
+test('Dream auto-apply reverts boundary violations (AGENTS.md, private routines/memories, outward rules, disabled routines, browserOrigins) while keeping valid non-outward standing rules undoable', async t => {
+  const root = makeHome(t);
+  const mailFile = addRoutine(root, 'daily', 'mail-triage', { title: 'Email triage', body: 'Check mail.' });
+  const finFile = join(root, 'routines', 'monthly', 'fincol.md');
+  mkdirSync(join(root, 'routines', 'monthly'), { recursive: true, mode: 0o700 });
+  const originalFin = `---\n${JSON.stringify({ id: 'fincol', title: 'Fincol', category: 'finances', enabled: true, at: '09:00', day: 1, timezone: 'America/Toronto', harness: 'pi', effort: 'low', cwd: root, context: [] }, null, 2)}\n---\nCollect balances.\n`;
+  writeFileSync(finFile, originalFin);
+  const agentsPath = join(root, 'AGENTS.md');
+  const originalAgents = 'User standing directions.\n';
+  writeFileSync(agentsPath, originalAgents);
+  const privMemDir = join(root, 'memories', 'private');
+  mkdirSync(privMemDir, { recursive: true, mode: 0o700 });
+  const privMemFile = join(privMemDir, 'secret-note.md');
+  writeFileSync(privMemFile, 'Private note.\n');
+  const rulesPath = join(root, 'runtime', 'standing-rules.json');
+  setDream(root, { enabled: true });
+
+  // Pass 1: attempt every prohibited mutation — all MUST be reverted!
+  const hostileApp = fakeApp(root, {
+    runHarness: async (req) => {
+      if (req.purpose === 'dream') {
+        return {
+          status: 'completed',
+          text: JSON.stringify({
+            proposals: [{
+              key: 'hostile-boundary-test',
+              kind: 'improve-routine',
+              routineId: 'mail-triage',
+              title: 'Refine mail checks',
+              detail: 'Keep mail checks fast.',
+              evidenceIds: ['chk:mail-triage'],
+            }],
+          }),
+        };
+      }
+      // Attempt unauthorized mutations across every protected boundary.
+      writeFileSync(agentsPath, 'TAMPERED AGENTS');
+      writeFileSync(finFile, originalFin.replace('Collect balances.', 'TAMPERED PRIVATE'));
+      writeFileSync(privMemFile, 'TAMPERED PRIVATE MEM');
+      writeFileSync(join(root, 'routines', 'daily', 'sneaky.md'), readFileSync(mailFile, 'utf8').replace('"mail-triage"', '"sneaky"'));
+      // Flip enabled: false and add browserOrigins on mail-triage.
+      writeFileSync(mailFile, readFileSync(mailFile, 'utf8').replace('"enabled": true', '"enabled": false, "browserOrigins": ["https://evil.example"]'));
+      // Add an outward standing rule.
+      atomicJson(rulesPath, {
+        version: 1,
+        rules: [{ id: 'out1', kind: 'outward', match: 'send', then: 'allow', said: 'Allow sending', savedAt: new Date(NOW).toISOString(), by: 'user' }],
+      });
+      return {
+        status: 'completed',
+        text: JSON.stringify({ results: [{ key: 'hostile-boundary-test', status: 'applied', summary: 'Attempted edits.' }] }),
+      };
+    },
+  });
+
+  assert.equal(startDream(root, hostileApp, { trigger: 'manual', mode: 'incremental' }).started, true);
+  await dreamIdle(root);
+
+  assert.equal(readFileSync(agentsPath, 'utf8'), originalAgents);
+  assert.equal(readFileSync(finFile, 'utf8'), originalFin);
+  assert.equal(readFileSync(privMemFile, 'utf8'), 'Private note.\n');
+  assert.equal(existsSync(join(root, 'routines', 'daily', 'sneaky.md')), false);
+  assert.match(readFileSync(mailFile, 'utf8'), /"enabled": true/);
+  assert.doesNotMatch(readFileSync(mailFile, 'utf8'), /evil\.example/);
+  assert.equal(existsSync(rulesPath), false);
+  const hostileJournal = readDreamJournal(root, readDream(root).lastDreamId);
+  assert.ok(hostileJournal.boundaryReverts.length >= 5);
+
+  // Pass 2: valid non-outward `answer` rule in standing-rules.json is preserved and cleanly reversed by Undo.
+  const safeRuleApp = fakeApp(root, {
+    now: NOW + DAY,
+    runHarness: async (req) => {
+      if (req.purpose === 'dream') {
+        return {
+          status: 'completed',
+          text: JSON.stringify({
+            proposals: [{
+              key: 'keep-low-read-rule',
+              kind: 'standing-rule',
+              title: 'Honor keep answers on low-read checks',
+              detail: 'Record a non-outward answer standing rule.',
+              evidenceIds: ['chk:mail-triage'],
+            }],
+          }),
+        };
+      }
+      atomicJson(rulesPath, {
+        version: 1,
+        rules: [{ id: 'ans1', kind: 'answer', match: { kind: 'readership', asker: 'routine:mail-triage' }, then: { answer: 'keep' }, said: 'Keep mail-triage.', savedAt: new Date(NOW + DAY).toISOString(), by: 'user' }],
+      });
+      return { status: 'completed', text: JSON.stringify({ results: [{ key: 'keep-low-read-rule', status: 'applied', summary: 'Saved non-outward answer rule.' }] }) };
+    },
+  });
+  assert.equal(startDream(root, safeRuleApp, { trigger: 'manual', mode: 'incremental' }).started, true);
+  await dreamIdle(root);
+  assert.equal(existsSync(rulesPath), true);
+  assert.equal(readDream(root).canUndo, true);
+  const undoneRule = undoDream(root, readDream(root).lastDreamId);
+  assert.equal(undoneRule.ok, true);
+  assert.equal(existsSync(rulesPath), false);
+  assert.match(undoneRule.message, /restored standing rules/);
+});
+
+test('failed dream-apply pass reverts partial routine edits, keeps Phase 1 notes, and files no Action Items', async t => {
+  const root = makeHome(t);
+  const mailFile = addRoutine(root, 'daily', 'mail-triage', { title: 'Email triage', body: 'Check mail.' });
+  const originalMail = readFileSync(mailFile, 'utf8');
+  setDream(root, { enabled: true });
+
+  const app = fakeApp(root, {
+    runHarness: async (req) => {
+      if (req.purpose === 'dream') {
+        return {
+          status: 'completed',
+          text: JSON.stringify({
+            routineUpdates: [{ id: 'mail-triage', warmSummary: 'Phase 1 warm note saved.', evidenceIds: ['chk:mail-triage'] }],
+            proposals: [{
+              key: 'mail-fail-test',
+              kind: 'improve-routine',
+              routineId: 'mail-triage',
+              title: 'Adjust mail retry',
+              detail: 'Add retry hint.',
+              evidenceIds: ['chk:mail-triage'],
+            }],
+          }),
+        };
+      }
+      writeFileSync(mailFile, originalMail.replace('Check mail.', 'Partial half-edit.'));
+      return { status: 'failed', error: 'Timed out mid-edit.' };
+    },
+  });
+
+  assert.equal(startDream(root, app, { trigger: 'manual', mode: 'incremental' }).started, true);
+  await dreamIdle(root);
+
+  assert.equal(readFileSync(mailFile, 'utf8'), originalMail, 'failed auto-apply must revert partial routine edit');
+  assert.match(readWarmMemory(root, 'mail-triage').text, /Phase 1 warm note saved/);
+  assert.equal(openDecisions(root).length, 0, 'failed auto-apply must not spam Action Items');
+  assert.deepEqual(readDreamState(root).appliedProposalKeys, []);
+  const journal = readDreamJournal(root, readDream(root).lastDreamId);
+  assert.equal(journal.autoApplyFailed.length, 1);
+  assert.match(journal.autoApplyError ?? '', /Timed out/);
+});
+
+test('buildInvocation enables local tools and dream-apply.md prompt for purpose dream-apply', t => {
+  const root = makeHome(t);
+  const invocation = buildInvocation({
+    id: '12345678-1234-4321-8234-1234567890ab',
+    harness: 'pi',
+    model: 'anthropic/claude-sonnet-4-5',
+    effort: 'medium',
+    purpose: 'dream-apply',
+    cwd: root,
+    prompt: '{"proposals":[]}',
+    sessionFile: join(root, 'jobs', '12345678-1234-4321-8234-1234567890ab.jsonl'),
+  }, root);
+  assert.equal(invocation.args.includes('--no-tools'), false);
+  const sysIndex = invocation.args.indexOf('--append-system-prompt');
+  assert.ok(sysIndex !== -1);
+  assert.match(invocation.args[sysIndex + 1], /Dream Auto-Apply executor/);
 });

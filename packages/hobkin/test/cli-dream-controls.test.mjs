@@ -46,6 +46,9 @@ test('public Dream commands use saved settings, independent consent, exact nativ
   const ok = async (...args) => { const r=await run(...args); assert.equal(r.status,0,r.stderr); return JSON.parse(r.stdout); };
   const deny = async (...args) => assert.notEqual((await run(...args)).status,0);
   assert.equal((await ok('dream','config')).sources.privateMemories,false);
+  assert.equal((await ok('dream','config')).autoApply,true);
+  assert.equal((await ok('dream','config','--auto-apply','off')).autoApply,false);
+  assert.equal((await ok('dream','config','--auto-apply','on')).autoApply,true);
   assert.deepEqual((await ok('dream','config','--schedule','daily','--daily-at','02:15','--on-reports','off','--tier','high','--source','projects','off')).sources,{routines:true,telemetry:true,projects:false,privateMemories:false});
   await deny('dream','config','--source','privateMemories','on','--yes'); assert.equal(prompts.length,0);
   await deny('dream','config','--source','privateMemories','on');

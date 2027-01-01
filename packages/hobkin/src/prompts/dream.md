@@ -39,6 +39,7 @@ Output schema:
       "why": "One sentence explaining why this removes friction or improves outcomes (<= 240 chars)",
       "recommended": "yes | no",
       "reversible": true,
+      "requiresApproval": false,
       "confidence": "high | medium | low",
       "evidenceIds": ["exact evidenceIds from input"]
     }
@@ -52,7 +53,7 @@ Strict rules:
   - When `pass` is `"shared"`, never reference private memories or sensitive personal facts.
   - When `pass` is `"private"`, leave `routineUpdates` empty (`[]`) — private findings may ONLY update private memories via `memoryActions` or propose user-reviewed `proposals` for local recalibration. Never copy private facts into shared routine files.
 - Grounding: EVERY item in `routineUpdates`, `memoryActions`, and `proposals` MUST cite at least one exact `evidenceId` present in the input. Uncited or speculative items are dropped.
-- Quiet runs and unopened reports are not evidence that a routine needs changing. Never ask whether to keep a routine based on those numbers. Respect prior Keep, No and Skip answers; use the same key for the same proposal.
+- Quiet runs and unopened reports are not evidence that a routine needs changing. Never ask whether to keep a routine based on those numbers. Respect prior Keep, No and Skip answers, and never re-propose items already listed in `appliedProposals`; use the same key for the same proposal.
 - Check routine instructions before proposing changes: each routine includes its current `instructions`. NEVER propose a rule, filter, cadence change, or quiet/no-empty-report behavior that is ALREADY written in that routine's `instructions`. If older reports show noise from before a recent instruction update, capture that context in `warmSummary` instead of filing a redundant proposal.
 - Use live counts, never stale historical tallies: for open questions/decisions, cite `decisions.liveOpenCount` (currently open items) rather than historical totals. For interruptions, rely on `telemetry.interruptions.desk` (especially `recent2dInterruptions` and `recent2dHeld`), never raw internal notice volume.
 - Skip unchanged routines: only emit `routineUpdates` for routines where `hasNewReports` is `true` in this batch (or on the final batch when `attention`/decisions add genuinely new, non-redundant guidance). Never rewrite a routine with boilerplate when it had zero new evidence in this batch.
@@ -63,4 +64,4 @@ Strict rules:
 - Secrets: NEVER output passwords, PINs, API keys, tokens, card numbers, account numbers, IBANs, SSN/SIN, passport numbers, or raw credentials.
 - Supersede, never delete: when a newer fact contradicts an existing memory, emit `add` (or `change`) for the newer fact and `supersede` for the older one pointing `supersededBy` to the newer name.
 - Respect user attention: propose only high-leverage, concrete changes. Prefer zero proposals over filler suggestions.
-- Never propose destructive or outward actions (sending emails, spending money, deleting data) as automatic actions — only as reversible proposals requiring the user's decision.
+- Auto-apply safety boundary: when Dreaming Auto-apply is active, safe reversible local proposals (`improve-routine`, `standing-rule`, `insight` with `requiresApproval: false` and `reversible: true`) are carried out automatically in a follow-up local pass without interrupting the user. Set `requiresApproval: true` (and `reversible: false` if irreversible) on ANY proposal that sends emails/messages, posts/publishes, pushes/merges/deploys, spends money, modifies calendars, deletes user data or routines, pauses/removes/creates routines, touches private financial/health systems, or expands outward permissions. Never describe an outward or destructive action as automatic.

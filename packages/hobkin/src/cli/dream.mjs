@@ -3,11 +3,13 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path';
 import { postClientNotice } from './client-notices.mjs';
 import { atomicJson } from './config.mjs';
+import { openDecisions } from './decisions.mjs';
 import { userDay } from './desk.mjs';
 import { resolveDataRoot } from './migration/admission.mjs';
 import { loadSchedules } from './schedules.mjs';
 import { readLocalView } from './view.mjs';
 import { applyDreamPass, parseDreamJson, readDreamJournal, saveDreamJournal, undoDreamJournal } from './dream/apply.mjs';
+import { partitionDreamProposals, runDreamAutoApply } from './dream/auto-apply.mjs';
 import {
   DEFAULT_DREAM_SETTINGS,
   DREAM_MODES,
@@ -59,7 +61,10 @@ function canUndoDream(home, dreamId) {
   if (!dreamId) return false;
   const journal = readDreamJournal(home, dreamId);
   if (!journal || journal.undoneAt) return false;
-  return (journal.routineFiles?.length ?? 0) > 0 || (journal.memoryChanges?.length ?? 0) > 0;
+  return (journal.routineFiles?.length ?? 0) > 0
+    || (journal.memoryChanges?.length ?? 0) > 0
+    || (journal.routineDefinitionFiles?.length ?? 0) > 0
+    || Boolean(journal.standingRulesChange);
 }
 
 function pidAlive(pid) {
@@ -123,6 +128,11 @@ export function undoDream(root, dreamId) {
     patch.foundationCompletedAt = null;
     patch.cursorAt = null;
   }
+  const undoneKeys = new Set((journal?.autoApplied ?? []).map(item => item?.key).filter(Boolean));
+  if (undoneKeys.size) {
+    patch.appliedProposalKeys = (state.appliedProposalKeys ?? []).filter(key => !undoneKeys.has(key));
+    patch.appliedProposals = (state.appliedProposals ?? []).filter(item => !undoneKeys.has(item.key));
+  }
   if (Object.keys(patch).length) writeDreamState(home, patch);
   return result;
 }
@@ -169,11 +179,13 @@ async function callDreamModel(home, app, binding, payload, signal, timeoutMs = T
   return { parsed, cost: answer.cost ?? null };
 }
 
-function buildDreamSummaryLine({ mode, compiledRoutines, memoryChanges, suggestionCount, proposals, actionItemIds, recalibration }) {
+function buildDreamSummaryLine({ mode, compiledRoutines, memoryChanges, suggestionCount, proposals, autoApplied = [], routineDefinitionFiles = [], actionItemIds, recalibration }) {
   const prefix = mode === 'foundation' ? 'Foundation dream' : mode === 'history' ? 'Historical dream' : 'Dream';
   const parts = [];
   if (compiledRoutines.length) parts.push(`updated notes for ${plural(compiledRoutines.length, 'routine')}`);
+  if (routineDefinitionFiles.length) parts.push(`edited ${plural(routineDefinitionFiles.length, 'routine')}`);
   if (memoryChanges.length) parts.push(plural(memoryChanges.length, 'memory change'));
+  if (autoApplied.length) parts.push(`${autoApplied.length} auto-applied`);
   if (!parts.length && !proposals.length) parts.push('no changes saved');
   if (suggestionCount) parts.push(plural(suggestionCount, 'suggestion'));
   parts.push(`${plural(proposals.length, 'proposal')} recorded`, `${plural(actionItemIds.length, 'Action Item')} filed`);
@@ -183,6 +195,10 @@ function buildDreamSummaryLine({ mode, compiledRoutines, memoryChanges, suggesti
 
 function formatDreamReport(journal, delivery) {
   const { summary, id, mode, tier, batches, compiledRoutines, discoveryLessonId, recalibration, feedback } = journal;
+  const autoApplied = journal.autoApplied ?? [];
+  const autoApplyFailed = journal.autoApplyFailed ?? [];
+  const routineDefinitionFiles = journal.routineDefinitionFiles ?? [];
+  const boundaryReverts = journal.boundaryReverts ?? [];
   const lines = [
     summary,
     '',
@@ -190,6 +206,27 @@ function formatDreamReport(journal, delivery) {
     `- **Mode:** ${mode} (${tier} tier)${batches > 1 ? ` · ${batches} chronological batches` : ''}`,
     `- **Routine notes:** ${compiledRoutines.join(', ') || 'none'}. Notes are context, not system fixes.`,
   ];
+  if (routineDefinitionFiles.length) {
+    lines.push(`- **Routine instructions edited:** ${routineDefinitionFiles.map(file => file.routineId).join(', ')}. Reversible via Undo last dream.`);
+  }
+  if (autoApplied.length) {
+    lines.push('- **Auto-applied improvements:**');
+    for (const item of autoApplied) {
+      lines.push(`  - ${item.title} (${item.status}): ${item.summary}`);
+    }
+  }
+  if (autoApplyFailed.length) {
+    lines.push('- **Auto-apply not completed:**');
+    for (const item of autoApplyFailed) {
+      lines.push(`  - ${item.title}: ${item.summary}`);
+    }
+  }
+  if (journal.autoApplyError) {
+    lines.push(`- **Auto-apply note:** ${journal.autoApplyError}`);
+  }
+  if (boundaryReverts.length) {
+    lines.push(`- **Safety boundaries enforced:** reverted ${boundaryReverts.join('; ')}.`);
+  }
   if (journal.suggestionCount) {
     lines.push('- Suggestions are model entries before filtering. Recording a proposal does not apply it.');
   }
@@ -197,7 +234,8 @@ function formatDreamReport(journal, delivery) {
     const result = delivery?.delivered ? 'handed to a Hobkin' : delivery?.deferred ? 'delivery pending' : 'delivery not confirmed';
     lines.push(`- **Delivery at report time:** ${recalibration.count} staged for recalibration; ${result}.`);
   }
-  const unrouted = journal.proposals.length - journal.actionItemIds.length - (recalibration?.count ?? 0);
+  const handledAuto = autoApplied.length + autoApplyFailed.length;
+  const unrouted = Math.max(0, journal.proposals.length - handledAuto - journal.actionItemIds.length - (recalibration?.count ?? 0));
   if (unrouted) lines.push(`- ${plural(unrouted, 'recorded proposal')} had no new delivery or staging.`);
   if (discoveryLessonId) lines.push('', `Discovery: ${discoveryLessonId} (model suggestion only)`);
   lines.push(...formatFeedback(feedback));
@@ -214,6 +252,8 @@ async function executeDream(home, app, { trigger, mode, days, binding }) {
   const listedReports = app.snapshot?.reports ?? readLocalView(home).reports ?? [];
   const loadedSchedules = loadSchedules(home).schedules;
   const knownRoutineIds = new Set(loadedSchedules.filter(s => !isPrivateCategory(s.category)).map(s => s.id));
+  const privateRoutineIds = new Set(loadedSchedules.filter(s => isPrivateCategory(s.category)).map(s => s.id));
+  const appliedProposalKeys = new Set(state.appliedProposalKeys ?? []);
 
   const updateProgress = (phase, progress = null) => {
     writeDreamState(home, { running: true, pid: process.pid, mode, phase, progress, lastError: null });
@@ -337,7 +377,7 @@ async function executeDream(home, app, { trigger, mode, days, binding }) {
           });
           const stepId = `${dreamId}:batch-1`;
           const { parsed, elapsedSec } = await runPass(payload, { stepId, label, reportsCount: 0 });
-          const applied = applyDreamPass(home, parsed, { pass: 'shared', validEvidenceIds, knownRoutineIds, now: now() });
+          const applied = applyDreamPass(home, parsed, { pass: 'shared', validEvidenceIds, knownRoutineIds, appliedProposalKeys, now: now() });
           mergeApplied(applied, { keepProposals: true });
           finishBatchStep(stepId, applied, elapsedSec);
         } else {
@@ -361,7 +401,7 @@ async function executeDream(home, app, { trigger, mode, days, binding }) {
             });
             const stepId = `${dreamId}:batch-${index + 1}`;
             const { parsed, elapsedSec } = await runPass(payload, { stepId, label, reportsCount: chunk.length });
-            const applied = applyDreamPass(home, parsed, { pass: 'shared', validEvidenceIds, knownRoutineIds, now: now() });
+            const applied = applyDreamPass(home, parsed, { pass: 'shared', validEvidenceIds, knownRoutineIds, appliedProposalKeys, now: now() });
             mergeApplied(applied, { keepProposals: isFinalBatch });
             finishBatchStep(stepId, applied, elapsedSec);
           }
@@ -374,7 +414,7 @@ async function executeDream(home, app, { trigger, mode, days, binding }) {
           if (privateMat) {
             const stepId = `${dreamId}:private`;
             const { parsed, elapsedSec } = await runPass(privateMat.payload, { stepId, label, reportsCount: privateMat.payload.privateReports?.length ?? 0 });
-            const applied = applyDreamPass(home, parsed, { pass: 'private', validEvidenceIds: privateMat.validEvidenceIds, knownRoutineIds, now: now() });
+            const applied = applyDreamPass(home, parsed, { pass: 'private', validEvidenceIds: privateMat.validEvidenceIds, knownRoutineIds, appliedProposalKeys, now: now() });
             mergeApplied(applied, { keepProposals: true });
             finishBatchStep(stepId, applied, elapsedSec);
           }
@@ -399,7 +439,7 @@ async function executeDream(home, app, { trigger, mode, days, binding }) {
         });
         const stepId = `${dreamId}:shared`;
         const { parsed, elapsedSec } = await runPass(payload, { stepId, label, reportsCount: payload.reports.length });
-        const applied = applyDreamPass(home, parsed, { pass: 'shared', validEvidenceIds, knownRoutineIds, now: now() });
+        const applied = applyDreamPass(home, parsed, { pass: 'shared', validEvidenceIds, knownRoutineIds, appliedProposalKeys, now: now() });
         mergeApplied(applied, { keepProposals: true });
         finishBatchStep(stepId, applied, elapsedSec);
 
@@ -410,16 +450,49 @@ async function executeDream(home, app, { trigger, mode, days, binding }) {
           if (privateMat) {
             const privStepId = `${dreamId}:private`;
             const { parsed: privParsed, elapsedSec: privSec } = await runPass(privateMat.payload, { stepId: privStepId, label: privLabel, reportsCount: privateMat.payload.privateReports?.length ?? 0 });
-            const appliedPriv = applyDreamPass(home, privParsed, { pass: 'private', validEvidenceIds: privateMat.validEvidenceIds, knownRoutineIds, now: now() });
+            const appliedPriv = applyDreamPass(home, privParsed, { pass: 'private', validEvidenceIds: privateMat.validEvidenceIds, knownRoutineIds, appliedProposalKeys, now: now() });
             mergeApplied(appliedPriv, { keepProposals: true });
             finishBatchStep(privStepId, appliedPriv, privSec);
           }
         }
       }
 
-      const finishedAt = now();
       const proposals = [...proposalMap.values()];
-      const routed = routeDreamProposals(home, proposals, {
+      const openKeys = new Set(openDecisions(home).map(item => item.key).filter(Boolean));
+      const { autoApply: rawAutoApply, askUser } = partitionDreamProposals(proposals, { settings, privateRoutineIds });
+      const autoApply = rawAutoApply.filter(proposal => !openKeys.has(`dream:${proposal.key}`));
+
+      let autoApplyResult = {
+        applied: [],
+        skipped: [],
+        needsApproval: [],
+        failed: [],
+        routineDefinitionFiles: [],
+        standingRulesChange: null,
+        boundaryReverts: [],
+        error: null,
+        cost: null,
+      };
+      if (autoApply.length) {
+        updateProgress('applying', { done: 0, total: autoApply.length, label: `Auto-applying ${plural(autoApply.length, 'safe improvement')}` });
+        autoApplyResult = await runDreamAutoApply(home, app, {
+          proposals: autoApply,
+          binding,
+          dreamId,
+          signal,
+          now,
+          timeoutMs: deepPass ? FOUNDATION_TIME_LIMIT_MS : undefined,
+          emitActivity,
+        });
+        if (autoApplyResult.cost !== null && autoApplyResult.cost !== undefined) {
+          lastCost = (lastCost ?? 0) + autoApplyResult.cost;
+        }
+      }
+
+      const finishedAt = now();
+      const autoApplied = [...autoApplyResult.applied, ...autoApplyResult.skipped];
+      const approvalProposals = [...askUser, ...autoApplyResult.needsApproval.map(item => item.proposal)];
+      const routed = routeDreamProposals(home, approvalProposals, {
         settings,
         dreamId,
         mode,
@@ -443,8 +516,14 @@ async function executeDream(home, app, { trigger, mode, days, binding }) {
         feedback,
         compiledRoutines: [...allCompiled],
         routineFiles: allRoutineFiles,
+        routineDefinitionFiles: autoApplyResult.routineDefinitionFiles,
+        standingRulesChange: autoApplyResult.standingRulesChange,
+        boundaryReverts: autoApplyResult.boundaryReverts,
         memoryChanges: allMemoryChanges,
         proposals,
+        autoApplied,
+        autoApplyFailed: autoApplyResult.failed,
+        autoApplyError: autoApplyResult.error,
         route: routed.route,
         actionItemIds: routed.actionItemIds,
         recalibration: routed.recalibration,
@@ -464,13 +543,17 @@ async function executeDream(home, app, { trigger, mode, days, binding }) {
 
       // Post one quiet Chat notice (never revealing private memory text).
       // Manual triggers carry `asked: true` so Desk posts them directly to Chat instead of holding them for a digest.
-      const changed = allCompiled.size > 0 || allMemoryChanges.length > 0 || routed.route !== 'silent';
+      const hasUndoableWrites = allRoutineFiles.length > 0
+        || allMemoryChanges.length > 0
+        || autoApplyResult.routineDefinitionFiles.length > 0
+        || Boolean(autoApplyResult.standingRulesChange);
+      const changed = allCompiled.size > 0 || allMemoryChanges.length > 0 || autoApplied.length > 0 || hasUndoableWrites || routed.route !== 'silent';
       if (changed || trigger === 'manual') {
         try {
           postClientNotice(home, {
             key: `dream:${dreamId}`,
-            line: allRoutineFiles.length || allMemoryChanges.length
-              ? `${summaryLine} Undo note or memory changes in Settings → Dreaming.`
+            line: hasUndoableWrites
+              ? `${summaryLine} Undo changes in Settings → Dreaming.`
               : summaryLine,
             tone: 'quiet',
             asked: trigger === 'manual',
@@ -479,6 +562,13 @@ async function executeDream(home, app, { trigger, mode, days, binding }) {
           // Notice failure never fails a completed dream.
         }
       }
+
+      const nextAppliedKeys = [...new Set([...(state.appliedProposalKeys ?? []), ...autoApplied.map(item => item.key)])].slice(-200);
+      const newlyRecorded = autoApplied.map(item => ({ key: item.key, title: item.title, at: new Date(finishedAt).toISOString() }));
+      const nextAppliedList = [
+        ...(state.appliedProposals ?? []).filter(item => !newlyRecorded.some(added => added.key === item.key)),
+        ...newlyRecorded,
+      ].slice(-40);
 
       const totalCompiledRoutines = loadedSchedules.filter(s => existsSync(join(home, 'checks', s.id, 'dream.md'))).length;
       writeDreamState(home, {
@@ -493,6 +583,8 @@ async function executeDream(home, app, { trigger, mode, days, binding }) {
         lastSummary: summaryLine,
         cursorAt: new Date(finishedAt).toISOString(),
         compiledRoutines: totalCompiledRoutines,
+        appliedProposalKeys: nextAppliedKeys,
+        appliedProposals: nextAppliedList,
         ...(routed.recalibration ? { pendingRecalibration: routed.recalibration } : {}),
         lastError: null,
       });

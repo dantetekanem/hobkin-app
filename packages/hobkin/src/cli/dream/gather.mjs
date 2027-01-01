@@ -11,7 +11,7 @@ import { readRoutineMemoryBundle } from '../routine-memory.mjs';
 import { readStandingRules } from '../standing-rules.mjs';
 import { telemetryView } from '../telemetry/views.mjs';
 import { readLocalView } from '../view.mjs';
-import { dreamPaths } from './config.mjs';
+import { dreamPaths, readDreamState } from './config.mjs';
 
 /**
  * Gathers strictly bounded, privacy-partitioned evidence for Deep Dream passes.
@@ -538,6 +538,14 @@ export function gatherSharedMaterial(root, {
   const projects = settings.sources.projects && includeSignals ? readProjects(root, { personal: false }) : [];
   for (const proj of projects) addId(proj.evidenceId);
 
+  const appliedProposals = includeSignals
+    ? (readDreamState(root).appliedProposals ?? []).slice(-30).map(item => ({
+        key: item.key,
+        title: item.title,
+        ...(item.at ? { at: item.at } : {}),
+      }))
+    : [];
+
   const payload = {
     pass: 'shared',
     passMode,
@@ -552,6 +560,7 @@ export function gatherSharedMaterial(root, {
     memories: sharedMemories,
     candidates,
     projects,
+    appliedProposals,
   };
 
   return { payload, validEvidenceIds };

@@ -462,7 +462,7 @@ export function RunTalk({ agentId, split }: { agentId: string; split: boolean })
       <div className={cn('shrink-0 pb-4', split ? 'px-5' : 'px-[var(--page-gutter,10%)]')}>
         <ThinkingLine agentId={agentId} waiting={false} idle={false} />
         <p className="text-[12px] text-muted-foreground">
-          Dreaming runs locally with no tools or chat input. Use End to stop.
+          Dreaming runs locally without chat input. Use End to stop.
         </p>
       </div>
     )

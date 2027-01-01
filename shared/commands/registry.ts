@@ -2297,7 +2297,7 @@ export const COMMANDS = {
   },
   // Dreaming runs local model passes and manages personal consolidation, so only the user changes settings or triggers/undoes it.
   'dream.set': {
-    description: 'Update dreaming settings in config.json (enabled, onReports, schedule, dailyAt, tier, sources, recalibration, recalibrationThreshold).',
+    description: 'Update dreaming settings in config.json (enabled, onReports, schedule, dailyAt, tier, sources, autoApply, recalibration, recalibrationThreshold).',
     runs: 'host',
     args: Type.Object(
       {
@@ -2317,6 +2317,7 @@ export const COMMANDS = {
             { additionalProperties: false },
           ),
         ),
+        autoApply: Type.Optional(Type.Boolean()),
         recalibration: Type.Optional(Type.Boolean()),
         recalibrationThreshold: Type.Optional(Type.Integer({ minimum: 1, maximum: 20 })),
       },

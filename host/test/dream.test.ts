@@ -47,9 +47,11 @@ describe('host dream handlers & recalibration notification reach', () => {
     })
 
     expect((await handlers['dream.read']!({})).settings.enabled).toBe(false)
-    const updated = await handlers['dream.set']!({ enabled: true, tier: 'fast' })
+    expect((await handlers['dream.read']!({})).settings.autoApply).toBe(true)
+    const updated = await handlers['dream.set']!({ enabled: true, tier: 'fast', autoApply: false })
     expect(updated.settings.enabled).toBe(true)
     expect(updated.settings.tier).toBe('fast')
+    expect(updated.settings.autoApply).toBe(false)
 
     const run = await handlers['dream.run']!({ mode: 'history', days: 90 })
     expect(run.started).toBe(true)

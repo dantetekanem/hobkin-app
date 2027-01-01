@@ -154,7 +154,9 @@ export function DreamTile() {
             </div>
             <p className="text-[12px] text-muted-foreground">
               {shown.foundationCompleted
-                ? 'Runs locally on this Mac with no external tools. Reverses cleanly with one-click undo.'
+                ? settings.autoApply
+                  ? 'Runs locally on this Mac. Safe routine improvements apply automatically with one-click undo.'
+                  : 'Runs locally on this Mac. Reverses cleanly with one-click undo.'
                 : 'First dream runs deeper on High tier across your full routine history to build solid ground; nightly dreams then run incrementally.'}
             </p>
           </div>
@@ -240,8 +242,15 @@ export function DreamTile() {
             />
           </div>
           <SettingToggle
+            label="Auto-apply safe improvements"
+            description="Carry out safe, reversible routine edits, standing rules, and local checks automatically instead of filing Action Items. Outward or destructive actions still ask first."
+            checked={settings.autoApply}
+            disabled={disabled}
+            onChange={(autoApply) => void change({ autoApply })}
+          />
+          <SettingToggle
             label="Morning recalibration agent"
-            description={`When ${settings.recalibrationThreshold}+ decisions accumulate, stage one calm conversation for morning wake instead of flooding Action Items.`}
+            description={`When ${settings.recalibrationThreshold}+ approval-needed proposals accumulate, stage one calm conversation for morning wake instead of flooding Action Items.`}
             checked={settings.recalibration}
             disabled={disabled}
             onChange={(recalibration) => void change({ recalibration })}
