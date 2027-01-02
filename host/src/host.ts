@@ -603,6 +603,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       void mergedPulls?.read()
     }
   }
+  let canvasApp: HomeOwner['app'] = null
   const owner = new HomeOwner({
     root,
     live,
@@ -610,6 +611,11 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     scripted: options.scripted,
     retryMs: options.lockRetryMs,
     onChange: () => {
+      // Send the recovered pages with the first live snapshot, not on a later watch tick.
+      if (canvasApp !== owner.app) {
+        canvasApp = owner.app
+        canvases.refresh({ notify: false })
+      }
       publish()
       startEvidence()
     },

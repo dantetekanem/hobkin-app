@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { HobkinApplication } from '../src/cli/application.mjs';
 import { Hobkins } from '../src/cli/hobkins.mjs';
+import { readCanvases, showPage } from '../src/cli/canvas.mjs';
 import { HobkinRuntime } from '../src/cli/runtime.mjs';
 import { WorkDirector } from '../src/cli/work/director.mjs';
 
@@ -264,12 +265,14 @@ test('native End holds the canonical session file inside the fence until host cl
 
 test('failed host cleanup is an unconfirmed cleanup, not an undone End or permission to reuse the old process', async t => {
   const h = await fixture(t);
+  showPage(h.root, id, { url: 'https://example.org/' });
   await assert.rejects(h.app.applyLifecycle(intent(h.capture(), 'end'), () => {}, async () => { throw Error('stub cleanup failure'); }), error => {
     assert.equal(error.code, 'END_CLEANUP_UNCONFIRMED');
     assert.deepEqual(error.persisted, { id: durable, state: 'ended' });
     return true;
   });
   assert.equal(h.capture().state, 'ended');
+  assert.equal(readCanvases(h.root)[id].open, false);
   await assert.rejects(h.hobkins.reopen(id));
   assert.equal(h.app.supportsLifecycle(intent(h.capture(), 'reopen')), false);
 });

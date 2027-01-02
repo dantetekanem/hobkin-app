@@ -344,6 +344,16 @@ export class Canvases {
     this.lastStateStamp = this.stateStamp()
     const nextJson = JSON.stringify(next)
     if (nextJson === this.publishedJson) return false
+    // The runtime and CLI also close pages on disk, bypassing close(). Revoke
+    // their in-memory file and HTML grants as part of the same publication.
+    const urlOf = (owner: string) => (owner === MAIN_CANVAS ? next.main : next.others[owner])?.url
+    const base = `http://127.0.0.1:${this.options.port()}`
+    for (const [key, { owner }] of this.interactivePages) {
+      if (urlOf(owner) !== `${base}/canvas-page/${key}`) this.interactivePages.delete(key)
+    }
+    for (const [key, { owner }] of this.localFiles) {
+      if (!urlOf(owner)?.startsWith(`${base}/canvas-file/${key}/`)) this.localFiles.delete(key)
+    }
     this.published = next
     this.publishedJson = nextJson
     if (notify) this.options.onChange()
@@ -594,7 +604,9 @@ export class Canvases {
   }
 
   private stateOf(entry: CanvasEntry | undefined): CanvasState {
-    if (!entry?.open) return CANVAS_CLOSED
+    // A background browser can open and end between two paints. Its dispatcher
+    // needs the closed revision to retire it even if it never saw the open page.
+    if (!entry?.open) return entry?.kind === 'page' ? { ...CANVAS_CLOSED, revision: entry.revision } : CANVAS_CLOSED
     const title = entry.title?.trim() || null
     if (entry.kind === 'drawing') {
       if (!entry.key) return CANVAS_CLOSED

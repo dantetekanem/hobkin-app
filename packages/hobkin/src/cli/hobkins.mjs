@@ -11,7 +11,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { experimentCheckout, experimentRequest } from './experiment-handoff.mjs';
 import { autoresearchMissing as checkAutoresearch } from './pi-extensions.mjs';
 import { presidentialBrief } from './presidential-brief.mjs';
-import { canvasSkill, closeCanvas, readCanvases } from './canvas.mjs';
+import { canvasSkill, closeCanvas } from './canvas.mjs';
 import { loadConfig, nativeBrowserEnabled } from './config.mjs';
 import { applyBrowserPrompt } from './browser-prompt.mjs';
 import { bindingChange, closeKept, keptCommands } from './harnesses.mjs';
@@ -1643,12 +1643,18 @@ export class Hobkins {
   async #end(id, check, closeEndedSession, how = {}) {
     if (this.closing.has(id)) throw Error('That Hobkin is already closing.');
     this.closing.add(id);
-    const fence = { reusable: true };
+    const fence = { reusable: true, ended: false };
     let accepting = true;
     const close = this.#closeRecord(id, check && (record => {
       if (!accepting) throw staleLifecycle();
       check(record);
     }), closeEndedSession, fence, how).finally(() => {
+      // Only a committed end retires the canvas, even when the process failed to close.
+      if (fence.ended) {
+        try { closeCanvas(this.root, id, { ifOpen: true }); } catch {
+          // Recovery retries orphaned browsers when the home opens again.
+        }
+      }
       if (fence.reusable) this.closing.delete(id);
     });
     try {
@@ -1719,6 +1725,7 @@ export class Hobkins {
       this.macTurns.get(ended.run)?.controller.abort();
       throw Error('Stop requested; this conversation stays open until its worker outcome is known.');
     }
+    fence.ended = true;
     if (check) fence.reusable = false;
     // The end committed. Retire its commands before the same id can be reopened, even if turn cleanup fails.
     this.onEnd?.(id);
@@ -1744,11 +1751,6 @@ export class Hobkins {
     if (closeEndedSession) {
       checkCleanup();
       await closeEndedSession(sessionFile);
-    }
-    try {
-      if (readCanvases(this.root)[id]?.open) closeCanvas(this.root, id);
-    } catch {
-      // The window stops drawing an ended Hobkin's canvas either way.
     }
     fence.reusable = true;
     return { ok: true };

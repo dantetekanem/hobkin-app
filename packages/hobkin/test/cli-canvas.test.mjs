@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { canvasSkill, closeCanvas, drawCanvas, drawingFile, readCanvas, readCanvases, runCanvasCommand, saveCanvas, showPage } from '../src/cli/canvas.mjs';
+import { canvasSkill, closeBrowserPages, closeCanvas, drawCanvas, drawingFile, readCanvas, readCanvases, runCanvasCommand, saveCanvas, showPage } from '../src/cli/canvas.mjs';
 import { durableDirections } from '../src/cli/hobkins.mjs';
 
 const temp = () => mkdtempSync(join(tmpdir(), 'hobkin-canvas-'));
@@ -45,13 +45,31 @@ test('a page opens, only http and https, and each Hobkin has its own canvas', ()
   drawCanvas(root, DURABLE, { html: '<p>mine</p>' });
   assert.equal(readCanvases(root).main.kind, 'page');
   assert.equal(readCanvases(root)[DURABLE].kind, 'drawing');
-  assert.throws(() => drawCanvas(root, 'ABC', { html: '<p/>' }), /durable hobkin/);
+  assert.throws(() => drawCanvas(root, 'ABC', { html: '<p/>' }), /durable Hobkin/);
   assert.throws(() => showPage(root, '../x', { url: 'https://example.com' }));
 
   const closed = closeCanvas(root, 'main');
   assert.equal(closed.open, false);
   assert.equal(closed.url, 'https://example.com/a');
   assert.equal(readCanvases(root)[DURABLE].open, true);
+});
+
+test('browser cleanup leaves drawings and other owners untouched and a repeat never replaces the file', t => {
+  const root = temp();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = join(root, 'canvas', 'state.json');
+  const main = showPage(root, 'main', { url: 'https://example.org/' });
+  const drawing = drawCanvas(root, DURABLE, { html: '<p>plan</p>' });
+  for (const key of ['session-one', 'session-two']) showPage(root, key, { url: 'https://example.org/' });
+  const retire = () => closeBrowserPages(root, key => key !== 'main');
+  assert.equal(retire(), 2);
+  const after = readCanvases(root);
+  assert.deepEqual(after.main, main);
+  assert.deepEqual(after[DURABLE], drawing);
+  for (const key of ['session-one', 'session-two']) assert.deepEqual([after[key].open, after[key].revision], [false, 1]);
+  const inode = statSync(file).ino;
+  assert.equal(retire(), 0);
+  assert.equal(statSync(file).ino, inode);
 });
 
 test("read gives the drawing's path and save never replaces a file", () => {

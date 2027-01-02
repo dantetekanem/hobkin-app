@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { buildInvocation, namingExtensions, runHarness } from '../src/cli/harnesses.mjs';
 import { BRIDGE } from '../src/cli/bridge.mjs';
+import { drawCanvas, readCanvases, showPage } from '../src/cli/canvas.mjs';
 import { createDoneTool, doneExtension } from '../src/cli/done-extension.mjs';
 import { atomicJson, initialize } from '../src/cli/config.mjs';
 import { HobkinApplication } from '../src/cli/application.mjs';
@@ -403,6 +404,52 @@ test('a card choice the main agent could not be sent is sent on the next try, on
   assert.match(woken[0], /^<hobkin-wake>\n\{"handOff":\[[\s\S]*Browse older payment installments/);
 });
 
+test('a session keeps its browser while idle and closes just its own page when done', async t => {
+  const h = home(t);
+  const calls = [];
+  const app = await h.open({ runHarness: sessionCalls(calls) });
+  const { name } = await fixTotals(h);
+  const owner = `session-${name}`;
+  void app.tickSessions();
+  await until(() => calls.length === 1);
+  const main = showPage(h.root, 'main', { url: 'https://example.org/' });
+  const own = showPage(h.root, owner, { url: 'https://example.org/session' });
+  calls[0].options.onIdle(ASKED);
+  assert.deepEqual(readCanvases(h.root)[owner], own);
+  calls[0].options.onWoken();
+  calls[0].end.resolve({ status: 'completed', text: 'Done.', cost: null });
+  await app.runtime.idle();
+  const pages = readCanvases(h.root);
+  assert.equal(pages[owner].open, false);
+  assert.deepEqual(pages.main, main);
+});
+
+test('restart retires missing and ended browsers but keeps live conversations and saved drawings', async t => {
+  const h = home(t);
+  const first = await h.open();
+  const start = () => first.hobkins.start({ cwd: h.root, engine: { kind: 'tier', tier: 'mid' } });
+  const live = await start();
+  const preview = await start();
+  const ended = await start();
+  await first.hobkins.end(ended.id);
+  await first.close();
+  const main = showPage(h.root, 'main', { url: 'https://example.org/' });
+  const kept = showPage(h.root, live.id, { url: 'https://example.org/live' });
+  showPage(h.root, preview.id, { url: `http://127.0.0.1:45678/canvas-file/${'a'.repeat(32)}/index.html` });
+  const sketch = drawCanvas(h.root, 'session-sketch', { html: '<p>keep me</p>' });
+  const missing = 'session-missing';
+  for (const id of [ended.id, missing]) showPage(h.root, id, { url: 'https://example.org/orphan' });
+  const reopened = await h.open();
+  const saved = readCanvases(h.root);
+  for (const id of [ended.id, missing, preview.id]) assert.equal(saved[id].open, false, id);
+  assert.deepEqual(saved.main, main);
+  assert.deepEqual(saved[live.id], kept);
+  assert.deepEqual(saved['session-sketch'], sketch);
+  await reopened.reset();
+  assert.equal(readCanvases(h.root).main.open, false);
+  assert.deepEqual(readCanvases(h.root)[live.id], kept);
+});
+
 test('a job Hobkin closes on ends its session with a report that says it was cut off, and the chat is woken', async t => {
   const h = home(t);
   const calls = [];
@@ -439,10 +486,12 @@ test('after a crash, a job that was cut off ends its session with a report that 
     harnessId: 'b0c4f2a1-0d3e-4c55-9a8e-1f2a3b4c5d6e',
     session,
   });
+  showPage(h.root, `session-${name}`, { url: 'https://example.org/crashed' });
   await first.close();
 
   const app = await h.open();
 
+  assert.equal(readCanvases(h.root)[`session-${name}`].open, false);
   const run = (await app.runtime.state()).runs[`session:${name}`];
   assert.equal(run.status, 'interrupted');
   assert.match(run.result.text, CUT_OFF);

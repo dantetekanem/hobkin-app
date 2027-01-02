@@ -68,10 +68,28 @@ export function readCanvases(root) {
   return canvases;
 }
 
+function saveCanvases(root, canvases) {
+  atomicWrite(stateFile(root), `${JSON.stringify({ version: 1, canvases }, null, 2)}\n`);
+}
+
 function write(root, owner, entry, existing = readCanvases(root)) {
   const canvases = { ...existing, [owner]: { ...entry, updatedAt: new Date().toISOString() } };
-  atomicWrite(stateFile(root), `${JSON.stringify({ version: 1, canvases }, null, 2)}\n`);
+  saveCanvases(root, canvases);
   return canvases[owner];
+}
+
+/** One snapshot and at most one replacement, even when a crash left many browsers behind. */
+export function closeBrowserPages(root, shouldClose) {
+  const canvases = readCanvases(root);
+  let closed = 0;
+  for (const [owner, page] of Object.entries(canvases)) {
+    if (!page.open || page.kind !== 'page' || !shouldClose(owner, page)) continue;
+    page.open = false;
+    page.updatedAt = new Date().toISOString();
+    closed++;
+  }
+  if (closed) saveCanvases(root, canvases);
+  return closed;
 }
 
 function cleanTitle(title) {
@@ -132,10 +150,11 @@ export function drawCanvas(root, owner, { html, title } = {}) {
   }, all);
 }
 
-export function closeCanvas(root, owner) {
+export function closeCanvas(root, owner, { ifOpen = false } = {}) {
   owned(owner);
   const all = readCanvases(root);
   const old = all[owner] ?? blank;
+  if (ifOpen && !old.open) return old;
   return write(root, owner, { ...old, open: false }, all);
 }
 

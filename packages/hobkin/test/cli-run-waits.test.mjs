@@ -8,6 +8,7 @@ import { namingExtensions, runHarness } from '../src/cli/harnesses.mjs';
 import { askedWait, resumeNote } from '../src/cli/run-waits.mjs';
 import { createWaitTool, waitExtension } from '../src/cli/wait-extension.mjs';
 import { BRIDGE } from '../src/cli/bridge.mjs';
+import { readCanvases, showPage } from '../src/cli/canvas.mjs';
 import { readReport, runReport } from '../src/cli/reports.mjs';
 import { atomicJson, initialize } from '../src/cli/config.mjs';
 import { HobkinApplication } from '../src/cli/application.mjs';
@@ -342,12 +343,16 @@ test('a wait outlives a restart and starts at once when its time passed while Ho
   const started = await session(h, 'Deploy');
   await app.tickSessions();
   assert.equal((await runOf(app, started)).status, 'waiting');
+  const owner = `session-${started.name}`;
+  const page = showPage(h.root, owner, { url: 'https://example.org/waiting' });
   await app.close();
 
   clock = NOW + 2 * 3600000;
   app = await h.open(options);
   t.after(() => app.close());
+  assert.deepEqual(readCanvases(h.root)[owner], page);
   await app.tickSessions();
+  assert.equal(readCanvases(h.root)[owner].open, false);
   assert.equal(calls.length, 2);
   assert.match(calls[1].prompt, /120 minutes after you asked/);
   assert.equal((await runOf(app, started)).status, 'completed');
@@ -362,8 +367,11 @@ test('stopping a waiting session ends it with its report and it never starts aga
   const started = await session(h, 'Deploy');
   await app.tickSessions();
   const id = `session:${started.name}`;
+  const owner = `session-${started.name}`;
+  showPage(h.root, owner, { url: 'https://example.org/stopped' });
 
   assert.equal(await app.kill(id), true);
+  assert.equal(readCanvases(h.root)[owner].open, false);
   const run = await runOf(app, started);
   assert.equal(run.status, 'interrupted');
   assert.deepEqual(run.userStop, { source: 'user', reason: 'Stopped from the agent view.' });

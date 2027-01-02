@@ -5,7 +5,7 @@
   "kind": "work",
   "status": "doing",
   "depends": ["030-canvas-panel", "034-durable-hobkins"],
-  "updated": "2026-11-13"
+  "updated": "2027-01-01"
 }
 ---
 # Canvas: drawings, one per Hobkin, and saving
@@ -20,7 +20,8 @@ The canvas becomes something a Hobkin draws on as well as a window onto a site. 
 
 - Hobkin keeps the canvases in `canvas/` under the home: `state.json` says, for `main` and for each durable Hobkin's id, whether its canvas is open, whether it shows a page or a drawing, the page's address, the title and a revision number. A drawing is the file `canvas/<owner>.html`.
 - A drawing is one whole HTML document of at most 2 MiB. Drawing again replaces it and raises the revision.
-- The canvases stay as they were across a restart, so a durable Hobkin's drawing is still on its page.
+- Drawings survive a restart. A browser stays open only for a surviving conversation or waiting session. A preview served from the previous host's memory expires with that host.
+- Ending a temporary session or resetting the main chat closes its browser. An idle turn is not an end. Recovery closes orphaned pages before the first live window update, without reopening old URLs.
 - Ending a durable Hobkin closes its canvas. The drawing file stays.
 
 ### The commands
@@ -63,7 +64,7 @@ The canvas becomes something a Hobkin draws on as well as a window onto a site. 
 - A1. `hobkin canvas draw` with an HTML file opens that Hobkin's canvas on a drawing with the title given, and drawing again replaces it and raises the revision. A file over 2 MiB, or one that is not text, is refused and the canvas stays as it was.
 - A2. `hobkin canvas show` opens the canvas on an http or https page and refuses any other address. `close` closes it. `--hobkin <id>` acts on that Hobkin's canvas and leaves the main one alone.
 - A3. `hobkin canvas read` gives the state and the drawing's path. `hobkin canvas save` writes the drawing to the path given, or to Downloads under a name from the title, and never replaces a file.
-- A4. The canvases are the same after a restart.
+- A4. On restart, keep drawings and pages with a live owner and source. Close orphaned browsers, including hidden ones that missed the opening update.
 - A5. The host tells the window each canvas, the main one and each durable Hobkin's, when it changes and with every reset. A change made by the `hobkin canvas` command reaches the window within a second.
 - A6. A drawing is served only at its keyed address, as HTML that is never cached, with a sandbox header that leaves out its own origin. A wrong key, another path or another method gets nothing.
 - A7. The main Hobkin's `client` tool lists and runs `canvas.show`, `canvas.draw`, `canvas.read`, `canvas.save` and `canvas.close`.
@@ -74,12 +75,12 @@ The canvas becomes something a Hobkin draws on as well as a window onto a site. 
 
 ## Proof
 
-Formal store model: [CanvasDrawings.tla](../tla/canvas/CanvasDrawings.tla) and [CanvasDrawings.cfg](../tla/canvas/CanvasDrawings.cfg). A1/A2 map to Draw, Show, Close and Reject; InitSafe, StepSafe and DrawIsolation cover display consistency and draw ownership. The model assumes serialized successful writes, validated inputs and bounded revisions. It abstracts file contents, titles and keys. Joint invariants with 030-canvas-panel, 034-durable-hobkins and 040-canvas-board remain to be modeled. A3–A7, A10 and A11 have implementation checks below but are not formally proved here; live timing and Save presentation require separate empirical evidence.
+Formal store model: [CanvasDrawings.tla](../tla/canvas/CanvasDrawings.tla) and [CanvasDrawings.cfg](../tla/canvas/CanvasDrawings.cfg). A1/A2 map to Draw, Show, Close and Reject; InitSafe, StepSafe and DrawIsolation cover display consistency and draw ownership. The model assumes serialized successful writes, validated inputs and bounded revisions. It abstracts file contents, titles and keys. Joint invariants with 030-canvas-panel, 034-durable-hobkins and 040-canvas-board remain to be modeled. A3, A5–A7, A10 and A11 have implementation checks below but are not formally proved here; live timing and Save presentation require separate empirical evidence.
 
 - A1. `hobkin/test/cli-canvas.test.mjs` › "a drawing opens the canvas, replaces the last one and stays within its size"
 - A2. `hobkin/test/cli-canvas.test.mjs` › "a page opens, only http and https, and each Hobkin has its own canvas"
 - A3. `hobkin/test/cli-canvas.test.mjs` › "read gives the drawing's path and save never replaces a file"
-- A4. `hobkin/test/cli-canvas.test.mjs` › "the canvases are read back as they were written"
+- A4. `packages/hobkin/test/cli-jobs-live-until-done.test.mjs`, `packages/hobkin/test/cli-run-waits.test.mjs`, `host/test/canvas.test.ts`, `ui/test/browser-sessions.test.ts` and `integrations/browser/test/background-routing.test.ts` cover recovery, end and window cleanup. [BrowserOwnership](../tla/canvas/BrowserOwnership.tla) models one page through recovery and retirement, assuming successful store writes, message delivery and eventual completion of native work.
 - A5. `host/test/canvases.test.ts` › "the window is told each canvas, and a change on disk reaches it". The bounded [CanvasFolderWatch model](../tla/host/CanvasFolderWatch.tla) and [TLC configuration](../tla/host/CanvasFolderWatch.cfg) check attachment and stop safety across two homes. They do not prove filesystem event delivery or refresh timing.
 - A6. `host/test/canvases.test.ts` › "a drawing is served only at its keyed address, sandboxed and uncached"
 - A7. `host/test/canvases.test.ts` › "Hobkin draws, reads, saves and closes through the client tool"

@@ -49,6 +49,20 @@ test('switching agents restores the live document with a fresh control scope, ev
   assert.deepEqual(events, ['open first', 'navigate', 'park', 'open second', 'park', 'resume third'])
 })
 
+test('a retired browser closes without a render and late placement cannot bring it back', async () => {
+  const { pool, events, pages, documents } = fixture()
+  const pane = pool.attach('a', 'old')
+  await pane.sync(page)
+  pages.delete('a')
+  await pool.prune()
+  assert.equal(pane.owns(), false)
+  assert.equal(documents.size, 0)
+  await pane.sync(page)
+  await pane.reload()
+  await pane.close()
+  assert.deepEqual(events, ['open old', 'close'])
+})
+
 test('a late exit cannot hide, navigate or close the incoming agent’s page', async () => {
   const { pool, events, current } = fixture()
   const a = pool.attach('a', 'old')

@@ -46,7 +46,7 @@ test('Hobkin opens and closes the canvas through the client tool', async (t) => 
   assert.equal(canvases.main.url, 'http://localhost:3000/app')
 
   await tool.execute('5', { action: 'run', name: 'canvas.close' })
-  assert.deepEqual(canvases.main, { open: false, url: null, title: null })
+  assert.deepEqual(canvases.main, { open: false, url: null, title: null, revision: 2 })
 })
 
 test('the host tells the window when the canvas opens and closes', async (t) => {
@@ -66,4 +66,25 @@ test('the host tells the window when the canvas opens and closes', async (t) => 
 
   await client.run('canvas.close')
   await client.until(() => canvases().at(-1)?.open === false, 'the canvas to close')
+  assert.equal(canvases().at(-1)?.revision, 1)
+})
+
+test('a restarted host publishes an orphan as closed even to a window that missed the open', async (t) => {
+  const first = await hostFor(t)
+  const before = await Client.connect(first)
+  afterTest(t, () => before.close())
+  await before.live()
+  const hobkin = 'session-cut-off'
+  const url = 'https://example.org/a'
+  await before.run('canvas.show', { hobkin, url })
+  await first.close()
+
+  const after = await Client.connect(await hostFor(t, { root: first.root }))
+  afterTest(t, () => after.close())
+  await after.live()
+  const state = await after.run('canvas.read', { hobkin })
+  assert.deepEqual(state, { state: { open: false, url: null, title: null, revision: 1 }, file: null })
+  const pages = after.received.flatMap((message) => message.type === 'state' && message.canvases?.[hobkin] ? [message.canvases[hobkin]] : [])
+  assert.ok(pages.length)
+  assert.ok(pages.every((page) => !page.open && page.revision === 1))
 })

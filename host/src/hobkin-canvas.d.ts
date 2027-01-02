@@ -20,7 +20,8 @@ declare module 'hobkin/src/cli/canvas.mjs' {
   export function readCanvases(root: string): Record<string, CanvasEntry>
   export function showPage(root: string, owner: string, page: { url: string; title?: string | null }): CanvasEntry
   export function drawCanvas(root: string, owner: string, drawing: { html: string; title?: string | null }): CanvasEntry
-  export function closeCanvas(root: string, owner: string): CanvasEntry
+  export function closeCanvas(root: string, owner: string, options?: { ifOpen?: boolean }): CanvasEntry
+  export function closeBrowserPages(root: string, shouldClose: (owner: string, page: CanvasEntry) => boolean): number
   export function readCanvas(root: string, owner: string): { state: CanvasEntry; file: string | null }
   export function saveCanvas(root: string, owner: string, options?: { path?: string; downloads?: string; home?: string }): { path: string }
   /** The file that holds an owner's drawing. */

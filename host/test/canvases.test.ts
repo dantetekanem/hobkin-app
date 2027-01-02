@@ -260,6 +260,25 @@ test('Hobkin draws, reads, saves and closes through the client tool', async (t) 
   await assert.rejects(tool.execute('1', { action: 'run', name: 'canvas.draw', args: { html: '<p/>', hobkin: 'zz' } }), Error)
 })
 
+test('the runtime retiring a session also revokes its local preview, without affecting another owner', async t => {
+  const { root, canvases } = setup(t)
+  const base = await serving(t, canvases)
+  const session = 'session-preview'
+  const file = join(root, 'index.html')
+  writeFileSync(file, '<p>private preview</p>')
+  const page = canvases.showHtml(session, '<p>test</p>')
+  const other = canvases.showFile(DURABLE, file)
+  const status = async (url: string) => (await fetch(base + new URL(url).pathname)).status
+  assert.equal(await status(page.url!), 200)
+  store.closeCanvas(root, session)
+  canvases.refresh()
+  assert.equal(await status(page.url!), 404)
+  assert.equal(await status(other.url!), 200)
+  store.closeCanvas(root, DURABLE)
+  canvases.refresh()
+  assert.equal(await status(other.url!), 404)
+})
+
 test('showHtml and promoteDrawing serve raw HTML as interactive browser pages at keyed URLs', async (t) => {
   const { canvases } = setup(t)
   const base = await serving(t, canvases)

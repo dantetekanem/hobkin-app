@@ -164,6 +164,8 @@ export function createBrowserSessions(shell: BrowserShell, pageOf: (owner: strin
   }
 
   function prune() {
+    // A hidden window can receive the owner's end long before React unmounts the pane.
+    if (active && !pageOf(active.owner)) leave()
     for (const [owner, session] of parked) {
       if (samePage(session, pageOf(owner))) continue
       parked.delete(owner)
@@ -185,7 +187,7 @@ export function createBrowserSessions(shell: BrowserShell, pageOf: (owner: strin
         // A departing pane can still get placement callbacks, even after its successor closes.
         if (closed || mount < latestClaim) return chain
         if (!owns()) {
-          if (!area) return chain
+          if (!area || (owner && !samePage({ url, visit }, pageOf(owner)))) return chain
           latestClaim = mount
           leave()
           const saved = parked.get(owner)

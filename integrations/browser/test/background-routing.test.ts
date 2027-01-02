@@ -415,6 +415,26 @@ test('dispatcher refuses foreground-only actions in background and closes backgr
   assert.deepEqual(h.calls.closeCanvas, ['owner-c'])
 })
 
+test('a restart closes a hidden page whose open snapshot never arrived, but not a newer visit', async t => {
+  const h = createDispatcherHarness()
+  const owner = 'session-cut-off'
+  const action = Promise.withResolvers<string>()
+  const started = Promise.withResolvers<void>()
+  h.setNextActionResult(() => { started.resolve(); return action.promise })
+  const dispatcher = h.start()
+  t.after(() => dispatcher.stop())
+  h.setHostState({ slices: { browser: { navigation: [{ id: 'read', owner, revision: 4, url: 'https://example.org/' }] } } })
+  await started.promise
+  const closed = (revision: number) => ({ [owner]: { open: false, url: null, title: null, revision } })
+  h.setHostState({ slices: {}, canvases: closed(3) })
+  action.resolve('read')
+  await new Promise<void>(resolve => setImmediate(resolve))
+  assert.deepEqual(h.calls.closeCanvas, [])
+  h.setHostState({ canvases: closed(4) })
+  h.setHostState({ canvases: closed(4) })
+  assert.deepEqual(h.calls.closeCanvas, [owner])
+})
+
 test('a queued window reload cannot destroy the isolated page between a read and the next click', async t => {
   const h = createDispatcherHarness()
   const dispatcher = h.start()

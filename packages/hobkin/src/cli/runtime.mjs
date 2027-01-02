@@ -19,6 +19,8 @@ import { JobActivity, OwnedActivity } from './job-activity.mjs';
 import { closePiSession, openPiSession, withPiCancellation } from './pi-session.mjs';
 import { assertRuntimeAdmission } from './migration/admission.mjs';
 import { lockHome } from './home-lock.mjs';
+import { closeBrowserPages } from './canvas.mjs';
+import { sessionCanvasOwner } from './canvas-owner.mjs';
 import { MAX_SESSION_BYTES } from './migration/ownership.mjs';
 import { isQuietRun, runReport, saveReport } from './reports.mjs';
 import { cutOffReport, endSessionJob } from './session-log.mjs';
@@ -102,6 +104,29 @@ const compactionPrompt = () => {
   const file = fileURLToPath(new URL('../prompts/compaction.md', import.meta.url));
   return readVersioned(compactionPromptCache, file, () => readFileSync(file, 'utf8'), 4);
 };
+
+// A browser belongs to the conversation, not the turn. A temporary session has no
+// conversation left after its final receipt. Drawings are files, not live browsers.
+function browserOrphaned(owner, page, state) {
+  // These addresses were served out of the old host's memory, even for a surviving chat.
+  if (/^http:\/\/127\.0\.0\.1:\d+\/canvas-(?:page|file)\/[0-9a-f]{32}(?:\/|$)/u.test(page.url)) return true;
+  if (owner === 'main') return false;
+  if (owner.startsWith('session-')) {
+    const run = state.runs[`session:${owner.slice('session-'.length)}`];
+    return !run?.session || !['running', WAITING].includes(run.status);
+  }
+  const record = state.hobkins?.[owner];
+  return !record || record.state === 'ended';
+}
+
+function retireBrowser(root, owner) {
+  if (!owner) return;
+  try {
+    closeBrowserPages(root, key => key === owner);
+  } catch {
+    // Canvas I/O cannot invalidate a committed receipt. Recovery retries at the next open.
+  }
+}
 
 function findCardAction(root, actions, id) {
   if (actions instanceof Map) return actions.get(id);
@@ -210,7 +235,10 @@ export class HobkinRuntime {
       for (const action of allCardActions(root)) {
         if (!actionsById.has(action.id)) actionsById.set(action.id, action);
       }
-      for (const run of Object.values((await runtime.document()).runs)) {
+      // Only the admitted owner, after abandoned runs were interrupted and before any window can restore them.
+      const recovered = await runtime.document();
+      closeBrowserPages(root, (owner, page) => browserOrphaned(owner, page, recovered));
+      for (const run of Object.values(recovered.runs)) {
         recordUserStop(root, run, actionsById);
         recordMainStop(root, run, actionsById);
       }
@@ -672,6 +700,7 @@ export class HobkinRuntime {
       if (ownedTurn) await this.stopTurn(ownedTurn).catch(error => this.quitHeld(previous, ownedTurn, error));
       const main = await this.connectMain(true);
       this.connecting = Promise.resolve(main);
+      retireBrowser(this.directory, 'main');
       return { sessionId: main.sessionId, sessionFile: main.sessionFile };
     } finally {
       this.resetting = false;
@@ -881,6 +910,7 @@ export class HobkinRuntime {
       }
       return copy(run);
     });
+    if (finished?.session && finished.status !== WAITING) retireBrowser(this.directory, sessionCanvasOwner(finished.id));
     if (finished) recordGoogleAiUltra(this.directory, finished);
     if (finished && finished.status !== WAITING) {
       recordUserStop(this.directory, finished);
@@ -919,6 +949,7 @@ export class HobkinRuntime {
       return copy(run);
     });
     if (finished) {
+      if (finished.session) retireBrowser(this.directory, sessionCanvasOwner(finished.id));
       recordUserStop(this.directory, finished);
       logRun(this.directory, finished);
       recordRunEpisode(this.directory, finished, { quiet: isQuietRun(finished) });
