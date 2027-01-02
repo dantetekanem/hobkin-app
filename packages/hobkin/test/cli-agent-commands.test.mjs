@@ -176,7 +176,7 @@ test("a working Hobkin lists its turn's commands, one that waits with no process
 
   await h.app.hobkins.end(waiting.id);
   await assert.rejects(h.app.hobkins.commands(waiting.id), /ended/);
-  await assert.rejects(h.app.hobkins.commands('ffffffff'), /no hobkin/);
+  await assert.rejects(h.app.hobkins.commands('ffffffff'), /no Hobkin/);
 });
 
 test("a slash command starts a waiting Hobkin's turn as typed, and what changed in memories waits for the next turn", async t => {

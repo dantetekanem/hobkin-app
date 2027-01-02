@@ -34,7 +34,7 @@ function extension() {
 function sdk(t) {
   // Safety preflight, not behavioral evidence: refuse to open if the injected loader seam is gone.
   const source = readFileSync(new URL('../src/cli/pi-session.mjs', import.meta.url), 'utf8');
-  if (!source.includes('loadSdk = () => import(') || !source.includes('} = await loadSdk();')) throw Error('SDK loader seam missing; refusing fixture');
+  if (!source.includes('loadSdk = loadPiSdk') || !source.includes('const sdk = await loadSdk();')) throw Error('SDK loader seam missing; refusing fixture');
   const refuse = () => { throw Error('Real SDK execution is forbidden in this fixture'); };
   t.mock.method(piSdk.DefaultResourceLoader.prototype, 'reload', refuse);
   t.mock.method(piSdk.ModelRuntime, 'create', refuse);

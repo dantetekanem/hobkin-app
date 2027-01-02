@@ -44,7 +44,11 @@ function fixture(options = {}) {
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const end = text => ({ type: 'message_end', message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'thinking', thinking: 'private' }, { type: 'text', text }] } });
 
-test('owned read child uses actual restricted tools and one trusted extension, then waits for closure', { timeout: 1000 }, async () => {
+const extensionPath = name => fileURLToPath(new URL(`../src/cli/${name}.mjs`, import.meta.url));
+const readExtensions = [extensionPath('owned-agent-extension'), extensionPath('folder-changes-extension')];
+const extensionsIn = args => args.flatMap((arg, index) => arg === '--extension' ? [args[index + 1]] : []);
+
+test('owned read child uses actual restricted tools and only trusted extensions, then waits for closure', { timeout: 1000 }, async () => {
   const events = [], stats = [];
   const f = fixture({ onEvent: (_identity, event) => events.push(event), onStats: (_identity, value) => stats.push(value) });
   const handle = f.adapter.start(identity);
@@ -54,7 +58,7 @@ test('owned read child uses actual restricted tools and one trusted extension, t
   const { args, env } = f.calls[0];
   assert.equal(args[args.indexOf('--tools') + 1], 'read,grep,find,ls');
   assert.ok(args.includes('--no-extensions') && args.includes('--no-mcp'));
-  assert.equal(args.filter(arg => arg === '--extension').length, 1);
+  assert.deepEqual(extensionsIn(args), readExtensions);
   assert.equal(env.HOBKIN_OWNED_ROLE, 'read');
   f.emit(end('x'.repeat(9000))); f.emit({ type: 'agent_settled' });
   assert.equal((await handle.result).length, 8000);
@@ -71,8 +75,7 @@ test('an opted-in provider adds only the provider adapter to the owned read role
   const { args, env } = f.calls[0];
   assert.equal(args[args.indexOf('--tools') + 1], 'read,grep,find,ls');
   assert.ok(args.includes('--no-extensions') && args.includes('--no-mcp'));
-  assert.equal(args.filter(arg => arg === '--extension').length, 2);
-  assert.ok(args.some(arg => arg.endsWith('/provider-extensions.mjs')));
+  assert.deepEqual(extensionsIn(args), [...readExtensions, extensionPath('provider-extensions')]);
   assert.ok(!args.includes(entry));
   assert.deepEqual(JSON.parse(env.HOBKIN_PROVIDER_EXTENSIONS), { test: entry });
   f.emit(end('report'));

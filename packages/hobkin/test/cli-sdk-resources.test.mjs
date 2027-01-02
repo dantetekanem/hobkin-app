@@ -15,7 +15,7 @@ import { folderChangesExtension } from '../src/cli/folder-changes-extension.mjs'
 async function fixture(t) {
   // Refuse before importing/opening if an SDK boundary could fall back to the real loader.
   const source = readFileSync(new URL('../src/cli/pi-session.mjs', import.meta.url), 'utf8');
-  assert.ok(source.includes('} = await loadSdk();'));
+  assert.ok(source.includes('loadSdk = loadPiSdk') && source.includes('const sdk = await loadSdk();'));
   const refuse = () => { throw Error('Real SDK/provider/network execution forbidden'); };
   t.mock.method(globalThis, 'fetch', refuse);
   for (const name of ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork']) t.mock.method(childProcess, name, refuse);

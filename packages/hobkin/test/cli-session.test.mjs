@@ -54,7 +54,7 @@ test('a kept session asks for a durable Hobkin, and says what to tell the user',
   const kept = await startSession({ root, title: 'Plan the move', brief: 'Carry on from here.', keep: true, cwd: root, tier: 'high' });
 
   assert.deepEqual(requestsIn(root), [{ name: kept.name, title: 'Plan the move', cwd: root, wake: false, keep: true, tier: 'high' }]);
-  assert.match(kept.note, /durable hobkin/);
+  assert.match(kept.note, /durable Hobkin/);
   assert.equal('report' in kept, false, 'a durable Hobkin writes no report');
   assert.equal(parseArguments(['session', '--keep']).keep, true);
   await assert.rejects(startSession({ root, brief: 'Go.', keep: true, wake: true, cwd: root }), /--wake/);
@@ -209,7 +209,7 @@ test('per-job Pi effort overrides work for ordinary and --keep delegations using
   // Higher effort override on mid tier (Neon: medium -> xhigh) for durable --keep session.
   const raised = await startSession({ root, title: 'Raise Neon', brief: 'Keep going.', cwd: root, tier: 'mid', effort: 'xhigh', keep: true });
   assert.equal(raised.requestedEffort, 'xhigh');
-  assert.match(raised.note, /durable hobkin/);
+  assert.match(raised.note, /durable Hobkin/);
   // Unchanged default session without --effort still writes .json and returns no requestedEffort override field.
   const unchanged = await startSession({ root, title: 'Default high', brief: 'Default.', cwd: root, tier: 'high' });
   assert.equal('requestedEffort' in unchanged, false);
@@ -334,7 +334,7 @@ test('antigravity and durable engine pins work without --tier, isolate .keep-pin
 
   // Explicit --engine antigravity --keep needs no --tier, writes isolated .keep-pin, and consumes no ordinary slot.
   const keptAgy = await run(['--engine', 'antigravity', '--keep', '--title', 'Adjustable Blur']);
-  assert.match(keptAgy.note, /durable hobkin/);
+  assert.match(keptAgy.note, /durable Hobkin/);
   // Explicit --engine antigravity with model/effort as a background job writes .pin.
   const jobAgy = await run(['--engine', 'antigravity', '--model', 'gemini-4-neon', '--effort', 'xhigh', '--wake', '--title', 'Agy Job']);
   // Explicit --engine claude --keep also writes .keep-pin.
