@@ -61,7 +61,8 @@ export interface HobkinsSeat {
 }
 
 type Names = Extract<CommandName, `hobkin.${string}`>
-type HobkinHandlers = Pick<HostHandlers, Exclude<Names, 'hobkin.start'>> & {
+type HobkinHandlers = Pick<HostHandlers, Exclude<Names, 'hobkin.start' | 'hobkin.say'>> & {
+  'hobkin.say': (args: CommandArgs<'hobkin.say'>, connected?: () => boolean) => Promise<CommandResults['hobkin.say']>
   'hobkin.start': (args: CommandArgs<'hobkin.start'>, onCreated?: (creation: HobkinCreation) => void) => Promise<CommandResults['hobkin.start']>
 }
 
@@ -328,7 +329,7 @@ export function hobkinHandlers({ app, data, externalCompute = false, claudeMissi
       }
       return started
     },
-    'hobkin.say': ({ id, text, images = [], screenCaptures = [], noteId, sentAt, queue, expectedWorker }) => ask(async (hobkins) => {
+    'hobkin.say': ({ id, text, images = [], screenCaptures = [], noteId, sentAt, queue, expectedWorker }, connected) => ask(async (hobkins) => {
       // The images attached for it go with the words, and a message of pictures alone gets Hobkin's own words.
       const pictures = images.length ? { images: imageContents(attached, images) } : {}
       const baseWords = text?.trim() ? text : pictures.images ? attached?.wordsAlone() ?? '' : ''
@@ -338,6 +339,7 @@ export function hobkinHandlers({ app, data, externalCompute = false, claudeMissi
       if (expectedWorker && (!externalCompute || !hobkins.sayOnCompute)) throw new Unavailable('This host cannot send this turn to the selected worker. Nothing was sent.')
       const args = {
         text: words,
+        ...(connected ? { connected } : {}),
         ...pictures,
         ...(noteId === undefined ? {} : { noteId }),
         ...(sentAt === undefined ? {} : { sentAt }),

@@ -701,7 +701,7 @@ export class HobkinRunner {
         this.jobs.delete(request.id);
         this.idle.delete(request.id);
         this.latestJobNotes.delete(request.id);
-        this.inboxes.get(request.id)?.reject(Error('That check has finished.'));
+        this.inboxes.get(request.id)?.reject(notQueued('That check has finished.'));
         this.inboxes.delete(request.id);
         for (const [key, note] of this.pendingNotes) {
           if (note.runId === request.id) this.pendingNotes.delete(key);
@@ -912,7 +912,7 @@ export class HobkinRunner {
    * A check shows as running before Pi is ready for it, so a message sent that early waits. With no schedule named, lists what is running.
    * `images` are the pictures the user attached to the words, as Pi's image content, and go with them.
    */
-  async messageCheck({ scheduleId, runId, noteId, message, images, queue }, { durable = false, maxLength = MESSAGE_CHECK_MAX, bound } = {}) {
+  async messageCheck({ scheduleId, runId, noteId, message, images, queue }, { durable = false, maxLength = MESSAGE_CHECK_MAX, bound, checkContext } = {}) {
     if (bound) bound.check();
     const takenAt = new Date(this.now()).getTime();
     const idleAtSend = noteId ? this.idle.get(runId) : undefined;
@@ -930,18 +930,21 @@ export class HobkinRunner {
     const pictures = images?.length ? images : undefined;
     const inbox = this.inboxes.get(run.id);
     if (bound && inbox !== bound.inbox) throw staleChat();
+    if (!inbox) throw notQueued('That check has finished.');
     const send = await inbox.promise;
-    const current = (await this.readDoc()).runs[run.id];
+    const state = await this.readDoc();
+    const current = state.runs[run.id];
     if (bound) {
       bound.check();
       if (current?.harnessId !== bound.harnessId || current?.status !== 'running' || (bound.durableId ? current.hobkin?.id !== bound.durableId : current.hobkin)) throw staleChat();
     }
     if (current?.status !== 'running' || this.inboxes.get(run.id) !== inbox) throw notQueued('That check has finished.');
     if (inbox.stopping) throw notQueued('This turn is stopping. Send the message again when it stops.');
+    checkContext?.(state.hobkins?.[run.hobkin?.id]);
     const key = JSON.stringify([run.id, noteId]);
     const text = noteId === undefined ? message : `[hobkin-note:${noteId}]\n${message}`;
     if (noteId !== undefined) {
-      if (this.pendingNotes.has(key) || this.receivedNotes.has(key)) throw notQueued('That note was already submitted.');
+      if (current.hobkin?.noteId === noteId || this.pendingNotes.has(key) || this.receivedNotes.has(key)) throw notQueued('That note was already submitted.');
       if (this.pendingNotes.size >= 128) throw notQueued('Too many pending steering notes.');
       // Capture the question before send can wake the job. Never present a cut-off question as the terms of a yes.
       const prior = this.idle.get(run.id) === idleAtSend ? idleAtSend?.said : undefined;

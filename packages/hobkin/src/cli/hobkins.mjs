@@ -60,6 +60,7 @@ const SAID_MAX = 600;
 // A turn that has just started is not admitted yet, so its run cannot take a message for a moment. This long is waited for it.
 const SAY_TRIES = 40;
 const SAY_RETRY_MS = 50;
+const STILL_FINISHING = 'This turn stopped taking messages but has not finished. Nothing was sent. Wait for it to finish before sending.';
 const CUT_OFF = 'It was cut off when Hobkin restarted. Send it a message to carry on.';
 // What a Hobkin is called before anything names it.
 const UNNAMED = 'New Hobkin';
@@ -523,6 +524,8 @@ export class Hobkins {
   conference = new ConferenceBridge(this);
   // Each Hobkin's turn in flight, settled once its record is updated.
   ending = new Map();
+  // A harness may close input on its final result well before the process releases the session.
+  releaseWaitMs = 15 * 60_000;
   macTurns = new Map();
   sending = new Map();
   closing = new Set();
@@ -1059,7 +1062,7 @@ export class Hobkins {
     }
   }
 
-  async #sendTurn(id, { text, noteId, sentAt, images, queue, workspace, from } = {}, expectedWorker, approved, bound) {
+  async #sendTurn(id, { text, noteId, sentAt, images, queue, workspace, from, connected } = {}, expectedWorker, approved, bound) {
     if (workspace !== undefined) throw Error('A workspace is chosen only when the conversation starts.');
     // Where the turn these words start begins: the user's Enter, when the window said when that was.
     const began = turnFrom(sentAt);
@@ -1072,18 +1075,28 @@ export class Hobkins {
       const source = state.runs[approved.run];
       if (!approved.guard() || !record || record.state !== 'waiting' || record.run || record.turns !== approved.turn || record.createdAt !== approved.createdAt || record.cwd !== approved.cwd || record.waiting?.since !== approved.waitingSince || record.mode !== approved.mode || record.projectSessionTurn !== approved.projectSessionTurn || fingerprint(record.engine) !== fingerprint(approved.engine) || record.compute || record.workspaceGrant || approved.run !== turnRunId(id, record.turns) || source?.hobkin?.id !== id || source.hobkin.turn !== record.turns || turnStatus(source.status) !== 'completed' || source.result?.text !== approved.sourceReply || source.hobkin.asked !== approved.sourceAsked || this.closing.has(id)) throw Error('That reply approval no longer matches this turn. Nothing was sent.');
     };
-    let originalContext;
+    let original;
     const checkContext = record => {
-      if (record?.handoff?.intent !== originalContext) throw Error('The project context changed. Review your message before sending it there.');
+      if (connected && !connected()) throw Error('The sending window disconnected. Nothing was sent.');
+      if (record?.handoff?.intent !== original.handoff?.intent) throw Error('The project context changed. Review your message before sending it there.');
+      // Only the original turn, or its own clean transition to waiting. Never follow a wake,
+      // stop, close/reopen or handoff into a different conversation or a new running turn.
+      if (!record || record.turns !== original.turns || record.createdAt !== original.createdAt
+        || record.lifecycleRevision !== original.lifecycleRevision || record.sessionFile !== original.sessionFile
+        || record.readOnlyHold || this.closing.has(id) || this.runner.stopped
+        || (record.state === 'working' ? record.run !== original.run
+          : record.state !== 'waiting' || (original.run && record.last?.status !== 'completed'))) {
+        throw Error('That conversation changed. Nothing was sent. Review your message before sending it.');
+      }
     };
-    for (let tries = 0; tries < SAY_TRIES; tries++) {
-      const state = await this.runtime.state();
+    for (let tries = 0; ; tries++) {
+      const state = await (this.runtime.document?.() ?? this.runtime.state());
       if (bound) bound.check(state.hobkins?.[id]);
       const record = live(state, id);
       if (record.readOnlyHold) throw Error('This agent is in a read-only session. End it before starting work or changing the agent.');
       checkApproved(record, state);
-      if (tries === 0) originalContext = record.handoff?.intent;
-      else checkContext(record);
+      original ??= record;
+      checkContext(record);
       if (record.workspaceGrant && !record.compute?.machine) throw Error('The original workspace grant is unavailable. Nothing was sent.');
       checkDisplayedWorker(record.compute, expectedWorker);
       if (record.compute) {
@@ -1099,6 +1112,12 @@ export class Hobkins {
         }
         checkChatGrant(this.root, record);
       }
+      if (!record.compute && noteId) {
+        const latest = state.runs[turnRunId(id, record.turns)];
+        if (latest?.hobkin?.noteId === noteId || latest?.notes?.some(note => note.noteId === noteId)) {
+          throw Error('That note was already submitted.');
+        }
+      }
       if (record.state === 'waiting') {
         this.starting();
         const next = await this.change((hobkins, state) => {
@@ -1106,7 +1125,7 @@ export class Hobkins {
           if (bound) bound.check(current);
           checkContext(current);
           checkApproved(current, state);
-          if (current?.state !== 'waiting') return null;
+          if (current.state !== 'waiting') throw staleChat();
           checkDisplayedWorker(current.compute, expectedWorker);
           Object.assign(current, { state: 'working', turns: current.turns + 1, run: turnRunId(id, current.turns + 1), waiting: null, count: randomUUID() });
           // One that nothing has named yet takes its name from the first thing it is asked.
@@ -1114,12 +1133,13 @@ export class Hobkins {
           if (current.compute?.machine) admitChatTurn(state, current, asked, this.at(), noteId, bound?.checkout);
           return current;
         });
-        if (!next) { if (bound) throw staleChat(); if (approved) throw Error('That reply approval is stale. Nothing was sent.'); continue; }
         const turnFromSender = from?.kind === 'dream' && next.origin === 'dream' && asked.trimStart().startsWith('<hobkin-dream>') ? { kind: 'dream' } : null;
-        if (!next.compute?.machine) this.startTurn(next, asked, turnFromSender, began, pictures, bound?.beforeFirstModel, bound ? noteId : undefined);
+        if (!next.compute?.machine) this.startTurn(next, asked, turnFromSender, began, pictures, bound?.beforeFirstModel, noteId);
         return { started: true, queued: false, run: next.run };
       }
       if (bound) throw staleChat();
+      const ending = this.ending.get(id);
+      let delivery;
       try {
         const note = {
           scheduleId: turnSchedule(id),
@@ -1129,19 +1149,31 @@ export class Hobkins {
           ...pictures,
           ...(queue === undefined ? {} : { queue }),
         };
-        const { status, unsent } = await this.runner.messageCheck(note, { durable: true, maxLength: MAX_MESSAGE_BYTES });
-        await this.change(hobkins => {
-          if (hobkins[id]?.run === record.run) hobkins[id].count = randomUUID();
-        });
-        return { started: false, queued: status === 'queued', run: record.run, ...(unsent ? { unsent } : {}) };
+        delivery = await this.runner.messageCheck(note, { durable: true, maxLength: MAX_MESSAGE_BYTES, checkContext });
       } catch (error) {
-        // Either the turn has not begun yet, and the words wait for it, or it ended between the look and the message,
-        // and they start the next one. A moment settles which.
-        if (!/not running|has finished/.test(error.message)) throw error;
-        await Promise.race([this.ending.get(id), wait(SAY_RETRY_MS)]);
+        // An uncertain write is never a reason to replay it. A closed inbox cannot reopen:
+        // wait for this exact turn's commit, not another attempt at the same transport.
+        if (error?.notQueued !== true) throw error;
+        if (error.message === 'That check has finished.' || (error.message === 'That check is not running.' && ending && state.runs[record.run])) {
+          // Only a window whose connection we can recheck may wait through a long drain.
+          const limit = connected ? this.releaseWaitMs : Math.min(this.releaseWaitMs, 30_000);
+          if (ending && !await controlWait(ending.then(() => true), limit)) throw Error(STILL_FINISHING);
+          if (this.records[id]?.run === record.run) throw Error(STILL_FINISHING);
+        } else {
+          if (error.message !== 'That check is not running.') throw error;
+          if (tries >= SAY_TRIES - 1) throw Error('This turn is not ready for messages. Nothing was sent.');
+          // No ending promise exists between reservation and dispatch. Racing undefined
+          // would exhaust the entire admission budget without yielding to the dispatcher.
+          await wait(SAY_RETRY_MS);
+        }
+        continue;
       }
+      const { status, unsent } = delivery;
+      await this.change(hobkins => {
+        if (hobkins[id]?.run === record.run) hobkins[id].count = randomUUID();
+      });
+      return { started: false, queued: status === 'queued', run: record.run, ...(unsent ? { unsent } : {}) };
     }
-    throw Error('That Hobkin is between turns. Send the message again.');
   }
 
   /** Pi's Alt+Up on a working Hobkin: what waits for its turn comes back as the user typed it, and the turn goes on. */
@@ -1172,7 +1204,7 @@ export class Hobkins {
     if (record.state === 'waiting') {
       const next = await this.change(hobkins => {
         const current = hobkins[id];
-        if (current?.state !== 'waiting' || current.readOnlyHold) return null;
+        if (current?.state !== 'waiting' || current.readOnlyHold || this.sending.has(id)) return null;
         Object.assign(current, { state: 'working', turns: current.turns + 1, run: turnRunId(id, current.turns + 1), waiting: null, count: randomUUID() });
         return current;
       });
@@ -2080,7 +2112,7 @@ export class Hobkins {
         const next = await this.change((hobkins, state) => {
           const current = hobkins[to];
           const [mail] = Object.values(state.hobkinMail ?? {}).filter(item => item.to === to).sort((a, b) => a.n - b.n);
-          if (current?.state !== 'waiting' || current.readOnlyHold || current.compute || !mail || this.runner?.stopped) return null;
+          if (current?.state !== 'waiting' || current.readOnlyHold || current.compute || !mail || this.runner?.stopped || this.sending.has(to)) return null;
           delete state.hobkinMail[mail.id];
           // Replies and handoffs follow this message's origin, including mail queued before an upgrade.
           Object.assign(current, { state: 'working', turns: current.turns + 1, run: turnRunId(to, current.turns + 1), waiting: null, count: mail.count });

@@ -262,6 +262,192 @@ test('a Hobkin\'s index of memories counts as that Hobkin\'s use, never the main
   assert.deepEqual(readMemoryUse(root).map(({ name, by }) => [name, by]), [['partner-name', { hobkin: { recalls: 0, indexed: 1 } }]]);
 });
 
+test('a closed inbox is tried once, then the same send starts exactly one turn after release', async t => {
+  const h = fixture(t);
+  const turns = fakeTurns({ midTurn: false });
+  const app = await h.openApp({ runHarness: turns.runHarness });
+  t.after(() => app.close());
+  const { id, run } = await app.hobkins.start({ text: 'First', cwd: h.folder, engine: { kind: 'claude' } });
+  const first = await turns.nth(0);
+  let attempts = 0;
+  first.options.onReady(async () => {
+    attempts++;
+    throw Object.assign(Error('That check has finished.'), { notQueued: true });
+  });
+  const noteId = randomUUID();
+  const sent = app.hobkins.say(id, { text: 'Next', noteId, connected: () => true });
+  await until(() => attempts);
+  await wait(2100); // The entire old retry window passes before the process closes.
+  answer(first, 'Done', { sessionId: randomUUID() });
+  const receipt = await sent;
+  const next = await turns.nth(1);
+  assert.equal(attempts, 1);
+  assert.deepEqual(receipt, { started: true, queued: false, run: `hobkin:${id}:2` });
+  const state = await app.runtime.state();
+  assert.equal(state.runs[run].notes, undefined);
+  assert.equal(state.runs[receipt.run].hobkin.noteId, noteId);
+  assert.equal(next.request.prompt, 'Next');
+  await assert.rejects(app.hobkins.say(id, { text: 'Next', noteId }), /already submitted/);
+  assert.equal(turns.calls.length, 2);
+  answer(next, 'Done');
+});
+
+test('a send during admission with no ending promise yields and gets one real steering receipt', async t => {
+  const h = fixture(t);
+  const turns = fakeTurns();
+  const app = await h.openApp({ runHarness: turns.runHarness });
+  t.after(() => app.close());
+  const { id, run } = await app.hobkins.start({ text: 'First', cwd: h.folder, engine: { kind: 'tier', tier: 'mid' } });
+  const first = await turns.nth(0);
+  const ending = app.hobkins.ending.get(id);
+  const inbox = app.runner.inboxes.get(run);
+  app.hobkins.ending.delete(id);
+  app.runner.inboxes.delete(run);
+  const noteId = randomUUID();
+  const restore = () => { app.hobkins.ending.set(id, ending); app.runner.inboxes.set(run, inbox); };
+  const timer = setTimeout(restore, 15);
+  try {
+    assert.deepEqual(await app.hobkins.say(id, { text: 'During admission', noteId }), { started: false, queued: true, run });
+  } finally { clearTimeout(timer); restore(); }
+  assert.deepEqual(first.heard, [`[hobkin-note:${noteId}]\nDuring admission`]);
+  first.options.onEvent({ type: 'message_end', message: { role: 'user', content: first.heard[0] } });
+  assert.deepEqual((await app.refresh()).steeringReceipts[run].map(r => r.noteId), [noteId]);
+  answer(first, 'Done');
+  await waitingNow(app, id);
+  await assert.rejects(app.hobkins.say(id, { text: 'During admission', noteId }), /already submitted/);
+});
+
+test('an unreleased turn refuses the draft without a receipt or a late send', async t => {
+  const h = fixture(t);
+  const turns = fakeTurns({ midTurn: false });
+  const app = await h.openApp({ runHarness: turns.runHarness });
+  t.after(() => app.close());
+  app.hobkins.releaseWaitMs = 10;
+  const { id, run } = await app.hobkins.start({ text: 'First', cwd: h.folder, engine: { kind: 'tier', tier: 'mid' } });
+  const first = await turns.nth(0);
+  first.options.onReady(async () => { throw Object.assign(Error('That check has finished.'), { notQueued: true }); });
+  const draft = { text: 'Still mine', noteId: randomUUID() };
+  await assert.rejects(app.hobkins.say(id, draft), /Nothing was sent/);
+  answer(first, 'Late release');
+  await app.hobkins.ending.get(id);
+  assert.equal((await app.runtime.state()).runs[run].notes, undefined);
+  assert.equal((await app.refresh()).steeringReceipts[run], undefined);
+  assert.equal(turns.calls.length, 1);
+  assert.equal((await app.hobkins.say(id, draft)).started, true, 'only a new explicit send may start it');
+  const next = await turns.nth(1);
+  assert.equal(next.request.prompt, draft.text);
+  answer(next, 'Done');
+});
+
+for (const reason of ['disconnected', 'stopped']) test(`a ${reason} send cannot start a late turn on release`, async t => {
+  const h = fixture(t);
+  const turns = fakeTurns({ midTurn: false });
+  const app = await h.openApp({ runHarness: turns.runHarness });
+  t.after(() => app.close());
+  const { id } = await app.hobkins.start({ text: 'First', cwd: h.folder, engine: { kind: 'tier', tier: 'mid' } });
+  const first = await turns.nth(0);
+  let open = true;
+  first.options.onReady(async () => {
+    if (reason === 'disconnected') open = false;
+    answer(first, 'Done', reason === 'stopped' ? { status: 'interrupted' } : {});
+    throw Object.assign(Error('That check has finished.'), { notQueued: true });
+  });
+  await assert.rejects(app.hobkins.say(id, { text: 'Old draft', noteId: randomUUID(), connected: () => open }),
+    reason === 'disconnected' ? /disconnected/ : /changed/);
+  await waitingNow(app, id);
+  assert.equal(turns.calls.length, 1);
+});
+
+test('a manual send owns the next turn ahead of queued mail and background wakes', async t => {
+  const h = fixture(t);
+  const turns = fakeTurns();
+  const app = await h.openApp({ runHarness: turns.runHarness });
+  t.after(() => app.close());
+  const { id } = await app.hobkins.start({ text: 'First', cwd: h.folder, engine: { kind: 'tier', tier: 'mid' } });
+  const first = await turns.nth(0);
+  const wake = { text: 'Background complete', from: { kind: 'schedule', id: 'abc12345' } };
+  const check = app.runner.messageCheck.bind(app.runner);
+  let raced = false;
+  app.runner.messageCheck = async (...args) => {
+    if (raced) return check(...args);
+    raced = true;
+    answer(first, 'Done');
+    await app.hobkins.ending.get(id);
+    assert.equal(await app.hobkins.wake(id, wake), null, 'wake stays pending');
+    const mail = await app.hobkins.send({ kind: 'main' }, 'fixture', id, 'Incoming');
+    assert.equal(mail.started, false);
+    throw Object.assign(Error('That check has finished.'), { notQueued: true });
+  };
+  const receipt = await app.hobkins.say(id, { text: 'Mine', noteId: randomUUID(), connected: () => true });
+  assert.equal(receipt.started, true);
+  const next = await turns.nth(1);
+  assert.equal(next.request.prompt, 'Mine');
+  await app.hobkins.deliver(id);
+  assert.equal((await app.hobkins.wake(id, wake)).run, receipt.run);
+  assert.deepEqual(next.heard.map(text => text.includes('Incoming') ? 'mail' : text), ['mail', wake.text]);
+  answer(next, 'Done');
+});
+
+test('a closed send never follows another manual send into a different turn', async t => {
+  const h = fixture(t);
+  const turns = fakeTurns();
+  const app = await h.openApp({ runHarness: turns.runHarness });
+  t.after(() => app.close());
+  const { id } = await app.hobkins.start({ text: 'First', cwd: h.folder, engine: { kind: 'tier', tier: 'mid' } });
+  const first = await turns.nth(0);
+  const check = app.runner.messageCheck.bind(app.runner);
+  let raced = false;
+  app.runner.messageCheck = async (...args) => {
+    if (raced) return check(...args);
+    raced = true;
+    answer(first, 'Done');
+    await app.hobkins.ending.get(id);
+    await app.hobkins.say(id, { text: 'Other window' });
+    throw Object.assign(Error('That check has finished.'), { notQueued: true });
+  };
+  await assert.rejects(app.hobkins.say(id, { text: 'Old draft', noteId: randomUUID() }), /changed/);
+  const wake = await turns.nth(1);
+  assert.deepEqual(wake.heard, []);
+  answer(wake, 'Done');
+});
+
+test('a changed session while a send awaits its inbox prevents the write itself', async t => {
+  const h = fixture(t);
+  const turns = fakeTurns({ midTurn: false });
+  const app = await h.openApp({ runHarness: turns.runHarness });
+  t.after(() => app.close());
+  const { id } = await app.hobkins.start({ text: 'First', cwd: h.folder, engine: { kind: 'tier', tier: 'mid' } });
+  const first = await turns.nth(0);
+  const checking = Promise.withResolvers();
+  const check = app.runner.messageCheck.bind(app.runner);
+  app.runner.messageCheck = (...args) => { checking.resolve(); return check(...args); };
+  const sent = app.hobkins.say(id, { text: 'Old draft', noteId: randomUUID() });
+  await checking.promise;
+  await app.hobkins.change(records => { records[id].lifecycleRevision = randomUUID(); });
+  first.options.onReady(async text => { first.heard.push(text); return { disposition: 'queued' }; });
+  await assert.rejects(sent, /changed/);
+  assert.deepEqual(first.heard, []);
+  answer(first, 'Done');
+});
+
+test('an ambiguous failure mentioning a finished check never replays the send', async t => {
+  const h = fixture(t);
+  const turns = fakeTurns({ midTurn: false });
+  const app = await h.openApp({ runHarness: turns.runHarness });
+  t.after(() => app.close());
+  const { id } = await app.hobkins.start({ text: 'First', cwd: h.folder, engine: { kind: 'tier', tier: 'mid' } });
+  const first = await turns.nth(0);
+  first.options.onReady(async text => {
+    first.heard.push(text);
+    answer(first, 'Done');
+    throw Error('That check has finished. Receipt lost.');
+  });
+  await assert.rejects(app.hobkins.say(id, { text: 'Only once', noteId: randomUUID() }), /Receipt lost/);
+  await waitingNow(app, id);
+  assert.equal(first.heard.length, 1);
+  assert.equal(turns.calls.length, 1);
+});
+
 test('a message to a waiting Hobkin starts a turn on the same conversation, and one to a working Hobkin steers it', async t => {
   const h = fixture(t);
   const turns = fakeTurns();

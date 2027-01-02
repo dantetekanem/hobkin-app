@@ -3258,6 +3258,9 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       const observed = (message.name === 'workflow.run' || message.name === 'workflow.enable') && args && Object.hasOwn(args,'handoff')
       const observation = observed ? workflowObservations.begin(args.handoff,socket,args.id,message.name==='workflow.run'?'run':args.on===true?'enable':args.on===false?'disable':null) : undefined
       const commandHandlers = {...handlers,...loadedIntegrations.handlers()}
+      // Only the originating socket can keep a pending send alive across a turn boundary.
+      if (message.name === 'hobkin.say') commandHandlers['hobkin.say'] = args =>
+        durableHandlers['hobkin.say'](args, () => socket.readyState === socket.OPEN)
       let outcome
       if (observed) {
         const {handoff: _handoff,...nativeArgs}=args

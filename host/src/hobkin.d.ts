@@ -41,7 +41,7 @@ declare module 'hobkin/src/cli/application.mjs' {
      * `sentAt` is when the user sent the words, on the window's clock, for the timing of the turn. `queue` is how they wait
      * for a working Hobkin's turn; an interrupting message gives back what that turn never read (`unsent`).
      */
-    say(id: string, args: { text: string; noteId?: string; sentAt?: number; images?: ImageContent[]; queue?: TalkQueue }): Promise<{ started: boolean; queued: boolean; run: string; unsent?: TakenBack[] }>
+    say(id: string, args: { text: string; connected?: () => boolean; noteId?: string; sentAt?: number; images?: ImageContent[]; queue?: TalkQueue }): Promise<{ started: boolean; queued: boolean; run: string; unsent?: TakenBack[] }>
     /** Accepts external turns only through the live window's command, not agent messages or a scheduler. */
     sayOnCompute?(id: string, args: Parameters<DurableHobkins['say']>[1], expectedWorker: PoolTarget): ReturnType<DurableHobkins['say']>
     subagent?(id: string, run: string, target: { action: 'message' | 'interrupt' | 'stop'; lifecycle: string; name: string; text?: string }): Promise<{ message: string }>
